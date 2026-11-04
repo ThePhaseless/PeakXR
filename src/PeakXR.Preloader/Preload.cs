@@ -6,6 +6,7 @@ using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using Mono.Cecil;
+using PeakXR.Core;
 
 namespace PeakXR.Preloader;
 
@@ -54,7 +55,7 @@ public static class Preload
         }
         catch (Exception e)
         {
-            Log.LogError($"XR runtime setup failed, starting without VR: {e}");
+            Log.LogError(UserPath.Redact($"XR runtime setup failed, starting without VR: {e}"));
             mode = RuntimeMode.Disabled;
             try
             {
@@ -62,7 +63,11 @@ public static class Preload
             }
             catch (Exception cleanup)
             {
-                Log.LogError($"Cleanup after the failed setup also failed: {cleanup.Message}");
+                Log.LogError(
+                    UserPath.Redact(
+                        $"Cleanup after the failed setup also failed: {cleanup.Message}"
+                    )
+                );
             }
         }
         finally
@@ -114,7 +119,9 @@ public static class Preload
         }
         catch (Exception e)
         {
-            Log.LogWarning($"Could not read {ConfigFileName}, using {mode}: {e.Message}");
+            Log.LogWarning(
+                UserPath.Redact($"Could not read {ConfigFileName}, using {mode}: {e.Message}")
+            );
         }
 
         string[] args;

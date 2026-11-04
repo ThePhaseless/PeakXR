@@ -72,7 +72,9 @@ internal static class XRStartSentinel
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning($"[xr.bootstrap] Could not write {FileName}: {e.Message}");
+            Plugin.Log.LogWarning(
+                UserPath.Redact($"[xr.bootstrap] Could not write {FileName}: {e.Message}")
+            );
         }
     }
 
@@ -88,7 +90,9 @@ internal static class XRStartSentinel
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning($"[xr.bootstrap] Could not delete {FileName}: {e.Message}");
+            Plugin.Log.LogWarning(
+                UserPath.Redact($"[xr.bootstrap] Could not delete {FileName}: {e.Message}")
+            );
         }
     }
 
@@ -100,7 +104,9 @@ internal static class XRStartSentinel
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning($"[xr.bootstrap] Could not read {FileName}: {e.Message}");
+            Plugin.Log.LogWarning(
+                UserPath.Redact($"[xr.bootstrap] Could not read {FileName}: {e.Message}")
+            );
             return 0;
         }
     }
@@ -117,6 +123,30 @@ internal static class XRStartSentinel
                 + "SteamVR (or your OpenXR runtime) and the headset work, then press Try VR again in the VR "
                 + "settings tab and restart."
         );
+    }
+
+    private static string noRuntimeText;
+
+    /// <summary>Every runtime failed cleanly (headset off, runtime not started): say why on the title screen, now when
+    /// it shows, else when it loads (#152). Not in test launches, whose harness reads the log.</summary>
+    internal static void NoticeNoRuntime(string text)
+    {
+        if (Ignored)
+            return;
+        noRuntimeText = text;
+        var active = SceneManager.GetActiveScene();
+        if (active.name == "Title")
+            ShowNoRuntime(active, active);
+        else
+            SceneManager.activeSceneChanged += ShowNoRuntime;
+    }
+
+    private static void ShowNoRuntime(Scene previous, Scene next)
+    {
+        if (next.name != "Title")
+            return;
+        SceneManager.activeSceneChanged -= ShowNoRuntime;
+        Notice("PeakXR: VR didn't start", noRuntimeText);
     }
 
     /// <summary>The game's own modal (Zorro Modal.OpenModal, Modal.cs:49).</summary>

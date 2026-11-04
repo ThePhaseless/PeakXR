@@ -124,7 +124,7 @@ one is running; see [Check that it works](#check-that-it-works).
 - In the headset you stand on the beach with the title menu in front of you.
 - `BepInEx/LogOutput.log` has a line starting with `[xr.bootstrap] VR active`. If it says
   `[xr.bootstrap] No XR runtime started`, the runtime was not running when the game started, or it is not
-  set as the OpenXR runtime.
+  set as the OpenXR runtime. The title screen then says that VR didn't start, with the runtime's error.
 - If the view is dimmed and the controllers do nothing, SteamVR's dashboard is open on top of the game.
   Close it with the controller's system button.
 - Click both sticks in and hold them for a second to recenter your view and recalibrate eye height. This

@@ -90,15 +90,19 @@ internal sealed partial class SelfTestRunner
             }
             else
                 Plugin.Log.LogWarning(
-                    $"[mptest] not deleting old a-* files in {MpDirectory}: the test did not make that folder; use an empty one"
+                    UserPath.Redact(
+                        $"[mptest] not deleting old a-* files in {MpDirectory}: the test did not make that folder; use an empty one"
+                    )
                 );
             File.WriteAllText(logPath, Header() + "\n");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Plugin.Log.LogError($"[mptest] cannot prepare {MpDirectory}: {e.Message}");
+            Plugin.Log.LogError(
+                UserPath.Redact($"[mptest] cannot prepare {MpDirectory}: {e.Message}")
+            );
         }
-        Plugin.Log.LogInfo($"[mptest] started, results in {MpDirectory}");
+        Plugin.Log.LogInfo(UserPath.Redact($"[mptest] started, results in {MpDirectory}"));
         if (SelfTestFeature.OnlySpec != null)
         {
             // Each MP step writes a checkpoint the vanilla peer answers, and mp-check pairs them in order; a filtered

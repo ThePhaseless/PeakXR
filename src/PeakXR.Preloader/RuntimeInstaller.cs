@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using BepInEx.Logging;
+using PeakXR.Core;
 
 namespace PeakXR.Preloader;
 
@@ -62,8 +63,8 @@ internal sealed class RuntimeInstaller
     /// missing).</summary>
     public RuntimeMode Apply(RuntimeMode mode, bool openVRFallback = false)
     {
-        _log.LogInfo($"Game data folder: {_dataDir}");
-        _log.LogInfo($"Runtime files: {_runtimeDepsDir}");
+        _log.LogInfo(UserPath.Redact($"Game data folder: {_dataDir}"));
+        _log.LogInfo(UserPath.Redact($"Runtime files: {_runtimeDepsDir}"));
         LoadState();
         try
         {
@@ -136,14 +137,14 @@ internal sealed class RuntimeInstaller
         var manifest = Path.Combine(src, ManifestFileName);
         if (!Directory.Exists(src) || !File.Exists(manifest))
         {
-            _log.LogError($"Missing {manifest}");
+            _log.LogError(UserPath.Redact($"Missing {manifest}"));
             return null;
         }
 
         var libraryName = ReadLibraryName(manifest);
         if (libraryName == null)
         {
-            _log.LogError($"No libraryName in {manifest}");
+            _log.LogError(UserPath.Redact($"No libraryName in {manifest}"));
             return null;
         }
 
@@ -159,7 +160,9 @@ internal sealed class RuntimeInstaller
         )
         {
             _log.LogError(
-                $"Manifest names native library '{libraryName}', but {src} has no {libraryName}.dll"
+                UserPath.Redact(
+                    $"Manifest names native library '{libraryName}', but {src} has no {libraryName}.dll"
+                )
             );
             return null;
         }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
+using PeakXR.Core;
 
 namespace PeakXR.Framework;
 
@@ -83,7 +84,9 @@ public static class FeatureManager
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning($"Could not save initial settings to disk: {e.Message}");
+            Plugin.Log.LogWarning(
+                UserPath.Redact($"Could not save initial settings to disk: {e.Message}")
+            );
         }
     }
 

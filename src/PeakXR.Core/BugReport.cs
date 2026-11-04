@@ -360,13 +360,6 @@ public static class BugReportText
         TimeSpan.FromSeconds(1)
     );
 
-    // The account name in a home folder path (Linux, macOS, Windows and Wine's Z: view of them).
-    private static readonly Regex HomeUser = new(
-        @"(?<root>[\\/](?:home|Users|users)[\\/])[^\\/\r\n:;,""'()\[\]]+",
-        RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture,
-        TimeSpan.FromSeconds(1)
-    );
-
     public static string Clock(long wall) => new DateTime(wall).ToString("HH:mm:ss.fff", C);
 
     /// <summary>Both rings merged by time, one line each; a stack follows its line, indented.</summary>
@@ -509,7 +502,7 @@ public static class BugReportText
         foreach (var kv in order)
             if (!string.IsNullOrEmpty(kv.Key))
                 text = ReplaceWord(text, kv.Key, kv.Value);
-        text = HomeUser.Replace(text, "${root}[user]");
+        text = UserPath.Redact(text);
         return SteamId.Replace(text, "[steam id]");
     }
 

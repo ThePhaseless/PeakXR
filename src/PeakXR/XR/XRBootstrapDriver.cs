@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using PeakXR.Core;
 using PeakXR.VR;
 using UnityEngine;
@@ -49,6 +50,10 @@ sealed class XRBootstrapDriver : MonoBehaviour
     /// <summary>This launch's crash guard is written and not yet cleared (<see cref="XRStartSentinel"/>).</summary>
     bool guarded;
 
+    /// <summary>The first runtime result code the Unity log showed during the current runtime's init
+    /// (<see cref="XRStartFailure.ErrorCode"/>); written from any thread.</summary>
+    string initError;
+
     IEnumerator Start()
     {
         yield return null;
@@ -67,12 +72,16 @@ sealed class XRBootstrapDriver : MonoBehaviour
                 );
         }
 
+        var failures = new List<KeyValuePair<string, string>>();
         foreach (var runtime in order)
         {
             Plugin.Log.LogInfo($"{Tag} Trying {runtime}");
             var candidate = Prepare(runtime);
             if (candidate == null)
+            {
+                failures.Add(new(runtime.ToString(), "files missing"));
                 continue;
+            }
 
             // One crash guard per launch, from the first native init until a runtime runs (or all failed cleanly), so
             // OpenXR failing cleanly and OpenVR then crashing still counts as one crashed start.
@@ -81,9 +90,21 @@ sealed class XRBootstrapDriver : MonoBehaviour
                 guarded = true;
                 XRStartSentinel.Starting();
             }
-            bool up = TryInitialize(candidate) && TryStartSubsystems(candidate);
+            // The runtimes report why they failed only as Unity log lines (#152).
+            initError = null;
+            Application.logMessageReceivedThreaded += CaptureInitError;
+            bool up;
+            try
+            {
+                up = TryInitialize(candidate) && TryStartSubsystems(candidate);
+            }
+            finally
+            {
+                Application.logMessageReceivedThreaded -= CaptureInitError;
+            }
             if (!up)
             {
+                failures.Add(new(runtime.ToString(), Volatile.Read(ref initError)));
                 SafeShutdown(candidate);
                 continue;
             }
@@ -98,12 +119,21 @@ sealed class XRBootstrapDriver : MonoBehaviour
                     $"{Tag} {runtime}: no running XR display after {BootstrapFeature.StartTimeout.Value:0} s "
                         + "(is the headset on and the runtime (SteamVR) started?)"
                 );
+                failures.Add(
+                    new(
+                        runtime.ToString(),
+                        $"no display after {BootstrapFeature.StartTimeout.Value:0} s"
+                    )
+                );
                 SafeShutdown(candidate);
                 continue;
             }
 
             if (!Activate(candidate))
+            {
+                failures.Add(new(runtime.ToString(), "session setup failed"));
                 continue;
+            }
             float since = Time.realtimeSinceStartup;
             int frames = 0;
             XRStartGuard.Close close;
@@ -136,8 +166,19 @@ sealed class XRBootstrapDriver : MonoBehaviour
         }
 
         EndGuard();
-        Plugin.Log.LogError($"{Tag} No XR runtime started; VR stays off and the game runs flat");
+        var notice = XRStartFailure.Notice(failures);
+        Plugin.Log.LogError(
+            $"{Tag} No XR runtime started; VR stays off and the game runs flat. Title notice: {notice}"
+        );
         VRSession.Running = VRRuntime.Disabled;
+        XRStartSentinel.NoticeNoRuntime(notice);
+    }
+
+    void CaptureInitError(string condition, string stackTrace, LogType type)
+    {
+        var code = XRStartFailure.ErrorCode(condition);
+        if (code != null)
+            Interlocked.CompareExchange(ref initError, code, null);
     }
 
     /// <summary>The start came back (a running session's frames reported shown or rendered past the timeout, or
