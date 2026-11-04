@@ -95,7 +95,13 @@ EOF
 
 ZIP="$DIST/PeakXR-$VERSION.zip"
 rm -f "$ZIP"
-(cd "$STAGE" && find . -exec touch -h -d '2026-01-01 00:00:00' {} + && zip -qrX "$ZIP" .)
+# Every file gets the packaged commit's time (SOURCE_DATE_EPOCH when set), so the zip stays reproducible and each
+# release's PeakXR.dll has a new modified time. BepInEx's plugin cache (BepInEx/cache) reuses a DLL's attribute scan
+# while that time is unchanged, so one fixed date for every release kept 0.1.0's metadata on later ones (#153).
+# TZ=UTC: zip stores local DOS times, which would otherwise depend on the packaging machine's time zone.
+STAMP="${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null || true)}"
+[[ "$STAMP" =~ ^[0-9]+$ ]] || die "no commit time for the file dates; package from a git checkout or set SOURCE_DATE_EPOCH"
+(cd "$STAGE" && find . -exec touch -h -d "@$STAMP" {} + && TZ=UTC zip -qrX "$ZIP" .)
 
 log "packaged $ZIP"
 (cd "$STAGE" && find . -type f | sort | while read -r f; do
