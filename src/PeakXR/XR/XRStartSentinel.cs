@@ -125,6 +125,30 @@ internal static class XRStartSentinel
         );
     }
 
+    private static string noRuntimeText;
+
+    /// <summary>Every runtime failed cleanly (headset off, runtime not started): say why on the title screen, now when
+    /// it shows, else when it loads (#152). Not in test launches, whose harness reads the log.</summary>
+    internal static void NoticeNoRuntime(string text)
+    {
+        if (Ignored)
+            return;
+        noRuntimeText = text;
+        var active = SceneManager.GetActiveScene();
+        if (active.name == "Title")
+            ShowNoRuntime(active, active);
+        else
+            SceneManager.activeSceneChanged += ShowNoRuntime;
+    }
+
+    private static void ShowNoRuntime(Scene previous, Scene next)
+    {
+        if (next.name != "Title")
+            return;
+        SceneManager.activeSceneChanged -= ShowNoRuntime;
+        Notice("PeakXR: VR didn't start", noRuntimeText);
+    }
+
     /// <summary>The game's own modal (Zorro Modal.OpenModal, Modal.cs:49).</summary>
     private static void Notice(string title, string text)
     {
