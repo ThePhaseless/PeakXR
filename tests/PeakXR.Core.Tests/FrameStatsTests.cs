@@ -467,6 +467,21 @@ public class FramePacingTests
     [InlineData(20f, 0f)]
     public void FittingRefresh_IsTheFastestCommonRateTheGpuKeepsUpWith(float gpuP50, float hz) =>
         Assert.Equal(hz, FramePacing.FittingRefresh(gpuP50));
+
+    [Theory]
+    [InlineData(true, false, 0f, true)]
+    // SteamVR dashboard open (OpenXR VISIBLE): the runtime throttles the app to ~5 fps (#151).
+    [InlineData(false, false, 0f, false)]
+    [InlineData(true, true, 0f, false)]
+    [InlineData(true, false, 1f, false)]
+    // A comfort fade passing through still shows the frames the GPU makes.
+    [InlineData(true, false, 0.5f, true)]
+    public void Measured_OnlyFocusedFramesThePlayerSees(
+        bool focused,
+        bool loading,
+        float fade,
+        bool measured
+    ) => Assert.Equal(measured, FramePacing.Measured(focused, loading, fade));
 }
 
 public class GraphicsAdviceTests

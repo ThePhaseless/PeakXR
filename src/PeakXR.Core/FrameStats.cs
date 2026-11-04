@@ -388,6 +388,14 @@ public static class FramePacing
         return gpuP95 > GpuShare * budgetMs ? PacingVerdict.GpuBound : PacingVerdict.NotGpu;
     }
 
+    /// <summary>
+    /// Whether a frame may count toward the pacing verdict and adaptive quality: the app has input focus (an open
+    /// SteamVR dashboard leaves OpenXR at VISIBLE and throttles the app to a few frames a second, which would read as
+    /// a slow GPU), no load screen runs and no full fade to black covers the view.
+    /// </summary>
+    public static bool Measured(bool focused, bool loading, float fadeAlpha) =>
+        focused && !loading && fadeAlpha < 0.99f;
+
     /// <summary>The fastest common rate whose budget holds the typical (p50) GPU frame; 0 when none does. Spikes
     /// past it are reprojected, so p50 rather than p95.</summary>
     public static float FittingRefresh(float gpuP50)

@@ -626,7 +626,11 @@ internal sealed class RenderDriver : MonoBehaviour
         bool on = AdaptiveOn;
         if (!on)
             adaptive.Reset();
-        if (FrameClock.Adapt.Seconds >= AdaptWindowSeconds)
+        // Throttled (dashboard), loading or blacked-out frames say nothing about the GPU (#151): the window holds none
+        // of them and starts afresh once the player sees the game with focus again.
+        if (!FramePacing.Measured(VRSession.HasFocus, LoadingScreenHandler.loading, FadeView.Alpha))
+            FrameClock.Adapt.Reset();
+        else if (FrameClock.Adapt.Seconds >= AdaptWindowSeconds)
         {
             var report = FrameClock.Summarize(FrameClock.Adapt);
             FrameClock.Adapt.Reset();
