@@ -76,7 +76,9 @@ internal sealed class DebugDriver : MonoBehaviour
             s.Grounded = d.isGrounded;
             s.Climbing = d.isClimbingAnything;
             s.Stamina = d.currentStamina;
-            if (d.currentItem != heldItem)
+            // Reference test: Unity's != sees a dropped (destroyed) heldItem as equal to the null currentItem, and the
+            // old name would stay until the next item is held (#154).
+            if (!ReferenceEquals(d.currentItem, heldItem))
             {
                 heldItem = d.currentItem;
                 heldName = heldItem != null ? heldItem.name : null;
