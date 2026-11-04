@@ -155,7 +155,9 @@ static class SelfTestProgressGuard
         SaveAtStart = FileFingerprint.Of(SavePath);
         Active = true;
         Plugin.Log.LogInfo(
-            $"[{feature}] progress and save guard on; quicksave {SavePath}: {SaveAtStart}"
+            UserPath.Redact(
+                $"[{feature}] progress and save guard on; quicksave {SavePath}: {SaveAtStart}"
+            )
         );
     }
 

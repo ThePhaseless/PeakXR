@@ -60,7 +60,7 @@ public sealed class MpTestFeature : Feature
         SelfTestRunner.MpDirectory = dir;
         var go = new GameObject("PeakXR.MpTest") { hideFlags = HideFlags.HideAndDontSave };
         go.AddComponent<SelfTestRunner>();
-        Plugin.Log.LogInfo($"[mptest] files in {dir}");
+        Plugin.Log.LogInfo(UserPath.Redact($"[mptest] files in {dir}"));
     }
 }
 

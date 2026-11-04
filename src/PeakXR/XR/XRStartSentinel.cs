@@ -72,7 +72,9 @@ internal static class XRStartSentinel
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning($"[xr.bootstrap] Could not write {FileName}: {e.Message}");
+            Plugin.Log.LogWarning(
+                UserPath.Redact($"[xr.bootstrap] Could not write {FileName}: {e.Message}")
+            );
         }
     }
 
@@ -88,7 +90,9 @@ internal static class XRStartSentinel
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning($"[xr.bootstrap] Could not delete {FileName}: {e.Message}");
+            Plugin.Log.LogWarning(
+                UserPath.Redact($"[xr.bootstrap] Could not delete {FileName}: {e.Message}")
+            );
         }
     }
 
@@ -100,7 +104,9 @@ internal static class XRStartSentinel
         }
         catch (Exception e)
         {
-            Plugin.Log.LogWarning($"[xr.bootstrap] Could not read {FileName}: {e.Message}");
+            Plugin.Log.LogWarning(
+                UserPath.Redact($"[xr.bootstrap] Could not read {FileName}: {e.Message}")
+            );
             return 0;
         }
     }

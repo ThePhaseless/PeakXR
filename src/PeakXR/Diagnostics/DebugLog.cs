@@ -95,7 +95,9 @@ internal static class DebugLog
                 }
                 catch (IOException e)
                 {
-                    Plugin.Log.LogWarning($"[debug] could not open {TracePath}: {e.Message}");
+                    Plugin.Log.LogWarning(
+                        UserPath.Redact($"[debug] could not open {TracePath}: {e.Message}")
+                    );
                 }
             }
         }

@@ -28,4 +28,9 @@
       ExcludeAssets="runtime"
     />
   </ItemGroup>
+
+  <!-- Log lines hide the account name in paths the same way as the plugin's (#155). -->
+  <ItemGroup>
+    <Compile Include="../PeakXR.Core/UserPath.cs" Link="Core/UserPath.cs" />
+  </ItemGroup>
 </Project>

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using PeakXR.Core;
 
 namespace PeakXR.XR;
 
@@ -55,7 +56,9 @@ static class XRAssemblyLoader
         var path = Path.Combine(DepsDir, name + ".dll");
         if (!File.Exists(path))
         {
-            Plugin.Log.LogWarning($"[xr.bootstrap] {name}.dll not found in {DepsDir}");
+            Plugin.Log.LogWarning(
+                UserPath.Redact($"[xr.bootstrap] {name}.dll not found in {DepsDir}")
+            );
             return false;
         }
         try
@@ -69,7 +72,9 @@ static class XRAssemblyLoader
         }
         catch (Exception e)
         {
-            Plugin.Log.LogError($"[xr.bootstrap] Could not load {path}: {e.Message}");
+            Plugin.Log.LogError(
+                UserPath.Redact($"[xr.bootstrap] Could not load {path}: {e.Message}")
+            );
             return false;
         }
     }
@@ -101,7 +106,9 @@ static class XRAssemblyLoader
         }
         catch (Exception e)
         {
-            Plugin.Log.LogError($"[xr.bootstrap] Could not resolve {name}: {e.Message}");
+            Plugin.Log.LogError(
+                UserPath.Redact($"[xr.bootstrap] Could not resolve {name}: {e.Message}")
+            );
             return null;
         }
     }
@@ -110,7 +117,7 @@ static class XRAssemblyLoader
     {
         try
         {
-            return string.IsNullOrEmpty(asm.Location) ? "(dynamic)" : asm.Location;
+            return string.IsNullOrEmpty(asm.Location) ? "(dynamic)" : UserPath.Redact(asm.Location);
         }
         catch (NotSupportedException)
         {

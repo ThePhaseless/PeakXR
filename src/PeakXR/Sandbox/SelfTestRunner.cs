@@ -120,9 +120,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         }
         catch (Exception e)
         {
-            Plugin.Log.LogError($"[selftest] cannot prepare output: {e.Message}");
+            Plugin.Log.LogError(UserPath.Redact($"[selftest] cannot prepare output: {e.Message}"));
         }
-        Plugin.Log.LogInfo($"[selftest] started, results in {logPath}");
+        Plugin.Log.LogInfo(UserPath.Redact($"[selftest] started, results in {logPath}"));
         if (SelfTestFeature.OnlySpec is { } only)
         {
             // A filter that cannot match fails now, not after a 45 min run.

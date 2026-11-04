@@ -86,7 +86,7 @@ internal static class BugReport
         catch (Exception e)
         {
             System.Threading.Volatile.Write(ref busy, 0);
-            Plugin.Log.LogError($"[debug] bug report not saved ({folder}): {e}");
+            Plugin.Log.LogError(UserPath.Redact($"[debug] bug report not saved ({folder}): {e}"));
             LastError = e.Message;
             Affordance.Deny(left, at, DenyReason.CantUse);
             return false;
@@ -110,7 +110,9 @@ internal static class BugReport
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Plugin.Log.LogWarning($"[debug] could not remove old report {stale}: {e.Message}");
+                Plugin.Log.LogWarning(
+                    UserPath.Redact($"[debug] could not remove old report {stale}: {e.Message}")
+                );
             }
         }
     }
@@ -126,11 +128,13 @@ internal static class BugReport
         System.Threading.Volatile.Write(ref busy, 0);
         if (error != null)
         {
-            Plugin.Log.LogError($"[debug] bug report {LastFolder} failed: {error}");
+            Plugin.Log.LogError(
+                UserPath.Redact($"[debug] bug report {LastFolder} failed: {error}")
+            );
             Affordance.Deny(cueLeft, cueAt, DenyReason.CantUse);
             return;
         }
-        Plugin.Log.LogMessage($"[debug] bug report saved: {LastFolder}");
+        Plugin.Log.LogMessage(UserPath.Redact($"[debug] bug report saved: {LastFolder}"));
         Affordance.Inform(
             cueLeft,
             cueAt,
