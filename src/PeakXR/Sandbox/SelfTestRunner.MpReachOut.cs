@@ -21,7 +21,7 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>The host is helpable (CharacterGrabbing.TargetCanBeHelped, :293): asked to get webbed when not, as
-    /// <see cref="MpReach"/> does. SKIP when that has no effect.</summary>
+    /// <see cref="MpReach"/> does. A request that fails or has no effect fails the step.</summary>
     IEnumerator ReachOutWebbed()
     {
         var c = Character.localCharacter;
@@ -29,12 +29,12 @@ internal sealed partial class SelfTestRunner
         if (host != null && !CharacterGrabbing.TargetCanBeHelped(host, c))
         {
             yield return Ask(MpRequest.Web);
-            if (stepSkip != null)
+            if (AskFailed)
                 yield break;
             yield return WaitFor(() => CharacterGrabbing.TargetCanBeHelped(host, c), 3f);
         }
         if (host == null || !CharacterGrabbing.TargetCanBeHelped(host, c))
-            stepSkip = "the host needs no help (web request had no effect)";
+            Fail("setup failed: the host needs no help (web request had no effect)");
     }
 
     /// <summary>
@@ -185,7 +185,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpReachOutCone()
     {
         yield return ReachOutWebbed();
-        if (stepSkip != null)
+        if (!stepOk || stepSkip != null)
             yield break;
         yield return ReachOutStandOff();
         if (stepSkip != null || !stepOk)
@@ -251,7 +251,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpReachOutIdle()
     {
         yield return ReachOutWebbed();
-        if (stepSkip != null)
+        if (!stepOk || stepSkip != null)
             yield break;
         yield return ReachOutStandOff();
         if (stepSkip != null || !stepOk)
@@ -301,7 +301,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpReachOutHandsFull()
     {
         yield return ReachOutWebbed();
-        if (stepSkip != null)
+        if (!stepOk || stepSkip != null)
             yield break;
         yield return FreeHands();
         if (!stepOk)
@@ -379,7 +379,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpReachOutFar()
     {
         yield return ReachOutWebbed();
-        if (stepSkip != null)
+        if (!stepOk || stepSkip != null)
             yield break;
         yield return ReachOutStandOff();
         if (stepSkip != null || !stepOk)
@@ -544,18 +544,22 @@ internal sealed partial class SelfTestRunner
         var host = Host();
         // B looks for the face along the lip's own outward direction, not A's look (MP run 14, #95: along the look B
         // found no drop below a lip A had measured), and from the lip's own ground point, not from where B sees A.
-        yield return Ask(MpRequest.HangBelow, dir: outward, from: stand);
-        if (stepSkip != null)
+        yield return Ask(MpRequest.HangBelow, dir: outward, from: stand, refusalSkips: true);
+        if (AskFailed)
         {
-            stepSkip += F(
-                $" (A's lip: {LipNote(stand, outward)} from ({stand.x:0.00}, {stand.y:0.00}, {stand.z:0.00}), A {FlatDistance(c.Center, stand):0.00} m from it on the level, look {Vector3.Angle(Flat(c.data.lookDirection), outward):0} deg off its outward)"
+            var lip = F(
+                $"A's lip: {LipNote(stand, outward)} from ({stand.x:0.00}, {stand.y:0.00}, {stand.z:0.00}), A {FlatDistance(c.Center, stand):0.00} m from it on the level, look {Vector3.Angle(Flat(c.data.lookDirection), outward):0} deg off its outward"
             );
+            if (stepSkip != null)
+                stepSkip += " (" + lip + ")";
+            else
+                Note(lip);
             yield return BringHostBack(c, host);
             yield break;
         }
         yield return Wait(0.3f);
-        yield return Ask(MpRequest.StartClimb);
-        if (stepSkip != null)
+        yield return Ask(MpRequest.StartClimb, refusalSkips: true);
+        if (AskFailed)
         {
             yield return BringHostBack(c, host);
             yield break;
@@ -639,9 +643,7 @@ internal sealed partial class SelfTestRunner
     {
         if (host == null || (!host.data.isClimbing && c.Center.y - host.Center.y <= 1f))
             yield break;
-        var skip = stepSkip;
-        yield return Ask(MpRequest.StandOn);
-        stepSkip = skip;
+        yield return Ask(MpRequest.StandOn, optional: true);
     }
 
     /// <summary>The host's hand nearest this hand's shoulder by distance (the centre without a ragdoll): a target the

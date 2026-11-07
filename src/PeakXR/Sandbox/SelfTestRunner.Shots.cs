@@ -24,7 +24,7 @@ namespace PeakXR.Sandbox;
 /// <item><see cref="ShotNow"/>: first-person, waits up to 0.6 s for a clear view (no fade, no loading room) and
 /// up to 2 s until the frame is taken.</item>
 /// <item><see cref="Witness"/>: the local character from the side and the front, through a camera of its own.</item>
-/// <item><c>PeerShot</c>: asks the MP observer to shoot A as it is; returns at once.</item>
+/// <item><see cref="PeerShot"/>: asks the MP observer to shoot A as it is; returns at once.</item>
 /// <item><see cref="EnqueueShot"/> (harness only): queues a first-person shot of the next frame and returns at
 /// once.</item>
 /// </list>

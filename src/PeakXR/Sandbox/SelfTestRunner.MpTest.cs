@@ -290,7 +290,8 @@ internal sealed partial class SelfTestRunner
                 : "fail",
             r.Note
         );
-        yield return Shot("a-" + id);
+        yield return ShotNow("checkpoint");
+        yield return Witness("checkpoint");
         yield return Wait(CheckpointHold);
         if (VRInput.TestOverride == applyHands)
             yield return Guard(r.Passed ? MpRest() : HandsRelease(), Now + 3f, _ => { });
@@ -909,8 +910,8 @@ internal sealed partial class SelfTestRunner
         LookAtPoint(spot);
         yield return Wait(0.5f);
         PingProbe.Last = null;
-        yield return Ask(MpRequest.Ping, from: spot);
-        if (stepSkip != null)
+        yield return Ask(MpRequest.Ping, from: spot, refusalSkips: true);
+        if (AskFailed)
         {
             EndGlance();
             yield break;
@@ -1896,6 +1897,7 @@ internal sealed partial class SelfTestRunner
         // mouth dwell. A hand-over (SocialHands.UpdateFeed, HandOver): food resting at the mouth feeds with the trigger
         // up, as at your own mouth.
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
+        bool mouthShot = false;
         while (
             item != null
             && HeldItem() == item
@@ -1908,6 +1910,11 @@ internal sealed partial class SelfTestRunner
             // The zone's own measure: the item's nearest point, not its centre (MP run 27: a lollipop's centre never
             // came within 0.2 m while its candy reached the mouth).
             SampleMouth();
+            if (!mouthShot && atMouth > 0f)
+            {
+                mouthShot = true;
+                yield return PeerShot("food-at-mouth");
+            }
             // Hold the item, not the hand, on the moving mouth every frame: the hand goes where the item's offset from
             // the controller puts the item on the mouth (MP run 19: chasing the lagging item kept it at the mouth for
             // only 0.4 s in all). Eased only while still far.
@@ -2348,9 +2355,14 @@ internal sealed partial class SelfTestRunner
         string spawnNote = "";
         if (spawn != null && first == null)
         {
-            stepSkip = null;
-            yield return Ask(MpRequest.SpawnItem, 5f, spawnSide ?? SpawnSide(c), spawn);
-            if (stepSkip == null)
+            yield return Ask(
+                MpRequest.SpawnItem,
+                5f,
+                spawnSide ?? SpawnSide(c),
+                spawn,
+                optional: true
+            );
+            if (!AskFailed)
             {
                 bool Spawned(Item x) => ok(x) && x.name.StartsWith(spawn, StringComparison.Ordinal);
                 yield return WaitFor(() => NearestGround(Spawned, null, 3f) != null, 3f);
@@ -2359,8 +2371,7 @@ internal sealed partial class SelfTestRunner
                     spawnNote = $"; the host's {spawn} did not show within 3 m";
             }
             else
-                spawnNote = "; " + stepSkip;
-            stepSkip = null;
+                spawnNote = "; " + askNote;
             // The nearest match goes first then, whatever it is (#112: a Frisbee on a run that asked for a Compass).
             if (first == null || !OnReachableGround(first))
                 Plugin.Log.LogInfo(
@@ -3044,37 +3055,59 @@ internal sealed partial class SelfTestRunner
 
     int mpRequestId;
 
+    enum AskResult
+    {
+        Ok,
+        NotWritten,
+        NoAnswer,
+        Refused,
+    }
+
+    /// <summary>How the last <see cref="Ask"/> ended, and its note when it did not end <see cref="AskResult.Ok"/>.</summary>
+    AskResult askResult;
+    string askNote;
+
+    /// <summary>The last <see cref="Ask"/> did not get an acked yes: its outcome is already on the step.</summary>
+    bool AskFailed => askResult != AskResult.Ok;
+
     /// <summary>
     /// Asks the observer to do <paramref name="what"/> to its own character (<see cref="MpRequest"/>) and waits up to
-    /// <paramref name="seconds"/> for its answer. No answer (an older observer) or a refusal skips the step. A
-    /// non-zero <paramref name="dir"/> goes with the request as a level direction (hang-below's lip outward), and
-    /// <paramref name="item"/> as the prefab to spawn (spawn-item).
+    /// <paramref name="seconds"/> for its answer. A request not written or not answered is a harness failure, and so is
+    /// a refusal, unless <paramref name="refusalSkips"/> says the refusal is the map's (no ground there): then the
+    /// step SKIPs. With <paramref name="optional"/> none of that touches the verdict; it only logs. Callers test
+    /// <see cref="AskFailed"/>. A non-zero <paramref name="dir"/> goes with the request as a level direction
+    /// (hang-below's lip outward), and <paramref name="item"/> as the prefab to spawn (spawn-item).
     /// </summary>
     IEnumerator Ask(
         string what,
         float seconds = 5f,
         Vector3 dir = default,
         string item = null,
-        Vector3? from = null
+        Vector3? from = null,
+        bool refusalSkips = false,
+        bool optional = false
     )
     {
+        askResult = AskResult.Ok;
+        askNote = null;
         int id = ++mpRequestId;
         double asked = Unix;
-        try
-        {
-            File.AppendAllText(
-                Path.Combine(MpDirectory, MpRequest.RequestFile),
-                (
-                    item != null ? MpRequest.Line(id, what, asked, dir.x, dir.z, item)
+        if (
+            !SendRequest(
+                item != null ? MpRequest.Line(id, what, asked, dir.x, dir.z, item)
                     : from is { } p ? MpRequest.Line(id, what, asked, dir.x, dir.z, p.x, p.y, p.z)
                     : dir == Vector3.zero ? MpRequest.Line(id, what, asked)
-                    : MpRequest.Line(id, what, asked, dir.x, dir.z)
-                ) + "\n"
-            );
-        }
-        catch (IOException e)
+                    : MpRequest.Line(id, what, asked, dir.x, dir.z),
+                out var error
+            )
+        )
         {
-            stepSkip = $"request {what} not written: {e.Message}";
+            AskOutcome(
+                AskResult.NotWritten,
+                $"request {what} not written: {error}",
+                refusalSkips,
+                optional
+            );
             yield break;
         }
         var acks = Path.Combine(MpDirectory, MpRequest.AckFile);
@@ -3095,13 +3128,74 @@ internal sealed partial class SelfTestRunner
                     )
                         continue;
                     if (!ok)
-                        stepSkip = $"observer refused {what}: {JsonLine.ReadString(line, "note")}";
+                        AskOutcome(
+                            AskResult.Refused,
+                            $"observer refused {what}: {JsonLine.ReadString(line, "note")}",
+                            refusalSkips,
+                            optional
+                        );
                     yield break;
                 }
             }
             yield return Wait(0.25f);
         }
-        stepSkip = $"observer did not answer {what} in {seconds:0} s";
+        AskOutcome(
+            AskResult.NoAnswer,
+            $"observer did not answer {what} in {seconds:0} s",
+            refusalSkips,
+            optional
+        );
+    }
+
+    /// <summary>
+    /// Asks the observer to shoot A as it is now (<see cref="MpRequest.Shot"/>): B's screen, without turning B's look,
+    /// and a witness pair of A's character. Returns at once; A's manifest gets a <c>peer</c> line naming the file B
+    /// will write. Does nothing outside the MP script, and never fails the step.
+    /// </summary>
+    internal IEnumerator PeerShot(string tag)
+    {
+        if (MpDirectory == null || !EnsureShots())
+            yield break;
+        var (index, step) = ShotStep();
+        int id = ++mpRequestId;
+        bool sent = SendRequest(MpRequest.ShotLine(id, Unix, step, tag, index), out var error);
+        var meta = ShotWriter.Meta(index, step, tag, "peer").Num("request", id);
+        if (sent)
+            meta.Str("file", ShotManifest.ImageName("b-", index, step, tag, "peer"));
+        else
+        {
+            meta.Str("file", null).Str("error", "request not written: " + error);
+            ShotProblem(true, $"peer shot {tag}: request not written: {error}");
+        }
+        shots.AppendLine(index, meta);
+    }
+
+    void AskOutcome(AskResult result, string note, bool refusalSkips, bool optional)
+    {
+        askResult = result;
+        askNote = note;
+        if (result == AskResult.Refused && refusalSkips)
+            stepSkip = note;
+        else if (optional)
+            Plugin.Log.LogWarning("[mptest] " + note);
+        else
+            Fail("harness: " + note);
+    }
+
+    /// <summary>Appends one line to the request file B polls; false with the reason when it cannot.</summary>
+    static bool SendRequest(string line, out string error)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(MpDirectory, MpRequest.RequestFile), line + "\n");
+            error = null;
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            error = e.Message;
+            return false;
+        }
     }
 
     /// <summary>Between social steps: the host wakes and clears statuses (<see cref="MpRequest.Wake"/>); a missing
@@ -3114,11 +3208,7 @@ internal sealed partial class SelfTestRunner
             || !(host.data.passedOut || host.data.dead || host.refs.afflictions.isStruggling)
         )
             yield break;
-        stepSkip = null;
-        yield return Ask(MpRequest.Wake);
-        if (stepSkip != null)
-            Plugin.Log.LogWarning("[mptest] " + stepSkip);
-        stepSkip = null;
+        yield return Ask(MpRequest.Wake, optional: true);
         var end = Now + 6f;
         while (Now < end && (host.data.passedOut || host.refs.afflictions.isStruggling))
             yield return null;
@@ -3524,13 +3614,13 @@ internal sealed partial class SelfTestRunner
         if (host != null && !CharacterGrabbing.TargetCanBeHelped(host, c))
         {
             yield return Ask(MpRequest.Web);
-            if (stepSkip != null)
+            if (AskFailed)
                 yield break;
             yield return WaitFor(() => CharacterGrabbing.TargetCanBeHelped(host, c), 3f);
         }
         if (host == null || !CharacterGrabbing.TargetCanBeHelped(host, c))
         {
-            stepSkip = "the host needs no help (web request had no effect)";
+            Fail("setup failed: the host needs no help (web request had no effect)");
             yield break;
         }
         yield return ToHost(0.6f);
@@ -3645,13 +3735,13 @@ internal sealed partial class SelfTestRunner
         if (host != null && !CharacterGrabbing.TargetCanBeHelped(host, c))
         {
             yield return Ask(MpRequest.Web);
-            if (stepSkip != null)
+            if (AskFailed)
                 yield break;
             yield return WaitFor(() => CharacterGrabbing.TargetCanBeHelped(host, c), 3f);
         }
         if (host == null || !CharacterGrabbing.TargetCanBeHelped(host, c))
         {
-            stepSkip = "the host needs no help (web request had no effect)";
+            Fail("setup failed: the host needs no help (web request had no effect)");
             yield break;
         }
         yield return ToHost(0.6f);
@@ -3676,6 +3766,7 @@ internal sealed partial class SelfTestRunner
             EndGlance();
             yield break;
         }
+        yield return PeerShot("mid-reach");
         // A's own catch is local: the web comes off on the host's own client, when its copy of A's reach passes the
         // same test from the synced look and reaching flag (CharacterGrabbing.Reach, :250-260, SubtractStatus Web on
         // every client, the owner's counting), which B saw 0.24 s after A's checkpoint in MP run 24. Keep the reach
@@ -3762,7 +3853,7 @@ internal sealed partial class SelfTestRunner
         if (host != null && !host.data.fullyPassedOut && !host.data.dead)
         {
             yield return Ask(MpRequest.PassOut);
-            if (stepSkip != null)
+            if (AskFailed)
                 yield break;
             yield return WaitFor(() => host.data.fullyPassedOut, 8f);
         }
@@ -3773,7 +3864,7 @@ internal sealed partial class SelfTestRunner
             || host.data.carrier != null
         )
         {
-            stepSkip = "the host is not passed out (pass-out request had no effect)";
+            Fail("setup failed: the host is not passed out (pass-out request had no effect)");
             yield break;
         }
         // The owner's statuses reach A by SyncStatusesRPC (CharacterAfflictions.cs:1107).
@@ -3781,8 +3872,11 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => statuses.statusSum >= 1f, 2f);
         if (statuses.statusSum < 1f)
         {
-            stepSkip = F(
-                $"the host's statuses sum {statuses.statusSum:0.00}, under 1: the game wakes them 3 s after passing out"
+            Fail(
+                "setup failed: "
+                    + F(
+                        $"the host's statuses sum {statuses.statusSum:0.00}, under 1: the game wakes them 3 s after passing out"
+                    )
             );
             yield break;
         }
@@ -3879,6 +3973,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        yield return PeerShot("on-back");
         // The carried body rides the shoulder: the hand goes to whichever of its parts is nearest the eye, capped at
         // a player's reach (MP run 24: aimed at the torso 0.78 m out, past reach). A grip on any part of the carried
         // friend puts them down (SocialHands: carried by me is an interact on the body).
@@ -3935,9 +4030,11 @@ internal sealed partial class SelfTestRunner
         if (host == null || SocialHands.WearsPack(host))
             yield break;
         yield return Ask(MpRequest.WearPack);
-        if (stepSkip != null)
+        if (AskFailed)
             yield break;
         yield return WaitFor(() => host == null || SocialHands.WearsPack(host), 3f);
+        if (host != null && !SocialHands.WearsPack(host))
+            Fail("setup failed: the host wears no pack after the request");
     }
 
     /// <summary>pack: the host's worn pack, gripped from behind while A looks away; the hold starts
@@ -3945,7 +4042,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpPack()
     {
         yield return HostWearsPack();
-        if (stepSkip != null)
+        if (!stepOk || stepSkip != null)
             yield break;
         var host = Host();
         var visuals =
@@ -4090,7 +4187,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpPackStash()
     {
         yield return HostWearsPack();
-        if (stepSkip != null)
+        if (!stepOk || stepSkip != null)
             yield break;
         var host = Host();
         var visuals =
@@ -4221,7 +4318,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MpPointFriendPack()
     {
         yield return HostWearsPack();
-        if (stepSkip != null)
+        if (!stepOk || stepSkip != null)
             yield break;
         var host = Host();
         var visuals =
@@ -4421,6 +4518,12 @@ internal sealed partial class SelfTestRunner
         yield return ToHost(1.5f);
         if (!stepOk || stepSkip != null)
             yield break;
+        // The crouch is A's own gesture: with it off, nothing here can crouch, and nothing has been lowered yet.
+        if (!BodyGestures.CrouchOn || VRRig.Instance.SeatedMode)
+        {
+            stepSkip = "Locomotion.PhysicalCrouch off or seated mode";
+            yield break;
+        }
         var hands = applyHands;
         float low = VRInput.HeadPosition.y * 0.6f;
         float drop = VRInput.HeadPosition.y - low;
@@ -4442,7 +4545,7 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(() => c.data.isCrouching, 2f);
             if (!c.data.isCrouching)
             {
-                stepSkip = "A did not crouch (Locomotion.PhysicalCrouch off?)";
+                Fail("setup failed: A did not crouch");
                 yield break;
             }
             // B lands on A's head and slides off within about a second (MP runs 19 and 21: B 0.65 m off A at the
@@ -4454,7 +4557,7 @@ internal sealed partial class SelfTestRunner
             for (int ask = 0; ask < 2 && !onTop; ask++)
             {
                 yield return Ask(MpRequest.StandOn);
-                if (stepSkip != null)
+                if (AskFailed)
                     yield break;
                 float until = Now + 3f;
                 // The host's height a moment ago: its remote position steps at the network rate, so a per-frame
@@ -4491,7 +4594,7 @@ internal sealed partial class SelfTestRunner
             }
             if (!onTop)
             {
-                stepSkip = "the host never came to stand on A after two warps";
+                Fail("setup failed: the host never came to stand on A after two warps");
                 yield break;
             }
             bool felt = CueLog.Capture.Felt(true, CueFeel.Progress, mark, out _);
@@ -4524,6 +4627,7 @@ internal sealed partial class SelfTestRunner
             );
             if (!stepOk)
                 yield break;
+            yield return PeerShot("boost");
             stepNote =
                 $"crouched under the host and jumped, the host was boosted; pressure felt on A: {felt}";
         }
