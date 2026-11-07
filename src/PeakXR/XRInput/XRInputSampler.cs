@@ -239,8 +239,9 @@ internal static class XRInputSampler
         return best;
     }
 
-    /// <summary>One device's share of <see cref="VRInput"/>. Each keeps its own back-off (<see cref="Read"/>), so a
-    /// device that throws leaves the healthy ones read every frame.</summary>
+    /// <summary>One device's share of <see cref="VRInput"/>. Each keeps its own back-off
+    /// (<see cref="XRInputSampler.Read(DeviceReader, float, float)"/>), so a device that throws leaves the healthy ones
+    /// read every frame.</summary>
     internal abstract class DeviceReader
     {
         public readonly RetryBackoff Backoff = new();

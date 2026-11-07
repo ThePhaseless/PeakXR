@@ -264,7 +264,12 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         s.SkeletalCurls = ReadCurls() ? curls : null;
     }
 
-    public override void Blank() => VRInput.Hand(left) = default;
+    public override void Blank()
+    {
+        VRInput.Hand(left) = default;
+        // The first read back must not take the gap for one frame's move (the velocity fallback above).
+        hadPosition = false;
+    }
 
     private bool ReadCurls()
     {
