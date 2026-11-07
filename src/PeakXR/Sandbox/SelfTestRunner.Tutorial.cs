@@ -421,12 +421,6 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
     }
 
-    /// <summary>
-    /// vr.125: a hand on the lid of the nearest closed suitcase starts its held open (Luggage is an
-    /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). With <c>UI.ActionHintText</c> off the OPEN text is hidden
-    /// and the hold glyph (a ring) is drawn beside the open glyph; raising the lid halfway fills the ring as far as the
-    /// game's own timer (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the progress ramp.
-    /// </summary>
     /// <summary>The target prompt's label (PeakXR_TargetPrompt, the name group's parent) proved in the eye's pixels, or
     /// the step marked record-only when it is too small or faded for that.</summary>
     IEnumerator PromptDrawn(string tag)
@@ -435,6 +429,12 @@ internal sealed partial class SelfTestRunner
         yield return DrawnOrRecordOnly(RootCanvasOf(label), label, tag);
     }
 
+    /// <summary>
+    /// vr.125: a hand on the lid of the nearest closed suitcase starts its held open (Luggage is an
+    /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). With <c>UI.ActionHintText</c> off the OPEN text is hidden
+    /// and the hold glyph (a ring) is drawn beside the open glyph; raising the lid halfway fills the ring as far as the
+    /// game's own timer (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the progress ramp.
+    /// </summary>
     IEnumerator HoldGlyphStep()
     {
         var c = Character.localCharacter;
