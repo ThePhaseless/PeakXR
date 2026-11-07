@@ -150,6 +150,16 @@ public sealed class BookRevive
 
     public bool Active => use.Active;
 
+    /// <summary>Resting over the hips more than half the dwell (<see cref="SelfUseDwell.Settling"/>).</summary>
+    public bool Settling => use.Settling;
+
+    /// <summary>Over the hips in motion for <see cref="SelfUseDwell.NudgeAfter"/>, the body still: say what it takes.
+    /// A walk is no contact, so walking past says nothing.</summary>
+    public bool NeedsStill => use.NeedsStill;
+
+    /// <summary>How far the dwell has run, 0 to 1.</summary>
+    public float Fraction => use.Fraction;
+
     /// <param name="distance">Book hand to the revive zone, m (0 inside).</param>
     /// <param name="hand">The book hand (<see cref="HandStill.OnBody"/>).</param>
     /// <param name="levelSpeed">The body's level speed, m/s.</param>

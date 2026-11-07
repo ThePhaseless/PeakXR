@@ -189,14 +189,26 @@ internal static partial class WorldHolds
         );
         // A still hand and a still body, in real seconds: carried past the hips or walked by, it starts nothing (#148).
         var v = c.data.avarageVelocity;
-        if (
-            !Book.Update(
-                d,
-                HeldGestures.RestPoint(left),
-                new Vector2(v.x, v.z).magnitude,
-                Time.unscaledDeltaTime
-            )
-        )
+        bool on = Book.Update(
+            d,
+            HeldGestures.RestPoint(left),
+            new Vector2(v.x, v.z).magnitude,
+            Time.unscaledDeltaTime
+        );
+        // Until it starts, the rule of a use on your own body (HeldGestures) says what it takes, at the book hand.
+        if (Book.Settling || Book.NeedsStill)
+        {
+            Affordance.Mark(
+                left,
+                bookPoint,
+                DenyReason.HappenedHere,
+                DenyHint.At(bookPoint),
+                "Hold still"
+            );
+            if (Book.Settling)
+                Affordance.Progress(left, Book.Fraction);
+        }
+        if (!on)
             return;
         // Skelleton.IsInteractible (Skelleton.cs:58-63): the book with uses left.
         if (!skeleton.IsInteractible(c))

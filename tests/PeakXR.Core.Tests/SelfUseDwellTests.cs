@@ -557,4 +557,49 @@ public class SelfUseDwellTests
         book.Update(0.2f, hand, 1.2f, Dt);
         Assert.False(book.Active);
     }
+
+    [Fact]
+    public void BookRevive_ARestingHand_SaysItIsSettlingBeforeTheReviveStarts()
+    {
+        var book = new BookRevive();
+        var hand = new Vector3(0f, -0.3f, 0.3f);
+        Run(book, SelfUseDwell.BodyDwell * 0.25f, 0f, 0f, 0f, ref hand);
+        Assert.False(book.Settling);
+        Run(book, SelfUseDwell.BodyDwell * 0.5f, 0f, 0f, 0f, ref hand);
+        Assert.True(book.Settling);
+        Assert.InRange(book.Fraction, 0.7f, 0.8f);
+        Assert.False(book.Active);
+    }
+
+    [Fact]
+    public void BookRevive_AWobblingHandOverTheHips_IsToldToHoldStillAsOnTheBody()
+    {
+        // HeldGestures' rule for a use on your own body: a second at the body in motion asks for a still hand.
+        var book = new BookRevive();
+        var hips = new Vector3(0f, -0.3f, 0.3f);
+        float t = 0f;
+        for (; t < SelfUseDwell.NudgeAfter - 0.05f; t += Dt)
+        {
+            book.Update(0f, hips + new Vector3(0.2f * MathF.Sin(t * 12f), 0f, 0f), 0f, Dt);
+            Assert.False(book.NeedsStill);
+        }
+        for (; t < SelfUseDwell.NudgeAfter + 0.05f; t += Dt)
+            book.Update(0f, hips + new Vector3(0.2f * MathF.Sin(t * 12f), 0f, 0f), 0f, Dt);
+        Assert.True(book.NeedsStill);
+        Assert.False(book.Active);
+        book.Update(0.2f, hips, 0f, Dt);
+        Assert.False(book.NeedsStill);
+    }
+
+    [Fact]
+    public void BookRevive_WalkedPastTheBones_SaysNothing()
+    {
+        var book = new BookRevive();
+        var hips = new Vector3(0f, -0.3f, 0.3f);
+        for (float t = 0f; t < 2f; t += Dt)
+        {
+            book.Update(0f, hips + new Vector3(0.2f * MathF.Sin(t * 12f), 0f, 0f), 1.2f, Dt);
+            Assert.False(book.NeedsStill || book.Settling);
+        }
+    }
 }
