@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using ExitGames.Client.Photon;
 using PeakXR.Core;
+using PeakXR.Sandbox;
 using Photon.Pun;
 using Steamworks;
 using UnityEngine;
@@ -17,7 +18,9 @@ namespace MpObserver;
 /// <summary>
 /// The observer's script: host from the title, publish the lobby id, then log every remote character twice a
 /// second and answer each checkpoint the VR side writes with a snapshot and a screenshot. Files (all in the shared
-/// directory): <c>lobby.json</c>, <c>b-observer.jsonl</c>, <c>b-summary.json</c>, <c>b-&lt;checkpoint&gt;.png</c>.
+/// directory): <c>lobby.json</c>, <c>b-observer.jsonl</c>, <c>b-summary.json</c>, JPEG shots of A
+/// (<c>b-NNN-&lt;step&gt;-&lt;tag&gt;-peer.jpg</c>, <c>-peer-side</c>, <c>-peer-front</c>) and their manifest
+/// <c>b-shots.jsonl</c>.
 /// It reads <c>a-checkpoints.jsonl</c>, <c>a-requests.jsonl</c> and <c>a-done.json</c> from the VR side and answers
 /// requests in <c>b-acks.jsonl</c>.
 /// </summary>
@@ -55,6 +58,23 @@ internal sealed partial class Observer : MonoBehaviour
     string endReason = "running";
     bool finished;
 
+    ShotWriter shots;
+    WitnessCamera witness;
+
+    /// <summary>One capture at a time: a checkpoint's look turn must never land inside another shot.</summary>
+    bool shooting;
+
+    /// <summary>Set once the finish has written its <c>not taken before quit</c> lines: waiting shots give up.</summary>
+    bool shotsClosed;
+
+    readonly List<(int Index, string Step, string Tag, int Request)> waitingShots = new();
+
+    // Per checkpoint: B fell (RPCA_Fall sets fallSeconds, Character.cs:1758) or was pal-jumped (sincePalJump resets
+    // to 0, CharacterMovement.cs:629), tracked each frame because the 0.5 s samples miss both.
+    bool localFell;
+    bool localPalJumped;
+    float lastSincePalJump = 10f;
+
     static double Unix => (DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
 
     static float Now => Time.realtimeSinceStartup;
@@ -84,6 +104,7 @@ internal sealed partial class Observer : MonoBehaviour
                 $"not deleting old b-* files in {Dir}: the test did not make that folder; use an empty one"
             );
         outPath = Path.Combine(Dir, "b-observer.jsonl");
+        shots = new ShotWriter(Dir, ShotManifest.B, m => ObserverPlugin.Log.LogWarning(m));
         Application.logMessageReceived += OnLog;
         PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
         RpcProbe.Seen = OnRpc;
@@ -106,8 +127,21 @@ internal sealed partial class Observer : MonoBehaviour
         StartCoroutine(Flow());
     }
 
+    void Update()
+    {
+        var c = Character.localCharacter;
+        if (c == null)
+            return;
+        var d = c.data;
+        localFell |= d.fallSeconds > 0f;
+        localPalJumped |= d.sincePalJump < lastSincePalJump;
+        lastSincePalJump = d.sincePalJump;
+    }
+
     void OnDestroy()
     {
+        witness?.Destroy();
+        shots?.Destroy();
         Application.logMessageReceived -= OnLog;
         PhotonNetwork.NetworkingClient.EventReceived -= OnEvent;
         RpcProbe.Seen = null;
@@ -292,6 +326,11 @@ internal sealed partial class Observer : MonoBehaviour
             .Bool("fullyPassedOut", d.fullyPassedOut)
             .Bool("dead", d.dead)
             .Num("fallSeconds", d.fallSeconds)
+            // A's hunger as B sees it (SyncStatusesRPC, CharacterAfflictions.cs:1119): eat must lower it.
+            .Num(
+                "hunger",
+                refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Hunger)
+            )
             .Bool("emoteWheel", d.usingEmoteWheel)
             .Raw(
                 "ikLeft",
@@ -364,28 +403,154 @@ internal sealed partial class Observer : MonoBehaviour
                 // Player.backpackSlot (Player.cs:21): still worn after A held it from behind.
                 .Bool("localPack", local.player != null && !local.player.backpackSlot.IsEmpty());
         }
+        j.Bool("localFell", localFell)
+            .Bool("localPalJumped", localPalJumped)
+            .Num("openLuggageNearA", OpenLuggageNear(remote));
+        localFell = localPalJumped = false;
         j.Raw("rpcs", "[" + string.Join(",", rpcsSince) + "]");
         rpcsSince.Clear();
         Write(j);
+        var status = JsonLine.ReadString(aLine, "status");
+        yield return ShootA(
+            checkpoints,
+            name,
+            "checkpoint",
+            status?.ToUpperInvariant(),
+            -1,
+            0,
+            turn: true
+        );
+    }
 
-        // Turn our own view to the VR player, as a mouse would (CharacterMovement.cs:286-288 adds input to
-        // lookValues; HelperFunctions.cs:183 LookToEuler maps x to yaw, y to pitch up), then capture.
-        if (remote != null && local != null)
+    /// <summary>Open cases within 5 m of A. B hosts, and the host drops opened cases from <c>Luggage.ALL_LUGGAGE</c>
+    /// (Luggage.cs:92, :112), so every Luggage is counted by its state (Luggage.cs:37). Once per checkpoint.</summary>
+    static int OpenLuggageNear(Character a)
+    {
+        if (a == null)
+            return 0;
+        int n = 0;
+        foreach (var lug in FindObjectsByType<Luggage>(FindObjectsSortMode.None))
+            if (lug.IsOpen && (lug.transform.position - a.Center).sqrMagnitude <= 25f)
+                n++;
+        return n;
+    }
+
+    /// <summary>
+    /// B's pictures of A: the screen as B sees it (<c>peer</c>) and A's character from the side and the front, all
+    /// in <c>b-shots.jsonl</c> with B's view angle off A. A checkpoint (<paramref name="turn"/>) first turns B's look to
+    /// A, as a mouse would, and waits up to 0.5 s for it to settle within 5 degrees; a peer request leaves B's look
+    /// alone, since B's head can be part of the scene A judges. Captures run one at a time.
+    /// </summary>
+    IEnumerator ShootA(
+        int index,
+        string step,
+        string tag,
+        string result,
+        int request,
+        double askedAt,
+        bool turn
+    )
+    {
+        var wait = (index, step, tag, request);
+        shots.Enqueued();
+        waitingShots.Add(wait);
+        while (shooting && !shotsClosed)
+            yield return null;
+        // The finish already wrote this one's "not taken before quit" line.
+        if (shotsClosed)
+            yield break;
+        shooting = true;
+        waitingShots.Remove(wait);
+        shots.Dequeued();
+        try
         {
-            var to = remote.Center - local.Head;
-            if (to.sqrMagnitude > 0.01f)
+            var remote = FirstRemote();
+            var local = Character.localCharacter;
+            var cam =
+                MainCamera.instance != null ? MainCamera.instance.GetComponent<Camera>() : null;
+            if (turn && remote != null && local != null)
             {
-                to.Normalize();
-                local.data.lookValues = new Vector2(
-                    Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg,
-                    Mathf.Clamp(Mathf.Asin(to.y) * Mathf.Rad2Deg, -85f, 85f)
+                // CharacterMovement.cs:286-288 adds input to lookValues; HelperFunctions.cs:183 LookToEuler maps x to yaw,
+                // y to pitch up.
+                var to = remote.Center - local.Head;
+                if (to.sqrMagnitude > 0.01f)
+                {
+                    to.Normalize();
+                    local.data.lookValues = new Vector2(
+                        Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg,
+                        Mathf.Clamp(Mathf.Asin(to.y) * Mathf.Rad2Deg, -85f, 85f)
+                    );
+                }
+                float until = Now + 0.5f;
+                yield return null;
+                while (Now < until && AngleOff(cam, remote) > 5f)
+                    yield return null;
+            }
+            yield return new WaitForEndOfFrame();
+            float angle = AngleOff(cam, remote);
+            double lag = request >= 0 ? Unix - askedAt : 0;
+            JsonLine Meta(string view)
+            {
+                var m = ShotWriter.Meta(index, step, tag, view).Num("angle", angle);
+                if (result != null)
+                    m.Str("result", result);
+                if (request >= 0)
+                    m.Num("request", request).Num("lag", lag);
+                return m;
+            }
+            shots.CaptureScreenNow(
+                ShotManifest.ImageName("b-", index, step, tag, "peer"),
+                index,
+                Meta("peer").Raw("cam", ShotWriter.Cam(cam))
+            );
+            if (remote == null || cam == null)
+                yield break;
+            witness ??= new WitnessCamera(cam);
+            witness.Match(cam, cam);
+            for (int v = 0; v < 2; v++)
+            {
+                var view = v == 0 ? "peer-side" : "peer-front";
+                var meta = Meta(view);
+                witness.Place(
+                    remote.Center,
+                    remote.data.lookDirection_Flat,
+                    v == 0 ? 90f : 0f,
+                    HelperFunctions.terrainMapMask,
+                    meta
+                );
+                witness.Shoot(
+                    shots,
+                    ShotManifest.ImageName("b-", index, step, tag, view),
+                    index,
+                    meta
                 );
             }
         }
-        yield return null;
-        yield return null;
-        ScreenCapture.CaptureScreenshot(Path.Combine(Dir, "b-" + SafeName(name) + ".png"), 1);
-        yield return null;
+        finally
+        {
+            shooting = false;
+        }
+    }
+
+    static float AngleOff(Camera cam, Character remote) =>
+        cam != null && remote != null
+            ? Vector3.Angle(cam.transform.forward, remote.Center - cam.transform.position)
+            : -1f;
+
+    /// <summary>A peer shot request: shoot, then ack, so A's request line is answered only once the capture ran.</summary>
+    IEnumerator ShotRequest(int id, string line, double askedAt)
+    {
+        MpRequest.TryReadIndex(line, out int index);
+        yield return ShootA(
+            index,
+            MpRequest.ReadStep(line) ?? "none",
+            MpRequest.ReadTag(line) ?? "shot",
+            null,
+            id,
+            askedAt,
+            turn: false
+        );
+        Answer(id, MpRequest.Shot, !shotsClosed, shotsClosed ? "not taken before quit" : "shot");
     }
 
     /// <summary>World positions of ground items of one kind (Item.cs:103 ALL_ITEMS, :286 itemState), nearest the remote
@@ -438,6 +603,12 @@ internal sealed partial class Observer : MonoBehaviour
                 || t < lobbyTime
             )
                 continue;
+            if (what == MpRequest.Shot)
+            {
+                if (!finished)
+                    StartCoroutine(ShotRequest(id, lines[requestLines.Next], t));
+                continue;
+            }
             bool ok;
             string note;
             try
@@ -449,16 +620,21 @@ internal sealed partial class Observer : MonoBehaviour
                 ok = false;
                 note = e.GetType().Name + ": " + e.Message;
             }
-            var ack = MpRequest.Ack(id, what, ok, note, Unix);
-            Write(new JsonLine().Str("type", "request").Num("t", Unix).Raw("ack", ack));
-            try
-            {
-                File.AppendAllText(Path.Combine(Dir, MpRequest.AckFile), ack + "\n");
-            }
-            catch (IOException e)
-            {
-                ObserverPlugin.Log.LogWarning("ack write failed: " + e.Message);
-            }
+            Answer(id, what, ok, note);
+        }
+    }
+
+    void Answer(int id, string what, bool ok, string note)
+    {
+        var ack = MpRequest.Ack(id, what, ok, note, Unix);
+        Write(new JsonLine().Str("type", "request").Num("t", Unix).Raw("ack", ack));
+        try
+        {
+            File.AppendAllText(Path.Combine(Dir, MpRequest.AckFile), ack + "\n");
+        }
+        catch (IOException e)
+        {
+            ObserverPlugin.Log.LogWarning("ack write failed: " + e.Message);
         }
     }
 
@@ -711,7 +887,34 @@ internal sealed partial class Observer : MonoBehaviour
         {
             ObserverPlugin.Log.LogError("cannot write the summary: " + e.Message);
         }
-        ObserverPlugin.Log.LogInfo($"done ({reason}); quitting");
+        ObserverPlugin.Log.LogInfo($"done ({reason}); quitting once the shots are on disk");
+        StartCoroutine(QuitAfterShots());
+    }
+
+    /// <summary>Waits up to 10 s for shots in flight, gives each one still waiting a <c>not taken before quit</c>
+    /// line, then quits.</summary>
+    IEnumerator QuitAfterShots()
+    {
+        if (shots != null)
+        {
+            yield return shots.Drain(10f);
+            foreach (var (index, step, tag, request) in waitingShots)
+            {
+                shots.Dequeued();
+                var meta = ShotWriter
+                    .Meta(index, step, tag, "peer")
+                    .Str("file", null)
+                    .Str("error", "not taken before quit");
+                if (request >= 0)
+                    meta.Num("request", request);
+                shots.AppendLine(index, meta);
+            }
+            waitingShots.Clear();
+            shotsClosed = true;
+            ObserverPlugin.Log.LogInfo(
+                $"shots: {shots.Written} files, {shots.Bytes / (1024.0 * 1024.0):0.0} MB, {shots.NotWritten} not written"
+            );
+        }
         Application.Quit();
         // Quit can hang under Proton after the files are written.
         new System.Threading.Thread(() =>
@@ -1127,13 +1330,5 @@ internal sealed partial class Observer : MonoBehaviour
             return "";
         int nl = text.IndexOf('\n', StringComparison.Ordinal);
         return (nl >= 0 ? text.Substring(0, nl) : text).Trim();
-    }
-
-    static string SafeName(string name)
-    {
-        var sb = new StringBuilder(name.Length);
-        foreach (char ch in name)
-            sb.Append(char.IsLetterOrDigit(ch) || ch == '-' || ch == '.' ? ch : '_');
-        return sb.ToString();
     }
 }
