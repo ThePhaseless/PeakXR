@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.VR;
@@ -42,8 +43,16 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         FingerCurls.Count
     ];
 
+    /// <summary>The hand-tracking device is read apart from the controller (#165): one that throws leaves the
+    /// controller read, and its curls off while it fails, logged once per run of failures.</summary>
+    private readonly RetryBackoff handBackoff = new();
+
     private InputDevice device;
-    private InputDevice handDevice;
+
+    /// <summary>The same side's hand-tracking device as <see cref="Acquire"/> last found it, and the one whose usages
+    /// <see cref="ReadHand"/> looked up.</summary>
+    private InputDevice handFound,
+        handDevice;
     private bool anyFingerUsage;
     private ControllerLayout layout;
     private Vector3 lastPosition;
@@ -96,28 +105,15 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         );
         if (d != device || !d.isValid)
         {
-            device = d;
+            // Cleared first and set once resolved: a lookup that threw leaves no device, so the retry resolves again.
+            device = default;
             hadPosition = false;
             if (d.isValid)
                 Resolve(d);
+            device = d;
         }
-
-        var h = XRInputSampler.Pick(found, InputDeviceCharacteristics.HandTracking | side);
-        if (h != handDevice)
-        {
-            handDevice = h;
-            handData = default;
-            if (h.isValid)
-            {
-                var names = XRInputSampler.UsageNames(h, scratch);
-                XRInputSampler.LogDevice(
-                    left ? "left hand tracking" : "right hand tracking",
-                    h,
-                    names
-                );
-                handData = XRInputSampler.Usage<UnityEngine.XR.Hand>.Find(names, "HandData");
-            }
-        }
+        // Its usages are looked up under the hand tracking's own guard (ReadHand).
+        handFound = XRInputSampler.Pick(found, InputDeviceCharacteristics.HandTracking | side);
     }
 
     private void Resolve(InputDevice d)
@@ -289,28 +285,72 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
                 }
             }
         }
-        if (
-            !any
-            && handData.Has
-            && handDevice.isValid
-            && handDevice.TryGetFeatureValue(handData.Value, out UnityEngine.XR.Hand hand)
-        )
+        return any || HandCurls();
+    }
+
+    /// <summary>Curls from the hand-tracking joints when the controller gives none, under the hand tracking's own
+    /// back-off (<see cref="handBackoff"/>): none while it fails, and the controller read either way.</summary>
+    private bool HandCurls()
+    {
+        float now = Time.unscaledTime;
+        if (!handBackoff.Due(now))
+            return false;
+        try
         {
-            for (int i = 0; i < curls.Length; i++)
+            bool any = ReadHand();
+            handBackoff.Succeed(now);
+            return any;
+        }
+        catch (Exception e)
+        {
+            if (handBackoff.Fail(now) == BackoffLog.First)
+                Plugin.Log.LogWarning(
+                    $"[xr.input] the {(left ? "left" : "right")} hand tracking failed, its finger curls are off while it does: {e}"
+                );
+            return false;
+        }
+    }
+
+    private bool ReadHand()
+    {
+        if (handFound != handDevice)
+        {
+            // Cleared first and set once looked up: a lookup that threw leaves none, so the retry looks again.
+            handDevice = default;
+            handData = default;
+            if (handFound.isValid)
             {
-                curls[i] = float.NaN;
-                bones.Clear();
-                if (!hand.TryGetFingerBones((HandFinger)i, bones))
-                    continue;
-                int count = 0;
-                foreach (var bone in bones)
-                {
-                    if (count < joints.Length && bone.TryGetPosition(out Vector3 jp))
-                        joints[count++] = new NVector3(jp.x, jp.y, jp.z);
-                }
-                curls[i] = JointCurl.Curl(joints, count, i == 0 ? ThumbFullCurl : FingerFullCurl);
-                any |= !float.IsNaN(curls[i]);
+                var names = XRInputSampler.UsageNames(handFound, scratch);
+                XRInputSampler.LogDevice(
+                    left ? "left hand tracking" : "right hand tracking",
+                    handFound,
+                    names
+                );
+                handData = XRInputSampler.Usage<UnityEngine.XR.Hand>.Find(names, "HandData");
             }
+            handDevice = handFound;
+        }
+        if (
+            !handData.Has
+            || !handDevice.isValid
+            || !handDevice.TryGetFeatureValue(handData.Value, out UnityEngine.XR.Hand hand)
+        )
+            return false;
+        bool any = false;
+        for (int i = 0; i < curls.Length; i++)
+        {
+            curls[i] = float.NaN;
+            bones.Clear();
+            if (!hand.TryGetFingerBones((HandFinger)i, bones))
+                continue;
+            int count = 0;
+            foreach (var bone in bones)
+            {
+                if (count < joints.Length && bone.TryGetPosition(out Vector3 jp))
+                    joints[count++] = new NVector3(jp.x, jp.y, jp.z);
+            }
+            curls[i] = JointCurl.Curl(joints, count, i == 0 ? ThumbFullCurl : FingerFullCurl);
+            any |= !float.IsNaN(curls[i]);
         }
         return any;
     }

@@ -329,14 +329,17 @@ internal static class XRInputSampler
             var d = Pick(found, InputDeviceCharacteristics.HeadMounted);
             if (d == device && d.isValid)
                 return;
+            // Cleared first and set once looked up: a lookup that threw leaves no device, so the retry looks again.
+            device = default;
+            if (d.isValid)
+            {
+                var names = UsageNames(d, scratch);
+                LogDevice("head", d, names);
+                position = Usage<Vector3>.Find(names, "CenterEyePosition", "DevicePosition");
+                rotation = Usage<Quaternion>.Find(names, "CenterEyeRotation", "DeviceRotation");
+                isTracked = Usage<bool>.Find(names, "IsTracked");
+            }
             device = d;
-            if (!d.isValid)
-                return;
-            var names = UsageNames(d, scratch);
-            LogDevice("head", d, names);
-            position = Usage<Vector3>.Find(names, "CenterEyePosition", "DevicePosition");
-            rotation = Usage<Quaternion>.Find(names, "CenterEyeRotation", "DeviceRotation");
-            isTracked = Usage<bool>.Find(names, "IsTracked");
         }
 
         public override void Read(float dt)
