@@ -15,7 +15,7 @@ using Zorro.Core;
 namespace PeakXR.Interact.Physical;
 
 /// <summary>
-/// <c>interact.world</c>: world props the hands act on beyond the item gestures. Hold the open Book of Bones over a
+/// <c>interact.world</c>: world props the hands act on beyond the item gestures. Hold the open Book of Bones still over a
 /// skeleton to revive it; bring an amulet to its altar socket, lay both palms on the soul pillar, push a hand into
 /// the summit portal; notices for a cannon shot that left you behind, a checkpoint that saved you and a summoned
 /// helicopter, and the summit countdown's last seconds on the wrist; local guards for two vanilla wastes (D11: an amulet put into a full altar, an effigy used
@@ -45,8 +45,8 @@ public sealed class WorldHoldsFeature : Feature
             "Interaction",
             "BookOverBones",
             true,
-            "Hold the Book of Bones open just above a skeleton's hips to revive that scout; the revive runs while the "
-                + "book stays there. Gripping the skeleton still works."
+            "Hold the Book of Bones open and still just above a skeleton's hips to revive that scout; the revive runs "
+                + "while the book stays there. Gripping the skeleton still works."
         );
         GuardWaste = Plugin.Settings.Bind(
             "Interaction",
@@ -112,12 +112,7 @@ internal static partial class WorldHolds
     internal static AccessTools.FieldRef<ScoutStatue, int[]> HasAmulets;
     internal static AccessTools.FieldRef<Item, Optionable<bool>> Usability;
 
-    private static readonly ContactDwell Book = new()
-    {
-        Enter = 0f,
-        Exit = 0.15f,
-        Dwell = 0.3f,
-    };
+    private static readonly BookRevive Book = new();
 
     /// <summary>The tracked grip of the book hand, not the book: the revive hold opens the book
     /// (Skelleton.Interact, Skelleton.cs:65-71, Action_BookOfBonesAnim.Open), which moves the item's render centre
@@ -192,7 +187,16 @@ internal static partial class WorldHolds
             0f,
             BookMaxUp
         );
-        if (!Book.Update(d, Time.deltaTime))
+        // A still hand and a still body, in real seconds: carried past the hips or walked by, it starts nothing (#148).
+        var v = c.data.avarageVelocity;
+        if (
+            !Book.Update(
+                d,
+                HeldGestures.RestPoint(left),
+                new Vector2(v.x, v.z).magnitude,
+                Time.unscaledDeltaTime
+            )
+        )
             return;
         // Skelleton.IsInteractible (Skelleton.cs:58-63): the book with uses left.
         if (!skeleton.IsInteractible(c))

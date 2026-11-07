@@ -134,3 +134,40 @@ public sealed class SelfUseDwell
         Active = false;
     }
 }
+
+/// <summary>The Book of Bones held over a skeleton's hips (#148): the revive starts like a use on your own body, the
+/// book hand resting there for <see cref="SelfUseDwell.BodyDwell"/>, never while the body walks
+/// (<see cref="HandOver.Still(float)"/>); under way it rides out until the hand leaves the zone.</summary>
+public sealed class BookRevive
+{
+    private readonly ContactDwell zone = new()
+    {
+        Enter = 0f,
+        Exit = 0.15f,
+        Dwell = 0f,
+    };
+    private readonly SelfUseDwell use = new() { Dwell = SelfUseDwell.BodyDwell };
+
+    public bool Active => use.Active;
+
+    /// <param name="distance">Book hand to the revive zone, m (0 inside).</param>
+    /// <param name="hand">The book hand (<see cref="HandStill.OnBody"/>).</param>
+    /// <param name="levelSpeed">The body's level speed, m/s.</param>
+    /// <param name="dt">Seconds since the last update.</param>
+    public bool Update(float distance, Vector3 hand, float levelSpeed, float dt)
+    {
+        bool inside = zone.Update(distance, dt);
+        return use.Update(
+            hand,
+            inside && (use.Active || HandOver.Still(levelSpeed)),
+            putAway: false,
+            dt
+        );
+    }
+
+    public void Reset()
+    {
+        zone.Reset();
+        use.Reset();
+    }
+}

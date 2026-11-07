@@ -498,4 +498,63 @@ public class SelfUseDwellTests
         Step(true);
         Assert.Equal(HandOverState.Refused, Step(true));
     }
+
+    /// <summary>Runs <paramref name="seconds"/> of the book held at <paramref name="distance"/> from the zone, the hand
+    /// moving at <paramref name="handSpeed"/> along X and the body at <paramref name="levelSpeed"/>; true if the revive
+    /// was ever under way.</summary>
+    private static bool Run(
+        BookRevive book,
+        float seconds,
+        float distance,
+        float handSpeed,
+        float levelSpeed,
+        ref Vector3 hand
+    )
+    {
+        bool any = false;
+        for (float t = 0f; t < seconds; t += Dt)
+        {
+            hand += new Vector3(handSpeed * Dt, 0f, 0f);
+            any |= book.Update(distance, hand, levelSpeed, Dt);
+        }
+        return any;
+    }
+
+    [Fact]
+    public void BookRevive_StartsAfterABodyDwellAtRest()
+    {
+        var book = new BookRevive();
+        var hand = new Vector3(0f, -0.3f, 0.3f);
+        Run(book, SelfUseDwell.BodyDwell - 0.05f, 0f, 0f, 0f, ref hand);
+        Assert.False(book.Active);
+        Run(book, 0.1f, 0f, 0f, 0f, ref hand);
+        Assert.True(book.Active);
+    }
+
+    [Fact]
+    public void BookRevive_CarriedPastTheHips_NeverStarts()
+    {
+        var hand = new Vector3(0f, -0.3f, 0.3f);
+        Assert.False(Run(new BookRevive(), 1.5f, 0f, 1f, 0f, ref hand));
+    }
+
+    [Fact]
+    public void BookRevive_WalkingWithTheBookStill_NeverStarts()
+    {
+        var hand = new Vector3(0f, -0.3f, 0.3f);
+        Assert.False(Run(new BookRevive(), 2f, 0f, 0f, 1.2f, ref hand));
+    }
+
+    [Fact]
+    public void BookRevive_UnderWay_RidesOutAWalk_EndsWhenTheHandLeaves()
+    {
+        var book = new BookRevive();
+        var hand = new Vector3(0f, -0.3f, 0.3f);
+        Run(book, SelfUseDwell.BodyDwell + 0.05f, 0f, 0f, 0f, ref hand);
+        Assert.True(book.Active);
+        Run(book, 1f, 0f, 0f, 1.2f, ref hand);
+        Assert.True(book.Active);
+        book.Update(0.2f, hand, 1.2f, Dt);
+        Assert.False(book.Active);
+    }
 }
