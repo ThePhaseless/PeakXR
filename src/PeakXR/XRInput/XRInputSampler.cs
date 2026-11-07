@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using PeakXR.Core;
+using PeakXR.Framework;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.LowLevel;
@@ -25,20 +26,36 @@ internal static class XRInputSampler
     private static readonly ControllerReader LeftReader = new(true);
     private static readonly ControllerReader RightReader = new(false);
     private static readonly HeadReader Head = new();
-    private static bool dirty = true;
+
+    /// <summary>Read in this order every frame, each on its own (<see cref="Read"/>).</summary>
+    private static readonly DeviceReader[] Readers = { Head, LeftReader, RightReader };
     private static int lastFrame = -1;
 
-    /// <summary>Seconds to the first retry after a failed sample, doubled per failure up to <see cref="MaxRetry"/>.</summary>
-    private const float FirstRetry = 0.1f;
+    private static Action afterSample;
 
-    private const float MaxRetry = 5f;
-    private static float retryAt,
-        backoff;
-    private static bool faultLogged;
+    /// <summary><see cref="AfterSample"/>'s handlers and each one's guard site, rebuilt on (un)subscribing, so a frame
+    /// allocates nothing.</summary>
+    private static (Action Handler, string Site)[] afterSampleHooks = Array.Empty<(
+        Action,
+        string
+    )>();
 
     /// <summary>Runs after each VR sample and the self-test's scripted hands: the toggle grip
-    /// (<c>Interact.GripToggle</c>) and the self-test input edge log.</summary>
-    internal static event Action AfterSample;
+    /// (<c>Interact.GripToggle</c>) and the self-test input edge log. Each handler runs guarded on its own
+    /// (<see cref="PatchGuard"/>): one that throws neither skips the others nor floods the log.</summary>
+    internal static event Action AfterSample
+    {
+        add
+        {
+            afterSample += value;
+            CacheHooks();
+        }
+        remove
+        {
+            afterSample -= value;
+            CacheHooks();
+        }
+    }
 
     /// <summary>The HMD pose read this frame, before any scripted head: the rig's late re-read adds only the motion
     /// since (<c>RigDriver.UpdateHead</c>). Fresh whenever the sampler sets <see cref="VRInput.HeadTracked"/>.</summary>
@@ -70,7 +87,12 @@ internal static class XRInputSampler
         throw new InvalidOperationException("PlayerLoop has no EarlyUpdate phase");
     }
 
-    private static void MarkDirty(InputDevice device) => dirty = true;
+    /// <summary>The devices changed: find them again and read each at once, whatever its back-off.</summary>
+    private static void MarkDirty(InputDevice device)
+    {
+        foreach (var r in Readers)
+            r.Reacquire();
+    }
 
     /// <summary>The headset and controllers in use, by device name (which carries the interaction profile), for bug
     /// reports. Allocates.</summary>
@@ -85,57 +107,92 @@ internal static class XRInputSampler
 
         if (!VRSession.Active)
         {
-            VRInput.Left = default;
-            VRInput.Right = default;
-            VRInput.HeadTracked = false;
-            dirty = true;
+            foreach (var r in Readers)
+            {
+                r.Blank();
+                r.Reacquire();
+            }
             return;
         }
 
-        // While backing off, the hands and head stay untracked from the failing frame.
         float now = Time.unscaledTime;
-        if (now >= retryAt)
+        float dt = Time.unscaledDeltaTime;
+        foreach (var r in Readers)
+            Read(r, now, dt);
+        VRInput.TestOverride?.Invoke();
+        StickChordInput.Update();
+        RaiseAfterSample();
+    }
+
+    /// <summary>One device, apart from the others: a runtime that throws from the legacy XR path must not take down
+    /// the frame or the healthy devices, nor flood the log (#165). The failing one backs off (<see cref="RetryBackoff"/>).</summary>
+    private static void Read(DeviceReader r, float now, float dt)
+    {
+        if (r.Backoff.Due(now))
         {
             try
             {
-                if (dirty)
+                if (r.Dirty)
                 {
-                    dirty = false;
-                    Head.Acquire(Found);
-                    LeftReader.Acquire(Found);
-                    RightReader.Acquire(Found);
+                    r.Dirty = false;
+                    r.Acquire(Found);
                 }
-                float dt = Time.unscaledDeltaTime;
-                Head.Read();
-                SampledHeadPosition = VRInput.HeadPosition;
-                SampledHeadRotation = VRInput.HeadRotation;
-                LeftReader.Read(ref VRInput.Left, dt);
-                RightReader.Read(ref VRInput.Right, dt);
-                backoff = 0f;
+                r.Read(dt);
+                if (r.Backoff.Succeed(now))
+                    Plugin.Log.LogInfo(
+                        $"[xr.input] sampling the {r.Role} recovered: no failure for {RetryBackoff.MaxRetry:0} s"
+                    );
+                return;
             }
             catch (Exception e)
             {
-                // A runtime that throws from the legacy XR path must not take the frame down, nor flood the log:
-                // the first failure logs in full, one line says when it keeps failing, and retries back off.
-                if (!faultLogged)
-                    Plugin.Log.LogError($"[xr.input] sampling failed: {e}");
-                faultLogged = true;
-                VRInput.Left.Tracked = VRInput.Right.Tracked = VRInput.HeadTracked = false;
-                dirty = true;
-                float was = backoff;
-                backoff = backoff <= 0f ? FirstRetry : Mathf.Min(backoff * 2f, MaxRetry);
-                retryAt = now + backoff;
-                if (backoff >= MaxRetry && was < MaxRetry)
+                r.Dirty = true;
+                switch (r.Backoff.Fail(now))
                 {
-                    Plugin.Log.LogError(
-                        $"[xr.input] sampling keeps failing ({e.GetType().Name}: {e.Message}); retrying every {MaxRetry:0} s at most"
-                    );
+                    case BackoffLog.First:
+                        Plugin.Log.LogError(
+                            $"[xr.input] sampling the {r.Role} failed, retrying with a back-off: {e}"
+                        );
+                        break;
+                    case BackoffLog.Capped:
+                        Plugin.Log.LogError(
+                            $"[xr.input] sampling the {r.Role} keeps failing ({e.GetType().Name}: {e.Message}); retrying every {RetryBackoff.MaxRetry:0} s at most"
+                        );
+                        break;
+                    case BackoffLog.None:
+                        break;
                 }
             }
         }
-        VRInput.TestOverride?.Invoke();
-        StickChordInput.Update();
-        AfterSample?.Invoke();
+        // Failed or waiting: untracked, stick centred, nothing pressed, so a stuck stick cannot keep the player walking.
+        r.Blank();
+    }
+
+    private static void CacheHooks()
+    {
+        var list = afterSample?.GetInvocationList() ?? Array.Empty<Delegate>();
+        var hooks = new (Action, string)[list.Length];
+        for (int i = 0; i < list.Length; i++)
+            hooks[i] = (
+                (Action)list[i],
+                $"AfterSample {list[i].Method.DeclaringType?.Name}.{list[i].Method.Name}"
+            );
+        afterSampleHooks = hooks;
+    }
+
+    private static void RaiseAfterSample()
+    {
+        foreach (var (handler, site) in afterSampleHooks)
+        {
+            try
+            {
+                handler();
+            }
+            catch (Exception e)
+            {
+                PatchGuard.FailAt<XRInputFeature>(e, site);
+            }
+        }
     }
 
     internal static string[] UsageNames(InputDevice device, List<InputFeatureUsage> scratch)
@@ -182,7 +239,34 @@ internal static class XRInputSampler
         return best;
     }
 
-    private sealed class HeadReader
+    /// <summary>One device's share of <see cref="VRInput"/>. Each keeps its own back-off (<see cref="Read"/>), so a
+    /// device that throws leaves the healthy ones read every frame.</summary>
+    internal abstract class DeviceReader
+    {
+        public readonly RetryBackoff Backoff = new();
+
+        /// <summary>Find the device again before the next read: the devices changed, or the last read threw.</summary>
+        public bool Dirty = true;
+
+        /// <summary>The device, for logs.</summary>
+        public abstract string Role { get; }
+
+        public abstract void Acquire(List<InputDevice> found);
+
+        public abstract void Read(float dt);
+
+        /// <summary>This device's share while it cannot be read: untracked, nothing pressed.</summary>
+        public abstract void Blank();
+
+        /// <summary>The devices changed, or VR stopped: find it again and read at once.</summary>
+        public void Reacquire()
+        {
+            Dirty = true;
+            Backoff.Retry();
+        }
+    }
+
+    private sealed class HeadReader : DeviceReader
     {
         private readonly List<InputFeatureUsage> scratch = new();
         private InputDevice device;
@@ -190,9 +274,11 @@ internal static class XRInputSampler
         private Usage<Quaternion> rotation;
         private Usage<bool> isTracked;
 
+        public override string Role => "head";
+
         public string Name => device.isValid ? device.name : "none";
 
-        public void Acquire(List<InputDevice> found)
+        public override void Acquire(List<InputDevice> found)
         {
             var d = Pick(found, InputDeviceCharacteristics.HeadMounted);
             if (d == device && d.isValid)
@@ -207,7 +293,7 @@ internal static class XRInputSampler
             isTracked = Usage<bool>.Find(names, "IsTracked");
         }
 
-        public void Read()
+        public override void Read(float dt)
         {
             if (!device.isValid)
             {
@@ -225,7 +311,11 @@ internal static class XRInputSampler
             else
                 tracked = false;
             VRInput.HeadTracked = tracked;
+            SampledHeadPosition = VRInput.HeadPosition;
+            SampledHeadRotation = VRInput.HeadRotation;
         }
+
+        public override void Blank() => VRInput.HeadTracked = false;
     }
 
     /// <summary>A usage looked up by name on one device; <see cref="Has"/> is false when the device lacks it.</summary>

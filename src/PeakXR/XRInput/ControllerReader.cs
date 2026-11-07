@@ -13,7 +13,7 @@ namespace PeakXR.XRInput;
 /// <see cref="ControllerMap"/>. Here: velocity from the position change when missing, tracking from device
 /// validity, and per-finger curls from a curl usage on the controller or from hand-tracking joints.
 /// </summary>
-internal sealed class ControllerReader
+internal sealed class ControllerReader : XRInputSampler.DeviceReader
 {
     // Summed joint bend that counts as a closed finger: thumb has a shorter range than the others.
     private const float ThumbFullCurl = 120f;
@@ -75,6 +75,8 @@ internal sealed class ControllerReader
         aimRotation;
     private XRInputSampler.Usage<UnityEngine.XR.Hand> handData;
 
+    public override string Role => left ? "left controller" : "right controller";
+
     /// <summary>The controller's device name (it carries the interaction profile), for bug reports.</summary>
     public string Name => device.isValid ? device.name : "none";
 
@@ -84,7 +86,7 @@ internal sealed class ControllerReader
         side = left ? InputDeviceCharacteristics.Left : InputDeviceCharacteristics.Right;
     }
 
-    public void Acquire(List<InputDevice> found)
+    public override void Acquire(List<InputDevice> found)
     {
         var d = XRInputSampler.Pick(
             found,
@@ -164,8 +166,9 @@ internal sealed class ControllerReader
         }
     }
 
-    public void Read(ref HandState s, float dt)
+    public override void Read(float dt)
     {
+        ref var s = ref VRInput.Hand(left);
         s = default;
         if (!device.isValid)
         {
@@ -260,6 +263,8 @@ internal sealed class ControllerReader
 
         s.SkeletalCurls = ReadCurls() ? curls : null;
     }
+
+    public override void Blank() => VRInput.Hand(left) = default;
 
     private bool ReadCurls()
     {
