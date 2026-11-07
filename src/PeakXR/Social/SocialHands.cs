@@ -519,7 +519,8 @@ internal sealed class SocialHands : IGripExtension
             && (kinds[0] == SocialKind.Reach || kinds[1] == SocialKind.Reach);
 
         bool feeding = false;
-        if (active == null && cfg.FeedAtMouth)
+        // Nobody is fed through an open menu or wheel: the hand-over starts over once input is back.
+        if (active == null && cfg.FeedAtMouth && inputActive)
             feeding = UpdateFeed(c);
         else
             ResetFeed();
