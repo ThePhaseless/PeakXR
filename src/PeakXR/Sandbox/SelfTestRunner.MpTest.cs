@@ -1144,11 +1144,14 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Lifts suitcase lids (<see cref="LiftLid"/>) until enough food and other items lie around, trying at
-    /// most six cases. A case the walk cannot reach (terrain, another case in the way) is passed over for the next.</summary>
+    /// most six cases. A case the walk cannot reach (terrain, another case in the way) is passed over for the next.
+    /// The checkpoint's <c>openedAt</c> names where each opened case stands, so mp-check finds each one open on B
+    /// however far apart they are.</summary>
     IEnumerator OpenLuggage()
     {
         var c = Character.localCharacter;
         var tried = new HashSet<Luggage>();
+        var openedAt = new List<string>();
         int opened = 0;
         int unreached = 0;
         while (tried.Count < 6 && !EnoughItems())
@@ -1182,6 +1185,9 @@ internal sealed partial class SelfTestRunner
             if (!stepOk || stepSkip != null)
                 yield break;
             opened++;
+            var at = lug.transform.position;
+            openedAt.Add("[" + F(at.x) + "," + F(at.y) + "," + F(at.z) + "]");
+            cpExtra["openedAt"] = "[" + string.Join(",", openedAt) + "]";
             yield return Wait(2.5f);
             yield return MpRest();
         }
@@ -3161,13 +3167,15 @@ internal sealed partial class SelfTestRunner
         bool sent = SendRequest(MpRequest.ShotLine(id, Unix, step, tag, index), out var error);
         var meta = ShotWriter.Meta(index, step, tag, "peer").Num("request", id);
         if (sent)
-            meta.Str("file", ShotManifest.ImageName("b-", index, step, tag, "peer"));
+            shots.AppendLine(
+                index,
+                meta.Str("file", ShotManifest.ImageName("b-", index, step, tag, "peer"))
+            );
         else
         {
-            meta.Str("file", null).Str("error", "request not written: " + error);
+            shots.AppendError(index, meta, "request not written: " + error);
             ShotProblem(true, $"peer shot {tag}: request not written: {error}");
         }
-        shots.AppendLine(index, meta);
     }
 
     void AskOutcome(AskResult result, string note, bool refusalSkips, bool optional)

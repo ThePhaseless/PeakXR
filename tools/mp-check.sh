@@ -57,14 +57,15 @@ checks() {
 jq -nr --slurpfile a "$A" --slurpfile b "$B" --slurpfile s "$SUM" \
     --argjson pos "$POS_TOL" --argjson land "$LAND_TOL" --argjson lag "$LAG_TOL" --argjson hold "$HOLD" \
     --argjson modded "$MODDED" --argjson handTol "$HAND_TOL" --argjson glanceLean "$GLANCE_LEAN" --argjson rateMin "$RATE_MIN" --argjson rateMax "$RATE_MAX" \
-    --slurpfile done <(if [[ -s "$DONE" ]]; then cat "$DONE"; else echo '{}'; fi) \
+    --slurpfile done <(if [[ -s "$DONE" ]] && jq -e . "$DONE" >/dev/null 2>&1; then cat "$DONE"; else echo '{}'; fi) \
     --slurpfile req <(if [[ -s "$REQ" ]]; then cat "$REQ"; fi) \
     --slurpfile bshots <(if [[ -s "$BSHOTS" ]]; then cat "$BSHOTS"; fi) \
     --argjson haveBShots "$([[ -e "$BSHOTS" ]] && echo true || echo false)" \
     --arg expectedEnv "$EXPECTED" --arg naOk "$NA_OK" '
 def dist($p; $q): [range(0; 3) | ($p[.] - $q[.]) * ($p[.] - $q[.])] | add | sqrt;
 def flat($p; $q): [0, 2 | ($p[.] - $q[.]) * ($p[.] - $q[.])] | add | sqrt;
-def r2: . * 100 | round / 100;
+# A field missing from a line (null) prints as "missing" instead of stopping the whole report.
+def r2: if . == null then "missing" else . * 100 | round / 100 end;
 def letters: ascii_downcase | gsub("[^a-z]"; "");
 # The PeakXR handshake value (src/PeakXR.Core/PeerTable.cs Handshake): protocol in the low 16 bits, bit 16 = in VR.
 def hs_protocol: . % 65536;
@@ -214,9 +215,13 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
         else
           (if $got >= $n then "PASS luggage: B saw \($got) OpenLuggageRPC for \($n) case(s) A opened"
            else "FAIL luggage: A opened \($n) case(s), B saw \($got) OpenLuggageRPC" end),
-          (need($y; "luggage"; "openLuggageNearA")
-           // if $y.openLuggageNearA >= $n then "PASS luggage: B sees \($y.openLuggageNearA) open case(s) near A"
-              else "FAIL luggage: A opened \($n) case(s), B sees \($y.openLuggageNearA) open near A" end)
+          # Each case A opened must be open on B where A saw it: the cases can stand far apart.
+          (need($y; "luggage"; "openLuggage")
+           // if $x.openedAt == null then "FAIL luggage: A wrote no openedAt (older A build?)"
+              else [$x.openedAt[] | . as $at | select(all($y.openLuggage[]; dist(.; $at) > 0.5))] as $shut
+              | if $shut == [] then "PASS luggage: B sees open each of the \($x.openedAt | length) case(s) A opened, where A opened it"
+                else "FAIL luggage: B sees \($shut | length) of the \($x.openedAt | length) case(s) A opened shut or gone: \($shut | map(map(r2)))" end
+              end)
         end
     elif $x.name == "drop" or $x.name == "throw" then
       (if any(seen($y)[]; (.local | not) and .name == "DropItemRpc") then "PASS \($x.name): B got DropItemRpc from A"
@@ -238,7 +243,9 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
       # B view of the hunger of A (SyncStatusesRPC): it must fall from the checkpoint before.
       (prevcp($y) as $p
        | need($y; "eat"; "hunger")
-         // if $p == null or $p.hunger == null then "FAIL eat: B wrote no hunger before the step (old observer?)"
+         // if $p == null then "FAIL eat: B logged no checkpoint before the step to compare the hunger of A with"
+            elif ($p.remotePresent | not) then "FAIL eat: B saw no remote player at its checkpoint before the step (\($p.name)), so it has no hunger of A from before"
+            elif $p.hunger == null then "FAIL eat: B wrote no hunger before the step (old observer?)"
             elif $p.hunger <= 0.01 then "UNTESTED eat: A\u0027s hunger was <= 0.01 before eating"
             elif $y.hunger < $p.hunger then "PASS eat: the hunger of A on B fell \($p.hunger | r2) -> \($y.hunger | r2)"
             else "FAIL eat: the hunger of A on B did not fall (\($p.hunger | r2) -> \($y.hunger | r2))" end)
@@ -444,7 +451,8 @@ if [[ -s "$DONE" ]]; then
         (if .reason == "script done" then "PASS A finished its script" else "FAIL A stopped early: \(.reason)" end),
         (if .vr then "PASS A ran in VR" else "FAIL A ran without VR: every VR step skipped" end),
         (if .fail == 0 then empty else "FAIL A logged \(.fail) failed step(s) (see a-mptest.log)" end),
-        "INFO A ended: \(.reason); \(.pass) pass, \(.fail) fail, \(.skip) skip, vr=\(.vr)"' "$DONE"
+        "INFO A ended: \(.reason); \(.pass) pass, \(.fail) fail, \(.skip) skip, vr=\(.vr)"' "$DONE" \
+        || echo "FAIL a-done.json: jq could not read it (cut short?)"
 else
     echo "FAIL a-done.json missing: the VR side did not finish"
 fi

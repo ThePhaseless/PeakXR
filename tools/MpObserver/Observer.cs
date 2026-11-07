@@ -405,7 +405,7 @@ internal sealed partial class Observer : MonoBehaviour
         }
         j.Bool("localFell", localFell)
             .Bool("localPalJumped", localPalJumped)
-            .Num("openLuggageNearA", OpenLuggageNear(remote));
+            .Raw("openLuggage", OpenLuggage());
         localFell = localPalJumped = false;
         j.Raw("rpcs", "[" + string.Join(",", rpcsSince) + "]");
         rpcsSince.Clear();
@@ -422,17 +422,16 @@ internal sealed partial class Observer : MonoBehaviour
         );
     }
 
-    /// <summary>Open cases within 5 m of A. B hosts, and the host drops opened cases from <c>Luggage.ALL_LUGGAGE</c>
-    /// (Luggage.cs:92, :112), so every Luggage is counted by its state (Luggage.cs:37). Once per checkpoint.</summary>
-    static int OpenLuggageNear(Character a)
+    /// <summary>Where every open case stands, for mp-check to find each one A opened. B hosts, and the host drops
+    /// opened cases from <c>Luggage.ALL_LUGGAGE</c> (Luggage.cs:92, :112), so every Luggage is read by its state
+    /// (Luggage.cs:37). Once per checkpoint.</summary>
+    static string OpenLuggage()
     {
-        if (a == null)
-            return 0;
-        int n = 0;
+        var sb = new StringBuilder("[");
         foreach (var lug in FindObjectsByType<Luggage>(FindObjectsSortMode.None))
-            if (lug.IsOpen && (lug.transform.position - a.Center).sqrMagnitude <= 25f)
-                n++;
-        return n;
+            if (lug.IsOpen)
+                sb.Append(sb.Length > 1 ? "," : "").Append(V(lug.transform.position));
+        return sb.Append(']').ToString();
     }
 
     /// <summary>
@@ -461,7 +460,7 @@ internal sealed partial class Observer : MonoBehaviour
             yield break;
         shooting = true;
         waitingShots.Remove(wait);
-        shots.Dequeued();
+        // Still queued until its captures are issued (they raise Pending): the quit's drain must not see zero mid-shot.
         try
         {
             var remote = FirstRemote();
@@ -529,6 +528,7 @@ internal sealed partial class Observer : MonoBehaviour
         finally
         {
             shooting = false;
+            shots.Dequeued();
         }
     }
 
@@ -901,13 +901,10 @@ internal sealed partial class Observer : MonoBehaviour
             foreach (var (index, step, tag, request) in waitingShots)
             {
                 shots.Dequeued();
-                var meta = ShotWriter
-                    .Meta(index, step, tag, "peer")
-                    .Str("file", null)
-                    .Str("error", "not taken before quit");
+                var meta = ShotWriter.Meta(index, step, tag, "peer");
                 if (request >= 0)
                     meta.Num("request", request);
-                shots.AppendLine(index, meta);
+                shots.AppendError(index, meta, "not taken before quit");
             }
             waitingShots.Clear();
             shotsClosed = true;
