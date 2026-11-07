@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 # Compare the two-client multiplayer test logs (docs/testing.md, "Two-client multiplayer test") and print one
-# PASS/FAIL/SKIP line per check. Exit status 1 when any check fails.
+# PASS/FAIL/SKIP/UNTESTED/N/A/INFO line per check.
 #   tools/mp-check.sh [--modded-b] [mp-dir]   (default: $HOME/.var/app/com.valvesoftware.Steam/peakxr-mp)
+# Exit status: 0 when everything passed, 1 on any FAIL, 2 with no FAIL but a SKIP or UNTESTED (the run did not test
+# everything). N/A lines (a game-data absence) and INFO lines do not count.
+# UNTESTED: the step ran and passed, but this run never reached what the check is about (A boarded by shortcut, no
+# case opened, B's body never kept the food, A's arms off the tracked pose, A not hungry before eating).
+# EXPECTED (space-separated checkpoint names) replaces the list of checkpoints A must write, for a fixture or a partial
+# run; unset or empty, every checkpoint MpScript writes is expected.
+# NA_OK (space-separated, default "scene-button kick-mode") names checkpoints whose SKIP is a game-data absence and
+# prints N/A instead.
+# Shots: B must shoot every checkpoint it answered and every shot request A wrote (b-shots.jsonl); a peer shot taken
+# more than 0.5 s after A asked is marked weak: it may show a later moment than the one A meant.
 # Tolerances: POS_TOL (m, default 1.0) for the player's position, LAND_TOL (m, default 1.5) for dropped/thrown items
 # and the ping point, LAG_TOL (s, default 1.0) for B to receive what A did after the checkpoint, HOLD (s, default 2.0,
 # A's CheckpointHold) for how late B may answer a checkpoint while A still stands still.
@@ -30,6 +40,10 @@ A="$DIR/a-checkpoints.jsonl"
 B="$DIR/b-observer.jsonl"
 SUM="$DIR/b-summary.json"
 DONE="$DIR/a-done.json"
+REQ="$DIR/a-requests.jsonl"
+BSHOTS="$DIR/b-shots.jsonl"
+EXPECTED="${EXPECTED:-}"
+NA_OK="${NA_OK:-scene-button kick-mode}"
 
 for f in "$A" "$B" "$SUM"; do
     [[ -s "$f" ]] || { echo "FAIL missing $f"; exit 1; }
@@ -43,7 +57,11 @@ checks() {
 jq -nr --slurpfile a "$A" --slurpfile b "$B" --slurpfile s "$SUM" \
     --argjson pos "$POS_TOL" --argjson land "$LAND_TOL" --argjson lag "$LAG_TOL" --argjson hold "$HOLD" \
     --argjson modded "$MODDED" --argjson handTol "$HAND_TOL" --argjson glanceLean "$GLANCE_LEAN" --argjson rateMin "$RATE_MIN" --argjson rateMax "$RATE_MAX" \
-    --slurpfile done <(if [[ -s "$DONE" ]]; then cat "$DONE"; else echo '{}'; fi) '
+    --slurpfile done <(if [[ -s "$DONE" ]]; then cat "$DONE"; else echo '{}'; fi) \
+    --slurpfile req <(if [[ -s "$REQ" ]]; then cat "$REQ"; fi) \
+    --slurpfile bshots <(if [[ -s "$BSHOTS" ]]; then cat "$BSHOTS"; fi) \
+    --argjson haveBShots "$([[ -e "$BSHOTS" ]] && echo true || echo false)" \
+    --arg expectedEnv "$EXPECTED" --arg naOk "$NA_OK" '
 def dist($p; $q): [range(0; 3) | ($p[.] - $q[.]) * ($p[.] - $q[.])] | add | sqrt;
 def flat($p; $q): [0, 2 | ($p[.] - $q[.]) * ($p[.] - $q[.])] | add | sqrt;
 def r2: . * 100 | round / 100;
@@ -97,7 +115,7 @@ def moddedb:
      else "FAIL B received only \($ps.received) of the \($sent) pose packets A sent" end),
     ([$a[] | select(.status == "pass" and (.name as $n | handcps | index($n)))
       | . as $x | $bcp[$x.name] as $y
-      | if $x.poseL == null or $x.poseR == null then "SKIP \($x.name) hands: the arms of A were off the tracked pose"
+      | if $x.poseL == null or $x.poseR == null then "UNTESTED \($x.name) hands: the arms of A were off the tracked pose"
         elif $y == null then "FAIL \($x.name) hands: B logged no checkpoint"
         elif ($y.vrDriven | not) then "FAIL \($x.name) hands: B did not drive the avatar of A from its pose"
         elif $y.boneL == null or $y.boneR == null then "FAIL \($x.name) hands: B logged no hand bones of A"
@@ -121,11 +139,15 @@ def moddedb:
      else "INFO PeakXR warned \($px.warnings) time(s) on B: \($px.firstWarnings | map(.e) | join(" | "))" end)
     end;
 # Every checkpoint MpScript writes (SelfTestRunner.MpTest.cs); one A never wrote means its script stopped early.
-def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regroup", "ping", "ping-seen", "vr.306-glance-peer", "luggage", "grab",
+# EXPECTED replaces the list (a fixture, a partial run).
+def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "walk-to-host", "emote", "scene-button", "board", "regroup", "ping", "ping-seen", "vr.306-glance-peer", "luggage", "grab",
   "drop", "pickup", "throw", "eat", "holster", "climb", "two-hand", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.424-reach-out-far",
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
-  "save-untouched"];
+  "save-untouched"] end;
+def naok: $naOk | split(" ") | map(select(. != ""));
+# A field this observer writes, or a FAIL naming it for an older observer.
+def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrote no \($field) (old observer?)" else empty end;
 ($b | map(select(.type == "checkpoint")) | sort_by(.t)) as $bcps
 | ($bcps | map({key: .name, value: .}) | from_entries) as $bcp
 | ($b | map(select(.type == "rpc") | .rpc)) as $rpcs
@@ -175,7 +197,7 @@ def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regrou
          else "FAIL ping-seen: own marker \($pr.marker), renderer on \($pr.rendererOn)" end)
     elif $x.name == "vr.306-glance-peer" then
       # A glances with its body left behind; its copy here faces the look (src/PeakXR/Sandbox/SelfTestRunner.MpTest.cs).
-      if ($modded | not) then "INFO vr.306-glance-peer: an unmodded B has no lean on A to read"
+      if ($modded | not) then "N/A vr.306-glance-peer: an unmodded B has no lean on A to read"
       else [$x.glances[]? as $w | $b[] | select(.type == "lean" and .t >= $w[0] and .t <= $w[1]) | .deg] as $deg
         | if $deg == [] then "FAIL vr.306-glance-peer: B logged no bend of A during the glances"
           elif ($deg | max) <= $glanceLean then "PASS vr.306-glance-peer: A on B bent at most \($deg | max | r2) deg over \($deg | length) samples while A glanced (limit \($glanceLean))"
@@ -184,13 +206,18 @@ def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regrou
     elif $x.name == "board" then
       (if $y.scene != null and $y.scene != "Airport" and $y.scene == $x.scene then "PASS board: B is on \($y.scene) too"
        else "FAIL board: A on \($x.scene), B on \($y.scene)" end),
-      (if ($x.note // "") | test("shortcut") then "INFO board: A did not board by hand: \($x.note)" else empty end)
+      (if ($x.note // "") | test("shortcut") then "UNTESTED board: A did not board by hand: \($x.note)" else empty end)
     elif $x.name == "luggage" then
       ((($x.note // "") | capture("opened (?<n>[0-9]+)") | .n | tonumber) // 0) as $n
       | ([seen($y)[] | select(.name == "OpenLuggageRPC")] | length) as $got
-      | if $n == 0 then "INFO luggage: A opened no case (enough items already lay around)"
-        elif $got >= $n then "PASS luggage: B saw \($got) OpenLuggageRPC for \($n) case(s) A opened"
-        else "FAIL luggage: A opened \($n) case(s), B saw \($got) OpenLuggageRPC" end
+      | if $n == 0 then "UNTESTED luggage: A opened no case (enough items already lay around)"
+        else
+          (if $got >= $n then "PASS luggage: B saw \($got) OpenLuggageRPC for \($n) case(s) A opened"
+           else "FAIL luggage: A opened \($n) case(s), B saw \($got) OpenLuggageRPC" end),
+          (need($y; "luggage"; "openLuggageNearA")
+           // if $y.openLuggageNearA >= $n then "PASS luggage: B sees \($y.openLuggageNearA) open case(s) near A"
+              else "FAIL luggage: A opened \($n) case(s), B sees \($y.openLuggageNearA) open near A" end)
+        end
     elif $x.name == "drop" or $x.name == "throw" then
       (if any(seen($y)[]; (.local | not) and .name == "DropItemRpc") then "PASS \($x.name): B got DropItemRpc from A"
        else "FAIL \($x.name): B got no DropItemRpc from A" end),
@@ -207,7 +234,14 @@ def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regrou
          | "\(if $fl >= 1.5 and $off <= 35 then "PASS" else "FAIL" end) throw: landed \($fl | r2) m out, \($off | round) deg off the line to B" end)
     elif $x.name == "eat" then
       (if any(seen($y)[]; (.local | not) and .name == "Consume") then "PASS eat: B saw A consume it"
-       else "FAIL eat: B got no Consume from A" end)
+       else "FAIL eat: B got no Consume from A" end),
+      # B view of the hunger of A (SyncStatusesRPC): it must fall from the checkpoint before.
+      (prevcp($y) as $p
+       | need($y; "eat"; "hunger")
+         // if $p == null or $p.hunger == null then "FAIL eat: B wrote no hunger before the step (old observer?)"
+            elif $p.hunger <= 0.01 then "UNTESTED eat: A\u0027s hunger was <= 0.01 before eating"
+            elif $y.hunger < $p.hunger then "PASS eat: the hunger of A on B fell \($p.hunger | r2) -> \($y.hunger | r2)"
+            else "FAIL eat: the hunger of A on B did not fall (\($p.hunger | r2) -> \($y.hunger | r2))" end)
     elif $x.name == "holster" then
       [seen($y)[] | from_a | select(.name == "EquipSlotRpc")] as $eq
       | ([$eq[] | select(.args[0] == -1) | .t] | min) as $stow
@@ -215,15 +249,23 @@ def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regrou
         else "FAIL holster: B did not see a stow then a draw (EquipSlotRpc \([$eq[] | .args[0]]))" end
     elif $x.name == "climb" then
       (if any(seen($y)[]; (.local | not) and .name == "StartClimbRpc") then "PASS climb: B got StartClimbRpc from A"
-       else "FAIL climb: B got no StartClimbRpc from A" end)
+       else "FAIL climb: B got no StartClimbRpc from A" end),
+      (prevT($y) as $p
+       | if any($samples[]; .t > $p and .t <= $y.t + $lag and .climbing == true) then "PASS climb: B sampled A climbing"
+         else "FAIL climb: no B sample shows A climbing in the step" end)
       ,(if ($x.note // "") | test("passed over") then "INFO climb: \($x.note)" else empty end)
     elif $x.name == "feed" or $x.name == "feed-held-ahead" then
       (if any(seen($y)[]; .local and .name == "GetFedItemRPC")
           and any(seen($y)[]; (.local | not) and .name == "SendFeedDataRPC")
        then "PASS \($x.name): B was fed by A (SendFeedDataRPC, GetFedItemRPC on B)"
        else "FAIL \($x.name): B missed SendFeedDataRPC from A or GetFedItemRPC on itself" end),
+      (prevcp($y) as $p
+       | if $y.localLastConsumed == null or $y.localHunger == null then "FAIL \($x.name): B wrote no localLastConsumed or localHunger (old observer?)"
+         elif $p != null and ($y.localLastConsumed != $p.localLastConsumed or $y.localHunger < $p.localHunger)
+         then "PASS \($x.name): B shows the feed itself (last consumed \($p.localLastConsumed | r2) -> \($y.localLastConsumed | r2), hunger \($p.localHunger | r2) -> \($y.localHunger | r2))"
+         else "FAIL \($x.name): the own last consumed and hunger of B did not change" end),
       (if $x.name == "feed-held-ahead" and (($x.note // "") | test("kept by the host.s body 0\\.0 s"))
-       then "INFO feed-held-ahead: the body of B never kept the food, so this run did not test the body keep: \($x.note)"
+       then "UNTESTED feed-held-ahead: the body of B never kept the food, so this run did not test the body keep: \($x.note)"
        else empty end)
     elif $x.name == "feed-fetch-front" then
       # seen, not after: the window after this checkpoint holds feed-held-ahead, a real feed of the same food.
@@ -281,7 +323,9 @@ def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regrou
        else "FAIL vr.434-point-friend-pack: B got no RPCAddItemToCharacterBackpack from the trigger-opened wheel of A" end)
     elif $x.name == "kick-mode" then
       (if any(seen($y)[]; .name == "RPCA_Fall" and .local) then "PASS kick-mode: the shove knocked B down"
-       else "FAIL kick-mode: B logged no RPCA_Fall from the shove" end)
+       else "FAIL kick-mode: B logged no RPCA_Fall from the shove" end),
+      (need($y; "kick-mode"; "localFell")
+       // if $y.localFell then "PASS kick-mode: the own character of B fell" else "FAIL kick-mode: the own character of B never fell" end)
     elif $x.name == "carry" then
       ([seen($y)[] | from_a | select(.name == "RPCA_StartCarry") | .t] | min) as $lift
       | ([seen($y)[] | from_a | select(.name == "RPCA_Drop") | .t] | max) as $down
@@ -291,10 +335,16 @@ def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regrou
         elif any(seen($y)[]; .local and .name == "RPCA_UnPassOut" and .t >= $lift and .t <= $down)
         then "FAIL carry: B woke (RPCA_UnPassOut) while carried"
         elif $down - $lift < 1.5 then "FAIL carry: A put B down \(($down - $lift) | r2) s after lifting"
-        else "PASS carry: B saw A lift it and put it down \(($down - $lift) | r2) s later" end
+        else "PASS carry: B saw A lift it and put it down \(($down - $lift) | r2) s later" end,
+      # The copy of A on B carries B between the lift and the put-down.
+      (if $lift == null or $down == null then empty
+       elif any($samples[]; .t >= $lift and .t <= $down and .carrying == true) then "PASS carry: B sampled A carrying"
+       else "FAIL carry: no B sample shows A carrying between the lift and the put-down" end)
     elif $x.name == "pal-jump" then
       (if any(seen($y)[]; .name == "JumpRpc" and .local and .args[0] == true) then "PASS pal-jump: B was boosted (JumpRpc isPalJump)"
-       else "FAIL pal-jump: B logged no pal-jump JumpRpc" end)
+       else "FAIL pal-jump: B logged no pal-jump JumpRpc" end),
+      (need($y; "pal-jump"; "localPalJumped")
+       // if $y.localPalJumped then "PASS pal-jump: the own character of B was pal-jumped" else "FAIL pal-jump: the own character of B was never pal-jumped" end)
     elif $x.name == "campfire-far" then
       (if any(after($y)[]; .name == "Light_Rpc") then "FAIL campfire-far: B saw Light_Rpc with the host away"
        else "PASS campfire-far: the fire stayed unlit on B" end)
@@ -316,7 +366,8 @@ def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regrou
      | if $missing == [] then "PASS A wrote every checkpoint"
        else "FAIL A wrote no checkpoint for: \($missing | join(", "))" end),
     ($a[] | . as $x | $bcp[$x.name] as $y |
-      if $x.status == "skip" then "SKIP \($x.name): \($x.note)"
+      if $x.status == "skip" and (naok | index($x.name)) then "N/A \($x.name): \($x.note)"
+      elif $x.status == "skip" then "SKIP \($x.name): \($x.note)"
       elif $x.status != "pass" then "FAIL \($x.name): A step failed: \($x.note)"
       elif $y == null then "FAIL \($x.name): B logged no checkpoint"
       elif ($y.remotePresent | not) then "FAIL \($x.name): B saw no remote player"
@@ -350,6 +401,22 @@ def expected: ["join", "walk-to-host", "emote", "scene-button", "board", "regrou
          ($stray | map(select(.step == "vr.422-reach-out-idle") | .emote) as $reach
           | if $reach == [] then empty else "FAIL vr.422-reach-out-idle: the reach played \($reach | join(", ")) for every peer" end)
        end),
+    # The pictures B took: one of every checkpoint it answered, one for every shot request A wrote in this run.
+    (if ($haveBShots | not) then "FAIL no b-shots.jsonl (old observer?)"
+     else
+       ([$bcps[] | .name as $n
+         | if any($bshots[]; .step == $n and .tag == "checkpoint" and .view == "peer" and .error == null) then empty
+           else $n end]) as $unshot
+       | (if $unshot == [] then "PASS B shot every checkpoint it answered (\($bcps | length))"
+          else "FAIL B has no peer shot of: \($unshot | join(", "))" end),
+       ((([$b[] | select(.type == "lobby") | .t] | first) // 0) as $lobbyT
+        | $req[] | select(.do == "shot" and .t >= $lobbyT) | . as $r
+        | ([$bshots[] | select(.request == $r.id and .view == "peer")] | first) as $l
+        | if $l == null then "FAIL shot request \($r.id) (\($r.step)/\($r.tag)): B wrote no shot"
+          elif $l.error != null then "FAIL shot request \($r.id) (\($r.step)/\($r.tag)): \($l.error)"
+          elif ($l.lag // 0) > 0.5 then "PASS shot request \($r.id) (\($r.step)/\($r.tag)): \($l.file), weak: lag \($l.lag | r2) s"
+          else "PASS shot request \($r.id) (\($r.step)/\($r.tag)): \($l.file), lag \($l.lag // 0 | r2) s" end)
+     end),
     ([$a[] | select(.status == "skip") | .name] as $sk
      | if $sk == [] then empty else "INFO \($sk | length) of \($a | length) checkpoints skipped: \($sk | join(", "))" end),
     (if $sum.saveSame == null then "FAIL B logged no quicksave fingerprints (observer without the progress guard?)"
@@ -385,4 +452,8 @@ fi
 
 out="$(checks)"
 echo "$out"
-! grep -q '^FAIL' <<<"$out"
+if grep -q '^FAIL' <<<"$out"; then
+    exit 1
+elif grep -qE '^(SKIP|UNTESTED) ' <<<"$out"; then
+    exit 2
+fi
