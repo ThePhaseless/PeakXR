@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -9,7 +10,9 @@ namespace PeakXR.Core;
 /// step keeps its outcome, duration and the first log line it caused; the plugin writes <see cref="Line"/>
 /// per step to a file the orchestrator reads afterwards. A logged exception fails the step; a logged error
 /// is only reported, because the game logs harmless errors. PeakXR's own errors (<see cref="ModError"/>) fail the
-/// step like an exception, its warnings show in the step line, and both are counted when no step runs.
+/// step like an exception, its warnings show in the step line. Whatever is logged while no step runs (a step's end
+/// shots, the housekeeping between steps) fails nothing but is counted, named by the step it followed
+/// (<see cref="SummaryModLine"/>), so no error goes unseen.
 /// </summary>
 public sealed class SelfTestReport
 {
@@ -38,7 +41,7 @@ public sealed class SelfTestReport
 
     public int Failed { get; private set; }
 
-    /// <summary>Exceptions logged while a step ran whose stack has no PeakXR frame beyond the harness.</summary>
+    /// <summary>Exceptions logged, in a step or between steps, whose stack has no PeakXR frame beyond the harness.</summary>
     public int VanillaExceptions { get; private set; }
 
     /// <summary>PeakXR warnings logged while a step ran.</summary>
@@ -49,7 +52,23 @@ public sealed class SelfTestReport
 
     public int StrayModWarnings { get; private set; }
 
+    /// <summary>Exceptions that are not vanilla, and logged errors, between steps: counted like
+    /// <see cref="StrayModErrors"/>.</summary>
+    public int StrayExceptions { get; private set; }
+
+    public int StrayErrors { get; private set; }
+
+    string firstStrayModError;
+    string firstStrayException;
     string firstStrayError;
+
+    static readonly string[] HarnessPrefixes =
+    {
+        "[selftest",
+        "[mptest",
+        "[sandbox",
+        "[progress-guard]",
+    };
 
     /// <summary>The running step's id, or null between steps.</summary>
     public string CurrentId => current?.Id;
@@ -89,20 +108,55 @@ public sealed class SelfTestReport
 
     /// <summary>
     /// Attribute a logged exception to the running step; it fails the step, unless its
-    /// <paramref name="stackTrace"/> shows it came from the game (see <see cref="IsVanilla"/>).
+    /// <paramref name="stackTrace"/> shows it came from the game (see <see cref="IsVanilla"/>). Between steps it is
+    /// counted (<see cref="StrayExceptions"/>).
     /// </summary>
     public void Exception(string message, string stackTrace = null)
     {
-        if (current == null)
-            return;
         if (IsVanilla(stackTrace))
         {
             VanillaExceptions++;
-            current.Vanilla ??= FirstLine(message);
+            if (current != null)
+                current.Vanilla ??= FirstLine(message);
+            return;
+        }
+        if (current == null)
+        {
+            StrayExceptions++;
+            firstStrayException ??= Stray(message);
             return;
         }
         current.SawException = true;
         Keep(message);
+    }
+
+    /// <summary>
+    /// Whether a BepInEx line is one of PeakXR's own that a step answers for (<see cref="ModError"/>,
+    /// <see cref="ModWarning"/>): sources <c>PeakXR</c> and <c>PeakXR.*</c>, not the preloader. Left out: the
+    /// harness's own lines, since a step that fails already says why; DebugLog's <c>[debug] uncaught exception</c>
+    /// copies of Unity exceptions, which <see cref="Exception"/> already judged with the vanilla rule; and
+    /// <c>[xr.bootstrap]</c> errors, which only happen while VR starts and which vr.00-session judges.
+    /// </summary>
+    public static bool IsModLine(string source, string text, bool error)
+    {
+        if (
+            source == null
+            || string.IsNullOrEmpty(text)
+            || !(
+                source == "PeakXR"
+                || (
+                    source.StartsWith("PeakXR.", StringComparison.Ordinal)
+                    && source != "PeakXR.Preloader"
+                )
+            )
+            || text.StartsWith("[debug] uncaught exception", StringComparison.Ordinal)
+            || (error && text.StartsWith("[xr.bootstrap]", StringComparison.Ordinal))
+        )
+            return false;
+        foreach (var prefix in HarnessPrefixes)
+            if (text.StartsWith(prefix, StringComparison.Ordinal))
+                return false;
+        return true;
     }
 
     /// <summary>
@@ -144,11 +198,17 @@ public sealed class SelfTestReport
         if (current == null)
         {
             StrayModErrors++;
-            firstStrayError ??= FirstLine(message);
+            firstStrayModError ??= Stray(message);
             return;
         }
         current.ModError ??= FirstLine(message);
     }
+
+    /// <summary><c>after &lt;step&gt;: &lt;first line&gt;</c>, the step a between-steps line followed.</summary>
+    string Stray(string message) =>
+        (steps.Count > 0 ? "after " + steps[steps.Count - 1].Id : "before any step")
+        + ": "
+        + FirstLine(message);
 
     /// <summary>A PeakXR warning: shown in the running step's line as <c>warn: N (first)</c>; never fails.</summary>
     public void ModWarning(string message)
@@ -163,22 +223,33 @@ public sealed class SelfTestReport
         current.FirstWarning ??= FirstLine(message);
     }
 
-    /// <summary><c>mod-warnings: N, mod-errors-between-steps: M (first)</c> for the summary.</summary>
+    /// <summary><c>mod-warnings: N, mod-errors-between-steps: M (after step: first), exceptions-between-steps: ...,
+    /// errors-between-steps: ...</c> for the summary.</summary>
     public string SummaryModLine() =>
         "mod-warnings: "
         + (ModWarnings + StrayModWarnings).ToString(CultureInfo.InvariantCulture)
-        + ", mod-errors-between-steps: "
-        + StrayModErrors.ToString(CultureInfo.InvariantCulture)
-        + (firstStrayError != null ? " (" + firstStrayError + ")" : "");
+        + Count(", mod-errors-between-steps: ", StrayModErrors, firstStrayModError)
+        + Count(", exceptions-between-steps: ", StrayExceptions, firstStrayException)
+        + Count(", errors-between-steps: ", StrayErrors, firstStrayError);
+
+    static string Count(string label, int n, string first) =>
+        label
+        + n.ToString(CultureInfo.InvariantCulture)
+        + (first != null ? " (" + first + ")" : "");
 
     static string WithModError(StepResult s, string note) =>
         "PeakXR error: " + s.ModError + (string.IsNullOrEmpty(note) ? "" : "; " + note);
 
-    /// <summary>Attribute a logged error to the running step; reported only.</summary>
+    /// <summary>Attribute a logged error to the running step; reported only. Between steps it is counted.</summary>
     public void Error(string message)
     {
         if (current != null)
+        {
             Keep(message);
+            return;
+        }
+        StrayErrors++;
+        firstStrayError ??= Stray(message);
     }
 
     void Keep(string message)

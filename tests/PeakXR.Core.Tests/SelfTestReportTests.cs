@@ -40,16 +40,88 @@ public class SelfTestReportTests
     }
 
     [Fact]
-    public void LogOutsideAStep_IsIgnored()
+    public void LogOutsideAStep_ChangesNoStepButCountsBetweenSteps()
     {
         var r = new SelfTestReport();
         r.Exception("before");
         r.Begin("a", 0f);
         r.End(false, 0f, "timeout");
-        r.Exception("after");
+        r.Exception("after\n  at PeakXR.Sandbox.ShotWriter.OnReadback ()");
 
         Assert.Equal("a FAIL 0.00s timeout", r.Line(0));
         Assert.Equal(1, r.Failed);
+        Assert.Equal(2, r.StrayExceptions);
+    }
+
+    [Fact]
+    public void ErrorsBetweenSteps_AreNamedByTheStepTheyFollowed()
+    {
+        // An end shot runs after its step's verdict: what it logs must still show up.
+        var r = new SelfTestReport();
+        r.Begin("vr.12", 0f);
+        r.End(true, 1f, null);
+        r.Exception(
+            "NullReferenceException: shot\n  at X",
+            "PeakXR.Sandbox.ShotWriter.OnReadback ()"
+        );
+        r.Error("Missing sound\nmore");
+        r.Error("second");
+        r.ModError("PeakXR error\nstack");
+
+        Assert.Equal("vr.12 PASS 1.00s", r.Line(0));
+        Assert.Equal(1, r.StrayExceptions);
+        Assert.Equal(2, r.StrayErrors);
+        Assert.Equal(
+            "mod-warnings: 0, mod-errors-between-steps: 1 (after vr.12: PeakXR error), "
+                + "exceptions-between-steps: 1 (after vr.12: NullReferenceException: shot), "
+                + "errors-between-steps: 2 (after vr.12: Missing sound)",
+            r.SummaryModLine()
+        );
+    }
+
+    [Fact]
+    public void VanillaExceptionBetweenSteps_CountsAsVanilla()
+    {
+        var r = new SelfTestReport();
+        r.Exception("ArgumentNullException", "Peak.ItemOptimizer:OnDisable()");
+
+        Assert.Equal(1, r.VanillaExceptions);
+        Assert.Equal(0, r.StrayExceptions);
+    }
+
+    [Theory]
+    [InlineData("PeakXR", "[rig.camera] lost the head camera", true, true)]
+    [InlineData("PeakXR.Perf", "slow frame", false, true)]
+    [InlineData("PeakXR.Preloader", "patch failed", true, false)]
+    [InlineData("BepInEx", "boom", true, false)]
+    [InlineData(null, "boom", true, false)]
+    [InlineData("PeakXR", "", true, false)]
+    [InlineData("PeakXR", "[selftest] vr.10 threw", true, false)]
+    [InlineData("PeakXR", "[mptest] ask timed out", false, false)]
+    [InlineData("PeakXR", "[sandbox.room] left out", false, false)]
+    [InlineData("PeakXR", "[progress-guard] blocked", false, false)]
+    [InlineData(
+        "PeakXR",
+        "[debug] uncaught exception: NullReferenceException\n  at PeakXR.X",
+        true,
+        false
+    )]
+    [InlineData(
+        "PeakXR",
+        "[debug] uncaught exception seen 10 times: NullReferenceException",
+        true,
+        false
+    )]
+    [InlineData("PeakXR", "[xr.bootstrap] No XR runtime started; VR stays off", true, false)]
+    [InlineData("PeakXR", "[xr.bootstrap] Crash guard closed without a frame shown", false, true)]
+    public void IsModLine_KeepsPeakXRsOwnLinesOnly(
+        string source,
+        string text,
+        bool error,
+        bool kept
+    )
+    {
+        Assert.Equal(kept, SelfTestReport.IsModLine(source, text, error));
     }
 
     [Fact]
@@ -254,14 +326,18 @@ public class SelfTestReportTests
         Assert.Equal("a PASS 1.00s", r.Line(0));
         Assert.Equal(2, r.StrayModErrors);
         Assert.Equal(1, r.StrayModWarnings);
-        Assert.Equal("mod-warnings: 1, mod-errors-between-steps: 2 (before)", r.SummaryModLine());
+        Assert.Equal(
+            "mod-warnings: 1, mod-errors-between-steps: 2 (before any step: before), "
+                + "exceptions-between-steps: 0, errors-between-steps: 0",
+            r.SummaryModLine()
+        );
     }
 
     [Fact]
     public void SummaryModLine_WithNothingStray_HasNoFirstLine()
     {
         Assert.Equal(
-            "mod-warnings: 0, mod-errors-between-steps: 0",
+            "mod-warnings: 0, mod-errors-between-steps: 0, exceptions-between-steps: 0, errors-between-steps: 0",
             new SelfTestReport().SummaryModLine()
         );
     }

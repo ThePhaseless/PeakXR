@@ -1115,7 +1115,6 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         failNote = null;
         stepSkip = null;
         recordOnly.Clear();
-        allowedModErrors.Clear();
         stepExtras.Clear();
         // PeakXR lines logged since the last step belong to none.
         DrainModLog();
@@ -1159,10 +1158,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     /// <summary>What a step proved only from PeakXR's own records (<see cref="RecordOnly"/>).</summary>
     readonly List<string> recordOnly = new();
 
-    /// <summary>Fragments of PeakXR errors the running step provokes on purpose (<see cref="AllowModError"/>).</summary>
-    readonly List<string> allowedModErrors = new();
-
-    /// <summary>Notes the step itself did not write (shot problems, allowed errors), appended to its note.</summary>
+    /// <summary>Notes the step itself did not write (shot problems, pixel proofs), appended to its note.</summary>
     readonly List<string> stepExtras = new();
 
     /// <summary>
@@ -1174,11 +1170,6 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (!recordOnly.Contains(what))
             recordOnly.Add(what);
     }
-
-    /// <summary>A PeakXR error containing <paramref name="fragment"/> becomes a note for the running step only, for a
-    /// step that provokes one on purpose. No step does yet: the errors PeakXR logs outside the harness are startup,
-    /// guard and bug-report failures, all of which a step should fail on.</summary>
-    internal void AllowModError(string fragment) => allowedModErrors.Add(fragment);
 
     string WithExtras(string note)
     {
@@ -1204,67 +1195,32 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     {
         while (modLog.Lines.TryDequeue(out var e))
         {
-            bool error = (e.Level & (LogLevel.Error | LogLevel.Fatal)) != 0;
-            if (!error)
-            {
-                report.ModWarning(e.Text);
-                continue;
-            }
-            if (report.CurrentId != null && IsAllowed(e.Text))
-                stepExtras.Add("allowed PeakXR error: " + FirstLine(e.Text));
-            else
+            if ((e.Level & (LogLevel.Error | LogLevel.Fatal)) != 0)
                 report.ModError(e.Text);
+            else
+                report.ModWarning(e.Text);
         }
     }
 
-    bool IsAllowed(string text)
-    {
-        foreach (var fragment in allowedModErrors)
-            if (text.Contains(fragment, StringComparison.Ordinal))
-                return true;
-        return false;
-    }
-
     /// <summary>
-    /// PeakXR's own warnings and errors (sources <c>PeakXR</c> and <c>PeakXR.*</c>, not the preloader), queued for
-    /// <see cref="DrainModLog"/>: BepInEx calls listeners on whatever thread logs. The harness's own lines are left
-    /// out, since a step that fails already says why.
+    /// PeakXR's own warnings and errors (<see cref="SelfTestReport.IsModLine"/>), queued for <see cref="DrainModLog"/>:
+    /// BepInEx calls listeners on whatever thread logs. Left out: the harness's own lines, DebugLog's
+    /// <c>[debug] uncaught exception</c> copies (<see cref="OnLog"/> already gave each exception to
+    /// <c>report.Exception</c>, which excuses a vanilla one and fails the rest) and the <c>[xr.bootstrap]</c> start
+    /// errors, which vr.00-session judges and notes (<see cref="Session"/>).
     /// </summary>
     sealed class ModLogTap : ILogListener
     {
-        static readonly string[] HarnessPrefixes =
-        {
-            "[selftest",
-            "[mptest",
-            "[sandbox",
-            "[progress-guard]",
-        };
-
         public readonly ConcurrentQueue<(LogLevel Level, string Text)> Lines = new();
 
         public void LogEvent(object sender, LogEventArgs eventArgs)
         {
             if ((eventArgs.Level & (LogLevel.Error | LogLevel.Fatal | LogLevel.Warning)) == 0)
                 return;
-            var source = eventArgs.Source?.SourceName;
-            if (
-                source == null
-                || !(
-                    source == "PeakXR"
-                    || (
-                        source.StartsWith("PeakXR.", StringComparison.Ordinal)
-                        && source != "PeakXR.Preloader"
-                    )
-                )
-            )
-                return;
             var text = eventArgs.Data?.ToString();
-            if (string.IsNullOrEmpty(text))
-                return;
-            foreach (var prefix in HarnessPrefixes)
-                if (text.StartsWith(prefix, StringComparison.Ordinal))
-                    return;
-            Lines.Enqueue((eventArgs.Level, text));
+            bool error = (eventArgs.Level & (LogLevel.Error | LogLevel.Fatal)) != 0;
+            if (SelfTestReport.IsModLine(eventArgs.Source?.SourceName, text, error))
+                Lines.Enqueue((eventArgs.Level, text));
         }
 
         public void Dispose() { }

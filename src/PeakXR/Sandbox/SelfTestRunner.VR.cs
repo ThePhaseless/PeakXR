@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using BepInEx.Logging;
 using PeakXR.Avatar;
 using PeakXR.Comfort;
@@ -83,6 +84,7 @@ internal sealed partial class SelfTestRunner
                 Fail(
                     $"VR not active after 58 s (running {VRSession.Running}); last xr.bootstrap line: "
                         + (bootstrapTail.Last ?? "none")
+                        + bootstrapTail.ErrorNote()
                 );
                 yield break;
             }
@@ -101,7 +103,8 @@ internal sealed partial class SelfTestRunner
             names.Append(names.Length > 0 ? ", '" : "'").Append(d.name).Append('\'');
         stepNote =
             $"{VRSession.Running}, eye texture {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, "
-            + $"stereo mode {XRSettings.stereoRenderingMode}, {xrDevices.Count} device(s): {names}";
+            + $"stereo mode {XRSettings.stereoRenderingMode}, {xrDevices.Count} device(s): {names}"
+            + bootstrapTail.ErrorNote();
     }
 
     /// <summary>vr.01: rig, tracked head, stereo game camera, listener at the head (Rig/RigDriver.cs BindMainCamera).</summary>
@@ -1487,21 +1490,39 @@ internal sealed partial class SelfTestRunner
 
     static string Name(UnityEngine.Object o) => o != null ? o.name : "none";
 
-    /// <summary>Keeps the last <c>[xr.bootstrap]</c> log line, so a VR start failure names the bootstrap's state.
-    /// BepInEx log lines do not reach Unity's <c>Application.logMessageReceived</c>.</summary>
+    /// <summary>Keeps the last <c>[xr.bootstrap]</c> log line, so a VR start failure names the bootstrap's state, and
+    /// counts its errors: those happen only while VR starts, so the step tap leaves them to vr.00-session
+    /// (<see cref="SelfTestReport.IsModLine"/>), which fails once when VR does not start and notes them when a later
+    /// runtime did. BepInEx log lines do not reach Unity's <c>Application.logMessageReceived</c>.</summary>
     sealed class BootstrapTail : ILogListener
     {
         volatile string last;
+        string firstError;
+        int errors;
 
         public string Last => last;
+
+        /// <summary><c>; N [xr.bootstrap] error(s), first: ...</c>, or empty when there were none.</summary>
+        public string ErrorNote()
+        {
+            int n = Volatile.Read(ref errors);
+            return n == 0
+                ? ""
+                : $"; {n} [xr.bootstrap] error(s), first: {Volatile.Read(ref firstError)}";
+        }
 
         public void LogEvent(object sender, LogEventArgs eventArgs)
         {
             if (
-                eventArgs.Data is string text
-                && text.StartsWith("[xr.bootstrap]", StringComparison.Ordinal)
+                eventArgs.Data is not string text
+                || !text.StartsWith("[xr.bootstrap]", StringComparison.Ordinal)
             )
-                last = text;
+                return;
+            last = text;
+            if ((eventArgs.Level & (LogLevel.Error | LogLevel.Fatal)) == 0)
+                return;
+            Interlocked.CompareExchange(ref firstError, text, null);
+            Interlocked.Increment(ref errors);
         }
 
         public void Dispose() { }
