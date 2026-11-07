@@ -108,10 +108,13 @@ internal sealed class UIWorldSettings
     public ConfigEntry<WristSide> WristHand;
 
     /// <summary>The wrist HUD is on the left controller.</summary>
-    public bool WristLeft =>
-        WristHand.Value == WristSide.OffHand
-            ? !VRInput.LeftHanded
-            : WristHand.Value == WristSide.Left;
+    public bool WristLeft => IsLeft(WristHand.Value);
+
+    /// <summary>Whether <paramref name="side"/> is the left wrist: the off hand is the left one for a right-handed
+    /// layout.</summary>
+    public static bool IsLeft(WristSide side) =>
+        side == WristSide.OffHand ? !VRInput.LeftHanded : side == WristSide.Left;
+
     public ConfigEntry<ReticleMode> Reticle;
     public ConfigEntry<PointerHandMode> PointerHand;
     public ConfigEntry<float> ScrollSpeed,
