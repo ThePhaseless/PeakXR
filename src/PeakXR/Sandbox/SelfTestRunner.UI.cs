@@ -25,16 +25,16 @@ internal sealed partial class SelfTestRunner
         // ui.01 reads the name: the label carries nothing else for a plain pickup (TargetPrompt.cs:25-29).
         yield return WithOn(
             "ui.01-target-prompt",
-            20f,
+            26f,
             TargetPromptStep(),
             s?.TargetPrompt,
             s?.TargetNames
         );
-        yield return WithOn("ui.02-button-labels", 20f, ButtonLabelStep(), s?.ButtonLabels);
+        yield return WithOn("ui.02-button-labels", 26f, ButtonLabelStep(), s?.ButtonLabels);
         yield return WithOn("ui.03-world-banner", 25f, BannerStep(), s?.WorldBanners);
-        yield return WithOn("ui.04-rope-gauge", 28f, RopeGaugeStep(), s?.HeldItemGauges);
-        yield return Restoring("ui.05-wrist-hud", 15f, WristHudStep());
-        yield return Restoring("ui.06-top-stamina", 15f, TopStaminaStep());
+        yield return WithOn("ui.04-rope-gauge", 34f, RopeGaugeStep(), s?.HeldItemGauges);
+        yield return Restoring("ui.05-wrist-hud", 21f, WristHudStep());
+        yield return Restoring("ui.06-top-stamina", 21f, TopStaminaStep());
     }
 
     /// <summary>
@@ -76,6 +76,7 @@ internal sealed partial class SelfTestRunner
                     MenuBackplate.FoldPixels + 1f
                 )
             );
+        yield return DrawnOrRecordOnly(RootCanvasOf(root), root, "ui-06-top-stamina-eye");
         yield return ShotAt("ui-06-top-stamina", head.position + toTop);
 
         cfg.StaminaView.Value = UI.World.StaminaView.Both;
@@ -334,6 +335,7 @@ internal sealed partial class SelfTestRunner
                     plateTolerance
                 )
             );
+        yield return DrawnOrRecordOnly(RootCanvasOf(root), root, "ui-05-wrist-hud-eye");
         yield return ShotAt("ui-05-wrist-hud", wrist);
         SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Cold);
         stepNote = F(
@@ -597,6 +599,12 @@ internal sealed partial class SelfTestRunner
             // The Apple sits on the head's ray, so the gaze is the view.
             read = Readable("name", GUIManager.instance.interactNameText, head.forward, fails);
         }
+        var labelRect = label as RectTransform;
+        yield return DrawnOrRecordOnly(
+            RootCanvasOf(labelRect),
+            labelRect,
+            "ui-01-target-prompt-eye"
+        );
         yield return Shot("ui-01-target-prompt");
         Conclude(
             fails,
@@ -641,6 +649,12 @@ internal sealed partial class SelfTestRunner
         yield return null;
         var hand = VRRig.Instance.Hand(LocalHold.ItemInLeftHand);
         float d = Vector3.Distance(prompt.transform.parent.position, hand.position);
+        var labelRect = prompt.transform.parent as RectTransform;
+        yield return DrawnOrRecordOnly(
+            RootCanvasOf(labelRect),
+            labelRect,
+            "ui-02-button-labels-eye"
+        );
         yield return ShotAt("ui-02-button-labels", CentreOf(prompt.transform.parent));
         var fails = new List<string>();
         if (d > 0.2f)
@@ -768,6 +782,8 @@ internal sealed partial class SelfTestRunner
         string where = "";
         string placement =
             sign != null ? HeadCardFault("title card", head, sign, HeroRaise, out where) : null;
+        // The card types out and fades by design, so a pixel proof would read the fade, not the card.
+        RecordOnly("title card placement (fades by design)");
         yield return Shot("ui-03-world-banner");
         var fails = new List<string>();
         string read = "";
@@ -827,6 +843,8 @@ internal sealed partial class SelfTestRunner
                 ? text.transform.TransformPoint(text.textBounds.center)
                 : rope.transform.position;
         float d = Vector3.Distance(drawn, HeldItem().Center());
+        var gauge = box as RectTransform;
+        yield return DrawnOrRecordOnly(RootCanvasOf(gauge), gauge, "ui-04-rope-gauge-eye");
         yield return ShotAt("ui-04-rope-gauge", drawn);
         var fails = new List<string>();
         string read = "";
@@ -948,6 +966,11 @@ internal sealed partial class SelfTestRunner
             if (Mathf.Abs(at15 / Mathf.Max(at1, 1e-4f) - 1.5f) > 0.08f)
                 fails.Add(F($"{what} {at1:0.00} deg at 1 but {at15:0.00} deg at 1.5"));
         }
+        yield return DrawnOrRecordOnly(
+            RootCanvasOf(nameText),
+            nameText.rectTransform,
+            "vr-240-text-scale-eye"
+        );
         yield return ShotAt("vr-240-text-scale", world.Center());
         Conclude(
             fails,
@@ -1032,6 +1055,12 @@ internal sealed partial class SelfTestRunner
             || drawn > PromptOcclusion.DimAlpha + 0.05f
         )
             fails.Add(F($"prompt behind terrain still at {dimmed:0.00} (name {drawn:0.00})"));
+        var labelRect = label as RectTransform;
+        yield return DrawnOrRecordOnly(
+            RootCanvasOf(labelRect),
+            labelRect,
+            "vr-242-prompt-occlusion-eye"
+        );
         yield return ShotAt("vr-242-prompt-occlusion", world.Center());
         Object.Destroy(slab);
         yield return null;
@@ -1097,6 +1126,12 @@ internal sealed partial class SelfTestRunner
             var notes = new List<string>();
             var aim = rig.Aim(left);
             JudgeHandReticle("empty hand", aim.position, aim.forward, fails, notes);
+            var reticle = UI.World.HudSplit.ReticleRoot;
+            yield return DrawnOrRecordOnly(
+                RootCanvasOf(reticle),
+                reticle,
+                "vr-265-hand-reticle-eye"
+            );
             yield return ShotAt("vr-265-hand-reticle", UI.World.HudSplit.ReticlePoint);
 
             yield return GiveAndHold(shooter);

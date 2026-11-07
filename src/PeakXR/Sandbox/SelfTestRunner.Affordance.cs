@@ -26,7 +26,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.65-hints-off", 25f, HintsOffStep());
         yield return VRStep("vr.66-refusal-over-ambient", 10f, RefusalOverAmbientStep());
         yield return HandStep("vr.67-edge-ring", 15f, EdgeRingStep());
-        yield return VRStep("vr.220-first-refusal-label", 20f, FirstRefusalLabelStep());
+        yield return VRStep("vr.220-first-refusal-label", 26f, FirstRefusalLabelStep());
         yield return VRStep("vr.232-deny-retry-haptic", 10f, DenyRetryHapticStep());
         yield return VRStep("vr.233-haptic-detail", 10f, HapticDetailStep());
         yield return VRStep("vr.234-cue-volume", 10f, CueVolumeStep());
@@ -462,6 +462,12 @@ internal sealed partial class SelfTestRunner
                 yield break;
             string first = AffordanceRuntime.LabelText;
             bool marked = FirstRefusalLabel.Seen(AffordanceRuntime.Seen, reason);
+            var shownLabel = AffordanceRuntime.Label;
+            yield return DrawnOrRecordOnly(
+                RootCanvasOf(shownLabel),
+                shownLabel != null ? shownLabel.rectTransform : null,
+                "vr-220-first-label-eye"
+            );
             yield return ShotAt("vr-220-first-label", Affordance.LastPosition);
             if (
                 first == null

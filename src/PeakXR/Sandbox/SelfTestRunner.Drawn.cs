@@ -257,7 +257,16 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         stepExtras.Add($"pixels prove root canvas '{root.name}'");
+        // PanelInEyes appends its shares to stepNote, which the step's own note would overwrite: keep them aside.
+        var before = stepNote;
         yield return PanelInEyes(root, tag);
+        if (stepNote != before && stepNote != null)
+        {
+            stepExtras.Add(
+                string.IsNullOrEmpty(before) ? stepNote : stepNote.Substring(before.Length + 2)
+            );
+            stepNote = before;
+        }
     }
 
     const float ProvableShare = 0.03f;

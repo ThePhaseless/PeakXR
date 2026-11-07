@@ -94,6 +94,8 @@ internal sealed partial class SelfTestRunner
         yield return ButtonAim(left, aim, 0.5f);
         int dots = PingPreview.RayDots;
         bool landing = PingPreview.DotShown && !PingPreview.DotRed;
+        // The dots and landing mark are meshes, not canvas graphics, so no pixel proof: PingPreview's own counts.
+        RecordOnly("ping dots from PingPreview's own state");
         yield return ShotAt("vr-123-ping-dotted", aim);
         Script(left).SecondaryTouch = false;
         yield return ExpectNoCue(left, mark, 0f);
@@ -149,6 +151,7 @@ internal sealed partial class SelfTestRunner
         }
         bool previewed = PingInput.ButtonAiming(out bool fromLeft) && PingPreview.DotShown;
         int dots = PingPreview.RayDots;
+        RecordOnly("ping preview from PingPreview's own state");
         yield return ShotAt("vr-124-button-ping-preview", aim);
         Affordance.ResetGate();
         float mark = CueMark();

@@ -124,6 +124,7 @@ internal sealed partial class SelfTestRunner
     /// head, drawn on top, and goes when the game hides the banner 4 s later.</summary>
     IEnumerator BannerHeadCheck(VRRig rig)
     {
+        RecordOnly("banner card placement (fades by design)");
         var gui = GUIManager.instance;
         if (gui.fogRises == null)
         {
