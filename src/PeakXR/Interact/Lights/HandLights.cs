@@ -89,13 +89,18 @@ internal static class HandLights
             Haptics.Pulse(LocalHold.ItemInLeftHand, 0.4f, 0.08f);
         wasLit = lit;
 
-        UpdateStrike(cfg, lit);
-        // The pull runs in real seconds, so none starts or times out while input is blocked (a solo pause stops
-        // scaled time only).
+        // No strike or pull starts while input is blocked, and the pull, in real seconds, never times out there (a solo
+        // pause stops scaled time only). A strike re-arms once the hand is back out.
         if (active)
+        {
+            UpdateStrike(cfg, lit);
             UpdateCapPull(cfg, lit);
+        }
         else
+        {
+            Strike.Reset();
             Cap.Reset();
+        }
         if (Press.Active)
         {
             bool done = held.lastFinishedCast >= pressStart;
