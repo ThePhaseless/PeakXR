@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
-using PeakXR.Core;
 using PeakXR.Framework;
 
 namespace PeakXR.Interact.Physical;
@@ -108,18 +107,6 @@ internal static class ItemGesturesPatches
 
         private static void Prefix(Item __instance, Character interactor) =>
             ItemGestures.BeforePickup(__instance, interactor);
-    }
-
-    /// <summary>Item.DenyPickupRPC (Item.cs:599-603): the master refused this player's pickup (someone else got it,
-    /// or no slot by the time it arrived, :627, :639); the item reappears where it was.</summary>
-    [HarmonyPatch]
-    internal static class PickupDenied
-    {
-        private static MethodBase TargetMethod() =>
-            GameMember.Method(typeof(Item), "DenyPickupRPC");
-
-        private static void Postfix(Item __instance) =>
-            ItemGestures.PickupRefused(__instance, DenyReason.Occupied);
     }
 
     /// <summary>Action_WarpToRandomPlayer.IncreaseUsesRPC (Action_WarpToRandomPlayer.cs:35-46): RunAction (:13-31)

@@ -1276,13 +1276,20 @@ internal static class PhysicalInteraction
         Haptics.Pulse(left, 0.3f, 0.05f);
     }
 
-    /// <summary>The master refused the pickup (Item.DenyPickupRPC, Item.cs:598-602, the item back in the world): the
-    /// refusal cue at the hand that asked, even if it has opened since.</summary>
+    /// <summary>The master refused the pickup (Item.DenyPickupRPC, Item.cs:599-603, the item back in the world). It is
+    /// sent only when AddItem found no slot (:627, :639), so the cue says pockets full: at the hand that asked, even if
+    /// it has opened since.</summary>
     internal static void PickupDenied(Item item)
     {
-        var hand = pickupHand;
-        if (hand == null || item == null || item != pickupItem || Time.time > pickupUntil)
+        if (item == null)
             return;
+        var hand = pickupHand;
+        if (hand == null || item != pickupItem || Time.time > pickupUntil)
+        {
+            // A button or aimed pickup: the hand nearest the item says it.
+            Physical.ItemGestures.PickupRefused(item, DenyReason.PocketsFull);
+            return;
+        }
         pickupHand = null;
         pickupItem = null;
         hand.Confirmed = true;
