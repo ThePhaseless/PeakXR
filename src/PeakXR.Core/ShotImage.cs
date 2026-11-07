@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace PeakXR.Core;
 
@@ -14,14 +15,16 @@ public static class ShotImage
         Math.Max(1, (Math.Max(width, height) + maxSide - 1) / maxSide);
 
     /// <summary>The mean of each <paramref name="factor"/>-square box; edge pixels past a whole box are dropped.
-    /// Returns <paramref name="rgba"/> itself for a factor of 1.</summary>
+    /// Returns <paramref name="rgba"/> itself for a factor of 1, else <paramref name="into"/> (its length exactly the
+    /// result's) or a new array.</summary>
     public static byte[] Downscale(
         byte[] rgba,
         int width,
         int height,
         int factor,
         out int outWidth,
-        out int outHeight
+        out int outHeight,
+        byte[] into = null
     )
     {
         if (factor <= 1)
@@ -32,7 +35,7 @@ public static class ShotImage
         }
         outWidth = width / factor;
         outHeight = height / factor;
-        var dst = new byte[outWidth * outHeight * 4];
+        var dst = into ?? new byte[outWidth * outHeight * 4];
         int area = factor * factor;
         for (int y = 0; y < outHeight; y++)
         {
@@ -74,6 +77,49 @@ public static class ShotImage
             Buffer.BlockCopy(rgba, top * stride, tmp, 0, stride);
             Buffer.BlockCopy(rgba, bottom * stride, rgba, top * stride, stride);
             Buffer.BlockCopy(tmp, 0, rgba, bottom * stride, stride);
+        }
+    }
+}
+
+/// <summary>
+/// The shots' pixel buffers, used again: a full eye is 10 MB and a run takes about a thousand shots, which as new
+/// arrays each time would churn gigabytes through the game's heap. Keeps the last few returned (a size that stops
+/// coming, such as an old dynamic-resolution crop, drops out). Any thread.
+/// </summary>
+public sealed class ShotBuffers
+{
+    readonly List<byte[]> free = new List<byte[]>();
+    readonly int keep;
+
+    public ShotBuffers(int keep) => this.keep = keep;
+
+    /// <summary>A kept buffer of exactly <paramref name="length"/> bytes, or a new one.</summary>
+    public byte[] Rent(int length)
+    {
+        lock (free)
+        {
+            for (int i = free.Count - 1; i >= 0; i--)
+            {
+                if (free[i].Length != length)
+                    continue;
+                var buffer = free[i];
+                free.RemoveAt(i);
+                return buffer;
+            }
+        }
+        return new byte[length];
+    }
+
+    /// <summary>Gives <paramref name="buffer"/> back (null is ignored); the oldest kept one goes when full.</summary>
+    public void Return(byte[] buffer)
+    {
+        if (buffer == null)
+            return;
+        lock (free)
+        {
+            if (free.Count >= keep)
+                free.RemoveAt(0);
+            free.Add(buffer);
         }
     }
 }

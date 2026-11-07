@@ -379,6 +379,10 @@ internal sealed partial class SelfTestRunner
         public int Pending;
         public string Problem;
 
+        /// <summary>The head camera and render scale at the read, for the saved image's manifest line.</summary>
+        public string Cam;
+        public float RenderScale;
+
         public EyeImages(int passes)
         {
             Pixels = new byte[passes][];
@@ -413,6 +417,8 @@ internal sealed partial class SelfTestRunner
             }
             RenderPipelineManager.endContextRendering -= hook;
             started = true;
+            into.Cam = ShotWriter.Cam(cam);
+            into.RenderScale = RenderDriver.CurrentScale;
             for (int i = 0; i < into.Pixels.Length; i++)
             {
                 int eye = i;
@@ -468,10 +474,17 @@ internal sealed partial class SelfTestRunner
 
     void SaveEye(EyeImages eyes, string shot, int eye = 0)
     {
-        if (eyes.Pixels[eye] == null)
+        var pixels = eyes.Pixels[eye];
+        if (pixels == null)
             return;
+        if (ShotWriter.TopRowFirst)
+        {
+            // Upright like the JPEG shots; a copy, since the steps compare the read as it came back.
+            pixels = (byte[])pixels.Clone();
+            ShotImage.FlipRows(pixels, eyes.Width, eyes.Height);
+        }
         var png = ImageConversion.EncodeArrayToPNG(
-            eyes.Pixels[eye],
+            pixels,
             GraphicsFormat.R8G8B8A8_UNorm,
             (uint)eyes.Width,
             (uint)eyes.Height
@@ -484,7 +497,11 @@ internal sealed partial class SelfTestRunner
             var (index, step) = ShotStep();
             shots.AppendLine(
                 index,
-                ShotWriter.Meta(index, step, shot, eye == 0 ? "eye-L" : "eye-R").Str("file", file)
+                ShotWriter
+                    .Meta(index, step, shot, eye == 0 ? "eye-L" : "eye-R")
+                    .Num("renderScale", eyes.RenderScale)
+                    .Raw("cam", eyes.Cam)
+                    .Str("file", file)
             );
         }
     }

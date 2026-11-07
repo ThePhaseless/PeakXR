@@ -142,16 +142,18 @@ internal sealed class WitnessCamera
     static bool Blocked(Vector3 from, Vector3 to, int mask, out RaycastHit hit) =>
         Physics.Linecast(from, to, out hit, mask, QueryTriggerInteraction.Ignore);
 
-    /// <summary>Renders now and hands the image to <paramref name="writer"/> as <paramref name="file"/>.</summary>
-    public void Shoot(ShotWriter writer, string file, int stepIndex, JsonLine meta)
+    /// <summary>Renders now and hands the image to <paramref name="writer"/> as <paramref name="file"/>; returns the
+    /// capture's error, or null.</summary>
+    public string Shoot(ShotWriter writer, string file, int stepIndex, JsonLine meta)
     {
         Camera.Render();
-        Send(writer, file, stepIndex, meta);
+        return Send(writer, file, stepIndex, meta);
     }
 
-    /// <summary>Hands the last render to <paramref name="writer"/>, for a caller that reads state the render set.</summary>
-    public void Send(ShotWriter writer, string file, int stepIndex, JsonLine meta) =>
-        writer.FromTexture(rt, 0, false, file, stepIndex, meta.Raw("cam", ShotWriter.Cam(Camera)));
+    /// <summary>Hands the last render to <paramref name="writer"/>, for a caller that reads state the render set;
+    /// returns the capture's error, or null. Unity drew the texture, so its rows need no flip.</summary>
+    public string Send(ShotWriter writer, string file, int stepIndex, JsonLine meta) =>
+        writer.FromTexture(rt, false, file, stepIndex, meta.Raw("cam", ShotWriter.Cam(Camera)));
 
     /// <summary>Destroys the camera and its texture. Not IDisposable, as above.</summary>
     public void Destroy()

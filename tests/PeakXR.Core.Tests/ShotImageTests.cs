@@ -46,6 +46,51 @@ public class ShotImageTests
     }
 
     [Fact]
+    public void Downscale_IntoAGivenBuffer_WritesThere()
+    {
+        var px = new byte[2 * 2 * 4];
+        for (int i = 0; i < px.Length; i++)
+            px[i] = (byte)(i < 8 ? 10 : 30);
+        var into = new byte[4];
+
+        var o = ShotImage.Downscale(px, 2, 2, 2, out int w, out int h, into);
+
+        Assert.Same(into, o);
+        Assert.Equal((1, 1), (w, h));
+        Assert.Equal(new byte[] { 20, 20, 20, 20 }, into);
+    }
+
+    [Fact]
+    public void ShotBuffers_HandsBackAReturnedBufferOfTheSameLength()
+    {
+        var pool = new ShotBuffers(2);
+        var a = pool.Rent(16);
+        pool.Return(a);
+
+        Assert.NotSame(a, pool.Rent(8));
+        Assert.Same(a, pool.Rent(16));
+        Assert.NotSame(a, pool.Rent(16));
+    }
+
+    [Fact]
+    public void ShotBuffers_KeepsOnlyTheLastReturned()
+    {
+        // A size that stops coming (the dynamic resolution moved) must not hold the pool.
+        var pool = new ShotBuffers(2);
+        var old = pool.Rent(4);
+        var b = pool.Rent(8);
+        var c = pool.Rent(12);
+        pool.Return(old);
+        pool.Return(b);
+        pool.Return(c);
+        pool.Return(null);
+
+        Assert.NotSame(old, pool.Rent(4));
+        Assert.Same(b, pool.Rent(8));
+        Assert.Same(c, pool.Rent(12));
+    }
+
+    [Fact]
     public void FlipRows_SwapsTopAndBottom()
     {
         var px = new byte[] { 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3 };

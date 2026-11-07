@@ -17,7 +17,9 @@ namespace PeakXR.Sandbox;
 /// The self-test's screenshots: JPEG through <see cref="ShotWriter"/>, one <c>shots.jsonl</c> line per image
 /// (<c>a-shots.jsonl</c> in the two-client test), so every picture names its step, tag, view and, after the run,
 /// the step's verdict. In VR the first-person picture is the left eye as rendered (render pass 0 at the end of the
-/// headset's context, so aimed shots keep their aim); in flat play, or when the eye cannot be read, the screen.
+/// headset's context, so aimed shots keep their aim, cropped to the viewport that frame drew); in flat play, while the
+/// head camera draws the window (headset off), or when the eye cannot be read, the screen. Requests served in the
+/// same frame share one capture.
 ///
 /// The contract other steps build on:
 /// <list type="bullet">
@@ -56,6 +58,9 @@ internal sealed partial class SelfTestRunner
     }
 
     readonly List<ShotRequest> shotQueue = new();
+
+    /// <summary>The requests one capture serves (<see cref="ServeBatch"/>).</summary>
+    readonly List<ShotRequest> batch = new();
     readonly HashSet<string> shotNames = new(StringComparer.Ordinal);
     ShotWriter shots;
     WitnessCamera witness;
@@ -209,13 +214,7 @@ internal sealed partial class SelfTestRunner
             ShotProblem(true, $"witness {tag}: {problem}");
             if (EnsureShots())
                 foreach (var view in WitnessViews)
-                    shots.AppendLine(
-                        index,
-                        ShotWriter
-                            .Meta(index, step, tag, view)
-                            .Str("file", null)
-                            .Str("error", problem)
-                    );
+                    shots.AppendError(index, ShotWriter.Meta(index, step, tag, view), problem);
             yield break;
         }
         WitnessPair(index, step, tag, toStep: true);
@@ -231,6 +230,8 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         var head = VRSession.Active && rig != null ? rig.HeadCamera : null;
         var main = MainCamera.instance != null ? MainCamera.instance.GetComponent<Camera>() : null;
+        // The view being shot: a throw leaves it and the views after it unshot, each with its error line.
+        int v = 0;
         try
         {
             witness ??= new WitnessCamera(head != null ? head : main);
@@ -239,7 +240,7 @@ internal sealed partial class SelfTestRunner
             RenderPipelineManager.beginCameraRendering += CountWitnessHead;
             try
             {
-                for (int v = 0; v < 2; v++)
+                for (; v < WitnessViews.Length; v++)
                 {
                     var meta = ShotWriter.Meta(index, step, tag, WitnessViews[v]);
                     witness.Place(
@@ -253,7 +254,14 @@ internal sealed partial class SelfTestRunner
                     witnessHeadDrawn = -1;
                     witness.Camera.Render();
                     meta.Str("headDrawn", F($"{witnessHeadDrawn}/{OwnHead.Hidden.Count}"));
-                    witness.Send(shots, ShotFile(index, step, tag, WitnessViews[v]), index, meta);
+                    var error = witness.Send(
+                        shots,
+                        ShotFile(index, step, tag, WitnessViews[v]),
+                        index,
+                        meta
+                    );
+                    if (error != null)
+                        ShotProblem(toStep, $"witness {tag} {WitnessViews[v]}: {error}");
                 }
             }
             finally
@@ -264,10 +272,12 @@ internal sealed partial class SelfTestRunner
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             ShotProblem(toStep, $"witness {tag}: {e.Message}");
-            shots.AppendLine(
-                index,
-                ShotWriter.Meta(index, step, tag, "side").Str("file", null).Str("error", e.Message)
-            );
+            for (; v < WitnessViews.Length; v++)
+                shots.AppendError(
+                    index,
+                    ShotWriter.Meta(index, step, tag, WitnessViews[v]),
+                    e.Message
+                );
         }
     }
 
@@ -288,49 +298,121 @@ internal sealed partial class SelfTestRunner
         meta.Num("renderScale", RenderDriver.CurrentScale);
     }
 
-    /// <summary>Serves VR requests from the headset's own render: the left eye, pass 0, layer 0.</summary>
+    /// <summary>
+    /// Serves VR requests from the headset's own render: the left eye, pass 0, layer 0, all requests ready now from one
+    /// capture. Only a context that drew the eyes: while the head camera draws the window (the flat view with the
+    /// headset off, DesktopMirror.FlatView) it still renders in a context, and the eye target then holds an older
+    /// frame, which during a real headset-off belongs to the runtime.
+    /// </summary>
     void ShotContextEnd(ScriptableRenderContext context, List<Camera> cameras)
     {
         if (shotQueue.Count == 0 || !VRSession.Active)
             return;
         var rig = VRRig.Instance;
         var head = rig != null ? rig.HeadCamera : null;
-        if (head == null || !cameras.Contains(head))
+        var display = XRRuntimeInfo.Display;
+        if (
+            head == null
+            || display == null
+            || !cameras.Contains(head)
+            || !Rig.HeadsetContext.Renders(cameras)
+        )
             return;
         bool clear = ViewClear;
-        for (int i = 0; i < shotQueue.Count; i++)
+        batch.Clear();
+        foreach (var r in shotQueue)
+            if (r.Fallback == null && (clear || Now >= r.ClearUntil))
+                batch.Add(r);
+        if (batch.Count == 0)
+            return;
+        RenderTexture target;
+        // In the try: a throw would escape into URP's endContextRendering and skip the handlers after this one.
+        try
         {
-            var r = shotQueue[i];
-            if (r.Fallback != null || (!clear && Now < r.ClearUntil))
-                continue;
-            var display = XRRuntimeInfo.Display;
-            var target = display != null ? display.GetRenderTextureForRenderPass(0) : null;
-            if (target == null || target.antiAliasing > 1)
-            {
+            if (display.GetRenderPassCount() == 0)
+                return;
+            target = display.GetRenderTextureForRenderPass(0);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            foreach (var r in batch)
+                r.Fallback = "eye target: " + e.Message;
+            return;
+        }
+        if (target == null || target.antiAliasing > 1)
+        {
+            foreach (var r in batch)
                 r.Fallback =
                     target == null ? "render pass 0 has no texture" : "eye target has MSAA";
-                continue;
-            }
-            shotQueue.RemoveAt(i--);
+            return;
+        }
+        var region = EyeViewport(target);
+        ServeBatch(
+            "eye",
+            head,
+            null,
+            targets => shots.FromTexture(target, ShotWriter.TopRowFirst, region, targets)
+        );
+    }
+
+    /// <summary>
+    /// The part of the eye target this frame drew: OpenVR's dynamic resolution renders a smaller viewport
+    /// (RenderDriver.UpdateDynamicResolution) and the rest holds older pixels. In the target's own row order, as the
+    /// eye-pixel steps read it (Eyes.cs HoleVerdict). Null, for the whole target, when the eye was not recorded this
+    /// frame (EyeMatrixFeature).
+    /// </summary>
+    static RectInt? EyeViewport(RenderTexture target)
+    {
+        var eye = EyeMatrixFeature.Eyes[0];
+        if (eye.Frame != Time.frameCount || eye.Viewport.width < 1f || eye.Viewport.height < 1f)
+            return null;
+        int x = Mathf.Clamp(Mathf.RoundToInt(eye.Viewport.x), 0, target.width - 1);
+        int y = Mathf.Clamp(Mathf.RoundToInt(eye.Viewport.y), 0, target.height - 1);
+        return new RectInt(
+            x,
+            y,
+            Mathf.Clamp(Mathf.RoundToInt(eye.Viewport.width), 1, target.width - x),
+            Mathf.Clamp(Mathf.RoundToInt(eye.Viewport.height), 1, target.height - y)
+        );
+    }
+
+    /// <summary>
+    /// Takes every request in <see cref="batch"/> and hands them all to one <paramref name="capture"/>, which writes the
+    /// same image under each one's name: a run of skips recorded in one frame reads the frame back once. Each request
+    /// keeps the capture's immediate error for <see cref="Taken"/>; a throw gives each its error line.
+    /// </summary>
+    void ServeBatch(
+        string view,
+        Camera cam,
+        string fallback,
+        Func<List<(string File, int StepIndex, JsonLine Meta)>, string> capture
+    )
+    {
+        foreach (var r in batch)
+        {
+            shotQueue.Remove(r);
             Take(r);
-            try
+        }
+        try
+        {
+            var targets = new List<(string File, int StepIndex, JsonLine Meta)>(batch.Count);
+            foreach (var r in batch)
             {
-                var meta = ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, "eye");
+                var meta = ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, view);
                 AddFrameState(meta);
-                meta.Raw("cam", ShotWriter.Cam(head));
-                shots.FromTexture(
-                    target,
-                    0,
-                    false,
-                    ShotFile(r.StepIndex, r.Step, r.Tag, "eye"),
-                    r.StepIndex,
-                    meta
-                );
+                meta.Raw("cam", ShotWriter.Cam(cam));
+                if ((r.Fallback ?? fallback) is { } why)
+                    meta.Str("fallback", why);
+                targets.Add((ShotFile(r.StepIndex, r.Step, r.Tag, view), r.StepIndex, meta));
             }
-            catch (Exception e) when (e is not OutOfMemoryException)
-            {
-                Failed(r, "eye", e.Message);
-            }
+            var error = capture(targets);
+            foreach (var r in batch)
+                r.Error = error;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            foreach (var r in batch)
+                Failed(r, view, e.Message);
         }
     }
 
@@ -343,10 +425,7 @@ internal sealed partial class SelfTestRunner
     void Failed(ShotRequest r, string view, string error)
     {
         r.Error = error;
-        shots.AppendLine(
-            r.StepIndex,
-            ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, view).Str("file", null).Str("error", error)
-        );
+        shots.AppendError(r.StepIndex, ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, view), error);
     }
 
     /// <summary>Flat requests, and VR ones the eye could not serve, from the screen at the end of the frame.</summary>
@@ -376,41 +455,36 @@ internal sealed partial class SelfTestRunner
     void ServeScreen()
     {
         var rig = VRRig.Instance;
-        bool eye = VRSession.Active && rig != null && rig.HeadCamera != null;
+        var head = VRSession.Active && rig != null ? rig.HeadCamera : null;
+        // In VR, why no eye will come: then the window is shot at once. The head camera draws the window while the
+        // headset is off (DesktopMirror.Flat) or in the exclusive fallback, and the eye target is stale then.
+        string noEye =
+            !VRSession.Active ? null
+            : head == null ? "no head camera"
+            : Rig.DesktopMirror.Flat != null || !Rig.HeadsetContext.ToHeadset(head)
+                ? "the head camera draws the window"
+            : null;
+        bool eye = VRSession.Active && noEye == null;
         bool clear = !VRSession.Active || ViewClear;
-        for (int i = 0; i < shotQueue.Count; i++)
+        batch.Clear();
+        foreach (var r in shotQueue)
         {
-            var r = shotQueue[i];
             bool late = Now > r.Asked + EyeShotSeconds;
             if (eye && r.Fallback == null && !late)
                 continue;
             if (!clear && Now < r.ClearUntil)
                 continue;
-            shotQueue.RemoveAt(i--);
-            Take(r);
-            try
-            {
-                var meta = ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, "screen");
-                AddFrameState(meta);
-                var main =
-                    MainCamera.instance != null ? MainCamera.instance.GetComponent<Camera>() : null;
-                meta.Raw("cam", ShotWriter.Cam(eye ? rig.HeadCamera : main));
-                if (VRSession.Active)
-                    meta.Str(
-                        "fallback",
-                        r.Fallback ?? (eye ? "no head context in 1 s" : "no head camera")
-                    );
-                shots.CaptureScreenNow(
-                    ShotFile(r.StepIndex, r.Step, r.Tag, "screen"),
-                    r.StepIndex,
-                    meta
-                );
-            }
-            catch (Exception e) when (e is not OutOfMemoryException)
-            {
-                Failed(r, "screen", e.Message);
-            }
+            batch.Add(r);
         }
+        if (batch.Count == 0)
+            return;
+        var main = MainCamera.instance != null ? MainCamera.instance.GetComponent<Camera>() : null;
+        ServeBatch(
+            "screen",
+            head != null ? head : main,
+            VRSession.Active ? noEye ?? "no head context in 1 s" : null,
+            shots.CaptureScreenNow
+        );
     }
 
     /// <summary>Waits up to <paramref name="seconds"/> until no shot is queued, read back or encoded, so a frame-time
@@ -432,12 +506,10 @@ internal sealed partial class SelfTestRunner
         foreach (var r in shotQueue)
         {
             shots.Dequeued();
-            shots.AppendLine(
+            shots.AppendError(
                 r.StepIndex,
-                ShotWriter
-                    .Meta(r.StepIndex, r.Step, r.Tag, VRSession.Active ? "eye" : "screen")
-                    .Str("file", null)
-                    .Str("error", "not taken before quit")
+                ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, VRSession.Active ? "eye" : "screen"),
+                "not taken before quit"
             );
         }
         shotQueue.Clear();
