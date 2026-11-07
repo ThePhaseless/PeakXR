@@ -390,7 +390,7 @@ internal static class AimPatches
     /// WithinClimbingSpikePreviewRange (:971-979, camera at :976) are only called from here. A held spike aims
     /// from the holding hand. A pocketed spike while climbing (secondary use, :1019-1025) goes in at a hand on the
     /// wall that holds its trigger, from just outside the wall there (Tools.HandPiton), whatever
-    /// <c>Interaction.AimFromHand</c> says: that path is the climbing hand's, not an aim.
+    /// <c>Interaction.Aim.HandAim</c> says: that path is the climbing hand's, not an aim.
     /// </summary>
     [HarmonyPatch]
     internal static class ClimbingSpike

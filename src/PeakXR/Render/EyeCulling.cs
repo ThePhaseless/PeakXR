@@ -1,14 +1,13 @@
 using System;
 using System.Reflection.Emit;
 using HarmonyLib;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
-using NQuat = System.Numerics.Quaternion;
-using NVec = System.Numerics.Vector3;
 
 namespace PeakXR.Render;
 
@@ -233,7 +232,7 @@ internal static class EyeCulling
         }
         var cull = CullCamera();
         cull.cullingMask = camera.cullingMask;
-        cull.transform.SetPositionAndRotation(U(u.Position), U(u.Rotation));
+        cull.transform.SetPositionAndRotation(u.Position.U(), u.Rotation.U());
         cull.nearClipPlane = u.Near;
         cull.farClipPlane = u.Far;
         cull.aspect = (u.Right - u.Left) / (u.Top - u.Bottom);
@@ -273,7 +272,7 @@ internal static class EyeCulling
             logged = true;
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"{Tag} MultiPass eyes cull as one: display culling passes {a.cullingPassId} and {b.cullingPassId} -> one frustum {u.Left:0.00}/{u.Right:0.00}/{u.Bottom:0.00}/{u.Top:0.00} (eye tangents {ea.Left:0.00}/{ea.Right:0.00} and {eb.Left:0.00}/{eb.Right:0.00}), apex {Vector3.Distance(U(u.Position), lod.cameraPosition) * 1000f:0} mm behind the eyes; shadows, LODs and lights now match between the eyes"
+                    $"{Tag} MultiPass eyes cull as one: display culling passes {a.cullingPassId} and {b.cullingPassId} -> one frustum {u.Left:0.00}/{u.Right:0.00}/{u.Bottom:0.00}/{u.Top:0.00} (eye tangents {ea.Left:0.00}/{ea.Right:0.00} and {eb.Left:0.00}/{eb.Right:0.00}), apex {Vector3.Distance(u.Position.U(), lod.cameraPosition) * 1000f:0} mm behind the eyes; shadows, LODs and lights now match between the eyes"
                 )
             );
         }
@@ -295,7 +294,7 @@ internal static class EyeCulling
             return false;
         var rot = Quaternion.LookRotation(forward, up);
         var (l, r, bottom, top) = StereoCull.Tangents(proj.m00, proj.m02, proj.m11, proj.m12);
-        eye = new EyeView(N((Vector3)toWorld.GetColumn(3)), N(rot), l, r, bottom, top);
+        eye = new EyeView(((Vector3)toWorld.GetColumn(3)).N(), rot.N(), l, r, bottom, top);
         return true;
     }
 
@@ -313,12 +312,4 @@ internal static class EyeCulling
         cullCam.stereoTargetEye = StereoTargetEyeMask.None;
         return cullCam;
     }
-
-    private static NVec N(Vector3 v) => new(v.x, v.y, v.z);
-
-    private static NQuat N(Quaternion q) => new(q.x, q.y, q.z, q.w);
-
-    private static Vector3 U(NVec v) => new(v.X, v.Y, v.Z);
-
-    private static Quaternion U(NQuat q) => new(q.X, q.Y, q.Z, q.W);
 }

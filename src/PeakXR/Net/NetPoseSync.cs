@@ -8,7 +8,6 @@ using Photon.Pun;
 using Photon.Realtime;
 using UnityEngine;
 using Hashtable = ExitGames.Client.Photon.Hashtable;
-using NQuaternion = System.Numerics.Quaternion;
 using NVector3 = System.Numerics.Vector3;
 using PhotonPlayer = Photon.Realtime.Player;
 
@@ -269,7 +268,7 @@ internal sealed class NetPoseSync
         world.HasAim &= character.data.currentItem != null;
         // The pose was built on the rendered (interpolated) hip: convert from that, or peers get its 0.05-0.1 m
         // gap to the physics hip as a walking lean (#97).
-        var frame = localDriver.PoseHip is { } built ? N(built) : root;
+        var frame = localDriver.PoseHip is { } built ? built.N() : root;
         // A peer's copy faces the look (CharacterSyncer.cs:33-55 sends no rotation): the head goes in the body's frame, so a
         // body off a glance bends nothing there. The wire is the same to an older peer, which gets the straighter head too.
         var local = PoseFrame.ToLocal(world, frame, yaw, Rig.RigDriver.BodyHeading(character, yaw));
@@ -296,20 +295,20 @@ internal sealed class NetPoseSync
         if (pose.HasHead)
         {
             p.Flags |= PoseFlags.Head;
-            p.HeadPosition = N(pose.HeadPosition);
-            p.HeadRotation = N(pose.HeadRotation);
+            p.HeadPosition = pose.HeadPosition.N();
+            p.HeadRotation = pose.HeadRotation.N();
         }
         if (pose.HasLeftHand)
         {
             p.Flags |= PoseFlags.LeftHand;
-            p.LeftHandPosition = N(pose.LeftHandPosition);
-            p.LeftHandRotation = N(pose.LeftHandRotation);
+            p.LeftHandPosition = pose.LeftHandPosition.N();
+            p.LeftHandRotation = pose.LeftHandRotation.N();
         }
         if (pose.HasRightHand)
         {
             p.Flags |= PoseFlags.RightHand;
-            p.RightHandPosition = N(pose.RightHandPosition);
-            p.RightHandRotation = N(pose.RightHandRotation);
+            p.RightHandPosition = pose.RightHandPosition.N();
+            p.RightHandRotation = pose.RightHandRotation.N();
         }
         if (pose.HasLeftHand || pose.HasRightHand)
         {
@@ -327,8 +326,8 @@ internal sealed class NetPoseSync
             p.Flags |= PoseFlags.TwoHandHold;
         // Trailing data that released builds skip (PoseCodec remarks).
         p.HasAim = pose.HasAim;
-        p.LeftAimInGrip = N(pose.LeftAimInGrip);
-        p.RightAimInGrip = N(pose.RightAimInGrip);
+        p.LeftAimInGrip = pose.LeftAimInGrip.N();
+        p.RightAimInGrip = pose.RightAimInGrip.N();
         return p;
     }
 
@@ -455,7 +454,7 @@ internal sealed class NetPoseSync
             if (remote.Driver == null || remote.Driver.gameObject != character.gameObject)
                 remote.Driver = AvatarPoseDriver.For(character);
             var world = PoseFrame.ToWorld(local, root, playbackYaw);
-            remote.Driver.SetPose(ToAvatarPose(world), U(root));
+            remote.Driver.SetPose(ToAvatarPose(world), root.U());
         }
     }
 
@@ -463,22 +462,22 @@ internal sealed class NetPoseSync
         new()
         {
             HasHead = p.HasHead,
-            HeadPosition = U(p.HeadPosition),
-            HeadRotation = U(p.HeadRotation),
+            HeadPosition = p.HeadPosition.U(),
+            HeadRotation = p.HeadRotation.U(),
             HasLeftHand = p.HasLeftHand,
-            LeftHandPosition = U(p.LeftHandPosition),
-            LeftHandRotation = U(p.LeftHandRotation),
+            LeftHandPosition = p.LeftHandPosition.U(),
+            LeftHandRotation = p.LeftHandRotation.U(),
             LeftFingers = p.LeftFingers,
             HasRightHand = p.HasRightHand,
-            RightHandPosition = U(p.RightHandPosition),
-            RightHandRotation = U(p.RightHandRotation),
+            RightHandPosition = p.RightHandPosition.U(),
+            RightHandRotation = p.RightHandRotation.U(),
             RightFingers = p.RightFingers,
             Seated = p.Seated,
             ItemInLeftHand = p.ItemInLeftHand,
             TwoHandHold = p.TwoHandHold,
             HasAim = p.HasAim,
-            LeftAimInGrip = U(p.LeftAimInGrip),
-            RightAimInGrip = U(p.RightAimInGrip),
+            LeftAimInGrip = p.LeftAimInGrip.U(),
+            RightAimInGrip = p.RightAimInGrip.U(),
         };
 
     /// <summary>
@@ -530,16 +529,8 @@ internal sealed class NetPoseSync
             yawDeg = 0f;
             return false;
         }
-        root = N(rig.position);
+        root = rig.position.N();
         yawDeg = c.data.lookValues.x;
         return true;
     }
-
-    static NVector3 N(Vector3 v) => new(v.x, v.y, v.z);
-
-    static NQuaternion N(Quaternion q) => new(q.x, q.y, q.z, q.w);
-
-    static Vector3 U(NVector3 v) => new(v.X, v.Y, v.Z);
-
-    static Quaternion U(NQuaternion q) => new(q.X, q.Y, q.Z, q.W);
 }

@@ -350,7 +350,7 @@ internal sealed class GestureEmotes : MonoBehaviour
     }
 
     /// <summary>The hand is within reach of terrain it would climb (interact.physical's climb probe: a sphere of
-    /// <c>Interaction.ClimbRadius</c> on the terrain map).</summary>
+    /// <c>Interaction.ClimbGrabRadius</c> on the terrain map).</summary>
     private static bool AtHold(Vector3 hand)
     {
         var cfg = InteractConfig.Instance;

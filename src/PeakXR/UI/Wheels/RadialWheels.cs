@@ -209,7 +209,7 @@ internal sealed class WheelDriver
     private const float SliceOffsetDegrees = 22.5f;
     private const float HoverTickSeconds = 0.02f;
 
-    // A graphic this dark behind the wheel is a dimmer, not artwork (as MenuBackdrop's dimmer test).
+    // A graphic this dark behind the wheel (no channel above 0.35) is a dimmer, not artwork.
     private const float BackdropMaxChannel = 0.35f;
 
     private readonly HudBox box;

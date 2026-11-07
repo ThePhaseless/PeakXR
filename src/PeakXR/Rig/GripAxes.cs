@@ -1,3 +1,4 @@
+using PeakXR.Avatar;
 using PeakXR.Core;
 using UnityEngine;
 
@@ -8,8 +9,8 @@ namespace PeakXR.Rig;
 /// toward the forearm. Allocation-free.</summary>
 internal static class GripAxes
 {
-    private static readonly Vector3 FingersLocal = U(GripFrame.Fingers);
-    private static readonly Vector3 ThumbLocal = U(GripFrame.ThumbSide);
+    private static readonly Vector3 FingersLocal = GripFrame.Fingers.U();
+    private static readonly Vector3 ThumbLocal = GripFrame.ThumbSide.U();
 
     /// <summary>Wrist to knuckles: where the open hand points.</summary>
     public static Vector3 Fingers(this Transform grip) => grip.rotation * FingersLocal;
@@ -22,6 +23,4 @@ internal static class GripAxes
     /// <summary>A grip-local point or direction given in the hand frame (x the palm axis, y toward the thumb, z along
     /// the fingers).</summary>
     public static Vector3 FromHand(Vector3 v) => new(v.x, -v.z, v.y);
-
-    private static Vector3 U(System.Numerics.Vector3 v) => new(v.X, v.Y, v.Z);
 }

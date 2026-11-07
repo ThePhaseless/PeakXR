@@ -43,7 +43,7 @@ internal static class HeldGestures
     /// <summary>Torso radius around the spine, with the hand's own thickness (tune on headset).</summary>
     private const float TorsoRadius = 0.22f;
 
-    /// <summary>Forearm press distance, metres (audit G8: 15 cm).</summary>
+    /// <summary>Forearm press distance, metres.</summary>
     private const float ForearmRadius = 0.12f;
 
     private static readonly ContactDwell Face = new()
