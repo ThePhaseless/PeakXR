@@ -1289,8 +1289,8 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>The master refused the pickup (Item.DenyPickupRPC, Item.cs:599-603, the item back in the world). It is
-    /// sent only when AddItem found no slot (:627, :639), so the cue says pockets full: at the hand that asked, even if
-    /// it has opened since.</summary>
+    /// sent only when AddItem fails (:627, :639), so the cue says pockets full: at the hand that asked, even if it has
+    /// opened since.</summary>
     internal static void PickupDenied(Item item)
     {
         if (item == null)
