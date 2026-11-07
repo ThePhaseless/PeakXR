@@ -40,8 +40,6 @@ public sealed class GrapplePull
         return true;
     }
 
-    public void Reset() => _pulling = _released = false;
-
     /// <param name="falling">The body's fall timer runs (<c>fallSeconds &gt; 0</c>): after the let-go that is a new
     /// tumble, not the hook's.</param>
     public bool Covers(float now, bool falling) =>

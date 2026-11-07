@@ -68,7 +68,6 @@ public sealed class CueCapture
         h.Glyph = glyph;
         h.RingCenter = center;
         h.RingDegrees = degrees;
-        h.Tint = tint;
         h.RingAt = time;
         if (tint)
             h.TintAt = time;
@@ -126,7 +125,6 @@ public sealed class CueCapture
     public void Sound(CueSound sound, Vector3 position, bool played, float time) =>
         sounds[(int)sound] = new CueSoundShot
         {
-            Sound = sound,
             Position = position,
             Played = played,
             At = time,
@@ -249,7 +247,6 @@ public struct CueHand
     public CueGlyph Glyph;
     public Vector3 RingCenter;
     public float RingDegrees;
-    public bool Tint;
     public float RingAt;
 
     /// <summary>The in-view edge copy of the ring (<see cref="CueEdge"/>), drawn when the real spot is out of
@@ -297,7 +294,6 @@ public struct CueHand
 /// <summary>The last request for one cue sound.</summary>
 public struct CueSoundShot
 {
-    public CueSound Sound;
     public Vector3 Position;
     public bool Played;
     public float At;

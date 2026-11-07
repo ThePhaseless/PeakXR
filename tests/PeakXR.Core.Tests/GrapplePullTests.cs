@@ -48,15 +48,6 @@ public class GrapplePullTests
         Assert.False(g.Covers(5.1f, falling: false));
     }
 
-    [Fact]
-    public void Reset_EndsTheCover()
-    {
-        var g = new GrapplePull();
-        g.Shot(10f);
-        g.Reset();
-        Assert.False(g.Covers(10.1f, falling: true));
-    }
-
     [Theory]
     [InlineData(0f, 0.5f)]
     [InlineData(0.1f, 0.3f)]

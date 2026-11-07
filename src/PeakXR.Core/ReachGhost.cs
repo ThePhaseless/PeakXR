@@ -61,11 +61,4 @@ public sealed class GhostFade
         System.Numerics.Vector3 hand,
         float armLength
     ) => WeldGate.Shortfall(shoulder + bodyToHead, hand, armLength);
-
-    public void Reset()
-    {
-        shown = false;
-        pending = 0f;
-        Alpha = 0f;
-    }
 }

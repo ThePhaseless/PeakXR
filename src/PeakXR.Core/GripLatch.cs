@@ -102,11 +102,4 @@ public sealed class GripLatch
         Grip = Latched ? 1f : raw;
         return result;
     }
-
-    public void Reset()
-    {
-        down = squeezed = Latched = Closed = false;
-        squeezeFor = 0f;
-        Grip = 0f;
-    }
 }

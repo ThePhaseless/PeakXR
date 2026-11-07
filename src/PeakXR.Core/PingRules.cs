@@ -107,6 +107,4 @@ public sealed class PingButtonPreview
             longPressed = false;
         return allowed && !longPressed && (touched || held);
     }
-
-    public void Reset() => longPressed = false;
 }

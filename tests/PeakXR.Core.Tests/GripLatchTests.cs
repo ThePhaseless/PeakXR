@@ -220,16 +220,6 @@ public class GripLatchTests
     }
 
     [Fact]
-    public void Reset_Opens()
-    {
-        var l = Latched();
-        l.Reset();
-        Assert.False(l.Latched);
-        Assert.Equal(GripLatchEvent.None, Step(l, 0f));
-        Assert.Equal(0f, l.Grip);
-    }
-
-    [Fact]
     public void UnlatchSqueeze_IsAClosingGrip()
     {
         // Issue #75: the latch keeps Grip at 1, so the hands see no grip press when the player squeezes to let go;

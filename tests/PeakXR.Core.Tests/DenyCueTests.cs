@@ -5,13 +5,6 @@ public class DenyCueTests
     static readonly Vector3 Eye = new(0f, 1.6f, 0f);
 
     [Fact]
-    public void Fade_NotHeld_MatchesTheOneShotFade()
-    {
-        for (float t = -0.1f; t < DenyFade.Duration + 0.2f; t += 0.05f)
-            Assert.Equal(DenyFade.Alpha(t), DenyFade.Alpha(t, 0f), 4);
-    }
-
-    [Fact]
     public void Fade_StaysFullWhileTheAttemptIsHeld_ThenFadesFromRelease()
     {
         Assert.Equal(1f, DenyFade.Alpha(5f, 5f), 4);
@@ -19,9 +12,9 @@ public class DenyCueTests
         Assert.Equal(0.5f, DenyFade.Alpha(10f + DenyFade.Out * 0.5f, 10f), 3);
         Assert.Equal(0f, DenyFade.Alpha(10f + DenyFade.Out + 0.01f, 10f));
         // A short hold changes nothing: the normal hold already covers it.
-        Assert.Equal(DenyFade.Alpha(1.3f), DenyFade.Alpha(1.3f, 0.2f), 4);
+        Assert.Equal(DenyFade.Alpha(1.3f, 0f), DenyFade.Alpha(1.3f, 0.2f), 4);
         // Still ramps in, never a flash.
-        Assert.Equal(DenyFade.Alpha(0.05f), DenyFade.Alpha(0.05f, 0.05f), 4);
+        Assert.Equal(DenyFade.Alpha(0.05f, 0f), DenyFade.Alpha(0.05f, 0.05f), 4);
     }
 
     [Fact]

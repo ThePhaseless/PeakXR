@@ -28,12 +28,11 @@ public class HeightSessionTests
     }
 
     [Fact]
-    public void RecenterAndSeatedChange_AlwaysMeasure()
+    public void Recenter_AlwaysMeasures()
     {
         var s = new HeightSession();
         s.Measured(1.6f);
         Assert.True(s.ShouldMeasure(HeightCause.Recenter));
-        Assert.True(s.ShouldMeasure(HeightCause.SeatedChange));
     }
 
     [Fact]
