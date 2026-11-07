@@ -258,7 +258,35 @@ public static class MpRequest
                 or StartClimb
                 or WearPack
                 or SpawnItem
-                or Ping;
+                or Ping
+                or Shot;
+
+    /// <summary>Shoot A as it is now, without turning B's look (<see cref="ShotLine"/>): a peer view of a moment A
+    /// judges. B acks after the capture.</summary>
+    public const string Shot = "shot";
+
+    /// <summary>A <see cref="Shot"/> request naming the step, the tag and A's step index, so B's file and manifest
+    /// line match A's (<see cref="ShotManifest.ImageName"/>).</summary>
+    public static string ShotLine(int id, double t, string step, string tag, int index) =>
+        new JsonLine()
+            .Num("id", id)
+            .Str("do", Shot)
+            .Num("t", t)
+            .Str("step", step)
+            .Str("tag", tag)
+            .Num("index", index)
+            .ToString();
+
+    public static string ReadStep(string line) => JsonLine.ReadString(line, "step");
+
+    public static string ReadTag(string line) => JsonLine.ReadString(line, "tag");
+
+    public static bool TryReadIndex(string line, out int index)
+    {
+        bool ok = JsonLine.TryReadNumber(line, "index", out var n);
+        index = (int)n;
+        return ok;
+    }
 
     public static string Line(int id, string what, double t) =>
         new JsonLine().Num("id", id).Str("do", what).Num("t", t).ToString();
@@ -362,6 +390,110 @@ public static class MpRequest
             return false;
         id = (int)n;
         return true;
+    }
+}
+
+/// <summary>
+/// Names and lines of the self-test's screenshot manifest: one JSON line per image, so a reviewer (or a script)
+/// matches each picture to its step, tag and verdict without guessing from file times. Shared with the observer.
+/// </summary>
+public static class ShotManifest
+{
+    public const string SinglePlayer = "shots.jsonl";
+    public const string A = "a-shots.jsonl";
+    public const string B = "b-shots.jsonl";
+
+    /// <summary><c>{prefix}{index:000}-{step}-{tag}-{view}.jpg</c>, with step and tag made file-name safe.</summary>
+    public static string ImageName(
+        string prefix,
+        int index,
+        string step,
+        string tag,
+        string view
+    ) =>
+        prefix
+        + index.ToString("000", CultureInfo.InvariantCulture)
+        + "-"
+        + SelfTestReport.SafeName(step ?? "")
+        + "-"
+        + SelfTestReport.SafeName(tag ?? "")
+        + "-"
+        + view
+        + ".jpg";
+
+    /// <summary>
+    /// <paramref name="line"/> with <c>result</c> and <c>note</c> as its last keys, replacing earlier ones, so the
+    /// manifest can be rewritten with verdicts more than once.
+    /// </summary>
+    public static string WithResult(string line, string result, string note)
+    {
+        var body = RemoveKey(RemoveKey(line.TrimEnd(), "result"), "note");
+        var tail = new JsonLine().Str("result", result).Str("note", note).ToString();
+        // tail is "{...}": splice its inside before the line's closing brace.
+        var inner = tail.Substring(1, tail.Length - 2);
+        var head = body.Substring(0, body.Length - 1);
+        return head + (head.EndsWith('{') ? "" : ",") + inner + "}";
+    }
+
+    /// <summary>Drops a top-level key this file's writers put there (key, value and one adjoining comma).</summary>
+    static string RemoveKey(string line, string key)
+    {
+        var needle = "\"" + key + "\":";
+        int at = -1;
+        for (int from = 0; ; )
+        {
+            int i = line.IndexOf(needle, from, StringComparison.Ordinal);
+            if (i < 0)
+                break;
+            if (i > 0 && (line[i - 1] == ',' || line[i - 1] == '{'))
+            {
+                at = i;
+                break;
+            }
+            from = i + 1;
+        }
+        if (at < 0)
+            return line;
+        int end = SkipValue(line, at + needle.Length);
+        int start = at;
+        if (line[start - 1] == ',')
+            start--;
+        else if (end < line.Length && line[end] == ',')
+            end++;
+        return line.Remove(start, end - start);
+    }
+
+    static int SkipValue(string line, int i)
+    {
+        if (i < line.Length && line[i] == '"')
+        {
+            for (i++; i < line.Length; i++)
+            {
+                if (line[i] == '\\')
+                    i++;
+                else if (line[i] == '"')
+                    return i + 1;
+            }
+            return line.Length;
+        }
+        int depth = 0;
+        for (; i < line.Length; i++)
+        {
+            char ch = line[i];
+            if (ch == '"')
+                i = SkipValue(line, i) - 1;
+            else if (ch is '[' or '{')
+                depth++;
+            else if (ch is ']' or '}')
+            {
+                if (depth == 0)
+                    return i;
+                depth--;
+            }
+            else if (ch == ',' && depth == 0)
+                return i;
+        }
+        return i;
     }
 }
 

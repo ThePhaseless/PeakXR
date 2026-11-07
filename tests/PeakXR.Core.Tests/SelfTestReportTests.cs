@@ -196,4 +196,73 @@ public class SelfTestReportTests
         r.Begin("use.Apple", 0f);
         Assert.Equal("use.Apple", r.CurrentId);
     }
+
+    [Fact]
+    public void ModError_FailsAPassingStepWithItsFirstLine()
+    {
+        var r = new SelfTestReport();
+        r.Begin("vr.10", 0f);
+        r.ModError("Rig lost its camera\n  at PeakXR.VR.Rig");
+        r.ModError("second");
+        r.End(true, 1f, "pose ok");
+
+        Assert.False(r.Steps[0].Passed);
+        Assert.Equal(1, r.Failed);
+        Assert.Equal("vr.10 FAIL 1.00s PeakXR error: Rig lost its camera; pose ok", r.Line(0));
+    }
+
+    [Fact]
+    public void SkipAfterAModError_IsAFail()
+    {
+        var r = new SelfTestReport();
+        r.Begin("vr.11", 0f);
+        r.ModError("boom");
+        r.Skip("vr.11", "no wall");
+
+        Assert.False(r.Steps[0].Skipped);
+        Assert.False(r.Steps[0].Passed);
+        Assert.Equal(1, r.Failed);
+        Assert.StartsWith("vr.11 FAIL 0.00s PeakXR error: boom; skipped (no wall)", r.Line(0));
+    }
+
+    [Fact]
+    public void ModWarning_ShowsInTheLineAndDoesNotFail()
+    {
+        var r = new SelfTestReport();
+        r.Begin("vr.12", 0f);
+        r.ModWarning("slow path\nmore");
+        r.ModWarning("again");
+        r.End(true, 2f, "ok");
+
+        Assert.True(r.Steps[0].Passed);
+        Assert.Equal("vr.12 PASS 2.00s ok warn: 2 (slow path)", r.Line(0));
+        Assert.Equal(2, r.ModWarnings);
+        Assert.Equal(0, r.StrayModWarnings);
+    }
+
+    [Fact]
+    public void ModLinesBetweenSteps_CountAsStrayAndChangeNoStep()
+    {
+        var r = new SelfTestReport();
+        r.ModError("before\nstack");
+        r.ModWarning("w0");
+        r.Begin("a", 0f);
+        r.End(true, 1f, null);
+        r.ModError("after");
+
+        Assert.True(r.Steps[0].Passed);
+        Assert.Equal("a PASS 1.00s", r.Line(0));
+        Assert.Equal(2, r.StrayModErrors);
+        Assert.Equal(1, r.StrayModWarnings);
+        Assert.Equal("mod-warnings: 1, mod-errors-between-steps: 2 (before)", r.SummaryModLine());
+    }
+
+    [Fact]
+    public void SummaryModLine_WithNothingStray_HasNoFirstLine()
+    {
+        Assert.Equal(
+            "mod-warnings: 0, mod-errors-between-steps: 0",
+            new SelfTestReport().SummaryModLine()
+        );
+    }
 }

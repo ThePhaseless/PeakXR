@@ -8,7 +8,8 @@ namespace PeakXR.Core;
 /// Results of the unattended in-game self-test (<c>-peakxr-selftest</c>). Nobody watches that run, so each
 /// step keeps its outcome, duration and the first log line it caused; the plugin writes <see cref="Line"/>
 /// per step to a file the orchestrator reads afterwards. A logged exception fails the step; a logged error
-/// is only reported, because the game logs harmless errors.
+/// is only reported, because the game logs harmless errors. PeakXR's own errors (<see cref="ModError"/>) fail the
+/// step like an exception, its warnings show in the step line, and both are counted when no step runs.
 /// </summary>
 public sealed class SelfTestReport
 {
@@ -22,6 +23,9 @@ public sealed class SelfTestReport
         public string FirstLog;
         internal bool SawException;
         internal string Vanilla;
+        internal string ModError;
+        internal int Warnings;
+        internal string FirstWarning;
     }
 
     readonly List<StepResult> steps = new List<StepResult>();
@@ -36,6 +40,16 @@ public sealed class SelfTestReport
 
     /// <summary>Exceptions logged while a step ran whose stack has no PeakXR frame beyond the harness.</summary>
     public int VanillaExceptions { get; private set; }
+
+    /// <summary>PeakXR warnings logged while a step ran.</summary>
+    public int ModWarnings { get; private set; }
+
+    /// <summary>PeakXR errors and warnings logged between steps: they fail nothing, the summary shows them.</summary>
+    public int StrayModErrors { get; private set; }
+
+    public int StrayModWarnings { get; private set; }
+
+    string firstStrayError;
 
     /// <summary>The running step's id, or null between steps.</summary>
     public string CurrentId => current?.Id;
@@ -121,6 +135,45 @@ public sealed class SelfTestReport
         return (nl >= 0 ? text.Substring(0, nl) : text).Trim();
     }
 
+    /// <summary>
+    /// A PeakXR error: fails the running step at <see cref="End"/> or <see cref="Skip"/> with the note prefix
+    /// <c>PeakXR error: &lt;first line&gt;</c>; between steps it only counts (<see cref="StrayModErrors"/>).
+    /// </summary>
+    public void ModError(string message)
+    {
+        if (current == null)
+        {
+            StrayModErrors++;
+            firstStrayError ??= FirstLine(message);
+            return;
+        }
+        current.ModError ??= FirstLine(message);
+    }
+
+    /// <summary>A PeakXR warning: shown in the running step's line as <c>warn: N (first)</c>; never fails.</summary>
+    public void ModWarning(string message)
+    {
+        if (current == null)
+        {
+            StrayModWarnings++;
+            return;
+        }
+        ModWarnings++;
+        current.Warnings++;
+        current.FirstWarning ??= FirstLine(message);
+    }
+
+    /// <summary><c>mod-warnings: N, mod-errors-between-steps: M (first)</c> for the summary.</summary>
+    public string SummaryModLine() =>
+        "mod-warnings: "
+        + (ModWarnings + StrayModWarnings).ToString(CultureInfo.InvariantCulture)
+        + ", mod-errors-between-steps: "
+        + StrayModErrors.ToString(CultureInfo.InvariantCulture)
+        + (firstStrayError != null ? " (" + firstStrayError + ")" : "");
+
+    static string WithModError(StepResult s, string note) =>
+        "PeakXR error: " + s.ModError + (string.IsNullOrEmpty(note) ? "" : "; " + note);
+
     /// <summary>Attribute a logged error to the running step; reported only.</summary>
     public void Error(string message)
     {
@@ -140,9 +193,9 @@ public sealed class SelfTestReport
     {
         if (current == null)
             return;
-        current.Passed = passed && !current.SawException;
+        current.Passed = passed && !current.SawException && current.ModError == null;
         current.Seconds = time - startTime;
-        current.Note = note;
+        current.Note = current.ModError != null ? WithModError(current, note) : note;
         if (current.Passed)
             Passed++;
         else
@@ -153,7 +206,7 @@ public sealed class SelfTestReport
 
     /// <summary>
     /// Record a step that was not run (no standalone spawn path); counts as neither pass nor fail. A running step of
-    /// that id keeps its first log line and vanilla note, and fails instead when it logged a PeakXR exception: a
+    /// that id keeps its first log line and vanilla note, and fails instead when it logged a PeakXR exception or error: a
     /// skip must not hide a bug that fired before the step gave up.
     /// </summary>
     public void Skip(string id, string note)
@@ -163,6 +216,11 @@ public sealed class SelfTestReport
         if (s.SawException)
         {
             s.Note = "skipped (" + note + ") after a PeakXR exception";
+            Failed++;
+        }
+        else if (s.ModError != null)
+        {
+            s.Note = WithModError(s, "skipped (" + note + ")");
             Failed++;
         }
         else
@@ -187,6 +245,12 @@ public sealed class SelfTestReport
             .Append('s');
         if (!string.IsNullOrEmpty(s.Note))
             sb.Append(' ').Append(s.Note);
+        if (s.Warnings > 0)
+            sb.Append(" warn: ")
+                .Append(s.Warnings.ToString(CultureInfo.InvariantCulture))
+                .Append(" (")
+                .Append(s.FirstWarning)
+                .Append(')');
         if (s.Vanilla != null)
             sb.Append(" vanilla: ").Append(s.Vanilla);
         if (s.FirstLog != null)

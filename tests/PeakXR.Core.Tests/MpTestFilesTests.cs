@@ -171,3 +171,41 @@ public class LogCursorTests
         Assert.Equal(0, cursor.Next);
     }
 }
+
+public class ShotManifestTests
+{
+    [Fact]
+    public void ImageName_PadsTheIndexAndMakesNamesSafe()
+    {
+        Assert.Equal(
+            "a-007-vr_10_x-end_now-side.jpg",
+            ShotManifest.ImageName("a-", 7, "vr.10 x", "end/now", "side")
+        );
+        Assert.Equal(
+            "123-mob_Rope-spawned-eye.jpg",
+            ShotManifest.ImageName("", 123, "mob.Rope", "spawned", "eye")
+        );
+    }
+
+    [Fact]
+    public void WithResult_AppendsResultAndNote()
+    {
+        var line = new JsonLine().Num("seq", 1).Str("step", "a").ToString();
+        Assert.Equal(
+            "{\"seq\":1,\"step\":\"a\",\"result\":\"PASS\",\"note\":\"say \\\"hi\\\"\"}",
+            ShotManifest.WithResult(line, "PASS", "say \"hi\"")
+        );
+    }
+
+    [Fact]
+    public void WithResult_ReplacesExistingKeys()
+    {
+        var line = ShotManifest.WithResult(
+            new JsonLine().Num("seq", 1).Raw("cam", "{\"fov\":55}").ToString(),
+            "FAIL",
+            "x, y}"
+        );
+        var again = ShotManifest.WithResult(line, "PASS", null);
+        Assert.Equal("{\"seq\":1,\"cam\":{\"fov\":55},\"result\":\"PASS\",\"note\":null}", again);
+    }
+}
