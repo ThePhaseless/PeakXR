@@ -33,9 +33,6 @@ internal static class HandBook
         flipLeft = left;
     }
 
-    /// <summary>Whether a book is open in VR, so a binding can give page flips priority over other uses.</summary>
-    public static bool IsOpen => VRSession.Active && (PassportOpen || OpenGuidebook() != null);
-
     /// <summary>
     /// Turn a page of the open book: <paramref name="dir"/> &gt; 0 forward, &lt; 0 back. The passport turns
     /// its outfit pages (A/PassportManager.cs:316 PageNext, :326 PagePrev) and moves to the neighbouring

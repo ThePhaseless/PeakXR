@@ -302,10 +302,4 @@ internal static class HandAim
         IsLocalHeld(item) && TryHeld(out var origin, out var rotation)
             ? CameraSwap.Begin(origin, rotation)
             : default;
-
-    /// <summary>Moves the game camera to one hand's aim for one game call (inactive when that hand is untracked).</summary>
-    public static CameraSwap BeginHand(bool left) =>
-        TryHand(left, out var origin, out var rotation)
-            ? CameraSwap.Begin(origin, rotation)
-            : default;
 }

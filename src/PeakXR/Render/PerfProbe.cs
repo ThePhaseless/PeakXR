@@ -63,8 +63,7 @@ internal static class PerfProbe
     private static ProfilerRecorder batches;
     private static ProfilerRecorder setPass;
 
-    /// <summary>The last window's frame count, mean frame and main-thread busy time (ms) and line, for vr.279.</summary>
-    internal static int WindowFrames { get; private set; }
+    /// <summary>The last window's mean frame and main-thread busy time (ms) and line, for vr.279.</summary>
     internal static float WindowFrameMs { get; private set; }
     internal static float WindowBusyMs { get; private set; }
     internal static string LastLine { get; private set; }
@@ -241,7 +240,6 @@ internal static class PerfProbe
         float frame = Mean(sumFrame, frames);
         float busy = Mean(sumBusy, frames);
         float gpu = Mean(sumGpu, gpuFrames);
-        WindowFrames = frames;
         WindowFrameMs = frame;
         WindowBusyMs = busy;
         float hz = FrameClock.Trusted ? FrameClock.RefreshHz : 0f;

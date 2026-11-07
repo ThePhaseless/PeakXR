@@ -87,9 +87,7 @@ internal sealed class PracticeRun : MonoBehaviour
     private VRRig recenterRig;
     private Vector3 confirmAt;
 
-    /// <summary>Where the skip and exit orbs are, for the self-test's scripted hands.</summary>
-    public Vector3 SkipOrbPosition => skipOrb != null ? skipOrb.Position : Vector3.zero;
-
+    /// <summary>Where the exit orb is, for the self-test's scripted hands.</summary>
     public Vector3 ExitOrbPosition => exitOrb != null ? exitOrb.Position : Vector3.zero;
 
     /// <summary>A zone as laid out on arrival, for the self-test; false before the layout.</summary>

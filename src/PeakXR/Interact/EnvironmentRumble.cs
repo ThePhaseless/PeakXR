@@ -54,7 +54,6 @@ internal sealed class EnvironmentRumble : MonoBehaviour
     private static readonly float[] FedAt = NewFedAt();
     private static readonly int[] FedFrame = new int[Sources * 2];
     private static readonly float[] Levels = new float[Sources * 2];
-    private static readonly float[] Mixed = new float[2];
 
     private static EnvironmentRumble instance;
 
@@ -93,9 +92,6 @@ internal sealed class EnvironmentRumble : MonoBehaviour
     /// <summary>The eased level of one source on one hand (self-test).</summary>
     public static float Level(EnvSource source, bool left) => Levels[Index(source, left)];
 
-    /// <summary>The felt strength last sent to one hand, all sources mixed (self-test).</summary>
-    public static float Felt(bool left) => Mixed[left ? 0 : 1];
-
     private static int Index(EnvSource source, bool left) => (int)source * 2 + (left ? 0 : 1);
 
     private void LateUpdate()
@@ -123,7 +119,6 @@ internal sealed class EnvironmentRumble : MonoBehaviour
                     )
                 );
             }
-            Mixed[h] = mix;
             // Felt strength is mix x slider: the pulse API applies the gameplay scale, so undo it here.
             if (mix > MinFelt)
                 Haptics.Pulse(

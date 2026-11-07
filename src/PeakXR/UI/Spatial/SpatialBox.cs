@@ -105,14 +105,6 @@ internal sealed class SpatialBox
         DrawOnTop(rect);
     }
 
-    /// <summary>Places a moved part's centre at <paramref name="at"/> (box pixels).</summary>
-    public void Place(int i, Vector2 at)
-    {
-        var item = moved[i].Item;
-        if (item != null)
-            item.anchoredPosition = at;
-    }
-
     /// <summary>Scales a moved part up until its largest text is <paramref name="minPixels"/> box pixels: the game
     /// sizes HUD text for a monitor, where it reads as specks out in the world. <see cref="Restore"/> puts the scale
     /// back.</summary>
@@ -388,27 +380,6 @@ internal sealed class SpatialBox
                 Object.Destroy(copy);
             onTop.Remove(key);
         }
-    }
-
-    /// <summary>Box-local bounds (pixels) of the active parts' rects, for stacking and sizing.</summary>
-    public Rect ActiveBounds()
-    {
-        bool any = false;
-        var min = Vector2.zero;
-        var max = Vector2.zero;
-        foreach (var m in moved)
-        {
-            if (m.Item == null || !m.Item.gameObject.activeSelf)
-                continue;
-            var r = m.Item.rect;
-            var c = m.Item.anchoredPosition;
-            var lo = c - r.size * 0.5f;
-            var hi = c + r.size * 0.5f;
-            min = any ? Vector2.Min(min, lo) : lo;
-            max = any ? Vector2.Max(max, hi) : hi;
-            any = true;
-        }
-        return new Rect(min, max - min);
     }
 
     private void Ensure(RectTransform hudRoot)

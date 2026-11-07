@@ -42,8 +42,6 @@ internal static class BugReport
     public static string LastError { get; private set; }
     public static int Finished { get; private set; }
 
-    public static bool Busy => System.Threading.Volatile.Read(ref busy) != 0;
-
     private sealed class Job
     {
         public string Folder;

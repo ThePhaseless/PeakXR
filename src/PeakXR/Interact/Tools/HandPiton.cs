@@ -57,9 +57,6 @@ internal static class HandPiton
 
     internal static bool PlacingLeft => left;
 
-    /// <summary>Where the holding hand meets the wall (the last hold's), or the hand when no rock was found.</summary>
-    internal static Vector3 WallPoint => point;
-
     /// <summary>Pitons this path has placed, for the self-test.</summary>
     internal static int Placed { get; private set; }
 

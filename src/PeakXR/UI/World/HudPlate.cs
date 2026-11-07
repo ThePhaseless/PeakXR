@@ -39,12 +39,6 @@ internal sealed class HudPlate
     /// <summary>Size of the moved groups' rects (self-test).</summary>
     public Vector2 GroupsSize;
 
-    /// <summary>Drawn content the plate was last fitted to, and the plate's centre and size, box pixels (self-test).</summary>
-    public Vector2 ContentMin,
-        ContentMax,
-        PlateCenter,
-        PlateSize;
-
     /// <summary>Puts the plate first in <paramref name="box"/> (a new box after a scene change gets a new plate);
     /// <see cref="Measure"/> fits it. Drawn on top with the box, under the parts.</summary>
     public void Ensure(RectTransform box)
@@ -169,10 +163,8 @@ internal sealed class HudPlate
         if (any)
         {
             var rt = Plate.rectTransform;
-            rt.anchoredPosition = PlateCenter = new Vector2(center.X, center.Y);
-            rt.sizeDelta = PlateSize = new Vector2(size.X, size.Y);
-            ContentMin = new Vector2(min.X, min.Y);
-            ContentMax = new Vector2(max.X, max.Y);
+            rt.anchoredPosition = new Vector2(center.X, center.Y);
+            rt.sizeDelta = new Vector2(size.X, size.Y);
         }
         if (Plate.gameObject.activeSelf != any)
             Plate.gameObject.SetActive(any);

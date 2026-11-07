@@ -13,7 +13,7 @@ namespace PeakXR.UI.World;
 
 /// <summary>
 /// Body-locked anchor for the HUD: follows head position at once and head yaw lazily, so the HUD
-/// stays put during small glances and re-centres after a real turn. Rock nearer than <c>UI.HudDistance</c> (a
+/// stays put during small glances and re-centres after a real turn. Rock nearer than <c>UI.HUD.HudDistance</c> (a
 /// cliff face while climbing) pulls it in at the same angular size, and drawn on top at the comfort floor
 /// (<see cref="PanelMath.FitBeforeWall"/>), so it never sits inside the wall.
 /// </summary>
@@ -38,10 +38,10 @@ internal sealed class HudLayout
     public Vector3 Position;
     public Quaternion Rotation = Quaternion.identity;
 
-    /// <summary>Metres per HUD pixel at <c>UI.HudDistance</c>; times <see cref="Scale"/> where it is drawn.</summary>
+    /// <summary>Metres per HUD pixel at <c>UI.HUD.HudDistance</c>; times <see cref="Scale"/> where it is drawn.</summary>
     public float MetersPerPixel = 0.001f;
 
-    /// <summary>How far a wall pulled the HUD in, as a fraction of <c>UI.HudDistance</c> (1: not at all).</summary>
+    /// <summary>How far a wall pulled the HUD in, as a fraction of <c>UI.HUD.HudDistance</c> (1: not at all).</summary>
     public float Scale = 1f;
 
     /// <summary>A wall holds the HUD nearer than its margin: draw it (and the info canvases) on top. Held a moment
@@ -159,14 +159,6 @@ internal sealed class HudSplit
 
     /// <summary>Plate margin round the wrist parts, in HUD pixels.</summary>
     internal const float WristPlatePad = HudPlate.Pad;
-
-    /// <summary>Drawn wrist content the plate was last fitted to, box pixels (self-test).</summary>
-    public static Vector2 WristPlateContentMin => wristPanel.ContentMin;
-    public static Vector2 WristPlateContentMax => wristPanel.ContentMax;
-
-    /// <summary>The wrist plate's centre and size, box pixels (self-test).</summary>
-    public static Vector2 WristPlateCenter => wristPanel.PlateCenter;
-    public static Vector2 WristPlateSize => wristPanel.PlateSize;
 
     /// <summary>The wrist plate, for the self-test's own measurement (null without a wrist display).</summary>
     public static UnityEngine.UI.Graphic WristPlate => wristPanel.Plate;

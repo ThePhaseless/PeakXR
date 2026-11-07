@@ -67,9 +67,6 @@ internal static class BodyGestures
     /// <summary>The long-crouch rule, so the self-test can shorten its wait.</summary>
     internal static LongCrouchHint LongCrouchRule => LongCrouch;
 
-    /// <summary>Frame of the last recognised hop, so the jump cue knows the press came from the body.</summary>
-    internal static int HopFrame { get; private set; } = -10;
-
     public static void Bind(ConfigFile file)
     {
         const string s = "Locomotion";
@@ -203,10 +200,7 @@ internal static class BodyGestures
         if (swing)
             input.sprintIsPressed = true;
         if (hop)
-        {
             input.jumpWasPressed = true;
-            HopFrame = Time.frameCount;
-        }
     }
 
     /// <summary>Sat down mid-run and forgot: a notice at the wrist says the body is still crouched and how to get

@@ -38,9 +38,6 @@ internal sealed class WallCue
     private GameObject ring;
     private GameObject chevron;
 
-    /// <summary>The ring is drawn (self-test).</summary>
-    public bool Visible => ring != null && ring.activeSelf;
-
     /// <param name="head">The rig head (its layer, the sound's place); null hides the cue.</param>
     /// <param name="eye">The transform the view renders from (the headset camera, at the held eye while the head is
     /// in rock); null uses <paramref name="head"/>.</param>
