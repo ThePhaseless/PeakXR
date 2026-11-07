@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.UI.Common;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
@@ -254,7 +255,7 @@ internal static class VRTabGrid
     private static RectTransform Scroller(RectTransform panel, string name)
     {
         var viewport = NewRect(name + "View", panel);
-        Stretch(viewport);
+        UIBuild.Stretch(viewport);
         // Invisible, but it takes the laser between items, so a drag or the stick scrolls there too.
         var hit = viewport.gameObject.AddComponent<Image>();
         hit.color = new Color(0f, 0f, 0f, 0f);
@@ -274,13 +275,6 @@ internal static class VRTabGrid
         scroll.vertical = true;
         scroll.movementType = ScrollRect.MovementType.Clamped;
         return content;
-    }
-
-    private static void Stretch(RectTransform rt)
-    {
-        rt.anchorMin = Vector2.zero;
-        rt.anchorMax = Vector2.one;
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
     }
 
     /// <summary>Row height from the game's row prefab, and the gap its list leaves between rows.</summary>

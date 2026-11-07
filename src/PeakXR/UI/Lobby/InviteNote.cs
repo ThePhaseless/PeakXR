@@ -6,7 +6,6 @@ using PeakXR.VR;
 using Photon.Pun;
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 using Zorro.Settings;
 
 namespace PeakXR.UI.Lobby;
@@ -164,30 +163,12 @@ internal sealed class InviteNote : MonoBehaviour
         rect.sizeDelta = Size;
         rect.localScale = Vector3.one * PanelMath.MetersPerPixel(WidthMeters, Size.x);
 
-        text = Child<TextMeshProUGUI>(panel.transform, "Text");
+        text = UIBuild.Child<TextMeshProUGUI>(panel.transform, "Text");
         text.fontSize = 34f;
         text.color = Color.white;
         text.alignment = TextAlignmentOptions.Center;
-        Stretch(text.rectTransform, 30f);
+        UIBuild.Stretch(text.rectTransform, 30f);
 
         panel.SetActive(false);
-    }
-
-    private static T Child<T>(Transform parent, string name)
-        where T : Graphic
-    {
-        var go = new GameObject(name, typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        var graphic = go.AddComponent<T>();
-        graphic.raycastTarget = false;
-        return graphic;
-    }
-
-    private static void Stretch(RectTransform rect, float padding)
-    {
-        rect.anchorMin = Vector2.zero;
-        rect.anchorMax = Vector2.one;
-        rect.offsetMin = new Vector2(padding, padding);
-        rect.offsetMax = new Vector2(-padding, -padding);
     }
 }
