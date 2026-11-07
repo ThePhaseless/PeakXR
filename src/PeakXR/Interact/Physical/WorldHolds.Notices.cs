@@ -48,6 +48,9 @@ internal static partial class WorldHolds
 
     private static void TickNotices(Character c)
     {
+        // A solo pause stops scaled time (PauseMenuHandler.cs:23): the fuse and the flag wait, silent, for the resume.
+        if (!(Time.deltaTime > 0f))
+            return;
         float now = Time.time;
         if (litCannon != null)
         {
