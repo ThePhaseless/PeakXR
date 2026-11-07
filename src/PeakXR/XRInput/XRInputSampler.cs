@@ -28,6 +28,14 @@ internal static class XRInputSampler
     private static bool dirty = true;
     private static int lastFrame = -1;
 
+    /// <summary>Seconds to the first retry after a failed sample, doubled per failure up to <see cref="MaxRetry"/>.</summary>
+    private const float FirstRetry = 0.1f;
+
+    private const float MaxRetry = 5f;
+    private static float retryAt,
+        backoff;
+    private static bool faultLogged;
+
     /// <summary>Runs after each VR sample and the self-test's scripted hands: the toggle grip
     /// (<c>Interact.GripToggle</c>) and the self-test input edge log.</summary>
     internal static event Action AfterSample;
@@ -84,28 +92,46 @@ internal static class XRInputSampler
             return;
         }
 
-        try
+        // While backing off, the hands and head stay untracked from the failing frame.
+        float now = Time.unscaledTime;
+        if (now >= retryAt)
         {
-            if (dirty)
+            try
             {
-                dirty = false;
-                Head.Acquire(Found);
-                LeftReader.Acquire(Found);
-                RightReader.Acquire(Found);
+                if (dirty)
+                {
+                    dirty = false;
+                    Head.Acquire(Found);
+                    LeftReader.Acquire(Found);
+                    RightReader.Acquire(Found);
+                }
+                float dt = Time.unscaledDeltaTime;
+                Head.Read();
+                SampledHeadPosition = VRInput.HeadPosition;
+                SampledHeadRotation = VRInput.HeadRotation;
+                LeftReader.Read(ref VRInput.Left, dt);
+                RightReader.Read(ref VRInput.Right, dt);
+                backoff = 0f;
             }
-            float dt = Time.unscaledDeltaTime;
-            Head.Read();
-            SampledHeadPosition = VRInput.HeadPosition;
-            SampledHeadRotation = VRInput.HeadRotation;
-            LeftReader.Read(ref VRInput.Left, dt);
-            RightReader.Read(ref VRInput.Right, dt);
-        }
-        catch (Exception e)
-        {
-            // A runtime that throws from the legacy XR path must not take the frame down; retry on reconnect.
-            Plugin.Log.LogError($"[xr.input] sampling failed: {e}");
-            VRInput.Left.Tracked = VRInput.Right.Tracked = VRInput.HeadTracked = false;
-            dirty = true;
+            catch (Exception e)
+            {
+                // A runtime that throws from the legacy XR path must not take the frame down, nor flood the log:
+                // the first failure logs in full, one line says when it keeps failing, and retries back off.
+                if (!faultLogged)
+                    Plugin.Log.LogError($"[xr.input] sampling failed: {e}");
+                faultLogged = true;
+                VRInput.Left.Tracked = VRInput.Right.Tracked = VRInput.HeadTracked = false;
+                dirty = true;
+                float was = backoff;
+                backoff = backoff <= 0f ? FirstRetry : Mathf.Min(backoff * 2f, MaxRetry);
+                retryAt = now + backoff;
+                if (backoff >= MaxRetry && was < MaxRetry)
+                {
+                    Plugin.Log.LogError(
+                        $"[xr.input] sampling keeps failing ({e.GetType().Name}: {e.Message}); retrying every {MaxRetry:0} s at most"
+                    );
+                }
+            }
         }
         VRInput.TestOverride?.Invoke();
         StickChordInput.Update();
