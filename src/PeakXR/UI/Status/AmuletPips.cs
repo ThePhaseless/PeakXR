@@ -42,7 +42,12 @@ internal sealed class AmuletPips
                 ? Mathf.Min(c.refs.afflictions.totalExtraJumps, MaxPips)
                 : 0;
         int lit = total > 0 ? Mathf.Clamp(c.data.extraJumps, 0, total) : 0;
-        if (total == shownTotal && lit == shownLit && (total == 0 || root != null))
+        // A wrist side change moves the beads even with nothing else changed.
+        if (
+            total == shownTotal
+            && lit == shownLit
+            && (total == 0 || (root != null && root.parent == hand))
+        )
             return;
         shownTotal = total;
         shownLit = lit;
@@ -90,19 +95,5 @@ internal sealed class AmuletPips
             go.transform.localScale = Vector3.one * Size;
             pips[i] = go.transform;
         }
-    }
-
-    public void Destroy()
-    {
-        if (root != null)
-            Object.Destroy(root.gameObject);
-        for (int i = 0; i < MaxPips; i++)
-        {
-            if (materials[i] != null)
-                Object.Destroy(materials[i]);
-            materials[i] = null;
-        }
-        root = null;
-        shownTotal = shownLit = -1;
     }
 }
