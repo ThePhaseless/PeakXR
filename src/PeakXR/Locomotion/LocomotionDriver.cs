@@ -66,17 +66,23 @@ internal sealed class LocomotionDriver : MonoBehaviour
                 || c.data.dead
                 || c.data.fullyPassedOut
             );
+        // A solo pause stops scaled time (PauseMenuHandler.cs:23): nothing moves, so the ring opens on real time.
+        bool stopped = !(dt > 0f);
         float speed =
-            !on ? 0f
+            !on || stopped ? 0f
             : detached ? OriginSpeed(rig, dt)
             : ArtificialSpeed(c, rig, dt);
-        if (!detached)
+        if (!detached || stopped)
             hadOrigin = false;
-        // Detached frames don't sample the head: the first frame back must not read the whole detached time as one.
-        if (!on || detached)
+        // Detached or stopped frames don't sample the head: the first frame back must not read that time as one step.
+        if (!on || detached || stopped)
             hadHead = false;
         ViewSpeed = speed;
-        float intensity = vignette.Update(speed, LookPatches.SmoothTurnRate, dt);
+        float intensity = vignette.Update(
+            speed,
+            stopped ? 0f : LookPatches.SmoothTurnRate,
+            stopped ? Time.unscaledDeltaTime : dt
+        );
         // comfort.events pulses (knockbacks, wind, launches) close the same ring, whatever the speed.
         if (VRSession.Active && rig != null)
             intensity = Mathf.Max(intensity, ComfortEventsRuntime.VignetteBoost);
