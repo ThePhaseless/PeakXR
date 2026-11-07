@@ -505,7 +505,7 @@ internal static class PhysicalInteraction
             dt
         );
         if (state.Tracked)
-            hand.Throw.AddSample(state.Position.N(), now);
+            hand.Throw.AddSample(state.Position.N(), Time.unscaledTime); // the arm's real speed, whatever timeScale
         if (hand.Grip.Pressed)
         {
             hand.GripAt = now;
@@ -3234,7 +3234,9 @@ internal static class PhysicalInteraction
                 head
             );
             // Food carried past the mouth does not eat: the hand has to stop there, and a slot or pack that would take
-            // it wins (an apple is big enough to reach the mouth from the shoulder slot), #147.
+            // it wins (an apple is big enough to reach the mouth from the shoulder slot), #147. Dwells are the
+            // player's, in real seconds.
+            float realDt = Time.unscaledDeltaTime;
             atMouth = MouthUse.Update(
                 Physical.HeldGestures.RestPoint(primaryHand.Left),
                 Mouth.Update(
@@ -3251,10 +3253,10 @@ internal static class PhysicalInteraction
                             head
                         )
                         .N(),
-                    dt
+                    realDt
                 ),
                 Inventory.BodyInventory.Instance.TakesHeld(c, primaryHand.Left),
-                dt
+                realDt
             );
             if (atMouth && !was)
                 Haptics.Pulse(primaryHand.Left, 0.3f, 0.05f);

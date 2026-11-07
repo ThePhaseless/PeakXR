@@ -738,7 +738,7 @@ internal sealed class SocialHands : IGripExtension
         );
         var neck = BodySlotLayout.Neck(VRInput.HeadPosition.N(), headRot);
         float arm = ReachOutArm;
-        float now = Time.time;
+        float now = Time.unscaledTime; // the reach's dwells are the player's, in real seconds
         var item = d.currentItem;
         for (int h = 0; h < 2; h++)
         {
@@ -1174,7 +1174,7 @@ internal sealed class SocialHands : IGripExtension
             && VRInput.Right.Grip > 0.6f
             && VRInput.Left.Trigger > 0.6f
             && VRInput.Right.Trigger > 0.6f;
-        bool deliberate = giveUp.Update(chord, Time.deltaTime);
+        bool deliberate = giveUp.Update(chord, Time.unscaledDeltaTime); // a held chord, in real seconds
         input.interactIsPressed = vanillaInteract || deliberate;
         input.interactWasPressed = vanillaInteractPressed || (deliberate && !givingUp);
         givingUp = deliberate;
@@ -1455,7 +1455,7 @@ internal sealed class SocialHands : IGripExtension
             trigger,
             usable,
             item.CanUsePrimary(),
-            dt,
+            Time.unscaledDeltaTime, // the hand-over's dwells are the player's, in real seconds
             // Never on the walk up, as a friend walks into it, or with the hand on its way somewhere (#93, #119, #147). A
             // real nearGap, not an infinite one: that would end the near band's visit and repeat its refusal.
             handStill && !putAway && HandOver.Still(feederSpeed, friendSpeed),
