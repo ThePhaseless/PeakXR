@@ -174,10 +174,11 @@ internal sealed class ButtonLabels
             boxes[i].SetVisible(visible && texts[i] != null && lastActive[i]);
         if (!visible)
             HideLeaders();
-        Pose(rig);
+        Pose(rig, dt);
     }
 
-    public void Pose(VRRig rig)
+    /// <param name="dt">Seconds the emphasis steps by: Tick's frame, 0 for the pre-render re-pose.</param>
+    public void Pose(VRRig rig, float dt)
     {
         if (!reveal.Visible)
             return;
@@ -232,7 +233,7 @@ internal sealed class ButtonLabels
                     anyRight = true;
             }
         }
-        float step = EmphasisRate * Time.unscaledDeltaTime;
+        float step = EmphasisRate * dt;
         for (int i = 0; i < Count; i++)
         {
             if (float.IsNaN(rank[i]))
