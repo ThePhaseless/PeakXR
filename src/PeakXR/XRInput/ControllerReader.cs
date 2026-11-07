@@ -45,7 +45,6 @@ internal sealed class ControllerReader
     private InputDevice device;
     private InputDevice handDevice;
     private bool anyFingerUsage;
-    private bool haptics;
     private ControllerLayout layout;
     private Vector3 lastPosition;
     private bool hadPosition;
@@ -71,7 +70,6 @@ internal sealed class ControllerReader
         pad;
     private XRInputSampler.Usage<Vector3> position,
         velocity,
-        angularVelocity,
         aimPosition;
     private XRInputSampler.Usage<Quaternion> rotation,
         aimRotation;
@@ -142,7 +140,6 @@ internal sealed class ControllerReader
         position = XRInputSampler.Usage<Vector3>.Find(n, "DevicePosition");
         rotation = XRInputSampler.Usage<Quaternion>.Find(n, "DeviceRotation");
         velocity = XRInputSampler.Usage<Vector3>.Find(n, "DeviceVelocity");
-        angularVelocity = XRInputSampler.Usage<Vector3>.Find(n, "DeviceAngularVelocity");
         isTracked = XRInputSampler.Usage<bool>.Find(n, "IsTracked");
         aimPosition = XRInputSampler.Usage<Vector3>.Find(n, "PointerPosition");
         aimRotation = XRInputSampler.Usage<Quaternion>.Find(n, "PointerRotation");
@@ -165,8 +162,6 @@ internal sealed class ControllerReader
                 anyFingerUsage = true;
             }
         }
-
-        haptics = d.TryGetHapticCapabilities(out var caps) && caps.supportsImpulse;
     }
 
     public void Read(ref HandState s, float dt)
@@ -178,7 +173,6 @@ internal sealed class ControllerReader
             return;
         }
 
-        s.Haptics = haptics;
         s.Tracked = !isTracked.Has || Bool(isTracked);
         if (position.Has && device.TryGetFeatureValue(position.Value, out Vector3 p))
             s.Position = p;
@@ -217,8 +211,6 @@ internal sealed class ControllerReader
             s.Velocity = v;
         else if (hadPosition && dt > 0f)
             s.Velocity = (s.Position - lastPosition) / dt;
-        if (angularVelocity.Has && device.TryGetFeatureValue(angularVelocity.Value, out Vector3 av))
-            s.AngularVelocity = av;
         hadPosition = s.Tracked;
         lastPosition = s.Position;
 

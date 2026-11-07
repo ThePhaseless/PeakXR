@@ -15,7 +15,6 @@ public struct HandState
     public Vector3 Position;
     public Quaternion Rotation;
     public Vector3 Velocity;
-    public Vector3 AngularVelocity;
 
     /// <summary>The pointing ray (+Z), as a runtime reports it beside the grip: OpenXR's aim pose, or the grip turned
     /// by <c>GripFrame.AimFromGrip</c> where the runtime has none. Set with every tracked pose, so a scripted hand
@@ -54,9 +53,6 @@ public struct HandState
     /// <summary>This frame a Vive wand's centre click (its B/Y) slid out of the centre: B/Y ended without a tap, so
     /// the layout must not read it as a ping (<c>WandPadLatch</c>).</summary>
     public bool SecondaryCancelled;
-
-    /// <summary>The controller accepts haptic impulses (<c>InputDevice.SendHapticImpulse</c>).</summary>
-    public bool Haptics;
 }
 
 /// <summary>Raw XR device state, sampled once per frame before game input is read.</summary>
