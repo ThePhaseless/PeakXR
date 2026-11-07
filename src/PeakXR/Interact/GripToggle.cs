@@ -28,7 +28,8 @@ internal static class GripToggle
     /// from the hands (#75).</summary>
     internal static float ClosedAt(bool left) => left ? leftClosedAt : rightClosedAt;
 
-    public static void Install() => XRInput.XRInputSampler.AfterSample += Apply;
+    public static void Install() =>
+        XRInput.XRInputSampler.HookAfterSample<PhysicalInteractionFeature>(Apply);
 
     private static void Apply()
     {

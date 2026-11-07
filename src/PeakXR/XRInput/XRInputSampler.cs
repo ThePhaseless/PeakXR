@@ -33,16 +33,22 @@ internal static class XRInputSampler
 
     private static Action afterSample;
 
-    /// <summary><see cref="AfterSample"/>'s handlers and each one's guard site, rebuilt on (un)subscribing, so a frame
-    /// allocates nothing.</summary>
-    private static (Action Handler, string Site)[] afterSampleHooks = Array.Empty<(
-        Action,
-        string
-    )>();
+    /// <summary><see cref="AfterSample"/>'s handlers, each with its guard site and the guard that reports its errors,
+    /// rebuilt on (un)subscribing, so a frame allocates nothing.</summary>
+    private static (
+        Action Handler,
+        string Site,
+        Action<Exception, string> Fail
+    )[] afterSampleHooks = Array.Empty<(Action, string, Action<Exception, string>)>();
+
+    /// <summary>The guard of each handler a feature hooked in (<see cref="HookAfterSample{TFeature}"/>).</summary>
+    private static readonly Dictionary<Action, Action<Exception, string>> HookOwners = new();
 
     /// <summary>Runs after each VR sample and the self-test's scripted hands: the toggle grip
-    /// (<c>Interact.GripToggle</c>) and the self-test input edge log. Each handler runs guarded on its own
-    /// (<see cref="PatchGuard"/>): one that throws neither skips the others nor floods the log.</summary>
+    /// (<c>Interact.GripToggle</c>), the bug-report gesture and the self-test's hooks. Each handler runs guarded on its
+    /// own (<see cref="PatchGuard"/>): one that throws neither skips the others nor floods the log. A feature hooks its
+    /// own in through <see cref="HookAfterSample{TFeature}"/>, so its errors count against it; a handler added here
+    /// has no known owner, and its errors mark no feature (<see cref="PatchGuard.LogAt{TFeature}"/>).</summary>
     internal static event Action AfterSample
     {
         add
@@ -55,6 +61,15 @@ internal static class XRInputSampler
             afterSample -= value;
             CacheHooks();
         }
+    }
+
+    /// <summary>Adds <typeparamref name="TFeature"/>'s <paramref name="handler"/> to <see cref="AfterSample"/>: its
+    /// errors count against that feature, never against xr.input.</summary>
+    internal static void HookAfterSample<TFeature>(Action handler)
+        where TFeature : Feature
+    {
+        HookOwners[handler] = PatchGuard.FailAt<TFeature>;
+        AfterSample += handler;
     }
 
     /// <summary>The HMD pose read this frame, before any scripted head: the rig's late re-read adds only the motion
@@ -119,8 +134,24 @@ internal static class XRInputSampler
         float dt = Time.unscaledDeltaTime;
         foreach (var r in Readers)
             Read(r, now, dt);
-        VRInput.TestOverride?.Invoke();
-        StickChordInput.Update();
+        // Guarded on their own, as the AfterSample handlers are: a throw must not escape the PlayerLoop step every frame.
+        try
+        {
+            VRInput.TestOverride?.Invoke();
+        }
+        catch (Exception e)
+        {
+            // The self-test's scripted hands: no feature is known to own them.
+            PatchGuard.LogAt<XRInputFeature>(e, "VRInput.TestOverride");
+        }
+        try
+        {
+            StickChordInput.Update();
+        }
+        catch (Exception e)
+        {
+            PatchGuard.FailAt<XRInputFeature>(e, "StickChordInput.Update");
+        }
         RaiseAfterSample();
     }
 
@@ -153,6 +184,14 @@ internal static class XRInputSampler
                         Plugin.Log.LogError(
                             $"[xr.input] sampling the {r.Role} failed, retrying with a back-off: {e}"
                         );
+                        // xr.input degraded, as PatchGuard marks a feature. The mark stays after a recovery, as
+                        // PatchGuard's do: nothing in the framework clears one, and the run did lose the device.
+                        if (
+                            FeatureManager.Get<XRInputFeature>() is
+                            { State: FeatureState.Active, FailureReason: null } feature
+                        )
+                            feature.FailureReason =
+                                $"degraded: sampling the {r.Role} failed: {e.GetBaseException().Message}";
                         break;
                     case BackoffLog.Capped:
                         Plugin.Log.LogError(
@@ -171,18 +210,24 @@ internal static class XRInputSampler
     private static void CacheHooks()
     {
         var list = afterSample?.GetInvocationList() ?? Array.Empty<Delegate>();
-        var hooks = new (Action, string)[list.Length];
+        var hooks = new (Action, string, Action<Exception, string>)[list.Length];
         for (int i = 0; i < list.Length; i++)
+        {
+            var handler = (Action)list[i];
             hooks[i] = (
-                (Action)list[i],
-                $"AfterSample {list[i].Method.DeclaringType?.Name}.{list[i].Method.Name}"
+                handler,
+                $"AfterSample {handler.Method.DeclaringType?.Name}.{handler.Method.Name}",
+                HookOwners.TryGetValue(handler, out var fail)
+                    ? fail
+                    : PatchGuard.LogAt<XRInputFeature>
             );
+        }
         afterSampleHooks = hooks;
     }
 
     private static void RaiseAfterSample()
     {
-        foreach (var (handler, site) in afterSampleHooks)
+        foreach (var (handler, site, fail) in afterSampleHooks)
         {
             try
             {
@@ -190,7 +235,7 @@ internal static class XRInputSampler
             }
             catch (Exception e)
             {
-                PatchGuard.FailAt<XRInputFeature>(e, site);
+                fail(e, site);
             }
         }
     }

@@ -82,7 +82,7 @@ public sealed class DebugFeature : Feature
             "Drop a marker",
             (at, left) => DebugGesture.DropMarker(left, at, "VR tab")
         );
-        XRInputSampler.AfterSample += DebugGesture.Update;
+        XRInputSampler.HookAfterSample<DebugFeature>(DebugGesture.Update);
         VRSession.Stopped += DebugGesture.OnVRStopped;
         var go = new GameObject("PeakXR_Debug");
         UnityEngine.Object.DontDestroyOnLoad(go);
