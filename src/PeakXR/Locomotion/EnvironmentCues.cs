@@ -72,6 +72,9 @@ internal static class EnvironmentCues
     {
         if (bridge == null || c == null || !Affordance.Enabled)
             return;
+        // A solo pause stops scaled time: the bridge waits, still tracked, for the resume.
+        if (!(Time.deltaTime > 0f))
+            return;
         bool fallen = bridgeFallen(bridge);
         bool breaking = bridgeBreaking(bridge) || bridge.isShaking;
         bool onIt = Time.time - bridgeTouch < 1f;
@@ -245,7 +248,7 @@ internal static class EnvironmentCues
     }
 
     /// <summary>GUIManager.EndSugarRush() (GUIManager.cs:976), called only for the local character when infinite
-    /// stamina ends (Affliction_InfiniteStamina.cs:136-140) and drowsiness follows: the crash, a soft falling cue.</summary>
+    /// stamina ends (Affliction_InfiniteStamina.cs:55-66) and drowsiness follows: the crash, a soft falling cue.</summary>
     [HarmonyPatch]
     internal static class SugarCrash
     {

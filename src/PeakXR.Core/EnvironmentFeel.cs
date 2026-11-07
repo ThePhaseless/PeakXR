@@ -175,19 +175,17 @@ public sealed class RateMeter
         float rise = value - last;
         last = value;
         if (!(dt > 0f))
-            return rate;
+        {
+            // Stopped time (a solo pause): nothing is felt, and the reading restarts from rest.
+            bucket = 0f;
+            rate = 0f;
+            return 0f;
+        }
         float keep = MathF.Exp(-dt / Tau);
         bucket = bucket * keep + (rise > 0f ? rise : 0f);
         // A steady rise r fills the bucket to r * dt / (1 - keep), so this reads r exactly.
         float raw = bucket * (1f - keep) / dt;
         rate += (raw - rate) * (1f - keep);
         return rate;
-    }
-
-    public void Reset()
-    {
-        started = false;
-        bucket = 0f;
-        rate = 0f;
     }
 }

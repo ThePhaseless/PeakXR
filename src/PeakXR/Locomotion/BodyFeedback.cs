@@ -174,14 +174,18 @@ internal static class BodyFeedback
             Beat.Reset();
             return;
         }
+        // A solo pause stops scaled time (PauseMenuHandler.cs:23): the body feels nothing new.
+        bool stopped = !(Time.deltaTime > 0f);
         var feet = Feet(c);
-        BodyBeat(c);
+        if (!stopped)
+            BodyBeat(c);
         NearWall(c);
 
         // G9: low gravity about to end (Affliction_LowGravity.cs:42-46 warns 1.5 s early): progress ticks fill
         // toward the moment gravity returns. Polled, not patched: nothing to miss if the warning call is inlined.
         if (
-            c.refs.afflictions.HasAfflictionType(
+            !stopped
+            && c.refs.afflictions.HasAfflictionType(
                 Peak.Afflictions.Affliction.AfflictionType.LowGravity,
                 out var low
             )
@@ -218,7 +222,7 @@ internal static class BodyFeedback
         }
 
         // A11: falling long enough to get hurt (CharacterMovement.cs:825-875): danger builds before the damage.
-        if (!d.isGrounded && !d.isClimbingAnything && c.refs.movement != null)
+        if (!stopped && !d.isGrounded && !d.isClimbingAnything && c.refs.movement != null)
         {
             float u = BodyCues.FallUrgency(c.refs.movement.FallTime(), FallDamageTime(c));
             if (u > 0f)

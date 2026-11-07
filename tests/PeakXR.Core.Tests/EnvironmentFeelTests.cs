@@ -175,6 +175,22 @@ public class EnvironmentFeelTests
     }
 
     [Fact]
+    public void RateMeter_ZeroDtFrame_ReadsNoRise_AndResumesFromRest()
+    {
+        // A solo pause stops scaled time: whatever the value does meanwhile is never felt.
+        var m = new RateMeter();
+        float value = 0f;
+        for (int i = 0; i < 600; i++)
+        {
+            value += 0.1f / 60f;
+            m.Update(value, 1f / 60f);
+        }
+        Assert.Equal(0f, m.Update(value + 0.5f, 0f));
+        float r = m.Update(value + 0.5f + 0.1f / 60f, 1f / 60f);
+        Assert.True(r < 0.01f, $"rate {r}");
+    }
+
+    [Fact]
     public void Ease_IsContinuous_AndReachesTheTarget()
     {
         float v = 0f;
