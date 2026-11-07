@@ -42,7 +42,8 @@ internal static class PhysicalInteraction
         /// with a closing fist.</summary>
         public readonly UseTrigger Use = new();
 
-        /// <summary>When the grip last closed (<see cref="UseTrigger.InFist"/>).</summary>
+        /// <summary>When the grip last closed (<see cref="UseTrigger.InFist"/>), <c>Time.unscaledTime</c>: the player's
+        /// clock, as the gesture times it meets (GestureEmotes.TookAt, GripToggle.ClosedAt).</summary>
         public float GripAt = -10f;
 
         /// <summary>The item was already in this hand when its grip last closed: a regrip, not a pickup.</summary>
@@ -56,7 +57,8 @@ internal static class PhysicalInteraction
         public IGripExtension Extension;
 
         /// <summary>When a grip <see cref="GripPressAction.Interact"/> starts pressing the game's interact: later than
-        /// the press for a fist made for a gesture (<see cref="GripIntent.GestureInteractAt"/>).</summary>
+        /// the press for a fist made for a gesture (<see cref="GripIntent.GestureInteractAt"/>). In real time, as the
+        /// thumbs-up's dwell, so the wait outlasts it in Speedy Mode too.</summary>
         public float InteractAt;
 
         /// <summary>A posed grip opened before its interact came due (<see cref="GripIntent.ReleaseTaps"/>): the next
@@ -506,9 +508,10 @@ internal static class PhysicalInteraction
         );
         if (state.Tracked)
             hand.Throw.AddSample(state.Position.N(), Time.unscaledTime); // the arm's real speed, whatever timeScale
+        float realNow = Time.unscaledTime;
         if (hand.Grip.Pressed)
         {
-            hand.GripAt = now;
+            hand.GripAt = realNow;
             hand.GripOnItem = Holding(c, out _) && LocalHold.ItemInLeftHand == hand.Left;
         }
         // A toggle grip's unlatch squeeze is a closing fist too, though the latched grip shows no press (#75). It lets
@@ -520,8 +523,11 @@ internal static class PhysicalInteraction
             hand.GripOnItem = false;
         }
         // A fist made for a gesture (a thumbs-up, the walkie-talkie hand at the mouth) is no interact: it waits while
-        // the pose holds and is dropped once the gesture takes the hand (#82).
-        if (hand.Action == GripPressAction.Interact && now < hand.InteractAt)
+        // the pose holds and is dropped once the gesture takes the hand (#82). The wait is real time, held while input
+        // is blocked: the gestures stop tracking there, and a solo pause stops scaled time only.
+        if (!active && hand.Action == GripPressAction.Interact)
+            hand.InteractAt += Time.unscaledDeltaTime;
+        if (hand.Action == GripPressAction.Interact && realNow < hand.InteractAt)
         {
             if (GestureTook(hand))
                 hand.Action = GripPressAction.None;
@@ -530,7 +536,7 @@ internal static class PhysicalInteraction
                     hand.InteractAt,
                     GesturePosed(hand),
                     hand.GripAt,
-                    now
+                    realNow
                 );
         }
 
@@ -991,7 +997,13 @@ internal static class PhysicalInteraction
                     );
                 break;
             case GripPressAction.Interact:
-                hand.InteractAt = GripIntent.GestureInteractAt(now, GesturePosed(hand), now, now);
+                float pressedAt = Time.unscaledTime; // InteractAt's clock
+                hand.InteractAt = GripIntent.GestureInteractAt(
+                    pressedAt,
+                    GesturePosed(hand),
+                    pressedAt,
+                    pressedAt
+                );
                 break;
         }
         hand.Action = action;
@@ -1399,7 +1411,12 @@ internal static class PhysicalInteraction
         hand.TapPending =
             active
             && action == GripPressAction.Interact
-            && GripIntent.ReleaseTaps(hand.InteractAt, hand.GripAt, Time.time, GestureTook(hand));
+            && GripIntent.ReleaseTaps(
+                hand.InteractAt,
+                hand.GripAt,
+                Time.unscaledTime,
+                GestureTook(hand)
+            );
         hand.Action = GripPressAction.None;
         hand.Target = null;
         hand.Extension = null;
@@ -3124,7 +3141,7 @@ internal static class PhysicalInteraction
                         GrabTarget = hand.Target;
                     break;
                 case GripPressAction.Interact:
-                    if (now < hand.InteractAt)
+                    if (Time.unscaledTime < hand.InteractAt)
                         break;
                     interactDown = hand.Injected = true;
                     GripInteractActive = true;
@@ -3164,7 +3181,7 @@ internal static class PhysicalInteraction
                 OnClimb(hand),
                 hand == primaryHand,
                 dt,
-                UseTrigger.InFist(hand.Grip.Held, now - hand.GripAt)
+                UseTrigger.InFist(hand.Grip.Held, Time.unscaledTime - hand.GripAt)
             );
             // A pull lost to the fist window on an item this hand already held when it closed (a regrip, not a
             // pickup) gets a light tick, so a deliberate squeeze is not lost in silence; a fist on a pickup stays

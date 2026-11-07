@@ -17,13 +17,13 @@ internal static class LightsPatches
             GameMember.Method(typeof(CharacterInput), "Sample", new[] { typeof(bool) });
 
         [HarmonyPriority(Priority.VeryLow)]
-        private static void Postfix(CharacterInput __instance)
+        private static void Postfix(CharacterInput __instance, bool playerMovementActive)
         {
             try
             {
                 var c = Character.localCharacter;
                 if (c != null && c.input == __instance)
-                    HandLights.Tick(c, __instance);
+                    HandLights.Tick(c, __instance, playerMovementActive);
             }
             catch (System.Exception e)
             {

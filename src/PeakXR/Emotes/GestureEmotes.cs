@@ -47,8 +47,8 @@ internal sealed class GestureEmotes : MonoBehaviour
     private readonly DwellGesture leftThumb = new() { Dwell = EmoteGestures.ThumbDwell };
     private readonly DwellGesture rightThumb = new() { Dwell = EmoteGestures.ThumbDwell };
 
-    /// <summary>Per hand (left, right): when the thumb was last on a button (<c>Time.time</c>), never on a controller
-    /// with no thumb sensors (<see cref="EmoteGestures.ThumbJustLifted"/>).</summary>
+    /// <summary>Per hand (left, right): when the thumb was last on a button (<c>Time.unscaledTime</c>), never on a
+    /// controller with no thumb sensors (<see cref="EmoteGestures.ThumbJustLifted"/>).</summary>
     private static readonly float[] thumbOnAt = { float.NegativeInfinity, float.NegativeInfinity };
 
     /// <summary>Gestures were tracked last frame (none of the early outs in <see cref="LateUpdate"/>).</summary>
@@ -90,11 +90,12 @@ internal sealed class GestureEmotes : MonoBehaviour
             );
     }
 
-    /// <summary>When a gesture emote last played on this hand (<c>Time.time</c>).</summary>
+    /// <summary>When a gesture emote last played on this hand (<c>Time.unscaledTime</c>).</summary>
     internal static float PlayedAt(bool left) => playedAt[left ? 0 : 1];
 
-    /// <summary>When the thumbs-up last fired on this hand (<c>Time.time</c>), played or held back by the cooldown: its
-    /// fist is the gesture's either way, so it presses no interact (interact.physical, #82).</summary>
+    /// <summary>When the thumbs-up last fired on this hand (<c>Time.unscaledTime</c>, the clock of interact.physical's
+    /// grip times), played or held back by the cooldown: its fist is the gesture's either way, so it presses no
+    /// interact (interact.physical, #82).</summary>
     internal static float TookAt(bool left) => tookAt[left ? 0 : 1];
 
     private GUIManager gui;
@@ -179,7 +180,9 @@ internal sealed class GestureEmotes : MonoBehaviour
             Find(current);
         }
 
-        float dt = Time.deltaTime;
+        // The gestures are the player's, in real seconds (Speedy Mode, GameUtils.cs:84); the cooldown follows the
+        // game's emote, on its clock.
+        float dt = Time.unscaledDeltaTime;
         var head = rig.Head.position;
         var side = rig.Head.right;
         side.y = 0f;
@@ -229,9 +232,9 @@ internal sealed class GestureEmotes : MonoBehaviour
             dt
         );
         if (thumbLeft)
-            tookAt[0] = Time.time;
+            tookAt[0] = Time.unscaledTime;
         if (thumbRight)
-            tookAt[1] = Time.time;
+            tookAt[1] = Time.unscaledTime;
         if (Time.time < nextAt)
         {
             // A dwell gesture fires once per hold: one light notice that the cooldown held it back, never silence.
@@ -294,11 +297,11 @@ internal sealed class GestureEmotes : MonoBehaviour
             || state.Primary
             || state.Secondary
         )
-            thumbOnAt[left ? 0 : 1] = Time.time;
+            thumbOnAt[left ? 0 : 1] = Time.unscaledTime;
     }
 
     private static bool ThumbJustLifted(bool left) =>
-        EmoteGestures.ThumbJustLifted(Time.time - thumbOnAt[left ? 0 : 1]);
+        EmoteGestures.ThumbJustLifted(Time.unscaledTime - thumbOnAt[left ? 0 : 1]);
 
     /// <summary>How far this hand is out, on the reach-out's own measure (Core <see cref="ReachOut"/>, tracking space),
     /// against the measured arm or the nominal one if that is longer: a learner that shrank the arm must not shut the
@@ -342,7 +345,7 @@ internal sealed class GestureEmotes : MonoBehaviour
         if (emote.Anim == null)
             return;
         nextAt = Time.time + Cooldown;
-        playedAt[left ? 0 : 1] = Time.time;
+        playedAt[left ? 0 : 1] = Time.unscaledTime;
         LastPlayed = emote.Anim;
         PlayCount++;
         playEmote(c.refs.animations, emote.Anim);

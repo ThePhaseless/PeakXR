@@ -55,6 +55,7 @@ internal static partial class WorldHolds
     /// <summary>The soul pillar is looked up at most this often, and only in the Nadir (<c>MapHandler.inNadir</c>).</summary>
     private const float PillarLookSeconds = 2f;
 
+    // The hands' dwells below run in real seconds (Speedy Mode, GameUtils.cs:84); each resets while input is blocked.
     private static readonly ContactDwell Socket = new()
     {
         Enter = SocketReach,
@@ -149,7 +150,7 @@ internal static partial class WorldHolds
             // interact ray): refused at once rather than after a hold that ends in nothing.
             // The ring where the player looks: at the amulet hand when it was carried up (vr50: a ring at the
             // 2.7 m socket sat 80 deg off the view), at the socket when the hold started by pointing at it.
-            bool carried = AltarNear.Update(near, Time.deltaTime) && !was;
+            bool carried = AltarNear.Update(near, Time.unscaledDeltaTime) && !was;
             if (carried || holdStarted)
                 Affordance.Deny(left, carried ? point : at, DenyReason.Occupied, default, statue);
             return;
@@ -174,7 +175,7 @@ internal static partial class WorldHolds
         {
             HeldProgress(HandOn(statue, InteractingHand(left)), statue);
         }
-        if (!Socket.Update(SocketDistance(point, centers[socket]), Time.deltaTime))
+        if (!Socket.Update(SocketDistance(point, centers[socket]), Time.unscaledDeltaTime))
             return;
         GestureRequests.Interact(statue);
         HeldProgress(left, statue);
@@ -389,7 +390,7 @@ internal static partial class WorldHolds
             && rig != null
             && PalmOn(c, rig, true)
             && PalmOn(c, rig, false);
-        if (!Palms.Update(both ? 0f : 1f, Time.deltaTime))
+        if (!Palms.Update(both ? 0f : 1f, Time.unscaledDeltaTime))
             return;
         GestureRequests.Interact(pillar);
         HeldProgress(true, pillar);
@@ -448,7 +449,7 @@ internal static partial class WorldHolds
                 bestLeft = left;
             }
         }
-        if (!PortalHand.Update(best, Time.deltaTime))
+        if (!PortalHand.Update(best, Time.unscaledDeltaTime))
             return;
         GestureRequests.Interact(portal);
         HeldProgress(bestLeft, portal);

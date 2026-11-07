@@ -349,7 +349,8 @@ internal sealed class BinocularLens : MonoBehaviour
             GripFrame.Fingers
         );
         lastHandRotation = hand.Rotation;
-        int steps = knob.Update(delta, Time.deltaTime);
+        // The wrist's twist rate, per real second (Speedy Mode, GameUtils.cs:84).
+        int steps = knob.Update(delta, Time.unscaledDeltaTime);
         var zoom = binoculars.cameraOverride as CameraOverride_Binoculars;
         if (steps == 0 || zoom == null)
         {

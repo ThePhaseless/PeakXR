@@ -163,7 +163,8 @@ internal static class LidGesture
             && Character.localCharacter != null
             && lug.GetInteractTime(Character.localCharacter) >= LowGripMinOpen;
         bool was = Low[h].Active;
-        if (!Low[h].Update(low ? 0f : 1f, Time.deltaTime))
+        // The low grip's dwell is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
+        if (!Low[h].Update(low ? 0f : 1f, Time.unscaledDeltaTime))
             return;
         bool left = h == 0;
         var hand = rig.Hand(left);

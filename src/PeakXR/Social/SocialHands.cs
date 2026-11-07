@@ -518,7 +518,7 @@ internal sealed class SocialHands : IGripExtension
 
         bool feeding = false;
         if (active == null && cfg.FeedAtMouth)
-            feeding = UpdateFeed(c, dt);
+            feeding = UpdateFeed(c);
         else
             ResetFeed();
 
@@ -542,8 +542,8 @@ internal sealed class SocialHands : IGripExtension
 
         UpdateStruggle(c, input, cfg, dt);
         UpdateStickyCue(c);
-        UpdateReachLook(c, 0, dt);
-        UpdateReachLook(c, 1, dt);
+        UpdateReachLook(c, 0, inputActive);
+        UpdateReachLook(c, 1, inputActive);
         UpdateGlow(c, cfg);
         UpdateReachOut(c, cfg, dt, inputActive);
         UpdateCarried(c, cfg, dt);
@@ -563,17 +563,21 @@ internal sealed class SocialHands : IGripExtension
     /// grip: WrongAngle at the hand once per grip, with a would-work ring on the friend to look at. Nothing once the
     /// look comes round or the game catches them (GUIManager.Grasp). Local only.
     /// </summary>
-    private void UpdateReachLook(Character c, int h, float dt)
+    private void UpdateReachLook(Character c, int h, bool active)
     {
         var who = characters[h];
         if (kinds[h] != SocialKind.Reach || grasped[h] || lookCued[h] || who == null)
             return;
-        if (SocialIntent.ReachSees(c.data.lookDirection.N(), (who.Center - c.Center).N()))
+        // The player's look, in real seconds (Speedy Mode, GameUtils.cs:84), so it waits out a blocked input (a solo
+        // pause stops scaled time only).
+        if (
+            !active || SocialIntent.ReachSees(c.data.lookDirection.N(), (who.Center - c.Center).N())
+        )
         {
             lookOff[h] = 0f;
             return;
         }
-        lookOff[h] += dt;
+        lookOff[h] += Time.unscaledDeltaTime;
         if (lookOff[h] < ReachLookDwell)
             return;
         lookCued[h] = true;
@@ -1369,7 +1373,7 @@ internal sealed class SocialHands : IGripExtension
     /// left with nothing, while a squeeze at the mouth refuses again in full. A
     /// friend's body holding the item off the spot its controller has reached counts as there.
     /// </summary>
-    private bool UpdateFeed(Character c, float dt)
+    private bool UpdateFeed(Character c)
     {
         var item = c.data.currentItem;
         if (item == null)
@@ -1477,7 +1481,7 @@ internal sealed class SocialHands : IGripExtension
             placeGap - grow,
             nearGap,
             looking,
-            dt
+            Time.unscaledDeltaTime // the visit's times, on the hand-over's clock
         );
         if (!inZone && state == HandOverState.Apply)
             feedCandidate = who;
