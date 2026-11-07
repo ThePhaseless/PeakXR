@@ -1,4 +1,3 @@
-using System;
 using PeakXR.Core;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
@@ -12,7 +11,7 @@ namespace PeakXR.Sandbox;
 /// and <c>allowXRRendering</c> (HeadsetContext.cs:24-35), and EyeCulling's per-eye frustums (EyeCulling.cs:180-214)
 /// only touch XR passes, so a manual render here leaves the eyes alone. Shared as a source file by the observer.
 /// </summary>
-internal sealed class WitnessCamera : IDisposable
+internal sealed class WitnessCamera
 {
     public const int Width = 1280;
     public const int Height = 720;
@@ -147,10 +146,15 @@ internal sealed class WitnessCamera : IDisposable
     public void Shoot(ShotWriter writer, string file, int stepIndex, JsonLine meta)
     {
         Camera.Render();
-        writer.FromTexture(rt, 0, false, file, stepIndex, meta.Raw("cam", ShotWriter.Cam(Camera)));
+        Send(writer, file, stepIndex, meta);
     }
 
-    public void Dispose()
+    /// <summary>Hands the last render to <paramref name="writer"/>, for a caller that reads state the render set.</summary>
+    public void Send(ShotWriter writer, string file, int stepIndex, JsonLine meta) =>
+        writer.FromTexture(rt, 0, false, file, stepIndex, meta.Raw("cam", ShotWriter.Cam(Camera)));
+
+    /// <summary>Destroys the camera and its texture. Not IDisposable, as above.</summary>
+    public void Destroy()
     {
         if (go != null)
             UnityEngine.Object.Destroy(go);

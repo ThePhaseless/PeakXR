@@ -18,7 +18,7 @@ namespace PeakXR.Sandbox;
 /// caller wait for the disk before it quits. Shared as a source file by the MpObserver plugin: UnityEngine and
 /// PeakXR.Core only.
 /// </summary>
-internal sealed class ShotWriter : IDisposable
+internal sealed class ShotWriter
 {
     const int MaxSide = 1280;
     const int Quality = 80;
@@ -285,5 +285,6 @@ internal sealed class ShotWriter : IDisposable
         screen = null;
     }
 
-    public void Dispose() => Release();
+    /// <summary>Frees the screen texture. Not IDisposable: a MonoBehaviour owner would then have to be (CA1001).</summary>
+    public void Destroy() => Release();
 }

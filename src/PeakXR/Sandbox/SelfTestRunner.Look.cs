@@ -217,7 +217,9 @@ internal sealed partial class SelfTestRunner
 
     void AimBegin(ScriptableRenderContext context, List<Camera> cameras)
     {
-        if (Time.frameCount > aimUntilFrame || aimApplied)
+        // Only the headset's own context (HeadsetContext.cs:16-22): a manual render (witness, guidebook) is a context
+        // of its own, and turning the head for it would aim the wrong picture.
+        if (Time.frameCount > aimUntilFrame || aimApplied || !Rig.HeadsetContext.Renders(cameras))
             return;
         var cam = ViewCamera();
         if (cam == null)
@@ -238,7 +240,8 @@ internal sealed partial class SelfTestRunner
 
     void AimEnd(ScriptableRenderContext context, List<Camera> cameras)
     {
-        if (!aimApplied)
+        // A manual render nested inside the headset context must not put the head back early.
+        if (!aimApplied || !Rig.HeadsetContext.Renders(cameras))
             return;
         aimApplied = false;
         if (aimedHead != null)

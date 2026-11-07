@@ -1,11 +1,13 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using BepInEx;
 using BepInEx.Configuration;
+using BepInEx.Logging;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.UI.Common;
@@ -24,8 +26,10 @@ namespace PeakXR.Sandbox;
 /// <summary>
 /// The <c>-peakxr-selftest</c> script. Each step runs under <see cref="Guard"/> with its own timeout, so a step
 /// that throws or hangs is logged FAIL and the script moves on; errors and exceptions the game logs meanwhile
-/// are attributed to the running step. Results go to <c>BepInEx/PeakXR-selftest.log</c> and screenshots to
-/// <c>BepInEx/PeakXR-selftest/</c>. Correctness matters more than frame cost here: it runs once, unattended.
+/// are attributed to the running step, and PeakXR's own errors fail it. Results go to
+/// <c>BepInEx/PeakXR-selftest.log</c>, JPEG screenshots and their <c>shots.jsonl</c> manifest to
+/// <c>BepInEx/PeakXR-selftest/</c> (SelfTestRunner.Shots.cs). Correctness matters more than frame cost here: it
+/// runs once, unattended.
 /// </summary>
 internal sealed partial class SelfTestRunner : MonoBehaviour
 {
@@ -83,6 +87,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Application.logMessageReceived += OnLog;
         PatchGuard.Caught += OnGuarded;
         BepInEx.Logging.Logger.Listeners.Add(bootstrapTail);
+        BepInEx.Logging.Logger.Listeners.Add(modLog);
         XRInput.XRInputSampler.AfterSample += AimScriptedHands;
     }
 
@@ -99,7 +104,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Application.logMessageReceived -= OnLog;
         PatchGuard.Caught -= OnGuarded;
         BepInEx.Logging.Logger.Listeners.Remove(bootstrapTail);
+        BepInEx.Logging.Logger.Listeners.Remove(modLog);
         XRInput.XRInputSampler.AfterSample -= AimScriptedHands;
+        DisposeShots();
     }
 
     void Start()
@@ -114,7 +121,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         try
         {
             Directory.CreateDirectory(shotDir);
-            foreach (var old in Directory.GetFiles(shotDir, "*.png"))
+            foreach (var pattern in new[] { "*.png", "*.jpg", ShotManifest.SinglePlayer })
+            foreach (var old in Directory.GetFiles(shotDir, pattern))
                 File.Delete(old);
             File.WriteAllText(logPath, Header() + "\n");
         }
@@ -425,6 +433,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         {
             VRTabGrid.Select(settings, group.Key);
             yield return Wait(0.3f);
+            RecordOnly("VRTabGrid.Shown");
             if (!VRTabGrid.Shown)
             {
                 Fail("the VR tab fell back to one column (see the [ui.settings] warning)");
@@ -1105,11 +1114,17 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         stepNote = null;
         failNote = null;
         stepSkip = null;
+        recordOnly.Clear();
+        allowedModErrors.Clear();
+        stepExtras.Clear();
+        // PeakXR lines logged since the last step belong to none.
+        DrainModLog();
         report.Begin(id, Now);
         Render.FrameClock.Step.Reset();
         bool god = SandboxActions.GodMode;
         yield return Guard(body, Now + timeout, OnStepFailure);
         LogStepFrames(id);
+        DrainModLog();
         // A step that lifts god mode or holds a campfire light (vr.12, vr.26) and ends early leaves both as they were.
         if (god && !SandboxActions.GodMode)
             SandboxActions.SetGodMode(true);
@@ -1124,17 +1139,135 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 failNote += "; " + cause;
         }
         if (stepOk && stepSkip != null)
-            report.Skip(id, stepSkip);
+            report.Skip(id, WithExtras(stepSkip));
         else if (stepOk)
-            report.End(true, Now, stepNote);
+            report.End(true, Now, WithExtras(stepNote));
         else
             report.End(
                 false,
                 Now,
-                stepNote == null || stepNote == failNote ? failNote : failNote + "; " + stepNote
+                WithExtras(
+                    stepNote == null || stepNote == failNote ? failNote : failNote + "; " + stepNote
+                )
             );
-        Record(report.Steps.Count - 1);
+        int index = report.Steps.Count - 1;
+        Record(index);
         filter?.MarkRun(id);
+        yield return Guard(EndShots(index, id), Now + 6f, _ => { });
+    }
+
+    /// <summary>What a step proved only from PeakXR's own records (<see cref="RecordOnly"/>).</summary>
+    readonly List<string> recordOnly = new();
+
+    /// <summary>Fragments of PeakXR errors the running step provokes on purpose (<see cref="AllowModError"/>).</summary>
+    readonly List<string> allowedModErrors = new();
+
+    /// <summary>Notes the step itself did not write (shot problems, allowed errors), appended to its note.</summary>
+    readonly List<string> stepExtras = new();
+
+    /// <summary>
+    /// Marks the running step as judged from what PeakXR writes about itself (a cue capture, a widget's own state)
+    /// rather than from pixels or the game: the note says <c>record-only: ...</c>, so a reviewer weighs it.
+    /// </summary>
+    void RecordOnly(string what)
+    {
+        if (!recordOnly.Contains(what))
+            recordOnly.Add(what);
+    }
+
+    /// <summary>A PeakXR error containing <paramref name="fragment"/> becomes a note for the running step only, for a
+    /// step that provokes one on purpose. No step does yet: the errors PeakXR logs outside the harness are startup,
+    /// guard and bug-report failures, all of which a step should fail on.</summary>
+    internal void AllowModError(string fragment) => allowedModErrors.Add(fragment);
+
+    string WithExtras(string note)
+    {
+        if (recordOnly.Count == 0 && stepExtras.Count == 0)
+            return note;
+        var sb = new StringBuilder(note ?? "");
+        if (recordOnly.Count > 0)
+            sb.Append(sb.Length > 0 ? "; " : "")
+                .Append("record-only: ")
+                .Append(string.Join(", ", recordOnly));
+        foreach (var extra in stepExtras)
+            sb.Append(sb.Length > 0 ? "; " : "").Append(extra);
+        return sb.ToString();
+    }
+
+    static readonly ModLogTap modLog = new();
+
+    /// <summary>
+    /// Hands PeakXR's queued warnings and errors to the report: a running step owns them (an error fails it), between
+    /// steps they only count. Main thread.
+    /// </summary>
+    void DrainModLog()
+    {
+        while (modLog.Lines.TryDequeue(out var e))
+        {
+            bool error = (e.Level & (LogLevel.Error | LogLevel.Fatal)) != 0;
+            if (!error)
+            {
+                report.ModWarning(e.Text);
+                continue;
+            }
+            if (report.CurrentId != null && IsAllowed(e.Text))
+                stepExtras.Add("allowed PeakXR error: " + FirstLine(e.Text));
+            else
+                report.ModError(e.Text);
+        }
+    }
+
+    bool IsAllowed(string text)
+    {
+        foreach (var fragment in allowedModErrors)
+            if (text.Contains(fragment, StringComparison.Ordinal))
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    /// PeakXR's own warnings and errors (sources <c>PeakXR</c> and <c>PeakXR.*</c>, not the preloader), queued for
+    /// <see cref="DrainModLog"/>: BepInEx calls listeners on whatever thread logs. The harness's own lines are left
+    /// out, since a step that fails already says why.
+    /// </summary>
+    sealed class ModLogTap : ILogListener
+    {
+        static readonly string[] HarnessPrefixes =
+        {
+            "[selftest",
+            "[mptest",
+            "[sandbox",
+            "[progress-guard]",
+        };
+
+        public readonly ConcurrentQueue<(LogLevel Level, string Text)> Lines = new();
+
+        public void LogEvent(object sender, LogEventArgs eventArgs)
+        {
+            if ((eventArgs.Level & (LogLevel.Error | LogLevel.Fatal | LogLevel.Warning)) == 0)
+                return;
+            var source = eventArgs.Source?.SourceName;
+            if (
+                source == null
+                || !(
+                    source == "PeakXR"
+                    || (
+                        source.StartsWith("PeakXR.", StringComparison.Ordinal)
+                        && source != "PeakXR.Preloader"
+                    )
+                )
+            )
+                return;
+            var text = eventArgs.Data?.ToString();
+            if (string.IsNullOrEmpty(text))
+                return;
+            foreach (var prefix in HarnessPrefixes)
+                if (text.StartsWith(prefix, StringComparison.Ordinal))
+                    return;
+            Lines.Enqueue((eventArgs.Level, text));
+        }
+
+        public void Dispose() { }
     }
 
     void OnStepFailure(Exception e)
@@ -1278,17 +1411,6 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     static bool ViewClear => FadeView.Alpha < 0.01f && !LoadingSpace.RoomUp;
 
-    IEnumerator Shot(string name)
-    {
-        ScreenCapture.CaptureScreenshot(
-            Path.Combine(shotDir, SelfTestReport.SafeName(name) + ".png"),
-            1
-        );
-        // The capture happens at the end of the frame; give it one more to reach the disk.
-        yield return null;
-        yield return null;
-    }
-
     void Fail(string note)
     {
         if (stepOk)
@@ -1309,6 +1431,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             report.Exception($"{e.GetType().Name}: {e.Message} @ {FirstLine(e.StackTrace)}");
             report.End(false, Now, "threw");
             Record(report.Steps.Count - 1);
+            EnqueueEndShot(report.Steps.Count - 1, id);
         }
     }
 
@@ -1319,6 +1442,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         report.Skip(id, note);
         filter?.MarkRun(id);
         Record(report.Steps.Count - 1);
+        EnqueueEndShot(report.Steps.Count - 1, id);
     }
 
     void OnLog(string condition, string stackTrace, LogType type)
@@ -1428,6 +1552,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         VR.VRInput.TestOverride = null;
 
         ReportDegraded();
+        DrainModLog();
         int skipped = report.Steps.Count - report.Passed - report.Failed;
         var sb = new StringBuilder(Header()).Append('\n');
         for (int i = 0; i < report.Steps.Count; i++)
@@ -1453,6 +1578,37 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Plugin.Log.LogInfo(
             $"[selftest] done: {report.Passed} pass, {report.Failed} fail, {skipped} skip; quitting"
         );
+        StartCoroutine(Guard(AfterLog(), Now + 30f, _ => HoldOrQuit()));
+    }
+
+    /// <summary>
+    /// After the log: waits for the shots on their way to disk, gives the queued ones that never ran a manifest line,
+    /// rewrites the manifest with the verdicts, appends the shot and PeakXR-log totals, then holds or quits.
+    /// </summary>
+    IEnumerator AfterLog()
+    {
+        yield return DrainShots(10f);
+        var shotLine = FinishShots();
+        DrainModLog();
+        try
+        {
+            File.AppendAllText(logPath, shotLine + "\n" + report.SummaryModLine() + "\n");
+        }
+        catch (IOException e)
+        {
+            Plugin.Log.LogError("[selftest] cannot append to the log: " + e.Message);
+        }
+        Plugin.Log.LogInfo("[selftest] " + shotLine + "; " + report.SummaryModLine());
+        HoldOrQuit();
+    }
+
+    bool quitting;
+
+    void HoldOrQuit()
+    {
+        if (quitting)
+            return;
+        quitting = true;
         if (SelfTestFeature.Hold)
         {
             Plugin.Log.LogInfo($"[selftest] hold: game stays up, quits in {HoldMinutes:0} min");
@@ -1616,13 +1772,5 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             SandboxActions.Revive();
     }
 
-    static void ClosePause()
-    {
-        if (!GUIManager.InPauseMenu)
-            return;
-        // The game's own close (PauseMenuHandler.cs:59).
-        var handler = FindAnyObjectByType<PauseMenuHandler>();
-        if (handler != null)
-            handler.gameObject.SetActive(false);
-    }
+    static void ClosePause() => GamePause.ClosePause();
 }

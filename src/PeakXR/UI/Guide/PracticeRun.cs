@@ -7,6 +7,7 @@ using PeakXR.Inventory;
 using PeakXR.Sandbox;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
+using PeakXR.UI.Menu;
 using PeakXR.VR;
 using Photon.Pun;
 using TMPro;
@@ -142,7 +143,7 @@ internal sealed class PracticeRun : MonoBehaviour
         Current.Flow.Begin(entry == PracticeEntry.FromTitle);
         Current.deadline = Time.unscaledTime + LoadTimeout;
         if (entry == PracticeEntry.InPlace)
-            ClosePause();
+            GamePause.ClosePause();
         Plugin.Log.LogInfo($"[ui.guide] practice started ({entry})");
         return true;
     }
@@ -287,7 +288,7 @@ internal sealed class PracticeRun : MonoBehaviour
             quitSent = true;
             if (PhotonNetwork.InRoom)
             {
-                ClosePause();
+                GamePause.ClosePause();
                 GameHandler
                     .GetService<ConnectionService>()
                     .StateMachine.SwitchState<DisconnectingState>();
@@ -307,16 +308,6 @@ internal sealed class PracticeRun : MonoBehaviour
                 Plugin.Log.LogWarning("[ui.guide] the title did not come back in time");
             Destroy(gameObject);
         }
-    }
-
-    private static void ClosePause()
-    {
-        if (!GUIManager.InPauseMenu)
-            return;
-        // The game's own close (PauseMenuHandler.cs:59).
-        var handler = FindAnyObjectByType<PauseMenuHandler>();
-        if (handler != null)
-            handler.gameObject.SetActive(false);
     }
 
     // ---- stations ----
