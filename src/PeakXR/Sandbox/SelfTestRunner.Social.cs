@@ -368,7 +368,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (!SandboxActions.SpawnMob("BugfixOnYou"))
         {
-            stepSkip = "could not spawn a tick: " + SandboxActions.LastMessage;
+            SetupFailed("could not spawn a tick: " + SandboxActions.LastMessage);
             yield break;
         }
         Bugfix tick = null;
@@ -437,7 +437,7 @@ internal sealed partial class SelfTestRunner
         var a = c.refs.afflictions;
         if (!SandboxActions.AddStatus(STATUS.Web, 0.5f))
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return Until(() => a.isStruggling, 3f, "not struggling after the web");
@@ -526,7 +526,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (!SandboxActions.PassOut())
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return Until(() => c.data.fullyPassedOut, 6f, "never fully passed out");

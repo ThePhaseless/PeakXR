@@ -99,7 +99,7 @@ internal sealed partial class SelfTestRunner
         const bool left = false;
         if (!SandboxActions.GiveItem(apple, left))
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return Until(() => Holding(apple), 5f, "given Apple not in hand");
@@ -158,7 +158,7 @@ internal sealed partial class SelfTestRunner
         const bool left = false;
         if (!SandboxActions.GiveItem(bandages, left))
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return Until(() => Holding(bandages), 5f, "given Bandages not in hand");

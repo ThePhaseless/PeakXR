@@ -269,9 +269,10 @@ internal sealed partial class SelfTestRunner
             stepSkip = "no PointPinger or interact.ping not installed";
             yield break;
         }
+        yield return DropHeld();
         if (HeldItem() != null)
         {
-            stepSkip = "a hand holds something";
+            Fail("leftover: a hand still holds something after the drop");
             yield break;
         }
         if (

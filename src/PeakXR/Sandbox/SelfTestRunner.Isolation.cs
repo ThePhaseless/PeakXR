@@ -15,8 +15,29 @@ namespace PeakXR.Sandbox;
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Mob names (substrings) with nothing cheap to observe: placed props, anchors, ropes and flags.</summary>
-    static readonly string[] SpawnOnly = { "Flag_", "Rope", "_Placed" };
+    /// <summary>Mob names (substrings) of the spawn-check families: ropes and anchors, flags and placed props, which
+    /// do not move or target anyone, so <see cref="SpawnAssert"/> judges their own state instead.</summary>
+    static readonly string[] SpawnFamilies = { "Flag_", "Rope", "_Placed" };
+
+    /// <summary>A free rope's length the step gives it, as <c>SpawnRope</c> gives an anchor's (RopeAnchorWithRope.cs:34):
+    /// <c>Segments</c> starts at 0 and <c>Rope.Update</c> keeps at least 1 (Rope.cs:131).</summary>
+    const int FreeRopeSegments = 10;
+
+    enum SpawnFamily
+    {
+        None,
+        AnchorRope,
+        FreeRope,
+        Flag,
+        Placed,
+    }
+
+    SpawnFamily spawnFamily;
+    RopeAnchorWithRope spawnAnchor;
+    Rope spawnRope;
+    float spawnMeanY;
+    Vector3 spawnPos;
+    string spawnSetupNote;
 
     HashSet<int> aoeBefore = new();
     HashSet<int> fieldsBefore = new();
@@ -55,8 +76,12 @@ internal sealed partial class SelfTestRunner
     /// any sign the game ran it: it moved or came closer, it targeted
     /// the player (<c>BeeSwarm.currentAggroCharacter</c>, BeeSwarm.cs:22; <c>MushroomZombie._currentTarget</c>,
     /// MushroomZombie.cs:30), it blinded the player, it grew (a vine or an AOE: renderer bounds alone also grow
-    /// with an animated rig or particles), or it removed itself (an explosion). <see cref="SpawnOnly"/> names only
-    /// have to spawn. A mob that is a <c>Character</c> is tracked by its torso (<c>Character.Center</c>): its root stays
+    /// with an animated rig or particles), or it removed itself, which counts only for a prefab built to (it holds
+    /// <c>RemoveAfterSeconds</c> or <c>DestroyAfterTime</c>, or is an explosion); any other mob that vanishes fails.
+    /// Ropes, anchors, flags and placed props (<see cref="SpawnFamilies"/>) are judged on their own state instead
+    /// (<see cref="SpawnSetup"/>, <see cref="SpawnAssert"/>), and SKIP as "spawn only" when their family has no
+    /// check. Each mob gets a first-person <c>spawned</c> shot of its first frame, and the note counts the ropes in the
+    /// world when it spawned, so one <c>mob.despawn</c> left behind shows on the next rope step. A mob that is a <c>Character</c> is tracked by its torso (<c>Character.Center</c>): its root stays
     /// where it spawned while the ragdoll walks. The Scoutmaster and the bee swarm get the context they act in
     /// (<see cref="StageMob"/>) and must come for the player. A bubble (<c>AntiSphere</c>) stands still and lifts what
     /// is in it, so it is judged on that: an Apple spawned inside must enter its <c>ACTIVE_ITEMS</c> and rise
@@ -97,6 +122,32 @@ internal sealed partial class SelfTestRunner
         var start = Where();
         float size = BoundsSize(go);
         float near = Vector3.Distance(start, c.Center);
+        // Read now: a mob destroyed in its first frames is still classified.
+        bool selfRemoves =
+            entry.Name.Contains("Explosion", System.StringComparison.Ordinal)
+            || (
+                go != null
+                && (
+                    go.GetComponentInChildren<RemoveAfterSeconds>(true) != null
+                    || go.GetComponentInChildren<DestroyAfterTime>(true) != null
+                )
+            );
+        // Not waited for: sampling below starts this frame.
+        if (go != null)
+            EnqueueShot("spawned");
+        int ropesInWorld = FindObjectsByType<Rope>(FindObjectsSortMode.None).Length;
+        bool family = false;
+        foreach (var f in SpawnFamilies)
+            family |= entry.Name.Contains(f, System.StringComparison.Ordinal);
+        spawnFamily = SpawnFamily.None;
+        spawnSetupNote = null;
+        float setupWatch = 0f;
+        if (family && go != null)
+        {
+            setupWatch = SpawnSetup(entry, go);
+            if (!stepOk || stepSkip != null)
+                yield break;
+        }
         float moved = 0f;
         float closest = near;
         float grew = 0f;
@@ -131,6 +182,7 @@ internal sealed partial class SelfTestRunner
             : vineOrigin != null ? GameTiming.Budget(GameTiming.VineGrowSeconds(vine, MinGrowth))
             : staged != null ? StagedWatch
             : 3f;
+        window = Mathf.Max(window, setupWatch);
         float end = Now + window;
         // The wake waits on the player's look (MushroomZombie.cs:517), so the rise is timed from the wake itself.
         float wokeAfter = -1f;
@@ -180,6 +232,7 @@ internal sealed partial class SelfTestRunner
             }
             yield return null;
         }
+        string check = family ? SpawnAssert(go) : null;
         bool gone = go == null;
         if (!gone)
             yield return Shot("05-mob-" + entry.Name);
@@ -195,10 +248,9 @@ internal sealed partial class SelfTestRunner
             + (raven != null ? $", stealing the player's voice {stole}" : "")
             + (staged != null ? $", {staged}" : "")
             + (scout != null ? $", grabbed the player {grabbed}" : "")
-            + (bubble != null ? F($", an Apple inside taken {taken}, rose {rose:0.00} m") : "");
-        bool spawnOnly = false;
-        foreach (var s in SpawnOnly)
-            spawnOnly |= entry.Name.Contains(s, System.StringComparison.Ordinal);
+            + (bubble != null ? F($", an Apple inside taken {taken}, rose {rose:0.00} m") : "")
+            + (spawnSetupNote != null ? ", " + spawnSetupNote : "")
+            + $", ropes in world: {ropesInWorld}";
         bool alive =
             bubble != null ? taken && rose > MinBubbleRise
             : staged != null ? Came(scout, swarm, near - closest, targeted, grabbed, moved)
@@ -207,16 +259,235 @@ internal sealed partial class SelfTestRunner
                 || targeted
                 || blinded
                 || (grows && grew > MinGrowth)
-                || gone
+                || (gone && selfRemoves)
                 || stole;
         if (washed)
             Fail("BLIND washed out the view: " + note);
-        else if (spawnOnly)
-            stepNote = "spawned only (nothing to observe); " + note;
+        else if (family && check == null)
+            stepSkip = "spawn only: no behaviour judged; " + note;
+        else if (family && check.StartsWith("fail: ", System.StringComparison.Ordinal))
+            Fail("spawn check: " + check.Substring(6) + "; " + note);
+        else if (family)
+            stepNote = "spawn check: " + check.Substring(4) + "; " + note;
+        else if (gone && !selfRemoves)
+            Fail("removed itself, and nothing in it removes itself by design: " + note);
         else if (!alive)
             Fail("no sign of behaviour: " + note);
         else
             stepNote = note;
+    }
+
+    /// <summary>
+    /// The setup a spawn-check family needs before it can be judged; returns the least watch (s). An anchor with its
+    /// rope spawns that rope only in <c>OnJoinedRoom</c> (RopeAnchorWithRope.cs:21-24), which never fires for a mob
+    /// spawned mid-room, so the step calls <c>SpawnRope</c> (:27-37) as the game does on joining; the rope goes with
+    /// the anchor at despawn. A free rope gets <see cref="FreeRopeSegments"/>. A flag keeps its spawn spot. Only a
+    /// spawn that is ours (offline, PhotonNetwork.Instantiate, SandboxActions.cs:432) is set up: otherwise its family
+    /// has no check.
+    /// </summary>
+    float SpawnSetup(MobEntry entry, GameObject go)
+    {
+        var anchor = go.GetComponentInChildren<RopeAnchorWithRope>();
+        if (anchor != null)
+        {
+            if (anchor.rope != null || !anchor.photonView.IsMine)
+                return 0f;
+            Rope rope;
+            try
+            {
+                rope = anchor.SpawnRope();
+            }
+            catch (System.Exception e) when (e is not System.OutOfMemoryException)
+            {
+                SetupFailed("SpawnRope threw: " + e.Message);
+                return 0f;
+            }
+            if (rope == null)
+            {
+                SetupFailed("SpawnRope returned no rope");
+                return 0f;
+            }
+            spawned.Add(anchor.ropeInstance);
+            spawnFamily = SpawnFamily.AnchorRope;
+            spawnAnchor = anchor;
+            spawnSetupNote = "rope spawned by the step (OnJoinedRoom does not fire mid-room)";
+            return anchor.spoolOutTime + 1f;
+        }
+        var free = go.GetComponentInChildren<Rope>();
+        if (free != null)
+        {
+            if (free.attachmenState != Rope.ATTACHMENT.unattached || !free.photonView.IsMine)
+                return 0f;
+            free.Segments = FreeRopeSegments;
+            spawnFamily = SpawnFamily.FreeRope;
+            spawnRope = free;
+            spawnMeanY = MeanSegmentY(free);
+            spawnSetupNote = "length 10 set by the step as SpawnRope does";
+            return 2f;
+        }
+        if (
+            go.GetComponentInChildren<RopeAnchor>() != null
+            || entry.Name.Contains("Preview", System.StringComparison.Ordinal)
+        )
+            return 0f;
+        if (entry.Name.StartsWith("Flag_", System.StringComparison.Ordinal))
+        {
+            spawnFamily = SpawnFamily.Flag;
+            spawnPos = go.transform.position;
+            return 0f;
+        }
+        if (entry.Name.Contains("_Placed", System.StringComparison.Ordinal))
+            spawnFamily = SpawnFamily.Placed;
+        return 0f;
+    }
+
+    /// <summary>
+    /// The spawn-check family's verdict at the end of the watch: <c>"ok: detail"</c>, <c>"fail: detail"</c>, or null
+    /// when the family has nothing to check. Reads state only.
+    /// </summary>
+    string SpawnAssert(GameObject go)
+    {
+        if (go == null)
+            return "fail: removed itself";
+        switch (spawnFamily)
+        {
+            case SpawnFamily.AnchorRope:
+                return AnchorRopeCheck();
+            case SpawnFamily.FreeRope:
+                return FreeRopeCheck();
+            case SpawnFamily.Flag:
+                return FlagCheck(go);
+            case SpawnFamily.Placed:
+                return PlacedCheck(go);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// The anchor's rope is anchored (AttachToAnchor_Rpc, Rope.cs:269), spooled out to its length
+    /// (RopeAnchorWithRope.cs:38-46; Rope.cs:139-141 adds a segment per Update), and starts at the anchor point:
+    /// segment 0 is the rope's root, which SpawnRope puts at <c>anchorPoint</c> (RopeAnchorWithRope.cs:32), and
+    /// AddSegment (Rope.cs:315-351) places the first segment there on a world-anchored joint. That is not a Tie result:
+    /// offline, AttachToAnchor_Rpc runs while the rope has no segment, so its <c>ropeSegments.Count &gt; 0</c> guard
+    /// skips Tie (Rope.cs:281). An antigrav rope must rise (Rope.cs:159-165); a normal one lies on the ground, as the
+    /// anchor spawns 0.5 m up (SandboxActions.cs:395), so its hang is not judged.
+    /// </summary>
+    string AnchorRopeCheck()
+    {
+        var rope = spawnAnchor != null ? spawnAnchor.rope : null;
+        if (rope == null)
+            return "fail: the anchor holds no rope";
+        var segs = rope.GetRopeSegments();
+        int need = Mathf.FloorToInt(spawnAnchor.ropeSegmentLength) - 1;
+        var point = spawnAnchor.anchor != null ? spawnAnchor.anchor.anchorPoint : null;
+        float gap =
+            segs.Count > 0 && segs[0] != null && point != null
+                ? Vector3.Distance(segs[0].position, point.position)
+                : float.PositiveInfinity;
+        float rise = Rise(segs);
+        var detail = F(
+            $"rope {rope.attachmenState}, {segs.Count} segments (want {need}), root gap {gap:0.00} m, last segment {rise:+0.00;-0.00} m over the first{(rope.antigrav ? ", antigrav" : "")}"
+        );
+        bool ok =
+            rope.attachmenState == Rope.ATTACHMENT.anchored
+            && segs.Count >= need
+            && gap <= 0.5f
+            && (!rope.antigrav || rise >= 0.3f);
+        return (ok ? "ok: " : "fail: ") + detail;
+    }
+
+    string FreeRopeCheck()
+    {
+        if (spawnRope == null)
+            return "fail: the rope is gone";
+        var segs = spawnRope.GetRopeSegments();
+        float risen = MeanSegmentY(spawnRope) - spawnMeanY;
+        var detail = F(
+            $"{segs.Count} segments (want {FreeRopeSegments}), mean height {risen:+0.00;-0.00} m since the setup{(spawnRope.antigrav ? ", antigrav" : "")}"
+        );
+        bool ok = segs.Count >= FreeRopeSegments && (!spawnRope.antigrav || risen >= 0.3f);
+        return (ok ? "ok: " : "fail: ") + detail;
+    }
+
+    static float Rise(List<Transform> segs) =>
+        segs.Count > 1 && segs[0] != null && segs[^1] != null
+            ? segs[^1].position.y - segs[0].position.y
+            : 0f;
+
+    static float MeanSegmentY(Rope rope)
+    {
+        var segs = rope.GetRopeSegments();
+        float sum = 0f;
+        int n = 0;
+        foreach (var t in segs)
+        {
+            if (t == null)
+                continue;
+            sum += t.position.y;
+            n++;
+        }
+        return n > 0 ? sum / n : rope.transform.position.y;
+    }
+
+    /// <summary>A flag stands within 20 degrees of upright, has neither sunk into terrain nor been thrown above where
+    /// the harness put it (ground + 0.5 m, SandboxActions.cs:395), and drifted less than 1 m.</summary>
+    string FlagCheck(GameObject go)
+    {
+        bool any = false;
+        var b = new Bounds(go.transform.position, Vector3.zero);
+        foreach (var r in go.GetComponentsInChildren<Renderer>())
+        {
+            if (!r.enabled)
+                continue;
+            if (any)
+                b.Encapsulate(r.bounds);
+            else
+                b = r.bounds;
+            any = true;
+        }
+        float lowest = b.min.y;
+        float angle = Vector3.Angle(go.transform.up, Vector3.up);
+        var drift = go.transform.position - spawnPos;
+        drift.y = 0f;
+        bool ground = Terrain(b.center, Vector3.down, 50f, out var hit);
+        float overSpawn = lowest - spawnPos.y;
+        bool ok =
+            angle <= 20f
+            && (!ground || lowest >= hit.point.y - 0.3f)
+            && overSpawn <= 0.3f
+            && drift.magnitude < 1f;
+        var flag = go.GetComponentInChildren<CheckpointFlag>();
+        var detail =
+            F($"tilted {angle:0} deg, lowest point ")
+            + (
+                ground
+                    ? F($"{lowest - hit.point.y:+0.00;-0.00} m over terrain")
+                    : "no terrain below"
+            )
+            + F($", {overSpawn:+0.00;-0.00} m over the spawn, drifted {drift.magnitude:0.00} m")
+            + (
+                flag != null
+                    ? $", flag renderer {(flag.flagRenderer != null && flag.flagRenderer.enabled ? "on" : "off")}"
+                    : ""
+            );
+        return (ok ? "ok: " : "fail: ") + detail;
+    }
+
+    /// <summary>A placed prop is something to use: an enabled IInteractible on it (ScoutCannonFuse.cs:3). None at all
+    /// (the stove may have no script of its own) is no check.</summary>
+    static string PlacedCheck(GameObject go)
+    {
+        string disabled = null;
+        foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>(true))
+        {
+            if (mb is not IInteractible)
+                continue;
+            if (mb.isActiveAndEnabled)
+                return "ok: interactable " + mb.GetType().Name;
+            disabled ??= mb.GetType().Name;
+        }
+        return disabled != null ? $"fail: no enabled interactable ({disabled} is off)" : null;
     }
 
     /// <summary>Seconds a staged Scoutmaster or swarm gets to come for the player: a ragdoll spawned 0.5 m up

@@ -871,7 +871,7 @@ internal sealed partial class SelfTestRunner
         yield return DropHeld();
         if (c.data.currentItem != null)
         {
-            stepSkip = "an item stayed in hand";
+            Fail("leftover: an item stayed in hand after the drop");
             yield break;
         }
         bool left = VRInput.LeftHanded;
@@ -2480,12 +2480,24 @@ internal sealed partial class SelfTestRunner
     /// <summary>No wall for a climb step. Offline the sandbox's test wall always stands one up (FindWall, LungeWall), so
     /// none there is a broken fixture and fails the step instead of skipping it with every climb step after it;
     /// online, where no test wall can be placed, the map may simply have none.</summary>
-    void NoWallFound()
+    void NoWallFound() =>
+        SetupFailed(
+            Photon.Pun.PhotonNetwork.OfflineMode
+                ? "not even the sandbox test wall gave a climbable face: " + NoWall
+                : NoWall
+        );
+
+    /// <summary>
+    /// A step could not build its own fixture (a spawn, a hand emptied, a pose its script sets up). Offline the
+    /// sandbox controls all of that, so it is a harness or product failure and FAILs as <c>setup failed: ...</c>
+    /// rather than hiding as a SKIP; online, where the room and the other player decide, it SKIPs.
+    /// </summary>
+    void SetupFailed(string what)
     {
         if (Photon.Pun.PhotonNetwork.OfflineMode)
-            Fail("offline, yet not even the sandbox test wall gave a climbable face: " + NoWall);
+            Fail("setup failed: " + what);
         else
-            stepSkip = NoWall;
+            stepSkip = what;
     }
 
     /// <summary>Least rise (m) of the body or its climb point for <see cref="PullDown"/>'s 0.4 m arm pull: about 60% of
