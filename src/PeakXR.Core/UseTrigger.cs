@@ -71,7 +71,8 @@ public sealed class UseTrigger
     /// <param name="trigger">The trigger is held.</param>
     /// <param name="climbs">The hand's grip holds the climber.</param>
     /// <param name="primary">The hand's trigger is the primary use this frame (<see cref="UseHands"/>).</param>
-    /// <param name="dt">Frame time.</param>
+    /// <param name="dt">Real frame time: <see cref="SettleSeconds"/> and <see cref="HoldSeconds"/> time the player's
+    /// hand, whatever the game's time scale.</param>
     /// <param name="fist">The hand's grip is still closing (<see cref="InFist"/>): a trigger held now is part of the
     /// fist.</param>
     public void Update(bool trigger, bool climbs, bool primary, float dt, bool fist = false)

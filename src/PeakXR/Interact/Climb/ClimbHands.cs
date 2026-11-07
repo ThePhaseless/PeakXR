@@ -237,7 +237,8 @@ internal static class ClimbHands
         if (engaged && !frozen)
         {
             Grace.Grace = cfg.ClimbRegripGrace;
-            if (!Grace.Update(l || r, dt))
+            // The regrip is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
+            if (!Grace.Update(l || r, Time.unscaledDeltaTime))
             {
                 LetGo(c);
                 return;

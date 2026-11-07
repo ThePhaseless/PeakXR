@@ -142,6 +142,8 @@ internal static class BodyGestures
 
     /// <param name="active">The game's <c>playerMovementActive</c>; false only keeps the view lift up to date.</param>
     /// <param name="stickForward">Move stick forward value this frame.</param>
+    /// <param name="dt">Real frame time: the gestures time the player's own head and hands (Speedy Mode,
+    /// GameUtils.cs:84). Each resets or waits while input is blocked.</param>
     public static void Apply(
         Character c,
         CharacterInput input,
@@ -167,7 +169,8 @@ internal static class BodyGestures
                 eye,
                 standing
             );
-            UpdateLift(c, rig, dt);
+            // The lift follows the torso, on the game's clock: a pause holds it.
+            UpdateLift(c, rig, Time.deltaTime);
         }
 
         bool walking = active && stickForward > 0.3f && !d.isClimbingAnything && !LocalHold.TwoHand;

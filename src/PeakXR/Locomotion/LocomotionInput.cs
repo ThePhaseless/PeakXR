@@ -264,7 +264,7 @@ internal static class LocomotionInput
 
         var move = active ? MoveStick(dominantLeft, dt) : Ramp.Update(NVector2.Zero, dt);
         var room = RoomScale(c, active && move.LengthSquared() < 0.0025f, dt);
-        BodyGestures.Apply(c, input, active, move.Y, dt);
+        BodyGestures.Apply(c, input, active, move.Y, Time.unscaledDeltaTime);
 
         if (!active)
         {

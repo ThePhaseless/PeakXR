@@ -117,8 +117,11 @@ internal static class FireGestures
 
     public static void Tick(Character c, VRRig rig, ItemGesturesConfig cfg, float dt)
     {
-        UpdateCook(c, cfg, dt);
-        UpdateLight(c, cfg, dt);
+        // The hand's contact dwells (cook, refused cook, flame touch) are the player's, in real seconds (Speedy Mode,
+        // GameUtils.cs:84); the cooking and the flames' easing stay on the game's clock.
+        float handDt = Time.unscaledDeltaTime;
+        UpdateCook(c, cfg, handDt);
+        UpdateLight(c, cfg, handDt);
         UpdateFriendsFar();
         UpdateFireRumble(c, rig, cfg, dt);
     }

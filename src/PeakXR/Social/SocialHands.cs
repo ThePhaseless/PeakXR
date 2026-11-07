@@ -508,8 +508,10 @@ internal sealed class SocialHands : IGripExtension
             activeHand = 1;
             active = ActiveInteract(cfg, 1);
         }
-        NudgeCarry(cfg, 0, dt);
-        NudgeCarry(cfg, 1, dt);
+        // The nudge's wait is the player's, in real seconds (Speedy Mode, GameUtils.cs:84), held while input is blocked.
+        float nudgeDt = inputActive ? Time.unscaledDeltaTime : 0f;
+        NudgeCarry(cfg, 0, nudgeDt);
+        NudgeCarry(cfg, 1, nudgeDt);
         WarnPack(c, 0);
         WarnPack(c, 1);
         bool reaching =
