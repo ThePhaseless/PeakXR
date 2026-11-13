@@ -184,17 +184,80 @@ namespace PeakXR.Core
     }
 
     /// <summary>
+    /// A camera shake's rumble: one RUMBLE burst at the onset of a shake episode, for shakes big enough to be news
+    /// (<see cref="Threshold"/>, after the game's own reduced-shake halving), never within <see cref="AlertQuiet"/>
+    /// of an Alert pulse on either hand so a refusal or alarm rhythm stays readable. An episode ends after
+    /// <see cref="EpisodeQuiet"/> without a qualifying shake, and a blocked onset stays blocked for the episode.
+    /// </summary>
+    public sealed class ShakeRumbleGate
+    {
+        /// <summary>Smallest AddShake amount that rumbles; per-frame juice and proximity shakes stay under it.</summary>
+        public const float Threshold = 3f;
+
+        public const float EpisodeQuiet = 1f;
+        public const float MinGap = 1.5f;
+        public const float AlertQuiet = 0.5f;
+
+        /// <summary>Felt amplitude per unit of the resolved comfort haptic strength.</summary>
+        public const float Felt = 0.5f;
+
+        float _lastShake = float.NegativeInfinity;
+        float _lastRumble = float.NegativeInfinity;
+
+        /// <param name="now">Seconds, the same clock as <paramref name="lastAlert"/>.</param>
+        /// <param name="amount">PerlinShake.AddShake's amount.</param>
+        /// <param name="strength">The resolved comfort haptic strength 0..1 (<see cref="ComfortResponse.Haptic"/>).</param>
+        /// <param name="duration">AddShake's duration, the burst's length (0.05..0.5 s).</param>
+        /// <param name="lastAlert">When an Alert pulse last went out on either hand.</param>
+        public bool TryRumble(
+            float now,
+            float amount,
+            float strength,
+            float duration,
+            float lastAlert,
+            out HapticPulse pulse
+        )
+        {
+            pulse = default;
+            if (!(amount >= Threshold))
+                return false;
+            bool onset = now - _lastShake >= EpisodeQuiet;
+            _lastShake = now;
+            if (
+                !onset
+                || !(strength > 0f)
+                || now - _lastRumble < MinGap
+                || now - lastAlert < AlertQuiet
+            )
+                return false;
+            _lastRumble = now;
+            pulse = new HapticPulse(
+                0f,
+                Math.Clamp(Felt * strength, HapticVocabulary.Floor, HapticVocabulary.Ceiling),
+                Math.Clamp(duration, 0.05f, HapticVocabulary.MaxBurst)
+            );
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Mixes the comfort requests of one frame and over time: the strongest vignette pulse wins until it runs
     /// out, fades go black at once (the jump already happened) and fade back in after the longest hold, detach
-    /// lasts while renewed, and haptics are reported once. Call <see cref="Add"/> any time, then
-    /// <see cref="Update"/> once per frame.
+    /// lasts while renewed, and a rumble plays only at the onset of an episode of haptic asks. Call
+    /// <see cref="Add"/> any time, then <see cref="Update"/> once per frame.
     /// </summary>
     public sealed class ComfortPulses
     {
         const int Slots = 8;
 
-        /// <summary>Seconds between rumble pulses; a hit in between waits for the next one instead of being lost.</summary>
-        public const float HapticInterval = 0.08f;
+        /// <summary>Seconds without a haptic ask that end an episode: a per-frame stream is one rumble.</summary>
+        public const float EpisodeQuiet = 1f;
+
+        /// <summary>Fewest seconds between two rumbles, even across episodes.</summary>
+        public const float MinGap = 1.5f;
+
+        /// <summary>Felt amplitude of a full-strength event rumble (<see cref="HapticAmplitude"/> 1).</summary>
+        public const float Felt = 0.5f;
 
         /// <summary>Seconds for the vignette to open after a pulse ends.</summary>
         public float VignetteRelease = 0.3f;
@@ -208,8 +271,10 @@ namespace PeakXR.Core
         bool _fadeRequested;
         float _detachLeft;
         float _hapticAmp,
-            _hapticSec,
-            _hapticWait;
+            _hapticSec;
+        bool _onset;
+        float _sinceAsk = float.PositiveInfinity;
+        float _sinceRumble = float.PositiveInfinity;
 
         public float Vignette { get; private set; }
 
@@ -221,8 +286,9 @@ namespace PeakXR.Core
 
         public bool Detached => _detachLeft > 0f;
 
-        /// <summary>Rumble to play this frame (0 = none): the strongest asked for since the last pulse, at most one
-        /// pulse per <see cref="HapticInterval"/>.</summary>
+        /// <summary>Rumble strength 0..1 to play this frame (0 = none; felt is <see cref="Felt"/> times it): the
+        /// strongest asked for in the frame an episode started, when the last rumble is at least
+        /// <see cref="MinGap"/> old. A harder hit later in the episode plays nothing.</summary>
         public float HapticAmplitude { get; private set; }
         public float HapticSeconds { get; private set; }
 
@@ -237,10 +303,19 @@ namespace PeakXR.Core
             }
             if (r.DetachSeconds > 0f)
                 _detachLeft = Math.Max(_detachLeft, r.DetachSeconds);
-            if (r.Haptic > _hapticAmp)
-                _hapticAmp = r.Haptic;
-            if (r.Haptic > 0f && r.HapticSeconds > _hapticSec)
-                _hapticSec = r.HapticSeconds;
+            if (r.Haptic > 0f)
+                AddHaptic(r.Haptic, r.HapticSeconds);
+        }
+
+        void AddHaptic(float amplitude, float seconds)
+        {
+            if (_sinceAsk >= EpisodeQuiet && _sinceRumble >= MinGap)
+                _onset = true;
+            _sinceAsk = 0f;
+            if (!_onset)
+                return;
+            _hapticAmp = Math.Max(_hapticAmp, amplitude);
+            _hapticSec = Math.Max(_hapticSec, seconds);
         }
 
         public void Update(float dt)
@@ -283,17 +358,17 @@ namespace PeakXR.Core
             if (_detachLeft > 0f)
                 _detachLeft -= dt;
 
-            if (_hapticWait > 0f)
-                _hapticWait -= dt;
-            if (_hapticAmp > 0f && _hapticWait <= 0f)
+            _sinceAsk += dt;
+            _sinceRumble += dt;
+            HapticAmplitude = HapticSeconds = 0f;
+            if (_onset)
             {
                 HapticAmplitude = _hapticAmp;
-                HapticSeconds = Math.Max(_hapticSec, HapticInterval);
+                HapticSeconds = _hapticSec;
                 _hapticAmp = _hapticSec = 0f;
-                _hapticWait = HapticInterval;
+                _onset = false;
+                _sinceRumble = 0f;
             }
-            else
-                HapticAmplitude = HapticSeconds = 0f;
         }
 
         public void Reset()
@@ -303,7 +378,9 @@ namespace PeakXR.Core
             Vignette = Fade = 0f;
             _fadeHold = _detachLeft = 0f;
             _fadeRequested = SnapBlack = false;
-            _hapticAmp = _hapticSec = _hapticWait = 0f;
+            _hapticAmp = _hapticSec = 0f;
+            _onset = false;
+            _sinceAsk = _sinceRumble = float.PositiveInfinity;
             HapticAmplitude = HapticSeconds = 0f;
         }
 

@@ -65,11 +65,52 @@ internal static class ComfortEventsPatches
                 [typeof(float), typeof(float), typeof(float)]
             );
 
-        private static void Prefix(float amount, float duration, float scale)
+        private static void Prefix(float amount, float duration)
         {
             if (VRSession.Active)
-                ComfortEventsRuntime.RaiseShake(amount, duration, scale);
+                ComfortEventsRuntime.RaiseShake(amount, duration);
         }
+    }
+
+    /// <summary>
+    /// Per-frame juice: methods the game calls every frame that add a small camera shake each time. A shake raised
+    /// inside one is ignored outright (no rumble, no comfort cue): it would be a steady buzz, not news.
+    /// ItemVFX.Shake (ItemVFX.cs:33-37, from Update :28: the eating and casting buzz, castProgress × shakeAmount × dt),
+    /// its override WarpCompassVFX.Shake (WarpCompassVFX.cs:61-64) and PeakGatePortal.Shake (Peak/PeakGatePortal.cs:
+    /// 123-128, from Update :118, while the summit portal is held). A target missing in a game version is left out
+    /// alone, so its shakes just reach the onset gate.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class PerFrameShake
+    {
+        private static int depth;
+
+        /// <summary>A per-frame juice method is adding its shake right now.</summary>
+        internal static bool Inside => depth > 0;
+
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            var targets = new (Type type, string name)[]
+            {
+                (typeof(ItemVFX), "Shake"),
+                (typeof(WarpCompassVFX), "Shake"),
+                (typeof(PeakGatePortal), "Shake"),
+            };
+            foreach (var (type, name) in targets)
+            {
+                var m = AccessTools.DeclaredMethod(type, name, Type.EmptyTypes);
+                if (m != null)
+                    yield return m;
+                else
+                    Plugin.Log.LogWarning(
+                        $"[comfort.events] per-frame shake {type.Name}.{name} not found; its shakes are not ignored"
+                    );
+            }
+        }
+
+        private static void Prefix() => depth++;
+
+        private static void Finalizer() => depth--;
     }
 
     /// <summary>

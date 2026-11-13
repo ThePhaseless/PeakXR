@@ -92,8 +92,9 @@ internal sealed class RunFlowSettings
                 "ShakeHaptics",
                 0.5f,
                 new ConfigDescription(
-                    "Controller rumble strength for big world events that shake the camera in flat play (rising lava, freed soul, portal). It is a camera shake, so ComfortEvents.Intensity scales it too, and it plays only while ComfortEvents.Shake is HapticPulse or ComfortEvents.Haptics is on. 0 = off.",
-                    new AcceptableValueRange<float>(0f, 1f)
+                    "One rumble in the off hand when a big world event starts shaking the camera in flat play (rising lava, freed soul, portal). It is a camera shake, so ComfortEvents.Intensity scales it too, and it plays only while ComfortEvents.Shake is HapticPulse or ComfortEvents.Haptics is on. Any value above 0 = on, 0 = off.",
+                    new AcceptableValueRange<float>(0f, 1f),
+                    Settings.VRTab.HiddenTag
                 )
             ),
             EndScreenWidth = cfg.Bind(

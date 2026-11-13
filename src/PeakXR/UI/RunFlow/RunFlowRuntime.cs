@@ -3,6 +3,7 @@ using System.Collections;
 using PeakXR.Comfort;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.Interact;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
@@ -22,8 +23,10 @@ namespace PeakXR.UI.RunFlow;
 internal sealed class RunFlowRuntime : MonoBehaviour
 {
     private const float MinWarpDistance = 1.5f;
-    private const float RumblePulseInterval = 0.1f;
     private const float PortalRumble = 0.4f;
+
+    /// <summary>Seconds the world rumble must stay at 0 before the next rise plays a burst again.</summary>
+    private const float RumbleRearm = 1f;
 
     /// <summary>One transition kind; the instance itself is the <see cref="VRFade"/> owner.</summary>
     private sealed class Channel
@@ -70,7 +73,8 @@ internal sealed class RunFlowRuntime : MonoBehaviour
     private bool beachPending;
     private readonly BeachWake wake = new();
     private bool portalFading;
-    private float nextRumblePulse;
+    private bool rumbleArmed = true;
+    private float rumbleQuiet;
     private int anyButtonFrame = -1;
     private bool wasActive;
 
@@ -329,10 +333,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
     {
         if (instance == null || !VRSession.Active)
             return;
-        instance.rumble.Add(
-            RunFlowRumble.FromShake(shakeAmount, instance.cfg.ShakeHaptics.Value),
-            seconds
-        );
+        instance.rumble.Add(RunFlowRumble.FromShake(shakeAmount, 1f), seconds);
     }
 
     /// <summary>Same as <see cref="Rumble"/>, after a scaled-time delay matching the game's coroutine.</summary>
@@ -361,7 +362,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         {
             VRFade.Set(instance.portalOwner, progress);
             instance.portalFading = true;
-            instance.rumble.Add(progress * PortalRumble * instance.cfg.ShakeHaptics.Value, 0.2f);
+            instance.rumble.Add(progress * PortalRumble, 0.2f);
         }
         return true;
     }
@@ -470,10 +471,13 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         Affordance.DenyAtHand(left, DenyReason.TooSoon);
     }
 
+    /// <summary>A world shake (rising lava or gloom, freed soul, portal) is felt as one RUMBLE burst on the off hand
+    /// when the rumble rises from 0, re-armed after <see cref="RumbleRearm"/> at 0. The hidden ShakeHaptics only
+    /// gates it (0 = off); the menu-tick switch does not.</summary>
     private void UpdateRumble(float dt)
     {
-        // A world shake is a comfort-events Shake: the same Intensity and Haptics/treatment gate scale it, with
-        // ShakeHaptics on top (ComfortPolicy.Resolve at full magnitude is that gate times Intensity).
+        // A world shake is a comfort-events Shake: the same Intensity and Haptics/treatment gate scale it
+        // (ComfortPolicy.Resolve at full magnitude is that gate times Intensity).
         var gate = ComfortPolicy
             .Resolve(
                 ComfortEvent.Shake,
@@ -484,11 +488,22 @@ internal sealed class RunFlowRuntime : MonoBehaviour
             )
             .Haptic;
         var amplitude = rumble.Update(dt) * gate;
-        if (amplitude < 0.01f || Time.unscaledTime < nextRumblePulse)
+        if (amplitude < 0.01f)
+        {
+            rumbleQuiet += dt;
+            if (rumbleQuiet >= RumbleRearm)
+                rumbleArmed = true;
             return;
-        nextRumblePulse = Time.unscaledTime + RumblePulseInterval;
-        UIHaptics.Tick(true, amplitude, RumblePulseInterval * 1.2f);
-        UIHaptics.Tick(false, amplitude, RumblePulseInterval * 1.2f);
+        }
+        rumbleQuiet = 0f;
+        if (!rumbleArmed)
+            return;
+        rumbleArmed = false;
+        if (cfg.ShakeHaptics.Value > 0f)
+            Haptics.Play(
+                VRInput.OffHandLeft,
+                HapticVocabulary.Rumble(ComfortPulses.Felt * amplitude, HapticVocabulary.MaxBurst)
+            );
     }
 
     private static IEnumerator DelayedRumble(float delay, float shakeAmount, float seconds)
