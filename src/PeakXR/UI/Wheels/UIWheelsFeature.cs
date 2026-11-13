@@ -52,8 +52,10 @@ public sealed class UIWheelsFeature : Feature
             "Haptics",
             0.3f,
             new ConfigDescription(
-                "Strength of the tick when the selection moves to another slice. 0 turns it off.",
-                new AcceptableValueRange<float>(0f, 1f)
+                "Hidden: 0 turns off the tick when the selection moves to another slice. Any other value plays "
+                    + "it at the fixed haptic vocabulary strength.",
+                new AcceptableValueRange<float>(0f, 1f),
+                UI.Settings.VRTab.HiddenTag
             )
         );
 

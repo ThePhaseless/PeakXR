@@ -367,7 +367,7 @@ internal sealed class TargetPrompt
         restack = RestackFrames;
         var aim = PhysicalInteraction.AimHand;
         if (aim >= 0)
-            UIHaptics.Tick(aim == 0, 0.12f, 0.015f);
+            UIHaptics.Play(aim == 0, HapticVocabulary.Tick);
     }
 
     private bool TargetPose(VRRig rig, out Vector3 position, out float mpp, out float distance)

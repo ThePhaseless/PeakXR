@@ -81,9 +81,12 @@ internal readonly struct DenyHint
 /// the refused thing, a ring with the reason's glyph, the refused note and the denied haptic (text only with
 /// <c>UI.ActionHintText</c>). <see cref="Deny"/> is for an attempt that just failed (a grip, a trigger press, a
 /// release); <see cref="Hover"/> is the pre-emptive "can't" state, called every frame while it holds.
-/// <see cref="Progress"/>, <see cref="Contact"/>, <see cref="Cancel"/>, <see cref="EndStop"/> and <see cref="Danger"/>
-/// are the non-refusal feels. All are cheap no-ops in flat play or if ui.affordance did not install, so callers never
-/// need to check first. <c>UI.ActionHints</c> off hides only the teal "would work" parts; refusals still cue.
+/// <see cref="Progress"/>, <see cref="Contact"/>, <see cref="Cancel"/>, <see cref="EndStop"/>, <see cref="Danger"/>,
+/// <see cref="Slip"/> and <see cref="Alarm"/> are the non-refusal feels, each a pattern of
+/// <see cref="HapticVocabulary"/>. All are cheap no-ops in flat play or if ui.affordance did not install (but
+/// <see cref="Slip"/> and <see cref="Alarm"/>, which play in VR regardless), so callers never need to check first.
+/// A refusal reported every frame is felt once per attempt (<see cref="DenyGate.NewAttempt"/>).
+/// <c>UI.ActionHints</c> off hides only the teal "would work" parts; refusals still cue.
 /// <c>Interaction.Haptics</c> off mutes the haptics only. Allocation-free.
 /// </summary>
 internal static class Affordance
@@ -95,8 +98,8 @@ internal static class Affordance
     private const float DangerSoundRepeat = 0.8f;
 
     private static readonly DenyGate Gate = new();
-    private static readonly ProgressRamp[] Ramps = { new(), new() };
-    private static readonly DangerPulse[] Dangers = { new(), new() };
+    private static readonly RampTrain[] Ramps = { new(), new() };
+    private static readonly AlarmTrain[] Dangers = { new(), new() };
     private static readonly float[] EndStopAt = { float.NegativeInfinity, float.NegativeInfinity };
     private static float dangerSoundAt = float.NegativeInfinity;
     private static float progressAt = float.NegativeInfinity;
@@ -185,10 +188,12 @@ internal static class Affordance
         // The context can also silence a refusal that does not apply there (an own-mouth eat try while feeding a friend).
         if (reason == DenyReason.None)
             return false;
+        // Every report counts toward the attempt, so a refusal reported each frame is felt once at its start.
+        bool buzz = Gate.NewAttempt(reason, left, Time.unscaledTime);
         if (!Gate.Allow(reason, left, Time.unscaledTime))
         {
-            // A quick retry is still felt; the ring and sound wait out the longer window.
-            if (Gate.AllowHaptic(reason, left, Time.unscaledTime))
+            // A new attempt is still felt; the ring and sound wait out the longer window.
+            if (buzz)
                 AffordanceRuntime.BuzzOnly(left, reason);
             return false;
         }
@@ -208,7 +213,8 @@ internal static class Affordance
             hint,
             text: text,
             atHand: atHand,
-            forceText: text != null
+            forceText: text != null,
+            buzz: buzz
         );
         if (tint != null)
         {
@@ -242,10 +248,10 @@ internal static class Affordance
         return shown;
     }
 
-    /// <summary>Per frame while an action fills (a hold, a pull, a charge): a light tick at its own pace, stronger
-    /// toward done (<paramref name="fraction"/> 0..1). Not a refusal. <paramref name="hold"/> false for a ramp that
-    /// is not a hold's fill (stamina refilling on a grip, a countdown, a heat search), so it never silences the
-    /// progress ring's quarter ticks (<see cref="ProgressActive"/>).</summary>
+    /// <summary>Per frame while an action fills (a hold, a pull, a charge): a RAMP tick at its own pace, faster and
+    /// stronger toward done (<paramref name="fraction"/> 0..1). Not a refusal. <paramref name="hold"/> false for a ramp
+    /// that is not a hold's fill (stamina refilling on a grip, a countdown), so it never silences the progress ring's
+    /// quarter ticks (<see cref="ProgressActive"/>).</summary>
     public static void Progress(bool left, float fraction, bool hold = true)
     {
         if (!Enabled)
@@ -260,21 +266,47 @@ internal static class Affordance
     /// feel, so the progress ring keeps only its completion tick (one hold, one progress haptic).</summary>
     public static bool ProgressActive => Time.unscaledTime - progressAt < 0.2f;
 
-    /// <summary>One tick as the hand meets something (a hold, a handle, a friend's hand). Not a refusal.</summary>
+    /// <summary>One TICK as the hand meets something (a hold, a handle, a friend's hand). Not a refusal.</summary>
     public static void Contact(bool left)
     {
         if (Enabled)
             Feel(left, CueFeel.Contact, CueHaptics.Contact);
     }
 
-    /// <summary>An attempt was called off (released early, pulled away): a soft tick and the soft falling note at
-    /// the hand. Not a refusal; pair it with a <see cref="Deny"/> when the game gave a reason.</summary>
+    /// <summary>An attempt was called off (released early, pulled away): the soft falling note at the hand, no pulse
+    /// (it sat under what a hand can feel). Recorded as <see cref="CueFeel.Cancel"/> so the cue reads as emitted. Not a
+    /// refusal; pair it with a <see cref="Deny"/> when the game gave a reason.</summary>
     public static void Cancel(bool left)
     {
         if (!Enabled)
             return;
-        Feel(left, CueFeel.Cancel, CueHaptics.Cancel);
+        CueLog.Capture.Feel(left, CueFeel.Cancel, 0f, true, Haptics.Muted, Time.unscaledTime);
         CueAudio.Play(CueSound.Cancel, HandPosition(left), 1f);
+    }
+
+    /// <summary>
+    /// Torn off a wall, rope, vine or handle: the fading SLIP triple at Alert, recorded once as
+    /// <see cref="CueFeel.Slip"/>, so losing a hold never feels like taking one. Works without ui.affordance: it
+    /// checks only that VR is on.
+    /// </summary>
+    public static void Slip(bool left) => PlayFeel(left, CueFeel.Slip, HapticVocabulary.Slip);
+
+    /// <summary>
+    /// One ALARM lub-dub (a lava sting, a hazard grab) at Alert, louder with <paramref name="urgency"/> (0..1),
+    /// recorded once as <see cref="CueFeel.Danger"/>. Works without ui.affordance: it checks only that VR is on.
+    /// </summary>
+    public static void Alarm(bool left, float urgency = 1f) =>
+        PlayFeel(left, CueFeel.Danger, HapticVocabulary.AlarmPair(urgency));
+
+    private static void PlayFeel(bool left, CueFeel feel, HapticPulse[] pattern)
+    {
+        // Not Enabled: the cues these replace never needed ui.affordance, and must not go quiet without it.
+        if (!VRSession.Active)
+            return;
+        // The runtime holds the hand for the whole pattern and plays the pulses after the first; without it
+        // (ui.affordance not installed or not started) only this first pulse plays.
+        AffordanceRuntime.PlayPattern(left, pattern);
+        Feel(left, feel, pattern[0]);
     }
 
     /// <summary>A gesture hit its limit (spool length, zoom, cannon angle, a slider's end): one hard thunk and a
@@ -293,9 +325,10 @@ internal static class Affordance
     }
 
     /// <summary>
-    /// Per frame while harm nears (food about to burn, a lit fuse, a lethal item): pulses that speed up and
-    /// strengthen with <paramref name="urgency"/> (0..1), a trembling note now and then, and a red ring with the
-    /// "!" glyph at <paramref name="worldPos"/>. A warning, not a refusal.
+    /// Per frame while harm nears (food about to burn, a lit fuse, a lethal item): ALARM pairs that come closer and
+    /// stronger with <paramref name="urgency"/> (0..1), a trembling note now and then, and a red ring with the "!" glyph
+    /// at <paramref name="worldPos"/>. A warning, not a refusal. Its pulses yield while a held pattern (a refusal, a
+    /// SLIP) plays on that hand.
     /// </summary>
     public static void Danger(bool left, Vector3 worldPos, float urgency)
     {
@@ -304,7 +337,8 @@ internal static class Affordance
         float now = Time.unscaledTime;
         if (Dangers[left ? 0 : 1].TryTick(now, urgency, out var p))
         {
-            Feel(left, CueFeel.Danger, p);
+            if (!Haptics.Held(left))
+                Feel(left, CueFeel.Danger, p);
             if (now - dangerSoundAt >= DangerSoundRepeat)
             {
                 dangerSoundAt = now;
@@ -321,13 +355,12 @@ internal static class Affordance
 
     private static void Feel(bool left, CueFeel feel, HapticPulse p)
     {
-        // Danger warns like a refusal; the other feels answer what the hand did.
-        bool delivered = Haptics.Pulse(
+        // Danger and Slip warn like a refusal; the other feels answer what the hand did.
+        bool delivered = Haptics.Play(
             left,
-            p.Amplitude,
-            p.Seconds,
-            feel == CueFeel.Danger ? HapticPriority.Alert : HapticPriority.Cue,
-            // Progress ticks every 0.12 s: a duck tail after each would all but silence the fire rumble.
+            p,
+            feel is CueFeel.Danger or CueFeel.Slip ? HapticPriority.Alert : HapticPriority.Cue,
+            // RAMP ticks every 0.1-0.2 s: a duck tail after each would all but silence the fire rumble.
             duckTail: feel != CueFeel.Progress
         );
         CueLog.Capture.Feel(left, feel, p.Amplitude, delivered, Haptics.Muted, Time.unscaledTime);
@@ -335,7 +368,7 @@ internal static class Affordance
 
     /// <summary>
     /// Not a refusal but something the game did on its own that the hands did not show (the held item stowed when a
-    /// climb started): a single soft tick, a teal ring at <paramref name="hint"/>'s spot and the label. Same rate limit.
+    /// climb started): a single TICK, a teal ring at <paramref name="hint"/>'s spot and the label. Same rate limit.
     /// <paramref name="forceText"/> shows <paramref name="text"/> even with <c>UI.ActionHintText</c> off, for a
     /// confirmation the player asked for (a saved bug report).
     /// </summary>

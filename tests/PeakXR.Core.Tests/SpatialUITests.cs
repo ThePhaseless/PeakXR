@@ -295,6 +295,53 @@ public class StatusAlertTests
     }
 
     [Fact]
+    public void LowStamina_WhileClimbing_IsMarkedLowWithoutAlerting()
+    {
+        var a = new StatusAlert();
+        a.Update(1f, Statuses(), Dt);
+        Assert.False(a.Update(0.1f, Statuses(), Dt, climbing: true));
+        // Still low after letting go: no late alert, the climb beat already said it.
+        Assert.False(a.Update(0.1f, Statuses(), 2f));
+        a.Update(0.5f, Statuses(), 2f);
+        Assert.True(a.Update(0.1f, Statuses(), 2f));
+    }
+
+    [Fact]
+    public void NewAffliction_WhileClimbing_StillAlerts()
+    {
+        var a = new StatusAlert();
+        a.Update(1f, Statuses(), Dt, climbing: true);
+        Assert.True(a.Update(1f, Statuses(cold: 0.1f), 2f, climbing: true));
+        Assert.True(a.Felt);
+    }
+
+    [Fact]
+    public void Felt_OnlyForARealAlert_NotAKick()
+    {
+        var a = new StatusAlert();
+        a.Update(1f, Statuses(), Dt);
+        a.Kick();
+        Assert.True(a.Update(1f, Statuses(), 2f));
+        Assert.False(a.Felt);
+        Assert.True(a.Update(1f, Statuses(cold: 0.1f), 2f));
+        Assert.True(a.Felt);
+        Assert.False(a.Update(1f, Statuses(cold: 0.1f), 2f));
+        Assert.False(a.Felt);
+    }
+
+    [Fact]
+    public void Felt_AKickWaitingInTheCooldownJoinedByARealAlert_IsFelt()
+    {
+        var a = new StatusAlert { Cooldown = 1f };
+        a.Update(1f, Statuses(), Dt);
+        Assert.True(a.Update(1f, Statuses(cold: 0.1f), Dt));
+        a.Kick();
+        Assert.False(a.Update(1f, Statuses(injury: 0.1f, cold: 0.1f), 0.5f));
+        Assert.True(a.Update(1f, Statuses(injury: 0.1f, cold: 0.1f), 0.6f));
+        Assert.True(a.Felt);
+    }
+
+    [Fact]
     public void Reset_ForgetsThePast()
     {
         var a = new StatusAlert();

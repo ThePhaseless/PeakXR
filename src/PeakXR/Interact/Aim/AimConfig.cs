@@ -20,7 +20,7 @@ internal sealed class AimConfig
     /// <summary>Thin line from the holding hand to the aim point while aiming a tool.</summary>
     public bool AimLine => aimLine?.Value ?? true;
 
-    /// <summary>Recoil pulses on the holding hand when a launcher fires.</summary>
+    /// <summary>A recoil thump on the holding hand when a launcher fires (with <c>HapticDetail</c> Full).</summary>
     public bool ShotHaptics => shotHaptics?.Value ?? true;
 
     public static void Bind(ConfigFile file)
@@ -52,11 +52,17 @@ internal sealed class AimConfig
                 true,
                 "Show a thin line from the holding hand to the aim point while your finger is on the trigger of an aimed tool."
             ),
+            // Folded into HapticDetail (Full plays it): hidden from the VR tab, still read from the file.
             shotHaptics = file.Bind(
                 Section,
                 "ShotHaptics",
                 true,
-                "Pulse the holding hand (and the supporting hand) when a launcher fires. Strength follows Interaction.HapticStrength."
+                new ConfigDescription(
+                    "A thump in the holding hand when a launcher fires, heavier for a heavier launcher. Plays only "
+                        + "with Interaction.HapticDetail at Full.",
+                    null,
+                    UI.Settings.VRTab.HiddenTag
+                )
             ),
         };
         Instance = cfg;

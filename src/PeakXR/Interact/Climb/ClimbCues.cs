@@ -9,10 +9,7 @@ internal enum ClimbCue
     /// <summary>A falling catch's ratchet (<see cref="ClimbFeel.Catch"/>).</summary>
     Catch,
 
-    /// <summary>The surface texture under a climbing hand (<see cref="SurfaceTexture"/>).</summary>
-    Texture,
-
-    /// <summary>A vine slide's whirr, haptic and sound.</summary>
+    /// <summary>A vine slide's whirr: recorded when its haptic plays, not by its sound.</summary>
     Whirr,
 
     /// <summary>The lunge's rush of air.</summary>
@@ -20,7 +17,7 @@ internal enum ClimbCue
 }
 
 /// <summary>
-/// The climb-only haptics and sounds (catch, texture, vine whirr, lunge whoosh). Haptics go through
+/// The climb-only haptics and sounds (catch, vine whirr, lunge whoosh). Haptics go through
 /// <see cref="Haptics"/>, so <c>Interaction.Haptics</c> mutes them; sounds go through the game's <c>SFX_Player</c>
 /// (SFX_Player.cs:83) like the cue sounds, so the game's SFX volume applies. Each records when it last reached a hand
 /// on the cue clock (<see cref="UI.Affordances.CueLog.Now"/>) for the self-test. Local only; allocation-free after
@@ -43,18 +40,18 @@ internal static class ClimbCues
         return t;
     }
 
-    /// <summary>A pulse of <paramref name="cue"/> on that hand.</summary>
-    public static void Pulse(ClimbCue cue, bool left, float amplitude, float seconds)
+    /// <summary>A pulse of <paramref name="cue"/> on that hand (felt units, <see cref="HapticVocabulary"/>).</summary>
+    public static void Pulse(ClimbCue cue, bool left, HapticPulse felt)
     {
-        var priority = cue == ClimbCue.Texture ? HapticPriority.Ambient : HapticPriority.Cue;
-        if (!Haptics.Pulse(left, amplitude, seconds, priority) && !Haptics.Muted)
+        if (!Haptics.Play(left, felt) && !Haptics.Muted)
             return;
         int i = (int)cue * 2 + (left ? 0 : 1);
         At[i] = UI.Affordances.CueLog.Now;
-        Amplitude[i] = amplitude;
+        Amplitude[i] = felt.Amplitude;
     }
 
-    /// <summary>The <paramref name="cue"/>'s sound at <paramref name="position"/>, recorded on both hands' slots.</summary>
+    /// <summary>The <paramref name="cue"/>'s sound at <paramref name="position"/>, recorded on both hands' slots,
+    /// except the whirr's: that cue is recorded by its haptic alone.</summary>
     public static void Sound(ClimbCue cue, ClimbSound sound, Vector3 position)
     {
         var player = SFX_Player.instance;
@@ -62,6 +59,8 @@ internal static class ClimbCues
         if (player == null || MainCamera.instance == null || sfx == null)
             return;
         player.PlaySFX(sfx, position, null, null, 1f);
+        if (cue == ClimbCue.Whirr)
+            return;
         int i = (int)cue * 2;
         At[i] = At[i + 1] = UI.Affordances.CueLog.Now;
     }

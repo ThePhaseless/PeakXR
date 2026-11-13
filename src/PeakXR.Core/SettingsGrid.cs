@@ -22,12 +22,8 @@ public static class SettingsGrid
     private static readonly string[] FeelKeys =
     {
         "Heartbeat",
-        "Shiver",
-        "Heat",
-        "HazardZones",
         "WallTouch",
         "WindPressure",
-        "CarriedSway",
         "PalJumpFeel",
         "ClimbSurfaceFeel",
         "WarmHandsAtFire",

@@ -120,6 +120,9 @@ internal sealed class UIWorldSettings
     public ConfigEntry<float> ScrollSpeed,
         HoverHaptics;
 
+    /// <summary><c>UI.TickHaptics</c>: every menu and hand-widget tick through <c>UIHaptics.Play</c>.</summary>
+    public ConfigEntry<bool> TickHaptics;
+
     public static UIWorldSettings Bind(ConfigFile cfg)
     {
         const string ui = "UI",
@@ -318,11 +321,20 @@ internal sealed class UIWorldSettings
                 pointer,
                 "HoverHaptics",
                 0.2f,
-                Range(
-                    "Strength of the controller tick when the laser moves onto a button. 0 turns it off.",
-                    0f,
-                    1f
+                new ConfigDescription(
+                    "Hidden: 0 turns off the controller tick when the laser moves onto a button. Any other value "
+                        + "plays it at the fixed haptic vocabulary strength.",
+                    new AcceptableValueRange<float>(0f, 1f),
+                    UI.Settings.VRTab.HiddenTag
                 )
+            ),
+            TickHaptics = cfg.Bind(
+                ui,
+                "TickHaptics",
+                true,
+                "Controller ticks from menus and hand UI: laser hover, boot splash, title menu, radial wheels, "
+                    + "keyboard, hand progress ring, passport book, interact prompt, guide and practice. Off "
+                    + "silences them all; status alerts, stamina gains and setting previews still play."
             ),
         };
         Migrate(cfg, s, hud);

@@ -86,7 +86,7 @@ internal static class HandLights
 
         bool lit = IsLit(held);
         if (lit && !wasLit)
-            Haptics.Pulse(LocalHold.ItemInLeftHand, 0.4f, 0.08f);
+            Haptics.Play(LocalHold.ItemInLeftHand, HapticVocabulary.Thunk());
         wasLit = lit;
 
         // No strike or pull starts while input is blocked, and the pull, in real seconds, never times out there (a solo
@@ -178,7 +178,7 @@ internal static class HandLights
         // Hold primary use through the item's own hold time (Candle.cs:114 sets it per frame), then release.
         pressStart = Time.time;
         Press.Begin(Mathf.Max(0f, held.usingTimePrimary) + 0.5f);
-        Haptics.Pulse(freeLeft, 0.5f, 0.04f);
+        Haptics.Play(freeLeft, HapticVocabulary.Thunk());
     }
 
     /// <summary>
@@ -228,12 +228,12 @@ internal static class HandLights
         switch (Cap.Update(FreeGrip.Held, atEnd, apart, Time.unscaledDeltaTime))
         {
             case CapPullEvent.Gripped:
-                Haptics.Pulse(freeLeft, 0.25f, 0.03f);
+                Haptics.Play(freeLeft, HapticVocabulary.Tick);
                 break;
             case CapPullEvent.Lit:
                 pressStart = Time.time;
                 Press.Begin(Mathf.Max(0f, held.usingTimePrimary) + 0.5f);
-                Haptics.Pulse(freeLeft, 0.6f, 0.06f);
+                Haptics.Play(freeLeft, HapticVocabulary.Thunk());
                 break;
             case CapPullEvent.TooShort:
                 Affordance.DenyAtHand(freeLeft, DenyReason.NotLit, default, held);

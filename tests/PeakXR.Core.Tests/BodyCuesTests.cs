@@ -54,21 +54,42 @@ public class StaminaOutCueTests
 public class BodyCuesTests
 {
     [Fact]
-    public void Landing_GrowsWithImpactSpeed_WithinLimits()
+    public void Landing_SoftIsNotFelt_HarderGrowsWithinTheFeltRange()
     {
-        Assert.Equal(BodyCues.LandingMin, BodyCues.LandingAmplitude(0f));
-        Assert.True(BodyCues.LandingAmplitude(5f) > BodyCues.LandingAmplitude(3f));
-        Assert.True(BodyCues.LandingAmplitude(12f) >= 0.99f);
-        Assert.Equal(1f, BodyCues.LandingAmplitude(40f));
-        Assert.Equal(BodyCues.LandingMin, BodyCues.LandingAmplitude(float.NaN));
+        Assert.Equal(0f, BodyCues.LandingAmplitude(0f));
+        Assert.Equal(0f, BodyCues.LandingAmplitude(BodyCues.LandingSoft));
+        Assert.Equal(0f, BodyCues.LandingAmplitude(float.NaN));
+        Assert.True(BodyCues.LandingAmplitude(3.01f) >= 0.2f);
+        Assert.True(BodyCues.LandingAmplitude(5f) > BodyCues.LandingAmplitude(4f));
+        TestUtil.Near(0.5f, BodyCues.LandingAmplitude(BodyCues.LandingHard));
+        Assert.Equal(0.5f, BodyCues.LandingAmplitude(40f));
+    }
+
+    [Fact]
+    public void Landing_LengthGrowsFromSixtyToOneFortyMilliseconds()
+    {
+        TestUtil.Near(0.06f, BodyCues.LandingSeconds(3.01f), 0.001f);
+        TestUtil.Near(0.14f, BodyCues.LandingSeconds(BodyCues.LandingHard));
+        Assert.True(BodyCues.LandingSeconds(8f) > BodyCues.LandingSeconds(5f));
     }
 
     [Fact]
     public void Landing_AfterAnEightMetreFall_IsStrong()
     {
         // v = sqrt(2 g h) for 8 m at 9.81 m/s^2: about 12.5 m/s.
-        Assert.True(BodyCues.LandingAmplitude(MathF.Sqrt(2f * 9.81f * 8f)) >= 0.6f);
+        Assert.True(BodyCues.LandingAmplitude(MathF.Sqrt(2f * 9.81f * 8f)) >= 0.45f);
     }
+
+    [Theory]
+    [InlineData(0f, false, BodyHands.None)]
+    [InlineData(3f, false, BodyHands.None)]
+    [InlineData(3f, true, BodyHands.None)] // nothing under LandingSoft, even on a long slow fall
+    [InlineData(5f, false, BodyHands.Off)]
+    [InlineData(15f, false, BodyHands.Off)]
+    [InlineData(15f, true, BodyHands.Both)] // fall damage: a whole-body impact
+    [InlineData(float.NaN, true, BodyHands.None)]
+    public void Landing_Hands(float speed, bool hurt, BodyHands hands) =>
+        Assert.Equal(hands, BodyCues.LandingHands(speed, hurt));
 
     [Theory]
     [InlineData(0f, 0f)]
@@ -121,11 +142,23 @@ public class BodyCuesTests
         Assert.False(f.Update(0.95f));
     }
 
+    [Theory]
+    [InlineData(1f, 7.5f, 0f)]
+    [InlineData(7.5f, 7.5f, 1f)]
+    [InlineData(4.25f, 7.5f, 0.5f)]
+    [InlineData(20f, 7.5f, 1f)]
+    [InlineData(0f, 7.5f, 0f)]
+    [InlineData(3f, 1f, 1f)] // no range to scale over: a full spring
+    [InlineData(3f, 0.5f, 1f)]
+    [InlineData(float.NaN, 7.5f, 0f)]
+    public void BounceT_IsTheGamesBounceAsAFraction(float bounce, float max, float t) =>
+        TestUtil.Near(t, BodyCues.BounceT(bounce, max));
+
     [Fact]
-    public void Bounce_SpringGrowsWithTheGamesBounce()
+    public void Bounce_ThunkGrowsWithTheGamesBounce_InFeltUnits()
     {
-        Assert.Equal(BodyCues.BounceMin, BodyCues.BounceAmplitude(1f, 7.5f));
-        Assert.Equal(1f, BodyCues.BounceAmplitude(7.5f, 7.5f));
+        Assert.Equal(0.25f, BodyCues.BounceAmplitude(1f, 7.5f));
+        Assert.Equal(0.5f, BodyCues.BounceAmplitude(7.5f, 7.5f));
         Assert.True(BodyCues.BounceAmplitude(4f, 7.5f) > BodyCues.BounceAmplitude(2f, 7.5f));
     }
 
@@ -138,6 +171,49 @@ public class BodyCuesTests
         );
         Assert.True(BodyCues.PullAmplitude(1f) <= BodyCues.PressureMax);
         Assert.Equal(0f, BodyCues.PullAmplitude(0f));
+    }
+
+    [Fact]
+    public void Pull_IsFelt_UpToPressureMax()
+    {
+        Assert.Equal(0.3f, BodyCues.PressureMax);
+        TestUtil.Near(0.3f, BodyCues.PullAmplitude(1f));
+        TestUtil.Near(0.15f, BodyCues.PullAmplitude(0.5f));
+        TestUtil.Near(0.3f, BodyCues.PullAmplitude(2f));
+        Assert.Equal(0f, BodyCues.PullAmplitude(float.NaN));
+    }
+
+    [Fact]
+    public void Side_WindLeeHandGetsNothing()
+    {
+        BodyCues.SideGains(
+            new Vector2(1f, 0f),
+            Vector2.Normalize(new Vector2(0.9999999f, 0.0004f)),
+            out float l,
+            out float r,
+            farSide: 0f
+        );
+        Assert.Equal(1f, r);
+        Assert.True(l <= 1e-4f, $"lee {l}");
+        // The default keeps a knockback's far hand at FarSide.
+        BodyCues.SideGains(new Vector2(-1f, 0f), new Vector2(1f, 0f), out _, out r);
+        TestUtil.Near(BodyCues.FarSide, r);
+    }
+
+    [Fact]
+    public void WindGate_OpensAboveNominal_HoldsDownTo045_ClosesOnStop()
+    {
+        var g = new WindGate();
+        Assert.False(g.Update(0.5f)); // a zone's nominal wind
+        Assert.False(g.Update(0.6f));
+        Assert.True(g.Update(0.61f));
+        Assert.True(g.Update(0.5f));
+        Assert.True(g.Update(0.45f));
+        Assert.False(g.Update(0.44f));
+        Assert.False(g.Update(0.55f)); // closed again until above 0.6
+        Assert.True(g.Update(1f));
+        Assert.False(g.Update(0f));
+        Assert.False(g.Update(float.NaN));
     }
 
     [Theory]
@@ -235,5 +311,47 @@ public class HeartbeatTests
         }
         Assert.True(lub > 0);
         Assert.InRange(dub, lub - 1, lub);
+    }
+
+    [Fact]
+    public void TheDub_Comes140msAfterTheLub_AtTheLubsAmplitude()
+    {
+        const float dt = 0.001f;
+        var h = new Heartbeat();
+        float lubAt = -1f,
+            lubAmp = 0f;
+        for (float t = 0f; t < 1f; t += dt)
+        {
+            if (!h.Update(true, 0.2f, 0f, dt, out var p))
+                continue;
+            if (p.Beat)
+            {
+                lubAt = t;
+                lubAmp = p.Amplitude;
+                continue;
+            }
+            TestUtil.Near(0.14f, t - lubAt, 0.003f);
+            Assert.Equal(lubAmp, p.Amplitude);
+            return;
+        }
+        Assert.Fail("no dub");
+    }
+
+    [Theory]
+    [InlineData(0.59f, 0f)]
+    [InlineData(0f, 0f)]
+    [InlineData(0f, 1f)]
+    public void EveryBeat_ClearsTheRampFloor_AndStaysUnderTheCeiling(float stamina, float weight)
+    {
+        var h = new Heartbeat();
+        bool any = false;
+        for (float t = 0f; t < 3f; t += Dt)
+        {
+            if (!h.Update(true, stamina, weight, Dt, out var p))
+                continue;
+            any = true;
+            Assert.InRange(p.Amplitude, 0.15f, 0.35f);
+        }
+        Assert.True(any);
     }
 }

@@ -57,7 +57,7 @@ internal sealed class TouchOrb
 
     public void Reset() => dwell.Reset();
 
-    /// <summary>Either hand inside fills it; true on the frame it fires. A faint tick when a hand enters.</summary>
+    /// <summary>Either hand inside fills it; true on the frame it fires. A tick when a hand enters.</summary>
     public bool Tick(VRRig rig, float dt)
     {
         var l = rig.Hand(true);
@@ -67,7 +67,7 @@ internal sealed class TouchOrb
         bool wasEmpty = dwell.Progress <= 0f;
         bool fired = dwell.Tick(inLeft || inRight, dt);
         if (wasEmpty && dwell.Progress > 0f)
-            UIHaptics.Tick(inLeft, 0.15f, 0.02f);
+            UIHaptics.Play(inLeft, HapticVocabulary.Tick);
         orb.localScale = Vector3.one * (Radius * 2f * (1f + 0.4f * dwell.Progress));
         return fired;
     }

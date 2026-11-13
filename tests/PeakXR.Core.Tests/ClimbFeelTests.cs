@@ -16,69 +16,14 @@ public class ClimbFeelTests
     }
 
     [Fact]
-    public void Catch_IsCapped()
+    public void Catch_IsARumbleInFeltUnits()
     {
-        var p = ClimbFeel.Catch(100f);
-        Assert.True(p.Amplitude <= 1f);
-        Assert.True(p.Seconds <= 0.5f);
-    }
-
-    static int Ticks(HoldKind kind, float slippy, float seconds)
-    {
-        var t = new SurfaceTexture();
-        int n = 0;
-        for (float now = 0f; now < seconds; now += 1f / 90f)
-        {
-            if (t.TryTick(kind, slippy, now, out _))
-                n++;
-        }
-        return n;
-    }
-
-    static float Strength(HoldKind kind, float slippy)
-    {
-        var t = new SurfaceTexture();
-        for (float now = 0f; now < 2f; now += 1f / 90f)
-        {
-            if (t.TryTick(kind, slippy, now, out var p))
-                return p.Amplitude;
-        }
-        return 0f;
-    }
-
-    [Fact]
-    public void PlainRock_HasNoTexture() => Assert.Equal(0, Ticks(HoldKind.Normal, 0f, 2f));
-
-    [Fact]
-    public void Slippery_IsFasterGritThanEasy() =>
-        Assert.True(Ticks(HoldKind.Slippery, 0f, 2f) > Ticks(HoldKind.Easy, 0f, 2f));
-
-    [Fact]
-    public void Easy_IsSmoothAndFaint()
-    {
-        Assert.True(Ticks(HoldKind.Easy, 0f, 2f) > 0);
-        Assert.True(Strength(HoldKind.Easy, 0f) < Strength(HoldKind.Slippery, 0f));
-    }
-
-    [Fact]
-    public void Hazard_PricklesHarderThanGrit() =>
-        Assert.True(Strength(HoldKind.Hazard, 0f) > Strength(HoldKind.Slippery, 0f));
-
-    [Fact]
-    public void WindSlip_ShuddersOnPlainRock_StrongerWithMoreWind()
-    {
-        Assert.True(Ticks(HoldKind.Normal, 0.5f, 2f) > 0);
-        Assert.True(Strength(HoldKind.Normal, 1f) > Strength(HoldKind.Normal, 0.2f));
-    }
-
-    [Fact]
-    public void Reset_StartsOver()
-    {
-        var t = new SurfaceTexture();
-        Assert.True(t.TryTick(HoldKind.Slippery, 0f, 5f, out _));
-        Assert.False(t.TryTick(HoldKind.Slippery, 0f, 5.001f, out _));
-        t.Reset();
-        Assert.True(t.TryTick(HoldKind.Slippery, 0f, 5.002f, out _));
+        var soft = ClimbFeel.Catch(ClimbFeel.CleanCatch);
+        var hard = ClimbFeel.Catch(100f);
+        Assert.InRange(soft.Amplitude, 0.3f, 0.35f);
+        Assert.Equal(HapticVocabulary.Ceiling, hard.Amplitude);
+        Assert.InRange(soft.Seconds, 0.08f, 0.16f);
+        Assert.Equal(HapticVocabulary.MaxBurst, hard.Seconds);
     }
 
     [Theory]

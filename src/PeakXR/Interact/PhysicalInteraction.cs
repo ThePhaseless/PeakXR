@@ -82,9 +82,6 @@ internal static class PhysicalInteraction
         /// <summary>This pickup is a free hand's while another item is held: the game pockets it (Item.cs:578-591).</summary>
         public bool Pocketing;
 
-        /// <summary>When a forced detach's second "torn off" beat is due on this hand.</summary>
-        public float TornAt = -10f;
-
         /// <summary>A release of this grip may drop or throw the held item (<see cref="ReleaseArming"/>): false for an
         /// item that arrived while the grip was already closed.</summary>
         public bool Armed = true;
@@ -148,10 +145,12 @@ internal static class PhysicalInteraction
     private static readonly IInteractible[] Candidates = new IInteractible[32];
     private static readonly ClimbGrace Grace = new();
     private static readonly StaminaHaptics StaminaBeat = new();
-    private static readonly SurfaceTexture Texture = new();
 
     /// <summary>When the last top-out started its mantle (cue clock), for the self-test (vr.54).</summary>
     internal static float LastMantleAt { get; private set; } = float.NegativeInfinity;
+
+    /// <summary>The hand the last mantle's settle tick went to (vr.54).</summary>
+    internal static bool LastMantleLeft { get; private set; }
 
     /// <summary>Seconds a lunge keeps the climb alive with no hand on the wall, so hands can catch it.</summary>
     private const float LungeGrace = 0.6f;
@@ -172,8 +171,6 @@ internal static class PhysicalInteraction
     private static int throwFrame = -10;
     private static bool lungePending;
     private static Vector2 lungeInput;
-    private static bool hazardPulseLeft;
-    private static float hazardPulseTime = -10f;
     private static float mantleUntil = -10f;
 
     /// <summary>The top-out walk is carrying the body onto a ledge (room-scale follow stays out of it).</summary>
@@ -307,8 +304,8 @@ internal static class PhysicalInteraction
             LocalHold.Reset();
             AimHand = -1;
             lungePending = false;
-            Climb.ClimbHover.Hide(true);
-            Climb.ClimbHover.Hide(false);
+            Climb.ClimbHover.Hide(true, Time.time);
+            Climb.ClimbHover.Hide(false, Time.time);
             return;
         }
         var cfg = InteractConfig.Instance;
@@ -337,13 +334,6 @@ internal static class PhysicalInteraction
         UpdateAim(cfg);
         UpdateClimb(c, rig, cfg, active, dt, now);
         Climb.ClimbHands.Update(c, rig, cfg, active, dt);
-        if (hazardPulseTime > 0f && now >= hazardPulseTime)
-        {
-            hazardPulseTime = -10f;
-            Haptics.Pulse(hazardPulseLeft, 1f, 0.06f, HapticPriority.Alert);
-        }
-        TornBeat(LeftHand, now);
-        TornBeat(RightHand, now);
         // A grip on a ground backpack opens its wheel (Backpack.Interact, Backpack.cs:34), which makes CanDoInput
         // false (Character.cs:1713) so Inject stops; the wheel then closes on interact up (BackpackWheel.cs:96) and
         // the still-closed grip reopens it every other frame. The grip that opened it holds interact until it opens.
@@ -947,11 +937,11 @@ internal static class PhysicalInteraction
             case GripPressAction.GrabInteractible:
                 hand.Target = target;
                 FreeInteract(hand);
-                Haptics.Pulse(hand.Left, 0.6f, 0.05f);
+                Haptics.Play(hand.Left, HapticVocabulary.Thunk());
                 break;
             case GripPressAction.SecondHand:
                 LocalHold.TwoHand = true;
-                Haptics.Pulse(hand.Left, 0.4f, 0.04f);
+                Haptics.Play(hand.Left, HapticVocabulary.Tick);
                 break;
             case GripPressAction.Climb:
                 // The fall this grab stops, read before the climb start resets the body's motion.
@@ -985,7 +975,7 @@ internal static class PhysicalInteraction
                 }
                 break;
             case GripPressAction.Regrip:
-                Haptics.Pulse(hand.Left, 0.2f, 0.03f);
+                Haptics.Play(hand.Left, HapticVocabulary.Tick);
                 // The item hand closed on a piton or handle: it keeps its item and does not hang. Say so, and show
                 // the handle as the free hand's (HandsFull, the held item red).
                 if (ctx.CandidateIsHandle && target is ClimbHandle handle)
@@ -1206,7 +1196,7 @@ internal static class PhysicalInteraction
         hand.RetryAt = now + PickupRetry;
         // A worn backpack's slot is the one HasEmptySlot checks for a Backpack (Player.cs:278); the ground one is no pickup.
         if (target is Backpack)
-            Haptics.Pulse(hand.Left, 0.6f, 0.05f);
+            Haptics.Play(hand.Left, HapticVocabulary.Thunk());
         else if (target is Item wanted && c.player != null && !c.player.HasEmptySlot(wanted.itemID))
             Affordance.Deny(hand.Left, wanted.Center(), DenyReason.PocketsFull, default, wanted);
         else if (target is Item loose && c.data.isClimbing && !loose.UIData.canPocket)
@@ -1284,7 +1274,7 @@ internal static class PhysicalInteraction
             return;
         if (t != null)
             Affordance.Play(CueSound.Notice, t.position, 0.6f);
-        Haptics.Pulse(left, 0.3f, 0.05f);
+        Haptics.Play(left, HapticVocabulary.Thunk());
     }
 
     /// <summary>The master refused the pickup (Item.DenyPickupRPC, Item.cs:599-603, the item back in the world). It is
@@ -1625,7 +1615,7 @@ internal static class PhysicalInteraction
             ThrowCount++;
             dropPending = true;
             releaseDropAt = Time.time;
-            Haptics.Pulse(hand.Left, 0.5f, 0.05f);
+            Haptics.Play(hand.Left, HapticVocabulary.Thunk());
         }
         else if (result == GripReleaseAction.Drop)
         {
@@ -1696,7 +1686,7 @@ internal static class PhysicalInteraction
         to.Pocketing = false;
         // Its grip closed on the item: opening it lets go of it like any grab.
         to.Armed = true;
-        Haptics.Pulse(to.Left, 0.3f, 0.04f);
+        Haptics.Play(to.Left, HapticVocabulary.Tick);
         Plugin.Log.LogInfo(
             $"[interact] {item.name} handed to the {(to.Left ? "left" : "right")} hand, now its primary"
         );
@@ -2477,7 +2467,13 @@ internal static class PhysicalInteraction
             )
         )
         {
-            Climb.ClimbHover.Hide(hand.Left);
+            // A closed grip, or a climb that holds the ring off (the regrip grace, then CanClimb's 0.2 s), restarts
+            // the hover's retouch wait every frame: the release ticks nothing for the rock the hand just left.
+            Climb.ClimbHover.Hide(
+                hand.Left,
+                now,
+                gripping: hand.Grip.Held || !c.refs.climbing.CanClimb()
+            );
             return;
         }
         var hold = ProbeHold(c, rig, t.position, t, cfg, c.data.currentItem);
@@ -2488,7 +2484,7 @@ internal static class PhysicalInteraction
                 Affordance.Contact(hand.Left);
             return;
         }
-        Climb.ClimbHover.Hide(hand.Left);
+        Climb.ClimbHover.Hide(hand.Left, now);
         // Rock the game will not take, under a hand held out for it: the refusal shows before the grip, not after.
         var eye = Eye(rig);
         // The reach-out's ring or refusal owns this hand's hover slot (one writer per hand).
@@ -2510,24 +2506,23 @@ internal static class PhysicalInteraction
             );
     }
 
-    /// <summary>Grab feel by surface: soft for easy holds, a buzz for slippery ones, a strong double beat for hazards.</summary>
+    /// <summary>Grab feel by surface: a TICK on an easy hold, a THUNK on rock, a RUMBLE burst on a slippery one, and
+    /// one ALARM pair on a hazard (it plays without ui.affordance).</summary>
     private static void HoldPulse(bool left, HoldKind kind)
     {
         switch (kind)
         {
             case HoldKind.Easy:
-                Haptics.Pulse(left, 0.4f, 0.04f);
+                Haptics.Play(left, HapticVocabulary.Tick);
                 break;
             case HoldKind.Slippery:
-                Haptics.Pulse(left, 0.5f, 0.25f);
+                Haptics.Play(left, HapticVocabulary.Rumble(0.25f, 0.25f));
                 break;
             case HoldKind.Hazard:
-                Haptics.Pulse(left, 1f, 0.06f);
-                hazardPulseLeft = left;
-                hazardPulseTime = Time.time + 0.12f;
+                Affordance.Alarm(left);
                 break;
             default:
-                Haptics.Pulse(left, 0.8f, 0.06f);
+                Haptics.Play(left, HapticVocabulary.Thunk());
                 break;
         }
     }
@@ -2599,7 +2594,7 @@ internal static class PhysicalInteraction
             rig.Hand(hand.Left) != null ? rig.Hand(hand.Left).position : c.Center
         );
         Grace.Extend(LungeGrace);
-        Haptics.Pulse(hand.Left, 0.6f, 0.05f);
+        Haptics.Play(hand.Left, HapticVocabulary.Thunk());
     }
 
     private static void BeginPhysicalClimb()
@@ -2611,7 +2606,6 @@ internal static class PhysicalInteraction
             lastFixedTime = Time.fixedTime;
             Grace.Reset();
             StaminaBeat.Reset();
-            Texture.Reset();
         }
         physicalClimb = true;
         mantleUntil = -10f;
@@ -2674,8 +2668,8 @@ internal static class PhysicalInteraction
                 && TryStartMantle(c, now);
             if (!mantled && c.data.sinceClimbJump > 0.5f)
             {
-                TornOff(LeftHand, now);
-                TornOff(RightHand, now);
+                TornOff(LeftHand);
+                TornOff(RightHand);
             }
             // Why the game let go, once per ended climb (VR run 60's vr.15 lost its climb mid-pull with no torn-off cue).
             // The face 0.5 m above the body: while the stick (the arm pull) moves, the game lets go of any face
@@ -2763,55 +2757,61 @@ internal static class PhysicalInteraction
         );
 
         if (cfg.StaminaHaptics && (leftGrip || rightGrip))
-        {
-            float slide = ClimbRules.SlideSpeed(
-                climbing.playerSlide.y,
+            StaminaFeel(
+                c,
+                climbing,
                 slideOnly,
-                mod != null ? mod.speedMultiplier : 1f,
-                climbing.climbSpeed * climbing.climbSpeedMod
+                outOfStamina,
+                HandPick.One(leftGrip, rightGrip, VRInput.OffHandLeft)
             );
-            float amplitude = StaminaBeat.Update(c.GetTotalStamina(), outOfStamina, slide, dt);
-            if (amplitude > 0f)
-            {
-                if (leftGrip)
-                    Haptics.Beat(true, amplitude, StaminaBeat.Priority);
-                if (rightGrip)
-                    Haptics.Beat(false, amplitude, StaminaBeat.Priority);
-                return;
-            }
-        }
-        SurfaceFeel(c, cfg, leftGrip, rightGrip);
     }
 
     /// <summary>
-    /// C9: the rock under the climber, felt while holding it (<see cref="SurfaceTexture"/>): the current
-    /// <c>climbMod</c> (CharacterClimbing.cs:140-143) and the wind's <c>slippy</c> (WindChillZone.cs:211). Quiet while
-    /// the stamina beat speaks.
+    /// Climb stamina on one gripping hand (<see cref="StaminaHaptics"/>): the ALARM below 15%, yielding to a pattern
+    /// that holds the hand; a slide as one SLIP at its start (played without ui.affordance), then a TICK every 0.3 s.
     /// </summary>
-    private static void SurfaceFeel(Character c, InteractConfig cfg, bool leftGrip, bool rightGrip)
+    private static void StaminaFeel(
+        Character c,
+        CharacterClimbing climbing,
+        bool slideOnly,
+        bool outOfStamina,
+        bool hand
+    )
     {
-        if (!cfg.ClimbSurfaceFeel || !(leftGrip || rightGrip))
-            return;
         var mod = c.data.climbMod;
-        bool hasMod = mod != null;
-        var kind = ClimbRules.Kind(
-            hasMod,
-            hasMod && mod.onlySlideDown,
-            hasMod && (mod.applyStatus || mod.applyPetrify),
-            hasMod ? mod.staminaUsageMultiplier : 1f
+        float slide = ClimbRules.SlideSpeed(
+            climbing.playerSlide.y,
+            slideOnly,
+            mod != null ? mod.speedMultiplier : 1f,
+            climbing.climbSpeed * climbing.climbSpeedMod
         );
-        if (!Texture.TryTick(kind, c.data.slippy, Time.time, out var p))
-            return;
-        if (leftGrip)
-            Climb.ClimbCues.Pulse(Climb.ClimbCue.Texture, true, p.Amplitude, p.Seconds);
-        if (rightGrip)
-            Climb.ClimbCues.Pulse(Climb.ClimbCue.Texture, false, p.Amplitude, p.Seconds);
+        switch (
+            StaminaBeat.Update(
+                c.GetTotalStamina(),
+                outOfStamina,
+                slide,
+                Time.unscaledTime,
+                out var p
+            )
+        )
+        {
+            case StaminaCue.SlipStart:
+                Affordance.Slip(hand);
+                break;
+            case StaminaCue.SlideTick:
+                Haptics.Play(hand, p, StaminaBeat.Priority);
+                break;
+            case StaminaCue.Alarm when !Haptics.Held(hand):
+                Haptics.Play(hand, p, StaminaBeat.Priority);
+                break;
+        }
     }
 
     /// <summary>
     /// C4: a grab that stops a fall (the game turns it into a slide down the wall from the same
     /// <c>avarageVelocity</c>, <c>StartClimbRpc</c>, CharacterClimbing.cs:371-374): the hold ratchets, longer and
-    /// harder the faster the fall (<see cref="ClimbFeel.Catch"/>). A clean grab keeps its surface pulse.
+    /// harder the faster the fall (<see cref="ClimbFeel.Catch"/>). A clean grab keeps its surface pulse. Folded into
+    /// <c>HapticDetail</c>: the catch plays only at Full with <c>Interaction.ClimbSurfaceFeel</c> on.
     /// </summary>
     /// <summary>The fall speed the last wall grab stopped (0 when already climbing), for the self-test (vr.51b).</summary>
     internal static float LastCatchFall { get; private set; }
@@ -2838,9 +2838,9 @@ internal static class PhysicalInteraction
 
     private static void CatchPulse(bool left, HoldKind kind, float fallSpeed, InteractConfig cfg)
     {
-        var p = cfg.ClimbSurfaceFeel ? ClimbFeel.Catch(fallSpeed) : default;
+        var p = cfg.ClimbSurfaceFeel && Haptics.Detailed ? ClimbFeel.Catch(fallSpeed) : default;
         if (p.Amplitude > 0f)
-            Climb.ClimbCues.Pulse(Climb.ClimbCue.Catch, left, p.Amplitude, p.Seconds);
+            Climb.ClimbCues.Pulse(Climb.ClimbCue.Catch, left, p);
         else
             HoldPulse(left, kind);
     }
@@ -2856,7 +2856,7 @@ internal static class PhysicalInteraction
         if (hand.Pocketing && t != null)
             Affordance.Inform(hand.Left, t.position, DenyReason.Stowed, default);
         else
-            Haptics.Pulse(hand.Left, 0.6f, 0.05f);
+            Haptics.Play(hand.Left, HapticVocabulary.Thunk());
     }
 
     /// <summary>Grows when a search fills it (once, kept for the session), so no handle is cut off its end.</summary>
@@ -2924,11 +2924,16 @@ internal static class PhysicalInteraction
         mantleDir = into;
         mantleUntil = now + MantleSeconds;
         LastMantleAt = UI.Affordances.CueLog.Now;
-        // Stepped up: a settle tick on the hands still on the lip, so a push-down on the ledge is learnt as the move.
-        if (LeftHand.Grip.Held)
-            Affordance.Contact(true);
-        if (RightHand.Grip.Held)
-            Affordance.Contact(false);
+        // Stepped up: a settle tick on one hand still on the lip, so a push-down on the ledge is learnt as the move.
+        if (LeftHand.Grip.Held || RightHand.Grip.Held)
+        {
+            LastMantleLeft = HandPick.One(
+                LeftHand.Grip.Held,
+                RightHand.Grip.Held,
+                VRInput.OffHandLeft
+            );
+            Affordance.Contact(LastMantleLeft);
+        }
         return true;
     }
 
@@ -2949,29 +2954,18 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// The game ended a climb this hand was still gripping, and not by a jump or a top-out: an overhang, a ragdoll, a
-    /// frog or a pull tore it off (CharacterClimbing.cs:265-271, :626-638). A hard beat now and the cancel feel right
-    /// after (<see cref="TornBeat"/>), so it never feels like a voluntary release.
+    /// frog or a pull tore it off (CharacterClimbing.cs:265-271, :626-638). The SLIP pattern ("lost hold"), so it
+    /// never feels like a voluntary release or a grab.
     /// </summary>
-    private static void TornOff(Hand hand, float now)
+    private static void TornOff(Hand hand)
     {
         if (hand.Action == GripPressAction.Climb && hand.Grip.Held)
-            TearOff(hand.Left, now);
+            TearOff(hand.Left);
     }
 
-    /// <summary>A hold was torn from this hand (a wall, rope, vine or handle): the hard beat, then the cancel feel.</summary>
-    internal static void TearOff(bool left, float now)
-    {
-        Haptics.Pulse(left, 1f, 0.06f);
-        (left ? LeftHand : RightHand).TornAt = now + 0.1f;
-    }
-
-    private static void TornBeat(Hand hand, float now)
-    {
-        if (hand.TornAt < 0f || now < hand.TornAt)
-            return;
-        hand.TornAt = -10f;
-        Affordance.Cancel(hand.Left);
-    }
+    /// <summary>A hold was torn from this hand (a wall, rope, vine or handle): the SLIP, recorded as
+    /// <see cref="CueFeel.Slip"/>. Plays without ui.affordance.</summary>
+    internal static void TearOff(bool left) => Affordance.Slip(left);
 
     private static void UpdateAim(InteractConfig cfg)
     {
@@ -3292,7 +3286,7 @@ internal static class PhysicalInteraction
                 realDt
             );
             if (atMouth && !was)
-                Haptics.Pulse(primaryHand.Left, 0.3f, 0.05f);
+                Haptics.Play(primaryHand.Left, HapticVocabulary.Tick);
         }
         else
         {
@@ -3319,7 +3313,7 @@ internal static class PhysicalInteraction
             // A press the game will not act on gets the denied cue instead of the success tick (a two-handed item
             // held in one hand is denied below).
             if (!Affordance.Enabled)
-                Haptics.Pulse(primaryHand.Left, 0.3f, 0.03f);
+                Haptics.Play(primaryHand.Left, HapticVocabulary.Tick);
             // Pitons are used through UpdateClimbingSpikeUse (CharacterItems.cs:981), which never reads
             // CanUsePrimary; SpikeCue reports their refusals.
             else if (
@@ -3332,7 +3326,7 @@ internal static class PhysicalInteraction
             else if (handsOk && UseDenial.SpoolRefused(c, held, out var hint))
                 Affordance.DenyAtHand(primaryHand.Left, DenyReason.NoWall, hint);
             else if (handsOk)
-                Haptics.Pulse(primaryHand.Left, 0.3f, 0.03f);
+                Haptics.Play(primaryHand.Left, HapticVocabulary.Tick);
         }
 
         if (

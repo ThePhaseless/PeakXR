@@ -19,9 +19,6 @@ namespace PeakXR.UI.HandWidgets;
 [DefaultExecutionOrder(31100)]
 internal sealed class HandWidgetsRuntime : MonoBehaviour
 {
-    private const float StepSeconds = 0.02f;
-    private const float CompleteSeconds = 0.08f;
-
     /// <summary>A <see cref="SpatialBox"/>, so the ring draws over the world like the labels: a held interaction's
     /// ring under its target's label was hidden behind the food held over a fire and the flames.</summary>
     private readonly SpatialBox ring = new("PeakXR_HandRing");
@@ -96,7 +93,7 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
             ringOnHand && source != ProgressSource.None ? (ringLeft ? 0 : 1)
             : source != ProgressSource.None ? 2
             : -1;
-        Haptics(pulses.Update(source != ProgressSource.None, progress), cfg.RingHaptics.Value);
+        Haptics(pulses.Update(source != ProgressSource.None, progress), cfg.RingHaptics.Value > 0f);
 
         if (ready)
             Pose(rig, cfg);
@@ -228,12 +225,12 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
         return ProgressSource.Interactable;
     }
 
-    private void Haptics(ProgressPulse pulse, float strength)
+    private void Haptics(ProgressPulse pulse, bool on)
     {
-        if (pulse == ProgressPulse.None || strength <= 0f || !VRSession.Active)
+        if (pulse == ProgressPulse.None || !on || !VRSession.Active)
             return;
         if (pulse == ProgressPulse.Complete)
-            UIHaptics.Tick(ringLeft, Mathf.Min(1f, strength * 2f), CompleteSeconds);
+            UIHaptics.Play(ringLeft, HapticVocabulary.Thunk());
         // Holds with their own progress ramp (lid, book, summit, social) feel that; the rest (eating, a piton, a
         // plain held interact) have no ramp and keep the quarter ticks.
         else if (UI.Affordances.Affordance.ProgressActive)
@@ -241,7 +238,7 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
         else
         {
             StepTicks++;
-            UIHaptics.Tick(ringLeft, strength * 0.5f, StepSeconds);
+            UIHaptics.Play(ringLeft, HapticVocabulary.Tick);
         }
     }
 

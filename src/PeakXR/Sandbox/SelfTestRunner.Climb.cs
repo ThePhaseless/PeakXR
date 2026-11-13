@@ -77,7 +77,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.353-hook-hand-catch", 45f, HookPullStep(hookHand: true));
         yield return WarpBack();
         yield return Restoring("vr.48-climb-deny-steep", 30f, ClimbDenySteepStep());
-        yield return Restoring("vr.48b-surface-texture", 30f, SurfaceTextureStep());
+        yield return Restoring("vr.48b-surface-texture", 30f, EasyHoldQuietStep());
         yield return Restoring("vr.49-condor", 30f, CondorStep());
         yield return Restoring("vr.50-climb-hover", 30f, ClimbHoverStep());
         yield return Restoring("vr.449-trigger-at-ring-hint", 30f, TriggerAtRingStep());
@@ -2772,6 +2772,12 @@ internal sealed partial class SelfTestRunner
         yield return ExpectFeel(left, feel, since, within);
     }
 
+    /// <summary>No <paramref name="feel"/> reached that hand since <paramref name="since"/>: none was recorded at all
+    /// (a recorded but undelivered pulse still counts as a cue that played).</summary>
+    static bool NoClimbFeel(bool left, CueFeel feel, float since, out string why) =>
+        !CueLog.Capture.Felt(left, feel, since, out why)
+        && why.StartsWith("no ", StringComparison.Ordinal);
+
     /// <summary>
     /// vr.46b: a lunge thrown while the game's climb jump cools down (<c>sinceClimbJump</c> at most 1 s,
     /// CharacterClimbing.cs:122) gets the TooSoon refusal at the throwing hand, and no jump happens
@@ -3101,7 +3107,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.50: an open hand at the wall draws the chalk ring (<see cref="ClimbHover"/>) and one contact tick, with no
-    /// refusal; closing it climbs, and the ring goes.
+    /// refusal; closing it climbs, and the ring goes. Opening it again after 0.5 s, with the hand still on the rock,
+    /// ticks nothing: letting go of a hold is not meeting one.
     /// </summary>
     IEnumerator ClimbHoverStep()
     {
@@ -3136,7 +3143,15 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.isClimbing, 2f);
         bool climbed = c.data.isClimbing;
         bool gone = !ClimbHover.Drawn(left);
-        var note = $"ring drawn {drawn}, {contact}; climbing on grip {climbed}, ring gone {gone}";
+        yield return Wait(0.5f);
+        float released = CueMark();
+        yield return GripTo(left, 0f, 0.1f);
+        // Past the regrip grace (0.25 s) and the game's 0.2 s before the ring can show again (CanClimb,
+        // CharacterClimbing.cs:580-584): the old release tick came about 0.45 s after the release.
+        yield return Wait(1f);
+        bool releaseQuiet = NoClimbFeel(left, CueFeel.Contact, released, out string releaseWhy);
+        var note =
+            $"ring drawn {drawn}, {contact}; climbing on grip {climbed}, ring gone {gone}; release: {releaseWhy}";
         if (!drawn)
             Fail("no chalk ring under the open hand: " + note);
         else if (lift < ClimbHover.Lift - 0.005f)
@@ -3145,6 +3160,8 @@ internal sealed partial class SelfTestRunner
             Fail($"grip did not climb: {note}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}");
         else if (!gone)
             Fail("the ring stayed on the gripping hand: " + note);
+        else if (!releaseQuiet)
+            Fail("letting go of the rock ticked as if meeting it: " + note);
         else
             Note(note);
         yield return LetGoAll(c);
@@ -3288,7 +3305,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.53: the game ends a climb the hand still grips (<c>StopAnyClimbing</c>, CharacterClimbing.cs:626-638, as an
-    /// overhang, a frog or a ragdoll would): the hand gets the hard "torn off" beat and the cancel feel.
+    /// overhang, a frog or a ragdoll would): the hand gets the SLIP ("lost hold"), never a grab's feel.
     /// </summary>
     IEnumerator ForcedDetachStep()
     {
@@ -3306,7 +3323,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         float mark = CueMark();
         c.refs.climbing.StopAnyClimbing();
-        yield return Feel(left, CueFeel.Cancel, mark, 1f);
+        yield return Feel(left, CueFeel.Slip, mark, 1f);
         Note($"torn off while gripping: {cueNote}");
         yield return LetGoAll(c);
     }
@@ -3332,8 +3349,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.44b: hanging from a piton rests the climber (stamina regenerates, CharacterClimbing.cs:160-227); with the bar
-    /// low, the gripping hand feels the slow progress fill.
+    /// vr.44b: hanging from a piton rests the climber (stamina regenerates there, Character.cs:1277-1280); from 95%,
+    /// the gripping hand feels one tick as the bar fills, not a buzz the whole rest.
     /// </summary>
     IEnumerator HandleRestStep()
     {
@@ -3356,7 +3373,7 @@ internal sealed partial class SelfTestRunner
             yield return LetGoAll(c);
             yield break;
         }
-        if (!SandboxActions.SetStamina(0.3f, 0f))
+        if (!SandboxActions.SetStamina(0.95f, 0f))
         {
             SetupFailed(SandboxActions.LastMessage);
             yield return LetGoAll(c);
@@ -3365,12 +3382,21 @@ internal sealed partial class SelfTestRunner
         OnRestore(() => SandboxActions.SetGodMode(true));
         var piton = testHandle.GetComponent<ShittyPiton>();
         float mark = CueMark();
-        yield return Feel(left, CueFeel.Progress, mark, 1.5f);
+        yield return Feel(left, CueFeel.Contact, mark, 3f);
         if (!stepOk && piton != null && piton.crack != null && piton.crack.activeSelf)
             stepSkip =
                 "the piton began to crack before the rest was felt (vr.56 covers the warning)";
-        else
-            Note($"resting at {c.GetTotalStamina():0.00} stamina: {cueNote}");
+        else if (stepOk)
+        {
+            string full = cueNote;
+            // One tick per rest: none more while the bar stays full.
+            float after = CueMark();
+            yield return Wait(1f);
+            if (!NoClimbFeel(left, CueFeel.Contact, after, out string why))
+                Fail($"the full bar ticked again while resting: {why}");
+            else
+                Note($"rested to {c.GetTotalStamina():0.00} stamina: {full}");
+        }
         yield return LetGoAll(c);
     }
 
@@ -3425,8 +3451,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.56: a hammered piton gives way (<c>ShittyPiton</c>, ShittyPiton.cs:42-124: cracks every 1.5 s after 1-5 s of
-    /// hanging, 4 cracks break it). The gripping hand feels the danger warning once it cracks, and the hard "torn off"
-    /// beat and cancel when it breaks.
+    /// hanging, 4 cracks break it). The gripping hand feels the ALARM once it cracks, and the SLIP when it breaks.
     /// </summary>
     IEnumerator FragilePitonStep()
     {
@@ -3495,8 +3520,8 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.currentClimbHandle == null, GameTiming.Budget(4.5f));
         bool fell = c.data.currentClimbHandle == null;
         if (fell)
-            // The window runs to 1.5 s past the break (run 41 gave the Cancel only 1 s from the mark).
-            yield return Feel(left, CueFeel.Cancel, broke, CueMark() - broke + 1.5f);
+            // The window runs to 1.5 s past the break (run 41 gave the torn-off cue only 1 s from the mark).
+            yield return Feel(left, CueFeel.Slip, broke, CueMark() - broke + 1.5f);
         else
             Fail("the cracking piton never broke under the hang");
         Note(
@@ -4119,17 +4144,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.48b: an easy "ladder" hold (a <c>ClimbModifierSurface</c> with stamina use 0.3, the game's ladder reticle
-    /// threshold, CharacterClimbing.cs:140-143) added to the wall: while the hand holds it, the soft texture ticks
-    /// reach that hand (<see cref="SurfaceTexture"/>).
+    /// threshold, CharacterClimbing.cs:140-143) added to the wall: the grab ticks, and then the hand holding it stays
+    /// quiet. The surface texture is gone (R7), so no Ambient pulse reaches that hand while it holds.
     /// </summary>
-    IEnumerator SurfaceTextureStep()
+    IEnumerator EasyHoldQuietStep()
     {
         var c = Character.localCharacter;
-        if (!Interact.InteractConfig.Instance.ClimbSurfaceFeel)
-        {
-            stepSkip = "Interaction.ClimbSurfaceFeel off";
-            yield break;
-        }
         yield return ToWall();
         if (!wallReady)
             yield break;
@@ -4148,15 +4168,18 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float mark = CueMark();
-        yield return WaitFor(() => ClimbCues.Since(ClimbCue.Texture, left, mark, out _), 2f);
-        bool felt = ClimbCues.Since(ClimbCue.Texture, left, mark, out float amplitude);
+        yield return Wait(2f);
+        float ambient = Interact.Haptics.LastSent(left, HapticPriority.Ambient);
+        bool quiet = ambient < mark;
         bool easy = c.data.climbMod == surface;
         yield return ExpectNoCue(left, mark, 0f);
-        var note = F($"on the easy hold {easy}: texture felt {felt} at {amplitude:0.00}");
+        var note = F(
+            $"on the easy hold {easy}: Ambient pulse on the hand {(quiet ? "none" : $"{CueMark() - ambient:0.00} s ago")} over 2 s"
+        );
         if (!easy)
-            Fail("the climb did not read the easy hold, so the texture is not its: " + note);
-        else if (!felt)
-            Fail("no surface texture under the climbing hand: " + note);
+            Fail("the climb did not read the easy hold, so the quiet is not its: " + note);
+        else if (!quiet)
+            Fail("a background pulse reached the hand on the easy hold: " + note);
         else
             Note(note);
         yield return LetGoAll(c);
@@ -4170,9 +4193,10 @@ internal sealed partial class SelfTestRunner
     IEnumerator FallingCatchStep()
     {
         var c = Character.localCharacter;
-        if (!Interact.InteractConfig.Instance.ClimbSurfaceFeel)
+        // The catch is folded into HapticDetail (Full) and keeps its own hidden switch.
+        if (!Interact.Haptics.Detailed || !Interact.InteractConfig.Instance.ClimbSurfaceFeel)
         {
-            stepSkip = "Interaction.ClimbSurfaceFeel off";
+            stepSkip = "Interaction.HapticDetail not Full or Interaction.ClimbSurfaceFeel off";
             yield break;
         }
         yield return ToWall(headroom: LungeHeadroom);
@@ -4212,7 +4236,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.54: a 1.7 m ledge (a Map-layer block, its top walkable) climbed hand over hand. The pull that tops out ends
     /// the game's climb on the flat top (CharacterClimbing.cs:265-271) and starts the mantle (<c>TryStartMantle</c>):
-    /// the body walks onto the ledge and the gripping hand feels the settle tick.
+    /// the body walks onto the ledge and one gripping hand (the off hand if it grips) feels the settle tick, the other
+    /// none.
     /// </summary>
     IEnumerator MantleStep()
     {
@@ -4284,18 +4309,16 @@ internal sealed partial class SelfTestRunner
         string settle = "no settle tick checked";
         if (mantled)
         {
-            // The tick goes to whichever hand still gripped the lip when the mantle began; the loop may already have
-            // switched `hand` to the open one (run 35).
-            bool gripping = UI.Affordances.CueLog.Capture.Felt(
-                !hand,
-                CueFeel.Contact,
-                mantleAt - 0.01f,
-                out _
-            )
-                ? !hand
-                : hand;
+            // The tick goes to the hand HandPick.One chose from the grips on the lip when the mantle began; the loop may
+            // already have switched `hand` to the open one (run 35).
+            bool gripping = PeakXR.Interact.PhysicalInteraction.LastMantleLeft;
             yield return Feel(gripping, CueFeel.Contact, mantleAt - 0.01f, 0.1f);
             settle = cueNote;
+            if (
+                stepOk
+                && !NoClimbFeel(!gripping, CueFeel.Contact, mantleAt - 0.01f, out string other)
+            )
+                Fail($"the settle tick reached both hands ({other}): {settle}");
         }
         var note = F(
             $"climb started {started}, mantle {mantled}, feet {Feet(c).y - top:0.00} m from the top; {settle}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
@@ -4356,14 +4379,20 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.43c: a fast grab slides along the vine with input ignored (<c>Sliding</c>, CharacterVineClimbing.cs:102-127).
     /// The hand grabs the vine as in vr.43 (<see cref="GrabVine"/>), then the slide speed <c>attachVel</c> is poked to
-    /// 10. The gripping hand feels and hears the whirr.
+    /// 10. The one hand <see cref="HandPick.One"/> picks (the gripping one) feels the whirr; the other does not.
     /// </summary>
     IEnumerator VineSlideStep()
     {
         var c = Character.localCharacter;
-        if (!ClimbHands.RopeHands || !Interact.InteractConfig.Instance.ClimbSurfaceFeel)
+        if (!ClimbHands.RopeHands)
         {
-            stepSkip = "Interaction.RopeHandOverHand or Interaction.ClimbSurfaceFeel off";
+            stepSkip = "Interaction.RopeHandOverHand off";
+            yield break;
+        }
+        // The whirr's haptic is folded into HapticDetail (Full) and keeps its own hidden switch.
+        if (!Interact.Haptics.Detailed || !Interact.InteractConfig.Instance.ClimbSurfaceFeel)
+        {
+            stepSkip = "Interaction.HapticDetail not Full or Interaction.ClimbSurfaceFeel off";
             yield break;
         }
         bool left = VRInput.LeftHanded;
@@ -4377,13 +4406,18 @@ internal sealed partial class SelfTestRunner
         // CharacterVineClimbing.attachVel (CharacterVineClimbing.cs:32, private): Sliding() is |attachVel| > 3.
         Framework.GameMember.Field<CharacterVineClimbing, float>("attachVel")(c.refs.vineClimbing) =
             10f;
-        yield return WaitFor(() => ClimbCues.Since(ClimbCue.Whirr, left, mark, out _), 1f);
-        bool felt = ClimbCues.Since(ClimbCue.Whirr, left, mark, out float amplitude);
+        // Only the `left` hand grips the vine.
+        bool pick = HandPick.One(left, !left, VRInput.OffHandLeft);
+        yield return WaitFor(() => ClimbCues.Since(ClimbCue.Whirr, pick, mark, out _), 1f);
+        bool felt = ClimbCues.Since(ClimbCue.Whirr, pick, mark, out float amplitude);
+        bool other = ClimbCues.Since(ClimbCue.Whirr, !pick, mark, out _);
         var note = F(
-            $"sliding: whirr felt {felt} at {amplitude:0.00}; shortcut: attachVel poked (a grab moving fast along the vine sets it, CharacterVineClimbing.cs:166)"
+            $"sliding: whirr felt {felt} at {amplitude:0.00} on the {(pick ? "left" : "right")} hand, on the other {other}; shortcut: attachVel poked (a grab moving fast along the vine sets it, CharacterVineClimbing.cs:166)"
         );
         if (!felt)
             Fail("a sliding vine made no whirr: " + note);
+        else if (other)
+            Fail("the whirr reached both hands: " + note);
         else
             Note(note);
         yield return LetGoAll(c);

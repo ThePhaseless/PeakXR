@@ -4518,7 +4518,8 @@ internal sealed partial class SelfTestRunner
     /// pal-jump (CharacterMovement.StandOnPlayer :992-1022, CheckForPalJump :1024-1034): A crouches by a scripted head
     /// dip (player.locomotion's physical crouch), the host is asked to stand on A's head (<see cref="MpRequest.StandOn"/>,
     /// the game's warp RPC), and A jumps with the jump button. B's own client boosts B (JumpRpc true, checked by
-    /// tools/mp-check.sh). The note says whether A felt the pressure of a friend on its back.
+    /// tools/mp-check.sh). A feels no pressure ramp with a friend on its back: pal pressure is removed (only the boosted
+    /// player gets a thump).
     /// </summary>
     IEnumerator PalJump()
     {
@@ -4605,7 +4606,13 @@ internal sealed partial class SelfTestRunner
                 Fail("setup failed: the host never came to stand on A after two warps");
                 yield break;
             }
-            bool felt = CueLog.Capture.Felt(true, CueFeel.Progress, mark, out _);
+            bool felt =
+                !Unfelt(true, CueFeel.Progress, mark) || !Unfelt(false, CueFeel.Progress, mark);
+            if (felt)
+            {
+                Fail("A felt a pressure ramp with the host on its back (pal pressure is removed)");
+                yield break;
+            }
             // Read before the press: the head rises with the jump, and read after it the note understated the height. The
             // boost needs B on a crouched A within 0.3 s of the jump arriving (CharacterMovement.cs:1021); this is A's copy
             // of that clock, and the observer logs B's own on the JumpRpc line (#108).
@@ -4630,14 +4637,14 @@ internal sealed partial class SelfTestRunner
                 () => host.data.sincePalJump < 1f,
                 1.5f,
                 F(
-                    $"the host was not boosted: B {over:0.00} m over A's head and {off:0.00} m off it at the press, {stood}; pressure felt on A: {felt}"
+                    $"the host was not boosted: B {over:0.00} m over A's head and {off:0.00} m off it at the press, {stood}"
                 )
             );
             if (!stepOk)
                 yield break;
             yield return PeerShot("boost");
             stepNote =
-                $"crouched under the host and jumped, the host was boosted; pressure felt on A: {felt}";
+                "crouched under the host and jumped, the host was boosted; no pressure ramp on A";
         }
         finally
         {

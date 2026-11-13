@@ -47,8 +47,10 @@ public sealed class UIStatusFeature : Feature
             "Haptics",
             0.5f,
             new ConfigDescription(
-                "Controller pulse when you gain bonus stamina or a campfire morale boost. 0 turns it off.",
-                new AcceptableValueRange<float>(0f, 1f)
+                "Hidden: 0 turns off the controller tick for bonus stamina, a campfire morale boost and status "
+                    + "alerts. Any other value plays them at the fixed haptic vocabulary strength.",
+                new AcceptableValueRange<float>(0f, 1f),
+                Settings.VRTab.HiddenTag
             )
         );
 

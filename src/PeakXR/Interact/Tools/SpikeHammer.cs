@@ -152,7 +152,7 @@ internal static class SpikeHammer
             return;
         strikes++;
         lastStrikeLeft = left;
-        Haptics.Pulse(left, 0.8f, 0.06f);
+        Haptics.Play(left, HapticVocabulary.Thunk());
         // Heard where it lands: a dull knock at the spike (the cue set's end-stop knock).
         UI.Affordances.Affordance.Play(CueSound.EndStop, hit.point);
     }

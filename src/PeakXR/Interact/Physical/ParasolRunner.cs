@@ -51,7 +51,7 @@ internal sealed class ParasolRunner : IGripExtension
         hand = ctx.Left ? 0 : 1;
         slide.Travel = 0.15f;
         slide.Begin(Along(ctx.Left));
-        Haptics.Pulse(ctx.Left, 0.4f, 0.04f);
+        Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
     }
 
     public bool EndPress(in GripHookContext ctx)
@@ -83,8 +83,8 @@ internal sealed class ParasolRunner : IGripExtension
                 wantOpen = stroke > 0;
                 // Hold through the item's own use time, in case the prefab toggles on cast finish.
                 press.Begin(Mathf.Max(0f, ItemGestures.Held.usingTimePrimary) + 0.5f);
-                Haptics.Pulse(left, 0.5f, 0.06f);
-                Haptics.Pulse(ItemGestures.HoldLeft, 0.3f, 0.06f);
+                // The toggle on one hand: the one holding the parasol (the runner hand felt its grip already).
+                Haptics.Play(ItemGestures.HoldLeft, HapticVocabulary.Thunk());
             }
         }
         if (!press.Active)

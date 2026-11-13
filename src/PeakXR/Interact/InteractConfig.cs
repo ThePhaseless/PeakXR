@@ -252,7 +252,8 @@ internal sealed class InteractConfig
                 s,
                 "StaminaHaptics",
                 true,
-                "While climbing, the gripping hands pulse faster as stamina runs low, beat when it is gone and buzz while sliding."
+                "While climbing, one gripping hand feels a warning beat below 15% stamina, faster as it runs out, and a "
+                    + "slip when you start sliding down the wall."
             ),
             armLunge = file.Bind(
                 s,
@@ -283,12 +284,17 @@ internal sealed class InteractConfig
                 true,
                 "A faint chalk ring under an open hand marks rock you can grab, with a light tick when the hand first meets it."
             ),
+            // Folded into HapticDetail (Full plays it): hidden from the VR tab, still read from the file.
             climbSurfaceFeel = file.Bind(
                 s,
                 "ClimbSurfaceFeel",
                 true,
-                "Feel the rock while climbing: a hard catch ratchets, easy holds tick softly, slides grit, hazards prickle, "
-                    + "wind shudders, and a sliding vine whirrs."
+                new ConfigDescription(
+                    "A grab that stops a fall ratchets in the hand, and a sliding vine whirrs (you hear it; with "
+                        + "HapticDetail Full one hand feels it too). The catch plays only with HapticDetail Full.",
+                    null,
+                    UI.Settings.VRTab.HiddenTag
+                )
             ),
             requireTwoHands = file.Bind(
                 s,
@@ -317,8 +323,9 @@ internal sealed class InteractConfig
                 s,
                 "HapticDetail",
                 HapticDetail.Full,
-                "Full: every vibration, including background feel (heartbeat, wind, rock texture, shivers, fire "
-                    + "warmth). Essential: only grabs, uses, progress, refusals and danger."
+                "Full: every vibration, including the extras: heartbeat, wind gusts, near-wall tick, climb catch and "
+                    + "vine feel, grasp and pal-jump thumps, launcher recoil, fire warmth. Essential: only grabs, uses, progress, "
+                    + "refusals and danger."
             ),
         };
         // Before hand roles existed the default was written to every config file as RightSecondary. That is the

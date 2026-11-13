@@ -12,29 +12,21 @@ internal enum EnvSource
 
     /// <summary>Wind, a tornado's pull: the force the game pushes the body with.</summary>
     Wind,
-
-    /// <summary>The game raising Hot: desert sun, lava heat.</summary>
-    Heat,
-
-    /// <summary>The game raising Cold: night, fog, snowstorm.</summary>
-    Cold,
-
-    /// <summary>A hazard zone raising another status: spore clouds and other <c>StatusEmitter</c> zones.</summary>
-    Hazard,
 }
 
 /// <summary>
 /// The environment as one unbroken rumble per hand. Features feed each source's level every frame
 /// (<see cref="Feed"/>: 0 to 1, felt strength at the default slider); here each level eases toward what was fed
 /// (a source not fed for <see cref="Hold"/> eases to 0), gets its source's noise texture, and all are mixed with
-/// <see cref="EnvironmentFeel.Mix"/> so the sum never passes full. The mix goes out every frame as an impulse longer
-/// than a frame (<see cref="SteadyRumble.Seconds"/>), so there are no gaps, at
-/// <see cref="HapticPriority.Environment"/>: any other pulse (a cue, a heartbeat) takes the hand and the rumble
-/// carries on after it. <c>Interaction.HapticStrength</c> scales it like every pulse.
+/// <see cref="EnvironmentFeel.Mix"/> so the sum never passes full. The mix (felt units, capped at
+/// <see cref="HapticVocabulary.Ceiling"/>) goes out every <see cref="SteadyRumble.Refresh"/>, or sooner when it moves
+/// by more than <see cref="Resend"/>, as an impulse that outlasts the refresh (<see cref="SteadyRumble.Seconds"/>),
+/// so there are no gaps, at <see cref="HapticPriority.Environment"/>: any other pulse (a cue, a heartbeat) takes the
+/// hand and the rumble carries on after it. <c>Interaction.HapticStrength</c> scales it like every pulse.
 /// </summary>
 internal sealed class EnvironmentRumble : MonoBehaviour
 {
-    private const int Sources = 5;
+    private const int Sources = 2;
 
     /// <summary>Seconds a fed level holds; wind is fed from FixedUpdate, which can skip render frames.</summary>
     private const float Hold = 0.15f;
@@ -45,15 +37,19 @@ internal sealed class EnvironmentRumble : MonoBehaviour
     /// <summary>Below this felt strength nothing is sent (the last impulse runs out unfelt).</summary>
     private const float MinFelt = 0.005f;
 
-    // Texture per source (index = EnvSource): noise rate (Hz) and how deep it dips. Fire crackles, wind gusts,
-    // heat swells slowly, cold shivers finely, a hazard throbs.
-    private static readonly float[] Frequency = { 6f, 0.7f, 0.35f, 9f, 2.5f };
-    private static readonly float[] Depth = { 0.35f, 0.45f, 0.2f, 0.4f, 0.6f };
+    /// <summary>A level change (felt) that is sent at once instead of at the next refresh.</summary>
+    private const float Resend = 0.02f;
+
+    // Texture per source (index = EnvSource): noise rate (Hz) and how deep it dips. Fire crackles, wind gusts.
+    private static readonly float[] Frequency = { 6f, 0.7f };
+    private static readonly float[] Depth = { 0.35f, 0.45f };
 
     private static readonly float[] Target = new float[Sources * 2];
     private static readonly float[] FedAt = NewFedAt();
     private static readonly int[] FedFrame = new int[Sources * 2];
     private static readonly float[] Levels = new float[Sources * 2];
+    private static readonly float[] SentAt = { float.NegativeInfinity, float.NegativeInfinity };
+    private static readonly float[] SentLevel = new float[2];
 
     private static EnvironmentRumble instance;
 
@@ -119,14 +115,24 @@ internal sealed class EnvironmentRumble : MonoBehaviour
                     )
                 );
             }
-            // Felt strength is mix x slider: the pulse API applies the gameplay scale, so undo it here.
-            if (mix > MinFelt)
-                Haptics.Pulse(
+            // The impulse outlasts the refresh, so re-sending every frame only loads the transport. A send a higher
+            // pulse turned away is retried next frame, so the rumble resumes right after it.
+            if (
+                mix > MinFelt
+                && (
+                    now - SentAt[h] >= SteadyRumble.Refresh
+                    || Mathf.Abs(mix - SentLevel[h]) > Resend
+                )
+                && Haptics.Play(
                     left,
-                    mix / HapticScale.Cue,
-                    SteadyRumble.Seconds,
+                    new HapticPulse(0f, mix, SteadyRumble.Seconds),
                     HapticPriority.Environment
-                );
+                )
+            )
+            {
+                SentAt[h] = now;
+                SentLevel[h] = mix;
+            }
         }
     }
 }

@@ -3,30 +3,25 @@ using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.UI.Affordances;
-using PeakXR.UI.Common;
 using PeakXR.UI.World;
 using PeakXR.VR;
 
 namespace PeakXR.UI.Status;
 
-/// <summary>Pulses for stamina gains, on the wrist that carries the bar in wrist mode, else on both hands.</summary>
+/// <summary>Status cues (stamina gains, the wrist status alert) on the wrist that carries the bar in wrist mode, else on
+/// the off hand, the body channel. Played at Cue straight through <see cref="Interact.Haptics.Play"/>: the hidden
+/// <c>UI.Status.Haptics</c> at 0 turns them off, <c>UI.TickHaptics</c> does not, since they are news, not menu
+/// ticks.</summary>
 internal static class StatusHaptics
 {
-    public static void Pulse(float share, float seconds)
+    public static void Play(HapticPulse pulse)
     {
-        if (!VRSession.Active)
-            return;
-        var amplitude = UIStatusFeature.Haptics.Value * share;
-        if (amplitude <= 0f)
+        if (!VRSession.Active || (UIStatusFeature.Haptics?.Value ?? 1f) <= 0f)
             return;
         var cfg = UIWorldFeature.Settings;
-        if (cfg != null && cfg.Hud.Value == HudMode.Wrist)
-        {
-            UIHaptics.Tick(cfg.WristLeft, amplitude, seconds);
-            return;
-        }
-        UIHaptics.Tick(true, amplitude, seconds);
-        UIHaptics.Tick(false, amplitude, seconds);
+        bool left =
+            cfg != null && cfg.Hud.Value == HudMode.Wrist ? cfg.WristLeft : VRInput.OffHandLeft;
+        Interact.Haptics.Play(left, pulse);
     }
 }
 
@@ -41,7 +36,7 @@ internal static class MoraleBoostPatch
     private static void Postfix(Character __instance)
     {
         if (__instance.IsLocal)
-            StatusHaptics.Pulse(1f, 0.35f);
+            StatusHaptics.Play(HapticVocabulary.Thunk());
     }
 }
 
@@ -56,7 +51,7 @@ internal static class ExtraStaminaPatch
     private static void Postfix(Character __instance, float add)
     {
         if (add > 0.001f && __instance.IsLocal)
-            StatusHaptics.Pulse(0.5f, 0.08f);
+            StatusHaptics.Play(HapticVocabulary.Tick);
     }
 }
 

@@ -81,15 +81,20 @@ internal static class ClimbHover
         return fresh;
     }
 
-    public static void Hide(bool left)
+    /// <summary>Hides this hand's ring. <paramref name="gripping"/>: the hand holds on (its grip is closed, or the
+    /// climb it just let go of still keeps the ring off), so the retouch wait restarts every frame and the first ring
+    /// after it ticks nothing: the hand is leaving that rock, not meeting it.</summary>
+    public static void Hide(bool left, float now, bool gripping = false)
     {
         int i = left ? 0 : 1;
+        if (gripping)
+            ReadyEndedAt[i] = now;
         var ring = Rings[i];
         if (ring == null || !ring.enabled)
             return;
         ring.enabled = false;
         if (Ready[i])
-            ReadyEndedAt[i] = Time.time;
+            ReadyEndedAt[i] = now;
     }
 
     private static LineRenderer Build(bool left)

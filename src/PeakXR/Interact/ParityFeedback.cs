@@ -10,7 +10,7 @@ namespace PeakXR.Interact;
 /// Tells the VR player why a gesture did nothing when PeakXR holds it to what a vanilla player could do (reach,
 /// feed angle, piton time). A clamp must never fail silently. Forwards to the shared affordance service
 /// (<see cref="Affordance"/>: denied haptic, red ring, reason label) with what would work instead: the end of the
-/// real reach, or where to stand to feed. With UI.ActionHints off or ui.affordance not installed it falls back to a bare haptic, so a clamp never fails silently.
+/// real reach, or where to stand to feed. With ui.affordance not installed it falls back to a bare haptic, once per attempt, so a clamp never fails silently.
 /// Callers may call it every frame while the refusal holds; the service rate-limits it.
 /// </summary>
 internal static class ParityFeedback
@@ -24,19 +24,23 @@ internal static class ParityFeedback
     /// <summary>Every strike is in, but the vanilla hold time has not run yet. Label: "Keep holding".</summary>
     public const string KeepHolding = "keep_holding";
 
-    private const float Repeat = 0.75f;
-    private static float fallbackAt = float.NegativeInfinity;
+    /// <summary>The fallback's own attempt gate: a refusal reported every frame buzzes once, a retry after a gap
+    /// again.</summary>
+    private static readonly DenyGate FallbackGate = new();
 
     /// <summary>A refusal at <paramref name="worldPos"/> for the hand that attempted it.</summary>
     public static void Denied(bool left, Vector3 worldPos, string reason)
     {
         if (!Affordance.Enabled)
         {
-            float now = Time.unscaledTime;
-            if (now - fallbackAt < Repeat)
+            var why =
+                reason == TooFar ? DenyReason.OutOfReach
+                : reason == WrongAngle ? DenyReason.WrongAngle
+                : DenyReason.KeepHolding;
+            if (!FallbackGate.NewAttempt(why, left, Time.unscaledTime))
                 return;
-            fallbackAt = now;
-            Haptics.Pulse(left, 1f, 0.18f, HapticPriority.Alert);
+            // No pattern runtime without ui.affordance, so one long pulse stands in for the DENY triple.
+            Haptics.Play(left, HapticVocabulary.Rumble(0.5f, 0.18f), HapticPriority.Alert);
             Plugin.Log.LogDebug($"[parity] denied {reason} at {worldPos}");
             return;
         }

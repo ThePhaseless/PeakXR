@@ -128,7 +128,7 @@ internal static class ToolInput
             stepHold = StepHoldSeconds;
             stepHoldDir = steps > 0 ? 1 : -1;
             if (!SpoolStop.Pressing)
-                Haptics.Pulse(holdLeft, 0.15f, 0.02f);
+                Haptics.Play(holdLeft, HapticVocabulary.Tick);
         }
         else if (stepHold > 0f)
         {
@@ -166,7 +166,7 @@ internal static class ToolInput
                     : 0
             );
         if (ticks != 0 && !SpoolStop.Pressing)
-            Haptics.Pulse(freeLeft, 0.2f, 0.02f);
+            Haptics.Play(freeLeft, HapticVocabulary.Tick);
     }
 
     /// <summary>The rope can go no further (RopeSpool.cs:136-138 clamps the length to <c>minSegments</c> and to the
@@ -226,7 +226,7 @@ internal static class ToolInput
             UI.Affordances.Affordance.EndStop(left);
         }
         else if (!CannonStop.Pressing)
-            Haptics.Pulse(left, 0.2f, 0.02f);
+            Haptics.Play(left, HapticVocabulary.Tick);
     }
 
     /// <summary>Feeds one hand's twist since last frame into its knob; returns whole steps.</summary>

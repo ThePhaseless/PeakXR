@@ -17,79 +17,14 @@ public static class ClimbFeel
 
     /// <summary>
     /// A falling catch: the game turns the fall into a slide down the wall (CharacterClimbing.cs:371-374), so the
-    /// hold pulse grows into a long, hard ratchet with the fall speed. No pulse (amplitude 0) for a clean grab, which
-    /// keeps its surface feel.
+    /// hold pulse grows into a RUMBLE burst with the fall speed, felt 0.3 to 0.5 over 80 to 500 ms. No pulse
+    /// (amplitude 0) for a clean grab, which keeps its grab feel.
     /// </summary>
     public static HapticPulse Catch(float fallSpeed)
     {
         if (fallSpeed < CleanCatch)
             return default;
-        float amplitude = MathF.Min(1f, 0.6f + 0.06f * fallSpeed);
-        float seconds = MathF.Min(0.5f, 0.08f + 0.04f * fallSpeed);
-        return new HapticPulse(0f, amplitude, seconds);
-    }
-}
-
-/// <summary>
-/// A faint, continuous texture under the climbing hands by surface (<c>ClimbModifierSurface</c>): smooth slow ticks
-/// on an easy ("ladder") hold, a fast fine grit on a slide-only one, sharp irregular pricks on a hazard, and a
-/// shudder whenever the wind makes the hold slippy (<c>CharacterData.slippy</c>, WindChillZone.cs:211). Plain rock
-/// stays quiet. One instance per climber; allocation-free.
-/// </summary>
-public sealed class SurfaceTexture
-{
-    private float next = float.NegativeInfinity;
-    private int count;
-
-    public void Reset()
-    {
-        next = float.NegativeInfinity;
-        count = 0;
-    }
-
-    public bool TryTick(HoldKind kind, float slippy, float now, out HapticPulse pulse)
-    {
-        pulse = default;
-        float amplitude,
-            seconds,
-            interval;
-        if (slippy > 0.05f && kind is HoldKind.Normal or HoldKind.Easy)
-        {
-            float s = MathF.Min(1f, slippy);
-            amplitude = 0.1f + 0.2f * s;
-            seconds = 0.04f;
-            interval = 0.1f;
-        }
-        else
-        {
-            switch (kind)
-            {
-                case HoldKind.Easy:
-                    amplitude = 0.05f;
-                    seconds = 0.03f;
-                    interval = 0.6f;
-                    break;
-                case HoldKind.Slippery:
-                    amplitude = 0.12f;
-                    seconds = 0.015f;
-                    interval = 0.06f;
-                    break;
-                case HoldKind.Hazard:
-                    amplitude = 0.25f;
-                    seconds = 0.01f;
-                    // Uneven spacing reads as prickles, not a beat.
-                    interval = (count & 1) == 0 ? 0.12f : 0.24f;
-                    break;
-                default:
-                    return false;
-            }
-        }
-        if (now < next)
-            return false;
-        next = now + interval;
-        count++;
-        pulse = new HapticPulse(now, amplitude, seconds);
-        return true;
+        return HapticVocabulary.Rumble(0.3f + 0.03f * fallSpeed, 0.08f + 0.04f * fallSpeed);
     }
 }
 

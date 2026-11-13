@@ -495,7 +495,7 @@ internal sealed class TitleMenuDepth
             return;
         if (!hit.IsInteractable() || Blocked(hit, tip))
         {
-            UIHaptics.Tick(left, 0.25f, 0.12f);
+            UIHaptics.Play(left, HapticVocabulary.Tick);
             return;
         }
         var system = EventSystem.current;
@@ -509,7 +509,7 @@ internal sealed class TitleMenuDepth
         pokeData.Reset();
         pokeData.button = PointerEventData.InputButton.Left;
         ExecuteEvents.Execute(hit.gameObject, pokeData, ExecuteEvents.pointerClickHandler);
-        UIHaptics.Tick(left, 0.6f, 0.02f);
+        UIHaptics.Play(left, HapticVocabulary.Thunk());
     }
 
     /// <summary>

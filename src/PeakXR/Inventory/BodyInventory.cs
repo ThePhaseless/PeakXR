@@ -98,9 +98,6 @@ internal sealed class BodyInventory : IGripExtension
         wheelTrigger = true;
     }
 
-    private float secondPulseAt = -1f;
-    private bool secondPulseLeft;
-
     /// <summary>Anchors are valid for this frame (VR active, head tracked, feature on).</summary>
     public bool Valid { get; private set; }
 
@@ -141,11 +138,6 @@ internal sealed class BodyInventory : IGripExtension
     {
         var cfg = InventoryConfig.Instance;
         Valid = VRSession.Active && cfg.BodySlots && VRInput.HeadTracked;
-        if (secondPulseAt > 0f && Time.time >= secondPulseAt)
-        {
-            secondPulseAt = -1f;
-            Haptics.Pulse(secondPulseLeft, 0.5f, 0.04f);
-        }
         // A draw waits for a put-away still landing (Interact.PutAwayGuard): its RPC would stash what the draw equips.
         if (pendingKey >= 0 && Interact.PutAwayGuard.Pending)
             pendingFrame = Time.frameCount;
@@ -153,7 +145,7 @@ internal sealed class BodyInventory : IGripExtension
         {
             // DoSwitching returned early on one of its gates (mid-use, climbing, cooldown...): say so.
             pendingKey = -1;
-            DoublePulse(pendingLeft, DenyReason.CantSwitch);
+            Refuse(pendingLeft, DenyReason.CantSwitch);
         }
         if (!Valid)
         {
@@ -236,7 +228,7 @@ internal sealed class BodyInventory : IGripExtension
             // Tick on entering a slot this hand can use: a filled one to draw, any one to put the held item in.
             var look = Look(c, near);
             if (look is SlotLook.Filled or SlotLook.Full || (holds && look != SlotLook.Hidden))
-                Haptics.Pulse(hand == 0, 0.15f, 0.02f);
+                Haptics.Play(hand == 0, HapticVocabulary.Tick);
         }
         nearSlot[hand] = near;
 
@@ -338,14 +330,14 @@ internal sealed class BodyInventory : IGripExtension
         }
         if (SwitchBlocked(c))
         {
-            DoublePulse(ctx.Left, BlockReason(c));
+            Refuse(ctx.Left, BlockReason(c));
             return;
         }
         drawSlot[hand] = i;
         leftDrawSlot[hand] = false;
         PressKey(slots[i].GameSlot, ctx.Left);
         PhysicalInteraction.ExpectItemIn(ctx.Left);
-        Haptics.Pulse(ctx.Left, 0.5f, 0.05f);
+        Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
     }
 
     public bool EndPress(in GripHookContext ctx)
@@ -455,7 +447,7 @@ internal sealed class BodyInventory : IGripExtension
             || SwitchBlocked(c)
         )
         {
-            DoublePulse(
+            Refuse(
                 left,
                 item != null
                 && (selected.IsNone || selected.Value > PackSlot || !item.UIData.canPocket)
@@ -466,7 +458,7 @@ internal sealed class BodyInventory : IGripExtension
         }
         // Pressing the selected slot again holsters (CharacterItems.cs:794).
         PressKey(selected.Value, left);
-        Haptics.Pulse(left, 0.4f, 0.04f);
+        Haptics.Play(left, HapticVocabulary.Thunk());
     }
 
     private bool ReleaseAtShoulder(Character c, bool left)
@@ -478,7 +470,7 @@ internal sealed class BodyInventory : IGripExtension
         {
             // The pack itself is in hand: put it back on.
             if (SwitchBlocked(c))
-                DoublePulse(left, BlockReason(c));
+                Refuse(left, BlockReason(c));
             else
                 PressKey(PackSlot, left);
             return true;
@@ -497,7 +489,7 @@ internal sealed class BodyInventory : IGripExtension
             || !c.data.currentItem.UIData.canBackpack
         )
         {
-            DoublePulse(
+            Refuse(
                 left,
                 SwitchBlocked(c) ? BlockReason(c)
                     : free < 0 ? DenyReason.PackFull
@@ -507,7 +499,7 @@ internal sealed class BodyInventory : IGripExtension
         }
         // The wheel's stash path for a worn pack (BackpackWheel.TryStash -> CharacterBackpackHandler.cs:127).
         c.refs.backpackHandler.StashInBackpack(c, (byte)free);
-        Haptics.Pulse(left, 0.5f, 0.05f);
+        Haptics.Play(left, HapticVocabulary.Thunk());
         return true;
     }
 
@@ -520,7 +512,7 @@ internal sealed class BodyInventory : IGripExtension
         if (c.data.carriedPlayer != null)
         {
             PressKey(PackSlot, left);
-            Haptics.Pulse(left, 0.5f, 0.05f);
+            Haptics.Play(left, HapticVocabulary.Thunk());
             return;
         }
         if (c.player.backpackSlot.IsEmpty())
@@ -544,7 +536,7 @@ internal sealed class BodyInventory : IGripExtension
             || !CanDoInput(c)
         )
         {
-            DoublePulse(left, DenyReason.CantSwitch);
+            Refuse(left, DenyReason.CantSwitch);
             return;
         }
         // Same call the worn pack's own interaction makes (BackpackOnBackVisuals.cs:162): opens the wheel.
@@ -553,7 +545,7 @@ internal sealed class BodyInventory : IGripExtension
         {
             wheelHand = hand;
             wheelTrigger = false;
-            Haptics.Pulse(left, 0.5f, 0.05f);
+            Haptics.Play(left, HapticVocabulary.Thunk());
         }
     }
 
@@ -577,12 +569,12 @@ internal sealed class BodyInventory : IGripExtension
             GUIManager.instance.CloseBackpackWheel();
         if (SwitchBlocked(c))
         {
-            DoublePulse(left, BlockReason(c));
+            Refuse(left, BlockReason(c));
             return;
         }
         PressKey(PackSlot, left);
         PhysicalInteraction.ExpectItemIn(left);
-        Haptics.Pulse(left, 0.6f, 0.06f);
+        Haptics.Play(left, HapticVocabulary.Thunk());
     }
 
     private void DriveWheel(Character c, InventoryConfig cfg)
@@ -688,17 +680,15 @@ internal sealed class BodyInventory : IGripExtension
         return DenyReason.CantSwitch;
     }
 
-    /// <summary>The body slots' "no": the shared denied cue with its reason when ui.affordance runs, else the old
-    /// double pulse.</summary>
-    private void DoublePulse(bool left, DenyReason reason)
+    /// <summary>The body slots' "no": the shared denied cue with its reason when ui.affordance runs, else one long
+    /// pulse at Alert (no pattern runtime without it, and a double pulse would read as an ALARM pair).</summary>
+    private static void Refuse(bool left, DenyReason reason)
     {
         if (Affordance.Enabled)
         {
             Affordance.DenyAtHand(left, reason);
             return;
         }
-        Haptics.Pulse(left, 0.5f, 0.04f);
-        secondPulseAt = Time.time + 0.12f;
-        secondPulseLeft = left;
+        Haptics.Play(left, HapticVocabulary.Rumble(0.5f, 0.18f), HapticPriority.Alert);
     }
 }

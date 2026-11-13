@@ -8,11 +8,11 @@ namespace PeakXR.Core;
 /// </summary>
 public enum HapticPriority : byte
 {
-    /// <summary>The continuous environment rumble (fire, wind, heat, cold): under everything, even ambient beats,
+    /// <summary>The continuous environment rumble (fire, wind): under everything, even ambient beats,
     /// and resumes as soon as they end.</summary>
     Environment,
 
-    /// <summary>Background feel: heartbeat, wind, surface texture, shiver, warmth. Ducks under everything else.</summary>
+    /// <summary>Background feel: heartbeat, wind gusts, warmth. Ducks under everything else.</summary>
     Ambient,
 
     /// <summary>Feedback on what the hand did: contact, progress, a grab, a use.</summary>
@@ -31,10 +31,9 @@ public enum HapticDetail
 }
 
 /// <summary>
-/// The one strength slider (<c>Interaction.HapticStrength</c>) for every vibration. Its default was 0.5, which
-/// halved every cue; it is now 1 with the cues' built-in amplitudes scaled by <see cref="Cue"/>, so a default player
-/// feels exactly what they felt before. UI ticks used to ignore the slider and go out as written, so they scale by
-/// <see cref="Ui"/>: unchanged at the default, and now following the slider.
+/// The one strength slider (<c>Interaction.HapticStrength</c>) for every vibration. Amplitudes are felt values at
+/// the default (1), as <see cref="HapticVocabulary"/> gives them, and the slider multiplies them with no hidden
+/// scale.
 /// </summary>
 public static class HapticScale
 {
@@ -44,20 +43,13 @@ public static class HapticScale
     /// <summary>Top of the slider: twice the default, so the old maximum (1 on the old scale) stays reachable.</summary>
     public const float MaxStrength = 2f;
 
-    /// <summary>Gameplay cue amplitudes were tuned at the old 0.5 default.</summary>
-    public const float Cue = OldDefaultStrength / DefaultStrength;
-
-    /// <summary>UI tick amplitudes were sent unscaled, as at strength 1.</summary>
-    public const float Ui = 1f / DefaultStrength;
-
     /// <summary>A pulse of <paramref name="priority"/> plays at this <see cref="HapticDetail"/>: Essential drops the
-    /// Ambient feel (heartbeat, wind, texture, shiver, warmth).</summary>
+    /// Ambient feel (heartbeat, wind gusts, warmth).</summary>
     public static bool Plays(HapticDetail detail, HapticPriority priority) =>
         detail == HapticDetail.Full || priority > HapticPriority.Ambient;
 
-    /// <summary>The impulse amplitude sent for <paramref name="amplitude"/> at slider <paramref name="strength"/>.</summary>
-    public static float Felt(float amplitude, float strength, float scale) =>
-        Math.Clamp(amplitude * strength * scale, 0f, 1f);
+    /// <summary>The impulse amplitude sent for <paramref name="felt"/> at slider <paramref name="strength"/>.</summary>
+    public static float Felt(float felt, float strength) => Math.Clamp(felt * strength, 0f, 1f);
 }
 
 /// <summary>
