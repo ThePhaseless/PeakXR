@@ -278,16 +278,22 @@ internal static class LocomotionInput
 
         input.jumpWasPressed |= Mapper.Pressed(VRAction.Jump);
         input.jumpIsPressed |= Mapper.Held(VRAction.Jump);
-        if (LocomotionConfig.SprintToggle)
+        // 3.1.0 flips the game's sprint latch only under its own Toggle setting (CharacterMovement.cs:259): PeakXR flips it.
+        var sprint = SprintInput.Route(
+            LocomotionConfig.SprintToggle,
+            c.data.isGrounded,
+            c.data.isClimbing,
+            Mapper.Pressed(VRAction.Sprint),
+            Mapper.Held(VRAction.Sprint)
+        );
+        if (sprint.FlipToggle)
         {
-            input.sprintToggleWasPressed |= Mapper.Pressed(VRAction.Sprint);
-            input.sprintToggleIsPressed |= Mapper.Held(VRAction.Sprint);
+            ref bool latch = ref LocomotionPatches.SprintToggleEnabled(c.refs.movement);
+            latch = !latch;
         }
-        else
-        {
-            input.sprintWasPressed |= Mapper.Pressed(VRAction.Sprint);
-            input.sprintIsPressed |= Mapper.Held(VRAction.Sprint);
-        }
+        input.sprintToggleWasPressed |= sprint.TogglePress;
+        input.sprintToggleIsPressed |= sprint.ToggleHeld;
+        input.sprintIsPressed |= sprint.Held;
         if (LocomotionConfig.CrouchToggle)
         {
             input.crouchToggleWasPressed |= Mapper.Pressed(VRAction.Crouch);

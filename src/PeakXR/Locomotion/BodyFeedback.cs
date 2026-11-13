@@ -192,7 +192,7 @@ internal static class BodyFeedback
             refusedFrame = -10;
         }
 
-        // F3a: the status sum is over the top and passOutValue climbs to 1 over 5 s (Character.cs:1040-1060).
+        // F3a: the status sum is over the top and passOutValue climbs to 1 over 5 s (Character.cs:1083-1103).
         bool rising = d.passOutValue > lastPassOut;
         lastPassOut = d.passOutValue;
         if (rising && d.passOutValue > 0.02f)
@@ -343,8 +343,9 @@ internal static class BodyFeedback
 
     /// <summary>
     /// CharacterMovement.SetMovementState (CharacterMovement.cs:231, private): sets <c>isSprinting</c> and clears it
-    /// with the toggle when regular stamina is out (:263-271). Running out mid-sprint or right after a jump, or
-    /// asking to sprint with an empty bar, gives the stamina refusal at the wrist hand: bar red, wrist raised.
+    /// with the toggle latch when regular stamina is out (:257-279). Running out mid-sprint or right after a jump, or
+    /// asking to sprint with an empty bar (sprint held, or the latch PeakXR flipped before the game cleared it), gives
+    /// the stamina refusal at the wrist hand: bar red, wrist raised.
     /// </summary>
     [HarmonyPatch]
     internal static class SprintState
@@ -352,13 +353,22 @@ internal static class BodyFeedback
         private static MethodBase TargetMethod() =>
             GameMember.Method(typeof(CharacterMovement), "SetMovementState");
 
-        private static void Prefix(CharacterMovement __instance, out bool __state) =>
-            __state = Mine(__instance, out var c) && c.data.isSprinting;
+        private static void Prefix(
+            CharacterMovement __instance,
+            out (bool sprinting, bool latched) __state
+        ) =>
+            __state = Mine(__instance, out var c)
+                ? (c.data.isSprinting, LocomotionPatches.SprintToggleEnabled(__instance))
+                : (false, false);
 
-        private static void Postfix(CharacterMovement __instance, bool __state)
+        private static void Postfix(
+            CharacterMovement __instance,
+            (bool sprinting, bool latched) __state
+        )
         {
             if (!Mine(__instance, out var c) || !Affordance.Enabled)
                 return;
+            var (sprinting, latched) = __state;
             var d = c.data;
             var input = c.input;
             bool empty = !c.infiniteStam && d.currentStamina < 0.005f;
@@ -367,8 +377,8 @@ internal static class BodyFeedback
                 body
                 && d.isGrounded
                 && input.movementInput.y > 0.01f
-                && (input.sprintIsPressed || input.sprintToggleWasPressed);
-            bool exerting = body && (__state || d.sinceJump < 0.5f);
+                && (input.sprintIsPressed || latched);
+            bool exerting = body && (sprinting || d.sinceJump < 0.5f);
             if (
                 StaminaOut.Update(empty, exerting, wanted, Time.unscaledTime)
                 && BodyHand(!DominantLeft, out bool hand)
@@ -407,7 +417,7 @@ internal static class BodyFeedback
                 || (__instance.hasJetpack && !d.isGrounded)
             )
                 return;
-            // Judged next frame: the same press may start a jump-to-climb grab (CharacterClimbing.cs:68-78).
+            // Judged next frame: the same press may start a jump-to-climb grab (CharacterClimbing.cs:69-79).
             refusedFrame = Time.frameCount;
         }
     }
@@ -421,7 +431,7 @@ internal static class BodyFeedback
         private static MethodBase TargetMethod() =>
             GameMember.Method(typeof(CharacterMovement), "JumpRpc", new[] { typeof(bool) });
 
-        // JumpRpc spends a ground jump first, then an amulet charge (CharacterMovement.cs:634-644).
+        // JumpRpc spends a ground jump first, then an amulet charge (CharacterMovement.cs:636-645).
         private static void Prefix(CharacterMovement __instance, out bool __state) =>
             __state =
                 Mine(__instance, out var c) && c.data.jumpsRemaining <= 0 && c.data.extraJumps > 0;
@@ -443,7 +453,8 @@ internal static class BodyFeedback
     /// <summary>CharacterMovement.Land (CharacterMovement.cs:812, private): after half a second in the air, a RUMBLE
     /// scaled by the impact speed (the same velocity fall damage reads, :856-859), nothing for a soft one. The off hand
     /// feels it, both hands when the landing hurt: CheckFallDamage (:826-851) needs FallTime past fallDamageTime and
-    /// MaxVelDmg (:854-858) at 0.025 or more (about 10.9 m/s down).</summary>
+    /// MaxVelDmg (:854-858) at 0.025 or more (about 10.9 m/s down). A landing that hurt plays at Alert, so the fall
+    /// ALARM still on the off hand (Alert, Affordance.Danger) cannot drop it; an unhurt landing stays at Cue.</summary>
     [HarmonyPatch]
     internal static class Landing
     {
@@ -467,7 +478,7 @@ internal static class BodyFeedback
                 LastLandingHands == BodyHands.None ? 0f : BodyCues.LandingAmplitude(speed);
             var rumble = HapticVocabulary.Rumble(LastLanding, BodyCues.LandingSeconds(speed));
             if (LastLandingHands == BodyHands.Both)
-                FeelBoth(CueFeel.Contact, rumble);
+                FeelBoth(CueFeel.Contact, rumble, HapticPriority.Alert);
             else if (LastLandingHands == BodyHands.Off)
                 FeelOff(CueFeel.Contact, rumble);
         }

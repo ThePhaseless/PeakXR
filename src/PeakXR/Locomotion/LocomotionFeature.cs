@@ -22,6 +22,9 @@ public sealed class LocomotionFeature : Feature
         LocomotionConfig.Bind(Plugin.Settings);
         BodyGestures.Bind(Plugin.Settings);
         LocomotionInput.PhysicalOwnsHands = FeatureManager.IsActive<PhysicalInteractionFeature>();
+        LocomotionPatches.SprintToggleEnabled = GameMember.Field<CharacterMovement, bool>(
+            "sprintToggleEnabled"
+        );
         Patch(typeof(LocomotionPatches.Sample));
         Patch(typeof(LocomotionPatches.HotbarKey));
         Patch(typeof(LocomotionPatches.Push));
