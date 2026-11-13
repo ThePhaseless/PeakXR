@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Interact.Climb;
@@ -66,6 +67,8 @@ internal sealed partial class SelfTestRunner
         bool live = HeadsetOffLive;
         try
         {
+            var before = HandGaps();
+            notes.Add(BeforeNote(before));
             if (live)
             {
                 Plugin.Log.LogInfo($"[selftest] {HeadsetOffId}: take the headset off now");
@@ -87,7 +90,8 @@ internal sealed partial class SelfTestRunner
                 );
                 // Off for as long as the driver keeps it off; judged once focus is gone (a runtime that reports only
                 // the wear sensor loses it once the sensor has read worn, XRBootstrapDriver.TakenOff).
-                yield return JudgeOff(fails, notes, Watch);
+                yield return JudgeOff(fails, notes, Watch, "vr-260-off");
+                yield return DrainShots(2f);
                 yield return JudgePacing(fails, notes);
                 end = Now + 600f;
                 while (Off() && Now < end)
@@ -109,7 +113,8 @@ internal sealed partial class SelfTestRunner
                     Watch();
                     yield return Wait(0.3f);
                 }
-                yield return JudgeOff(fails, notes, Watch);
+                yield return JudgeOff(fails, notes, Watch, "vr-260-off");
+                yield return DrainShots(2f);
                 yield return JudgePacing(fails, notes);
                 foreach (int state in HeadsetOnStates)
                 {
@@ -119,7 +124,7 @@ internal sealed partial class SelfTestRunner
                 }
             }
             Watch();
-            yield return JudgeBack(fails, notes, Watch);
+            yield return JudgeBack(fails, notes, Watch, live, before);
             yield return JudgePacing(fails, notes);
         }
         finally
@@ -161,8 +166,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>While off: input paused under the focus fade (<c>XR.PauseInputOnFocusLoss</c>), when the runtime took
-    /// focus at all.</summary>
-    static IEnumerator JudgeOff(List<string> fails, List<string> notes, System.Action watch)
+    /// focus at all, and <paramref name="shot"/> of the view then: the flat window while the headset is hidden, the
+    /// faded eye otherwise (a wear sensor alone keeps OpenXR FOCUSED, so no window). <paramref name="watch"/> runs on
+    /// every frame the shot waits.</summary>
+    IEnumerator JudgeOff(List<string> fails, List<string> notes, System.Action watch, string shot)
     {
         float end = Now + 2f;
         while (VRSession.HasFocus && Now < end)
@@ -180,6 +187,23 @@ internal sealed partial class SelfTestRunner
         // The pause menu the focus loss opens blocks input by itself; closed, only the focus pause is left to hold it.
         yield return null;
         bool paused = GUIManager.InPauseMenu;
+        // RigDriver sets the window only while HeadsetHidden, a frame or more after the focus loss.
+        if (XRBootstrapDriver.HeadsetHidden && CameraFeature.Mirror.Value != MirrorEye.Off)
+        {
+            float until = Now + 1f;
+            while (Rig.DesktopMirror.Flat == null && Now < until)
+            {
+                watch();
+                yield return null;
+            }
+        }
+        notes.Add(
+            Rig.DesktopMirror.Flat != null
+                ? "off shot: window"
+                : $"off shot: eye (no flat window: mirror {CameraFeature.Mirror.Value}, headset hidden {XRBootstrapDriver.HeadsetHidden})"
+        );
+        yield return Sampled(Shot(shot), watch);
+        watch();
         ClosePause();
         yield return null;
         var c = Character.localCharacter;
@@ -197,9 +221,18 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>Back on: VR active, focus back, the fade gone, the head tracked and drawn in stereo, and the player's
-    /// input back once the pause menu the focus loss opened is closed.</summary>
-    static IEnumerator JudgeBack(List<string> fails, List<string> notes, System.Action watch)
+    /// <summary>Back on: VR active, focus back, the fade gone, the head tracked and drawn in stereo, the player's
+    /// input back once the pause menu the focus loss opened is closed, and both controllers tracked again with the
+    /// drawn hands on them as <paramref name="before"/> the off phase (vr.260's end shot of 2026-11-13 showed the
+    /// game's own arm pose, the look of untracked hands). A real headset's controllers may sleep through a long off,
+    /// so <paramref name="live"/> only notes how long they took.</summary>
+    static IEnumerator JudgeBack(
+        List<string> fails,
+        List<string> notes,
+        System.Action watch,
+        bool live,
+        (float left, float right, bool shown) before
+    )
     {
         float end = Now + 3f;
         while (
@@ -250,7 +283,80 @@ internal sealed partial class SelfTestRunner
         notes.Add(
             $"back: fade {FadeView.Alpha:0.00}, {passes} render pass(es), wear sensor {Worn()}"
         );
+
+        float limit = live ? 10f : 3f;
+        float start = Now;
+        while (!(VRInput.Hand(true).Tracked && VRInput.Hand(false).Tracked) && Now - start < limit)
+        {
+            watch();
+            yield return null;
+        }
+        if (!(VRInput.Hand(true).Tracked && VRInput.Hand(false).Tracked))
+        {
+            if (live)
+                notes.Add(
+                    "controllers not tracked 10 s after the headset came back (real headset; not judged)"
+                );
+            else
+                fails.Add("controllers not tracked 3 s after the headset came back");
+            yield break;
+        }
+        notes.Add(F($"hands tracked after {Now - start:0.00} s"));
+        var now = HandGaps();
+        notes.Add(
+            F(
+                $"after: hands {now.left:0.00}/{now.right:0.00} m from the controllers (before {before.left:0.00}/{before.right:0.00}), drawn {now.shown} (proxies {DrawnHands.Drawn})"
+            )
+        );
+        JudgeHandGap(fails, "left", now.left, before.left);
+        JudgeHandGap(fails, "right", now.right, before.right);
+        if (before.shown && !now.shown)
+            fails.Add(
+                $"hands drawn before the headset went off and not after (proxies {DrawnHands.Drawn}, body mesh shown {BodyMeshShown(Character.localCharacter)})"
+            );
     }
+
+    /// <summary>A drawn hand more than 0.15 m further from its controller than before the off phase; untracked (-1)
+    /// on either side is not judged.</summary>
+    static void JudgeHandGap(List<string> fails, string side, float now, float before)
+    {
+        if (now >= 0f && before >= 0f && now - before > 0.15f)
+            fails.Add(
+                F(
+                    $"drawn {side} hand {now:0.00} m from its controller after the headset came back, {before:0.00} m before"
+                )
+            );
+    }
+
+    /// <summary>vr.260/vr.262's hands baseline: each drawn hand's distance from its controller's grip (-1 untracked)
+    /// and whether the drawn hands show (the proxies on, the body mesh that skins the arms drawn).</summary>
+    static (float left, float right, bool shown) HandGaps()
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (c == null || rig == null || c.refs.ragdoll == null)
+            return (-1f, -1f, false);
+        return (Gap(true), Gap(false), DrawnHands.Drawn && BodyMeshShown(c));
+
+        float Gap(bool left)
+        {
+            var grip = rig.Hand(left);
+            return VRInput.Hand(left).Tracked && grip != null
+                ? Vector3.Distance(DrawnHandBone(c, left), grip.position)
+                : -1f;
+        }
+    }
+
+    static bool BodyMeshShown(Character c)
+    {
+        var mr = c != null ? c.refs.mainRenderer : null;
+        return mr != null && mr.enabled && !mr.forceRenderingOff && mr.gameObject.activeInHierarchy;
+    }
+
+    static string BeforeNote((float left, float right, bool shown) before) =>
+        F(
+            $"before: hands {before.left:0.00}/{before.right:0.00} m from the controllers, drawn {before.shown}"
+        );
 
     /// <summary>The game paces itself (<see cref="RenderDriver.IdlePacing"/>, at most <see cref="XRFocus.IdleHz"/> fps
     /// over 0.5 s) exactly while the headset shows none of its frames (<see cref="XRBootstrapDriver.HeadsetHidden"/>:
@@ -396,6 +502,8 @@ internal sealed partial class SelfTestRunner
         try
         {
             yield return Wait(0.2f);
+            var before = HandGaps();
+            notes.Add(BeforeNote(before));
             reading = false;
             yield return Wait(0.5f);
             if (!VRSession.HasFocus || XRBootstrapDriver.TakenOff)
@@ -403,11 +511,12 @@ internal sealed partial class SelfTestRunner
             reading = true;
             yield return Wait(0.3f);
             reading = false;
-            yield return JudgeOff(fails, notes, Watch);
+            yield return JudgeOff(fails, notes, Watch, "vr-262-off");
+            yield return DrainShots(2f);
             if (VRSession.HasFocus)
                 fails.Add("worn then not worn kept focus: input not paused");
             reading = true;
-            yield return JudgeBack(fails, notes, Watch);
+            yield return JudgeBack(fails, notes, Watch, false, before);
         }
         finally
         {
