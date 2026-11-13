@@ -47,6 +47,13 @@ internal static class LocomotionInput
     /// is stepped under only after the walk's delay).</summary>
     internal static float StanceWalkStartedAt { get; private set; } = float.NegativeInfinity;
     internal static int FollowDrops { get; private set; }
+
+    /// <summary>The movement stick (or <see cref="TestPush"/>) is idle this frame (avatar.local's neck fit samples only
+    /// a body standing still).</summary>
+    internal static bool StickIdle { get; private set; } = true;
+
+    private static NVector2 testPush;
+    private static float testPushUntil = float.NegativeInfinity;
     private static readonly RecenterFade Fade = new();
     private static readonly object FadeOwner = new();
 
@@ -263,7 +270,10 @@ internal static class LocomotionInput
         input.selectSlotBackwardWasPressed |= canSwitch && Mapper.Pressed(VRAction.HotbarPrevious);
 
         var move = active ? MoveStick(dominantLeft, dt) : Ramp.Update(NVector2.Zero, dt);
-        var room = RoomScale(c, active && move.LengthSquared() < 0.0025f, dt);
+        if (Time.time < testPushUntil)
+            move = testPush;
+        StickIdle = move.LengthSquared() < 0.0025f;
+        var room = RoomScale(c, active && StickIdle, dt);
         BodyGestures.Apply(c, input, active, move.Y, Time.unscaledDeltaTime);
 
         if (!active)
@@ -335,6 +345,19 @@ internal static class LocomotionInput
         wroteSticky = true;
     }
 
+    /// <summary>
+    /// Self-test only (vr.313's pushes, vr.316's push-response window): <paramref name="input"/> stands in for the
+    /// player's movement stick for <paramref name="seconds"/> of game time, where <see cref="Apply"/> reads the stick
+    /// and before the room-scale term. So every gate that asks whether the stick moved (the absorb, the body hold,
+    /// own motion, the stance walk's stick suppression) sees stick input, and the view follows the body as it does under
+    /// the stick. Nothing outside the self-test sets it, so play never sees it.
+    /// </summary>
+    internal static void TestPush(Vector2 input, float seconds)
+    {
+        testPush = new NVector2(input.x, input.y);
+        testPushUntil = Time.time + seconds;
+    }
+
     /// <summary>Called every frame by the driver: if the game stopped sampling (scene change, no character),
     /// drop held state and any recenter fade so the screen never stays black.</summary>
     public static void Watchdog()
@@ -349,6 +372,7 @@ internal static class LocomotionInput
         Mapper.Reset();
         VoiceInput.PushToTalkHeld = false;
         Ramp.Reset();
+        StickIdle = true;
         hadBody = false;
         TurnSettling = false;
         OutsideNow = false;
@@ -486,6 +510,8 @@ internal static class LocomotionInput
             new NVector2(feet.x, feet.z),
             bodyYaw
         );
+        if (Stance.State == StanceWalkPhase.Push && phase != StanceWalkPhase.Push)
+            StanceCounters.CountPush();
         if (Stance.State != phase)
             TraceStance(
                 phase,

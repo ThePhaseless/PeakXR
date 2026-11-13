@@ -75,6 +75,10 @@ internal sealed class RigDriver : MonoBehaviour
     /// player.locomotion can absorb the body's travel into <see cref="VRRig.RoomAnchor"/> in the same frame.</summary>
     internal static System.Action<Vector3> BodyAnchorMoved;
 
+    /// <summary>Raised at the end of every <c>LateUpdate</c>, once the view is placed for this frame, so readers (the
+    /// self-test's stance sampler) see this frame's view and stance whatever order Unity runs other LateUpdates in.</summary>
+    public static event System.Action ViewPlaced;
+
     /// <summary>The view was placed on the body this frame (a recenter, a new view): <see cref="BodyAnchor"/> jumped, it
     /// did not travel.</summary>
     internal static bool BodyAnchorPlaced;
@@ -536,6 +540,7 @@ internal sealed class RigDriver : MonoBehaviour
         );
         TraceTurn(c);
         TraceLeanView(c);
+        ViewPlaced?.Invoke();
     }
 
     /// <summary>Lean trace, view side: where the view root sits against the hip and torso (forward, right in the

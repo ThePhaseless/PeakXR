@@ -36,6 +36,39 @@ internal sealed class LocalAvatar : MonoBehaviour
     private BodyPoint heldLeft;
     private BodyPoint heldRight;
 
+    /// <summary>Debug.Mode only: the neck pivot fitted from the tracked head while the body stands (H1 decides the
+    /// neck default from these logs; nothing applies a fit).</summary>
+    private readonly NeckFit neckFit = new();
+    private float neckWindowEnd = float.NegativeInfinity;
+    private float nextNeckSample;
+
+    private const float NeckSampleSeconds = 1f / 30f;
+    private const float NeckWindowSeconds = 20f;
+
+    /// <summary>A yaw swing past this within <see cref="GlanceSeconds"/> is a glance; it is logged once its swing
+    /// stops growing for <see cref="GlancePeakSeconds"/>.</summary>
+    private const float GlanceDegrees = 30f;
+    private const float GlanceSeconds = 1f;
+    private const float GlancePeakSeconds = 0.2f;
+
+    /// <summary>The last second of neck samples (30 Hz), newest at <see cref="glanceHead"/> - 1.</summary>
+    private readonly NeckSample[] glanceRing = new NeckSample[32];
+    private int glanceHead;
+    private int glanceCount;
+    private bool glancing;
+    private NeckSample glanceFrom;
+    private NeckSample glancePeak;
+    private float glanceSwing;
+
+    private struct NeckSample
+    {
+        public float Time;
+        public float Yaw;
+
+        /// <summary>The neck point's level position in tracking space (x, z).</summary>
+        public Vector2 Neck;
+    }
+
     private struct BodyPoint
     {
         public bool Valid;
@@ -97,6 +130,7 @@ internal sealed class LocalAvatar : MonoBehaviour
         // character keeps vanilla IK and held items (the driver takes over CharacterItems.HoldItem).
         if (driver == null)
             driver = AvatarPoseDriver.For(character);
+        FeedNeckFit();
 
         var pose = new AvatarPose
         {
@@ -187,6 +221,116 @@ internal sealed class LocalAvatar : MonoBehaviour
                 ? hip.Rig.transform.position
                 : null
         );
+    }
+
+    /// <summary>Debug.Mode: feeds <see cref="NeckFit"/> the tracked head at 30 Hz while the body stands with the stick
+    /// idle, logs the fit at the end of every 20 s window and each glance's neck travel. Allocation-free between
+    /// log lines.</summary>
+    private void FeedNeckFit()
+    {
+        float now = Time.unscaledTime;
+        if (!Diagnostics.DebugLog.Verbose)
+        {
+            // Drop what was gathered so turning Debug.Mode back on starts a fresh window and glance.
+            neckWindowEnd = float.NegativeInfinity;
+            neckFit.Reset();
+            glanceCount = 0;
+            glancing = false;
+            return;
+        }
+        if (now >= neckWindowEnd)
+        {
+            if (neckFit.Count >= NeckFit.MinSamples)
+                LogNeckFit();
+            neckFit.Reset();
+            neckWindowEnd = now + NeckWindowSeconds;
+        }
+        if (now < nextNeckSample)
+            return;
+        nextNeckSample = now + NeckSampleSeconds;
+        var d = character.data;
+        bool standing =
+            VRInput.HeadTracked
+            && Locomotion.LocomotionInput.StickIdle
+            && d.isGrounded
+            && d.fullyConscious
+            && d.carrier == null
+            && RigDriver.Upright(character);
+        if (!standing)
+        {
+            glanceCount = 0;
+            glancing = false;
+            return;
+        }
+        var head = VRInput.HeadPosition.N();
+        var rot = VRInput.HeadRotation.N();
+        neckFit.Add(head, rot);
+        var neck = HeadNeck.Point(head, rot, HeadNeck.Offset, 1f);
+        var f = VRInput.HeadRotation * Vector3.forward;
+        Glance(
+            new NeckSample
+            {
+                Time = now,
+                Yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg,
+                Neck = new Vector2(neck.X, neck.Z),
+            }
+        );
+    }
+
+    private void LogNeckFit()
+    {
+        bool valid = neckFit.TrySolve(out var offset, out _, out float residual);
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[avatar.local] neck fit: back {-offset.Z:0.000} down {-offset.Y:0.000} residual {residual:0.0000} yaw {neckFit.YawSpan:0} pitch {neckFit.PitchSpan:0} n {neckFit.Count} {(valid ? "valid" : "not valid")}"
+            )
+        );
+    }
+
+    /// <summary>Finds a yaw swing past <see cref="GlanceDegrees"/> within the last second, follows it to its peak,
+    /// and logs the swing and the neck point's level travel from its start to the peak.</summary>
+    private void Glance(NeckSample s)
+    {
+        if (glancing)
+        {
+            float swing = Mathf.Abs(Mathf.DeltaAngle(glanceFrom.Yaw, s.Yaw));
+            if (swing > glanceSwing)
+            {
+                glanceSwing = swing;
+                glancePeak = s;
+            }
+            else if (s.Time - glancePeak.Time >= GlancePeakSeconds)
+            {
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[avatar.local] neck glance: yaw {glanceSwing:0} travel {Vector2.Distance(glanceFrom.Neck, glancePeak.Neck):0.000}"
+                    )
+                );
+                glancing = false;
+                glanceCount = 0;
+            }
+        }
+        else
+        {
+            // The oldest sample in the last second that the head has swung past the glance threshold from.
+            for (int i = glanceCount - 1; i >= 0; i--)
+            {
+                ref var past = ref glanceRing[
+                    (glanceHead - 1 - i + glanceRing.Length) % glanceRing.Length
+                ];
+                float swing = Mathf.Abs(Mathf.DeltaAngle(past.Yaw, s.Yaw));
+                if (s.Time - past.Time > GlanceSeconds || swing <= GlanceDegrees)
+                    continue;
+                glancing = true;
+                glanceFrom = past;
+                glancePeak = s;
+                glanceSwing = swing;
+                break;
+            }
+        }
+        glanceRing[glanceHead] = s;
+        glanceHead = (glanceHead + 1) % glanceRing.Length;
+        glanceCount = Mathf.Min(glanceCount + 1, glanceRing.Length);
     }
 
     /// <summary>On the body: remember the head and hands in the body frame while the arms are fully tracked.

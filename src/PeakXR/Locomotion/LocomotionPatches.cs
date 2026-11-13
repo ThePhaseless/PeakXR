@@ -1,5 +1,6 @@
 using System.Reflection;
 using HarmonyLib;
+using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
 
@@ -59,7 +60,10 @@ internal static class LocomotionPatches
                 __instance == Character.localCharacter
                 && UnityEngine.Vector3.SqrMagnitude(move) > 1e-6f
             )
+            {
                 LocomotionInput.OutsideForceAt = UnityEngine.Time.time;
+                StanceCounters.CountOutsideMark();
+            }
         }
     }
 
@@ -85,7 +89,10 @@ internal static class LocomotionPatches
                 __instance == Character.localCharacter
                 && UnityEngine.Vector3.SqrMagnitude(force) > 1e-6f
             )
+            {
                 LocomotionInput.OutsideForceAt = UnityEngine.Time.time;
+                StanceCounters.CountOutsideMark();
+            }
         }
     }
 
