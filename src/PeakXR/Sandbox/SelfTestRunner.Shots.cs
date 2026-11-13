@@ -315,6 +315,8 @@ internal sealed partial class SelfTestRunner
             head == null
             || display == null
             || !cameras.Contains(head)
+            // The flat view draws the window: another headset camera here (LoadingCamera) leaves the eye stale.
+            || Rig.DesktopMirror.Flat != null
             || !Rig.HeadsetContext.Renders(cameras)
         )
             return;
@@ -330,7 +332,12 @@ internal sealed partial class SelfTestRunner
         try
         {
             if (display.GetRenderPassCount() == 0)
+            {
+                // No eye will come from this display: ServeScreen shoots the window at once.
+                foreach (var r in batch)
+                    r.Fallback = "no render pass";
                 return;
+            }
             target = display.GetRenderTextureForRenderPass(0);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
