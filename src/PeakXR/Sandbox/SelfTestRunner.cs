@@ -1123,6 +1123,14 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         bool god = SandboxActions.GodMode;
         yield return Guard(body, Now + timeout, OnStepFailure);
         LogStepFrames(id);
+        yield return Guard(
+            CheckAntiVeil(),
+            Now + 2f,
+            e =>
+                Plugin.Log.LogWarning(
+                    $"[selftest] {id} anti veil check: {(e == null ? "timeout" : e.Message)}"
+                )
+        );
         DrainModLog();
         // A step that lifts god mode or holds a campfire light (vr.12, vr.26) and ends early leaves both as they were.
         if (god && !SandboxActions.GodMode)
@@ -1712,24 +1720,97 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         // 3 m ahead of the home spot it blocked a projectile mob, left a body ungrounded and stalled a crouch (run 61).
         SandboxActions.RemoveWall();
         foreach (var go in spawned)
-        {
-            if (go == null)
-                continue;
-            try
-            {
-                var view = go.GetComponent<PhotonView>();
-                if (view != null && (view.IsMine || PhotonNetwork.IsMasterClient))
-                    PhotonNetwork.Destroy(go);
-                else
-                    Destroy(go);
-            }
-            catch (Exception e)
-            {
-                Plugin.Log.LogWarning($"[selftest] despawn {go.name}: {e.Message}");
-            }
-        }
+            DespawnOne(go);
         spawned.Clear();
     }
+
+    /// <summary>Removes one spawned object; an AntiSphere that holds the local player ends its anti effect first.</summary>
+    static void DespawnOne(GameObject go)
+    {
+        if (go == null)
+            return;
+        try
+        {
+            // Destroying a bubble skips AntiSphere.Delete (Peak/AntiSphere.cs:159-169), the only path that ends the
+            // effect for everyone inside: vr.350's bubble, torn down by hands.despawn (Hands.cs:127), left its veil on.
+            var me = Character.localCharacter;
+            if (me != null)
+                foreach (var sphere in go.GetComponentsInChildren<global::Peak.AntiSphere>(true))
+                {
+                    var held = AntiHeld(sphere);
+                    var gui = GUIManager.instance;
+                    if (held != null && held.Remove(me) && gui != null)
+                        gui.EndAnti();
+                }
+            var view = go.GetComponent<PhotonView>();
+            if (view != null && (view.IsMine || PhotonNetwork.IsMasterClient))
+                PhotonNetwork.Destroy(go);
+            else
+                Destroy(go);
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning($"[selftest] despawn {go.name}: {e.Message}");
+        }
+    }
+
+    static HarmonyLib.AccessTools.FieldRef<global::Peak.AntiSphere, List<Character>> antiHeld;
+
+    /// <summary>The characters a bubble holds in its anti effect (private <c>ACTIVE_CHARACTERS</c>,
+    /// Peak/AntiSphere.cs:11); null when the field moved.</summary>
+    static List<Character> AntiHeld(global::Peak.AntiSphere sphere)
+    {
+        try
+        {
+            antiHeld ??= GameMember.Field<global::Peak.AntiSphere, List<Character>>(
+                "ACTIVE_CHARACTERS"
+            );
+            return antiHeld(sphere);
+        }
+        catch (MissingFieldException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Ends an anti-gravity veil that outlived every bubble holding the player, and says so in the step's note: a
+    /// bubble destroyed without <c>AntiSphere.Delete</c> leaves <c>GUIManager.antiSVFX</c> on for every later step
+    /// (130 steps after vr.350 in the 2026-11-13 run). Waits up to 1.2 s first, so a fade already ending
+    /// (<c>ScreenVFX.duration</c> 0.5 s, 1 s with photosensitivity, ScreenVFX.cs:29-31) is not reported. Never fails.
+    /// </summary>
+    IEnumerator CheckAntiVeil()
+    {
+        var gui = GUIManager.instance;
+        if (gui == null || !AntiVeilOn(gui.antiSVFX))
+            yield break;
+        var me = Character.localCharacter;
+        foreach (var sphere in FindObjectsByType<global::Peak.AntiSphere>(FindObjectsSortMode.None))
+        {
+            var held = AntiHeld(sphere);
+            if (held != null && me != null && held.Contains(me))
+                yield break;
+        }
+        yield return WaitFor(() => gui == null || !AntiVeilOn(gui.antiSVFX), 1.2f);
+        if (gui == null || !AntiVeilOn(gui.antiSVFX))
+            yield break;
+        float i = gui.antiSVFX.renderer.sharedMaterial.GetFloat(PoisonIntensityId);
+        var text = F(
+            $"anti-gravity veil on with no bubble around the player (antiSVFX {i:0.00}), left by this step or the previous step's teardown; ended it"
+        );
+        stepExtras.Add(text);
+        Plugin.Log.LogWarning("[selftest] " + text);
+        gui.EndAnti();
+    }
+
+    /// <summary>The anti veil quad is active and drawn at 0.05 or more. <c>sharedMaterial</c> is the instance
+    /// <c>ScreenVFX</c> tweens once it has used <c>renderer.material</c>, and reading it makes no copy.</summary>
+    static bool AntiVeilOn(ScreenVFX fx) =>
+        fx != null
+        && fx.gameObject.activeInHierarchy
+        && fx.renderer != null
+        && fx.renderer.sharedMaterial != null
+        && fx.renderer.sharedMaterial.GetFloat(PoisonIntensityId) >= 0.05f;
 
     /// <summary>Mobs can still kill or knock out through god mode (falls into the void, scripted grabs).</summary>
     static void Recover()

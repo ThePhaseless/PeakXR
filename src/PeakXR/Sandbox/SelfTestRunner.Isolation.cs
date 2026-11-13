@@ -431,46 +431,53 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>A flag stands within 20 degrees of upright, has neither sunk into terrain nor been thrown above where
-    /// the harness put it (ground + 0.5 m, SandboxActions.cs:395), and drifted less than 1 m.</summary>
+    /// the harness put it (ground + 0.5 m, SandboxActions.cs:395), and drifted less than 1 m. Only meshes count: the
+    /// checkpoint flag's smoke reached 1.04 m under the ground in the 2026-11-13 run. A checkpoint flag is judged sunk
+    /// on its cloth (CheckpointFlag.flagRenderer, decomp CheckpointFlag.cs:21), since its pole may be buried.</summary>
     string FlagCheck(GameObject go)
     {
-        bool any = false;
+        Renderer lowestPart = null;
         var b = new Bounds(go.transform.position, Vector3.zero);
         foreach (var r in go.GetComponentsInChildren<Renderer>())
         {
-            if (!r.enabled)
+            if (!r.enabled || r is not (MeshRenderer or SkinnedMeshRenderer))
                 continue;
-            if (any)
-                b.Encapsulate(r.bounds);
-            else
-                b = r.bounds;
-            any = true;
+            var rb = r.bounds;
+            if (lowestPart == null)
+            {
+                b = rb;
+                lowestPart = r;
+                continue;
+            }
+            if (rb.min.y < b.min.y)
+                lowestPart = r;
+            b.Encapsulate(rb);
         }
-        float lowest = b.min.y;
+        if (lowestPart == null)
+            return "fail: no mesh renderer on the flag";
+        var flag = go.GetComponentInChildren<CheckpointFlag>();
+        bool cloth = flag != null && flag.flagRenderer != null && flag.flagRenderer.enabled;
+        float sunk = cloth ? flag.flagRenderer.bounds.min.y : b.min.y;
         float angle = Vector3.Angle(go.transform.up, Vector3.up);
         var drift = go.transform.position - spawnPos;
         drift.y = 0f;
         bool ground = Terrain(b.center, Vector3.down, 50f, out var hit);
-        float overSpawn = lowest - spawnPos.y;
+        float overSpawn = b.min.y - spawnPos.y;
         bool ok =
             angle <= 20f
-            && (!ground || lowest >= hit.point.y - 0.3f)
+            && (!ground || sunk >= hit.point.y - 0.3f)
             && overSpawn <= 0.3f
             && drift.magnitude < 1f;
-        var flag = go.GetComponentInChildren<CheckpointFlag>();
         var detail =
-            F($"tilted {angle:0} deg, lowest point ")
-            + (
-                ground
-                    ? F($"{lowest - hit.point.y:+0.00;-0.00} m over terrain")
-                    : "no terrain below"
-            )
+            F($"tilted {angle:0} deg, {(cloth ? "cloth bottom" : "lowest point")} ")
+            + (ground ? F($"{sunk - hit.point.y:+0.00;-0.00} m over terrain") : "no terrain below")
             + F($", {overSpawn:+0.00;-0.00} m over the spawn, drifted {drift.magnitude:0.00} m")
             + (
-                flag != null
-                    ? $", flag renderer {(flag.flagRenderer != null && flag.flagRenderer.enabled ? "on" : "off")}"
-                    : ""
-            );
+                ground
+                    ? F($", lowest part {lowestPart.name} {b.min.y - hit.point.y:+0.00;-0.00} m")
+                    : $", lowest part {lowestPart.name}"
+            )
+            + (flag != null ? $", flag renderer {(cloth ? "on" : "off")}" : "");
         return (ok ? "ok: " : "fail: ") + detail;
     }
 

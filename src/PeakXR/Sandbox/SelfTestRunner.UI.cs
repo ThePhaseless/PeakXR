@@ -1089,7 +1089,9 @@ internal sealed partial class SelfTestRunner
     /// Empty-handed, the use hand aimed at the ground 3 m ahead: the reticle is drawn on that hand's aim ray, on the
     /// ground, facing the eye, with the variant the game picked at 0.1 to 5 degrees. A RopeShooter held with a finger
     /// on its trigger draws its aim line, and the reticle stands aside; the finger lifted, it is back on the
-    /// launcher's barrel line (<see cref="HandAim.TryHeld"/>).
+    /// launcher's barrel line (<see cref="HandAim.TryHeld"/>). The drawn reticle is record-only: its thin rings changed
+    /// 0.6 % of the eye's pixels against 1.2 % frame noise in the 2026-11-13 run, so the placement checks and the
+    /// <c>vr-265-hand-reticle</c> shot carry the step.
     /// </summary>
     IEnumerator HandReticleStep()
     {
@@ -1126,11 +1128,8 @@ internal sealed partial class SelfTestRunner
             var notes = new List<string>();
             var aim = rig.Aim(left);
             JudgeHandReticle("empty hand", aim.position, aim.forward, fails, notes);
-            var reticle = UI.World.HudSplit.ReticleRoot;
-            yield return DrawnOrRecordOnly(
-                RootCanvasOf(reticle),
-                reticle,
-                "vr-265-hand-reticle-eye"
+            RecordOnly(
+                "hand reticle: thin outline rings change fewer eye pixels than one frame of scene motion at 25-40 fps; the pixel proof hides the whole Canvas_HUD and its gate measures the rect, not the stroke"
             );
             yield return ShotAt("vr-265-hand-reticle", UI.World.HudSplit.ReticlePoint);
 

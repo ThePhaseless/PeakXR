@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.VR;
@@ -19,6 +20,9 @@ internal sealed partial class SelfTestRunner
     Vector3 aimFrom;
     Quaternion aimRotation;
     int aimUntilFrame = -1;
+    Func<Vector3> aimTarget;
+    float aimDistance;
+    bool aimHideBody;
     bool aimHooked;
     bool aimApplied;
     Transform aimedHead;
@@ -46,7 +50,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <see cref="Shot"/> with the view aimed at <paramref name="target"/> (world space). With
     /// <paramref name="distance"/> above 0 the view also backs off along the eye-to-target line until the target
-    /// is that far away, for subjects too close to the eye to frame.
+    /// is that far away, for subjects too close to the eye to frame; when that would put the view at or behind the
+    /// eye with the body drawn, it looks from the side and above instead (<see cref="AimPlace"/>).
     /// </summary>
     IEnumerator ShotAt(string name, Vector3 target, float distance = 0f) =>
         ShotAt(name, target, distance, hideBody: false);
@@ -60,7 +65,7 @@ internal sealed partial class SelfTestRunner
             HideBody(true);
         try
         {
-            var inner = AimedShot(name, target, distance);
+            var inner = AimedShot(name, target, distance, hideBody, null);
             while (inner.MoveNext())
                 yield return inner.Current;
         }
@@ -164,19 +169,34 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    IEnumerator AimedShot(string name, Vector3 target, float distance)
+    /// <summary><see cref="ShotAt(string, Vector3, float)"/> for a moving subject: the view is placed again from
+    /// <paramref name="target"/> on the capture frame itself. vr.13's apple moved 1-2 m between the call and the
+    /// capture. The body stays drawn.</summary>
+    IEnumerator ShotFollowing(string name, Func<Vector3> target, float distance) =>
+        AimedShot(name, target(), distance, hideBody: false, target);
+
+    IEnumerator AimedShot(
+        string name,
+        Vector3 target,
+        float distance,
+        bool hideBody,
+        Func<Vector3> follow
+    )
     {
         var cam = ViewCamera();
         if (cam != null)
         {
-            var eye = cam.transform.position;
-            var dir = target - eye;
-            dir = dir.sqrMagnitude > 1e-6f ? dir.normalized : cam.transform.forward;
-            aimFrom = distance > 0f ? target - dir * distance : eye;
-            // Up stays world up so the picture is level; straight down falls back to the view's own up.
-            aimRotation = Quaternion.LookRotation(
-                dir,
-                Mathf.Abs(Vector3.Dot(dir, Vector3.up)) > 0.99f ? cam.transform.up : Vector3.up
+            aimTarget = follow;
+            aimDistance = distance;
+            aimHideBody = hideBody;
+            AimPlace(
+                cam.transform.position,
+                target,
+                distance,
+                hideBody,
+                cam,
+                out aimFrom,
+                out aimRotation
             );
             // Shot captures at the end of this frame and waits one more; cover both.
             aimUntilFrame = Time.frameCount + 1;
@@ -189,7 +209,71 @@ internal sealed partial class SelfTestRunner
         }
         yield return Shot(name);
         aimUntilFrame = -1;
+        aimTarget = null;
     }
+
+    /// <summary>
+    /// Where an aimed shot's view stands and how it turns. By default it looks from the eye, or from
+    /// <paramref name="distance"/> back along the eye-to-target line. When that back-off would land at or behind the
+    /// eye with the body drawn, it frames the player's back: vr.26's hand was 0.61 m from the eye, so its 1.2 m and
+    /// 1.5 m back-offs landed behind it. Then the view stands to the side (60 degrees off the line, on the side away
+    /// from the body unless terrain blocks it) and 30 degrees up. A hidden-body shot
+    /// (<see cref="ShotFraming"/>, panels) keeps the straight back-off: nothing is drawn behind the eye there.
+    /// </summary>
+    static void AimPlace(
+        Vector3 eye,
+        Vector3 target,
+        float distance,
+        bool hideBody,
+        Camera cam,
+        out Vector3 from,
+        out Quaternion rot
+    )
+    {
+        var dir = target - eye;
+        if (distance > 0f && !hideBody && distance >= dir.magnitude - 0.3f)
+        {
+            var flat = Vector3.ProjectOnPlane(-dir, Vector3.up);
+            if (flat.sqrMagnitude < 1e-6f)
+                flat = Vector3.ProjectOnPlane(-cam.transform.forward, Vector3.up);
+            if (flat.sqrMagnitude < 1e-6f)
+                flat = Vector3.back;
+            flat.Normalize();
+            var plus = SideBack(flat, 60f);
+            var minus = SideBack(flat, -60f);
+            var c = Character.localCharacter;
+            var back =
+                c != null
+                && (target + minus * distance - c.Center).sqrMagnitude
+                    > (target + plus * distance - c.Center).sqrMagnitude
+                    ? minus
+                    : plus;
+            if (
+                Physics.Linecast(
+                    target + back * distance,
+                    target,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            )
+                back = back == plus ? minus : plus;
+            from = target + back * distance;
+            rot = Quaternion.LookRotation(-back, Vector3.up);
+            return;
+        }
+        dir = dir.sqrMagnitude > 1e-6f ? dir.normalized : cam.transform.forward;
+        from = distance > 0f ? target - dir * distance : eye;
+        // Up stays world up so the picture is level; straight down falls back to the view's own up.
+        rot = Quaternion.LookRotation(
+            dir,
+            Mathf.Abs(Vector3.Dot(dir, Vector3.up)) > 0.99f ? cam.transform.up : Vector3.up
+        );
+    }
+
+    /// <summary>The flat back direction turned <paramref name="yaw"/> degrees about up and raised 30 degrees.</summary>
+    static Vector3 SideBack(Vector3 flatBack, float yaw) =>
+        (Quaternion.AngleAxis(yaw, Vector3.up) * flatBack) * Mathf.Cos(30f * Mathf.Deg2Rad)
+        + Vector3.up * Mathf.Sin(30f * Mathf.Deg2Rad);
 
     /// <summary>Between the scripted hands, a little ahead: frames both hands and what they hold.</summary>
     static Vector3 HandsMid()
@@ -224,6 +308,17 @@ internal sealed partial class SelfTestRunner
         var cam = ViewCamera();
         if (cam == null)
             return;
+        // A moving subject is placed again where it is now (vr.13); the Func was stored once per shot.
+        if (aimTarget != null)
+            AimPlace(
+                cam.transform.position,
+                aimTarget(),
+                aimDistance,
+                aimHideBody,
+                cam,
+                out aimFrom,
+                out aimRotation
+            );
         aimApplied = true;
         aimedCam = cam;
         savedCamPosition = cam.transform.position;

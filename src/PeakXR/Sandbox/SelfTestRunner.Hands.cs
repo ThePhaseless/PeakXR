@@ -653,7 +653,12 @@ internal sealed partial class SelfTestRunner
             WatchTouchdown();
             yield return null;
         }
-        yield return ShotAt("vr-13-throw", thrown != null ? thrown.Center() : HandsMid());
+        // Follows the apple to the capture frame from 1 m: aimed where it was at the call, it had moved on by the capture.
+        yield return ShotFollowing(
+            "vr-13-throw",
+            () => thrown != null ? thrown.Center() : HandsMid(),
+            1f
+        );
         float still = 0f;
         end = Now + 5f;
         while (thrown != null && Now < end && still < 0.3f)
