@@ -272,8 +272,9 @@ internal sealed partial class SelfTestRunner
                     $"the throw did not make the game's climb jump ({speed:0.0} m/s throw, lunge from {cfg.LungeSpeed:0.0})"
                 );
             else
-                stepSkip =
-                    $"climb jump True {jumpAfter:0.00} s after the release, catch not tested: no climbable face 2 m above the body, the lunge tops out this wall";
+                SetupFailed(
+                    $"climb jump True {jumpAfter:0.00} s after the release, catch not tested: no climbable face 2 m above the body, the lunge tops out this wall"
+                );
             yield return LetGoAll(c);
             yield break;
         }
@@ -1822,7 +1823,7 @@ internal sealed partial class SelfTestRunner
         const bool left = false;
         if (!SandboxActions.GiveItem(apple, left))
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return Until(() => Holding(apple), 5f, "given Apple not in hand");
@@ -2699,7 +2700,7 @@ internal sealed partial class SelfTestRunner
         const bool itemHand = false;
         if (!SandboxActions.GiveItem(apple, itemHand))
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield return LetGoAll(c);
             yield break;
         }
@@ -2856,7 +2857,7 @@ internal sealed partial class SelfTestRunner
         yield return MoveTo(left, () => ReachPoint(0.12f), 0.5f);
         if (OverReach(left) is { } far)
         {
-            stepSkip = "the stance left the wall beyond a full arm's reach: " + far;
+            SetupFailed("the stance left the wall beyond a full arm's reach: " + far);
             yield return LetGoAll(c);
             yield break;
         }
@@ -2898,7 +2899,7 @@ internal sealed partial class SelfTestRunner
         }
         if (!SandboxActions.GiveItem(apple, false))
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return Until(() => Holding(apple), 5f, "given Apple not in hand");
@@ -3165,7 +3166,7 @@ internal sealed partial class SelfTestRunner
         yield return DropHeld();
         if (c.data.currentItem != null)
         {
-            stepSkip = "an item stayed in hand";
+            Fail("leftover: an item stayed in hand after the drop");
             yield break;
         }
         yield return ToWall();
@@ -3236,7 +3237,7 @@ internal sealed partial class SelfTestRunner
         var note =
             $"airborne at the grip {airborne}, climbing {climbed}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}";
         if (!airborne)
-            stepSkip = "landed before the grip: " + note;
+            SetupFailed("landed before the grip: " + note);
         else if (!climbed)
             Fail("the air grip did not catch the wall: " + note);
         else
@@ -3264,7 +3265,7 @@ internal sealed partial class SelfTestRunner
         }
         if (!StartEmpty())
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield return LetGoAll(c);
             yield break;
         }
@@ -3357,7 +3358,7 @@ internal sealed partial class SelfTestRunner
         }
         if (!SandboxActions.SetStamina(0.3f, 0f))
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield return LetGoAll(c);
             yield break;
         }
@@ -3947,7 +3948,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         if (!StartEmpty())
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return WaitFor(() => PeakXR.Interact.PhysicalInteraction.OutOfStamina(c), 2f);
@@ -4105,7 +4106,7 @@ internal sealed partial class SelfTestRunner
         // run 37's 2 s drain it had fallen 3 m and was falling too fast for the hand to stay on the vine.
         if (!StartEmpty())
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return WaitFor(() => PeakXR.Interact.PhysicalInteraction.OutOfStamina(c), 2f);

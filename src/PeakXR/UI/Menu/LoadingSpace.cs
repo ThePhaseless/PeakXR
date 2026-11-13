@@ -473,15 +473,15 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         floor.transform.localPosition = Vector3.zero;
         floor.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
 
-        grid = Image<RawImage>(floor.transform, "Grid");
+        grid = UIBuild.Child<RawImage>(floor.transform, "Grid");
         grid.texture = GridTexture();
         // One cell per metre.
         grid.uvRect = new Rect(0f, 0f, FloorHalf * 2f, FloorHalf * 2f);
-        Stretch(grid.rectTransform);
+        UIBuild.Stretch(grid.rectTransform);
 
-        horizonFade = Image<RawImage>(floor.transform, "HorizonFade");
+        horizonFade = UIBuild.Child<RawImage>(floor.transform, "HorizonFade");
         horizonFade.texture = RadialFadeTexture();
-        Stretch(horizonFade.rectTransform);
+        UIBuild.Stretch(horizonFade.rectTransform);
     }
 
     private void BuildWalls()
@@ -496,9 +496,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
                 rotation * new Vector3(0f, 15f, 25f),
                 rotation
             );
-            walls[i] = Image<RawImage>(wall.transform, "Sky");
+            walls[i] = UIBuild.Child<RawImage>(wall.transform, "Sky");
             walls[i].texture = gradient;
-            Stretch(walls[i].rectTransform);
+            UIBuild.Stretch(walls[i].rectTransform);
         }
     }
 
@@ -506,10 +506,10 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     {
         var bar = WorldCanvas("Progress", new Vector2(800f, 24f), 0.001f);
         progressBar = bar.transform;
-        var back = Image<Image>(bar.transform, "Back");
+        var back = UIBuild.Child<Image>(bar.transform, "Back");
         back.color = new Color(1f, 1f, 1f, 0.12f);
-        Stretch(back.rectTransform);
-        progressImage = Image<Image>(bar.transform, "Fill");
+        UIBuild.Stretch(back.rectTransform);
+        progressImage = UIBuild.Child<Image>(bar.transform, "Fill");
         progressFill = progressImage.rectTransform;
         progressFill.offsetMin = progressFill.offsetMax = Vector2.zero;
     }
@@ -651,16 +651,16 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         var ring = WorldCanvas("SkipRing", new Vector2(128f, 128f), SkipRingSize / 128f);
         skipRing = ring.transform;
         var sprite = RingSprite();
-        skipBack = Image<Image>(ring.transform, "Back");
+        skipBack = UIBuild.Child<Image>(ring.transform, "Back");
         skipBack.sprite = sprite;
-        Stretch(skipBack.rectTransform);
-        skipFill = Image<Image>(ring.transform, "Fill");
+        UIBuild.Stretch(skipBack.rectTransform);
+        skipFill = UIBuild.Child<Image>(ring.transform, "Fill");
         skipFill.sprite = sprite;
         skipFill.type = UnityEngine.UI.Image.Type.Filled;
         skipFill.fillMethod = UnityEngine.UI.Image.FillMethod.Radial360;
         skipFill.fillOrigin = (int)UnityEngine.UI.Image.Origin360.Top;
         skipFill.fillClockwise = true;
-        Stretch(skipFill.rectTransform);
+        UIBuild.Stretch(skipFill.rectTransform);
         ring.gameObject.SetActive(false);
     }
 
@@ -698,23 +698,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         rect.sizeDelta = size;
         rect.localScale = Vector3.one * metersPerPixel;
         return canvas;
-    }
-
-    private static T Image<T>(Transform parent, string name)
-        where T : Graphic
-    {
-        var go = new GameObject(name, typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        var graphic = go.AddComponent<T>();
-        graphic.raycastTarget = false;
-        return graphic;
-    }
-
-    private static void Stretch(RectTransform rect)
-    {
-        rect.anchorMin = Vector2.zero;
-        rect.anchorMax = Vector2.one;
-        rect.offsetMin = rect.offsetMax = Vector2.zero;
     }
 
     // The textures are greyscale; the palette tints them through the graphic colour, so a new room costs

@@ -54,6 +54,7 @@ internal sealed partial class SelfTestRunner
         bool seen = true
     )
     {
+        RecordOnly("cue ring from CueCapture");
         cueNote = null;
         while (
             !CueLog.Capture.Fired(left, reason, since, tint, out _) && CueLog.Now < since + within
@@ -128,6 +129,7 @@ internal sealed partial class SelfTestRunner
     /// danger) on that hand (<see cref="CueCapture.Felt"/>); fails the step naming what is missing.</summary>
     IEnumerator ExpectFeel(bool left, CueFeel feel, float since, float within = 1f)
     {
+        RecordOnly("haptic or sound from CueCapture");
         // As ExpectCue: a failed feel must not leave the previous cue's description for the step's note.
         cueNote = null;
         while (!CueLog.Capture.Felt(left, feel, since, out _) && CueLog.Now < since + within)
@@ -140,6 +142,7 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator ExpectNoCue(bool left, float since, float within = 1f)
     {
+        RecordOnly("no-cue from CueCapture");
         while (CueLog.Capture.Quiet(left, since, out _) && CueLog.Now < since + within)
             yield return null;
         if (!CueLog.Capture.Quiet(left, since, out string why))

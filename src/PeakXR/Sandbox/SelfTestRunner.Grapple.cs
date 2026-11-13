@@ -41,7 +41,7 @@ internal sealed partial class SelfTestRunner
         var placed = SandboxActions.PlaceWall(c.Center + forward * 9.25f, forward);
         if (placed == null)
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         OnRestore(() =>

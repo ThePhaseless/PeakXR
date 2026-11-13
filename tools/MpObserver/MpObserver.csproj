@@ -29,6 +29,11 @@
     <Compile Include="../../src/PeakXR.Core/FileFingerprint.cs" Link="Shared/FileFingerprint.cs" />
     <Compile Include="../../src/PeakXR.Core/MpPoseCheck.cs" Link="Shared/MpPoseCheck.cs" />
     <Compile Include="../../src/PeakXR.Core/PingVisibility.cs" Link="Shared/PingVisibility.cs" />
+    <!-- Screenshots: the same JPEG writer, manifest names and witness camera as the VR side's runner. -->
+    <Compile Include="../../src/PeakXR.Core/SelfTestReport.cs" Link="Shared/SelfTestReport.cs" />
+    <Compile Include="../../src/PeakXR.Core/ShotImage.cs" Link="Shared/ShotImage.cs" />
+    <Compile Include="../../src/PeakXR/Sandbox/ShotWriter.cs" Link="Shared/ShotWriter.cs" />
+    <Compile Include="../../src/PeakXR/Sandbox/WitnessCamera.cs" Link="Shared/WitnessCamera.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -38,5 +43,10 @@
     <Reference Include="$(PeakManaged)/com.rlabrecque.steamworks.net.dll" Private="false" />
     <Reference Include="$(PeakManaged)/UnityEngine*.dll" Private="false" />
     <Reference Include="$(PeakManaged)/Unity.TextMeshPro.dll" Private="false" />
+    <Reference Include="$(PeakManaged)/Unity.RenderPipelines.Core.Runtime.dll" Private="false" />
+    <Reference
+      Include="$(PeakManaged)/Unity.RenderPipelines.Universal.Runtime.dll"
+      Private="false"
+    />
   </ItemGroup>
 </Project>

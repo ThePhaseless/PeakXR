@@ -8,6 +8,7 @@ using PeakXR.Framework;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.UI.Guide;
+using PeakXR.UI.Menu;
 using PeakXR.VR;
 using Photon.Pun;
 using TMPro;
@@ -247,7 +248,7 @@ internal sealed class ItemRoom : MonoBehaviour
         Current.deadline = Time.unscaledTime + LoadTimeout;
         SelfTestProgressGuard.Room = true;
         if (entry == PracticeEntry.InPlace)
-            ClosePause();
+            GamePause.ClosePause();
         SandboxActions.Say("Opening the item room.");
     }
 
@@ -281,7 +282,7 @@ internal sealed class ItemRoom : MonoBehaviour
         phase = Phase.Leaving;
         deadline = Time.unscaledTime + LeaveTimeout;
         SandboxActions.Say("Leaving the item room for the title.");
-        ClosePause();
+        GamePause.ClosePause();
         if (PhotonNetwork.InRoom)
         {
             GameHandler
@@ -294,16 +295,6 @@ internal sealed class ItemRoom : MonoBehaviour
             NetworkingUtilities.EnteringRoom = false;
             SceneManager.LoadScene(MainMenu.SceneName);
         }
-    }
-
-    /// <summary>The game's own close of the pause menu (PauseMenuHandler.cs:59).</summary>
-    private static void ClosePause()
-    {
-        if (!GUIManager.InPauseMenu)
-            return;
-        var handler = FindAnyObjectByType<PauseMenuHandler>();
-        if (handler != null)
-            handler.gameObject.SetActive(false);
     }
 
     private void Awake() => SceneManager.activeSceneChanged += OnScene;

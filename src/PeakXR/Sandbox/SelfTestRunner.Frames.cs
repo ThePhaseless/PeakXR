@@ -48,12 +48,14 @@ internal sealed partial class SelfTestRunner
             );
 
     /// <summary>vr.231: standing still in the level, the p95 frame interval over <see cref="FrameBudgetSeconds"/> against
-    /// the display's budget times <see cref="FrameBudget.SelfTestMargin"/>. Over budget fails, or only reports (PASS with
-    /// the numbers) with <c>-peakxr-perf-lenient</c>; SKIP without a sane refresh rate.</summary>
+    /// the display's budget times <see cref="FrameBudget.SelfTestMargin"/>. Over budget fails, or with
+    /// <c>-peakxr-perf-lenient</c> SKIPs with the miss in the note (never a PASS); SKIP without a sane refresh rate.
+    /// Shots still being encoded are waited out first, so the window holds none.</summary>
     IEnumerator FrameBudgetCheck()
     {
         // Let the previous step's spawns and screenshot settle before measuring.
         yield return Wait(1f);
+        yield return DrainShots(3f);
         FrameClock.Step.Reset();
         yield return Wait(FrameBudgetSeconds);
         var r = FrameClock.Summarize(FrameClock.Step);
@@ -66,8 +68,8 @@ internal sealed partial class SelfTestRunner
                 break;
             // A machine too slow for the headset by itself launches with -peakxr-perf-lenient to keep the numbers.
             case FrameVerdict.Fail when PerfLenient:
-                stepNote = FormattableString.Invariant(
-                    $"over budget, report only ({PerfLenientFlag}): p95 {r.Interval.P95:0.00} ms vs {r.BudgetMs:0.00} ms; {note}; {AdaptiveNote()}"
+                stepSkip = FormattableString.Invariant(
+                    $"MISSED budget, not judged ({PerfLenientFlag}): p95 {r.Interval.P95:0.00} ms vs {r.BudgetMs:0.00} ms; {note}; {AdaptiveNote()}"
                 );
                 break;
             case FrameVerdict.Fail:

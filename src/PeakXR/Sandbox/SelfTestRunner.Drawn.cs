@@ -240,6 +240,85 @@ internal sealed partial class SelfTestRunner
         stepNote = string.IsNullOrEmpty(stepNote) ? note : stepNote + "; " + note;
     }
 
+    /// <summary>
+    /// <see cref="PanelInEyes"/> when <paramref name="element"/> is big, opaque and in the eye's view, so its pixels
+    /// can prove anything: VR, a world-space <paramref name="root"/>, the element active, every enabled graphic under
+    /// it at 95 % alpha or more (one at least), and its corners covering 3 % of the left eye's viewport (twice
+    /// <see cref="DrawnPixels.MinShare"/>'s floor plus noise). The proof hides the whole root canvas, so the note says
+    /// so. Otherwise the step is marked record-only instead of failing on a check its element cannot pass.
+    /// </summary>
+    internal IEnumerator DrawnOrRecordOnly(Canvas root, RectTransform element, string tag)
+    {
+        if (!PixelProvable(root, element))
+        {
+            RecordOnly(
+                $"{(element != null ? element.name : tag)} too small, faded or out of the eye's view for a pixel proof"
+            );
+            yield break;
+        }
+        stepExtras.Add($"pixels prove root canvas '{root.name}'");
+        // PanelInEyes appends its shares to stepNote, which the step's own note would overwrite: keep them aside.
+        var before = stepNote;
+        yield return PanelInEyes(root, tag);
+        if (stepNote != before && stepNote != null)
+        {
+            stepExtras.Add(
+                string.IsNullOrEmpty(before) ? stepNote : stepNote.Substring(before.Length + 2)
+            );
+            stepNote = before;
+        }
+    }
+
+    const float ProvableShare = 0.03f;
+    const float ProvableAlpha = 0.95f;
+
+    static bool PixelProvable(Canvas root, RectTransform element)
+    {
+        var cam = ViewCamera();
+        if (
+            cam == null
+            || root == null
+            || element == null
+            || root.renderMode != RenderMode.WorldSpace
+            || !element.gameObject.activeInHierarchy
+        )
+            return false;
+        int opaque = 0;
+        foreach (var g in element.GetComponentsInChildren<UnityEngine.UI.Graphic>())
+        {
+            if (!g.isActiveAndEnabled)
+                continue;
+            if (g.canvasRenderer.GetInheritedAlpha() * g.color.a < ProvableAlpha)
+                return false;
+            opaque++;
+        }
+        if (opaque == 0)
+            return false;
+        var corners = new Vector3[4];
+        element.GetWorldCorners(corners);
+        var flat = new Vector2[4];
+        for (int i = 0; i < 4; i++)
+        {
+            var v = cam.WorldToViewportPoint(corners[i], Camera.MonoOrStereoscopicEye.Left);
+            if (v.z <= 0f)
+                return false;
+            flat[i] = new Vector2(Mathf.Clamp01(v.x), Mathf.Clamp01(v.y));
+        }
+        return ShoelaceArea(flat) >= ProvableShare;
+    }
+
+    static float ShoelaceArea(Vector2[] p)
+    {
+        float twice = 0f;
+        for (int i = 0; i < p.Length; i++)
+        {
+            var a = p[i];
+            var b = p[(i + 1) % p.Length];
+            twice += a.x * b.y - b.x * a.y;
+        }
+        return Mathf.Abs(twice) * 0.5f;
+    }
+
     /// <summary>Waits until <paramref name="root"/> stops changing. A modal fades in by Lerp (Zorro.UI.Modal/Modal.cs:80)
     /// and its plate is added once the fade lifts the content past 1 % (<see cref="BackplateView.Counts"/>), so reads taken
     /// as it opens hold the panel's own change in the noise (#131). This watches the canvas, never the pixels, so an
@@ -300,6 +379,10 @@ internal sealed partial class SelfTestRunner
         public int Pending;
         public string Problem;
 
+        /// <summary>The head camera and render scale at the read, for the saved image's manifest line.</summary>
+        public string Cam;
+        public float RenderScale;
+
         public EyeImages(int passes)
         {
             Pixels = new byte[passes][];
@@ -334,6 +417,8 @@ internal sealed partial class SelfTestRunner
             }
             RenderPipelineManager.endContextRendering -= hook;
             started = true;
+            into.Cam = ShotWriter.Cam(cam);
+            into.RenderScale = RenderDriver.CurrentScale;
             for (int i = 0; i < into.Pixels.Length; i++)
             {
                 int eye = i;
@@ -389,14 +474,35 @@ internal sealed partial class SelfTestRunner
 
     void SaveEye(EyeImages eyes, string shot, int eye = 0)
     {
-        if (eyes.Pixels[eye] == null)
+        var pixels = eyes.Pixels[eye];
+        if (pixels == null)
             return;
+        if (ShotWriter.TopRowFirst)
+        {
+            // Upright like the JPEG shots; a copy, since the steps compare the read as it came back.
+            pixels = (byte[])pixels.Clone();
+            ShotImage.FlipRows(pixels, eyes.Width, eyes.Height);
+        }
         var png = ImageConversion.EncodeArrayToPNG(
-            eyes.Pixels[eye],
+            pixels,
             GraphicsFormat.R8G8B8A8_UNorm,
             (uint)eyes.Width,
             (uint)eyes.Height
         );
-        File.WriteAllBytes(Path.Combine(shotDir, SelfTestReport.SafeName(shot) + ".png"), png);
+        var file = SelfTestReport.SafeName(shot) + ".png";
+        File.WriteAllBytes(Path.Combine(shotDir, file), png);
+        // Pixel-compared images stay PNG; the manifest still names them with their step.
+        if (EnsureShots())
+        {
+            var (index, step) = ShotStep();
+            shots.AppendLine(
+                index,
+                ShotWriter
+                    .Meta(index, step, shot, eye == 0 ? "eye-L" : "eye-R")
+                    .Num("renderScale", eyes.RenderScale)
+                    .Raw("cam", eyes.Cam)
+                    .Str("file", file)
+            );
+        }
     }
 }

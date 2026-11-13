@@ -248,8 +248,10 @@ internal sealed partial class SelfTestRunner
         float landed = Now - grabPressAt;
         if (!Holding(prefab))
         {
-            stepSkip = F(
-                $"the Apple was not in hand {landed:0.00} s after the grip, past the fist's window"
+            SetupFailed(
+                F(
+                    $"the Apple was not in hand {landed:0.00} s after the grip, past the fist's window"
+                )
             );
             Script(left).Grip = 0f;
             yield break;
@@ -302,7 +304,7 @@ internal sealed partial class SelfTestRunner
         const bool left = false;
         if (!SandboxActions.GiveItem(bandages, left))
         {
-            stepSkip = SandboxActions.LastMessage;
+            SetupFailed(SandboxActions.LastMessage);
             yield break;
         }
         yield return Until(() => Holding(bandages), 5f, "given Bandages not in hand");

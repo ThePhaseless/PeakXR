@@ -411,14 +411,22 @@ internal sealed partial class SelfTestRunner
         // Glyphs, names and the hold ring are drawn by the target prompt: run with it on, as a player has it.
         // ui.spatial is VR-only: flat play never binds it, and every step here skips there (VRStepRuns).
         var prompt = SpatialFeature.Settings?.TargetPrompt;
-        yield return WithOn("vr.121-prompt-glyphs", 25f, PromptGlyphStep(), prompt);
-        yield return WithOn("vr.125-hold-glyph", 40f, HoldGlyphStep(), prompt);
-        yield return WithOn("vr.133-target-names", 25f, TargetNamesStep(false), prompt);
-        yield return WithOn("vr.221-colorblind-names", 25f, TargetNamesStep(true), prompt);
+        yield return WithOn("vr.121-prompt-glyphs", 31f, PromptGlyphStep(), prompt);
+        yield return WithOn("vr.125-hold-glyph", 46f, HoldGlyphStep(), prompt);
+        yield return WithOn("vr.133-target-names", 31f, TargetNamesStep(false), prompt);
+        yield return WithOn("vr.221-colorblind-names", 31f, TargetNamesStep(true), prompt);
         var names = SpatialFeature.Settings?.TargetNames;
-        yield return WithOn("vr.240-text-scale", 25f, TextScaleStep(), prompt, names);
-        yield return WithOn("vr.242-prompt-occlusion", 25f, PromptOcclusionStep(), prompt, names);
+        yield return WithOn("vr.240-text-scale", 31f, TextScaleStep(), prompt, names);
+        yield return WithOn("vr.242-prompt-occlusion", 31f, PromptOcclusionStep(), prompt, names);
         yield return WarpBack();
+    }
+
+    /// <summary>The target prompt's label (PeakXR_TargetPrompt, the name group's parent) proved in the eye's pixels, or
+    /// the step marked record-only when it is too small or faded for that.</summary>
+    IEnumerator PromptDrawn(string tag)
+    {
+        var label = GUIManager.instance.interactName.transform.parent as RectTransform;
+        yield return DrawnOrRecordOnly(RootCanvasOf(label), label, tag);
     }
 
     /// <summary>
@@ -491,6 +499,7 @@ internal sealed partial class SelfTestRunner
         }
         float fill = TargetPrompt.HoldFillShown;
         float progress = Mathf.Clamp01(interaction.constantInteractableProgress);
+        yield return PromptDrawn("vr-125-hold-glyph-eye");
         yield return ShotAt("vr-125-hold-glyph", lug.Center());
         notes.Add($"progress {progress:0.00}, ring filled {fill:0.00}");
         if (progress > 0.05f && (fill <= 0f || Mathf.Abs(fill - progress) > 0.1f))
@@ -570,6 +579,7 @@ internal sealed partial class SelfTestRunner
             );
         if (glow < 0.5f)
             fails.Add("the hovered Apple does not glow (_Interactable 0)");
+        yield return PromptDrawn("vr-121-prompt-glyphs-eye");
         yield return ShotAt("vr-121-prompt-glyphs", world.Center());
 
         // The grab glyph shows only beside the name (PromptGlyph.InPlace): with names on, it must read from the eye.
@@ -675,6 +685,7 @@ internal sealed partial class SelfTestRunner
                 fails.Add("the Apple never became the hovered target");
             else if (!cbShown)
                 fails.Add("no name in colour-blind mode");
+            yield return PromptDrawn("vr-221-colorblind-names-eye");
             yield return ShotAt("vr-221-colorblind-names", world.Center());
             Conclude(fails, notes);
             yield break;
@@ -694,6 +705,7 @@ internal sealed partial class SelfTestRunner
             fails.Add("the Apple at the empty hand does not glow (_Interactable 0)");
         if (named)
             fails.Add("the Apple's name shows with UI.TargetNames off");
+        yield return PromptDrawn("vr-133-target-names-eye");
         yield return ShotAt("vr-133-target-names", world.Center());
         yield return MoveTrack(false, restAt, 0.3f);
         yield return Wait(0.3f);

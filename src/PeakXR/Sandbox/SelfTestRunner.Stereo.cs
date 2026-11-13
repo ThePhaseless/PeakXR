@@ -233,6 +233,8 @@ internal sealed partial class SelfTestRunner
             stepSkip = "Render.PerfLogSeconds is 0";
             yield break;
         }
+        // Shots on their way to disk would sit in the measured window.
+        yield return DrainShots(3f);
         int frames0 = PerfProbe.MeasuredFrames;
         yield return Wait(Mathf.Max(1.5f, RenderFixesFeature.PerfLogSeconds.Value + 0.5f));
         int frames = PerfProbe.MeasuredFrames - frames0;

@@ -1,0 +1,543 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Render;
+using PeakXR.UI.Common;
+using PeakXR.UI.Menu;
+using PeakXR.VR;
+using PeakXR.XR;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// The self-test's screenshots: JPEG through <see cref="ShotWriter"/>, one <c>shots.jsonl</c> line per image
+/// (<c>a-shots.jsonl</c> in the two-client test), so every picture names its step, tag, view and, after the run,
+/// the step's verdict. In VR the first-person picture is the left eye as rendered (render pass 0 at the end of the
+/// headset's context, so aimed shots keep their aim, cropped to the viewport that frame drew); in flat play, while the
+/// head camera draws the window (headset off), or when the eye cannot be read, the screen. Requests served in the
+/// same frame share one capture.
+///
+/// The contract other steps build on:
+/// <list type="bullet">
+/// <item><see cref="ShotNow"/>: first-person, waits up to 0.6 s for a clear view (no fade, no loading room) and
+/// up to 2 s until the frame is taken.</item>
+/// <item><see cref="Witness"/>: the local character from the side and the front, through a camera of its own.</item>
+/// <item><see cref="PeerShot"/>: asks the MP observer to shoot A as it is; returns at once.</item>
+/// <item><see cref="EnqueueShot"/> (harness only): queues a first-person shot of the next frame and returns at
+/// once.</item>
+/// </list>
+/// None of them fails the step, throws or changes the verdict. A capture problem of a blocking call
+/// (<see cref="ShotNow"/>, <see cref="Witness"/>, <see cref="Shot"/>) made in a running step goes to its manifest
+/// line and one step note; one of a capture the step does not wait for (<see cref="EnqueueShot"/>, end shots) goes
+/// to the manifest only. Called between steps, a shot belongs to the last recorded step. Never yield a blocking
+/// shot between the start of a sampled window and its judgment: the step stops sampling while it waits.
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>How long a VR request waits for the headset's context before it shoots the screen instead.</summary>
+    const float EyeShotSeconds = 1f;
+
+    /// <summary>How long an end shot or <see cref="ShotNow"/> waits for a clear view.</summary>
+    const float ClearWait = 0.6f;
+
+    sealed class ShotRequest
+    {
+        public int StepIndex;
+        public string Step;
+        public string Tag;
+        public float Asked;
+        public float ClearUntil;
+        public bool NoteToStep;
+        public bool Taken;
+        public string Fallback;
+        public string Error;
+    }
+
+    readonly List<ShotRequest> shotQueue = new();
+
+    /// <summary>The requests one capture serves (<see cref="ServeBatch"/>).</summary>
+    readonly List<ShotRequest> batch = new();
+    readonly HashSet<string> shotNames = new(StringComparer.Ordinal);
+    ShotWriter shots;
+    WitnessCamera witness;
+    string shotPrefix;
+    int witnessHeadDrawn = -1;
+
+    /// <summary>Creates the writer, pump and eye hook on the first shot, so both scripts get them.</summary>
+    bool EnsureShots()
+    {
+        if (shots != null)
+            return true;
+        if (shotDir == null)
+            return false;
+        bool mp = MpDirectory != null;
+        shotPrefix = mp ? "a-" : "";
+        shots = new ShotWriter(
+            shotDir,
+            mp ? ShotManifest.A : ShotManifest.SinglePlayer,
+            m => Plugin.Log.LogWarning(m)
+        );
+        RenderPipelineManager.endContextRendering += ShotContextEnd;
+        StartCoroutine(ShotPump());
+        return true;
+    }
+
+    void DisposeShots()
+    {
+        RenderPipelineManager.endContextRendering -= ShotContextEnd;
+        RenderPipelineManager.beginCameraRendering -= CountWitnessHead;
+        witness?.Destroy();
+        witness = null;
+        shots?.Destroy();
+        shots = null;
+    }
+
+    /// <summary>The running step's index and id, or the last recorded step's between steps.</summary>
+    (int Index, string Step) ShotStep()
+    {
+        if (report.CurrentId != null)
+            return (report.Steps.Count, report.CurrentId);
+        int last = report.Steps.Count - 1;
+        return (last, last >= 0 ? report.Steps[last].Id : "none");
+    }
+
+    /// <summary>A file name not used yet this run: a second shot with the same tag in one step gets <c>-2</c>.</summary>
+    string ShotFile(int index, string step, string tag, string view)
+    {
+        var file = ShotManifest.ImageName(shotPrefix, index, step, tag, view);
+        for (int n = 2; !shotNames.Add(file); n++)
+            file = ShotManifest.ImageName(shotPrefix, index, step, tag + "-" + n, view);
+        return file;
+    }
+
+    ShotRequest Enqueue(int index, string step, string tag, float clearWait, bool noteToStep)
+    {
+        if (!EnsureShots())
+            return null;
+        var r = new ShotRequest
+        {
+            StepIndex = index,
+            Step = step,
+            Tag = tag,
+            Asked = Now,
+            ClearUntil = Now + clearWait,
+            NoteToStep = noteToStep && report.CurrentId != null,
+        };
+        shots.Enqueued();
+        shotQueue.Add(r);
+        return r;
+    }
+
+    /// <summary>Waits until <paramref name="r"/> is taken (2 s at most) and notes a problem for a blocking call.</summary>
+    IEnumerator Taken(ShotRequest r)
+    {
+        if (r == null)
+            yield break;
+        float end = Now + 2f;
+        while (!r.Taken && Now < end)
+            yield return null;
+        if (!r.Taken)
+            ShotProblem(r.NoteToStep, $"shot {r.Tag} not taken in 2 s");
+        else if (r.Error != null)
+            ShotProblem(r.NoteToStep, $"shot {r.Tag}: {r.Error}");
+    }
+
+    void ShotProblem(bool toStep, string what)
+    {
+        if (toStep && report.CurrentId != null)
+            stepExtras.Add(what);
+    }
+
+    /// <summary>First-person, now: waits up to 0.6 s for a clear view and up to 2 s until the frame is taken.</summary>
+    internal IEnumerator ShotNow(string tag)
+    {
+        var (index, step) = ShotStep();
+        yield return Taken(Enqueue(index, step, tag, ClearWait, noteToStep: true));
+    }
+
+    /// <summary>A first-person shot of the next frame that the caller does not wait for (inside a sampled window);
+    /// its problems go to the manifest only.</summary>
+    internal void EnqueueShot(string tag)
+    {
+        var (index, step) = ShotStep();
+        Enqueue(index, step, tag, 0f, noteToStep: false);
+    }
+
+    /// <summary>The end shot of a step recorded without <see cref="Run"/> (skips, housekeeping failures): no clear
+    /// wait, so a batch of skips does not queue 0.6 s each.</summary>
+    internal void EnqueueEndShot(int stepIndex, string id) =>
+        Enqueue(stepIndex, id, "end", 0f, noteToStep: false);
+
+    /// <summary>A named shot (aimed shots, panels): the next frame, no clear wait; waits until it is taken.</summary>
+    IEnumerator Shot(string name)
+    {
+        var (index, step) = ShotStep();
+        yield return Taken(Enqueue(index, step, name, 0f, noteToStep: true));
+    }
+
+    /// <summary>
+    /// The end of a <see cref="Run"/> step: first-person after up to 0.6 s for a clear view, and in the
+    /// single-player script a witness pair for steps that move the body (<c>vr.</c>, <c>use.</c>, <c>mob.</c>).
+    /// </summary>
+    IEnumerator EndShots(int stepIndex, string id)
+    {
+        yield return Taken(Enqueue(stepIndex, id, "end", ClearWait, noteToStep: false));
+        if (
+            MpDirectory == null
+            && (
+                id.StartsWith("vr.", StringComparison.Ordinal)
+                || id.StartsWith("use.", StringComparison.Ordinal)
+                || id.StartsWith("mob.", StringComparison.Ordinal)
+            )
+            && Character.localCharacter != null
+            && !LoadingScreenHandler.loading
+            && hiddenBody.Count == 0
+        )
+            WitnessPair(stepIndex, id, "end", toStep: false);
+    }
+
+    /// <summary>The local character from the side and the front (<see cref="WitnessCamera"/>).</summary>
+    internal IEnumerator Witness(string tag)
+    {
+        var (index, step) = ShotStep();
+        var c = Character.localCharacter;
+        string problem =
+            c == null ? "no local character"
+            : hiddenBody.Count > 0 ? "body hidden"
+            : null;
+        if (problem != null)
+        {
+            ShotProblem(true, $"witness {tag}: {problem}");
+            if (EnsureShots())
+                foreach (var view in WitnessViews)
+                    shots.AppendError(index, ShotWriter.Meta(index, step, tag, view), problem);
+            yield break;
+        }
+        WitnessPair(index, step, tag, toStep: true);
+    }
+
+    static readonly string[] WitnessViews = { "side", "front" };
+
+    void WitnessPair(int index, string step, string tag, bool toStep)
+    {
+        if (!EnsureShots())
+            return;
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        var head = VRSession.Active && rig != null ? rig.HeadCamera : null;
+        var main = MainCamera.instance != null ? MainCamera.instance.GetComponent<Camera>() : null;
+        // The view being shot: a throw leaves it and the views after it unshot, each with its error line.
+        int v = 0;
+        try
+        {
+            witness ??= new WitnessCamera(head != null ? head : main);
+            witness.Match(head != null ? head : main, main);
+            var forward = head != null ? head.transform.forward : c.data.lookDirection_Flat;
+            RenderPipelineManager.beginCameraRendering += CountWitnessHead;
+            try
+            {
+                for (; v < WitnessViews.Length; v++)
+                {
+                    var meta = ShotWriter.Meta(index, step, tag, WitnessViews[v]);
+                    witness.Place(
+                        c.Center,
+                        forward,
+                        v == 0 ? 90f : 0f,
+                        HelperFunctions.terrainMapMask,
+                        meta
+                    );
+                    AddFrameState(meta);
+                    witnessHeadDrawn = -1;
+                    witness.Camera.Render();
+                    meta.Str("headDrawn", F($"{witnessHeadDrawn}/{OwnHead.Hidden.Count}"));
+                    var error = witness.Send(
+                        shots,
+                        ShotFile(index, step, tag, WitnessViews[v]),
+                        index,
+                        meta
+                    );
+                    if (error != null)
+                        ShotProblem(toStep, $"witness {tag} {WitnessViews[v]}: {error}");
+                }
+            }
+            finally
+            {
+                RenderPipelineManager.beginCameraRendering -= CountWitnessHead;
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            ShotProblem(toStep, $"witness {tag}: {e.Message}");
+            for (; v < WitnessViews.Length; v++)
+                shots.AppendError(
+                    index,
+                    ShotWriter.Meta(index, step, tag, WitnessViews[v]),
+                    e.Message
+                );
+        }
+    }
+
+    /// <summary>Added after OwnHead's handler, so it sees the state OwnHead set for the witness (as vr.247 does).</summary>
+    void CountWitnessHead(ScriptableRenderContext context, Camera cam)
+    {
+        if (witness != null && cam == witness.Camera)
+            witnessHeadDrawn = DrawnHeads();
+    }
+
+    /// <summary>Fade, loading room and render scale at capture time.</summary>
+    static void AddFrameState(JsonLine meta)
+    {
+        if (VRSession.Active && FadeView.Alpha >= 0.01f)
+            meta.Num("faded", FadeView.Alpha);
+        if (LoadingSpace.RoomUp)
+            meta.Bool("loadingRoom", true);
+        meta.Num("renderScale", RenderDriver.CurrentScale);
+    }
+
+    /// <summary>
+    /// Serves VR requests from the headset's own render: the left eye, pass 0, layer 0, all requests ready now from one
+    /// capture. Only a context that drew the eyes: while the head camera draws the window (the flat view with the
+    /// headset off, DesktopMirror.FlatView) it still renders in a context, and the eye target then holds an older
+    /// frame, which during a real headset-off belongs to the runtime.
+    /// </summary>
+    void ShotContextEnd(ScriptableRenderContext context, List<Camera> cameras)
+    {
+        if (shotQueue.Count == 0 || !VRSession.Active)
+            return;
+        var rig = VRRig.Instance;
+        var head = rig != null ? rig.HeadCamera : null;
+        var display = XRRuntimeInfo.Display;
+        if (
+            head == null
+            || display == null
+            || !cameras.Contains(head)
+            // The flat view draws the window: another headset camera here (LoadingCamera) leaves the eye stale.
+            || Rig.DesktopMirror.Flat != null
+            || !Rig.HeadsetContext.Renders(cameras)
+        )
+            return;
+        bool clear = ViewClear;
+        batch.Clear();
+        foreach (var r in shotQueue)
+            if (r.Fallback == null && (clear || Now >= r.ClearUntil))
+                batch.Add(r);
+        if (batch.Count == 0)
+            return;
+        RenderTexture target;
+        // In the try: a throw would escape into URP's endContextRendering and skip the handlers after this one.
+        try
+        {
+            if (display.GetRenderPassCount() == 0)
+            {
+                // No eye will come from this display: ServeScreen shoots the window at once.
+                foreach (var r in batch)
+                    r.Fallback = "no render pass";
+                return;
+            }
+            target = display.GetRenderTextureForRenderPass(0);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            foreach (var r in batch)
+                r.Fallback = "eye target: " + e.Message;
+            return;
+        }
+        if (target == null || target.antiAliasing > 1)
+        {
+            foreach (var r in batch)
+                r.Fallback =
+                    target == null ? "render pass 0 has no texture" : "eye target has MSAA";
+            return;
+        }
+        var region = EyeViewport(target);
+        ServeBatch(
+            "eye",
+            head,
+            null,
+            targets => shots.FromTexture(target, ShotWriter.TopRowFirst, region, targets)
+        );
+    }
+
+    /// <summary>
+    /// The part of the eye target this frame drew: OpenVR's dynamic resolution renders a smaller viewport
+    /// (RenderDriver.UpdateDynamicResolution) and the rest holds older pixels. In the target's own row order, as the
+    /// eye-pixel steps read it (Eyes.cs HoleVerdict). Null, for the whole target, when the eye was not recorded this
+    /// frame (EyeMatrixFeature).
+    /// </summary>
+    static RectInt? EyeViewport(RenderTexture target)
+    {
+        var eye = EyeMatrixFeature.Eyes[0];
+        if (eye.Frame != Time.frameCount || eye.Viewport.width < 1f || eye.Viewport.height < 1f)
+            return null;
+        int x = Mathf.Clamp(Mathf.RoundToInt(eye.Viewport.x), 0, target.width - 1);
+        int y = Mathf.Clamp(Mathf.RoundToInt(eye.Viewport.y), 0, target.height - 1);
+        return new RectInt(
+            x,
+            y,
+            Mathf.Clamp(Mathf.RoundToInt(eye.Viewport.width), 1, target.width - x),
+            Mathf.Clamp(Mathf.RoundToInt(eye.Viewport.height), 1, target.height - y)
+        );
+    }
+
+    /// <summary>
+    /// Takes every request in <see cref="batch"/> and hands them all to one <paramref name="capture"/>, which writes the
+    /// same image under each one's name: a run of skips recorded in one frame reads the frame back once. Each request
+    /// keeps the capture's immediate error for <see cref="Taken"/>; a throw gives each its error line.
+    /// </summary>
+    void ServeBatch(
+        string view,
+        Camera cam,
+        string fallback,
+        Func<List<(string File, int StepIndex, JsonLine Meta)>, string> capture
+    )
+    {
+        foreach (var r in batch)
+        {
+            shotQueue.Remove(r);
+            Take(r);
+        }
+        try
+        {
+            var targets = new List<(string File, int StepIndex, JsonLine Meta)>(batch.Count);
+            foreach (var r in batch)
+            {
+                var meta = ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, view);
+                AddFrameState(meta);
+                meta.Raw("cam", ShotWriter.Cam(cam));
+                if ((r.Fallback ?? fallback) is { } why)
+                    meta.Str("fallback", why);
+                targets.Add((ShotFile(r.StepIndex, r.Step, r.Tag, view), r.StepIndex, meta));
+            }
+            var error = capture(targets);
+            foreach (var r in batch)
+                r.Error = error;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            foreach (var r in batch)
+                Failed(r, view, e.Message);
+        }
+    }
+
+    void Take(ShotRequest r)
+    {
+        r.Taken = true;
+        shots.Dequeued();
+    }
+
+    void Failed(ShotRequest r, string view, string error)
+    {
+        r.Error = error;
+        shots.AppendError(r.StepIndex, ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, view), error);
+    }
+
+    /// <summary>Flat requests, and VR ones the eye could not serve, from the screen at the end of the frame.</summary>
+    IEnumerator ShotPump()
+    {
+        var endOfFrame = new WaitForEndOfFrame();
+        while (shots != null)
+        {
+            if (shotQueue.Count == 0)
+            {
+                yield return null;
+                continue;
+            }
+            yield return endOfFrame;
+            try
+            {
+                ServeScreen();
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // The pump must outlive one bad capture: the script and its end shots depend on it.
+                Plugin.Log.LogWarning($"[selftest] shot pump: {e.Message}");
+            }
+        }
+    }
+
+    void ServeScreen()
+    {
+        var rig = VRRig.Instance;
+        var head = VRSession.Active && rig != null ? rig.HeadCamera : null;
+        // In VR, why no eye will come: then the window is shot at once. The head camera draws the window while the
+        // headset is off (DesktopMirror.Flat) or in the exclusive fallback, and the eye target is stale then.
+        string noEye =
+            !VRSession.Active ? null
+            : head == null ? "no head camera"
+            : Rig.DesktopMirror.Flat != null || !Rig.HeadsetContext.ToHeadset(head)
+                ? "the head camera draws the window"
+            : null;
+        bool eye = VRSession.Active && noEye == null;
+        bool clear = !VRSession.Active || ViewClear;
+        batch.Clear();
+        foreach (var r in shotQueue)
+        {
+            bool late = Now > r.Asked + EyeShotSeconds;
+            if (eye && r.Fallback == null && !late)
+                continue;
+            if (!clear && Now < r.ClearUntil)
+                continue;
+            batch.Add(r);
+        }
+        if (batch.Count == 0)
+            return;
+        var main = MainCamera.instance != null ? MainCamera.instance.GetComponent<Camera>() : null;
+        ServeBatch(
+            "screen",
+            head != null ? head : main,
+            VRSession.Active ? noEye ?? "no head context in 1 s" : null,
+            shots.CaptureScreenNow
+        );
+    }
+
+    /// <summary>Waits up to <paramref name="seconds"/> until no shot is queued, read back or encoded, so a frame-time
+    /// window or the quit does not overlap one.</summary>
+    IEnumerator DrainShots(float seconds)
+    {
+        if (shots != null)
+            yield return shots.Drain(seconds);
+    }
+
+    /// <summary>
+    /// After the drain: a <c>not taken before quit</c> line for each request still queued, then the manifest
+    /// rewritten with every step's verdict and note. Returns the summary line.
+    /// </summary>
+    string FinishShots()
+    {
+        if (shots == null)
+            return "shots: 0 files, 0.0 MB, 0 not written";
+        foreach (var r in shotQueue)
+        {
+            shots.Dequeued();
+            shots.AppendError(
+                r.StepIndex,
+                ShotWriter.Meta(r.StepIndex, r.Step, r.Tag, VRSession.Active ? "eye" : "screen"),
+                "not taken before quit"
+            );
+        }
+        shotQueue.Clear();
+        shots.Rewrite(
+            (index, line) =>
+            {
+                if (index < 0 || index >= report.Steps.Count)
+                    return line;
+                var s = report.Steps[index];
+                var note = s.Note ?? "";
+                return ShotManifest.WithResult(
+                    line,
+                    s.Skipped ? "SKIP"
+                        : s.Passed ? "PASS"
+                        : "FAIL",
+                    note.Length > 300 ? note.Substring(0, 300) : note
+                );
+            }
+        );
+        return F(
+            $"shots: {shots.Written} files, {shots.Bytes / (1024.0 * 1024.0):0.0} MB, {shots.NotWritten} not written"
+        );
+    }
+}

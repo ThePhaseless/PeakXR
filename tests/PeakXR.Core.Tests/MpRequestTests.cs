@@ -98,4 +98,20 @@ public class MpRequestTests
         float late = 100 + MpRunLimit.RunMinutes * 60 - 10;
         Assert.Equal(late + MpRunLimit.IdleMinutes * 60, MpRunLimit.End(100, late));
     }
+
+    [Fact]
+    public void ShotLine_RoundTrips()
+    {
+        var line = MpRequest.ShotLine(9, 12.5, "feed", "food \"at\" mouth", 41);
+        Assert.True(MpRequest.TryRead(line, out int id, out string what, out double t));
+        Assert.Equal(9, id);
+        Assert.Equal(MpRequest.Shot, what);
+        Assert.Equal(12.5, t);
+        Assert.Equal("feed", MpRequest.ReadStep(line));
+        Assert.Equal("food \"at\" mouth", MpRequest.ReadTag(line));
+        Assert.True(MpRequest.TryReadIndex(line, out int index));
+        Assert.Equal(41, index);
+        Assert.False(MpRequest.TryReadIndex(MpRequest.Line(1, MpRequest.Wake, 1), out _));
+        Assert.True(MpRequest.Known(MpRequest.Shot));
+    }
 }

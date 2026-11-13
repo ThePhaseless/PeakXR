@@ -358,7 +358,7 @@ internal sealed partial class SelfTestRunner
         yield return DropHeld();
         if (c.data.currentItem != null)
         {
-            stepSkip = "an item stayed in hand";
+            Fail("leftover: an item stayed in hand after the drop");
             yield break;
         }
         var headT = VRRig.Instance.Head;

@@ -136,11 +136,7 @@ internal sealed partial class SelfTestRunner
         if (stopped)
             fails.Add("VR stopped while the headset was off (the game went flat)");
         notes.Insert(0, (live ? "live: " : "simulated: ") + string.Join(" > ", seen));
-        var all = string.Join("; ", notes);
-        if (fails.Count > 0)
-            Fail(string.Join("; ", fails) + " | " + all);
-        else
-            stepNote = all;
+        Conclude(fails, notes);
     }
 
     static string Worn() =>
@@ -423,11 +419,7 @@ internal sealed partial class SelfTestRunner
         yield return null;
         XRBootstrapDriver.SelfTestPresence = null;
         notes.Insert(0, string.Join(" > ", seen));
-        var all = string.Join("; ", notes);
-        if (fails.Count > 0)
-            Fail(string.Join("; ", fails) + " | " + all);
-        else
-            stepNote = all;
+        Conclude(fails, notes);
     }
 
     /// <summary>
@@ -809,10 +801,6 @@ internal sealed partial class SelfTestRunner
             ClosePause();
         }
         notes.Insert(0, $"{VRSession.Running}, head camera '{cam.name}'");
-        var all = string.Join("; ", notes);
-        if (fails.Count > 0)
-            Fail(string.Join("; ", fails) + " | " + all);
-        else
-            stepNote = all;
+        Conclude(fails, notes);
     }
 }
