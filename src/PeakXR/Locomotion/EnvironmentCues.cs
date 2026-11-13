@@ -11,8 +11,9 @@ namespace PeakXR.Locomotion;
 
 /// <summary>
 /// What the world does to the local body, felt in the hands: a bounce shroom's spring, a lava sting, a balloon tied
-/// or popped, the parachute's tug, the sugar crash and a bridge trembling before it breaks. Local haptics, cue
-/// sounds and rings only; nothing goes over the network, the view never moves.
+/// or popped, the parachute's tug, the sugar crash and a bridge trembling before it breaks. Body cues, so all go to
+/// the off hand (the balloon tie to the hand holding the bunch), both hands only for the bridge giving way. Local
+/// haptics, cue sounds and rings only; nothing goes over the network, the view never moves.
 /// </summary>
 internal static class EnvironmentCues
 {
@@ -30,7 +31,7 @@ internal static class EnvironmentCues
     private static BreakableBridge bridge;
     private static float bridgeTouch = -10f;
 
-    /// <summary>Spring amplitude of the last bounce (self-test).</summary>
+    /// <summary>Felt THUNK amplitude of the last bounce (self-test).</summary>
     internal static float LastBounce { get; private set; }
 
     /// <summary>Counts per cue (self-test).</summary>
@@ -66,8 +67,8 @@ internal static class EnvironmentCues
     private static bool Local(Character c) => VRSession.Active && c != null && c.IsLocal;
 
     /// <summary>Per frame from <see cref="LocomotionDriver"/>: the bridge tremor (BM-D10). Breaking counts down
-    /// 2.5-7.5 s (:186-189), then the bridge shakes for <c>fallTime</c> (:195) and falls (:250): a danger cue at
-    /// the feet that grows from the countdown into the shake, while the body is still on it.</summary>
+    /// 2.5-7.5 s (:186-189), then the bridge shakes for <c>fallTime</c> (:195) and falls (:250): an ALARM on the off
+    /// hand, ring at the feet, that grows from the countdown into the shake, while the body is still on it.</summary>
     public static void Tick(Character c)
     {
         if (bridge == null || c == null || !Affordance.Enabled)
@@ -88,15 +89,14 @@ internal static class EnvironmentCues
             return;
         float u = bridge.isShaking ? 0.8f : 0.35f;
         var feet = c.data.isGrounded ? c.data.groundPos : c.Center;
-        Affordance.Danger(true, feet, u);
-        Affordance.Danger(false, feet, u);
+        Affordance.Danger(VRInput.OffHandLeft, feet, u);
     }
 
     /// <summary>
     /// CollisionModifier.Collide(Character, ContactPoint, Collision, Bodypart) (CollisionModifier.cs:69), run for
     /// every body-part contact (CharacterMovement.OnCollision, :944-952): the prefix applies the bounce's own gate
     /// (:72, :92: effects on, not held from the last hit, knockback, contact side, 0.2 s since the last bounce,
-    /// standing when it must be) and, when it bounces, a spring on both hands scaled by the game's bounce multiplier
+    /// standing when it must be) and, when it bounces, a THUNK on the off hand scaled by the game's bounce multiplier
     /// (:94-103), so a long drop onto a shroom springs harder. Collide, not the small bounce-event method it ends
     /// with: run 40's pad bounced but that patch never ran (most likely inlined).
     /// </summary>
@@ -161,12 +161,13 @@ internal static class EnvironmentCues
                 bounce = 1f;
             LastBounce = BodyCues.BounceAmplitude(bounce, max);
             Bounces++;
-            BodyFeedback.FeelBoth(CueFeel.Contact, LastBounce, 0.05f + 0.1f * LastBounce);
+            BodyFeedback.FeelOff(CueFeel.Contact, HapticVocabulary.Thunk(LastBounce));
         }
     }
 
     /// <summary>Lava.HitPlayer(Character) (Lava.cs:105, private): the once-a-second burn while touching lava,
-    /// always the local character (DoEffects, :89-97). A sharp sting on both hands and the danger ring.</summary>
+    /// always the local character (DoEffects, :89-97). One ALARM lub-dub on the off hand (played without ui.affordance
+    /// too) and the danger note.</summary>
     [HarmonyPatch]
     internal static class LavaSting
     {
@@ -178,13 +179,13 @@ internal static class EnvironmentCues
             if (!Local(item))
                 return;
             Stings++;
-            BodyFeedback.FeelBoth(CueFeel.Danger, 0.9f, 0.06f);
+            Affordance.Alarm(VRInput.OffHandLeft);
             Affordance.Play(CueSound.Danger, item.Center);
         }
     }
 
     /// <summary>CharacterBalloons.TieNewBalloon(int) (CharacterBalloons.cs:99), run by the item's user
-    /// (Action_Balloon.cs:11-17): a light lift tick on the hand holding the bunch.</summary>
+    /// (Action_Balloon.cs:11-17): a TICK on the hand holding the bunch.</summary>
     [HarmonyPatch]
     internal static class BalloonTie
     {
@@ -198,12 +199,12 @@ internal static class EnvironmentCues
         private static void Postfix(CharacterBalloons __instance)
         {
             if (Local(balloonOwner(__instance)))
-                BodyFeedback.Feel(LocalHold.ItemInLeftHand, CueFeel.Contact, 0.2f, 0.03f);
+                BodyFeedback.Feel(LocalHold.ItemInLeftHand, CueFeel.Contact, HapticVocabulary.Tick);
         }
     }
 
     /// <summary>CharacterBalloons.RemoveBalloon(TiedBalloon) (CharacterBalloons.cs:108), on every client when a tied
-    /// balloon goes (TiedBalloon.OnDestroy, TiedBalloon.cs:97): a pop snap on both hands for the local body.</summary>
+    /// balloon goes (TiedBalloon.OnDestroy, TiedBalloon.cs:97): a TICK on the off hand for the local body.</summary>
     [HarmonyPatch]
     internal static class BalloonPop
     {
@@ -219,12 +220,12 @@ internal static class EnvironmentCues
             if (!Local(balloonOwner(__instance)))
                 return;
             Pops++;
-            BodyFeedback.FeelBoth(CueFeel.Contact, 0.6f, 0.02f);
+            BodyFeedback.FeelOff(CueFeel.Contact, HapticVocabulary.Tick);
         }
     }
 
     /// <summary>CharacterBalloons.SetParachute(bool) (CharacterBalloons.cs:117): the auto-open after 1.5 s of
-    /// falling (Character.cs:1122-1127) gives a strong tug on both hands, like the harness catching.</summary>
+    /// falling (Character.cs:1122-1127) gives a RUMBLE tug on the off hand, like the harness catching.</summary>
     [HarmonyPatch]
     internal static class ParachuteTug
     {
@@ -243,12 +244,13 @@ internal static class EnvironmentCues
             if (!shouldOpen || __state || !Local(balloonOwner(__instance)))
                 return;
             Tugs++;
-            BodyFeedback.FeelBoth(CueFeel.Contact, 0.8f, 0.15f);
+            BodyFeedback.FeelOff(CueFeel.Contact, HapticVocabulary.Rumble(0.4f, 0.15f));
         }
     }
 
     /// <summary>GUIManager.EndSugarRush() (GUIManager.cs:976), called only for the local character when infinite
-    /// stamina ends (Affliction_InfiniteStamina.cs:55-66) and drowsiness follows: the crash, a soft falling cue.</summary>
+    /// stamina ends (Affliction_InfiniteStamina.cs:55-66) and drowsiness follows: the crash, the soft falling note at
+    /// the off hand once (Cancel has no pulse).</summary>
     [HarmonyPatch]
     internal static class SugarCrash
     {
@@ -260,8 +262,7 @@ internal static class EnvironmentCues
             if (!Affordance.Enabled)
                 return;
             Crashes++;
-            Affordance.Cancel(true);
-            Affordance.Cancel(false);
+            Affordance.Cancel(VRInput.OffHandLeft);
         }
     }
 
@@ -284,7 +285,7 @@ internal static class EnvironmentCues
     }
 
     /// <summary>BreakableBridge.Fall_Rpc() (BreakableBridge.cs:250, [PunRPC] on every client): the planks go; a
-    /// hard jolt if the local body was on it.</summary>
+    /// RUMBLE jolt in both hands, a whole-body impact, if the local body was on it.</summary>
     [HarmonyPatch]
     internal static class BridgeFall
     {
@@ -294,7 +295,10 @@ internal static class EnvironmentCues
         private static void Postfix(BreakableBridge __instance)
         {
             if (__instance == bridge && Time.time - bridgeTouch < 1f)
-                BodyFeedback.FeelBoth(CueFeel.Contact, 1f, 0.12f);
+                BodyFeedback.FeelBoth(
+                    CueFeel.Contact,
+                    HapticVocabulary.Rumble(HapticVocabulary.Ceiling, 0.12f)
+                );
         }
     }
 }

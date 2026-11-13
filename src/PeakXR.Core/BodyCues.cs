@@ -9,10 +9,14 @@ namespace PeakXR.Core;
 /// </summary>
 public static class BodyCues
 {
-    /// <summary>The softest landing thump: any landing the game counts (half a second in the air) is felt.</summary>
+    /// <summary>Felt amplitude of the softest landing that is felt (just over <see cref="LandingSoft"/>).</summary>
     public const float LandingMin = 0.2f;
 
-    /// <summary>Impact speeds (m/s) the thump ramps over: a hop lands near the bottom, a fall that hurts at the top.</summary>
+    /// <summary>Felt amplitude of a landing at <see cref="LandingHard"/> or faster: the ceiling.</summary>
+    public const float LandingMax = HapticVocabulary.Ceiling;
+
+    /// <summary>Impact speeds (m/s) the thump ramps over: at or under the soft one (a hop) nothing is felt, a fall
+    /// that hurts lands at the top.</summary>
     public const float LandingSoft = 3f;
     public const float LandingHard = 12f;
 
@@ -25,24 +29,31 @@ public static class BodyCues
     /// <summary>Seconds after the damage time that the danger cue reaches full urgency.</summary>
     public const float FallFull = 1f;
 
-    /// <summary>The softest bounce-shroom spring.</summary>
+    /// <summary>Felt THUNK of the softest bounce-shroom spring.</summary>
     public const float BounceMin = 0.25f;
 
-    /// <summary>Strongest steady pressure (wind, tornado pull), at the gameplay pulse scale: felt 0.3 at the default
-    /// slider. It is a continuous rumble that yields to every other pulse, so it cannot drown a cue; a zone's nominal
-    /// wind (strength 0.5) is felt 0.15.</summary>
-    public const float PressureMax = 0.6f;
+    /// <summary>Felt THUNK of the strongest spring: the ceiling.</summary>
+    public const float BounceMax = HapticVocabulary.Ceiling;
 
-    /// <summary>Spring amplitude for the game's bounce multiplier <paramref name="bounce"/> (1 up to
-    /// <paramref name="maxBounce"/>, CollisionModifier.cs:94-110).</summary>
-    public static float BounceAmplitude(float bounce, float maxBounce)
+    /// <summary>Strongest steady pressure (wind, tornado pull), felt at the default slider. It is a continuous
+    /// rumble that yields to every other pulse, so it cannot drown a cue. It plays only while <see cref="WindGate"/>
+    /// is open, so a zone's nominal wind (strength 0.5, 0.15 here) is not felt and a full push runs 0.18-0.3.</summary>
+    public const float PressureMax = 0.3f;
+
+    /// <summary>The game's bounce multiplier <paramref name="bounce"/> (1 up to <paramref name="maxBounce"/>,
+    /// CollisionModifier.cs:94-110) as a fraction 0..1; a full spring when there is no range, 0 for NaN.</summary>
+    public static float BounceT(float bounce, float maxBounce)
     {
         float t = maxBounce > 1f ? (bounce - 1f) / (maxBounce - 1f) : 1f;
-        t = float.IsNaN(t) ? 0f : MathF.Max(0f, MathF.Min(1f, t));
-        return BounceMin + (1f - BounceMin) * t;
+        return float.IsNaN(t) ? 0f : MathF.Max(0f, MathF.Min(1f, t));
     }
 
-    /// <summary>Pressure amplitude for a push of <paramref name="strength"/> (0..1). Crouched, the game pulls a
+    /// <summary>Felt THUNK amplitude of a spring: <see cref="BounceMin"/> to <see cref="BounceMax"/> by
+    /// <see cref="BounceT"/>.</summary>
+    public static float BounceAmplitude(float bounce, float maxBounce) =>
+        BounceMin + (BounceMax - BounceMin) * BounceT(bounce, maxBounce);
+
+    /// <summary>Felt pressure amplitude for a push of <paramref name="strength"/> (0..1). Crouched, the game pulls a
     /// quarter as hard (Tornado.cs:296-300), and the hands feel it drop: the brace works.</summary>
     public static float PullAmplitude(float strength, bool crouched = false)
     {
@@ -59,14 +70,25 @@ public static class BodyCues
         return MathF.Min(1f, 1f - MathF.Max(0f, secondsLeft) / window);
     }
 
-    /// <summary>Thump amplitude (0..1) for a landing at <paramref name="downSpeed"/> m/s.</summary>
-    public static float LandingAmplitude(float downSpeed)
-    {
-        if (!(downSpeed > LandingSoft))
-            return LandingMin;
-        float t = MathF.Min(1f, (downSpeed - LandingSoft) / (LandingHard - LandingSoft));
-        return LandingMin + (1f - LandingMin) * t;
-    }
+    /// <summary>Felt RUMBLE amplitude for a landing at <paramref name="downSpeed"/> m/s: 0 at or under
+    /// <see cref="LandingSoft"/>, then <see cref="LandingMin"/> rising to <see cref="LandingMax"/>.</summary>
+    public static float LandingAmplitude(float downSpeed) =>
+        downSpeed > LandingSoft ? LandingMin + (LandingMax - LandingMin) * LandingT(downSpeed) : 0f;
+
+    /// <summary>Length (s) of the landing RUMBLE: 60 ms for a soft one up to 140 ms for a hard one.</summary>
+    public static float LandingSeconds(float downSpeed) => 0.06f + 0.08f * LandingT(downSpeed);
+
+    /// <summary>Which hands feel a landing: none at or under <see cref="LandingSoft"/>, both when it took fall damage
+    /// (a rare whole-body impact), else the off hand, the body channel.</summary>
+    public static BodyHands LandingHands(float downSpeed, bool hurt) =>
+        !(downSpeed > LandingSoft) ? BodyHands.None
+        : hurt ? BodyHands.Both
+        : BodyHands.Off;
+
+    static float LandingT(float downSpeed) =>
+        downSpeed > LandingSoft
+            ? MathF.Min(1f, (downSpeed - LandingSoft) / (LandingHard - LandingSoft))
+            : 0f;
 
     /// <summary>
     /// Fall danger urgency (0..1) for the game's fall time (CharacterMovement.FallTime), quiet until
@@ -81,14 +103,17 @@ public static class BodyCues
 
     /// <summary>
     /// Per-hand gains for something felt from <paramref name="towardSource"/> (flat x/z, any length): the hand on
-    /// that side gets 1, the other down to <see cref="FarSide"/>; ahead, behind or unknown gives both 1.
+    /// that side gets 1, the other down to <paramref name="farSide"/>; ahead, behind or unknown gives both 1.
     /// </summary>
     /// <param name="headRight">The head's right axis, flat x/z, unit length.</param>
+    /// <param name="farSide">Gain on the far hand for a push straight from the side: <see cref="FarSide"/> for a
+    /// hit, 0 for wind (the lee hand feels nothing).</param>
     public static void SideGains(
         Vector2 towardSource,
         Vector2 headRight,
         out float left,
-        out float right
+        out float right,
+        float farSide = FarSide
     )
     {
         left = right = 1f;
@@ -97,10 +122,38 @@ public static class BodyCues
             return;
         float side = Vector2.Dot(towardSource / len, headRight);
         if (side > 0f)
-            left = 1f - side * (1f - FarSide);
+            left = 1f - side * (1f - farSide);
         else
-            right = 1f + side * (1f - FarSide);
+            right = 1f + side * (1f - farSide);
     }
+}
+
+/// <summary>
+/// Wind is felt only above a zone's nominal push: opens when the push (pull amplitude ÷
+/// <see cref="BodyCues.PressureMax"/>, 0..1) passes <see cref="Open"/>, closes below <see cref="Close"/>. An ordinary
+/// breeze is not news; a gust that can push you off is.
+/// </summary>
+public sealed class WindGate
+{
+    public const float Open = 0.6f;
+    public const float Close = 0.45f;
+
+    bool _open;
+
+    /// <returns>Whether the rumble plays this frame.</returns>
+    public bool Update(float push)
+    {
+        _open = _open ? push >= Close : push > Open;
+        return _open;
+    }
+}
+
+/// <summary>Which hands a body cue goes to: none, the off hand (the body channel) or both (a whole-body impact).</summary>
+public enum BodyHands
+{
+    None,
+    Off,
+    Both,
 }
 
 /// <summary>
@@ -133,7 +186,7 @@ public sealed class StaminaOutCue
     }
 }
 
-/// <summary>One heartbeat pulse: the first ("lub", <see cref="Beat"/>) or the softer echo ("dub").</summary>
+/// <summary>One heartbeat pulse: the first ("lub", <see cref="Beat"/>) or its echo ("dub").</summary>
 public readonly struct BeatPulse
 {
     public readonly bool Beat;
@@ -151,16 +204,17 @@ public readonly struct BeatPulse
 /// <summary>
 /// The body breathing hard: while stamina is being spent, a lub-dub heartbeat below <see cref="Start"/> of the bar,
 /// faster and stronger as it empties. A heavy load (the Weight status) slows and deepens it, and is felt from the
-/// first step. Quiet at rest.
+/// first step. Quiet at rest. Felt amplitudes, all above the floor; the dub matches the lub and comes at ALARM's
+/// spacing (<see cref="AlarmTrain.DubDelay"/>).
 /// </summary>
 public sealed class Heartbeat
 {
     public float Start = 0.6f;
     public float SlowPeriod = 1.1f;
     public float FastPeriod = 0.45f;
-    public float Soft = 0.12f;
-    public float Hard = 0.3f;
-    public float DubDelay = 0.16f;
+    public float Soft = 0.15f;
+    public float Hard = 0.25f;
+    public float DubDelay = AlarmTrain.DubDelay;
 
     float _toBeat;
     float _toDub = -1f;
@@ -192,10 +246,13 @@ public sealed class Heartbeat
         if (_toBeat > 0f)
             return false;
         float effort = MathF.Max(0f, MathF.Min(1f, (Start - stamina) / Start));
-        float amplitude = MathF.Min(1f, Soft + (Hard - Soft) * effort + 0.25f * w);
+        float amplitude = MathF.Min(
+            HapticVocabulary.Ceiling,
+            Soft + (Hard - Soft) * effort + 0.1f * w
+        );
         _toBeat = (SlowPeriod + (FastPeriod - SlowPeriod) * effort) * (1f + w);
         _toDub = DubDelay;
-        _dubAmplitude = amplitude * 0.6f;
+        _dubAmplitude = amplitude;
         pulse = new BeatPulse(true, amplitude, 0.05f + 0.04f * w);
         return true;
     }

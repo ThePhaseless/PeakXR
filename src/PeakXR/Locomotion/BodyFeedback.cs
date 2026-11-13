@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Core;
@@ -13,52 +11,20 @@ namespace PeakXR.Locomotion;
 
 /// <summary>
 /// What the body feels in VR where flat play shows a reticle or a bar out of view: the stamina limit on sprint and
-/// jump (the wrist bar is on the arm, not in sight), the jump taking off or refused, the landing thump, fall danger
-/// building before the game's fall damage, crouch latching, footing back after a ragdoll, a slope too steep to
-/// stand and the build-up to passing out. Local only, through ui.affordance; nothing goes over the network.
+/// jump (the wrist bar is on the arm, not in sight), a refused jump, an air jump or pal boost, the landing, fall danger
+/// building before the game's fall damage, footing back after a ragdoll, a slope too steep to stand and the build-up to
+/// passing out. Body cues go to the off hand (<see cref="FeelOff"/>), the body channel, so the dominant hand stays
+/// the action channel; both hands (<see cref="FeelBoth"/>) only for a rare whole-body impact. Local only, through
+/// ui.affordance; nothing goes over the network.
 /// </summary>
 internal static class BodyFeedback
 {
-    /// <summary>Take-off tick: light, both hands, like the push of the feet.</summary>
-    private const float TakeOffAmplitude = 0.35f;
-
-    /// <summary>A pal jump's boost (CharacterMovement.cs:625) is the strong version.</summary>
-    private const float BoostAmplitude = 0.75f;
-
-    private const float CrouchAmplitude = 0.15f;
-    private const float FootingAmplitude = 0.3f;
-
     private static readonly StaminaOutCue StaminaOut = new();
     private static readonly FootingCue Footing = new();
     private static readonly Heartbeat Beat = new();
-    private static readonly RateMeter ColdRate = new();
-    private static readonly RateMeter HotRate = new();
-    private static readonly RateMeter HazardRate = new();
-
-    /// <summary>Running totals of the Hot, Cold and other status environmental sources apply to the local character,
-    /// as passed to the game's AddStatus, before its caps (<see cref="ExposureAdd"/>).</summary>
-    private static float heatTotal,
-        coldTotal,
-        hazardTotal;
-
-    /// <summary>Inside an environmental source's game call (<see cref="ExposureSource"/>), or the night cold
-    /// (<see cref="NightCold"/>, Cold only).</summary>
-    private static int inSource;
-    private static bool inNight;
-
-    /// <summary>Self-test calls inside <see cref="SelfTestExposure"/>, and whether only those are felt
-    /// (<see cref="SelfTestIsolate"/>).</summary>
-    private static int inSelfTest;
-    private static bool selfTestOnly;
-
-    /// <summary>Felt strength (default slider) of the heat or cold rumble at full strength.</summary>
-    private const float StatusFelt = 0.35f;
 
     /// <summary>Head this close (m) to rock: the wall is felt before the view would fade (RigDriver).</summary>
     private const float WallNear = 0.3f;
-
-    /// <summary>A further approach this much closer (m) ticks again.</summary>
-    private const float WallStep = 0.03f;
 
     /// <summary>Seconds of the low-gravity end countdown (Affliction_LowGravity.cs:44 warns 1.5 s early).</summary>
     private const float FloatEndWarning = 1.5f;
@@ -74,8 +40,6 @@ internal static class BodyFeedback
     private static AccessTools.FieldRef<CharacterMovement, Character> owner;
     private static AccessTools.FieldRef<CharacterMovement, float> fallDamageTime;
 
-    private static Character tracked;
-    private static bool wasCrouching;
     private static readonly SlideCue Slide = new();
 
     /// <summary>Seconds a hand's own refusal keeps priority over a body refusal (its ring is still up).</summary>
@@ -83,17 +47,23 @@ internal static class BodyFeedback
     private static int jumps;
     private static float lastPassOut;
     private static int refusedFrame = -10;
-    private static float wallNearest = float.PositiveInfinity;
+    private static bool wallArmed = true;
     private static float lastBeatAt = -1f;
 
     /// <summary>Jumps the local body took off (self-test).</summary>
     internal static int TakeOffs => jumps;
 
-    /// <summary>Thump amplitude of the last landing (self-test).</summary>
+    /// <summary>Felt amplitude of the last landing's RUMBLE, 0 when it was too soft to feel (self-test).</summary>
     internal static float LastLanding { get; private set; }
 
-    /// <summary>Landings felt (self-test).</summary>
+    /// <summary>Which hands the last landing went to (self-test).</summary>
+    internal static BodyHands LastLandingHands { get; private set; }
+
+    /// <summary>Landings after half a second airborne, felt or not (self-test).</summary>
     internal static int Landings { get; private set; }
+
+    /// <summary>Near-wall ticks sent, one per approach (self-test).</summary>
+    internal static int WallTicks { get; private set; }
 
     /// <summary>Heartbeats felt (lub only) and the gap before the last one (self-test).</summary>
     internal static int Beats { get; private set; }
@@ -125,49 +95,57 @@ internal static class BodyFeedback
     private static Vector3 Feet(Character c) =>
         c.data.isGrounded ? c.data.groundPos : c.Center + Vector3.down * 0.9f;
 
-    /// <summary>A non-refusal feel at a chosen strength, recorded like ui.affordance's own.</summary>
-    internal static void Feel(bool left, CueFeel feel, float amplitude, float seconds)
+    /// <summary>A non-refusal feel (a <see cref="HapticVocabulary"/> pulse, felt units), recorded like
+    /// ui.affordance's own.</summary>
+    internal static void Feel(
+        bool left,
+        CueFeel feel,
+        HapticPulse felt,
+        HapticPriority priority = HapticPriority.Cue
+    )
     {
         if (!Affordance.Enabled)
             return;
-        bool delivered = Haptics.Pulse(
+        bool delivered = Haptics.Play(left, felt, priority);
+        CueLog.Capture.Feel(
             left,
-            amplitude,
-            seconds,
-            feel == CueFeel.Danger ? HapticPriority.Alert : HapticPriority.Cue
+            feel,
+            felt.Amplitude,
+            delivered,
+            Haptics.Muted,
+            Time.unscaledTime
         );
-        CueLog.Capture.Feel(left, feel, amplitude, delivered, Haptics.Muted, Time.unscaledTime);
     }
 
-    internal static void FeelBoth(CueFeel feel, float amplitude, float seconds)
+    /// <summary>A body cue on the off hand, the body channel.</summary>
+    internal static void FeelOff(
+        CueFeel feel,
+        HapticPulse felt,
+        HapticPriority priority = HapticPriority.Cue
+    ) => Feel(VRInput.OffHandLeft, feel, felt, priority);
+
+    /// <summary>Both hands: only for a rare whole-body impact (a landing that hurt, a bridge giving way).</summary>
+    internal static void FeelBoth(
+        CueFeel feel,
+        HapticPulse felt,
+        HapticPriority priority = HapticPriority.Cue
+    )
     {
-        Feel(true, feel, amplitude, seconds);
-        Feel(false, feel, amplitude, seconds);
+        Feel(true, feel, felt, priority);
+        Feel(false, feel, felt, priority);
     }
 
     /// <summary>Per frame from <see cref="LocomotionDriver"/>: the polled cues.</summary>
     public static void Tick(Character c)
     {
         if (!Affordance.Enabled || c == null || c.data.dead)
-        {
-            tracked = null;
             return;
-        }
         var d = c.data;
-        if (c != tracked)
-        {
-            tracked = c;
-            wasCrouching = d.isCrouching;
-        }
-
-        // A6: the crouch latching or letting go, so a half-crouched or seated player knows it flipped.
-        if (d.isCrouching != wasCrouching)
-            FeelBoth(CueFeel.Contact, CrouchAmplitude, 0.03f);
-        wasCrouching = d.isCrouching;
+        bool off = VRInput.OffHandLeft;
 
         // F1: control back after a ragdoll.
         if (Footing.Update(d.currentRagdollControll) && d.fullyConscious)
-            FeelBoth(CueFeel.Contact, FootingAmplitude, 0.06f);
+            FeelOff(CueFeel.Contact, HapticVocabulary.Tick);
 
         if (d.fullyPassedOut || d.passedOut)
         {
@@ -181,8 +159,8 @@ internal static class BodyFeedback
             BodyBeat(c);
         NearWall(c);
 
-        // G9: low gravity about to end (Affliction_LowGravity.cs:42-46 warns 1.5 s early): progress ticks fill
-        // toward the moment gravity returns. Polled, not patched: nothing to miss if the warning call is inlined.
+        // G9: low gravity about to end (Affliction_LowGravity.cs:42-46 warns 1.5 s early): a RAMP on the off hand
+        // fills toward the moment gravity returns. Polled, not patched: nothing to miss if the warning call is inlined.
         if (
             !stopped
             && c.refs.afflictions.HasAfflictionType(
@@ -194,9 +172,11 @@ internal static class BodyFeedback
             float left = low.totalTime - low.timeElapsed;
             if (left > 0f && left < FloatEndWarning)
             {
-                float u = BodyCues.CountdownUrgency(left, FloatEndWarning);
-                Affordance.Progress(true, u, hold: false);
-                Affordance.Progress(false, u, hold: false);
+                Affordance.Progress(
+                    off,
+                    BodyCues.CountdownUrgency(left, FloatEndWarning),
+                    hold: false
+                );
             }
         }
 
@@ -216,20 +196,14 @@ internal static class BodyFeedback
         bool rising = d.passOutValue > lastPassOut;
         lastPassOut = d.passOutValue;
         if (rising && d.passOutValue > 0.02f)
-        {
-            Affordance.Danger(true, c.Center, d.passOutValue);
-            Affordance.Danger(false, c.Center, d.passOutValue);
-        }
+            Affordance.Danger(off, c.Center, d.passOutValue);
 
         // A11: falling long enough to get hurt (CharacterMovement.cs:825-875): danger builds before the damage.
         if (!stopped && !d.isGrounded && !d.isClimbingAnything && c.refs.movement != null)
         {
             float u = BodyCues.FallUrgency(c.refs.movement.FallTime(), FallDamageTime(c));
             if (u > 0f)
-            {
-                Affordance.Danger(true, feet, u);
-                Affordance.Danger(false, feet, u);
-            }
+                Affordance.Danger(off, feet, u);
         }
 
         // A12: ground steeper than the game's max angle resets sinceFallSlide (CharacterMovement.cs:901-914), but
@@ -274,57 +248,41 @@ internal static class BodyFeedback
     }
 
     /// <summary>
-    /// B1/B5: the body breathing. A lub-dub heartbeat while stamina is spent off the wall (climbing has its own),
-    /// faster as the bar empties, slower and heavier under the Weight status; fine shivers while Cold rises.
-    /// Plain haptics on both hands, not a refusal.
+    /// B1: the body breathing. A lub-dub heartbeat on the off hand while stamina is spent off the wall (climbing has
+    /// its own), faster as the bar empties, slower and heavier under the Weight status. Ambient, so HapticDetail
+    /// Essential drops it (it is also folded there, <see cref="BodyGestures.HeartbeatOn"/>). Not a refusal.
     /// </summary>
     private static void BodyBeat(Character c)
     {
         var d = c.data;
-        var a = c.refs.afflictions;
-        float dt = Time.deltaTime;
         bool exerting =
             BodyGestures.HeartbeatOn
             && d.sinceUseStamina < 0.5f
             && !d.isClimbingAnything
             && !c.infiniteStam;
         float max = Mathf.Max(c.GetMaxStamina(), 0.05f);
-        float weight = a.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Weight);
-        if (Beat.Update(exerting, d.currentStamina / max, weight, dt, out var pulse))
+        float weight = c.refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Weight);
+        if (!Beat.Update(exerting, d.currentStamina / max, weight, Time.deltaTime, out var pulse))
+            return;
+        Haptics.Play(
+            VRInput.OffHandLeft,
+            new HapticPulse(0f, pulse.Amplitude, pulse.Seconds),
+            HapticPriority.Ambient
+        );
+        if (pulse.Beat)
         {
-            Haptics.Pulse(true, pulse.Amplitude, pulse.Seconds, HapticPriority.Ambient);
-            Haptics.Pulse(false, pulse.Amplitude, pulse.Seconds, HapticPriority.Ambient);
-            if (pulse.Beat)
-            {
-                float now = Time.unscaledTime;
-                LastBeatPeriod = lastBeatAt > 0f ? now - lastBeatAt : 0f;
-                lastBeatAt = now;
-                Beats++;
-            }
-        }
-        // Heat, cold and hazard rumbles follow how much the environment applies to the body per second, as the
-        // sources pass it to AddStatus (ExposureSource, NightCold): felt while the source acts, even with the status
-        // full; nothing when the source itself holds off (a parasol or sunscreen in the sun, shelter from wind chill,
-        // outside the zone).
-        Status(EnvSource.Cold, ColdRate, coldTotal, BodyGestures.ShiverOn, dt);
-        Status(EnvSource.Heat, HotRate, heatTotal, BodyGestures.HeatOn, dt);
-        Status(EnvSource.Hazard, HazardRate, hazardTotal, BodyGestures.HazardOn, dt);
-    }
-
-    private static void Status(EnvSource source, RateMeter meter, float value, bool on, float dt)
-    {
-        float level = StatusFelt * EnvironmentFeel.StatusStrength(meter.Update(value, dt));
-        if (on && level > 0f)
-        {
-            EnvironmentRumble.Feed(source, true, level);
-            EnvironmentRumble.Feed(source, false, level);
+            float now = Time.unscaledTime;
+            LastBeatPeriod = lastBeatAt > 0f ? now - lastBeatAt : 0f;
+            lastBeatAt = now;
+            Beats++;
         }
     }
 
     /// <summary>
     /// A2: the real head coming within <see cref="WallNear"/> of rock, before RigDriver's fade would black the view:
-    /// a soft contact tick on the hand on that side (both for ahead or behind), again for each further approach.
-    /// Only the hands react; the view never moves. Quiet while climbing, where the head is at the rock on purpose.
+    /// one TICK per approach, on the hand on that side, or the off hand for rock ahead or behind. It re-arms only once
+    /// the head has left the zone. Only the hands react; the view never moves. Quiet while climbing, where the head is
+    /// at the rock on purpose.
     /// </summary>
     private static void NearWall(Character c)
     {
@@ -336,16 +294,18 @@ internal static class BodyFeedback
             || c.data.currentClimbHandle != null
         )
         {
-            wallNearest = float.PositiveInfinity;
+            wallArmed = true;
             return;
         }
         var eye = head.position;
         var mask = HelperFunctions.terrainMapMask;
         if (!Physics.CheckSphere(eye, WallNear, mask, QueryTriggerInteraction.Ignore))
         {
-            wallNearest = float.PositiveInfinity;
+            wallArmed = true;
             return;
         }
+        if (!wallArmed)
+            return;
         var yaw = Quaternion.Euler(0f, head.eulerAngles.y, 0f);
         float best = float.PositiveInfinity;
         int side = 0;
@@ -367,135 +327,19 @@ internal static class BodyFeedback
                 side = i;
             }
         }
-        if (float.IsPositiveInfinity(best) || best > wallNearest - WallStep)
-        {
-            if (float.IsPositiveInfinity(best))
-                wallNearest = float.PositiveInfinity;
+        // Rock only above or below the head (a deep stoop to the ground) is no wall: stay armed.
+        if (float.IsPositiveInfinity(best))
             return;
-        }
-        wallNearest = best;
-        float amplitude = Mathf.Lerp(0.08f, 0.3f, 1f - best / WallNear);
-        if (side != 3)
-            Feel(false, CueFeel.Contact, amplitude, 0.03f);
-        if (side != 2)
-            Feel(true, CueFeel.Contact, amplitude, 0.03f);
-    }
-
-    /// <summary>
-    /// The game's environmental sources, each applying a status over time through AddStatus while it acts on the body:
-    /// HotSun.Update (HotSun.cs:24; AddSunHeat at :45, which a parasol, glider or sunscreen blocks before AddStatus,
-    /// CharacterAfflictions.cs:677-682), Lava.Heat (Lava.cs:52, :63), Fog.MakePlayerCold (Fog.cs:89, :100),
-    /// FogSphere.SetSharderVars (FogSphere.cs:87, :113), WindChillZone.ApplyStatus (WindChillZone.cs:200, :207, scaled
-    /// by its shelter-aware windPlayerFactor), StatusEmitter.Update (StatusEmitter.cs:73, :129: spore clouds and other
-    /// zones) and GlobalStatusEffects.Update (GlobalStatusEffects.cs:23, :29). A target missing in a game version is
-    /// left out alone, so one renamed source cannot take player.locomotion down.
-    /// </summary>
-    [HarmonyPatch]
-    internal static class ExposureSource
-    {
-        private static IEnumerable<MethodBase> TargetMethods()
+        wallArmed = false;
+        WallTicks++;
+        bool left = side switch
         {
-            var targets = new (Type type, string name)[]
-            {
-                (typeof(HotSun), "Update"),
-                (typeof(Lava), "Heat"),
-                (typeof(Fog), "MakePlayerCold"),
-                (typeof(FogSphere), "SetSharderVars"),
-                (typeof(WindChillZone), "ApplyStatus"),
-                (typeof(StatusEmitter), "Update"),
-                (typeof(GlobalStatusEffects), "Update"),
-            };
-            foreach (var (type, name) in targets)
-            {
-                var m = AccessTools.Method(type, name);
-                if (m != null)
-                    yield return m;
-                else
-                    Plugin.Log.LogWarning(
-                        $"[player.locomotion] exposure source {type.Name}.{name} not found; not felt"
-                    );
-            }
-        }
-
-        private static void Prefix() => inSource++;
-
-        private static Exception Finalizer(Exception __exception)
-        {
-            inSource--;
-            return __exception;
-        }
+            2 => false,
+            3 => true,
+            _ => VRInput.OffHandLeft,
+        };
+        Feel(left, CueFeel.Contact, HapticVocabulary.Tick);
     }
-
-    /// <summary>CharacterAfflictions.UpdateNormalStatuses (CharacterAfflictions.cs:495): the night cold at :511. The
-    /// same call adds Hunger (:515), so only its Cold counts.</summary>
-    [HarmonyPatch]
-    internal static class NightCold
-    {
-        private static MethodBase TargetMethod() =>
-            GameMember.Method(typeof(CharacterAfflictions), "UpdateNormalStatuses");
-
-        private static void Prefix() => inNight = true;
-
-        private static Exception Finalizer(Exception __exception)
-        {
-            inNight = false;
-            return __exception;
-        }
-    }
-
-    /// <summary>
-    /// CharacterAfflictions.AddStatus (CharacterAfflictions.cs:712): inside an environmental source, the amount it
-    /// applies to the local character goes into the heat, cold or hazard total, before any of AddStatus's own limits
-    /// (the status cap, milk, a locked status).
-    /// </summary>
-    [HarmonyPatch]
-    internal static class ExposureAdd
-    {
-        private static MethodBase TargetMethod() =>
-            GameMember.Method(
-                typeof(CharacterAfflictions),
-                nameof(CharacterAfflictions.AddStatus),
-                [
-                    typeof(CharacterAfflictions.STATUSTYPE),
-                    typeof(float),
-                    typeof(bool),
-                    typeof(bool),
-                    typeof(bool),
-                    typeof(bool),
-                    typeof(bool),
-                ]
-            );
-
-        private static void Prefix(
-            CharacterAfflictions __instance,
-            CharacterAfflictions.STATUSTYPE statusType,
-            float amount
-        )
-        {
-            if ((inSource <= 0 && !inNight) || !(amount > 0f) || (selfTestOnly && inSelfTest <= 0))
-                return;
-            var c = __instance.character;
-            if (c == null || !c.IsLocal)
-                return;
-            if (statusType == CharacterAfflictions.STATUSTYPE.Cold)
-                coldTotal += amount;
-            else if (inSource > 0 && statusType == CharacterAfflictions.STATUSTYPE.Hot)
-                heatTotal += amount;
-            else if (inSource > 0)
-                hazardTotal += amount;
-        }
-    }
-
-    /// <summary>Self-test only: counts the AddStatus calls inside as an environmental source.</summary>
-    internal static void SelfTestExposure(bool on)
-    {
-        inSource += on ? 1 : -1;
-        inSelfTest += on ? 1 : -1;
-    }
-
-    /// <summary>Self-test only: while on, the level's own sources (fog, wind chill, night cold) are not felt, so a
-    /// step reads the rumble of its scripted source alone.</summary>
-    internal static void SelfTestIsolate(bool on) => selfTestOnly = on;
 
     /// <summary>
     /// CharacterMovement.SetMovementState (CharacterMovement.cs:231, private): sets <c>isSprinting</c> and clears it
@@ -569,7 +413,8 @@ internal static class BodyFeedback
     }
 
     /// <summary>CharacterMovement.JumpRpc(bool) (CharacterMovement.cs:620, [PunRPC], runs at once on the sender):
-    /// the local body takes off; a pal jump boost is the strong tick.</summary>
+    /// the local body takes off. A plain jump is not felt (the player pressed it); an air jump is a THUNK on the off
+    /// hand. A pal jump boost is felt in SocialHands.UpdatePalJump, behind its own settings.</summary>
     [HarmonyPatch]
     internal static class TakeOff
     {
@@ -581,29 +426,24 @@ internal static class BodyFeedback
             __state =
                 Mine(__instance, out var c) && c.data.jumpsRemaining <= 0 && c.data.extraJumps > 0;
 
-        private static void Postfix(CharacterMovement __instance, bool isPalJump, bool __state)
+        private static void Postfix(CharacterMovement __instance, bool __state)
         {
             if (!Mine(__instance, out _))
                 return;
             jumps++;
-            if (__state)
-            {
-                // A9: an air jump is a double tick, so a spent charge is felt apart from a jump.
-                AirJumps++;
-                FeelBoth(CueFeel.Contact, BoostAmplitude, 0.03f);
-                PeakXR.UI.Affordances.Affordance.Play(
-                    CueSound.WouldWork,
-                    __instance.transform.position,
-                    0.6f
-                );
+            if (!__state)
                 return;
-            }
-            FeelBoth(CueFeel.Contact, isPalJump ? BoostAmplitude : TakeOffAmplitude, 0.04f);
+            // A9: a spent amulet charge is felt, so it reads apart from a plain jump.
+            AirJumps++;
+            FeelOff(CueFeel.Contact, HapticVocabulary.Thunk());
+            Affordance.Play(CueSound.WouldWork, __instance.transform.position, 0.6f);
         }
     }
 
-    /// <summary>CharacterMovement.Land (CharacterMovement.cs:812, private): after half a second in the air, a thump
-    /// on both hands scaled by the impact speed (the same velocity fall damage reads, :848).</summary>
+    /// <summary>CharacterMovement.Land (CharacterMovement.cs:812, private): after half a second in the air, a RUMBLE
+    /// scaled by the impact speed (the same velocity fall damage reads, :856-859), nothing for a soft one. The off hand
+    /// feels it, both hands when the landing hurt: CheckFallDamage (:826-851) needs FallTime past fallDamageTime and
+    /// MaxVelDmg (:854-858) at 0.025 or more (about 10.9 m/s down).</summary>
     [HarmonyPatch]
     internal static class Landing
     {
@@ -616,9 +456,20 @@ internal static class BodyFeedback
                 return;
             var d = c.data;
             float speed = Mathf.Max(-d.avarageLastFrameVelocity.y, -d.avarageVelocity.y);
-            LastLanding = BodyCues.LandingAmplitude(speed);
+            // The game's own injury test: min(max(FallFactor, 0.05), MaxVelDmg) >= 0.025 reduces to MaxVelDmg's.
+            bool hurt =
+                __instance.FallTime() > FallDamageTime(c)
+                && Mathf.Pow(Mathf.InverseLerp(10f, 20f, -d.avarageLastFrameVelocity.y), 1.5f)
+                    >= 0.025f;
             Landings++;
-            FeelBoth(CueFeel.Contact, LastLanding, 0.06f + 0.08f * LastLanding);
+            LastLandingHands = BodyCues.LandingHands(speed, hurt);
+            LastLanding =
+                LastLandingHands == BodyHands.None ? 0f : BodyCues.LandingAmplitude(speed);
+            var rumble = HapticVocabulary.Rumble(LastLanding, BodyCues.LandingSeconds(speed));
+            if (LastLandingHands == BodyHands.Both)
+                FeelBoth(CueFeel.Contact, rumble);
+            else if (LastLandingHands == BodyHands.Off)
+                FeelOff(CueFeel.Contact, rumble);
         }
     }
 }

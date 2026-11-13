@@ -5,7 +5,7 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// The environment as one continuous rumble in the hands: fire by distance to its flames, wind by the force the game
-/// pushes with, heat and cold by how fast the game raises those statuses. Each source is a level from 0 to 1 that
+/// pushes with. Each source is a level from 0 to 1 that
 /// moves smoothly, given its own texture by <see cref="SmoothNoise"/>, and the sources add up with <see cref="Mix"/>
 /// without passing full strength. Pure math for the environment rumble in interact.
 /// </summary>
@@ -21,10 +21,6 @@ public static class EnvironmentFeel
 
     /// <summary>Metres inside the flame's surface where the rumble is full: just under the flame texture.</summary>
     public const float FullInset = 0.05f;
-
-    /// <summary>A status rise this fast (status per second) gives half strength. The desert sun adds 0.1/s
-    /// (HotSun.cs:8-10) and reads 0.77; a fog sphere's 0.0105/s cold (FogSphere.cs:108) reads 0.26.</summary>
-    public const float StatusHalfRate = 0.03f;
 
     /// <summary>
     /// Rumble of a hand at <paramref name="point"/> by a flame filling the ellipsoid <paramref name="centre"/> ±
@@ -47,11 +43,6 @@ public static class EnvironmentFeel
         float dist = d.Length();
         return dist - dist / k;
     }
-
-    /// <summary>Strength (0 to 1) of a status rising at <paramref name="ratePerSecond"/>: half at
-    /// <see cref="StatusHalfRate"/>, nearing 1 for fast rises, 0 for none.</summary>
-    public static float StatusStrength(float ratePerSecond) =>
-        ratePerSecond > 0f ? ratePerSecond / (ratePerSecond + StatusHalfRate) : 0f;
 
     /// <summary>
     /// <paramref name="level"/> given a texture: it wanders between (1 - <paramref name="depth"/>) and 1 of the
@@ -146,46 +137,5 @@ public static class SmoothNoise
             h ^= h >> 15;
             return (h & 0xFFFFFFu) / 16777215f;
         }
-    }
-}
-
-/// <summary>
-/// How fast a value rises, per second, read from its per-frame samples. Rises go into a leaky bucket (time constant
-/// <see cref="Tau"/>), whose level reads as a rate; a second smoothing makes that rate continuous. So a status the game
-/// adds in steps (the desert sun: +0.05 every 0.5 s) reads as an even rate with no jumps, and falls read as none.
-/// </summary>
-public sealed class RateMeter
-{
-    public float Tau = 0.8f;
-
-    float last;
-    bool started;
-    float bucket;
-    float rate;
-
-    /// <returns>The smoothed rise rate (per second), never negative.</returns>
-    public float Update(float value, float dt)
-    {
-        if (!started)
-        {
-            started = true;
-            last = value;
-            return 0f;
-        }
-        float rise = value - last;
-        last = value;
-        if (!(dt > 0f))
-        {
-            // Stopped time (a solo pause): nothing is felt, and the reading restarts from rest.
-            bucket = 0f;
-            rate = 0f;
-            return 0f;
-        }
-        float keep = MathF.Exp(-dt / Tau);
-        bucket = bucket * keep + (rise > 0f ? rise : 0f);
-        // A steady rise r fills the bucket to r * dt / (1 - keep), so this reads r exactly.
-        float raw = bucket * (1f - keep) / dt;
-        rate += (raw - rate) * (1f - keep);
-        return rate;
     }
 }
