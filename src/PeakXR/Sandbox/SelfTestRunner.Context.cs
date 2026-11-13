@@ -328,12 +328,7 @@ internal sealed partial class SelfTestRunner
                 )
                     break;
                 warpedForProp = true;
-                c.photonView.RPC(
-                    "WarpPlayerRPC",
-                    RpcTarget.All,
-                    ground.point + Vector3.up * 0.1f,
-                    false
-                );
+                SandboxActions.Warp(c, ground.point + Vector3.up * 0.1f);
                 yield return Wait(0.5f);
                 yield return WaitFor(() => !c.warping, 3f);
                 yield return Wait(1f);
@@ -720,7 +715,7 @@ internal sealed partial class SelfTestRunner
                 nextWarp = Now + 2f;
                 var t = tornado.transform.position;
                 var stand = StandUnder(t + Flat(c.Center - t) * 3f + Vector3.up * 3f);
-                c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, stand, false);
+                SandboxActions.Warp(c, stand);
             }
             caught = TornadoCaughtRef(tornado).Contains(c);
             // Only from the capture on: the test's own warps beside the tornado can pulse the vignette too.

@@ -835,7 +835,7 @@ internal sealed partial class SelfTestRunner
     /// vr.15: at the nearest steep terrain face (rays on <c>HelperFunctions.terrainMapMask</c>, HelperFunctions.cs:27),
     /// a gripping hand on the surface starts the game's wall climb (<c>CharacterData.isClimbing</c>, CharacterData.cs:119),
     /// pulling it down lifts the body, and letting go ends the climb. Warps there with <c>Character.WarpPlayerRPC</c>
-    /// (Character.cs:1824) and back to spawn after. Skips when no such face is within 40 m of the spawn or a ring of points around it.
+    /// (Character.cs:1867) and back to spawn after. Skips when no such face is within 40 m of the spawn or a ring of points around it.
     /// </summary>
     IEnumerator ClimbStep()
     {
@@ -847,7 +847,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var normal = Flat(wall.normal);
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, stand, false);
+        SandboxActions.Warp(c, stand);
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         yield return Wait(1.5f);

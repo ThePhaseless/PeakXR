@@ -627,6 +627,22 @@ public static partial class SandboxActions
         return true;
     }
 
+    /// <summary>The game's warp, <c>Character.WarpPlayerRPC</c> (Character.cs:1867), as its segment jump sends it. Since
+    /// 3.1.0 every client refuses it unless the master client sent it (:1869-1872); the sandbox and self-test run
+    /// offline, where this client is the master. Elsewhere it logs and returns false instead of a silent refusal.</summary>
+    internal static bool Warp(Character c, Vector3 to, bool poof = false)
+    {
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            Plugin.Log.LogWarning(
+                "[sandbox] warp skipped: only the master client may send WarpPlayerRPC (PEAK 3.1.0)"
+            );
+            return false;
+        }
+        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, to, poof);
+        return true;
+    }
+
     public static bool JumpToSegment(Segment segment)
     {
         if (!Guard())

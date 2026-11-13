@@ -365,7 +365,7 @@ internal sealed partial class SelfTestRunner
             RenderPipelineManager.beginCameraRendering -= check;
             SelfTestInputPatch.SprintUntil = 0f;
         }
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, home, false);
+        SandboxActions.Warp(c, home);
         yield return WaitFor(() => !c.warping, 3f);
 
         var fails = new List<string>();
@@ -408,7 +408,7 @@ internal sealed partial class SelfTestRunner
             climbNote = "climb skipped: no wall or no climb start";
             yield break;
         }
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, CentreOver(c, stand), false);
+        SandboxActions.Warp(c, CentreOver(c, stand));
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         yield return Wait(1f);

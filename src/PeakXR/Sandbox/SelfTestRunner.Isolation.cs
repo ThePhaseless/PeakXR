@@ -760,7 +760,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, hit.point + Vector3.up * 0.5f, false);
+        SandboxActions.Warp(c, hit.point + Vector3.up * 0.5f);
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         Note(
