@@ -27,7 +27,6 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>A friend already in the feed zone stays in it out to this (m): a squeeze meant to be outside the zone
     /// must be past this, not only past <see cref="FeedRadius"/>.</summary>
     internal const float FeedExitRadius = 0.3f;
-    private const float GraspPulseInterval = 0.3f;
 
     /// <summary>How far (m) the hand pulls away from a gripped thorn before the game's removal hold starts.</summary>
     private const float PluckPull = 0.08f;
@@ -38,18 +37,7 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>How near (m) an open hand must be to a helpable friend's hand for the "grab here" ring.</summary>
     private const float GlowRadius = 0.45f;
 
-    /// <summary>Carried sway: one light tick per <see cref="SwayPeriod"/> s, alternating hands, while moving.</summary>
-    private const float SwayPeriod = 0.6f;
-    private const float SwayMinSpeed = 0.5f;
-    private const float SwayStrength = 0.15f;
-
-    /// <summary>Progress-ramp strength of the pal-jump pressure (a friend underfoot or on your back).</summary>
-    private const float PalPressure = 0.3f;
-
     private readonly SocialKind[] kinds = new SocialKind[2];
-    private Vector3 lastCenter;
-    private float swayAt;
-    private bool swayLeft;
     private bool palBoosted;
     private readonly IInteractible[] targets = new IInteractible[2];
     private readonly Character[] characters = new Character[2];
@@ -60,7 +48,10 @@ internal sealed class SocialHands : IGripExtension
 
     private Character feedCandidate;
     private bool wasSticky;
-    private float lastGraspPulse = -10f;
+
+    /// <summary>The game calls Grasp every physics step while a hold lasts: one thump per hold, re-armed after 0.5 s
+    /// without one.</summary>
+    private readonly OnsetGate graspOnset = new(0.5f);
     private readonly float[] carryAlone = new float[2];
     private readonly float[] pluckFrom = new float[2];
     private readonly bool[] plucking = new bool[2];
@@ -549,7 +540,6 @@ internal sealed class SocialHands : IGripExtension
         UpdateReachLook(c, 1, inputActive);
         UpdateGlow(c, cfg);
         UpdateReachOut(c, cfg, dt, inputActive);
-        UpdateCarried(c, cfg, dt);
         UpdatePalJump(c, cfg);
     }
 
@@ -933,7 +923,7 @@ internal sealed class SocialHands : IGripExtension
             // With hints off the tick is the only sign the reach is armed.
             if (tickDue[h])
             {
-                Haptics.Pulse(left, 0.2f, 0.02f);
+                Haptics.Play(left, HapticVocabulary.Tick);
                 tickDue[h] = false;
             }
             return;
@@ -1057,63 +1047,34 @@ internal sealed class SocialHands : IGripExtension
     }
 
     /// <summary>
-    /// Carried by a friend (CharacterData.carrier, CharacterCarrying.cs:76) or a condor (carrierCondor,
-    /// Condor.cs:300): a slow, light sway felt in the hands, left then right, while the carrier moves. Never camera
-    /// motion: the view stays the game's spectate takeover.
-    /// </summary>
-    private void UpdateCarried(Character c, SocialConfig cfg, float dt)
-    {
-        var d = c.data;
-        bool carried = d.carrier != null || d.carrierCondor != null;
-        var center = c.Center;
-        float speed = dt > 0f ? (center - lastCenter).magnitude / dt : 0f;
-        lastCenter = center;
-        if (!cfg.CarriedSway || !carried || speed < SwayMinSpeed)
-        {
-            swayAt = 0f;
-            return;
-        }
-        swayAt += dt;
-        if (swayAt < SwayPeriod)
-            return;
-        swayAt = 0f;
-        swayLeft = !swayLeft;
-        Affordance.Progress(swayLeft, SwayStrength);
-    }
-
-    /// <summary>
-    /// Pal jump (CharacterMovement.StandOnPlayer :992-1022, CheckForPalJump :1024-1034): standing on a crouched friend,
-    /// or a friend standing on you, is a light pressure ramp in both hands; the boost itself (JumpRpc with
-    /// isPalJump, :626-635, sincePalJump reset) is a thump in both hands and a rising note.
+    /// Pal jump: the boost (JumpRpc with isPalJump, CharacterMovement.cs:626-635, sincePalJump reset) is one thump on
+    /// the off hand, the body channel, and a rising note. Standing on a friend plays nothing: it is not news. The
+    /// thump is folded into <c>Interaction.HapticDetail</c> Full; the note follows <c>Social.PalJumpFeel</c> alone.
     /// </summary>
     private void UpdatePalJump(Character c, SocialConfig cfg)
     {
         if (!cfg.PalJumpFeel)
             return;
-        var d = c.data;
-        bool boosted = d.sincePalJump < 0.2f;
+        bool boosted = c.data.sincePalJump < 0.2f;
         if (boosted && !palBoosted)
         {
-            Affordance.Contact(true);
-            Affordance.Contact(false);
+            if (Haptics.Detailed)
+            {
+                bool off = VRInput.OffHandLeft;
+                var thunk = HapticVocabulary.Thunk();
+                bool sent = Haptics.Play(off, thunk);
+                CueLog.Capture.Feel(
+                    off,
+                    CueFeel.Contact,
+                    thunk.Amplitude,
+                    sent,
+                    Haptics.Muted,
+                    Time.unscaledTime
+                );
+            }
             Affordance.Play(CueSound.WouldWork, c.Center);
         }
         palBoosted = boosted;
-        bool pressed = d.lastStoodOnPlayer != null && d.sinceStandOnPlayer < 0.3f;
-        var all = Character.AllCharacters;
-        for (int i = 0; !pressed && i < all.Count; i++)
-        {
-            var ch = all[i];
-            pressed =
-                ch != null
-                && ch != c
-                && ch.data.lastStoodOnPlayer == c
-                && ch.data.sinceStandOnPlayer < 0.3f;
-        }
-        if (!pressed)
-            return;
-        Affordance.Progress(true, PalPressure);
-        Affordance.Progress(false, PalPressure);
     }
 
     /// <summary>The game's hold on a hand-chosen constant interactible (Interaction.cs:119-138) fills: ramp on that hand.</summary>
@@ -1185,13 +1146,16 @@ internal sealed class SocialHands : IGripExtension
         input.interactIsPressed = vanillaInteract || deliberate;
         input.interactWasPressed = vanillaInteractPressed || (deliberate && !givingUp);
         givingUp = deliberate;
+        // The arming and give-up ramps are a body countdown: on the off hand only.
+        if (deliberate)
+            Affordance.Progress(VRInput.OffHandLeft, Mathf.Clamp01(c.data.deathTimer));
+        else if (chord && !giveUp.NeedsOpen)
+            Affordance.Progress(VRInput.OffHandLeft, giveUp.Arming);
         for (int h = 0; h < 2; h++)
         {
             bool down = VRInput.Hand(h == 0).Grip > 0.6f;
-            if (deliberate)
-                Affordance.Progress(h == 0, Mathf.Clamp01(c.data.deathTimer));
             // Fists closed before passing out: the ring would sit at 0, so say once why the chord does not count.
-            else if (chord && giveUp.NeedsOpen)
+            if (!deliberate && chord && giveUp.NeedsOpen)
             {
                 if (!toldOpen)
                     Affordance.DenyWithText(
@@ -1201,9 +1165,7 @@ internal sealed class SocialHands : IGripExtension
                         "Open your hands first"
                     );
             }
-            else if (chord)
-                Affordance.Progress(h == 0, giveUp.Arming);
-            else if (down && !gripDown[h])
+            else if (!deliberate && !chord && down && !gripDown[h])
                 Affordance.DenyAtHand(h == 0, DenyReason.NeedsTwoHands);
             gripDown[h] = down;
         }
@@ -1734,8 +1696,8 @@ internal sealed class SocialHands : IGripExtension
         return best;
     }
 
-    /// <summary>Webs and fly traps (CharacterMovement.cs:657): each shake stroke is one jump press, felt as a tick on
-    /// both hands that gets lighter as the web or trap lets go.</summary>
+    /// <summary>Webs and fly traps (CharacterMovement.cs:657): each shake stroke is one jump press, felt as a ramp tick
+    /// on the off hand (a body cue) that gets lighter as the web or trap lets go.</summary>
     private void UpdateStruggle(Character c, CharacterInput input, SocialConfig cfg, float dt)
     {
         var a = c.refs.afflictions;
@@ -1758,8 +1720,7 @@ internal sealed class SocialHands : IGripExtension
             a.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Web)
                 + a.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.FlyTrap)
         );
-        Affordance.Progress(true, hold);
-        Affordance.Progress(false, hold);
+        Affordance.Progress(VRInput.OffHandLeft, hold);
     }
 
     /// <summary>A sticky item glued to the hand (CharacterData.cs:99) cannot be put away: say so once.</summary>
@@ -1767,11 +1728,13 @@ internal sealed class SocialHands : IGripExtension
     {
         bool sticky = c.data.currentStickyItem != null;
         if (sticky && !wasSticky)
-            Haptics.Pulse(LocalHold.ItemInLeftHand, 0.7f, 0.2f);
+            Haptics.Play(LocalHold.ItemInLeftHand, HapticVocabulary.Rumble(0.35f, 0.2f));
         wasSticky = sticky;
     }
 
-    /// <summary>GUIManager.Grasp: the local reach caught a friend, or a ledge's helping hand caught us.</summary>
+    /// <summary>GUIManager.Grasp (every physics step while a hold lasts, CharacterGrabbing.cs:247-288): the local reach
+    /// caught a friend, or a ledge's helping hand caught us. One thump per hold (<see cref="graspOnset"/>), on the
+    /// reaching hand, or the off hand when we are the one pulled. Folded into <c>Interaction.HapticDetail</c> Full.</summary>
     public void OnGrasp()
     {
         for (int h = 0; h < 2; h++)
@@ -1779,24 +1742,15 @@ internal sealed class SocialHands : IGripExtension
             if (kinds[h] == SocialKind.Reach)
                 grasped[h] = true;
         }
-        if (!VRSession.Active || !SocialConfig.Instance.GraspHaptics)
+        // Fed every call, so a hold that started with the cue off is not felt later as a new one.
+        bool onset = graspOnset.Hit(Time.time);
+        if (!onset || !VRSession.Active || !SocialConfig.Instance.GraspHaptics || !Haptics.Detailed)
             return;
-        if (Time.time - lastGraspPulse < GraspPulseInterval)
-            return;
-        lastGraspPulse = Time.time;
-        bool any = false;
-        for (int h = 0; h < 2; h++)
-        {
-            if (kinds[h] == SocialKind.Reach)
-            {
-                Haptics.Pulse(h == 0, 0.6f, 0.08f);
-                any = true;
-            }
-        }
-        if (!any)
-        {
-            Haptics.Pulse(true, 0.4f, 0.06f);
-            Haptics.Pulse(false, 0.4f, 0.06f);
-        }
+        bool left = HandPick.One(
+            kinds[0] == SocialKind.Reach,
+            kinds[1] == SocialKind.Reach,
+            VRInput.OffHandLeft
+        );
+        Haptics.Play(left, HapticVocabulary.Thunk());
     }
 }
