@@ -14,8 +14,8 @@ using UnityEngine;
 namespace MpObserver;
 
 /// <summary>
-/// Client B of the two-client multiplayer test: a vanilla PEAK peer that hosts a lobby through the title menu and
-/// records what it sees of the PeakXR player. It sends nothing a vanilla player could not: it clicks the game's own
+/// Client B of the two-client multiplayer test: a vanilla PEAK peer that hosts a lobby through the title menu (or,
+/// with <c>-mprole a-host</c>, joins the lobby A hosts) and records what it sees of the PeakXR player. It sends nothing a vanilla player could not: it clicks the game's own
 /// menu and turns its own camera, and on the VR side's request (<see cref="MpRequest"/>) uses only the game's own
 /// methods on its own character: <c>Character.PassOut</c> (Starve, then the RPCA_PassOut RPC), AddStatus Injury or Web,
 /// ClearAllStatus, the RPCA_ReviveAtPosition and WarpPlayerRPC RPCs on its own view, and its own crouch input (the
@@ -67,8 +67,13 @@ public sealed class ObserverPlugin : BaseUnityPlugin
         Harmony.CreateAndPatchAll(typeof(InputHold), MyPluginInfo.PLUGIN_GUID);
         var go = new GameObject("MpObserver") { hideFlags = HideFlags.HideAndDontSave };
         DontDestroyOnLoad(go);
-        go.AddComponent<Observer>().Dir = dir;
-        Log.LogInfo($"observing, files in {dir}");
+        var observer = go.AddComponent<Observer>();
+        observer.Dir = dir;
+        // -mprole a-host: A hosts and B joins A's lobby (docs/testing.md, Launch); without it B hosts as before.
+        observer.AHosts = MpRole.AHosts(args);
+        Log.LogInfo(
+            $"observing, files in {dir}; {(observer.AHosts ? "A hosts, B joins" : "B hosts")}"
+        );
     }
 }
 

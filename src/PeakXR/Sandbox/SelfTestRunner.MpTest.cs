@@ -7,6 +7,7 @@ using System.Text;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Diagnostics;
+using PeakXR.Framework;
 using PeakXR.Locomotion;
 using PeakXR.Rig;
 using PeakXR.Social;
@@ -22,7 +23,7 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// The <c>-peakxr-mptest</c> script (client A of the two-client test, docs/testing.md). It joins the lobby a vanilla
-/// peer hosts, then plays a VR sequence with the scripted hands: walk, emote, ping, board, open a suitcase, grab,
+/// peer hosts (or hosts one for that peer under <c>-mprole a-host</c>, <see cref="MpHost"/>), then plays a VR sequence with the scripted hands: walk, emote, ping, board, open a suitcase, grab,
 /// drop, pick up, throw, eat, holster and draw, climb, two-hand hold, feed the host, then the social steps (a refused
 /// feed and reach, help-up, kick, carry, the host's pack, an item stashed into it, pal jump, a far campfire, spectating). Every step ends with
 /// a line in <c>a-checkpoints.jsonl</c>, which the observer answers with its own snapshot under the same name. A
@@ -50,6 +51,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Set by <see cref="MpTestFeature"/>; non-null switches this runner to the mp script.</summary>
     internal static string MpDirectory;
+
+    /// <summary>Set by <see cref="MpTestFeature"/> from <c>-mprole a-host</c> (<see cref="MpRole"/>): A hosts and B
+    /// joins. False keeps today's roles, B hosting.</summary>
+    internal static bool MpAHosts;
 
     readonly Dictionary<string, string> cpExtra = new(StringComparer.Ordinal);
     string cpPath;
@@ -87,11 +92,14 @@ internal sealed partial class SelfTestRunner
                 File.WriteAllText(marker, "");
                 foreach (var old in Directory.GetFiles(MpDirectory, "a-*"))
                     File.Delete(old);
+                // A hosts: the last run's lobby.json is A's own (B ignores one older than its start anyway).
+                if (MpAHosts)
+                    File.Delete(Path.Combine(MpDirectory, "lobby.json"));
             }
             else
                 Plugin.Log.LogWarning(
                     UserPath.Redact(
-                        $"[mptest] not deleting old a-* files in {MpDirectory}: the test did not make that folder; use an empty one"
+                        $"[mptest] not deleting old a-* files{(MpAHosts ? " or lobby.json" : "")} in {MpDirectory}: the test did not make that folder; use an empty one"
                     )
                 );
             File.WriteAllText(logPath, Header() + "\n");
@@ -135,7 +143,11 @@ internal sealed partial class SelfTestRunner
         if (VRSession.Active)
             BeginHands();
 
-        yield return MpStep("join", 300f, false, MpJoin());
+        // Under a-host the step hosts instead; it keeps the join's name and fields, which mp-check reads.
+        if (MpAHosts)
+            yield return MpStep("join", 420f, false, MpHost());
+        else
+            yield return MpStep("join", 300f, false, MpJoin());
         if (!MpReady || Host() == null)
         {
             MpFinish("not in the host's room");
@@ -144,7 +156,15 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("walk-to-host", 60f, true, WalkTo(HostCenter, 1.5f, true));
         yield return MpStep("emote", 20f, true, EmoteStep());
         // A host-owned scene button refused for this non-host (WP5 body, SelfTestRunner.World.cs); SKIP when none.
-        yield return MpStep("scene-button", 60f, true, MpSceneButton());
+        // Under a-host A owns every scene button, so nothing refuses it: SKIP with that reason.
+        yield return MpStep(
+            "scene-button",
+            60f,
+            true,
+            MpAHosts
+                ? MpSkip("A hosts: every scene button is A's own, so none refuses it")
+                : MpSceneButton()
+        );
         yield return MpStep("board", 400f, false, Board());
         if (!MpReady || Singleton<MapHandler>.Instance == null)
         {
@@ -157,6 +177,8 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("ping", 15f, true, PingStep());
         yield return MpStep("ping-seen", 20f, true, PingSeen());
         yield return MpStep("vr.306-glance-peer", 40f, true, MpGlancePeer());
+        yield return MpStep("vr.316-peer-stance", 300f, true, MpPeerStance());
+        yield return MpStep("vr.314-idle-eyes", 120f, true, MpIdleEyes());
         yield return MpStep("luggage", 300f, true, OpenLuggage());
         yield return MpStep("grab", 40f, true, GrabNearest(food: false));
         // One item passes along this chain (mpItem): a link after a failed one would judge what that failure left.
@@ -180,8 +202,10 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.306-glance-peer</c>: A glances 70 degrees, holding each under <see cref="BodyTurn.QuietSeconds"/> so its body
     /// stays on its heading, and names when it held in the checkpoint's <c>glances</c> (Unix seconds, from once the pose
     /// buffer has caught up). A modded B logs the bend of A's copy, which faces the look (CharacterSyncer.cs:33-55), and
-    /// mp-check judges it there: read on the look, the head asks that copy for 0.27 m. A fails only if its body came along,
-    /// which would prove nothing.
+    /// mp-check judges it there: read on the look, the head asks that copy for 0.27 m. Each whole glance, 0 to 1.05 s,
+    /// is also a peer window (<see cref="PeerOpen"/>, design 7.4): B's copy sampler reads it for <c>vr.306-vanilla</c>,
+    /// <c>I8</c> and <c>I14-glance</c>. B shoots the first glance held at 0.8 s (C28). A fails only if its body came
+    /// along, which would prove nothing.
     /// </summary>
     IEnumerator MpGlancePeer()
     {
@@ -201,15 +225,25 @@ internal sealed partial class SelfTestRunner
         var windows = new List<string>();
         float leastOff = 180f;
         float ownBend = 0f;
+        PeerBegin(c, "vr.306-glance-peer");
+        bool shotHeld = false;
         for (int i = 0; i < 4; i++)
         {
             float t0 = Now;
             double from = 0d;
+            PeerOpen(F($"glance-{i + 1}"));
             while (Now - t0 < 2.6f)
             {
                 float t = Now - t0;
                 ScriptGlance(home, level, forward, t, 0.7f);
                 yield return null;
+                if (peerWindow != null && Now - t0 >= 1.05f)
+                    PeerClose();
+                if (!shotHeld && t >= 0.8f)
+                {
+                    shotHeld = true;
+                    StartCoroutine(PeerShot("C28-held-glance"));
+                }
                 if (t is <= 0.6f or >= 1.05f)
                     continue;
                 if (from == 0d)
@@ -245,6 +279,436 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
+    // ---------------------------------------------------------------- peer windows (design 7.2, 7.4)
+
+    /// <summary>How often (s) A traces itself inside a peer window, for mp-check's time-aligned compares.</summary>
+    const float PeerTraceInterval = 0.05f;
+
+    /// <summary>A peer window samples for at most this long (s) on A, so a step that stopped mid-window cannot leave
+    /// its trace running.</summary>
+    const float PeerWindowMost = 60f;
+
+    readonly List<string> peerWindows = new();
+    readonly Dictionary<string, string> peerFields = new(StringComparer.Ordinal);
+    string peerStep;
+    string peerWindow;
+    int peerWindowId;
+    double peerFrom;
+    Vector3 peerHip0;
+    StringBuilder peerTrace;
+
+    /// <summary>The step's peer windows start; each later goes into its checkpoint's <c>windows</c>.</summary>
+    void PeerBegin(Character c, string step)
+    {
+        peerWindows.Clear();
+        peerStep = step;
+        peerWindow = null;
+        peerWindowId++;
+        mpPeer = c;
+    }
+
+    Character mpPeer;
+
+    /// <summary>
+    /// Opens a named peer window: B's copy sampler logs A's copy every frame from now (a
+    /// <see cref="MpRequest.CopyWindow"/> request, not waited on), and A traces its own target bend
+    /// (<see cref="AvatarPoseDriver.LeanDegrees"/>), level hip and physical torso-hip offset every
+    /// <see cref="PeerTraceInterval"/> until <see cref="PeerClose"/>.
+    /// </summary>
+    void PeerOpen(string name)
+    {
+        if (peerWindow != null)
+            PeerClose();
+        peerWindow = name;
+        peerFrom = Unix;
+        peerHip0 = PeerHip(mpPeer);
+        peerTrace = new StringBuilder();
+        peerFields.Clear();
+        int id = ++peerWindowId;
+        if (!SendRequest(MpRequest.WindowLine(++mpRequestId, Unix, peerStep, name), out var error))
+            Plugin.Log.LogWarning($"[mptest] peer window {name}: request not written: {error}");
+        StartCoroutine(PeerTraceLoop(id));
+    }
+
+    /// <summary>A field of the open window (raw JSON).</summary>
+    void PeerField(string key, string json) => peerFields[key] = json;
+
+    /// <summary>Closes the open window: its name, Unix span, A's level hip at both ends, the trace and its fields go
+    /// into the checkpoint's <c>windows</c>, and B samples on for its short tail.</summary>
+    void PeerClose()
+    {
+        if (peerWindow == null)
+            return;
+        var hip = PeerHip(mpPeer);
+        var j = new JsonLine()
+            .Str("n", peerWindow)
+            .Num("from", peerFrom)
+            .Num("to", Unix)
+            .Raw("hip0", "[" + F(peerHip0.x) + "," + F(peerHip0.z) + "]")
+            .Raw("hip1", "[" + F(hip.x) + "," + F(hip.z) + "]")
+            .Raw("tr", "[" + peerTrace + "]");
+        foreach (var kv in peerFields)
+            j.Raw(kv.Key, kv.Value);
+        peerWindows.Add(j.ToString());
+        cpExtra["windows"] = "[" + string.Join(",", peerWindows) + "]";
+        peerWindow = null;
+        peerWindowId++;
+        if (!SendRequest(MpRequest.WindowLine(++mpRequestId, Unix, peerStep, null), out var error))
+            Plugin.Log.LogWarning($"[mptest] peer window close: request not written: {error}");
+    }
+
+    /// <summary>A's trace in the open window: [Unix, bend, hip x, hip z, torso-hip x, torso-hip z] per sample.</summary>
+    IEnumerator PeerTraceLoop(int id)
+    {
+        float end = Now + PeerWindowMost;
+        while (peerWindowId == id && Now < end)
+        {
+            var c = mpPeer;
+            var driver = c != null ? AvatarPoseDriver.Of(c) : null;
+            // A non-finite value would make the whole checkpoint file unreadable to mp-check's jq.
+            if (
+                driver != null
+                && c.refs.hip != null
+                && c.refs.hip.Rig != null
+                && float.IsFinite(driver.LeanDegrees)
+            )
+            {
+                var hip = c.refs.hip.Rig.position;
+                var torso =
+                    c.refs.ragdoll != null
+                    && c.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var t)
+                    && t.Rig != null
+                        ? t.Rig.position - hip
+                        : Vector3.zero;
+                peerTrace
+                    .Append(peerTrace.Length > 0 ? "," : "")
+                    .Append('[')
+                    .Append(Unix.ToString("0.###", CultureInfo.InvariantCulture))
+                    .Append(',')
+                    .Append(F(driver.LeanDegrees))
+                    .Append(',')
+                    .Append(F(hip.x))
+                    .Append(',')
+                    .Append(F(hip.z))
+                    .Append(',')
+                    .Append(F(torso.x))
+                    .Append(',')
+                    .Append(F(torso.z))
+                    .Append(']');
+            }
+            yield return Wait(PeerTraceInterval);
+        }
+    }
+
+    static Vector3 PeerHip(Character c) =>
+        c != null && c.refs.hip != null && c.refs.hip.Rig != null
+            ? c.refs.hip.Rig.position
+            : Vector3.zero;
+
+    static string Span(double from, double to) =>
+        "["
+        + from.ToString("0.###", CultureInfo.InvariantCulture)
+        + ","
+        + to.ToString("0.###", CultureInfo.InvariantCulture)
+        + "]";
+
+    /// <summary>B shoots A 0.2 s after the stance walk's next push starts (a stride under way), if one starts within
+    /// <paramref name="most"/> s. Not waited on.</summary>
+    IEnumerator PeerShotOnPush(int before, string tag, float most)
+    {
+        float end = Now + most;
+        while (StanceCounters.Pushes <= before && Now < end)
+            yield return null;
+        if (StanceCounters.Pushes <= before)
+            yield break;
+        yield return Wait(0.2f);
+        yield return PeerShot(tag);
+    }
+
+    /// <summary>
+    /// <c>vr.316-peer-stance</c> (design 7.4, M0, judged by mp-check only): named peer windows (<see cref="PeerOpen"/>)
+    /// for a 90 degree snap with an item in hand, a glance from a 0.1 m rest, a held 90 degree turn, a 0.12 m held
+    /// offset through a 1 s stick walk, 70 degrees at 20 deg/s, four 30 degree snaps, a 0.1 m held lean, a 0.3 m held
+    /// lean with its step, a -60 look and back, a 0.6 m room walk, B walking into A for 2 s
+    /// (<see cref="MpRequest.WalkInto"/>), B standing on A (<see cref="MpRequest.StandOn"/>), and last the
+    /// <c>push-response</c> window, vr.313's MP half. The item snap goes first: fetching the item walks with the head
+    /// free, and the scripted head is set up once after it. C29-C34. A judges nothing here; a request B refuses only
+    /// logs, so every window still reaches mp-check.
+    /// </summary>
+    IEnumerator MpPeerStance()
+    {
+        // The item first, with the head free: the host spawns one at A's feet and A picks it up as a player does.
+        yield return FreeHands();
+        string itemNote = null;
+        if (stepOk)
+        {
+            yield return GrabReachable(
+                _ => true,
+                null,
+                NearItems,
+                3,
+                nextOnMiss: true,
+                spawn: MpFood
+            );
+            itemNote = stepSkip ?? (stepOk ? null : failNote);
+            stepSkip = null;
+            failNote = null;
+            stepOk = true;
+        }
+        Character c = null;
+        yield return StanceSetup(x => c = x);
+        if (c == null)
+            yield break;
+        var rig = VRRig.Instance;
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var forward = level * Vector3.forward;
+        var right = level * Vector3.right;
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        PeerBegin(c, "vr.316-peer-stance");
+
+        // A 90 degree snap with the item in hand (C32).
+        PeerOpen("snap-item");
+        PeerField(
+            "item",
+            new JsonLine().Str("s", HeldItem() != null ? HeldItem().name : null).ToString()[5..^1]
+        );
+        if (itemNote != null)
+            PeerField("itemNote", new JsonLine().Str("s", itemNote).ToString()[5..^1]);
+        yield return Snap(c, rig, 90f, _ => { });
+        yield return Wait(1.5f);
+        yield return PeerShot("C32-snap-item");
+        yield return Wait(0.5f);
+        PeerClose();
+        yield return MpDropHeld();
+        yield return StanceSettle();
+
+        // A glance from a 0.1 m rest.
+        var held = forward * 0.1f;
+        yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
+        yield return StanceSettle();
+        PeerOpen("glance-rest");
+        yield return Glance(home + held, level, forward);
+        yield return Wait(1f);
+        PeerClose();
+        yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
+        yield return StanceSettle();
+
+        // A held 90 degree turn (C29 2.5 s after the head stops).
+        PeerOpen("held-turn");
+        yield return TurnHead(home, level, hands, 0f, 90f, 0f);
+        yield return Wait(2.5f);
+        yield return PeerShot("C29-held-turn");
+        yield return Wait(0.5f);
+        PeerClose();
+        yield return TurnHead(home, level, hands, 90f, 0f, 0f);
+        yield return StanceSettle();
+
+        // A 0.12 m held offset through a 1 s stick walk: the copy's input only while the stick is held.
+        var offset = forward * 0.12f;
+        yield return MoveHead(home, level, hands, Vector3.zero, offset, 0.6f);
+        yield return StanceSettle();
+        PeerOpen("stick-walk");
+        yield return Wait(0.5f);
+        double stick0 = Unix;
+        bool stickHand = !VRInput.LeftHanded;
+        Script(stickHand).Stick = new Vector2(0f, 1f);
+        yield return Wait(1f);
+        Script(stickHand).Stick = Vector2.zero;
+        PeerField("stick", Span(stick0, Unix));
+        yield return Wait(3f);
+        PeerClose();
+        yield return MoveHead(home, level, hands, offset, Vector3.zero, 0.6f);
+        yield return StanceSettle();
+
+        // 70 degrees at 20 deg/s.
+        PeerOpen("slow-turn");
+        yield return TurnHead(home, level, hands, 0f, 70f, 20f);
+        yield return Wait(1f);
+        PeerClose();
+        yield return TurnHead(home, level, hands, 70f, 0f, 0f);
+        yield return StanceSettle();
+
+        // Four 30 degree snaps (C32).
+        PeerOpen("snaps");
+        for (int i = 0; i < 4; i++)
+            yield return Snap(c, rig, 30f, _ => { });
+        yield return Wait(1.5f);
+        yield return PeerShot("C32-snaps");
+        yield return Wait(0.5f);
+        PeerClose();
+        yield return StanceSettle();
+
+        // A 0.1 m held lean: inside the band, no input and no hip motion.
+        var small = Lean(forward, 0.1f);
+        PeerOpen("lean-0.1");
+        yield return MoveHead(home, level, hands, Vector3.zero, small, 0.5f);
+        yield return Wait(4f);
+        PeerClose();
+        yield return MoveHead(home, level, hands, small, Vector3.zero, 0.5f);
+        yield return StanceSettle();
+
+        // A 0.3 m held lean with its step (C30 mid-step and at rest).
+        var lean = Lean(forward, 0.3f);
+        PeerOpen("lean-0.3");
+        StartCoroutine(PeerShotOnPush(StanceCounters.Pushes, "C30-mid-step", StanceDelay + 4f));
+        yield return MoveHead(home, level, hands, Vector3.zero, lean, 0.6f);
+        yield return Wait(StanceDelay + 0.5f);
+        yield return StanceSettle();
+        yield return PeerShot("C30-rest");
+        yield return Wait(0.5f);
+        PeerClose();
+        yield return MoveHead(home, level, hands, lean, Vector3.zero, 0.6f);
+        yield return StanceSettle();
+
+        // A -60 look and back: one step back, one forward (C31 at -60 after the step back).
+        PeerOpen("look-down");
+        yield return PitchHead(home, level, 0f, 60f, 0.6f);
+        yield return StanceSettle();
+        double hold0 = Unix;
+        yield return PeerShot("C31-look-down");
+        yield return Wait(1f);
+        PeerField("hold", Span(hold0, Unix));
+        yield return PitchHead(home, level, 60f, 0f, 0.6f);
+        yield return StanceSettle();
+        PeerClose();
+
+        // A 0.6 m room walk at 0.6 m/s (C33 mid-walk).
+        var side = right * 0.6f;
+        PeerOpen("room-walk");
+        StartCoroutine(PeerShotOnPush(StanceCounters.Pushes, "C33-room-walk", StanceDelay + 4f));
+        yield return MoveHead(home, level, hands, Vector3.zero, side, 1f, linear: true);
+        yield return StanceSettle();
+        PeerClose();
+        yield return MoveHead(home, level, hands, side, Vector3.zero, 1f, linear: true);
+        yield return StanceSettle();
+
+        // B walks into A, then stands on A (C34): A's I10.
+        yield return WalkTo(HostCenter, 1.2f, false);
+        yield return StanceSettle();
+        yield return PeerContact(c, "walk-into", MpRequest.WalkInto, "C34-walk-into");
+        yield return StanceSettle();
+        yield return PeerContact(c, "stand-on", MpRequest.StandOn, null);
+        yield return StanceSettle();
+
+        yield return PeerPushResponse(c);
+        ReleaseHead();
+        stepNote = F(
+            $"{peerWindows.Count} peer windows{(itemNote != null ? "; item: " + itemNote : "")}"
+        );
+    }
+
+    /// <summary>
+    /// A contact window: the host is asked to <paramref name="request"/> (walk into A for 2 s, or stand on A), and
+    /// over the 2 s and the 3 s after A records its I10 terms: the view's level travel less the body's
+    /// (<c>viewGap</c>), the body's own travel, the stance walk's pushes and whether the body hold armed.
+    /// </summary>
+    IEnumerator PeerContact(Character c, string name, string request, string shot)
+    {
+        var rig = VRRig.Instance;
+        var driver = AvatarPoseDriver.Of(c);
+        PeerOpen(name);
+        var view0 = rig.Head.position;
+        var body0 = RigDriver.ViewRoot(c);
+        int pushes = StanceCounters.Pushes;
+        bool hold = false;
+        yield return Ask(request, optional: true);
+        PeerField("asked", AskFailed ? "false" : "true");
+        float t0 = Now;
+        while (Now - t0 < 5f)
+        {
+            hold |= driver != null && driver.BodyHeld;
+            if (shot != null && Now - t0 >= 2f)
+            {
+                StartCoroutine(PeerShot(shot));
+                shot = null;
+            }
+            yield return null;
+        }
+        var body = RigDriver.ViewRoot(c) - body0;
+        PeerField("viewGap", F(LevelOf(rig.Head.position - view0 - body)));
+        PeerField("bodyTravel", F(LevelOf(body)));
+        PeerField(
+            "pushes",
+            (StanceCounters.Pushes - pushes).ToString(CultureInfo.InvariantCulture)
+        );
+        PeerField("held", hold ? "true" : "false");
+        PeerClose();
+    }
+
+    /// <summary>
+    /// vr.316's last window, <c>push-response</c> (vr.313's MP half): with <c>Locomotion.RoomScaleWalking</c> pinned off
+    /// (restored after, also on a failure or timeout) so the stance walk cannot push, four stick pushes through
+    /// <see cref="LocomotionInput.TestPush"/>, forward: 0.5 for 0.15 s and 0.3 s, 1.0 for 0.15 s and 0.3 s, each from a
+    /// still stand, 3 s apart. The window's <c>pushes</c> names each (Unix start, input, seconds, A's own mass-centre
+    /// travel at its end and 1.5 s later) so mp-check aligns B's copy with it (<c>vr.313-copy</c>).
+    /// </summary>
+    IEnumerator PeerPushResponse(Character c)
+    {
+        var setting = LocomotionConfig.RoomScaleSetting;
+        if (setting == null)
+        {
+            stepExtras.Add("push-response: player.locomotion missing");
+            yield break;
+        }
+        bool was = setting.Value;
+        OnRestore(() => setting.Value = was);
+        setting.Value = false;
+        PeerOpen("push-response");
+        var pushes = new List<string>();
+        foreach (
+            var (input, seconds) in new[] { (0.5f, 0.15f), (0.5f, 0.3f), (1f, 0.15f), (1f, 0.3f) }
+        )
+        {
+            yield return StillStand(c, 3f);
+            var root0 = RigDriver.ViewRoot(c);
+            double at = Unix;
+            float t0 = Now;
+            LocomotionInput.TestPush(new Vector2(0f, input), seconds);
+            yield return Wait(seconds);
+            float end = LevelOf(RigDriver.ViewRoot(c) - root0);
+            yield return Wait(1.5f);
+            float late = LevelOf(RigDriver.ViewRoot(c) - root0);
+            pushes.Add(
+                "["
+                    + at.ToString("0.###", CultureInfo.InvariantCulture)
+                    + ","
+                    + F(input)
+                    + ","
+                    + F(seconds)
+                    + ","
+                    + F(end)
+                    + ","
+                    + F(late)
+                    + "]"
+            );
+            yield return Wait(3f - (Now - t0));
+        }
+        PeerField("pushes", "[" + string.Join(",", pushes) + "]");
+        PeerClose();
+        setting.Value = was;
+    }
+
+    /// <summary>
+    /// <c>vr.314-idle-eyes</c> on an MP run (design 7.3): the single-player probe's <see cref="IdleEyes"/> with B's shot
+    /// of the item idle (C35), and A's own idle index after it in the checkpoint (<c>idle</c>), which mp-check compares
+    /// with the idle A's copy plays on B (<c>vr.314-peer-idle</c>).
+    /// </summary>
+    IEnumerator MpIdleEyes()
+    {
+        Character c = null;
+        yield return CaseSetup(x => c = x, needRoomScale: false);
+        if (c == null)
+            yield break;
+        ScriptHead(CaseHome(VRRig.Instance), LevelNow());
+        yield return IdleEyes(peerShot: true);
+        ReleaseHead();
+        // decomp: CharacterAnimations.cs:27, the idle index it plays with empty hands.
+        idleIndex ??= GameMember.Field<CharacterAnimations, int>("_idle");
+        cpExtra["idle"] = idleIndex(c.refs.animations).ToString(CultureInfo.InvariantCulture);
+    }
+
     /// <summary>One checkpoint: the step, then its line in a-checkpoints.jsonl, a screenshot, a short still hold and
     /// the hands back at rest. A passed step keeps its grips, so a held item stays held; a failed or skipped one opens
     /// both, so a grip left closed on a failure cannot hold the next step back.</summary>
@@ -264,6 +728,13 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return Run(id, timeout, vr && MpReady ? MpSettled(body) : body);
+        // What the step pinned (a setting, the scripted head) goes back on a pass, a failure or a timeout, as the
+        // single-player steps' Restoring does.
+        var restore = bodyRestore;
+        bodyRestore = null;
+        restore?.Invoke();
+        if (peerWindow != null)
+            PeerClose();
         var r = report.Steps[report.Steps.Count - 1];
         // A step that did not pass lets go of what it holds before the hands move again: no later step carries it on
         // (StepPassed), and food left in hand fed the host as the next step walked in (MP run 16, #100).
@@ -784,6 +1255,204 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
+    /// <c>-mprole a-host</c>: A hosts from the title, as the observer does when it hosts (Observer.cs
+    /// <c>HostLobby</c>), and the step keeps the join's checkpoint name and fields. The lobby type is set to Friends for
+    /// the hosting, so B can join by id (the default InviteOnly is a Private lobby, LobbyTypeSetting.cs:34,
+    /// SteamLobbyAPI.cs:78-81), and put back when the step ends. The title's Host button (MainMenuMainPage.cs:47,
+    /// :228) -> StartMultiplayerLobby (:250) -> NetCode.Matchmaking.CreateLobby (:331-334) loads the Airport, and
+    /// NetworkConnector creates the Photon room (NetworkConnector.cs:143-153). Then A writes <c>lobby.json</c> for B
+    /// (a temp file, then a move), checks that it is the master and waits for B in the room. A, as master, later loads
+    /// the island itself (<see cref="Board"/>), and spawns its own items (<see cref="MpSpawnItem"/>).
+    /// </summary>
+    IEnumerator MpHost()
+    {
+        var pages = FindAnyObjectByType<MainMenuPageHandler>();
+        if (pages != null && pages.currentPage is not MainMenuMainPage)
+            pages.TransistionToPage<MainMenuMainPage>();
+        MainMenuMainPage page = null;
+        yield return Until(
+            () =>
+                (page = FindAnyObjectByType<MainMenuMainPage>()) != null
+                && page.isActiveAndEnabled
+                && !LoadingScreenHandler.loading,
+            30f,
+            "no title page with its Host button"
+        );
+        if (!stepOk)
+            yield break;
+        var settings = GameHandler.Instance.SettingsHandler;
+        var lobbyType = settings.GetSetting<LobbyTypeSetting>();
+        var was = lobbyType.Value;
+        if (was != LobbyTypeSetting.LobbyType.Friends)
+        {
+            lobbyType.SetValue(LobbyTypeSetting.LobbyType.Friends, settings, false);
+            bodyRestore = () => lobbyType.SetValue(was, settings, false);
+        }
+        page.PlayButton.onClick.Invoke();
+        // A game the mod check calls modded asks first (MainMenuMainPage.CheckModding, :296-316): Continue is its
+        // first button (ModalButtonsField.Confiqure).
+        yield return WaitFor(() => LoadingScreenHandler.loading || Zorro.UI.Modal.Modal.IsOpen, 5f);
+        if (Zorro.UI.Modal.Modal.IsOpen && !LoadingScreenHandler.loading)
+        {
+            var body = Zorro.UI.Modal.Modal.Instance.bodyParent;
+            var go =
+                body != null ? body.GetComponentInChildren<UnityEngine.UI.Button>(false) : null;
+            if (go == null)
+            {
+                Fail("hosting opened a modal with no button to continue");
+                yield break;
+            }
+            Plugin.Log.LogInfo(
+                "[mptest] hosting: the modded-game modal answered with its first button"
+            );
+            go.onClick.Invoke();
+        }
+        var lobbies = GameHandler.GetService<SteamLobbyHandler>();
+        CSteamID lobby = default;
+        yield return Until(
+            () => InScene("Airport") && MpReady && lobbies.InSteamLobby(out lobby),
+            240f,
+            "hosted room not ready"
+        );
+        if (!stepOk)
+            yield break;
+        yield return Wait(2f);
+        var lobbyJson = new JsonLine()
+            .Str("lobbyId", lobby.m_SteamID.ToString(CultureInfo.InvariantCulture))
+            .Str(
+                "hostSteamId",
+                SteamUser.GetSteamID().m_SteamID.ToString(CultureInfo.InvariantCulture)
+            )
+            .Num("time", Unix)
+            .Str("room", PhotonNetwork.CurrentRoom?.Name)
+            .Str("peakVersion", SteamMatchmaking.GetLobbyData(lobby, "PeakVersion"))
+            .Str("game", Application.version)
+            .ToString();
+        var path = Path.Combine(MpDirectory, "lobby.json");
+        try
+        {
+            File.WriteAllText(path + ".tmp", lobbyJson + "\n");
+            if (File.Exists(path))
+                File.Replace(path + ".tmp", path, null);
+            else
+                File.Move(path + ".tmp", path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Fail("cannot write lobby.json: " + e.Message);
+            yield break;
+        }
+        var lobbyId = lobby.m_SteamID.ToString(CultureInfo.InvariantCulture);
+        Plugin.Log.LogInfo($"[mptest] hosting lobby {lobbyId}; waiting for B");
+        yield return Until(() => MpReady && Host() != null, 240f, "B did not join A's room");
+        if (!stepOk)
+            yield break;
+
+        var theirs = SteamMatchmaking.GetLobbyData(lobby, "PeakVersion");
+        var ours = new BuildVersion(Application.version).ToMatchmaking();
+        bool inLobby = lobbies.InSteamLobby(out var current) && current == lobby;
+        bool master = PhotonNetwork.IsMasterClient;
+        Extra("lobbyId", lobbyId);
+        Extra("lobbyVersion", theirs);
+        Extra("localVersion", ours);
+        Extra("versionOk", !string.IsNullOrEmpty(theirs) && theirs == ours);
+        Extra("inLobby", inLobby);
+        Extra("masterIsHost", master);
+        Extra("role", MpRole.AHost);
+        Extra("room", PhotonNetwork.CurrentRoom?.Name);
+        cpExtra["players"] = (PhotonNetwork.CurrentRoom?.PlayerCount ?? 0).ToString(
+            CultureInfo.InvariantCulture
+        );
+        var note =
+            $"A hosts lobby {lobbyId}, version {theirs} vs ours {ours}, in lobby {inLobby}, master {master}";
+        if (theirs != ours)
+            Fail("version mismatch: " + note);
+        else if (!inLobby)
+            Fail("not in the Steam lobby: " + note);
+        else if (!master)
+            Fail("A hosts but is not the master client: " + note);
+        else
+            stepNote = note;
+        yield return Wait(3f);
+    }
+
+    /// <summary>A step that does not apply to this run: SKIP with <paramref name="why"/>.</summary>
+    IEnumerator MpSkip(string why)
+    {
+        stepSkip = why;
+        yield break;
+    }
+
+    /// <summary>
+    /// Under <c>-mprole a-host</c> A is the master and spawns what B spawns when it hosts (Observer.cs
+    /// <c>SpawnItem</c>): the named item 0.7 m from A along <paramref name="dir"/>, 0.15 m over the ground there, by
+    /// <c>PhotonNetwork.InstantiateItemRoom</c> as the game's spawners do (BerryBush.cs:31), held still until picked up
+    /// (<c>Item.SetKinematicNetworked</c>, Item.cs:1179). B could not: <c>InstantiateItemRoom</c> is the master's.
+    /// </summary>
+    static bool MpSpawnItem(string prefabName, Vector3 dir, out string note)
+    {
+        var c = Character.localCharacter;
+        Item prefab = null;
+        foreach (var item in SingletonAsset<ItemDatabase>.Instance.Objects)
+        {
+            if (item != null && item.gameObject.name == prefabName)
+            {
+                prefab = item;
+                break;
+            }
+        }
+        if (c == null || prefab == null)
+        {
+            note = c == null ? "no local character" : "no " + prefabName + " in the item database";
+            return false;
+        }
+        dir.y = 0f;
+        if (dir.sqrMagnitude < 1e-4f)
+            dir = c.data.lookDirection_Flat;
+        var at = c.Center + dir.normalized * 0.7f;
+        if (Terrain(at + Vector3.up, Vector3.down, 4f, out var hit))
+            at = hit.point + Vector3.up * 0.15f;
+        var go = PhotonNetwork.InstantiateItemRoom(prefab.gameObject.name, at, Quaternion.identity);
+        if (go == null)
+        {
+            note = "spawning " + prefabName + " failed";
+            return false;
+        }
+        go.GetComponent<Item>().SetKinematicNetworked(true, at, Quaternion.identity);
+        note = "A hosts: spawned " + prefabName;
+        return true;
+    }
+
+    /// <summary>
+    /// Under <c>-mprole a-host</c>: a backpack on the ground 0.6 m in front of <paramref name="host"/>, spawned by the
+    /// master as the game's spawners do (<c>PhotonNetwork.InstantiateItemRoom</c>, BerryBush.cs:31), for B to wear.
+    /// </summary>
+    static bool MpSpawnPackBy(Character host, out string note)
+    {
+        Backpack prefab = null;
+        foreach (var item in SingletonAsset<ItemDatabase>.Instance.Objects)
+        {
+            if (item is Backpack b && b.backpackType == BackpackSlot.BackpackType.Backpack)
+            {
+                prefab = b;
+                break;
+            }
+        }
+        if (prefab == null)
+        {
+            note = "no backpack in the item database";
+            return false;
+        }
+        var go = PhotonNetwork.InstantiateItemRoom(
+            prefab.gameObject.name,
+            host.Center + host.data.lookDirection_Flat * 0.6f,
+            Quaternion.identity
+        );
+        note = go != null ? "" : "spawning " + prefab.name + " beside the host failed";
+        return go != null;
+    }
+
+    /// <summary>
     /// Button ping (Interact/Ping/PingInput.cs): the layout's ping hand (off-hand B/Y) aims its aim pose at the ground
     /// in front of the host and taps the button.
     /// </summary>
@@ -953,7 +1622,8 @@ internal sealed partial class SelfTestRunner
     /// The kiosk any player may open, as a VR player boards: walk up, grip while looking at it (the grip's interact
     /// holds the kiosk's cast, AirportCheckInKiosk.cs:94-112, which opens the boarding pass), then the laser presses
     /// the pass's Start (BoardingPass.startGameButton, :111, :228), and AirportCheckInKiosk.StartGame (:117-122) asks
-    /// the master, here the vanilla host, to load the island (:135-152). Without VR, or when the hand path does not
+    /// the master to load the island (:135-152): the vanilla host by default, A itself under <c>-mprole a-host</c>,
+    /// where the RPC to the master runs here and A loads the island for both. Without VR, or when the hand path does not
     /// start the load, StartGame is called directly and the note names that shortcut.
     /// </summary>
     IEnumerator Board()
@@ -2361,13 +3031,23 @@ internal sealed partial class SelfTestRunner
         string spawnNote = "";
         if (spawn != null && first == null)
         {
-            yield return Ask(
-                MpRequest.SpawnItem,
-                5f,
-                spawnSide ?? SpawnSide(c),
-                spawn,
-                optional: true
-            );
+            // Under a-host B is not the master and cannot spawn: A does it here, with the ask's optional outcome.
+            if (MpAHosts)
+            {
+                askResult = MpSpawnItem(spawn, spawnSide ?? SpawnSide(c), out askNote)
+                    ? AskResult.Ok
+                    : AskResult.Refused;
+                if (AskFailed)
+                    Plugin.Log.LogWarning("[mptest] " + askNote);
+            }
+            else
+                yield return Ask(
+                    MpRequest.SpawnItem,
+                    5f,
+                    spawnSide ?? SpawnSide(c),
+                    spawn,
+                    optional: true
+                );
             if (!AskFailed)
             {
                 bool Spawned(Item x) => ok(x) && x.name.StartsWith(spawn, StringComparison.Ordinal);
@@ -4031,12 +4711,24 @@ internal sealed partial class SelfTestRunner
     const float MpPackBudget = 8f + 14f + 3f + 3 * (MpPackWalkSeconds + 0.3f) + 1f + 2f + 8f;
 
     /// <summary>A vanilla host never wears a pack (MP run 12, #94): ask B to put one on (<see cref="MpRequest.WearPack"/>)
-    /// and wait until A's copy of B's backpack slot shows it (Player.AddItem syncs it, Player.cs:113-114).</summary>
+    /// and wait until A's copy of B's backpack slot shows it (Player.AddItem syncs it, Player.cs:113-114). Under
+    /// <c>-mprole a-host</c> A, the master, first spawns the pack beside B (<see cref="MpSpawnPackBy"/>), and B wears
+    /// it (Observer.cs <c>WearPack</c>).</summary>
     IEnumerator HostWearsPack()
     {
         var host = Host();
         if (host == null || SocialHands.WearsPack(host))
             yield break;
+        if (MpAHosts)
+        {
+            if (!MpSpawnPackBy(host, out var spawnNote))
+            {
+                Fail("setup failed: " + spawnNote);
+                yield break;
+            }
+            // B's copy of the room item arrives over the network before B can find it.
+            yield return Wait(0.5f);
+        }
         yield return Ask(MpRequest.WearPack);
         if (AskFailed)
             yield break;

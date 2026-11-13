@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Comfort;
 using PeakXR.Core;
@@ -65,7 +66,7 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return Restoring("vr.146-slope", Budget(10f), SlopeStep());
         yield return WarpBack();
-        yield return HandStep("vr.148-ragdoll-getup", Budget(10f), GetUpStep());
+        yield return HandStep("vr.148-ragdoll-getup", Budget(22f), GetUpStep());
         yield return HandStep("vr.149-knockback-side", Budget(12f), KnockbackSideStep());
         yield return HandStep("vr.150-pre-pass-out", Budget(16f), PrePassOutStep());
         yield return HandStep("vr.147-morale-glow", Budget(3f), MoraleGlowStep());
@@ -110,6 +111,55 @@ internal sealed partial class SelfTestRunner
             VRInput.HeadRotation = headTurn;
         };
         VRInput.TestOverride = headOverride;
+    }
+
+    /// <summary>Where the scripted neck sits under the eyes looking level (tracking space, m, head-local: up, back):
+    /// 0.15 m below and 0.08 m behind them (design 7.2). Against the product's neck that is 1 cm of yaw error, and at
+    /// -60 it moves the eyes 0.090 m forward where the model predicts 0.042 m, about a real neck.</summary>
+    static readonly Vector3 EyeOnNeck = new(0f, 0.15f, 0.08f);
+
+    /// <summary>The neck form of <see cref="ScriptHead(Vector3, Quaternion)"/>: the head on the neck under eyes at
+    /// <paramref name="eye"/> looking <paramref name="level"/>, turned and pitched to <paramref name="rotation"/> about
+    /// that neck. Glances, head turns and the look-down pitches use it; other steps pitch about the eye.</summary>
+    void ScriptHead(Vector3 eye, Quaternion level, Quaternion rotation) =>
+        ScriptHead(eye - level * EyeOnNeck + rotation * EyeOnNeck, rotation);
+
+    /// <summary>The level heading of the scripted head as it is held now.</summary>
+    Quaternion HeadLevel() => Quaternion.LookRotation(Flat(headTurn * Vector3.forward));
+
+    /// <summary>
+    /// <c>LookDownShot(tag)</c> (design 7.2): the scripted head pitches on its neck to -45 over 0.2 s, holds 0.2 s,
+    /// takes <see cref="ShotNow"/>, and comes back over 0.2 s. Its step back sits inside the band and it lasts under the
+    /// walk's delay, so nothing follows. Needs a scripted head (<see cref="ScriptHead(Vector3, Quaternion)"/>).
+    /// </summary>
+    IEnumerator LookDownShot(string tag)
+    {
+        if (!headScripted)
+        {
+            stepExtras.Add($"look-down shot {tag}: no scripted head");
+            yield break;
+        }
+        var at = headAt;
+        var turn = headTurn;
+        var level = HeadLevel();
+        var eye = at + level * EyeOnNeck - turn * EyeOnNeck;
+        var down = level * Quaternion.Euler(45f, 0f, 0f);
+        float t0 = Now;
+        while (Now - t0 < 0.2f)
+        {
+            ScriptHead(eye, level, Quaternion.Slerp(turn, down, (Now - t0) / 0.2f));
+            yield return null;
+        }
+        ScriptHead(eye, level, down);
+        yield return Wait(0.2f);
+        yield return ShotNow(tag);
+        t0 = Now;
+        while (Now - t0 < 0.2f)
+        {
+            ScriptHead(eye, level, Quaternion.Slerp(down, turn, (Now - t0) / 0.2f));
+            yield return null;
+        }
+        ScriptHead(at, turn);
     }
 
     void ReleaseHead()
@@ -968,25 +1018,48 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1749): when control returns past 0.9 both hands get
-    /// the footing tick, and the stick walks again.</summary>
+    /// the footing tick, and the stick walks again. Its stance clause <c>vr.148-return</c>: no stance walk within 2 s of
+    /// the return and the drawn eyes on the view (I3) within 6 s; the return being a placement behind black is the
+    /// whole-step I2. The I4 baseline is taken standing before the fall; lying is never a rest.</summary>
     IEnumerator GetUpStep()
     {
         var c = Character.localCharacter;
+        yield return StanceJudges.Baseline();
         float since = CueMark();
         c.photonView.RPC("RPCA_Fall", RpcTarget.All, 2f, 0f);
         yield return WaitFor(() => c.data.currentRagdollControll < 0.5f, 1f);
         yield return WaitFor(() => c.data.currentRagdollControll > 0.9f, 6f);
+        var back = StanceSampler.Open();
+        float returned = Now;
         yield return ExpectFeelBoth(CueFeel.Contact, since, 1f);
         if (!stepOk)
             yield break;
         string tick = cueNote;
+        yield return WaitFor(() => Now - returned >= 2f, 2f);
+        int walks = back.Pushes;
+        yield return WaitFor(() => StanceSampler.AtRest, Mathf.Max(0f, 6f - (Now - returned)));
+        StanceSampler.Close(back);
+        float eyes = StanceJudges.EyesOff(c, out float facing);
+        float most = StanceJudges.EyesLimit(false);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        StanceJudges.Judge(
+            "vr.148-return",
+            walks == 0 && eyes <= most,
+            F(
+                $"{walks} pushes in 2 s, drawn eyes {eyes:0.000} m off the view {Now - returned:0.0} s after the return ({(StanceSampler.AtRest ? "at rest" : "not at rest")}, facing {facing:0} deg off)"
+            ),
+            F($"0 pushes, {most:0.00} m"),
+            fails,
+            notes,
+            back
+        );
         float walked = 0f;
         yield return Walk(c, OffLeft, 0.8f, d => walked = d);
-        var note = $"walked {walked:0.00} m after getting up; {tick}";
+        notes.Insert(0, $"walked {walked:0.00} m after getting up; {tick}");
         if (walked < 0.3f)
-            Fail(note);
-        else
-            stepNote = note;
+            fails.Insert(0, $"walked {walked:0.00} m after getting up");
+        Conclude(fails, notes);
     }
 
     /// <summary>vr.149: knockbacks from the right (RPCA_AddForceAtPosition, Character.cs:458, applied locally) rumble

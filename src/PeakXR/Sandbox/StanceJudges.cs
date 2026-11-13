@@ -1,0 +1,737 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using PeakXR.Core;
+using PeakXR.Rig;
+using PeakXR.VR;
+using UnityEngine;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// The stance judges (docs/testing.md, "Body and movement"): one registry every stance step reads, so switching a
+/// judge from recording to asserting is a one-line edit of <see cref="Asserting"/> or <see cref="Pending"/>. Whole-step judges
+/// (I1, I2, I4, <c>I1-height</c>, the whole-step I19, the I6 tally) run in <see cref="End"/>; a step's own clauses run
+/// in its body through <see cref="Judge"/> and fold with <c>SelfTestRunner.Conclude</c>. Every verdict writes one
+/// <c>[selftest] judge</c> line; a key that does not assert writes <c>RECORD</c> and leaves the step's pass or fail
+/// alone. The limits are the design's literals, never a product band.
+/// </summary>
+internal static class StanceJudges
+{
+    /// <summary>Keys that assert. Empty in M0: every judge records.</summary>
+    internal static readonly HashSet<string> Asserting = new(StringComparer.Ordinal);
+
+    /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
+    internal static readonly HashSet<string> Pending = new(StringComparer.Ordinal)
+    {
+        "I1@vr.54-mantle",
+        "I1@vr.46-lunge",
+    };
+
+    /// <summary>Keys that record by design and never assert, so the "not asserting" line leaves them out.</summary>
+    internal static readonly HashSet<string> RecordOnlyByDesign = new(StringComparer.Ordinal)
+    {
+        "vr.313-step-response",
+        "vr.314-idle",
+        "vr.315-primitive",
+        "vr.315-slope-manual",
+        "vr.315-equip-manual",
+    };
+
+    /// <summary>The M0 probes: sampled like stance steps, but no bare key covers them.</summary>
+    static readonly string[] Probes =
+    {
+        "vr.313-step-response",
+        "vr.314-idle-eyes",
+        "vr.315-pivot-probe",
+    };
+
+    /// <summary>The steps the design's 7.3 table judges, but vr.390 (flat only: no view is placed) and the probes.
+    /// I1, I2 and I4 run on each of these and on no other step.</summary>
+    internal static readonly string[] StanceSteps =
+    {
+        "vr.40-physical-crouch",
+        "vr.45-lean",
+        "vr.45b-head-turn",
+        "vr.273-look-down-step-back",
+        "vr.300-snap-turn-step",
+        "vr.301-room-step",
+        "vr.302-glance-still",
+        "vr.303-belt-look-down",
+        "vr.304-push-moves-view",
+        "vr.305-wind-through-glance",
+        "vr.395-walk-forward-stick",
+        "vr.396-walk-forward-room",
+        "vr.46-lunge",
+        "vr.54-mantle",
+        "vr.148-ragdoll-getup",
+        "vr.307-ledge-lean",
+        "vr.308-recenter-turned",
+        "vr.309-stick-snap",
+        "vr.310-roomscale-off",
+        "vr.311-item-snap",
+        "vr.312-glance-from-rest",
+        "vr.317-step-warning",
+    };
+
+    /// <summary>Which steps run each per-step invariant judge; I1, I2 and I4 run on
+    /// <see cref="StanceSteps"/>. A judge not attached to a step writes no line for it.</summary>
+    static readonly Dictionary<string, string[]> Attached = new(StringComparer.Ordinal)
+    {
+        ["I3"] = new[]
+        {
+            "vr.45-lean",
+            "vr.45b-head-turn",
+            "vr.273-look-down-step-back",
+            "vr.300-snap-turn-step",
+            "vr.301-room-step",
+            "vr.308-recenter-turned",
+            "vr.309-stick-snap",
+            "vr.312-glance-from-rest",
+        },
+        ["I5"] = new[]
+        {
+            "vr.45b-head-turn",
+            "vr.300-snap-turn-step",
+            "vr.302-glance-still",
+            "vr.311-item-snap",
+        },
+        ["I6"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
+        ["I7"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
+        ["I10"] = new[] { "vr.304-push-moves-view", "vr.305-wind-through-glance" },
+        ["I11"] = new[] { "vr.396-walk-forward-room", "vr.301-room-step" },
+        ["I12"] = new[] { "vr.273-look-down-step-back" },
+        ["I15"] = new[]
+        {
+            "vr.300-snap-turn-step",
+            "vr.311-item-snap",
+            "vr.310-roomscale-off",
+            "vr.315-pivot-probe",
+        },
+        ["I16"] = new[] { "vr.45b-head-turn", "vr.273-look-down-step-back", "vr.302-glance-still" },
+        ["I17"] = new[] { "vr.45b-head-turn", "vr.300-snap-turn-step", "vr.311-item-snap" },
+        ["I18"] = new[] { "vr.309-stick-snap", "vr.395-walk-forward-stick" },
+        ["I19"] = new[]
+        {
+            "vr.317-step-warning",
+            "vr.45-lean",
+            "vr.307-ledge-lean",
+            "vr.45b-head-turn",
+            "vr.300-snap-turn-step",
+            "vr.301-room-step",
+            "vr.302-glance-still",
+            "vr.309-stick-snap",
+            "vr.310-roomscale-off",
+            "vr.312-glance-from-rest",
+            "vr.395-walk-forward-stick",
+        },
+    };
+
+    /// <summary>Steps whose design row says "no step warning tick" for the whole step outside its parts; the
+    /// whole-step I19 then also wants no tick at all.</summary>
+    static readonly HashSet<string> NoTickSteps = new(StringComparer.Ordinal)
+    {
+        "vr.45b-head-turn",
+        "vr.300-snap-turn-step",
+        "vr.302-glance-still",
+        "vr.309-stick-snap",
+        "vr.312-glance-from-rest",
+        "vr.395-walk-forward-stick",
+    };
+
+    /// <summary>Clauses judged under their own key even inside a <see cref="Part"/> (vr.307's pivot clause).</summary>
+    static readonly HashSet<string> NeverRouted = new(StringComparer.Ordinal)
+    {
+        "I9a@vr.307-ledge-lean",
+    };
+
+    /// <summary>I6's nine displacements: each step's count, and the run's tally of one-push closes.</summary>
+    static readonly Dictionary<string, int> TallyExpected = new(StringComparer.Ordinal)
+    {
+        ["vr.45-lean"] = 5,
+        ["vr.273-look-down-step-back"] = 2,
+        ["vr.301-room-step"] = 2,
+    };
+
+    static readonly Dictionary<string, int> displaced = new(StringComparer.Ordinal);
+    static readonly Dictionary<string, int> onePush = new(StringComparer.Ordinal);
+    static readonly HashSet<string> tallyRan = new(StringComparer.Ordinal);
+
+    static readonly SortedSet<string> recorded = new(StringComparer.Ordinal);
+    static readonly List<string> stepNotes = new();
+    static int pushes0;
+    static int outside0;
+    static bool baselineAsked;
+
+    /// <summary>The stance step being judged, null between steps.</summary>
+    internal static string Step { get; private set; }
+
+    /// <summary>
+    /// A part of the step inside the 0.15 m band: while set, every invariant judge but I1, I2 and I4, and the
+    /// step's own clauses, report under this named clause. The step sets it around the part and clears it after.
+    /// </summary>
+    internal static string Part { get; set; }
+
+    /// <summary>The runner starts a stance session for this step (<c>SelfTestRunner.Run</c>).</summary>
+    internal static bool Judged(string id) =>
+        Array.IndexOf(StanceSteps, id) >= 0 || Array.IndexOf(Probes, id) >= 0;
+
+    /// <summary>Starts a step's session: the sampler, the counter snapshot, no part and no baseline.</summary>
+    internal static void Begin(string id)
+    {
+        Step = id;
+        Part = null;
+        baselineAsked = false;
+        stepNotes.Clear();
+        pushes0 = StanceCounters.Pushes;
+        outside0 = StanceCounters.OutsideMarks;
+        if (TallyExpected.ContainsKey(id))
+        {
+            displaced[id] = 0;
+            onePush[id] = 0;
+            tallyRan.Remove(id);
+        }
+        StanceSampler.Start();
+    }
+
+    /// <summary>
+    /// I4's baseline, once per step before its first scripted motion: waits up to 3 s for a still stand (grounded,
+    /// upright, no climb, rope, carry or takeover, the stick idle, the mass centre's level speed under 0.05 m/s for
+    /// 0.5 s), then records the physical torso's offset from the hip. Nothing outside a stance session.
+    /// </summary>
+    internal static IEnumerator Baseline()
+    {
+        if (Step == null)
+            yield break;
+        if (baselineAsked)
+        {
+            stepNotes.Add("I4 baseline: a second call ignored");
+            yield break;
+        }
+        baselineAsked = true;
+        float t0 = Time.unscaledTime;
+        float calmFrom = t0;
+        var c = Character.localCharacter;
+        var last = c != null ? RigDriver.ViewRoot(c) : Vector3.zero;
+        while (Time.unscaledTime - t0 < 3f)
+        {
+            yield return null;
+            c = Character.localCharacter;
+            if (c == null)
+                yield break;
+            var root = RigDriver.ViewRoot(c);
+            float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
+            bool calm =
+                StanceSampler.RestGate(c)
+                && !c.data.isClimbingAnything
+                && Level(root - last) / dt < 0.05f;
+            last = root;
+            if (!calm)
+                calmFrom = Time.unscaledTime;
+            else if (Time.unscaledTime - calmFrom >= 0.5f)
+            {
+                StanceSampler.Baseline = StanceSampler.TorsoHipOf(c);
+                yield break;
+            }
+        }
+        StanceSampler.Baseline = StanceSampler.TorsoHipOf(c);
+        stepNotes.Add("I4 baseline taken unsettled");
+    }
+
+    /// <summary>
+    /// Ends the step's session: stops the sampler and, when <paramref name="judge"/>, judges the whole-step
+    /// invariants. Returns their asserting failures and their notes (<c>not asserted:</c> segments included), each
+    /// joined with <c>"; "</c> or null, for <c>SelfTestRunner.Run</c> to fold before it records the step.
+    /// </summary>
+    internal static (string Fails, string Notes) End(bool judge)
+    {
+        StanceSampler.Stop();
+        string step = Step;
+        Part = null;
+        if (step == null)
+            return (null, null);
+        if (TallyExpected.TryGetValue(step, out int expected))
+        {
+            if (displaced.TryGetValue(step, out int n) && n == expected)
+                tallyRan.Add(step);
+            else
+                tallyRan.Remove(step);
+        }
+        var fails = new List<string>();
+        var notes = new List<string>(stepNotes);
+        stepNotes.Clear();
+        if (!judge)
+            notes.Add("stance judges: step skipped");
+        else
+            JudgeWholeStep(step, fails, notes);
+        Step = null;
+        return (
+            fails.Count > 0 ? string.Join("; ", fails) : null,
+            notes.Count > 0 ? string.Join("; ", notes) : null
+        );
+    }
+
+    static void JudgeWholeStep(string step, List<string> fails, List<string> notes)
+    {
+        if (Array.IndexOf(StanceSteps, step) >= 0)
+        {
+            if (StanceSampler.JudgedFrames == 0)
+                notes.Add("I1: no judged frames");
+            else
+                Judge(
+                    "I1",
+                    StanceSampler.StepMost <= 0.002f && StanceSampler.StepSum <= 0.02f,
+                    F(
+                        $"{StanceSampler.StepMost:0.0000} m in a frame, {StanceSampler.StepSum:0.000} m summed over {StanceSampler.JudgedFrames} frames"
+                    ),
+                    "0.002 m a frame, 0.02 m summed",
+                    fails,
+                    notes
+                );
+            if (StanceSampler.HeightFrames < 2)
+                notes.Add("I1-height: no judged frames");
+            else
+                Judge(
+                    "I1-height",
+                    StanceSampler.HeightRange <= 0.03f,
+                    F($"range {StanceSampler.HeightRange:0.000} m"),
+                    "0.03 m",
+                    fails,
+                    notes
+                );
+            Judge(
+                "I2",
+                StanceSampler.Unfaded == 0,
+                F(
+                    $"{StanceSampler.Placements} placements, {StanceSampler.Unfaded} not black{(StanceSampler.GameWarps > 0 ? F($", {StanceSampler.GameWarps} game warps without a fade (noted)") : "")}"
+                ),
+                "0 not black",
+                fails,
+                notes
+            );
+            JudgeRests(fails, notes);
+        }
+        if (Runs("I19", step))
+        {
+            bool none = NoTickSteps.Contains(step);
+            Judge(
+                "I19",
+                StanceSampler.DominantTicks == 0
+                    && StanceSampler.TickPeak <= 0.07f
+                    && (!none || StanceSampler.OffTicks == 0),
+                F(
+                    $"whole step: {StanceSampler.OffTicks} off-hand ticks, {StanceSampler.DominantTicks} on the dominant hand, peak {StanceSampler.TickPeak:0.00}{(StanceSampler.PartTicks > 0 ? F($" ({StanceSampler.PartTicks} more inside parts)") : "")}"
+                ),
+                none ? "0 ticks" : "0 dominant, peak 0.07",
+                fails,
+                notes
+            );
+        }
+        if (step == "vr.301-room-step")
+            JudgeTally(fails, notes);
+        notes.Add(
+            F(
+                $"stance: {StanceCounters.Pushes - pushes0} pushes, {StanceCounters.OutsideMarks - outside0} outside marks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
+            )
+        );
+    }
+
+    static void JudgeRests(List<string> fails, List<string> notes)
+    {
+        if (StanceSampler.Baseline == null)
+        {
+            Judge("I4", false, "no baseline", "0.03 m", fails, notes);
+            return;
+        }
+        if (StanceSampler.Rests.Count == 0)
+        {
+            notes.Add("I4: no rest");
+            return;
+        }
+        foreach (var rest in StanceSampler.Rests)
+            Judge(
+                "I4",
+                rest.Most <= 0.03f,
+                F($"rest at {rest.At:0.0} s: torso-hip {rest.Most:0.000} m off the baseline"),
+                "0.03 m",
+                fails,
+                notes
+            );
+    }
+
+    /// <summary>I6's run tally, in vr.301 (after vr.45 and vr.273 in BodySteps): at least 7 of the 9
+    /// displacements closed in one push.</summary>
+    static void JudgeTally(List<string> fails, List<string> notes)
+    {
+        foreach (var s in TallyExpected.Keys)
+        {
+            if (!tallyRan.Contains(s))
+            {
+                notes.Add("I6 tally: vr.45 or vr.273 did not run");
+                return;
+            }
+        }
+        int ones = 0;
+        foreach (var s in TallyExpected.Keys)
+            ones += onePush[s];
+        Judge("I6", ones >= 7, F($"tally {ones} of 9 in one push"), "7", fails, notes);
+    }
+
+    /// <summary>A note for the step that is not a verdict (End appends it).</summary>
+    internal static void Note(string note)
+    {
+        if (Step != null)
+            stepNotes.Add(note);
+    }
+
+    /// <summary>
+    /// One verdict: writes the judge line and, by the key rule, adds an asserting failure to
+    /// <paramref name="fails"/> or a <c>not asserted:</c> segment to <paramref name="notes"/>. A bare invariant key
+    /// (<c>I3</c>) or a qualified one (<c>I16@vr.302-glance-still</c>) is an invariant judge and writes nothing on a
+    /// step its row does not attach it to; any other key is a named clause. <paramref name="w"/> gives the frame
+    /// rate over the judged span (I13), else the step's.
+    /// </summary>
+    internal static void Judge(
+        string key,
+        bool ok,
+        string value,
+        string limit,
+        List<string> fails,
+        List<string> notes,
+        StanceWindow w = null
+    )
+    {
+        string step = Step;
+        if (step == null)
+            return;
+        int at = key.IndexOf('@', StringComparison.Ordinal);
+        string inv = at < 0 ? key : key.Substring(0, at);
+        bool invariant = IsInvariant(inv);
+        string on = at < 0 ? step : key.Substring(at + 1);
+        if (invariant && !Runs(inv, on))
+            return;
+        string line = invariant ? inv + "@" + on : key;
+        bool asserts = invariant ? Asserts(inv, on) : Asserting.Contains(key);
+        if (
+            Part != null
+            && !(invariant && inv is "I1" or "I2" or "I4")
+            && !NeverRouted.Contains(line)
+        )
+        {
+            if (line != Part)
+                value = line + " " + value;
+            line = Part;
+            asserts = Asserting.Contains(Part);
+        }
+        float fps = w != null ? w.Fps : StanceSampler.Fps;
+        string status =
+            !asserts ? "RECORD"
+            : ok ? "PASS"
+            : "FAIL";
+        Plugin.Log.LogInfo(
+            F($"[selftest] judge {step} {line} {status} {value} limit {limit} fps {fps:0}")
+        );
+        if (!asserts)
+        {
+            recorded.Add(line);
+            notes.Add($"not asserted: {line} {value} limit {limit}");
+        }
+        else if (!ok)
+            fails.Add($"{line} {value} limit {limit}");
+    }
+
+    /// <summary>The key rule (docs/testing.md, "Body and movement"): an invariant judge for <paramref name="inv"/> on
+    /// <paramref name="step"/> asserts when its qualified key asserts, or its bare key does and the step is neither
+    /// pending nor a probe.</summary>
+    static bool Asserts(string inv, string step) =>
+        Asserting.Contains(inv + "@" + step)
+        || Asserting.Contains(inv)
+            && !Pending.Contains(inv + "@" + step)
+            && Array.IndexOf(Probes, step) < 0;
+
+    /// <summary><c>I</c> and digits only: <c>I9a</c>, <c>I1-height</c> or <c>I11-torso</c> are named clauses.</summary>
+    static bool IsInvariant(string key)
+    {
+        if (key.Length < 2 || key[0] != 'I')
+            return false;
+        for (int i = 1; i < key.Length; i++)
+        {
+            if (key[i] < '0' || key[i] > '9')
+                return false;
+        }
+        return true;
+    }
+
+    static bool Runs(string inv, string step) =>
+        inv is "I1" or "I2" or "I4"
+            ? Array.IndexOf(StanceSteps, step) >= 0
+            : Attached.TryGetValue(inv, out var steps) && Array.IndexOf(steps, step) >= 0;
+
+    /// <summary><c>[selftest] stance keys not asserting: ...</c>: every key that recorded in this run and neither
+    /// asserts nor records by design; <c>none</c> when there is none. <c>SelfTestRunner.Finish</c> writes it.</summary>
+    internal static string NotAssertingLine()
+    {
+        var keys = new List<string>();
+        foreach (var key in recorded)
+        {
+            if (RecordOnlyByDesign.Contains(key) || KeyAsserts(key))
+                continue;
+            keys.Add(key);
+        }
+        return "[selftest] stance keys not asserting: "
+            + (keys.Count == 0 ? "none" : string.Join(", ", keys));
+    }
+
+    static bool KeyAsserts(string key)
+    {
+        int at = key.IndexOf('@', StringComparison.Ordinal);
+        string inv = at < 0 ? key : key.Substring(0, at);
+        return at > 0 && IsInvariant(inv)
+            ? Asserts(inv, key.Substring(at + 1))
+            : Asserting.Contains(key);
+    }
+
+    // ---------------------------------------------------------------- clause helpers
+
+    /// <summary>A named clause's "no push" over <paramref name="w"/>.</summary>
+    internal static void NoPush(
+        string key,
+        string at,
+        StanceWindow w,
+        List<string> fails,
+        List<string> notes
+    ) => Judge(key, w.Pushes == 0, F($"{at}: {w.Pushes} pushes"), "0 pushes", fails, notes, w);
+
+    /// <summary>The drawn eyes' level distance from the view (no <c>ViewHeld</c> subtracted) and the body's facing
+    /// off the look (degrees); NaN without eye renderers.</summary>
+    internal static float EyesOff(Character c, out float facing)
+    {
+        facing = float.NaN;
+        var rig = VRRig.Instance;
+        if (
+            c == null
+            || rig == null
+            || rig.Head == null
+            || !RigDriver.TryEyeRenderers(c, out var drawn)
+        )
+            return float.NaN;
+        facing = Mathf.Abs(
+            Mathf.DeltaAngle(RigDriver.BodyHeading(c, 0f), RigDriver.LookHeading(c, 0f))
+        );
+        return Level(drawn - rig.Head.position);
+    }
+
+    /// <summary>I3's limit: the band plus the renderers' spread, or 0.06 m after a walk that closed.</summary>
+    internal static float EyesLimit(bool closed) => closed ? 0.06f : 0.17f;
+
+    /// <summary>I3: looking level with the body facing within 6 degrees of the look, the drawn eyes within 0.17 m
+    /// level of the view, 0.06 m after a walk that closed (<paramref name="closed"/>).</summary>
+    internal static void I3(
+        Character c,
+        string at,
+        bool closed,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        float off = EyesOff(c, out float facing);
+        if (float.IsNaN(off))
+        {
+            notes.Add($"I3 {at}: no eye renderers to read");
+            return;
+        }
+        if (facing > 6f)
+        {
+            notes.Add(
+                F(
+                    $"I3 {at}: the body faces {facing:0} deg off the look, not judged ({off:0.000} m)"
+                )
+            );
+            return;
+        }
+        float most = EyesLimit(closed);
+        Judge(
+            "I3",
+            off <= most,
+            F(
+                $"{at}: drawn eyes {off:0.000} m off the view{(StanceSampler.AtRest ? "" : ", not at rest")}"
+            ),
+            F($"{most:0.00} m"),
+            fails,
+            notes
+        );
+    }
+
+    /// <summary>I5 over <paramref name="w"/>: no push, the mass centre within <paramref name="most"/> (0.05 m; the
+    /// pivot's own pieces come with M7), no foot lifted 0.02 m.</summary>
+    internal static void I5(
+        string at,
+        StanceWindow w,
+        List<string> fails,
+        List<string> notes,
+        float most = 0.05f
+    ) =>
+        Judge(
+            "I5",
+            w.Pushes == 0 && w.RootMost <= most && w.LiftMost < 0.02f,
+            F(
+                $"{at}: {w.Pushes} pushes, mass centre {w.RootMost:0.000} m, foot lift {w.LiftMost:0.000} m"
+            ),
+            F($"0 pushes, {most:0.00} m, 0.02 m"),
+            fails,
+            notes,
+            w
+        );
+
+    /// <summary>I6 for one displacement: it fails only past two pushes; the value says whether one closed it.
+    /// Counted toward the run's tally on vr.45, vr.273 and vr.301.</summary>
+    internal static void I6(string at, StanceWindow w, List<string> fails, List<string> notes)
+    {
+        if (Step != null && displaced.TryGetValue(Step, out int n))
+        {
+            displaced[Step] = n + 1;
+            if (w.Pushes == 1)
+                onePush[Step]++;
+        }
+        Judge(
+            "I6",
+            w.Pushes <= 2,
+            F($"{at}: {w.Pushes} pushes"),
+            "2 (one closes)",
+            fails,
+            notes,
+            w
+        );
+    }
+
+    /// <summary>I7 over the pushes inside <paramref name="w"/>: each moved the mass centre at least 0.12 m and lifted a
+    /// foot at least 0.02 m above its stand.</summary>
+    internal static void I7(string at, StanceWindow w, List<string> fails, List<string> notes)
+    {
+        int n = StanceSampler.Pushes.Count - w.PushIndex0;
+        if (n <= 0)
+        {
+            notes.Add($"I7 {at}: no push to judge");
+            return;
+        }
+        float travel = float.PositiveInfinity;
+        float lift = float.PositiveInfinity;
+        for (int i = w.PushIndex0; i < StanceSampler.Pushes.Count; i++)
+        {
+            travel = Mathf.Min(travel, StanceSampler.Pushes[i].Travel);
+            lift = Mathf.Min(lift, StanceSampler.Pushes[i].Lift);
+        }
+        Judge(
+            "I7",
+            travel >= 0.12f && lift >= 0.02f,
+            F($"{at}: {n} pushes, least travel {travel:0.000} m, least foot lift {lift:0.000} m"),
+            "0.12 m, 0.02 m",
+            fails,
+            notes,
+            w
+        );
+    }
+
+    /// <summary>I16 over <paramref name="w"/>: the debt moved at most <paramref name="most"/> (0.02 m through a scripted
+    /// glance, 0.06 m through a -60 pitch).</summary>
+    internal static void I16(
+        string at,
+        StanceWindow w,
+        float most,
+        List<string> fails,
+        List<string> notes
+    ) =>
+        Judge(
+            "I16",
+            w.DebtMost <= most,
+            F($"{at}: debt moved {w.DebtMost:0.000} m"),
+            F($"{most:0.00} m"),
+            fails,
+            notes,
+            w
+        );
+
+    /// <summary>I17 over <paramref name="w"/>: the debt jumped at most 0.01 m between frames beyond the head's own
+    /// room motion.</summary>
+    internal static void I17(string at, StanceWindow w, List<string> fails, List<string> notes) =>
+        Judge(
+            "I17",
+            w.DebtJumpMost <= 0.01f,
+            F($"{at}: debt jumped {w.DebtJumpMost:0.000} m in a frame"),
+            "0.01 m",
+            fails,
+            notes,
+            w
+        );
+
+    /// <summary>A "no step warning tick" clause over <paramref name="w"/> (I19's, or the part's inside one).</summary>
+    internal static void NoTick(
+        string at,
+        StanceWindow w,
+        List<string> fails,
+        List<string> notes
+    ) =>
+        Judge(
+            "I19",
+            w.Ticks == 0,
+            F($"{at}: {w.Ticks} ticks, peak {w.TickPeak:0.00}"),
+            "0 ticks",
+            fails,
+            notes,
+            w
+        );
+
+    /// <summary>I12: the ground straight below the view (the step's own ray) at least 0.05 m ahead of the toes (the
+    /// foot bones plus 0.1 m), and the feet at most 0.5 m behind that point.</summary>
+    internal static void I12(Character c, string at, List<string> fails, List<string> notes)
+    {
+        var rig = VRRig.Instance;
+        var parts = c != null && c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
+        if (
+            rig == null
+            || rig.Head == null
+            || parts == null
+            || !parts.TryGetValue(BodypartType.Foot_L, out var l)
+            || !parts.TryGetValue(BodypartType.Foot_R, out var r)
+            || l == null
+            || r == null
+        )
+        {
+            notes.Add($"I12 {at}: no view or feet");
+            return;
+        }
+        var view = rig.Head.position;
+        var look = rig.Head.forward;
+        look.y = 0f;
+        if (look.sqrMagnitude < 1e-4f)
+        {
+            look = rig.Head.up;
+            look.y = 0f;
+        }
+        look.Normalize();
+        float below = Vector3.Dot(view, look);
+        float toes =
+            Mathf.Max(
+                Vector3.Dot(l.transform.position, look),
+                Vector3.Dot(r.transform.position, look)
+            ) + 0.1f;
+        float feet = Vector3.Dot(RigDriver.FeetMid(c), look);
+        float ahead = below - toes;
+        float behind = below - feet;
+        bool ground = !float.IsNaN(SelfTestRunner.GroundY(view));
+        Judge(
+            "I12",
+            ground && ahead >= 0.05f && behind <= 0.5f,
+            F(
+                $"{at}: the ground below the view {ahead:0.000} m ahead of the toes, the feet {behind:0.000} m behind it{(ground ? "" : ", no ground under the view")}"
+            ),
+            "0.05 m ahead, 0.5 m behind",
+            fails,
+            notes
+        );
+    }
+
+    static float Level(Vector3 v) => new Vector2(v.x, v.z).magnitude;
+
+    static string F(FormattableString s) => FormattableString.Invariant(s);
+}

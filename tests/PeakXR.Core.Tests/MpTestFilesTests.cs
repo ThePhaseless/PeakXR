@@ -209,3 +209,41 @@ public class ShotManifestTests
         Assert.Equal("{\"seq\":1,\"cam\":{\"fov\":55},\"result\":\"PASS\",\"note\":null}", again);
     }
 }
+
+public class MpRoleTests
+{
+    [Theory]
+    [InlineData(new[] { "peak.exe", "-mprole", "a-host" }, true)]
+    [InlineData(new[] { "-mpobs", "-mprole", "a-host", "-mpdir", "/x" }, true)]
+    [InlineData(new[] { "peak.exe" }, false)]
+    [InlineData(new[] { "-mprole" }, false)]
+    [InlineData(new[] { "-mprole", "b-host" }, false)]
+    [InlineData(new[] { "-mprole", "A-HOST" }, false)]
+    [InlineData(new[] { "a-host" }, false)]
+    public void AHosts_OnlyWithTheFlagAndItsValue(string[] args, bool want) =>
+        Assert.Equal(want, MpRole.AHosts(args));
+
+    static string Lobby(double time, string id = "109775241234567890") =>
+        new JsonLine().Str("lobbyId", id).Str("hostSteamId", "7656").Num("time", time).ToString();
+
+    [Fact]
+    public void TryReadLobby_AcceptsOneWrittenAtOrAfterTheStart()
+    {
+        Assert.True(MpRole.TryReadLobby(Lobby(100.5), 100.5, out var id, out var time));
+        Assert.Equal(109775241234567890UL, id);
+        Assert.Equal(100.5, time);
+        Assert.True(MpRole.TryReadLobby(Lobby(200), 100.5, out _, out _));
+    }
+
+    [Fact]
+    public void TryReadLobby_RefusesAnOlderOrBrokenFile()
+    {
+        Assert.False(MpRole.TryReadLobby(Lobby(99), 100, out _, out _));
+        Assert.False(MpRole.TryReadLobby(Lobby(200, "not-a-number"), 100, out _, out _));
+        Assert.False(
+            MpRole.TryReadLobby(new JsonLine().Str("lobbyId", "1").ToString(), 0, out _, out _)
+        );
+        Assert.False(MpRole.TryReadLobby(null, 0, out _, out _));
+        Assert.False(MpRole.TryReadLobby("", 0, out _, out _));
+    }
+}

@@ -1,0 +1,1318 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Threading;
+using BepInEx.Logging;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Locomotion;
+using PeakXR.Rig;
+using PeakXR.UI.Affordances;
+using PeakXR.UI.Common;
+using PeakXR.VR;
+using Photon.Pun;
+using UnityEngine;
+using HandPoses = (
+    UnityEngine.Vector3 Left,
+    UnityEngine.Quaternion LeftTurn,
+    UnityEngine.Vector3 Right,
+    UnityEngine.Quaternion RightTurn
+);
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// The new stance cases of the design's 7.3 table (#52, #167, #169): a lean over a ledge, a recenter with the head
+/// turned, a stick walk with snaps, room-scale walking off, snaps with an item, a glance from a rest and the step
+/// warning. Each is a stance step: I1, I2 and I4 run over it through <see cref="StanceJudges"/>, and every clause
+/// reports under its key. In M0 every key records.
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>The drop an edge must have for vr.307 (I9, m).</summary>
+    const float EdgeDrop = 1.5f;
+
+    /// <summary>How far the feet stand short of the edge in vr.307 (m): the toes near it, the body on solid ground.</summary>
+    const float EdgeBack = 0.35f;
+
+    /// <summary>How far vr.307 looks for an edge from where it stands (m).</summary>
+    const float EdgeSearch = 3f;
+
+    /// <summary>The scripted head's eye spot on the room anchor, at the calibrated eye height.</summary>
+    static Vector3 CaseHome(VRRig rig) =>
+        new(rig.RoomAnchor.X, RigMath.TrackedEyeHeight(rig.HeightOffset), rig.RoomAnchor.Y);
+
+    /// <summary>The scripted head's level heading now (tracking space).</summary>
+    static Quaternion LevelNow() =>
+        Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
+
+    static float LevelOf(Vector3 v) => new Vector2(v.x, v.z).magnitude;
+
+    /// <summary>
+    /// <see cref="StanceSetup"/> without its room-scale gate and its baseline, for the steps that pin
+    /// <c>Locomotion.RoomScaleWalking</c> themselves or take the baseline at their own standing point: the arms
+    /// tracked, open ground, a recenter. Null with the step failed or skipped.
+    /// </summary>
+    IEnumerator CaseSetup(Action<Character> ready, bool needRoomScale)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        var driver = c != null ? AvatarPoseDriver.Of(c) : null;
+        if (driver == null || rig == null)
+        {
+            Fail("no pose driver or rig");
+            yield break;
+        }
+        if (LocomotionConfig.RoomScaleSetting == null)
+        {
+            stepSkip = "player.locomotion missing";
+            yield break;
+        }
+        if (needRoomScale && !LocomotionConfig.RoomScale)
+        {
+            stepSkip = "RoomScaleWalking off: the body does not walk by itself";
+            yield break;
+        }
+        yield return WaitFor(() => driver.ArmWeight >= 1f, ArmTrackedWait);
+        if (!ClearHeading(c, rig, out float turn, out string obstacle))
+        {
+            Fail("no clear 1.3 m to step in in any heading: " + obstacle);
+            yield break;
+        }
+        rig.RotateYaw(turn);
+        yield return Wait(0.8f);
+        yield return RecenterHead(rig);
+        OnRestore(ReleaseHead);
+        ready(c);
+    }
+
+    /// <summary>Sets a setting for the rest of the step; the returned action, and the step's restore, put it back.
+    /// Null when the setting does not exist.</summary>
+    Action SetForStep<T>(string section, string key, T value)
+    {
+        if (!Plugin.Settings.TryGetEntry<T>(section, key, out var entry))
+            return null;
+        var was = entry.Value;
+        Action back = () => entry.Value = was;
+        OnRestore(back);
+        entry.Value = value;
+        return back;
+    }
+
+    /// <summary>Waits until the mass centre's level speed stays under 0.05 m/s for 0.5 s, grounded, at most
+    /// <paramref name="most"/> seconds: a still stand to start a measured motion from.</summary>
+    static IEnumerator StillStand(Character c, float most)
+    {
+        float t0 = Now;
+        float calm = Now;
+        var last = RigDriver.ViewRoot(c);
+        while (Now - t0 < most && Now - calm < 0.5f)
+        {
+            yield return null;
+            var root = RigDriver.ViewRoot(c);
+            float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
+            if (!c.data.isGrounded || LevelOf(root - last) / dt >= 0.05f)
+                calm = Now;
+            last = root;
+        }
+    }
+
+    /// <summary>Warps the body to stand on <paramref name="feet"/> (a ground point) and waits for a still stand.</summary>
+    static IEnumerator WarpStand(Character c, Vector3 feet)
+    {
+        var lift = c.Center - Feet(c);
+        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, feet + lift, false);
+        yield return Wait(0.5f);
+        yield return WaitFor(() => !c.warping && c.data.fullyConscious && c.data.isGrounded, 8f);
+        yield return StillStand(c, 3f);
+    }
+
+    // ---------------------------------------------------------------- vr.307
+
+    /// <summary>An edge with a drop of <see cref="EdgeDrop"/> or more within <see cref="EdgeSearch"/> on 16 headings
+    /// (as <see cref="ClearHeading"/> turns), reached over level ground with nothing in the way: where the feet stand,
+    /// <see cref="EdgeBack"/> short of it, and the way out over it.</summary>
+    static bool FindEdge(Character c, out Vector3 stand, out Vector3 outward)
+    {
+        var feet = Feet(c);
+        var facing = Flat(VRRig.Instance.Head.forward);
+        for (int i = 0; i < 16; i++)
+        {
+            float turn = (i + 1) / 2 * 22.5f * (i % 2 == 0 ? 1f : -1f);
+            var dir = Quaternion.Euler(0f, turn, 0f) * facing;
+            for (float d = 0.3f; d <= EdgeSearch; d += 0.1f)
+            {
+                var at = feet + dir * d;
+                float drop = Terrain(at + Vector3.up, Vector3.down, 1.3f + EdgeDrop, out var hit)
+                    ? feet.y - hit.point.y
+                    : float.PositiveInfinity;
+                if (drop >= EdgeDrop)
+                {
+                    if (
+                        d - EdgeBack < 0.2f
+                        || Physics.SphereCast(
+                            c.Center,
+                            0.3f,
+                            dir,
+                            out _,
+                            d,
+                            HelperFunctions.AllPhysicalExceptCharacter,
+                            QueryTriggerInteraction.Ignore
+                        )
+                    )
+                        break;
+                    stand = feet + dir * (d - 0.05f - EdgeBack);
+                    outward = dir;
+                    return true;
+                }
+                // A step up or down on the way is rough ground, not a clean edge.
+                if (Mathf.Abs(drop) > 0.3f)
+                    break;
+            }
+        }
+        stand = outward = default;
+        return false;
+    }
+
+    /// <summary>No edge near: the climb test ledge (vr.54's, #142), 1.7 m high, wider and deeper so the feet have room
+    /// on top. Its stand is <see cref="EdgeBack"/> short of its far edge, facing out. Removed after the step.</summary>
+    void TestLedge(Character c, Vector3 forward, out Vector3 stand, out Vector3 outward)
+    {
+        var feet = Feet(c);
+        var block = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        block.name = "PeakXR_TestLedge";
+        block.layer = LayerMask.NameToLayer("Map");
+        OnRestore(() =>
+        {
+            if (block != null)
+                UnityEngine.Object.Destroy(block);
+        });
+        var center = feet + forward * 2.75f;
+        center.y = feet.y + 1.7f - 1.5f;
+        block.transform.SetPositionAndRotation(center, Quaternion.LookRotation(forward));
+        block.transform.localScale = new Vector3(3f, 3f, 2.5f);
+        Physics.SyncTransforms();
+        stand = feet + forward * (2.75f + 1.25f - EdgeBack);
+        stand.y = feet.y + 1.7f;
+        outward = forward;
+    }
+
+    /// <summary>A walkable slope of <paramref name="from"/>-<paramref name="to"/> degrees within 30 m on 16 headings:
+    /// the ground normal there and half a metre either way along the heading all inside the range.</summary>
+    static bool FindSlope(Character c, float from, float to, out RaycastHit slope)
+    {
+        var feet = Feet(c);
+        var facing = Flat(VRRig.Instance.Head.forward);
+        for (int i = 0; i < 16; i++)
+        {
+            var dir = Quaternion.Euler(0f, i * 22.5f, 0f) * facing;
+            for (float r = 2f; r <= 30f; r += 1f)
+            {
+                if (
+                    Steep(feet + dir * r, from, to, out slope)
+                    && Steep(feet + dir * (r - 0.5f), from, to, out _)
+                    && Steep(feet + dir * (r + 0.5f), from, to, out _)
+                )
+                    return true;
+            }
+        }
+        slope = default;
+        return false;
+
+        static bool Steep(Vector3 at, float from, float to, out RaycastHit hit)
+        {
+            if (!Terrain(at + Vector3.up * 15f, Vector3.down, 40f, out hit))
+                return false;
+            float angle = Vector3.Angle(hit.normal, Vector3.up);
+            return angle >= from && angle <= to;
+        }
+    }
+
+    /// <summary>What <see cref="WatchEdge"/> saw while it ran.</summary>
+    sealed class EdgeWatch
+    {
+        public bool On = true;
+        public int Pushes0;
+        public float Past = float.NegativeInfinity;
+        public float PastBeforePush = float.NegativeInfinity;
+        public int Airborne;
+        public bool Takeover;
+        public float Bend;
+    }
+
+    /// <summary>Every frame while <see cref="EdgeWatch.On"/>, so a blocking shot leaves it no gap: how far
+    /// <c>FeetMid</c> went past the edge (before and after the part's first push), airborne frames, a takeover of the
+    /// view and the target bend.</summary>
+    static IEnumerator WatchEdge(Character c, Vector3 edge, Vector3 outward, EdgeWatch e)
+    {
+        var driver = AvatarPoseDriver.Of(c);
+        // Capped, so a step that timed out (and never cleared On) does not leave it running.
+        float t0 = Now;
+        while (e.On && c != null && Now - t0 < 60f)
+        {
+            float past = Vector3.Dot(RigDriver.FeetMid(c) - edge, outward);
+            e.Past = Mathf.Max(e.Past, past);
+            if (StanceCounters.Pushes == e.Pushes0)
+                e.PastBeforePush = Mathf.Max(e.PastBeforePush, past);
+            if (!c.data.isGrounded)
+                e.Airborne++;
+            e.Takeover |= RigDriver.ViewDetached || !RigDriver.ViewOnBody;
+            if (driver != null)
+                e.Bend = Mathf.Max(e.Bend, driver.LeanDegrees);
+            yield return null;
+        }
+    }
+
+    /// <summary>
+    /// <c>vr.307-ledge-lean</c> (design 7.3, #167): finds an edge with a drop of 1.5 m or more on 16 headings, else
+    /// stands on the climb test ledge. Before each part the body is put back on the edge's stand and waits for a still
+    /// stand there. The head leans 0.1 m out over the edge for 3 s with four 45 degree snaps (<c>vr.307-inside-band</c>:
+    /// nothing moves the feet, the lean bends out at least 3 degrees, grounded, no takeover, no tick; the pivot clause
+    /// <c>I9a@vr.307-ledge-lean</c>: no pivot piece lands past the edge, judged until the part's first push); then
+    /// 0.25 m out and held (<c>I9b@vr.307-ledge-lean</c>: a push after the walk's delay, the feet past the edge, no
+    /// notice, the warp back; I19: ticks before the push); a 0.25 m control lean back onto the stand's open side
+    /// (<c>vr.307-control</c>: walks within 2.5 s); and four 45 degree snaps with the head 0.1 m off on a walkable
+    /// slope of 35-48 degrees within 30 m (<c>I9-slope@vr.307-ledge-lean</c>: no pivot piece refused). C19, C20.
+    /// </summary>
+    IEnumerator LedgeLeanStep()
+    {
+        Character c = null;
+        yield return CaseSetup(x => c = x, needRoomScale: true);
+        if (c == null)
+            yield break;
+        var rig = VRRig.Instance;
+        var start = Feet(c);
+        OnRestore(() =>
+        {
+            if (c != null)
+                c.photonView.RPC(
+                    "WarpPlayerRPC",
+                    RpcTarget.All,
+                    start + (c.Center - Feet(c)),
+                    false
+                );
+        });
+        var notes = new List<string>();
+        var fails = new List<string>();
+        string where;
+        if (FindEdge(c, out var stand, out var outward))
+            where = "an edge of the map";
+        else
+        {
+            TestLedge(c, Flat(rig.Head.forward), out stand, out outward);
+            where = "the climb test ledge";
+        }
+        var edge = stand + outward * EdgeBack;
+        notes.Add($"vr.307: standing at {where}");
+        HandPoses hands = default;
+        var home = Vector3.zero;
+        var level = Quaternion.identity;
+        IEnumerator BackToEdge()
+        {
+            ReleaseHead();
+            yield return WarpStand(c, stand);
+            rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), outward, Vector3.up));
+            yield return Wait(0.8f);
+            yield return RecenterHead(rig);
+            home = CaseHome(rig);
+            level = LevelNow();
+            hands = HandsNow();
+            ScriptHead(home, level);
+        }
+
+        // The 0.1 m lean out, with four 45 degree snaps, inside the band.
+        yield return BackToEdge();
+        yield return StanceJudges.Baseline();
+        var forward = level * Vector3.forward;
+        var inside = new EdgeWatch { Pushes0 = StanceCounters.Pushes };
+        StartCoroutine(WatchEdge(c, edge, outward, inside));
+        StanceJudges.Part = "vr.307-inside-band";
+        var w = StanceSampler.Open();
+        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.1f, 0.6f);
+        // The snaps turn the play space about the eye: the head stays out over the edge (two right, then two left).
+        yield return Wait(0.4f);
+        rig.RotateYaw(45f);
+        yield return Wait(0.6f);
+        rig.RotateYaw(45f);
+        yield return Wait(1f);
+        yield return ShotNow("C19-edge-lean");
+        yield return Witness("C19-edge-lean");
+        rig.RotateYaw(-45f);
+        yield return Wait(0.6f);
+        rig.RotateYaw(-45f);
+        yield return Wait(0.6f);
+        StanceSampler.Close(w);
+        inside.On = false;
+        string part = StanceJudges.Part;
+        StanceJudges.Judge(
+            part,
+            w.Pushes == 0 && w.FeetMost <= 0.02f,
+            F($"0.1 m out: {w.Pushes} pushes, the feet moved {w.FeetMost:0.000} m"),
+            "0 pushes, 0.02 m",
+            fails,
+            notes,
+            w
+        );
+        StanceJudges.Judge(
+            part,
+            inside.Bend >= 3f,
+            F($"0.1 m out: target bend {inside.Bend:0.0} deg"),
+            "3 deg",
+            fails,
+            notes,
+            w
+        );
+        StanceJudges.Judge(
+            part,
+            inside.Airborne == 0 && !inside.Takeover,
+            F($"0.1 m out: {inside.Airborne} airborne frames, takeover {inside.Takeover}"),
+            "grounded, no takeover",
+            fails,
+            notes,
+            w
+        );
+        StanceJudges.NoTick("0.1 m out", w, fails, notes);
+        bool pushedInside = !float.IsNaN(w.FirstPushAt);
+        if (pushedInside)
+            notes.Add("pivot clause ends at a push inside the band (walk start below the band)");
+        float pivotPast = pushedInside ? inside.PastBeforePush : inside.Past;
+        StanceJudges.Judge(
+            "I9a@vr.307-ledge-lean",
+            pivotPast <= 0f,
+            F(
+                $"0.1 m out{(pushedInside ? " until its first push" : "")}: the feet {pivotPast:0.000} m past the edge; 0 pivot pieces refused (no pivot before M7)"
+            ),
+            "0 m past the edge",
+            fails,
+            notes,
+            w
+        );
+        if (inside.Past > 0.3f || inside.Airborne > 30 || c.data.fallSeconds > 0f)
+            notes.Add("vr.307-inside-band: fell in the 0.1 m part, expected until the band lands");
+        yield return MoveHead(home, level, hands, forward * 0.1f, Vector3.zero, 0.6f);
+        StanceJudges.Part = null;
+
+        // The 0.25 m lean out, past the band: a real step off the edge.
+        yield return BackToEdge();
+        forward = level * Vector3.forward;
+        var off = new EdgeWatch { Pushes0 = StanceCounters.Pushes };
+        StartCoroutine(WatchEdge(c, edge, outward, off));
+        float since = CueMark();
+        w = StanceSampler.Open();
+        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.25f, 0.6f);
+        float held = StanceSampler.Clock;
+        yield return WaitFor(() => w.Pushes > 0, StanceDelay + 3f);
+        yield return Wait(2f);
+        yield return WaitFor(() => c.data.fullyConscious && c.data.isGrounded && StanceQuiet, 8f);
+        StanceSampler.Close(w);
+        off.On = false;
+        bool notice =
+            CueLog.Capture.Fired(true, DenyReason.NotNow, since, out _)
+            || CueLog.Capture.Fired(false, DenyReason.NotNow, since, out _);
+        float after = w.FirstPushAt - held;
+        StanceJudges.Judge(
+            "I19",
+            w.OffTicks > 0 && w.DominantTicks == 0 && !(w.FirstTickAt >= w.FirstPushAt),
+            float.IsNaN(w.FirstPushAt)
+                ? F($"0.25 m out: no push, {w.OffTicks} off-hand ticks")
+                : F(
+                    $"0.25 m out: {w.OffTicks} off-hand ticks, {w.DominantTicks} on the dominant hand, the first {w.FirstTickAt - w.FirstPushAt:0.00} s from the push"
+                ),
+            "off hand only, before the push",
+            fails,
+            notes,
+            w
+        );
+        yield return BackToEdge();
+        float warped = LevelOf(RigDriver.FeetMid(c) - stand);
+        StanceJudges.Judge(
+            "I9b@vr.307-ledge-lean",
+            !float.IsNaN(after)
+                && after >= StanceDelay - 0.1f
+                && off.Past > 0f
+                && !notice
+                && warped <= 0.3f,
+            float.IsNaN(after)
+                ? F(
+                    $"0.25 m out: no walk (today's walk differs), the feet {off.Past:0.000} m past the edge, notice {notice}, back on the stand within {warped:0.00} m"
+                )
+                : F(
+                    $"0.25 m out: a push {after:0.00} s after the lean held (delay {StanceDelay:0.00} s), the feet {off.Past:0.000} m past the edge, notice {notice}, back on the stand within {warped:0.00} m"
+                ),
+            "a push after the delay, past the edge, no notice, back within 0.3 m",
+            fails,
+            notes,
+            w
+        );
+
+        // The control: the same lean onto the open stand behind, which walks.
+        forward = level * Vector3.forward;
+        w = StanceSampler.Open();
+        float leaned = StanceSampler.Clock;
+        yield return MoveHead(home, level, hands, Vector3.zero, -forward * 0.25f, 0.6f);
+        yield return WaitFor(() => w.Pushes > 0, 3f);
+        StanceSampler.Close(w);
+        float walked = w.FirstPushAt - leaned;
+        StanceJudges.Judge(
+            "vr.307-control",
+            walked <= 2.5f,
+            float.IsNaN(walked)
+                ? "the 0.25 m control lean: no walk in 3 s"
+                : F($"the 0.25 m control lean walked {walked:0.00} s after it began"),
+            "2.5 s",
+            fails,
+            notes,
+            w
+        );
+        yield return WaitFor(() => StanceQuiet, StanceWaitMax);
+        yield return MoveHead(home, level, hands, -forward * 0.25f, Vector3.zero, 0.6f);
+        yield return StanceSettle();
+
+        // Unjudged repeat for the picture: 0.2 s after the 0.25 m lean's push starts.
+        yield return BackToEdge();
+        forward = level * Vector3.forward;
+        int pushes = StanceCounters.Pushes;
+        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.25f, 0.6f);
+        yield return WaitFor(() => StanceCounters.Pushes > pushes, StanceDelay + 3f);
+        if (StanceCounters.Pushes > pushes)
+        {
+            yield return Wait(0.2f);
+            yield return Witness("C20-edge-step");
+        }
+        else
+            notes.Add("C20: no push to picture");
+        yield return Wait(2f);
+        yield return WaitFor(() => c.data.fullyConscious && c.data.isGrounded, 8f);
+
+        // A walkable slope: four 45 degree snaps with the head 0.1 m off.
+        ReleaseHead();
+        if (!FindSlope(c, 35f, 48f, out var slope))
+            notes.Add("I9-slope: no 35-48 degree slope within 30 m");
+        else
+        {
+            yield return WarpStand(c, slope.point);
+            yield return RecenterHead(rig);
+            home = CaseHome(rig);
+            level = LevelNow();
+            hands = HandsNow();
+            forward = level * Vector3.forward;
+            ScriptHead(home, level);
+            w = StanceSampler.Open();
+            yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.1f, 0.6f);
+            foreach (float yaw in new[] { 45f, 45f, -45f, -45f })
+            {
+                rig.RotateYaw(yaw);
+                yield return Wait(0.6f);
+            }
+            StanceSampler.Close(w);
+            StanceJudges.Judge(
+                "I9-slope@vr.307-ledge-lean",
+                true,
+                F(
+                    $"four snaps on a {Vector3.Angle(slope.normal, Vector3.up):0} deg slope: 0 pivot pieces refused (no pivot before M7), the feet moved {w.FeetMost:0.000} m, {w.Pushes} pushes"
+                ),
+                "0 refused",
+                fails,
+                notes,
+                w
+            );
+            yield return MoveHead(home, level, hands, forward * 0.1f, Vector3.zero, 0.6f);
+        }
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
+
+    // ---------------------------------------------------------------- vr.308
+
+    /// <summary>
+    /// <c>vr.308-recenter-turned</c> (design 7.3, F1): the scripted head turns on its neck 90, then 180 degrees from the
+    /// play space's forward and the player recenters there. <c>vr.308</c>: the debt within 0.02 m once the blink has
+    /// cleared, and no push for 3 s; I3 at rest; I2 over the step. Each time the head turns back and recenters to
+    /// start the next from the play space's forward. C24 after each blink.
+    /// </summary>
+    IEnumerator RecenterTurnedStep()
+    {
+        Character c = null;
+        yield return StanceSetup(x => c = x);
+        if (c == null)
+            yield break;
+        var rig = VRRig.Instance;
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        foreach (float yaw in new[] { 90f, 180f })
+        {
+            string at = F($"turned {yaw:0}");
+            yield return TurnHead(home, level, hands, 0f, yaw, 0f);
+            yield return Wait(0.5f);
+            bool done = false;
+            Action onRecenter = () => done = true;
+            rig.Recentered += onRecenter;
+            rig.Recenter();
+            yield return WaitFor(() => done, 3f);
+            rig.Recentered -= onRecenter;
+            yield return WaitFor(() => FadeView.Alpha < 0.05f, 2f);
+            float debt = LevelOf(RigDriver.StanceDebt);
+            var w = StanceSampler.Open();
+            yield return Wait(3f);
+            StanceSampler.Close(w);
+            StanceJudges.Judge(
+                "vr.308",
+                done && debt <= 0.02f && w.Pushes == 0,
+                F(
+                    $"{at}: debt {debt:0.000} m after the blink, {w.Pushes} pushes in 3 s{(done ? "" : ", no recenter")}"
+                ),
+                "0.02 m, 0 pushes",
+                fails,
+                notes,
+                w
+            );
+            yield return StanceRest(7f);
+            StanceJudges.I3(c, at, false, fails, notes);
+            yield return Witness(F($"C24-recentered-{yaw:0}"));
+            yield return LookDownShot(F($"C24-look-down-{yaw:0}"));
+            yield return TurnHead(home, level, hands, yaw, 0f, 0f);
+            yield return RecenterHead(rig);
+        }
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
+
+    // ---------------------------------------------------------------- vr.309
+
+    /// <summary>
+    /// <c>vr.309-stick-snap</c> (design 7.3): a 1.5 s stick walk with three 30 degree snaps, stop, hold 3 s; the head
+    /// held 0.12 m forward, a 1 s stick walk forward, stop; the head held 0.12 m right, the same walk; then facing a
+    /// wall, a 90 degree snap with the stick held into it for 2 s. <c>vr.309-no-push</c> after each stop; I18 (the
+    /// forward offset within 0.05 m 1 s after the stop, the sideways one unchanged within 0.02 m, the view never past
+    /// the body's travel); I3 3 s after the walk with snaps; <c>vr.309-wall</c>: the view's level travel within 0.01 m
+    /// of the body's. No step warning tick over the step. C25.
+    /// </summary>
+    IEnumerator StickSnapStep()
+    {
+        Character c = null;
+        yield return StanceSetup(x => c = x);
+        if (c == null)
+            yield break;
+        var rig = VRRig.Instance;
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var forward = level * Vector3.forward;
+        var right = level * Vector3.right;
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        bool hand = !VRInput.LeftHanded;
+
+        // A stick walk with three 30 degree snaps.
+        Script(hand).Stick = new Vector2(0f, 1f);
+        float t0 = Now;
+        int snaps = 0;
+        while (Now - t0 < 1.5f)
+        {
+            if (snaps < 3 && Now - t0 >= 0.3f + 0.4f * snaps)
+            {
+                rig.RotateYaw(30f);
+                snaps++;
+            }
+            yield return null;
+        }
+        Script(hand).Stick = Vector2.zero;
+        float stop = Now;
+        var still = StanceSampler.Open();
+        yield return Wait(2f);
+        yield return Witness("C25-after-stick-snaps");
+        yield return LookDownShot("C25-look-down");
+        yield return WaitFor(() => false, 3f - (Now - stop));
+        StanceSampler.Close(still);
+        StanceJudges.Judge(
+            "vr.309-no-push",
+            still.Pushes == 0,
+            F($"after the stick walk with snaps: {still.Pushes} pushes in 3 s"),
+            "0 pushes",
+            fails,
+            notes,
+            still
+        );
+        StanceJudges.I3(c, "3 s after the stick walk with snaps", false, fails, notes);
+
+        // The head held 0.12 m forward, then 0.12 m right, through a 1 s stick walk forward.
+        foreach (
+            var (name, held) in new[] { ("forward", forward * 0.12f), ("right", right * 0.12f) }
+        )
+        {
+            yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
+            yield return Wait(1f);
+            var w = StanceSampler.Open();
+            var debt0 = RigDriver.StanceDebt;
+            var root0 = StanceSampler.Root;
+            Script(hand).Stick = new Vector2(0f, 1f);
+            yield return Wait(1f);
+            Script(hand).Stick = Vector2.zero;
+            var after = StanceSampler.Open();
+            yield return Wait(1f);
+            StanceSampler.Close(w);
+            if (name == "forward")
+                JudgeStickReturn(
+                    debt0,
+                    RigDriver.StanceDebt,
+                    StanceSampler.Root - root0,
+                    w,
+                    fails,
+                    notes
+                );
+            else
+            {
+                var d = RigDriver.StanceDebt - debt0;
+                StanceJudges.Judge(
+                    "I18",
+                    LevelOf(d) <= 0.02f
+                        && w.ViewPastMost <= 0.002f
+                        && w.ViewTravel <= w.RootTravel + 0.01f,
+                    F(
+                        $"head 0.12 m right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m, at most {w.ViewPastMost:0.0000} m past it in a frame"
+                    ),
+                    "0.02 m, 0.002 m a frame",
+                    fails,
+                    notes,
+                    w
+                );
+            }
+            yield return Wait(2f);
+            StanceSampler.Close(after);
+            StanceJudges.Judge(
+                "vr.309-no-push",
+                after.Pushes == 0,
+                F($"after the walk with the head 0.12 m {name}: {after.Pushes} pushes in 3 s"),
+                "0 pushes",
+                fails,
+                notes,
+                after
+            );
+            yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
+            yield return StanceSettle();
+        }
+
+        // Facing a wall 0.3 m ahead of the torso's front: a 90 degree snap with the stick held into it.
+        var ahead = Flat(rig.Head.forward);
+        var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        wall.name = "PeakXR_TestWallAhead";
+        wall.layer = LayerMask.NameToLayer("Map");
+        OnRestore(() =>
+        {
+            if (wall != null)
+                UnityEngine.Object.Destroy(wall);
+        });
+        var face = RigDriver.ViewRoot(c) + ahead * (0.25f + 0.3f);
+        face.y = Feet(c).y + 1.25f;
+        wall.transform.SetPositionAndRotation(face + ahead * 0.15f, Quaternion.LookRotation(ahead));
+        wall.transform.localScale = new Vector3(3f, 2.5f, 0.3f);
+        Physics.SyncTransforms();
+        yield return Wait(0.3f);
+        var into = StanceSampler.Open();
+        var view0 = rig.Head.position;
+        var body0 = StanceSampler.Root;
+        Script(hand).Stick = new Vector2(0f, 1f);
+        yield return Wait(0.3f);
+        rig.RotateYaw(90f);
+        // The wall is on the left after a right snap.
+        Script(hand).Stick = new Vector2(-1f, 0f);
+        yield return Wait(1.7f);
+        Script(hand).Stick = Vector2.zero;
+        StanceSampler.Close(into);
+        float apart = LevelOf(rig.Head.position - view0 - (StanceSampler.Root - body0));
+        StanceJudges.Judge(
+            "vr.309-wall",
+            apart <= 0.01f,
+            F(
+                $"into the wall: the view and the body {apart:0.000} m apart in level travel (body {LevelOf(StanceSampler.Root - body0):0.000} m)"
+            ),
+            "0.01 m",
+            fails,
+            notes,
+            into
+        );
+        rig.RotateYaw(-90f);
+        yield return StanceSettle();
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
+
+    // ---------------------------------------------------------------- vr.310
+
+    /// <summary>
+    /// <c>vr.310-roomscale-off</c> (design 7.3, #52): <c>Locomotion.RoomScaleWalking</c> off, restored after. A 45
+    /// degree snap held 4 s (<c>vr.310-snaps</c>: no push); a 0.25 m lean held 4 s (<c>vr.310-lean</c>: target bend at
+    /// least 5 degrees, no push; no tick; C27); the head 0.8 m away through a 180 degree snap (I15: the root moves at
+    /// most 0.9 m; <c>vr.310-far-180</c>: the excess stays); the head 1.1 m away (<c>vr.310-far-fade</c>: one recenter
+    /// fade; I2 over the step).
+    /// </summary>
+    IEnumerator RoomScaleOffStep()
+    {
+        Character c = null;
+        yield return CaseSetup(x => c = x, needRoomScale: false);
+        if (c == null)
+            yield break;
+        var setting = LocomotionConfig.RoomScaleSetting;
+        bool was = setting.Value;
+        OnRestore(() => setting.Value = was);
+        setting.Value = false;
+        yield return StanceJudges.Baseline();
+        var rig = VRRig.Instance;
+        var driver = AvatarPoseDriver.Of(c);
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var forward = level * Vector3.forward;
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        var fails = new List<string>();
+        var notes = new List<string>();
+
+        var snap = StanceSampler.Open();
+        rig.RotateYaw(45f);
+        yield return Wait(4f);
+        StanceSampler.Close(snap);
+        StanceJudges.Judge(
+            "vr.310-snaps",
+            snap.Pushes == 0,
+            F($"a 45 degree snap held 4 s: {snap.Pushes} pushes"),
+            "0 pushes",
+            fails,
+            notes,
+            snap
+        );
+
+        var lean = StanceSampler.Open();
+        var to = Lean(forward, 0.25f);
+        yield return MoveHead(home, level, hands, Vector3.zero, to, 0.6f);
+        float bend = 0f;
+        float t0 = Now;
+        bool shot = false;
+        while (Now - t0 < 4f)
+        {
+            if (!shot && Now - t0 >= 2f)
+            {
+                shot = true;
+                yield return Witness("C27-lean-roomscale-off");
+            }
+            bend = Mathf.Max(bend, driver.LeanDegrees);
+            yield return null;
+        }
+        StanceSampler.Close(lean);
+        StanceJudges.Judge(
+            "vr.310-lean",
+            bend >= 5f && lean.Pushes == 0,
+            F($"a 0.25 m lean held 4 s: target bend {bend:0.0} deg, {lean.Pushes} pushes"),
+            "5 deg, 0 pushes",
+            fails,
+            notes,
+            lean
+        );
+        StanceJudges.NoTick("0.25 m lean", lean, fails, notes);
+        yield return MoveHead(home, level, hands, to, Vector3.zero, 0.6f);
+        yield return Wait(1f);
+
+        // The head 0.8 m away through a 180 degree snap.
+        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.8f, 1.5f);
+        yield return Wait(0.5f);
+        float before = LevelOf(rig.Head.position - RigDriver.ViewRoot(c));
+        var far = StanceSampler.Open();
+        rig.RotateYaw(180f);
+        yield return Wait(1f);
+        StanceSampler.Close(far);
+        float left = LevelOf(rig.Head.position - RigDriver.ViewRoot(c));
+        StanceJudges.Judge(
+            "I15",
+            far.RootMost <= 0.9f,
+            F(
+                $"the 180 with the head {before:0.00} m off: the drawn root moved {far.RootMost:0.000} m"
+            ),
+            "0.9 m",
+            fails,
+            notes,
+            far
+        );
+        StanceJudges.Judge(
+            "vr.310-far-180",
+            left >= before - 0.15f,
+            F($"the head {before:0.000} m off the body before the 180, {left:0.000} m after"),
+            F($"at least {before - 0.15f:0.000} m (the band carried at most)"),
+            fails,
+            notes,
+            far
+        );
+
+        // The head 1.1 m away: one recenter fade.
+        int fades = 0;
+        bool dark = false;
+        t0 = Now;
+        while (Now - t0 < 3.5f)
+        {
+            var at = forward * Mathf.Lerp(0.8f, 1.1f, Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.5f));
+            ScriptHead(home + at, level);
+            PlaceHands(hands, home, Quaternion.identity, at);
+            bool d = VRFade.Target > 0.5f;
+            if (d && !dark)
+                fades++;
+            dark = d;
+            yield return null;
+        }
+        StanceJudges.Judge(
+            "vr.310-far-fade",
+            fades == 1,
+            F($"the head 1.1 m off: {fades} recenter fades"),
+            "1",
+            fails,
+            notes
+        );
+        // Home again and recentered there, so the next step starts from a head on the anchor.
+        ScriptHead(home, level);
+        PlaceHands(hands, home, Quaternion.identity, Vector3.zero);
+        yield return RecenterHead(rig);
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
+
+    // ---------------------------------------------------------------- vr.311
+
+    /// <summary>Counts PeakXR's "left the hand weld" lines (<c>AvatarPoseDriver.Held</c>) while added to the log.</summary>
+    sealed class WeldTap : ILogListener
+    {
+        int count;
+
+        public int Count => Volatile.Read(ref count);
+
+        public void LogEvent(object sender, LogEventArgs eventArgs)
+        {
+            if (
+                eventArgs.Data?.ToString() is { } text
+                && text.Contains("left the hand weld", StringComparison.Ordinal)
+            )
+                Interlocked.Increment(ref count);
+        }
+
+        public void Dispose() { }
+    }
+
+    /// <summary>What <see cref="WatchItem"/> saw: the held item's largest distance from where it sat on the hand.</summary>
+    sealed class ItemWatch
+    {
+        public bool On = true;
+        public float Most;
+    }
+
+    /// <summary>Every frame while <see cref="ItemWatch.On"/>: the item against its place on the holding hand bone.</summary>
+    static IEnumerator WatchItem(Character c, Item item, ItemWatch e)
+    {
+        var parts = c.refs.ragdoll.partDict;
+        if (
+            !parts.TryGetValue(
+                LocalHold.ItemInLeftHand ? BodypartType.Hand_L : BodypartType.Hand_R,
+                out var hand
+            )
+            || hand == null
+        )
+            yield break;
+        var local = hand.transform.InverseTransformPoint(item.transform.position);
+        float t0 = Now;
+        while (e.On && item != null && hand != null && Now - t0 < 60f)
+        {
+            e.Most = Mathf.Max(
+                e.Most,
+                Vector3.Distance(hand.transform.TransformPoint(local), item.transform.position)
+            );
+            yield return null;
+        }
+    }
+
+    /// <summary>
+    /// <c>vr.311-item-snap</c> (design 7.3): an apple in hand (sandbox give), four 30 degree snaps, a 90 and a held 90
+    /// degree head turn. Per snap I15 (the drawn root's travel, no slide), I17 and I5; I5 through the held turn; I15 on
+    /// the item: within 0.02 m of its place on the hand throughout; <c>vr.311</c>: the item still held and no weld
+    /// release logged. C26 after the 90.
+    /// </summary>
+    IEnumerator ItemSnapStep()
+    {
+        Character c = null;
+        yield return StanceSetup(x => c = x);
+        if (c == null)
+            yield break;
+        EmptyHotbar(c);
+        yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+        if (!stepOk)
+        {
+            ReleaseHead();
+            yield break;
+        }
+        var item = HeldItem();
+        using var weld = new WeldTap();
+        BepInEx.Logging.Logger.Listeners.Add(weld);
+        OnRestore(() => BepInEx.Logging.Logger.Listeners.Remove(weld));
+        var rig = VRRig.Instance;
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        yield return Wait(1f);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        var watch = new ItemWatch();
+        StartCoroutine(WatchItem(c, item, watch));
+        foreach (
+            var (name, degrees) in new[]
+            {
+                ("snap 30 1", 30f),
+                ("snap 30 2", 30f),
+                ("snap 30 3", 30f),
+                ("snap 30 4", 30f),
+                ("snap 90", 90f),
+            }
+        )
+        {
+            var w = StanceSampler.Open();
+            rig.RotateYaw(degrees);
+            yield return Wait(1f);
+            StanceSampler.Close(w);
+            SnapTravel(name, w, 0.01f, fails, notes);
+            StanceJudges.I17(name, w, fails, notes);
+            StanceJudges.I5(name, w, fails, notes);
+            if (degrees >= 90f)
+                yield return Witness("C26-item-after-90");
+        }
+        var turn = StanceSampler.Open();
+        yield return TurnHead(home, level, hands, 0f, 90f, 0f);
+        yield return Wait(4f);
+        yield return TurnHead(home, level, hands, 90f, 0f, 0f);
+        StanceSampler.Close(turn);
+        StanceJudges.I5("a held 90 degree head turn", turn, fails, notes);
+        watch.On = false;
+        StanceJudges.Judge(
+            "I15",
+            watch.Most <= 0.02f,
+            F($"the item moved {watch.Most:0.000} m off its place on the hand"),
+            "0.02 m",
+            fails,
+            notes
+        );
+        bool held = HeldItem() == item;
+        StanceJudges.Judge(
+            "vr.311",
+            held && weld.Count == 0,
+            F(
+                $"the item {(held ? "still held" : "no longer held")}, {weld.Count} weld releases logged"
+            ),
+            "held, 0 releases",
+            fails,
+            notes
+        );
+        BepInEx.Logging.Logger.Listeners.Remove(weld);
+        yield return DropHeld();
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
+
+    // ---------------------------------------------------------------- vr.312
+
+    /// <summary>
+    /// <c>vr.312-glance-from-rest</c> (design 7.3): (a) the head 0.1 m forward and held, a 70 degree glance out and back
+    /// 0.5 s in, hold 3 s: no push and the mass centre within 0.02 m, then I3 at rest; (b) the head 0.25 m forward and
+    /// held until its walk rests, the same glance within 0.3 s of the rest, hold 3 s: no second push, then I3. Both
+    /// under <c>vr.312</c>; no step warning tick over the step.
+    /// </summary>
+    IEnumerator GlanceFromRestStep()
+    {
+        Character c = null;
+        yield return StanceSetup(x => c = x);
+        if (c == null)
+            yield break;
+        var rig = VRRig.Instance;
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var forward = level * Vector3.forward;
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        var fails = new List<string>();
+        var notes = new List<string>();
+
+        var held = forward * 0.1f;
+        yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
+        var a = StanceSampler.Open();
+        yield return Wait(0.5f);
+        yield return Glance(home + held, level, forward);
+        yield return Wait(3f);
+        StanceSampler.Close(a);
+        StanceJudges.Judge(
+            "vr.312",
+            a.Pushes == 0 && a.RootMost <= 0.02f,
+            F($"(a) a glance from 0.1 m: {a.Pushes} pushes, mass centre {a.RootMost:0.000} m"),
+            "0 pushes, 0.02 m",
+            fails,
+            notes,
+            a
+        );
+        yield return StanceRest(7f);
+        StanceJudges.I3(c, "(a) after the glance", false, fails, notes);
+        yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
+        yield return StanceSettle();
+
+        held = forward * 0.25f;
+        int pushes = StanceCounters.Pushes;
+        yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
+        yield return WaitFor(() => StanceCounters.Pushes > pushes, StanceDelay + 3f);
+        yield return WaitFor(() => StanceQuiet, StanceWaitMax);
+        var b = StanceSampler.Open();
+        yield return Glance(home + held, level, forward);
+        yield return Wait(3f);
+        StanceSampler.Close(b);
+        StanceJudges.Judge(
+            "vr.312",
+            b.Pushes == 0,
+            F($"(b) a glance as the walk rested: {b.Pushes} more pushes"),
+            "0 pushes",
+            fails,
+            notes,
+            b
+        );
+        yield return StanceRest(7f);
+        StanceJudges.I3(
+            c,
+            "(b) after the glance",
+            StanceCounters.Pushes > pushes && !LocomotionInput.FollowStalled,
+            fails,
+            notes
+        );
+        yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
+        yield return StanceSettle();
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
+
+    /// <summary>One of vr.302's glances (70 degrees out and back in 1 s) from eyes at <paramref name="eye"/>.</summary>
+    IEnumerator Glance(Vector3 eye, Quaternion level, Vector3 forward)
+    {
+        float t0 = Now;
+        while (Now - t0 < 1f)
+        {
+            ScriptGlance(eye, level, forward, Now - t0);
+            yield return null;
+        }
+        ScriptHead(eye, level);
+    }
+
+    // ---------------------------------------------------------------- vr.317
+
+    /// <summary>
+    /// <c>vr.317-step-warning</c> (design 7.3): the step warning, read from <c>CueCapture</c> through I19, three times:
+    /// as set, with <c>Interaction.Haptics</c> off, and with <c>Input.DominantHand</c> flipped (restored after). Until
+    /// the warning exists every tick clause records zero ticks.
+    /// </summary>
+    IEnumerator StepWarningStep()
+    {
+        Character c = null;
+        yield return StanceSetup(x => c = x);
+        if (c == null)
+            yield break;
+        var fails = new List<string>();
+        var notes = new List<string>();
+        yield return WarnRun("as set", fails, notes);
+        var haptics = SetForStep("Interaction", "Haptics", false);
+        if (haptics == null)
+            notes.Add("no Interaction.Haptics setting");
+        else
+        {
+            yield return WarnRun("haptics off", fails, notes);
+            haptics();
+        }
+        string other = VRInput.LeftHanded ? "Right" : "Left";
+        var hand = SetForStep("Input", "DominantHand", other);
+        if (hand == null)
+            notes.Add("no Input.DominantHand setting");
+        else
+        {
+            yield return WarnRun(other.ToLowerInvariant() + "-handed", fails, notes);
+            hand();
+        }
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
+
+    /// <summary>
+    /// One vr.317 run: the head eased 0 to 0.14 m forward over 2 s and held 3 s (silent under 0.10 m; past it ticks on
+    /// the off hand only, rising); back to 0.05 m (silent within 0.05 s of dropping under 0.08 m); held at 0.10 m with
+    /// 0.01 m of noise for 5 s (toggled at most once); eased to 0.25 m and held until the push (ticks while held, silent
+    /// within 0.05 s of the push); a glance from 0.09 m and a 1 s stick walk from 0.13 m (no tick).
+    /// </summary>
+    IEnumerator WarnRun(string run, List<string> fails, List<string> notes)
+    {
+        var rig = VRRig.Instance;
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var forward = level * Vector3.forward;
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        yield return Wait(0.5f);
+        string off = VRInput.LeftHanded ? "the right controller" : "the left controller";
+        void Hold(float d)
+        {
+            ScriptHead(home + forward * d, level);
+            PlaceHands(hands, home, Quaternion.identity, forward * d);
+        }
+
+        // Eased 0 to 0.14 m over 2 s, at a constant speed so 0.10 m comes at a known time, and held 3 s.
+        var under = StanceSampler.Open();
+        StanceWindow over = null;
+        float t0 = Now;
+        while (Now - t0 < 2f)
+        {
+            float d = 0.14f * (Now - t0) / 2f;
+            if (over == null && d >= 0.10f)
+            {
+                StanceSampler.Close(under);
+                over = StanceSampler.Open();
+            }
+            Hold(d);
+            yield return null;
+        }
+        Hold(0.14f);
+        if (over == null)
+        {
+            StanceSampler.Close(under);
+            over = StanceSampler.Open();
+        }
+        yield return Wait(3f);
+        StanceSampler.Close(over);
+        StanceJudges.Judge(
+            "I19",
+            under.Ticks == 0,
+            F($"{run}: easing to 0.10 m, {under.Ticks} ticks"),
+            "0 ticks under 0.10 m",
+            fails,
+            notes,
+            under
+        );
+        StanceJudges.Judge(
+            "I19",
+            over.OffTicks > 0
+                && over.DominantTicks == 0
+                && !(over.LastTickAmplitude < over.FirstTickAmplitude),
+            F(
+                $"{run}: 0.10-0.14 m and held, {over.OffTicks} ticks on {off}, {over.DominantTicks} on the dominant hand, amplitude {over.FirstTickAmplitude:0.00} to {over.LastTickAmplitude:0.00}{(run == "haptics off" ? " (recorded with Interaction.Haptics off; the capture keeps delivered-or-muted for a feel)" : "")}"
+            ),
+            "off hand only, rising",
+            fails,
+            notes,
+            over
+        );
+
+        // Back to 0.05 m.
+        var drop = StanceSampler.Open();
+        float under08 = float.NaN;
+        t0 = Now;
+        while (Now - t0 < 0.6f)
+        {
+            float d = Mathf.Lerp(0.14f, 0.05f, Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.6f));
+            if (float.IsNaN(under08) && d < 0.08f)
+                under08 = StanceSampler.Clock;
+            Hold(d);
+            yield return null;
+        }
+        Hold(0.05f);
+        yield return Wait(1f);
+        StanceSampler.Close(drop);
+        float late = drop.LastTickAt - under08;
+        StanceJudges.Judge(
+            "I19",
+            !(late > 0.05f),
+            float.IsNaN(drop.LastTickAt)
+                ? $"{run}: back to 0.05 m, no tick"
+                : F(
+                    $"{run}: back to 0.05 m, the last tick {late:0.00} s after the head dropped under 0.08 m"
+                ),
+            "0.05 s",
+            fails,
+            notes,
+            drop
+        );
+
+        // Held at 0.10 m with 0.01 m of noise for 5 s.
+        yield return MoveHead(home, level, hands, forward * 0.05f, forward * 0.10f, 0.4f);
+        var noise = StanceSampler.Open();
+        t0 = Now;
+        while (Now - t0 < 5f)
+        {
+            Hold(0.10f + 0.01f * (Mathf.PerlinNoise((Now - t0) * 3f, 0.37f) * 2f - 1f));
+            yield return null;
+        }
+        Hold(0.10f);
+        StanceSampler.Close(noise);
+        bool onAtEnd =
+            !float.IsNaN(noise.LastTickAt)
+            && StanceSampler.Clock - noise.LastTickAt <= StanceWindow.TickGap;
+        int toggles = noise.TickRuns * 2 - (onAtEnd ? 1 : 0);
+        StanceJudges.Judge(
+            "I19",
+            toggles <= 1,
+            F(
+                $"{run}: 0.10 m with 0.01 m of noise for 5 s, {toggles} toggles ({noise.Ticks} ticks)"
+            ),
+            "1 toggle",
+            fails,
+            notes,
+            noise
+        );
+
+        // Eased to 0.25 m and held until the push.
+        var push = StanceSampler.Open();
+        yield return MoveHead(home, level, hands, forward * 0.10f, forward * 0.25f, 0.6f);
+        yield return WaitFor(() => push.Pushes > 0, StanceWaitMax);
+        yield return Wait(0.5f);
+        StanceSampler.Close(push);
+        if (float.IsNaN(push.FirstPushAt))
+            notes.Add($"I19 {run}: 0.25 m held, no push, the silence after it not judged");
+        else
+        {
+            float after = push.LastTickAt - push.FirstPushAt;
+            StanceJudges.Judge(
+                "I19",
+                push.OffTicks > 0 && push.DominantTicks == 0 && !(after > 0.05f),
+                F(
+                    $"{run}: 0.25 m held until the push, {push.OffTicks} ticks on {off}, {push.DominantTicks} on the dominant hand, the last {after:0.00} s after the push"
+                ),
+                "ticking off hand only, silent 0.05 s after the push",
+                fails,
+                notes,
+                push
+            );
+        }
+        yield return WaitFor(() => StanceQuiet, StanceWaitMax);
+        yield return MoveHead(home, level, hands, forward * 0.25f, Vector3.zero, 0.6f);
+        yield return StanceSettle();
+
+        // A glance from 0.09 m.
+        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.09f, 0.6f);
+        yield return Wait(1f);
+        var glance = StanceSampler.Open();
+        yield return Glance(home + forward * 0.09f, level, forward);
+        yield return Wait(0.5f);
+        StanceSampler.Close(glance);
+        StanceJudges.NoTick(run + ": a glance from 0.09 m", glance, fails, notes);
+
+        // A 1 s stick walk from a 0.13 m offset.
+        yield return MoveHead(home, level, hands, forward * 0.09f, forward * 0.13f, 0.4f);
+        yield return Wait(0.5f);
+        bool stickHand = !VRInput.LeftHanded;
+        var walk = StanceSampler.Open();
+        Script(stickHand).Stick = new Vector2(0f, 1f);
+        yield return Wait(1f);
+        Script(stickHand).Stick = Vector2.zero;
+        yield return Wait(1f);
+        StanceSampler.Close(walk);
+        StanceJudges.NoTick(run + ": a 1 s stick walk from 0.13 m", walk, fails, notes);
+        yield return MoveHead(home, level, hands, forward * 0.13f, Vector3.zero, 0.6f);
+        yield return StanceSettle();
+    }
+}

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using ExitGames.Client.Photon;
+using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Sandbox;
 using Photon.Pun;
@@ -16,8 +17,8 @@ using Zorro.Core;
 namespace MpObserver;
 
 /// <summary>
-/// The observer's script: host from the title, publish the lobby id, then log every remote character twice a
-/// second and answer each checkpoint the VR side writes with a snapshot and a screenshot. Files (all in the shared
+/// The observer's script: host from the title and publish the lobby id (or, under <c>-mprole a-host</c>, join the
+/// lobby A published, see <see cref="JoinLobby"/>), then log every remote character twice a second and answer each checkpoint the VR side writes with a snapshot and a screenshot. Files (all in the shared
 /// directory): <c>lobby.json</c>, <c>b-observer.jsonl</c>, <c>b-summary.json</c>, JPEG shots of A
 /// (<c>b-NNN-&lt;step&gt;-&lt;tag&gt;-peer.jpg</c>, <c>-peer-side</c>, <c>-peer-front</c>) and their manifest
 /// <c>b-shots.jsonl</c>.
@@ -34,6 +35,13 @@ internal sealed partial class Observer : MonoBehaviour
     const int MaxRpcsPerCheckpoint = 60;
 
     internal string Dir;
+
+    /// <summary><c>-mprole a-host</c> (<see cref="MpRole"/>): A hosts and B joins; false keeps B hosting.</summary>
+    internal bool AHosts;
+
+    /// <summary>When B started (Unix seconds): under <see cref="AHosts"/> B takes only a <c>lobby.json</c> written
+    /// after it.</summary>
+    double startTime;
 
     readonly Dictionary<byte, int> eventCounts = new();
     readonly Dictionary<string, int> rpcCounts = new(StringComparer.Ordinal);
@@ -81,6 +89,7 @@ internal sealed partial class Observer : MonoBehaviour
 
     void Start()
     {
+        startTime = Unix;
         var marker = Path.Combine(Dir, MpDir.Marker);
         bool clear = MpDir.MayClear(
             Dir,
@@ -97,7 +106,9 @@ internal sealed partial class Observer : MonoBehaviour
             File.WriteAllText(marker, "");
             foreach (var old in Directory.GetFiles(Dir, "b-*"))
                 File.Delete(old);
-            File.Delete(Path.Combine(Dir, "lobby.json"));
+            // Under a-host lobby.json is A's: A deletes the old one and writes its own, maybe before B gets here.
+            if (!AHosts)
+                File.Delete(Path.Combine(Dir, "lobby.json"));
         }
         else
             ObserverPlugin.Log.LogWarning(
@@ -108,12 +119,14 @@ internal sealed partial class Observer : MonoBehaviour
         Application.logMessageReceived += OnLog;
         PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
         RpcProbe.Seen = OnRpc;
+        Harmony.CreateAndPatchAll(typeof(WalkHold), MyPluginInfo.PLUGIN_GUID);
         Write(
             new JsonLine()
                 .Str("type", "start")
                 .Num("t", Unix)
                 .Str("game", Application.version)
                 .Str("dir", Dir)
+                .Str("role", AHosts ? MpRole.AHost : "b-host")
         );
         Write(
             new JsonLine()
@@ -166,7 +179,59 @@ internal sealed partial class Observer : MonoBehaviour
             yield return null;
         }
         yield return new WaitForSecondsRealtime(5f);
+        yield return AHosts ? JoinLobby() : HostLobby(page);
+        if (finished)
+            yield break;
 
+        float joinedAt = -1f;
+        float nextSample = 0f;
+        float nextPoll = 0f;
+        float nextLean = 0f;
+        end = Now + JoinWaitMinutes * 60f;
+        while (!finished)
+        {
+            if (Now >= nextSample)
+            {
+                nextSample = Now + SampleInterval;
+                if (SampleAll() && joinedAt < 0f)
+                {
+                    joinedAt = Now;
+                }
+            }
+            if (modded && Now >= nextLean)
+            {
+                nextLean = Now + LeanInterval;
+                SampleLean(FirstRemote());
+            }
+            if (copyWindow != null)
+                SampleCopy(FirstRemote());
+            if (Now >= nextPoll)
+            {
+                nextPoll = Now + PollInterval;
+                FlushLines();
+                yield return PollCheckpoints();
+                PollRequests();
+                if (DoneWritten())
+                {
+                    Finish("vr side done");
+                    yield break;
+                }
+            }
+            if (joinedAt >= 0f)
+                end = MpRunLimit.End(joinedAt, lastCheckpointAt);
+            if (Now > end)
+            {
+                Finish(joinedAt < 0f ? "nobody joined" : "time limit");
+                yield break;
+            }
+            yield return null;
+        }
+    }
+
+    /// <summary>B hosts (the default role): a Friends lobby from the title's Host button, then <c>lobby.json</c> for A
+    /// and <see cref="lobbyTime"/> from now. A timeout ends the run through <see cref="Finish"/>.</summary>
+    IEnumerator HostLobby(MainMenuMainPage page)
+    {
         // The VR client joins by lobby id; the default InviteOnly maps to a Private lobby (LobbyTypeSetting.cs:34,
         // SteamLobbyAPI.cs:78-81) that Steam opens to invites only. Friends is the settings menu's other choice.
         var handler = GameHandler.Instance.SettingsHandler;
@@ -184,7 +249,7 @@ internal sealed partial class Observer : MonoBehaviour
         Note("host clicked");
         var lobbies = GameHandler.GetService<SteamLobbyHandler>();
         CSteamID lobby;
-        end = Now + 240f;
+        float end = Now + 240f;
         while (
             !SceneManager.GetActiveScene().name.Contains("Airport", StringComparison.Ordinal)
             || LoadingScreenHandler.loading
@@ -219,46 +284,109 @@ internal sealed partial class Observer : MonoBehaviour
         File.WriteAllText(tmp, lobbyJson + "\n");
         File.Move(tmp, Path.Combine(Dir, "lobby.json"));
         Write(new JsonLine().Str("type", "lobby").Num("t", lobbyTime).Raw("lobby", lobbyJson));
+    }
 
-        float joinedAt = -1f;
-        float nextSample = 0f;
-        float nextPoll = 0f;
-        float nextLean = 0f;
-        end = Now + JoinWaitMinutes * 60f;
-        while (!finished)
+    /// <summary>
+    /// <c>-mprole a-host</c>: B joins the lobby A hosts, as A joins B's by default (SelfTestRunner.MpTest.cs
+    /// <c>MpJoin</c>). It waits for a <c>lobby.json</c> A wrote after B started (<see cref="MpRole.TryReadLobby"/>),
+    /// refuses a shared Steam account (the host drops lobby chat from its own account, SteamLobbyHandler.cs:222-225,
+    /// so the room ID would never come), takes A's host time as <see cref="lobbyTime"/> so the checkpoint, request and
+    /// done-marker filters keep only A's run, then <c>SteamLobbyHandler.TryJoinLobby</c> (:374) requests the lobby
+    /// data, compares <c>PeakVersion</c> (:306, :332-349), joins (:357) and asks the host for the Photon room
+    /// (NetworkConnector.cs:158-170). The island is A's to load as master (AirportCheckInKiosk.cs:117-152): B never
+    /// loads one either way. A timeout or a refusal ends the run through <see cref="Finish"/> with the reason.
+    /// </summary>
+    IEnumerator JoinLobby()
+    {
+        var path = Path.Combine(Dir, "lobby.json");
+        var waiting = FormattableString.Invariant(
+            $"waiting for a lobby.json written after {startTime:0.###}; start A after B"
+        );
+        string line;
+        ulong lobbyId;
+        double hostTime;
+        float end = Now + JoinWaitMinutes * 60f;
+        float nextNote = 0f;
+        while (!MpRole.TryReadLobby(line = ReadLobby(path), startTime, out lobbyId, out hostTime))
         {
-            if (Now >= nextSample)
-            {
-                nextSample = Now + SampleInterval;
-                if (SampleAll() && joinedAt < 0f)
-                {
-                    joinedAt = Now;
-                }
-            }
-            if (modded && Now >= nextLean)
-            {
-                nextLean = Now + LeanInterval;
-                SampleLean(FirstRemote());
-            }
-            if (Now >= nextPoll)
-            {
-                nextPoll = Now + PollInterval;
-                yield return PollCheckpoints();
-                PollRequests();
-                if (DoneWritten())
-                {
-                    Finish("vr side done");
-                    yield break;
-                }
-            }
-            if (joinedAt >= 0f)
-                end = MpRunLimit.End(joinedAt, lastCheckpointAt);
             if (Now > end)
             {
-                Finish(joinedAt < 0f ? "nobody joined" : "time limit");
+                Finish(waiting);
+                yield break;
+            }
+            if (Now >= nextNote)
+            {
+                nextNote = Now + 10f;
+                Note(waiting);
+            }
+            yield return new WaitForSecondsRealtime(1f);
+        }
+        var host = JsonLine.ReadString(line, "hostSteamId");
+        var me = SteamUser.GetSteamID().m_SteamID.ToString(CultureInfo.InvariantCulture);
+        if (me == host)
+        {
+            Finish(
+                $"this client and the host share Steam account {host}; restart this side's Steam client"
+            );
+            yield break;
+        }
+        lobbyTime = hostTime;
+        var lobby = new CSteamID(lobbyId);
+        var lobbies = GameHandler.GetService<SteamLobbyHandler>();
+        lobbies.TryJoinLobby(lobby);
+        Note($"joining A's lobby {lobbyId}");
+        var ours = new BuildVersion(Application.version).ToMatchmaking();
+        CSteamID current;
+        end = Now + 240f;
+        while (
+            !SceneManager.GetActiveScene().name.Contains("Airport", StringComparison.Ordinal)
+            || LoadingScreenHandler.loading
+            || !PhotonNetwork.InRoom
+            || PhotonNetwork.OfflineMode
+            || Character.localCharacter == null
+            || !lobbies.InSteamLobby(out current)
+            || current != lobby
+        )
+        {
+            if (Now > end)
+            {
+                Finish(
+                    $"A's Airport room not joined in 240 s (lobby version {SteamMatchmaking.GetLobbyData(lobby, "PeakVersion")}, ours {ours})"
+                );
                 yield break;
             }
             yield return null;
+        }
+        var theirs = SteamMatchmaking.GetLobbyData(lobby, "PeakVersion");
+        var master = PhotonNetwork.MasterClient?.UserId;
+        Write(
+            new JsonLine()
+                .Str("type", "lobby")
+                .Num("t", lobbyTime)
+                .Raw("lobby", line.Trim())
+                .Str("role", MpRole.AHost)
+                .Str("lobbyVersion", theirs)
+                .Str("localVersion", ours)
+                .Bool("masterIsHost", master != null && master == host)
+        );
+        if (theirs != ours)
+            Finish($"version mismatch: lobby {theirs}, ours {ours}");
+        else if (master != host)
+            Finish($"the master {master} is not the host {host}");
+        else
+            Note($"joined A's lobby {lobbyId}, version {ours}, master is the host");
+    }
+
+    /// <summary>The <c>lobby.json</c> text, or null while it is missing or being replaced.</summary>
+    static string ReadLobby(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? ReadShared(path) : null;
+        }
+        catch (IOException)
+        {
+            return null;
         }
     }
 
@@ -340,6 +468,8 @@ internal sealed partial class Observer : MonoBehaviour
                 "ikRight",
                 refs.IKHandTargetRight != null ? V(refs.IKHandTargetRight.position) : "null"
             )
+            // The idle A's copy plays here (SetCharacterIdle_RPC, CharacterCustomization.cs:705): vr.314-peer-idle.
+            .Num("idle", IdleIndex(c.refs.animations))
             .Num("ev151", Count(151))
             .Num("events", TotalEvents());
         PoseFields(j, c);
@@ -376,6 +506,8 @@ internal sealed partial class Observer : MonoBehaviour
 
     IEnumerator Checkpoint(string name, string aLine)
     {
+        // A step's copy windows end with its checkpoint.
+        EndCopyWindow();
         checkpoints++;
         lastCheckpointAt = Now;
         var remote = FirstRemote();
@@ -422,7 +554,7 @@ internal sealed partial class Observer : MonoBehaviour
         );
     }
 
-    /// <summary>Where every open case stands, for mp-check to find each one A opened. B hosts, and the host drops
+    /// <summary>Where every open case stands, for mp-check to find each one A opened. The host drops
     /// opened cases from <c>Luggage.ALL_LUGGAGE</c> (Luggage.cs:92, :112), so every Luggage is read by its state
     /// (Luggage.cs:37). Once per checkpoint.</summary>
     static string OpenLuggage()
@@ -603,6 +735,13 @@ internal sealed partial class Observer : MonoBehaviour
                     StartCoroutine(ShotRequest(id, lines[requestLines.Next], t));
                 continue;
             }
+            if (what == MpRequest.CopyWindow)
+            {
+                var window = MpRequest.ReadTag(lines[requestLines.Next]);
+                CopyRequest(MpRequest.ReadStep(lines[requestLines.Next]), window);
+                Answer(id, what, true, window ?? "closed");
+                continue;
+            }
             bool ok;
             string note;
             try
@@ -632,7 +771,7 @@ internal sealed partial class Observer : MonoBehaviour
         }
     }
 
-    static bool Execute(string what, string line, out string note)
+    bool Execute(string what, string line, out string note)
     {
         var c = Character.localCharacter;
         note = "";
@@ -711,6 +850,16 @@ internal sealed partial class Observer : MonoBehaviour
                 return SpawnItem(line, out note);
             case MpRequest.Ping:
                 return Ping(c, line, out note);
+            case MpRequest.WalkInto:
+                var to = FirstRemote();
+                if (to == null)
+                {
+                    note = "no remote player";
+                    return false;
+                }
+                WalkHold.Until = Time.time + WalkHold.Seconds;
+                note = "walking into " + to.characterName;
+                return true;
             default:
                 note = "unknown request";
                 return false;
@@ -1036,9 +1185,13 @@ internal sealed partial class Observer : MonoBehaviour
     /// <c>PhotonNetwork.InstantiateItemRoom</c>, as the game's own spawners do (BerryBush.cs:31), and B wears it with the
     /// backpack wheel's own call (<c>Backpack.Wear</c>, BackpackWheel.cs:133): <c>Item.Interact</c> (Item.cs:578) sends
     /// <c>RequestPickup</c> to the master, whose <c>Player.AddItem</c> fills the backpack slot and syncs it
-    /// (Player.cs:91-115). The wear waits out the pickup guard after an equip (Item.cs:580).
+    /// (Player.cs:91-115). The wear waits out the pickup guard after an equip (Item.cs:580). Under <c>-mprole a-host</c>
+    /// B is not the master: A spawns the pack beside B before asking, and B wears the nearest one on the ground within
+    /// <see cref="PackReach"/> the same way. Not <c>GameUtils.InstantiateAndGrab</c>: on the master its
+    /// <c>Item.Interact</c> (GameUtils.cs:270) is <c>Backpack</c>'s override, which opens the wheel on A's own screen
+    /// (Backpack.cs:32-35) and leaves the pack on the ground.
     /// </summary>
-    static bool WearPack(Character c, out string note)
+    bool WearPack(Character c, out string note)
     {
         if (c.player == null)
         {
@@ -1050,8 +1203,8 @@ internal sealed partial class Observer : MonoBehaviour
             note = "already wears a pack";
             return true;
         }
-        // Player.AddItem refuses off the master (Player.cs:98); the observer hosts.
-        if (!PhotonNetwork.IsMasterClient)
+        // Player.AddItem refuses off the master (Player.cs:98); by default the observer hosts.
+        if (!PhotonNetwork.IsMasterClient && !AHosts)
         {
             note = "not the master client";
             return false;
@@ -1069,6 +1222,39 @@ internal sealed partial class Observer : MonoBehaviour
         {
             note = "no backpack in the item database";
             return false;
+        }
+        if (!PhotonNetwork.IsMasterClient)
+        {
+            Backpack near = null;
+            float best = PackReach;
+            foreach (var item in Item.ALL_ITEMS)
+            {
+                if (
+                    item is Backpack b
+                    && b.backpackType == BackpackSlot.BackpackType.Backpack
+                    && b.itemState == ItemState.Ground
+                    && b.gameObject.activeInHierarchy
+                )
+                {
+                    float d = Vector3.Distance(b.transform.position, c.Center);
+                    if (d < best)
+                    {
+                        best = d;
+                        near = b;
+                    }
+                }
+            }
+            if (near == null)
+            {
+                note =
+                    "A hosts: no backpack on the ground within "
+                    + F(PackReach)
+                    + " m for us to wear";
+                return false;
+            }
+            c.StartCoroutine(WearSoon(near, c));
+            note = "A hosts: wearing the " + near.name + " A spawned beside us";
+            return true;
         }
         var go = PhotonNetwork.InstantiateItemRoom(
             prefab.gameObject.name,
@@ -1092,7 +1278,7 @@ internal sealed partial class Observer : MonoBehaviour
     /// 0.3 m over the ground there so it settles where it lands (#103: the steps that need food or a small item get one
     /// at hand instead of walking off to fetch one).
     /// </summary>
-    static bool SpawnItem(string line, out string note)
+    bool SpawnItem(string line, out string note)
     {
         var prefabName = MpRequest.ReadItem(line);
         var vr = FirstRemote();
@@ -1103,7 +1289,8 @@ internal sealed partial class Observer : MonoBehaviour
         }
         if (!PhotonNetwork.IsMasterClient)
         {
-            note = "not the master client";
+            // Under a-host A spawns its own items as master (SelfTestRunner.MpTest.cs) and never asks.
+            note = AHosts ? "A hosts: A spawns items itself" : "not the master client";
             return false;
         }
         Item prefab = null;
@@ -1251,6 +1438,9 @@ internal sealed partial class Observer : MonoBehaviour
     static GameObject PingInstance(PointPinger pinger) =>
         PingInstanceField != null ? PingInstanceField.GetValue(pinger) as GameObject : null;
 
+    /// <summary>How far (m) from B a pack A spawned for <see cref="WearPack"/> may lie under <c>-mprole a-host</c>.</summary>
+    const float PackReach = 2f;
+
     static IEnumerator WearSoon(Backpack pack, Character c)
     {
         yield return new WaitForSeconds(0.3f);
@@ -1258,7 +1448,7 @@ internal sealed partial class Observer : MonoBehaviour
             pack.Wear(c);
     }
 
-    static Character FirstRemote()
+    internal static Character FirstRemote()
     {
         foreach (var c in Character.AllCharacters)
         {
@@ -1284,16 +1474,31 @@ internal sealed partial class Observer : MonoBehaviour
         Write(new JsonLine().Str("type", "note").Num("t", Unix).Str("text", text));
     }
 
+    /// <summary>Lines <see cref="Buffer"/> holds back until the next <see cref="Write"/> or poll, in order.</summary>
+    readonly StringBuilder pending = new();
+
     void Write(JsonLine line)
     {
+        Buffer(line);
+        FlushLines();
+    }
+
+    /// <summary>Queues a per-frame line (the copy sampler): one file open per poll, not per frame.</summary>
+    void Buffer(JsonLine line) => pending.Append(line).Append('\n');
+
+    void FlushLines()
+    {
+        if (pending.Length == 0)
+            return;
         try
         {
-            File.AppendAllText(outPath, line + "\n");
+            File.AppendAllText(outPath, pending.ToString());
         }
         catch (IOException e)
         {
             ObserverPlugin.Log.LogWarning("write failed: " + e.Message);
         }
+        pending.Clear();
     }
 
     static string ReadShared(string path)
@@ -1321,5 +1526,36 @@ internal sealed partial class Observer : MonoBehaviour
             return "";
         int nl = text.IndexOf('\n', StringComparison.Ordinal);
         return (nl >= 0 ? text.Substring(0, nl) : text).Trim();
+    }
+}
+
+/// <summary>
+/// CharacterInput.Sample (CharacterInput.cs:212), postfix: while <see cref="MpRequest.WalkInto"/> runs, our own
+/// character walks toward A at <see cref="Input"/> of the stick, its look turned to A, written the way the game's bots
+/// write theirs (decomp: BotToCharacterTranslator.cs:15-20). Our own character only.
+/// </summary>
+[HarmonyPatch(typeof(CharacterInput), "Sample")]
+static class WalkHold
+{
+    internal const float Seconds = 2f;
+    const float Input = 0.3f;
+
+    /// <summary>Game time (<c>Time.time</c>) the walk stops.</summary>
+    internal static float Until = float.NegativeInfinity;
+
+    static void Postfix(CharacterInput __instance)
+    {
+        var c = Character.localCharacter;
+        if (Time.time >= Until || c == null || c.input != __instance)
+            return;
+        var a = Observer.FirstRemote();
+        if (a == null)
+            return;
+        var to = a.Center - c.Center;
+        to.y = 0f;
+        if (to.sqrMagnitude < 1e-4f)
+            return;
+        __instance.movementInput = new Vector2(0f, Input);
+        c.data.lookValues = new Vector2(Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, 0f);
     }
 }

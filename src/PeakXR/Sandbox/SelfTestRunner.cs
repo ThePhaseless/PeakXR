@@ -1119,9 +1119,28 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         // PeakXR lines logged since the last step belong to none.
         DrainModLog();
         report.Begin(id, Now);
+        // The stance steps' whole-step judges (StanceJudges): started here so a step's own setup is sampled.
+        bool stance = StanceJudges.Judged(id);
+        if (stance)
+            StanceJudges.Begin(id);
         Render.FrameClock.Step.Reset();
         bool god = SandboxActions.GodMode;
         yield return Guard(body, Now + timeout, OnStepFailure);
+        // Before the verdict, so a step that timed out or threw still gets its whole-step verdicts and stops the
+        // sampler; a skipped step writes none.
+        if (stance)
+        {
+            var v = StanceJudges.End(stepSkip == null || !stepOk);
+            if (v.Fails != null)
+            {
+                if (stepOk)
+                    Fail(v.Fails);
+                else
+                    failNote += "; " + v.Fails;
+            }
+            if (v.Notes != null)
+                stepNote = stepNote == null ? v.Notes : stepNote + "; " + v.Notes;
+        }
         LogStepFrames(id);
         yield return Guard(
             CheckAntiVeil(),
@@ -1532,6 +1551,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         sb.Append(
             $"summary: {report.Passed} pass, {report.Failed} fail, {skipped} skip, {(filter != null ? $"{filteredIds.Count} filtered, " : "")}{Now:0}s\n"
         );
+        // Which stance keys still only record (StanceJudges.Asserting); the pre-push matrix wants "none".
+        string notAsserting = StanceJudges.NotAssertingLine();
+        sb.Append(notAsserting).Append('\n');
         sb.Append(FramesSummary()).Append('\n');
         foreach (var f in FeatureManager.Features)
         {
@@ -1546,6 +1568,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         {
             Plugin.Log.LogError("[selftest] cannot write the log: " + e.Message);
         }
+        Plugin.Log.LogInfo(notAsserting);
         Plugin.Log.LogInfo(
             $"[selftest] done: {report.Passed} pass, {report.Failed} fail, {skipped} skip; quitting"
         );

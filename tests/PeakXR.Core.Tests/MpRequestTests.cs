@@ -75,6 +75,32 @@ public class MpRequestTests
         Assert.True(MpRequest.Known(MpRequest.WearPack));
         Assert.True(MpRequest.Known(MpRequest.SpawnItem));
         Assert.True(MpRequest.Known(MpRequest.Ping));
+        Assert.True(MpRequest.Known(MpRequest.WalkInto));
+        Assert.True(MpRequest.Known(MpRequest.CopyWindow));
+    }
+
+    [Fact]
+    public void WalkInto_IsAPlainRequest()
+    {
+        var line = MpRequest.Line(11, MpRequest.WalkInto, 42.25);
+        Assert.True(MpRequest.TryRead(line, out int id, out string what, out double t));
+        Assert.Equal(11, id);
+        Assert.Equal(MpRequest.WalkInto, what);
+        Assert.Equal(42.25, t);
+        Assert.False(MpRequest.TryReadDirection(line, out _, out _));
+    }
+
+    [Fact]
+    public void WindowLine_NamesTheStepAndWindow_AndAnEmptyWindowCloses()
+    {
+        var open = MpRequest.WindowLine(12, 50.5, "vr.316-peer-stance", "held-turn");
+        Assert.True(MpRequest.TryRead(open, out int id, out string what, out double t));
+        Assert.Equal(12, id);
+        Assert.Equal(MpRequest.CopyWindow, what);
+        Assert.Equal(50.5, t);
+        Assert.Equal("vr.316-peer-stance", MpRequest.ReadStep(open));
+        Assert.Equal("held-turn", MpRequest.ReadTag(open));
+        Assert.Null(MpRequest.ReadTag(MpRequest.WindowLine(13, 51, "vr.316-peer-stance", null)));
     }
 
     [Fact]
