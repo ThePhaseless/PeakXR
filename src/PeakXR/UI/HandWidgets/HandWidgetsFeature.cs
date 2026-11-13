@@ -70,10 +70,11 @@ internal sealed class HandWidgetsSettings
                 section,
                 "ProgressHaptics",
                 0.3f,
-                Range(
-                    "Controller tick strength at each quarter of a hold and on completion. 0 turns it off.",
-                    0f,
-                    1f
+                new ConfigDescription(
+                    "Hidden: 0 turns off the controller tick at each quarter of a hold and on completion. Any other "
+                        + "value plays them at the fixed haptic vocabulary strength.",
+                    new AcceptableValueRange<float>(0f, 1f),
+                    UI.Settings.VRTab.HiddenTag
                 )
             ),
             Feed = cfg.Bind(

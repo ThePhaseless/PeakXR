@@ -1,5 +1,5 @@
 using PeakXR.Core;
-using PeakXR.UI.Common;
+using PeakXR.UI.Status;
 using PeakXR.UI.World;
 
 namespace PeakXR.UI.Spatial;
@@ -19,8 +19,8 @@ internal sealed class StatusAlerts
 
     private static bool raise;
 
-    /// <summary>A stamina refusal (<c>Affordance.DenyStamina</c>): pulse the bar and tick its wrist on the next
-    /// tick, as a low-stamina alert would, so the wrist comes up.</summary>
+    /// <summary>A stamina refusal (<c>Affordance.DenyStamina</c>): pulse the bar on the next tick, as a low-stamina
+    /// alert would, so the wrist comes up. Visual only: the refusal already buzzed its hand once.</summary>
     public static void Raise() => raise = true;
 
     public void Release()
@@ -38,17 +38,14 @@ internal sealed class StatusAlerts
             raise = false;
             alert.Kick();
         }
-        bool fire = alert.Update(c.data.currentStamina, c.refs.afflictions.currentStatuses, dt);
+        bool fire = alert.Update(
+            c.data.currentStamina,
+            c.refs.afflictions.currentStatuses,
+            dt,
+            c.data.isClimbingAnything
+        );
         HudSplit.WristPulse = alert.Pulse;
-        if (!fire)
-            return;
-        var cfg = UIWorldFeature.Settings;
-        if (cfg.Hud.Value == HudMode.Wrist)
-            UIHaptics.Tick(cfg.WristLeft, 0.4f, 0.06f);
-        else
-        {
-            UIHaptics.Tick(true, 0.3f, 0.05f);
-            UIHaptics.Tick(false, 0.3f, 0.05f);
-        }
+        if (fire && alert.Felt)
+            StatusHaptics.Play(HapticVocabulary.Tick);
     }
 }

@@ -271,8 +271,6 @@ internal sealed class PassportPlacement : ICanvasPlacement
 internal sealed class HandBookRuntime : MonoBehaviour
 {
     private const float TriggerBlock = 0.5f;
-    private const float FlipHaptic = 0.35f;
-    private const float FlipHapticSeconds = 0.03f;
 
     private readonly PageSwipe swipe = new();
     private readonly AnalogButton closeTrigger = new(0.6f, 0.4f);
@@ -365,7 +363,7 @@ internal sealed class HandBookRuntime : MonoBehaviour
         if (dir == 0)
             return;
         if (HandBook.FlipPage(dir))
-            UIHaptics.Tick(freeLeft, FlipHaptic, FlipHapticSeconds);
+            UIHaptics.Play(freeLeft, HapticVocabulary.Tick);
         // Past the cover: a dull bump instead of the flip tick, like a book that has no more pages that way.
         else
             Affordance.EndStop(freeLeft);
@@ -389,7 +387,7 @@ internal sealed class HandBookRuntime : MonoBehaviour
         )
         {
             PassportManager.instance.ToggleOpen();
-            UIHaptics.Tick(left, FlipHaptic, FlipHapticSeconds);
+            UIHaptics.Play(left, HapticVocabulary.Tick);
         }
         passportWasOpen = open;
     }

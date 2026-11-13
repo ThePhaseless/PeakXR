@@ -356,8 +356,7 @@ internal sealed class PracticeRun : MonoBehaviour
             case PracticePhase.Confirm:
                 hasGoal = false;
                 CueAudio.Play(CueSound.WouldWork, confirmAt, 1f);
-                UIHaptics.Tick(true, 0.35f, 0.1f);
-                UIHaptics.Tick(false, 0.35f, 0.1f);
+                UIHaptics.Play(VRInput.OffHandLeft, HapticVocabulary.Tick);
                 break;
             case PracticePhase.Done:
                 hasGoal = false;
@@ -365,8 +364,7 @@ internal sealed class PracticeRun : MonoBehaviour
                 demo = null;
                 SetCaption("Practice done");
                 CueAudio.Play(CueSound.Notice, rig.Head.position + rig.Head.forward * 0.6f, 1f);
-                UIHaptics.Tick(true, 0.3f, 0.15f);
-                UIHaptics.Tick(false, 0.3f, 0.15f);
+                UIHaptics.Play(VRInput.OffHandLeft, HapticVocabulary.Tick);
                 break;
         }
     }

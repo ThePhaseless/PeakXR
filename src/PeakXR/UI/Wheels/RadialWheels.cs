@@ -207,7 +207,6 @@ internal sealed class WheelDriver
 {
     /// <summary>UIWheelSlice.offsetRotation (A/UIWheelSlice.cs:8): slice graphics point 22.5 degrees off their up.</summary>
     private const float SliceOffsetDegrees = 22.5f;
-    private const float HoverTickSeconds = 0.02f;
 
     // A graphic this dark behind the wheel (no channel above 0.35) is a dimmer, not artwork.
     private const float BackdropMaxChannel = 0.35f;
@@ -559,7 +558,8 @@ internal sealed class WheelDriver
                 if (system != null && slices[next].button != null)
                     system.SetSelectedGameObject(slices[next].button.gameObject);
                 Hover(slices[next]);
-                UIHaptics.Tick(left, UIWheelsFeature.Haptics.Value, HoverTickSeconds);
+                if (UIWheelsFeature.Haptics.Value > 0f)
+                    UIHaptics.Play(left, HapticVocabulary.Tick);
             }
             else if (system != null)
                 system.SetSelectedGameObject(null);

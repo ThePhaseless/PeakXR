@@ -69,7 +69,12 @@ public sealed class UIKeyboardFeature : Feature
             section,
             "Haptics",
             0.3f,
-            Range("Strength of the tick when you poke a key. 0 turns it off.", 0f, 1f)
+            new ConfigDescription(
+                "Hidden: 0 turns off the tick when you poke a key. Any other value plays it at the fixed haptic "
+                    + "vocabulary strength.",
+                new AcceptableValueRange<float>(0f, 1f),
+                UI.Settings.VRTab.HiddenTag
+            )
         );
 
         Patch(typeof(PlatformDialogPatch));
