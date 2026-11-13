@@ -260,6 +260,12 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         s.SkeletalCurls = ReadCurls() ? curls : null;
     }
 
+    public override void Stop()
+    {
+        base.Stop();
+        handBackoff.Reset();
+    }
+
     public override void Blank()
     {
         VRInput.Hand(left) = default;

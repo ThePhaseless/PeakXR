@@ -120,4 +120,34 @@ public class RetryBackoffTests
         Assert.False(backoff.Due(now + 0.05f));
         Assert.True(backoff.Due(now + 0.1f));
     }
+
+    [Fact]
+    public void AVRStopEndsTheRun_SoTheNextSessionsFirstFailureLogsInFull()
+    {
+        var backoff = new RetryBackoff();
+        float now = 0f;
+        for (int i = 0; i < 7; i++)
+        {
+            backoff.Fail(now);
+            now += 5f;
+        }
+
+        backoff.Reset();
+
+        // Read at once and never said to recover: the run is over, not survived.
+        Assert.True(backoff.Due(now - 1f));
+        Assert.False(backoff.Succeed(now + 10f));
+        // A new run: its first failure in full, from the shortest wait, and its cap logged again.
+        now += 20f;
+        Assert.Equal(BackoffLog.First, backoff.Fail(now));
+        Assert.False(backoff.Due(now + 0.05f));
+        Assert.True(backoff.Due(now + 0.1f));
+        var logs = new List<BackoffLog>();
+        for (int i = 0; i < 6; i++)
+        {
+            now += 5f;
+            logs.Add(backoff.Fail(now));
+        }
+        Assert.Contains(BackoffLog.Capped, logs);
+    }
 }

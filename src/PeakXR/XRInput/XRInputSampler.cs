@@ -123,10 +123,7 @@ internal static class XRInputSampler
         if (!VRSession.Active)
         {
             foreach (var r in Readers)
-            {
-                r.Blank();
-                r.Reacquire();
-            }
+                r.Stop();
             return;
         }
 
@@ -304,11 +301,20 @@ internal static class XRInputSampler
         /// <summary>This device's share while it cannot be read: untracked, nothing pressed.</summary>
         public abstract void Blank();
 
-        /// <summary>The devices changed, or VR stopped: find it again and read at once.</summary>
+        /// <summary>The devices changed: find it again and read at once, in the same failure run.</summary>
         public void Reacquire()
         {
             Dirty = true;
             Backoff.Retry();
+        }
+
+        /// <summary>VR is off: nothing read, the device found again at the next start, and any failure run over, so
+        /// the next session's first failure logs in full (<see cref="RetryBackoff.Reset"/>).</summary>
+        public virtual void Stop()
+        {
+            Blank();
+            Dirty = true;
+            Backoff.Reset();
         }
     }
 

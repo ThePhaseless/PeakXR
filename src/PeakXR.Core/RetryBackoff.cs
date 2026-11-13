@@ -64,11 +64,20 @@ public sealed class RetryBackoff
         return true;
     }
 
-    /// <summary>The devices changed, or VR stopped: read at once, from the shortest wait. A run under way stays one
-    /// run.</summary>
+    /// <summary>The devices changed: read at once, from the shortest wait. A run under way stays one run, so a device
+    /// that keeps reconnecting is not logged again each time.</summary>
     public void Retry()
     {
         wait = 0f;
         retryAt = 0f;
+    }
+
+    /// <summary>VR stopped: read at once, and any run is over without a recovery, so the next session's first failure
+    /// logs in full.</summary>
+    public void Reset()
+    {
+        Retry();
+        lastFail = 0f;
+        failing = capped = false;
     }
 }
