@@ -26,10 +26,10 @@ internal static class PhysicalInteraction
         float raycastDistance
     );
 
-    /// <summary><c>CharacterClimbing.TryToStartWallClimb</c> (CharacterClimbing.cs:534, private), resolved in Install.</summary>
+    /// <summary><c>CharacterClimbing.TryToStartWallClimb</c> (CharacterClimbing.cs:549, private), resolved in Install.</summary>
     public static TryStartClimb StartWallClimb;
 
-    /// <summary><c>CharacterClimbing.sinceLastClimbStarted</c> (CharacterClimbing.cs:52, private), resolved in Install.</summary>
+    /// <summary><c>CharacterClimbing.sinceLastClimbStarted</c> (CharacterClimbing.cs:53, private), resolved in Install.</summary>
     public static HarmonyLib.AccessTools.FieldRef<CharacterClimbing, float> SinceLastClimbStarted;
 
     private sealed class Hand
@@ -186,7 +186,7 @@ internal static class PhysicalInteraction
     private static float probeAllowance;
     private static HoldVerdict probeVerdict;
 
-    /// <summary>The game's wall-grab ray length from the camera (<c>TryToStartWallClimb</c>, CharacterClimbing.cs:534).</summary>
+    /// <summary>The game's wall-grab ray length from the camera (<c>TryToStartWallClimb</c>, CharacterClimbing.cs:549).</summary>
     private const float GameClimbRay = 1.25f;
 
     /// <summary>How far behind the hand, toward the eye, the hold probe starts: a tracked hand passes into rock, and a
@@ -335,7 +335,7 @@ internal static class PhysicalInteraction
         UpdateClimb(c, rig, cfg, active, dt, now);
         Climb.ClimbHands.Update(c, rig, cfg, active, dt);
         // A grip on a ground backpack opens its wheel (Backpack.Interact, Backpack.cs:34), which makes CanDoInput
-        // false (Character.cs:1713) so Inject stops; the wheel then closes on interact up (BackpackWheel.cs:96) and
+        // false (Character.cs:1756) so Inject stops; the wheel then closes on interact up (BackpackWheel.cs:96) and
         // the still-closed grip reopens it every other frame. The grip that opened it holds interact until it opens.
         // A wheel opened during this frame's grips (the shoulder reach, BodyInventory) holds interact itself.
         bool wheel = c.data.usingBackpackWheel;
@@ -425,7 +425,7 @@ internal static class PhysicalInteraction
         a == b || (a.data != null && b.data != null && a.data.guid == b.data.guid);
 
     /// <summary>One Info line whenever the held item leaves the hand, naming the likely cause: this mod's release
-    /// (drop or throw), a climb, rope, vine or carry putting it away (CharacterClimbing.cs:569), or the game.</summary>
+    /// (drop or throw), a climb, rope, vine or carry putting it away (CharacterClimbing.cs:584), or the game.</summary>
     private static float releaseDropAt = -10f;
 
     private static void LogItemLeft(Character c, Item was)
@@ -898,7 +898,7 @@ internal static class PhysicalInteraction
         );
         Diagnostics.DebugLog.GripNote(hand.Left, LastGripNote);
         // A grip closed in the air on no hold yet keeps catching while it stays closed (RetryClimb), as the flat game's
-        // held climb button catches the first wall in reach (CharacterClimbing.cs:567).
+        // held climb button catches the first wall in reach (CharacterClimbing.cs:582).
         hand.Catching = action == GripPressAction.None && ctx.Airborne && cfg.PhysicalClimb;
         if (hand.Catching)
             hand.ClimbRetryUntil = now;
@@ -937,7 +937,9 @@ internal static class PhysicalInteraction
             case GripPressAction.GrabInteractible:
                 hand.Target = target;
                 FreeInteract(hand);
-                Haptics.Play(hand.Left, HapticVocabulary.Thunk());
+                // A hang these hands take gets its one cue from ClimbHands.Anchor instead.
+                if (!Climb.ClimbHands.TakesGrab(target))
+                    Haptics.Play(hand.Left, HapticVocabulary.Thunk());
                 break;
             case GripPressAction.SecondHand:
                 LocalHold.TwoHand = true;
@@ -956,7 +958,7 @@ internal static class PhysicalInteraction
                 if (recover > 0f || tumbling)
                 {
                     // Still tumbling out of a fall (a rescue-hook pull ends at control 0): the game would let go of
-                    // the climb on its next step (CharacterClimbing.cs:146), so the closed grip catches once it holds.
+                    // the climb on its next step (CharacterClimbing.cs:152), so the closed grip catches once it holds.
                     action = GripPressAction.None;
                     hand.ClimbRetryUntil = now + recover + RegrabWait;
                     hand.Catching = ctx.Airborne;
@@ -966,8 +968,8 @@ internal static class PhysicalInteraction
                 else
                 {
                     action = GripPressAction.None;
-                    // CanClimb is false for 0.2 s after any climb ends (CharacterClimbing.cs:580-584,
-                    // Character.cs:1140-1142): a quick regrab after a drop would be lost, so it waits that out.
+                    // CanClimb is false for 0.2 s after any climb ends (CharacterClimbing.cs:595-599,
+                    // Character.cs:1183-1185): a quick regrab after a drop would be lost, so it waits that out.
                     if (RegrabCooldown(c))
                         hand.ClimbRetryUntil = now + RegrabWait;
                     else
@@ -1342,10 +1344,10 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>
-    /// The grip touched climbable rock but the game's climb start refused it (CharacterClimbing.cs:534-562): the hold
-    /// is beyond its reach from the camera (1.25 m, :553; decision D3 keeps that cap for the hand-cast grab), a
-    /// climber out of stamina cannot grab again within 1 s of the last grab (:562), and a condor's prey cannot grab
-    /// at all (:562). Says which, and for reach marks where the head's reach ends.
+    /// The grip touched climbable rock but the game's climb start refused it (CharacterClimbing.cs:549-577): the hold
+    /// is beyond its reach from the camera (1.25 m, :568; decision D3 keeps that cap for the hand-cast grab), a
+    /// climber out of stamina cannot grab again within 1 s of the last grab (:577), and a condor's prey cannot grab
+    /// at all (:577). Says which, and for reach marks where the head's reach ends.
     /// </summary>
     private static void DenyClimb(Character c, VRRig rig, bool left, Vector3 handPos)
     {
@@ -1380,7 +1382,7 @@ internal static class PhysicalInteraction
             Affordance.DenyStamina(left, wall);
     }
 
-    /// <summary><c>Character.OutOfStamina</c> (Character.cs:1680-1690, internal): no stamina and no bonus stamina.</summary>
+    /// <summary><c>Character.OutOfStamina</c> (Character.cs:1723-1733, internal): no stamina and no bonus stamina.</summary>
     internal static bool OutOfStamina(Character c) =>
         !c.infiniteStam && c.data.currentStamina < 0.005f && c.data.extraStamina < 0.001f;
 
@@ -2054,7 +2056,7 @@ internal static class PhysicalInteraction
         if (cfg.ClimbFromHand)
             return StartClimbFromHand(c, rig, handPos, cfg);
         // Vanilla casts from the camera along a direction; aim it through the gripping hand, no farther than the
-        // game's own 1.25 m (CharacterClimbing.cs:534).
+        // game's own 1.25 m (CharacterClimbing.cs:549).
         var dir = handPos - Eye(rig);
         float dist = dir.magnitude;
         if (dist < 0.01f)
@@ -2073,7 +2075,7 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>
-    /// Decision D3: the game's climb ray starts at <c>MainCamera.instance</c> (CharacterClimbing.cs:541), so for this one
+    /// Decision D3: the game's climb ray starts at <c>MainCamera.instance</c> (CharacterClimbing.cs:556), so for this one
     /// call the camera sits just off the hold the probe found and casts straight into it: the same face, point and
     /// angle the chalk ring judged, even when the reach allowance put the hold past the hand. The hold must still lie
     /// within the game's 1.25 m of the real camera (<see cref="TraversalRefusal.WallReach"/>). <c>StartClimbRpc</c>
@@ -2122,7 +2124,7 @@ internal static class PhysicalInteraction
     /// <summary>Seconds a climb grip waits out the game's regrab cooldown while it stays closed.</summary>
     private const float RegrabWait = 0.25f;
 
-    /// <summary>Only the 0.2 s after a climb ended keeps <c>CanClimb</c> false (CharacterClimbing.cs:580-595), not a
+    /// <summary>Only the 0.2 s after a climb ended keeps <c>CanClimb</c> false (CharacterClimbing.cs:595-610), not a
     /// rope or vine.</summary>
     private static bool RegrabCooldown(Character c) =>
         c.data.sinceClimb < 0.2f && !c.data.isRopeClimbing && !c.data.isVineClimbing;
@@ -2132,7 +2134,7 @@ internal static class PhysicalInteraction
     private const float MaxRecoverWait = 1f;
 
     /// <summary>Seconds a climb grip waits for ragdoll control to reach the game's climb hold, or 0 to climb now. Not
-    /// while the fall timer runs (control stays 0, Character.cs:492-495) or already climbing.</summary>
+    /// while the fall timer runs (control stays 0, CharacterData.cs:492-495) or already climbing.</summary>
     private static float RecoverWait(Character c)
     {
         if (c.data.isClimbing || c.data.fallSeconds > 0f || c.data.passedOut)
@@ -2259,8 +2261,8 @@ internal static class PhysicalInteraction
     /// <summary>
     /// Looks for the hold a grip at the hand would take, along the reach (eye through hand) and then along the hand,
     /// and judges it as the game's climb start would (<see cref="ClimbReach.Judge"/>): the angle through the surface's
-    /// climb modifier (CharacterClimbing.cs:511-532, ClimbModifierSurface.cs:63-70) and the reach from the camera
-    /// (:552-561). An outstretched arm reaches <c>ClimbReachAssist</c> farther along the reach.
+    /// climb modifier (CharacterClimbing.cs:526-547, ClimbModifierSurface.cs:63-70) and the reach from the camera
+    /// (:567-576). An outstretched arm reaches <c>ClimbReachAssist</c> farther along the reach.
     /// </summary>
     private static HoldProbe ProbeHold(
         Character c,
@@ -2294,7 +2296,7 @@ internal static class PhysicalInteraction
         )
             return probe;
 
-        // Same lookup as CharacterClimbing.SampleWall (CharacterClimbing.cs:445).
+        // Same lookup as CharacterClimbing.SampleWall (CharacterClimbing.cs:460).
         var mod = hit.collider.GetComponent<ClimbModifierSurface>();
         bool hasMod = mod != null;
         probe.Kind = ClimbRules.Kind(
@@ -2432,7 +2434,7 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>
-    /// The "can grab here" cue that replaces the game's climb reticle (<c>sinceCanClimb</c>, CharacterClimbing.cs:566),
+    /// The "can grab here" cue that replaces the game's climb reticle (<c>sinceCanClimb</c>, CharacterClimbing.cs:581),
     /// from the same probe and verdict as the grip (<see cref="ProbeHold"/>): a solid chalk ring and one contact tick
     /// where a grip now would catch, a faint ring on climbable rock just past the reach, and the red refusal ring
     /// under an outstretched hand on rock the game will not take. Per frame, two casts at most, no allocation.
@@ -2458,7 +2460,7 @@ internal static class PhysicalInteraction
             || holdsHere
             || c.data.carrierCondor
             || !c.refs.climbing.CanClimb()
-            // Out of stamina, the game refuses a new grab within 1 s of the last (CharacterClimbing.cs:562).
+            // Out of stamina, the game refuses a new grab within 1 s of the last (CharacterClimbing.cs:577).
             || (
                 !c.data.isClimbing
                 && SinceLastClimbStarted != null
@@ -2529,7 +2531,7 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// The last climbing hand thrown upward as it lets go: queue the game's climb jump in that direction. Mirrors the
-    /// vanilla gate (CharacterClimbing.cs:122, <see cref="TraversalRefusal.Lunge"/>) so a refused jump does not
+    /// vanilla gate (CharacterClimbing.cs:128, <see cref="TraversalRefusal.Lunge"/>) so a refused jump does not
     /// stretch the grace, and says why: still recovering from the last jump (TooSoon) or out of stamina.
     /// </summary>
     private static void TryLunge(Hand hand, Character c, VRRig rig, InteractConfig cfg)
@@ -2624,7 +2626,7 @@ internal static class PhysicalInteraction
     /// (self-test: <c>climb</c> moves on from such a wall, #60).</summary>
     internal static int GameLetGoCount { get; private set; }
 
-    /// <summary>SampleWall's casts, in its order (CharacterClimbing.cs:413-436): the ray to just off the sample, the ray
+    /// <summary>SampleWall's casts, in its order (CharacterClimbing.cs:433-452): the ray to just off the sample, the ray
     /// through it, then spheres of 0.1 to 0.4 m. For the log only.</summary>
     private static RaycastHit NextClimbSample(Vector3 climbPos, Vector3 normal)
     {
@@ -2673,7 +2675,7 @@ internal static class PhysicalInteraction
             }
             // Why the game let go, once per ended climb (VR run 60's vr.15 lost its climb mid-pull with no torn-off cue).
             // The face 0.5 m above the body: while the stick (the arm pull) moves, the game lets go of any face
-            // flatter than 50 degrees from up (SampleWall, CharacterClimbing.cs:458-470), its top-out.
+            // flatter than 50 degrees from up (SampleWall, CharacterClimbing.cs:475-489), its top-out.
             float faceAbove = Physics.Raycast(
                 c.Center + Vector3.up * 0.5f,
                 -c.data.climbNormal,
@@ -2726,7 +2728,7 @@ internal static class PhysicalInteraction
         bool slideOnly = mod != null && mod.onlySlideDown;
         bool outOfStamina = c.data.outOfStaminaFor > 0f;
         // The game moves along the wall's up only off a slide-only surface, 0.5 s past a climb jump, with stamina
-        // left (CharacterClimbing.cs:297-301); otherwise a pull up or down is dropped, not banked for later.
+        // left (CharacterClimbing.cs:312-316); otherwise a pull up or down is dropped, not banked for later.
         bool yMoves = !slideOnly && !outOfStamina && c.data.sinceClimbJump > 0.5f;
         float speed = ClimbInput.WallSpeed(
             climbing.climbSpeed,
@@ -2809,7 +2811,7 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// C4: a grab that stops a fall (the game turns it into a slide down the wall from the same
-    /// <c>avarageVelocity</c>, <c>StartClimbRpc</c>, CharacterClimbing.cs:371-374): the hold ratchets, longer and
+    /// <c>avarageVelocity</c>, <c>StartClimbRpc</c>, CharacterClimbing.cs:386-389): the hold ratchets, longer and
     /// harder the faster the fall (<see cref="ClimbFeel.Catch"/>). A clean grab keeps its surface pulse. Folded into
     /// <c>HapticDetail</c>: the catch plays only at Full with <c>Interaction.ClimbSurfaceFeel</c> on.
     /// </summary>
@@ -2900,7 +2902,7 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// The game has no mantle: a climber pushing up lets go of the wall when it samples the flat top
-    /// (CharacterClimbing.cs:470, then :269) and walks over the lip with the same held stick. An arm pull that
+    /// (CharacterClimbing.cs:485, then :284) and walks over the lip with the same held stick. An arm pull that
     /// tops out onto a walkable ledge keeps walking toward it for a moment while a grip stays closed.
     /// </summary>
     private static bool TryStartMantle(Character c, float now)
@@ -2954,7 +2956,7 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// The game ended a climb this hand was still gripping, and not by a jump or a top-out: an overhang, a ragdoll, a
-    /// frog or a pull tore it off (CharacterClimbing.cs:265-271, :626-638). The SLIP pattern ("lost hold"), so it
+    /// frog or a pull tore it off (CharacterClimbing.cs:280-286, :641-658). The SLIP pattern ("lost hold"), so it
     /// never feels like a voluntary release or a grab.
     /// </summary>
     private static void TornOff(Hand hand)
@@ -3229,8 +3231,8 @@ internal static class PhysicalInteraction
             OnClimb(RightHand)
         );
         // A lethal or warping item takes its gesture, not a bare trigger (interact.items owns the route). An empty
-        // hand's primary is no use: vanilla turns it into the head-aimed wall climb (sincePressClimb, Character.cs:1196;
-        // CharacterClimbing.cs:567), and in VR climbing is by grip, the trigger kept for the piton (decision #31, #78).
+        // hand's primary is no use: vanilla turns it into the head-aimed wall climb (sincePressClimb, Character.cs:1239;
+        // CharacterClimbing.cs:582), and in VR climbing is by grip, the trigger kept for the piton (decision #31, #78).
         bool primaryDown =
             holding
             && primaryHand.Use.Down
@@ -3248,7 +3250,6 @@ internal static class PhysicalInteraction
             && mouthHand != null
         )
         {
-            bool was = MouthUse.Active;
             // The item carried by the tracked grip, not the physics item: the eye sits inside the holder's own head
             // collider (a 0.38 m sphere on the Character layer, which held items collide with), so the physics item
             // never gets near the mouth. The food itself, not the fist: the game's food is big (an apple 0.42 m
@@ -3285,14 +3286,13 @@ internal static class PhysicalInteraction
                 Inventory.BodyInventory.Instance.TakesHeld(c, primaryHand.Left),
                 realDt
             );
-            if (atMouth && !was)
-                Haptics.Play(primaryHand.Left, HapticVocabulary.Tick);
         }
         else
         {
             Mouth.Reset();
             MouthUse.Reset();
         }
+        // Arriving at the mouth makes a press here, which gets the one success tick (or the refusal) below.
         PrimaryEdge.Update(primaryDown || atMouth || Physical.GestureRequests.PrimaryHeld, dt);
         // An armed pack pick takes the free trigger's whole pull (#71); called every frame so its latch sees the release.
         secondaryDown &= !Inventory.PackStash.Instance.ClaimTrigger(
@@ -3417,7 +3417,7 @@ internal static class PhysicalInteraction
         }
 
         // Lunge: one frame of the game's sprint press with the throw direction, read by its climb jump
-        // (CharacterClimbing.cs:118-124, RPCA_ClimbJump at :238).
+        // (CharacterClimbing.cs:124-130, RPCA_ClimbJump at :248).
         if (lungePending)
         {
             lungePending = false;

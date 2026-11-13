@@ -133,6 +133,16 @@ internal static class ClimbHands
     internal static bool HandleHands => handleHands?.Value ?? true;
     internal static bool RopePumping => ropePump?.Value ?? true;
 
+    /// <summary>A grab of this target ends in a hang these hands hold (Enter, Adopt, Anchor), which gives the grab its
+    /// one THUNK (handle) or TICK (rope, vine).</summary>
+    internal static bool TakesGrab(object target) =>
+        target switch
+        {
+            ClimbHandle => HandleHands,
+            RopeSegment or JungleVine => RopeHands,
+            _ => false,
+        };
+
     /// <summary>Last pump acceleration put on the held rope segment (self-test vr.42b).</summary>
     internal static float LastPump { get; private set; }
 
@@ -409,7 +419,7 @@ internal static class ClimbHands
     /// <summary>
     /// Lets go the way the game does: <c>CharacterRopeHandling.Stop</c> (CharacterRopeHandling.cs:77),
     /// <c>CharacterVineClimbing.Stop</c> (CharacterVineClimbing.cs:129), or <c>CharacterClimbing.CancelHandle</c>
-    /// without grabbing the wall (CharacterClimbing.cs:198; jump does the same at :180). Each sends the game's own
+    /// without grabbing the wall (CharacterClimbing.cs:208; jump does the same at :190). Each sends the game's own
     /// stop RPC. A hand already on the wall started its own wall climb, which carries on.
     /// </summary>
     private static void LetGo(Character c)
@@ -637,7 +647,7 @@ internal static class ClimbHands
     }
 
     /// <summary>
-    /// While hanging from a handle: the game regenerates stamina there (Character.cs:1277-1280), and one gripping hand
+    /// While hanging from a handle: the game regenerates stamina there (Character.cs:1320-1323), and one gripping hand
     /// feels a TICK once it is full, so hanging is learnt as rest without a buzz the whole time. A fragile piton that
     /// has started to crack (ShittyPiton.cs:57-93; its <c>crack</c> grows 0.75 per crack, 4 cracks break it) turns
     /// that into an ALARM at the handle that speeds up with each crack.
@@ -812,7 +822,7 @@ internal static class ClimbHands
 
     /// <summary>
     /// Takes a grip that closes on the held line or handle, so it neither interacts with what the head aims at
-    /// (vanilla interact on a handle lets go of it, CharacterClimbing.cs:168) nor starts a wall climb.
+    /// (vanilla interact on a handle lets go of it, CharacterClimbing.cs:178) nor starts a wall climb.
     /// </summary>
     private sealed class Claimer : IGripExtension
     {

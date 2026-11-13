@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using System.Text;
 using PeakXR.Core;
 using UnityEngine;
 using UnityEngine.XR;
@@ -98,7 +100,10 @@ internal static class Haptics
             if (!impulse)
                 return false;
             float now = Time.unscaledTime;
-            if (!Channels[left ? 0 : 1].Allow(priority, now, seconds, duckTail))
+            bool allowed = Channels[left ? 0 : 1].Allow(priority, now, seconds, duckTail);
+            if (PulseTrace.On)
+                PulseTrace.Add(now, left, amplitude, seconds, priority, allowed);
+            if (!allowed)
             {
                 Dropped++;
                 return false;
@@ -122,5 +127,117 @@ internal static class Haptics
             // Haptics are a nicety; some runtimes throw from the legacy XR input path.
             return false;
         }
+    }
+}
+
+/// <summary>Self-test only: the last pulses sent and the method that asked for each, so a pulse nobody expected
+/// (a step-start tick) names its source in the log. Dropped pulses are kept too. Off in play; allocates only while
+/// on.</summary>
+internal static class PulseTrace
+{
+    private struct Entry
+    {
+        public float At;
+        public bool Left;
+        public float Amplitude;
+        public float Seconds;
+        public HapticPriority Priority;
+        public bool Sent;
+        public string From;
+    }
+
+    private static readonly Entry[] Ring = new Entry[64];
+    private static int count;
+
+    /// <summary>The self-test run turns it on while it runs in VR.</summary>
+    internal static bool On { get; set; }
+
+    internal static void Add(
+        float at,
+        bool left,
+        float amplitude,
+        float seconds,
+        HapticPriority priority,
+        bool sent
+    )
+    {
+        Ring[count++ % Ring.Length] = new Entry
+        {
+            At = at,
+            Left = left,
+            Amplitude = amplitude,
+            Seconds = seconds,
+            Priority = priority,
+            Sent = sent,
+            From = Callers(),
+        };
+    }
+
+    /// <summary>The number of pulses recorded so far; a step takes it at its start and passes it to
+    /// <see cref="Since"/>.</summary>
+    internal static int Mark => count;
+
+    /// <summary>Up to <paramref name="max"/> pulses recorded after <paramref name="mark"/>, oldest first, as
+    /// <c>+0.12 s L 0.20x0.03 Cue sent Affordance.Contact &lt; PhysicalInteraction.UpdateHover</c>, timed from
+    /// <paramref name="from"/>; empty when none. Starts with <c>(first N lost)</c> when the ring has overwritten the
+    /// first pulses after the mark.</summary>
+    internal static string Since(int mark, float from, int max = 8)
+    {
+        var sb = new StringBuilder();
+        int first = Math.Max(mark, count - Ring.Length);
+        if (first > mark)
+            sb.Append(
+                string.Format(CultureInfo.InvariantCulture, "(first {0} lost) ", first - mark)
+            );
+        int shown = 0;
+        for (int i = first; i < count && shown < max; i++)
+        {
+            var e = Ring[i % Ring.Length];
+            if (shown++ > 0)
+                sb.Append("; ");
+            sb.Append(
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "+{0:0.00} s {1} {2:0.00}x{3:0.00} {4} {5} {6}",
+                    e.At - from,
+                    e.Left ? 'L' : 'R',
+                    e.Amplitude,
+                    e.Seconds,
+                    e.Priority,
+                    e.Sent ? "sent" : "dropped",
+                    e.From
+                )
+            );
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The first three callers outside the haptics facades, as <c>Type.Method</c> joined with " &lt; ".</summary>
+    private static string Callers()
+    {
+        var frames = new System.Diagnostics.StackTrace(2, false).GetFrames();
+        var sb = new StringBuilder();
+        int names = 0;
+        for (int i = 0; frames != null && i < frames.Length && names < 3; i++)
+        {
+            var m = frames[i].GetMethod();
+            var type = m?.DeclaringType;
+            if (type == null)
+                continue;
+            string method = m.Name;
+            // A coroutine or lambda runs in a compiler-made type such as <Run>d__5: name the method that wrote it.
+            if (type.Name.StartsWith('<') && type.DeclaringType != null)
+            {
+                int close = type.Name.IndexOf('>', StringComparison.Ordinal);
+                method = close > 1 ? type.Name.Substring(1, close - 1) : m.Name;
+                type = type.DeclaringType;
+            }
+            if (type == typeof(Haptics) || type.Name is "UIHaptics" or "StatusHaptics")
+                continue;
+            if (names++ > 0)
+                sb.Append(" < ");
+            sb.Append(type.Name).Append('.').Append(method);
+        }
+        return sb.ToString();
     }
 }
