@@ -206,6 +206,7 @@ internal sealed class ShotWriter
     {
         byte[] small = null;
         int done = 0;
+        int released = 0;
         try
         {
             if (flipRows)
@@ -233,7 +234,10 @@ internal sealed class ShotWriter
         }
         catch (Exception e)
         {
-            // A worker thread: nothing above catches this, and one lost picture must not end the run.
+            // A worker thread: nothing above catches this, and one lost picture must not end the run. Out of Pending
+            // before the error lines count, so NotWritten never counts one image twice.
+            released = targets.Count - done;
+            Interlocked.Add(ref pending, -released);
             for (; done < targets.Count; done++)
                 AppendError(targets[done].StepIndex, targets[done].Meta, "encode: " + e.Message);
         }
@@ -241,16 +245,17 @@ internal sealed class ShotWriter
         {
             buffers.Return(pixels);
             buffers.Return(small);
-            Interlocked.Add(ref pending, -targets.Count);
+            Interlocked.Add(ref pending, released - targets.Count);
         }
     }
 
     /// <summary>An error line for each of <paramref name="targets"/>, which leave <see cref="Pending"/>.</summary>
     void Failed(List<(string File, int StepIndex, JsonLine Meta)> targets, string error)
     {
+        // Out of Pending first, so NotWritten never counts one image twice.
+        Interlocked.Add(ref pending, -targets.Count);
         foreach (var (_, stepIndex, meta) in targets)
             AppendError(stepIndex, meta, error);
-        Interlocked.Add(ref pending, -targets.Count);
     }
 
     /// <summary>Appends <paramref name="meta"/> with its <c>seq</c> as a manifest line. Any thread.</summary>
