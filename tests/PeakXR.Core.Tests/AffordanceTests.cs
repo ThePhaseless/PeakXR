@@ -47,40 +47,75 @@ public class AffordanceTests
     }
 
     [Fact]
-    public void Gate_QuickRetryIsFeltWhileSoundAndRingWait()
+    public void Attempt_APerFrameRefusalIsOneAttempt_FeltOnce()
     {
         var g = new DenyGate();
-        Assert.True(g.Allow(DenyReason.OutOfReach, true, 10f));
-        // A full cue counts as this hand's haptic too.
-        Assert.False(
-            g.AllowHaptic(DenyReason.OutOfReach, true, 10f + DenyGate.HapticSeconds - 0.01f)
-        );
-        float retry = 10f + DenyGate.HapticSeconds + 0.01f;
-        Assert.False(g.Allow(DenyReason.OutOfReach, true, retry));
-        Assert.True(g.AllowHaptic(DenyReason.OutOfReach, true, retry));
-        Assert.False(g.AllowHaptic(DenyReason.OutOfReach, true, retry + 0.1f));
-        Assert.True(g.AllowHaptic(DenyReason.OutOfReach, false, retry + 0.1f));
-        Assert.False(g.AllowHaptic(DenyReason.None, true, retry));
+        int buzzes = 0;
+        for (float t = 0f; t < 1.5f; t += 1f / 90f)
+            if (g.NewAttempt(DenyReason.NoStamina, true, t))
+                buzzes++;
+        Assert.Equal(1, buzzes);
+    }
+
+    [Fact]
+    public void Attempt_ARetryAfterAGapIsFeltAgain_AQuickOneIsNot()
+    {
+        var g = new DenyGate();
+        int buzzes = 0;
+        // Reported every 1/16 s until 1 s: one attempt.
+        for (float t = 0f; t <= 1f; t += 0.0625f)
+            if (g.NewAttempt(DenyReason.NoWall, true, t))
+                buzzes++;
+        Assert.Equal(1, buzzes);
+        // A gap shorter than AttemptGap continues it; one past it is a new attempt.
+        Assert.False(g.NewAttempt(DenyReason.NoWall, true, 1.125f));
+        Assert.True(g.NewAttempt(DenyReason.NoWall, true, 1.125f + 0.3125f));
+    }
+
+    [Fact]
+    public void Attempt_BuzzesNeverComeCloserThanTheHapticWindow()
+    {
+        var g = new DenyGate();
+        Assert.True(g.NewAttempt(DenyReason.NoWall, true, 0f));
+        // A new attempt (gap past AttemptGap) still inside HapticSeconds of the last buzz is not felt.
+        Assert.False(g.NewAttempt(DenyReason.NoWall, true, 0.3125f));
+        Assert.True(g.NewAttempt(DenyReason.NoWall, true, 0.75f));
+    }
+
+    [Fact]
+    public void Attempt_HandsAndReasonsAreSeparate_NoneNever_ResetForgets()
+    {
+        var g = new DenyGate();
+        Assert.True(g.NewAttempt(DenyReason.NoWall, true, 0f));
+        Assert.True(g.NewAttempt(DenyReason.NoWall, false, 0f));
+        Assert.True(g.NewAttempt(DenyReason.OutOfReach, true, 0f));
+        Assert.False(g.NewAttempt(DenyReason.None, true, 5f));
+        Assert.False(g.NewAttempt(DenyReason.Count, true, 5f));
+        g.Reset();
+        Assert.True(g.NewAttempt(DenyReason.NoWall, true, 0.0625f));
+    }
+
+    [Fact]
+    public void Attempt_IsIndependentOfTheRingAndSoundGate()
+    {
+        var g = new DenyGate();
+        Assert.True(g.Allow(DenyReason.NoWall, true, 0f));
+        Assert.True(g.NewAttempt(DenyReason.NoWall, true, 0f));
+        // The ring and sound repeat every SameSeconds while the stream holds; the buzz does not.
+        float t = 0f;
+        for (; t < DenyGate.SameSeconds + 0.0625f; t += 0.0625f)
+            g.NewAttempt(DenyReason.NoWall, true, t);
+        Assert.True(g.Allow(DenyReason.NoWall, true, t));
+        Assert.False(g.NewAttempt(DenyReason.NoWall, true, t));
     }
 
     [Fact]
     public void Gate_HapticWindowOutlastsTheDenyTriple()
     {
         var last = DenyHaptics.Deny[DenyHaptics.Deny.Length - 1];
-        // A refusal re-reported every frame buzzes in bursts with a clear gap, never continuously.
         Assert.True(DenyGate.HapticSeconds >= last.At + last.Seconds + 0.2f);
         Assert.True(DenyGate.HapticSeconds < DenyGate.SameSeconds);
-    }
-
-    [Fact]
-    public void Gate_PerFrameRefusalBuzzesAtMostOncePerHapticWindow()
-    {
-        var g = new DenyGate();
-        int buzzes = 0;
-        for (float t = 0f; t < 2f; t += 1f / 90f)
-            if (g.Allow(DenyReason.NoWall, true, t) || g.AllowHaptic(DenyReason.NoWall, true, t))
-                buzzes++;
-        Assert.InRange(buzzes, 2, (int)(2f / DenyGate.HapticSeconds) + 1);
+        Assert.True(DenyGate.AttemptGap < DenyGate.HapticSeconds);
     }
 
     [Fact]
@@ -110,7 +145,7 @@ public class AffordanceTests
             Assert.True(p.Length >= 3);
             for (int i = 0; i < p.Length; i++)
             {
-                Assert.InRange(p[i].Amplitude, 0.05f, 1f);
+                Assert.InRange(p[i].Amplitude, HapticVocabulary.Floor, HapticVocabulary.Ceiling);
                 Assert.InRange(p[i].Seconds, 0.01f, 0.05f);
                 if (i > 0)
                     Assert.True(
@@ -154,6 +189,19 @@ public class AffordanceTests
         player.Start(DenyHaptics.Slip, 0.01f);
         Assert.True(player.TryNext(0.01f, out var p));
         Assert.Equal(DenyHaptics.Slip[0].Amplitude, p.Amplitude);
+    }
+
+    [Fact]
+    public void Player_CanStartPastTheFirstPulse()
+    {
+        // The facade sends a feel pattern's first pulse itself; the runtime plays the rest.
+        var player = new HapticPatternPlayer();
+        player.Start(DenyHaptics.Slip, 0f, first: 1);
+        Assert.False(player.TryNext(0.0625f, out _));
+        Assert.True(player.TryNext(0.07f, out var p));
+        Assert.Equal(DenyHaptics.Slip[1].Amplitude, p.Amplitude);
+        Assert.True(player.TryNext(0.14f, out _));
+        Assert.False(player.Playing);
     }
 
     [Fact]

@@ -327,46 +327,53 @@ public static class DenyText
 }
 
 /// <summary>
-/// Rate limit for denials: one per reason and hand per <see cref="SameSeconds"/>, so a refusal checked every frame
-/// never spams. Another reason or hand is never held back, so a one-shot denial is never lost. The haptic alone has
-/// the shorter <see cref="HapticSeconds"/> (<see cref="AllowHaptic"/>), so a quick retry is felt again while the
-/// sound and ring wait.
+/// Rate limit for denials: the whole cue (ring, sound) once per reason and hand per <see cref="SameSeconds"/>, so a
+/// refusal checked every frame never spams. Another reason or hand is never held back, so a one-shot denial is never
+/// lost. The haptic is felt once per attempt (<see cref="NewAttempt"/>): a refusal reported every frame is one attempt,
+/// and a new one starts after <see cref="AttemptGap"/> without a report.
 /// </summary>
 public sealed class DenyGate
 {
     public const float SameSeconds = 0.9f;
 
-    /// <summary>The deny triple (0.17 s) plus a clear gap: a per-frame refusal buzzes in bursts, never steadily.</summary>
+    /// <summary>The deny triple (0.17 s) plus a clear gap: buzzes never come closer than this.</summary>
     public const float HapticSeconds = 0.4f;
 
+    /// <summary>Seconds without a report of a reason on a hand after which the next report is a new attempt.</summary>
+    public const float AttemptGap = 0.25f;
+
     private readonly float[] last = new float[(int)DenyReason.Count * 2];
-    private readonly float[] lastHaptic = new float[(int)DenyReason.Count * 2];
+    private readonly float[] seen = new float[(int)DenyReason.Count * 2];
+    private readonly float[] buzzed = new float[(int)DenyReason.Count * 2];
 
     public DenyGate() => Reset();
 
-    /// <summary>The whole cue (ring, sound, haptic) may show. It counts as this hand's haptic too.</summary>
+    /// <summary>The ring and sound may show.</summary>
     public bool Allow(DenyReason reason, bool left, float now)
     {
         if (reason <= DenyReason.None || reason >= DenyReason.Count)
             return false;
         int i = (int)reason * 2 + (left ? 0 : 1);
-        // The full cue buzzes too, so it also waits out the haptic gap: buzzes never come closer than that.
-        if (now - last[i] < SameSeconds || now - lastHaptic[i] < HapticSeconds)
+        if (now - last[i] < SameSeconds)
             return false;
         last[i] = now;
-        lastHaptic[i] = now;
         return true;
     }
 
-    /// <summary>After <see cref="Allow"/> said no: the haptic alone may play again.</summary>
-    public bool AllowHaptic(DenyReason reason, bool left, float now)
+    /// <summary>
+    /// Call on every report: true when it starts a new attempt (nothing for this reason and hand in the last
+    /// <see cref="AttemptGap"/>) and the last buzz was at least <see cref="HapticSeconds"/> ago, so the haptic plays.
+    /// </summary>
+    public bool NewAttempt(DenyReason reason, bool left, float now)
     {
         if (reason <= DenyReason.None || reason >= DenyReason.Count)
             return false;
         int i = (int)reason * 2 + (left ? 0 : 1);
-        if (now - lastHaptic[i] < HapticSeconds)
+        bool fresh = now - seen[i] >= AttemptGap;
+        seen[i] = now;
+        if (!fresh || now - buzzed[i] < HapticSeconds)
             return false;
-        lastHaptic[i] = now;
+        buzzed[i] = now;
         return true;
     }
 
@@ -375,7 +382,8 @@ public sealed class DenyGate
         for (int i = 0; i < last.Length; i++)
         {
             last[i] = float.NegativeInfinity;
-            lastHaptic[i] = float.NegativeInfinity;
+            seen[i] = float.NegativeInfinity;
+            buzzed[i] = float.NegativeInfinity;
         }
     }
 }
@@ -396,27 +404,16 @@ public readonly struct HapticPulse
 }
 
 /// <summary>
-/// The "denied" feel: three firm, quick ticks. Success cues in PeakXR are single pulses, and the hazard hold is two
-/// strong beats, so a triple never reads as either. <see cref="Slip"/> fades out, for a hand sliding off a surface it
-/// cannot hold. A refusal is Alert priority and the strongest thing the hand feels: at the default slider each tick
-/// goes out at about 0.5 for 30 ms (built-in 1 times <see cref="HapticScale.Cue"/>), well above a 0.2 laser hover
-/// tick, and every slider value scales both alike.
+/// The "denied" feel: three firm, quick ticks (<see cref="HapticVocabulary.Deny"/>). Success cues are single pulses
+/// and the hazard hold an ALARM pair, so a triple never reads as either. <see cref="Slip"/> fades out, for a hand
+/// sliding off a surface it cannot hold. A refusal is Alert priority and, at 0.5 felt, the strongest thing the hand
+/// feels (<see cref="HapticVocabulary.Ceiling"/>).
 /// </summary>
 public static class DenyHaptics
 {
-    public static readonly HapticPulse[] Deny =
-    {
-        new(0f, 1f, 0.03f),
-        new(0.07f, 1f, 0.03f),
-        new(0.14f, 1f, 0.03f),
-    };
+    public static readonly HapticPulse[] Deny = HapticVocabulary.Deny;
 
-    public static readonly HapticPulse[] Slip =
-    {
-        new(0f, 1f, 0.04f),
-        new(0.07f, 0.75f, 0.04f),
-        new(0.14f, 0.5f, 0.04f),
-    };
+    public static readonly HapticPulse[] Slip = HapticVocabulary.Slip;
 
     public static HapticPulse[] For(DenyReason reason) =>
         reason
@@ -429,10 +426,10 @@ public static class DenyHaptics
 }
 
 /// <summary>
-/// A cue that is not a refusal, felt in the hand: <see cref="Progress"/> ramps up while something fills,
-/// <see cref="Contact"/> is one tick as the hand meets a thing, <see cref="Cancel"/> a softer tick as an attempt is
-/// called off, <see cref="EndStop"/> one hard thunk at a gesture's limit (spool length, zoom, cannon angle) and
-/// <see cref="Danger"/> pulses that speed up as harm nears. None is a soft triple, so none reads as "denied".
+/// A cue that is not a refusal, felt in the hand: <see cref="Progress"/> ramps up while something fills (RAMP),
+/// <see cref="Contact"/> is one TICK as the hand meets a thing, <see cref="Cancel"/> marks an attempt called off
+/// (sound only, no pulse), <see cref="EndStop"/> one hard thunk at a gesture's limit, <see cref="Danger"/> an ALARM as
+/// harm nears and <see cref="Slip"/> the fading triple of a hand torn off what it held. Appended only.
 /// </summary>
 public enum CueFeel : byte
 {
@@ -441,76 +438,17 @@ public enum CueFeel : byte
     Cancel,
     EndStop,
     Danger,
+    Slip,
 }
 
-/// <summary>The single-pulse feels (<see cref="CueFeel"/>); the ramps are <see cref="ProgressRamp"/> and
-/// <see cref="DangerPulse"/>.</summary>
+/// <summary>The single-pulse feels (<see cref="CueFeel"/>); the trains are <see cref="RampTrain"/> and
+/// <see cref="AlarmTrain"/>.</summary>
 public static class CueHaptics
 {
-    public static readonly HapticPulse Contact = new(0f, 0.3f, 0.02f);
-    public static readonly HapticPulse Cancel = new(0f, 0.14f, 0.03f);
+    public static readonly HapticPulse Contact = HapticVocabulary.Tick;
 
     /// <summary>Hard and short, like a knob hitting its stop.</summary>
-    public static readonly HapticPulse EndStop = new(0f, 0.8f, 0.02f);
-}
-
-/// <summary>
-/// The "danger soon" pulse: while harm nears (food about to burn, a lit fuse), a tick that comes faster and harder
-/// as <c>urgency</c> (0..1) rises. Called every frame; ticks at its own pace. Allocation-free.
-/// </summary>
-public sealed class DangerPulse
-{
-    public const float Seconds = 0.03f;
-
-    private float last = float.NegativeInfinity;
-
-    /// <summary>Seconds between ticks: 0.5 s when far off, 0.12 s when imminent.</summary>
-    public static float Interval(float urgency) =>
-        0.5f - 0.38f * System.Math.Clamp(urgency, 0f, 1f);
-
-    /// <summary>Built-in amplitude: 0.6 when far off to 1 when imminent (0.3 to 0.5 at the default slider), so even
-    /// the first warning tick is felt above a hover tick.</summary>
-    public static float Amplitude(float urgency) =>
-        0.6f + 0.4f * System.Math.Clamp(urgency, 0f, 1f);
-
-    /// <summary>A tick is due at <paramref name="now"/>; the wait is measured at the current urgency, so a rise
-    /// shortens a wait already running.</summary>
-    public bool TryTick(float now, float urgency, out HapticPulse pulse)
-    {
-        pulse = default;
-        if (now - last < Interval(urgency))
-            return false;
-        last = now;
-        pulse = new HapticPulse(0f, Amplitude(urgency), Seconds);
-        return true;
-    }
-}
-
-/// <summary>
-/// The progress ramp: while an action fills (a hold, a pull, a charge), a light tick every <see cref="Step"/>
-/// seconds, stronger as it nears done. Called every frame; ticks at its own pace. Allocation-free.
-/// </summary>
-public sealed class ProgressRamp
-{
-    public const float Step = 0.12f;
-    public const float Seconds = 0.015f;
-
-    private float last = float.NegativeInfinity;
-
-    /// <summary>Amplitude at <paramref name="fraction"/> done (0..1, clamped).</summary>
-    public static float Amplitude(float fraction) =>
-        0.06f + 0.34f * System.Math.Clamp(fraction, 0f, 1f);
-
-    /// <summary>A tick is due at <paramref name="now"/>; <paramref name="pulse"/> is it.</summary>
-    public bool TryTick(float now, float fraction, out HapticPulse pulse)
-    {
-        pulse = default;
-        if (now - last < Step)
-            return false;
-        last = now;
-        pulse = new HapticPulse(0f, Amplitude(fraction), Seconds);
-        return true;
-    }
+    public static readonly HapticPulse EndStop = HapticVocabulary.EndStop;
 }
 
 /// <summary>Plays a <see cref="HapticPulse"/> pattern over frames. Allocation-free.</summary>
@@ -522,10 +460,12 @@ public sealed class HapticPatternPlayer
 
     public bool Playing => pattern != null && next < pattern.Length;
 
-    public void Start(HapticPulse[] pulses, float now)
+    /// <summary>Plays <paramref name="pulses"/> from <paramref name="now"/>, starting at index
+    /// <paramref name="first"/> (1 when the caller already sent the first pulse).</summary>
+    public void Start(HapticPulse[] pulses, float now, int first = 0)
     {
         pattern = pulses;
-        next = 0;
+        next = first;
         start = now;
     }
 

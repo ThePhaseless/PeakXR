@@ -127,6 +127,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     private readonly HapticPatternPlayer leftBuzz = new();
     private readonly HapticPatternPlayer rightBuzz = new();
 
+    /// <summary>Per hand (0 left): the pattern playing is a refusal's, whose pulses go into the refusal record; a feel
+    /// pattern (SLIP, ALARM pair) is recorded once by Affordance instead.</summary>
+    private readonly bool[] refusalBuzz = new bool[2];
+
     /// <summary>One refusal cue per hand (0 left, 1 right): a refusal on one hand never replaces the other's, so a
     /// cue for both hands at once (a slide, the feet) or a free hand's refusal right after keeps both drawn
     /// (VR run 33).</summary>
@@ -231,8 +235,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             && !DenyFade.Over(Time.unscaledTime - d.At, d.HeldUntil - d.At);
     }
 
-    /// <param name="notice">Information, not a refusal: no red ring, a single soft tick, the label in the hint colour.</param>
+    /// <param name="notice">Information, not a refusal: no red ring, a single TICK, the label in the hint colour.</param>
     /// <param name="forceText">The label shows while this cue does, as a first-time label would.</param>
+    /// <param name="buzz">A refusal's DENY or SLIP triple plays: false when the report continues an attempt already
+    /// felt (<see cref="DenyGate.NewAttempt"/>), so the ring and sound repeat without it.</param>
     public static void Show(
         bool left,
         Vector3 pos,
@@ -241,7 +247,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         bool notice = false,
         string text = null,
         bool atHand = false,
-        bool forceText = false
+        bool forceText = false,
+        bool buzz = true
     )
     {
         var self = instance;
@@ -249,15 +256,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             return;
         var now = Time.unscaledTime;
         if (notice)
+        {
+            var tick = HapticVocabulary.Tick;
             CueLog.Capture.Pulse(
                 left,
-                0.25f,
-                0.04f,
-                Haptics.Pulse(left, 0.25f, 0.04f),
+                tick.Amplitude,
+                tick.Seconds,
+                Haptics.Play(left, tick),
                 now,
                 Haptics.Muted
             );
-        else
+        }
+        else if (buzz)
             self.StartBuzz(left, reason, now);
         var d = self.denials[left ? 0 : 1];
         // The same refusal reported again while its cue is up (even every frame) keeps one live cue: it never
@@ -476,34 +486,49 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         pendingVolume = volume;
     }
 
-    /// <summary>Only the denied haptic, for a quick retry of a refusal whose ring and sound are still rate-limited
-    /// (<see cref="DenyGate.AllowHaptic"/>).</summary>
+    /// <summary>Only the denied haptic, for a new attempt at a refusal whose ring and sound are still rate-limited
+    /// (<see cref="DenyGate.NewAttempt"/>).</summary>
     public static void BuzzOnly(bool left, DenyReason reason)
     {
         if (instance != null)
             instance.StartBuzz(left, reason, Time.unscaledTime);
     }
 
-    private void StartBuzz(bool left, DenyReason reason, float now)
+    /// <summary>A feel pattern (SLIP, ALARM pair) at Alert: holds the hand for its whole length and plays every pulse
+    /// after the first, which the caller sends and records itself. Nothing without the runtime.</summary>
+    public static void PlayPattern(bool left, HapticPulse[] pattern)
     {
-        var pattern = DenyHaptics.For(reason);
-        (left ? leftBuzz : rightBuzz).Start(pattern, now);
-        // The whole triple holds the hand, gaps included: nothing lower cuts or slips into it.
+        if (instance != null)
+            instance.StartPattern(left, pattern, Time.unscaledTime, refusal: false, first: 1);
+    }
+
+    private void StartBuzz(bool left, DenyReason reason, float now) =>
+        StartPattern(left, DenyHaptics.For(reason), now, refusal: true, first: 0);
+
+    private void StartPattern(bool left, HapticPulse[] pattern, float now, bool refusal, int first)
+    {
+        (left ? leftBuzz : rightBuzz).Start(pattern, now, first);
+        refusalBuzz[left ? 0 : 1] = refusal;
+        // The whole pattern holds the hand, gaps included: nothing lower cuts or slips into it.
         var last = pattern[pattern.Length - 1];
         Haptics.Hold(left, HapticPriority.Alert, last.At + last.Seconds);
     }
 
-    private static void Buzz(HapticPatternPlayer player, bool left, float now)
+    private void Buzz(HapticPatternPlayer player, bool left, float now)
     {
         while (player.TryNext(now, out var pulse))
-            CueLog.Capture.Pulse(
-                left,
-                pulse.Amplitude,
-                pulse.Seconds,
-                Haptics.Pulse(left, pulse.Amplitude, pulse.Seconds, HapticPriority.Alert),
-                now,
-                Haptics.Muted
-            );
+        {
+            bool sent = Haptics.Play(left, pulse, HapticPriority.Alert);
+            if (refusalBuzz[left ? 0 : 1])
+                CueLog.Capture.Pulse(
+                    left,
+                    pulse.Amplitude,
+                    pulse.Seconds,
+                    sent,
+                    now,
+                    Haptics.Muted
+                );
+        }
     }
 
     private void LateUpdate()

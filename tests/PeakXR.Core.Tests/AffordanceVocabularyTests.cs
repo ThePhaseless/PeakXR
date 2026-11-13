@@ -110,9 +110,9 @@ public class AffordanceVocabularyTests
     [Fact]
     public void EndStop_IsOneHardThunk()
     {
-        Assert.InRange(CueHaptics.EndStop.Amplitude, 0.7f, 0.9f);
-        Assert.InRange(CueHaptics.EndStop.Seconds, 0.015f, 0.025f);
+        Assert.Equal(HapticVocabulary.EndStop, CueHaptics.EndStop);
         Assert.True(CueHaptics.EndStop.Amplitude > CueHaptics.Contact.Amplitude);
+        Assert.True(CueHaptics.EndStop.Amplitude > HapticVocabulary.Thunk().Amplitude);
         // Hard, but a refusal (Alert) stays the strongest thing the player feels.
         foreach (var p in DenyHaptics.Deny)
             Assert.True(
@@ -122,16 +122,17 @@ public class AffordanceVocabularyTests
     }
 
     [Fact]
-    public void Danger_PulsesSpeedUpAndStrengthen()
+    public void Danger_IsTheAlarmTrain_FasterAndStrongerWithUrgency()
     {
-        Assert.True(DangerPulse.Interval(1f) < DangerPulse.Interval(0f) / 2f);
-        Assert.True(DangerPulse.Amplitude(1f) > DangerPulse.Amplitude(0f));
-        var d = new DangerPulse();
-        Assert.True(d.TryTick(10f, 0f, out _));
-        Assert.False(d.TryTick(10f + DangerPulse.Interval(0f) * 0.9f, 0f, out _));
+        Assert.True(AlarmTrain.Interval(1f) < AlarmTrain.Interval(0f) / 2f);
+        Assert.True(AlarmTrain.Amplitude(1f) > AlarmTrain.Amplitude(0f));
+        var d = new AlarmTrain();
+        Assert.True(d.TryTick(0f, 0f, out _));
+        Assert.True(d.TryTick(AlarmTrain.DubDelay, 0f, out _));
+        Assert.False(d.TryTick(AlarmTrain.Interval(0f) * 0.9f, 0f, out _));
         // Rising urgency shortens the wait already running.
-        Assert.True(d.TryTick(10f + DangerPulse.Interval(1f) + 0.001f, 1f, out var hot));
-        Assert.Equal(DangerPulse.Amplitude(1f), hot.Amplitude);
+        Assert.True(d.TryTick(AlarmTrain.Interval(1f) + 0.001f, 1f, out var hot));
+        Assert.Equal(AlarmTrain.Amplitude(1f), hot.Amplitude);
     }
 
     [Fact]
@@ -233,26 +234,25 @@ public class AffordanceVocabularyTests
     }
 
     [Fact]
-    public void Contact_IsOneTick_Cancel_IsSofter()
+    public void Contact_IsOneTick_AboveTheFloor()
     {
-        Assert.InRange(CueHaptics.Contact.Amplitude, 0.1f, 0.45f);
-        Assert.InRange(CueHaptics.Contact.Seconds, 0.01f, 0.03f);
-        Assert.True(CueHaptics.Cancel.Amplitude < CueHaptics.Contact.Amplitude);
-        // Softer than any pulse of a refusal, so a cancel never reads as "no".
+        Assert.Equal(HapticVocabulary.Tick, CueHaptics.Contact);
+        Assert.True(CueHaptics.Contact.Amplitude >= HapticVocabulary.Floor);
+        Assert.True(CueHaptics.Contact.Seconds >= HapticVocabulary.MinSeconds);
         foreach (var p in DenyHaptics.Deny)
-            Assert.True(CueHaptics.Cancel.Amplitude < p.Amplitude);
+            Assert.True(CueHaptics.Contact.Amplitude < p.Amplitude);
     }
 
     [Fact]
-    public void Progress_RampsUp_AndTicksAtItsOwnPace()
+    public void Progress_IsTheRamp_RisingAtItsOwnPace()
     {
-        var p = new ProgressRamp();
-        Assert.True(p.TryTick(10f, 0f, out var first));
-        Assert.False(p.TryTick(10f + ProgressRamp.Step * 0.5f, 0.1f, out _));
-        Assert.True(p.TryTick(10f + ProgressRamp.Step + 0.001f, 0.9f, out var late));
+        var p = new RampTrain();
+        Assert.True(p.TryTick(0f, 0f, out var first));
+        Assert.False(p.TryTick(0.0625f, 0.1f, out _));
+        Assert.True(p.TryTick(0.25f, 0.9f, out var late));
         Assert.True(late.Amplitude > first.Amplitude);
-        Assert.InRange(ProgressRamp.Amplitude(-1f), 0.04f, 0.1f);
-        Assert.InRange(ProgressRamp.Amplitude(2f), 0.3f, 0.45f);
+        Assert.True(first.Amplitude >= HapticVocabulary.RampFloor);
+        Assert.True(late.Amplitude <= HapticVocabulary.Ceiling);
     }
 
     [Fact]
