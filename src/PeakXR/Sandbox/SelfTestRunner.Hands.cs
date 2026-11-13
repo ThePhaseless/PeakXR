@@ -1035,10 +1035,10 @@ internal sealed partial class SelfTestRunner
         float released = CueMark();
         yield return GripTo(left, 0f, 0.1f);
         yield return WaitFor(() => !c.data.isClimbing, 2f);
-        // The torn-off cancel comes 0.1 s after the game ends a climb the hand still grips (PhysicalInteraction.TornOff):
-        // a voluntary release must stay without it.
+        // The torn-off SLIP plays as the game ends a climb the hand still grips (PhysicalInteraction.TornOff): a
+        // voluntary release must stay without it.
         yield return Wait(0.3f);
-        bool torn = UI.Affordances.CueLog.Capture.Felt(left, CueFeel.Cancel, released, out _);
+        bool torn = UI.Affordances.CueLog.Capture.Felt(left, CueFeel.Slip, released, out _);
         var note =
             $"wall {Vector3.Angle(hit.normal, Vector3.up):0} deg from up, body rose {rise:0.00} m ({stages}), climbing after the pull {stillClimbing}, hand over hand {handOverNote}, after letting go {c.data.isClimbing}, torn-off cue {torn}, {sticks}; wall {WallProfile}";
         climbLetGo =
