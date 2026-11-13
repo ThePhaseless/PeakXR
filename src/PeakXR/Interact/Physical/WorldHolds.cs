@@ -195,8 +195,11 @@ internal static partial class WorldHolds
             new Vector2(v.x, v.z).magnitude,
             Time.unscaledDeltaTime
         );
+        // Skelleton.IsInteractible (Skelleton.cs:58-63): the book with uses left. A used-up one says nothing until its
+        // still dwell completes, then gives its refusal once, so walking past it stays silent.
+        bool uses = skeleton.IsInteractible(c);
         // Until it starts, the rule of a use on your own body (HeldGestures) says what it takes, at the book hand.
-        if (Book.Settling || Book.NeedsStill)
+        if (uses && (Book.Settling || Book.NeedsStill))
         {
             Affordance.Mark(
                 left,
@@ -210,8 +213,7 @@ internal static partial class WorldHolds
         }
         if (!on)
             return;
-        // Skelleton.IsInteractible (Skelleton.cs:58-63): the book with uses left.
-        if (!skeleton.IsInteractible(c))
+        if (!uses)
         {
             if (!was)
                 Affordance.Deny(left, skeleton.Center(), DenyReason.UsedUp, default, item);
