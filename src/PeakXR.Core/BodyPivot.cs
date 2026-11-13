@@ -1,0 +1,125 @@
+using System.Numerics;
+
+namespace PeakXR.Core;
+
+/// <summary>
+/// The level shift that keeps the body where a turn puts it, so no turn makes a debt and no snap swings the body
+/// round the whole lean on idle legs (design 2.3 item 1). Level vectors are (x, z); yaw is Unity's (positive turns
+/// +Z toward +X), as in <see cref="YawMath"/>.
+/// </summary>
+public static class BodyPivot
+{
+    /// <summary>Largest piece (m) applied in one physics step: it keeps up with a 150 deg/s turn and a 720 deg/s
+    /// catch-up, and is small enough to move with collisions on.</summary>
+    public const float MaxPiece = 0.05f;
+
+    /// <summary>
+    /// For the rig's turn <paramref name="turnDeg"/> about the head: <c>(R(turn) - I)·(root - head + debt - Dk)</c>
+    /// with <c>Dk = ClampMagnitude(debt, start)</c>. The body turns with the room only by its eye term and the debt
+    /// up to <paramref name="start"/>, so after the turn <c>D0 = R(turn)·Dk + (debt - Dk)</c>; the excess stays in
+    /// the world for the walk or the lean. Also the provisional pivot: called with the turn the next step has not
+    /// counted yet, from the same root, head and debt, it is what that step will queue.
+    /// </summary>
+    public static Vector2 RigShift(
+        float turnDeg,
+        Vector2 root,
+        Vector2 head,
+        Vector2 debt,
+        float start
+    )
+    {
+        var v = root - head + debt - ClampMagnitude(debt, start);
+        return YawMath.Rotate(v, turnDeg) - v;
+    }
+
+    /// <summary>
+    /// For the heading's own change <paramref name="headingDeltaDeg"/> under a still head:
+    /// <c>-(R(dh) - I)·R(h)·eyeLessNeck·forward</c>, the body turning about its own neck point so the debt stays.
+    /// <paramref name="headingAfterDeg"/> is h, the heading after the rig's turn this step and before this change;
+    /// <paramref name="eyeLessNeck"/> is the eye model's forward term less the neck's level offset, in metres.
+    /// </summary>
+    public static Vector2 BodyShift(float headingDeltaDeg, float headingAfterDeg, float eyeLessNeck)
+    {
+        var neck = YawMath.Rotate(new Vector2(0f, eyeLessNeck), headingAfterDeg);
+        return neck - YawMath.Rotate(neck, headingDeltaDeg);
+    }
+
+    /// <summary>The vertical part that keeps a level <paramref name="piece"/> on the ground's plane:
+    /// <c>-(n.x·p.x + n.z·p.z)/n.y</c>. 0 for a normal with no upward part, which is no ground to follow.</summary>
+    public static float SlopeY(Vector2 piece, Vector3 groundNormal) =>
+        groundNormal.Y < 1e-3f
+            ? 0f
+            : -(groundNormal.X * piece.X + groundNormal.Z * piece.Y) / groundNormal.Y;
+
+    static Vector2 ClampMagnitude(Vector2 v, float max)
+    {
+        float length = v.Length();
+        return length > max && length > 0f ? v * (max / length) : v;
+    }
+}
+
+/// <summary>
+/// The pivot's queue P: shifts wait here and land at most <see cref="BodyPivot.MaxPiece"/> a physics step. It
+/// advances at most once per <c>Time.fixedTime</c>, because <c>CharacterItems.Equip</c> runs the ragdoll's
+/// <c>FixedUpdate</c> by hand in a tick that already ran. All three totals are cumulative world metres (x, z).
+/// </summary>
+public sealed class PivotQueue
+{
+    float _lastTime = float.NaN;
+    Vector2 _piece;
+
+    /// <summary>Queued, not yet applied.</summary>
+    public Vector2 Pending { get; private set; }
+
+    /// <summary>Every piece applied so far.</summary>
+    public Vector2 Applied { get; private set; }
+
+    /// <summary>Every shift a closed gate, a sweep or the ledge guard refused; the stance folds it into its rest.</summary>
+    public Vector2 Refused { get; private set; }
+
+    /// <summary>
+    /// Adds <paramref name="shift"/> and advances one physics step. A closed gate refuses the shift and the queue;
+    /// <paramref name="holdForWalk"/> (a stance push or settle) keeps it all queued; otherwise up to
+    /// <see cref="BodyPivot.MaxPiece"/> lands as <paramref name="piece"/>.
+    /// </summary>
+    /// <returns>False, with nothing done, for a second call in the same <paramref name="fixedTime"/>.</returns>
+    public bool Step(
+        float fixedTime,
+        Vector2 shift,
+        bool gateOpen,
+        bool holdForWalk,
+        out Vector2 piece
+    )
+    {
+        piece = Vector2.Zero;
+        if (fixedTime == _lastTime)
+            return false;
+        _lastTime = fixedTime;
+        _piece = Vector2.Zero;
+        Pending += shift;
+        if (!gateOpen)
+        {
+            Refuse();
+            return true;
+        }
+        if (holdForWalk)
+            return true;
+
+        float length = Pending.Length();
+        piece = length > BodyPivot.MaxPiece ? Pending * (BodyPivot.MaxPiece / length) : Pending;
+        Pending -= piece;
+        Applied += piece;
+        _piece = piece;
+        return true;
+    }
+
+    /// <summary>A swept hit or the ledge guard turned this step's piece down: it and the queue go to
+    /// <see cref="Refused"/>, so the body keeps its place.</summary>
+    public void Refuse()
+    {
+        Applied -= _piece;
+        Refused += _piece + Pending;
+        Pending = Vector2.Zero;
+        _piece = Vector2.Zero;
+    }
+}
