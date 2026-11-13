@@ -471,4 +471,31 @@ internal static class InteractPatches
 
         private static bool Prefix() => !KeepHeldOnPocket.Active;
     }
+
+    /// <summary>CharacterClimbing.Update (CharacterClimbing.cs:101, private). Since 3.1.0 climbToggledOn (:49) is set
+    /// from the game's Climb input setting (:585-588), not a gamepad scheme VR never had; a latched climb ends on a use
+    /// press and sets lettingGo (:152-157), which blocks every TryToStartWallClimb (:552) until a use release
+    /// (:109-113). A grip climb holds while the grip is closed, so in VR with Grab to climb on the latch stays off, as
+    /// in 3.0.1. Trigger climbing (Grab to climb off) keeps the game's setting. Skipped on games without
+    /// ClimbInputSetting.</summary>
+    [HarmonyPatch]
+    internal static class ClimbHold
+    {
+        private static bool Prepare() => AccessTools.TypeByName("ClimbInputSetting") != null;
+
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(CharacterClimbing), "Update");
+
+        private static void Prefix(CharacterClimbing __instance, ref bool ___climbToggledOn)
+        {
+            if (
+                ___climbToggledOn
+                && VRSession.Active
+                && InteractConfig.Instance.PhysicalClimb
+                && Character.localCharacter != null
+                && Character.localCharacter.refs.climbing == __instance
+            )
+                ___climbToggledOn = false;
+        }
+    }
 }

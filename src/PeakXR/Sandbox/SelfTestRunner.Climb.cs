@@ -209,7 +209,7 @@ internal sealed partial class SelfTestRunner
             NoWallFound();
             yield break;
         }
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, CentreOver(c, stand), false);
+        SandboxActions.Warp(c, CentreOver(c, stand));
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         yield return Wait(1.5f);
@@ -1064,12 +1064,7 @@ internal sealed partial class SelfTestRunner
         testVine = vine;
         if (!warp)
             yield break;
-        c.photonView.RPC(
-            "WarpPlayerRPC",
-            RpcTarget.All,
-            vine.GetPosition(0.5f, 1, 1) + Vector3.down * 1.2f,
-            false
-        );
+        SandboxActions.Warp(c, vine.GetPosition(0.5f, 1, 1) + Vector3.down * 1.2f);
         yield return Wait(0.2f);
         yield return WaitFor(() => !c.warping, 3f);
     }
@@ -1135,12 +1130,7 @@ internal sealed partial class SelfTestRunner
             ledge.SetActive(true);
             Physics.SyncTransforms();
             warps++;
-            c.photonView.RPC(
-                "WarpPlayerRPC",
-                RpcTarget.All,
-                CentreOver(c, feet + Vector3.up * 0.1f),
-                false
-            );
+            SandboxActions.Warp(c, CentreOver(c, feet + Vector3.up * 0.1f));
             yield return WaitFor(() => !c.warping, 2f);
             yield return WaitFor(() => c.data.isGrounded, 2f);
             yield return Wait(0.5f);
@@ -1241,7 +1231,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var normal = Flat(wall.normal);
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, stand, false);
+        SandboxActions.Warp(c, stand);
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         yield return Wait(1.5f);
@@ -1269,11 +1259,9 @@ internal sealed partial class SelfTestRunner
             var standBefore = new Vector3(c.Center.x, TrackedFloorY() + 0.1f, c.Center.z);
             var hitBefore = hit;
             steps.Append(F($"step {step + 1}: face {gap.magnitude:0.00} m out"));
-            c.photonView.RPC(
-                "WarpPlayerRPC",
-                RpcTarget.All,
-                CentreOver(c, standBefore + gap.normalized * (gap.magnitude - 0.5f)),
-                false
+            SandboxActions.Warp(
+                c,
+                CentreOver(c, standBefore + gap.normalized * (gap.magnitude - 0.5f))
             );
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
@@ -1288,7 +1276,7 @@ internal sealed partial class SelfTestRunner
                         $", slid {FlatDistance(landed, c.Center):0.00} m off the stepped-to spot, stepped back; "
                     )
                 );
-                c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, CentreOver(c, standBefore), false);
+                SandboxActions.Warp(c, CentreOver(c, standBefore));
                 yield return Wait(0.5f);
                 yield return WaitFor(() => !c.warping, 3f);
                 yield return Wait(1f);
@@ -1436,12 +1424,7 @@ internal sealed partial class SelfTestRunner
             NoWallFound();
             yield break;
         }
-        c.photonView.RPC(
-            "WarpPlayerRPC",
-            RpcTarget.All,
-            CentreOver(c, wallStand + Flat(wallBase.normal) * back),
-            false
-        );
+        SandboxActions.Warp(c, CentreOver(c, wallStand + Flat(wallBase.normal) * back));
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         yield return Wait(1.5f);
@@ -3234,7 +3217,7 @@ internal sealed partial class SelfTestRunner
         if (!wallReady)
             yield break;
         bool left = VRInput.LeftHanded;
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, wallStand + Vector3.up * 2.5f, false);
+        SandboxActions.Warp(c, wallStand + Vector3.up * 2.5f);
         yield return WaitFor(() => !c.warping, 2f);
         var hold = WallHold;
         yield return MoveTo(
@@ -3389,7 +3372,9 @@ internal sealed partial class SelfTestRunner
         else if (stepOk)
         {
             string full = cueNote;
-            // One tick per rest: none more while the bar stays full.
+            // One tick per rest: none more while the bar stays full. The tick that matched carries this frame's
+            // time, which Felt counts (CueCapture.cs:209), so the mark starts on the next frame.
+            yield return null;
             float after = CueMark();
             yield return Wait(1f);
             if (!NoClimbFeel(left, CueFeel.Contact, after, out string why))
@@ -4203,7 +4188,7 @@ internal sealed partial class SelfTestRunner
         if (!wallReady)
             yield break;
         bool left = VRInput.LeftHanded;
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, wallStand + Vector3.up * 2.5f, false);
+        SandboxActions.Warp(c, wallStand + Vector3.up * 2.5f);
         yield return WaitFor(() => !c.warping, 2f);
         yield return WaitFor(() => c.data.avarageVelocity.y < -3f, 1f);
         float fall = -c.data.avarageVelocity.y;

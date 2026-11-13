@@ -114,8 +114,10 @@ internal static class ComfortEventsPatches
     }
 
     /// <summary>
-    /// Character.RPCA_Fall(float, float) (Character.cs:1749, [PunRPC] on every client; Character.Fall :1732 feeds it):
+    /// Character.RPCA_Fall(float, float) (Character.cs:1792, [PunRPC] on every client; Character.Fall :1775 feeds it):
     /// the body starts tumbling (CH-30, CH-31, IT-05, IT-47, EN-03, EN-11, EN-14, EN-15, EN-30, EN-42, EN-44).
+    /// Character.StartPassedOutOnTheBeach (Character.cs:2080-2086) sets passedOutOnTheBeach to 3 s, then calls
+    /// Fall(7): a scripted wake-up, not a hit, so it rumbles the off hand only. Its vignette and detach stay.
     /// </summary>
     [HarmonyPatch]
     internal static class Fall
@@ -125,13 +127,17 @@ internal static class ComfortEventsPatches
 
         private static void Postfix(Character __instance, float seconds)
         {
-            if (VRSession.Active && seconds > 0f && IsLocal(__instance))
+            if (!VRSession.Active || seconds <= 0f || !IsLocal(__instance))
+                return;
+            if (__instance.data.passedOutOnTheBeach > 0f)
+                ComfortEventsRuntime.RaiseOffHand(ComfortEvent.Ragdoll, seconds / 5f);
+            else
                 ComfortEventsRuntime.Raise(ComfortEvent.Ragdoll, seconds / 5f);
         }
     }
 
     /// <summary>
-    /// Character.RPCA_AddForceAtPosition(Vector3, Vector3, float) (Character.cs:458, [PunRPC] on every client):
+    /// Character.RPCA_AddForceAtPosition(Vector3, Vector3, float) (Character.cs:460, [PunRPC] on every client):
     /// impulse knockbacks from mobs, bonks, arrows, axes, rollers, explosions (CH-32, IT-47, EN-02, EN-03, EN-30,
     /// EN-44, EN-46, EN-48, EN-56). Vanilla impulses run 200 to 500+.
     /// </summary>
@@ -169,7 +175,7 @@ internal static class ComfortEventsPatches
     }
 
     /// <summary>
-    /// Character.RPCA_AddForceToBodyPart(BodypartType, Vector3, Vector3) (Character.cs:2082, [PunRPC]): drags by
+    /// Character.RPCA_AddForceToBodyPart(BodypartType, Vector3, Vector3) (Character.cs:2132, [PunRPC]): drags by
     /// tongue, web, flytrap and rescue hook every frame, breakable pushes and the bad-mushroom launch (IN-18, EN-04,
     /// EN-07, EN-14, IC-53).
     /// </summary>

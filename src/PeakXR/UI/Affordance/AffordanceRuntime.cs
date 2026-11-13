@@ -516,8 +516,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     private void Buzz(HapticPatternPlayer player, bool left, float now)
     {
+        bool stepped = false;
         while (player.TryNext(now, out var pulse))
         {
+            stepped = true;
             bool sent = Haptics.Play(left, pulse, HapticPriority.Alert);
             if (refusalBuzz[left ? 0 : 1])
                 CueLog.Capture.Pulse(
@@ -529,6 +531,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                     Haptics.Muted
                 );
         }
+        // Late steps push the rest back, so the hold set in StartPattern is extended to the new last pulse.
+        if (stepped && player.Playing)
+            Haptics.Hold(left, HapticPriority.Alert, player.Remaining(now));
     }
 
     private void LateUpdate()

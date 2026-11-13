@@ -32,6 +32,12 @@ public sealed class UISettingsFeature : Feature
         Patch(typeof(SettingsMenuEnablePatch));
         Patch(typeof(ShowSettingsPatch));
         Patch(typeof(LocalizationReloadPatch));
+        Patch(typeof(SliderTextPatch));
+        Plugin.Log.LogInfo(
+            SliderTextPatch.Target != null
+                ? "[ui.settings] VR tab sliders: FloatSettingUI.GetFormattedString patched, rows keep their own format"
+                : "[ui.settings] VR tab sliders: no FloatSettingUI.GetFormattedString (game before 3.1.0), Expose formats rows"
+        );
 
         Plugin.Settings.SettingChanged += VRTab.OnSettingChanged;
         var saver = new GameObject("PeakXR_SettingsSaver");

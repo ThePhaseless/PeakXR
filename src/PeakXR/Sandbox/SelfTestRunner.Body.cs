@@ -1,5 +1,7 @@
 using System;
 using System.Collections;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Comfort;
 using PeakXR.Core;
@@ -54,7 +56,8 @@ internal sealed partial class SelfTestRunner
     {
         yield return Restoring("vr.140-roomscale-blocked", Budget(16f), RoomScaleBlockedStep());
         yield return HandStep("vr.141-forced-look-side", Budget(5f), ForcedLookSideStep());
-        yield return Restoring("vr.142-sprint-out", Budget(7f), SprintOutStep());
+        // Four sprint cells of up to 4.5 s each, then the stamina part.
+        yield return Restoring("vr.142-sprint-out", Budget(25f), SprintOutStep());
         yield return Restoring("vr.154-jump-out", Budget(4f), JumpOutStep());
         yield return Restoring("vr.259-god-off-clamp", Budget(2f), GodOffClampStep());
         yield return Restoring("vr.143-crouch-walk", Budget(12f), CrouchWalkStep());
@@ -345,8 +348,10 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>vr.142: stick sprint runs; the bar emptied mid-sprint stops it (CharacterMovement.cs:263) and the
-    /// wrist hand gets NoStamina with the bar turned red.</summary>
+    /// <summary>vr.142: stick sprint latches in PeakXR's SprintMode Toggle and stops on release in Hold, under both of
+    /// the game's Sprint input settings (3.1.0, CharacterMovement.cs:257-279; one pass on older games). Then, in the
+    /// player's own mode, the bar emptied mid-sprint stops it (:263) and the wrist hand gets NoStamina with the bar
+    /// turned red.</summary>
     IEnumerator SprintOutStep()
     {
         var c = Character.localCharacter;
@@ -361,6 +366,38 @@ internal sealed partial class SelfTestRunner
             stepSkip = "sandbox stamina control unavailable (online?)";
             yield break;
         }
+        var mode = LocomotionConfig.SprintModeSetting;
+        if (mode == null)
+        {
+            stepSkip = "no Locomotion.SprintMode setting";
+            yield break;
+        }
+        string savedMode = mode.Value;
+        OnRestore(() => mode.Value = savedMode);
+        bool gameSetting =
+            AccessTools.TypeByName("SprintInputSetting") != null && GameHandler.Instance != null;
+        int savedGame = gameSetting ? GameSprintMode() : 0;
+        if (gameSetting)
+            OnRestore(() => SetGameSprintMode(savedGame));
+        foreach (string peak in new[] { "Toggle", "Hold" })
+        {
+            for (int game = 0; game < (gameSetting ? 2 : 1); game++)
+            {
+                mode.Value = peak;
+                if (gameSetting)
+                    SetGameSprintMode(game);
+                string cell = gameSetting
+                    ? $"PeakXR SprintMode {peak}, game Sprint input {(game == 0 ? "Hold" : "Toggle")}"
+                    : $"PeakXR SprintMode {peak}";
+                yield return SprintCell(c, move, peak == "Toggle", cell);
+                if (!stepOk)
+                    yield break;
+            }
+        }
+        mode.Value = savedMode;
+        if (gameSetting)
+            SetGameSprintMode(savedGame);
+        SandboxActions.SetStamina(1f, 0f);
         float started = CueMark();
         Script(move).Stick = new Vector2(0f, 1f);
         Script(move).StickClick = true;
@@ -393,6 +430,56 @@ internal sealed partial class SelfTestRunner
         if (stepOk)
             stepNote = $"sprint {speed:0.0} m/s, stopped empty: {cueNote}";
     }
+
+    /// <summary>One vr.142 cell: full bar, stick forward and a stick click. Toggle releases the click and must still
+    /// sprint 0.5 s after; Hold keeps it held and must stop within 1 s of the release.</summary>
+    IEnumerator SprintCell(Character c, bool move, bool toggle, string cell)
+    {
+        SandboxActions.SetStamina(1f, 0f);
+        Script(move).Stick = new Vector2(0f, 1f);
+        Script(move).StickClick = true;
+        if (toggle)
+        {
+            yield return Wait(0.15f);
+            Script(move).StickClick = false;
+        }
+        float released = Now;
+        yield return WaitFor(() => c.data.isSprinting, 2f);
+        if (!c.data.isSprinting)
+            Fail($"{cell}: no sprint within 2 s of the click");
+        else if (toggle)
+        {
+            yield return Wait(Mathf.Max(0f, released + 0.5f - Now));
+            if (!c.data.isSprinting)
+                Fail($"{cell}: stopped within 0.5 s of the release (not latched)");
+        }
+        else
+        {
+            Script(move).StickClick = false;
+            yield return WaitFor(() => !c.data.isSprinting, 1f);
+            if (c.data.isSprinting)
+                Fail($"{cell}: still sprinting 1.0 s after release");
+        }
+        Script(move).StickClick = false;
+        Script(move).Stick = Vector2.zero;
+        yield return WaitFor(() => !c.data.isSprinting, 1f);
+        yield return Wait(0.3f);
+    }
+
+    /// <summary>The game's Sprint input setting (3.1.0) as an int. Kept out of line so older games never load the
+    /// type.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int GameSprintMode() =>
+        (int)GameHandler.Instance.SettingsHandler.GetSetting<SprintInputSetting>().Value;
+
+    /// <summary>Sets the game's Sprint input setting for this step only: the property, not <c>SetValue</c>, so the
+    /// player's settings file is never written (as <see cref="SetMicMode"/> does).</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void SetGameSprintMode(int mode) =>
+        Traverse
+            .Create(GameHandler.Instance.SettingsHandler.GetSetting<SprintInputSetting>())
+            .Property("Value")
+            .SetValue((SprintInputSetting.InputMode)mode);
 
     /// <summary>vr.259: god mode's overfilled bar (infiniteStam lets regen pass the max, CharacterData.cs:447-451) is
     /// clamped back to the max (Character.cs:1608) the moment god mode goes off, so none of it reaches play without
@@ -899,7 +986,7 @@ internal sealed partial class SelfTestRunner
         int landings = BodyFeedback.Landings;
         float since = CueMark();
         warpedForProp = true;
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, c.Center + Vector3.up * 12f, false);
+        SandboxActions.Warp(c, c.Center + Vector3.up * 12f);
         yield return WaitFor(() => !c.warping && !c.data.isGrounded, 2f);
         yield return WaitFor(() => BodyFeedback.Landings > landings, 8f);
         if (BodyFeedback.Landings == landings)
@@ -978,7 +1065,7 @@ internal sealed partial class SelfTestRunner
         // The warp moves Character.Center (about the hip) there (Character.cs:1904-1957): lifted by the standing hip
         // height so the feet, not the hip, meet the slope and the hip ray finds it (run 34).
         float stand = Mathf.Clamp(c.Center.y - c.data.groundPos.y, 0.7f, 1.5f);
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, top.point + Vector3.up * stand, false);
+        SandboxActions.Warp(c, top.point + Vector3.up * stand);
         float minSlide = float.PositiveInfinity;
         float maxDown = 0f;
         int frames = 0,
@@ -1784,12 +1871,7 @@ internal sealed partial class SelfTestRunner
         int bounces = EnvironmentCues.Bounces;
         float since = CueMark();
         warpedForProp = true;
-        c.photonView.RPC(
-            "WarpPlayerRPC",
-            RpcTarget.All,
-            spot + Vector3.up * (0.4f + stand + 2.5f),
-            false
-        );
+        SandboxActions.Warp(c, spot + Vector3.up * (0.4f + stand + 2.5f));
         yield return WaitFor(() => EnvironmentCues.Bounces > bounces, 6f);
         if (EnvironmentCues.Bounces == bounces)
         {
@@ -1936,7 +2018,7 @@ internal sealed partial class SelfTestRunner
         int tugs = EnvironmentCues.Tugs;
         float since = CueMark();
         warpedForProp = true;
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, c.Center + Vector3.up * 40f, false);
+        SandboxActions.Warp(c, c.Center + Vector3.up * 40f);
         yield return WaitFor(() => !c.warping && !c.data.isGrounded, 2f);
         float dropAt = Now;
         yield return WaitFor(() => EnvironmentCues.Tugs > tugs || c.data.isGrounded, 4f);
@@ -2100,7 +2182,7 @@ internal sealed partial class SelfTestRunner
         }
         float stand = Mathf.Clamp(c.Center.y - c.data.groundPos.y, 0.7f, 1.5f);
         warpedForProp = true;
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, plank + Vector3.up * stand, false);
+        SandboxActions.Warp(c, plank + Vector3.up * stand);
         yield return WaitFor(() => EnvironmentCues.Bridge == bridge, 5f);
         if (EnvironmentCues.Bridge != bridge)
         {
@@ -2192,12 +2274,7 @@ internal sealed partial class SelfTestRunner
         bool chase = RigDriver.ViewDetached;
         var limit = new ViewMotionLimit();
         warpedForProp = true;
-        c.photonView.RPC(
-            "WarpPlayerRPC",
-            RpcTarget.All,
-            c.Center + Vector3.up * 3f + Flat(rig.Head.right) * 2f,
-            false
-        );
+        SandboxActions.Warp(c, c.Center + Vector3.up * 3f + Flat(rig.Head.right) * 2f);
         var last = rig.Origin.position;
         var first = last;
         var path = new System.Collections.Generic.List<Vector3>();

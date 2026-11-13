@@ -1147,12 +1147,7 @@ internal sealed partial class SelfTestRunner
         {
             // Not WarpTo: its ground ray starts 3 m up, which can be above the airport roof.
             warpedForProp = true;
-            c.photonView.RPC(
-                "WarpPlayerRPC",
-                Photon.Pun.RpcTarget.All,
-                stand.Value + Vector3.up * 0.1f,
-                false
-            );
+            SandboxActions.Warp(c, stand.Value + Vector3.up * 0.1f);
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1.5f);
@@ -1279,12 +1274,7 @@ internal sealed partial class SelfTestRunner
             if (Terrain(to, Vector3.down, 3f, out var floor))
                 to = floor.point;
             warpedForProp = true;
-            c.photonView.RPC(
-                "WarpPlayerRPC",
-                Photon.Pun.RpcTarget.All,
-                to + Vector3.up * 0.1f,
-                false
-            );
+            SandboxActions.Warp(c, to + Vector3.up * 0.1f);
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1f);
