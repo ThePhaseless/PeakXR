@@ -510,13 +510,7 @@ internal sealed partial class Observer : MonoBehaviour
             {
                 var view = v == 0 ? "peer-side" : "peer-front";
                 var meta = Meta(view);
-                witness.Place(
-                    remote.Center,
-                    remote.data.lookDirection_Flat,
-                    v == 0 ? 90f : 0f,
-                    HelperFunctions.terrainMapMask,
-                    meta
-                );
+                witness.Place(remote, remote.data.lookDirection_Flat, v == 0 ? 90f : 0f, meta);
                 witness.Shoot(
                     shots,
                     ShotManifest.ImageName("b-", index, step, tag, view),

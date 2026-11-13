@@ -2,7 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
+using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Render;
 using PeakXR.VR;
 using Photon.Pun;
 using UnityEngine;
@@ -13,8 +15,10 @@ namespace PeakXR.Sandbox;
 /// <summary>
 /// <c>vr.247-own-head-mirror</c>: the own head is hidden only from the eyes (<see cref="OwnHead"/>). A probe camera
 /// 1.5 m in front of the face, rendered once the way a mirror or the photobooth renders (Mirror.cs:7,
-/// AirportPhotoboothKiosk.cs:111), must draw every hidden head renderer during its render, the eye camera must draw
-/// none of them, and none may be drawn once the probe's render ends.
+/// AirportPhotoboothKiosk.cs:111), must draw every active hidden head renderer whose state reaches its render
+/// (<see cref="DrawnHeadsFor"/>), the eye camera must draw none of them, and none may be drawn once the probe's render
+/// ends. That count read 54 of 54 while the witness showed only the head ball, so the probe also proves it in pixels:
+/// hiding the face cards and hats for one frame must visibly change its image, however the face reaches the camera.
 /// <c>vr.274-own-head-hidden</c>: no own head, face or hat renderer drawn by the eye camera in any frame of a sprint,
 /// jumps, a wall climb and a ragdoll fall; in VR and in flat play.
 /// </summary>
@@ -47,12 +51,13 @@ internal sealed partial class SelfTestRunner
         }
 
         int probeDrawn = -1;
+        int probeTotal = -1;
         int eyeDrawn = -1;
         var go = new GameObject("PeakXR.SelfTest.HeadProbe");
         var probe = go.AddComponent<Camera>();
         probe.enabled = false;
         probe.stereoTargetEye = StereoTargetEyeMask.None;
-        var texture = new RenderTexture(64, 64, 24);
+        var texture = new RenderTexture(ProbeSize, ProbeSize, 24);
         probe.targetTexture = texture;
         var face = head.bounds.center;
         var forward = Vector3.ProjectOnPlane(rig.HeadCamera.transform.forward, Vector3.up);
@@ -61,10 +66,19 @@ internal sealed partial class SelfTestRunner
         go.transform.position = face + forward.normalized * 1.5f * rig.Scale;
         go.transform.LookAt(face);
 
+        // The face cards and hats: the head mesh is left out, so the A/B shows what the ball alone cannot.
+        var hide =
+            Character.localCharacter != null ? Character.localCharacter.refs.hideTheBody : null;
+        var headMesh = hide != null ? hide.headRend : null;
+        var parts = new List<Renderer>();
+        foreach (var r in OwnHead.Hidden)
+            if (r != null && r.enabled && r.gameObject.activeInHierarchy && r != headMesh)
+                parts.Add(r);
+
         Action<ScriptableRenderContext, Camera> record = (_, cam) =>
         {
-            if (cam == probe)
-                probeDrawn = DrawnHeads();
+            if (cam == probe && probeDrawn < 0)
+                probeDrawn = DrawnHeadsFor(probe, out probeTotal);
             else if (cam == rig.HeadCamera)
                 eyeDrawn = DrawnHeads();
         };
@@ -75,20 +89,64 @@ internal sealed partial class SelfTestRunner
         {
             probe.Render();
             int after = DrawnHeads();
-            notes.Add(F($"probe drew {probeDrawn} of {count}, {after} after its render"));
-            if (probeDrawn != count)
+            notes.Add(
+                F(
+                    $"probe drew {probeDrawn} of {probeTotal} active head renderers ({count} hidden), {after} after its render"
+                )
+            );
+            if (probeTotal <= 0)
+                fails.Add("no active head renderer for the probe to draw");
+            else if (probeDrawn != probeTotal)
                 fails.Add(
                     F(
-                        $"a mirror-like camera drew {probeDrawn} of the {count} head renderers, want all"
+                        $"a mirror-like camera drew {probeDrawn} of the {probeTotal} active head renderers, want all"
                     )
                 );
             if (after != 0)
                 fails.Add(
                     F($"{after} head renderers left drawn after the probe render, want none")
                 );
+
+            var rect = PartsRect(probe, parts);
+            if (parts.Count == 0)
+                fails.Add("no active face or hat renderer for the probe to prove");
+            else if (rect.width * rect.height < 64)
+                fails.Add(
+                    F(
+                        $"the face and hats project to only {rect.width * rect.height} px in the probe"
+                    )
+                );
+            else
+            {
+                // Each switch is seen by the resident drawer at the next frame's start, hence the frame between.
+                var shown = ReadRect(texture, rect);
+                SetEnabled(parts, false);
+                yield return null;
+                probe.Render();
+                var off = ReadRect(texture, rect);
+                SetEnabled(parts, true);
+                yield return null;
+                probe.Render();
+                var again = ReadRect(texture, rect);
+                float signal = DrawnPixels.ChangedShare(shown, off);
+                float noise = DrawnPixels.ChangedShare(shown, again);
+                notes.Add(
+                    F(
+                        $"hiding the face and hats changed {signal:P1} of their {rect.width}x{rect.height} px area, one more frame {noise:P1}"
+                    )
+                );
+                if (signal - noise < HeadPixelShare)
+                    fails.Add(
+                        F(
+                            $"the mirror-like camera does not draw the face or hat: hiding them changed {signal:P1} of their area against {noise:P1} for one more frame"
+                        )
+                    );
+            }
         }
         finally
         {
+            // The game never touches enabled on these (HideTheBody.Toggle sets the ghost and shadow casters only).
+            SetEnabled(parts, true);
             UnityEngine.Object.Destroy(go);
             texture.Release();
             UnityEngine.Object.Destroy(texture);
@@ -99,6 +157,104 @@ internal sealed partial class SelfTestRunner
         if (eyeDrawn != 0)
             fails.Add(F($"the eye camera drew {eyeDrawn} head renderers, want none"));
         Conclude(fails, notes);
+    }
+
+    /// <summary>vr.247's probe texture side in pixels: the face and hats span about 40-60 px at 1.5 m.</summary>
+    const int ProbeSize = 256;
+
+    /// <summary>The face cards and hats fill most of their padded rect, so hiding them changes far more than 2 %
+    /// beyond one more frame.</summary>
+    const float HeadPixelShare = 0.02f;
+
+    static void SetEnabled(List<Renderer> renderers, bool on)
+    {
+        foreach (var r in renderers)
+            if (r != null)
+                r.enabled = on;
+    }
+
+    /// <summary>The probe-texture rect that holds every renderer in <paramref name="parts"/>, padded by 25 % a side
+    /// (which also covers a ReadPixels origin mismatch), clamped to the texture.</summary>
+    static RectInt PartsRect(Camera cam, List<Renderer> parts)
+    {
+        var min = new Vector2(float.MaxValue, float.MaxValue);
+        var max = new Vector2(float.MinValue, float.MinValue);
+        foreach (var r in parts)
+        {
+            var b = r.bounds;
+            for (int i = 0; i < 8; i++)
+            {
+                var corner = new Vector3(
+                    (i & 1) == 0 ? b.min.x : b.max.x,
+                    (i & 2) == 0 ? b.min.y : b.max.y,
+                    (i & 4) == 0 ? b.min.z : b.max.z
+                );
+                Vector2 v = cam.WorldToViewportPoint(corner);
+                min = Vector2.Min(min, v);
+                max = Vector2.Max(max, v);
+            }
+        }
+        if (parts.Count == 0)
+            return default;
+        var pad = (max - min) * 0.25f;
+        min = Vector2.Max(Vector2.zero, min - pad);
+        max = Vector2.Min(Vector2.one, max + pad);
+        int x = Mathf.FloorToInt(min.x * ProbeSize);
+        int y = Mathf.FloorToInt(min.y * ProbeSize);
+        return new RectInt(
+            x,
+            y,
+            Mathf.Max(0, Mathf.CeilToInt(max.x * ProbeSize) - x),
+            Mathf.Max(0, Mathf.CeilToInt(max.y * ProbeSize) - y)
+        );
+    }
+
+    /// <summary>The RGBA8 pixels of <paramref name="r"/> in <paramref name="rt"/>; its source rect is read
+    /// bottom-left first, like viewport coordinates. Three times per vr.247, never per frame.</summary>
+    static byte[] ReadRect(RenderTexture rt, RectInt r)
+    {
+        var was = RenderTexture.active;
+        var tex = new Texture2D(r.width, r.height, TextureFormat.RGBA32, false);
+        try
+        {
+            RenderTexture.active = rt;
+            tex.ReadPixels(new Rect(r.x, r.y, r.width, r.height), 0, 0, false);
+            return tex.GetRawTextureData<byte>().ToArray();
+        }
+        finally
+        {
+            RenderTexture.active = was;
+            UnityEngine.Object.Destroy(tex);
+        }
+    }
+
+    /// <summary>
+    /// The renderers of <see cref="OwnHead.Hidden"/> that a non-eye camera (mirror, photobooth, witness) gets, of the
+    /// active ones (<paramref name="total"/>): on, in <paramref name="cam"/>'s culling mask, and given back by
+    /// <see cref="OwnHead"/> for it. A MeshRenderer the GPU Resident Drawer holds keeps the eye's state in every
+    /// camera, so it counts only when opted out (a missing getter counts as not reaching). This is render state:
+    /// after the opt-out it reads N/N, a cheap signal and not proof that the face shows (vr.247's pixel A/B is).
+    /// Allocation-free; runs inside beginCameraRendering.
+    /// </summary>
+    static int DrawnHeadsFor(Camera cam, out int total)
+    {
+        int n = 0;
+        total = 0;
+        var hidden = OwnHead.Hidden;
+        for (int i = 0; i < hidden.Count; i++)
+        {
+            var r = hidden[i];
+            if (r == null || !r.enabled || !r.gameObject.activeInHierarchy)
+                continue;
+            total++;
+            if (
+                OwnHead.Drawn(r)
+                && (cam.cullingMask & (1 << r.gameObject.layer)) != 0
+                && (r is not MeshRenderer || ResidentDrawer.Allowed(r) == false)
+            )
+                n++;
+        }
+        return n;
     }
 
     static int DrawnHeads()

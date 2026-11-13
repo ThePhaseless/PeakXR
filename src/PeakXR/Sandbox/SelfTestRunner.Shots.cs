@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.UI.Common;
@@ -35,6 +34,13 @@ namespace PeakXR.Sandbox;
 /// line and one step note; one of a capture the step does not wait for (<see cref="EnqueueShot"/>, end shots) goes
 /// to the manifest only. Called between steps, a shot belongs to the last recorded step. Never yield a blocking
 /// shot between the start of a sampled window and its judgment: the step stops sampling while it waits.
+///
+/// Manifest keys beyond the name: <c>faded</c>, <c>loadingRoom</c>, <c>renderScale</c> and <c>veil</c> (the
+/// GUIManager screen effects on at 0.05 or more, plus <c>blind</c>; in witness shots a veil also means the peripheral
+/// rim is drawn round the head) on every eye, screen and witness line. Witness lines add <c>distance</c>,
+/// <c>heading</c>, <c>occluded</c>, <c>blocked</c> (what hides the body when occluded) and <c>headDrawn</c>: the
+/// head, face and hat renderers whose state reaches the witness render, of the active ones. That is a state signal;
+/// vr.247's pixel A/B is the proof that the face is drawn.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -66,6 +72,7 @@ internal sealed partial class SelfTestRunner
     WitnessCamera witness;
     string shotPrefix;
     int witnessHeadDrawn = -1;
+    int witnessHeadTotal = -1;
 
     /// <summary>Creates the writer, pump and eye hook on the first shot, so both scripts get them.</summary>
     bool EnsureShots()
@@ -243,17 +250,12 @@ internal sealed partial class SelfTestRunner
                 for (; v < WitnessViews.Length; v++)
                 {
                     var meta = ShotWriter.Meta(index, step, tag, WitnessViews[v]);
-                    witness.Place(
-                        c.Center,
-                        forward,
-                        v == 0 ? 90f : 0f,
-                        HelperFunctions.terrainMapMask,
-                        meta
-                    );
+                    witness.Place(c, forward, v == 0 ? 90f : 0f, meta);
                     AddFrameState(meta);
                     witnessHeadDrawn = -1;
+                    witnessHeadTotal = -1;
                     witness.Camera.Render();
-                    meta.Str("headDrawn", F($"{witnessHeadDrawn}/{OwnHead.Hidden.Count}"));
+                    meta.Str("headDrawn", F($"{witnessHeadDrawn}/{witnessHeadTotal}"));
                     var error = witness.Send(
                         shots,
                         ShotFile(index, step, tag, WitnessViews[v]),
@@ -281,14 +283,18 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>Added after OwnHead's handler, so it sees the state OwnHead set for the witness (as vr.247 does).</summary>
+    /// <summary>Added after OwnHead's handler, so it sees the state OwnHead set for the witness (as vr.247 does).
+    /// A state signal (<see cref="DrawnHeadsFor"/>); vr.247's pixel A/B proves the face is drawn.</summary>
     void CountWitnessHead(ScriptableRenderContext context, Camera cam)
     {
         if (witness != null && cam == witness.Camera)
-            witnessHeadDrawn = DrawnHeads();
+            witnessHeadDrawn = DrawnHeadsFor(cam, out witnessHeadTotal);
     }
 
-    /// <summary>Fade, loading room and render scale at capture time.</summary>
+    /// <summary>The <c>veil</c> entries of one manifest line, reused.</summary>
+    static readonly List<string> veil = new();
+
+    /// <summary>Fade, loading room, render scale and any status veil at capture time.</summary>
     static void AddFrameState(JsonLine meta)
     {
         if (VRSession.Active && FadeView.Alpha >= 0.01f)
@@ -296,6 +302,27 @@ internal sealed partial class SelfTestRunner
         if (LoadingSpace.RoomUp)
             meta.Bool("loadingRoom", true);
         meta.Num("renderScale", RenderDriver.CurrentScale);
+        veil.Clear();
+        var gui = GUIManager.instance;
+        if (gui != null)
+            foreach (var field in UI.Status.UIStatusFeature.ScreenFxFields)
+            {
+                // sharedMaterial: once ScreenVFX has used renderer.material it returns that instance, never a new one.
+                if (
+                    field.GetValue(gui) is ScreenVFX fx
+                    && fx != null
+                    && fx.renderer != null
+                    && fx.gameObject.activeInHierarchy
+                    && fx.renderer.sharedMaterial != null
+                    && fx.renderer.sharedMaterial.GetFloat(PoisonIntensityId) is var i and >= 0.05f
+                )
+                    veil.Add(F($"{field.Name} {i:0.00}"));
+            }
+        float blind = Comfort.ComfortEventsPatches.BlindWash.Strength;
+        if (blind >= 0.05f)
+            veil.Add(F($"blind {blind:0.00}"));
+        if (veil.Count > 0)
+            meta.Str("veil", string.Join(", ", veil));
     }
 
     /// <summary>
