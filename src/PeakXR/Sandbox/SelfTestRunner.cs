@@ -1383,6 +1383,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         }
         catch (Exception e)
         {
+            // Lines queued before the step opens belong between steps, not to this one.
+            DrainModLog();
             report.Begin(id, Now);
             report.Exception($"{e.GetType().Name}: {e.Message} @ {FirstLine(e.StackTrace)}");
             report.End(false, Now, "threw");
@@ -1393,6 +1395,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     void Skip(string id, string note)
     {
+        DrainModLog();
         if (Filtered(id))
             return;
         report.Skip(id, note);
@@ -1409,12 +1412,17 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             report.Error(condition);
     }
 
-    /// <summary>A patch error the guard caught never reaches Unity's log, so it fails the running step here.</summary>
-    void OnGuarded(string site, Exception e) =>
+    /// <summary>A patch error the guard caught never reaches Unity's log, so it fails the running step here. Between
+    /// steps the guard's own error line already counts in mod-errors-between-steps.</summary>
+    void OnGuarded(string site, Exception e)
+    {
+        if (report.CurrentId == null)
+            return;
         report.Exception(
             $"guarded at {site}: {e.GetType().Name}: {e.Message} @ {SelfTestReport.ThrowSite(e.StackTrace)}",
             e.StackTrace
         );
+    }
 
     /// <summary>A feature a guarded patch error degraded fails the run once, at its end, even when no step was
     /// running to catch the error (scene loads, between steps).</summary>
@@ -1517,7 +1525,6 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             $"summary: {report.Passed} pass, {report.Failed} fail, {skipped} skip, {(filter != null ? $"{filteredIds.Count} filtered, " : "")}{Now:0}s\n"
         );
         sb.Append(FramesSummary()).Append('\n');
-        sb.Append($"vanilla-exceptions: {report.VanillaExceptions}\n");
         foreach (var f in FeatureManager.Features)
         {
             var reason = f.FailureReason == null ? "" : $" ({f.FailureReason})";
@@ -1548,7 +1555,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         DrainModLog();
         try
         {
-            File.AppendAllText(logPath, shotLine + "\n" + report.SummaryModLine() + "\n");
+            // After the drain, so exceptions logged while the shots finished are in the count.
+            File.AppendAllText(
+                logPath,
+                $"{shotLine}\n{report.SummaryModLine()}\nvanilla-exceptions: {report.VanillaExceptions}\n"
+            );
         }
         catch (IOException e)
         {
