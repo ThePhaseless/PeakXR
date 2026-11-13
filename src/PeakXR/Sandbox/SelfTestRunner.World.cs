@@ -2114,8 +2114,8 @@ internal sealed partial class SelfTestRunner
     /// vr.88: an unlit scout cannon's fuse lit by a held flame (<see cref="FlameToFuse"/>: the light gesture holds
     /// interact on the fuse, whose finished hold calls <c>ScoutCannon.Light</c>, ScoutCannonFuse.cs:48-51, :99-102).
     /// Standing beside the fuse, away from the entry's 1 m pull (ScoutCannon.cs:66-110), within interact.world's 4 m:
-    /// the countdown is felt as a rising progress ramp on the free hand (the torch hand also feels the light hold's
-    /// own ramp), and the shot that leaves you behind gives the notice (contact tick, notice note).
+    /// the countdown is felt as a rising progress ramp on the off hand (the body channel), and the shot that leaves you
+    /// behind gives the notice (contact tick on the off hand, notice note).
     /// </summary>
     IEnumerator CannonStep(Item torchPrefab)
     {
@@ -2219,11 +2219,11 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float mark = CueMark();
-        bool free = !torchLeft;
+        bool off = VRInput.OffHandLeft;
         float fromEntry = Vector3.Distance(c.Center, entry.position);
         // Pull the torch back off the fuse, as a player steps back from a lit cannon.
         yield return StandUp(torchLeft);
-        yield return ExpectFeel(free, CueFeel.Progress, mark, within: 1.5f);
+        yield return ExpectFeel(off, CueFeel.Progress, mark, within: 1.5f);
         var ramp = cueNote;
         if (!stepOk)
             yield break;
@@ -2234,7 +2234,7 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
             yield break;
-        yield return ExpectFeel(true, CueFeel.Contact, mark, within: 0f);
+        yield return ExpectFeel(off, CueFeel.Contact, mark, within: 0f);
         if (stepOk && CueLog.Capture.LastSound(CueSound.Notice).At < mark)
             Fail("no notice note after the shot");
         if (stepOk)
@@ -2246,7 +2246,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.92: a checkpoint flag planted by the hand-aimed use (CheckpointConstructable, CheckpointFlag.Initialize
     /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:641, the call a death makes at :597) gives
-    /// the notice at the flag after the warp. The death itself is not staged: DeathSteps owns that.
+    /// the notice at the flag after the warp (its contact tick on the off hand). The death itself is not staged:
+    /// DeathSteps owns that.
     /// </summary>
     IEnumerator CheckpointStep()
     {
@@ -2306,7 +2307,7 @@ internal sealed partial class SelfTestRunner
         yield return Until(() => WorldHolds.Notices > before, 3f, "no notice after the checkpoint");
         if (!stepOk)
             yield break;
-        yield return ExpectFeel(left, CueFeel.Contact, mark, within: 0f);
+        yield return ExpectFeel(VRInput.OffHandLeft, CueFeel.Contact, mark, within: 0f);
         var sound = CueLog.Capture.LastSound(CueSound.Notice);
         if (stepOk && (sound.At < mark || Vector3.Distance(sound.Position.U(), at) > 0.5f))
             Fail("no notice note at the flag");

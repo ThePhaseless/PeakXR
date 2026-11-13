@@ -10,11 +10,11 @@ using UnityEngine;
 namespace PeakXR.Interact.Physical;
 
 /// <summary>
-/// Things the game does on its own that the hands should feel, each a notice (a contact tick on both hands and the
-/// HappenedHere notice at the spot: a pin in a teal ring and the notice note), never a refusal:
+/// Things the game does on its own that the hands should feel, each a notice (a contact tick on the off hand, the body
+/// channel, and the HappenedHere notice at the spot: a pin in a teal ring and the notice note), never a refusal:
 /// <list type="bullet">
 /// <item>Scout cannon (WS-C1): from the light to the shot (<c>fireTime</c>, ScoutCannon.cs:170-182) a rising
-/// progress ramp on both hands of anyone within 4 m; standing by it unlaunched when it fires gets the notice at
+/// progress ramp on the off hand of anyone within 4 m; standing by it unlaunched when it fires gets the notice at
 /// the barrel's entry.</item>
 /// <item>Checkpoint flag (WS-D6): a death the flag saved (Character.TryCheckpoint, Character.cs:641) gets the notice
 /// at the flag once the warp has landed.</item>
@@ -62,10 +62,7 @@ internal static partial class WorldHolds
             if (t < fire)
             {
                 if (near)
-                {
-                    Affordance.Progress(true, t / fire, hold: false);
-                    Affordance.Progress(false, t / fire, hold: false);
-                }
+                    Affordance.Progress(VRInput.OffHandLeft, t / fire, hold: false);
             }
             else if (t >= fire + LaunchGrace)
             {
@@ -84,8 +81,7 @@ internal static partial class WorldHolds
     private static void Notice(Vector3 at)
     {
         Notices++;
-        Affordance.Contact(true);
-        Affordance.Contact(false);
+        Affordance.Contact(VRInput.OffHandLeft);
         Affordance.Inform(VRInput.OffHandLeft, at, DenyReason.HappenedHere, default);
     }
 

@@ -368,7 +368,7 @@ internal sealed class BinocularLens : MonoBehaviour
         if (zoomStop.Pressing)
             return;
         zoom.AdjustFOV(steps * (range > 0f ? range / TwistZoomSteps : 5f));
-        Haptics.Pulse(left, 0.3f, 0.02f);
+        Haptics.Play(left, HapticVocabulary.Tick);
     }
 
     /// <summary>

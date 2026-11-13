@@ -85,7 +85,7 @@ internal static class HandPiton
         {
             holdDone = true;
             Placed++;
-            Haptics.Pulse(left, 0.8f, 0.06f);
+            Haptics.Play(left, HapticVocabulary.Thunk());
         }
         // The hand that holds its trigger.
         bool l = (left ? leftUse : rightUse).ClimbHold ? left : leftUse.ClimbHold;
