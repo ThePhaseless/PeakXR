@@ -101,7 +101,8 @@ public sealed class CueCapture
         h.EdgeAt = time;
     }
 
-    /// <summary>A non-refusal haptic (progress, contact, cancel, end stop, danger) on this hand.</summary>
+    /// <summary>A non-refusal haptic (progress, contact, cancel, end stop, danger, slip) on this hand. Cancel is
+    /// sound-only; the record marks the cue emitted (amplitude 0, delivered).</summary>
     public void Feel(
         bool isLeft,
         CueFeel feel,
@@ -237,7 +238,7 @@ public sealed class CueCapture
 /// <summary>One hand's last cue, per channel.</summary>
 public struct CueHand
 {
-    public const int FeelCount = (int)CueFeel.StepWarn + 1;
+    public const int FeelCount = (int)CueFeel.Slip + 1;
 
     public DenyReason Reason;
     public bool Notice;

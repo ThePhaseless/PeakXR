@@ -279,16 +279,10 @@ internal sealed class PreviewStage : MonoBehaviour
                 if (now - lastPulse < PulseInterval)
                     break;
                 lastPulse = now;
-                // UI ticks follow Interaction.HapticStrength themselves: a switch or the slider itself pulses a
-                // reference tick at the strength now set; an amplitude setting pulses its own value.
-                var amplitude = entry.BoxedValue switch
-                {
-                    float f when entry.Definition.Key != "HapticStrength" => Mathf.Clamp01(f),
-                    bool b => b ? ReferenceTick : 0f,
-                    _ => ReferenceTick,
-                };
-                UIHaptics.Tick(true, amplitude, 0.12f);
-                UIHaptics.Tick(false, amplitude, 0.12f);
+                // One TICK on the off hand at the strength now set, straight through Haptics.Play so UI.TickHaptics
+                // off cannot mute the preview of another haptic setting. A switch turned off gives none.
+                if (entry.BoxedValue is not false)
+                    Interact.Haptics.Play(VRInput.OffHandLeft, HapticVocabulary.Tick);
                 break;
             case PreviewKind.Wrist:
                 if (now - lastPulse < PulseInterval)
@@ -297,7 +291,7 @@ internal sealed class PreviewStage : MonoBehaviour
                 var left = UIWorldSettings.IsLeft(
                     SettingPreviews.Value(ref wristHand, "UI.HUD", "WristHand", WristSide.OffHand)
                 );
-                UIHaptics.Tick(left, 0.3f, 0.08f);
+                Interact.Haptics.Play(left, HapticVocabulary.Tick);
                 break;
             case PreviewKind.Fade:
                 // A partial dip, not a black flash, at most once per preview so a slider drag does not pump it.
@@ -319,9 +313,6 @@ internal sealed class PreviewStage : MonoBehaviour
 
     private static bool TriggerHeld() =>
         VRInput.Left.Trigger > 0.2f || VRInput.Right.Trigger > 0.2f;
-
-    /// <summary>A typical cue's amplitude, for previews of the strength slider and the haptics switches.</summary>
-    private const float ReferenceTick = 0.5f;
 
     private void EndFade()
     {

@@ -1,7 +1,6 @@
 using System.Collections;
 using HarmonyLib;
 using PeakXR.Core;
-using PeakXR.Interact;
 using PeakXR.UI.Common;
 using PeakXR.UI.RunFlow;
 using PeakXR.VR;
@@ -116,8 +115,8 @@ internal sealed class UIMenuRuntime : MonoBehaviour
         var cam = pretitle.GetComponentInChildren<Camera>(true);
         space.Show(cam != null ? cam : Camera.main);
         skipHold.Arm(SkipHeld());
-        // The cue that the controllers do something here: a light tap on both, with the ring under the logos.
-        Tap(0.15f, 0.04f);
+        // The cue that the controllers do something here: a light tap, with the ring under the logos.
+        Tap();
     }
 
     /// <summary>Hold trigger or a face button to skip, as the game's skip keys do (Pretitle.Update sets the
@@ -130,7 +129,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
         if (skipHold.Update(Time.unscaledDeltaTime, SkipHeld()))
         {
             skipSplash(pretitle) = true;
-            Tap(0.5f, 0.08f);
+            Tap();
             Plugin.Log.LogInfo("[ui.menu] splash skipped from the controllers");
         }
         space.SetSkipProgress(skipHold.Progress);
@@ -144,12 +143,9 @@ internal sealed class UIMenuRuntime : MonoBehaviour
         || VRInput.Left.Secondary
         || VRInput.Right.Secondary;
 
-    private static void Tap(float amplitude, float seconds)
-    {
-        // Follows the player's haptics setting (Interaction section); with it off the ring is the cue.
-        Haptics.Pulse(true, amplitude, seconds);
-        Haptics.Pulse(false, amplitude, seconds);
-    }
+    /// <summary>One TICK on the off hand, the body channel. Follows <c>Interaction.Haptics</c> and
+    /// <c>UI.TickHaptics</c>; with either off the ring is the cue.</summary>
+    private static void Tap() => UIHaptics.Play(VRInput.OffHandLeft, HapticVocabulary.Tick);
 
     /// <summary>
     /// LoadingScreenHandler.LoadSceneProcess was built for <paramref name="sceneName"/>. Every client builds it:

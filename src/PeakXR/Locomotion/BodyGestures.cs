@@ -31,18 +31,13 @@ internal static class BodyGestures
     private static ConfigEntry<bool> armSwingSprint;
     private static ConfigEntry<bool> hopToJump;
     private static ConfigEntry<bool> heartbeat;
-    private static ConfigEntry<bool> shiver;
-    private static ConfigEntry<bool> heat;
-    private static ConfigEntry<bool> hazard;
     private static ConfigEntry<bool> wallTouch;
 
-    /// <summary>Body feels in <see cref="BodyFeedback"/>, each its own switch (all also need Interaction.Haptics).</summary>
-    internal static bool HeartbeatOn => heartbeat?.Value ?? true;
+    /// <summary>Body feels in <see cref="BodyFeedback"/> folded into <c>Interaction.HapticDetail</c>: each plays only
+    /// at Full and while its own hidden key is on (all also need Interaction.Haptics).</summary>
+    internal static bool HeartbeatOn => (heartbeat?.Value ?? true) && Interact.Haptics.Detailed;
 
-    internal static bool ShiverOn => shiver?.Value ?? true;
-    internal static bool HeatOn => heat?.Value ?? true;
-    internal static bool HazardOn => hazard?.Value ?? true;
-    internal static bool WallTouchOn => wallTouch?.Value ?? true;
+    internal static bool WallTouchOn => (wallTouch?.Value ?? true) && Interact.Haptics.Detailed;
     private static float standAbove;
     private static bool haveStand;
     private static float uprightFor;
@@ -105,39 +100,38 @@ internal static class BodyGestures
                 + "crouch, looking down and running arms do not jump. Off by default: a false jump near a cliff "
                 + "can kill. The jump button keeps working."
         );
+        // Folded into Interaction.HapticDetail and kept out of the VR tab; a saved false still turns the cue off.
         heartbeat = file.Bind(
             s,
             "Heartbeat",
             true,
-            "Feel a heartbeat in both hands while you spend stamina low on the bar, slower and heavier when weighed down."
-        );
-        shiver = file.Bind(
-            s,
-            "Shiver",
-            true,
-            "Feel a fine shivering rumble in both hands while you are getting colder, stronger the faster the cold "
-                + "(night, fog, snowstorm) gets to you."
-        );
-        heat = file.Bind(
-            s,
-            "Heat",
-            true,
-            "Feel a slow swelling rumble in both hands while you are getting hotter, stronger the faster the heat "
-                + "(desert sun, lava) gets to you. A parasol or sunscreen that keeps the sun off keeps it quiet."
-        );
-        hazard = file.Bind(
-            s,
-            "HazardZones",
-            true,
-            "Feel a throbbing rumble in both hands while a hazard zone, such as a spore cloud, is affecting you, "
-                + "stronger the faster it gets to you."
+            new ConfigDescription(
+                "Feel a heartbeat in the off hand while you spend stamina low on the bar, slower and heavier when "
+                    + "weighed down. Plays only with Interaction.HapticDetail at Full.",
+                null,
+                UI.Settings.VRTab.HiddenTag
+            )
         );
         wallTouch = file.Bind(
             s,
             "WallTouch",
             true,
-            "Feel a soft tick in the hand on that side when your head comes within 30 cm of rock."
+            new ConfigDescription(
+                "Feel one tick when your head comes within 30 cm of rock: in the hand on that side, or the off hand "
+                    + "for rock ahead or behind. Plays only with Interaction.HapticDetail at Full.",
+                null,
+                UI.Settings.VRTab.HiddenTag
+            )
         );
+        // The heat, cold and hazard-zone rumbles are gone (#157: they buzzed for minutes at a time). The keys leave
+        // the file; a config that still had any gets one line.
+        bool had = Framework.ConfigMigration.Removed(file, s, "Shiver") != null;
+        had |= Framework.ConfigMigration.Removed(file, s, "Heat") != null;
+        had |= Framework.ConfigMigration.Removed(file, s, "HazardZones") != null;
+        if (had)
+            Plugin.Log.LogInfo(
+                "[config] Locomotion.Shiver, Heat and HazardZones are removed: heat, cold and hazard rumbles no longer play"
+            );
     }
 
     /// <param name="active">The game's <c>playerMovementActive</c>; false only keeps the view lift up to date.</param>

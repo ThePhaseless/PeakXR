@@ -107,6 +107,6 @@ public sealed class AffordanceFeature : Feature
         AffordanceRuntime.FlushSeen();
         Plugin.Log.LogInfo("[ui.affordance] first-time refusal labels reset");
         if (!Affordance.Inform(left, at, DenyReason.HappenedHere, DenyHint.At(at), "Labels reset"))
-            UIHaptics.Tick(left, 0.25f, 0.04f);
+            UIHaptics.Play(left, HapticVocabulary.Tick);
     }
 }

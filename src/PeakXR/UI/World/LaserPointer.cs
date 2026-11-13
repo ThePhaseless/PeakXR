@@ -24,7 +24,6 @@ internal sealed class LaserPointer
 {
     internal const int PointerId = -7100;
     private const float DragAngle = 1.2f;
-    private const float TickSeconds = 0.015f;
 
     // Hits looked at per ray for the beam; the first drawn or usable one usually is the first or second.
     private const int MaxCandidates = 8;
@@ -209,7 +208,7 @@ internal sealed class LaserPointer
         OverLeft = hands.ActiveLeft;
         Engaged = over != null || hands.Held;
         HandleEnterExit(over);
-        TickOnHover(over, cfg.HoverHaptics.Value);
+        TickOnHover(over, cfg.HoverHaptics.Value > 0f);
         SetHoverLook(hoverSelectable != null && !blocked);
         bool locked = lockedSelectable != null && !blocked && IsLocked(lockedSelectable);
         SetLockedLook(locked);
@@ -314,7 +313,7 @@ internal sealed class LaserPointer
     /// the hovered graphic changes, and moving between a button's own graphics does not tick again. Whether the
     /// control is locked is read every frame: a click that disables it (an ascent arrow at its last step) leaves the
     /// beam on it, and the next press must still get Locked (run 50, vr.116: it got nothing).</summary>
-    private void TickOnHover(GameObject over, float strength)
+    private void TickOnHover(GameObject over, bool tick)
     {
         if (over != hoverObject)
         {
@@ -328,8 +327,8 @@ internal sealed class LaserPointer
         if (selectable == hoverSelectable)
             return;
         hoverSelectable = selectable;
-        if (selectable != null)
-            UIHaptics.Tick(hands.ActiveLeft, strength, TickSeconds);
+        if (selectable != null && tick)
+            UIHaptics.Play(hands.ActiveLeft, HapticVocabulary.Tick);
     }
 
     /// <summary>

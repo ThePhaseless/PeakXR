@@ -3279,7 +3279,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.166: food at the mouth runs its cast (<c>castProgress</c>, Item.cs:344); pulled away at half it is
     /// called off (<c>CancelUsePrimary</c>, Item.cs:918) with the cancel feel: not eaten
-    /// (<c>CharacterData.lastConsumedItem</c>, CharacterData.cs:170), still held, Hunger not lowered.</summary>
+    /// (<c>CharacterData.lastConsumedItem</c>, CharacterData.cs:170), still held, Hunger not lowered. With
+    /// comfort.events on, the eating buzz (<c>ItemVFX.Shake</c> every frame, ItemVFX.cs:26-37) reaches its shake hook
+    /// and is ignored there: some shakes counted as ignored (the source is there), no shake rumble across the cast.</summary>
     IEnumerator EatCancelStep(Item prefab)
     {
         if (!Affordance.Enabled)
@@ -3308,6 +3310,9 @@ internal sealed partial class SelfTestRunner
         float before = afflictions.GetCurrentStatus(STATUS.Hunger);
         float consumedBefore = c.data.lastConsumedItem;
         int usesBefore = UsesLeft(item);
+        bool comfort = FindAnyObjectByType<PeakXR.Comfort.ComfortEventsRuntime>() != null;
+        int ignoredBefore = PeakXR.Comfort.ComfortEventsRuntime.ShakesIgnored;
+        int rumblesBefore = PeakXR.Comfort.ComfortEventsRuntime.ShakeRumbles;
         float progress = 0f;
         float end = Now + GameTiming.Budget(useTime * 0.5f, 3f);
         while (Now < end && item != null && c.data.currentItem == item && item.castProgress < 0.5f)
@@ -3318,6 +3323,8 @@ internal sealed partial class SelfTestRunner
         }
         if (item != null)
             progress = Mathf.Max(progress, item.castProgress);
+        int ignored = PeakXR.Comfort.ComfortEventsRuntime.ShakesIgnored - ignoredBefore;
+        int rumbles = PeakXR.Comfort.ComfortEventsRuntime.ShakeRumbles - rumblesBefore;
         PullAway(left);
         float cancelMark = CueMark();
         yield return ExpectFeel(left, CueFeel.Cancel, cancelMark, 1f);
@@ -3325,10 +3332,20 @@ internal sealed partial class SelfTestRunner
         float after = afflictions.GetCurrentStatus(STATUS.Hunger);
         bool eaten = Bitten(c, item, consumedBefore, usesBefore);
         bool kept = item != null && c.data.currentItem == item;
+        string buzz = comfort
+            ? $"eating shakes ignored {ignored}, shake rumbles {rumbles}"
+            : "comfort.events not installed, eating buzz unchecked";
         var note =
-            $"{prefab.name}: cast {progress:0.00} of {useTime:0.0} s at the mouth, pulled away: eaten {eaten}, still held {kept}, Hunger {before:0.00} -> {after:0.00}";
+            $"{prefab.name}: cast {progress:0.00} of {useTime:0.0} s at the mouth, pulled away: eaten {eaten}, still held {kept}, Hunger {before:0.00} -> {after:0.00}; {buzz}";
         if (progress < 0.5f)
             Fail("the cast did not reach half at the mouth: " + note);
+        else if (comfort && ignored == 0)
+            Fail(
+                "no eating shake reached comfort.events to be ignored (the buzz source is gone): "
+                    + note
+            );
+        else if (comfort && rumbles > 0)
+            Fail("a shake rumble played while eating: " + note);
         else if (eaten)
             Fail("eaten although pulled away: " + note);
         else if (!kept)

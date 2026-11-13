@@ -183,75 +183,98 @@ public static class ClimbReach
     }
 }
 
+/// <summary>What the climb stamina feel plays this frame (<see cref="StaminaHaptics.Update"/>).</summary>
+public enum StaminaCue : byte
+{
+    None,
+
+    /// <summary>An ALARM lub or dub: stamina is low or gone.</summary>
+    Alarm,
+
+    /// <summary>A slide down the wall just started: the SLIP pattern ("losing the hold").</summary>
+    SlipStart,
+
+    /// <summary>The slide goes on: one TICK.</summary>
+    SlideTick,
+}
+
 /// <summary>
-/// Climb stamina felt in the gripping hands: pulses that quicken as stamina runs low, a strong beat when it
-/// is gone, and a fast buzz while sliding down the wall. Call once per frame; a non-zero result is the
-/// amplitude of a pulse to play now.
+/// Climb stamina felt in one gripping hand, only past a degree: an ALARM that starts below
+/// <see cref="AlarmBelow"/> and stops above <see cref="AlarmAbove"/>, pairs closer and stronger as stamina runs out
+/// (out of stamina: full urgency); and a slide down the wall as one SLIP at its start, then a TICK every
+/// <see cref="SlideTickSeconds"/>. Call once per frame; the returned cue and <c>pulse</c> are what to play now, at
+/// <see cref="Priority"/>. Allocation-free.
 /// </summary>
 public sealed class StaminaHaptics
 {
-    /// <summary>Stamina fraction under which pulses start.</summary>
-    public float LowStamina = 0.3f;
+    /// <summary>Stamina fraction under which the alarm starts.</summary>
+    public const float AlarmBelow = 0.15f;
 
-    /// <summary>Slide speed (m/s) above which the slip buzz plays.</summary>
-    public float SlideSpeed = 1f;
+    /// <summary>Stamina fraction over which a running alarm stops (hysteresis).</summary>
+    public const float AlarmAbove = 0.25f;
 
-    float _timer;
-    int _mode;
+    /// <summary>Slide speed (m/s) above which a slide is felt.</summary>
+    public const float SlideSpeed = 1f;
 
-    /// <summary>The pulse's priority: a slide or empty stamina is a danger warning (Alert), so the game's
-    /// out-of-stamina camera shake rumble cannot cut it; low stamina is a cue. Neither is background feel, so both
-    /// play at <c>HapticDetail.Essential</c>.</summary>
-    public HapticPriority Priority => _mode == LowMode ? HapticPriority.Cue : HapticPriority.Alert;
+    /// <summary>Seconds between the ticks of a slide that goes on.</summary>
+    public const float SlideTickSeconds = 0.3f;
 
-    const int LowMode = 3;
+    private readonly AlarmTrain alarm = new();
+    private bool alarming;
+    private bool sliding;
+    private float slideTickAt;
 
-    public float Update(float staminaFraction, bool outOfStamina, float slideSpeed, float dt)
+    /// <summary>The last cue's priority: the alarm and the slip warn (Alert, so a shake rumble cannot cut them); a
+    /// slide tick is a cue. Both play at <c>HapticDetail.Essential</c>.</summary>
+    public HapticPriority Priority { get; private set; } = HapticPriority.Alert;
+
+    public StaminaCue Update(
+        float staminaFraction,
+        bool outOfStamina,
+        float slideSpeed,
+        float now,
+        out HapticPulse pulse
+    )
     {
-        float interval,
-            amplitude;
-        int mode;
+        pulse = default;
+        if (outOfStamina || staminaFraction < AlarmBelow)
+            alarming = true;
+        else if (alarming && staminaFraction > AlarmAbove)
+        {
+            alarming = false;
+            alarm.Reset();
+        }
+
         if (slideSpeed > SlideSpeed)
         {
-            interval = 0.05f;
-            amplitude = MathF.Min(1f, 0.3f + slideSpeed / 20f);
-            mode = 1;
+            Priority = HapticPriority.Alert;
+            if (!sliding)
+            {
+                sliding = true;
+                slideTickAt = now;
+                pulse = HapticVocabulary.Slip[0];
+                return StaminaCue.SlipStart;
+            }
+            if (now - slideTickAt < SlideTickSeconds)
+                return StaminaCue.None;
+            slideTickAt = now;
+            Priority = HapticPriority.Cue;
+            pulse = HapticVocabulary.Tick;
+            return StaminaCue.SlideTick;
         }
-        else if (outOfStamina)
-        {
-            interval = 0.15f;
-            amplitude = 0.7f;
-            mode = 2;
-        }
-        else if (staminaFraction < LowStamina)
-        {
-            float t = MathF.Max(0f, staminaFraction) / LowStamina;
-            interval = 0.25f + 0.75f * t;
-            amplitude = 0.5f - 0.3f * t;
-            mode = LowMode;
-        }
-        else
-        {
-            _timer = 0f;
-            _mode = 0;
-            return 0f;
-        }
+        sliding = false;
 
-        // A new mode (low to sliding, say) pulses at once instead of waiting out the old mode's interval (up to 1 s).
-        if (mode != _mode)
-            _timer = 0f;
-        _mode = mode;
-
-        _timer -= dt;
-        if (_timer > 0f)
-            return 0f;
-        _timer = interval;
-        return amplitude;
+        if (!alarming)
+            return StaminaCue.None;
+        float urgency = outOfStamina ? 1f : 1f - MathF.Max(0f, staminaFraction) / AlarmBelow;
+        Priority = HapticPriority.Alert;
+        return alarm.TryTick(now, urgency, out pulse) ? StaminaCue.Alarm : StaminaCue.None;
     }
 
     public void Reset()
     {
-        _timer = 0f;
-        _mode = 0;
+        alarm.Reset();
+        alarming = false;
+        sliding = false;
     }
 }

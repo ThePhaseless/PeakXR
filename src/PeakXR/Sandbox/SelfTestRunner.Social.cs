@@ -24,6 +24,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>A thorn a hand can pinch without reaching behind the head (run 34 drew one at 168°).</summary>
     const float OffViewMaxDegrees = 120f;
 
+    /// <summary>No <paramref name="feel"/> on that hand since <paramref name="since"/>: nothing recorded at all. A
+    /// recorded but undelivered pulse still counts as a cue that played.</summary>
+    static bool Unfelt(bool left, CueFeel feel, float since) =>
+        !UI.Affordances.CueLog.Capture.Felt(left, feel, since, out var why)
+        && why.StartsWith("no ", System.StringComparison.Ordinal);
+
     IEnumerator SocialSteps()
     {
         yield return SocialStep("vr.100-thorn-pluck", 30f, ThornPluckStep());
@@ -429,7 +435,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.104: webbed (sandbox AddStatus Web 0.5; isStruggling, CharacterAfflictions.cs:199), hands shaken up and
     /// down: each stroke is a jump press, which tears 0.05 of the web (CharacterMovement.cs:657), and each is felt as
-    /// a progress tick.
+    /// a progress tick on the off hand only (a body cue).
     /// </summary>
     IEnumerator StruggleStep()
     {
@@ -509,17 +515,20 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return ExpectFeel(true, CueFeel.Progress, mark, 0f);
+        bool off = VRInput.OffHandLeft;
+        yield return ExpectFeel(off, CueFeel.Progress, mark, 0f);
+        if (stepOk && !Unfelt(!off, CueFeel.Progress, mark))
+            Fail("the struggle ramp also played on the main hand (body cues go to the off hand)");
         if (stepOk)
             stepNote =
-                $"web {before:0.00} to {after:0.00} by {presses} stroke(s), held still with the hands still; {cueNote}";
+                $"web {before:0.00} to {after:0.00} by {presses} stroke(s), held still with the hands still; off hand {cueNote}";
     }
 
     /// <summary>
     /// vr.105: passed out (sandbox PassOut, Character.PassOut), a single grip must not speed up dying
     /// (Character.cs:1174-1178): it is refused with NeedsTwoHands and interact stays up. Both grips and both triggers
     /// give up on purpose once held through the arming second (issue #80): interact stays up for 0.7 s while the
-    /// ring fills, then is held, and the death timer runs at the give-up rate.
+    /// ring fills (its ramp on the off hand only), then is held, and the death timer runs at the give-up rate.
     /// </summary>
     IEnumerator GiveUpStep()
     {
@@ -572,7 +581,10 @@ internal sealed partial class SelfTestRunner
             }
             yield return null;
         }
-        yield return ExpectFeel(true, CueFeel.Progress, squeeze);
+        bool off = VRInput.OffHandLeft;
+        yield return ExpectFeel(off, CueFeel.Progress, squeeze);
+        if (stepOk && !Unfelt(!off, CueFeel.Progress, squeeze))
+            Fail("the give-up ramp also played on the main hand (body cues go to the off hand)");
         if (!stepOk)
             yield break;
         yield return Until(

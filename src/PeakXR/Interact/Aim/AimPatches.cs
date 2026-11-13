@@ -43,15 +43,18 @@ internal static class AimPatches
         }
     }
 
-    /// <summary>Recoil on the holding hand, and softer on the supporting hand of a two-hand hold.</summary>
-    private static void Shot(Item item, float amplitude, float seconds)
+    /// <summary>Recoil: one THUNK on the holding hand only, <paramref name="felt"/> 0.25-0.5 by launcher weight
+    /// (folded into <c>HapticDetail</c> Full).</summary>
+    private static void Shot(Item item, float felt)
     {
-        if (!VRSession.Active || !AimConfig.Instance.ShotHaptics || !HandAim.IsLocalHeld(item))
+        if (
+            !VRSession.Active
+            || !AimConfig.Instance.ShotHaptics
+            || !Haptics.Detailed
+            || !HandAim.IsLocalHeld(item)
+        )
             return;
-        bool left = LocalHold.ItemInLeftHand;
-        Haptics.Pulse(left, amplitude, seconds);
-        if (LocalHold.TwoHand)
-            Haptics.Pulse(!left, amplitude * 0.6f, seconds);
+        Haptics.Play(LocalHold.ItemInLeftHand, HapticVocabulary.Thunk(felt));
     }
 
     /// <summary>RopeTier.Update (RopeTier.cs:57): ghost anchor line from the camera at RopeTier.cs:97-106,
@@ -107,7 +110,7 @@ internal static class AimPatches
         private static void Postfix(RopeShooter __instance)
         {
             if (ammoBefore > 0 && RopeShooterAmmo(__instance) < ammoBefore)
-                Shot(__instance.item, 0.8f, 0.15f);
+                Shot(__instance.item, 0.4f);
         }
 
         private static Exception Finalizer(Exception __exception, CameraSwap __state) =>
@@ -253,7 +256,7 @@ internal static class AimPatches
     {
         private static MethodBase TargetMethod() => GameMember.Method(typeof(RescueHook), "Fire");
 
-        private static void Postfix(RescueHook __instance) => Shot(__instance.item, 0.6f, 0.12f);
+        private static void Postfix(RescueHook __instance) => Shot(__instance.item, 0.3f);
     }
 
     /// <summary>Constructable.Update (Constructable.cs:44, protected virtual): range check from the camera at :52,
@@ -331,7 +334,7 @@ internal static class AimPatches
 
         private static void Prefix(Item ___item, out CameraSwap __state) => __state = Held(___item);
 
-        private static void Postfix(Item ___item) => Shot(___item, 0.4f, 0.06f);
+        private static void Postfix(Item ___item) => Shot(___item, 0.25f);
 
         private static Exception Finalizer(Exception __exception, CameraSwap __state) =>
             CameraSwap.Restore(__exception, __state);
@@ -361,7 +364,7 @@ internal static class AimPatches
 
         private static void Prefix(Item ___item, out CameraSwap __state) => __state = Held(___item);
 
-        private static void Postfix(Item ___item) => Shot(___item, 0.9f, 0.2f);
+        private static void Postfix(Item ___item) => Shot(___item, 0.5f);
 
         private static Exception Finalizer(Exception __exception, CameraSwap __state) =>
             CameraSwap.Restore(__exception, __state);
@@ -378,7 +381,7 @@ internal static class AimPatches
 
         private static void Prefix(Item ___item, out CameraSwap __state) => __state = Held(___item);
 
-        private static void Postfix(Item ___item) => Shot(___item, 0.5f, 0.1f);
+        private static void Postfix(Item ___item) => Shot(___item, 0.25f);
 
         private static Exception Finalizer(Exception __exception, CameraSwap __state) =>
             CameraSwap.Restore(__exception, __state);

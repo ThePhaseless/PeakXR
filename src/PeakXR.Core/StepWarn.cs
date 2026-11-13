@@ -5,7 +5,7 @@ namespace PeakXR.Core;
 /// the distance that starts a step, rising toward it, so the player can pull back before a step they did not want.
 /// Silent through most of the band; stops the moment the walk pushes, the debt drops back, or the caller suppresses it.
 /// Every constant lives here so the haptics audit retunes one class. Called every frame; ticks at its own pace, like
-/// <see cref="DangerPulse"/> with much softer constants. Allocation-free.
+/// <see cref="RampTrain"/> with much softer constants. Allocation-free.
 /// </summary>
 public sealed class StepWarn
 {
@@ -59,8 +59,8 @@ public sealed class StepWarn
     /// <summary>Seconds between ticks: 0.3 s at the stretch's start, 0.1 s at the step.</summary>
     public static float Interval(float urgency) => 0.3f - 0.2f * System.Math.Clamp(urgency, 0f, 1f);
 
-    /// <summary>Built-in amplitude: 0.06 to 0.14 (0.03 to 0.07 felt at the default slider), up to
-    /// <see cref="CueHaptics.Cancel"/>, the softest tick PeakXR already sends.</summary>
+    /// <summary>Built-in amplitude: 0.06 to 0.14 (0.03 to 0.07 felt at the default slider), under the vocabulary's
+    /// RAMP floor; the reworked train for this cue is <see cref="HapticVocabulary.StepWarningRamp"/>.</summary>
     public static float Amplitude(float urgency) =>
         0.06f + 0.08f * System.Math.Clamp(urgency, 0f, 1f);
 

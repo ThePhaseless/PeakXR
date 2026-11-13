@@ -203,7 +203,7 @@ internal sealed class GhostDemo
             if (CueAudio.Play(s.Sound, at, 0.8f))
                 SoundsPlayed++;
             if (s.Anchor != GuideAnchor.Free)
-                UIHaptics.Tick((s.Anchor == GuideAnchor.Left) != mirror, 0.12f, 0.03f);
+                UIHaptics.Play((s.Anchor == GuideAnchor.Left) != mirror, HapticVocabulary.Tick);
         }
         prevPhase = t;
     }

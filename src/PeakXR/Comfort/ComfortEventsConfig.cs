@@ -55,7 +55,8 @@ internal static class ComfortEventsConfig
             "Haptics",
             true,
             new ConfigDescription(
-                "Hits, launches, falls and shakes also rumble the controllers, whatever their treatment."
+                "Hits, launches and falls also rumble the controllers, whatever their treatment, once per burst of "
+                    + "events. A big camera shake rumbles the off hand once at its start."
             )
         );
         pressure = file.Bind(
@@ -63,8 +64,11 @@ internal static class ComfortEventsConfig
             "WindPressure",
             true,
             new ConfigDescription(
-                "Wind and a tornado's pull rumble in your hands, as strong as the push the game puts on you and "
-                    + "stronger on the hand facing it: hide behind rock and it fades, crouch near a tornado and it eases."
+                "Wind and a tornado's pull rumble in the hand facing them when they push harder than a zone's usual "
+                    + "wind: hide behind rock and it fades, crouch near a tornado and it eases. Plays only with "
+                    + "Interaction.HapticDetail at Full.",
+                null,
+                UI.Settings.VRTab.HiddenTag
             )
         );
         Bind(

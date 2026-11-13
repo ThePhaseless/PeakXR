@@ -268,7 +268,7 @@ internal static class HeldGestures
             dt
         );
         if (at && !tooting)
-            Haptics.Pulse(ItemGestures.HoldLeft, 0.3f, 0.05f);
+            Haptics.Play(ItemGestures.HoldLeft, HapticVocabulary.Thunk());
         tooting = at;
         if (at)
             GestureRequests.Primary();
@@ -365,10 +365,8 @@ internal static class HeldGestures
             SlotCue(rig, left);
         if (on && !was)
         {
-            // A short wrap: the holding hand, and the arm being wrapped.
-            Haptics.Pulse(ItemGestures.HoldLeft, 0.35f, 0.12f);
-            if (onForearm)
-                Haptics.Pulse(!ItemGestures.HoldLeft, 0.35f, 0.12f);
+            // A wrap: one thump in the holding hand (body cues stay on one hand).
+            Haptics.Play(ItemGestures.HoldLeft, HapticVocabulary.Thunk());
         }
         if (on)
             GestureRequests.Primary();

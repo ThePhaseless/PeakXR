@@ -9,9 +9,11 @@ namespace PeakXR.Interact;
 /// has no impulse support, and never throws; returns whether an impulse went out (the cue capture reads it). The device and its impulse support are cached per hand (the stamina
 /// beat pulses every frame) and looked up again once the handle goes invalid. <c>Interaction.Haptics</c> off mutes
 /// every PeakXR vibration, refusals and UI ticks alike (decision D9); the cues' rings and sounds still play.
-/// <para>One slider, <c>Interaction.HapticStrength</c>, scales every pulse (<see cref="HapticScale"/>). Each hand is
-/// one channel (<see cref="HapticChannel"/>): a pulse of lower <see cref="HapticPriority"/> than the one still playing
-/// is dropped, and ambient feel ducks under cues, so a heartbeat never cuts a refusal's triple tick.</para></summary>
+/// <para>Every pulse goes out through <see cref="Play"/>: a felt amplitude from <see cref="HapticVocabulary"/>, kept
+/// inside its floor and ceiling (<see cref="HapticVocabulary.Bound"/>) and multiplied by the one slider,
+/// <c>Interaction.HapticStrength</c> (<see cref="HapticScale.Felt"/>). Each hand is one channel
+/// (<see cref="HapticChannel"/>): a pulse of lower <see cref="HapticPriority"/> than the one still playing is dropped,
+/// and ambient feel ducks under cues, so a heartbeat never cuts a refusal's triple tick.</para></summary>
 internal static class Haptics
 {
     private static InputDevice leftDevice;
@@ -36,42 +38,30 @@ internal static class Haptics
     /// <summary>The player turned controller vibration off (<c>Interaction.Haptics</c>).</summary>
     public static bool Muted => !InteractConfig.Instance.Haptics;
 
-    /// <summary>A gameplay cue (contact, a grab, a use).</summary>
-    public static bool Pulse(bool left, float amplitude, float seconds) =>
-        Send(left, amplitude, seconds, HapticPriority.Cue, HapticScale.Cue);
-
-    /// <summary>A gameplay pulse at <paramref name="priority"/>: Alert for refusals and danger, Ambient for
-    /// background feel (heartbeat, wind, texture, shiver, warmth). <paramref name="duckTail"/> false for a tick that
-    /// repeats faster than <see cref="HapticChannel.DuckTail"/> (a hold's progress), so background feel resumes
-    /// between ticks.</summary>
-    public static bool Pulse(
+    /// <summary>
+    /// Sends <paramref name="felt"/> (a <see cref="HapticVocabulary"/> pulse, felt at the default slider; its
+    /// <c>At</c> is ignored) to that hand at <paramref name="priority"/>, after <see cref="HapticVocabulary.Bound"/>.
+    /// <paramref name="duckTail"/> false for a tick that repeats faster than <see cref="HapticChannel.DuckTail"/> (a
+    /// RAMP), so background feel resumes between ticks.
+    /// </summary>
+    public static bool Play(
         bool left,
-        float amplitude,
-        float seconds,
-        HapticPriority priority,
+        HapticPulse felt,
+        HapticPriority priority = HapticPriority.Cue,
         bool duckTail = true
-    ) => Send(left, amplitude, seconds, priority, HapticScale.Cue, duckTail);
-
-    /// <summary>When the climb stamina beat last went out on either hand (unscaled time): the out-of-stamina camera
-    /// shake's rumble stays off only while the beat really plays (ComfortEventsRuntime).</summary>
-    public static float BeatAt { get; private set; } = float.NegativeInfinity;
-
-    /// <summary>One climb stamina beat pulse (<c>StaminaHaptics</c>). At Alert (empty stamina, sliding) it would cut a
-    /// refusal triple of the same priority, so it yields while a pattern holds the hand
-    /// (<see cref="HapticChannel.Held"/>).</summary>
-    public static bool Beat(bool left, float amplitude, HapticPriority priority)
+    )
     {
-        if (Channels[left ? 0 : 1].Held(Time.unscaledTime))
-            return false;
-        bool sent = Send(left, amplitude, 0.04f, priority, HapticScale.Cue);
-        if (sent)
-            BeatAt = Time.unscaledTime;
-        return sent;
+        var p = HapticVocabulary.Bound(felt, priority);
+        return Send(left, p.Amplitude, p.Seconds, priority, duckTail);
     }
 
-    /// <summary>A UI tick (menus, wheels, keyboard, wrist status): the same slider and mute, at the UI scale.</summary>
-    public static bool Ui(bool left, float amplitude, float seconds) =>
-        Send(left, amplitude, seconds, HapticPriority.Cue, HapticScale.Ui);
+    /// <summary>A pattern taken with <see cref="Hold"/> (a refusal triple, a SLIP, an ALARM pair) still runs on that
+    /// hand: a repeating pulse of the same priority (an ALARM train) yields instead of cutting it.</summary>
+    public static bool Held(bool left) => Channels[left ? 0 : 1].Held(Time.unscaledTime);
+
+    /// <summary><c>Interaction.HapticDetail</c> is Full: the cues folded into it (heartbeat, wind gusts, near wall,
+    /// climb catch and vine, grasp and pal-jump thumps, launcher recoil) play.</summary>
+    public static bool Detailed => InteractConfig.Instance.HapticDetail == HapticDetail.Full;
 
     /// <summary>Holds that hand for a pattern's whole length (the refusal triple), gaps included, so nothing lower
     /// slips in between its pulses.</summary>
@@ -87,8 +77,7 @@ internal static class Haptics
         float amplitude,
         float seconds,
         HapticPriority priority,
-        float scale,
-        bool duckTail = true
+        bool duckTail
     )
     {
         var cfg = InteractConfig.Instance;
@@ -115,7 +104,7 @@ internal static class Haptics
                 return false;
             }
             SentAt[(left ? 0 : 1) * ((int)HapticPriority.Alert + 1) + (int)priority] = now;
-            float a = HapticScale.Felt(amplitude, cfg.HapticStrength, scale);
+            float a = HapticScale.Felt(amplitude, cfg.HapticStrength);
             // Under Unity OpenXR SendHapticImpulse returns false even when the runtime plays the impulse (VR run 30:
             // the runtime's own haptic events had the pulses), so a valid impulse-capable device that took the call counts
             // as delivered. The quirk is logged once.

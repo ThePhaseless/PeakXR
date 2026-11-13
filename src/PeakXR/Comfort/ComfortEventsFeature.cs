@@ -23,6 +23,7 @@ public sealed class ComfortEventsFeature : Feature
         ComfortEventsPatches.Resolve();
 
         Patch(typeof(ComfortEventsPatches.Shake));
+        Patch(typeof(ComfortEventsPatches.PerFrameShake));
         Patch(typeof(ComfortEventsPatches.Fall));
         Patch(typeof(ComfortEventsPatches.ForceAtPosition));
         Patch(typeof(ComfortEventsPatches.ForceToBodyPart));

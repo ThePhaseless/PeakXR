@@ -253,15 +253,21 @@ public sealed class StatusAlert
     private bool[] present = Array.Empty<bool>();
     private bool primed,
         low,
-        pending;
+        pending,
+        pendingFelt;
     private float sinceAlert = float.MaxValue,
         pulseTime = float.MaxValue;
 
     /// <summary>0..1 bump that follows each alert for <see cref="PulseSeconds"/>.</summary>
     public float Pulse { get; private set; }
 
-    /// <summary>True on the frame an alert fires. <paramref name="statuses"/> is read, never kept.</summary>
-    public bool Update(float stamina, float[] statuses, float dt)
+    /// <summary>The alert that fired this frame came from a real alert (low stamina, a new status), not only a
+    /// <see cref="Kick"/>: only that one is felt on the wrist.</summary>
+    public bool Felt { get; private set; }
+
+    /// <summary>True on the frame an alert fires. <paramref name="statuses"/> is read, never kept. While
+    /// <paramref name="climbing"/>, low stamina is marked low without an alert: the climb stamina beat says it.</summary>
+    public bool Update(float stamina, float[] statuses, float dt, bool climbing = false)
     {
         int n = statuses?.Length ?? 0;
         if (present.Length != n)
@@ -273,7 +279,7 @@ public sealed class StatusAlert
         bool fire = false;
         if (primed)
         {
-            if (!low && stamina < LowStamina)
+            if (!low && !climbing && stamina < LowStamina)
                 fire = true;
             for (int i = 0; i < n; i++)
             {
@@ -298,10 +304,13 @@ public sealed class StatusAlert
         pulseTime += dt;
         // An alert inside the cooldown waits for it to end instead of being lost.
         pending |= fire;
+        pendingFelt |= fire;
         fire = pending && sinceAlert >= Cooldown;
+        Felt = fire && pendingFelt;
         if (fire)
         {
             pending = false;
+            pendingFelt = false;
             sinceAlert = 0f;
             pulseTime = 0f;
         }
@@ -312,7 +321,8 @@ public sealed class StatusAlert
     }
 
     /// <summary>Alert at the next <see cref="Update"/> (cooldown still applies): a refusal about stamina raises
-    /// the wrist the same way a low-stamina alert does.</summary>
+    /// the wrist the same way a low-stamina alert does, but unfelt (<see cref="Felt"/> stays false): the refusal
+    /// already buzzed that hand once.</summary>
     public void Kick() => pending = true;
 
     public void Reset()
@@ -320,6 +330,8 @@ public sealed class StatusAlert
         primed = false;
         low = false;
         pending = false;
+        pendingFelt = false;
+        Felt = false;
         sinceAlert = pulseTime = float.MaxValue;
         Pulse = 0f;
     }

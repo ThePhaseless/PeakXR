@@ -269,7 +269,7 @@ internal sealed class ItemRoom : MonoBehaviour
         if (!Affordance.DenyWithText(left, at, reason, why))
         {
             CueAudio.Play(CueSound.Refused, at, 1f);
-            UIHaptics.Tick(left, 0.4f, 0.06f);
+            UIHaptics.Play(left, HapticVocabulary.Tick);
         }
     }
 

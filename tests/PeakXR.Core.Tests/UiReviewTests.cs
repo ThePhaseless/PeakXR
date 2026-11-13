@@ -45,7 +45,7 @@ public class UiReviewTests
     [InlineData("Interaction", "Haptics", "Haptics.Interaction")]
     [InlineData("UI.Status", "Haptics", "Haptics.UI.Status")]
     [InlineData("Locomotion", "Heartbeat", "Haptics.Locomotion")]
-    [InlineData("Social", "CarriedSway", "Haptics.Social")]
+    [InlineData("UI", "TickHaptics", "Haptics.UI")]
     [InlineData("Interaction", "ClimbSurfaceFeel", "Haptics.Interaction")]
     [InlineData("UI.Pointer", "HoverHaptics", "Haptics.UI.Pointer")]
     [InlineData("Interaction", "CookOverFire", "Items")]

@@ -1,4 +1,6 @@
 using BepInEx.Configuration;
+using PeakXR.Framework;
+using PeakXR.UI.Settings;
 
 namespace PeakXR.Social;
 
@@ -15,7 +17,6 @@ internal sealed class SocialConfig
         graspHaptics,
         pullToPluck,
         shoveKick,
-        carriedSway,
         palJumpFeel,
         reachOut;
     private ConfigEntry<float> reach,
@@ -30,7 +31,6 @@ internal sealed class SocialConfig
     public bool GraspHaptics => graspHaptics?.Value ?? true;
     public bool PullToPluck => pullToPluck?.Value ?? true;
     public bool ShoveKick => shoveKick?.Value ?? true;
-    public bool CarriedSway => carriedSway?.Value ?? true;
     public bool PalJumpFeel => palJumpFeel?.Value ?? true;
     public float Reach => reach?.Value ?? 0.2f;
     public bool ReachOut => reachOut?.Value ?? true;
@@ -39,6 +39,11 @@ internal sealed class SocialConfig
     public static void Bind(ConfigFile file)
     {
         const string s = "Social";
+        // Carried sway is gone (haptics rework): a moving carrier is not news. Drop the saved key so it does not linger.
+        if (ConfigMigration.Removed(file, s, "CarriedSway") != null)
+            Plugin.Log.LogInfo(
+                "[config] Social.CarriedSway is removed: being carried no longer vibrates"
+            );
         Instance = new SocialConfig
         {
             handInteract = file.Bind(
@@ -106,11 +111,17 @@ internal sealed class SocialConfig
                 "While passed out, holding interact makes you give up faster. With this on, a grip no longer "
                     + "counts: hold both grips and both triggers to give up on purpose."
             ),
+            // Folded into Interaction.HapticDetail: hidden from the tab, still read from the file.
             graspHaptics = file.Bind(
                 s,
                 "GraspHaptics",
                 true,
-                "Vibrate when your reach catches a friend or a ledge's helping hand catches you."
+                new ConfigDescription(
+                    "One thump when your reach catches a friend or a ledge's helping hand catches you. Plays only "
+                        + "when Interaction.HapticDetail is Full.",
+                    null,
+                    VRTab.HiddenTag
+                )
             ),
             pullToPluck = file.Bind(
                 s,
@@ -126,19 +137,16 @@ internal sealed class SocialConfig
                 "In a custom run with the helping hand set to kick, push both open palms at a friend to kick them. "
                     + "Gripping a friend never kicks."
             ),
-            carriedSway = file.Bind(
-                s,
-                "CarriedSway",
-                true,
-                "While a friend or a condor carries you, feel a slow, light sway in your hands as they move. Only "
-                    + "vibration: the view never moves."
-            ),
             palJumpFeel = file.Bind(
                 s,
                 "PalJumpFeel",
                 true,
-                "Feel a light pressure in your hands while you stand on a crouched friend (or one stands on you), and "
-                    + "a thump when their jump boosts you."
+                new ConfigDescription(
+                    "A rising note when a friend's jump boosts you, and a thump on the off hand when "
+                        + "Interaction.HapticDetail is Full.",
+                    null,
+                    VRTab.HiddenTag
+                )
             ),
         };
     }

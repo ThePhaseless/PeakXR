@@ -17,8 +17,8 @@ namespace PeakXR.Interact.Climb;
 /// regrip grace, the player lets go through the game's own stop. Jump still lets go, and the stick still climbs.
 /// The first grab still goes through the grip interact (<c>RopeSegment.Interact</c>, <c>JungleVine.Interact</c>,
 /// <c>ClimbHandle.Interact</c>); the hand that made it counts as holding on.
-/// Along the way the hands feel the line: a knock at either end of a rope, a slow fill while a handle rests them, a
-/// growing warning while a fragile piton cracks, and a hard beat when the game tears them off. Leaning the head
+/// Along the way one hand feels the line: a knock at either end of a rope, a tick once a handle has rested them full,
+/// a growing warning while a fragile piton cracks, and the slip when the game tears them off. Leaning the head
 /// along a swing pumps it (decision D7, <see cref="RopePump"/>).
 /// </summary>
 internal static class ClimbHands
@@ -103,6 +103,10 @@ internal static class ClimbHands
     private static ShittyPiton piton;
     private static BreakableRopeAnchor breakable;
     private static float whirrAt;
+    private static float whirrFeltAt;
+
+    /// <summary>This hang on a handle has seen stamina under full, so reaching full ticks once.</summary>
+    private static bool resting;
 
     /// <summary><c>BreakableRopeAnchor.willBreakInTime</c> and <c>isBreaking</c> (BreakableRopeAnchor.cs:15, :21,
     /// private), resolved in Install. Only the anchor's owner counts the timer down (:36-52).</summary>
@@ -273,21 +277,22 @@ internal static class ClimbHands
         else if (mode == Mode.Vine && !frozen)
             VineSlide(c, cfg, l, r);
 
-        if (cfg.StaminaHaptics && (l || r))
-        {
-            float amplitude = StaminaBeat.Update(
+        // The stamina ALARM on one gripping hand (no slide on a line); it yields to a pattern holding that hand.
+        if (
+            cfg.StaminaHaptics
+            && (l || r)
+            && StaminaBeat.Update(
                 c.GetTotalStamina(),
                 c.data.outOfStaminaFor > 0f,
                 0f,
-                dt
-            );
-            if (amplitude > 0f)
-            {
-                if (l)
-                    Haptics.Beat(true, amplitude, StaminaBeat.Priority);
-                if (r)
-                    Haptics.Beat(false, amplitude, StaminaBeat.Priority);
-            }
+                Time.unscaledTime,
+                out var beat
+            ) == StaminaCue.Alarm
+        )
+        {
+            bool hand = HandPick.One(l, r, VRInput.OffHandLeft);
+            if (!Haptics.Held(hand))
+                Haptics.Play(hand, beat, StaminaBeat.Priority);
         }
     }
 
@@ -341,6 +346,7 @@ internal static class ClimbHands
         Arms.Reset();
         Grace.Reset();
         StaminaBeat.Reset();
+        resting = false;
         if (mode == Mode.None)
             return;
         Adopt(c, rig, LeftHand);
@@ -365,11 +371,11 @@ internal static class ClimbHands
     {
         hand.Anchored = true;
         engaged = true;
-        // Rope texture: a soft, longer buzz; a handle: one firm knock.
-        if (mode == Mode.Handle)
-            Haptics.Pulse(hand.Left, 0.7f, 0.05f);
-        else
-            Haptics.Pulse(hand.Left, 0.35f, 0.12f);
+        // A handle: one firm THUNK; a rope or vine: a lighter TICK.
+        Haptics.Play(
+            hand.Left,
+            mode == Mode.Handle ? HapticVocabulary.Thunk() : HapticVocabulary.Tick
+        );
     }
 
     /// <summary>An untracked hand keeps its last grip, so an occluded controller never opens it. Only a controller
@@ -579,7 +585,7 @@ internal static class ClimbHands
 
     /// <summary>
     /// D5: a breakable anchor (BreakableRopeAnchor.cs:34-70) gives way 3-8 s into being climbed. In its last seconds,
-    /// and through the 3 s break, the gripping hands feel the danger warning at the anchor, growing as it nears.
+    /// and through the 3 s break, one gripping hand feels the ALARM at the anchor, growing as it nears.
     /// shortcut: only the anchor's owner runs the timer, so on another player's rope the warning stays silent.
     /// </summary>
     private static void AnchorTremor(bool l, bool r)
@@ -591,19 +597,19 @@ internal static class ClimbHands
             AnchorBreaking(breakable) ? 1f
             : left < TremorSeconds ? 1f - Mathf.Max(left, 0f) / TremorSeconds
             : 0f;
-        if (urgency <= 0f)
+        if (urgency <= 0f || !(l || r))
             return;
-        var at = breakable.transform.position;
-        if (l)
-            Affordance.Danger(true, at, urgency);
-        if (r)
-            Affordance.Danger(false, at, urgency);
+        Affordance.Danger(
+            HandPick.One(l, r, VRInput.OffHandLeft),
+            breakable.transform.position,
+            urgency
+        );
     }
 
     /// <summary>
     /// D9: a fast grab onto a vine slides along it with input ignored (<c>Sliding</c>, CharacterVineClimbing.cs:102-127).
-    /// The hands feel a whirr and hear it, like a line running through them; the ones holding the vine, or both
-    /// after a button grab.
+    /// The player hears a whirr, like a line running through the hands, and with <c>HapticDetail</c> Full one hand
+    /// feels it as a slow RUMBLE: the hand holding the vine (the off hand when both or neither do).
     /// </summary>
     private static void VineSlide(Character c, InteractConfig cfg, bool l, bool r)
     {
@@ -614,24 +620,27 @@ internal static class ClimbHands
             return;
         whirrAt = now + 0.15f;
         ClimbCues.Sound(ClimbCue.Whirr, ClimbSound.Whirr, c.Center);
-        bool both = !l && !r;
-        if (l || both)
-            ClimbCues.Pulse(ClimbCue.Whirr, true, 0.35f, 0.12f);
-        if (r || both)
-            ClimbCues.Pulse(ClimbCue.Whirr, false, 0.35f, 0.12f);
+        if (!Haptics.Detailed || now < whirrFeltAt)
+            return;
+        whirrFeltAt = now + 0.3f;
+        ClimbCues.Pulse(
+            ClimbCue.Whirr,
+            HandPick.One(l, r, VRInput.OffHandLeft),
+            HapticVocabulary.Rumble(0.25f, 0.12f)
+        );
     }
 
     private static void TornIfHeld(Hand hand)
     {
         if (hand.Anchored && hand.Grip.Held)
-            PhysicalInteraction.TearOff(hand.Left, Time.time);
+            PhysicalInteraction.TearOff(hand.Left);
     }
 
     /// <summary>
-    /// While hanging from a handle: the gripping hands feel stamina refill (the game regenerates it there,
-    /// CharacterClimbing.cs:160-227) as a slow progress fill, so hanging is learnt as rest. A fragile piton that has
-    /// started to crack (ShittyPiton.cs:57-93; its <c>crack</c> grows 0.75 per crack, 4 cracks break it) turns that
-    /// into a warning at the handle that speeds up with each crack.
+    /// While hanging from a handle: the game regenerates stamina there (Character.cs:1277-1280), and one gripping hand
+    /// feels a TICK once it is full, so hanging is learnt as rest without a buzz the whole time. A fragile piton that
+    /// has started to crack (ShittyPiton.cs:57-93; its <c>crack</c> grows 0.75 per crack, 4 cracks break it) turns
+    /// that into an ALARM at the handle that speeds up with each crack.
     /// </summary>
     private static void HandleFeel(Character c, bool l, bool r)
     {
@@ -642,21 +651,23 @@ internal static class ClimbHands
         {
             // From the first crack on, never a faint warning: the crack grows from zero scale (ShittyPiton.cs:110-111).
             float urgency = 0.3f + 0.7f * Mathf.Clamp01(piton.crack.transform.localScale.x / 3f);
-            var at = handle.transform.position;
-            if (l)
-                Affordance.Danger(true, at, urgency);
-            if (r)
-                Affordance.Danger(false, at, urgency);
+            if (l || r)
+                Affordance.Danger(
+                    HandPick.One(l, r, VRInput.OffHandLeft),
+                    handle.transform.position,
+                    urgency
+                );
             return;
         }
         float max = c.GetMaxStamina();
         float fill = max > 0f ? c.GetTotalStamina() / max : 1f;
-        if (fill >= 0.999f)
-            return;
-        if (l)
-            Affordance.Progress(true, fill, hold: false);
-        if (r)
-            Affordance.Progress(false, fill, hold: false);
+        if (fill < 0.999f)
+            resting = true;
+        else if (resting && (l || r))
+        {
+            resting = false;
+            Affordance.Contact(HandPick.One(l, r, VRInput.OffHandLeft));
+        }
     }
 
     /// <summary>

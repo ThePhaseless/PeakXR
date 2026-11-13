@@ -143,7 +143,7 @@ internal sealed class PackStash : IGripExtension
             ground.Stash(c, (byte)pocket);
         else
             wearer.refs.backpackHandler.StashInBackpack(c, (byte)pocket);
-        Haptics.Pulse(ctx.Left, 0.5f, 0.05f);
+        Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
         Affordance.Play(CueSound.WouldWork, cueAt, 0.6f);
         return true;
     }
@@ -175,7 +175,7 @@ internal sealed class PackStash : IGripExtension
         else
             Affordance.Hover(left, packAt, Verdict, Hint(Verdict));
         if (!wasOver)
-            Haptics.Pulse(left, 0.15f, 0.02f);
+            Haptics.Play(left, HapticVocabulary.Tick);
         wasOver = true;
     }
 
@@ -247,7 +247,7 @@ internal sealed class PackStash : IGripExtension
             else
                 Affordance.Hover(free, packAt, PointVerdict, PointHint(c, PointVerdict));
             if (t.Acquired)
-                Haptics.Pulse(free, 0.15f, 0.02f);
+                Haptics.Play(free, HapticVocabulary.Tick);
         }
         PointHand =
             pullHand >= 0 ? pullHand
@@ -504,7 +504,7 @@ internal sealed class PackStash : IGripExtension
         if (c.data.usingBackpackWheel)
         {
             BodyInventory.Instance.HoldWheelByTrigger(left);
-            Haptics.Pulse(left, 0.5f, 0.05f);
+            Haptics.Play(left, HapticVocabulary.Thunk());
         }
         else
             Affordance.DenyAtHand(left, DenyReason.CantSwitch, default, tint);

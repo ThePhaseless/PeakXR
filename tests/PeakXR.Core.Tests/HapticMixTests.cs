@@ -2,38 +2,17 @@ namespace PeakXR.Core.Tests;
 
 public class HapticMixTests
 {
-    [Theory]
-    [InlineData(0.32f)]
-    [InlineData(0.6f)]
-    [InlineData(1f)]
-    [InlineData(0.08f)]
-    public void Retune_NewDefaultFeelsLikeTheOldDefault(float amplitude)
+    [Fact]
+    public void Felt_IsTheFeltValueTimesTheSlider_Clamped()
     {
-        // Before: amplitude x strength, default strength 0.5.
-        float old = amplitude * 0.5f;
+        // Vocabulary values are felt at the default slider: no hidden scale.
         Assert.Equal(1f, HapticScale.DefaultStrength);
-        Assert.Equal(
-            old,
-            HapticScale.Felt(amplitude, HapticScale.DefaultStrength, HapticScale.Cue),
-            5
-        );
-    }
-
-    [Fact]
-    public void Retune_UiTicksKeepTheirFeelAtTheDefault_AndFollowTheSlider()
-    {
-        // UI ticks went out unscaled before; at the new default they feel the same, and the slider now applies.
-        Assert.Equal(0.2f, HapticScale.Felt(0.2f, HapticScale.DefaultStrength, HapticScale.Ui), 5);
-        Assert.Equal(0.1f, HapticScale.Felt(0.2f, 0.5f, HapticScale.Ui), 5);
-        Assert.Equal(0f, HapticScale.Felt(0.2f, 0f, HapticScale.Ui));
-    }
-
-    [Fact]
-    public void Retune_DoubledSliderReachesTheOldMaximum()
-    {
-        // Old maximum: strength 1 -> amplitude x 1. New slider range runs to 2, so nobody loses strength.
-        Assert.Equal(0.6f, HapticScale.Felt(0.6f, HapticScale.MaxStrength, HapticScale.Cue), 5);
-        Assert.Equal(1f, HapticScale.Felt(1f, HapticScale.MaxStrength, HapticScale.Ui));
+        Assert.Equal(0.2f, HapticScale.Felt(0.2f, HapticScale.DefaultStrength), 5);
+        Assert.Equal(0.1f, HapticScale.Felt(0.2f, 0.5f), 5);
+        Assert.Equal(0f, HapticScale.Felt(0.2f, 0f));
+        // The ceiling (0.5) reaches full strength at the top of the slider.
+        Assert.Equal(1f, HapticScale.Felt(HapticVocabulary.Ceiling, HapticScale.MaxStrength), 5);
+        Assert.Equal(1f, HapticScale.Felt(0.9f, HapticScale.MaxStrength));
     }
 
     [Fact]
@@ -127,46 +106,43 @@ public class HapticMixTests
         Assert.Equal(pattern.Length, sent);
     }
 
-    /// <summary>The laser's hover tick (UI scale): the loudest routine UI feel a refusal must beat.</summary>
-    const float HoverTick = 0.2f;
-
     [Theory]
     [InlineData(0.25f)]
     [InlineData(0.5f)]
     [InlineData(1f)]
     [InlineData(1.5f)]
-    public void Alert_IsFeltAboveAHoverTick_AtAnySlider(float strength)
+    public void Alert_IsFeltAboveAUiTick_AtAnySlider(float strength)
     {
-        float hover = HapticScale.Felt(HoverTick, strength, HapticScale.Ui);
+        float tick = HapticScale.Felt(HapticVocabulary.Tick.Amplitude, strength);
         foreach (var p in DenyHaptics.Deny)
-            Assert.True(HapticScale.Felt(p.Amplitude, strength, HapticScale.Cue) > hover, "deny");
+            Assert.True(HapticScale.Felt(p.Amplitude, strength) > tick, "deny");
         foreach (var p in DenyHaptics.Slip)
-            Assert.True(HapticScale.Felt(p.Amplitude, strength, HapticScale.Cue) > hover, "slip");
-        Assert.True(
-            HapticScale.Felt(DangerPulse.Amplitude(0f), strength, HapticScale.Cue) > hover,
-            "danger"
-        );
+            Assert.True(HapticScale.Felt(p.Amplitude, strength) > tick, "slip");
+        Assert.True(HapticScale.Felt(AlarmTrain.Amplitude(0f), strength) > tick, "alarm");
     }
 
     [Fact]
-    public void Deny_DeliversAboutHalf_At30Ms_KeepingItsRhythm()
+    public void Deny_DeliversHalf_At30Ms_KeepingItsRhythm()
     {
         foreach (var p in DenyHaptics.Deny)
         {
-            Assert.Equal(0.5f, HapticScale.Felt(p.Amplitude, 1f, HapticScale.Cue), 2);
+            Assert.Equal(0.5f, HapticScale.Felt(p.Amplitude, 1f), 3);
             Assert.Equal(0.03f, p.Seconds, 3);
         }
         Assert.Equal(new[] { 0f, 0.07f, 0.14f }, Array.ConvertAll(DenyHaptics.Deny, p => p.At));
     }
 
     [Fact]
-    public void Alert_IsTheStrongestCueFeel()
+    public void Alert_IsTheStrongestCueFeel_AndAboveEveryUiTick()
     {
         float deny = DenyHaptics.Deny[0].Amplitude;
+        Assert.True(new RampTrain().TryTick(0f, 1f, out var rampTop));
         Assert.True(deny >= CueHaptics.EndStop.Amplitude);
         Assert.True(deny >= CueHaptics.Contact.Amplitude);
-        Assert.True(deny >= ProgressRamp.Amplitude(1f));
-        Assert.True(DangerPulse.Amplitude(1f) >= ProgressRamp.Amplitude(1f));
+        Assert.True(deny >= HapticVocabulary.Tick.Amplitude);
+        Assert.True(deny >= HapticVocabulary.Thunk().Amplitude);
+        Assert.True(deny >= rampTop.Amplitude);
+        Assert.True(AlarmTrain.Amplitude(1f) >= rampTop.Amplitude);
     }
 
     [Theory]
@@ -231,11 +207,13 @@ public class SteadyRumbleTests
     [Fact]
     public void ProgressTicks_DoNotDuckTheEnvironmentRumble()
     {
-        // A hold's progress ticks come every 0.12 s: with the tail after each, the fire rumble all but stopped.
+        // A hold's progress ticks come every 0.1-0.2 s: with the tail after each, the fire rumble all but stopped.
         var ch = new HapticChannel();
-        Assert.True(ch.Allow(HapticPriority.Cue, 10f, ProgressRamp.Seconds, duckTail: false));
         Assert.True(
-            ch.Allow(HapticPriority.Environment, 10f + ProgressRamp.Seconds + 0.005f, 0.2f)
+            ch.Allow(HapticPriority.Cue, 10f, HapticVocabulary.MinSeconds, duckTail: false)
+        );
+        Assert.True(
+            ch.Allow(HapticPriority.Environment, 10f + HapticVocabulary.MinSeconds + 0.005f, 0.2f)
         );
     }
 

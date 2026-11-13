@@ -215,6 +215,7 @@ public class CueCaptureTests
     [InlineData(CueFeel.EndStop)]
     [InlineData(CueFeel.Danger)]
     [InlineData(CueFeel.StepWarn)]
+    [InlineData(CueFeel.Slip)]
     public void Felt_NeedsThatFeelOnThatHand(CueFeel feel)
     {
         var c = new CueCapture();
@@ -230,6 +231,27 @@ public class CueCaptureTests
         Assert.Contains("not delivered", why);
         c.Feel(true, feel, 0.2f, delivered: false, muted: true, 12f);
         Assert.True(c.Felt(true, feel, 11.5f, out why), why);
+    }
+
+    [Fact]
+    public void Slip_IsItsOwnFeel_NotAContact()
+    {
+        var c = new CueCapture();
+        c.Feel(true, CueFeel.Slip, 0.5f, true, false, 10f);
+        Assert.True(c.Felt(true, CueFeel.Slip, 9f, out _));
+        Assert.False(c.Felt(true, CueFeel.Contact, 9f, out var why));
+        Assert.StartsWith("no ", why);
+        Assert.Equal(CueHand.FeelCount, (int)CueFeel.Slip + 1);
+    }
+
+    [Fact]
+    public void Cancel_IsSoundOnly_ButTheRecordCountsAsFelt()
+    {
+        // Affordance.Cancel sends no pulse: it records amplitude 0, delivered, so the cue reads as emitted.
+        var c = new CueCapture();
+        c.Feel(false, CueFeel.Cancel, 0f, delivered: true, muted: false, 10f);
+        Assert.True(c.Felt(false, CueFeel.Cancel, 9f, out var why), why);
+        Assert.Equal(0f, c.Hand(false).FeelAmplitude[(int)CueFeel.Cancel]);
     }
 
     [Fact]
