@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PeakXR.Core;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
@@ -9,7 +10,8 @@ namespace PeakXR.Sandbox;
 /// held item really are, so a step's end is also shot from the side and the front. It renders on demand into its
 /// own 1280x720 texture and never into the headset: URP adds eye passes only for a camera with no target texture
 /// and <c>allowXRRendering</c> (HeadsetContext.cs:24-35), and EyeCulling's per-eye frustums (EyeCulling.cs:180-214)
-/// only touch XR passes, so a manual render here leaves the eyes alone. Shared as a source file by the observer.
+/// only touch XR passes, so a manual render here leaves the eyes alone. <see cref="Place"/> picks a view that sees the
+/// whole body and names what blocks it when none does. Shared as a source file by the observer.
 /// </summary>
 internal sealed class WitnessCamera
 {
@@ -78,69 +80,187 @@ internal sealed class WitnessCamera
         }
     }
 
+    /// <summary>Terrain, map geometry and Default-layer props: the palm trunk in vr.265/vr.430's side shots stood
+    /// between the camera and the body while the old single centre ray on terrain and map missed it.</summary>
+    static readonly int ViewMask = LayerMask.GetMask("Terrain", "Map", "Default");
+    const float NearDistance = 1.6f;
+    const float CameraClearance = 0.3f;
+    const float ProbeShort = 0.1f;
+    static readonly string[] ProbeNames = { "head", "torso", "hip", "foot_l", "foot_r" };
+    static readonly Vector3[] Probes = new Vector3[5];
+    static readonly Collider[] Overlaps = new Collider[8];
+    static readonly RaycastHit[] Hits = new RaycastHit[8];
+    static readonly List<string> Blockers = new();
+
     /// <summary>
     /// Puts the camera 2.4 m from <paramref name="subject"/> at <paramref name="headingDegrees"/> from
-    /// <paramref name="flatForward"/>, 0.25 m up, looking at the subject. When terrain on <paramref name="mask"/>
-    /// blocks the line, the other 45-degree headings are tried; with none clear it pulls in to the hit, never
-    /// closer than 1.4 m. Adds <c>distance</c>, <c>heading</c> and <c>occluded</c> to <paramref name="meta"/>;
-    /// false when the view is still blocked.
+    /// <paramref name="flatForward"/>, 0.25 m up, looking at its centre. A view is clear when nothing on terrain, map
+    /// or Default lies within 0.3 m of the camera and no ray to the head, torso, hip or feet hits anything before it
+    /// stops 0.1 m short (so the ground under the feet does not count); the subject's own colliders and held item are
+    /// ignored. Each 45-degree heading, the asked one first, is tried at 2.4 m and then 1.6 m; with none clear the
+    /// asked heading pulls in to its centre-line hit, never closer than 1.4 m. Adds <c>distance</c>, <c>heading</c>,
+    /// <c>occluded</c> and, when occluded, <c>blocked</c> (e.g. <c>torso PalmTrunk_03, camera Rock_2</c>) to
+    /// <paramref name="meta"/>; false when the view is still blocked.
     /// </summary>
-    public bool Place(
-        Vector3 subject,
-        Vector3 flatForward,
-        float headingDegrees,
-        int mask,
-        JsonLine meta
-    )
+    public bool Place(Character subject, Vector3 flatForward, float headingDegrees, JsonLine meta)
     {
         flatForward.y = 0f;
         if (flatForward.sqrMagnitude < 1e-6f)
             flatForward = Vector3.forward;
         flatForward.Normalize();
+        var centre = subject.Center;
+        FillProbes(subject, centre);
         float used = headingDegrees;
         float distance = Distance;
         bool occluded = true;
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 16 && occluded; i++)
         {
-            // 0, +45, -45, +90, -90, ...: the asked heading first, then the nearest others.
-            int k = (i + 1) / 2;
-            float h = headingDegrees + (i % 2 == 1 ? 45f * k : -45f * k);
-            if (!Blocked(subject, At(subject, flatForward, h, Distance), mask, out _))
+            // 0, +45, -45, +90, -90, ...: the asked heading first, then the nearest others; each far, then near.
+            int k = (i / 2 + 1) / 2;
+            float h = headingDegrees + ((i / 2) % 2 == 1 ? 45f * k : -45f * k);
+            float d = i % 2 == 0 ? Distance : NearDistance;
+            if (Clear(subject, At(centre, flatForward, h, d), null))
             {
                 used = h;
+                distance = d;
                 occluded = false;
-                break;
             }
         }
+        var pos = At(centre, flatForward, used, distance);
         if (occluded)
         {
-            var far = At(subject, flatForward, headingDegrees, Distance);
-            Blocked(subject, far, mask, out var hit);
-            float t = hit.distance / Vector3.Distance(subject, far);
-            distance = Mathf.Max(Floor, t * Distance - PullMargin);
-            occluded = Blocked(
-                subject,
-                At(subject, flatForward, headingDegrees, distance),
-                mask,
-                out _
+            var far = At(centre, flatForward, headingDegrees, Distance);
+            float hit = NearestHit(subject, centre, far - centre, Vector3.Distance(centre, far));
+            distance = Mathf.Max(
+                Floor,
+                hit / Vector3.Distance(centre, far) * Distance - PullMargin
             );
+            pos = At(centre, flatForward, headingDegrees, distance);
+            Blockers.Clear();
+            occluded = !Clear(subject, pos, Blockers);
         }
-        var pos = At(subject, flatForward, used, distance);
         Camera.transform.SetPositionAndRotation(
             pos,
-            Quaternion.LookRotation(subject + Vector3.up * AimLift - pos, Vector3.up)
+            Quaternion.LookRotation(centre + Vector3.up * AimLift - pos, Vector3.up)
         );
         meta.Num("distance", distance)
             .Num("heading", Mathf.DeltaAngle(0f, used))
             .Bool("occluded", occluded);
+        if (occluded)
+            meta.Str("blocked", string.Join(", ", Blockers));
         return !occluded;
     }
 
     static Vector3 At(Vector3 subject, Vector3 flatForward, float heading, float distance) =>
         subject + Quaternion.Euler(0f, heading, 0f) * flatForward * distance + Vector3.up * Lift;
 
-    static bool Blocked(Vector3 from, Vector3 to, int mask, out RaycastHit hit) =>
-        Physics.Linecast(from, to, out hit, mask, QueryTriggerInteraction.Ignore);
+    /// <summary>The head, torso, hip and feet; a missing part stands in as the torso.</summary>
+    static void FillProbes(Character subject, Vector3 centre)
+    {
+        Probes[0] = subject.Head;
+        Probes[1] = centre;
+        var ragdoll = subject.refs != null ? subject.refs.ragdoll : null;
+        var parts = ragdoll != null ? ragdoll.partDict : null;
+        Probes[2] = Part(parts, BodypartType.Hip, centre);
+        Probes[3] = Part(parts, BodypartType.Foot_L, centre);
+        Probes[4] = Part(parts, BodypartType.Foot_R, centre);
+    }
+
+    static Vector3 Part(
+        Dictionary<BodypartType, Bodypart> parts,
+        BodypartType type,
+        Vector3 fallback
+    ) =>
+        parts != null && parts.TryGetValue(type, out var part) && part != null
+            ? part.transform.position
+            : fallback;
+
+    /// <summary>Whether a camera at <paramref name="pos"/> sees every probe point. With <paramref name="names"/> it
+    /// collects every blocker by name; without, it stops at the first and allocates nothing.</summary>
+    static bool Clear(Character subject, Vector3 pos, List<string> names)
+    {
+        bool clear = true;
+        int n = Physics.OverlapSphereNonAlloc(
+            pos,
+            CameraClearance,
+            Overlaps,
+            ViewMask,
+            QueryTriggerInteraction.Ignore
+        );
+        for (int i = 0; i < n; i++)
+            if (Counts(subject, Overlaps[i]))
+            {
+                if (names == null)
+                    return false;
+                names.Add("camera " + Overlaps[i].name);
+                clear = false;
+                break;
+            }
+        for (int p = 0; p < Probes.Length; p++)
+        {
+            var d = Probes[p] - pos;
+            float len = Mathf.Max(0f, d.magnitude - ProbeShort);
+            if (len <= 0f)
+                continue;
+            int hit = Nearest(
+                subject,
+                Physics.RaycastNonAlloc(
+                    pos,
+                    d.normalized,
+                    Hits,
+                    len,
+                    ViewMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            );
+            if (hit < 0)
+                continue;
+            if (names == null)
+                return false;
+            names.Add(ProbeNames[p] + " " + Hits[hit].collider.name);
+            clear = false;
+        }
+        return clear;
+    }
+
+    /// <summary>Distance to the first hit that counts along <paramref name="dir"/>, or <paramref name="length"/> with none.</summary>
+    static float NearestHit(Character subject, Vector3 from, Vector3 dir, float length)
+    {
+        int hit = Nearest(
+            subject,
+            Physics.RaycastNonAlloc(
+                from,
+                dir.normalized,
+                Hits,
+                length,
+                ViewMask,
+                QueryTriggerInteraction.Ignore
+            )
+        );
+        return hit >= 0 ? Hits[hit].distance : length;
+    }
+
+    /// <summary>The index of the nearest of <paramref name="n"/> <see cref="Hits"/> that counts, or -1.</summary>
+    static int Nearest(Character subject, int n)
+    {
+        int best = -1;
+        for (int i = 0; i < n; i++)
+            if (
+                (best < 0 || Hits[i].distance < Hits[best].distance)
+                && Counts(subject, Hits[i].collider)
+            )
+                best = i;
+        return best;
+    }
+
+    /// <summary>Whether <paramref name="c"/> blocks the view: not the subject's own body or held item.</summary>
+    static bool Counts(Character subject, Collider c)
+    {
+        if (c == null || c.transform.IsChildOf(subject.transform))
+            return false;
+        var item = c.GetComponentInParent<Item>();
+        return item == null || item != subject.data.currentItem;
+    }
 
     /// <summary>Renders now and hands the image to <paramref name="writer"/> as <paramref name="file"/>; returns the
     /// capture's error, or null.</summary>

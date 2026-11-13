@@ -141,6 +141,11 @@ internal sealed partial class SelfTestRunner
                             $"over a gap the beam runs {beam:0.00} m to the panel {panel:0.00} m away"
                         )
                     );
+                // While the hands are still scripted on the gap: the end shot comes after EndHands.
+                yield return ShotAt(
+                    "vr-137-beam",
+                    Vector3.Lerp(aim.position, LaserPointer.BeamEnd, 0.3f)
+                );
             }
         }
         finally

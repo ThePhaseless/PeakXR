@@ -87,11 +87,18 @@ internal sealed partial class SelfTestRunner
     /// <summary>Headings (degrees off the view) <see cref="SpawnFarPack"/> tries: all well off the near pack, ahead.</summary>
     static readonly float[] PointFarYaws = { 35f, -35f, 60f, -60f, 90f, -90f, 120f, -120f };
 
+    /// <summary>Colliders <see cref="SpawnFarPack"/>'s obstacle box found; the first names the blocker.</summary>
+    static readonly Collider[] farPackHits = new Collider[4];
+
     /// <summary>
-    /// A pack <see cref="PointFar"/> out, on a Map-layer shelf level with the feet, under no rock and in plain view of the
-    /// eye, past <see cref="PackDrop.PointReach"/> and inside <see cref="PackDrop.PointSearch"/> once it has settled;
-    /// <see cref="spawnedPack"/>. On the ground it rolled or lay low: an aim on it 52 degrees down had the near pack in
-    /// its hold angle and the far one past the search (#144). The shelf goes when the step's <see cref="Restoring"/> runs.
+    /// A pack <see cref="PointFar"/> out, on a Map-layer shelf at the higher of the feet and the ground at the spot,
+    /// under no obstacle and in plain view of the head and the eye, past <see cref="PackDrop.PointReach"/> and inside
+    /// <see cref="PackDrop.PointSearch"/> once it has settled; <see cref="spawnedPack"/>. Where the ground falls away
+    /// the shelf holds it level with the feet: on low ground it rolled or lay low, and an aim on it 52 degrees down had
+    /// the near pack in its hold angle and the far one past the search (#144). Where sand rises it sits on the sand, and
+    /// obstacles are tested 0.2-1.0 m above that height: vr.430/432 rejected open beach whose sand rose into a box
+    /// tested from the feet. Each rejected heading names its cause (no ground, ground too high, the collider at the
+    /// spot, or what the head's or eye's line of sight hits). The shelf goes when the step's <see cref="Restoring"/> runs.
     /// </summary>
     IEnumerator SpawnFarPack()
     {
@@ -104,31 +111,67 @@ internal sealed partial class SelfTestRunner
         {
             var ahead =
                 head.position + Quaternion.Euler(0f, yaw, 0f) * Flat(head.forward) * PointFar;
-            var on = new Vector3(ahead.x, feet, ahead.z);
-            var top = on + Vector3.up * PackStash.PackTopRise;
             if (
-                Physics.CheckBox(
-                    on + Vector3.up * 0.5f,
-                    new Vector3(0.3f, 0.45f, 0.3f),
-                    Quaternion.identity,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
-                || Physics.Linecast(
-                    c.Head,
-                    top,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
-                )
-                || Physics.Linecast(
-                    head.position,
-                    top,
+                !Physics.Raycast(
+                    new Vector3(ahead.x, feet + 2f, ahead.z),
+                    Vector3.down,
+                    out var g,
+                    4f,
                     HelperFunctions.terrainMapMask,
                     QueryTriggerInteraction.Ignore
                 )
             )
             {
-                tried += F($"{yaw:0} deg: rock; ");
+                tried += F($"{yaw:0} deg: no ground; ");
+                continue;
+            }
+            float dy = g.point.y - feet;
+            if (dy > 0.6f)
+            {
+                tried += F($"{yaw:0} deg: ground {dy:+0.00} m over the floor; ");
+                continue;
+            }
+            var on = new Vector3(ahead.x, Mathf.Max(feet, g.point.y), ahead.z);
+            var top = on + Vector3.up * PackStash.PackTopRise;
+            // 0.2-1.0 m above the spot: sand rising under the pack's footprint is not an obstacle.
+            if (
+                Physics.OverlapBoxNonAlloc(
+                    on + Vector3.up * 0.6f,
+                    new Vector3(0.3f, 0.4f, 0.3f),
+                    farPackHits,
+                    Quaternion.identity,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                ) > 0
+            )
+            {
+                tried += F($"{yaw:0} deg: {farPackHits[0].name} at the spot; ");
+                continue;
+            }
+            if (
+                Physics.Linecast(
+                    c.Head,
+                    top,
+                    out var los,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            )
+            {
+                tried += F($"{yaw:0} deg: line of sight from head hits {los.collider.name}; ");
+                continue;
+            }
+            if (
+                Physics.Linecast(
+                    head.position,
+                    top,
+                    out los,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            )
+            {
+                tried += F($"{yaw:0} deg: line of sight from eye hits {los.collider.name}; ");
                 continue;
             }
             var shelf = GameObject.CreatePrimitive(PrimitiveType.Cube);

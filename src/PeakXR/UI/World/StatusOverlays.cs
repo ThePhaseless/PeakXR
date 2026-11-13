@@ -1,6 +1,4 @@
-using System;
 using System.Collections.Generic;
-using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.VR;
@@ -28,8 +26,6 @@ internal static class StatusOverlays
     private static readonly Dictionary<Transform, Renderer> optedOut = new();
 
     private static int placedFrame = -1;
-    private static Action<Renderer, bool> allowGpuDriven;
-    private static bool setterResolved;
 
     public static void Place(Transform quad, VRRig rig, StatusOverlayMode mode)
     {
@@ -101,40 +97,14 @@ internal static class StatusOverlays
         var renderer = quad.GetComponent<Renderer>();
         optedOut[quad] = renderer;
         if (renderer != null)
-            AllowGpuDriven()?.Invoke(renderer, false);
+            ResidentDrawer.Allow(renderer, false);
     }
 
     private static void OptBackIn()
     {
-        var set = AllowGpuDriven();
-        if (set != null)
-            foreach (var renderer in optedOut.Values)
-                if (renderer != null)
-                    set(renderer, true);
+        foreach (var renderer in optedOut.Values)
+            if (renderer != null)
+                ResidentDrawer.Allow(renderer, true);
         optedOut.Clear();
-    }
-
-    /// <summary>The internal <c>Renderer.allowGPUDrivenRendering</c> setter, or null with one log line: self-test vr.480's
-    /// P4 then shows whether the quads still hold one pose.</summary>
-    private static Action<Renderer, bool> AllowGpuDriven()
-    {
-        if (setterResolved)
-            return allowGpuDriven;
-        setterResolved = true;
-        try
-        {
-            var setter = AccessTools.PropertySetter(typeof(Renderer), "allowGPUDrivenRendering");
-            if (setter != null)
-                allowGpuDriven = AccessTools.MethodDelegate<Action<Renderer, bool>>(setter);
-        }
-        catch (Exception e)
-        {
-            Plugin.Log.LogWarning($"[ui.world] {e.GetType().Name}: {e.Message}");
-        }
-        if (allowGpuDriven == null)
-            Plugin.Log.LogWarning(
-                "[ui.world] Renderer.allowGPUDrivenRendering is not there to set: head-locked overlays stay in the resident drawer"
-            );
-        return allowGpuDriven;
     }
 }

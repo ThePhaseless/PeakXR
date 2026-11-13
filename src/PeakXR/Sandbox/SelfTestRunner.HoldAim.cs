@@ -29,7 +29,8 @@ internal sealed partial class SelfTestRunner
     /// hand and aimed: with <c>Interaction.AimHoldAlignment</c> on its barrel lies along the hand's aim and its grip
     /// leaves the fist by at most <see cref="MaxGripTilt"/> (<see cref="CheckBarrelOnAim"/>). The AntiZooka then fires:
     /// holding the trigger through its use time spawns its prefab (Action_RaycastSpawnSomething.RunAction,
-    /// Peak/Action_RaycastSpawnSomething.cs:35, from the hand in VR) within 1 m of the barrel's ray.
+    /// Peak/Action_RaycastSpawnSomething.cs:35, from the hand in VR) within 1 m of the barrel's ray. The step needs only
+    /// the spawn position, so the bubble goes at once: left to the hands teardown it engulfed the next steps.
     /// </summary>
     IEnumerator BarrelHoldStep(Item prefab)
     {
@@ -101,14 +102,15 @@ internal sealed partial class SelfTestRunner
         }
         Script(left).Trigger = 0f;
         Script(left).TriggerTouch = false;
-        if (shot != null)
-            spawned.Add(shot);
-        float off =
-            shot != null ? Vector3.Cross(ray, shot.transform.position - origin).magnitude : -1f;
+        bool fired = shot != null;
+        Vector3 at = fired ? shot.transform.position : Vector3.zero;
+        float off = fired ? Vector3.Cross(ray, at - origin).magnitude : -1f;
+        if (fired)
+            DespawnOne(shot);
         string note = F(
-            $"{item.name}: {(shot != null ? $"{spawnName} {off:0.00} m off the barrel's ray" : "nothing spawned")}"
+            $"{item.name}: {(fired ? $"{spawnName} {off:0.00} m off the barrel's ray" : "nothing spawned")}"
         );
-        if (shot == null)
+        if (!fired)
             Fail("the AntiZooka did not fire: " + note);
         else if (off > 1f)
             Fail("the AntiZooka's shot left its barrel's line: " + note);
