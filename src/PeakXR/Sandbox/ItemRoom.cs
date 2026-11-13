@@ -695,7 +695,7 @@ internal sealed class ItemRoom : MonoBehaviour
             var f = table.Footprint;
             var spot = roomOrigin + facing * new Vector3(f.CenterX, 0f, f.MinZ - 0.8f);
             spot.y = tableCenter[t].y + 0.1f;
-            c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, spot, false);
+            SandboxActions.Warp(c, spot);
             return null;
         }
         return $"No item room table matches \"{kind}\".";

@@ -94,6 +94,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     void OnDestroy()
     {
         VR.VRInput.TestOverride = null;
+        Interact.PulseTrace.On = false;
         SandboxActions.Forced = false;
         SelfTestEndGamePatch.Hold = false;
         SelfTestCampfirePatch.Hold = false;
@@ -1125,6 +1126,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             StanceJudges.Begin(id);
         Render.FrameClock.Step.Reset();
         bool god = SandboxActions.GodMode;
+        // Each step names the code behind its first pulses (an unexpected step-start tick, #172).
+        Interact.PulseTrace.On = VRSession.Active;
+        float pulseFrom = Time.unscaledTime;
+        int pulseMark = Interact.PulseTrace.Mark;
         yield return Guard(body, Now + timeout, OnStepFailure);
         // Before the verdict, so a step that timed out or threw still gets its whole-step verdicts and stops the
         // sampler; a skipped step writes none.
@@ -1142,6 +1147,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 stepNote = stepNote == null ? v.Notes : stepNote + "; " + v.Notes;
         }
         LogStepFrames(id);
+        if (
+            Interact.PulseTrace.On
+            && Interact.PulseTrace.Since(pulseMark, pulseFrom) is { Length: > 0 } pulses
+        )
+            Plugin.Log.LogInfo($"[selftest] {id} first pulses: {pulses}");
         yield return Guard(
             CheckAntiVeil(),
             Now + 2f,
@@ -1535,6 +1545,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (finished)
             return;
         finished = true;
+        Interact.PulseTrace.On = false;
         RestoreScriptedInput();
         SelfTestInputPatch.HoldPrimary = false;
         // Hold mode keeps the offline sandbox for live-input tests; SandboxActions drops it once online.

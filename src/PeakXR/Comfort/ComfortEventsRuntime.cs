@@ -31,8 +31,12 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
 
     private static ComfortEventsRuntime instance;
 
+    /// <summary>The runtime exists (self-test). Its object is HideAndDontSave, which FindAnyObjectByType cannot see.</summary>
+    internal static bool Running => instance != null;
+
     private Vector3 sideFrom;
     private float sideUntil = -1f;
+    private float offHandUntil = -1f;
 
     private Vector3 pressureFrom;
     private float pressureAmplitude;
@@ -130,6 +134,16 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
         Raise(e, magnitude);
     }
 
+    /// <summary>As <see cref="Raise"/>, rumbled on the off hand only: an event that is no impact (the beach
+    /// wake-up) is a world rumble, which the haptics vocabulary sends to the off hand.</summary>
+    internal static void RaiseOffHand(ComfortEvent e, float magnitude)
+    {
+        if (instance == null || !VRSession.Active)
+            return;
+        instance.offHandUntil = Time.unscaledTime + SideSeconds;
+        Raise(e, magnitude);
+    }
+
     /// <summary>
     /// A steady push this frame (wind, a tornado's pull) from <paramref name="towardSource"/> (world), at
     /// <paramref name="amplitude"/> (felt, <see cref="BodyCues.PullAmplitude"/>): a continuous wind rumble
@@ -191,7 +205,7 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
     /// <summary>
     /// A camera shake. It never joins the shared event rumble: <see cref="ShakeRumbleGate"/> plays one RUMBLE burst on
     /// the off hand at the onset of a big shake episode, held off by an Alert pulse on either hand (the climb
-    /// stamina alarm under the out-of-stamina shake, CharacterClimbing.cs:127-130; a refusal). Shakes raised inside a
+    /// stamina alarm under the out-of-stamina shake, CharacterClimbing.cs:133-136; a refusal). Shakes raised inside a
     /// per-frame juice method (<see cref="ComfortEventsPatches.PerFrameShake"/>) are ignored outright, and one that
     /// ui.runflow rumbles itself plays no comfort rumble.
     /// </summary>
@@ -338,7 +352,12 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
             float left = 1f,
                 right = 1f;
             var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
-            if (Time.unscaledTime < sideUntil && head != null)
+            if (Time.unscaledTime < offHandUntil)
+            {
+                left = VRInput.OffHandLeft ? 1f : 0f;
+                right = 1f - left;
+            }
+            else if (Time.unscaledTime < sideUntil && head != null)
             {
                 var r = head.right;
                 BodyCues.SideGains(
@@ -351,11 +370,15 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
             float felt = ComfortPulses.Felt * pulses.HapticAmplitude;
             var leftPulse = HapticVocabulary.Rumble(felt * left, seconds);
             var rightPulse = HapticVocabulary.Rumble(felt * right, seconds);
-            LastLeftAmplitude = leftPulse.Amplitude;
-            LastRightAmplitude = rightPulse.Amplitude;
+            // Rumble clamps up to its Floor, so a 0 gain (the off-hand route) must skip the send, not rely on a 0
+            // amplitude. SideGains never returns 0, so side-weighted and both-hands rumbles send as before.
+            LastLeftAmplitude = left > 0f ? leftPulse.Amplitude : 0f;
+            LastRightAmplitude = right > 0f ? rightPulse.Amplitude : 0f;
             LastAt = Time.unscaledTime;
-            Haptics.Play(true, leftPulse);
-            Haptics.Play(false, rightPulse);
+            if (left > 0f)
+                Haptics.Play(true, leftPulse);
+            if (right > 0f)
+                Haptics.Play(false, rightPulse);
         }
     }
 
@@ -404,7 +427,7 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
 
         // A launched body often tumbles too (cannon, mushroom); the chase view stays through it. Climbing ends
         // a flight; spectating hands the view to rig.camera. A warp halts the body's velocity (HaltBodyVelocity,
-        // A/Character.cs:1908-1960, warping set :1868-1963), which must not read as a launch. The own rescue-hook
+        // A/Character.cs:1958-2010, warping set :1918-2013), which must not read as a launch. The own rescue-hook
         // pull's lift (RescueHook.cs:174-194) is an aimed move, not a launch: the chase view kept the hands off the
         // wall it pulls to until the body landed (the body-speed vignette still rings it).
         bool over =

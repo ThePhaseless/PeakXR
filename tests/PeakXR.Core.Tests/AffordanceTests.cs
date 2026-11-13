@@ -205,6 +205,51 @@ public class AffordanceTests
     }
 
     [Fact]
+    public void Player_PlaysOneStepPerFrame()
+    {
+        // A slow frame (0.15 s) has two steps due; they must not merge into one impulse.
+        var player = new HapticPatternPlayer();
+        player.Start(DenyHaptics.Deny, 0f);
+        Assert.True(player.TryNext(0.15f, out _));
+        Assert.False(player.TryNext(0.15f, out _));
+        Assert.True(player.TryNext(0.23f, out _));
+        // Step 2 keeps its gap from step 1's actual time, not its original slot.
+        Assert.False(player.TryNext(0.29f, out _));
+        Assert.True(player.TryNext(0.30f, out _));
+        Assert.False(player.Playing);
+    }
+
+    [Fact]
+    public void Player_KeepsGapsWhenLate()
+    {
+        var player = new HapticPatternPlayer();
+        player.Start(DenyHaptics.Deny, 0f);
+        var times = new System.Collections.Generic.List<float>();
+        foreach (var t in new[] { 0f, 0.15f, 0.30f, 0.45f })
+        {
+            while (player.TryNext(t, out _))
+                times.Add(t);
+        }
+        Assert.Equal(3, times.Count);
+        for (int i = 1; i < times.Count; i++)
+            Assert.True(times[i] - times[i - 1] >= 0.07f, "each step is felt apart");
+        Assert.False(player.Playing);
+    }
+
+    [Fact]
+    public void Player_RemainingCoversShiftedSchedule()
+    {
+        var player = new HapticPatternPlayer();
+        player.Start(DenyHaptics.Deny, 0f);
+        Assert.True(player.TryNext(0f, out _));
+        Assert.True(player.TryNext(0.15f, out _));
+        // Step 1 played 0.08 s late, so the last pulse (0.14 + 0.03) moves back by 0.08.
+        Assert.Equal(0.08f + 0.14f + 0.03f - 0.15f, player.Remaining(0.15f), 1e-4f);
+        Assert.True(player.TryNext(0.30f, out _));
+        Assert.Equal(0f, player.Remaining(0.30f));
+    }
+
+    [Fact]
     public void Fade_RisesHoldsFallsWithoutFlashing()
     {
         Assert.Equal(0f, DenyFade.Alpha(-0.1f, 0f));

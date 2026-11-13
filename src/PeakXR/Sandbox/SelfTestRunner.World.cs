@@ -1206,12 +1206,7 @@ internal sealed partial class SelfTestRunner
             ledge.SetActive(true);
             Physics.SyncTransforms();
             warpedForProp = true;
-            c.photonView.RPC(
-                "WarpPlayerRPC",
-                Photon.Pun.RpcTarget.All,
-                CentreOver(c, feet + Vector3.up * 0.1f),
-                false
-            );
+            SandboxActions.Warp(c, CentreOver(c, feet + Vector3.up * 0.1f));
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1f);
@@ -1546,7 +1541,7 @@ internal sealed partial class SelfTestRunner
                 break;
             }
             warpedForProp = true;
-            c.photonView.RPC("WarpPlayerRPC", Photon.Pun.RpcTarget.All, CentreOver(c, to), false);
+            SandboxActions.Warp(c, CentreOver(c, to));
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1f);
@@ -1700,7 +1695,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             warpedForProp = true;
-            c.photonView.RPC("WarpPlayerRPC", Photon.Pun.RpcTarget.All, CentreOver(c, to), false);
+            SandboxActions.Warp(c, CentreOver(c, to));
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1f);
@@ -3401,12 +3396,7 @@ internal sealed partial class SelfTestRunner
             if (Terrain(new Vector3(stand.x, top, stand.z), Vector3.down, 8f, out var ground))
                 stand = ground.point + Vector3.up * 0.1f;
             warpedForProp = true;
-            c.photonView.RPC(
-                "WarpPlayerRPC",
-                Photon.Pun.RpcTarget.All,
-                CentreOver(c, stand),
-                false
-            );
+            SandboxActions.Warp(c, CentreOver(c, stand));
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1.5f);

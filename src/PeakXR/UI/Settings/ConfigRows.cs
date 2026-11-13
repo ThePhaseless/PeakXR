@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using BepInEx.Configuration;
+using HarmonyLib;
 using PeakXR.Core;
 using Unity.Mathematics;
 using UnityEngine;
 using Zorro.Core;
 using Zorro.Settings;
 using Zorro.Settings.DebugUI;
+using SliderCellUI = Zorro.Settings.UI.FloatSettingUI; // Zorro.Settings.DebugUI (imported above) has its own FloatSettingUI.
 
 namespace PeakXR.UI.Settings;
 
@@ -197,6 +200,33 @@ internal sealed class SliderRow : FloatSetting, IExposedSetting, IConfigRow
     }
 
     public ConfigEntryBase Entry => entry;
+}
+
+/// <summary>
+/// Since 3.1.0 the game's slider cell writes its text through FloatSettingUI.GetFormattedString
+/// (Zorro.Settings.UI, FloatSettingUI.cs:78-89, private; called at :25, :47, :55, :65, :74) instead of
+/// FloatSetting.Expose, rounding every value to a whole number. A PeakXR row keeps its own format. Absent before
+/// 3.1.0, where Expose still runs: Prepare skips it so ui.settings still installs there.
+/// </summary>
+[HarmonyPatch]
+internal static class SliderTextPatch
+{
+    /// <summary>The patched method, or null on a game without it (read by UISettingsFeature's install log).</summary>
+    internal static MethodBase Target;
+
+    private static bool Prepare()
+    {
+        Target = AccessTools.Method(typeof(SliderCellUI), "GetFormattedString", [typeof(float)]);
+        return Target != null;
+    }
+
+    private static MethodBase TargetMethod() => Target;
+
+    private static void Postfix(float value, Setting ____listeningSetting, ref string __result)
+    {
+        if (____listeningSetting is SliderRow row)
+            __result = row.Expose(value);
+    }
 }
 
 /// <summary>Anything else the config can parse from text: the game's text field cell.</summary>

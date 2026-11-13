@@ -1160,7 +1160,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Warps onto the ground <paramref name="distance"/> from <paramref name="target"/>, on the side the
-    /// player came from, and turns the rig to face it (<c>Character.WarpPlayerRPC</c>, Character.cs:1824).</summary>
+    /// player came from, and turns the rig to face it (<c>Character.WarpPlayerRPC</c>, Character.cs:1867).</summary>
     IEnumerator WarpFacing(Vector3 target, float distance)
     {
         var c = Character.localCharacter;
@@ -1191,7 +1191,7 @@ internal sealed partial class SelfTestRunner
         warpedForProp = true;
         // The warp moves the body's centre, not its feet: a centre at the feet sinks and pops up off the spot (run 10,
         // vr.82b: onto a ledge 1 m over the case beside it).
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, CentreOver(c, stand), false);
+        SandboxActions.Warp(c, CentreOver(c, stand));
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         yield return Wait(1.5f);
@@ -3310,7 +3310,7 @@ internal sealed partial class SelfTestRunner
         float before = afflictions.GetCurrentStatus(STATUS.Hunger);
         float consumedBefore = c.data.lastConsumedItem;
         int usesBefore = UsesLeft(item);
-        bool comfort = FindAnyObjectByType<PeakXR.Comfort.ComfortEventsRuntime>() != null;
+        bool comfort = PeakXR.Comfort.ComfortEventsRuntime.Running;
         int ignoredBefore = PeakXR.Comfort.ComfortEventsRuntime.ShakesIgnored;
         int rumblesBefore = PeakXR.Comfort.ComfortEventsRuntime.ShakeRumbles;
         float progress = 0f;

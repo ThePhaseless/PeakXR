@@ -459,6 +459,7 @@ public sealed class HapticPatternPlayer
     private HapticPulse[] pattern;
     private int next;
     private float start;
+    private float lastAt = float.NegativeInfinity;
 
     public bool Playing => pattern != null && next < pattern.Length;
 
@@ -469,16 +470,29 @@ public sealed class HapticPatternPlayer
         pattern = pulses;
         next = first;
         start = now;
+        lastAt = float.NegativeInfinity;
     }
 
-    /// <summary>The next pulse that is due by <paramref name="now"/>, once each.</summary>
+    /// <summary>The next pulse that is due by <paramref name="now"/>, once each and at most one per frame, so a slow
+    /// frame never merges two steps into one impulse. A late step pushes the rest back to keep their gaps.</summary>
     public bool TryNext(float now, out HapticPulse pulse)
     {
         pulse = default;
-        if (!Playing || now - start < pattern[next].At)
+        if (!Playing || now <= lastAt || now - start < pattern[next].At)
             return false;
+        start = System.MathF.Max(start, now - pattern[next].At);
+        lastAt = now;
         pulse = pattern[next++];
         return true;
+    }
+
+    /// <summary>How long the hand must stay held for the rest of the pattern; grows when steps play late.</summary>
+    public float Remaining(float now)
+    {
+        if (!Playing)
+            return 0f;
+        var last = pattern[pattern.Length - 1];
+        return System.MathF.Max(0f, start + last.At + last.Seconds - now);
     }
 }
 

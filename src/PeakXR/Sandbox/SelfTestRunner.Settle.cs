@@ -64,8 +64,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Releases grips, triggers, sticks and the scripted use; ends any wall, rope, vine or piton climb; warps back
-    /// to the segment's home spot when the body strayed from it (the game's <c>WarpPlayerRPC</c>, Character.cs:1824,
-    /// whose <c>WarpPlayer</c> also stops climbing, :1853); then waits until the body is grounded
+    /// to the segment's home spot when the body strayed from it (the game's <c>WarpPlayerRPC</c>, Character.cs:1867,
+    /// whose <c>WarpPlayer</c> also stops climbing, :1903); then waits until the body is grounded
     /// (<c>CharacterData.isGrounded</c>, CharacterData.cs:59), not sprinting (:88) and still (<see cref="StillTick"/>)
     /// for <see cref="StillWindow.Required"/>, and recentres the rig. Without a home spot yet,
     /// the spot the body settles on becomes it when flat and open; otherwise the segment's base camp spawn
@@ -482,12 +482,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>The game's warp (as its own segment jump sends it, MapHandler.cs:1094), then its end.</summary>
     static IEnumerator SettleWarp(Character c, Vector3 to)
     {
-        c.photonView.RPC(
-            "WarpPlayerRPC",
-            RpcTarget.All,
-            CentreOver(c, to + Vector3.up * 0.1f),
-            false
-        );
+        SandboxActions.Warp(c, CentreOver(c, to + Vector3.up * 0.1f));
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
     }

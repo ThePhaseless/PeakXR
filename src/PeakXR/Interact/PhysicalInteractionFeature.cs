@@ -41,6 +41,7 @@ public sealed class PhysicalInteractionFeature : Feature
         Patch(typeof(InteractPatches.KeepHeldOnPocket));
         Patch(typeof(InteractPatches.SkipEquip));
         Patch(typeof(InteractPatches.PickupDenied));
+        Patch(typeof(InteractPatches.ClimbHold));
         Patch(typeof(PutAwayGuard.EquipSlot));
         Patch(typeof(PutAwayGuard.EquipSlotRpc));
         Climb.ClimbHands.AnchorTimer = GameMember.Field<BreakableRopeAnchor, float>(

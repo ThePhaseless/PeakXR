@@ -10,6 +10,13 @@ namespace PeakXR.Locomotion;
 internal static class LocomotionPatches
 {
     /// <summary>
+    /// CharacterMovement.sprintToggleEnabled (CharacterMovement.cs:112, private): the game's sprint latch, flipped on
+    /// the ground at :259-262 and cleared when not sprinting at :270, :278 (same lines in 3.0.1). Since 3.1.0 the game
+    /// flips it only under its own Sprint input Toggle, so <see cref="LocomotionInput"/> flips it for SprintMode Toggle.
+    /// </summary>
+    internal static AccessTools.FieldRef<CharacterMovement, bool> SprintToggleEnabled;
+
+    /// <summary>
     /// CharacterInput.Sample(bool) (CharacterInput.cs:212, internal): the game's once-per-frame input sampling,
     /// called from CharacterMovement.Update (CharacterMovement.cs:198) before CameraLook, TryToJump,
     /// SetMovementState and CalculateWorldMovementDir read the fields in the same frame. Normal priority, so it
@@ -39,7 +46,7 @@ internal static class LocomotionPatches
     }
 
     /// <summary>
-    /// Character.AddForce(Vector3, float, float) (Character.cs:1396, internal): the game's whole-body push, used by
+    /// Character.AddForce(Vector3, float, float) (Character.cs:1439, internal): the game's whole-body push, used by
     /// AOE blasts, waterfalls, tornadoes, move zones, launches, knockback collisions, Bing Bong and lava
     /// (AOE.cs:172, WaterfallPusher.cs:32, Tornado.cs:301, PlayerMoveZone.cs:44, CollisionModifier.cs:79). Marks an
     /// outside force on the local body, which the stance walk never walks back. A force of no size moves nothing.
@@ -68,7 +75,7 @@ internal static class LocomotionPatches
     }
 
     /// <summary>
-    /// Character.RPCA_AddForceAtPosition(Vector3, Vector3, float) (Character.cs:458, [PunRPC]): impulses from wind
+    /// Character.RPCA_AddForceAtPosition(Vector3, Vector3, float) (Character.cs:460, [PunRPC]): impulses from wind
     /// (WindChillZone.cs:250), mobs, bonks, arrows, axes and rollers (Beetle.cs:27, ArrowShooter.cs:128,
     /// SwingingAxe.cs:161). Marks an outside force on the local body, as <see cref="Push"/>. A storm sends this every
     /// physics step in bounds, with zero force in shelter (WindChillZone.cs:175, :240-250): that is no force (#140).
