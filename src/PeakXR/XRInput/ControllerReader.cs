@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.VR;
@@ -13,7 +14,7 @@ namespace PeakXR.XRInput;
 /// <see cref="ControllerMap"/>. Here: velocity from the position change when missing, tracking from device
 /// validity, and per-finger curls from a curl usage on the controller or from hand-tracking joints.
 /// </summary>
-internal sealed class ControllerReader
+internal sealed class ControllerReader : XRInputSampler.DeviceReader
 {
     // Summed joint bend that counts as a closed finger: thumb has a shorter range than the others.
     private const float ThumbFullCurl = 120f;
@@ -42,10 +43,17 @@ internal sealed class ControllerReader
         FingerCurls.Count
     ];
 
+    /// <summary>The hand-tracking device is read apart from the controller (#165): one that throws leaves the
+    /// controller read, and its curls off while it fails, logged once per run of failures.</summary>
+    private readonly RetryBackoff handBackoff = new();
+
     private InputDevice device;
-    private InputDevice handDevice;
+
+    /// <summary>The same side's hand-tracking device as <see cref="Acquire"/> last found it, and the one whose usages
+    /// <see cref="ReadHand"/> looked up.</summary>
+    private InputDevice handFound,
+        handDevice;
     private bool anyFingerUsage;
-    private bool haptics;
     private ControllerLayout layout;
     private Vector3 lastPosition;
     private bool hadPosition;
@@ -71,11 +79,12 @@ internal sealed class ControllerReader
         pad;
     private XRInputSampler.Usage<Vector3> position,
         velocity,
-        angularVelocity,
         aimPosition;
     private XRInputSampler.Usage<Quaternion> rotation,
         aimRotation;
     private XRInputSampler.Usage<UnityEngine.XR.Hand> handData;
+
+    public override string Role => left ? "left controller" : "right controller";
 
     /// <summary>The controller's device name (it carries the interaction profile), for bug reports.</summary>
     public string Name => device.isValid ? device.name : "none";
@@ -86,7 +95,7 @@ internal sealed class ControllerReader
         side = left ? InputDeviceCharacteristics.Left : InputDeviceCharacteristics.Right;
     }
 
-    public void Acquire(List<InputDevice> found)
+    public override void Acquire(List<InputDevice> found)
     {
         var d = XRInputSampler.Pick(
             found,
@@ -96,28 +105,15 @@ internal sealed class ControllerReader
         );
         if (d != device || !d.isValid)
         {
-            device = d;
+            // Cleared first and set once resolved: a lookup that threw leaves no device, so the retry resolves again.
+            device = default;
             hadPosition = false;
             if (d.isValid)
                 Resolve(d);
+            device = d;
         }
-
-        var h = XRInputSampler.Pick(found, InputDeviceCharacteristics.HandTracking | side);
-        if (h != handDevice)
-        {
-            handDevice = h;
-            handData = default;
-            if (h.isValid)
-            {
-                var names = XRInputSampler.UsageNames(h, scratch);
-                XRInputSampler.LogDevice(
-                    left ? "left hand tracking" : "right hand tracking",
-                    h,
-                    names
-                );
-                handData = XRInputSampler.Usage<UnityEngine.XR.Hand>.Find(names, "HandData");
-            }
-        }
+        // Its usages are looked up under the hand tracking's own guard (ReadHand).
+        handFound = XRInputSampler.Pick(found, InputDeviceCharacteristics.HandTracking | side);
     }
 
     private void Resolve(InputDevice d)
@@ -142,7 +138,6 @@ internal sealed class ControllerReader
         position = XRInputSampler.Usage<Vector3>.Find(n, "DevicePosition");
         rotation = XRInputSampler.Usage<Quaternion>.Find(n, "DeviceRotation");
         velocity = XRInputSampler.Usage<Vector3>.Find(n, "DeviceVelocity");
-        angularVelocity = XRInputSampler.Usage<Vector3>.Find(n, "DeviceAngularVelocity");
         isTracked = XRInputSampler.Usage<bool>.Find(n, "IsTracked");
         aimPosition = XRInputSampler.Usage<Vector3>.Find(n, "PointerPosition");
         aimRotation = XRInputSampler.Usage<Quaternion>.Find(n, "PointerRotation");
@@ -165,12 +160,11 @@ internal sealed class ControllerReader
                 anyFingerUsage = true;
             }
         }
-
-        haptics = d.TryGetHapticCapabilities(out var caps) && caps.supportsImpulse;
     }
 
-    public void Read(ref HandState s, float dt)
+    public override void Read(float dt)
     {
+        ref var s = ref VRInput.Hand(left);
         s = default;
         if (!device.isValid)
         {
@@ -178,7 +172,6 @@ internal sealed class ControllerReader
             return;
         }
 
-        s.Haptics = haptics;
         s.Tracked = !isTracked.Has || Bool(isTracked);
         if (position.Has && device.TryGetFeatureValue(position.Value, out Vector3 p))
             s.Position = p;
@@ -217,8 +210,6 @@ internal sealed class ControllerReader
             s.Velocity = v;
         else if (hadPosition && dt > 0f)
             s.Velocity = (s.Position - lastPosition) / dt;
-        if (angularVelocity.Has && device.TryGetFeatureValue(angularVelocity.Value, out Vector3 av))
-            s.AngularVelocity = av;
         hadPosition = s.Tracked;
         lastPosition = s.Position;
 
@@ -269,6 +260,19 @@ internal sealed class ControllerReader
         s.SkeletalCurls = ReadCurls() ? curls : null;
     }
 
+    public override void Stop()
+    {
+        base.Stop();
+        handBackoff.Reset();
+    }
+
+    public override void Blank()
+    {
+        VRInput.Hand(left) = default;
+        // The first read back must not take the gap for one frame's move (the velocity fallback above).
+        hadPosition = false;
+    }
+
     private bool ReadCurls()
     {
         bool any = false;
@@ -287,28 +291,72 @@ internal sealed class ControllerReader
                 }
             }
         }
-        if (
-            !any
-            && handData.Has
-            && handDevice.isValid
-            && handDevice.TryGetFeatureValue(handData.Value, out UnityEngine.XR.Hand hand)
-        )
+        return any || HandCurls();
+    }
+
+    /// <summary>Curls from the hand-tracking joints when the controller gives none, under the hand tracking's own
+    /// back-off (<see cref="handBackoff"/>): none while it fails, and the controller read either way.</summary>
+    private bool HandCurls()
+    {
+        float now = Time.unscaledTime;
+        if (!handBackoff.Due(now))
+            return false;
+        try
         {
-            for (int i = 0; i < curls.Length; i++)
+            bool any = ReadHand();
+            handBackoff.Succeed(now);
+            return any;
+        }
+        catch (Exception e)
+        {
+            if (handBackoff.Fail(now) == BackoffLog.First)
+                Plugin.Log.LogWarning(
+                    $"[xr.input] the {(left ? "left" : "right")} hand tracking failed, its finger curls are off while it does: {e}"
+                );
+            return false;
+        }
+    }
+
+    private bool ReadHand()
+    {
+        if (handFound != handDevice)
+        {
+            // Cleared first and set once looked up: a lookup that threw leaves none, so the retry looks again.
+            handDevice = default;
+            handData = default;
+            if (handFound.isValid)
             {
-                curls[i] = float.NaN;
-                bones.Clear();
-                if (!hand.TryGetFingerBones((HandFinger)i, bones))
-                    continue;
-                int count = 0;
-                foreach (var bone in bones)
-                {
-                    if (count < joints.Length && bone.TryGetPosition(out Vector3 jp))
-                        joints[count++] = new NVector3(jp.x, jp.y, jp.z);
-                }
-                curls[i] = JointCurl.Curl(joints, count, i == 0 ? ThumbFullCurl : FingerFullCurl);
-                any |= !float.IsNaN(curls[i]);
+                var names = XRInputSampler.UsageNames(handFound, scratch);
+                XRInputSampler.LogDevice(
+                    left ? "left hand tracking" : "right hand tracking",
+                    handFound,
+                    names
+                );
+                handData = XRInputSampler.Usage<UnityEngine.XR.Hand>.Find(names, "HandData");
             }
+            handDevice = handFound;
+        }
+        if (
+            !handData.Has
+            || !handDevice.isValid
+            || !handDevice.TryGetFeatureValue(handData.Value, out UnityEngine.XR.Hand hand)
+        )
+            return false;
+        bool any = false;
+        for (int i = 0; i < curls.Length; i++)
+        {
+            curls[i] = float.NaN;
+            bones.Clear();
+            if (!hand.TryGetFingerBones((HandFinger)i, bones))
+                continue;
+            int count = 0;
+            foreach (var bone in bones)
+            {
+                if (count < joints.Length && bone.TryGetPosition(out Vector3 jp))
+                    joints[count++] = new NVector3(jp.x, jp.y, jp.z);
+            }
+            curls[i] = JointCurl.Curl(joints, count, i == 0 ? ThumbFullCurl : FingerFullCurl);
+            any |= !float.IsNaN(curls[i]);
         }
         return any;
     }

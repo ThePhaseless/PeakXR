@@ -465,35 +465,20 @@ public readonly struct ShelfSlot
     }
 }
 
-/// <summary>A table of one bucket (<see cref="ShelfLayout.Bucket"/>): its front edge at <see cref="Z"/>, centred on
-/// <see cref="X"/>, <see cref="Rows"/> deep, holding slots <see cref="First"/> to <see cref="First"/> +
-/// <see cref="Count"/> - 1 on <see cref="Footprint"/>.</summary>
+/// <summary>A table of one bucket (<see cref="ShelfLayout.Bucket"/>), holding slots <see cref="First"/> to
+/// <see cref="First"/> + <see cref="Count"/> - 1 on <see cref="Footprint"/>.</summary>
 public readonly struct ShelfTable
 {
     public readonly int Group;
     public readonly ItemZone Zone;
-    public readonly float X;
-    public readonly float Z;
-    public readonly int Rows;
     public readonly int First;
     public readonly int Count;
     public readonly RoomRect Footprint;
 
-    public ShelfTable(
-        int group,
-        float x,
-        float z,
-        int rows,
-        int first,
-        int count,
-        RoomRect footprint
-    )
+    public ShelfTable(int group, int first, int count, RoomRect footprint)
     {
         Group = group;
         Zone = ShelfLayout.ZoneOf(group);
-        X = x;
-        Z = z;
-        Rows = rows;
         First = first;
         Count = count;
         Footprint = footprint;
@@ -864,7 +849,7 @@ public static class ShelfLayout
                 front,
                 front + piece.Depth
             );
-            tables.Add(new ShelfTable(b, piece.X, front, piece.Rows, index, piece.Take, rect));
+            tables.Add(new ShelfTable(b, index, piece.Take, rect));
             // Rows centred on the top front to back, each row centred across it.
             float z = front + (piece.Depth - piece.Rowed) * 0.5f;
             for (int k = piece.First, end = piece.First + piece.Take; k < end; )

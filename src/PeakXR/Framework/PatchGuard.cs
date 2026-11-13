@@ -42,6 +42,22 @@ public static class PatchGuard
         [CallerFilePath] string file = "",
         [CallerLineNumber] int line = 0
     )
+        where TFeature : Feature => Guard<TFeature>(error, file, line);
+
+    /// <summary>As <see cref="Fail{TFeature}"/>, for one catch that guards several callbacks (an event's handlers):
+    /// <paramref name="site"/> names the one that threw, so each is logged and tallied on its own. Never throws.</summary>
+    public static void FailAt<TFeature>(Exception error, string site)
+        where TFeature : Feature => Guard<TFeature>(error, site, -1);
+
+    /// <summary>As <see cref="FailAt{TFeature}"/>, for a callback no feature is known to own that runs in
+    /// <typeparamref name="TFeature"/>'s step (a self-test hook): logged, tallied and raised the same under that
+    /// feature's id, and no feature is marked. Never throws.</summary>
+    public static void LogAt<TFeature>(Exception error, string site)
+        where TFeature : Feature => Guard<TFeature>(error, site, -1, mark: false);
+
+    /// <param name="line">-1 when <paramref name="file"/> is a site's name.</param>
+    /// <param name="mark">False when the error is not <typeparamref name="TFeature"/>'s: it only reports it.</param>
+    private static void Guard<TFeature>(Exception error, string file, int line, bool mark = true)
         where TFeature : Feature
     {
         try
@@ -50,12 +66,12 @@ public static class PatchGuard
             {
                 var feature = FeatureManager.Get<TFeature>();
                 var id = feature?.Id ?? typeof(TFeature).Name;
-                var name = $"{Path.GetFileName(file)}:{line}";
+                var name = line < 0 ? file : $"{Path.GetFileName(file)}:{line}";
                 site = new Site
                 {
                     Name = name,
                     Key = id + "|" + name,
-                    Feature = feature,
+                    Feature = mark ? feature : null,
                     Id = id,
                 };
                 Sites[(file, line)] = site;

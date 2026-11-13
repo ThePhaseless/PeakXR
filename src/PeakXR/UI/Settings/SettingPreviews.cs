@@ -294,9 +294,9 @@ internal sealed class PreviewStage : MonoBehaviour
                 if (now - lastPulse < PulseInterval)
                     break;
                 lastPulse = now;
-                var left =
-                    SettingPreviews.Value(ref wristHand, "UI.HUD", "WristHand", WristSide.Left)
-                    == WristSide.Left;
+                var left = UIWorldSettings.IsLeft(
+                    SettingPreviews.Value(ref wristHand, "UI.HUD", "WristHand", WristSide.OffHand)
+                );
                 UIHaptics.Tick(left, 0.3f, 0.08f);
                 break;
             case PreviewKind.Fade:
@@ -715,9 +715,9 @@ internal sealed class PreviewStage : MonoBehaviour
     /// <summary>Where the wrist HUD sits (same pose as ui.world's wrist box).</summary>
     private void DrawWristOutline(VRRig rig)
     {
-        var left =
-            SettingPreviews.Value(ref wristHand, "UI.HUD", "WristHand", WristSide.Left)
-            == WristSide.Left;
+        var left = UIWorldSettings.IsLeft(
+            SettingPreviews.Value(ref wristHand, "UI.HUD", "WristHand", WristSide.OffHand)
+        );
         var hand = rig.Hand(left);
         if (hand == null)
         {

@@ -67,9 +67,6 @@ internal static class BodyGestures
     /// <summary>The long-crouch rule, so the self-test can shorten its wait.</summary>
     internal static LongCrouchHint LongCrouchRule => LongCrouch;
 
-    /// <summary>Frame of the last recognised hop, so the jump cue knows the press came from the body.</summary>
-    internal static int HopFrame { get; private set; } = -10;
-
     public static void Bind(ConfigFile file)
     {
         const string s = "Locomotion";
@@ -145,6 +142,8 @@ internal static class BodyGestures
 
     /// <param name="active">The game's <c>playerMovementActive</c>; false only keeps the view lift up to date.</param>
     /// <param name="stickForward">Move stick forward value this frame.</param>
+    /// <param name="dt">Real frame time: the gestures time the player's own head and hands (Speedy Mode,
+    /// GameUtils.cs:84). Each resets or waits while input is blocked.</param>
     public static void Apply(
         Character c,
         CharacterInput input,
@@ -170,7 +169,8 @@ internal static class BodyGestures
                 eye,
                 standing
             );
-            UpdateLift(c, rig, dt);
+            // The lift follows the torso, on the game's clock: a pause holds it.
+            UpdateLift(c, rig, Time.deltaTime);
         }
 
         bool walking = active && stickForward > 0.3f && !d.isClimbingAnything && !LocalHold.TwoHand;
@@ -203,10 +203,7 @@ internal static class BodyGestures
         if (swing)
             input.sprintIsPressed = true;
         if (hop)
-        {
             input.jumpWasPressed = true;
-            HopFrame = Time.frameCount;
-        }
     }
 
     /// <summary>Sat down mid-run and forgot: a notice at the wrist says the body is still crouched and how to get

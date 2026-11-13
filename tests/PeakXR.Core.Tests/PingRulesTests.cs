@@ -80,7 +80,7 @@ public class PingRulesTests
         Assert.False(p.Update(false, false, 0f, longPress));
         Assert.True(p.Update(true, false, 0f, longPress));
         // A press without a touch sensor still previews.
-        p.Reset();
+        p = new PingButtonPreview();
         Assert.True(p.Update(false, true, 0.1f, longPress));
     }
 

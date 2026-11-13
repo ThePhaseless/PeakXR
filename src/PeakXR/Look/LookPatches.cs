@@ -97,7 +97,14 @@ internal static class LookPatches
         if (CanTurn())
         {
             var stick = VRInput.Hand(VRInput.LeftHanded).Stick;
-            rig.RotateYaw(Turn.Update(new NVector2(stick.x, stick.y), dt));
+            // Turning is the player's, in real seconds (Speedy Mode, GameUtils.cs:84); capped like deltaTime so a
+            // hitch is no lurch.
+            rig.RotateYaw(
+                Turn.Update(
+                    new NVector2(stick.x, stick.y),
+                    Mathf.Min(Time.unscaledDeltaTime, Time.maximumDeltaTime)
+                )
+            );
         }
         else
         {

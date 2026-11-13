@@ -253,9 +253,6 @@ public class AffordanceVocabularyTests
         Assert.True(late.Amplitude > first.Amplitude);
         Assert.InRange(ProgressRamp.Amplitude(-1f), 0.04f, 0.1f);
         Assert.InRange(ProgressRamp.Amplitude(2f), 0.3f, 0.45f);
-        // A pause longer than a step restarts the ramp at once.
-        p.Reset();
-        Assert.True(p.TryTick(10.01f, 0.5f, out _));
     }
 
     [Fact]

@@ -69,7 +69,8 @@ internal static class ItemGestures
         FireGestures.Tick(c, rig, cfg, dt);
         LidGesture.Tick(cfg);
         RespawnStatue.Tick(c, rig, cfg);
-        HeldGestures.Tick(rig, cfg, dt);
+        // Body, face and bugle contacts are the player's dwells, in real seconds (Speedy Mode, GameUtils.cs:84).
+        HeldGestures.Tick(rig, cfg, Time.unscaledDeltaTime);
         ParasolRunner.Instance.Tick(input, cfg, dt);
         CookWarning();
     }

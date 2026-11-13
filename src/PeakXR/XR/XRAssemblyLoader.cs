@@ -30,8 +30,6 @@ static class XRAssemblyLoader
             "RuntimeDeps"
         );
 
-    public static bool IsLoaded(string name) => loaded.ContainsKey(name);
-
     /// <summary>Loads <paramref name="name"/>.dll once. Returns false (and logs) when the file is missing
     /// or cannot be loaded; never throws.</summary>
     public static bool TryLoad(string name)

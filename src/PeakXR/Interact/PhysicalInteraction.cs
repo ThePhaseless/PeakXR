@@ -42,7 +42,8 @@ internal static class PhysicalInteraction
         /// with a closing fist.</summary>
         public readonly UseTrigger Use = new();
 
-        /// <summary>When the grip last closed (<see cref="UseTrigger.InFist"/>).</summary>
+        /// <summary>When the grip last closed (<see cref="UseTrigger.InFist"/>), <c>Time.unscaledTime</c>: the player's
+        /// clock, as the gesture times it meets (GestureEmotes.TookAt, GripToggle.ClosedAt).</summary>
         public float GripAt = -10f;
 
         /// <summary>The item was already in this hand when its grip last closed: a regrip, not a pickup.</summary>
@@ -56,7 +57,8 @@ internal static class PhysicalInteraction
         public IGripExtension Extension;
 
         /// <summary>When a grip <see cref="GripPressAction.Interact"/> starts pressing the game's interact: later than
-        /// the press for a fist made for a gesture (<see cref="GripIntent.GestureInteractAt"/>).</summary>
+        /// the press for a fist made for a gesture (<see cref="GripIntent.GestureInteractAt"/>). In real time, as the
+        /// thumbs-up's dwell, so the wait outlasts it in Speedy Mode too.</summary>
         public float InteractAt;
 
         /// <summary>A posed grip opened before its interact came due (<see cref="GripIntent.ReleaseTaps"/>): the next
@@ -97,7 +99,8 @@ internal static class PhysicalInteraction
         public bool Gapped;
 
         /// <summary>What this hand's grip would take now (<see cref="GripPreview"/>, the glow); and the last target that
-        /// glowed, when and at which point, for <see cref="GrabGrace"/>.</summary>
+        /// glowed, when (<c>Time.unscaledTime</c>: the grace times the player's hand) and at which point, for
+        /// <see cref="GrabGrace"/>.</summary>
         public IInteractible Preview;
         public int PreviewFrame = -10;
 
@@ -323,8 +326,8 @@ internal static class PhysicalInteraction
             RunQueuedRelease(LeftHand, c, cfg, now);
             RunQueuedRelease(RightHand, c, cfg, now);
         }
-        UpdatePreview(LeftHand, c, rig, cfg, active, now);
-        UpdatePreview(RightHand, c, rig, cfg, active, now);
+        UpdatePreview(LeftHand, c, rig, cfg, active);
+        UpdatePreview(RightHand, c, rig, cfg, active);
         RetryClimb(LeftHand, c, rig, cfg, now);
         RetryClimb(RightHand, c, rig, cfg, now);
         UpdateHover(LeftHand, c, rig, cfg, now);
@@ -332,7 +335,7 @@ internal static class PhysicalInteraction
         SecondGripCue(c, rig);
         ClimbStow.Tick(c, rig, cfg);
         UpdateAim(cfg);
-        UpdateClimb(c, rig, cfg, dt, now);
+        UpdateClimb(c, rig, cfg, active, dt, now);
         Climb.ClimbHands.Update(c, rig, cfg, active, dt);
         if (hazardPulseTime > 0f && now >= hazardPulseTime)
         {
@@ -505,10 +508,11 @@ internal static class PhysicalInteraction
             dt
         );
         if (state.Tracked)
-            hand.Throw.AddSample(state.Position.N(), now);
+            hand.Throw.AddSample(state.Position.N(), Time.unscaledTime); // the arm's real speed, whatever timeScale
+        float realNow = Time.unscaledTime;
         if (hand.Grip.Pressed)
         {
-            hand.GripAt = now;
+            hand.GripAt = realNow;
             hand.GripOnItem = Holding(c, out _) && LocalHold.ItemInLeftHand == hand.Left;
         }
         // A toggle grip's unlatch squeeze is a closing fist too, though the latched grip shows no press (#75). It lets
@@ -520,8 +524,11 @@ internal static class PhysicalInteraction
             hand.GripOnItem = false;
         }
         // A fist made for a gesture (a thumbs-up, the walkie-talkie hand at the mouth) is no interact: it waits while
-        // the pose holds and is dropped once the gesture takes the hand (#82).
-        if (hand.Action == GripPressAction.Interact && now < hand.InteractAt)
+        // the pose holds and is dropped once the gesture takes the hand (#82). The wait is real time, held while input
+        // is blocked: the gestures stop tracking there, and a solo pause stops scaled time only.
+        if (!active && hand.Action == GripPressAction.Interact)
+            hand.InteractAt += Time.unscaledDeltaTime;
+        if (hand.Action == GripPressAction.Interact && realNow < hand.InteractAt)
         {
             if (GestureTook(hand))
                 hand.Action = GripPressAction.None;
@@ -530,7 +537,7 @@ internal static class PhysicalInteraction
                     hand.InteractAt,
                     GesturePosed(hand),
                     hand.GripAt,
-                    now
+                    realNow
                 );
         }
 
@@ -715,8 +722,7 @@ internal static class PhysicalInteraction
         VRRig rig,
         InteractConfig cfg,
         Transform t,
-        bool preview,
-        float now
+        bool preview
     )
     {
         var d = default(Decision);
@@ -739,7 +745,7 @@ internal static class PhysicalInteraction
                 && !preview
                 && hand.Shown != null
                 && GrabGrace.Keeps(
-                    now - hand.ShownAt,
+                    Time.unscaledTime - hand.ShownAt,
                     Vector3.Distance(pos, hand.ShownPoint),
                     cfg.GrabRadius
                 )
@@ -843,8 +849,7 @@ internal static class PhysicalInteraction
         Character c,
         VRRig rig,
         InteractConfig cfg,
-        bool active,
-        float now
+        bool active
     )
     {
         hand.Preview = null;
@@ -862,12 +867,12 @@ internal static class PhysicalInteraction
             || (c.data.currentItem != null && LocalHold.ItemInLeftHand == hand.Left)
         )
             return;
-        var d = Decide(hand, c, rig, cfg, t, preview: true, now);
+        var d = Decide(hand, c, rig, cfg, t, preview: true);
         hand.PreviewAny = d.Target != null;
         if (d.Action is not (GripPressAction.GrabItem or GripPressAction.GrabInteractible))
             return;
         hand.Preview = hand.Shown = d.Target;
-        hand.ShownAt = now;
+        hand.ShownAt = Time.unscaledTime;
         hand.ShownPoint = d.TargetPoint;
     }
 
@@ -885,7 +890,7 @@ internal static class PhysicalInteraction
         // A fresh close keeps what the hand holds or is about to hold.
         hand.Release.Clear();
         hand.ReleaseItem = null;
-        var d = Decide(hand, c, rig, cfg, t, preview: false, now);
+        var d = Decide(hand, c, rig, cfg, t, preview: false);
         UseProbe(d.Hold);
         var ctx = d.Ctx;
         var action = d.Action;
@@ -991,7 +996,13 @@ internal static class PhysicalInteraction
                     );
                 break;
             case GripPressAction.Interact:
-                hand.InteractAt = GripIntent.GestureInteractAt(now, GesturePosed(hand), now, now);
+                float pressedAt = Time.unscaledTime; // InteractAt's clock
+                hand.InteractAt = GripIntent.GestureInteractAt(
+                    pressedAt,
+                    GesturePosed(hand),
+                    pressedAt,
+                    pressedAt
+                );
                 break;
         }
         hand.Action = action;
@@ -1276,13 +1287,20 @@ internal static class PhysicalInteraction
         Haptics.Pulse(left, 0.3f, 0.05f);
     }
 
-    /// <summary>The master refused the pickup (Item.DenyPickupRPC, Item.cs:598-602, the item back in the world): the
-    /// refusal cue at the hand that asked, even if it has opened since.</summary>
+    /// <summary>The master refused the pickup (Item.DenyPickupRPC, Item.cs:599-603, the item back in the world). It is
+    /// sent only when AddItem fails (:627, :639), so the cue says pockets full: at the hand that asked, even if it has
+    /// opened since.</summary>
     internal static void PickupDenied(Item item)
     {
-        var hand = pickupHand;
-        if (hand == null || item == null || item != pickupItem || Time.time > pickupUntil)
+        if (item == null)
             return;
+        var hand = pickupHand;
+        if (hand == null || item != pickupItem || Time.time > pickupUntil)
+        {
+            // A button or aimed pickup: the hand nearest the item says it.
+            Physical.ItemGestures.PickupRefused(item, DenyReason.PocketsFull);
+            return;
+        }
         pickupHand = null;
         pickupItem = null;
         hand.Confirmed = true;
@@ -1392,7 +1410,12 @@ internal static class PhysicalInteraction
         hand.TapPending =
             active
             && action == GripPressAction.Interact
-            && GripIntent.ReleaseTaps(hand.InteractAt, hand.GripAt, Time.time, GestureTook(hand));
+            && GripIntent.ReleaseTaps(
+                hand.InteractAt,
+                hand.GripAt,
+                Time.unscaledTime,
+                GestureTook(hand)
+            );
         hand.Action = GripPressAction.None;
         hand.Target = null;
         hand.Extension = null;
@@ -2631,7 +2654,14 @@ internal static class PhysicalInteraction
         return hit;
     }
 
-    private static void UpdateClimb(Character c, VRRig rig, InteractConfig cfg, float dt, float now)
+    private static void UpdateClimb(
+        Character c,
+        VRRig rig,
+        InteractConfig cfg,
+        bool active,
+        float dt,
+        float now
+    )
     {
         ConfirmLunge(c, rig, cfg, now);
         if (physicalClimb && !c.data.isClimbing)
@@ -2687,7 +2717,9 @@ internal static class PhysicalInteraction
         bool leftGrip = LeftHand.Action == GripPressAction.Climb;
         bool rightGrip = RightHand.Action == GripPressAction.Climb;
         Grace.Grace = cfg.ClimbRegripGrace;
-        if (!Grace.Update(leftGrip || rightGrip, dt))
+        // The regrip is the player's, in real seconds (Speedy Mode, GameUtils.cs:84). It waits while a menu or wheel
+        // blocks input, as ClimbHands' does, so the wall is never let go of behind an open menu.
+        if (!Grace.Update(leftGrip || rightGrip, active ? Time.unscaledDeltaTime : 0f))
         {
             EndClimb(c);
             return;
@@ -3117,7 +3149,7 @@ internal static class PhysicalInteraction
                         GrabTarget = hand.Target;
                     break;
                 case GripPressAction.Interact:
-                    if (now < hand.InteractAt)
+                    if (Time.unscaledTime < hand.InteractAt)
                         break;
                     interactDown = hand.Injected = true;
                     GripInteractActive = true;
@@ -3156,8 +3188,9 @@ internal static class PhysicalInteraction
                 hand.Trigger.Held,
                 OnClimb(hand),
                 hand == primaryHand,
-                dt,
-                UseTrigger.InFist(hand.Grip.Held, now - hand.GripAt)
+                // The settle and the piton hold time the player's hand in real seconds, as the fist window does.
+                Time.unscaledDeltaTime,
+                UseTrigger.InFist(hand.Grip.Held, Time.unscaledTime - hand.GripAt)
             );
             // A pull lost to the fist window on an item this hand already held when it closed (a regrip, not a
             // pickup) gets a light tick, so a deliberate squeeze is not lost in silence; a fist on a pickup stays
@@ -3234,7 +3267,9 @@ internal static class PhysicalInteraction
                 head
             );
             // Food carried past the mouth does not eat: the hand has to stop there, and a slot or pack that would take
-            // it wins (an apple is big enough to reach the mouth from the shoulder slot), #147.
+            // it wins (an apple is big enough to reach the mouth from the shoulder slot), #147. Dwells are the
+            // player's, in real seconds.
+            float realDt = Time.unscaledDeltaTime;
             atMouth = MouthUse.Update(
                 Physical.HeldGestures.RestPoint(primaryHand.Left),
                 Mouth.Update(
@@ -3251,10 +3286,10 @@ internal static class PhysicalInteraction
                             head
                         )
                         .N(),
-                    dt
+                    realDt
                 ),
                 Inventory.BodyInventory.Instance.TakesHeld(c, primaryHand.Left),
-                dt
+                realDt
             );
             if (atMouth && !was)
                 Haptics.Pulse(primaryHand.Left, 0.3f, 0.05f);

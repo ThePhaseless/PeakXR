@@ -159,14 +159,14 @@ public class AffordanceTests
     [Fact]
     public void Fade_RisesHoldsFallsWithoutFlashing()
     {
-        Assert.Equal(0f, DenyFade.Alpha(-0.1f));
-        Assert.Equal(0f, DenyFade.Alpha(DenyFade.Duration + 0.01f));
-        Assert.Equal(1f, DenyFade.Alpha(DenyFade.In + 0.01f), 3);
+        Assert.Equal(0f, DenyFade.Alpha(-0.1f, 0f));
+        Assert.Equal(0f, DenyFade.Alpha(DenyFade.Duration + 0.01f, 0f));
+        Assert.Equal(1f, DenyFade.Alpha(DenyFade.In + 0.01f, 0f), 3);
         float prev = 0f;
         bool falling = false;
         for (float t = 0f; t <= DenyFade.Duration; t += 0.01f)
         {
-            float a = DenyFade.Alpha(t);
+            float a = DenyFade.Alpha(t, 0f);
             Assert.InRange(a, 0f, 1f);
             if (a < prev - 1e-5f)
                 falling = true;

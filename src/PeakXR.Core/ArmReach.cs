@@ -160,7 +160,7 @@ public static class ArmReach
     /// <summary>
     /// A drawn hand stays on its ragdoll hand instead of stretching to a target: its grip holds the world
     /// (<paramref name="worldGrip"/>), both hands hold the item (<paramref name="twoHand"/>), or the item is held in the
-    /// game's own frame (not <paramref name="ourFrame"/>: <c>Avatar.RetargetItems</c> off), whose weld holds the hand on
+    /// game's own frame (not <paramref name="ourFrame"/>: <c>Avatar.ItemsFollowHand</c> off), whose weld holds the hand on
     /// it (<paramref name="gameWelds"/>: both hands, the left one not on a right-hand-only item). Only a hand holding
     /// the item alone in our frame, or an empty one, stretches (#23).
     /// </summary>

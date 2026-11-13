@@ -438,8 +438,9 @@ internal static class InteractPatches
         }
     }
 
-    /// <summary>Item.DenyPickupRPC (Item.cs:598-602): the master refused a pickup and the item is back in the world.
-    /// The hand that asked gets the refusal cue (<see cref="PhysicalInteraction.PickupDenied"/>).</summary>
+    /// <summary>Item.DenyPickupRPC (Item.cs:599-603, sent only when AddItem fails, :627, :639): the master refused a
+    /// pickup and the item is back in the world. The only DenyPickupRPC handler: the hand that asked gets one refusal
+    /// cue (<see cref="PhysicalInteraction.PickupDenied"/>).</summary>
     [HarmonyPatch]
     internal static class PickupDenied
     {

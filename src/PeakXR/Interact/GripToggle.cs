@@ -24,10 +24,12 @@ internal static class GripToggle
         rightClosedAt = -10f;
 
     /// <summary>When this hand's controller grip last closed under a latch (<see cref="GripLatch.Closed"/>,
-    /// <c>Time.time</c>): a closing fist the latched grip hides from the hands (#75).</summary>
+    /// <c>Time.unscaledTime</c>, the clock of interact.physical's grip times): a closing fist the latched grip hides
+    /// from the hands (#75).</summary>
     internal static float ClosedAt(bool left) => left ? leftClosedAt : rightClosedAt;
 
-    public static void Install() => XRInput.XRInputSampler.AfterSample += Apply;
+    public static void Install() =>
+        XRInput.XRInputSampler.HookAfterSample<PhysicalInteractionFeature>(Apply);
 
     private static void Apply()
     {
@@ -56,9 +58,9 @@ internal static class GripToggle
         if (latch.Closed)
         {
             if (left)
-                leftClosedAt = Time.time;
+                leftClosedAt = Time.unscaledTime;
             else
-                rightClosedAt = Time.time;
+                rightClosedAt = Time.unscaledTime;
         }
         if (e == GripLatchEvent.Latched)
             Affordance.Contact(left);

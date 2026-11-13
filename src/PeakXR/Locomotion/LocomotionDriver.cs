@@ -39,7 +39,6 @@ internal sealed class LocomotionDriver : MonoBehaviour
             rig.SeatedReachGain = ComfortConfig.SeatedReachGain;
         }
 
-        float dt = Time.deltaTime;
         var c = Character.localCharacter;
         if (VRSession.Active)
         {
@@ -66,17 +65,21 @@ internal sealed class LocomotionDriver : MonoBehaviour
                 || c.data.dead
                 || c.data.fullyPassedOut
             );
+        // A solo pause stops scaled time (PauseMenuHandler.cs:23): nothing moves, so the ring opens on real time.
+        bool stopped = !(Time.deltaTime > 0f);
+        // The ring answers motion as the eyes see it, per real second, at any timeScale (Speedy Mode, GameUtils.cs:84).
+        float dt = Time.unscaledDeltaTime;
         float speed =
-            !on ? 0f
+            !on || stopped ? 0f
             : detached ? OriginSpeed(rig, dt)
             : ArtificialSpeed(c, rig, dt);
-        if (!detached)
+        if (!detached || stopped)
             hadOrigin = false;
-        // Detached frames don't sample the head: the first frame back must not read the whole detached time as one.
-        if (!on || detached)
+        // Detached or stopped frames don't sample the head: the first frame back must not read that time as one step.
+        if (!on || detached || stopped)
             hadHead = false;
         ViewSpeed = speed;
-        float intensity = vignette.Update(speed, LookPatches.SmoothTurnRate, dt);
+        float intensity = vignette.Update(speed, stopped ? 0f : LookPatches.SmoothTurnRate, dt);
         // comfort.events pulses (knockbacks, wind, launches) close the same ring, whatever the speed.
         if (VRSession.Active && rig != null)
             intensity = Mathf.Max(intensity, ComfortEventsRuntime.VignetteBoost);
@@ -115,7 +118,10 @@ internal sealed class LocomotionDriver : MonoBehaviour
             headVelocity = Vector3.zero;
         lastHead = head;
         hadHead = VRInput.HeadTracked;
-        return (c.data.avarageVelocity - rig.Origin.TransformVector(headVelocity)).magnitude;
+        // The body's velocity is per game second; per real second it is timeScale times that.
+        return (
+            c.data.avarageVelocity * Time.timeScale - rig.Origin.TransformVector(headVelocity)
+        ).magnitude;
     }
 
     private void OnDestroy() => mesh.Destroy();

@@ -37,10 +37,6 @@ internal sealed class ThrowAimCue : MonoBehaviour
     /// <summary>Dots drawn along the arc this frame, for the self-test.</summary>
     public static int Dots => instance != null ? instance.shown : 0;
 
-    /// <summary>Where the arc meets the ground, when it does, for the self-test.</summary>
-    public static Vector3? Landing =>
-        instance != null && instance.land.enabled ? instance.land.transform.position : null;
-
     /// <summary>The launch velocity the arc was drawn for, for the self-test.</summary>
     public static Vector3 Launch { get; private set; }
 

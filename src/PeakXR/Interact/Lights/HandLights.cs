@@ -63,8 +63,9 @@ internal static class HandLights
     private static bool wasLit;
     private static float pressStart;
 
-    /// <summary>Called once per frame from the local character's input sampling, after interact.physical.</summary>
-    public static void Tick(Character c, CharacterInput input)
+    /// <summary>Called once per frame from the local character's input sampling, after interact.physical.
+    /// <paramref name="active"/>: the game takes player input this frame (no menu, wheel or pause).</summary>
+    public static void Tick(Character c, CharacterInput input, bool active)
     {
         // A destroyed item (stashed, consumed) compares equal to null: treat it as no item.
         var item = c.data.currentItem;
@@ -88,11 +89,22 @@ internal static class HandLights
             Haptics.Pulse(LocalHold.ItemInLeftHand, 0.4f, 0.08f);
         wasLit = lit;
 
-        UpdateStrike(cfg, lit);
-        UpdateCapPull(cfg, lit);
+        // No strike or pull starts while input is blocked, and the pull, in real seconds, never times out there (a solo
+        // pause stops scaled time only). A strike re-arms once the hand is back out.
+        if (active)
+        {
+            UpdateStrike(cfg, lit);
+            UpdateCapPull(cfg, lit);
+        }
+        else
+        {
+            Strike.Reset();
+            Cap.Reset();
+        }
         if (Press.Active)
         {
             bool done = held.lastFinishedCast >= pressStart;
+            // The game's cast, on the game's clock: a pause must not time the press out mid-cast.
             Apply(input, Press.Update(userHeld, done, Time.deltaTime));
         }
     }
@@ -178,7 +190,7 @@ internal static class HandLights
     {
         bool freeLeft = !LocalHold.ItemInLeftHand;
         ref var hand = ref VRInput.Hand(freeLeft);
-        FreeGrip.Update(hand.Tracked ? hand.Grip : 0f, Time.deltaTime);
+        FreeGrip.Update(hand.Tracked ? hand.Grip : 0f, Time.unscaledDeltaTime);
         var rig = VRRig.Instance;
         var free = rig != null ? rig.Hand(freeLeft) : null;
         var holding = rig != null ? rig.Hand(!freeLeft) : null;
@@ -212,7 +224,8 @@ internal static class HandLights
         }
         var along = held.transform.TransformDirection(capOut);
         float apart = Vector3.Dot(free.position - holding.position, along);
-        switch (Cap.Update(FreeGrip.Held, atEnd, apart, Time.deltaTime))
+        // The pull's window is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
+        switch (Cap.Update(FreeGrip.Held, atEnd, apart, Time.unscaledDeltaTime))
         {
             case CapPullEvent.Gripped:
                 Haptics.Pulse(freeLeft, 0.25f, 0.03f);

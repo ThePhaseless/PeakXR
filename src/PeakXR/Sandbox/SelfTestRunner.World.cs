@@ -564,6 +564,9 @@ internal sealed partial class SelfTestRunner
             float mark = CueMark();
             var interaction = Interaction.instance;
             float progress = 0f;
+            // From the game's hold on: the still dwell's own settling ramp comes first and proves nothing about the
+            // revive's (#148).
+            float holdMark = float.NaN;
             bool over = false;
             // The gesture reads the book hand, as a player holds the book over the body: the hand goes 0.4 m above
             // the hips and stays (the book itself moves when the revive opens it).
@@ -590,7 +593,11 @@ internal sealed partial class SelfTestRunner
                     interaction != null
                     && ReferenceEquals(interaction.currentHeldInteractible, skeleton)
                 )
+                {
+                    if (float.IsNaN(holdMark))
+                        holdMark = CueMark();
                     progress = Mathf.Max(progress, interaction.constantInteractableProgress);
+                }
                 if (usedUp && CueLog.Capture.Fired(left, DenyReason.UsedUp, mark, true, out _))
                     break;
                 yield return null;
@@ -613,7 +620,7 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
-            yield return ExpectFeel(left, CueFeel.Progress, mark, within: 0.5f);
+            yield return ExpectFeel(left, CueFeel.Progress, holdMark, within: 0.5f);
             if (stepOk)
                 stepNote = F(
                     $"revive hold {progress:0.00}, book hand {above:0.00} m above, stooped {headDrop:0.00} m; {cueNote}"

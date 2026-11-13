@@ -169,7 +169,7 @@ internal sealed class SpatialRuntime : MonoBehaviour
         if (wantTarget)
             target.Pose(rig);
         if (wantLabels)
-            labels.Pose(rig);
+            labels.Pose(rig, 0f); // emphasis steps once a frame, in Tick
         if (wantGauges)
             gauges.Pose(rig);
         if (wantSpectate)
@@ -210,21 +210,6 @@ internal sealed class SpatialRuntime : MonoBehaviour
         var to = position - eye;
         return to.sqrMagnitude > 1e-8f
             ? Quaternion.LookRotation(to, SpatialMath.FaceUp(to.N(), headUp.N()).U())
-            : Quaternion.identity;
-    }
-
-    /// <summary>Like <see cref="FaceEye(Vector3, Vector3)"/> but turning on yaw only, so text at a target stays level.</summary>
-    public static Quaternion FaceEyeYaw(Vector3 position, Vector3 eye, Vector3 fallbackForward)
-    {
-        var to = position - eye;
-        to.y = 0f;
-        if (to.sqrMagnitude < 1e-6f)
-        {
-            to = fallbackForward;
-            to.y = 0f;
-        }
-        return to.sqrMagnitude > 1e-8f
-            ? Quaternion.LookRotation(to, Vector3.up)
             : Quaternion.identity;
     }
 }

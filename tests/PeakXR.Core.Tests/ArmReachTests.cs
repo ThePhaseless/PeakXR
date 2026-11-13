@@ -352,7 +352,7 @@ public class ArmReachTests
     [InlineData(true, true, true, true, false, true)]
     // The item alone in our frame: it stretches to the item's grip.
     [InlineData(true, false, true, true, false, false)]
-    // Avatar.RetargetItems off (the game's frame): the game's two-hand weld holds both hands on the item.
+    // Avatar.ItemsFollowHand off (the game's frame): the game's two-hand weld holds both hands on the item.
     [InlineData(true, false, false, true, false, true)]
     // ... but not the left hand of a right-hand-only item, which the game leaves free.
     [InlineData(true, false, false, false, false, false)]

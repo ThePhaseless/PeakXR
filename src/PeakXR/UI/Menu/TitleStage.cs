@@ -17,7 +17,6 @@ namespace PeakXR.UI.Menu;
 internal sealed class TitleStage : ICanvasPlacement
 {
     private static readonly Vector3 ResearchPosition = new(31.70f, 4.63f, -405.84f);
-    private const float StandingEyeHeight = 1.65f;
     private const float MenuTilt = 8f;
 
     /// <summary>Screen width per metre of distance: 1.1 spans about 58 degrees, a big screen that still fits the view
@@ -32,7 +31,7 @@ internal sealed class TitleStage : ICanvasPlacement
     private Vector3 originPosition;
     private Quaternion originRotation = Quaternion.identity;
     private VRRig overridden;
-    private float eyeHeight = StandingEyeHeight;
+    private float eyeHeight = HeightCalibration.DefaultStandingEyeHeight;
     private readonly TitleMenuDepth depth = new();
 
     /// <summary>The screen's heading under <c>UI.MenuFollow</c> LazyFollow: it turns about the fixed eye once you
@@ -66,7 +65,7 @@ internal sealed class TitleStage : ICanvasPlacement
     {
         active = false;
         originFixed = false;
-        eyeHeight = StandingEyeHeight;
+        eyeHeight = HeightCalibration.DefaultStandingEyeHeight;
         depth.Restore();
         Release();
         if (
@@ -92,7 +91,7 @@ internal sealed class TitleStage : ICanvasPlacement
         var height = eye.y - ground;
         feet = height is > 0.5f and < 3f
             ? new Vector3(eye.x, ground, eye.z)
-            : eye - Vector3.up * StandingEyeHeight;
+            : eye - Vector3.up * HeightCalibration.DefaultStandingEyeHeight;
         active = true;
         follow.Snap(yaw);
 

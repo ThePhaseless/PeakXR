@@ -85,9 +85,9 @@ internal static class ToolInput
         int freeSteps = 0;
         if (cfg.TwistScroll)
         {
-            holdSteps = Turn(holdLeft, cfg.TwistStepDegrees, dt);
+            holdSteps = Turn(holdLeft, cfg.TwistStepDegrees);
             if (cannon != null)
-                freeSteps = Turn(!holdLeft, cfg.TwistStepDegrees, dt);
+                freeSteps = Turn(!holdLeft, cfg.TwistStepDegrees);
             else
                 KnobFor(!holdLeft).Reset();
         }
@@ -230,7 +230,7 @@ internal static class ToolInput
     }
 
     /// <summary>Feeds one hand's twist since last frame into its knob; returns whole steps.</summary>
-    private static int Turn(bool left, float stepDegrees, float dt)
+    private static int Turn(bool left, float stepDegrees)
     {
         var knob = KnobFor(left);
         ref var state = ref VRInput.Hand(left);
@@ -255,7 +255,9 @@ internal static class ToolInput
             return 0;
         }
         knob.Twist.StepDegrees = stepDegrees;
-        return knob.Twist.Update(angle, dt);
+        // The wrist's twist rate, per real second (Speedy Mode, GameUtils.cs:84). The step hold and the pull stay on
+        // the game's clock: the spool turns their scroll into rope per game second (RopeSpool.cs:113-124, :139).
+        return knob.Twist.Update(angle, Time.unscaledDeltaTime);
     }
 
     private static Knob KnobFor(bool left) => left ? LeftKnob : RightKnob;

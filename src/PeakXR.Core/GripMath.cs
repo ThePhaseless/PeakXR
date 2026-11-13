@@ -82,7 +82,7 @@ public static class GripMath
 
     /// <summary>
     /// Turns <paramref name="rot"/> the least amount so its local <paramref name="axisLocal"/> points along
-    /// <paramref name="worldDir"/>. Used for two-hand holds: the item's grip-to-grip axis points at the second hand.
+    /// <paramref name="worldDir"/>. The one-axis rule TwoHandPose replaced; kept as the tests' comparison.
     /// </summary>
     public static Quaternion AlignAxis(Quaternion rot, Vector3 axisLocal, Vector3 worldDir)
     {

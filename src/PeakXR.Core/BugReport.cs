@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace PeakXR.Core;
 
 /// <summary>
-/// A fixed-size ring that keeps the newest <see cref="Capacity"/> items, for the always-on bug-report history (log
+/// A fixed-size ring that keeps the newest items, up to the size given to the constructor, for the always-on bug-report history (log
 /// lines, refusals, poses). <see cref="Add"/> overwrites one slot and never allocates, so it is safe on hot paths.
 /// Not thread-safe: the caller locks when several threads write.
 /// </summary>
@@ -18,8 +18,6 @@ public sealed class Ring<T>
     private int next;
 
     public Ring(int capacity) => items = new T[Math.Max(1, capacity)];
-
-    public int Capacity => items.Length;
 
     public int Count { get; private set; }
 

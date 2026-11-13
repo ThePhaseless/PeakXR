@@ -69,7 +69,8 @@ internal static class RespawnStatue
             : On(c, rig, false) ? 1
             : -1;
         bool was = Touch.Active;
-        if (!Touch.Update(hand >= 0 ? 0f : 1f, Time.deltaTime))
+        // The touch's dwell is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
+        if (!Touch.Update(hand >= 0 ? 0f : 1f, Time.unscaledDeltaTime))
             return;
         if (hand >= 0)
             touchLeft = hand == 0;

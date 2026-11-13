@@ -64,11 +64,10 @@ public enum HeightCause
 
     /// <summary>The player asked (long menu press, the settings' recenter).</summary>
     Recenter,
-    SeatedChange,
 }
 
 /// <summary>
-/// When the player's height is measured: once per session, on an explicit recenter or a seated-mode change, and
+/// When the player's height is measured: once per session, on an explicit recenter, and
 /// never again by a scene load. A player seated, kneeling or leaning at a load keeps the height they had. The
 /// one exception: a head that stays well above the measured height while standing (measured kneeling, then
 /// stood up) asks for a new measure, taken at the next load, behind its loading screen, not mid-level.

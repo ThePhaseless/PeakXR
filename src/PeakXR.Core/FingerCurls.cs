@@ -133,6 +133,4 @@ public sealed class FingerCurlSmoother
         Current.Pinky += (target.Pinky - Current.Pinky) * alpha;
         return Current;
     }
-
-    public void Reset(FingerCurls value) => Current = value;
 }

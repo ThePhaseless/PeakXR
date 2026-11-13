@@ -508,8 +508,10 @@ internal sealed class SocialHands : IGripExtension
             activeHand = 1;
             active = ActiveInteract(cfg, 1);
         }
-        NudgeCarry(cfg, 0, dt);
-        NudgeCarry(cfg, 1, dt);
+        // The nudge's wait is the player's, in real seconds (Speedy Mode, GameUtils.cs:84), held while input is blocked.
+        float nudgeDt = inputActive ? Time.unscaledDeltaTime : 0f;
+        NudgeCarry(cfg, 0, nudgeDt);
+        NudgeCarry(cfg, 1, nudgeDt);
         WarnPack(c, 0);
         WarnPack(c, 1);
         bool reaching =
@@ -517,8 +519,9 @@ internal sealed class SocialHands : IGripExtension
             && (kinds[0] == SocialKind.Reach || kinds[1] == SocialKind.Reach);
 
         bool feeding = false;
-        if (active == null && cfg.FeedAtMouth)
-            feeding = UpdateFeed(c, dt);
+        // Nobody is fed through an open menu or wheel: the hand-over starts over once input is back.
+        if (active == null && cfg.FeedAtMouth && inputActive)
+            feeding = UpdateFeed(c);
         else
             ResetFeed();
 
@@ -542,8 +545,8 @@ internal sealed class SocialHands : IGripExtension
 
         UpdateStruggle(c, input, cfg, dt);
         UpdateStickyCue(c);
-        UpdateReachLook(c, 0, dt);
-        UpdateReachLook(c, 1, dt);
+        UpdateReachLook(c, 0, inputActive);
+        UpdateReachLook(c, 1, inputActive);
         UpdateGlow(c, cfg);
         UpdateReachOut(c, cfg, dt, inputActive);
         UpdateCarried(c, cfg, dt);
@@ -563,17 +566,21 @@ internal sealed class SocialHands : IGripExtension
     /// grip: WrongAngle at the hand once per grip, with a would-work ring on the friend to look at. Nothing once the
     /// look comes round or the game catches them (GUIManager.Grasp). Local only.
     /// </summary>
-    private void UpdateReachLook(Character c, int h, float dt)
+    private void UpdateReachLook(Character c, int h, bool active)
     {
         var who = characters[h];
         if (kinds[h] != SocialKind.Reach || grasped[h] || lookCued[h] || who == null)
             return;
-        if (SocialIntent.ReachSees(c.data.lookDirection.N(), (who.Center - c.Center).N()))
+        // The player's look, in real seconds (Speedy Mode, GameUtils.cs:84), so it waits out a blocked input (a solo
+        // pause stops scaled time only).
+        if (
+            !active || SocialIntent.ReachSees(c.data.lookDirection.N(), (who.Center - c.Center).N())
+        )
         {
             lookOff[h] = 0f;
             return;
         }
-        lookOff[h] += dt;
+        lookOff[h] += Time.unscaledDeltaTime;
         if (lookOff[h] < ReachLookDwell)
             return;
         lookCued[h] = true;
@@ -738,7 +745,7 @@ internal sealed class SocialHands : IGripExtension
         );
         var neck = BodySlotLayout.Neck(VRInput.HeadPosition.N(), headRot);
         float arm = ReachOutArm;
-        float now = Time.time;
+        float now = Time.unscaledTime; // the reach's dwells are the player's, in real seconds
         var item = d.currentItem;
         for (int h = 0; h < 2; h++)
         {
@@ -1174,7 +1181,7 @@ internal sealed class SocialHands : IGripExtension
             && VRInput.Right.Grip > 0.6f
             && VRInput.Left.Trigger > 0.6f
             && VRInput.Right.Trigger > 0.6f;
-        bool deliberate = giveUp.Update(chord, Time.deltaTime);
+        bool deliberate = giveUp.Update(chord, Time.unscaledDeltaTime); // a held chord, in real seconds
         input.interactIsPressed = vanillaInteract || deliberate;
         input.interactWasPressed = vanillaInteractPressed || (deliberate && !givingUp);
         givingUp = deliberate;
@@ -1369,7 +1376,7 @@ internal sealed class SocialHands : IGripExtension
     /// left with nothing, while a squeeze at the mouth refuses again in full. A
     /// friend's body holding the item off the spot its controller has reached counts as there.
     /// </summary>
-    private bool UpdateFeed(Character c, float dt)
+    private bool UpdateFeed(Character c)
     {
         var item = c.data.currentItem;
         if (item == null)
@@ -1455,7 +1462,7 @@ internal sealed class SocialHands : IGripExtension
             trigger,
             usable,
             item.CanUsePrimary(),
-            dt,
+            Time.unscaledDeltaTime, // the hand-over's dwells are the player's, in real seconds
             // Never on the walk up, as a friend walks into it, or with the hand on its way somewhere (#93, #119, #147). A
             // real nearGap, not an infinite one: that would end the near band's visit and repeat its refusal.
             handStill && !putAway && HandOver.Still(feederSpeed, friendSpeed),
@@ -1477,7 +1484,7 @@ internal sealed class SocialHands : IGripExtension
             placeGap - grow,
             nearGap,
             looking,
-            dt
+            Time.unscaledDeltaTime // the visit's times, on the hand-over's clock
         );
         if (!inZone && state == HandOverState.Apply)
             feedCandidate = who;

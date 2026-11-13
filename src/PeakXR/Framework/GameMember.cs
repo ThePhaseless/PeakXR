@@ -32,7 +32,4 @@ public static class GameMember
 
     public static D Delegate<D>(Type type, string name, Type[] parameters = null)
         where D : Delegate => AccessTools.MethodDelegate<D>(Method(type, name, parameters));
-
-    public static Type Type(string fullName) =>
-        AccessTools.TypeByName(fullName) ?? throw new TypeLoadException(fullName);
 }

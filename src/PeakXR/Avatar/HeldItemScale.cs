@@ -34,15 +34,15 @@ internal static class HeldItemScale
     }
 
     /// <summary>How much smaller <paramref name="item"/> is drawn: 1 unless it is the local VR player's held item
-    /// and may be scaled.</summary>
+    /// and may be scaled. Only that item is bound: a peer's held item never rebinds the cache.</summary>
     public static float Factor(Item item)
     {
-        if (!VRSession.Active || item == null || !Bind(item) || !eligible)
+        if (!VRSession.Active || item == null)
             return 1f;
         var c = Character.localCharacter;
-        return c != null && ReferenceEquals(c.data.currentItem, item)
-            ? AvatarConfig.Instance.HeldItemScale
-            : 1f;
+        if (c == null || !ReferenceEquals(c.data.currentItem, item))
+            return 1f;
+        return Bind(item) && eligible ? AvatarConfig.Instance.HeldItemScale : 1f;
     }
 
     /// <summary>Where a world point on <paramref name="item"/> is drawn: pulled toward its grip by

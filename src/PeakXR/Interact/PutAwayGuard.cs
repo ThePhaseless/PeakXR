@@ -53,6 +53,9 @@ internal static class PutAwayGuard
             var c = Character.localCharacter;
             if (!VRSession.Active || c == null || !ReferenceEquals(c.refs.items, __instance))
                 return;
+            // SkipEquip cancels this equip (HarmonyX runs every prefix): nothing is put away.
+            if (InteractPatches.KeepHeldOnPocket.Active)
+                return;
             // A copy: Optionable's members are not readonly, and the analyzer reads a call on the parameter as a write.
             var target = slotID;
             var item = c.data.currentItem;

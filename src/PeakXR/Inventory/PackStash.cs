@@ -222,7 +222,7 @@ internal sealed class PackStash : IGripExtension
             t.Begin();
             t.Offer(walkBest.Id, 0f, true);
         }
-        t.Step(1f, 0f, true, Time.time);
+        t.Step(1f, 0f, true, Time.unscaledTime); // the pick's dwell, in real seconds
 
         var pick =
             t.Friend >= 0 && t.Friend == walkBest.Id ? walkBest

@@ -484,8 +484,6 @@ public sealed class DangerPulse
         pulse = new HapticPulse(0f, Amplitude(urgency), Seconds);
         return true;
     }
-
-    public void Reset() => last = float.NegativeInfinity;
 }
 
 /// <summary>
@@ -513,8 +511,6 @@ public sealed class ProgressRamp
         pulse = new HapticPulse(0f, Amplitude(fraction), Seconds);
         return true;
     }
-
-    public void Reset() => last = float.NegativeInfinity;
 }
 
 /// <summary>Plays a <see cref="HapticPulse"/> pattern over frames. Allocation-free.</summary>
@@ -552,17 +548,6 @@ public static class DenyFade
     public const float Out = 0.4f;
     public const float Duration = In + Hold + Out;
 
-    public static float Alpha(float age)
-    {
-        if (age <= 0f || age >= Duration)
-            return 0f;
-        if (age < In)
-            return age / In;
-        if (age < In + Hold)
-            return 1f;
-        return 1f - (age - In - Hold) / Out;
-    }
-
     /// <summary>A refusal held by a grip that is also carrying an item would stay up for the whole carry: cap it.</summary>
     public const float CarryCap = 1.5f;
 
@@ -574,9 +559,10 @@ public static class DenyFade
         byTrigger || !carrying ? float.PositiveInfinity : CarryCap;
 
     /// <summary>
-    /// As <see cref="Alpha(float)"/>, but the attempt that was refused stayed held for <paramref name="heldFor"/>
-    /// seconds after it (equal to <paramref name="age"/> while still held): the cue holds at full until the release,
-    /// then fades, so a player holding the trigger never watches the reason vanish mid-attempt.
+    /// Opacity at <paramref name="age"/>: ramps in over <see cref="In"/>, holds at least <see cref="Hold"/>, or while
+    /// the attempt stays held (<paramref name="heldFor"/>, equal to <paramref name="age"/> while still held), then fades
+    /// over <see cref="Out"/>; <paramref name="heldFor"/> 0 is the plain one-shot fade. So a player holding the trigger
+    /// never watches the reason vanish mid-attempt.
     /// </summary>
     public static float Alpha(float age, float heldFor)
     {
