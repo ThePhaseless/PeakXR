@@ -18,8 +18,9 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// WP3 steps (locomotion, stamina, body, environment): one per mechanic, each asserting the game's outcome and the
-/// cue the body feels (<see cref="ExpectCue"/> for limits, <see cref="ExpectFeel"/> for take-off, landing, footing
-/// and danger). States come from the sandbox (stamina, statuses, pass-out), never from waiting for them.
+/// cue the body feels (<see cref="ExpectCue"/> for limits, <see cref="ExpectFeel"/> for landing, footing and
+/// danger). Body cues go to the off hand (<see cref="VRInput.OffHandLeft"/>), both hands only for whole-body impacts.
+/// States come from the sandbox (stamina, statuses, pass-out), never from waiting for them.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -52,7 +53,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MovementSteps()
     {
         yield return Restoring("vr.140-roomscale-blocked", Budget(16f), RoomScaleBlockedStep());
-        yield return HandStep("vr.141-forced-look-side", Budget(3f), ForcedLookSideStep());
+        yield return HandStep("vr.141-forced-look-side", Budget(5f), ForcedLookSideStep());
         yield return Restoring("vr.142-sprint-out", Budget(7f), SprintOutStep());
         yield return Restoring("vr.154-jump-out", Budget(4f), JumpOutStep());
         yield return Restoring("vr.259-god-off-clamp", Budget(2f), GodOffClampStep());
@@ -66,7 +67,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.146-slope", Budget(10f), SlopeStep());
         yield return WarpBack();
         yield return HandStep("vr.148-ragdoll-getup", Budget(10f), GetUpStep());
-        yield return HandStep("vr.149-knockback-side", Budget(12f), KnockbackSideStep());
+        yield return HandStep("vr.149-knockback-side", Budget(16f), KnockbackSideStep());
         yield return HandStep("vr.150-pre-pass-out", Budget(16f), PrePassOutStep());
         yield return HandStep("vr.147-morale-glow", Budget(3f), MoraleGlowStep());
         yield return Restoring("vr.153-spectate-single", Budget(15f), SpectateSingleStep());
@@ -79,7 +80,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.159-amulet-pips", Budget(7f), AmuletStep());
         yield return Restoring("vr.210-heartbeat", Budget(12f), HeartbeatStep());
         yield return Restoring("vr.211-shiver", Budget(10f), ShiverStep());
-        yield return Restoring("vr.151-wind-pressure", Budget(3f), WindPressureStep());
+        yield return Restoring("vr.151-wind-pressure", Budget(4f), WindPressureStep());
         yield return Restoring("vr.212-tornado-brace", Budget(5f), TornadoBraceStep());
         yield return Restoring("vr.152-bounce", Budget(14f), BounceStep());
         yield return WarpBack();
@@ -132,8 +133,9 @@ internal sealed partial class SelfTestRunner
 
     static float Ease(float from, float to, float t) => Mathf.Lerp(from, to, Mathf.Clamp01(t));
 
-    /// <summary><see cref="ExpectFeel"/> on each hand, for the cues that go to both (BodyFeedback.FeelBoth,
-    /// Affordance.Danger on each): checking one hand passed a cue lost on the other.</summary>
+    /// <summary><see cref="ExpectFeel"/> on each hand, for the whole-body impacts that go to both
+    /// (BodyFeedback.FeelBoth: a landing that hurt, the bridge collapse); every other body cue goes to the off hand
+    /// only (<see cref="ExpectFeelOff"/>). Checking one hand passed a cue lost on the other.</summary>
     IEnumerator ExpectFeelBoth(CueFeel feel, float since, float within)
     {
         yield return ExpectFeel(true, feel, since, within);
@@ -144,6 +146,29 @@ internal sealed partial class SelfTestRunner
         if (stepOk)
             cueNote = $"L {left}, R {cueNote}";
     }
+
+    /// <summary><see cref="ExpectFeel"/> on the off hand, the body channel, and none on the other
+    /// (<see cref="NoFeel"/>): a body cue that still reached both hands fails.</summary>
+    IEnumerator ExpectFeelOff(CueFeel feel, float since, float within)
+    {
+        bool off = VRInput.OffHandLeft;
+        yield return ExpectFeel(off, feel, since, within);
+        if (stepOk && !NoFeel(!off, feel, since))
+            Fail($"{feel} on the {(off ? "right" : "left")} hand too: {cueNote}");
+    }
+
+    /// <summary>True when no <paramref name="feel"/> was recorded on that hand since <paramref name="since"/>; a
+    /// recorded but undelivered pulse still counts as played.</summary>
+    static bool NoFeel(bool left, CueFeel feel, float since) =>
+        !CueLog.Capture.Felt(left, feel, since, out var why)
+        && why.StartsWith("no ", StringComparison.Ordinal);
+
+    /// <summary>The hand <paramref name="feel"/> reached since <paramref name="since"/>, or null when neither
+    /// (<see cref="NoFeel"/>).</summary>
+    static string FeltHand(CueFeel feel, float since) =>
+        !NoFeel(true, feel, since) ? "left"
+        : !NoFeel(false, feel, since) ? "right"
+        : null;
 
     // ---------------------------------------------------------------- steps
 
@@ -296,6 +321,7 @@ internal sealed partial class SelfTestRunner
             stepSkip = "comfort haptics off";
             yield break;
         }
+        yield return ComfortQuiet();
         float at = ComfortEventsRuntime.LastAt;
         float baseYaw = c.data.lookValues.x;
         float weight = 0f;
@@ -426,8 +452,8 @@ internal sealed partial class SelfTestRunner
             stepNote = $"stamina {c.data.currentStamina:0.000} after the jump: {cueNote}";
     }
 
-    /// <summary>vr.143: a real crouch latches with a soft tick on both hands, the crouched walk covers about half
-    /// the standing walk (CharacterMovement.cs:402), and standing up ticks again.</summary>
+    /// <summary>vr.143: a real crouch latches with no tick on either hand (the crouch tick is gone), the crouched
+    /// walk covers about half the standing walk (CharacterMovement.cs:402), and standing up stays quiet too.</summary>
     IEnumerator CrouchWalkStep()
     {
         var c = Character.localCharacter;
@@ -468,15 +494,20 @@ internal sealed partial class SelfTestRunner
             Fail("the head held low did not crouch");
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 1f);
-        if (!stepOk)
+        yield return Wait(1f);
+        if (FeltHand(CueFeel.Contact, since) is string crouchTick)
+        {
+            Fail($"the crouch ticked the {crouchTick} hand");
             yield break;
+        }
         float crouched = 0f;
         yield return Walk(c, move, 1f, d => crouched = d);
         since = CueMark();
         ScriptHead(head, rot);
         yield return WaitFor(() => !c.data.isCrouching, 2f);
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 1f);
+        yield return Wait(1f);
+        if (FeltHand(CueFeel.Contact, since) is string standTick)
+            Fail($"standing up ticked the {standTick} hand");
         ReleaseHead();
         float ratio = walked > 0.01f ? crouched / walked : 0f;
         var note =
@@ -622,7 +653,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.4f);
     }
 
-    /// <summary>vr.144: the jump button takes off within 0.3 s with a take-off tick; pressed again before the game
+    /// <summary>vr.144: the jump button takes off within 0.3 s with no take-off tick; pressed again before the game
     /// allows another (sinceJump under 0.3 s, CharacterMovement.cs:412), it refuses with TooSoon at the feet.</summary>
     IEnumerator JumpStep()
     {
@@ -638,10 +669,14 @@ internal sealed partial class SelfTestRunner
             Fail($"took off {BodyFeedback.TakeOffs > before} after {took:0.00} s");
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 0.5f);
-        if (!stepOk)
+        // Ends at most 0.45 s after the press; a landing feel needs 0.5 s airborne (BodyFeedback.Landing): none in it.
+        yield return Wait(0.15f);
+        if (FeltHand(CueFeel.Contact, since) is string ticked)
+        {
+            Fail($"take-off tick on the {ticked} hand");
             yield break;
-        string takeOff = cueNote;
+        }
+        string takeOff = "no take-off tick";
         yield return WaitFor(() => !c.data.chargingJump, 0.5f);
         int airborne = BodyFeedback.TakeOffs;
         since = CueMark();
@@ -655,7 +690,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.155: with <c>Locomotion.HopToJump</c> on, standing up fast out of a crouch and looking down then back up
-    /// (both with the arms lifting) do not jump; arms swung up while the head rises above standing do, with the
+    /// (both with the arms lifting) do not jump; arms swung up while the head rises above standing do, with no
     /// take-off tick.
     /// </summary>
     IEnumerator HopStep()
@@ -723,6 +758,7 @@ internal sealed partial class SelfTestRunner
 
         // The hop: arms up 0.45 m in 0.2 s, the head 0.1 m above standing 0.05 s later.
         int hopBefore = BodyFeedback.TakeOffs;
+        int landed = BodyFeedback.Landings;
         float since = CueMark();
         start = Now;
         while (Now - start < 0.6f)
@@ -735,18 +771,21 @@ internal sealed partial class SelfTestRunner
         }
         yield return WaitFor(() => BodyFeedback.TakeOffs > hopBefore, 0.5f);
         bool hopped = BodyFeedback.TakeOffs > hopBefore;
+        // Checked before the rest, ahead of any landing; a landing counted already leaves it inconclusive.
+        bool landedFirst = BodyFeedback.Landings != landed;
+        string ticked = landedFirst ? null : FeltHand(CueFeel.Contact, since);
         yield return RestHands(head, rot, restLeft, restRight);
         ReleaseHead();
         setting.Value = was;
         var note =
             $"stand-up jumped {standUpJumped}, look-down jumped {lookJumped}, hop jumped {hopped}";
+        if (landedFirst)
+            note += "; take-off tick unchecked (landed before the check)";
         if (standUpJumped || lookJumped || !hopped)
-        {
             Fail(note);
-            yield break;
-        }
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 1f);
-        if (stepOk)
+        else if (ticked != null)
+            Fail($"{note}; take-off tick on the {ticked} hand");
+        else
             stepNote = note;
     }
 
@@ -845,8 +884,9 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.145: a 12 m drop (god mode off): fall danger pulses build before the game's fall damage time,
-    /// and the landing thump is strong (amplitude 0.6 or more).</summary>
+    /// <summary>vr.145: a 12 m drop (god mode off): fall danger pulses build on the off hand before the game's fall
+    /// damage time, and the landing thump is strong (0.35 felt or more): on both hands when the landing hurt, else on
+    /// the off hand.</summary>
     IEnumerator LandingStep()
     {
         var c = Character.localCharacter;
@@ -868,17 +908,23 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float thump = BodyFeedback.LastLanding;
-        yield return ExpectFeelBoth(CueFeel.Danger, since, 0.1f);
+        var hands = BodyFeedback.LastLandingHands;
+        yield return ExpectFeelOff(CueFeel.Danger, since, 0.1f);
         if (!stepOk)
             yield break;
         string danger = cueNote;
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 0.5f);
+        if (hands == BodyHands.Both)
+            yield return ExpectFeelBoth(CueFeel.Contact, since, 0.5f);
+        else if (hands == BodyHands.Off)
+            yield return ExpectFeelOff(CueFeel.Contact, since, 0.5f);
+        else
+            Fail($"the landing went to no hand (thump {thump:0.00})");
         if (!stepOk)
             yield break;
         float injury = c.refs.afflictions.GetCurrentStatus(STATUS.Injury);
         SandboxActions.ClearStatus(STATUS.Injury);
-        var note = $"thump {thump:0.00}, injury {injury:0.00}, danger: {danger}";
-        if (thump < 0.6f)
+        var note = $"thump {thump:0.00} on {hands} hands, injury {injury:0.00}, danger: {danger}";
+        if (thump < 0.35f)
             Fail(note);
         else
             stepNote = note;
@@ -967,7 +1013,7 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.isGrounded, 4f);
     }
 
-    /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1749): when control returns past 0.9 both hands get
+    /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1749): when control returns past 0.9 the off hand gets
     /// the footing tick, and the stick walks again.</summary>
     IEnumerator GetUpStep()
     {
@@ -976,7 +1022,7 @@ internal sealed partial class SelfTestRunner
         c.photonView.RPC("RPCA_Fall", RpcTarget.All, 2f, 0f);
         yield return WaitFor(() => c.data.currentRagdollControll < 0.5f, 1f);
         yield return WaitFor(() => c.data.currentRagdollControll > 0.9f, 6f);
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 1f);
+        yield return ExpectFeelOff(CueFeel.Contact, since, 1f);
         if (!stepOk)
             yield break;
         string tick = cueNote;
@@ -1017,10 +1063,12 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>One knockback of <paramref name="force"/> from the head's right; reports the first rumble after it
-    /// (false when none came within 1 s), then waits for the body to get back up and the rumble to end.</summary>
+    /// <summary>One knockback of <paramref name="force"/> from the head's right, once the comfort rumble is quiet
+    /// (<see cref="ComfortQuiet"/>); reports the first rumble after it (false when none came within 1 s), then waits
+    /// for the body to get back up and the rumble to end.</summary>
     static IEnumerator Knock(Character c, float force, Action<bool, float, float> result)
     {
+        yield return ComfortQuiet();
         float at = ComfortEventsRuntime.LastAt;
         var right = Flat(VRRig.Instance.Head.right);
         c.RPCA_AddForceAtPosition(-right * force, c.Center + right, 2f);
@@ -1034,8 +1082,18 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
     }
 
+    /// <summary>Waits out the comfort rumble's minimum gap (1.5 s since the last one) and its episode quiet (1 s since
+    /// the last ask), so the next event can rumble; bounded, so a scene that keeps asking runs on and fails.</summary>
+    static IEnumerator ComfortQuiet() =>
+        WaitFor(
+            () =>
+                CueMark() - ComfortEventsRuntime.LastAt >= 1.6f
+                && CueMark() - ComfortEventsRuntime.LastHapticAskAt >= 1.1f,
+            2.5f
+        );
+
     /// <summary>vr.150: statuses over the top (Injury 1) start passOutValue rising (Character.cs:1040): danger
-    /// pulses on the hands before the pass-out. Cleared again before it completes.</summary>
+    /// pulses on the off hand before the pass-out. Cleared again before it completes.</summary>
     IEnumerator PrePassOutStep()
     {
         var c = Character.localCharacter;
@@ -1045,7 +1103,7 @@ internal sealed partial class SelfTestRunner
             stepSkip = "the game refused the status (airport?)";
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Danger, since, 3f);
+        yield return ExpectFeelOff(CueFeel.Danger, since, 3f);
         float value = c.data.passOutValue;
         SandboxActions.ClearStatus(STATUS.Injury);
         yield return WaitFor(() => c.data.passOutValue < 0.01f || c.data.passedOut, 6f);
@@ -1197,9 +1255,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.156: the head leaning toward rock (body held, RoomScaleWalking off) gets a contact tick on the hands within
-    /// 0.3 m of it, before any fade. The wall is placed 0.95 m ahead of the head itself (run 37: walking up to the
-    /// sandbox wall timed out and the lean ended out of range), so the lean alone closes the gap.
+    /// vr.156: the head leaning toward rock (body held, RoomScaleWalking off) gets one contact tick within 0.3 m of
+    /// it, before any fade: on the off hand for rock ahead, none on the other, once per approach. The wall is placed
+    /// 0.95 m ahead of the head itself (run 37: walking up to the sandbox wall timed out and the lean ended out of
+    /// range), so the lean alone closes the gap.
     /// </summary>
     IEnumerator HeadNearWallStep()
     {
@@ -1208,6 +1267,11 @@ internal sealed partial class SelfTestRunner
         if (setting == null)
         {
             stepSkip = "player.locomotion not installed";
+            yield break;
+        }
+        if (!BodyGestures.WallTouchOn)
+        {
+            stepSkip = "Interaction.HapticDetail not Full or Locomotion.WallTouch off";
             yield break;
         }
         bool was = setting.Value;
@@ -1245,6 +1309,7 @@ internal sealed partial class SelfTestRunner
         var rot = VRInput.HeadRotation;
         // Under 0.8 m of drift: room-scale's NotNow warning stays out of it.
         float lean = Mathf.Min(gap - 0.15f, 0.78f);
+        int ticks = BodyFeedback.WallTicks;
         float since = CueMark();
         float start = Now;
         bool black = false;
@@ -1256,8 +1321,11 @@ internal sealed partial class SelfTestRunner
             near = Mathf.Min(near, WallAhead());
             yield return null;
         }
-        // Straight ahead: BodyFeedback.NearWall ticks both hands.
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 0.5f);
+        // Straight ahead: BodyFeedback.NearWall ticks the off hand, once per approach.
+        yield return ExpectFeelOff(CueFeel.Contact, since, 0.5f);
+        int tickCount = BodyFeedback.WallTicks - ticks;
+        if (stepOk && tickCount != 1)
+            Fail($"{tickCount} near-wall ticks in one lean: {cueNote}");
         string note = $"head {near:0.00} m from the wall (from {gap:0.00}), black {black}";
         ScriptHead(head, rot);
         yield return Wait(0.5f);
@@ -1269,8 +1337,8 @@ internal sealed partial class SelfTestRunner
             Note(note);
     }
 
-    /// <summary>vr.159: two amulet charges show two lit beads on the wrist; an air jump spends one (a double tick)
-    /// and its bead dims.</summary>
+    /// <summary>vr.159: two amulet charges show two lit beads on the wrist; an air jump spends one (a thump on the
+    /// off hand) and its bead dims.</summary>
     IEnumerator AmuletStep()
     {
         var c = Character.localCharacter;
@@ -1303,7 +1371,7 @@ internal sealed partial class SelfTestRunner
             Fail(note);
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 0.5f);
+        yield return ExpectFeelOff(CueFeel.Contact, since, 0.5f);
         a.totalExtraJumps = total;
         c.data.extraJumps = Mathf.Min(c.data.extraJumps, total);
         yield return WaitFor(() => c.data.isGrounded, 3f);
@@ -1312,10 +1380,15 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.210: sprinting with the move stick low on the bar (the game's sprint drain, CharacterMovement.cs:266)
-    /// beats a heartbeat; under the Weight status the beat is slower (and heavier).</summary>
+    /// beats a heartbeat on the off hand only; under the Weight status the beat is slower (and heavier).</summary>
     IEnumerator HeartbeatStep()
     {
         var c = Character.localCharacter;
+        if (!Interact.Haptics.Detailed)
+        {
+            stepSkip = "Interaction.HapticDetail not Full";
+            yield break;
+        }
         bool move = OffLeft;
         bodyRestore = () =>
         {
@@ -1327,6 +1400,7 @@ internal sealed partial class SelfTestRunner
             stepSkip = "sandbox stamina control unavailable (online?)";
             yield break;
         }
+        float mark = CueMark();
         float light = 0f,
             heavy = 0f;
         string lightRun = null,
@@ -1358,9 +1432,12 @@ internal sealed partial class SelfTestRunner
             (p, ok, run) => (heavy, ran, heavyRun) = (p, ran && ok, run)
         );
         SandboxActions.ClearStatus(STATUS.Weight);
+        bool off = VRInput.OffHandLeft;
+        bool onOff = Interact.Haptics.LastSent(off, HapticPriority.Ambient) >= mark;
+        bool onOther = Interact.Haptics.LastSent(!off, HapticPriority.Ambient) >= mark;
         var note =
-            $"beat every {light:0.00} s at 0.25 of the bar ({lightRun}), with Weight 0.5 (max {max:0.00}) every {heavy:0.00} s ({heavyRun})";
-        if (!ran || !(light > 0f) || !(heavy > light * 1.2f))
+            $"beat every {light:0.00} s at 0.25 of the bar ({lightRun}), with Weight 0.5 (max {max:0.00}) every {heavy:0.00} s ({heavyRun}), felt on the off hand {onOff}, on the other {onOther}";
+        if (!ran || !(light > 0f) || !(heavy > light * 1.2f) || !onOff || onOther)
             Fail(note);
         else
             stepNote = note;
@@ -1414,82 +1491,48 @@ internal sealed partial class SelfTestRunner
         yield return Wait(1f);
     }
 
-    /// <summary>vr.211: the cold rumble follows cold exposure (BodyFeedback.ExposureAdd): present while a scripted
-    /// source applies Cold (<see cref="BodyFeedback.SelfTestExposure"/>), gone within <see cref="ShiverFade"/> once
-    /// it stops. Exposure, not the bar: Cold that stops rising under a source still rumbles (commit 95e4493). The
-    /// level's own cold sources are kept off the rumble for the step (<see cref="BodyFeedback.SelfTestIsolate"/>):
-    /// fog or wind chill held it over 0.03 after the scripted source stopped (run17).</summary>
+    /// <summary>vr.211: cold no longer rumbles (R1): Cold on the bar sends no Environment pulse to either hand
+    /// within 1 s.</summary>
     IEnumerator ShiverStep()
     {
         var a = Character.localCharacter.refs.afflictions;
-        BodyFeedback.SelfTestIsolate(true);
-        bodyRestore = () =>
-        {
-            BodyFeedback.SelfTestIsolate(false);
-            SandboxActions.ClearStatus(STATUS.Cold);
-        };
-        // Through the sandbox once, for its offline guard, god-mode lift and refusal check.
-        if (!Exposed(() => SandboxActions.AddStatus(STATUS.Cold, 0.001f)))
+        bodyRestore = () => SandboxActions.ClearStatus(STATUS.Cold);
+        float mark = CueMark();
+        if (!SandboxActions.AddStatus(STATUS.Cold, 0.2f))
         {
             stepSkip = "the game refused Cold (airport?)";
             yield break;
         }
-        // A cold source applying 0.05 Cold per second, as fog or a wind chill zone does each frame.
-        float end = Now + 2f;
-        while (Now < end)
-        {
-            float dt = Time.deltaTime;
-            Exposed(() => a.AddStatus(STATUS.Cold, ShiverRate * dt));
-            yield return null;
-        }
-        float exposed = Interact.EnvironmentRumble.Level(Interact.EnvSource.Cold, true);
-        float stopped = Now;
-        float faded = -1f;
-        while (Now - stopped < ShiverFade + 1f && faded < 0f)
-        {
-            if (Interact.EnvironmentRumble.Level(Interact.EnvSource.Cold, true) <= 0.03f)
-                faded = Now - stopped;
-            yield return null;
-        }
+        yield return Wait(1f);
+        bool left = Interact.Haptics.LastSent(true, HapticPriority.Environment) >= mark;
+        bool right = Interact.Haptics.LastSent(false, HapticPriority.Environment) >= mark;
         var note = F(
-            $"cold rumble under {ShiverRate:0.00}/s exposure {exposed:0.000}, at most 0.03 {(faded >= 0f ? F($"{faded:0.0} s") : "never")} after it stopped (bound {ShiverFade:0.0} s), Cold {a.GetCurrentStatus(STATUS.Cold):0.00}"
+            $"Cold {a.GetCurrentStatus(STATUS.Cold):0.00}, environment rumble left {left} right {right}"
         );
-        if (exposed < 0.1f || faded < 0f || faded > ShiverFade)
+        SandboxActions.ClearStatus(STATUS.Cold);
+        if (left || right)
             Fail(note);
         else
             stepNote = note;
     }
 
-    const float ShiverRate = 0.05f;
-
-    /// <summary>Fade bound after exposure stops: BodyFeedback's RateMeter (tau 0.8 s, smoothed twice) under a 0.2 s
-    /// rumble ease takes about 3.7 s from 0.05/s down to 0.03, since half strength sits at a low 0.03/s.</summary>
-    const float ShiverFade = 4.5f;
-
-    static bool Exposed(Func<bool> add)
-    {
-        BodyFeedback.SelfTestExposure(true);
-        try
-        {
-            return add();
-        }
-        finally
-        {
-            BodyFeedback.SelfTestExposure(false);
-        }
-    }
-
     /// <summary>
-    /// vr.151: the wind presses faintly on the windward hand. Deterministic on any level: the game's own wind push,
-    /// <c>WindChillZone.AddWindForceToCharacter</c> (WindChillZone.cs:215), run on a zone object that is never
-    /// activated (so its Awake, timers and RPCs never run), blowing from the player's right at full strength and
-    /// unsheltered for 1 s. The force goes through the game's RPCA_AddForceAtPosition, where comfort.events feels it.
+    /// vr.151: wind above a zone's nominal presses faintly on the windward hand only. Deterministic on any level: the
+    /// game's own wind push, <c>WindChillZone.AddWindForceToCharacter</c> (WindChillZone.cs:215), run on a zone object
+    /// that is never activated (so its Awake, timers and RPCs never run), blowing from the player's right unsheltered,
+    /// 1 s at the nominal force 15 (under the wind gate: no tap), then 1 s at the full 30. The force goes through the
+    /// game's RPCA_AddForceAtPosition, where comfort.events feels it.
     /// </summary>
     IEnumerator WindPressureStep()
     {
-        if (!ComfortEventsConfig.Pressure || !ComfortEventsConfig.Haptics)
+        if (
+            !ComfortEventsConfig.Pressure
+            || !ComfortEventsConfig.Haptics
+            || !Interact.Haptics.Detailed
+        )
         {
-            stepSkip = "ComfortEvents.WindPressure or Haptics off";
+            stepSkip =
+                "ComfortEvents.WindPressure or Haptics off, or Interaction.HapticDetail not Full";
             yield break;
         }
         var c = Character.localCharacter;
@@ -1508,7 +1551,6 @@ internal sealed partial class SelfTestRunner
             // Blowing from the right: the wind travels toward the left.
             Framework.GameMember.Field<WindChillZone, Vector3>("currentWindDirection")(zone) =
                 -right;
-            zone.windForce = 15f;
             zone.windPlayerFactor = 1f;
             zone.useIntensityCurve = false;
             zone.useRaycast = false;
@@ -1518,20 +1560,34 @@ internal sealed partial class SelfTestRunner
                 new[] { typeof(Character), typeof(float) }
             );
             var args = new object[] { c, 1f };
-            float at = ComfortEventsRuntime.PressureAt;
-            float start = Now;
-            while (Now - start < 1f)
+            IEnumerator Blow(float force)
             {
-                push.Invoke(zone, args);
-                yield return null;
+                zone.windForce = force;
+                float start = Now;
+                while (Now - start < 1f)
+                {
+                    push.Invoke(zone, args);
+                    yield return null;
+                }
             }
+            float at = ComfortEventsRuntime.PressureAt;
+            yield return Blow(15f);
+            if (ComfortEventsRuntime.PressureAt > at)
+            {
+                Fail(
+                    $"nominal wind tapped: pressure left {ComfortEventsRuntime.PressureLeft:0.000} right {ComfortEventsRuntime.PressureRight:0.000}"
+                );
+                yield break;
+            }
+            yield return Blow(30f);
             float l = ComfortEventsRuntime.PressureLeft;
             float r = ComfortEventsRuntime.PressureRight;
             var note = $"pressure left {l:0.000} right {r:0.000}";
             if (ComfortEventsRuntime.PressureAt <= at)
-                Fail("no pressure tap: " + note);
-            else if (!(r > l))
-                Fail("not stronger on the windward (right) hand: " + note);
+                Fail("no pressure tap at full wind: " + note);
+            // Float noise in the side dot leaves the lee hand near 1e-7, never exactly 0.
+            else if (!(r > l) || l > 0.02f * r)
+                Fail("not on the windward (right) hand only: " + note);
             else if (Mathf.Max(l, r) > BodyCues.PressureMax + 1e-3f)
                 Fail("too strong: " + note);
             else
@@ -1544,16 +1600,21 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.212: a tornado's pull presses on the hand facing it, and crouching (the game pulls a quarter as hard,
-    /// Tornado.cs:296-300) eases it. Deterministic: the game's own <c>Tornado.AttractCharacters</c> (:279) run on a
+    /// vr.212: a tornado's pull presses on the hand facing it only, and crouching (the game pulls a quarter as hard,
+    /// Tornado.cs:296-300) eases it, down to no tap at all under the wind gate. Deterministic: the game's own <c>Tornado.AttractCharacters</c> (:279) run on a
     /// tornado object that is never activated (no Start, lifetime, movement or RPCs), 10 m to the player's right,
     /// with a gentle force and a capture distance too small to grab.
     /// </summary>
     IEnumerator TornadoBraceStep()
     {
-        if (!ComfortEventsConfig.Pressure || !ComfortEventsConfig.Haptics)
+        if (
+            !ComfortEventsConfig.Pressure
+            || !ComfortEventsConfig.Haptics
+            || !Interact.Haptics.Detailed
+        )
         {
-            stepSkip = "ComfortEvents.WindPressure or Haptics off";
+            stepSkip =
+                "ComfortEvents.WindPressure or Haptics off, or Interaction.HapticDetail not Full";
             yield break;
         }
         var c = Character.localCharacter;
@@ -1591,8 +1652,8 @@ internal sealed partial class SelfTestRunner
             ReleaseHead();
             var note =
                 $"pull standing left {standLeft:0.000} right {standing:0.000}, crouched right {crouched:0.000} (crouching {crouching})";
-            if (!(standing > standLeft))
-                Fail("not stronger on the tornado's (right) side: " + note);
+            if (!(standing > standLeft) || standLeft > 0.02f * standing)
+                Fail("not on the tornado's (right) side only: " + note);
             else if (!crouching || !(crouched < standing * 0.5f))
                 Fail("crouching did not ease the pull: " + note);
             else
@@ -1629,7 +1690,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.152: dropping onto a bounce pad springs: a contact spring on both hands. Deterministic: a 2 m pad on the Map
+    /// vr.152: dropping onto a bounce pad springs: a thump on the off hand only. Deterministic: a 2 m pad on the Map
     /// layer carrying the game's own <c>CollisionModifier</c> (bounce knockback 20, as the shrooms ship), 2.5 m
     /// under the warped body. The game's collision path (CharacterMovement.OnCollision, :944) runs the bounce
     /// (CollisionModifier.cs:92-135). Removed after.
@@ -1739,7 +1800,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 0.5f);
+        yield return ExpectFeelOff(CueFeel.Contact, since, 0.5f);
         if (stepOk)
             stepNote = $"spring {EnvironmentCues.LastBounce:0.00}: {cueNote}";
         UnityEngine.Object.Destroy(pad);
@@ -1747,7 +1808,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.213: touching lava stings both hands. Deterministic: a thin slab carrying the game's own <c>Lava</c>
+    /// vr.213: touching lava stings the off hand (one ALARM pair, one Danger record). Deterministic: a thin slab carrying the game's own <c>Lava</c>
     /// component (no collider; Lava's touch is its renderer's bounds, Lava.cs:29-33, :68-92) at the body's height,
     /// so its FixedUpdate runs the real touch: the lift, then HitPlayer once a second (:89-110). Removed at the
     /// first sting. God mode keeps the statuses off.
@@ -1775,7 +1836,7 @@ internal sealed partial class SelfTestRunner
             Fail("the lava's touch never burned");
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Danger, since, 0.5f);
+        yield return ExpectFeelOff(CueFeel.Danger, since, 0.5f);
         if (stepOk)
             stepNote = cueNote;
         yield return WaitFor(() => c.data.isGrounded, 4f);
@@ -1783,7 +1844,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.214: a held Balloon used with the trigger (its Action_Balloon ties it, CharacterBalloons.TieNewBalloon,
     /// CharacterBalloons.cs:99) gives a lift tick on the hand holding it and none on the other; the tied balloon then
-    /// pops on its own timer (TiedBalloon.popTime, TiedBalloon.cs:83), a snap on both hands.</summary>
+    /// pops on its own timer (TiedBalloon.popTime, TiedBalloon.cs:83), a tick on the off hand only.</summary>
     /// <summary>Longest vr.214 waits for the tied balloon's own pop timer (s).</summary>
     const float PopWait = 12f;
 
@@ -1842,7 +1903,7 @@ internal sealed partial class SelfTestRunner
             Fail($"the tied balloon popped with no pop cue ({popWay})");
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Contact, since, 0.5f);
+        yield return ExpectFeelOff(CueFeel.Contact, since, 0.5f);
         if (stepOk)
             stepNote =
                 $"tie on the {(hand ? "left" : "right")} hand: {tie}; pop {popWay}: {cueNote}";
@@ -1851,7 +1912,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.215: holding the AUTOPARACHUTE item (tag Parachute, CharacterData.UpdateHasParachute, :736), a drop
     /// from 40 m opens it the game's way after 1.5 s of falling (Character.cs:1122-1128, SetParachute): the opening
-    /// tugs both hands, and the body lands under it (the note gives the fall speed; the game closes it on landing,
+    /// tugs the off hand, and the body lands under it (the note gives the fall speed; the game closes it on landing,
     /// :1112). shortcut: the game's warp lifts the
     /// body instead of a climb to a ledge (as vr.145).</summary>
     IEnumerator ParachuteStep()
@@ -1889,7 +1950,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Contact, since, CueMark() - since + 1f);
+        yield return ExpectFeelOff(CueFeel.Contact, since, CueMark() - since + 1f);
         if (!stepOk)
             yield break;
         string felt = cueNote;
@@ -1912,7 +1973,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.216: a sugar rush that runs out is a crash: Affliction_InfiniteStamina ends on its own timer and its
     /// OnRemoved calls GUIManager.EndSugarRush (Affliction_InfiniteStamina.cs:55-59), the soft falling cancel cue on
-    /// both hands, and none while the rush lasts. shortcut: the affliction is added as Action_ApplyInfiniteStamina
+    /// the off hand only, and none while the rush lasts. shortcut: the affliction is added as Action_ApplyInfiniteStamina
     /// (:11) adds it when a Follypop is eaten, not by eating one (vr.12 covers the eat), and for 1.5 s instead of
     /// the item's 16 s.</summary>
     IEnumerator SugarCrashStep()
@@ -1944,13 +2005,13 @@ internal sealed partial class SelfTestRunner
             Fail(state);
             yield break;
         }
-        yield return ExpectFeelBoth(CueFeel.Cancel, before, CueMark() - before + 0.5f);
+        yield return ExpectFeelOff(CueFeel.Cancel, before, CueMark() - before + 0.5f);
         if (stepOk)
             stepNote = $"{state}: {cueNote}";
     }
 
     /// <summary>vr.217: low gravity (Affliction_LowGravity, as a super jump adds it) warns 1.5 s before it ends;
-    /// progress ticks fill toward the moment gravity returns.</summary>
+    /// progress ticks on the off hand fill toward the moment gravity returns.</summary>
     IEnumerator FloatEndStep()
     {
         var c = Character.localCharacter;
@@ -1958,7 +2019,7 @@ internal sealed partial class SelfTestRunner
         SandboxActions.SetGodMode(false);
         float since = CueMark();
         c.refs.afflictions.AddAffliction(new Peak.Afflictions.Affliction_LowGravity(1, 2.5f));
-        yield return ExpectFeelBoth(CueFeel.Progress, since, 4f);
+        yield return ExpectFeelOff(CueFeel.Progress, since, 4f);
         if (stepOk)
             stepNote = cueNote;
         yield return Wait(1.5f);
@@ -1967,7 +2028,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.218: standing on a breakable bridge whose countdown started (BreakableBridge.isBreaking, as its owner sets
-    /// it when too many stand on it, :186-189), danger pulses build at the feet. Offline the local player owns it.
+    /// it when too many stand on it, :186-189), danger pulses build at the feet and on the off hand. Offline the local player owns it.
     /// A bridge of the level when one is active; else (run 40: none in this Tropics) one built the game's way: a
     /// vine from the vine shooter's prefab (VineShooter.cs:61, ForceBuildVine_RPC) carrying BreakableBridge, whose
     /// AddCollisionModifiers (:160) and Awake (:80, hooks its planks) run once the vine has colliders. The body lands
@@ -2049,7 +2110,7 @@ internal sealed partial class SelfTestRunner
         float since = CueMark();
         EnvironmentCues.BridgeTimer(bridge) = 1000f;
         EnvironmentCues.BridgeBreaking(bridge) = true;
-        yield return ExpectFeelBoth(CueFeel.Danger, since, 1.5f);
+        yield return ExpectFeelOff(CueFeel.Danger, since, 1.5f);
         EnvironmentCues.BridgeBreaking(bridge) = false;
         if (stepOk)
             stepNote = $"{what}: {cueNote}";
