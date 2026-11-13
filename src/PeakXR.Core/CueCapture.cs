@@ -237,7 +237,7 @@ public sealed class CueCapture
 /// <summary>One hand's last cue, per channel.</summary>
 public struct CueHand
 {
-    public const int FeelCount = (int)CueFeel.Danger + 1;
+    public const int FeelCount = (int)CueFeel.StepWarn + 1;
 
     public DenyReason Reason;
     public bool Notice;

@@ -432,7 +432,8 @@ public static class DenyHaptics
 /// A cue that is not a refusal, felt in the hand: <see cref="Progress"/> ramps up while something fills,
 /// <see cref="Contact"/> is one tick as the hand meets a thing, <see cref="Cancel"/> a softer tick as an attempt is
 /// called off, <see cref="EndStop"/> one hard thunk at a gesture's limit (spool length, zoom, cannon angle) and
-/// <see cref="Danger"/> pulses that speed up as harm nears. None is a soft triple, so none reads as "denied".
+/// <see cref="Danger"/> pulses that speed up as harm nears, and <see cref="StepWarn"/> faint ticks on the off hand as a
+/// lean nears the point where the body steps after the head. None is a soft triple, so none reads as "denied".
 /// </summary>
 public enum CueFeel : byte
 {
@@ -441,6 +442,7 @@ public enum CueFeel : byte
     Cancel,
     EndStop,
     Danger,
+    StepWarn,
 }
 
 /// <summary>The single-pulse feels (<see cref="CueFeel"/>); the ramps are <see cref="ProgressRamp"/> and
