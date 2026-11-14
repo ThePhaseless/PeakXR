@@ -43,6 +43,15 @@ internal sealed partial class SelfTestRunner
     /// it bounded.</summary>
     static float Budget(float body) => SettleSeconds + body;
 
+    /// <summary>Stance debt per metre of scripted head offset: the debt is measured neck to neck, so a lean reads more
+    /// than the head moved (run 2026-11-14-rig-final: a 0.1 m scripted lean read 0.117-0.123 m of debt and vr.300's
+    /// 0.12 m read 0.154 m).</summary>
+    internal const float DebtPerHeadMetre = 1.2f;
+
+    /// <summary>The scripted head offset that holds about <paramref name="debt"/> of stance debt, so inside-band holds
+    /// are placed by the debt the step warning reads, not by the head.</summary>
+    static float HeadForDebt(float debt) => debt / DebtPerHeadMetre;
+
     /// <summary>
     /// WP3 steps that need the Tropics segment (breakable bridges hang in the jungle). Run once the run has jumped
     /// there, next to the vine steps (SelfTestRunner.cs, the Tropics branch).

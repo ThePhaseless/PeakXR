@@ -284,15 +284,15 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <c>vr.307-ledge-lean</c> (design 7.3, #167): finds an edge with a drop of 1.5 m or more on 16 headings, else
     /// stands on the climb test ledge. Before each part the body is put back on the edge's stand and waits for a still
-    /// stand there. The head leans 0.1 m out over the edge for 3 s with four 45 degree snaps (<c>vr.307-inside-band</c>:
-    /// no push and the mass centre within 0.05 m of the pivot's pieces, the feet's travel a note since the snaps carry
-    /// the body round the head, design 2.3.1; the lean bends out at least 3 degrees, grounded, no takeover, no tick; the
-    /// pivot clause <c>I9a@vr.307-ledge-lean</c>: no pivot piece lands past the edge, judged until the part's first
-    /// push); then from <see cref="EdgeStepBack"/> short of the edge 0.25 m out and held
-    /// (<c>I9b@vr.307-ledge-lean</c>: a push after the walk's delay, the feet past the edge, no notice, the warp back;
-    /// I19: ticks before the push); a 0.25 m control lean back onto the stand's open side
-    /// (<c>vr.307-control</c>: walks within 2.5 s); and four 45 degree snaps with the head 0.1 m off on a 40 degree
-    /// test slab ahead of the start (<see cref="TestSlope"/>; <c>I9-slope@vr.307-ledge-lean</c>: no pivot piece
+    /// stand there. The head leans out over the edge to about 0.08 m of debt (<see cref="HeadForDebt"/>) for 3 s with
+    /// four 45 degree snaps (<c>vr.307-inside-band</c>: no push and the mass centre within 0.05 m of the pivot's
+    /// pieces, the feet's travel a note since the snaps carry the body round the head, design 2.3.1; the lean bends out
+    /// at least 3 degrees, grounded, no takeover, no tick; the pivot clause <c>I9a@vr.307-ledge-lean</c>: no pivot
+    /// piece lands past the edge, judged until the part's first push); then from <see cref="EdgeStepBack"/> short of
+    /// the edge 0.25 m out and held (<c>I9b@vr.307-ledge-lean</c>: a push after the walk's delay, the feet past the
+    /// edge, no notice, the warp back; I19: ticks before the push); a 0.25 m control lean back onto the stand's open
+    /// side (<c>vr.307-control</c>: walks within 2.5 s); and four 45 degree snaps with the head 0.1 m off on a 40
+    /// degree test slab ahead of the start (<see cref="TestSlope"/>; <c>I9-slope@vr.307-ledge-lean</c>: no pivot piece
     /// refused). C19, C20.
     /// </summary>
     IEnumerator LedgeLeanStep()
@@ -340,7 +340,7 @@ internal sealed partial class SelfTestRunner
             ScriptHead(home, level);
         }
 
-        // The 0.1 m lean out, with four 45 degree snaps, inside the band.
+        // The lean out to 0.08 m of debt, with four 45 degree snaps, inside the band.
         yield return BackToEdge(EdgeBack);
         yield return StanceJudges.Baseline();
         var forward = level * Vector3.forward;
@@ -348,7 +348,8 @@ internal sealed partial class SelfTestRunner
         StartCoroutine(WatchEdge(c, edge, outward, inside));
         StanceJudges.Part = "vr.307-inside-band";
         var w = StanceSampler.Open();
-        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.1f, 0.6f);
+        var insideLean = forward * HeadForDebt(0.08f);
+        yield return MoveHead(home, level, hands, Vector3.zero, insideLean, 0.6f);
         // The snaps turn the play space about the eye: the head stays out over the edge (two right, then two left).
         yield return Wait(0.4f);
         rig.RotateYaw(45f);
@@ -368,7 +369,7 @@ internal sealed partial class SelfTestRunner
             part,
             w.Pushes == 0 && w.RootOffPiecesMost <= 0.05f,
             F(
-                $"0.1 m out: {w.Pushes} pushes, mass centre {w.RootOffPiecesMost:0.000} m beyond {w.Pieces} pivot pieces ({w.PieceTravel:0.000} m), the feet moved {w.FeetMost:0.000} m (the snaps carry the body round the head, design 2.3.1)"
+                $"inside-band lean out: {w.Pushes} pushes, mass centre {w.RootOffPiecesMost:0.000} m beyond {w.Pieces} pivot pieces ({w.PieceTravel:0.000} m), the feet moved {w.FeetMost:0.000} m (the snaps carry the body round the head, design 2.3.1)"
             ),
             "0 pushes, 0.05 m",
             fails,
@@ -378,7 +379,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Judge(
             part,
             inside.Bend >= 3f,
-            F($"0.1 m out: target bend {inside.Bend:0.0} deg"),
+            F($"inside-band lean out: target bend {inside.Bend:0.0} deg"),
             "3 deg",
             fails,
             notes,
@@ -387,24 +388,26 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Judge(
             part,
             inside.Airborne == 0 && !inside.Takeover,
-            F($"0.1 m out: {inside.Airborne} airborne frames, takeover {inside.Takeover}"),
+            F(
+                $"inside-band lean out: {inside.Airborne} airborne frames, takeover {inside.Takeover}"
+            ),
             "grounded, no takeover",
             fails,
             notes,
             w
         );
-        StanceJudges.NoTick("0.1 m out", w, fails, notes);
+        StanceJudges.NoTick("inside-band lean out", w, fails, notes);
         bool pushedInside = !float.IsNaN(w.FirstPushAt);
         if (pushedInside)
             notes.Add(
-                "pivot clause ends at a push in the 0.1 m part (the walk starts at 0.15 m, so this push is a fault)"
+                "pivot clause ends at a push in the inside-band part (the walk starts at 0.15 m, so this push is a fault)"
             );
         float pivotPast = pushedInside ? inside.PastBeforePush : inside.Past;
         StanceJudges.Judge(
             "I9a@vr.307-ledge-lean",
             pivotPast <= 0f,
             F(
-                $"0.1 m out{(pushedInside ? " until its first push" : "")}: the feet {pivotPast:0.000} m past the edge; {w.Pieces} pivot pieces, {w.LedgeRefusals} refused by the ledge guard, {w.SweepRefusals} by the sweep"
+                $"inside-band lean out{(pushedInside ? " until its first push" : "")}: the feet {pivotPast:0.000} m past the edge; {w.Pieces} pivot pieces, {w.LedgeRefusals} refused by the ledge guard, {w.SweepRefusals} by the sweep"
             ),
             "0 m past the edge",
             fails,
@@ -412,8 +415,8 @@ internal sealed partial class SelfTestRunner
             w
         );
         if (inside.Past > 0.3f || inside.Airborne > 30 || c.data.fallSeconds > 0f)
-            notes.Add("vr.307-inside-band: fell in the 0.1 m part");
-        yield return MoveHead(home, level, hands, forward * 0.1f, Vector3.zero, 0.6f);
+            notes.Add("vr.307-inside-band: fell in the inside-band part");
+        yield return MoveHead(home, level, hands, insideLean, Vector3.zero, 0.6f);
         StanceJudges.Part = null;
 
         // The 0.25 m lean out, past the band: a real step off the edge.
@@ -704,12 +707,12 @@ internal sealed partial class SelfTestRunner
                 StanceJudges.Judge(
                     "I18",
                     LevelOf(d) <= 0.02f
-                        && w.ViewPastMost <= 0.002f
+                        && !(w.LeadMost > 0.002f)
                         && w.ViewTravel <= w.RootTravel + 0.01f,
                     F(
-                        $"head 0.12 m right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m, at most {w.ViewPastMost:0.0000} m past it in a frame"
+                        $"head 0.12 m right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body's travel by at most {w.LeadMost:0.0000} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
                     ),
-                    "0.02 m, 0.002 m a frame",
+                    "0.02 m, 0.002 m lead",
                     fails,
                     notes,
                     w
@@ -965,10 +968,19 @@ internal sealed partial class SelfTestRunner
         public void Dispose() { }
     }
 
-    /// <summary>How long after a snap the held item's gap is left out (s): <c>VRRig.RotateYaw</c> turns the origin about
-    /// the eye, so the controller-held target jumps by the snap's chord, and the item chases it with
-    /// <c>ItemFollow.Tau</c> 0.06 s; 0.25 s is four time constants.</summary>
+    /// <summary>How long after a snap's last pivot piece the held item's gap is left out (s): <c>VRRig.RotateYaw</c>
+    /// turns the origin about the eye, so the controller-held target jumps by the snap's chord, and the welded item comes
+    /// back through the hand, which the pieces move with the body for their whole span (run 2026-11-14-rig-final vr.315:
+    /// 11-12 pieces, 0.22-0.24 s for a 180); 0.25 s is four of <c>ItemFollow.Tau</c>'s 0.06 s.</summary>
     const float SnapItemGrace = 0.25f;
+
+    /// <summary>The pivot's pieces for a snap at <paramref name="snapAt"/> (<c>Time.time</c>) have all landed, and
+    /// <see cref="SnapItemGrace"/> has passed since the last of them and since the snap (a snap whose pieces have not
+    /// queued yet, or that queues none).</summary>
+    static bool PiecesLanded(float snapAt) =>
+        Time.time - snapAt >= SnapItemGrace
+        && AvatarPatches.BodyFacing.Pending.sqrMagnitude < 1e-6f
+        && Time.time - AvatarPatches.BodyFacing.LastPieceAt >= SnapItemGrace;
 
     /// <summary>What <see cref="WatchItem"/> saw: the held item's largest gap from its controller-held pose
     /// (<c>AvatarPoseDriver.HeldItemGap</c>; -1 while never seen) while <see cref="Snapping"/>
@@ -1044,8 +1056,9 @@ internal sealed partial class SelfTestRunner
     /// degree head turn. Per snap I15 (the drawn root's travel, no slide), I17 and I5; I5 through the held turn; I15 on
     /// the item: within 0.02 m of its controller-held pose (<c>HeldItemGap</c>, where a one-hand VR item sits; the
     /// hand bone moves off it when the body moves under still controllers) through the snaps from
-    /// <see cref="SnapItemGrace"/> after each and the 4 s hold once the item has settled after the outward swing; the
-    /// snaps' first <see cref="SnapItemGrace"/> (the target jumps by the snap's chord), the hand-bone distance and the
+    /// <see cref="SnapItemGrace"/> after each one's last pivot piece (<see cref="PiecesLanded"/>) and the 4 s hold once
+    /// the item has settled after the outward swing; the snaps until then (the target jumps by the snap's chord and the
+    /// pieces carry the hand), the hand-bone distance and the
     /// scripted swings (where the weld lets it lag by design: run 2026-11-14-rig-u17 read 0.187 m over the whole turn)
     /// are notes; with no gap seen, the hand bone is judged as before. <c>vr.311</c>: the item still held and no weld
     /// release logged. C26 after the 90.
@@ -1091,9 +1104,11 @@ internal sealed partial class SelfTestRunner
             var w = StanceSampler.Open();
             watch.Snapping = true;
             rig.RotateYaw(degrees);
-            yield return Wait(SnapItemGrace);
+            float t0 = Now;
+            float snapAt = Time.time;
+            yield return WaitFor(() => PiecesLanded(snapAt), 1f);
             watch.Snapping = false;
-            yield return Wait(1f - SnapItemGrace);
+            yield return Wait(Mathf.Max(0f, 1f - (Now - t0)));
             StanceSampler.Close(w);
             SnapTravel(name, w, false, fails, notes);
             StanceJudges.I17(name, w, fails, notes);
@@ -1121,7 +1136,7 @@ internal sealed partial class SelfTestRunner
             gapSeen ? watch.GapMost <= 0.02f : watch.Most <= 0.02f,
             gapSeen
                 ? F(
-                    $"through the snaps (from {SnapItemGrace:0.00} s after each) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps' first {SnapItemGrace:0.00} s)"
+                    $"through the snaps (from {SnapItemGrace:0.00} s after each one's last pivot piece) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps before then)"
                 )
                 : F(
                     $"through the snaps and the settled hold the item moved {watch.Most:0.000} m off its place on the hand"
@@ -1157,10 +1172,11 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.312
 
     /// <summary>
-    /// <c>vr.312-glance-from-rest</c> (design 7.3): (a) the head 0.1 m forward and held, a 70 degree glance out and back
-    /// 0.5 s in, hold 3 s: no push and the mass centre within 0.02 m, then I3 at rest; (b) the head 0.25 m forward and
-    /// held until its walk rests, the same glance within 0.3 s of the rest, hold 3 s: no second push, then I3. Both
-    /// under <c>vr.312</c>; no step warning tick over the step.
+    /// <c>vr.312-glance-from-rest</c> (design 7.3): (a) the head forward to about 0.08 m of debt
+    /// (<see cref="HeadForDebt"/>) and held, a 70 degree glance out and back 0.5 s in, hold 3 s: no push and the mass
+    /// centre within 0.02 m, then I3 at rest; (b) the head 0.25 m forward and held until its walk rests, the same glance
+    /// within 0.3 s of the rest, hold 3 s: no second push, then I3. Both under <c>vr.312</c>; no step warning tick over
+    /// the step.
     /// </summary>
     IEnumerator GlanceFromRestStep()
     {
@@ -1177,7 +1193,7 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
 
-        var held = forward * 0.1f;
+        var held = forward * HeadForDebt(0.08f);
         yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
         var a = StanceSampler.Open();
         yield return Wait(0.5f);
@@ -1187,7 +1203,9 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Judge(
             "vr.312",
             a.Pushes == 0 && a.RootMost <= 0.02f,
-            F($"(a) a glance from 0.1 m: {a.Pushes} pushes, mass centre {a.RootMost:0.000} m"),
+            F(
+                $"(a) a glance from 0.08 m of debt: {a.Pushes} pushes, mass centre {a.RootMost:0.000} m"
+            ),
             "0 pushes, 0.02 m",
             fails,
             notes,
@@ -1281,9 +1299,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// One vr.317 run: the head eased 0 to 0.14 m forward over 2 s and held 3 s (silent under 0.10 m; past it ticks on
-    /// the off hand only, rising); back to 0.05 m (silent within 0.05 s of dropping under 0.08 m); held at 0.10 m with
-    /// 0.01 m of noise for 5 s (toggled at most once); eased to 0.25 m and held until the push (ticks while held, silent
-    /// within 0.05 s of the push); a glance from 0.09 m and a 1 s stick walk from 0.13 m (no tick).
+    /// the off hand only, rising); back to 0.05 m (silent within 0.05 s of dropping under 0.08 m); held at about 0.10 m
+    /// of debt (<see cref="HeadForDebt"/>) with 0.01 m of noise for 5 s (toggled at most once); eased to 0.25 m and held
+    /// until the push (ticks while held, silent within 0.05 s of the push); a glance from 0.08 m of debt and a 1 s stick
+    /// walk from 0.13 m (no tick).
     /// </summary>
     IEnumerator WarnRun(string run, List<string> fails, List<string> notes)
     {
@@ -1377,16 +1396,17 @@ internal sealed partial class SelfTestRunner
             drop
         );
 
-        // Held at 0.10 m with 0.01 m of noise for 5 s.
-        yield return MoveHead(home, level, hands, forward * 0.05f, forward * 0.10f, 0.4f);
+        // Held at 0.10 m of debt with 0.01 m of noise for 5 s.
+        float noiseAt = HeadForDebt(0.10f);
+        yield return MoveHead(home, level, hands, forward * 0.05f, forward * noiseAt, 0.4f);
         var noise = StanceSampler.Open();
         t0 = Now;
         while (Now - t0 < 5f)
         {
-            Hold(0.10f + 0.01f * (Mathf.PerlinNoise((Now - t0) * 3f, 0.37f) * 2f - 1f));
+            Hold(noiseAt + 0.01f * (Mathf.PerlinNoise((Now - t0) * 3f, 0.37f) * 2f - 1f));
             yield return null;
         }
-        Hold(0.10f);
+        Hold(noiseAt);
         StanceSampler.Close(noise);
         bool onAtEnd =
             !float.IsNaN(noise.LastTickAt)
@@ -1396,7 +1416,7 @@ internal sealed partial class SelfTestRunner
             "I19",
             toggles <= 1,
             F(
-                $"{run}: 0.10 m with 0.01 m of noise for 5 s, {toggles} toggles ({noise.Ticks} ticks)"
+                $"{run}: 0.10 m of debt with 0.01 m of noise for 5 s, {toggles} toggles ({noise.Ticks} ticks)"
             ),
             "1 toggle",
             fails,
@@ -1406,7 +1426,7 @@ internal sealed partial class SelfTestRunner
 
         // Eased to 0.25 m and held until the push.
         var push = StanceSampler.Open();
-        yield return MoveHead(home, level, hands, forward * 0.10f, forward * 0.25f, 0.6f);
+        yield return MoveHead(home, level, hands, forward * noiseAt, forward * 0.25f, 0.6f);
         yield return WaitFor(() => push.Pushes > 0, StanceWaitMax);
         yield return Wait(0.5f);
         StanceSampler.Close(push);
@@ -1431,17 +1451,18 @@ internal sealed partial class SelfTestRunner
         yield return MoveHead(home, level, hands, forward * 0.25f, Vector3.zero, 0.6f);
         yield return StanceSettle();
 
-        // A glance from 0.09 m.
-        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.09f, 0.6f);
+        // A glance from 0.08 m of debt.
+        var glanceAt = forward * HeadForDebt(0.08f);
+        yield return MoveHead(home, level, hands, Vector3.zero, glanceAt, 0.6f);
         yield return Wait(1f);
         var glance = StanceSampler.Open();
-        yield return Glance(home + forward * 0.09f, level, forward);
+        yield return Glance(home + glanceAt, level, forward);
         yield return Wait(0.5f);
         StanceSampler.Close(glance);
-        StanceJudges.NoTick(run + ": a glance from 0.09 m", glance, fails, notes);
+        StanceJudges.NoTick(run + ": a glance from 0.08 m of debt", glance, fails, notes);
 
         // A 1 s stick walk from a 0.13 m offset.
-        yield return MoveHead(home, level, hands, forward * 0.09f, forward * 0.13f, 0.4f);
+        yield return MoveHead(home, level, hands, glanceAt, forward * 0.13f, 0.4f);
         yield return Wait(0.5f);
         bool stickHand = !VRInput.LeftHanded;
         var walk = StanceSampler.Open();

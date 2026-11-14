@@ -17,7 +17,7 @@ namespace PeakXR.Core;
 /// has not seen yet; and each lean gets at most <see cref="Budget"/> of correction
 /// and <see cref="MaxAfterLean"/> seconds after it. A body turn's episode (until <see cref="MaxAfterLean"/> after its last
 /// swing) spends no budget and gets the higher <see cref="SwingMaxAccel"/> and <see cref="SwingKickAccel"/>, and the kick
-/// test leaves out the hold's own push.
+/// test leaves out the hold's own push and the steady drive its integral holds.
 /// </summary>
 public sealed class BodyHold
 {
@@ -42,8 +42,10 @@ public sealed class BodyHold
     /// 2 m/s^2 cap.</summary>
     public float SwingMaxAccel = 5f;
 
-    /// <summary>Mass-centre acceleration (m/s^2) the lean's creep never reaches: anything above it is an outside
-    /// force, and the hold stays off for <see cref="Cooldown"/>.</summary>
+    /// <summary>Mass-centre acceleration (m/s^2), less the hold's push and the drive its integral holds, that the lean's
+    /// creep never reaches: anything above it is an outside force, and the hold stays off for <see cref="Cooldown"/>.
+    /// A steady drive past it that the integral holds, and its stopping, are no kick (run 2026-11-14-rig-final vr.300's
+    /// 2.8 m/s^2 when a turn's episode ran out).</summary>
     public float ExternalAccel = 2.5f;
 
     /// <summary>Seconds the hold stays off after an outside force or a closed <see cref="HoldGate"/>.</summary>
@@ -116,13 +118,14 @@ public sealed class BodyHold
 
     /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances
     /// when the heading kept to the look), against 15.6-16.7 for a knockback (vr.304). Past it the hold lets go, turn or
-    /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 (run 2026-11-14-rig-u19
-    /// vr.311), past <see cref="ExternalAccel"/>.</summary>
+    /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 raw (run 2026-11-14-rig-u19
+    /// vr.311), past <see cref="ExternalAccel"/>; read like it, less the drive the integral holds.</summary>
     public float SwingKickAccel = 8f;
 
     float _jolt;
 
-    /// <summary>The largest mass-centre acceleration (m/s^2) since the last read, for the trace.</summary>
+    /// <summary>The largest mass-centre acceleration (m/s^2) since the last read, less the hold's push and the drive the
+    /// integral holds (the kick test's measure), for the trace.</summary>
     public float TakeJolt()
     {
         float jolt = _jolt;
@@ -137,6 +140,7 @@ public sealed class BodyHold
     public float Spent => _spent;
     Vector2 _lastVelocity;
     Vector2 _lastPush;
+    Vector2 _lastIntegralPush;
     bool _haveVelocity;
     float _steppedAt = float.NaN;
 
@@ -157,6 +161,7 @@ public sealed class BodyHold
     {
         _haveVelocity = false;
         _lastPush = Vector2.Zero;
+        _lastIntegralPush = Vector2.Zero;
     }
 
     /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on the last step: the anchor moves
@@ -191,6 +196,7 @@ public sealed class BodyHold
             Holding = false;
             _haveVelocity = false;
             _lastPush = Vector2.Zero;
+            _lastIntegralPush = Vector2.Zero;
             _integral = Vector2.Zero;
             return Vector2.Zero;
         }
@@ -209,9 +215,20 @@ public sealed class BodyHold
             _sinceSwing = 0f;
         else if (_sinceSwing < Never)
             _sinceSwing += dt;
-        // The push goes to every part, so it is the mass centre's own: only the rest can be a kick.
-        float jolt =
-            _haveVelocity && dt > 0f ? ((velocity - _lastVelocity) / dt - _lastPush).Length() : 0f;
+        // The push goes to every part, so it is the mass centre's own: only the rest can be a kick. The integral's
+        // push equals the steady drive it holds, so that drive and its stopping are the creep's own (run
+        // 2026-11-14-rig-final vr.300 t318.08-t319.68: a 2.8 m/s^2 drive read as a kick when the turn's limit ran out).
+        // It is kept past a release, where the drive then acts alone, and dropped once the drive reads as stopped.
+        float jolt = 0f;
+        if (_haveVelocity && dt > 0f)
+        {
+            var outside = (velocity - _lastVelocity) / dt - _lastPush;
+            float raw = outside.Length();
+            float held = (outside + _lastIntegralPush).Length();
+            jolt = MathF.Min(raw, held);
+            if (raw <= held)
+                _lastIntegralPush = Vector2.Zero;
+        }
         _jolt = MathF.Max(_jolt, jolt);
         bool turning = _sinceSwing < MaxAfterLean;
         bool kicked =
@@ -286,7 +303,8 @@ public sealed class BodyHold
             _integral = Vector2.Zero;
         }
         var e = centre - Anchor;
-        var a = -Stiffness * e - Damping * velocity - Integral * _integral;
+        var integralPush = -Integral * _integral;
+        var a = -Stiffness * e - Damping * velocity + integralPush;
         float len = a.Length();
         _quiet = len < QuietAccel ? _quiet + dt : 0f;
         // The last FadeBudget of the budget fades the push out, so the body eases onto the creep's own rest point
@@ -295,6 +313,7 @@ public sealed class BodyHold
         float scale =
             (len > cap ? cap / len : 1f) * Math.Clamp((Budget - _spent) / FadeBudget, 0f, 1f);
         a *= scale;
+        _lastIntegralPush = integralPush * scale;
         // Conditional integration: neither the cap nor the fade winds it up, and the fade eases out as before.
         if (scale >= 1f)
             _integral += e * dt;

@@ -3,6 +3,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Inventory;
+using PeakXR.Rig;
 using PeakXR.UI.Wheels;
 using PeakXR.VR;
 using UnityEngine;
@@ -267,6 +268,22 @@ internal sealed partial class SelfTestRunner
         return $"point hand {s.PointHand}, pack {(s.PointPack != null ? s.PointPack.name : "none")}, verdict {s.PointVerdict}, holding hand over a pack {s.Over}";
     }
 
+    /// <summary>The near pack's distance from the view, where the step placed it, and from the body's head, where the
+    /// pick measures its reach (PackStash.cs:314): inside the band the body stands up to 0.15 m off the view (run
+    /// 2026-11-14-rig-final vr.430: OutOfReach on the near pack).</summary>
+    string NearPackReach()
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (pointPack == null || c == null || rig == null)
+            return "";
+        var near = pointPack.Center();
+        var off = RigDriver.HeadOffBody;
+        return F(
+            $"; near pack {Vector3.Distance(rig.Head.position, near):0.00} m from the view, {Vector3.Distance(c.Head, near):0.00} m from the body's head (reach {PackDrop.PointReach:0.00}), body {new Vector2(off.x, off.z).magnitude:0.000} m off the view"
+        );
+    }
+
     /// <summary>The hovered slice is a pocket, not Wear or jetpack fuel. A pocket's <c>isStashSlice</c> stays false:
     /// <c>stashSlice</c> belongs to <c>InitStashSlot</c>, which <c>BackpackWheel.InitWheel</c> never calls
     /// (BackpackWheel.cs:29-71); an empty pocket hovered with an item in hand is chosen through the item-slot path
@@ -370,7 +387,7 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
         {
-            stepNote = PointState();
+            stepNote = PointState() + NearPackReach();
             yield break;
         }
         PointAt(free, beside.Center());
@@ -449,7 +466,7 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
         {
-            stepNote = PointState();
+            stepNote = PointState() + NearPackReach();
             yield break;
         }
         yield return ShotAt("vr-430-point-pack", pointPack.Center(), 1f);

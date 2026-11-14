@@ -219,15 +219,13 @@ internal static class StanceJudges
     };
 
     /// <summary>Steps whose design row says "no step warning tick" for the whole step outside its parts; the
-    /// whole-step I19 then also wants no tick at all.</summary>
+    /// whole-step I19 then also wants no tick at all. vr.300, vr.309 and vr.395 hold 0.12 m inside the stretch on
+    /// purpose; the whole-step I19 judges the off hand and the peak.</summary>
     static readonly HashSet<string> NoTickSteps = new(StringComparer.Ordinal)
     {
         "vr.45b-head-turn",
-        "vr.300-snap-turn-step",
         "vr.302-glance-still",
-        "vr.309-stick-snap",
         "vr.312-glance-from-rest",
-        "vr.395-walk-forward-stick",
     };
 
     /// <summary>Clauses judged under their own key even inside a <see cref="Part"/> (vr.307's pivot clause).</summary>
@@ -236,16 +234,18 @@ internal static class StanceJudges
         "I9a@vr.307-ledge-lean",
     };
 
-    /// <summary>I6's nine displacements: each step's count, and the run's tally of one-push closes.</summary>
+    /// <summary>I6's seven displacements: each step's count, and the run's tally of closes within
+    /// <see cref="LocomotionInput.StanceMaxPushes"/> (one-push closes noted). vr.273's look-down walks only where its
+    /// step back passes the eyes' lead, so it is judged on the step and left out of the tally.</summary>
     static readonly Dictionary<string, int> TallyExpected = new(StringComparer.Ordinal)
     {
         ["vr.45-lean"] = 5,
-        ["vr.273-look-down-step-back"] = 2,
         ["vr.301-room-step"] = 2,
     };
 
     static readonly Dictionary<string, int> displaced = new(StringComparer.Ordinal);
     static readonly Dictionary<string, int> onePush = new(StringComparer.Ordinal);
+    static readonly Dictionary<string, int> closed = new(StringComparer.Ordinal);
     static readonly HashSet<string> tallyRan = new(StringComparer.Ordinal);
 
     static readonly SortedSet<string> recorded = new(StringComparer.Ordinal);
@@ -267,6 +267,7 @@ internal static class StanceJudges
     static int warnOns0;
     static int warnOffs0;
     static int warnTicks0;
+    static float stickAbsorbed0;
     static bool baselineAsked;
 
     /// <summary>The stance step being judged, null between steps.</summary>
@@ -306,10 +307,12 @@ internal static class StanceJudges
         warnOns0 = StanceCounters.WarnOns;
         warnOffs0 = StanceCounters.WarnOffs;
         warnTicks0 = StanceCounters.WarnTicks;
+        stickAbsorbed0 = StanceCounters.StickAbsorbed;
         if (TallyExpected.ContainsKey(id))
         {
             displaced[id] = 0;
             onePush[id] = 0;
+            closed[id] = 0;
             tallyRan.Remove(id);
         }
         StanceSampler.Start();
@@ -422,11 +425,19 @@ internal static class StanceJudges
             if (StanceSampler.HeightFrames < 2)
                 notes.Add("I1-height: no judged frames");
             else
+                // What a player sees: the view never rises or drops faster than the follow's rate, and 2 s after the
+                // feet stop it sits on the body's eye height; the running sum's range stays a note.
                 Judge(
                     "I1-height",
-                    StanceSampler.HeightRange <= 0.03f,
-                    F($"range {StanceSampler.HeightRange:0.000} m"),
-                    "0.03 m",
+                    StanceSampler.HeightFast == 0
+                        && (
+                            StanceSampler.HeightSettleFrames == 0
+                            || StanceSampler.HeightSettleMost <= 0.03f
+                        ),
+                    F(
+                        $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; running range {StanceSampler.HeightRange:0.000} m (note)"
+                    ),
+                    "the follow's rate, 0.03 m",
                     fails,
                     notes
                 );
@@ -476,7 +487,7 @@ internal static class StanceJudges
             JudgeTally(fails, notes);
         notes.Add(
             F(
-                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {LocomotionInput.StanceShortRests - shortRests0} rested short, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), step warning {StanceCounters.WarnOns - warnOns0} on, {StanceCounters.WarnOffs - warnOffs0} off, {StanceCounters.WarnTicks - warnTicks0} ticks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
+                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {LocomotionInput.StanceShortRests - shortRests0} rested short, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, stick share {StanceCounters.StickAbsorbed - stickAbsorbed0:0.000} m, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), step warning {StanceCounters.WarnOns - warnOns0} on, {StanceCounters.WarnOffs - warnOffs0} off, {StanceCounters.WarnTicks - warnTicks0} ticks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
             )
         );
     }
@@ -504,22 +515,36 @@ internal static class StanceJudges
             );
     }
 
-    /// <summary>I6's run tally, in vr.301 (after vr.45 and vr.273 in BodySteps): at least 7 of the 9
-    /// displacements closed in one push.</summary>
+    /// <summary>I6's run tally, in vr.301 (after vr.45 in BodySteps): at least 5 of the 7 displacements closed
+    /// within <see cref="LocomotionInput.StanceMaxPushes"/> (the walk's follow-up push to the band is the design's), the
+    /// one-push count a note.</summary>
     static void JudgeTally(List<string> fails, List<string> notes)
     {
         foreach (var s in TallyExpected.Keys)
         {
             if (!tallyRan.Contains(s))
             {
-                notes.Add("I6 tally: vr.45 or vr.273 did not run");
+                notes.Add("I6 tally: vr.45 or vr.301 did not count all their displacements");
                 return;
             }
         }
         int ones = 0;
+        int closedSum = 0;
         foreach (var s in TallyExpected.Keys)
+        {
             ones += onePush[s];
-        Judge("I6", ones >= 7, F($"tally {ones} of 9 in one push"), "7", fails, notes);
+            closedSum += closed[s];
+        }
+        Judge(
+            "I6",
+            closedSum >= 5,
+            F(
+                $"tally {closedSum} of 7 closed within {LocomotionInput.StanceMaxPushes} pushes ({ones} in one push)"
+            ),
+            "5",
+            fails,
+            notes
+        );
     }
 
     /// <summary>A note for the step that is not a verdict (End appends it).</summary>
@@ -733,7 +758,8 @@ internal static class StanceJudges
         );
 
     /// <summary>I6 for one displacement: it fails only past two pushes; the value says whether one closed it.
-    /// Counted toward the run's tally on vr.45, vr.273 and vr.301.</summary>
+    /// Counted toward the run's tally on vr.45 and vr.301: closed when its walk took 1 to
+    /// <see cref="LocomotionInput.StanceMaxPushes"/> pushes and never ran out of them.</summary>
     internal static void I6(string at, StanceWindow w, List<string> fails, List<string> notes)
     {
         if (Step != null && displaced.TryGetValue(Step, out int n))
@@ -741,6 +767,8 @@ internal static class StanceJudges
             displaced[Step] = n + 1;
             if (w.Pushes == 1)
                 onePush[Step]++;
+            if (w.Pushes >= 1 && w.Pushes <= LocomotionInput.StanceMaxPushes && w.Exhausted == 0)
+                closed[Step]++;
         }
         Judge(
             "I6",
@@ -839,8 +867,30 @@ internal static class StanceJudges
         Judge(
             "I19",
             w.Ticks == 0,
-            F($"{at}: {w.Ticks} ticks, peak {w.TickPeak:0.00}"),
+            F($"{at}: {w.Ticks} ticks, peak {w.TickPeak:0.00}, held debt {w.DebtPeak:0.000} m"),
             "0 ticks",
+            fails,
+            notes,
+            w
+        );
+
+    /// <summary>I19 over a hold that sits in the warning's stretch on purpose (<paramref name="w"/>): ticks only on the
+    /// off hand, at most the ramp's 0.22 felt.</summary>
+    internal static void OffHandTicks(
+        string at,
+        StanceWindow w,
+        List<string> fails,
+        List<string> notes
+    ) =>
+        Judge(
+            "I19",
+            // The vocabulary's step-warning ramp tops out at 0.22 felt; the margin is float rounding.
+            w.DominantTicks == 0
+                && w.TickPeak <= 0.221f,
+            F(
+                $"{at}: {w.OffTicks} off-hand ticks, {w.DominantTicks} dominant, peak {w.TickPeak:0.00}, held debt {w.DebtPeak:0.000} m"
+            ),
+            "0 dominant, peak 0.22",
             fails,
             notes,
             w

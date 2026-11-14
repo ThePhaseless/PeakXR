@@ -62,13 +62,14 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.45-lean</c> (design 7.3): a 0.1 m lean forward held 6 s inside the band (<c>vr.45-inside-band</c>: target
-    /// bend at least 3 degrees, no push, mass centre within 0.02 m, no step warning tick, I3); leans of 0.25 m forward,
-    /// right, back and left with the head lowered by the bend's own drop, judged at 1 s into each hold
-    /// (<c>vr.45-bend</c>, <c>vr.45-hold-still</c>, I19's off-hand ticking) and held 2.5 s (I6, I7, the warning silent
-    /// within 0.05 s of the push, then I3 at rest); a fast 0.3 m lean in 0.25 s and back (<c>vr.45-fast-lean</c>); a far
-    /// 0.5 m lean whose push starts as the debt passes the at-once distance (<c>vr.45-far-lean</c>, I6, I7). Checkpoints
-    /// C1-C4; C2 and C4 come from unjudged repeats at the end. The hands reach 0.45 m ahead and 0.3 m under the head.
+    /// <c>vr.45-lean</c> (design 7.3): a lean forward to about 0.08 m of debt (<see cref="HeadForDebt"/>) held 6 s
+    /// inside the band (<c>vr.45-inside-band</c>: target bend at least 3 degrees, no push, mass centre within 0.02 m,
+    /// no step warning tick, I3); leans of 0.25 m forward, right, back and left with the head lowered by the bend's own
+    /// drop, judged at 1 s into each hold (<c>vr.45-bend</c>, <c>vr.45-hold-still</c>, I19's off-hand ticking) and held
+    /// 2.5 s (I6, I7, the warning silent within 0.05 s of the push, then I3 at rest); a fast 0.3 m lean in 0.25 s and
+    /// back (<c>vr.45-fast-lean</c>); a far 0.5 m lean whose push starts as the debt passes the at-once distance
+    /// (<c>vr.45-far-lean</c>, I6, I7). Checkpoints C1-C4; C2 and C4 come from unjudged repeats at the end. The hands
+    /// reach 0.45 m ahead and 0.3 m under the head.
     /// </summary>
     IEnumerator LeanSteps()
     {
@@ -105,11 +106,11 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         yield return Witness("C1-standing");
 
-        // Inside the band: nothing may follow a 0.1 m lean held 6 s.
+        // Inside the band: nothing may follow a lean held 6 s at 0.08 m of debt, under the step warning's stretch.
         StanceJudges.Part = "vr.45-inside-band";
         var inside = StanceSampler.Open();
         leanBend = 0f;
-        yield return Track(c, Lean(leanForward, 0.1f), 0.6f, 6f);
+        yield return Track(c, Lean(leanForward, HeadForDebt(0.08f)), 0.6f, 6f);
         StanceSampler.Close(inside);
         string part = StanceJudges.Part;
         StanceJudges.Judge(
@@ -121,7 +122,7 @@ internal sealed partial class SelfTestRunner
             notes,
             inside
         );
-        StanceJudges.NoPush(part, "0.1 m lean", inside, fails, notes);
+        StanceJudges.NoPush(part, "inside-band lean", inside, fails, notes);
         StanceJudges.Judge(
             part,
             inside.RootMost <= 0.02f,
@@ -131,8 +132,8 @@ internal sealed partial class SelfTestRunner
             notes,
             inside
         );
-        StanceJudges.NoTick("0.1 m lean", inside, fails, notes);
-        StanceJudges.I3(c, "0.1 m lean", false, fails, notes);
+        StanceJudges.NoTick("inside-band lean", inside, fails, notes);
+        StanceJudges.I3(c, "inside-band lean", false, fails, notes);
         yield return Track(c, Vector3.zero, 0.6f, 0.5f);
         StanceJudges.Part = null;
         yield return StanceSettle();
@@ -455,11 +456,13 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.273-look-down-step-back</c> (design 7.3): the scripted head pitches on its neck to -45, -60 and -80 for 4 s
-    /// each, then level, then a 0.8 s look to -60 and back. -45's step back sits inside the band and -80's change from
-    /// -60 too (<c>vr.273-no-push</c>); -60 and the return to level each close in one push (I6, I7); at -60 and -80 the
-    /// ground below the view lies ahead of the toes (I12); level again, I3 at rest; the quick look moves the feet at
-    /// most 0.02 m (<c>vr.273-quick-look</c>) and the debt at most 0.06 m (I16's pitch clause). C12-C14.
+    /// <c>vr.273-look-down-step-back</c> (design 7.3): the scripted head pitches on its neck to -45, -60 and -80 for
+    /// 4 s each, then level, then a 0.8 s look to -60 and back. -45's step back sits inside the band and -80's change
+    /// from -60 too (<c>vr.273-no-push</c>); -60 and the return to level each close within two pushes (I6, I7) where
+    /// the step back less the eyes' lead passes <c>Start</c>, else neither pushes (<c>vr.273-no-push</c>); at -60 and
+    /// -80 the ground below the view lies ahead of the toes and the feet at most 0.5 m behind it (I12); level again, I3
+    /// at rest; the quick look moves the feet at most 0.02 m (<c>vr.273-quick-look</c>) and the debt at most 0.06 m
+    /// (I16's pitch clause). C12-C14.
     /// </summary>
     IEnumerator LookDownStep()
     {
@@ -490,6 +493,8 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
         float pitch = 0f;
+        // Set at -60: the step back there, less what the eyes already lead the feet by, walks the body.
+        bool walks = true;
         foreach (float to in new[] { 45f, 60f, 80f })
         {
             string at = F($"look -{to:0}");
@@ -498,9 +503,19 @@ internal sealed partial class SelfTestRunner
             pitch = to;
             yield return Wait(4f);
             if (to == 60f)
+            {
                 yield return WaitFor(() => StanceQuiet, StanceWaitMax);
+                float eye = RigDriver.EyeModel.X;
+                float stepBack = BodyStance.StepBack(-60f, eye);
+                walks = stepBack > LocomotionInput.StanceStart;
+                notes.Add(
+                    F(
+                        $"vr.273 at -60: step back {stepBack:0.000} m (StepBack {BodyStance.StepBack(-60f):0.000} less the eyes' {eye:0.000} m), walk expected {walks}"
+                    )
+                );
+            }
             StanceSampler.Close(w);
-            if (to == 60f)
+            if (to == 60f && walks)
             {
                 StanceJudges.I6(at, w, fails, notes);
                 StanceJudges.I7(at, w, fails, notes);
@@ -523,8 +538,13 @@ internal sealed partial class SelfTestRunner
         yield return Wait(4f);
         yield return WaitFor(() => StanceQuiet, StanceWaitMax);
         StanceSampler.Close(back);
-        StanceJudges.I6("level again", back, fails, notes);
-        StanceJudges.I7("level again", back, fails, notes);
+        if (walks)
+        {
+            StanceJudges.I6("level again", back, fails, notes);
+            StanceJudges.I7("level again", back, fails, notes);
+        }
+        else
+            StanceJudges.NoPush("vr.273-no-push", "level again", back, fails, notes);
         yield return StanceRest(7f);
         StanceJudges.I3(
             c,

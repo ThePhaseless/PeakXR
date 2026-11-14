@@ -112,6 +112,24 @@ internal static class LocomotionInput
     /// rig.camera's stick share runs while it is past 0.1 (D§2.3.5).</summary>
     internal static float StickMove { get; private set; }
 
+    private static readonly StickCoast Coast = new();
+
+    /// <summary>The stick walks the body, or the body coasts from its walk (<see cref="StickCoast"/>): rig.camera's
+    /// stick share runs then.</summary>
+    internal static bool StickWalking => Coast.Active;
+
+    /// <summary>The body coasts from a stick walk the stick let go of (self-test: I1 leaves the coast out).</summary>
+    internal static bool StickCoasting => Coast.Coasting;
+
+    /// <summary>A stance push this update, not its settle: the pivot holds its queue only then.</summary>
+    internal static bool StancePushing { get; private set; }
+
+    /// <summary>The rig yaw <see cref="RigDriver.StanceDebt"/> was last measured at, so the walk turns its references
+    /// with each rig turn (<see cref="StanceWalk.Turn"/>).</summary>
+    private static float lastDebtYaw;
+
+    private static bool haveDebtYaw;
+
     private static NVector2 testPush;
     private static float testPushUntil = float.NegativeInfinity;
     private static readonly RecenterFade Fade = new();
@@ -474,6 +492,9 @@ internal static class LocomotionInput
         Ramp.Reset();
         StickIdle = true;
         StickMove = 0f;
+        Coast.Reset();
+        StancePushing = false;
+        haveDebtYaw = false;
         lastOwn = false;
         StanceRestAhead = Vector3.zero;
         OutsideNow = false;
@@ -532,6 +553,9 @@ internal static class LocomotionInput
         if (rig == null || rig.Origin == null)
         {
             Stance.Reset();
+            haveDebtYaw = false;
+            Coast.Reset();
+            StancePushing = false;
             lastOwn = false;
             Own.Reset();
             RigDriver.StanceWalking = false;
@@ -569,6 +593,7 @@ internal static class LocomotionInput
         // where an arm-less sum reads the recoil as walking.
         var bodyVelocity = RigDriver.ViewVelocity(c);
         var level = new NVector2(bodyVelocity.x, bodyVelocity.z);
+        Coast.Update(StickMove, (level - SteadyW).Length(), dt);
         float now = Time.time;
         // A pivot piece in the last 0.1 s moves the body too (design 2.3.7, 2.3.8).
         bool pieceWithinTenth = RigMath.MovesTheFeet(
@@ -637,6 +662,13 @@ internal static class LocomotionInput
         var wasReason = Stance.Reason;
         bool wasBlocked = Stance.Blocked;
         var walkDebt = new NVector2(worldDebt.x, worldDebt.z);
+        // The debt's kept part turned with the rig since it was last measured (design 2.3.1): so do the walk's
+        // references, or a snap mid-settle reads as the head moving on (run 2026-11-14-rig-final vr.300).
+        float debtYaw = RigDriver.StanceDebtYaw;
+        if (haveDebtYaw && !float.IsNaN(debtYaw))
+            Stance.Turn(Mathf.DeltaAngle(lastDebtYaw, debtYaw));
+        lastDebtYaw = debtYaw;
+        haveDebtYaw = !float.IsNaN(debtYaw);
         // A head that jumps back when tracking returns is no step: the walk waits Delay after it (design 2.3.14).
         var worldRequest = Stance.Update(
             walkDebt,
@@ -687,6 +719,7 @@ internal static class LocomotionInput
         if (following && !RigDriver.StanceWalking)
             StanceWalkStartedAt = Time.realtimeSinceStartup;
         RigDriver.StanceWalking = following;
+        StancePushing = following && Stance.State == StanceWalkPhase.Push;
         bool waiting = canFollow && Stance.Reason == StanceBlock.Suppressed;
         // The suppression's first kind and every kind seen, reset on the edge CountBlock(StanceBlock.Suppressed) counts
         // and recorded while waiting: the notice fires after the delay, when the kind holding the walk may have ended
@@ -711,6 +744,10 @@ internal static class LocomotionInput
             NoticeSuppressed(c, owed, suppressFirst, suppressSeen);
         // A body that cannot follow (stick walking, airborne, climbing, carried) is moved by something else: a coast
         // kept over that would claim its travel once it can follow again.
+        // The stick's coast is the stick's travel, which the stick share takes, never own motion. Own still tracks the
+        // look through it: a snap in the coast opens its pose and creep windows, or the creep the hold lets go later
+        // would slide the view (I1).
+        bool stickCoast = Coast.Coasting && !Stance.Walking;
         if (!canFollow)
             Own.Reset();
         var driver = AvatarPoseDriver.Of(c);
@@ -725,7 +762,8 @@ internal static class LocomotionInput
                 driver != null && driver.BodyHeld,
                 bodyYaw,
                 driver != null && driver.BodyGaveUp
-            );
+            )
+            && !stickCoast;
         var heading = Stance.Heading;
         absorbHeading =
             Stance.Walking || Own.Coasting ? new NVector2(heading.X, heading.Y) : NVector2.Zero;

@@ -827,7 +827,8 @@ public class BodyHoldTests
     public void ATurnsCreepJolts_AreNoKick_ThroughItsEpisode()
     {
         // Run 2026-11-14-rig-u19 vr.311: past BendSettleSeconds the creep's own 2.6-3.6 m/s^2 jolts read as kicks, and
-        // each put the hold in a second's cooldown while the body slid.
+        // each put the hold in a second's cooldown while the body slid. Read against the 2 m/s^2 drive the integral
+        // holds, each step to 3 is about 1, under ExternalAccel too (the raw 3 read past it).
         var h = new BodyHold();
         int[] jolts = [SwingTicks + 25, SwingTicks + 75, SwingTicks + 125];
         Driven(
@@ -839,20 +840,20 @@ public class BodyHoldTests
             {
                 float jolt = h.TakeJolt();
                 if (jolts.Contains(i - 1))
-                    Assert.InRange(jolt, h.ExternalAccel, h.SwingKickAccel);
+                    Assert.InRange(jolt, 0.5f, h.ExternalAccel);
                 Assert.True(h.Holding, $"{h.Why} at {i}");
                 Assert.Null(h.Why);
             }
         );
 
-        // A knockback is still one.
+        // A knockback is still one: 9 m/s^2 on top of the creep's drive.
         var kicked = new BodyHold();
         const int at = SwingTicks + 50;
         Driven(
             kicked,
             at + 2,
             i => i < SwingTicks ? 120f : 0f,
-            i => i == at ? 9f : 2f,
+            i => i == at ? 2f + 9f : 2f,
             i => Assert.Equal(i == at + 1 ? "kick" : null, kicked.Why)
         );
     }
@@ -1012,5 +1013,111 @@ public class BodyHoldTests
         h.Update(Start + new Vector2(0.15f, 0f), Vector2.Zero, true, true, Dt);
         Assert.True(h.GaveUp);
         Assert.Equal("offset", h.Why);
+    }
+
+    [Fact]
+    public void ASteadyDrive_PastTheTurnsEpisode_IsNoKick()
+    {
+        // Run 2026-11-14-rig-final vr.300 t318.08-t319.68: the hold cancelled a 2.8 m/s^2 drive through a snap's
+        // episode; when the episode ran out the drive read as a kick, and the next turn started in the cooldown.
+        var h = new BodyHold();
+        int ticks = (int)MathF.Round((0.6f + h.MaxAfterLean + 0.6f) / Dt);
+        int ended = SwingTicks + (int)MathF.Round(h.MaxAfterLean / Dt) + 1;
+        var x = Driven(
+            h,
+            ticks,
+            i => i < SwingTicks ? 120f : 0f,
+            _ => 2.8f,
+            i =>
+            {
+                Assert.NotEqual("kick", h.Why);
+                Assert.NotEqual("cooldown", h.Why);
+                if (i >= ended)
+                    Assert.Equal("no lean", h.Why);
+            }
+        );
+        var velocity = new Vector2((x[^1] - x[^2]) / Dt, 0f);
+        h.Update(Start + new Vector2(x[^1], 0f), velocity, false, true, Dt, lookRate: 120f);
+        Assert.True(h.Holding, h.Why);
+    }
+
+    [Fact]
+    public void ADriveThatStops_IsNoKick()
+    {
+        // Held, the steady drive reads as the integral's own; stopped, the integral still pushes a while, and that is
+        // the drive's end, not a jolt. Neither reads as one, inside the turn's episode or after it.
+        var h = new BodyHold();
+        int stop = (int)MathF.Round(2.6f / Dt);
+        int settled = (int)MathF.Round(1.6f / Dt);
+        Driven(
+            h,
+            (int)MathF.Round(4.5f / Dt),
+            i => i < SwingTicks ? 120f : 0f,
+            i => i < stop ? 1.8f : 0f,
+            i =>
+            {
+                Assert.NotEqual("kick", h.Why);
+                float jolt = h.TakeJolt();
+                if (i >= settled)
+                    Assert.True(jolt < 0.5f, $"jolt {jolt:0.00} at {i}");
+            }
+        );
+
+        // After the hold has let go (the episode ends at 3.6 s) the drive acts alone: the integral's last push still
+        // explains it, and its stop then reads as no jolt either.
+        var late = new BodyHold();
+        int lateStop = (int)MathF.Round(4.2f / Dt);
+        Driven(
+            late,
+            lateStop + 25,
+            i => i < SwingTicks ? 120f : 0f,
+            i => i < lateStop ? 1.8f : 0f,
+            i =>
+            {
+                Assert.NotEqual("kick", late.Why);
+                float jolt = late.TakeJolt();
+                if (i >= lateStop)
+                    Assert.True(
+                        !late.Holding && jolt < 0.5f,
+                        $"{late.Why}, jolt {jolt:0.00} at {i}"
+                    );
+            }
+        );
+    }
+
+    [Fact]
+    public void AJoltOnASteadyDrive_StillKicks()
+    {
+        var h = new BodyHold();
+        int at = SwingTicks + (int)MathF.Round(1f / Dt);
+        Driven(
+            h,
+            at + 2,
+            i => i < SwingTicks ? 120f : 0f,
+            i => i == at ? 2.8f + 9f : 2.8f,
+            i => Assert.Equal(i == at + 1 ? "kick" : null, h.Why)
+        );
+    }
+
+    [Fact]
+    public void AWindOnsetOutsideATurn_StillKicks()
+    {
+        // A lean with nothing to hold: a wind the gate missed steps in past ExternalAccel.
+        var h = new BodyHold();
+        int onset = (int)MathF.Round(1f / Dt);
+        float pos = 0f,
+            vel = 0f;
+        int kickedAt = -1;
+        for (int i = 0; i < onset + 5 && kickedAt < 0; i++)
+        {
+            var a = h.Update(Start + new Vector2(pos, 0f), new Vector2(vel, 0f), true, true, Dt);
+            if (h.Why == "kick")
+                kickedAt = i;
+            else
+                Assert.True(h.Holding, $"{h.Why} at {i}");
+            vel += (a.X + (i >= onset ? 3f : 0f)) * Dt;
+            pos += vel * Dt;
+        }
+        Assert.InRange(kickedAt, onset + 1, onset + 2);
     }
 }

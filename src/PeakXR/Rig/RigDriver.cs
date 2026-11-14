@@ -90,6 +90,14 @@ internal sealed class RigDriver : MonoBehaviour
     /// view is elsewhere or the body faces a hold.</summary>
     internal static Vector3 StanceDebt;
 
+    /// <summary>The rig yaw <see cref="StanceDebt"/> was measured at, NaN while none is: player.locomotion turns its
+    /// walk's references by the rig's turn between two measurements (<see cref="StanceWalk.Turn"/>).</summary>
+    internal static float StanceDebtYaw = float.NaN;
+
+    /// <summary>The view hold's gate reason this frame (<see cref="ViewHoldGate.Why"/>; null when it holds, "view" off
+    /// first person): the self-test splits I1's view motion by it.</summary>
+    internal static string ViewHoldWhy;
+
     /// <summary>D0 (D§2.1): the player's neck less the body's, level, world metres; what a full bend would close.
     /// <see cref="StanceDebt"/> is this less the step back. Zero while the view is elsewhere or the body faces a
     /// hold.</summary>
@@ -359,6 +367,9 @@ internal sealed class RigDriver : MonoBehaviour
 
         /// <summary><see cref="ViewHeld"/>: the view hold's and height's offset from the goal.</summary>
         public Vector3 Held;
+
+        /// <summary>The follow's vertical rate this frame (1/s, <see cref="RigMath.ViewVerticalRate"/>).</summary>
+        public float VerticalRate;
     }
 
     /// <summary>The last LateUpdate's <see cref="ViewStepTrace"/> (self-test).</summary>
@@ -550,6 +561,7 @@ internal sealed class RigDriver : MonoBehaviour
         LeanRise = 0f;
         NeckRoomSpeed = 0f;
         StanceDebt = HeadOffBody = Vector3.zero;
+        StanceDebtYaw = float.NaN;
         HeadOffBodyDebt = 0f;
         ArtificialViewStep = Vector3.zero;
         BodyFromView = Vector3.zero;
@@ -1287,6 +1299,7 @@ internal sealed class RigDriver : MonoBehaviour
         {
             var extra = Vector3.up * rig.CrouchLift;
             viewHoldWhy = ViewHoldGate.Why(ViewHoldNow(c, dt));
+            ViewHoldWhy = viewHoldWhy;
             var body = (goal - extra).N();
             // A lean in motion carries the held offset whole (run 54); the debt never reads it (H = V - lag).
             var held = (
@@ -1303,7 +1316,7 @@ internal sealed class RigDriver : MonoBehaviour
         {
             viewHold.Reset();
             viewHeight.Reset();
-            viewHoldWhy = "view";
+            viewHoldWhy = ViewHoldWhy = "view";
             ViewHeld = Vector3.zero;
         }
         var before = anchor;
@@ -1331,6 +1344,7 @@ internal sealed class RigDriver : MonoBehaviour
             LagOut = viewGoal - anchor,
             Goal = goal,
             Held = ViewHeld,
+            VerticalRate = verticalRate,
         };
         bool firstPerson = shownKind == ViewKind.FirstPerson;
         if (firstPerson)
@@ -1662,20 +1676,29 @@ internal sealed class RigDriver : MonoBehaviour
         lastAbsorbAnchor = anchor;
         haveAbsorbAnchor = true;
         shiftedThisFrame = Vector3.zero;
+        bool walking = Locomotion.LocomotionInput.StickWalking;
+        TraceStickWalk(walking);
         if (!had || !headTracked)
             return;
         var level = new System.Numerics.Vector2(travel.x, travel.z);
         var own = Locomotion.LocomotionInput.OwnTravel(level, Time.deltaTime);
-        bool stick = own == System.Numerics.Vector2.Zero && StickWalks(c);
+        string why = own != System.Numerics.Vector2.Zero ? "own motion" : StickShareWhy(c);
+        bool stick = why == null;
+        float alpha = 0f;
         if (stick)
         {
             var t = level - Locomotion.LocomotionInput.SteadyW * Time.deltaTime;
-            own =
-                RoomAnchorMath.StickShare(
-                    new System.Numerics.Vector2(StanceDebt.x, StanceDebt.z),
-                    t
-                ) * t;
+            alpha = RoomAnchorMath.StickShare(
+                new System.Numerics.Vector2(StanceDebt.x, StanceDebt.z),
+                t
+            );
+            own = alpha * t;
         }
+        if (
+            walking
+            && !string.Equals(why ?? "on", stickShareLogged, System.StringComparison.Ordinal)
+        )
+            TraceStickShare(c, why, alpha, own);
         if (own == System.Numerics.Vector2.Zero)
             return;
         var delta = RigMath.RoomDelta(
@@ -1702,27 +1725,95 @@ internal sealed class RigDriver : MonoBehaviour
                 RigMath.RotateYaw(yaw, new System.Numerics.Vector3(d.X, 0f, d.Y)).U() * rig.Scale;
     }
 
-    /// <summary>The stick walks the body on its feet (D§2.3.5): the stick past 0.1, upright, grounded within 0.25 s, not
-    /// climbing, carried or on a handle (<see cref="Upright"/>), no shove or impulse holding the pivot off, and no slide or
-    /// steep or moving ground. Room-scale
-    /// walking on or off: it is the player's own stick. The stance walk's own input never counts: that travel is own.</summary>
-    private static bool StickWalks(Character c)
+    /// <summary>Why the stick share is closed this frame, null when the stick walks the body on its feet (D§2.3.5): the
+    /// stick past 0.1 or its coast (<see cref="Locomotion.LocomotionInput.StickWalking"/>), upright, grounded within
+    /// 0.25 s, not climbing, carried or on a handle (<see cref="Upright"/>), no shove or impulse holding the pivot off,
+    /// and no slide or steep or moving ground (<see cref="StickShareGate"/>). Room-scale walking on or off: it is the
+    /// player's own stick. The stance walk's own input never counts: that travel is own.</summary>
+    private static string StickShareWhy(Character c)
     {
         var d = c.data;
-        return Locomotion.LocomotionInput.StickMove > 0.1f
-            && !StanceWalking
-            && Upright(c)
-            && (d.isGrounded || d.sinceGrounded < 0.25f)
-            && d.carrier == null
-            && !Locomotion.LocomotionInput.PivotHeldOff
-            && !Locomotion.LocomotionInput.SlideOrGround;
+        return StickShareGate.Why(
+            Locomotion.LocomotionInput.StickWalking,
+            StanceWalking,
+            Upright(c),
+            d.isGrounded || d.sinceGrounded < 0.25f,
+            d.carrier != null,
+            Locomotion.LocomotionInput.PivotHeldOff,
+            Locomotion.LocomotionInput.SlideOrGround
+        );
+    }
+
+    /// <summary>The stick share's last traced reason ("on" while open), "" outside a stick walk.</summary>
+    private static string stickShareLogged = "";
+
+    private static bool stickShareWalking;
+
+    /// <summary><see cref="StanceCounters.StickAbsorbed"/> when the stick walk began.</summary>
+    private static float stickAbsorbed0;
+
+    /// <summary>Reason lines this stick walk: ground near the walkable limit or a hop flips the gate every few
+    /// frames, so a walk logs at most <see cref="StickShareMaxLines"/>.</summary>
+    private static int stickShareLines;
+
+    private const int StickShareMaxLines = 10;
+
+    /// <summary>The stick share's lines print only while the self-test traces or in debug mode, like the lean's
+    /// (<see cref="TraceLeanUntil"/>): every walk in play would otherwise log.</summary>
+    private static bool StickShareTraced =>
+        Time.unscaledTime < TraceLeanUntil || Diagnostics.DebugLog.Verbose;
+
+    /// <summary>One line per stick walk with the metres the share took (run 2026-11-14-rig-final: a walk never absorbed
+    /// and nothing said so).</summary>
+    private static void TraceStickWalk(bool walking)
+    {
+        if (walking == stickShareWalking)
+            return;
+        stickShareWalking = walking;
+        stickShareLogged = "";
+        stickShareLines = 0;
+        if (walking)
+        {
+            stickAbsorbed0 = StanceCounters.StickAbsorbed;
+            return;
+        }
+        if (!StickShareTraced)
+            return;
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"{Tag} stick share took {StanceCounters.StickAbsorbed - stickAbsorbed0:0.000} m over the walk"
+            )
+        );
+    }
+
+    /// <summary>The stick share's reason on each change through a stick walk, with the terms that close it: the slope
+    /// and the game's slide clock read only on these edge frames.</summary>
+    private static void TraceStickShare(
+        Character c,
+        string why,
+        float alpha,
+        System.Numerics.Vector2 own
+    )
+    {
+        if (!StickShareTraced || stickShareLines >= StickShareMaxLines)
+            return;
+        stickShareLines++;
+        stickShareLogged = why ?? "on";
+        var inputs = AvatarPoseDriver.GateInputs(c);
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"{Tag} stick share {stickShareLogged}: stick {Locomotion.LocomotionInput.StickMove:0.00}{(Locomotion.LocomotionInput.StickCoasting ? " (coast)" : "")}, debt {new Vector2(StanceDebt.x, StanceDebt.z).magnitude:0.000} m, alpha {alpha:0.00}, slope {inputs.SlopeDeg:0} deg of {inputs.MaxSlopeDeg:0}, since slide {inputs.SinceFallSlide:0.00} s, own {own.Length():0.000} m"
+            )
+        );
     }
 
     /// <summary>
     /// The stance (<see cref="BodyStance"/>), on the view just placed: <see cref="StanceDebt"/> is the head's neck
     /// (<see cref="HeadNeck"/>) less the body's neck behind its unbent eyes at its own heading (<see cref="BodyEye"/>;
     /// the body turns about its mass centre with the eyes 0.24 m ahead, Character.SetRotation, Character.cs:1539-1542,
-    /// on <see cref="Avatar.AvatarPatches.BodyFacing"/>'s heading), less the step back while looking down. Measured,
+    /// on <see cref="Avatar.AvatarPatches.BodyFacing"/>'s heading), less the step back while looking down beyond what
+    /// the body's eyes already lead its mass centre by (<see cref="BodyStance.StepBack(float, float)"/>, never below 0).
+    /// Measured,
     /// not added up from the view's shifts, so a turn in the room, a snap or smooth turn, a step, a lean and the
     /// look-down all count. player.locomotion walks it off; the lean bends for it meanwhile (<see cref="LeanOffset"/>),
     /// except for the step back and the rest a walk or a refused chord left.
@@ -1753,7 +1844,7 @@ internal sealed class RigDriver : MonoBehaviour
         // Character.cs:1526-1543): nothing to step under. Before the first eye sample the eyes are a guess, which the
         // sample then replaces behind a blink: no walk on the guess.
         bool stands = !c.data.isClimbingAnything && c.data.carrier == null && massEyes.Have;
-        float back = stands ? BodyStance.StepBack(c.data.lookValues.y) : 0f;
+        float back = stands ? BodyStance.StepBack(c.data.lookValues.y, RootEyes.Offset.X) : 0f;
         var d0 = BodyStance
             .NeckDebt(head, headRot, eye.N(), bodyForward.N(), HeadNeck.Offset, rig.Scale)
             .U();
@@ -1761,6 +1852,7 @@ internal sealed class RigDriver : MonoBehaviour
         HeadOffBodyDebt = d0.magnitude / Mathf.Max(rig.Scale, 0.01f);
         HeadOffBody = stands ? d0 : Vector3.zero;
         StanceDebt = HeadOffBody - bodyForward * back;
+        StanceDebtYaw = yaw;
         // The lean never bends for the step back (D§2.1 skip); a glance or a turned head on the neck owes no debt, so it
         // bends nothing either (the head bone turns on its own neck).
         var skip = BodyStance.LeanSkip(StanceDebt.N(), bodyForward.N(), back).U();

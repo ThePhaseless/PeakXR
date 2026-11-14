@@ -10,7 +10,7 @@ namespace PeakXR.Core;
 /// a snap or smooth turn pivoting on the eye, a step or a lean in the room. <see cref="NeckDebt"/> measures the one
 /// offset they all leave, at the head's neck (<see cref="FrameHead"/>: the view with follow lag or view hold taken
 /// out), so no source is missed; looking down, the body stands back so the player sees the ground in front of its
-/// feet. The body closes it by walking (<see cref="StanceWalk"/>, vanilla movement
+/// feet, as far as its eyes do not already lead its feet. The body closes it by walking (<see cref="StanceWalk"/>, vanilla movement
 /// input), and the view keeps that walk out of itself, so it never moves the view.
 /// </summary>
 public static class BodyStance
@@ -35,6 +35,16 @@ public static class BodyStance
         );
         return MaxStepBack * t * t * (3f - 2f * t);
     }
+
+    /// <summary>The step back for a look pitch less what the body's own eyes already lead its mass centre by
+    /// (<paramref name="eyeAhead"/>, the eye model's forward term, m): the feet stand the larger of the two behind the
+    /// eyes, so looking down they stay under the view (I12; run 2026-11-14-rig-final vr.273: eyes 0.272 m ahead plus the
+    /// whole step back put the feet 0.64 m behind it). Eyes behind the mass centre or a non-finite term add nothing.</summary>
+    public static float StepBack(float pitchDeg, float eyeAhead) =>
+        MathF.Max(
+            0f,
+            StepBack(pitchDeg) - (float.IsFinite(eyeAhead) ? MathF.Max(0f, eyeAhead) : 0f)
+        );
 
     /// <summary>
     /// The eye debt of a level head facing the body: the <paramref name="view"/> eye less the body's unbent eyes at its
@@ -770,6 +780,31 @@ public sealed class StanceWalk
     {
         Enter(StanceWalkPhase.Idle);
         _heldFor = 0f;
+    }
+
+    /// <summary>
+    /// A rig turn of <paramref name="degrees"/> before this update's debt: the debt's kept part turns with each rig turn
+    /// (design 2.3.1, <see cref="BodyStance.TurnRest"/>), so the walk's references (the settle's, the held spot, the
+    /// rest) turn the same way and a snap is never a head move (run 2026-11-14-rig-final vr.300: a snap mid-settle read
+    /// as "the head moved on"). Each reference is a view spot: its debt from where the body stands now turns, the body's
+    /// travel since stays in the world.
+    /// </summary>
+    public void Turn(float degrees)
+    {
+        if (!(MathF.Abs(degrees) >= 1e-4f))
+            return;
+        // The travel the next update adds before it compares (the debt is a frame old, so _step counts then).
+        var settled = _travel + _step - _settleTravel;
+        _settleDebt = TurnLevel(_settleDebt - settled, degrees, Start) + settled;
+        var held = _heldTravel + _step;
+        _heldAt = TurnLevel(_heldAt - held, degrees, Start) + held;
+        _blockedAt = TurnLevel(_blockedAt, degrees, Start);
+    }
+
+    static Vector2 TurnLevel(Vector2 v, float deg, float start)
+    {
+        var r = BodyStance.TurnRest(new Vector3(v.X, 0f, v.Y), deg, start);
+        return new Vector2(r.X, r.Z);
     }
 }
 

@@ -16,7 +16,7 @@ namespace PeakXR.Sandbox;
 /// <see cref="RigDriver.ViewPlaced"/> between <see cref="StanceJudges.Begin"/> and <see cref="StanceJudges.End"/>, so a
 /// blocking shot pauses a step's coroutine without leaving the judges a gap. It computes I1's artificial step from
 /// <c>rig.Origin</c> and the sampled head (never from product offsets), I2's placement frames, the
-/// physical torso and hip, the feet, the drawn root, the ground on the step's own ray from the feet, the debt, the
+/// physical torso and hip, the feet, the drawn root, the ground under each foot, the debt, the
 /// step warning's ticks, whether only PeakXR moves the body and whether the body is at rest. Steps open
 /// <see cref="StanceWindow"/>s over the spans they judge; counters are read as deltas by the judges themselves.
 /// </summary>
@@ -49,6 +49,21 @@ internal static class StanceSampler
     internal static int HeightFrames { get; private set; }
 
     internal static float HeightRange => heightMax - heightMin;
+
+    /// <summary><c>I1-height</c>'s speed clause: judged frames whose vertical artificial step passed what the follow's
+    /// vertical rate allows from its lag (<see cref="RigDriver.ViewStepTrace.VerticalRate"/>), and the worst excess (m).</summary>
+    internal static int HeightFast { get; private set; }
+
+    internal static float HeightFastMost { get; private set; }
+
+    /// <summary><c>I1-height</c>'s settle clause: frames 2 s after PeakXR last moved the feet (and the stick, its coast
+    /// and every unjudged frame), and the most the view sat off the body's eye height there (m): the follow's vertical
+    /// lag plus the view-height hold, what a player sees once the body stands.</summary>
+    internal static int HeightSettleFrames { get; private set; }
+
+    internal static float HeightSettleMost { get; private set; }
+
+    internal static int HeightSettleFrame { get; private set; } = -1;
 
     /// <summary>I2: placement frames, those not drawn black, and those the game warped without a fade (noted).</summary>
     internal static int Placements { get; private set; }
@@ -118,7 +133,9 @@ internal static class StanceSampler
     static Vector3 lastRoot;
     static Vector3 lastView;
     static Vector3 lastDebt;
-    static float lastGround;
+    static float lastStandGround;
+    static float settledFor;
+    static int heightFastLines;
     static bool lastWalking;
     static int lastPushes;
     static float lastLeftFeel;
@@ -166,6 +183,10 @@ internal static class StanceSampler
         "view hold edge",
         "other",
     };
+
+    // I1's "other" share split by the view hold's gate reason (RigDriver.ViewHoldWhy, "on" when it holds); the keys are
+    // the gate's literals, so nothing allocates per frame after a key's first frame.
+    static readonly Dictionary<string, float> otherBy = new(StringComparer.Ordinal);
     static Avatar.AvatarPoseDriver driver;
 
     // I1-height diagnostics (#169): which frames move the judged range, and the same rule on a ray that stays put.
@@ -246,7 +267,18 @@ internal static class StanceSampler
 
     internal static Vector3 Feet { get; private set; }
 
+    /// <summary>The ground under FeetMid on the step's own ray: the fixed-probe and height diagnostics only.</summary>
     internal static float Ground { get; private set; } = float.NaN;
+
+    /// <summary>The ground under each foot (<see cref="ProbeShort"/>, NaN on a miss), and the higher of the two the body
+    /// stands on. Each foot is measured over the ground under itself: the mid-feet ray read the slope's run under a
+    /// turned pose (run 2026-11-14-rig-final I5, decomp <c>Character.cs:1569-1586</c>) and the drop below a ledge
+    /// (vr.307 1.238 m).</summary>
+    internal static float GroundL { get; private set; } = float.NaN;
+
+    internal static float GroundR { get; private set; } = float.NaN;
+
+    internal static float StandGround { get; private set; } = float.NaN;
 
     /// <summary>D0, the head's neck off the body's (<see cref="RigDriver.HeadOffBody"/>): I16 and I17 judge its change.</summary>
     internal static Vector3 Debt { get; private set; }
@@ -272,6 +304,10 @@ internal static class StanceSampler
         Array.Clear(causeSums, 0, causeSums.Length);
         RigTurn = HeadingRate = 0f;
         heightRun = heightMin = heightMax = 0f;
+        HeightFast = HeightSettleFrames = heightFastLines = 0;
+        HeightFastMost = HeightSettleMost = settledFor = 0f;
+        HeightSettleFrame = -1;
+        otherBy.Clear();
         viewRun.Reset();
         rootRun.Reset();
         groundRun.Reset();
@@ -326,8 +362,8 @@ internal static class StanceSampler
             Root,
             Feet,
             Debt,
-            FootRel(FootL),
-            FootRel(FootR),
+            FootRelL(FootL),
+            FootRelR(FootR),
             Applied,
             Drawn
         );
@@ -342,12 +378,16 @@ internal static class StanceSampler
         if (w.Pushes > 0 && StanceCounters.Pushes > lastPushes)
             w.FirstPush(Clock);
         open.Remove(w);
+        w.LogJump();
     }
 
     /// <summary>The frame rate over the whole step so far (I13).</summary>
     internal static float Fps => Seconds > 0f ? Frames / Seconds : float.NaN;
 
-    static float FootRel(float y) => float.IsNaN(Ground) ? y : y - Ground;
+    /// <summary>A foot's height over the ground under itself (<see cref="GroundL"/>, <see cref="GroundR"/>).</summary>
+    internal static float FootRelL(float y) => float.IsNaN(GroundL) ? y : y - GroundL;
+
+    internal static float FootRelR(float y) => float.IsNaN(GroundR) ? y : y - GroundR;
 
     static float FeelAt(bool left) => CueLog.Capture.Hand(left).FeelAt[(int)CueFeel.StepWarn];
 
@@ -361,9 +401,11 @@ internal static class StanceSampler
     /// (<c>sinceClimbHandle</c> is zeroed only in <c>StartHang</c>, <c>:663</c>), hence the sampler's own. The top-out
     /// walk is PeakXR's input through the game's movement (<see cref="Interact.PhysicalInteraction.Mantling"/>), which
     /// <see cref="LocomotionInput.StickIdle"/> does not see, and the body coasts on from it for
-    /// <see cref="MantleSettleSeconds"/>.</summary>
+    /// <see cref="MantleSettleSeconds"/>. The body's coast after the stick's release is the stick's travel too
+    /// (<see cref="LocomotionInput.StickCoasting"/>; run 2026-11-14-rig-final vr.395 f35503-f35512).</summary>
     internal static bool OnlyPeakXR(Character c) =>
         LocomotionInput.StickIdle
+        && !LocomotionInput.StickCoasting
         && Time.time - LocomotionInput.OutsideForceAt >= 3f
         && (c.data.isGrounded || c.data.sinceGrounded <= 0.25f && Time.time - climbedAt >= 0.25f)
         && !Interact.PhysicalInteraction.Mantling
@@ -406,15 +448,37 @@ internal static class StanceSampler
         Drawn = RigDriver.PivotDrawn;
         TorsoHip = TorsoHipOf(c);
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
-        FootL =
+        var footL =
             parts != null && parts.TryGetValue(BodypartType.Foot_L, out var l) && l != null
-                ? l.transform.position.y
-                : Feet.y;
-        FootR =
+                ? l.transform.position
+                : Feet;
+        var footR =
             parts != null && parts.TryGetValue(BodypartType.Foot_R, out var r) && r != null
-                ? r.transform.position.y
-                : Feet.y;
+                ? r.transform.position
+                : Feet;
+        FootL = footL.y;
+        FootR = footR.y;
+        GroundL = ProbeShort(footL);
+        GroundR = ProbeShort(footR);
+        StandGround =
+            float.IsNaN(GroundL) ? GroundR
+            : float.IsNaN(GroundR) ? GroundL
+            : Mathf.Max(GroundL, GroundR);
     }
+
+    /// <summary>The ground right under <paramref name="at"/>: from 0.5 m above down 1 m, so a foot over a ledge reads
+    /// nothing rather than the drop below; NaN on a miss.</summary>
+    static float ProbeShort(Vector3 at) =>
+        Physics.Raycast(
+            at + Vector3.up * 0.5f,
+            Vector3.down,
+            out var hit,
+            1f,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        )
+            ? hit.point.y
+            : float.NaN;
 
     /// <summary><see cref="SelfTestRunner.GroundY"/>'s ray, keeping what it hit for the <c>I1-height</c> lines.</summary>
     static float Probe(Vector3 at, out Collider hitCollider, out float distance)
@@ -506,7 +570,8 @@ internal static class StanceSampler
                 JudgeStep(
                     c,
                     origin.MultiplyPoint3x4(head) - lastOrigin.MultiplyPoint3x4(head),
-                    Root.y - lastRoot.y
+                    Root.y - lastRoot.y,
+                    step
                 );
             if (
                 RigDriver.RootSwitchFrame == Time.frameCount
@@ -520,6 +585,7 @@ internal static class StanceSampler
             )
                 JudgeSwitch(step, origin, head);
         }
+        HeightSettle(judged, step, dt);
         Ticks(now);
         PushEpisodes(now);
         TrackRest(c, now, head, headRot, own);
@@ -534,7 +600,7 @@ internal static class StanceSampler
         lastRoot = Root;
         lastView = view;
         lastDebt = Debt;
-        lastGround = Ground;
+        lastStandGround = StandGround;
         lastFixedGround = fixedGround;
         lastStep = step;
         lastHeading = heading;
@@ -576,16 +642,26 @@ internal static class StanceSampler
         );
     }
 
-    static void JudgeStep(Character c, Vector3 a, float rootY)
+    static void JudgeStep(Character c, Vector3 a, float rootY, RigDriver.ViewStepTrace step)
     {
         float level = Level(a);
         StepMost = Mathf.Max(StepMost, level);
         StepSum += level;
-        causeSums[StepCause()] += level;
-        JudgedFrames++;
-        if (!float.IsNaN(Ground) && !float.IsNaN(lastGround))
+        int cause = StepCause();
+        causeSums[cause] += level;
+        string holdWhy = RigDriver.ViewHoldWhy ?? "on";
+        if (cause == 5)
         {
-            heightRun += a.y - (Ground - lastGround);
+            otherBy.TryGetValue(holdWhy, out float sum);
+            otherBy[holdWhy] = sum + level;
+        }
+        JudgedFrames++;
+        if (step.Frame == Time.frameCount)
+            JudgeHeightRate(a.y, step);
+        // The running sum stays a note: the ground under the stand (the higher foot's), from frame to frame.
+        if (!float.IsNaN(StandGround) && !float.IsNaN(lastStandGround))
+        {
+            heightRun += a.y - (StandGround - lastStandGround);
             heightMin = Mathf.Min(heightMin, heightRun);
             heightMax = Mathf.Max(heightMax, heightRun);
             HeightFrames++;
@@ -597,9 +673,57 @@ internal static class StanceSampler
             stepLines++;
             Plugin.Log.LogInfo(
                 FormattableString.Invariant(
-                    $"[selftest] stance step f{Time.frameCount} dt {Time.unscaledDeltaTime * 1000f:0.0} ms level {level:0.0000} m height {a.y:0.0000} m ground {Ground - lastGround:0.0000} m walking {RigDriver.StanceWalking} debt {Level(Debt):0.000} m"
+                    $"[selftest] stance step f{Time.frameCount} dt {Time.unscaledDeltaTime * 1000f:0.0} ms level {level:0.0000} m height {a.y:0.0000} m ground {StandGround - lastStandGround:0.0000} m walking {RigDriver.StanceWalking} debt {Level(Debt):0.000} m cause {CauseNames[cause]} view hold {holdWhy}"
                 )
             );
+        }
+    }
+
+    /// <summary><c>I1-height</c>'s speed clause on one judged pair: the view's vertical artificial step never exceeds
+    /// what the follow's vertical rate takes of its lag that frame (<see cref="RigMath.Follow"/>), with 0.5 mm for
+    /// rounding. It catches the lag clamp and other origin writers, not the rate itself.</summary>
+    static void JudgeHeightRate(float viewY, RigDriver.ViewStepTrace step)
+    {
+        // RigMath.Follow's own blend: a zero rate holds, a negative one jumps.
+        float blend = step.VerticalRate == 0f ? 0f : ExpSmooth.Factor(step.VerticalRate, step.Dt);
+        float allowed = blend * Mathf.Abs(step.LagIn.y) + 0.0005f;
+        float over = Mathf.Abs(viewY) - allowed;
+        if (over <= 0f)
+            return;
+        HeightFast++;
+        HeightFastMost = Mathf.Max(HeightFastMost, over);
+        if (heightFastLines >= 5)
+            return;
+        heightFastLines++;
+        Plugin.Log.LogInfo(
+            FormattableString.Invariant(
+                $"[selftest] stance height fast f{Time.frameCount}: {viewY:0.0000} m, allowed {allowed:0.0000} m, rate {step.VerticalRate:0.00}, lag {step.LagIn.y:0.0000} m"
+            )
+        );
+    }
+
+    /// <summary><c>I1-height</c>'s settle clause: 2 s after PeakXR last moved the feet, with the stick idle, out of its
+    /// coast and every frame judged, the view's anchor sits within 0.03 m of the body's eye height (the follow's
+    /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal).</summary>
+    static void HeightSettle(bool judged, RigDriver.ViewStepTrace step, float dt)
+    {
+        bool feetMoving =
+            RigMath.MovesTheFeet(
+                RigDriver.StanceWalking,
+                Time.time - Avatar.AvatarPatches.BodyFacing.LastPieceAt
+            )
+            || !LocomotionInput.StickIdle
+            || LocomotionInput.StickCoasting
+            || !judged;
+        settledFor = feetMoving ? 0f : settledFor + dt;
+        if (settledFor < 2f || step.Frame != Time.frameCount)
+            return;
+        float gap = Mathf.Abs(step.Held.y - step.LagOut.y);
+        HeightSettleFrames++;
+        if (gap > HeightSettleMost)
+        {
+            HeightSettleMost = gap;
+            HeightSettleFrame = Time.frameCount;
         }
     }
 
@@ -626,7 +750,13 @@ internal static class StanceSampler
             var parts = new string[causeSums.Length];
             for (int i = 0; i < causeSums.Length; i++)
                 parts[i] = FormattableString.Invariant($"{CauseNames[i]} {causeSums[i]:0.000} m");
-            return string.Join(", ", parts);
+            string causes = string.Join(", ", parts);
+            if (otherBy.Count == 0)
+                return causes;
+            var by = new List<string>(otherBy.Count);
+            foreach (var kv in otherBy)
+                by.Add(FormattableString.Invariant($"{kv.Key} {kv.Value:0.000} m"));
+            return causes + "; other by view hold: " + string.Join(", ", by);
         }
     }
 
@@ -637,7 +767,7 @@ internal static class StanceSampler
     /// </summary>
     static void HeightDiagnostics(Character c, float viewY, float rootY)
     {
-        float groundStep = Ground - lastGround;
+        float groundStep = StandGround - lastStandGround;
         float fixedStep = fixedGround - lastFixedGround;
         if (heightRun <= heightMin)
             heightMinFrame = Time.frameCount;
@@ -688,7 +818,7 @@ internal static class StanceSampler
 
     static string Describe(HeightFrame h) =>
         FormattableString.Invariant(
-            $"f{h.Frame} part {h.Part:0.0000} m: view {h.ViewY:0.0000} m, body {h.RootY:0.0000} m, ground under feet {h.GroundStep:0.0000} m (hit {Name(h.FeetHit)} at {h.FeetDist:0.000} m), fixed probe ground {h.FixedStep:0.0000} m (hit {Name(h.FixedHit)} at {h.FixedDist:0.000} m), feet {h.FeetOff:0.000} m off the probe, grounded {h.Grounded} since {h.SinceGrounded:0.00} s"
+            $"f{h.Frame} part {h.Part:0.0000} m: view {h.ViewY:0.0000} m, body {h.RootY:0.0000} m, ground under the stand {h.GroundStep:0.0000} m (mid-feet ray hit {Name(h.FeetHit)} at {h.FeetDist:0.000} m), fixed probe ground {h.FixedStep:0.0000} m (hit {Name(h.FixedHit)} at {h.FixedDist:0.000} m), feet {h.FeetOff:0.000} m off the probe, grounded {h.Grounded} since {h.SinceGrounded:0.00} s"
         );
 
     static string Name(Collider hit) => hit != null ? hit.name : "nothing";
@@ -699,7 +829,7 @@ internal static class StanceSampler
     {
         Plugin.Log.LogInfo(
             FormattableString.Invariant(
-                $"[selftest] stance height {StanceJudges.Step}: range {HeightRange:0.000} m over {HeightFrames} of {JudgedFrames} judged frames (low f{heightMinFrame}, high f{heightMaxFrame}); view alone {viewRun.Span:0.000} m, body {rootRun.Span:0.000} m, ground under feet {groundRun.Span:0.000} m; fixed probe at ({fixedAt.x:0.00}, {fixedAt.z:0.00}): range {fixedRun.Span:0.000} m over {fixedFrames} frames, its ground {fixedGroundRun.Span:0.000} m"
+                $"[selftest] stance height {StanceJudges.Step}: range {HeightRange:0.000} m over {HeightFrames} of {JudgedFrames} judged frames (low f{heightMinFrame}, high f{heightMaxFrame}); view alone {viewRun.Span:0.000} m, body {rootRun.Span:0.000} m, ground under the stand {groundRun.Span:0.000} m; fixed probe at ({fixedAt.x:0.00}, {fixedAt.z:0.00}): range {fixedRun.Span:0.000} m over {fixedFrames} frames, its ground {fixedGroundRun.Span:0.000} m"
             )
         );
         Array.Sort(top, 0, topCount, ByPart);
@@ -748,8 +878,8 @@ internal static class StanceSampler
                     At = now,
                     Index = LocomotionInput.StancePushes,
                     Root0 = Root,
-                    FootL0 = FootRel(FootL),
-                    FootR0 = FootRel(FootR),
+                    FootL0 = FootRelL(FootL),
+                    FootR0 = FootRelR(FootR),
                 }
             );
             for (int i = 0; i < open.Count; i++)
@@ -763,7 +893,10 @@ internal static class StanceSampler
         if (now - p.At > 1.5f)
             return;
         p.Travel = Mathf.Max(p.Travel, Level(Root - p.Root0));
-        p.Lift = Mathf.Max(p.Lift, Mathf.Max(FootRel(FootL) - p.FootL0, FootRel(FootR) - p.FootR0));
+        p.Lift = Mathf.Max(
+            p.Lift,
+            Mathf.Max(FootRelL(FootL) - p.FootL0, FootRelR(FootR) - p.FootR0)
+        );
         Pushes[last] = p;
     }
 
@@ -778,7 +911,10 @@ internal static class StanceSampler
             && (head - lastHead).sqrMagnitude < 1e-6f
             && Quaternion.Angle(headRot, lastHeadRot) < 0.2f;
         bool was = AtRest;
-        if (!(own && RestGate(c) && still && !walking))
+        // A deliberate lean inside the band bends the torso by design (D§2.1); a rest is the body standing (run
+        // 2026-11-14-rig-final I4 at ~14 s).
+        bool standing = Level(RigDriver.LeanOffset) < 0.01f;
+        if (!(own && RestGate(c) && still && !walking && standing))
         {
             stillSince = now;
             AtRest = false;
@@ -852,6 +988,10 @@ internal sealed class StanceWindow
     readonly int ledge0 = StanceCounters.LedgeRefusals;
     readonly int sweep0 = StanceCounters.SweepRefusals;
     readonly float dropped0 = StanceCounters.PivotDropped;
+    readonly int exhaustions0 = StanceCounters.Exhaustions;
+    readonly float stick0 = StanceCounters.StickAbsorbed;
+    Vector2 viewDisp;
+    Vector2 rootDisp;
 
     internal StanceWindow(
         float debtOver,
@@ -894,6 +1034,12 @@ internal sealed class StanceWindow
 
     internal float Dropped => StanceCounters.PivotDropped - dropped0;
 
+    /// <summary>Walks that ran out of pushes since the window opened (I6's tally counts a close only without one).</summary>
+    internal int Exhausted => StanceCounters.Exhaustions - exhaustions0;
+
+    /// <summary>Level travel the stick share took into the room anchor since the window opened (m).</summary>
+    internal float StickAbsorbed => StanceCounters.StickAbsorbed - stick0;
+
     /// <summary>The level length of the pivot's applied pieces since the window opened.</summary>
     internal float PieceTravel => Level(StanceSampler.Applied - applied0);
 
@@ -917,7 +1063,7 @@ internal sealed class StanceWindow
     internal float Fps => Seconds > 0f ? Frames / Seconds : float.NaN;
 
     /// <summary>The mass centre's (<see cref="RigDriver.ViewRoot"/>) and the feet's largest distance from where they
-    /// were, and the highest a foot rose above its stand (over the ground on the feet's ray).</summary>
+    /// were, and the highest a foot rose above its stand (each over the ground under itself).</summary>
     internal float RootMost { get; private set; }
 
     internal float FeetMost { get; private set; }
@@ -946,6 +1092,17 @@ internal sealed class StanceWindow
 
     internal float DebtJumpMost { get; private set; }
 
+    /// <summary>The largest level debt (m): what a hold really held, printed beside its ticks.</summary>
+    internal float DebtPeak { get; private set; }
+
+    // I17's attribution at the worst jump: the frame, rig turn, heading rate, pending queue, a piece that frame, walking.
+    int jumpFrame = -1;
+    float jumpRigTurn;
+    float jumpHeadingRate;
+    float jumpPending;
+    bool jumpPiece;
+    bool jumpWalking;
+
     /// <summary>I15: the drawn root's fastest level speed over 0.1 s (m/s).</summary>
     internal float RootSpeedMost { get; private set; }
 
@@ -956,6 +1113,12 @@ internal sealed class StanceWindow
     internal float RootTravel { get; private set; }
 
     internal float ViewPastMost { get; private set; }
+
+    /// <summary>I18: the most the view's level displacement since the window opened led the root's, along the root's
+    /// travel (design I18: never further than the body); NaN until the root has moved 0.05 m. The per-frame
+    /// <see cref="ViewPastMost"/> reads the follow's lag catching up as the body slows, which no frame shows as a lead
+    /// (run 2026-11-14-rig-final vr.309 "right" 0.0125 m).</summary>
+    internal float LeadMost { get; private set; } = float.NaN;
 
     /// <summary>I11: the most the physical torso sat forward of <see cref="StanceSampler.Baseline"/>; NaN without one.</summary>
     internal float TorsoMost { get; private set; } = float.NaN;
@@ -1008,8 +1171,8 @@ internal sealed class StanceWindow
         );
         RootOffPieces = Level(StanceSampler.Root - root0 - (StanceSampler.Applied - applied0));
         FeetMost = Mathf.Max(FeetMost, Level(StanceSampler.Feet - feet0));
-        float liftL = Rel(StanceSampler.FootL) - footL0;
-        float liftR = Rel(StanceSampler.FootR) - footR0;
+        float liftL = StanceSampler.FootRelL(StanceSampler.FootL) - footL0;
+        float liftR = StanceSampler.FootRelR(StanceSampler.FootR) - footR0;
         float lift = Mathf.Max(liftL, liftR);
         if (lift > LiftMost)
         {
@@ -1021,6 +1184,7 @@ internal sealed class StanceWindow
             liftFrame = Time.frameCount;
         }
         DebtMost = Mathf.Max(DebtMost, Level(StanceSampler.Debt - debt0));
+        DebtPeak = Mathf.Max(DebtPeak, Level(StanceSampler.Debt));
         if (float.IsNaN(DebtOverAt) && Level(StanceSampler.Debt) >= debtOver)
             DebtOverAt = now;
         if (!float.IsNaN(rootSpeed))
@@ -1032,12 +1196,43 @@ internal sealed class StanceWindow
             );
         if (!haveLast)
             return;
-        DebtJumpMost = Mathf.Max(DebtJumpMost, StanceSampler.DebtJump(headMove));
+        float jump = StanceSampler.DebtJump(headMove);
+        if (jump > DebtJumpMost)
+        {
+            DebtJumpMost = jump;
+            jumpFrame = Time.frameCount;
+            jumpRigTurn = StanceSampler.RigTurn;
+            jumpHeadingRate = StanceSampler.HeadingRate;
+            jumpPending = Avatar.AvatarPatches.BodyFacing.Pending.magnitude;
+            jumpPiece = Time.time - Avatar.AvatarPatches.BodyFacing.LastPieceAt < Time.deltaTime;
+            jumpWalking = RigDriver.StanceWalking;
+        }
         float view = Level(viewMove);
         float root = Level(rootMove);
         ViewTravel += view;
         RootTravel += root;
         ViewPastMost = Mathf.Max(ViewPastMost, view - root);
+        viewDisp += new Vector2(viewMove.x, viewMove.z);
+        rootDisp += new Vector2(rootMove.x, rootMove.z);
+        float travelled = rootDisp.magnitude;
+        if (travelled >= 0.05f)
+        {
+            float lead = Vector2.Dot(viewDisp - rootDisp, rootDisp / travelled);
+            LeadMost = float.IsNaN(LeadMost) ? lead : Mathf.Max(LeadMost, lead);
+        }
+    }
+
+    /// <summary>I17's attribution, once per window on its close: the worst debt jump past 0.01 m with what the body
+    /// and the rig did on that frame.</summary>
+    internal void LogJump()
+    {
+        if (DebtJumpMost <= 0.01f || jumpFrame < 0)
+            return;
+        Plugin.Log.LogInfo(
+            FormattableString.Invariant(
+                $"[selftest] stance debt jump f{jumpFrame}: {DebtJumpMost:0.000} m, rig turn {jumpRigTurn:0.0}, heading rate {jumpHeadingRate:0}, pending {jumpPending:0.000} m, piece this frame {jumpPiece}, walking {jumpWalking}"
+            )
+        );
     }
 
     internal void AddTick(float now, bool dominant, float amplitude)
@@ -1063,8 +1258,6 @@ internal sealed class StanceWindow
         if (float.IsNaN(FirstPushAt))
             FirstPushAt = now;
     }
-
-    static float Rel(float y) => float.IsNaN(StanceSampler.Ground) ? y : y - StanceSampler.Ground;
 
     static float Level(Vector3 v) => new Vector2(v.x, v.z).magnitude;
 }

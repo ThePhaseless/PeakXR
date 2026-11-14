@@ -106,9 +106,10 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.300-snap-turn-step</c> (design 7.3): with the head still, four 30 degree snaps one way and two the other,
     /// two of 45, a smooth 180 at 60 deg/s and a 90 at 150 deg/s (<c>VRRig.RotateYaw</c>, as the turn stick does). Each:
     /// I17 and I15 on the drawn root through it and the second after, the body's heading taking a snap within 0.1 s
-    /// (<c>vr.300-heading</c>), I3 2 s after it and I5 over it all; then a rest for I4. Then the head held 0.12 m
-    /// forward, inside the band, through two 90 degree snaps and a 180 (<c>vr.300-inside-band</c>: no push, the root's
-    /// travel per snap within I15's bound). C8, C9.
+    /// (<c>vr.300-heading</c>), I3 2 s after it and I5 over it all; then a rest for I4. Then the head held forward to
+    /// about 0.12 m of debt (<see cref="HeadForDebt"/>), inside the band but in the step warning's stretch, through two
+    /// 90 degree snaps and a 180 (<c>vr.300-inside-band</c>: no push, the root's travel per snap within I15's bound, the
+    /// warning ticking on the off hand only, I19). C8, C9.
     /// </summary>
     IEnumerator SnapTurnStepStep()
     {
@@ -197,14 +198,15 @@ internal sealed partial class SelfTestRunner
         }
         yield return StanceRest(7f);
 
-        // The head held 0.12 m forward, inside the band, through two 90 degree snaps and a 180.
+        // 0.12 m of debt held inside the band, in the warning's stretch on purpose, through two 90 degree snaps and a 180.
         StanceJudges.Part = "vr.300-inside-band";
-        var held = level * Vector3.forward * 0.12f;
+        var held = level * Vector3.forward * HeadForDebt(0.12f);
         yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
         yield return Wait(1f);
+        var heldWindow = StanceSampler.Open();
         foreach (float degrees in new[] { 90f, 90f, 180f })
         {
-            string what = F($"snap {degrees:0} with the head 0.12 m forward");
+            string what = F($"snap {degrees:0} with 0.12 m of debt held");
             var w = StanceSampler.Open();
             rig.RotateYaw(degrees);
             yield return Wait(1f);
@@ -214,6 +216,13 @@ internal sealed partial class SelfTestRunner
             StanceJudges.I17(what, w, fails, notes);
             yield return Wait(1f);
         }
+        StanceSampler.Close(heldWindow);
+        StanceJudges.OffHandTicks(
+            "the 0.12 m debt held through the snaps",
+            heldWindow,
+            fails,
+            notes
+        );
         yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
         StanceJudges.Part = null;
         yield return StanceSettle();
@@ -278,12 +287,13 @@ internal sealed partial class SelfTestRunner
         );
 
     /// <summary>
-    /// <c>vr.301-room-step</c> (design 7.3): the scripted head and hands step 0.1 m forward and hold it 6 s, inside the
-    /// band (<c>vr.301-inside-band</c>: no push, no tick, I3), and back; step 0.3 m forward and hold (I6, I7, I3 at
+    /// <c>vr.301-room-step</c> (design 7.3): the scripted head and hands step forward to about 0.08 m of debt
+    /// (<see cref="HeadForDebt"/>) and hold it 6 s, inside the band (<c>vr.301-inside-band</c>: no push, no tick, I3),
+    /// and back; step 0.3 m forward and hold (I6, I7, I3 at
     /// rest); step 0.6 m right at 0.6 m/s (I6, I7, the walk starting by the time the debt passes the at-once distance
     /// as <c>vr.301-at-once</c>, I11 with the drawn eyes' lead and lag along the step, the torso and the legs, no tick,
     /// I3 at rest); and home, with the vignette's peak over both steps (<c>vr.301-vignette</c>). In this run the I6
-    /// tally of vr.45, vr.273 and vr.301 is judged when the step ends. C15, C16.
+    /// tally of vr.45 and vr.301 is judged when the step ends. C15, C16.
     /// </summary>
     IEnumerator RoomStepStep()
     {
@@ -303,13 +313,14 @@ internal sealed partial class SelfTestRunner
 
         StanceJudges.Part = "vr.301-inside-band";
         var inside = StanceSampler.Open();
-        yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.1f, 0.6f);
+        var insideStep = forward * HeadForDebt(0.08f);
+        yield return MoveHead(home, level, hands, Vector3.zero, insideStep, 0.6f);
         yield return Wait(6f);
         StanceSampler.Close(inside);
-        StanceJudges.NoPush(StanceJudges.Part, "0.1 m step", inside, fails, notes);
-        StanceJudges.NoTick("0.1 m step", inside, fails, notes);
-        StanceJudges.I3(c, "0.1 m step", false, fails, notes);
-        yield return MoveHead(home, level, hands, forward * 0.1f, Vector3.zero, 0.6f);
+        StanceJudges.NoPush(StanceJudges.Part, "inside-band step", inside, fails, notes);
+        StanceJudges.NoTick("inside-band step", inside, fails, notes);
+        StanceJudges.I3(c, "inside-band step", false, fails, notes);
+        yield return MoveHead(home, level, hands, insideStep, Vector3.zero, 0.6f);
         StanceJudges.Part = null;
         yield return StanceSettle();
 
@@ -544,12 +555,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.303-belt-look-down</c>: the belt slots sit on the body the player sees (#51). The scripted head pitches on
-    /// its neck from level to 60 degrees down, where the body stands back about 0.28 m (vr.273). <c>vr.303-belt</c> is
-    /// the belt-from-hip check in the body's heading frame: the slots' mean, from the avatar's hip, may move by at most
-    /// 0.1 m level (along the heading and across it) between the two, so the slots ride the hips through the step back
-    /// (before, they stayed at the real body and floated 0.28 m ahead of them). The layout's neck pivot to S and to the
-    /// head bone are notes (<see cref="NoteBeltPivot"/>): the head bone's joint moves with the look-down pose (run
-    /// 2026-11-14-rig-u17: 0.184 m with the pivot on S), so this departs from design-final.md's neck-bone text (#51).
+    /// its neck from level to 60 degrees down, where the body stands back by the step back less its eyes' lead
+    /// (vr.273). <c>vr.303-belt</c> is the belt-from-hip check in the body's heading frame: the slots' mean, from the
+    /// avatar's hip, may move by at most 0.1 m level (along the heading and across it) between the two, so the slots
+    /// ride the hips through the step back (before, they stayed at the real body and floated 0.28 m ahead of them). The
+    /// layout's neck pivot to S and to the head bone are notes (<see cref="NoteBeltPivot"/>): the head bone's joint
+    /// moves with the look-down pose (run 2026-11-14-rig-u17: 0.184 m with the pivot on S), so this departs from
+    /// design-final.md's neck-bone text (#51).
     /// </summary>
     IEnumerator BeltLookDownStep()
     {
@@ -1416,8 +1428,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>I18 for vr.395: the offset <paramref name="from"/> at the stick's start and <paramref name="to"/> 1 s after
     /// its release. When the body's own travel (<paramref name="moved"/>) went at least the offset toward the head, the
-    /// offset left is within the walk's 0.05 m band; it never ends larger than it started; and the view moved only along
-    /// the body's travel, never past it.</summary>
+    /// offset left is within the walk's 0.05 m band; it never ends larger than it started; and the view's displacement
+    /// never led the body's along the body's travel (the cumulative lead, <see cref="StanceWindow.LeadMost"/>).</summary>
     static void JudgeStickReturn(
         Vector3 from,
         Vector3 to,
@@ -1436,12 +1448,12 @@ internal sealed partial class SelfTestRunner
             "I18",
             (!past || end <= 0.05f)
                 && end <= start + 0.005f
-                && w.ViewPastMost <= 0.002f
+                && !(w.LeadMost > 0.002f)
                 && w.ViewTravel <= w.RootTravel + 0.01f,
             F(
-                $"offset {start:0.000} m at the stick's start, {end:0.000} m 1 s after the stop ({(past ? "the body's travel went past it" : "the body's travel fell short of it")}); the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m, at most {w.ViewPastMost:0.0000} m past it in a frame"
+                $"offset {start:0.000} m at the stick's start, {end:0.000} m 1 s after the stop ({(past ? "the body's travel went past it" : "the body's travel fell short of it")}); the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body's travel by at most {w.LeadMost:0.0000} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
             ),
-            "0.05 m, not larger, 0.002 m a frame",
+            "0.05 m, not larger, 0.002 m lead",
             fails,
             notes,
             w

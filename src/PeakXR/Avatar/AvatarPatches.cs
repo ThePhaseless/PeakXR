@@ -524,11 +524,13 @@ internal static class AvatarPatches
                 )
                     headingChangedAt = Time.time;
                 GateOpen = Pivot.Gate(c) == null;
+                // A snap during a stance push queues its pivot; its settle lets the pieces land (run
+                // 2026-11-14-rig-final vr.300: a queue held through the settle landed 0.35 m at 2.5 m/s).
                 Pivot.Queue.Step(
                     now,
                     Pivot.Shift(rigTurn, before, Turn.Heading),
                     GateOpen,
-                    Rig.RigDriver.StanceWalking,
+                    Locomotion.LocomotionInput.StancePushing,
                     out var piece
                 );
                 if (piece != System.Numerics.Vector2.Zero && Pivot.Land(c, piece, now))

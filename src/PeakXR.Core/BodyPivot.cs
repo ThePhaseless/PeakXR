@@ -79,8 +79,9 @@ public sealed class PivotQueue
 
     /// <summary>
     /// Adds <paramref name="shift"/> and advances one physics step. A closed gate refuses the shift and the queue;
-    /// <paramref name="holdForWalk"/> (a stance push or settle) keeps it all queued; otherwise up to
-    /// <see cref="BodyPivot.MaxPiece"/> lands as <paramref name="piece"/>.
+    /// <paramref name="holdForWalk"/> (a stance push, not its settle: a piece moves the body without its velocity, so
+    /// the settle never reads it) keeps it all queued; otherwise up to <see cref="BodyPivot.MaxPiece"/> lands as
+    /// <paramref name="piece"/>.
     /// </summary>
     /// <returns>False, with nothing done, for a second call in the same <paramref name="fixedTime"/>.</returns>
     public bool Step(

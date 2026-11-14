@@ -392,10 +392,10 @@ public class BodyPivotTests
     }
 
     [Fact]
-    public void DuringAPushOrSettle_PIsHeld_AndLandsAtRest()
+    public void DuringAPush_PIsHeld_AndLandsAfter()
     {
         // A snap during a stance push: the pivot queues its chord, neither applied nor refused, and lands it once the
-        // walk rests. D0 includes P meanwhile, so the walk closes the debt as if it had landed and the debt does not
+        // push ends. D0 includes P meanwhile, so the walk closes the debt as if it had landed and the debt does not
         // move when it lands.
         const float eye = 0.2f;
         var root = new Vector2(0.5f, -2f);

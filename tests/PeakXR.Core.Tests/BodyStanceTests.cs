@@ -368,6 +368,38 @@ public class BodyStanceTests
         }
     }
 
+    [Fact]
+    public void StepBack_LeavesOutTheEyesLead()
+    {
+        float full = BodyStance.StepBack(-60f);
+        Assert.True(MathF.Abs(BodyStance.StepBack(-60f, 0f) - full) < Tol);
+        Assert.True(MathF.Abs(BodyStance.StepBack(-60f, 0.1f) - (full - 0.1f)) < Tol);
+        // Run 2026-11-14-rig-final vr.273: the learned eyes (eyes f0.272) put the feet past I12's 0.5 m with the whole
+        // 0.278 m step back.
+        float learned = BodyStance.StepBack(-60f, 0.272f);
+        Assert.True(learned >= 0f && learned <= 0.01f, $"{learned}");
+        Assert.Equal(0f, BodyStance.StepBack(-85f, 0.4f));
+        Assert.Equal(0f, BodyStance.StepBack(-30f, 0.272f));
+        // Eyes behind the mass centre add nothing, and a non-finite term reads as 0.
+        Assert.Equal(full, BodyStance.StepBack(-60f, -0.1f));
+        Assert.Equal(full, BodyStance.StepBack(-60f, float.NaN));
+        foreach (float eye in new[] { 0f, 0.1f, 0.272f })
+        {
+            float last = 0f;
+            for (float p = -30f; p >= -85f; p -= 1f)
+            {
+                float b = BodyStance.StepBack(p, eye);
+                // The feet stand the larger of the two behind the eyes.
+                Assert.True(
+                    MathF.Abs(eye + b - MathF.Max(eye, BodyStance.StepBack(p))) < Tol,
+                    $"eye {eye} pitch {p}: {b}"
+                );
+                Assert.True(b >= last, $"step back shrank at {p} for eye {eye}");
+                last = b;
+            }
+        }
+    }
+
     // The model neck: 0.09 m back and 0.10 m down from the eyes.
     static readonly Vector3 ModelNeck = BodySlotLayout.NeckFromHead;
     static readonly Vector3 Pivot = new(0.12f, 1.5f, -0.07f);
@@ -1595,6 +1627,115 @@ public class StanceWalkTests
         Assert.Equal(2, w.Pushes);
     }
 
+    // ---------------------------------------------------------------- rig turns (Turn)
+
+    /// <summary>The debt after a rig turn of <paramref name="deg"/>: its kept part turns with the body (TurnRest).</summary>
+    static Vector2 TurnDebt(StanceWalk w, Vector2 debt, float deg)
+    {
+        var r = BodyStance.TurnRest(new Vector3(debt.X, 0f, debt.Y), deg, w.Start);
+        return new Vector2(r.X, r.Z);
+    }
+
+    /// <summary>A walk pushed from 0.2 m at 1 m/s whose body coasted on 0.06 m into the settle and stopped there,
+    /// about 0.04 m off: its settle's reference sits a coast of travel off the debt.</summary>
+    static StanceWalk SettledShort(out Vector2 debt, float dt)
+    {
+        var w = new StanceWalk();
+        debt = new Vector2(0.2f, 0f);
+        Hold(w, debt, w.Delay + 3f * dt, dt);
+        for (int i = 0; i < 500 && w.State == StanceWalkPhase.Push; i++)
+        {
+            w.Update(debt, new Vector2(1f, 0f), 0f, canWalk: true, dt);
+            debt.X -= dt;
+        }
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        float coast = debt.X - 0.04f;
+        int n = Math.Max(1, (int)MathF.Round(coast / (0.5f * dt)));
+        for (int i = 0; i < n; i++)
+        {
+            w.Update(debt, new Vector2(coast / (n * dt), 0f), 0f, canWalk: true, dt);
+            debt.X -= coast / n;
+        }
+        w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt);
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        return w;
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ASnapDuringTheSettle_IsNoHeadMove(float hz)
+    {
+        // Run 2026-11-14-rig-final vr.300: a snap turned the kept debt mid-settle and the walk read it as the head
+        // moving on ("Settle 0.13 s -> Idle"). The reference turns with the debt, so the settle is judged as it was.
+        float dt = 1f / hz;
+        var w = SettledShort(out var debt, dt);
+        w.Turn(90f);
+        debt = TurnDebt(w, debt, 90f);
+        for (int i = 0; i < 500 && !w.Rested; i++)
+        {
+            w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt);
+            Assert.True(w.Rested || w.State == StanceWalkPhase.Settle, $"{w.State} at {i}");
+        }
+        Assert.True(w.Closed);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void AHeadMove_DuringTheSettle_StillReadsAsOne(float hz)
+    {
+        float dt = 1f / hz;
+        var w = SettledShort(out var debt, dt);
+        debt.Y += 0.06f;
+        w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt);
+        Assert.Equal(StanceWalkPhase.Idle, w.State);
+        Assert.False(w.Rested);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ASnapWhileHeld_KeepsTheDelay(float hz)
+    {
+        // The debt's held spot turns with it: the delay runs through the snap instead of starting again.
+        float dt = 1f / hz;
+        var w = new StanceWalk();
+        var debt = new Vector2(0.2f, 0f);
+        Assert.Equal(Vector2.Zero, Hold(w, debt, w.Delay - 0.1f, dt));
+        w.Turn(45f);
+        debt = TurnDebt(w, debt, 45f);
+        Assert.NotEqual(Vector2.Zero, Hold(w, debt, 0.2f, dt));
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+    }
+
+    [Fact]
+    public void ASnapAfterARest_KeepsTheRest()
+    {
+        // Two pushes the head drifts 0.045 m after leave a leftover inside Start: the rest. A snap 180 turns it with
+        // the debt; without the turn the debt reads 0.2 m off the rest and the walk re-arms on nothing new.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * Dt);
+        for (int i = 0; i < 20 && w.Walking; i++)
+            PushAndSettle(w, ref debt, back: 0f, viewMoves: 0.045f);
+        Assert.True(w.Rested && !w.Closed, $"rested {w.Rested}, closed {w.Closed}");
+        Assert.InRange(debt.Length(), 0.08f, w.Start);
+        w.Turn(180f);
+        debt = TurnDebt(w, debt, 180f);
+        Assert.Equal(Vector2.Zero, Hold(w, debt, 2f));
+        Assert.True(w.Rested);
+        Assert.False(w.Walking);
+    }
+
+    [Fact]
+    public void ATinyOrNonFiniteTurn_ChangesNothing()
+    {
+        var w = new StanceWalk();
+        var debt = new Vector2(0.2f, 0f);
+        Hold(w, debt, w.Delay - 0.1f);
+        w.Turn(float.NaN);
+        w.Turn(1e-5f);
+        Assert.NotEqual(Vector2.Zero, Hold(w, debt, 0.2f));
+    }
+
     [Fact]
     public void Push_LandingJustPastTheView_HoldsForTheGait()
     {
@@ -2418,6 +2559,36 @@ public class OwnMotionTests
         var look = new Vector2(90f, 0f);
         Assert.False(own.Update(false, 0.1f, look, outside: true, Dt));
         Assert.False(own.Update(false, 0.1f, look, outside: false, Dt));
+    }
+
+    /// <summary>A stick released at 0, the body coasting from 1 m/s to still by 0.6 s, a snap 90 at 0.2 s, the hold
+    /// holding the creep until 3 s, then letting go. <paramref name="resetThroughCoast"/> is the old wiring: OwnMotion
+    /// reset on every frame of the coast (to 0.9 s). Returns whether the creep after the let-go is kept as own.</summary>
+    static bool CreepAfterASnapInTheCoast(bool resetThroughCoast)
+    {
+        var own = new OwnMotion();
+        var look = Vector2.Zero;
+        for (float t = 0f; t < 3f; t += Dt)
+        {
+            if (t >= 0.2f)
+                look.X = 90f;
+            if (resetThroughCoast && t < 0.9f)
+            {
+                own.Reset();
+                continue;
+            }
+            own.Update(false, MathF.Max(0f, 1f - t / 0.6f), look, false, Dt, held: t >= 0.8f);
+        }
+        return own.Update(false, 0.03f, look, false, Dt);
+    }
+
+    [Fact]
+    public void ASnapDuringAStickCoast_StillKeepsItsCreep()
+    {
+        // Walk, release the stick, snap: OwnMotion must see the snap through the coast, or the creep the hold lets go
+        // later slides the view with the body (I1).
+        Assert.True(CreepAfterASnapInTheCoast(resetThroughCoast: false));
+        Assert.False(CreepAfterASnapInTheCoast(resetThroughCoast: true));
     }
 
     [Fact]
