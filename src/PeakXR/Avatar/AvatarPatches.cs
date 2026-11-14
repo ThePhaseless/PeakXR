@@ -351,8 +351,10 @@ internal static class AvatarPatches
     /// look pitch (:200-206), which bows the head and upper body down and forward when looking down. In VR the
     /// headset pitches the view itself: the bow only moved the local avatar's head and chest in front of and under the
     /// eyes (your own head and hat in view, the body ahead of you). The local VR body stays level on foot and leans
-    /// only with the real head (<see cref="AvatarPoseDriver"/>'s lean); climbing, ragdolled and other characters keep
-    /// the game's pose.
+    /// only with the real head (<see cref="AvatarPoseDriver"/>'s lean). A remote copy with a fresh pose stays level too,
+    /// on any receiver, in VR or flat (design F5), when its head will take the pose's whole pitch
+    /// (<see cref="AvatarPoseDriver.LookLevelled"/>): the receiver's <c>Avatar.HeadLook</c> is on and the pose carries
+    /// a head. Otherwise, and for climbing, ragdolled and vanilla characters, the game's bow keeps showing the pitch.
     /// </summary>
     [HarmonyPatch]
     internal static class LevelLook
@@ -364,13 +366,22 @@ internal static class AvatarPatches
 
         private static void Postfix(CharacterAnimations __instance)
         {
-            if (!VRSession.Active || !Rig.RigDriver.ViewOnBody)
-                return;
             var c = animationsCharacter(__instance);
-            if (c == null || !c.IsLocal || Driver(c) == null || !Rig.RigDriver.Upright(c))
+            var d = AvatarPoseDriver.Of(c);
+            if (d == null)
                 return;
+            // The local body levels in VR with the view on it; a copy levels wherever it is watched, but only when its
+            // head bone puts the pitch back (AvatarPoseDriver.OnConfigureIK), or it would never look up or down.
+            d.LookLevelled =
+                d.HasFreshPose
+                && Rig.RigDriver.Upright(c)
+                && (
+                    c.IsLocal
+                        ? VRSession.Active && Rig.RigDriver.ViewOnBody
+                        : AvatarConfig.Instance.HeadLook && d.Pose.HasHead && d.HeadReady
+                );
             var animator = c.refs.animator;
-            if (animator != null)
+            if (d.LookLevelled && animator != null)
                 animator.SetFloat(LookY, 0f);
         }
     }

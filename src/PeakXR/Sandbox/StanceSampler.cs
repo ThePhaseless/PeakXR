@@ -257,6 +257,8 @@ internal static class StanceSampler
             ReadBody(c);
             FixProbe();
         }
+        // After the pose build (design 2.6): the build hooks first, so this frame's pose is in by the time Tick runs.
+        Avatar.LocalAvatar.HookViewPlaced();
         if (!subscribed)
             RigDriver.ViewPlaced += TickAction;
         subscribed = true;

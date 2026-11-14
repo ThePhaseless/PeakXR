@@ -63,6 +63,68 @@ public class PoseFrameTests
     }
 
     [Fact]
+    public void ToWorld_TheHeadInTheCopysFacing_StaysOnItsEyesThroughAGlance()
+    {
+        // A glances 70 degrees at 200 deg/s on a still body (heading 0): the neck keeps D0, so the sent head is the body's
+        // unbent eyes. B plays the pose PoseRate.Delay late at the yaw of that moment, while its copy faces the synced
+        // look now, 78 ms behind A's. Rebuilt in that facing the head stays on the copy's eyes; at the playback yaw it sat
+        // up to 20 degrees round them, a bend the copy's lean would chase.
+        const double delay = 0.1;
+        const double trail = 0.078;
+        var root = new Vector3(4f, 2f, -1f);
+        var eyes = new Vector3(0f, 0.62f, 0.14f);
+        static float Look(double t) => (float)Math.Clamp(t * 200.0, 0.0, 70.0);
+        float worst = 0f,
+            worstAtPlayback = 0f;
+        for (int frame = 0; frame <= 90; frame++)
+        {
+            double t = frame / 90.0;
+            double built = t - delay;
+            var world = new PosePacket
+            {
+                Flags = PoseFlags.Head,
+                HeadPosition = root + eyes,
+                HeadRotation = UnityQuat.Euler(0f, Look(built), 0f),
+            };
+            var local = PoseFrame.ToLocal(world, root, Look(built), 0f);
+            float facing = Look(t - trail);
+            float playback = Look(built - trail);
+            var copyEyes = root + UnityQuat.Rotate(UnityQuat.Euler(0f, facing, 0f), eyes);
+            worst = Math.Max(
+                worst,
+                Vector3.Distance(
+                    copyEyes,
+                    PoseFrame.ToWorld(local, root, playback, facing).HeadPosition
+                )
+            );
+            worstAtPlayback = Math.Max(
+                worstAtPlayback,
+                Vector3.Distance(copyEyes, PoseFrame.ToWorld(local, root, playback).HeadPosition)
+            );
+        }
+        Assert.True(worst <= 0.01f, $"head off the copy's eyes by {worst} m");
+        Assert.True(worstAtPlayback > 0.03f, $"at the playback yaw only {worstAtPlayback} m");
+    }
+
+    [Fact]
+    public void ToLocal_FramedWithTheBuiltLookAndHeading_ASnapBeforeTheSendTurnsNothing()
+    {
+        // A builds its pose at look 10 with the body on it, and a 30 degree snap lands before NetPoseSync sends it one
+        // Update later. Framed with the look and heading it was built on, the copy rebuilt at the playback yaw (the
+        // built look) shows the pose where A had it; framed with the look at send time it turned 30 degrees.
+        var root = new Vector3(10f, 5f, -3f);
+        var world = WorldPose();
+        var copy = PoseFrame.ToWorld(PoseFrame.ToLocal(world, root, 10f, 10f), root, 10f, 10f);
+        TestUtil.Near(world.HeadPosition, copy.HeadPosition);
+        TestUtil.Near(world.LeftHandPosition, copy.LeftHandPosition);
+        TestUtil.Near(world.RightHandPosition, copy.RightHandPosition);
+        TestUtil.SameRotation(world.HeadRotation, copy.HeadRotation);
+        TestUtil.SameRotation(world.RightHandRotation, copy.RightHandRotation);
+        var atSend = PoseFrame.ToWorld(PoseFrame.ToLocal(world, root, 40f, 40f), root, 10f, 10f);
+        Assert.True(Vector3.Distance(world.RightHandPosition, atSend.RightHandPosition) > 0.1f);
+    }
+
+    [Fact]
     public void ToLocal_UsesYawSoForwardHandIsPositiveZ()
     {
         // Character faces +X (yaw 90). A hand half a metre in front of the hip is local +Z.
@@ -713,17 +775,22 @@ public class YawHistoryTests
         TestUtil.Near((float)((now - 0.1) * 144.0), yaw, 1e-2f);
     }
 
-    [Fact]
-    public void HeadTurn_WithStillHands_KeepsTheRemoteHandStill()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HeadTurn_WithStillHands_KeepsTheRemoteHandStill(bool bodyOffLook)
     {
         // The VR sender turns its head (and so lookValues.x) 90 degrees while its hand stays put in the world. The
         // receiver plays the pose 0.2 s late; rebuilt with the yaw of that same moment, the hand does not swing.
+        // With the body off the look (it keeps heading 0 under the glance) the head is framed on the body and lands on
+        // the eyes of the copy, which faces the look, while the hands keep to the look's frame and stay still.
         // The receiver's yaw is vanilla's: CharacterSyncer.Update (CharacterSyncer.cs:132-141) lerps from the yaw
         // shown at each package to the received one over one serialization interval, so it trails the sender.
         const double delay = 0.2;
         const double interval = 1.0 / 30.0;
         var root = new Vector3(0f, 1f, 0f);
         var hand = new Vector3(0.3f, 1.2f, 0.4f);
+        var eyes = new Vector3(0f, 0.62f, 0.14f);
         var poses = new PoseBuffer { Delay = delay };
         var yaws = new YawHistory();
         var uncompensated = new YawHistory();
@@ -737,17 +804,20 @@ public class YawHistoryTests
         {
             double t = frame / 90.0;
             float yaw = (float)Math.Min(90.0, t * 360.0); // a quarter turn in 0.25 s
+            float heading = bodyOffLook ? 0f : yaw;
             // The package is read before the frame's Update (OnDeserialize resets the clock, Update then adds dt).
             if (frame % 3 == 0)
             {
                 var world = new PosePacket
                 {
-                    Flags = PoseFlags.RightHand | PoseFlags.VrActive,
+                    Flags = PoseFlags.Head | PoseFlags.RightHand | PoseFlags.VrActive,
                     Sequence = (ushort)(frame + 1),
+                    HeadPosition = root + UnityQuat.Rotate(UnityQuat.Euler(0f, heading, 0f), eyes),
+                    HeadRotation = UnityQuat.Euler(0f, yaw, 0f),
                     RightHandPosition = hand,
                     RightHandRotation = Quaternion.Identity,
                 };
-                poses.Push(PoseFrame.ToLocal(world, root, yaw, yaw), t);
+                poses.Push(PoseFrame.ToLocal(world, root, yaw, heading), t);
                 from = shown;
                 to = yaw;
                 since = 0.0;
@@ -765,7 +835,13 @@ public class YawHistoryTests
                     out float pastYaw
                 )
             );
-            TestUtil.Near(hand, PoseFrame.ToWorld(local, root, pastYaw).RightHandPosition, 0.03f);
+            var copy = PoseFrame.ToWorld(local, root, pastYaw, shown);
+            TestUtil.Near(hand, copy.RightHandPosition, 0.03f);
+            TestUtil.Near(
+                root + UnityQuat.Rotate(UnityQuat.Euler(0f, shown, 0f), eyes),
+                copy.HeadPosition,
+                0.01f
+            );
             Assert.True(uncompensated.Sample(t - delay, out float staleYaw));
             swingUncompensated = Math.Max(
                 swingUncompensated,

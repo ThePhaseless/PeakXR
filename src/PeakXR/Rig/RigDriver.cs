@@ -14,8 +14,9 @@ namespace PeakXR.Rig;
 /// Runs <see cref="VRRig"/>: tracked head, hands and aim inside the tracking space, the tracking origin on
 /// the character (or on a comfort view while the game owns the camera), recentering, and the game's
 /// <c>MainCamera</c> as the stereo eye camera. Order 600: after MainCameraMovement (500) has run its side
-/// effects, before the avatar (1000) reads the rig. Unverified that Unity honours the order for a runtime-loaded
-/// type; if not, the camera still ends at the head (the MainCameraMovement postfix and OnBeforeRender).
+/// effects; LocalAvatar builds the pose from the rig in <see cref="ViewPlaced"/> at the end of LateUpdate.
+/// Unverified that Unity honours the order for a runtime-loaded type; if not, the camera still ends at the head
+/// (the MainCameraMovement postfix and OnBeforeRender).
 /// </summary>
 [DefaultExecutionOrder(600)]
 internal sealed class RigDriver : MonoBehaviour

@@ -7,15 +7,21 @@ namespace PeakXR.Avatar;
 
 /// <summary>
 /// Builds the local VR player's <see cref="AvatarPose"/> from <see cref="VRRig"/> and <see cref="VRInput"/> every
-/// frame and feeds the character's <see cref="AvatarPoseDriver"/>. Runs late so the rig has its pose for this
-/// frame; the driver applies it on the next physics tick like any other character's pose.
+/// frame and feeds the character's <see cref="AvatarPoseDriver"/>. It builds in <see cref="RigDriver.ViewPlaced"/>,
+/// so it reads this frame's rig and stance whatever Unity does with <c>DefaultExecutionOrder</c> on runtime-loaded
+/// types (design F13); the driver applies the pose on the next physics tick like any other character's pose.
 /// While the view is detached from the body (third person, spectate, cutscene) the controllers are near the view,
 /// metres from the body, so the head and hands hold their last tracked place on the body instead (for the local IK
 /// and for peers alike).
 /// </summary>
-[DefaultExecutionOrder(1000)]
 internal sealed class LocalAvatar : MonoBehaviour
 {
+    private static readonly System.Action BuildAction = BuildLocal;
+    private static bool hooked;
+    private static Character builtFor;
+    private static int loggedBuildErrors;
+    private static LocalAvatar builder;
+
     private Character character;
     private AvatarPoseDriver driver;
     private readonly FingerCurlSmoother leftSmoother = new();
@@ -127,17 +133,58 @@ internal sealed class LocalAvatar : MonoBehaviour
         drop.SettingChanged += (_, _) => Apply();
     }
 
+    /// <summary>Subscribes the pose build to <see cref="RigDriver.ViewPlaced"/> once and for good, so every later
+    /// reader of the event (the self-test's stance sampler) runs after it and sees this frame's pose.</summary>
+    internal static void HookViewPlaced()
+    {
+        if (hooked)
+            return;
+        hooked = true;
+        RigDriver.ViewPlaced += BuildAction;
+    }
+
+    /// <summary>Builds the pose of the local character's builder; the lookup is cached per character, and retried
+    /// while it finds none (Character.Start adds the builder after the character is already the local one).</summary>
+    private static void BuildLocal()
+    {
+        var c = Character.localCharacter;
+        if (c != builtFor || builder == null)
+        {
+            builtFor = c;
+            builder = c != null ? c.GetComponent<LocalAvatar>() : null;
+        }
+        if (builder == null || !builder.isActiveAndEnabled)
+            return;
+        try
+        {
+            builder.BuildPose();
+        }
+        catch (System.Exception e)
+        {
+            // It runs inside RigDriver.LateUpdate: never let a build fault skip later ViewPlaced readers; log a few.
+            if (loggedBuildErrors++ < 5)
+                Plugin.Log.LogError($"[avatar.pose] {e}");
+        }
+    }
+
     private void Awake()
     {
         character = GetComponent<Character>();
+        HookViewPlaced();
     }
 
-    private void LateUpdate()
+    private void LateUpdate() =>
+        RefreshBodyVisibility(VRSession.Active && character == Character.localCharacter);
+
+    private void BuildPose()
     {
-        bool active = VRSession.Active && character == Character.localCharacter;
-        RefreshBodyVisibility(active);
         var rig = VRRig.Instance;
-        if (!active || rig == null || rig.Head == null)
+        if (
+            !VRSession.Active
+            || character != Character.localCharacter
+            || rig == null
+            || rig.Head == null
+        )
             return;
         // Created on the first VR frame, not in Awake: when XR fails to start this component stays inert and the
         // character keeps vanilla IK and held items (the driver takes over CharacterItems.HoldItem).
@@ -226,13 +273,17 @@ internal sealed class LocalAvatar : MonoBehaviour
             pose.ItemInLeftHand = pose.TwoHandHold = false;
         HoldHandsOnBody(ref pose);
         // On the body the pose is this frame's, built on the interpolated hip (the step's eye above, the rig riding
-        // ViewRoot); detached it is rebuilt on the physical hip, as the IK pass reads it.
+        // ViewRoot); detached it is rebuilt on the physical hip, as the IK pass reads it. The look and heading it was
+        // built on frame it on the wire, so a snap before NetPoseSync sends it turns nothing on peers.
         var hip = character.refs.hip;
+        float look = character.data.lookValues.x;
         driver.SetPose(
             pose,
             RigDriver.ViewOnBody && hip != null && hip.Rig != null
                 ? hip.Rig.transform.position
-                : null
+                : null,
+            look,
+            RigDriver.BodyHeading(character, look)
         );
     }
 

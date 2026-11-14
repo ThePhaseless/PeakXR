@@ -59,15 +59,33 @@ public partial class AvatarPoseDriver : MonoBehaviour
     /// <summary>The physical hip the world-space <see cref="Pose"/> was built against, if its writer gave one.</summary>
     internal Vector3? PoseHip { get; private set; }
 
+    /// <summary>The look yaw the writer built <see cref="Pose"/> on, NaN when it gave none. The wire frames the pose with
+    /// it (<see cref="Core.PoseFrame"/>): NetPoseSync sends one Update after the build, and a snap in between would turn
+    /// the copy by the snap.</summary>
+    internal float PoseLookYaw { get; private set; } = float.NaN;
+
+    /// <summary>The body heading the writer built <see cref="Pose"/> on, NaN when it gave none (see
+    /// <see cref="PoseLookYaw"/>).</summary>
+    internal float PoseHeading { get; private set; } = float.NaN;
+
     /// <param name="pose">The tracked pose, world space.</param>
     /// <param name="builtOnHip">The physical hip the writer built <paramref name="pose"/> against (its frame's), so
     /// the IK pass maps it onto the animated hip from the same point: a body moving between the writer's frame and
     /// the physics step otherwise reads as a lean (run 12, vr.395: 0.05-0.1 m at 2.5 m/s, the spine bent 7.8 degrees
     /// walking with the stick). Null uses the hip at the physics step.</param>
-    public void SetPose(in AvatarPose pose, Vector3? builtOnHip = null)
+    /// <param name="lookYaw">The look yaw <paramref name="pose"/> was built on (<see cref="PoseLookYaw"/>).</param>
+    /// <param name="heading">The body heading <paramref name="pose"/> was built on (<see cref="PoseHeading"/>).</param>
+    public void SetPose(
+        in AvatarPose pose,
+        Vector3? builtOnHip = null,
+        float lookYaw = float.NaN,
+        float heading = float.NaN
+    )
     {
         Pose = pose;
         PoseHip = builtOnHip;
+        PoseLookYaw = lookYaw;
+        PoseHeading = heading;
         LastPoseTime = Time.time;
     }
 }

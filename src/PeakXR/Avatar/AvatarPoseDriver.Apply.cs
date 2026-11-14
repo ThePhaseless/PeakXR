@@ -501,6 +501,14 @@ public partial class AvatarPoseDriver
         }
     }
 
+    /// <summary>Whether <see cref="AvatarPatches.LevelLook"/> zeroed this character's <c>Look Y</c> in the last
+    /// <c>CharacterAnimations.Update</c>: its animated head is then level on the look.</summary>
+    internal bool LookLevelled { get; set; }
+
+    /// <summary>Whether <see cref="OnConfigureIK"/> can give a levelled look its pitch back through the head bone; a
+    /// copy whose rig never builds must keep the game's <c>Look Y</c>.</summary>
+    internal bool HeadReady => rigReady && head != null;
+
     /// <summary>After <c>CharacterAnimations.ConfigureIK</c>: bones are in the animated pose and IK targets were
     /// just written by vanilla. Blend the hand targets toward the tracked hands by <see cref="ArmWeight"/>, add head
     /// look, curl fingers.</summary>
@@ -612,8 +620,11 @@ public partial class AvatarPoseDriver
             }
             else
             {
+                // A copy LevelLook kept level has a level animated head, so it takes the pose's whole pitch (design F5);
+                // one that is not upright bows with the game and takes only what the synced pitch leaves.
                 var look = Owner.data.lookValues;
-                var delta = GripMath.HeadDelta(Pose.HeadRotation.N(), look.x, look.y, 70f).U();
+                float pitch = LookLevelled ? 0f : look.y;
+                var delta = GripMath.HeadDelta(Pose.HeadRotation.N(), look.x, pitch, 70f).U();
                 head.transform.rotation = delta * head.transform.rotation;
             }
         }
