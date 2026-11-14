@@ -152,8 +152,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.232: a refusal is felt once per attempt. A NotNow refusal reported at the right hand every frame
-    /// for 1.5 s is one attempt: exactly one triple, though its ring and sound repeat every
-    /// <see cref="DenyGate.SameSeconds"/>. After a 0.3 s gap (past <see cref="DenyGate.AttemptGap"/>) the same
+    /// for 1.5 s is one attempt: exactly one triple (its pulses counted, not timed), though its ring and sound repeat
+    /// every <see cref="DenyGate.SameSeconds"/>. After a 0.3 s gap (past <see cref="DenyGate.AttemptGap"/>) the same
     /// refusal is a new attempt and buzzes again.</summary>
     IEnumerator DenyRetryHapticStep()
     {
@@ -165,9 +165,11 @@ internal sealed partial class SelfTestRunner
         const bool left = false;
         Affordance.ResetGate();
         float mark = CueMark();
-        // Every frame for 1.5 s: count bursts (a pulse more than a triple's length after the last burst).
-        int bursts = 0;
-        float lastBurst = float.NegativeInfinity;
+        // Every frame for 1.5 s: count the refusal pulses. The pattern player sends at most one step per frame, so
+        // each pulse moves PulseAt. One attempt is exactly one DENY triple; timing a burst by its length does not work,
+        // as a slow frame stretches the triple (20 fps: 0.23 s).
+        int triple = DenyHaptics.For(DenyReason.NotNow).Length;
+        int pulses = 0;
         float lastPulse = CueLog.Capture.Hand(left).PulseAt;
         float end = mark + 1.5f;
         while (CueMark() < end)
@@ -176,11 +178,7 @@ internal sealed partial class SelfTestRunner
             float at = CueLog.Capture.Hand(left).PulseAt;
             if (at != lastPulse)
             {
-                if (at - lastBurst > 0.2f)
-                {
-                    lastBurst = at;
-                    bursts++;
-                }
+                pulses++;
                 lastPulse = at;
             }
             yield return null;
@@ -198,9 +196,9 @@ internal sealed partial class SelfTestRunner
         float felt = CueLog.Capture.Hand(left).PulseAt;
         string retried = felt >= retry ? F($"felt {felt - retry:0.00} s after it") : "not felt";
         string note =
-            $"per-frame refusal for 1.5 s: {bursts} burst(s); retry after a 0.3 s gap {retried}; {streamNote}";
-        if (bursts != 1)
-            Fail("a refusal reported every frame must buzz exactly once; " + note);
+            $"per-frame refusal for 1.5 s: {pulses} pulse(s), one triple is {triple}; retry after a 0.3 s gap {retried}; {streamNote}";
+        if (pulses != triple)
+            Fail("a refusal reported every frame must buzz exactly one triple; " + note);
         else if (felt < retry)
             Fail("no haptic for a retry after a 0.3 s gap; " + note);
         else
