@@ -23,6 +23,12 @@ public static class BodyStance
     /// <summary>The whole step back (m, world): the feet out of the way of the ground just ahead of them.</summary>
     public const float MaxStepBack = 0.3f;
 
+    /// <summary>Debt (m) past which a suppressed walk shows its notice (<see cref="StanceNotice"/>): the design's band,
+    /// so a few centimetres of debt behind an impulse ring nothing.</summary>
+    // shortcut: its own copy of the band while the walk still starts at StanceWalk.Start 0.05 m; when Start becomes
+    // the band (M9), the notice reads Start and this goes.
+    public const float NoticeBand = 0.15f;
+
     /// <summary>How far (m) the body stands back behind the view for a look pitch: eased in and out over
     /// <see cref="StepBackFromPitch"/> to <see cref="StepBackFullPitch"/>.</summary>
     public static float StepBack(float pitchDeg)
@@ -512,11 +518,47 @@ public sealed class StanceWalk
 }
 
 /// <summary>
+/// The suppressed walk's notice (design 2.3.7, no silent failure): a debt past the band that has waited the walk's delay
+/// while something suppresses the walk (an impulse's 3 s, a shove, a steady force with no baseline yet) gets one NotNow
+/// notice, never a second in the same suppression.
+/// </summary>
+public sealed class StanceNotice
+{
+    float _pastSince = float.NaN;
+    bool _shown;
+
+    /// <summary>True once per suppression: on the update a <paramref name="debt"/> past <paramref name="band"/> has
+    /// waited <paramref name="delay"/> while <paramref name="suppressed"/>. The time under the band does not count;
+    /// the end of the suppression re-arms it.</summary>
+    public bool Update(float now, float debt, bool suppressed, float band, float delay)
+    {
+        if (!suppressed)
+        {
+            _shown = false;
+            _pastSince = float.NaN;
+            return false;
+        }
+        if (!(debt > band))
+        {
+            _pastSince = float.NaN;
+            return false;
+        }
+        if (float.IsNaN(_pastSince))
+            _pastSince = now;
+        if (_shown || now - _pastSince < delay)
+            return false;
+        _shown = true;
+        return true;
+    }
+}
+
+/// <summary>
 /// Which of a free body's level travel PeakXR itself caused, so the view keeps it out (the room anchor takes it): the
 /// stance walk, its coast until the body is nearly still (at most <see cref="MaxCoastSeconds"/>, and never through an
 /// outside force), and the body's shift under the head's own turn or look down, with the creep a large one leaves.
 /// Outside forces (wind, a push, a knockback, a slide, a moving ground) are never kept out: they move body and view
-/// as in vanilla, so the walk never walks them back and the player is never immune to them.
+/// as in vanilla, so the walk never walks them back and the player is never immune to them. An impulse or a shove ends
+/// every window; under a steady force the windows stay open and only the own share is kept (<see cref="OwnShare"/>).
 /// </summary>
 public sealed class OwnMotion
 {
@@ -566,13 +608,33 @@ public sealed class OwnMotion
     /// <summary>The creep after a large look change is still running (<see cref="Settling"/>).</summary>
     public bool SettlingTurn { get; private set; }
 
+    /// <summary>A walk's coast is still running after the walk (the shove and w leave it out as PeakXR's motion).</summary>
+    public bool Coasting => _coasting;
+
+    /// <summary>
+    /// What of the body's own-motion <paramref name="travel"/> the absorb takes (design 2.3.7). With no measured steady
+    /// force, all of it. Under one (<paramref name="steady"/>: marked steadily with its baseline w), only the travel less
+    /// w·dt along <paramref name="pushHeading"/> and never below zero, so the force's travel across or against the push
+    /// stays in the view; with no push heading, nothing.
+    /// </summary>
+    public static Vector2 OwnShare(
+        Vector2 travel,
+        float dt,
+        OutsideShare share,
+        bool steady,
+        Vector2 pushHeading
+    ) => steady ? share.OwnTravel(travel, dt, pushHeading) : travel;
+
     /// <param name="walking">The stance walk is walking or settling.</param>
     /// <param name="levelSpeed">The body's level speed (m/s).</param>
     /// <param name="look">The character's look (yaw, pitch) in degrees, as the head drives it.</param>
-    /// <param name="outside">An outside force acts this update: wind, an impulse, a slide, a moving ground.</param>
+    /// <param name="outside">An outside force acts this update: an impulse, a shove, a slide, a moving ground. A
+    /// measured steady force is not: the caller passes the speed less its w and absorbs <see cref="OwnShare"/>.</param>
     /// <param name="held"><see cref="BodyHold.Holding"/>.</param>
     /// <param name="heading">The body's heading (degrees), when it doesn't keep to the look (<see cref="BodyTurn"/>):
     /// its turn counts as a look of its own, and the hands a turning head brings along pull the body before that.</param>
+    /// <param name="gaveUp"><see cref="BodyHold.GaveUp"/>: something real pushed the held body past its
+    /// <see cref="BodyHold.MaxOffset"/>, so this travel is an outside force's.</param>
     /// <returns>This update's body travel is PeakXR's own.</returns>
     public bool Update(
         bool walking,
@@ -581,9 +643,11 @@ public sealed class OwnMotion
         bool outside,
         float dt,
         bool held = false,
-        float? heading = null
+        float? heading = null,
+        bool gaveUp = false
     )
     {
+        outside |= gaveUp;
         // Held still a while, not one slow update: a body springing back toward its planted feet passes through
         // zero at the turn and creeps at the end (run 10, vr.45 t837.25-837.85: the view followed that tail).
         _stillFor = walking || levelSpeed >= StillSpeed ? 0f : _stillFor + dt;

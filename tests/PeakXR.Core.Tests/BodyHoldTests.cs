@@ -502,6 +502,74 @@ public class BodyHoldTests
         Assert.Equal("gate", h.Why);
     }
 
+    /// <summary>A free standing body on flat ground, with <paramref name="outside"/> for <see cref="HoldInputs.Outside"/>.</summary>
+    static bool Free(bool outside) =>
+        HoldGate.Free(
+            new HoldInputs
+            {
+                Grounded = true,
+                Upright = true,
+                WaterBlend = 1f,
+                SinceFallSlide = 10f,
+                SinceBounce = 10f,
+                SlopeDeg = 5f,
+                MaxSlopeDeg = 50f,
+                Outside = outside,
+            }
+        );
+
+    [Fact]
+    public void AShortFriendContact_IsOutsideForThreeSeconds()
+    {
+        // A friend brushing past marks once (design 2.3.8): an impulse, which keeps the hold off for 3 s, then a lean
+        // holds again.
+        var share = new OutsideShare();
+        var h = new BodyHold();
+        share.Mark(0f);
+        for (float t = 0f; t < share.ImpulseSeconds - Dt; t += Dt)
+        {
+            Assert.True(HoldGate.OutsideActs(share, t), $"not outside at {t:0.00} s");
+            h.Update(Start, Vector2.Zero, true, Free(HoldGate.OutsideActs(share, t)), Dt);
+            Assert.False(h.Holding, $"held at {t:0.00} s");
+        }
+        float end = share.ImpulseSeconds + Dt;
+        Assert.False(HoldGate.OutsideActs(share, end));
+        for (float t = end; t < end + h.Cooldown + 0.1f; t += Dt)
+            h.Update(Start, Vector2.Zero, true, Free(HoldGate.OutsideActs(share, t)), Dt);
+        Assert.True(h.Holding, h.Why);
+    }
+
+    [Fact]
+    public void ASteadyForce_KeepsTheHoldClosed()
+    {
+        // Wind marks every physics step (WindChillZone.cs:250): once steady with its baseline the walk runs again, but
+        // the hold stays off for all of it and 3 s after, or it would hold the body against the wind.
+        var share = new OutsideShare();
+        var h = new BodyHold();
+        float pos = 0f,
+            vel = 0f;
+        float t = 0f;
+        for (; t < 10f; t += Dt)
+        {
+            share.Mark(t);
+            share.Sample(Dt, new Vector2(vel * Dt, 0f), peakXRMoving: false, stickIdle: true);
+            var a = h.Update(
+                Start + new Vector2(pos, 0f),
+                new Vector2(vel, 0f),
+                true,
+                Free(HoldGate.OutsideActs(share, t)),
+                Dt
+            );
+            Assert.False(h.Holding, $"held at {t:0.00} s");
+            vel += (2f + a.X) * Dt;
+            vel *= 0.95f;
+            pos += vel * Dt;
+        }
+        Assert.False(share.ImpulseRule(t - Dt), "the wind never became steady");
+        Assert.Equal("gate", h.Why);
+        Assert.True(HoldGate.OutsideActs(share, t + 2.9f));
+    }
+
     [Fact]
     public void NonFinite_NoForce()
     {

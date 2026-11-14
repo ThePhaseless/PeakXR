@@ -738,6 +738,9 @@ internal sealed partial class SelfTestRunner
     /// gate on the next rendered frame, and then the next physics step, at 25 fps up to 0.06 s.</summary>
     const float WindGateSeconds = 0.15f;
 
+    /// <summary>Latest the outside marker may call vr.305's full wind steady (s from the wind's start, D§2.3.8).</summary>
+    const float WindSteadyMarkMax = 0.6f;
+
     /// <summary>The held room step of vr.305's full-wind pass (m, tracking space), 1 s into the wind.</summary>
     const float WindStep = 0.3f;
 
@@ -753,6 +756,9 @@ internal sealed partial class SelfTestRunner
         public bool Marked;
         public bool Walked;
         public bool Down;
+
+        /// <summary>Seconds from the wind's start to the first steady outside mark; infinity when none came.</summary>
+        public float SteadyAt = float.PositiveInfinity;
     }
 
     /// <summary>
@@ -858,6 +864,7 @@ internal sealed partial class SelfTestRunner
         var origin = new Bounds(rig.Origin.position, Vector3.zero);
         var tick = new WaitForFixedUpdate();
         int pushes0 = StanceCounters.Pushes;
+        int steady0 = StanceCounters.SteadyMarks;
         float t0 = Now;
         float gateBy = float.PositiveInfinity;
         while (Now - t0 < WindSeconds + WindTailSeconds)
@@ -891,6 +898,8 @@ internal sealed partial class SelfTestRunner
             run.Marked |= LocomotionInput.OutsideNow;
             run.Walked |= RigDriver.StanceWalking;
             run.Down |= c.data.fallSeconds > 0f;
+            if (float.IsPositiveInfinity(run.SteadyAt) && StanceCounters.SteadyMarks > steady0)
+                run.SteadyAt = Now - t0;
             if (t >= gateBy && driver != null && driver.BodyHeld)
                 run.Held++;
             origin.Encapsulate(rig.Origin.position);
@@ -960,9 +969,9 @@ internal sealed partial class SelfTestRunner
             notes
         );
 
-    /// <summary><c>vr.305-wind-step</c>: in full wind the held room step walks once, and the view travels the still run's
-    /// way plus the step's, within max(0.05 m, 15%) (so the absorb never took the wind's travel). The steady mark is
-    /// counted from M2 on.</summary>
+    /// <summary><c>vr.305-wind-step</c>: in full wind the outside marker calls the force steady within
+    /// <see cref="WindSteadyMarkMax"/> of its start, the held room step walks once, and the view travels the still run's
+    /// way plus the step's, within max(0.05 m, 15%) (so the absorb never took the wind's travel).</summary>
     static void JudgeWindStep(
         WindRun still,
         WindRun stepped,
@@ -977,11 +986,14 @@ internal sealed partial class SelfTestRunner
         float off = stepped.ViewAlong - want;
         StanceJudges.Judge(
             "vr.305-wind-step",
-            !stepped.Down && stepped.Pushes == 1 && Mathf.Abs(off) <= most,
+            !stepped.Down
+                && stepped.SteadyAt <= WindSteadyMarkMax
+                && stepped.Pushes == 1
+                && Mathf.Abs(off) <= most,
             F(
-                $"{stepped.Pushes} walks, the view travelled {stepped.ViewAlong:0.000} m against {want:0.000} m (the still run's {still.Body:0.000} m and the step's {step:0.000} m){(stepped.Down ? ", knocked down" : "")}; steady mark not counted before M2"
+                $"{stepped.Pushes} walks, the view travelled {stepped.ViewAlong:0.000} m against {want:0.000} m (the still run's {still.Body:0.000} m and the step's {step:0.000} m){(stepped.Down ? ", knocked down" : "")}, steady mark at {stepped.SteadyAt:0.00} s"
             ),
-            F($"1 walk, {most:0.000} m"),
+            F($"steady mark by {WindSteadyMarkMax:0.0} s, 1 walk, {most:0.000} m"),
             fails,
             notes
         );

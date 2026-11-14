@@ -40,9 +40,14 @@ internal static class LocomotionInput
     /// that travel out (<see cref="TurnSkip"/>).</summary>
     internal static bool TurnSettling { get; private set; }
 
-    /// <summary>An outside force, a slide, or steep or moving ground moves the body this update: <see cref="BodyHold"/> stays
-    /// off it, whatever its strength (#139).</summary>
+    /// <summary>An outside force (an impulse or a steady force within 3 s, friend contact, a shove), a slide, or steep or
+    /// moving ground moves the body this update: <see cref="BodyHold"/> stays off it, whatever its strength (#139), and
+    /// stays off under a steady force too, which the walk runs through (<see cref="HoldGate.OutsideActs"/>).</summary>
     internal static bool OutsideNow { get; private set; }
+
+    /// <summary>A shove moves the body (<see cref="ShoveTail"/>, design 2.3.8): a fast push nothing marked. Closes the
+    /// holds' gates (<see cref="HoldInputs.Shove"/>) and stops the walk while it lasts.</summary>
+    internal static bool ShoveNow { get; private set; }
 
     /// <summary><c>Time.realtimeSinceStartup</c> the last stance walk started (self-test: vr.45 checks a held lean
     /// is stepped under only after the walk's delay).</summary>
@@ -76,14 +81,40 @@ internal static class LocomotionInput
 
     private static readonly OwnMotion Own = new();
 
-    /// <summary><c>Time.time</c> of the last outside force on the local body (<see cref="LocomotionPatches.Push"/>,
-    /// <see cref="LocomotionPatches.Impulse"/>).</summary>
+    /// <summary><c>Time.time</c> of the last outside force on the local body (<see cref="MarkOutside"/>).</summary>
     internal static float OutsideForceAt = float.NegativeInfinity;
 
-    /// <summary>Seconds after an outside force during which the body is still moving from it: none of its travel is
-    /// kept out of the view, and no walk starts (a push is never walked back).</summary>
-    // The view hold's window too: an outside force's slide and its creep back over the feet stay in the view.
-    private const float OutsideSeconds = ViewHoldGate.OutsideSeconds;
+    /// <summary>The outside marks read as an impulse or a steady force, and the steady one's baseline w (design 2.3.7).</summary>
+    private static readonly OutsideShare Share = new();
+
+    private static readonly ShoveTail Shove = new();
+    private static readonly StanceNotice Notice = new();
+
+    /// <summary>Seconds the stick and the game's eased move input have been idle: a shove starts only after 0.5 s.</summary>
+    private static float inputIdleFor;
+
+    /// <summary>The push's level world heading the absorb keeps the own share along under a steady force; zero with no
+    /// push or coast running.</summary>
+    private static NVector2 absorbHeading;
+
+    /// <summary>
+    /// An outside force acted on the local body now: a whole-body push or a force at a point (<see cref="LocomotionPatches"/>),
+    /// another character's body touching it (<see cref="FriendContact"/>, <paramref name="contact"/>), or a shove's start.
+    /// Read as an impulse (the walk and the holds stop for 3 s) or, marked steadily with a measured baseline, a steady force.
+    /// </summary>
+    internal static void MarkOutside(bool contact)
+    {
+        float now = Time.time;
+        OutsideForceAt = now;
+        Share.Mark(now);
+        StanceCounters.CountOutsideMark();
+        if (contact)
+            StanceCounters.CountContactMark();
+        if (Share.ImpulseRule(now))
+            StanceCounters.CountImpulseMark();
+        else
+            StanceCounters.CountSteadyMark();
+    }
 
     /// <summary>Seconds after a warp (Character.WarpPlayer, Character.cs:1849-1898) the body is still being placed and
     /// settling: no walk, and the view goes onto the body.</summary>
@@ -93,18 +124,32 @@ internal static class LocomotionInput
     /// <summary>rig.camera's <see cref="RigDriver.BodyAnchorMoved"/>: absorbs the eye anchor's level travel into the
     /// room anchor in the frame it moves while that travel is PeakXR's own (<see cref="OwnMotion"/>: the walk, its
     /// coast to a stop, the body's shift under the head's turn or look down), so the origin placed right after carries
-    /// no frame of it (run 9: 0.02-0.04 m as a coast outlived the walk's settle). An outside force in the same frame
-    /// keeps it all in the view.</summary>
+    /// no frame of it (run 9: 0.02-0.04 m as a coast outlived the walk's settle). An impulse in the same frame keeps it
+    /// all in the view; under a steady force only the own share along the push is taken (<see cref="OwnMotion.OwnShare"/>).</summary>
     private static void AbsorbNow(Vector3 anchor)
     {
         var rig = VRRig.Instance;
         if (!hadBody || rig == null || rig.Origin == null || !VRInput.HeadTracked)
             return;
-        var delta = rig.Origin.InverseTransformVector(anchor - lastBody);
+        var travel = anchor - lastBody;
+        var delta = rig.Origin.InverseTransformVector(travel);
         lastBody = anchor;
+        float now = Time.time;
         // A placed view starts on the body: its placement is no travel, or the fresh room anchor takes it.
-        if (RigDriver.BodyAnchorPlaced || !lastOwn || Time.time - OutsideForceAt < OutsideSeconds)
+        if (RigDriver.BodyAnchorPlaced || !lastOwn || Share.ImpulseRule(now))
             return;
+        // The wind's travel is never absorbed: only the push's own share, less w (design 2.3.7).
+        if (Share.Steady(now))
+        {
+            var own = OwnMotion.OwnShare(
+                new NVector2(travel.x, travel.z),
+                Time.deltaTime,
+                Share,
+                steady: true,
+                absorbHeading
+            );
+            delta = rig.Origin.InverseTransformVector(new Vector3(own.X, 0f, own.Y));
+        }
         Anchor.Anchor = rig.RoomAnchor;
         // Under a black fade the view takes it unseen: no jump to report.
         if (
@@ -386,6 +431,7 @@ internal static class LocomotionInput
         hadBody = false;
         TurnSettling = false;
         OutsideNow = false;
+        ShoveNow = false;
         BodyGestures.Reset();
     }
 
@@ -447,6 +493,8 @@ internal static class LocomotionInput
             StanceOwed = false;
             TurnSettling = false;
             OutsideNow = false;
+            ShoveNow = false;
+            Notice.Update(Time.time, 0f, suppressed: false, 0f, 0f);
             return NVector2.Zero;
         }
 
@@ -457,13 +505,10 @@ internal static class LocomotionInput
         var data = c.data;
         // A warp places the body (respawns, segment jumps, scripted moves): nothing to walk, and the view goes with it.
         bool warped = c.warping || Time.time - c.timeLastWarped < WarpSettleSeconds;
-        bool canFollow =
-            hadBody
-            && LocomotionConfig.RoomScale
-            && stickIdle
+        bool standing =
             // A walking stride can leave the ground for a frame; that must not end a walk (and its settle), which
             // hands the walk's travel to the view.
-            && (data.isGrounded || data.sinceGrounded < 0.25f)
+            (data.isGrounded || data.sinceGrounded < 0.25f)
             && data.fullyConscious
             && !data.isClimbingAnything
             && data.currentClimbHandle == null
@@ -472,15 +517,49 @@ internal static class LocomotionInput
             && !PhysicalInteraction.Mantling
             && data.carrier == null
             && !warped;
+        bool canFollow = hadBody && LocomotionConfig.RoomScale && stickIdle && standing;
         var head = new NVector2(VRInput.HeadPosition.x, VRInput.HeadPosition.z);
         Anchor.Anchor = rig.RoomAnchor;
-        // Wind, a push or knockback, a slide, steep ground or a moving surface under the feet: vanilla motion of body
-        // and view alike, never walked back.
-        bool outside =
-            Time.time - OutsideForceAt < OutsideSeconds
-            || data.sinceFallSlide < HoldGate.SlideCooldown
+        // The brakes and the shove read the whole body's velocity, as RigDriver.ViewRoot weighs it: the game moves a
+        // part with a pull answered on its parent and the hip (Bodypart.cs:193-205), so hand motion leaves this still
+        // where an arm-less sum reads the recoil as walking.
+        var bodyVelocity = RigDriver.ViewVelocity(c);
+        var level = new NVector2(bodyVelocity.x, bodyVelocity.z);
+        float now = Time.time;
+        bool peakXRMoving = Stance.Walking || Own.Coasting;
+        // A shove (design 2.3.8): a standing body flying off at over 0.6 m/s less w with no input of any kind (the
+        // stick, or the game's eased input: a keyboard, the mantle's walk) and nothing of PeakXR's moving it.
+        inputIdleFor =
+            stickIdle && data.worldMovementInput_Lerp.sqrMagnitude < 0.01f ? inputIdleFor + dt : 0f;
+        var w = !Share.ImpulseRule(now) && Share.Steady(now) ? Share.W : NVector2.Zero;
+        bool shoving = Shove.Update(
+            now,
+            level,
+            w,
+            standing && inputIdleFor >= 0.5f,
+            peakXRMoving,
+            pieceWithinTenth: false
+        );
+        if (shoving && !ShoveNow)
+        {
+            StanceCounters.CountShove();
+            MarkOutside(contact: false);
+        }
+        ShoveNow = shoving;
+        // An impulse, a shove, a slide, steep ground or a moving surface under the feet: vanilla motion of body and view
+        // alike, never walked back, and the walk waits. A measured steady force is not one of them: the walk runs on the
+        // own share above its w (design 2.3.7).
+        bool impulse = Share.ImpulseRule(now) || shoving;
+        bool steady = !impulse && Share.Steady(now);
+        w = steady ? Share.W : NVector2.Zero;
+        bool slideOrGround =
+            data.sinceFallSlide < HoldGate.SlideCooldown
             || data.isGrounded && OnMovingOrSteepGround(c);
-        OutsideNow = outside;
+        bool suppress = impulse || slideOrGround;
+        OutsideNow = HoldGate.OutsideActs(Share, now) || shoving || slideOrGround;
+        // w freezes while PeakXR moves the body or the stick does, and through a shove or off the ground (a fall, a
+        // launch), whose speed is no steady force; it is measured again after.
+        Share.Sample(dt, level * dt, peakXRMoving || shoving || !standing, stickIdle);
         var debt3 = rig.Origin.InverseTransformVector(RigDriver.StanceDebt);
         var debt = new NVector2(debt3.x, debt3.z);
         // The view takes the body's place over a warp, so it leaves no debt (a turn just before it) to walk off at the
@@ -489,16 +568,13 @@ internal static class LocomotionInput
             Anchor.Anchor += debt;
         Stance.AtOnce = LocomotionConfig.LeanRadius;
         Stance.InputSlew = c.refs.movement.movementTurnSpeed;
-        // The walk brakes on the body's speed: it coasts on after the request stops (cf6aa3e: 0.1-0.16 m past the view).
-        // The whole body's velocity, as RigDriver.ViewRoot weighs it: the game moves a part with a pull answered on its
-        // parent and the hip (Bodypart.cs:193-205), so hand motion leaves this still where an arm-less sum reads the
-        // recoil as walking.
-        var bodyVelocity = RigDriver.ViewVelocity(c);
         // World heading, tracking scale (the walk's tuned distances): a snap or smooth turn mid-walk would turn
         // tracking-space debt against the walk's heading and use up its one walk back.
         float toTracking = 1f / Mathf.Max(rig.Scale, 0.01f);
         var worldDebt = RigDriver.StanceDebt * toTracking;
-        var levelVelocity = bodyVelocity * toTracking;
+        // The walk brakes on the body's speed: it coasts on after the request stops (cf6aa3e: 0.1-0.16 m past the view).
+        // Under a steady force its coast and headway read the own share, the speed less w.
+        var levelVelocity = (bodyVelocity - new Vector3(w.X, 0f, w.Y)) * toTracking;
         // Where the feet stand against the body: a push that leaves them behind springs back onto them (#52).
         var feet = (RigDriver.FeetMid(c) - RigDriver.ViewRoot(c)) * toTracking;
         var phase = Stance.State;
@@ -508,7 +584,7 @@ internal static class LocomotionInput
             new NVector2(worldDebt.x, worldDebt.z),
             new NVector2(levelVelocity.x, levelVelocity.z),
             data.worldMovementInput_Lerp.magnitude,
-            canFollow && !outside,
+            canFollow && !suppress,
             dt,
             new NVector2(feet.x, feet.z),
             bodyYaw
@@ -536,26 +612,34 @@ internal static class LocomotionInput
         RigDriver.StanceWalking = following;
         StanceOwed =
             canFollow
-            && !outside
+            && !suppress
             && !Stance.Blocked
             && !Stance.Rested
             && debt.Length() > Stance.Start;
-        var level = new NVector2(bodyVelocity.x, bodyVelocity.z);
+        // No silent failure: a debt past the band that waited the walk's delay behind a suppression gets one notice.
+        float owed = new NVector2(worldDebt.x, worldDebt.z).Length();
+        if (Notice.Update(now, owed, canFollow && suppress, BodyStance.NoticeBand, Stance.Delay))
+            NoticeSuppressed(c, owed, SuppressedBy(data, shoving));
         // A body that cannot follow (stick walking, airborne, climbing, carried) is moved by something else: a coast
         // kept over that would claim its travel once it can follow again.
         if (!canFollow)
             Own.Reset();
+        var driver = AvatarPoseDriver.Of(c);
         lastOwn =
             canFollow
             && Own.Update(
                 Stance.Walking,
-                level.Length(),
+                (level - w).Length(),
                 new NVector2(data.lookValues.x, data.lookValues.y),
-                outside,
+                suppress,
                 dt,
-                AvatarPoseDriver.Of(c) is { BodyHeld: true },
-                bodyYaw
+                driver != null && driver.BodyHeld,
+                bodyYaw,
+                driver != null && driver.BodyGaveUp
             );
+        var heading = Stance.Heading;
+        absorbHeading =
+            Stance.Walking || Own.Coasting ? new NVector2(heading.X, heading.Y) : NVector2.Zero;
         TurnSettling = canFollow && Own.SettlingTurn;
         HeadOffBody = NVector2.Distance(head, Anchor.Anchor);
         // A walk that cannot get the body within the lean limit (a wall, a ledge, a friend) ends in the recenter.
@@ -606,6 +690,37 @@ internal static class LocomotionInput
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
                 $"[player.locomotion] stance t{Time.unscaledTime:0.00} {from} {seconds:0.00} s -> {Stance.State}{(Stance.Blocked ? " (blocked)" : Stance.Rested ? " (rested)" : "")}: debt {debt:0.000} m, push {Stance.Pushes} from {Stance.PushFrom:0.000} m, closest {Stance.Closest:0.000} m, request {request:0.00}, push-len {Stance.PushSeconds:0.00} s, headway {Stance.Headway:0.000} m, spring-back {Stance.SpringBack:0.000} m, feet-behind {Stance.FeetBehind:0.000} m, slew {Stance.InputSlew:0.0}/s, along {NVector2.Dot(worldDebt, heading):0.000} across {NVector2.Dot(worldDebt, new NVector2(heading.Y, -heading.X)):0.000} feet f{bodyFeet.Y:0.000} r{bodyFeet.X:0.000} yaw-off {Mathf.DeltaAngle(Stance.SteppedYaw, yaw):0.0} v-along {NVector2.Dot(velocity, heading):0.000} push-off {Mathf.DeltaAngle(yaw, YawMath.Yaw(heading)):0}"
+            )
+        );
+    }
+
+    /// <summary>What keeps the walk waiting, for the suppression notice's log line.</summary>
+    private static string SuppressedBy(CharacterData data, bool shoving)
+    {
+        if (shoving)
+            return "a shove";
+        if (Share.ImpulseRule(Time.time))
+            return Share.Steady(Time.time)
+                ? "a steady outside force with no baseline yet"
+                : "an outside impulse";
+        return data.sinceFallSlide < HoldGate.SlideCooldown ? "a slide" : "steep or moving ground";
+    }
+
+    /// <summary>The suppressed walk's notice (design 2.3.7): NotNow on the off hand, the ring at the feet and one soft
+    /// tick, once per suppression; the log names what keeps the walk waiting.</summary>
+    private static void NoticeSuppressed(Character c, float owed, string reason)
+    {
+        StanceCounters.CountSuppressionCue();
+        var feet = c.data.isGrounded ? c.data.groundPos : c.Center;
+        bool shown = Affordance.Inform(
+            VRInput.OffHandLeft,
+            feet,
+            DenyReason.NotNow,
+            DenyHint.At(feet)
+        );
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[player.locomotion] stance walk waits for {reason}: debt {owed:0.000} m held {Stance.Delay:0.0} s, notice {(shown ? "shown" : "not shown (another cue on the hand)")}"
             )
         );
     }

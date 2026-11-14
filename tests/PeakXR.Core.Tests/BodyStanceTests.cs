@@ -1642,3 +1642,226 @@ public class OwnMotionTests
         }
     }
 }
+
+/// <summary>Outside forces against the walk and the absorb (design 2.3.7, 2.3.8): what <c>LocomotionInput.RoomScale</c>
+/// feeds them, with a model body that walks after the request like <see cref="StanceWalkTests"/>'s.</summary>
+public class OutsideForceTests
+{
+    /// <summary>The physics step: wind marks once each (WindChillZone.cs:250).</summary>
+    const float Step = 0.02f;
+
+    sealed class WindRun
+    {
+        public int Pushes;
+        public Vector2 Absorbed;
+        public Vector2 WalkTravel;
+        public Vector2 Debt;
+        public float LeastAlong = float.MaxValue;
+        public float MostAcross;
+    }
+
+    /// <summary>
+    /// vr.305's full-wind room step at <paramref name="hz"/>: <paramref name="wind"/> blows from 0 s for 10 s, the head
+    /// steps 0.3 m forward 3 s in (eased over 0.6 s), and <paramref name="gust"/> adds to the wind while the walk pushes.
+    /// Each frame does what RoomScale does: the impulse rule stops the walk, a steady force with its baseline lets it run
+    /// on its velocity less w, w freezes while PeakXR moves the body, and the absorb takes <see cref="OwnMotion.OwnShare"/>.
+    /// </summary>
+    static WindRun WindStep(float hz, Vector2 wind, Vector2 gust)
+    {
+        float dt = 1f / hz;
+        var share = new OutsideShare();
+        var walk = new StanceWalk();
+        var own = new OwnMotion();
+        var run = new WindRun();
+        var walked = Vector2.Zero;
+        float nextMark = 0f;
+        bool pushing = false;
+        for (float t = 0f; t < 10f; t += dt)
+        {
+            for (; nextMark <= t; nextMark += Step)
+                share.Mark(nextMark);
+            bool impulse = share.ImpulseRule(t);
+            bool steady = !impulse && share.Steady(t);
+            var w = steady ? share.W : Vector2.Zero;
+            float head = 0.3f * Smooth((t - 3f) / 0.6f);
+            run.Debt = new Vector2(0f, head) - run.Absorbed;
+            var blow = wind + (walk.State == StanceWalkPhase.Push ? gust : Vector2.Zero);
+            var request = walk.Update(run.Debt, walked + blow - w, 0f, canWalk: !impulse, dt);
+            if (walk.State == StanceWalkPhase.Push && !pushing)
+                run.Pushes++;
+            pushing = walk.State == StanceWalkPhase.Push;
+            walked += (request * 1.1f - walked) * (1f - MathF.Exp(-dt / 0.12f));
+            var velocity = walked + blow;
+            share.Sample(dt, velocity * dt, walk.Walking || own.Coasting, stickIdle: true);
+            run.WalkTravel += walked * dt;
+            if (!own.Update(walk.Walking, (velocity - w).Length(), Vector2.Zero, impulse, dt))
+                continue;
+            var heading = walk.Walking || own.Coasting ? walk.Heading : Vector2.Zero;
+            var taken = OwnMotion.OwnShare(velocity * dt, dt, share, steady, heading);
+            run.Absorbed += taken;
+            if (heading != Vector2.Zero)
+            {
+                var along = Vector2.Normalize(heading);
+                run.LeastAlong = MathF.Min(run.LeastAlong, Vector2.Dot(taken, along));
+                run.MostAcross = MathF.Max(
+                    run.MostAcross,
+                    MathF.Abs((taken.X * along.Y) - (taken.Y * along.X))
+                );
+            }
+        }
+        return run;
+    }
+
+    static float Smooth(float x)
+    {
+        x = Math.Clamp(x, 0f, 1f);
+        return x * x * (3f - (2f * x));
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void ASteadyWind_RoomStepsStillWalk_AndWindTravelIsNeverAbsorbed(float hz)
+    {
+        // A storm at 0.5 m/s sideways for 10 s: once steady the 0.3 m room step walks in one push, the absorb takes the
+        // push's own travel and the wind's 5 m all stay in the view (I10).
+        var run = WindStep(hz, new Vector2(0.5f, 0f), Vector2.Zero);
+        Assert.Equal(1, run.Pushes);
+        Assert.True(
+            MathF.Abs(run.Absorbed.Y - run.WalkTravel.Y) <= 0.01f,
+            $"absorbed {run.Absorbed.Y:0.000} m of the walk's {run.WalkTravel.Y:0.000} m"
+        );
+        Assert.True(
+            MathF.Abs(run.Absorbed.X) < 1e-5f,
+            $"absorbed {run.Absorbed.X:0.0000} m of wind"
+        );
+        Assert.True(run.Debt.Length() < 0.06f, $"left {run.Debt.Length():0.000} m");
+    }
+
+    [Theory]
+    [InlineData(0f, 0.3f, 25f)]
+    [InlineData(0f, 0.3f, 144f)]
+    [InlineData(0.3f, 0f, 25f)]
+    [InlineData(0.3f, 0f, 144f)]
+    [InlineData(0f, -0.5f, 25f)]
+    [InlineData(0f, -0.5f, 144f)]
+    public void ASteadyWind_NeverAbsorbsAgainstOrAcrossThePush(float gustX, float gustY, float hz)
+    {
+        // A gust along, across or against the push while it runs: the absorb only ever takes travel along the push,
+        // never a negative share and never any across it.
+        var run = WindStep(hz, new Vector2(0.5f, 0f), new Vector2(gustX, gustY));
+        Assert.True(run.LeastAlong >= 0f, $"absorbed {run.LeastAlong:0.0000} m against the push");
+        Assert.True(run.MostAcross < 1e-6f, $"absorbed {run.MostAcross:0.0000} m across the push");
+        Assert.True(
+            MathF.Abs(run.Absorbed.X) < 1e-5f,
+            $"absorbed {run.Absorbed.X:0.0000} m of wind"
+        );
+    }
+
+    [Fact]
+    public void WithNoForce_TheAbsorbTakesTheWholeOwnTravel()
+    {
+        var share = new OutsideShare();
+        var travel = new Vector2(0.01f, 0.02f);
+        Assert.Equal(travel, OwnMotion.OwnShare(travel, 0.02f, share, steady: false, Vector2.Zero));
+    }
+
+    [Fact]
+    public void ABodyTheHoldGaveUpOn_IsNotOwn()
+    {
+        // BodyHold let go past MaxOffset: something real moved the body, so its travel is not PeakXR's, not even
+        // inside a look's pose window.
+        const float Dt = 1f / 90f;
+        var hold = new BodyHold();
+        var start = new Vector2(3f, -2f);
+        hold.Update(start, Vector2.Zero, true, true, Step);
+        Assert.False(hold.GaveUp);
+        hold.Update(
+            start + new Vector2(hold.MaxOffset + 0.05f, 0f),
+            Vector2.Zero,
+            true,
+            true,
+            Step
+        );
+        Assert.True(hold.GaveUp);
+
+        var own = new OwnMotion();
+        float yaw = 0f;
+        own.Update(false, 0f, Vector2.Zero, false, Dt);
+        for (float t = 0f; t < 0.2f; t += Dt)
+        {
+            yaw += 90f * Dt;
+            Assert.True(own.Update(false, 0.05f, new Vector2(yaw, 0f), false, Dt));
+        }
+        Assert.False(
+            own.Update(false, 0.05f, new Vector2(yaw, 0f), false, Dt, gaveUp: hold.GaveUp)
+        );
+
+        // The lean ends and with it the give-up: the next lean's body is the hold's again.
+        for (float t = 0f; t < hold.ReleaseSeconds + Step; t += Step)
+            hold.Update(start, Vector2.Zero, false, true, Step);
+        Assert.False(hold.GaveUp);
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void AnImpulse_SuppressesTheWalk_AndTheNoticeComesAfterDelayOnce(float hz)
+    {
+        // A debt past the band behind an impulse's 3 s: no walk, and one NotNow notice once it has waited Delay (no
+        // silent failure), never a second in the same suppression. A new suppression notices again.
+        float dt = 1f / hz;
+        var share = new OutsideShare();
+        var walk = new StanceWalk();
+        var notice = new StanceNotice();
+        var debt = new Vector2(0f, 0.3f);
+        var shown = new System.Collections.Generic.List<float>();
+        share.Mark(0f);
+        float t = 0f;
+        for (; t < share.ImpulseSeconds - dt; t += dt)
+        {
+            bool suppressed = share.ImpulseRule(t);
+            Assert.True(suppressed);
+            Assert.Equal(Vector2.Zero, walk.Update(debt, Vector2.Zero, 0f, !suppressed, dt));
+            if (notice.Update(t, debt.Length(), suppressed, BodyStance.NoticeBand, walk.Delay))
+                shown.Add(t);
+        }
+        Assert.Single(shown);
+        Assert.InRange(shown[0], walk.Delay - dt, walk.Delay + dt);
+
+        // The impulse is over: the walk walks after its own delay, and no notice shows.
+        float free = share.ImpulseSeconds + dt;
+        for (t = free; t < free + walk.Delay + 0.1f; t += dt)
+        {
+            bool suppressed = share.ImpulseRule(t);
+            Assert.False(suppressed);
+            walk.Update(debt, Vector2.Zero, 0f, !suppressed, dt);
+            Assert.False(
+                notice.Update(t, debt.Length(), suppressed, BodyStance.NoticeBand, walk.Delay)
+            );
+        }
+        Assert.True(walk.Walking);
+
+        // A second impulse is a new suppression: one more notice after Delay.
+        share.Mark(t);
+        float again = t;
+        for (; t < again + share.ImpulseSeconds - dt; t += dt)
+        {
+            bool suppressed = share.ImpulseRule(t);
+            walk.Update(debt, Vector2.Zero, 0f, !suppressed, dt);
+            if (notice.Update(t, debt.Length(), suppressed, BodyStance.NoticeBand, walk.Delay))
+                shown.Add(t - again);
+        }
+        Assert.Equal(2, shown.Count);
+        Assert.InRange(shown[1], walk.Delay - dt, walk.Delay + dt);
+
+        // A debt inside the band waits behind the impulse without a notice.
+        var small = new StanceNotice();
+        for (t = 0f; t < 3f; t += dt)
+            Assert.False(small.Update(t, 0.05f, true, BodyStance.NoticeBand, walk.Delay));
+    }
+}

@@ -419,11 +419,11 @@ internal static class AvatarPatches
                     Turn.Reset();
                     return;
                 }
-                // An outside force moves the body, not its feet against it: a glance stays out of it as ever.
+                // An outside force or a shove moves the body, not its feet against it: a glance stays out of it as
+                // ever. A one-tick ground drop (CharacterMovement.cs:757) is GateInputs' ground grace (F8).
                 var inputs = AvatarPoseDriver.GateInputs(c);
                 inputs.Outside = false;
-                // isGrounded can drop for one tick (CharacterMovement.cs:757), and a tick of catch-up is 14 degrees.
-                inputs.Grounded = d.sinceGrounded < 0.1f;
+                inputs.Shove = false;
                 Turn.Update(
                     Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
                     HoldGate.Free(inputs),

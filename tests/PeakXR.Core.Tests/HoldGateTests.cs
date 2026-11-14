@@ -32,7 +32,38 @@ public class HoldGateTests
     {
         var i = Calm();
         i.Grounded = false;
+        i.SinceGrounded = 1f;
         Assert.False(HoldGate.Free(i));
+    }
+
+    [Fact]
+    public void AOneStepGroundDrop_KeepsTheGateOpen()
+    {
+        // isGrounded drops for one physics step (CharacterMovement.cs:757): one 50 Hz step is no airborne body (F8).
+        var i = Calm();
+        i.Grounded = false;
+        i.SinceGrounded = 0.02f;
+        Assert.True(HoldGate.Free(i), HoldGate.Why(i));
+    }
+
+    [Fact]
+    public void PastTheGrace_ItCloses()
+    {
+        var i = Calm();
+        i.Grounded = false;
+        i.SinceGrounded = 0.12f;
+        Assert.False(HoldGate.Free(i));
+        Assert.Equal("airborne", HoldGate.Why(i));
+    }
+
+    [Fact]
+    public void AShove_ClosesTheGate()
+    {
+        // A fast unflagged push (design 2.3.8): the hold never pulls the body back against it.
+        var i = Calm();
+        i.Shove = true;
+        Assert.False(HoldGate.Free(i));
+        Assert.Equal("shove", HoldGate.Why(i));
     }
 
     [Fact]
@@ -159,6 +190,10 @@ public class HoldGateTests
         Assert.False(HoldGate.Free(i));
         i = Calm();
         i.SinceFallSlide = float.NaN;
+        Assert.False(HoldGate.Free(i));
+        i = Calm();
+        i.Grounded = false;
+        i.SinceGrounded = float.NaN;
         Assert.False(HoldGate.Free(i));
     }
 }

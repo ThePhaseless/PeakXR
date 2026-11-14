@@ -125,8 +125,8 @@ public sealed class ViewHold
 /// <summary>What the body is doing this frame, for <see cref="ViewHoldGate"/>.</summary>
 public struct ViewHoldInputs
 {
-    /// <summary><see cref="HoldGate.Free"/>: grounded, upright, no stick input, not carried, swimming, warping,
-    /// sliding, bouncing or on a slope it cannot stand on.</summary>
+    /// <summary><see cref="HoldGate.Free"/>: grounded (within <see cref="HoldGate.GroundGrace"/>), upright, no stick
+    /// input, not carried, swimming, warping, sliding, bouncing, shoved or on a slope it cannot stand on.</summary>
     public bool BodyFree;
 
     /// <summary>How fast the lean moves the eyes (m/s, <see cref="LeanMotion"/>).</summary>
@@ -139,7 +139,9 @@ public struct ViewHoldInputs
     /// <summary>Room-scale is walking the body under the head.</summary>
     public bool RoomWalking;
 
-    /// <summary>An outside force (a push, wind, a knockback) acted within <see cref="ViewHoldGate.OutsideSeconds"/>.</summary>
+    /// <summary>An outside force (a push, wind, a knockback, a friend's contact) acted within
+    /// <see cref="ViewHoldGate.OutsideSeconds"/> (<see cref="HoldGate.OutsideActs"/>): a steady force keeps the view
+    /// released all through it.</summary>
     public bool Outside;
 }
 

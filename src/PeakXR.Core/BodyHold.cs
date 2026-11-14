@@ -65,6 +65,10 @@ public sealed class BodyHold
     public Vector2 Anchor { get; private set; }
     public bool Holding { get; private set; }
 
+    /// <summary>The body went past <see cref="MaxOffset"/> during this lean or turn: something real moved it, so its
+    /// travel is not PeakXR's own (<see cref="OwnMotion"/>). Cleared when the lean or turn ends.</summary>
+    public bool GaveUp { get; private set; }
+
     /// <summary>The centre's distance from <see cref="Anchor"/> (m) as this update began, 0 when not holding, for the trace.</summary>
     public float AnchorOffset { get; private set; }
 
@@ -181,11 +185,16 @@ public sealed class BodyHold
             || _sinceLean >= ReleaseSeconds && (!Holding || _quiet >= QuietSeconds)
         )
             _sinceLean = Never;
+        if (_sinceLean == Never)
+            GaveUp = false;
 
         // Pushed past MaxOffset: something real moves the body. Give up for the rest of this lean rather than
         // re-anchor and pull again, which under a steady push is a sawtooth the body rocks on (run 32).
         if (Holding && Vector2.Distance(centre, Anchor) > MaxOffset)
+        {
             _spent = Budget;
+            GaveUp = true;
+        }
         bool done = _sinceLean == Never || _spent >= Budget - 0.01f * FadeBudget;
         if (done)
         {
@@ -226,6 +235,10 @@ public struct HoldInputs
 {
     public bool Grounded;
 
+    /// <summary>Seconds since the body was last grounded (<c>CharacterData.sinceGrounded</c>): with
+    /// <see cref="Grounded"/> false, under <see cref="HoldGate.GroundGrace"/> still counts as grounded (F8).</summary>
+    public float SinceGrounded;
+
     /// <summary>rig.camera's upright: under ragdoll control, not climbing (wall, rope, vine, handle), not gliding.</summary>
     public bool Upright;
     public bool MoveInput;
@@ -250,6 +263,10 @@ public struct HoldInputs
     /// <summary>The game is moving the body from outside (<c>LocomotionInput.OutsideNow</c>): wind, a push or knockback, a
     /// slide, steep or moving ground. Any of it, at any strength, moves body and view as in vanilla (#139).</summary>
     public bool Outside;
+
+    /// <summary>A shove is moving the body (<c>LocomotionInput.ShoveNow</c>, <see cref="ShoveTail"/>): a fast push nothing
+    /// marked, outside until the body is slow again.</summary>
+    public bool Shove;
 }
 
 /// <summary>When <see cref="BodyHold"/> may act at all: only when nothing but the lean is moving the body, so a VR
@@ -263,12 +280,23 @@ public static class HoldGate
     /// <summary>Below this <see cref="HoldInputs.WaterBlend"/> the body is in water.</summary>
     public const float DryBlend = 0.99f;
 
+    /// <summary>Seconds off the ground that still count as grounded: <c>isGrounded</c> drops for one physics step
+    /// (CharacterMovement.cs:757), and that is no jump or fall (F8). One grounded test for every hold.</summary>
+    public const float GroundGrace = 0.1f;
+
     public static bool Free(in HoldInputs i) => Why(i) == null;
+
+    /// <summary><see cref="HoldInputs.Outside"/>'s force part: any outside mark within
+    /// <see cref="OutsideShare.ImpulseSeconds"/>, an impulse or a steady force alike. The walk runs again under a
+    /// measured steady force, but <see cref="BodyHold"/> and <see cref="ViewHold"/> would hold the body or the view
+    /// against it, so they stay off for all of it (design 2.3.7).</summary>
+    public static bool OutsideActs(OutsideShare share, float now) =>
+        share.ImpulseRule(now) || share.Steady(now);
 
     /// <summary>The first closed gate (traced by avatar.local), or null when the hold may act.</summary>
     public static string Why(in HoldInputs i)
     {
-        if (!i.Grounded)
+        if (!i.Grounded && !(i.SinceGrounded < GroundGrace))
             return "airborne";
         if (!i.Upright)
             return "not upright";
@@ -286,6 +314,8 @@ public static class HoldGate
             return "bounce";
         if (!(i.SlopeDeg < i.MaxSlopeDeg))
             return "slope";
+        if (i.Shove)
+            return "shove";
         if (i.Outside)
             return "outside";
         return null;

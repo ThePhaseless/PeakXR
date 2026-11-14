@@ -223,6 +223,92 @@ public class ViewHoldTests
         Assert.NotNull(ViewHoldGate.Why(i));
     }
 
+    /// <summary>The body gate (<see cref="HoldGate"/>) a standing body on flat ground passes.</summary>
+    static HoldInputs Standing() =>
+        new()
+        {
+            Grounded = true,
+            Upright = true,
+            WaterBlend = 1f,
+            SinceFallSlide = 10f,
+            SinceBounce = 10f,
+            SlopeDeg = 5f,
+            MaxSlopeDeg = 50f,
+        };
+
+    static ViewHoldInputs ViewGate(in HoldInputs body, bool outside = false)
+    {
+        var i = Calm();
+        i.BodyFree = HoldGate.Free(body);
+        i.Outside = outside;
+        return i;
+    }
+
+    [Fact]
+    public void AOneStepGroundDrop_KeepsTheGateOpen()
+    {
+        // F8: one physics step off the ground releases neither the view hold nor the view height.
+        var body = Standing();
+        body.Grounded = false;
+        body.SinceGrounded = 0.02f;
+        Assert.Null(ViewHoldGate.Why(ViewGate(body)));
+    }
+
+    [Fact]
+    public void PastTheGrace_ItCloses()
+    {
+        var body = Standing();
+        body.Grounded = false;
+        body.SinceGrounded = 0.12f;
+        Assert.Equal("body", ViewHoldGate.Why(ViewGate(body)));
+    }
+
+    [Fact]
+    public void AShove_ClosesTheGate()
+    {
+        var body = Standing();
+        body.Shove = true;
+        Assert.Equal("body", ViewHoldGate.Why(ViewGate(body)));
+    }
+
+    [Fact]
+    public void AShortFriendContact_IsOutsideForThreeSeconds()
+    {
+        var share = new OutsideShare();
+        share.Mark(0f);
+        for (float t = 0f; t < share.ImpulseSeconds - Dt; t += Dt)
+            Assert.Equal(
+                "outside",
+                ViewHoldGate.Why(ViewGate(Standing(), HoldGate.OutsideActs(share, t)))
+            );
+        float end = share.ImpulseSeconds + Dt;
+        Assert.Null(ViewHoldGate.Why(ViewGate(Standing(), HoldGate.OutsideActs(share, end))));
+    }
+
+    [Fact]
+    public void ASteadyForce_KeepsTheHoldClosed()
+    {
+        // A steady wind at 0.2 m/s, slower than the gate's speed limit: the view still rides the body all through it,
+        // never held against the wind.
+        var share = new OutsideShare();
+        var hold = new ViewHold();
+        var body = Base;
+        for (float t = 0f; t < 10f; t += Dt)
+        {
+            share.Mark(t);
+            share.Sample(Dt, new Vector2(0.2f * Dt, 0f), peakXRMoving: false, stickIdle: true);
+            body.X += 0.2f * Dt;
+            var i = ViewGate(Standing(), HoldGate.OutsideActs(share, t));
+            i.Speed = 0.2f;
+            Assert.Equal("outside", ViewHoldGate.Why(i));
+            var view = hold.Update(body, ViewHoldGate.Why(i) == null, Dt);
+            Assert.True(
+                (view - body).Length() < 1e-4f,
+                $"view {(view - body).Length():0.0000} m off at {t:0.00} s"
+            );
+        }
+    }
+
     [Fact]
     public void BodySpringingBackAfterAPush_TakesTheViewAlong()
     {

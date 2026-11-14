@@ -23,6 +23,12 @@ internal static class StanceJudges
     {
         // Nothing in the body redesign changes how far the head bone turns on the neck.
         "vr.302-head-bone",
+        // M2: climb forces mark nothing, steady forces walk on the own share, outside forces are never walked back.
+        "vr.54-topout",
+        "vr.54-walk-after-delay",
+        "vr.305-wind-step",
+        "I10@vr.304-push-moves-view",
+        "I10@vr.305-wind-through-glance",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
@@ -165,6 +171,10 @@ internal static class StanceJudges
     static readonly List<string> stepNotes = new();
     static int pushes0;
     static int outside0;
+    static int contact0;
+    static int steady0;
+    static int shoves0;
+    static int cues0;
     static bool baselineAsked;
 
     /// <summary>The stance step being judged, null between steps.</summary>
@@ -189,6 +199,10 @@ internal static class StanceJudges
         stepNotes.Clear();
         pushes0 = StanceCounters.Pushes;
         outside0 = StanceCounters.OutsideMarks;
+        contact0 = StanceCounters.ContactMarks;
+        steady0 = StanceCounters.SteadyMarks;
+        shoves0 = StanceCounters.Shoves;
+        cues0 = StanceCounters.SuppressionCues;
         if (TallyExpected.ContainsKey(id))
         {
             displaced[id] = 0;
@@ -335,7 +349,7 @@ internal static class StanceJudges
             JudgeTally(fails, notes);
         notes.Add(
             F(
-                $"stance: {StanceCounters.Pushes - pushes0} pushes, {StanceCounters.OutsideMarks - outside0} outside marks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
+                $"stance: {StanceCounters.Pushes - pushes0} pushes, {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
             )
         );
     }

@@ -332,6 +332,10 @@ public partial class AvatarPoseDriver
     /// <summary>The lean's <see cref="BodyHold"/> is holding the body this tick. Traced.</summary>
     internal bool BodyHeld => bodyHold.Holding;
 
+    /// <summary><see cref="BodyHold.GaveUp"/>: something pushed the held body past its <see cref="BodyHold.MaxOffset"/>
+    /// this lean, so its travel is not PeakXR's own (<see cref="OwnMotion"/>).</summary>
+    internal bool BodyGaveUp => bodyHold.GaveUp;
+
     /// <summary>The animator's water blend (<c>CharacterAnimations.AN_INWATER</c>, CharacterAnimations.cs:111).</summary>
     private static readonly int InWaterParam = Animator.StringToHash("InWater");
 
@@ -354,7 +358,8 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>What the game says about <paramref name="c"/>'s body this tick, for <see cref="HoldGate"/> (the lean's
-    /// body hold here, rig.camera's view hold).</summary>
+    /// body hold here, rig.camera's view hold and view height, <see cref="AvatarPatches.BodyFacing"/>'s turn): one
+    /// grounded test for all of them, with <see cref="HoldGate.GroundGrace"/> over a one-step drop (F8).</summary>
     internal static HoldInputs GateInputs(Character c)
     {
         var d = c.data;
@@ -363,6 +368,7 @@ public partial class AvatarPoseDriver
         return new HoldInputs
         {
             Grounded = d.isGrounded,
+            SinceGrounded = d.sinceGrounded,
             Upright = Rig.RigDriver.Upright(c),
             MoveInput = c.input == null || c.input.movementInput.sqrMagnitude >= 1e-4f,
             Carried = d.isCarried || d.carrier != null || d.carrierCondor != null,
@@ -378,6 +384,7 @@ public partial class AvatarPoseDriver
                     ? AvatarPatches.MaxAngle(movement)
                     : 50f,
             Outside = Locomotion.LocomotionInput.OutsideNow,
+            Shove = Locomotion.LocomotionInput.ShoveNow,
         };
     }
 
