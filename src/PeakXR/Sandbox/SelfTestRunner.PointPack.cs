@@ -29,6 +29,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>Level distance (m) from the eye of the near pack, within the 2 m reach from the eye, and the far one.</summary>
     const float PointNear = 1f;
     const float PointFar = 3f;
+    const float PointBeside = 1.6f;
 
     /// <summary>Seen on any frame since the last clear: the held item's secondary use, an open backpack wheel.</summary>
     bool pointSawSecondary,
@@ -368,16 +369,24 @@ internal sealed partial class SelfTestRunner
             Fail("the holding hand picked a pocket of the wheel");
     }
 
-    /// <summary>The laser rule (vr.430): a pack 14 degrees beside the near one, inside its 15 degree hold. With the near
-    /// pack picked, aimed straight at the beside one the ray hits it and it must take the pick. Sets
-    /// <see cref="stepNote"/>; the check is reported, not failed, when the rig cannot pose it (the ray hits something
-    /// else, or the near pack is not inside the hold angle).</summary>
+    /// <summary>The laser rule (vr.430): a pack beside and past the near one. With the near pack picked, aimed straight
+    /// at the beside one the ray hits it and it must take the pick. Sets <see cref="stepNote"/>; the check is reported,
+    /// not failed, when the rig cannot pose it (the ray hits something else, or the near pack is not inside the hold
+    /// angle). The beside pack spawns <see cref="PointBeside"/> out: at 1 m and 14 degrees it landed 0.24 m from the
+    /// near pack, inside its collider, and threw it, so the near pack never held still to be picked (#179).</summary>
     IEnumerator PointRayWins(bool free)
     {
-        yield return SpawnPointPack(PointNear, 14f);
+        var nearAt = pointPack.transform.position;
+        yield return SpawnPointPack(PointBeside, 10f);
         if (!stepOk)
             yield break;
         var beside = spawnedPack;
+        float shoved = Vector3.Distance(nearAt, pointPack.transform.position);
+        if (shoved > 0.1f)
+        {
+            Fail($"setup: spawning the beside pack moved the near pack {shoved:0.00} m");
+            yield break;
+        }
         var s = PackStash.Instance;
         PointAt(free, pointPack.Center());
         yield return Until(
