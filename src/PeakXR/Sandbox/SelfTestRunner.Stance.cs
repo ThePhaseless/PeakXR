@@ -1274,11 +1274,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.395-walk-forward-stick</c> and <c>vr.396-walk-forward-room</c>: walking forward, the body stays with the
-    /// head and the legs keep pace with it (a tester saw the scout bend and its legs outrun the body). Stick: from the
+    /// head and the legs keep pace with it (a tester saw the scout bend and its legs outrun the body). Stick: first an
+    /// unjudged reference walk, the same stick input from the head at home, then a warp back to the start; then from the
     /// head held 0.12 m forward (inside the band, along the walk), the move stick held forward 1.2 s
     /// (<c>vr.395-walk</c>: drawn eyes leading the view by at most 0.15 m, the physical torso within 0.05 m forward of
-    /// its baseline in place of the old 5 degree bend, the legs' ratio 0.5-1.6; I18: the offset within 0.05 m 1 s after
-    /// the stop when the walk went past it, never larger than it started, and the view moving only along the body's own
+    /// the reference walk's peak in place of the old 5 degree bend, since D§7.3's torso clause catches PeakXR's bend,
+    /// not the game's own run pose that a standing baseline counts; the legs' ratio 0.5-1.6; I18: the offset within
+    /// 0.05 m 1 s after the stop when the walk went past it, never larger than it started, and the view moving only along the body's own
     /// travel). Room: the scripted head and hands walk 1.2 m forward over 2 s (I11: the drawn eyes leading by at most
     /// 0.15 m and trailing by at most 0.5 m, the legs' ratio; <c>I11-torso</c>: the torso within 0.05 m forward of its
     /// baseline). The drawn eyes are read at the end of every rendered frame (<see cref="SampleWalkLead"/>), the legs
@@ -1302,6 +1304,28 @@ internal sealed partial class SelfTestRunner
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var forward = level * Vector3.forward;
         var hands = HandsNow();
+        bool hand = !VRInput.LeftHanded;
+        float torsoRef = float.NaN;
+        if (!room)
+        {
+            // The reference walk: the same stick walk from no offset, its own unjudged window, then back to the start.
+            var start = Feet(c);
+            ScriptHead(home, level);
+            var reference = StanceSampler.Open();
+            Script(hand).Stick = new Vector2(0f, 1f);
+            yield return Wait(1.2f);
+            Script(hand).Stick = Vector2.zero;
+            yield return Wait(1f);
+            StanceSampler.Close(reference);
+            torsoRef = reference.TorsoMost;
+            yield return WarpStand(c, start);
+            yield return Wait(2.2f);
+            yield return RecenterHead(rig);
+            home = CaseHome(rig);
+            level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
+            forward = level * Vector3.forward;
+            hands = HandsNow();
+        }
         var held = room ? Vector3.zero : forward * 0.12f;
         ScriptHead(home, level);
         if (!room)
@@ -1312,7 +1336,6 @@ internal sealed partial class SelfTestRunner
         else
             yield return Wait(0.3f);
         var along = Flat(rig.Origin.rotation * forward);
-        bool hand = !VRInput.LeftHanded;
         walkLead = walkLag = walkModelLead = float.NegativeInfinity;
         walkSampling = true;
         StartCoroutine(SampleWalkLead(c, rig, along));
@@ -1383,12 +1406,12 @@ internal sealed partial class SelfTestRunner
         {
             StanceJudges.Judge(
                 "vr.395-walk",
-                walkLead <= MaxWalkLead && !(w.TorsoMost > 0.05f) && legs,
+                walkLead <= MaxWalkLead && !(w.TorsoMost - torsoRef > 0.05f) && legs,
                 F(
-                    $"stick walk: drawn eyes led {walkLead:0.000} m, the physical torso {w.TorsoMost:0.000} m forward of its baseline, legs {ratio:0.00} x the ground"
+                    $"stick walk: drawn eyes led {walkLead:0.000} m, the physical torso {w.TorsoMost:0.000} m forward of its baseline against {torsoRef:0.000} m on the reference walk, legs {ratio:0.00} x the ground"
                 ),
                 F(
-                    $"lead {MaxWalkLead:0.00} m, torso 0.05 m, legs {MinLegRatio:0.0}-{MaxLegRatio:0.0}"
+                    $"lead {MaxWalkLead:0.00} m, torso 0.05 m past the reference walk, legs {MinLegRatio:0.0}-{MaxLegRatio:0.0}"
                 ),
                 fails,
                 notes,

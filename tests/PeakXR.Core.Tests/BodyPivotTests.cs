@@ -463,4 +463,118 @@ public class BodyPivotTests
 
         Assert.True(queue.Step(3f + Step, Vector2.Zero, true, false, out _));
     }
+
+    [Theory]
+    [InlineData(30f)]
+    [InlineData(-90f)]
+    [InlineData(180f)]
+    public void ARigidTurnAboutTheMassCentre_KeepsTheCentre(float degrees)
+    {
+        (Vector2 p, float m)[] points =
+        [
+            (new Vector2(1.2f, -0.4f), 8f),
+            (new Vector2(0.9f, 0.3f), 3.5f),
+            (new Vector2(1.6f, 0.1f), 1.2f),
+            (new Vector2(1.1f, -0.9f), 0.6f),
+        ];
+        static Vector2 Centre((Vector2 p, float m)[] parts)
+        {
+            Vector2 sum = Vector2.Zero;
+            float mass = 0f;
+            foreach (var (p, m) in parts)
+            {
+                sum += p * m;
+                mass += m;
+            }
+            return sum / mass;
+        }
+
+        var centre = Centre(points);
+        var turned = Array.ConvertAll(
+            points,
+            part => (part.p + BodyPivot.TurnAbout(part.p, centre, degrees), part.m)
+        );
+        Near(centre, Centre(turned), 1e-5f, "mass centre");
+    }
+
+    [Fact]
+    public void APointAtTheCentre_DoesNotMove() =>
+        Assert.Equal(
+            Vector2.Zero,
+            BodyPivot.TurnAbout(new Vector2(2f, -3f), new Vector2(2f, -3f), 75f)
+        );
+
+    [Fact]
+    public void AHalfTurn_MovesAPointByTwiceItsOffset()
+    {
+        var centre = new Vector2(2f, -3f);
+        var offset = new Vector2(0.07f, -0.02f);
+        Near(-2f * offset, BodyPivot.TurnAbout(centre + offset, centre, 180f), 1e-6f);
+    }
+
+    [Fact]
+    public void ATurn_FollowsTheRigShiftSign()
+    {
+        // RigShift with no debt turns the root about the head; TurnAbout must agree.
+        var root = new Vector2(3.1f, -7.4f);
+        var head = new Vector2(3.3f, -7.1f);
+        Near(
+            BodyPivot.RigShift(40f, root, head, Vector2.Zero, Start),
+            BodyPivot.TurnAbout(root, head, 40f),
+            1e-6f
+        );
+    }
+
+    [Fact]
+    public void APartTurnOnASlope_KeepsThePartOnThePlane()
+    {
+        float r = 30f * UnityQuat.Deg2Rad;
+        var up = Forward(60f);
+        var normal = new Vector3(-up.X * MathF.Sin(r), MathF.Cos(r), -up.Y * MathF.Sin(r));
+        var origin = new Vector3(2f, 10f, -3f);
+        var part = PlanePoint(origin, normal, new Vector2(0.3f, -0.1f));
+        var centre = new Vector2(origin.X, origin.Z);
+
+        var d = BodyPivot.PartTurn(part, centre, 90f, normal, true);
+
+        var level = BodyPivot.TurnAbout(new Vector2(part.X, part.Z), centre, 90f);
+        Near(level, new Vector2(d.X, d.Z), 1e-6f, "level part");
+        Assert.True(MathF.Abs(d.Y) > 1e-3f, "a slope turn should rise or fall");
+        Assert.True(
+            MathF.Abs(Vector3.Dot(normal, part + d - origin)) < 1e-4f,
+            $"off the plane by {Vector3.Dot(normal, part + d - origin)}"
+        );
+    }
+
+    [Fact]
+    public void APartTurnNotGrounded_StaysLevel()
+    {
+        var normal = Vector3.Normalize(new Vector3(0.4f, 0.8f, -0.2f));
+        var d = BodyPivot.PartTurn(
+            new Vector3(1.3f, 4f, 0.2f),
+            new Vector2(1f, 0f),
+            90f,
+            normal,
+            false
+        );
+        Assert.Equal(0f, d.Y);
+        Assert.True(new Vector2(d.X, d.Z).Length() > 0.1f);
+    }
+
+    [Fact]
+    public void NaNDegrees_GiveNoTurn()
+    {
+        var point = new Vector2(1.3f, 0.2f);
+        Assert.Equal(Vector2.Zero, BodyPivot.TurnAbout(point, Vector2.Zero, float.NaN));
+        Assert.Equal(
+            Vector3.Zero,
+            BodyPivot.PartTurn(
+                new Vector3(1.3f, 4f, 0.2f),
+                Vector2.Zero,
+                float.NaN,
+                Vector3.UnitY,
+                true
+            )
+        );
+    }
 }

@@ -18,6 +18,18 @@ public static class HeadNeck
     /// <summary>The neck point for a head pose: <c>head + headRot·offset·scale</c>.</summary>
     public static Vector3 Point(Vector3 head, Quaternion headRot, Vector3 offset, float scale) =>
         head + UnityQuat.Rotate(headRot, offset) * scale;
+
+    /// <summary>
+    /// How far the neck sits above the neck of a level head at <paramref name="eyeY"/>. The stance reads its rise here,
+    /// on the same neck as the belt and the crouch (D§2.3.11), so a pitch about the neck lowers no body.
+    /// </summary>
+    public static float Rise(
+        Vector3 head,
+        Quaternion headRot,
+        Vector3 offset,
+        float scale,
+        float eyeY
+    ) => Point(head, headRot, offset, scale).Y - (eyeY + offset.Y * scale);
 }
 
 /// <summary>

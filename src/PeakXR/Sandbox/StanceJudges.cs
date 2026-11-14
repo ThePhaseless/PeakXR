@@ -263,6 +263,7 @@ internal static class StanceJudges
     static int ledge0;
     static int pieces0;
     static int sweep0;
+    static int turn0;
     static int drops0;
     static int warnOns0;
     static int warnOffs0;
@@ -303,6 +304,7 @@ internal static class StanceJudges
         ledge0 = StanceCounters.LedgeRefusals;
         pieces0 = StanceCounters.Pieces;
         sweep0 = StanceCounters.SweepRefusals;
+        turn0 = StanceCounters.TurnRefusals;
         drops0 = StanceCounters.PivotDrops;
         warnOns0 = StanceCounters.WarnOns;
         warnOffs0 = StanceCounters.WarnOffs;
@@ -487,7 +489,7 @@ internal static class StanceJudges
             JudgeTally(fails, notes);
         notes.Add(
             F(
-                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {LocomotionInput.StanceShortRests - shortRests0} rested short, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, stick share {StanceCounters.StickAbsorbed - stickAbsorbed0:0.000} m, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), step warning {StanceCounters.WarnOns - warnOns0} on, {StanceCounters.WarnOffs - warnOffs0} off, {StanceCounters.WarnTicks - warnTicks0} ticks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
+                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {LocomotionInput.StanceShortRests - shortRests0} rested short, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, stick share {StanceCounters.StickAbsorbed - stickAbsorbed0:0.000} m, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.TurnRefusals - turn0} turns refused, {StanceCounters.PivotDrops - drops0} ledger drops), step warning {StanceCounters.WarnOns - warnOns0} on, {StanceCounters.WarnOffs - warnOffs0} off, {StanceCounters.WarnTicks - warnTicks0} ticks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
             )
         );
     }
@@ -694,11 +696,12 @@ internal static class StanceJudges
         return Level(drawn - rig.Head.position);
     }
 
-    /// <summary>I3's limit: the band plus the renderers' spread, or 0.06 m after a walk that closed.</summary>
-    internal static float EyesLimit(bool closed) => closed ? 0.06f : 0.17f;
+    /// <summary>I3's limit: the band plus the renderers' spread, or after a walk that closed design I1 I3's own sum,
+    /// <c>HoldBand</c> 0.05 m plus the 0.02 m spread (its literal 0.06 m disagreed with that reason).</summary>
+    internal static float EyesLimit(bool closed) => closed ? 0.07f : 0.17f;
 
     /// <summary>I3: looking level with the body facing within 6 degrees of the look, the drawn eyes within 0.17 m
-    /// level of the view, 0.06 m after a walk that closed (<paramref name="closed"/>).</summary>
+    /// level of the view, 0.07 m after a walk that closed (<paramref name="closed"/>).</summary>
     internal static void I3(
         Character c,
         string at,
@@ -782,8 +785,9 @@ internal static class StanceJudges
     }
 
     /// <summary>I7 over the pushes inside <paramref name="w"/>: each walk's first push (<see cref="StanceSampler.Push.Index"/>
-    /// 1) moved the mass centre at least 0.12 m, and every push lifted a foot at least 0.02 m above its stand. A real
-    /// step brings the body under the head, so a walk's short follow-up push stays and is not held to 0.12 m.</summary>
+    /// 1) moved the mass centre at least 0.12 m and lifted a foot at least 0.02 m above its stand. A real step brings
+    /// the body under the head, so a walk's short follow-up push (the <c>HoldBand</c> closure, design 2.4, from a debt
+    /// inside Start) stays, held to neither; its least lift is a note (user decision, plan Q1).</summary>
     internal static void I7(string at, StanceWindow w, List<string> fails, List<string> notes)
     {
         int n = StanceSampler.Pushes.Count - w.PushIndex0;
@@ -794,6 +798,7 @@ internal static class StanceJudges
         }
         float travel = float.PositiveInfinity;
         float lift = float.PositiveInfinity;
+        float followLift = float.PositiveInfinity;
         int followUps = 0;
         bool first = false;
         for (int i = w.PushIndex0; i < StanceSampler.Pushes.Count; i++)
@@ -803,20 +808,27 @@ internal static class StanceJudges
             {
                 first = true;
                 travel = Mathf.Min(travel, p.Travel);
+                lift = Mathf.Min(lift, p.Lift);
             }
-            else if (p.Index > 1)
-                followUps++;
-            lift = Mathf.Min(lift, p.Lift);
+            else
+            {
+                if (p.Index > 1)
+                    followUps++;
+                followLift = Mathf.Min(followLift, p.Lift);
+            }
         }
+        string follow = float.IsPositiveInfinity(followLift)
+            ? ""
+            : F($", follow-up lift {followLift:0.000} m (note)");
         Judge(
             "I7",
-            (!first || travel >= 0.12f) && lift >= 0.02f,
+            !first || (travel >= 0.12f && lift >= 0.02f),
             first
                 ? F(
-                    $"{at}: {n} pushes ({followUps} follow-ups), least first-push travel {travel:0.000} m, least foot lift {lift:0.000} m"
+                    $"{at}: {n} pushes ({followUps} follow-ups), least first-push travel {travel:0.000} m, least first-push foot lift {lift:0.000} m{follow}"
                 )
                 : F(
-                    $"{at}: {n} pushes ({followUps} follow-ups), no first push in the window, travel not judged, least foot lift {lift:0.000} m"
+                    $"{at}: {n} pushes ({followUps} follow-ups), no first push in the window, travel and lift not judged{follow}"
                 ),
             "0.12 m, 0.02 m",
             fails,
@@ -844,18 +856,28 @@ internal static class StanceJudges
             w
         );
 
-    /// <summary>I17 over <paramref name="w"/>: the debt jumped at most 0.01 m between frames beyond the head's own
-    /// room motion.</summary>
-    internal static void I17(string at, StanceWindow w, List<string> fails, List<string> notes) =>
+    /// <summary>I17 over <paramref name="w"/>: on frames where the turn machinery acts
+    /// (<see cref="StanceWindow.DebtJumpTurn"/>), the debt jumped at most 0.01 m beyond the head's own room motion.
+    /// Design I17's subject is the pivot's continuity through every snap and smooth turn; a jump on a frame with no
+    /// turn is own creep (OwnMotion, design.md avatar.local) and only a note (user decision, plan Q2).</summary>
+    internal static void I17(string at, StanceWindow w, List<string> fails, List<string> notes)
+    {
+        if (w.DebtJumpOther > 0.01f)
+            notes.Add(
+                F(
+                    $"I17 {at}: debt moved {w.DebtJumpOther:0.000} m in a frame with no turn (own creep)"
+                )
+            );
         Judge(
             "I17",
-            w.DebtJumpMost <= 0.01f,
-            F($"{at}: debt jumped {w.DebtJumpMost:0.000} m in a frame"),
+            w.DebtJumpTurn <= 0.01f,
+            F($"{at}: debt jumped {w.DebtJumpTurn:0.000} m in a turning frame"),
             "0.01 m",
             fails,
             notes,
             w
         );
+    }
 
     /// <summary>A "no step warning tick" clause over <paramref name="w"/> (I19's, or the part's inside one).</summary>
     internal static void NoTick(

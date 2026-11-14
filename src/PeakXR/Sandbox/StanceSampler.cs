@@ -146,11 +146,26 @@ internal static class StanceSampler
     static int switchLines;
     static RigDriver.ViewStepTrace lastStep;
 
+    // I1-height's worst settle frame, by its parts (#169): the follow's vertical lag, the view-height hold, the
+    // vertical rate, the goal's vertical speed (NaN without last frame's step), the view hold's gate and the crouch lift.
+    static float settleLag;
+    static float settleHeld;
+    static float settleRate;
+    static float settleGoalSpeed;
+    static string settleWhy;
+    static float settleCrouch;
+
     // The last frame the body climbed or hung (Time.time), for OnlyPeakXR's grounded grace.
     static float climbedAt = float.NegativeInfinity;
 
     // The last frame the top-out walk ran (Time.time), for OnlyPeakXR's mantle grace.
     static float mantledAt = float.NegativeInfinity;
+
+    // The last frame a shove moved the body (Time.time, LocomotionInput.ShoveNow), for OnlyPeakXR's 3 s.
+    static float shoveAt = float.NegativeInfinity;
+
+    // The dominance the last frame's ticks were attributed by, so a tick on the frame it flips keeps the old hand.
+    static bool lastDomLeft;
 
     /// <summary>The top-out walk leaves the body coasting up the ledge lip: run 2026-11-14-rig-u19 vr.54
     /// f29321-f29330, about 0.4 s of grounded frames up to 0.11 m each, after "char move-forward off".</summary>
@@ -300,7 +315,8 @@ internal static class StanceSampler
         OffTicks = DominantTicks = PartTicks = 0;
         Seconds = StepMost = StepSum = TickPeak = SwitchMost = 0f;
         SwitchFrames = switchLines = 0;
-        climbedAt = mantledAt = float.NegativeInfinity;
+        climbedAt = mantledAt = shoveAt = float.NegativeInfinity;
+        lastDomLeft = VRInput.LeftHanded;
         Array.Clear(causeSums, 0, causeSums.Length);
         RigTurn = HeadingRate = 0f;
         heightRun = heightMin = heightMax = 0f;
@@ -346,6 +362,12 @@ internal static class StanceSampler
     {
         if (subscribed && HeightFrames > 0)
             LogHeight();
+        if (subscribed && HeightSettleFrame >= 0)
+            Plugin.Log.LogInfo(
+                FormattableString.Invariant(
+                    $"[selftest] stance height settle worst f{HeightSettleFrame}: gap {HeightSettleMost:0.000} m, follow lag {settleLag:0.000} m, view-height hold {settleHeld:0.000} m, rate {settleRate:0.00}, goal vertical speed {settleGoalSpeed:0.000} m/s, view hold {settleWhy}, crouch lift {settleCrouch:0.000} m"
+                )
+            );
         if (subscribed)
             RigDriver.ViewPlaced -= TickAction;
         subscribed = false;
@@ -391,7 +413,8 @@ internal static class StanceSampler
 
     static float FeelAt(bool left) => CueLog.Capture.Hand(left).FeelAt[(int)CueFeel.StepWarn];
 
-    /// <summary>Only PeakXR moves the body (design section 1): the stick idle, no outside force within 3 s, grounded
+    /// <summary>Only PeakXR moves the body (design section 1): the stick idle, no outside force or shove within 3 s
+    /// (a shove is design I1's "outside force" too, run 2026-11-14-rig-fix3 vr.148: 0.079 m "hold off"), grounded
     /// within 0.25 s, upright, and no takeover, climb, carry or warp. A warp is the game's move and the settle after it
     /// (<see cref="LocomotionInput.WarpSettleSeconds"/>), whose re-placements put the view on the settling body (D§2.2,
     /// run 2026-11-14 vr.305: 0.0119 m frames at debt 0). I1 judges only these frames.
@@ -407,6 +430,7 @@ internal static class StanceSampler
         LocomotionInput.StickIdle
         && !LocomotionInput.StickCoasting
         && Time.time - LocomotionInput.OutsideForceAt >= 3f
+        && Time.time - shoveAt >= 3f
         && (c.data.isGrounded || c.data.sinceGrounded <= 0.25f && Time.time - climbedAt >= 0.25f)
         && !Interact.PhysicalInteraction.Mantling
         && Time.time - mantledAt >= MantleSettleSeconds
@@ -531,6 +555,8 @@ internal static class StanceSampler
             climbedAt = Time.time;
         if (Interact.PhysicalInteraction.Mantling)
             mantledAt = Time.time;
+        if (LocomotionInput.ShoveNow)
+            shoveAt = Time.time;
         driver = Avatar.AvatarPoseDriver.Of(c);
         BodyHeldNow = driver != null && driver.BodyHeld;
         float heading = RigDriver.BodyHeading(c, 0f);
@@ -724,6 +750,15 @@ internal static class StanceSampler
         {
             HeightSettleMost = gap;
             HeightSettleFrame = Time.frameCount;
+            settleLag = step.LagOut.y;
+            settleHeld = step.Held.y;
+            settleRate = step.VerticalRate;
+            settleGoalSpeed =
+                lastStep.Frame == step.Frame - 1 && step.Dt > 0f
+                    ? (step.Goal.y - lastStep.Goal.y) / step.Dt
+                    : float.NaN;
+            settleWhy = RigDriver.ViewHoldWhy ?? "on";
+            settleCrouch = VRRig.Instance != null ? VRRig.Instance.CrouchLift : float.NaN;
         }
     }
 
@@ -837,9 +872,12 @@ internal static class StanceSampler
             Plugin.Log.LogInfo($"[selftest] stance height top {i + 1}: {Describe(top[i])}");
     }
 
+    /// <summary>Attributes this frame's step-warning ticks by the dominance of the frame before: a tick on the frame
+    /// <c>Input.DominantHand</c> flips was raised for the old hand (run 2026-11-14-rig-fix3 vr.317 left-handed).</summary>
     static void Ticks(float now)
     {
-        bool domLeft = VRInput.LeftHanded;
+        bool domLeft = lastDomLeft;
+        lastDomLeft = VRInput.LeftHanded;
         float l = FeelAt(true);
         float r = FeelAt(false);
         if (l > lastLeftFeel)
@@ -987,6 +1025,7 @@ internal sealed class StanceWindow
     readonly int holdRepeats0 = StanceCounters.HoldStepRepeats;
     readonly int ledge0 = StanceCounters.LedgeRefusals;
     readonly int sweep0 = StanceCounters.SweepRefusals;
+    readonly int turn0 = StanceCounters.TurnRefusals;
     readonly float dropped0 = StanceCounters.PivotDropped;
     readonly int exhaustions0 = StanceCounters.Exhaustions;
     readonly float stick0 = StanceCounters.StickAbsorbed;
@@ -1018,7 +1057,7 @@ internal sealed class StanceWindow
         this.footR0 = footR0;
     }
 
-    /// <summary>Pivot pieces applied, hold steps, the pivot's ledge and sweep refusals, and the ledger's dropped metres
+    /// <summary>Pivot pieces applied, hold steps, the pivot's ledge, sweep and turn refusals, and the ledger's dropped metres
     /// since the window opened (<see cref="StanceCounters"/>); pieces and hold steps a <c>Time.fixedTime</c> repeated.</summary>
     internal int Pieces => StanceCounters.Pieces - pieces0;
 
@@ -1031,6 +1070,9 @@ internal sealed class StanceWindow
     internal int LedgeRefusals => StanceCounters.LedgeRefusals - ledge0;
 
     internal int SweepRefusals => StanceCounters.SweepRefusals - sweep0;
+
+    /// <summary>Rigid turns the sweep refused since the window opened: each left the game's leg swing.</summary>
+    internal int TurnRefusals => StanceCounters.TurnRefusals - turn0;
 
     internal float Dropped => StanceCounters.PivotDropped - dropped0;
 
@@ -1086,22 +1128,34 @@ internal sealed class StanceWindow
                 $"lift on {(liftLeft ? "L" : "R")} at f{liftFrame}: heading {liftHeadingRate:0} deg/s, hold {(liftHeld ? "on" : "off")}, {liftPieces} pieces"
             );
 
-    /// <summary>I16: the debt's largest change from the window's start. I17: its largest jump in one frame beyond the
-    /// head's own room motion.</summary>
+    /// <summary>I16: the debt's largest change from the window's start.</summary>
     internal float DebtMost { get; private set; }
 
-    internal float DebtJumpMost { get; private set; }
+    /// <summary>I17: the debt's largest jump in one frame beyond the head's own room motion, on frames where the turn
+    /// machinery acts (a rig turn, the heading turning, pivot pieces pending, or a piece or rotation applied this
+    /// frame), and on every other frame (own creep after a head turn, a note).</summary>
+    internal float DebtJumpTurn => turnJump.Most;
+
+    internal float DebtJumpOther => otherJump.Most;
 
     /// <summary>The largest level debt (m): what a hold really held, printed beside its ticks.</summary>
     internal float DebtPeak { get; private set; }
 
-    // I17's attribution at the worst jump: the frame, rig turn, heading rate, pending queue, a piece that frame, walking.
-    int jumpFrame = -1;
-    float jumpRigTurn;
-    float jumpHeadingRate;
-    float jumpPending;
-    bool jumpPiece;
-    bool jumpWalking;
+    // I17's attribution at each kind's worst jump.
+    Jump turnJump = new() { Frame = -1 };
+    Jump otherJump = new() { Frame = -1 };
+
+    /// <summary>A worst debt jump and what the body and the rig did on its frame.</summary>
+    struct Jump
+    {
+        public float Most;
+        public int Frame;
+        public float RigTurn;
+        public float HeadingRate;
+        public float Pending;
+        public bool Piece;
+        public bool Walking;
+    }
 
     /// <summary>I15: the drawn root's fastest level speed over 0.1 s (m/s).</summary>
     internal float RootSpeedMost { get; private set; }
@@ -1197,16 +1251,17 @@ internal sealed class StanceWindow
         if (!haveLast)
             return;
         float jump = StanceSampler.DebtJump(headMove);
-        if (jump > DebtJumpMost)
-        {
-            DebtJumpMost = jump;
-            jumpFrame = Time.frameCount;
-            jumpRigTurn = StanceSampler.RigTurn;
-            jumpHeadingRate = StanceSampler.HeadingRate;
-            jumpPending = Avatar.AvatarPatches.BodyFacing.Pending.magnitude;
-            jumpPiece = Time.time - Avatar.AvatarPatches.BodyFacing.LastPieceAt < Time.deltaTime;
-            jumpWalking = RigDriver.StanceWalking;
-        }
+        float pending = Avatar.AvatarPatches.BodyFacing.Pending.magnitude;
+        bool piece = Time.time - Avatar.AvatarPatches.BodyFacing.LastPieceAt < Time.deltaTime;
+        bool turning =
+            Mathf.Abs(StanceSampler.RigTurn) > 0.01f
+            || Mathf.Abs(StanceSampler.HeadingRate) > 1f
+            || pending > 0.001f
+            || piece;
+        if (turning)
+            Record(ref turnJump, jump, pending, piece);
+        else
+            Record(ref otherJump, jump, pending, piece);
         float view = Level(viewMove);
         float root = Level(rootMove);
         ViewTravel += view;
@@ -1222,15 +1277,34 @@ internal sealed class StanceWindow
         }
     }
 
-    /// <summary>I17's attribution, once per window on its close: the worst debt jump past 0.01 m with what the body
-    /// and the rig did on that frame.</summary>
+    static void Record(ref Jump j, float jump, float pending, bool piece)
+    {
+        if (jump <= j.Most)
+            return;
+        j.Most = jump;
+        j.Frame = Time.frameCount;
+        j.RigTurn = StanceSampler.RigTurn;
+        j.HeadingRate = StanceSampler.HeadingRate;
+        j.Pending = pending;
+        j.Piece = piece;
+        j.Walking = RigDriver.StanceWalking;
+    }
+
+    /// <summary>I17's attribution, once per window on its close: each kind's worst debt jump past 0.01 m with what the
+    /// body and the rig did on that frame.</summary>
     internal void LogJump()
     {
-        if (DebtJumpMost <= 0.01f || jumpFrame < 0)
+        LogJump("turn", turnJump);
+        LogJump("no turn", otherJump);
+    }
+
+    static void LogJump(string kind, Jump j)
+    {
+        if (j.Most <= 0.01f || j.Frame < 0)
             return;
         Plugin.Log.LogInfo(
             FormattableString.Invariant(
-                $"[selftest] stance debt jump f{jumpFrame}: {DebtJumpMost:0.000} m, rig turn {jumpRigTurn:0.0}, heading rate {jumpHeadingRate:0}, pending {jumpPending:0.000} m, piece this frame {jumpPiece}, walking {jumpWalking}"
+                $"[selftest] stance debt jump ({kind}) f{j.Frame}: {j.Most:0.000} m, rig turn {j.RigTurn:0.0}, heading rate {j.HeadingRate:0}, pending {j.Pending:0.000} m, piece this frame {j.Piece}, walking {j.Walking}"
             )
         );
     }

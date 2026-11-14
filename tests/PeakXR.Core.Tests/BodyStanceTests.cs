@@ -2345,6 +2345,48 @@ public class OwnMotionTests
         Assert.False(own.SettlingTurn);
     }
 
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void ALeanInMotion_IsOwn_ThroughItsPoseAndCreep_UntilStill(float hz)
+    {
+        // I1 vr.45 "other by view hold: lean": the body's slip under PeakXR's bend is PeakXR's travel.
+        float dt = 1f / hz;
+        var look = new Vector2(30f, -10f);
+        var own = new OwnMotion();
+        var plain = new OwnMotion();
+        own.Update(false, 0f, look, false, dt);
+        plain.Update(false, 0f, look, false, dt);
+        for (int i = 0; i < (int)hz; i++)
+        {
+            Assert.True(own.Update(false, 0.03f, look, false, dt, leaning: true), $"lean {i}");
+            Assert.False(plain.Update(false, 0.03f, look, false, dt), $"no lean {i}");
+        }
+        for (int i = 0; i < (int)((own.PoseSeconds + 1f) * hz); i++)
+            Assert.True(own.Update(false, 0.03f, look, false, dt), $"creep {i}");
+        Assert.True(own.SettlingTurn);
+        int still = (int)MathF.Round(own.StillSeconds * hz);
+        for (int i = 0; i < still - 1; i++)
+            Assert.True(own.Update(false, 0.005f, look, false, dt), $"still {i}");
+        own.Update(false, 0.005f, look, false, dt);
+        Assert.False(own.Update(false, 0.005f, look, false, dt));
+        Assert.False(own.SettlingTurn);
+    }
+
+    [Fact]
+    public void ALeanUnderAnOutsideForce_IsNeverOwn()
+    {
+        var look = new Vector2(30f, -10f);
+        var own = new OwnMotion();
+        own.Update(false, 0f, look, false, Dt);
+        for (int i = 0; i < 90; i++)
+            Assert.False(own.Update(false, 0.03f, look, outside: true, Dt, leaning: true));
+        for (int i = 0; i < 180; i++)
+            Assert.False(own.Update(false, 0.03f, look, outside: true, Dt));
+    }
+
     [Fact]
     public void IdleSway_AddsUpToNoTurn()
     {

@@ -295,23 +295,44 @@ namespace PeakXR.Core
         public static bool MovesTheFeet(bool walking, float sincePiece) =>
             walking || sincePiece < PieceSeconds;
 
+        /// <summary>Share of the follow's lag clamp that the steady lag on a slope, <c>|rise| / rate</c>, may take while
+        /// PeakXR moves the feet: at <see cref="FollowVerticalRate"/> a 0.1 m/s climb lagged 0.2 m, past the 0.1 m clamp,
+        /// which then dragged the view (I1 rate clause, vr.396).</summary>
+        public const float SlopeLagShare = 0.5f;
+
         /// <summary>The eye anchor's vertical follow rate for the view's own <paramref name="rate"/>.</summary>
         /// <param name="feetMoving"><see cref="MovesTheFeet"/> this frame.</param>
         /// <param name="sinceWalk">Seconds since PeakXR last moved the feet.</param>
+        /// <param name="goalRise">The goal's vertical speed (m/s), averaged over about a second so a stride bob stays out.</param>
+        /// <param name="maxLag">The follow's lag clamp (m); 0 leaves the slow floor at <see cref="FollowVerticalRate"/>.</param>
         public static float ViewVerticalRate(
             float rate,
             bool grounded,
             bool feetMoving,
-            float sinceWalk = float.PositiveInfinity
-        ) =>
-            !grounded ? rate
-            : feetMoving ? MathF.Min(rate, FollowVerticalRate)
-            : MathF.Min(
-                rate,
-                FollowVerticalRate
-                    + (GroundedVerticalRate - FollowVerticalRate)
-                        * MathF.Min(sinceWalk / WalkEaseSeconds, 1f)
+            float sinceWalk = float.PositiveInfinity,
+            float goalRise = 0f,
+            float maxLag = 0f
+        )
+        {
+            if (!grounded)
+                return rate;
+            if (!float.IsFinite(goalRise))
+                goalRise = 0f;
+            if (!float.IsFinite(maxLag))
+                maxLag = 0f;
+            float floor = MathF.Max(
+                FollowVerticalRate,
+                maxLag > 0f ? MathF.Abs(goalRise) / (SlopeLagShare * maxLag) : 0f
             );
+            return feetMoving
+                ? MathF.Min(rate, floor)
+                : MathF.Min(
+                    rate,
+                    floor
+                        + (GroundedVerticalRate - floor)
+                            * MathF.Min(sinceWalk / WalkEaseSeconds, 1f)
+                );
+        }
 
         // Follow's own rule: 0 holds an axis (a still vertical); negative snaps like ExpSmooth.
         static float Blend(float rate, float dt) => rate == 0f ? 0f : ExpSmooth.Factor(rate, dt);

@@ -58,6 +58,9 @@ public static class StanceCounters
     /// <summary>Pieces the ledge guard refused (<see cref="LedgeGuard"/>).</summary>
     public static int LedgeRefusals { get; private set; }
 
+    /// <summary>Rigid turns the hands' or the item's sweep refused, which left the game's swing to turn the body.</summary>
+    public static int TurnRefusals { get; private set; }
+
     /// <summary>Steps of the body hold's spring (<see cref="BodyHold"/>), the <c>Time.fixedTime</c> of the last, and
     /// those in a <c>Time.fixedTime</c> that already had one.</summary>
     public static int HoldSteps { get; private set; }
@@ -116,6 +119,8 @@ public static class StanceCounters
     public static void CountSweepRefusal() => SweepRefusals++;
 
     public static void CountLedgeRefusal() => LedgeRefusals++;
+
+    public static void CountTurnRefusal() => TurnRefusals++;
 
     public static void CountHoldStep(float fixedTime)
     {

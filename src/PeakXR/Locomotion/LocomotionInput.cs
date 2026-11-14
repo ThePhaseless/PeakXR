@@ -586,8 +586,10 @@ internal static class LocomotionInput
             && !PhysicalInteraction.Mantling
             && data.carrier == null
             && !warped;
-        bool canFollow =
-            RigDriver.BodyAnchor != null && LocomotionConfig.RoomScale && stickIdle && standing;
+        // Own travel needs no room-scale walk: I1 holds in both room-scale modes (design 1), so a look, pitch or lean
+        // creep is absorbed with RoomScaleWalking off too. With it off no walk or coast exists, so only those windows open.
+        bool canOwn = RigDriver.BodyAnchor != null && stickIdle && standing;
+        bool canFollow = canOwn && LocomotionConfig.RoomScale;
         // The brakes and the shove read the whole body's velocity, as RigDriver.ViewRoot weighs it: the game moves a
         // part with a pull answered on its parent and the hip (Bodypart.cs:193-205), so hand motion leaves this still
         // where an arm-less sum reads the recoil as walking.
@@ -748,11 +750,11 @@ internal static class LocomotionInput
         // look through it: a snap in the coast opens its pose and creep windows, or the creep the hold lets go later
         // would slide the view (I1).
         bool stickCoast = Coast.Coasting && !Stance.Walking;
-        if (!canFollow)
+        if (!canOwn)
             Own.Reset();
         var driver = AvatarPoseDriver.Of(c);
         lastOwn =
-            canFollow
+            canOwn
             && Own.Update(
                 Stance.Walking,
                 (level - w).Length(),
@@ -761,7 +763,9 @@ internal static class LocomotionInput
                 dt,
                 driver != null && driver.BodyHeld,
                 bodyYaw,
-                driver != null && driver.BodyGaveUp
+                driver != null && driver.BodyGaveUp,
+                // The body's slip under PeakXR's bend is PeakXR's travel (I1 vr.45 "other by view hold: lean").
+                leaning: RigDriver.ViewHoldWhy == ViewHoldGate.LeanReason && !Stance.Walking
             )
             && !stickCoast;
         var heading = Stance.Heading;

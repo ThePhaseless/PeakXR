@@ -564,4 +564,96 @@ public class RigMathTests
         var from = new Vector3(1f, 2f, 3f);
         TestUtil.Near(from, RigMath.PullIn(from, from + new Vector3(0f, 0f, 3f), 0.1f, 0.2f));
     }
+
+    [Fact]
+    public void ViewVerticalRate_NoGoalRise_KeepsTodaysRates()
+    {
+        Assert.Equal(
+            RigMath.FollowVerticalRate,
+            RigMath.ViewVerticalRate(20f, true, true, float.PositiveInfinity, 0f, 0.1f)
+        );
+        Assert.Equal(
+            RigMath.FollowVerticalRate,
+            RigMath.ViewVerticalRate(20f, true, false, 0f, 0f, 0.1f),
+            3
+        );
+        Assert.Equal(
+            RigMath.GroundedVerticalRate,
+            RigMath.ViewVerticalRate(20f, true, false, float.PositiveInfinity, 0f, 0.1f)
+        );
+    }
+
+    [Fact]
+    public void ViewVerticalRate_OnASlope_KeepsTheLagAtHalfTheClamp()
+    {
+        // I1 rate clause (vr.396): 0.1 m/s of climb at 0.5/s lagged 0.2 m, past the 0.1 m clamp.
+        Assert.Equal(
+            2f,
+            RigMath.ViewVerticalRate(20f, true, true, float.PositiveInfinity, 0.1f, 0.1f),
+            4
+        );
+        Assert.Equal(
+            2f,
+            RigMath.ViewVerticalRate(20f, true, true, float.PositiveInfinity, -0.1f, 0.1f),
+            4
+        );
+        // The eased branch starts from the slope's floor.
+        Assert.Equal(2f, RigMath.ViewVerticalRate(20f, true, false, 0f, 0.1f, 0.1f), 4);
+        // No clamp, no slope floor.
+        Assert.Equal(
+            RigMath.FollowVerticalRate,
+            RigMath.ViewVerticalRate(20f, true, true, float.PositiveInfinity, 0.1f, 0f)
+        );
+    }
+
+    [Theory]
+    [InlineData(true, 0f)]
+    [InlineData(true, 0.5f)]
+    [InlineData(false, 0f)]
+    [InlineData(false, float.PositiveInfinity)]
+    public void ViewVerticalRate_NeverExceedsTheViewsRate(bool feetMoving, float sinceWalk)
+    {
+        foreach (float rise in new[] { 0f, 0.05f, 0.1f, 0.5f, 3f })
+            Assert.True(
+                RigMath.ViewVerticalRate(1f, true, feetMoving, sinceWalk, rise, 0.1f) <= 1f
+            );
+    }
+
+    [Fact]
+    public void ViewVerticalRate_Airborne_ReturnsTheViewsRate() =>
+        Assert.Equal(20f, RigMath.ViewVerticalRate(20f, false, true, 0f, 0.3f, 0.1f));
+
+    [Theory]
+    [InlineData(float.NaN, 0.1f)]
+    [InlineData(float.PositiveInfinity, 0.1f)]
+    [InlineData(0.1f, float.NaN)]
+    [InlineData(0.1f, float.PositiveInfinity)]
+    public void ViewVerticalRate_NonFiniteSlope_ReadsZero(float rise, float maxLag) =>
+        Assert.Equal(
+            RigMath.FollowVerticalRate,
+            RigMath.ViewVerticalRate(20f, true, true, float.PositiveInfinity, rise, maxLag)
+        );
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void ViewVerticalRate_AStrideBobThroughASecondsAverage_StaysHeld(float hz)
+    {
+        // D§2.2, run 20: a 2 Hz ±0.02 m stride bob stays out of the view; the 1 s average of its speed is the guard.
+        float dt = 1f / hz;
+        float last = 0f;
+        float rise = 0f;
+        for (int i = 1; i <= (int)(4f * hz); i++)
+        {
+            float y = 0.02f * MathF.Sin(2f * MathF.PI * 2f * i * dt);
+            rise += ((y - last) / dt - rise) * ExpSmooth.Factor(1f, dt);
+            last = y;
+            Assert.Equal(
+                RigMath.FollowVerticalRate,
+                RigMath.ViewVerticalRate(20f, true, true, float.PositiveInfinity, rise, 0.1f)
+            );
+        }
+    }
 }

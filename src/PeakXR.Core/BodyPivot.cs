@@ -51,6 +51,36 @@ public static class BodyPivot
             ? 0f
             : -(groundNormal.X * piece.X + groundNormal.Z * piece.Y) / groundNormal.Y;
 
+    /// <summary>
+    /// The level displacement <c>(R(deg) - I)·(point - centre)</c> of <paramref name="point"/> turned rigidly about
+    /// <paramref name="centre"/>, with <see cref="RigShift"/>'s sign. Turning every part about their mass centre keeps
+    /// that centre, so a snap moves no root. A non-finite angle gives zero.
+    /// </summary>
+    public static Vector2 TurnAbout(Vector2 point, Vector2 centre, float degrees)
+    {
+        if (!float.IsFinite(degrees))
+            return Vector2.Zero;
+        var v = point - centre;
+        return YawMath.Rotate(v, degrees) - v;
+    }
+
+    /// <summary>
+    /// A body part's move for the rigid turn: its level part from <see cref="TurnAbout"/> and, while
+    /// <paramref name="grounded"/>, the <see cref="SlopeY"/> height that keeps it on the ground's plane, as pieces
+    /// do; in the air the turn stays level.
+    /// </summary>
+    public static Vector3 PartTurn(
+        Vector3 p,
+        Vector2 centre,
+        float degrees,
+        Vector3 groundNormal,
+        bool grounded
+    )
+    {
+        var level = TurnAbout(new Vector2(p.X, p.Z), centre, degrees);
+        return new Vector3(level.X, grounded ? SlopeY(level, groundNormal) : 0f, level.Y);
+    }
+
     static Vector2 ClampMagnitude(Vector2 v, float max)
     {
         float length = v.Length();

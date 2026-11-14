@@ -535,9 +535,9 @@ internal sealed partial class SelfTestRunner
             StanceSampler.Close(w);
             StanceJudges.Judge(
                 "I9-slope@vr.307-ledge-lean",
-                w.LedgeRefusals == 0 && w.SweepRefusals == 0,
+                w.LedgeRefusals == 0 && w.SweepRefusals == 0 && w.TurnRefusals == 0,
                 F(
-                    $"four snaps on a {Vector3.Angle(slope.normal, Vector3.up):0} deg slope: {w.Pieces} pivot pieces, {w.LedgeRefusals} refused by the ledge guard, {w.SweepRefusals} by the sweep, the feet moved {w.FeetMost:0.000} m, {w.Pushes} pushes"
+                    $"four snaps on a {Vector3.Angle(slope.normal, Vector3.up):0} deg slope: {w.Pieces} pivot pieces, {w.LedgeRefusals} refused by the ledge guard, {w.SweepRefusals} by the sweep, {w.TurnRefusals} turns refused, the feet moved {w.FeetMost:0.000} m, {w.Pushes} pushes"
                 ),
                 "0 refused",
                 fails,
@@ -621,11 +621,14 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.309-stick-snap</c> (design 7.3): a 1.5 s stick walk with three 30 degree snaps, stop, hold 3 s; the head
-    /// held 0.12 m forward, a 1 s stick walk forward, stop; the head held 0.12 m right, the same walk; then facing a
-    /// wall, a 90 degree snap with the stick held into it for 2 s. <c>vr.309-no-push</c> after each stop; I18 (the
-    /// forward offset within 0.05 m 1 s after the stop, the sideways one unchanged within 0.02 m, the view never past
-    /// the body's travel); I3 3 s after the walk with snaps; <c>vr.309-wall</c>: the view's level travel within 0.01 m
-    /// of the body's. No step warning tick over the step. C25.
+    /// held for 0.12 m of debt forward (<see cref="HeadForDebt"/>), a 1 s stick walk forward, stop; the same to the
+    /// right; then facing a wall, a 90 degree snap with the stick held into it for 2 s. <c>vr.309-no-push</c> after
+    /// each stop; I18 (the forward offset within 0.05 m 1 s after the stop, the sideways one unchanged within 0.02 m,
+    /// the view never past the body's travel); I3 3 s after the walk with snaps; <c>vr.309-wall</c>: the view's level
+    /// travel within 0.01 m of the body's. No step warning tick over the step. C25. Each clause starts recentered with
+    /// home re-read where the head is: the stick share walks the body under the head, so moving the head back to the
+    /// old home left 0.118 m of debt that the next 0.12 m pushed past Start, and the wall clause began with 0.137 m the
+    /// share then took.
     /// </summary>
     IEnumerator StickSnapStep()
     {
@@ -643,6 +646,17 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
         bool hand = !VRInput.LeftHanded;
+        // The body under the head where it is now: the clause's walk moved it there, so that is the next home.
+        IEnumerator ReHome()
+        {
+            yield return RecenterHead(rig);
+            home = CaseHome(rig);
+            level = LevelNow();
+            forward = level * Vector3.forward;
+            right = level * Vector3.right;
+            hands = HandsNow();
+            ScriptHead(home, level);
+        }
 
         // A stick walk with three 30 degree snaps.
         Script(hand).Stick = new Vector2(0f, 1f);
@@ -675,12 +689,12 @@ internal sealed partial class SelfTestRunner
             still
         );
         StanceJudges.I3(c, "3 s after the stick walk with snaps", false, fails, notes);
+        yield return ReHome();
 
-        // The head held 0.12 m forward, then 0.12 m right, through a 1 s stick walk forward.
-        foreach (
-            var (name, held) in new[] { ("forward", forward * 0.12f), ("right", right * 0.12f) }
-        )
+        // The head held for 0.12 m of debt forward, then right, through a 1 s stick walk forward.
+        foreach (string side in new[] { "forward", "right" })
         {
+            var held = (side == "forward" ? forward : right) * HeadForDebt(0.12f);
             yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
             yield return Wait(1f);
             var w = StanceSampler.Open();
@@ -692,7 +706,7 @@ internal sealed partial class SelfTestRunner
             var after = StanceSampler.Open();
             yield return Wait(1f);
             StanceSampler.Close(w);
-            if (name == "forward")
+            if (side == "forward")
                 JudgeStickReturn(
                     debt0,
                     RigDriver.StanceDebt,
@@ -710,7 +724,7 @@ internal sealed partial class SelfTestRunner
                         && !(w.LeadMost > 0.002f)
                         && w.ViewTravel <= w.RootTravel + 0.01f,
                     F(
-                        $"head 0.12 m right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body's travel by at most {w.LeadMost:0.0000} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
+                        $"head held for 0.12 m of debt right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body's travel by at most {w.LeadMost:0.0000} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
                     ),
                     "0.02 m, 0.002 m lead",
                     fails,
@@ -723,14 +737,15 @@ internal sealed partial class SelfTestRunner
             StanceJudges.Judge(
                 "vr.309-no-push",
                 after.Pushes == 0,
-                F($"after the walk with the head 0.12 m {name}: {after.Pushes} pushes in 3 s"),
+                F(
+                    $"after the walk with the head held for 0.12 m of debt {side}: {after.Pushes} pushes in 3 s"
+                ),
                 "0 pushes",
                 fails,
                 notes,
                 after
             );
-            yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
-            yield return StanceSettle();
+            yield return ReHome();
         }
 
         // Facing a wall 0.3 m ahead of the torso's front: a 90 degree snap with the stick held into it.
@@ -865,7 +880,10 @@ internal sealed partial class SelfTestRunner
         var dk = Vector3.ClampMagnitude(d0, LocomotionInput.StanceStart);
         var expected = Quaternion.Euler(0f, 180f, 0f) * dk + (d0 - dk);
         int pieces0 = StanceCounters.Pieces;
-        int refused0 = StanceCounters.SweepRefusals + StanceCounters.LedgeRefusals;
+        int refused0 =
+            StanceCounters.SweepRefusals
+            + StanceCounters.LedgeRefusals
+            + StanceCounters.TurnRefusals;
         int drops0 = StanceCounters.PivotDrops;
         var far = StanceSampler.Open();
         rig.RotateYaw(180f);
@@ -887,7 +905,7 @@ internal sealed partial class SelfTestRunner
         );
         notes.Add(
             F(
-                $"vr.310-far-180: the head {before:0.000} m off the drawn root before the 180, {left:0.000} m after; {StanceCounters.Pieces - pieces0} pieces applied, {StanceCounters.SweepRefusals + StanceCounters.LedgeRefusals - refused0} refused, {StanceCounters.PivotDrops - drops0} ledger drops"
+                $"vr.310-far-180: the head {before:0.000} m off the drawn root before the 180, {left:0.000} m after; {StanceCounters.Pieces - pieces0} pieces applied, {StanceCounters.SweepRefusals + StanceCounters.LedgeRefusals + StanceCounters.TurnRefusals - refused0} refused, {StanceCounters.PivotDrops - drops0} ledger drops"
             )
         );
         StanceJudges.Judge(
@@ -1265,7 +1283,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <c>vr.317-step-warning</c> (design 7.3): the step warning, read from <c>CueCapture</c> through I19, three times:
     /// as set, with <c>Interaction.Haptics</c> off, and with <c>Input.DominantHand</c> flipped (restored after). Until
-    /// the warning exists every tick clause records zero ticks.
+    /// the warning exists every tick clause records zero ticks. Runs 2 and 3 warp back to the first run's feet: each
+    /// run's stick walk carries the body about 2.5 m forward, and three of them put the last run on rough ground (the
+    /// hip bouncing 0.07 m).
     /// </summary>
     IEnumerator StepWarningStep()
     {
@@ -1273,6 +1293,8 @@ internal sealed partial class SelfTestRunner
         yield return StanceSetup(x => c = x);
         if (c == null)
             yield break;
+        // The ground under the body, as WarpStand takes it.
+        var feet0 = Feet(c);
         var fails = new List<string>();
         var notes = new List<string>();
         yield return WarnRun("as set", fails, notes);
@@ -1281,6 +1303,9 @@ internal sealed partial class SelfTestRunner
             notes.Add("no Interaction.Haptics setting");
         else
         {
+            yield return WarpStand(c, feet0);
+            // Past the pivot gate (1 s) and the hold's cooldown (1 s) after the warp.
+            yield return Wait(2.2f);
             yield return WarnRun("haptics off", fails, notes);
             haptics();
         }
@@ -1290,6 +1315,8 @@ internal sealed partial class SelfTestRunner
             notes.Add("no Input.DominantHand setting");
         else
         {
+            yield return WarpStand(c, feet0);
+            yield return Wait(2.2f);
             yield return WarnRun(other.ToLowerInvariant() + "-handed", fails, notes);
             hand();
         }
@@ -1302,11 +1329,14 @@ internal sealed partial class SelfTestRunner
     /// the off hand only, rising); back to 0.05 m (silent within 0.05 s of dropping under 0.08 m); held at about 0.10 m
     /// of debt (<see cref="HeadForDebt"/>) with 0.01 m of noise for 5 s (toggled at most once); eased to 0.25 m and held
     /// until the push (ticks while held, silent within 0.05 s of the push); a glance from 0.08 m of debt and a 1 s stick
-    /// walk from 0.13 m (no tick).
+    /// walk from 0.13 m (no tick). Starts recentered with home where the head is: the last run's stick walk took the
+    /// body under its 0.13 m head, so the old home sat 0.105-0.13 m behind the body and the 0.25 m clause never
+    /// pushed.
     /// </summary>
     IEnumerator WarnRun(string run, List<string> fails, List<string> notes)
     {
         var rig = VRRig.Instance;
+        yield return RecenterHead(rig);
         var home = CaseHome(rig);
         var level = LevelNow();
         var forward = level * Vector3.forward;
@@ -1472,7 +1502,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(1f);
         StanceSampler.Close(walk);
         StanceJudges.NoTick(run + ": a 1 s stick walk from 0.13 m", walk, fails, notes);
-        yield return MoveHead(home, level, hands, forward * 0.13f, Vector3.zero, 0.6f);
-        yield return StanceSettle();
+        // The walk took the body under the head; the next run re-homes there.
+        yield return WaitFor(() => StanceQuiet, StanceWaitMax);
     }
 }

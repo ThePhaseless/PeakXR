@@ -71,8 +71,9 @@ internal sealed class RigDriver : MonoBehaviour
     /// elsewhere.</summary>
     internal static Vector3 LeanOffset;
 
-    /// <summary>The head's height over the body's unbent eyes (world m) less follow lag and the crouch lift: the sent
-    /// head's height over the step's eye (a duck bends the lean down). Zero while the view is elsewhere.</summary>
+    /// <summary>The head's neck height over the neck of a level head at the body's unbent eyes (world m,
+    /// <see cref="HeadNeck.Rise"/>) less follow lag and the crouch lift: the sent head's height over the step's eye (a
+    /// duck bends the lean down, a look-down on the neck does not). Zero while the view is elsewhere.</summary>
     internal static float LeanRise;
 
     /// <summary>The player's neck's level speed in the room (m/s, real): past <see cref="BodyStance.HeadWalkSpeed"/> the
@@ -269,6 +270,11 @@ internal sealed class RigDriver : MonoBehaviour
     private Vector3 lastRawGoal;
     private Vector3 lastGoal;
     private bool haveLastGoal;
+
+    /// <summary>The goal's vertical speed (m/s) averaged over about <see cref="GoalRiseSeconds"/>, so the vertical
+    /// follow keeps up with a slope while a stride bob (about 2 Hz) averages out (I1 rate clause, vr.396).</summary>
+    private float goalRise;
+    private const float GoalRiseSeconds = 1f;
     private bool wasLoading;
 
     private readonly TrackedDevices devices = new();
@@ -1263,7 +1269,7 @@ internal sealed class RigDriver : MonoBehaviour
             snap = true;
         bool warpPlace = warpRequested && shownKind == ViewKind.FirstPerson;
         cutRequested = warpRequested = false;
-        UpdateRootLatch(c, dt);
+        warpPlace |= UpdateRootLatch(c, dt);
         // Read before TryGoal, which snaps a still shot every frame: only a real placement re-places a detached view.
         bool placed = snap;
         if (!TryGoal(c, yaw, out var goal, out float rate, out float maxLag))
@@ -1276,8 +1282,19 @@ internal sealed class RigDriver : MonoBehaviour
         // starting or stopping moves only the pulled goal, which is not a jump.
         if (shownKind != ViewKind.ThirdPerson)
             rawGoal = goal;
-        if (haveLastGoal && (rawGoal - lastRawGoal).sqrMagnitude > JumpDistance * JumpDistance)
+        bool jumped =
+            haveLastGoal && (rawGoal - lastRawGoal).sqrMagnitude > JumpDistance * JumpDistance;
+        if (jumped)
             eyeGuard.Arm();
+        // A placement or a jump is no slope: the average starts again from 0.
+        if (!haveLastGoal || snap || warpPlace || jumped)
+            goalRise = 0f;
+        else if (dt > 0f)
+            goalRise = Mathf.Lerp(
+                goalRise,
+                (goal.y - lastGoal.y) / dt,
+                ExpSmooth.Factor(1f / GoalRiseSeconds, dt)
+            );
         lastGoal = goal;
         lastRawGoal = rawGoal;
         haveLastGoal = true;
@@ -1292,7 +1309,9 @@ internal sealed class RigDriver : MonoBehaviour
             rate,
             shownKind == ViewKind.FirstPerson && c.data.isGrounded && !c.data.isClimbingAnything,
             feetMoving,
-            sinceWalk
+            sinceWalk,
+            goalRise,
+            Mathf.Max(maxLag, 0f)
         );
         // The standing body's idle sway stays out of the view (ViewHold); goal keeps the body's own point, so the held
         // offset is lag like the follow's, and neither the debt nor the lean reads it as head motion (H = V - lag).
@@ -1492,12 +1511,14 @@ internal sealed class RigDriver : MonoBehaviour
     /// The root latch (D§2.3.4), first on the follow chain: on the frame the root switches, the goal's level jump goes into
     /// a rigid shift and its vertical jump into k, so the view does not move; the switch logs both. A first-person
     /// placement starts a fresh latch, so a body placed down rides the torso at once and one placed standing the mass
-    /// centre, as the old blend snapped there; the placement's own clear (<see cref="OnPlaced"/>) drops k.
+    /// centre, as the old blend snapped there; the placement's own clear (<see cref="OnPlaced"/>) drops k. A switch while
+    /// the body warps, or with a level jump over <see cref="JumpDistance"/>, is the warp's jump: it returns true, and the
+    /// caller places the view on the body instead.
     /// </summary>
-    private void UpdateRootLatch(Character c, float dt)
+    private bool UpdateRootLatch(Character c, float dt)
     {
         if (c == null)
-            return;
+            return false;
         bool firstPerson = shownKind == ViewKind.FirstPerson;
         // A placement is rare (a recenter, a takeover's fade, a new character); a still shot's per-frame snap is not first person.
         if (snap && firstPerson)
@@ -1508,21 +1529,34 @@ internal sealed class RigDriver : MonoBehaviour
             || snap
             || !firstPerson
         )
-            return;
+            return false;
         var from = FirstPersonGoal(c, wasTorso);
         var jump = FirstPersonGoal(c, rootLatch.OnTorso) - from;
-        RootSwitchFrame = Time.frameCount;
-        RootSwitchFrom = from;
-        RigidShift(jump);
         // The ledger reads the root's travel, which the switch just jumped: what it still owed counts as drawn.
         ledger.Settle();
         haveLedgerGoal = false;
+        float level = new Vector2(jump.x, jump.z).magnitude;
+        // TryCheckpoint drops control and warps in one frame (Character.cs:661-663), and while warping VirtualCenter is
+        // the target (Character.cs:258-270): holding that jump back read the head 2 m off the body and warned far (#180).
+        if (c.warping || level > JumpDistance)
+        {
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"{Tag} root latch to the {(rootLatch.OnTorso ? "torso" : "mass centre")} with a warp: level {level:0.000} m, the view placed on the body"
+                )
+            );
+            return true;
+        }
+        RootSwitchFrame = Time.frameCount;
+        RootSwitchFrom = from;
+        RigidShift(jump);
         rootLatch.Latch(-jump.y);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} root latch to the {(rootLatch.OnTorso ? "torso" : "mass centre")}: level {new Vector2(jump.x, jump.z).magnitude:0.000} m shifted, {-jump.y:0.000} m latched, k {rootLatch.K:0.000} m"
+                $"{Tag} root latch to the {(rootLatch.OnTorso ? "torso" : "mass centre")}: level {level:0.000} m shifted, {-jump.y:0.000} m latched, k {rootLatch.K:0.000} m"
             )
         );
+        return false;
     }
 
     /// <summary><see cref="Upright"/> as the root latch reads it: the glider's airborne term waits out
@@ -1899,7 +1933,11 @@ internal sealed class RigDriver : MonoBehaviour
         LeanOffset = BodyStance
             .LeanOffset(d0.N(), skip.N(), (rest + pivotRefusing).N(), leanLimit, walkFade)
             .U();
-        LeanRise = (view - lag - eye).y - rig.CrouchLift;
+        // Read at the neck (D§2.3.11): a pitch about the neck lowers the eyes, not the body. Reading the eyes stooped the
+        // body 0.10 m at a -45 degree look-down, and the slip landed in the debt (vr.273).
+        LeanRise =
+            HeadNeck.Rise((view - lag).N(), headRot, HeadNeck.Offset, rig.Scale, eye.y)
+            - rig.CrouchLift;
     }
 
     /// <summary>
@@ -2439,7 +2477,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>The held item's body when it is welded to a hand (CharacterItems.cs:647-650, or avatar.local's
     /// one-hand weld), so it moves as part of the body; otherwise null.</summary>
-    private static Rigidbody WeldedItem(Character c)
+    internal static Rigidbody WeldedItem(Character c)
     {
         var item = c.data.currentItem;
         var itemBody = item != null ? item.rig : null;

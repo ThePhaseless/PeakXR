@@ -846,7 +846,8 @@ public sealed class StanceNotice
 /// <summary>
 /// Which of a free body's level travel PeakXR itself caused, so the view keeps it out (the room anchor takes it): the
 /// stance walk, its coast until the body is nearly still (at most <see cref="MaxCoastSeconds"/>, and never through an
-/// outside force), and the body's shift under the head's own turn or look down, with the creep a large one leaves.
+/// outside force), and the body's shift under the head's own turn or look down, or under PeakXR's lean while it moves,
+/// with the creep a large one leaves.
 /// Outside forces (wind, a push, a knockback, a slide, a moving ground) are never kept out: they move body and view
 /// as in vanilla, so the walk never walks them back and the player is never immune to them. An impulse or a shove ends
 /// every window; under a steady force the windows stay open and only the own share is kept (<see cref="OwnShare"/>).
@@ -926,6 +927,9 @@ public sealed class OwnMotion
     /// its turn counts as a look of its own, and the hands a turning head brings along pull the body before that.</param>
     /// <param name="gaveUp"><see cref="BodyHold.GaveUp"/>: something real pushed the held body past its
     /// <see cref="BodyHold.MaxOffset"/>, so this travel is an outside force's.</param>
+    /// <param name="leaning">The view hold is carrying a lean in motion: a moving look that reached
+    /// <see cref="SettleTurnDegrees"/>, since the body's slip under PeakXR's bend is PeakXR's travel (I1 vr.45 "other by
+    /// view hold: lean").</param>
     /// <returns>This update's body travel is PeakXR's own.</returns>
     public bool Update(
         bool walking,
@@ -935,7 +939,8 @@ public sealed class OwnMotion
         float dt,
         bool held = false,
         float? heading = null,
-        bool gaveUp = false
+        bool gaveUp = false,
+        bool leaning = false
     )
     {
         outside |= gaveUp;
@@ -960,7 +965,7 @@ public sealed class OwnMotion
                 : yaw;
             float moved = new Vector2(yaw, look.Y - _look.Y).Length();
             float bodyTurned = MathF.Abs(BodySlotLayout.DeltaAngle(_facing, facing));
-            if (MathF.Max(moved, bodyTurned) / dt > LookRate)
+            if (leaning || MathF.Max(moved, bodyTurned) / dt > LookRate)
             {
                 if (_poseFor <= 0f)
                 {
@@ -969,7 +974,7 @@ public sealed class OwnMotion
                 }
                 _poseFor = PoseSeconds;
                 _turned = MathF.Max(
-                    _turned,
+                    MathF.Max(_turned, leaning ? SettleTurnDegrees : 0f),
                     MathF.Max(
                         new Vector2(
                             BodySlotLayout.DeltaAngle(_turnFrom.X, look.X),
