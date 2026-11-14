@@ -2369,17 +2369,41 @@ internal sealed partial class SelfTestRunner
             Fail("TryCheckpoint did not use the flag");
             yield break;
         }
-        yield return Until(() => WorldHolds.Notices > before, 3f, "no notice after the checkpoint");
+        float checkpointAt = Now;
+        static bool FirstPerson() => Rig.RigDriver.ViewOnBody && !Rig.RigDriver.ViewDetached;
+        bool chased = !FirstPerson();
+        yield return Until(
+            () =>
+            {
+                chased |= !FirstPerson();
+                return WorldHolds.Notices > before;
+            },
+            3f,
+            "no notice after the checkpoint"
+        );
         if (!stepOk)
             yield break;
         yield return ExpectFeel(VRInput.OffHandLeft, CueFeel.Contact, mark, within: 0f);
         var sound = CueLog.Capture.LastSound(CueSound.Notice);
         if (stepOk && (sound.At < mark || Vector3.Distance(sound.Position.U(), at) > 0.5f))
             Fail("no notice note at the flag");
-        else if (stepOk)
-            stepNote = F(
+        if (!stepOk)
+            yield break;
+        // TryCheckpoint drops ragdoll control to 0 (Character.cs:661), so Camera.DetachOnRagdoll shows the chase
+        // view for a while: wait for first person so the end eye shot shows the head view (#180).
+        chased |= !FirstPerson();
+        yield return WaitFor(FirstPerson, 5f - (Now - checkpointAt));
+        string viewNote =
+            !FirstPerson() ? "; still in the chase view 5 s after TryCheckpoint"
+            : chased
+                ? F(
+                    $"; ragdoll chase view for {Now - checkpointAt:0.0} s after TryCheckpoint (control 0, Character.cs:661; Camera.DetachOnRagdoll)"
+                )
+            : "; no chase view after TryCheckpoint";
+        stepNote =
+            F(
                 $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; {cueNote}; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:597) is not staged"
-            );
+            ) + viewNote;
     }
 
     // ---------------------------------------------------------------- end of run

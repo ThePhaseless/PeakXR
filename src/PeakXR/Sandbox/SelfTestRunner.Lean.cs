@@ -189,6 +189,10 @@ internal sealed partial class SelfTestRunner
         yield return Witness("C4-lean-right");
         yield return Track(c, Vector3.zero, 0.6f, 0f);
         yield return StanceSettle();
+        // The unjudged lean right re-armed a rested-short leftover and the head's return left 0.102 m in
+        // the stretch, so the warning was still on at vr.45b's start (run 2026-11-14-rig-last). The walk
+        // now rests again there; the recentre still hands vr.45b a body under the head (the user's choice).
+        yield return RecenterHead(rig);
 
         RigDriver.TraceLeanUntil = 0f;
         if (leanContacts.Count > 0)

@@ -428,8 +428,10 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.302-glance-still</c> (design 7.3): the scripted head looks 70 degrees aside on its neck and back within a
     /// second, four times, then holds 3 s: I5 with the mass centre within 0.03 m over it all, I16's glance clause per
     /// glance, the head bone turned at least 50 degrees on the body at a peak (<c>vr.302-head-bone</c>); a rest for
-    /// I4. Then the same from a 0.09 m held offset, just inside the band (<c>vr.302-inside-band</c>). No step warning
-    /// tick in either part. C10, C11.
+    /// I4. Then the same from about 0.08 m of held debt (<see cref="HeadForDebt"/>), just before the warning's stretch:
+    /// its start of 0.10 m less I16's 0.02 m (<c>vr.302-inside-band</c>). Then the same from the design's raw 0.09 m
+    /// head offset, at the stretch's edge, the glance rule's check (<c>vr.302-stretch-edge</c>). No step warning tick
+    /// in any part. C10, C11.
     /// </summary>
     IEnumerator GlanceStillStep()
     {
@@ -468,16 +470,30 @@ internal sealed partial class SelfTestRunner
         yield return StanceRest(7f);
 
         StanceJudges.Part = "vr.302-inside-band";
-        var held = forward * 0.09f;
+        var held = forward * HeadForDebt(0.08f);
         yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
         yield return Wait(1f);
         var off = StanceSampler.Open();
         yield return Glances(c, home + held, level, forward, fails, notes, _ => { });
         yield return Wait(3f);
         StanceSampler.Close(off);
-        StanceJudges.I5("four glances from 0.09 m", off, fails, notes, 0.03f);
-        StanceJudges.NoTick("four glances from 0.09 m", off, fails, notes);
-        yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
+        StanceJudges.I5("four glances from about 0.08 m of debt", off, fails, notes, 0.03f);
+        StanceJudges.NoTick("four glances from about 0.08 m of debt", off, fails, notes);
+
+        // The raw 0.09 m head reads about 0.095 m of debt, so ToStep sits about 0.055 m held still. A scripted
+        // glance's 0.011 m neck error takes it inside StepWarn.Stretch, so this part ticks unless the warning starts
+        // late in a glance (StepWarn.GlanceMargin). Run 2026-11-14-rig-last: 21 ticks.
+        StanceJudges.Part = "vr.302-stretch-edge";
+        var edge = forward * 0.09f;
+        yield return MoveHead(home, level, hands, held, edge, 0.6f);
+        yield return Wait(1f);
+        var atEdge = StanceSampler.Open();
+        yield return Glances(c, home + edge, level, forward, fails, notes, _ => { });
+        yield return Wait(3f);
+        StanceSampler.Close(atEdge);
+        StanceJudges.I5("four glances at the stretch's edge", atEdge, fails, notes, 0.03f);
+        StanceJudges.NoTick("four glances at the stretch's edge", atEdge, fails, notes);
+        yield return MoveHead(home, level, hands, edge, Vector3.zero, 0.6f);
         StanceJudges.Part = null;
         yield return StanceSettle();
 

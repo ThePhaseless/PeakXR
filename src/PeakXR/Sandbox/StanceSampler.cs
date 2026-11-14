@@ -164,6 +164,14 @@ internal static class StanceSampler
     // The last frame a shove moved the body (Time.time, LocomotionInput.ShoveNow), for OnlyPeakXR's 3 s.
     static float shoveAt = float.NegativeInfinity;
 
+    // The last warp seen (Character.timeLastWarped) and whether its landing still slides, for OnlyPeakXR.
+    static float warpSeenAt = float.NaN;
+    static bool warpLanding;
+
+    // A warp's landing ends by this long after it, or once the body moves slower than WarpLandSpeed (m/s).
+    const float WarpLandSeconds = 3f;
+    const float WarpLandSpeed = 0.02f;
+
     // The dominance the last frame's ticks were attributed by, so a tick on the frame it flips keeps the old hand.
     static bool lastDomLeft;
 
@@ -316,6 +324,8 @@ internal static class StanceSampler
         Seconds = StepMost = StepSum = TickPeak = SwitchMost = 0f;
         SwitchFrames = switchLines = 0;
         climbedAt = mantledAt = shoveAt = float.NegativeInfinity;
+        warpSeenAt = float.NaN;
+        warpLanding = false;
         lastDomLeft = VRInput.LeftHanded;
         Array.Clear(causeSums, 0, causeSums.Length);
         RigTurn = HeadingRate = 0f;
@@ -417,7 +427,10 @@ internal static class StanceSampler
     /// (a shove is design I1's "outside force" too, run 2026-11-14-rig-fix3 vr.148: 0.079 m "hold off"), grounded
     /// within 0.25 s, upright, and no takeover, climb, carry or warp. A warp is the game's move and the settle after it
     /// (<see cref="LocomotionInput.WarpSettleSeconds"/>), whose re-placements put the view on the settling body (D§2.2,
-    /// run 2026-11-14 vr.305: 0.0119 m frames at debt 0). I1 judges only these frames.
+    /// run 2026-11-14 vr.305: 0.0119 m frames at debt 0). A warp is one of the game's own moves, its landing slide
+    /// included (design-final.md:50): the latch ends on the first frame after that settle the body moves slower than
+    /// 0.02 m/s, or 3 s after the warp (run 2026-11-14-rig-last vr.310 f22078, vr.395 f30550). I1 judges only these
+    /// frames.
     /// The 0.25 s grace counts only from 0.25 s after the last climb or hang: both reset <c>sinceGrounded</c> every step
     /// (decomp <c>CharacterClimbing.cs:274</c>, <c>:227</c>), so the fall or carry right after read as grounded (run
     /// 2026-11-14-rig-u17 vr.46 f29887-f29893, vr.54 f30388-f30395). No game timer covers the time after a hang
@@ -440,7 +453,8 @@ internal static class StanceSampler
         && !c.data.isRopeClimbing
         && !c.data.isCarried
         && !c.warping
-        && Time.time - c.timeLastWarped >= LocomotionInput.WarpSettleSeconds;
+        && Time.time - c.timeLastWarped >= LocomotionInput.WarpSettleSeconds
+        && !warpLanding;
 
     /// <summary>The rest gate: <see cref="OnlyPeakXR"/>, grounded this frame and not on a rope.</summary>
     internal static bool RestGate(Character c) => OnlyPeakXR(c) && c.data.isGrounded;
@@ -557,6 +571,22 @@ internal static class StanceSampler
             mantledAt = Time.time;
         if (LocomotionInput.ShoveNow)
             shoveAt = Time.time;
+        if (c.timeLastWarped != warpSeenAt)
+        {
+            warpSeenAt = c.timeLastWarped;
+            warpLanding = true;
+        }
+        float sinceWarp = Time.time - c.timeLastWarped;
+        var v = RigDriver.ViewVelocity(c);
+        if (
+            warpLanding
+            && (
+                sinceWarp >= WarpLandSeconds
+                || sinceWarp >= LocomotionInput.WarpSettleSeconds
+                    && new Vector2(v.x, v.z).magnitude < WarpLandSpeed
+            )
+        )
+            warpLanding = false;
         driver = Avatar.AvatarPoseDriver.Of(c);
         BodyHeldNow = driver != null && driver.BodyHeld;
         float heading = RigDriver.BodyHeading(c, 0f);
@@ -682,7 +712,8 @@ internal static class StanceSampler
             otherBy[holdWhy] = sum + level;
         }
         JudgedFrames++;
-        if (step.Frame == Time.frameCount)
+        // The follow runs at its full rate in the air, and a fall is the game's move (run 2026-11-14-rig-last vr.307 f18573).
+        if (step.Frame == Time.frameCount && c.data.isGrounded)
             JudgeHeightRate(a.y, step);
         // The running sum stays a note: the ground under the stand (the higher foot's), from frame to frame.
         if (!float.IsNaN(StandGround) && !float.IsNaN(lastStandGround))

@@ -95,6 +95,10 @@ internal sealed class RigDriver : MonoBehaviour
     /// walk's references by the rig's turn between two measurements (<see cref="StanceWalk.Turn"/>).</summary>
     internal static float StanceDebtYaw = float.NaN;
 
+    /// <summary><see cref="AvatarPatches.Pivot.PlaceRefused"/> as this frame's stance read it, so player.locomotion books
+    /// a refusal on the frame the debt first shows it.</summary>
+    internal static System.Numerics.Vector2 StancePlaceRefused;
+
     /// <summary>The view hold's gate reason this frame (<see cref="ViewHoldGate.Why"/>; null when it holds, "view" off
     /// first person): the self-test splits I1's view motion by it.</summary>
     internal static string ViewHoldWhy;
@@ -275,6 +279,11 @@ internal sealed class RigDriver : MonoBehaviour
     /// follow keeps up with a slope while a stride bob (about 2 Hz) averages out (I1 rate clause, vr.396).</summary>
     private float goalRise;
     private const float GoalRiseSeconds = 1f;
+
+    /// <summary>The goal's vertical speed averaged over <see cref="PivotRiseSeconds"/>, which the follow reads on pivot
+    /// steps and near the lag clamp (<see cref="RigMath.PivotGoalRise"/>).</summary>
+    private float goalRiseFast;
+    private const float PivotRiseSeconds = 0.1f;
     private bool wasLoading;
 
     private readonly TrackedDevices devices = new();
@@ -570,6 +579,7 @@ internal sealed class RigDriver : MonoBehaviour
         NeckRoomSpeed = 0f;
         StanceDebt = HeadOffBody = Vector3.zero;
         StanceDebtYaw = float.NaN;
+        StancePlaceRefused = AvatarPatches.Pivot.PlaceRefused;
         HeadOffBodyDebt = 0f;
         ArtificialViewStep = Vector3.zero;
         BodyFromView = Vector3.zero;
@@ -1288,13 +1298,20 @@ internal sealed class RigDriver : MonoBehaviour
             eyeGuard.Arm();
         // A placement or a jump is no slope: the average starts again from 0.
         if (!haveLastGoal || snap || warpPlace || jumped)
-            goalRise = 0f;
+            goalRise = goalRiseFast = 0f;
         else if (dt > 0f)
+        {
             goalRise = Mathf.Lerp(
                 goalRise,
                 (goal.y - lastGoal.y) / dt,
                 ExpSmooth.Factor(1f / GoalRiseSeconds, dt)
             );
+            goalRiseFast = Mathf.Lerp(
+                goalRiseFast,
+                (goal.y - lastGoal.y) / dt,
+                ExpSmooth.Factor(1f / PivotRiseSeconds, dt)
+            );
+        }
         lastGoal = goal;
         lastRawGoal = rawGoal;
         haveLastGoal = true;
@@ -1310,7 +1327,14 @@ internal sealed class RigDriver : MonoBehaviour
             shownKind == ViewKind.FirstPerson && c.data.isGrounded && !c.data.isClimbingAnything,
             feetMoving,
             sinceWalk,
-            goalRise,
+            // The fast average on pivot steps and near the clamp (RigMath.PivotGoalRise).
+            RigMath.PivotGoalRise(
+                goalRise,
+                goalRiseFast,
+                Time.time - AvatarPatches.BodyFacing.LastPieceAt,
+                LastViewStep.Frame == Time.frameCount - 1 ? LastViewStep.LagOut.y : float.NaN,
+                Mathf.Max(maxLag, 0f)
+            ),
             Mathf.Max(maxLag, 0f)
         );
         // The standing body's idle sway stays out of the view (ViewHold); goal keeps the body's own point, so the held
@@ -1895,6 +1919,7 @@ internal sealed class RigDriver : MonoBehaviour
         HeadOffBody = stands ? d0 : Vector3.zero;
         StanceDebt = HeadOffBody - bodyForward * back;
         StanceDebtYaw = yaw;
+        StancePlaceRefused = AvatarPatches.Pivot.PlaceRefused;
         shareDebt = StanceDebt;
         // The lean never bends for the step back (D§2.1 skip); a glance or a turned head on the neck owes no debt, so it
         // bends nothing either (the head bone turns on its own neck).

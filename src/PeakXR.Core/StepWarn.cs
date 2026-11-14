@@ -13,9 +13,14 @@ public sealed class StepWarn
     /// head's noise and the neck model's glance error.</summary>
     public const float Stretch = 0.05f;
 
-    /// <summary>Seconds the distance must stay inside the stretch before the first tick, so a glance's error never
-    /// starts it.</summary>
+    /// <summary>Seconds the distance must stay inside the stretch before the first tick, so a quick glance's error
+    /// never starts it. Alone it let a glance held longer than this start the warning (vr.302, design 2.3 item 15), so
+    /// a glance also moves the start in by <see cref="GlanceMargin"/>.</summary>
     public const float Dwell = 0.2f;
+
+    /// <summary>How much later the warning starts while the head is turned on its neck (m): I16's allowance for a real
+    /// head's glance error after H1, so the warning then starts only in the last <c>Stretch - GlanceMargin</c>.</summary>
+    public const float GlanceMargin = 0.03f;
 
     /// <summary>How far past the stretch's start the distance must drop back before it stops (m), so a head wavering
     /// at the start does not flicker.</summary>
@@ -71,15 +76,26 @@ public sealed class StepWarn
     /// One frame at <paramref name="now"/> with the walk <paramref name="toStep"/> metres from its next step (zero or
     /// less while it waits out its delay). <paramref name="suppressed"/> covers the stick moved within
     /// <see cref="StickQuiet"/>, the neck faster than <see cref="NeckWalkSpeed"/>, the walk blocked, suppressed or
-    /// waiting out tracking loss, room-scale walking off and the setting off. True on the frame a tick goes out, with
-    /// its <paramref name="amplitude"/>.
+    /// waiting out tracking loss, room-scale walking off and the setting off. While <paramref name="glancing"/> (the
+    /// head turned on its neck) the warning starts only within the last <c>Stretch - GlanceMargin</c>: the dwell alone
+    /// let a glance held longer than it start the warning (vr.302, design 2.3 item 15), so a glance's error cannot
+    /// start it, and a real lean still warns before its step. A warning already on stops by the usual rule. True on
+    /// the frame a tick goes out, with its <paramref name="amplitude"/>.
     /// </summary>
-    public bool Update(float now, float toStep, bool suppressed, bool pushing, out float amplitude)
+    public bool Update(
+        float now,
+        float toStep,
+        bool suppressed,
+        bool pushing,
+        out float amplitude,
+        bool glancing = false
+    )
     {
         amplitude = 0f;
         bool quiet = suppressed || pushing;
+        float startAt = glancing ? Stretch - GlanceMargin : Stretch;
         // A NaN distance reads as outside the stretch.
-        if (quiet || !(toStep <= Stretch))
+        if (quiet || !(toStep <= startAt))
             inSince = float.NaN;
         else if (float.IsNaN(inSince))
             inSince = now;

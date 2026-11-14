@@ -15,13 +15,15 @@ public class StepWarnTests
     readonly record struct Tick(float At, float Amplitude);
 
     /// <summary>Runs <paramref name="warn"/> at <paramref name="fps"/> from frame <paramref name="from"/> for
-    /// <paramref name="seconds"/>, with the inputs <paramref name="at"/> gives for each time; returns the ticks.</summary>
+    /// <paramref name="seconds"/>, with the inputs <paramref name="at"/> gives for each time (and whether the head
+    /// glances, from <paramref name="glancing"/>, else never); returns the ticks.</summary>
     static List<Tick> Drive(
         StepWarn warn,
         float fps,
         float seconds,
         Func<float, (float toStep, bool suppressed, bool pushing)> at,
-        int from = 0
+        int from = 0,
+        Func<float, bool> glancing = null
     )
     {
         var ticks = new List<Tick>();
@@ -30,7 +32,8 @@ public class StepWarnTests
         {
             float now = i / fps;
             var (toStep, suppressed, pushing) = at(now);
-            if (warn.Update(now, toStep, suppressed, pushing, out float amplitude))
+            bool glance = glancing?.Invoke(now) ?? false;
+            if (warn.Update(now, toStep, suppressed, pushing, out float amplitude, glance))
                 ticks.Add(new Tick(now, amplitude));
         }
         return ticks;
@@ -245,6 +248,85 @@ public class StepWarnTests
             Assert.Empty(ticks);
             Assert.Equal(0, warn.On);
         }
+    }
+
+    /// <summary>Holds <paramref name="toStep"/> for <paramref name="seconds"/> with the head glancing or not.</summary>
+    static List<Tick> HoldAt(
+        StepWarn warn,
+        float fps,
+        float seconds,
+        float toStep,
+        bool glancing,
+        int from = 0
+    ) => Drive(warn, fps, seconds, _ => (toStep, false, false), from, _ => glancing);
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void Glancing_InTheStretchBeforeItsLastPart_NeverTicks(float fps)
+    {
+        // vr.302: a glance's neck error held past the dwell took a still head 0.01 m into the stretch. While the head
+        // is turned on its neck the warning starts only in the last Stretch - GlanceMargin.
+        var warn = new StepWarn();
+        Assert.Empty(HoldAt(warn, fps, 1f, 0.04f, glancing: true));
+        Assert.False(warn.Active);
+        Assert.Equal(0, warn.On);
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void Glancing_InTheLastPart_TicksAfterTheDwell(float fps)
+    {
+        // A real lean with the head turned still warns before its step.
+        Assert.True(0.015f <= StepWarn.Stretch - StepWarn.GlanceMargin);
+        var ticks = HoldAt(new StepWarn(), fps, 1f, 0.015f, glancing: true);
+        Assert.NotEmpty(ticks);
+        Assert.InRange(ticks[0].At, StepWarn.Dwell - 1e-4f, StepWarn.Dwell + 1f / fps + 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void AGlanceThatEnds_InTheStretch_TicksADwellAfter(float fps)
+    {
+        var warn = new StepWarn();
+        Assert.Empty(HoldAt(warn, fps, 1f, 0.04f, glancing: true));
+        int from = (int)fps;
+        var ticks = HoldAt(warn, fps, 1f, 0.04f, glancing: false, from);
+        Assert.NotEmpty(ticks);
+        float switchAt = from / fps;
+        Assert.InRange(
+            ticks[0].At - switchAt,
+            StepWarn.Dwell - 1e-4f,
+            StepWarn.Dwell + 1f / fps + 1e-4f
+        );
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void AGlanceOnceTicking_KeepsTheSamePace(float fps)
+    {
+        // The glance moves only the start: a warning already on stops by the usual rule, so it ticks as before.
+        var glanced = new StepWarn();
+        var straight = new StepWarn();
+        Assert.NotEmpty(HoldAt(glanced, fps, 1f, 0.04f, glancing: false));
+        Assert.NotEmpty(HoldAt(straight, fps, 1f, 0.04f, glancing: false));
+        int from = (int)fps;
+        var ticks = HoldAt(glanced, fps, 2f, 0.04f, glancing: true, from);
+        Assert.NotEmpty(ticks);
+        Assert.Equal(HoldAt(straight, fps, 2f, 0.04f, glancing: false, from), ticks);
+        Assert.True(glanced.Active);
+        Assert.Equal(0, glanced.Off);
     }
 
     [Theory]

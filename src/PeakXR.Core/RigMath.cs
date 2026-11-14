@@ -300,6 +300,28 @@ namespace PeakXR.Core
         /// which then dragged the view (I1 rate clause, vr.396).</summary>
         public const float SlopeLagShare = 0.5f;
 
+        /// <summary>The goal rise <see cref="ViewVerticalRate"/> reads. The 1 s average <paramref name="slow"/> keeps a
+        /// stride's bob out; the 0.1 s average <paramref name="fast"/> takes over, when it is larger, within
+        /// <see cref="PieceSeconds"/> of a pivot piece or while last frame's vertical lag is past
+        /// <see cref="SlopeLagShare"/> of the clamp: a snap's pieces or a stride down a bump move the goal 0.1-0.14 m in a
+        /// few frames (run 2026-11-14-rig-last vr.273 f9153, vr.300 f10614-16, vr.396 f32026).</summary>
+        /// <param name="sincePiece">Seconds since the last pivot piece.</param>
+        /// <param name="lastLagY">Last frame's vertical lag (m); NaN when unknown, which fails the lag test.</param>
+        /// <param name="maxLag">The follow's lag clamp (m).</param>
+        public static float PivotGoalRise(
+            float slow,
+            float fast,
+            float sincePiece,
+            float lastLagY,
+            float maxLag
+        )
+        {
+            bool quick =
+                MovesTheFeet(false, sincePiece)
+                || maxLag > 0f && MathF.Abs(lastLagY) > SlopeLagShare * maxLag;
+            return quick && MathF.Abs(fast) > MathF.Abs(slow) ? fast : slow;
+        }
+
         /// <summary>The eye anchor's vertical follow rate for the view's own <paramref name="rate"/>.</summary>
         /// <param name="feetMoving"><see cref="MovesTheFeet"/> this frame.</param>
         /// <param name="sinceWalk">Seconds since PeakXR last moved the feet.</param>

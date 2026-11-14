@@ -1193,8 +1193,8 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.312-glance-from-rest</c> (design 7.3): (a) the head forward to about 0.08 m of debt
     /// (<see cref="HeadForDebt"/>) and held, a 70 degree glance out and back 0.5 s in, hold 3 s: no push and the mass
     /// centre within 0.02 m, then I3 at rest; (b) the head 0.25 m forward and held until its walk rests, the same glance
-    /// within 0.3 s of the rest, hold 3 s: no second push, then I3. Both under <c>vr.312</c>; no step warning tick over
-    /// the step.
+    /// within 0.3 s of the rest, hold 3 s: no second push, then I3. Both under <c>vr.312</c>; no step warning tick in
+    /// either glance.
     /// </summary>
     IEnumerator GlanceFromRestStep()
     {
@@ -1229,6 +1229,7 @@ internal sealed partial class SelfTestRunner
             notes,
             a
         );
+        StanceJudges.NoTick("(a) a glance from 0.08 m of debt", a, fails, notes);
         yield return StanceRest(7f);
         StanceJudges.I3(c, "(a) after the glance", false, fails, notes);
         yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
@@ -1252,6 +1253,7 @@ internal sealed partial class SelfTestRunner
             notes,
             b
         );
+        StanceJudges.NoTick("(b) a glance as the walk rested", b, fails, notes);
         yield return StanceRest(7f);
         StanceJudges.I3(
             c,
@@ -1491,17 +1493,19 @@ internal sealed partial class SelfTestRunner
         StanceSampler.Close(glance);
         StanceJudges.NoTick(run + ": a glance from 0.08 m of debt", glance, fails, notes);
 
-        // A 1 s stick walk from a 0.13 m offset.
-        yield return MoveHead(home, level, hands, glanceAt, forward * 0.13f, 0.4f);
+        // A 1 s stick walk from 0.13 m of debt. The raw 0.13 m head read 0.158 m, past Start, and the window opened
+        // before the stick registered (run 2026-11-14-rig-last). The warning may tick before the stick, outside the window.
+        yield return MoveHead(home, level, hands, glanceAt, forward * HeadForDebt(0.13f), 0.4f);
         yield return Wait(0.5f);
         bool stickHand = !VRInput.LeftHanded;
-        var walk = StanceSampler.Open();
         Script(stickHand).Stick = new Vector2(0f, 1f);
+        yield return WaitFor(() => !LocomotionInput.StickIdle, 0.5f);
+        var walk = StanceSampler.Open();
         yield return Wait(1f);
         Script(stickHand).Stick = Vector2.zero;
         yield return Wait(1f);
         StanceSampler.Close(walk);
-        StanceJudges.NoTick(run + ": a 1 s stick walk from 0.13 m", walk, fails, notes);
+        StanceJudges.NoTick(run + ": a 1 s stick walk from 0.13 m of debt", walk, fails, notes);
         // The walk took the body under the head; the next run re-homes there.
         yield return WaitFor(() => StanceQuiet, StanceWaitMax);
     }

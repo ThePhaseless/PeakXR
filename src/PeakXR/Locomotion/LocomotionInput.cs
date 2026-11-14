@@ -130,6 +130,20 @@ internal static class LocomotionInput
 
     private static bool haveDebtYaw;
 
+    /// <summary><see cref="RigDriver.StancePlaceRefused"/> at the last input update: the walk books only what the pivot
+    /// refused since (<see cref="StanceWalk.Refused"/>).</summary>
+    private static NVector2 lastPlaceRefused;
+
+    // The hold-restart trace (vr.54, run 2026-11-14-rig-last t1020.02: a held debt past Start restarted its hold with no
+    // suppression, piece or placement): the hold last update, the debt and the rig turn since it began, whether the walk
+    // was rested or blocked, and the line budget per 10 s.
+    private static float lastHeld;
+    private static NVector2 heldFromDebt;
+    private static float heldTurn;
+    private static bool wasResting;
+    private static int restartLines;
+    private static float restartWindowAt = float.NegativeInfinity;
+
     private static NVector2 testPush;
     private static float testPushUntil = float.NegativeInfinity;
     private static readonly RecenterFade Fade = new();
@@ -554,6 +568,7 @@ internal static class LocomotionInput
         {
             Stance.Reset();
             haveDebtYaw = false;
+            lastHeld = 0f;
             Coast.Reset();
             StancePushing = false;
             lastOwn = false;
@@ -667,8 +682,19 @@ internal static class LocomotionInput
         // The debt's kept part turned with the rig since it was last measured (design 2.3.1): so do the walk's
         // references, or a snap mid-settle reads as the head moving on (run 2026-11-14-rig-final vr.300).
         float debtYaw = RigDriver.StanceDebtYaw;
+        float debtTurn =
+            haveDebtYaw && !float.IsNaN(debtYaw) ? Mathf.DeltaAngle(lastDebtYaw, debtYaw) : 0f;
         if (haveDebtYaw && !float.IsNaN(debtYaw))
-            Stance.Turn(Mathf.DeltaAngle(lastDebtYaw, debtYaw));
+        {
+            Stance.Turn(debtTurn);
+            // A chord the ledge guard or the sweep refused is no step: the walk rests on it as the lean's rest does,
+            // and a settle or push ends on it (run 2026-11-14-rig-last vr.307 t579.31). Before Stance.Update, which
+            // reads the walk's flag.
+            var refusedNow = RigDriver.StancePlaceRefused - lastPlaceRefused;
+            if (refusedNow != NVector2.Zero)
+                Stance.Refused(refusedNow);
+        }
+        lastPlaceRefused = RigDriver.StancePlaceRefused;
         lastDebtYaw = debtYaw;
         haveDebtYaw = !float.IsNaN(debtYaw);
         // A head that jumps back when tracking returns is no step: the walk waits Delay after it (design 2.3.14).
@@ -683,6 +709,45 @@ internal static class LocomotionInput
             suppress,
             VRInput.HeadTracked
         );
+        if (Stance.HeldSeconds > 0f && lastHeld == 0f)
+        {
+            heldFromDebt = walkDebt;
+            heldTurn = 0f;
+        }
+        else
+            heldTurn += debtTurn;
+        if (
+            lastHeld >= 0.1f
+            && Stance.HeldSeconds < lastHeld
+            && !Stance.Walking
+            && walkDebt.Length() > Stance.Start
+            && (Time.unscaledTime < RigDriver.TraceLeanUntil || Diagnostics.DebugLog.Verbose)
+        )
+        {
+            if (Time.unscaledTime - restartWindowAt >= 10f)
+            {
+                restartWindowAt = Time.unscaledTime;
+                restartLines = 0;
+            }
+            if (restartLines < 5)
+            {
+                restartLines++;
+                bool rearmed = wasResting && !(Stance.Rested || Stance.Blocked);
+                var drift = Stance.HeldDrift;
+                string path =
+                    !canFollow || suppress ? "halt"
+                    : rearmed ? "rearm"
+                    : drift.Length() > Stance.HoldBand ? "drift"
+                    : "inside";
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[player.locomotion] stance hold restarted after {lastHeld:0.00} s: path {path} t{Time.unscaledTime:0.00}; halt follow {canFollow} stick-idle {stickIdle} grounded {data.isGrounded} since-grounded {data.sinceGrounded:0.00} conscious {data.fullyConscious} climbing {data.isClimbingAnything} handle {data.currentClimbHandle != null} mantling {PhysicalInteraction.Mantling} carried {data.carrier != null} warped {warped} anchor {RigDriver.BodyAnchor != null} impulse {impulse} slide-or-ground {slideOrGround} tracked {VRInput.HeadTracked}; drift ({drift.X:0.000},{drift.Y:0.000}) {drift.Length():0.000} band {Stance.HoldBand:0.000} travel {Stance.HeldTravel.Length():0.000} turn {heldTurn:0.0} debt-moved {NVector2.Distance(walkDebt, heldFromDebt):0.000}; rearm {rearmed}; body-v ({level.X:0.000},{level.Y:0.000})"
+                    )
+                );
+            }
+        }
+        lastHeld = Stance.HeldSeconds;
+        wasResting = Stance.Rested || Stance.Blocked;
         if (Stance.State == StanceWalkPhase.Push && phase != StanceWalkPhase.Push)
             StanceCounters.CountPush();
         // Once per walk that gives up, and per suppression that begins: a suppression ending on a blocked walk puts its
@@ -740,7 +805,11 @@ internal static class LocomotionInput
         }
         StanceOwed =
             canFollow && Stance.Reason == StanceBlock.None && !Stance.Rested && owed > Stance.Start;
-        StepWarning(canFollow);
+        float facing = AvatarPatches.BodyFacing.Heading;
+        StepWarning(
+            canFollow,
+            glancing: BodyTurn.HeadOnNeck(facing, RigDriver.LookHeading(c, facing)) != 0f
+        );
         // No silent failure: a debt past the band that waited the walk's delay behind a suppression gets one notice.
         if (Notice.Update(now, owed, waiting, Stance.Start, Stance.Delay))
             NoticeSuppressed(c, owed, suppressFirst, suppressSeen);
@@ -803,9 +872,10 @@ internal static class LocomotionInput
     /// step (<see cref="StanceWalk.ToStep"/>), silent while the walk walks. Quiet when no step can come or the offset
     /// closes another way: VR off, the setting off, a body that cannot follow (room-scale walking off, the stick, a
     /// climb, a carry, a warp), the stick within <see cref="StepWarn.StickQuiet"/>, a walking neck, or the walk blocked,
-    /// suppressed or waiting out tracking loss.
+    /// suppressed or waiting out tracking loss. While the head is turned on its neck (<paramref name="glancing"/>) the
+    /// warning starts only in the last 0.02 m (<see cref="StepWarn.GlanceMargin"/>), so a glance's error cannot start it.
     /// </summary>
-    private static void StepWarning(bool canFollow)
+    private static void StepWarning(bool canFollow, bool glancing = false)
     {
         float now = Time.unscaledTime;
         bool suppressed =
@@ -820,7 +890,7 @@ internal static class LocomotionInput
         int off = Warn.Off;
         int ticks = Warn.Ticks;
         // The whole walk, settles included, is the body moving: the warning stays gone until it ends.
-        bool tick = Warn.Update(now, Stance.ToStep, suppressed, Stance.Walking, out _);
+        bool tick = Warn.Update(now, Stance.ToStep, suppressed, Stance.Walking, out _, glancing);
         StanceCounters.CountStepWarn(Warn.On - on, Warn.Off - off, Warn.Ticks - ticks);
         if (!tick)
             return;

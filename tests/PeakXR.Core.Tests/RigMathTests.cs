@@ -584,6 +584,32 @@ public class RigMathTests
     }
 
     [Fact]
+    public void PivotGoalRise_StandingStill_KeepsTheSlowAverage() =>
+        Assert.Equal(0.1f, RigMath.PivotGoalRise(0.1f, 0.8f, float.PositiveInfinity, 0.01f, 0.1f));
+
+    [Fact]
+    public void PivotGoalRise_AfterAPiece_TakesTheLargerFastRise()
+    {
+        Assert.Equal(0.8f, RigMath.PivotGoalRise(0.1f, 0.8f, 0.05f, 0f, 0.1f));
+        Assert.Equal(-0.8f, RigMath.PivotGoalRise(0.1f, -0.8f, 0.05f, 0f, 0.1f));
+        Assert.Equal(0.1f, RigMath.PivotGoalRise(0.1f, 0.05f, 0.05f, 0f, 0.1f));
+    }
+
+    [Fact]
+    public void PivotGoalRise_PastHalfTheClamp_TakesTheFastRise()
+    {
+        float inf = float.PositiveInfinity;
+        Assert.Equal(0.8f, RigMath.PivotGoalRise(0.1f, 0.8f, inf, -0.051f, 0.1f));
+        Assert.Equal(0.1f, RigMath.PivotGoalRise(0.1f, 0.8f, inf, 0.05f, 0.1f));
+        Assert.Equal(0.1f, RigMath.PivotGoalRise(0.1f, 0.8f, inf, float.NaN, 0.1f));
+        Assert.Equal(0.1f, RigMath.PivotGoalRise(0.1f, 0.8f, inf, 0.09f, 0f));
+    }
+
+    [Fact]
+    public void PivotGoalRise_APieceJustOverATenthAgo_KeepsTheSlowAverage() =>
+        Assert.Equal(0.1f, RigMath.PivotGoalRise(0.1f, 0.8f, RigMath.PieceSeconds, 0f, 0.1f));
+
+    [Fact]
     public void ViewVerticalRate_OnASlope_KeepsTheLagAtHalfTheClamp()
     {
         // I1 rate clause (vr.396): 0.1 m/s of climb at 0.5/s lagged 0.2 m, past the 0.1 m clamp.

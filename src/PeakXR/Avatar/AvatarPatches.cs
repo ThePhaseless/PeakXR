@@ -403,7 +403,8 @@ internal static class AvatarPatches
     /// also turn rigidly by that change about their level mass centre (<see cref="Pivot.Apply"/>): the parts' targets sit
     /// relative to the physical hip (Character.cs:1403-1407) and their follow (Bodypart.cs:175-205) would otherwise swing
     /// the legs and arms onto the turned pose after it, lifting the feet and carrying the root off its pieces (vr.300,
-    /// vr.311). A stick walk keeps the gate open, so a snap while walking still pivots (vr.309). All of it once per <c>Time.fixedTime</c>: <c>CharacterItems.Equip</c> runs the
+    /// vr.311). The turn writes the rigidbodies' pose directly, so the same step's follow forces read it; with
+    /// <c>MovePosition</c> they pulled every part along the chord a second time. A stick walk keeps the gate open, so a snap while walking still pivots (vr.309). All of it once per <c>Time.fixedTime</c>: <c>CharacterItems.Equip</c> runs the
     /// ragdoll's <c>FixedUpdate</c> by hand in a tick that already ran (CharacterItems.cs:606, :619), and that call only
     /// re-applies the heading.</para>
     /// <para>A rig yaw written after the look (a coroutine's snap, a write in LateUpdate) reaches the look only at the
@@ -437,7 +438,8 @@ internal static class AvatarPatches
 
         /// <summary><see cref="Applied"/> plus the rigid turns' shift of the parts-only mass centre
         /// (<see cref="Pivot.TurnShift"/>), less what this physics step applied, which lands only when the step
-        /// simulates: what <see cref="BodyHold.Shift"/> moves the hold's anchor by on the step after.</summary>
+        /// simulates: what <see cref="BodyHold.Shift"/> moves the hold's anchor by on the step after. A rigid turn
+        /// writes the pose directly, so on its step the turn and its piece count at once.</summary>
         internal static System.Numerics.Vector2 Landed =>
             steppedAt == Time.fixedTime
                 ? appliedBefore + turnBefore
@@ -550,11 +552,20 @@ internal static class AvatarPatches
                         : 0f;
                 if (Mathf.Abs(degrees) < 0.01f)
                     degrees = 0f;
+                bool turned = false;
                 if (
                     (piece != System.Numerics.Vector2.Zero || degrees != 0f)
-                    && Pivot.Apply(c, piece, now, degrees)
+                    && Pivot.Apply(c, piece, now, degrees, out turned)
                 )
                     LastPieceAt = Time.time;
+                // A direct-written turn and its piece stand where they land at once, and HoldBody reads them later in
+                // this same CharacterRagdoll.FixedUpdate (ConfigureIK, CharacterRagdoll.cs:170). Left for the next
+                // step, they would hold the parts back by the piece.
+                if (turned)
+                {
+                    appliedBefore = Pivot.Queue.Applied;
+                    turnBefore = Pivot.TurnShift;
+                }
                 c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Heading, 0f);
             }
             catch (System.Exception e)
@@ -574,6 +585,10 @@ internal static class AvatarPatches
         /// <summary><see cref="BodyFacing"/>'s heading, here so a rig-yaw write outside the patch can rebase it.</summary>
         internal static readonly BodyTurn Turn = new();
         private static readonly RaycastHit[] SweepHits = new RaycastHit[32];
+
+        /// <summary>How far behind the body the piece's sweep starts: a torso already pressed into a wall starts inside
+        /// it, and start overlaps were not counted as in the way (run 2026-11-14-rig-last vr.309-wall t667.69).</summary>
+        private const float SweepBackoff = 0.05f;
         private static float pieceRefusalLoggedAt = float.NegativeInfinity;
         private static int pieceRefusalsUnlogged;
         private static float turnRefusalLoggedAt = float.NegativeInfinity;
@@ -649,6 +664,10 @@ internal static class AvatarPatches
         /// an item is welded.</summary>
         internal static System.Numerics.Vector2 TurnShift { get; private set; }
 
+        /// <summary>The cumulative chord the ledge guard and the sweep refused (world level x, z): the stance walk
+        /// rests on it, as the body cannot stand where the turn would have put it.</summary>
+        internal static System.Numerics.Vector2 PlaceRefused { get; private set; }
+
         /// <summary>The game moves the body itself (<see cref="HoldGate.Why"/>'s water, slide, bounce or slope, read
         /// past move input and the gates <see cref="Gate"/> already covers, so its 0.25 s ground grace reads no
         /// "airborne" first): the rigid turn stays out, as vanilla never turns momentum on a look.</summary>
@@ -666,12 +685,14 @@ internal static class AvatarPatches
         /// piece goes along the ground's plane while grounded (design 2.3.1) and is refused by the ledge guard or the
         /// sweep, which leaves the turn. The turn rotates every part and the held item rigidly about their level mass
         /// centre, so the root stays and the legs need not swing onto the turned pose (vr.300, vr.311).</summary>
+        /// <param name="turned">The rigid turn wrote the pose on this step, the piece with it.</param>
         /// <returns>Whether anything moved: the piece landed or the body turned.</returns>
         internal static bool Apply(
             Character c,
             System.Numerics.Vector2 piece,
             float now,
-            float degrees
+            float degrees,
+            out bool turned
         )
         {
             var d = c.data;
@@ -685,7 +706,9 @@ internal static class AvatarPatches
             bool landed = piece != System.Numerics.Vector2.Zero;
             if (landed && !LedgeAllows(c, n, piece, out string why))
             {
+                var refused0 = Queue.Refused;
                 Queue.Refuse();
+                PlaceRefused += Queue.Refused - refused0;
                 StanceCounters.CountLedgeRefusal();
                 LogRefusal(
                     "piece",
@@ -699,7 +722,9 @@ internal static class AvatarPatches
             }
             else if (landed && Swept(c, move))
             {
+                var refused0 = Queue.Refused;
                 Queue.Refuse();
+                PlaceRefused += Queue.Refused - refused0;
                 StanceCounters.CountSweepRefusal();
                 LogRefusal(
                     "piece",
@@ -714,7 +739,7 @@ internal static class AvatarPatches
             if (!landed)
                 move = Vector3.zero;
             var item = d.currentItem != null ? d.currentItem.rig : null;
-            bool turned = degrees != 0f && TurnRigid(c, item, move, degrees, n.N(), grounded);
+            turned = degrees != 0f && TurnRigid(c, item, move, degrees, n.N(), grounded);
             if (!turned)
             {
                 if (!landed)
@@ -734,11 +759,14 @@ internal static class AvatarPatches
         }
 
         /// <summary>The rigid turn plus <paramref name="move"/>, per body as <c>MoveAllRigsInDirection</c> moves it
-        /// (CharacterRagdoll.cs:272-285; <c>partList</c> holds its <c>rigidbodies</c>, CharacterRagdoll.cs:16, :115):
-        /// a kinematic body's transform, a dynamic one's <c>MovePosition</c>/<c>MoveRotation</c>, with its velocities
-        /// turned about the mass centre's, so the body keeps its momentum. The parts' targets sit relative to the
-        /// physical hip (Character.cs:1403-1407), which the parts' follow (Bodypart.cs:175-205) then finds already
-        /// turned.</summary>
+        /// (CharacterRagdoll.cs:272-285; <c>partList</c> holds its <c>rigidbodies</c>, CharacterRagdoll.cs:16, :115),
+        /// written straight to its pose (<see cref="TurnBody"/>), with its velocities turned about the mass centre's, so
+        /// the body keeps its momentum. The parts' targets sit relative to the physical hip (Character.cs:1403-1407),
+        /// which the parts' follow (Bodypart.cs:175-205) then finds already turned: the same step's follow forces read
+        /// the pose <c>ResetTransform</c> sets from <c>rig.position</c> (CharacterRagdoll.cs:155-182,
+        /// Bodypart.cs:125-141, :193-211, CharacterMovement.cs:293-324). With <c>MovePosition</c> the follow pulled
+        /// every part along the chord a second time (run 2026-11-14-rig-last vr.300: I15 0.015 m at 30 degrees,
+        /// 0.03-0.08 m at 90-180, lifts of 0.017-0.119 m).</summary>
         /// <returns>False when nothing turned: no mass, or the hands or the item would sweep into something, which
         /// leaves the game's swing for this step.</returns>
         private static bool TurnRigid(
@@ -881,6 +909,9 @@ internal static class AvatarPatches
             return false;
         }
 
+        /// <summary>One body's rigid turn plus <paramref name="move"/>, written to <c>Rigidbody.position</c>/<c>rotation</c>
+        /// (and a kinematic body's transform too), not through <c>MovePosition</c>: the same step's follow forces then
+        /// read the turned pose, and do not pull the part along the chord again (see <see cref="TurnRigid"/>).</summary>
         private static void TurnBody(
             Rigidbody body,
             System.Numerics.Vector2 centre,
@@ -896,19 +927,24 @@ internal static class AvatarPatches
             {
                 var t = body.transform;
                 var p = t.position;
-                t.SetPositionAndRotation(
+                var to =
                     p
-                        + BodyPivot.PartTurn(p.N(), centre, degrees, groundNormal, grounded).U()
-                        + move,
-                    q * t.rotation
-                );
+                    + BodyPivot.PartTurn(p.N(), centre, degrees, groundNormal, grounded).U()
+                    + move;
+                var rot = q * t.rotation;
+                // The transform for same-step readers of the held item's transform, the rigidbody for physics reads
+                // before the next sync.
+                t.SetPositionAndRotation(to, rot);
+                body.position = to;
+                body.rotation = rot;
                 return;
             }
+            // shortcut: a direct write skips the part's Interpolate (RigCreator.cs:100), so a smooth turn may render in
+            // physics-step jumps; if it judders in the headset, write directly only on a snap's step.
             var at = body.position;
-            body.MovePosition(
-                at + BodyPivot.PartTurn(at.N(), centre, degrees, groundNormal, grounded).U() + move
-            );
-            body.MoveRotation(q * body.rotation);
+            body.position =
+                at + BodyPivot.PartTurn(at.N(), centre, degrees, groundNormal, grounded).U() + move;
+            body.rotation = q * body.rotation;
             // Only the motion about the mass centre turns: the body's momentum keeps its way (no veer on a look).
             body.linearVelocity = vc + q * (body.linearVelocity - vc);
             body.angularVelocity = q * body.angularVelocity;
@@ -961,8 +997,9 @@ internal static class AvatarPatches
                 : default;
 
         /// <summary>The sweep (design 2.3.1): a capsule from the hip to the torso with the torso's radius along the
-        /// piece, 0.02 m further, on <c>HelperFunctions.AllPhysicalExceptCharacter</c> (HelperFunctions.cs:23), which
-        /// leaves out the body's own parts. Colliders it starts inside and the held item are not in the way.</summary>
+        /// piece, started <see cref="SweepBackoff"/> behind the body and cast 0.02 m past the piece, on
+        /// <c>HelperFunctions.AllPhysicalExceptCharacter</c> (HelperFunctions.cs:23), which leaves out the body's own
+        /// parts. Colliders it still starts inside and the held item are not in the way.</summary>
         private static bool Swept(Character c, Vector3 move)
         {
             var hip = c.refs.hip;
@@ -976,13 +1013,14 @@ internal static class AvatarPatches
             if (distance <= 0f)
                 return false;
             var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
+            var dir = move / distance;
             int count = Physics.CapsuleCastNonAlloc(
-                hip.Rig.position,
-                torso.Rig.position,
+                hip.Rig.position - dir * SweepBackoff,
+                torso.Rig.position - dir * SweepBackoff,
                 TorsoRadius(c, torso),
-                move / distance,
+                dir,
                 SweepHits,
-                distance + 0.02f,
+                distance + SweepBackoff + 0.02f,
                 HelperFunctions.AllPhysicalExceptCharacter,
                 QueryTriggerInteraction.Ignore
             );

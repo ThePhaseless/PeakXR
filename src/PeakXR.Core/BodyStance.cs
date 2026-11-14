@@ -438,6 +438,16 @@ public sealed class StanceWalk
     StanceBlock _blockedBy;
     float _trackedFor = float.PositiveInfinity;
 
+    // The last rest point outlives a re-arm until a push, so a debt that only left and came back is the same rest (the
+    // user's decision, 2026-11-14). A frame the body cannot be walked makes the point unkeepable.
+    Vector2 _keptAt;
+    bool _kept;
+    bool _keptClosed;
+    bool _keptRefusal;
+    bool _restFromRefusal;
+    bool _walkRefused;
+    bool _restLeftWalk;
+
     /// <summary>The current or last push's direction, in the frame of the debt, for the trace.</summary>
     public Vector2 Heading => _heading;
 
@@ -451,7 +461,10 @@ public sealed class StanceWalk
     public bool Blocked { get; private set; }
 
     /// <summary>The last walk ended within <see cref="HoldBand"/>, or inside <see cref="Start"/> after
-    /// <see cref="MaxPushes"/> pushes, with its leftover as the rest; the next waits for the debt to move.</summary>
+    /// <see cref="MaxPushes"/> pushes, with its leftover as the rest, or the walk rests on a refused chord
+    /// (<see cref="Refused"/>); the next waits for the debt to move. The rest point outlives its re-arm until a push: a
+    /// debt that comes back within <see cref="HoldBand"/> of it rests again, unless a frame the body could not be walked
+    /// came between.</summary>
     public bool Rested { get; private set; }
 
     /// <summary>The last walk rested within <see cref="HoldBand"/> (design I3): a rest after <see cref="MaxPushes"/>
@@ -485,6 +498,15 @@ public sealed class StanceWalk
 
     /// <summary>Seconds the debt has held on the view (traced: a creep that restarts it walks late).</summary>
     public float HeldSeconds => _heldFor;
+
+    /// <summary>The view's move (m) since the hold began, the debt's change plus the body's travel, as the hold last
+    /// tested it against <see cref="HoldBand"/>: for the hold-restart trace (vr.54, run 2026-11-14-rig-last
+    /// t1020.02).</summary>
+    public Vector2 HeldDrift { get; private set; }
+
+    /// <summary>The body's travel (m) since the hold began, the part of <see cref="HeldDrift"/> the body made, for the
+    /// hold-restart trace.</summary>
+    public Vector2 HeldTravel => _heldTravel;
 
     /// <summary>Debt (m) when the current or last push began.</summary>
     public float PushFrom { get; private set; }
@@ -522,12 +544,34 @@ public sealed class StanceWalk
         _yaw = yaw;
         RestedThisUpdate = false;
         PredictedRest = debt;
+        if (_walkRefused)
+        {
+            // The debt carries the refused chord, and a walk that went on would walk it, at once past AtOnce. Before the
+            // halt below, so a frame the body cannot be walked does not drop it.
+            _walkRefused = false;
+            if (State != StanceWalkPhase.Idle)
+            {
+                Rest(debt, closed: false);
+                _restFromRefusal = true;
+            }
+        }
         _trackedFor = tracked ? _trackedFor + dt : 0f;
         // The wait after tracking returns holds no push but keeps the hold: a debt held through it walks at its end.
         bool waiting = _trackedFor < Delay;
         // The gait has stepped the feet at this heading; a body that cannot be walked (the stick, a landing) gets new ones.
         if (float.IsNaN(_steppedYaw) || !canWalk || eased > GaitInput)
             _steppedYaw = yaw;
+        // A head that left a rest past Start and came back to it before any push rests there again (the user's
+        // decision, 2026-11-14: no false step warning; run 2026-11-14-rig-last vr.45 -> vr.45b, a returned 0.102 m
+        // leftover ticked). The stance's rest offset is unchanged, so RestedThisUpdate stays false.
+        if (_kept && canWalk && Vector2.Distance(debt, _keptAt) <= HoldBand)
+        {
+            Rested = true;
+            _closed = _keptClosed;
+            _blockedAt = _keptAt;
+            _restFromRefusal = _keptRefusal;
+            _kept = _keptRefusal = false;
+        }
         ToStep = Start - ((Blocked || Rested) ? Vector2.Distance(debt, _blockedAt) : dist);
         Reason =
             canWalk && (suppressed || waiting) ? StanceBlock.Suppressed
@@ -537,6 +581,14 @@ public sealed class StanceWalk
         {
             // A moment the body can't be walked (a push, the stick, a mantle, lost tracking) keeps a rested leftover
             // the lean's: only a debt that moves past Start, or Reset, gives it back to the walk. A push coasts out.
+            if (!canWalk)
+            {
+                // The stick, the air or a climb moves the body, so neither a kept point nor the current rest point marks
+                // where it stood any longer (the user's rule: stick movement brings the body back under the head). An
+                // outside force (suppressed) moves body and view together, so the point stays.
+                _kept = _keptRefusal = false;
+                _restLeftWalk = true;
+            }
             Halt();
             return Vector2.Zero;
         }
@@ -544,7 +596,8 @@ public sealed class StanceWalk
         // read as held (run 11, vr.45: a debt walked 0.36 s before the lean's hold began).
         // Held on the view: a creeping body moves the debt with the head still (run 23: runaways walked only at AtOnce).
         _heldTravel += _step;
-        if (dist <= Start || (debt - _heldAt + _heldTravel).Length() > HoldBand)
+        HeldDrift = debt - _heldAt + _heldTravel;
+        if (dist <= Start || HeldDrift.Length() > HoldBand)
             HoldFrom(debt);
         else
             _heldFor += dt;
@@ -552,6 +605,12 @@ public sealed class StanceWalk
         // read as held (run 20, vr.273 t231.07: a push fired on a moving debt and ended 0.09 s later).
         if ((Blocked || Rested) && Vector2.Distance(debt, _blockedAt) > Start)
         {
+            // Only a rest is kept to rest again; a refused block keeps its point for the at-once test too.
+            _kept = Rested && !_restLeftWalk;
+            _keptAt = _blockedAt;
+            _keptClosed = _closed;
+            _keptRefusal = _restFromRefusal && !_restLeftWalk;
+            _restFromRefusal = _restLeftWalk = false;
             Blocked = Rested = false;
             if (!waiting)
                 Reason = StanceBlock.None;
@@ -578,11 +637,15 @@ public sealed class StanceWalk
         switch (State)
         {
             case StanceWalkPhase.Idle:
+                // A refusal's rest can be past AtOnce by itself, so it is never walked at once. After it re-arms, the
+                // at-once step reads from its point until a push (a 0.37 m refused chord and a 0.15 m lean would have
+                // walked at once).
+                float fromRest = _keptRefusal ? Vector2.Distance(debt, _keptAt) : dist;
                 if (
                     !Blocked
-                    && (!Rested || dist > AtOnce)
+                    && (!Rested || !_restFromRefusal && dist > AtOnce)
                     && dist > Start
-                    && (dist > AtOnce || HeldLongEnough)
+                    && (fromRest > AtOnce || HeldLongEnough)
                 )
                 {
                     _fruitless = 0;
@@ -678,6 +741,7 @@ public sealed class StanceWalk
     {
         float dist = debt.Length();
         Enter(StanceWalkPhase.Push);
+        _kept = _keptRefusal = false;
         // A settle that kept its place shows these feet pull nothing back: walking on for them only overshoots again.
         _noLead = Pushes > 0 && SpringBack < NoLeadSpringBack;
         Pushes++;
@@ -740,6 +804,8 @@ public sealed class StanceWalk
         Rested = RestedThisUpdate = true;
         _closed = closed;
         _blockedAt = debt;
+        _kept = _keptRefusal = false;
+        _restFromRefusal = _restLeftWalk = false;
         Enter(StanceWalkPhase.Idle);
         return Vector2.Zero;
     }
@@ -749,6 +815,8 @@ public sealed class StanceWalk
         Blocked = true;
         Reason = _blockedBy = reason;
         _blockedAt = debt;
+        _kept = _keptRefusal = false;
+        _restFromRefusal = _restLeftWalk = false;
         Enter(StanceWalkPhase.Idle);
     }
 
@@ -758,6 +826,46 @@ public sealed class StanceWalk
         Halt();
         Blocked = Rested = false;
         Reason = StanceBlock.None;
+        _kept = _keptRefusal = false;
+        _restFromRefusal = _walkRefused = _restLeftWalk = false;
+    }
+
+    /// <summary>
+    /// A pivot chord (m, the debt's frame) the ledge guard or the sweep turned down is no step (design 2.3 items 1 and
+    /// 6, section 4): the body cannot stand where the turn would have put it. Idle, the walk rests on the chord, as the
+    /// lean does, and re-arms only once the debt moves <see cref="Start"/> off that point (run 2026-11-14-rig-last
+    /// vr.307: a refused 0.196 m chord walked toward the edge after <see cref="Delay"/>). A second refusal adds to the
+    /// current rest point, or to the kept one, so the first chord's point is never lost. In a settle (pieces land there,
+    /// AvatarPatches <c>Pivot.Queue.Step</c>) the next update ends the walk as a rest on the whole debt. A push holds
+    /// its pieces, but a refusal reaches the walk a frame after it landed, when an idle walk or a settle may have begun a
+    /// push: that push ends the same way, or it would walk the chord toward the ledge. A refused point that the stick,
+    /// the air or a climb moved before its re-arm is not kept. Sets no <see cref="RestedThisUpdate"/>: the stance's rest
+    /// already adds the chord itself.
+    /// </summary>
+    public void Refused(Vector2 chord)
+    {
+        if (!(chord.LengthSquared() > 0f))
+            return;
+        if (State != StanceWalkPhase.Idle)
+        {
+            _walkRefused = true;
+            return;
+        }
+        if (!(Blocked || Rested))
+            _restLeftWalk = false;
+        _blockedAt =
+            (
+                Blocked || Rested ? _blockedAt
+                : _kept || _keptRefusal ? _keptAt
+                : Vector2.Zero
+            ) + chord;
+        if (!Blocked)
+        {
+            Rested = true;
+            _closed = false;
+        }
+        _restFromRefusal = true;
+        _kept = _keptRefusal = false;
     }
 
     /// <summary>
@@ -799,6 +907,7 @@ public sealed class StanceWalk
         var held = _heldTravel + _step;
         _heldAt = TurnLevel(_heldAt - held, degrees, Start) + held;
         _blockedAt = TurnLevel(_blockedAt, degrees, Start);
+        _keptAt = TurnLevel(_keptAt, degrees, Start);
     }
 
     static Vector2 TurnLevel(Vector2 v, float deg, float start)

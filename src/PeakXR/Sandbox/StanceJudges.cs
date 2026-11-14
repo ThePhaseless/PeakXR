@@ -92,6 +92,8 @@ internal static class StanceJudges
         "vr.300-inside-band",
         "vr.301-inside-band",
         "vr.302-inside-band",
+        // glances at the warning stretch's edge: the glance rule's in-game check
+        "vr.302-stretch-edge",
         "vr.307-inside-band",
         "I1@vr.307-ledge-lean",
         "I1@vr.301-room-step",
@@ -220,12 +222,12 @@ internal static class StanceJudges
 
     /// <summary>Steps whose design row says "no step warning tick" for the whole step outside its parts; the
     /// whole-step I19 then also wants no tick at all. vr.300, vr.309 and vr.395 hold 0.12 m inside the stretch on
-    /// purpose; the whole-step I19 judges the off hand and the peak.</summary>
+    /// purpose; the whole-step I19 judges the off hand and the peak. vr.312's (b) leans past the band and must tick
+    /// before its push (I19), so its glances are judged in their own windows (design-final.md:628).</summary>
     static readonly HashSet<string> NoTickSteps = new(StringComparer.Ordinal)
     {
         "vr.45b-head-turn",
         "vr.302-glance-still",
-        "vr.312-glance-from-rest",
     };
 
     /// <summary>Clauses judged under their own key even inside a <see cref="Part"/> (vr.307's pivot clause).</summary>

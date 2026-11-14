@@ -2242,6 +2242,334 @@ public class StanceWalkTests
         r.Update(rest + new Vector2(0f, 0.04f), Vector2.Zero, 0f, true, dt);
         TestUtil.Near(r.Start - 0.04f, r.ToStep, 1e-5f);
     }
+
+    // ---------------------------------------------------------------- refused chords (Refused)
+
+    /// <summary>An idle walk at (0, 0.074) given a refused <paramref name="chord"/>, then held on the debt it leaves for
+    /// <see cref="StanceWalk.Delay"/> + 1 s; the last request.</summary>
+    static StanceWalk RefusedIdle(Vector2 chord, out Vector2 last)
+    {
+        var w = new StanceWalk();
+        Hold(w, new Vector2(0f, 0.074f), 1f);
+        w.Refused(chord);
+        last = Hold(w, chord + new Vector2(0f, 0.074f), w.Delay + 1f);
+        return w;
+    }
+
+    [Fact]
+    public void ARefusedChord_RestsAnIdleWalk()
+    {
+        // Run 2026-11-14-rig-last vr.307: a refused 0.196 m chord walked toward the edge after Delay.
+        var w = RefusedIdle(new Vector2(-0.2f, 0.05f), out var last);
+        Assert.Equal(Vector2.Zero, last);
+        Assert.True(w.Rested);
+        Assert.False(w.Walking);
+        TestUtil.Near(w.Start - 0.074f, w.ToStep, 1e-3f);
+    }
+
+    [Fact]
+    public void ARefusedChordPastAtOnce_WalksNothing()
+    {
+        var chord = new Vector2(-0.45f, 0f);
+        var w = RefusedIdle(chord, out var last);
+        Assert.True((chord + new Vector2(0f, 0.074f)).Length() > w.AtOnceFor(0.36f));
+        Assert.Equal(Vector2.Zero, last);
+        Assert.True(w.Rested);
+        Assert.False(w.Walking);
+    }
+
+    [Fact]
+    public void AfterARefusedChord_ALeanStartOffIt_WalksAfterDelay()
+    {
+        var chord = new Vector2(-0.2f, 0.05f);
+        var w = RefusedIdle(chord, out _);
+        var lean = chord + new Vector2(0f, 0.2f);
+        Assert.Equal(Vector2.Zero, Hold(w, lean, w.Delay - 0.1f));
+        Assert.NotEqual(Vector2.Zero, Hold(w, lean, 0.2f));
+    }
+
+    [Fact]
+    public void AfterARefusedChord_TheHeadComingBack_WalksNothing()
+    {
+        var w = RefusedIdle(new Vector2(-0.2f, 0.05f), out _);
+        Assert.Equal(Vector2.Zero, Hold(w, Vector2.Zero, 3f));
+        Assert.False(w.Walking);
+        TestUtil.Near(w.Start, w.ToStep, 1e-5f);
+    }
+
+    [Fact]
+    public void ARefusedChord_OnARestedLeftover_MovesItsRestPoint()
+    {
+        var p = new Vector2(0.04f, 0f);
+        var w = Settling(p);
+        Hold(w, p, w.SettleMax + Dt);
+        Assert.True(w.Closed);
+        var r = new Vector2(0f, 0.1f);
+        w.Refused(r);
+        var debt = p + r + new Vector2(0.03f, 0f);
+        Assert.Equal(Vector2.Zero, w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt));
+        Assert.True(w.Rested);
+        Assert.False(w.Closed);
+        TestUtil.Near(w.Start - Vector2.Distance(debt, p + r), w.ToStep, 1e-5f);
+    }
+
+    [Fact]
+    public void ARefusedChord_ZeroOrNaN_IsIgnored()
+    {
+        var w = new StanceWalk();
+        var debt = new Vector2(0.2f, 0f);
+        Assert.Equal(Vector2.Zero, Hold(w, debt, w.Delay - 0.1f));
+        w.Refused(Vector2.Zero);
+        w.Refused(new Vector2(float.NaN, 0f));
+        Assert.False(w.Rested);
+        Assert.NotEqual(Vector2.Zero, Hold(w, debt, 0.2f));
+    }
+
+    /// <summary>A refusal booked on a push: the walk ends as a rest on the whole debt on that update, and stays.</summary>
+    static void AssertRefusalEndsThePush(StanceWalk w, Vector2 debt, Vector2 chord)
+    {
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        w.Refused(chord);
+        debt += chord;
+        Assert.Equal(Vector2.Zero, w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt));
+        Assert.True(w.RestedThisUpdate);
+        Assert.True(w.Rested);
+        Assert.False(w.Walking);
+        TestUtil.Near(w.Start, w.ToStep, 1e-4f);
+        Assert.Equal(Vector2.Zero, Hold(w, debt, w.Delay + 1f));
+        Assert.True(w.Rested);
+    }
+
+    [Fact]
+    public void ARefusedChord_InAPush_RestsTheWalk()
+    {
+        // A push holds its pieces (PivotQueue.Step), so a refusal it sees landed the frame before it began: one booked
+        // a frame late, which the push would walk toward the ledge.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * Dt);
+        AssertRefusalEndsThePush(w, debt, new Vector2(0f, -0.37f));
+    }
+
+    [Fact]
+    public void ARefusedChord_OnAFollowUpPushsFirstFrame_RestsTheWalk()
+    {
+        // Pieces land in a settle; the refusal reaches the walk an update later, when the settle may have begun the
+        // next push.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * Dt);
+        for (int i = 0; i < 500 && w.State == StanceWalkPhase.Push; i++)
+        {
+            w.Update(debt, new Vector2(0.5f, 0f), 0f, canWalk: true, Dt);
+            debt.X -= 0.5f * Dt;
+        }
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        Assert.True(debt.Length() > w.HoldBand, $"{debt.Length():0.000}");
+        for (int i = 0; i < 500 && w.State == StanceWalkPhase.Settle; i++)
+            w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(2, w.Pushes);
+        AssertRefusalEndsThePush(w, debt, new Vector2(0f, -0.37f));
+    }
+
+    [Fact]
+    public void ARefusedChord_InTheSettle_RestsTheWalk()
+    {
+        // Pieces queued during a push land in its settle, and a walk that went on would walk the refused chord, at once
+        // past AtOnce.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * Dt);
+        for (int i = 0; i < 500 && w.State == StanceWalkPhase.Push; i++)
+        {
+            w.Update(debt, new Vector2(0.5f, 0f), 0f, canWalk: true, Dt);
+            debt.X -= 0.5f * Dt;
+        }
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        w.Refused(new Vector2(0f, -0.37f));
+        debt += new Vector2(0f, -0.37f);
+        Assert.True(debt.Length() > w.AtOnce);
+        Assert.Equal(Vector2.Zero, w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt));
+        Assert.True(w.RestedThisUpdate);
+        Assert.True(w.Rested);
+        Assert.False(w.Walking);
+        TestUtil.Near(w.Start, w.ToStep, 1e-4f);
+        Assert.Equal(Vector2.Zero, Hold(w, debt, w.Delay + 1f));
+        Assert.True(w.Rested);
+    }
+
+    [Fact]
+    public void HeldDrift_IsWhatTheHoldTests()
+    {
+        // The hold-restart trace (vr.54, run 2026-11-14-rig-last t1020.02) reads the drift the hold compares.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.2f, 0f);
+        Hold(w, debt, 0.3f);
+        TestUtil.Near(0f, w.HeldDrift.Length(), 1e-5f);
+        var v = new Vector2(0.02f, 0f);
+        int n = (int)(0.5f / Dt);
+        for (int i = 0; i < n; i++)
+            w.Update(debt, v, 0f, canWalk: true, Dt);
+        // The last update's step counts from the next one on.
+        TestUtil.Near(v.X * (n - 1) * Dt, w.HeldTravel.X, 1e-4f);
+        TestUtil.Near(w.HeldTravel.X, w.HeldDrift.X, 1e-5f);
+        Assert.True(w.HeldSeconds > 0f);
+        w.Update(debt + new Vector2(0f, 0.06f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(0f, w.HeldSeconds);
+        Assert.True(w.HeldDrift.Length() > w.HoldBand, $"{w.HeldDrift.Length():0.000}");
+    }
+
+    /// <summary>A walk at rest on a refused (-0.37, 0) chord: held at (0, 0), refused, then held on the chord.</summary>
+    static StanceWalk RefusedAtTheChord()
+    {
+        var w = new StanceWalk();
+        Hold(w, Vector2.Zero, 0.5f);
+        w.Refused(new Vector2(-0.37f, 0f));
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.37f, 0f), 0.5f));
+        Assert.True(w.Rested);
+        return w;
+    }
+
+    [Fact]
+    public void AReArmedRefusal_ALeanOffItsPoint_WaitsTheDelay()
+    {
+        var w = RefusedAtTheChord();
+        var lean = new Vector2(-0.37f, 0.16f);
+        Assert.True(lean.Length() > w.AtOnce);
+        Assert.Equal(Vector2.Zero, w.Update(lean, Vector2.Zero, 0f, canWalk: true, Dt));
+        Assert.False(w.Rested);
+        Assert.Equal(Vector2.Zero, Hold(w, lean, w.Delay - 0.1f));
+        Assert.NotEqual(Vector2.Zero, Hold(w, lean, 0.2f));
+    }
+
+    [Fact]
+    public void AReArmedRefusal_PastAtOnceFromItsPoint_WalksAtOnce()
+    {
+        var w = RefusedAtTheChord();
+        Assert.NotEqual(
+            Vector2.Zero,
+            w.Update(new Vector2(-0.37f, 0.40f), Vector2.Zero, 0f, canWalk: true, Dt)
+        );
+    }
+
+    [Fact]
+    public void AReArmedRefusal_IsForgottenAfterTheStick()
+    {
+        var w = RefusedAtTheChord();
+        var lean = new Vector2(-0.37f, 0.16f);
+        Assert.Equal(Vector2.Zero, w.Update(lean, Vector2.Zero, 0f, canWalk: true, Dt));
+        w.Update(lean, Vector2.Zero, 0f, canWalk: false, Dt);
+        Assert.NotEqual(Vector2.Zero, w.Update(lean, Vector2.Zero, 0f, canWalk: true, Dt));
+    }
+
+    [Fact]
+    public void AReArmedRefusal_ASecondRefusal_KeepsTheFirstPoint()
+    {
+        var w = RefusedAtTheChord();
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.37f, 0.16f), 0.5f));
+        Assert.False(w.Rested);
+        w.Refused(new Vector2(0f, -0.1f));
+        // 0.16 m from the new point (-0.37, -0.1), though the whole debt is past AtOnce.
+        var debt = new Vector2(-0.37f, 0.06f);
+        Assert.True(debt.Length() > w.AtOnce);
+        Assert.Equal(Vector2.Zero, w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt));
+        Assert.Equal(Vector2.Zero, Hold(w, debt, w.Delay - 0.1f));
+    }
+
+    [Fact]
+    public void AReArmedRefusalRest_BackOnItsPoint_RestsOnTheRefusal()
+    {
+        var w = RefusedAtTheChord();
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.37f, 0.16f), 0.5f));
+        Assert.False(w.Rested);
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(-0.37f, 0.01f), w.Delay + 1f));
+        Assert.True(w.Rested);
+    }
+
+    [Fact]
+    public void ARefusalRest_TheStickBeforeItsReArm_IsNotRestedAgain()
+    {
+        // vr.309-wall: the stick brings the body back under the head, so the refused point no longer marks where it
+        // stood.
+        var w = new StanceWalk();
+        Hold(w, Vector2.Zero, 0.5f);
+        w.Refused(new Vector2(0.3f, 0f));
+        w.Update(new Vector2(0.3f, 0f), Vector2.Zero, 0f, canWalk: false, Dt);
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.1f, 0f), 0.5f));
+        Assert.False(w.Rested);
+        var back = new Vector2(0.3f, 0.01f);
+        Assert.Equal(Vector2.Zero, w.Update(back, Vector2.Zero, 0f, canWalk: true, Dt));
+        Assert.False(w.Rested);
+        Assert.Equal(Vector2.Zero, Hold(w, back, w.Delay - 0.1f));
+        Assert.NotEqual(Vector2.Zero, Hold(w, back, 0.2f));
+    }
+
+    // ---------------------------------------------------------------- a rest the head comes back to
+
+    /// <summary>A short rest as <see cref="ASnapAfterARest_KeepsTheRest"/> builds it, at <paramref name="p"/>, then a lean
+    /// <paramref name="lean"/> Start off it, held 1 s so the rest re-arms.</summary>
+    static StanceWalk ReArmedRest(out Vector2 p, out Vector2 lean)
+    {
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * Dt);
+        for (int i = 0; i < 20 && w.Walking; i++)
+            PushAndSettle(w, ref debt, back: 0f, viewMoves: 0.045f);
+        Assert.True(w.Rested && !w.Closed, $"rested {w.Rested}, closed {w.Closed}");
+        Assert.InRange(debt.Length(), 0.08f, w.Start);
+        p = debt;
+        lean = p + new Vector2(0f, 0.2f);
+        Assert.True(lean.Length() < w.AtOnce);
+        Assert.True(Vector2.Distance(lean, p) > w.Start);
+        Assert.Equal(Vector2.Zero, Hold(w, lean, 1f));
+        Assert.False(w.Rested);
+        return w;
+    }
+
+    [Fact]
+    public void AReArmedRest_TheHeadBackWithinHoldBand_RestsAgain()
+    {
+        // Run 2026-11-14-rig-last vr.45 -> vr.45b: a re-armed 0.102 m leftover the head came back to ticked the step
+        // warning. The user's decision (2026-11-14): it rests again.
+        var w = ReArmedRest(out var p, out _);
+        Assert.True(w.Start - w.HoldBand > StepWarn.Stretch + StepWarn.OffMargin);
+        var back = p + new Vector2(0.01f, 0.01f);
+        for (float t = 0f; t < 3f; t += Dt)
+        {
+            Assert.Equal(Vector2.Zero, w.Update(back, Vector2.Zero, 0f, canWalk: true, Dt));
+            Assert.True(w.ToStep >= w.Start - w.HoldBand, $"{w.ToStep:0.000} at {t:0.00}");
+        }
+        Assert.True(w.Rested);
+        Assert.False(w.Closed);
+    }
+
+    [Fact]
+    public void AReArmedRest_BackOutsideHoldBand_StaysArmed()
+    {
+        var w = ReArmedRest(out var p, out _);
+        var back = p + new Vector2(0f, 0.08f);
+        Assert.Equal(Vector2.Zero, Hold(w, back, 1f));
+        Assert.False(w.Rested);
+        TestUtil.Near(w.Start - back.Length(), w.ToStep, 1e-4f);
+    }
+
+    [Fact]
+    public void AReArmedRest_AfterAReset_IsForgotten()
+    {
+        var w = ReArmedRest(out var p, out _);
+        w.Reset();
+        Hold(w, p, 1f);
+        Assert.False(w.Rested);
+    }
+
+    [Fact]
+    public void AReArmedRest_TurnsWithARigTurn()
+    {
+        var w = ReArmedRest(out var p, out _);
+        w.Turn(90f);
+        Hold(w, TurnDebt(w, p, 90f), 1f);
+        Assert.True(w.Rested);
+    }
 }
 
 public class OwnMotionTests
