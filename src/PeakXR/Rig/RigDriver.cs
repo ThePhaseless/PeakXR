@@ -312,6 +312,9 @@ internal sealed class RigDriver : MonoBehaviour
         pendingTorsoEyes;
     private string pendingEyesLog;
 
+    /// <summary>The first eye sample was held back by a reaching hand: logged once per character.</summary>
+    private bool eyeHandsOut;
+
     /// <summary>The view's root (D§2.3.4): the mass centre upright on foot, where the lean runs; the torso on a pitched
     /// body (climbing, hanging, gliding, ragdolled), where a root at the hip puts the eyes 0.8 (1 - cos pitch) off, twice
     /// the torso's error. It switches in one frame with the jump latched (<see cref="UpdateRootLatch"/>), so no glide at a
@@ -529,6 +532,7 @@ internal sealed class RigDriver : MonoBehaviour
             massEyes.Reset();
             torsoEyes.Reset();
             pendingEyes = false;
+            eyeHandsOut = false;
             standingEye.Reset();
             needInitialRecenter = c != null;
             snap = true;
@@ -773,14 +777,42 @@ internal sealed class RigDriver : MonoBehaviour
             || d.avarageVelocity.sqrMagnitude >= StillSpeed * StillSpeed
         )
             return false;
-        // Only the unleaned eyes (EyeCalibration): any lean puts them on the headset, and sampling that would carry
-        // the head's offset into the anchor and slide the view after the head. The lean waits for convergence.
+        // Only unbent eyes with the hands in (as EyeCalibration.StandsStill): a bend puts them on the headset, which
+        // would carry the head's offset into the anchor, and a reaching arm pulls the body after it. The reach is
+        // measured from the head the hands hang from.
         var driver = AvatarPoseDriver.Of(c);
-        bool leaning = driver != null && driver.LeanWeight > 0f;
+        var mass = ViewRoot(c).N();
+        var head = rig.Head.position.N();
+        var left = rig.LeftHand.position.N();
+        var right = rig.RightHand.position.N();
+        bool handsIn = EyeCalibration.HandsIn(
+            head,
+            VRInput.Left.Tracked,
+            left,
+            VRInput.Right.Tracked,
+            right
+        );
+        float bend = driver != null ? driver.LeanDegrees : 0f;
+        bool leaning = !(bend < EyeCalibration.MaxBendDegrees && handsIn);
+        // A first sample the hands hold back is logged once per character (cleared on the new-character reset), never
+        // silent, and never again for a hand swaying across the limit.
+        if (!massEyes.Have && !handsIn && !eyeHandsOut)
+        {
+            eyeHandsOut = true;
+            Plugin.Log.LogInfo(
+                $"{Tag} First eye sample waits for the hands: left {Reach(VRInput.Left.Tracked, left)}, right {Reach(VRInput.Right.Tracked, right)} (level) from the head, over {EyeCalibration.MaxHandReach.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} m"
+            );
+        }
+        string Reach(bool tracked, System.Numerics.Vector3 hand) =>
+            tracked
+                ? EyeCalibration
+                    .LevelReach(head, hand)
+                    .ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m"
+                : "untracked";
         if (leaning || !TryEyePoint(c, out eye))
             return false;
         float facing = BodyHeading(c, 0f);
-        var sample = RigMath.EyeOffset(eye.N(), ViewRoot(c).N(), facing);
+        var sample = RigMath.EyeOffset(eye.N(), mass, facing);
         var torsoSample = RigMath.EyeOffset(eye.N(), c.Center.N(), facing);
         if (!(sample.Y > 0.1f && sample.Y < 2f && Mathf.Abs(sample.X) < 0.5f))
             return false;

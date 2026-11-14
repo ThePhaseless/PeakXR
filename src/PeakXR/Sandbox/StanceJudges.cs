@@ -110,6 +110,9 @@ internal static class StanceJudges
         "I19",
         // M11: the vignette reads the view's artificial step, so a stance walk the room anchor absorbs closes nothing.
         "vr.301-vignette",
+        // M12: the fixed VR idle keeps the stance through a pickup and a drop, and the eye model re-learns on still
+        // stands, so neither starts a walk.
+        "vr.314-item-switch",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>

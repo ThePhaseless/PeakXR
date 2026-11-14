@@ -3,6 +3,7 @@ using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
+using Photon.Pun;
 using UnityEngine;
 
 namespace PeakXR.Avatar;
@@ -830,6 +831,51 @@ internal static class AvatarPatches
             if (!hideShowing(__instance))
                 hideToggle(__instance, true);
             return false;
+        }
+    }
+
+    /// <summary>CharacterCustomization.SetRandomIdle (CharacterCustomization.cs:565-571), run from its Start
+    /// (:106-110): while VR is requested the local character sends the game's buffered SetCharacterIdle_RPC
+    /// (:705-708) with one idle, so its eye model stands on the same pose every spawn and every client plays it.
+    /// Start often runs before VR is active, so <see cref="Send"/> also runs once on <see cref="VRSession.Started"/>.
+    /// Nothing is sent when VR stops: the idle stays until the next character.</summary>
+    [HarmonyPatch]
+    internal static class FixedIdle
+    {
+        /// <summary>vr.314's most upright idle: eyes (0.257, 0.985) of the mass centre in both runs. The item idle
+        /// (CharacterAnimations.holdingItemIdleIndex 2, CharacterAnimations.cs:29, :255) sat 0.105-0.111 m off it.</summary>
+        internal const int Index = 7;
+
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(CharacterCustomization), "SetRandomIdle");
+
+        private static bool Prefix(CharacterCustomization __instance)
+        {
+            var c = Character.localCharacter;
+            // Requested, not Active: Start usually runs before VR is up. A VR start that fails keeps idle 7 on
+            // purpose; the idle is cosmetic for a flat player.
+            if (
+                VRSession.Requested == VRRuntime.Disabled
+                || c == null
+                || c.refs.customization != __instance
+            )
+                return true;
+            Send();
+            return false;
+        }
+
+        internal static void Send()
+        {
+            try
+            {
+                var c = Character.localCharacter;
+                if (c != null && c.refs.view != null && c.refs.view.IsMine)
+                    c.refs.view.RPC("SetCharacterIdle_RPC", RpcTarget.AllBuffered, Index);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
         }
     }
 
