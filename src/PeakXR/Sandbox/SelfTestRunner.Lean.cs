@@ -276,7 +276,7 @@ internal sealed partial class SelfTestRunner
             );
         }
         yield return StanceRest(7f);
-        StanceJudges.I3(c, at, lean.Pushes > 0 && !LocomotionInput.FollowStalled, fails, notes);
+        StanceJudges.I3(c, at, lean.Pushes > 0 && !LocomotionInput.StanceBlocked, fails, notes);
         if (name == "forward")
         {
             yield return Witness("C3-after-step");
@@ -541,7 +541,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I3(
             c,
             "level again",
-            back.Pushes > 0 && !LocomotionInput.FollowStalled,
+            back.Pushes > 0 && !LocomotionInput.StanceBlocked,
             fails,
             notes
         );
@@ -588,7 +588,7 @@ internal sealed partial class SelfTestRunner
 
     static readonly float StanceDelay = new StanceWalk().Delay;
 
-    static bool StanceQuiet => !RigDriver.FollowWalking && !LocomotionInput.StanceOwed;
+    static bool StanceQuiet => !RigDriver.StanceWalking && !LocomotionInput.StanceOwed;
 
     /// <summary>Longest wait for a walk: its delay, then three pushes (0.8 s) and their settles (1.5 s).</summary>
     static readonly float StanceWaitMax = StanceDelay + 7f;
@@ -646,7 +646,7 @@ internal sealed partial class SelfTestRunner
         var debt = RigDriver.StanceDebt;
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] {where}: stance wait timed out, debt {new Vector2(debt.x, debt.z).magnitude:0.000} m, blocked {LocomotionInput.FollowStalled}, walking {RigDriver.FollowWalking}, owed {LocomotionInput.StanceOwed}"
+                $"[selftest] {where}: stance wait timed out, debt {new Vector2(debt.x, debt.z).magnitude:0.000} m, blocked {LocomotionInput.StanceBlocked}, walking {RigDriver.StanceWalking}, owed {LocomotionInput.StanceOwed}"
             )
         );
     }

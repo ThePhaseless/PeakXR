@@ -24,8 +24,6 @@ public struct AvatarPose
     public Quaternion RightHandRotation;
     public FingerCurls RightFingers;
 
-    public bool Seated;
-
     /// <summary>The held item sits in the left hand (mirrored hold). False means the right hand, as in vanilla.</summary>
     public bool ItemInLeftHand;
 

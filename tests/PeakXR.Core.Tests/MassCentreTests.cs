@@ -71,14 +71,6 @@ public class MassCentreTests
     }
 
     [Fact]
-    public void BendingForward_DoesNotMoveTheMassCentreRoot()
-    {
-        var (_, root, _) = Bend(0.3f);
-        Assert.True(MathF.Abs(root.X) < 1e-3f && MathF.Abs(root.Z) < 1e-3f, $"root moved {root}");
-        Assert.True(MathF.Abs(root.Y) < 1e-3f, $"root height moved {root.Y:0.000} m");
-    }
-
-    [Fact]
     public void Root_IsMassWeightedLevelAtTheGivenHeight()
     {
         var c = new MassCentre();

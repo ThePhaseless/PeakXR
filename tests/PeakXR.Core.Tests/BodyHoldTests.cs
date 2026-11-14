@@ -157,14 +157,23 @@ public class BodyHoldTests
     }
 
     /// <summary>A body on <paramref name="h"/> under a steady contact push (m/s^2, x), 50 Hz; returns its x.</summary>
-    static List<float> Creep(BodyHold h, float push, float v0, float seconds)
+    static List<float> Creep(
+        BodyHold h,
+        float push,
+        float v0,
+        float seconds,
+        bool free = true,
+        bool hold = true
+    )
     {
         var x = new List<float>();
         float pos = 0f,
             vel = v0;
         for (float t = 0f; t < seconds; t += Dt)
         {
-            var a = h.Update(Start + new Vector2(pos, 0f), new Vector2(vel, 0f), true, true, Dt);
+            var a = hold
+                ? h.Update(Start + new Vector2(pos, 0f), new Vector2(vel, 0f), true, free, Dt)
+                : Vector2.Zero;
             vel += (push + a.X) * Dt;
             pos += vel * Dt;
             x.Add(pos);
@@ -238,7 +247,18 @@ public class BodyHoldTests
     [Fact]
     public void ASteadyOutsideForce_MovesTheBodyLikeAFlatPlayers()
     {
-        // Wind or a tornado pull (5 m/s^2) on a leaning player: the hold must not hold them back.
+        // Wind or a tornado pull (5 m/s^2) on a leaning player: HoldGate closes on the outside force, and the hold gives
+        // the body all of its travel back to the wind.
+        var held = Creep(new BodyHold(), 5f, 0f, 1.5f, free: false);
+        var loose = Creep(new BodyHold(), 5f, 0f, 1.5f, free: false, hold: false);
+        Assert.Equal(loose[^1], held[^1]);
+        Assert.True(held[^1] > 1f, $"moved {held[^1]:0.00} m");
+    }
+
+    [Fact]
+    public void ASteadyOutsideForce_TheGateMisses_StillMovesTheBody()
+    {
+        // The same pull with the gate open (HoldGate missed it): Budget and the clamp keep the hold from resisting it.
         var held = Creep(new BodyHold(), 5f, 0f, 1.5f);
         float free = 0.5f * 5f * 1.5f * 1.5f;
         Assert.True(held[^1] > 0.85f * free, $"moved {held[^1]:0.00} m of {free:0.00} m");
@@ -309,9 +329,10 @@ public class BodyHoldTests
         Assert.Equal("kick", h.Why);
     }
 
-    /// <summary>A glance with nothing bent (vr.302): the look turns for <paramref name="swing"/> s, the turn's contacts
-    /// creep the body at <paramref name="creep"/> m/s^2 and on after it. Returns the body's x per tick.</summary>
-    static List<float> Glance(BodyHold h, float swing, float seconds, float creep = 1.3f)
+    /// <summary>A body turn with nothing bent (the heading coming round to a rested head, a snap, a catch-up): the
+    /// heading turns for <paramref name="swing"/> s, the turn's contacts creep the body at <paramref name="creep"/>
+    /// m/s^2 and on after it. Returns the body's x per tick.</summary>
+    static List<float> Turn(BodyHold h, float swing, float seconds, float creep = 1.3f)
     {
         var x = new List<float>();
         float pos = 0f,
@@ -334,20 +355,21 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AGlance_HoldsTheBodyWithNothingBent()
+    public void ABodyTurn_HoldsTheBodyWithNothingBent()
     {
-        // A still head after a glance leaves the body where it stood (vr.302, #123): the game spins the ragdoll to the
-        // look, its contacts creep it, and no lean is there to arm the hold (0.067-0.164 m of slide over 3.4 s).
+        // A body turn leaves the body where it stood: the game spins the ragdoll to the new heading, its contacts creep
+        // it, and no lean is there to arm the hold (vr.302 while the heading kept to the look, #123: 0.067-0.164 m of
+        // slide over 3.4 s).
         var h = new BodyHold();
-        var x = Glance(h, 1f, 2.5f);
+        var x = Turn(h, 1f, 2.5f);
         Assert.True(h.Holding, h.Why);
-        Assert.True(MathF.Abs(x[^1]) < 0.012f, $"slid {x[^1]:0.000} m after the glance");
+        Assert.True(MathF.Abs(x[^1]) < 0.012f, $"slid {x[^1]:0.000} m after the turn");
     }
 
     [Theory]
     [InlineData(-200f)]
     [InlineData(40f)]
-    public void AGlance_Arms_EitherWayFromItsSpeed(float lookRate)
+    public void ABodyTurn_Arms_EitherWayFromItsSpeed(float lookRate)
     {
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: lookRate);
@@ -357,9 +379,9 @@ public class BodyHoldTests
     [Theory]
     [InlineData(7.5f, false)]
     [InlineData(8.5f, true)]
-    public void ASwingsJolt_IsAKickOnlyPastItsLimit(float jolt, bool kick)
+    public void ATurnsJolt_IsAKickOnlyPastItsLimit(float jolt, bool kick)
     {
-        // Head swings reach 5.1 m/s^2 standing, vr.304's knockback 15.6-16.7.
+        // Turns reach 5.1 m/s^2 standing, vr.304's knockback 15.6-16.7.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
         h.Update(Start, new Vector2(jolt * Dt, 0f), false, true, Dt, lookRate: 200f);
@@ -369,9 +391,9 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AJoltAfterTheSwingHasRungOut_IsAKick()
+    public void AJoltAfterTheTurnHasRungOut_IsAKick()
     {
-        // The swing's higher limit lasts BendSettleSeconds: half a second on, a swing's own jolt is a shove.
+        // The turn's higher limit lasts BendSettleSeconds: half a second on, a turn's own jolt is a shove.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
         for (float t = 0f; t < 0.5f; t += Dt)
@@ -383,11 +405,11 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void ASecondGlance_AfterLettingGo_HoldsAgainWithAFreshBudget()
+    public void ASecondBodyTurn_AfterLettingGo_HoldsAgainWithAFreshBudget()
     {
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
-        // Pushed past MaxOffset: this glance's budget is gone.
+        // Pushed past MaxOffset: this turn's budget is gone.
         h.Update(Start + new Vector2(0.2f, 0f), Vector2.Zero, false, true, Dt);
         Assert.Equal("budget", h.Why);
         for (float t = 0f; t < h.MaxAfterLean + Dt; t += Dt)
@@ -399,9 +421,9 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AShoveDuringAGlance_IsAKick()
+    public void AShoveDuringABodyTurn_IsAKick()
     {
-        // vr.304's knockback reads 15.6-16.7 m/s^2 on the mass centre; a standing glance's own jolts reach 5.1.
+        // vr.304's knockback reads 15.6-16.7 m/s^2 on the mass centre; a standing turn's own jolts reach 5.1.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
         Assert.True(h.Holding, h.Why);
@@ -414,9 +436,9 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AGlancesOwnJolt_IsNotAKick()
+    public void ABodyTurnsOwnJolt_IsNotAKick()
     {
-        // T5-2 vr.302: the look's own swing jolts the mass centre past ExternalAccel, and the hold sat in cooldown through it.
+        // T5-2 vr.302: the turn's own spin jolts the mass centre past ExternalAccel, and the hold sat in cooldown through it.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
         var v = Vector2.Zero;
@@ -439,7 +461,7 @@ public class BodyHoldTests
     [InlineData(10f)]
     [InlineData(-25f)]
     [InlineData(float.NaN)]
-    public void IdleLookSway_ArmsNothing(float lookRate)
+    public void IdleHeadingSway_ArmsNothing(float lookRate)
     {
         var h = new BodyHold();
         for (float t = 0f; t < 1f; t += Dt)
@@ -452,28 +474,28 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AGlanceOverAQuietBody_LetsGo()
+    public void ABodyTurnOverAQuietBody_LetsGo()
     {
-        // A player looking around once is not anchored against the world: nothing to hold, so the hold ends.
+        // A player turning once is not anchored against the world: nothing to hold, so the hold ends.
         var h = new BodyHold();
-        Glance(h, 0.5f, 0.5f + h.ReleaseSeconds + h.QuietSeconds + Dt * 2f, creep: 0f);
+        Turn(h, 0.5f, 0.5f + h.ReleaseSeconds + h.QuietSeconds + Dt * 2f, creep: 0f);
         Assert.False(h.Holding);
     }
 
     [Fact]
-    public void AGlanceThatCreepsOn_IsHeldForABoundedTime()
+    public void ABodyTurnThatCreepsOn_IsHeldForABoundedTime()
     {
         var h = new BodyHold();
-        Glance(h, 0.5f, 0.5f + h.MaxAfterLean * 0.9f);
+        Turn(h, 0.5f, 0.5f + h.MaxAfterLean * 0.9f);
         Assert.True(h.Holding, h.Why);
-        Glance(h, 0f, h.MaxAfterLean * 0.2f);
+        Turn(h, 0f, h.MaxAfterLean * 0.2f);
         Assert.False(h.Holding);
     }
 
     [Fact]
-    public void AGate_StopsAGlancesHold()
+    public void AGate_StopsABodyTurnsHold()
     {
-        // The stick, a slide, a carry: the hold stays off for a glance as for a lean.
+        // The stick, a slide, a carry: the hold stays off for a turn as for a lean.
         var h = new BodyHold();
         Assert.Equal(Vector2.Zero, h.Update(Start, Vector2.Zero, false, false, Dt, lookRate: 200f));
         Assert.False(h.Holding);

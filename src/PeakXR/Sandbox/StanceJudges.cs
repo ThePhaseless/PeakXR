@@ -18,8 +18,12 @@ namespace PeakXR.Sandbox;
 /// </summary>
 internal static class StanceJudges
 {
-    /// <summary>Keys that assert. Empty in M0: every judge records.</summary>
-    internal static readonly HashSet<string> Asserting = new(StringComparer.Ordinal);
+    /// <summary>Keys that assert; each starts asserting with the change that should make it hold.</summary>
+    internal static readonly HashSet<string> Asserting = new(StringComparer.Ordinal)
+    {
+        // Nothing in the body redesign changes how far the head bone turns on the neck.
+        "vr.302-head-bone",
+    };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
     internal static readonly HashSet<string> Pending = new(StringComparer.Ordinal)

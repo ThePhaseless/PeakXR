@@ -96,7 +96,7 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>player.locomotion's stance walk is walking the body under the head, or settling from it: the view
     /// hold treats it as a room walk and the view's height holds (<see cref="RigMath.FollowVerticalRate"/>).</summary>
-    internal static bool FollowWalking;
+    internal static bool StanceWalking;
 
     /// <summary>The local avatar's calibrated, unleaned eyes this frame (the point the first-person view rides before
     /// follow lag); null while the view is elsewhere. avatar.local leans from the head's offset to this point.</summary>
@@ -331,8 +331,8 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>Self-test (vr.16): log the turn per frame while set.</summary>
     internal static float TraceTurnsUntil;
 
-    /// <summary>Self-test (vr.300): the lean trace runs on every frame and physics step until this time, which shows how
-    /// many of them a snap's peak bend lasts and what the drawn body does (#123).</summary>
+    /// <summary>Self-test (vr.300's snaps, and the snaps in the two-client steps): the lean trace runs on every frame
+    /// and physics step until this time, so a run shows the body and the debt at each of them around a snap.</summary>
     internal static float TraceEveryStepUntil;
 
     /// <summary>Self-test (vr.45, vr.15): while set, rig.camera, avatar.local and player.locomotion log the lean
@@ -564,7 +564,7 @@ internal sealed class RigDriver : MonoBehaviour
                 : Vector3.zero;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} blend {rootBlend:0.00} viewOffset f{Vector3.Dot(ViewOffset, f):0.000} r{Vector3.Dot(ViewOffset, r):0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {FollowWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} turn-skip f{Vector3.Dot(TurnSkipNow, f):0.000} r{Vector3.Dot(TurnSkipNow, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} settling {Locomotion.LocomotionInput.TurnSettling} frame {Time.frameCount}"
+                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} blend {rootBlend:0.00} viewOffset f{Vector3.Dot(ViewOffset, f):0.000} r{Vector3.Dot(ViewOffset, r):0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} turn-skip f{Vector3.Dot(TurnSkipNow, f):0.000} r{Vector3.Dot(TurnSkipNow, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} settling {Locomotion.LocomotionInput.TurnSettling} frame {Time.frameCount}"
             )
         );
     }
@@ -705,7 +705,8 @@ internal sealed class RigDriver : MonoBehaviour
             || d.lookDirection_Flat.sqrMagnitude < 1e-4f
             // Mid-turn the look heading is new but the ragdoll still faces the old one: a skewed sample.
             // Past BodyTurn's band a turn is due: within it the body stands on its own heading, which the sample uses.
-            || Mathf.Abs(Mathf.DeltaAngle(BodyHeading(c, 0f), LookHeading(c, 0f))) > 6f
+            || Mathf.Abs(Mathf.DeltaAngle(BodyHeading(c, 0f), LookHeading(c, 0f)))
+                > BodyTurn.HeadSlack
             || Time.unscaledTime < turnHoldUntil
             || Mathf.Abs(Mathf.DeltaAngle(turnYaw, rig.Origin.eulerAngles.y)) > 0.01f
             // The first sample (taken whole) waits for a still stand, past the beach wake-up: the first upright frame after
@@ -1169,11 +1170,11 @@ internal sealed class RigDriver : MonoBehaviour
         lastGoal = goal;
         lastRawGoal = rawGoal;
         haveLastGoal = true;
-        sinceWalk = FollowWalking ? 0f : sinceWalk + dt;
+        sinceWalk = StanceWalking ? 0f : sinceWalk + dt;
         float verticalRate = RigMath.ViewVerticalRate(
             rate,
             shownKind == ViewKind.FirstPerson && c.data.isGrounded && !c.data.isClimbingAnything,
-            FollowWalking,
+            StanceWalking,
             sinceWalk
         );
         // The standing body's idle sway stays out of the view (ViewHold); goal keeps the body's own point, so
@@ -1189,7 +1190,7 @@ internal sealed class RigDriver : MonoBehaviour
             // A lean after a room-scale walk bleeds its held offset into its own travel, so standing up leaves none
             // for the follow to walk back to (run 50); any other lean carries it whole (run 54). The episode ends once
             // the view has been held still for a while.
-            if (FollowWalking)
+            if (StanceWalking)
             {
                 bleedLean = true;
                 heldSinceWalk = 0f;
@@ -1340,7 +1341,7 @@ internal sealed class RigDriver : MonoBehaviour
             turnYaw = yaw;
             turnHoldUntil = Time.unscaledTime + TurnHoldSeconds;
         }
-        else if (Time.unscaledTime < turnHoldUntil && move <= 0.1f && !FollowWalking)
+        else if (Time.unscaledTime < turnHoldUntil && move <= 0.1f && !StanceWalking)
         {
             // SetRotation turns the animated rig at once (Character.cs:1542); the ragdoll torso the eye hangs on
             // follows over several frames and swings sideways. Hold the eye through that swing too.
@@ -1392,7 +1393,7 @@ internal sealed class RigDriver : MonoBehaviour
             .Update(
                 (view - skip - eye).N(),
                 bodyYaw,
-                FollowWalking,
+                StanceWalking,
                 Time.unscaledDeltaTime,
                 back,
                 Locomotion.LocomotionInput.TurnSettling,
@@ -1416,7 +1417,7 @@ internal sealed class RigDriver : MonoBehaviour
         leanLimit = BodyStance.LeanLimit(
             leanLimit,
             Locomotion.LocomotionConfig.LeanRadius * rig.Scale,
-            FollowWalking || headWalks,
+            StanceWalking || headWalks,
             float.IsNaN(leanLimit) ? bent : Mathf.Min(bent, leanLimit),
             dt
         );
@@ -1686,7 +1687,7 @@ internal sealed class RigDriver : MonoBehaviour
     private bool ViewHeightOpen(Character c)
     {
         var inputs = AvatarPoseDriver.GateInputs(c);
-        inputs.MoveInput &= !FollowWalking;
+        inputs.MoveInput &= !StanceWalking;
         return HoldGate.Free(inputs)
             && !viewHoldIn.Jumping
             && !viewHoldIn.Outside
@@ -1724,7 +1725,7 @@ internal sealed class RigDriver : MonoBehaviour
             ),
             Speed = d.avarageVelocity.magnitude,
             Jumping = d.isJumping || (c.input != null && c.input.jumpWasPressed),
-            RoomWalking = FollowWalking,
+            RoomWalking = StanceWalking,
             Outside =
                 Time.time - Locomotion.LocomotionInput.OutsideForceAt < ViewHoldGate.OutsideSeconds,
         };

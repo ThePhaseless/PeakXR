@@ -27,7 +27,7 @@ public static class YawMath
 /// past <see cref="RecenterDistance"/> from a body that cannot follow (blocked, climbing, room-scale walking off), the
 /// caller fades out and calls <see cref="Recenter"/>.
 /// </summary>
-public sealed class RoomScaleFollow
+public sealed class RoomAnchorMath
 {
     /// <summary>Head offset (m) from the anchor at which the view is re-centred under a fade.</summary>
     public float RecenterDistance = 1f;

@@ -324,7 +324,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I3(
             c,
             "0.3 m step",
-            step.Pushes > 0 && !LocomotionInput.FollowStalled,
+            step.Pushes > 0 && !LocomotionInput.StanceBlocked,
             fails,
             notes
         );
@@ -392,7 +392,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I3(
             c,
             "0.6 m step",
-            walk.Pushes > 0 && !LocomotionInput.FollowStalled,
+            walk.Pushes > 0 && !LocomotionInput.StanceBlocked,
             fails,
             notes
         );
@@ -441,14 +441,18 @@ internal sealed partial class SelfTestRunner
         yield return Wait(3f);
         StanceSampler.Close(still);
         StanceJudges.I5("four glances and 3 s", still, fails, notes, 0.03f);
-        StanceJudges.Judge(
-            "vr.302-head-bone",
-            bone >= 50f,
-            F($"the head bone turned {bone:0} deg on the body at the peak"),
-            "50 deg",
-            fails,
-            notes
-        );
+        // The head bone turns on the neck only with Avatar.HeadLook on (AvatarPoseDriver.Apply.cs).
+        if (!AvatarConfig.Instance.HeadLook)
+            notes.Add("Avatar.HeadLook off: head bone not judged");
+        else
+            StanceJudges.Judge(
+                "vr.302-head-bone",
+                bone >= 50f,
+                F($"the head bone turned {bone:0} deg on the body at the peak"),
+                "50 deg",
+                fails,
+                notes
+            );
         yield return Witness("C10-after");
         yield return StanceRest(7f);
 
@@ -691,7 +695,7 @@ internal sealed partial class SelfTestRunner
             }
             // Once a physics step, as wind pushes (WindChillZone.FixedUpdate, WindChillZone.cs:164, :250).
             yield return tick;
-            walked |= RigDriver.FollowWalking;
+            walked |= RigDriver.StanceWalking;
         }
         var body = Vector3.ProjectOnPlane(RigDriver.ViewRoot(c), Vector3.up) - body0;
         var view = Vector3.ProjectOnPlane(rig.Origin.position, Vector3.up) - origin0;
@@ -775,7 +779,7 @@ internal sealed partial class SelfTestRunner
         bodyRestore += () =>
         {
             if (c != null)
-                c.photonView.RPC("WarpPlayerRPC", Photon.Pun.RpcTarget.All, start, false);
+                SandboxActions.Warp(c, start);
         };
         var fails = new List<string>();
         var notes = new List<string>();
@@ -824,7 +828,7 @@ internal sealed partial class SelfTestRunner
         done(run);
         var rig = VRRig.Instance;
         var driver = AvatarPoseDriver.Of(c);
-        c.photonView.RPC("WarpPlayerRPC", Photon.Pun.RpcTarget.All, start, false);
+        SandboxActions.Warp(c, start);
         yield return Wait(0.5f);
         yield return WaitFor(
             () =>
@@ -885,7 +889,7 @@ internal sealed partial class SelfTestRunner
             // Once a physics step, as wind pushes (WindChillZone.FixedUpdate, WindChillZone.cs:164, :250).
             yield return tick;
             run.Marked |= LocomotionInput.OutsideNow;
-            run.Walked |= RigDriver.FollowWalking;
+            run.Walked |= RigDriver.StanceWalking;
             run.Down |= c.data.fallSeconds > 0f;
             if (t >= gateBy && driver != null && driver.BodyHeld)
                 run.Held++;

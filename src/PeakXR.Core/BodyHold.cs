@@ -4,13 +4,13 @@ using System.Numerics;
 namespace PeakXR.Core;
 
 /// <summary>
-/// Holds the body's horizontal mass centre still while the avatar leans or the look swings, against the contact creep
+/// Holds the body's horizontal mass centre still while the avatar leans or the body's heading turns, against the contact creep
 /// those make and nothing else. Bending moves the slippery ragdoll's parts against the planted feet, and the contacts
 /// push the whole body sideways or toward the bend (run 30: 0.02-0.03 m over a second even with
-/// <see cref="BodyLean.LegShift"/>; run 32: about 1.3 m/s^2 on a back bend), which the view rides. The game spinning
-/// the ragdoll to a new look does the same with nothing bent (<see cref="SwingSpeed"/>). A clamped spring-damper
-/// acceleration (applied to every part, so it moves only the mass centre, never the pose) pulls it back to where the
-/// lean or swing started.
+/// <see cref="BodyLean.LegShift"/>; run 32: about 1.3 m/s^2 on a back bend), which the view rides. A body turn (the
+/// heading coming round to a rested head, a snap or smooth turn, a catch-up) spins the ragdoll and does the same with
+/// nothing bent (<see cref="SwingSpeed"/>). A clamped spring-damper acceleration (applied to every part, so it moves only
+/// the mass centre, never the pose) pulls it back to where the lean or turn started.
 /// Parity with flat players comes first: outside forces (wind, a push, a slide, moving ground) move body and view as in
 /// vanilla, so the caller's <see cref="HoldGate"/> turns it off for those and for slopes, water, carrying, climbing and
 /// input; it suspends itself for <see cref="Cooldown"/> after any acceleration it did not cause, for a jolt the gate
@@ -43,7 +43,7 @@ public sealed class BodyHold
     /// <summary>The last part of <see cref="Budget"/> (m/s) over which the push fades out.</summary>
     public float FadeBudget = 5f;
 
-    /// <summary>Speed (m/s) above which the body is still coasting (a follow walk ending): it is braked and the
+    /// <summary>Speed (m/s) above which the body is still coasting (a stance walk ending): it is braked and the
     /// anchor moves with it, so the hold keeps the spot it stops on (run 32 pulled it 0.08 m back). Creep is slower.</summary>
     public float CoastSpeed = 0.15f;
 
@@ -92,8 +92,9 @@ public sealed class BodyHold
     /// (<see cref="BodyLean.HeadBias"/>) used to arm it by accident.</summary>
     public float SwingSpeed = 30f;
 
-    /// <summary>Mass-centre jolt (m/s^2) a head swing's own contacts never reach: 5.1 at most standing, against 15.6-16.7 for a
-    /// knockback (vr.304). Past it the hold lets go, swing or not.</summary>
+    /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances
+    /// when the heading kept to the look), against 15.6-16.7 for a knockback (vr.304). Past it the hold lets go, turn or
+    /// not.</summary>
     public float SwingKickAccel = 8f;
 
     float _jolt;
@@ -109,7 +110,7 @@ public sealed class BodyHold
     float _sinceSwing = Never;
     float _spent;
 
-    /// <summary>Corrective velocity (m/s) this lean or swing has spent of <see cref="Budget"/>, for the trace.</summary>
+    /// <summary>Corrective velocity (m/s) this lean or turn has spent of <see cref="Budget"/>, for the trace.</summary>
     public float Spent => _spent;
     Vector2 _lastVelocity;
     bool _haveVelocity;

@@ -108,7 +108,8 @@ public class BodyTurnTests
                 look += 3f * 2f * Dt;
             turn.Update(look, true, Dt);
         }
-        Assert.NotEqual(0f, turn.Heading);
+        // The body followed the 12 degree drift from rest to rest and stands within the quiet band of its end.
+        Assert.InRange(look - turn.Heading, 0f, turn.QuietDegrees);
     }
 
     [Fact]

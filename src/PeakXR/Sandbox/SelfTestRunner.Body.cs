@@ -270,11 +270,11 @@ internal sealed partial class SelfTestRunner
             stepNote =
                 "head 0.9 m from a body that cannot follow: "
                 + note
-                + "; stalled follow skipped, RoomScaleWalking off";
+                + "; stalled walk skipped, RoomScaleWalking off";
             yield break;
         }
         yield return Wait(1f);
-        yield return StalledFollow(wall => bodyRestore += () => UnityEngine.Object.Destroy(wall));
+        yield return StalledWalk(wall => bodyRestore += () => UnityEngine.Object.Destroy(wall));
         if (stepOk)
             stepNote = $"head 0.9 m from a body that cannot follow: {note}; {stalledNote}";
     }
@@ -287,7 +287,7 @@ internal sealed partial class SelfTestRunner
     /// one recenter fade (LocomotionInput.WarnFar, RecenterFade); the body stays on its side of the wall. The head
     /// passes over the wall, so the eye guard stays out of it. Releasing the head afterwards walks the body forward
     /// onto open ground, which the next settle warps home from.</summary>
-    IEnumerator StalledFollow(Action<GameObject> placed)
+    IEnumerator StalledWalk(Action<GameObject> placed)
     {
         var c = Character.localCharacter;
         HeadFrame(out var head, out var forward, out _);
@@ -315,13 +315,13 @@ internal sealed partial class SelfTestRunner
         float maxGap = 0f;
         bool everStalled = false;
         bool crouched = false;
-        int drops = LocomotionInput.FollowDrops;
+        int drops = LocomotionInput.HeadAwayFrames;
         while (Now - t0 < 1f)
         {
             ScriptHead(head - forward * Ease(0f, 0.7f, Now - t0), rot);
             faded = Mathf.Max(faded, VRFade.Target);
-            maxGap = Mathf.Max(maxGap, LocomotionInput.FollowGap);
-            everStalled |= LocomotionInput.FollowStalled;
+            maxGap = Mathf.Max(maxGap, LocomotionInput.HeadOffBody);
+            everStalled |= LocomotionInput.StanceBlocked;
             crouched |= c.data.isCrouching;
             yield return null;
         }
@@ -336,17 +336,17 @@ internal sealed partial class SelfTestRunner
         )
         {
             faded = Mathf.Max(faded, VRFade.Target);
-            maxGap = Mathf.Max(maxGap, LocomotionInput.FollowGap);
-            everStalled |= LocomotionInput.FollowStalled;
+            maxGap = Mathf.Max(maxGap, LocomotionInput.HeadOffBody);
+            everStalled |= LocomotionInput.StanceBlocked;
             crouched |= c.data.isCrouching;
             yield return null;
         }
         float back0 = Vector3.Dot(c.Center - start, back);
         yield return ExpectCue(DomLeft, DenyReason.NotNow, since, false, 0.1f, seen: false);
         string cue = cueNote;
-        // What the follow did, so a miss names its cause (run 52 failed with no numbers).
+        // What the walk did, so a miss names its cause (run 52 failed with no numbers).
         string trail = F(
-            $"head-body gap up to {maxGap:0.00} m, stalled {everStalled}, follow dropouts {LocomotionInput.FollowDrops - drops}, crouched {crouched}, NotNow on the right {CueLog.Capture.Fired(false, DenyReason.NotNow, since, false, out _)}, on the left {CueLog.Capture.Fired(true, DenyReason.NotNow, since, false, out _)}, fade {faded:0.00}"
+            $"head-body gap up to {maxGap:0.00} m, stalled {everStalled}, walk dropouts {LocomotionInput.HeadAwayFrames - drops}, crouched {crouched}, NotNow on the right {CueLog.Capture.Fired(false, DenyReason.NotNow, since, false, out _)}, on the left {CueLog.Capture.Fired(true, DenyReason.NotNow, since, false, out _)}, fade {faded:0.00}"
         );
         if (!stepOk)
             Note(trail);
@@ -356,7 +356,7 @@ internal sealed partial class SelfTestRunner
         ReleaseHead();
         yield return Wait(2f);
         stalledNote = F(
-            $"stalled follow: body {back0:0.00} m back toward the wall 0.45 m behind, cleared {cleared}, {trail}: {cue}"
+            $"stalled walk: body {back0:0.00} m back toward the wall 0.45 m behind, cleared {cleared}, {trail}: {cue}"
         );
         if (!stepOk)
             yield break;

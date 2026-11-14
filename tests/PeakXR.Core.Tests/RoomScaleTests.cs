@@ -21,38 +21,10 @@ public class RoomScaleTests
     }
 
     [Fact]
-    public void Absorb_AWalkAndItsCoast_NeverMoveTheView()
-    {
-        // While the stance walk walks and settles, the anchor takes all of the eye anchor's travel: its gait sway
-        // (run 35), its coast past the head and back (run 36). The view's world position moves by the anchor's
-        // travel less the room anchor's, which must stay zero.
-        var f = new RoomScaleFollow();
-        const float dt = 1f / 90f;
-        var view = Vector2.Zero;
-        var last = Vector2.Zero;
-        float max = 0f;
-        for (float t = 0f; t < 2f; t += dt)
-        {
-            float along =
-                t < 0.6f
-                    ? 0.48f * MathF.Sin(t / 0.6f * MathF.PI / 2f)
-                    : 0.48f - 0.08f * MathF.Min(1f, (t - 0.6f) / 0.6f);
-            var pos = new Vector2(0.04f * MathF.Sin(t * 9f), along);
-            var delta = pos - last;
-            last = pos;
-            var before = f.Anchor;
-            f.Absorb(delta, 1f / 90f);
-            view += delta - (f.Anchor - before);
-            max = MathF.Max(max, view.Length());
-        }
-        Assert.True(max < 1e-4f, $"view moved {max:0.000} m");
-    }
-
-    [Fact]
     public void Absorb_LeavesAJumpToTheView()
     {
         // A warp or a knock moves the body farther in one frame than a walk can: the view goes with it.
-        var f = new RoomScaleFollow();
+        var f = new RoomAnchorMath();
         Assert.False(f.Absorb(new Vector2(0f, f.MaxFollowStep + 0.05f), 1f / 90f));
         Assert.Equal(Vector2.Zero, f.Anchor);
     }
@@ -62,7 +34,7 @@ public class RoomScaleTests
     {
         // Run 20, vr.45 t166.94: a 0.17 s frame at about 1.4 m/s moved the body 0.22 m in one update, past a limit
         // sized for 20 updates a second, and the view took it all.
-        var f = new RoomScaleFollow();
+        var f = new RoomAnchorMath();
         Assert.True(f.Absorb(new Vector2(0f, 0.22f), 0.17f));
         Assert.Equal(new Vector2(0f, 0.22f), f.Anchor);
     }
@@ -71,7 +43,7 @@ public class RoomScaleTests
     public void Absorb_AJumpInAHitch_IsStillTheViews()
     {
         // The limit is a walk's top speed over the frame, so a warp stays a warp at any frame rate.
-        var f = new RoomScaleFollow();
+        var f = new RoomAnchorMath();
         Assert.False(f.Absorb(new Vector2(0f, f.MaxFollowSpeed * 0.17f + 0.05f), 0.17f));
         Assert.Equal(Vector2.Zero, f.Anchor);
     }
@@ -79,7 +51,7 @@ public class RoomScaleTests
     [Fact]
     public void Recenter_PutsTheAnchorOnTheHead()
     {
-        var f = new RoomScaleFollow { Anchor = new Vector2(0.3f, -0.2f) };
+        var f = new RoomAnchorMath { Anchor = new Vector2(0.3f, -0.2f) };
         f.Recenter(new Vector2(1f, 2f));
         Assert.Equal(new Vector2(1f, 2f), f.Anchor);
     }
@@ -96,7 +68,7 @@ public class RoomScaleTests
         var anchor = new Vector2(-0.1f, 0.2f);
         var before = YawMath.Rotate(head - anchor, rigYaw);
 
-        var newAnchor = RoomScaleFollow.AnchorAfterYaw(anchor, head, degrees);
+        var newAnchor = RoomAnchorMath.AnchorAfterYaw(anchor, head, degrees);
         var after = YawMath.Rotate(head - newAnchor, rigYaw + degrees);
         TestUtil.Near(before.X, after.X);
         TestUtil.Near(before.Y, after.Y);

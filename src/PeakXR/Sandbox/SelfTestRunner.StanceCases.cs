@@ -10,7 +10,6 @@ using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using PeakXR.VR;
-using Photon.Pun;
 using UnityEngine;
 using HandPoses = (
     UnityEngine.Vector3 Left,
@@ -121,7 +120,7 @@ internal sealed partial class SelfTestRunner
     static IEnumerator WarpStand(Character c, Vector3 feet)
     {
         var lift = c.Center - Feet(c);
-        c.photonView.RPC("WarpPlayerRPC", RpcTarget.All, feet + lift, false);
+        SandboxActions.Warp(c, feet + lift);
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping && c.data.fullyConscious && c.data.isGrounded, 8f);
         yield return StillStand(c, 3f);
@@ -285,12 +284,7 @@ internal sealed partial class SelfTestRunner
         OnRestore(() =>
         {
             if (c != null)
-                c.photonView.RPC(
-                    "WarpPlayerRPC",
-                    RpcTarget.All,
-                    start + (c.Center - Feet(c)),
-                    false
-                );
+                SandboxActions.Warp(c, start + (c.Center - Feet(c)));
         });
         var notes = new List<string>();
         var fails = new List<string>();
@@ -1081,7 +1075,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I3(
             c,
             "(b) after the glance",
-            StanceCounters.Pushes > pushes && !LocomotionInput.FollowStalled,
+            StanceCounters.Pushes > pushes && !LocomotionInput.StanceBlocked,
             fails,
             notes
         );

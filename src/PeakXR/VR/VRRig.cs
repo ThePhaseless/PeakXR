@@ -82,7 +82,7 @@ public class VRRig : MonoBehaviour
             : Head != null ? Head.localPosition
             : Vector3.zero;
         Origin.RotateAround(Origin.TransformPoint(headLocal), Vector3.up, degrees);
-        RoomAnchor = RoomScaleFollow.AnchorAfterYaw(
+        RoomAnchor = RoomAnchorMath.AnchorAfterYaw(
             RoomAnchor,
             new System.Numerics.Vector2(headLocal.x, headLocal.z),
             degrees

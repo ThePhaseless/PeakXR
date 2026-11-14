@@ -23,13 +23,14 @@ internal static class LocomotionInput
 
     private static readonly ActionMapper Mapper = new();
     private static readonly InputRamp Ramp = new();
-    private static readonly RoomScaleFollow Follow = new();
+    private static readonly RoomAnchorMath Anchor = new();
 
-    /// <summary>Head-to-body gap, the stall, and frames the body could not follow while the head was past the lean
-    /// (self-test: vr.140's stalled follow).</summary>
-    internal static float FollowGap { get; private set; }
+    /// <summary>The head's level distance (m, tracking space) from the room anchor (self-test: vr.140's head-body
+    /// gap).</summary>
+    internal static float HeadOffBody { get; private set; }
 
-    internal static bool FollowStalled => Stance.Blocked;
+    /// <summary>The stance walk gave up against something (self-test: vr.140's stalled walk).</summary>
+    internal static bool StanceBlocked => Stance.Blocked;
 
     /// <summary>The stance walk still owes a walk: the body can follow and is past the start distance, unblocked
     /// (self-test: a step judges the stance once none is owed).</summary>
@@ -46,7 +47,10 @@ internal static class LocomotionInput
     /// <summary><c>Time.realtimeSinceStartup</c> the last stance walk started (self-test: vr.45 checks a held lean
     /// is stepped under only after the walk's delay).</summary>
     internal static float StanceWalkStartedAt { get; private set; } = float.NegativeInfinity;
-    internal static int FollowDrops { get; private set; }
+
+    /// <summary>Frames the body could not walk while the stick was idle and the head was past the lean (self-test:
+    /// vr.140's dropouts).</summary>
+    internal static int HeadAwayFrames { get; private set; }
 
     /// <summary>The movement stick (or <see cref="TestPush"/>) is idle this frame (avatar.local's neck fit samples only
     /// a body standing still).</summary>
@@ -101,10 +105,10 @@ internal static class LocomotionInput
         // A placed view starts on the body: its placement is no travel, or the fresh room anchor takes it.
         if (RigDriver.BodyAnchorPlaced || !lastOwn || Time.time - OutsideForceAt < OutsideSeconds)
             return;
-        Follow.Anchor = rig.RoomAnchor;
+        Anchor.Anchor = rig.RoomAnchor;
         // Under a black fade the view takes it unseen: no jump to report.
         if (
-            !Follow.Absorb(new NVector2(delta.x, delta.z), Time.unscaledDeltaTime)
+            !Anchor.Absorb(new NVector2(delta.x, delta.z), Time.unscaledDeltaTime)
             && UI.Common.FadeView.Alpha < FadeCut.BlackLevel
         )
             Plugin.Log.LogInfo(
@@ -112,7 +116,7 @@ internal static class LocomotionInput
                     $"[player.locomotion] kept out of the room anchor: {delta.magnitude:0.000} m in {Time.unscaledDeltaTime * 1000f:0} ms, own motion, the view takes it"
                 )
             );
-        rig.RoomAnchor = Follow.Anchor;
+        rig.RoomAnchor = Anchor.Anchor;
     }
 
     /// <summary>The one walk that puts the body under the head (<see cref="RigDriver.StanceDebt"/>): turns of every
@@ -431,7 +435,6 @@ internal static class LocomotionInput
     {
         var rig = VRRig.Instance;
         // The smoothed eye anchor the view rides, not a raw body part: absorbing anything else moves the view.
-        // The anchor is from the last LateUpdate, where AbsorbNow already took its travel (delta 0 here).
         RigDriver.BodyAnchorMoved = AbsorbNowAction;
         var anchor = RigDriver.BodyAnchor;
         if (rig == null || rig.Origin == null || !VRInput.HeadTracked)
@@ -440,17 +443,13 @@ internal static class LocomotionInput
             Stance.Reset();
             lastOwn = false;
             Own.Reset();
-            RigDriver.FollowWalking = false;
+            RigDriver.StanceWalking = false;
             StanceOwed = false;
             TurnSettling = false;
             OutsideNow = false;
             return NVector2.Zero;
         }
 
-        var delta =
-            hadBody && anchor != null
-                ? rig.Origin.InverseTransformVector(anchor.Value - lastBody)
-                : Vector3.zero;
         hadBody = anchor != null;
         if (hadBody)
             lastBody = anchor.Value;
@@ -474,7 +473,7 @@ internal static class LocomotionInput
             && data.carrier == null
             && !warped;
         var head = new NVector2(VRInput.HeadPosition.x, VRInput.HeadPosition.z);
-        Follow.Anchor = rig.RoomAnchor;
+        Anchor.Anchor = rig.RoomAnchor;
         // Wind, a push or knockback, a slide, steep ground or a moving surface under the feet: vanilla motion of body
         // and view alike, never walked back.
         bool outside =
@@ -482,14 +481,12 @@ internal static class LocomotionInput
             || data.sinceFallSlide < HoldGate.SlideCooldown
             || data.isGrounded && OnMovingOrSteepGround(c);
         OutsideNow = outside;
-        if (lastOwn && canFollow && !outside)
-            Follow.Absorb(new NVector2(delta.x, delta.z), dt);
         var debt3 = rig.Origin.InverseTransformVector(RigDriver.StanceDebt);
         var debt = new NVector2(debt3.x, debt3.z);
         // The view takes the body's place over a warp, so it leaves no debt (a turn just before it) to walk off at the
         // spot it was put on (run 9, vr.44b: the walk took the body 2.3 m from the wall it was warped to).
         if (warped)
-            Follow.Anchor += debt;
+            Anchor.Anchor += debt;
         Stance.AtOnce = LocomotionConfig.LeanRadius;
         Stance.InputSlew = c.refs.movement.movementTurnSpeed;
         // The walk brakes on the body's speed: it coasts on after the request stops (cf6aa3e: 0.1-0.16 m past the view).
@@ -534,9 +531,9 @@ internal static class LocomotionInput
             * new Vector3(worldRequest.X, 0f, worldRequest.Y);
         var request = new NVector2(request3.x, request3.z);
         bool following = canFollow && Stance.Walking;
-        if (following && !RigDriver.FollowWalking)
+        if (following && !RigDriver.StanceWalking)
             StanceWalkStartedAt = Time.realtimeSinceStartup;
-        RigDriver.FollowWalking = following;
+        RigDriver.StanceWalking = following;
         StanceOwed =
             canFollow
             && !outside
@@ -560,19 +557,19 @@ internal static class LocomotionInput
                 bodyYaw
             );
         TurnSettling = canFollow && Own.SettlingTurn;
-        FollowGap = NVector2.Distance(head, Follow.Anchor);
+        HeadOffBody = NVector2.Distance(head, Anchor.Anchor);
         // A walk that cannot get the body within the lean limit (a wall, a ledge, a friend) ends in the recenter.
         bool stalled = Stance.Blocked && debt.Length() > LocomotionConfig.LeanRadius;
-        if (!canFollow && stickIdle && FollowGap > LocomotionConfig.LeanRadius)
-            FollowDrops++;
+        if (!canFollow && stickIdle && HeadOffBody > LocomotionConfig.LeanRadius)
+            HeadAwayFrames++;
         WarnFar(c, canFollow, stickIdle, stalled);
         Fade.DrawnFade = UI.Common.FadeView.Alpha;
-        if (Fade.Update(stalled || FollowGap > Follow.RecenterDistance, dt))
+        if (Fade.Update(stalled || HeadOffBody > Anchor.RecenterDistance, dt))
         {
-            Follow.Recenter(head);
+            Anchor.Recenter(head);
             Stance.Reset();
         }
-        rig.RoomAnchor = Follow.Anchor;
+        rig.RoomAnchor = Anchor.Anchor;
         if (Fade.Target > 0f)
             VRFade.Set(FadeOwner, Fade.Target);
         else
@@ -580,10 +577,9 @@ internal static class LocomotionInput
         var stick = MoveInput.TrackingToStick(request, HeadYaw());
         if (RigDriver.LeanTraceDue(ref nextLeanTrace))
         {
-            var armless = ArmlessVelocity(c);
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[player.locomotion] room t{Time.unscaledTime:0.00} head-anchor {FollowGap:0.000} debt ({debt.X:0.000},{debt.Y:0.000}) body-delta ({delta.x:0.000},{delta.z:0.000}) follow {canFollow} walking {Stance.Walking} blocked {Stance.Blocked} held {Stance.HeldSeconds:0.00} stick fwd {stick.Y:0.00} right {stick.X:0.00} body-v ({bodyVelocity.x:0.000},{bodyVelocity.z:0.000}) armless-v ({armless.x:0.000},{armless.z:0.000})"
+                    $"[player.locomotion] room t{Time.unscaledTime:0.00} head-anchor {HeadOffBody:0.000} debt ({debt.X:0.000},{debt.Y:0.000}) follow {canFollow} walking {Stance.Walking} blocked {Stance.Blocked} held {Stance.HeldSeconds:0.00} stick fwd {stick.Y:0.00} right {stick.X:0.00} body-v ({bodyVelocity.x:0.000},{bodyVelocity.z:0.000})"
                 )
             );
         }
@@ -612,25 +608,6 @@ internal static class LocomotionInput
                 $"[player.locomotion] stance t{Time.unscaledTime:0.00} {from} {seconds:0.00} s -> {Stance.State}{(Stance.Blocked ? " (blocked)" : Stance.Rested ? " (rested)" : "")}: debt {debt:0.000} m, push {Stance.Pushes} from {Stance.PushFrom:0.000} m, closest {Stance.Closest:0.000} m, request {request:0.00}, push-len {Stance.PushSeconds:0.00} s, headway {Stance.Headway:0.000} m, spring-back {Stance.SpringBack:0.000} m, feet-behind {Stance.FeetBehind:0.000} m, slew {Stance.InputSlew:0.0}/s, along {NVector2.Dot(worldDebt, heading):0.000} across {NVector2.Dot(worldDebt, new NVector2(heading.Y, -heading.X)):0.000} feet f{bodyFeet.Y:0.000} r{bodyFeet.X:0.000} yaw-off {Mathf.DeltaAngle(Stance.SteppedYaw, yaw):0.0} v-along {NVector2.Dot(velocity, heading):0.000} push-off {Mathf.DeltaAngle(yaw, YawMath.Yaw(heading)):0}"
             )
         );
-    }
-
-    /// <summary>Trace only: the parts' mass-weighted velocity with the arms left out (the walk's input before
-    /// <see cref="RigDriver.ViewVelocity"/>), logged beside it so a run shows the arms' recoil.</summary>
-    private static Vector3 ArmlessVelocity(Character c)
-    {
-        var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;
-        var sum = Vector3.zero;
-        float mass = 0f;
-        for (int i = 0; parts != null && i < parts.Count; i++)
-        {
-            var part = parts[i];
-            var body = part != null ? part.Rig : null;
-            if (body == null || part.partType is >= BodypartType.Arm_L and <= BodypartType.Hand_R)
-                continue;
-            sum += body.linearVelocity * body.mass;
-            mass += body.mass;
-        }
-        return mass > 0f ? sum / mass : c.data.avarageVelocity;
     }
 
     private static readonly RaycastHit[] groundHits = new RaycastHit[4];
@@ -670,12 +647,12 @@ internal static class LocomotionInput
 
     /// <summary>
     /// The head drifted from a body that cannot step after it (climbing, hanging, airborne, carried), or the body's
-    /// follow walk stalled against something: before the recenter fade, a NotNow refusal on the dominant hand with a ring at the body's feet, the spot to come back to.
+    /// stance walk stalled against something: before the recenter fade, a NotNow refusal on the dominant hand with a ring at the body's feet, the spot to come back to.
     /// Once per drift; armed again back inside half the distance.
     /// </summary>
     private static void WarnFar(Character c, bool canFollow, bool stickIdle, bool stalled)
     {
-        float far = FollowGap;
+        float far = HeadOffBody;
         if (far < FarWarning * 0.5f)
             warnedFar = false;
         // A walk the body could not finish also fades: it gets the same reason.

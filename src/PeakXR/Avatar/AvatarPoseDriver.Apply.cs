@@ -332,12 +332,6 @@ public partial class AvatarPoseDriver
     /// <summary>The lean's <see cref="BodyHold"/> is holding the body this tick. Traced.</summary>
     internal bool BodyHeld => bodyHold.Holding;
 
-    /// <summary>
-    /// Local player only (a remote body follows the network): while the lean bends the avatar on the ground with
-    /// no move input, <see cref="BodyHold"/> pulls the ragdoll's mass centre back to where the lean started, with the
-    /// same acceleration on every part (<c>Bodypart.AddForce</c>, Bodypart.cs:262, applied in the movement loop,
-    /// Bodypart.cs:286), so the pose is untouched.
-    /// </summary>
     /// <summary>The animator's water blend (<c>CharacterAnimations.AN_INWATER</c>, CharacterAnimations.cs:111).</summary>
     private static readonly int InWaterParam = Animator.StringToHash("InWater");
 
@@ -387,6 +381,13 @@ public partial class AvatarPoseDriver
         };
     }
 
+    /// <summary>
+    /// Local player only (a remote body follows the network): while the lean bends the avatar, or the body's heading
+    /// turns past <see cref="BodyHold.SwingSpeed"/> (a body turn or a snap), on free ground (<see cref="HoldGate"/>),
+    /// <see cref="BodyHold"/> pulls the ragdoll's mass centre back to where the lean or turn started, with the same
+    /// acceleration on every part (<c>Bodypart.AddForce</c>, Bodypart.cs:262, applied in the movement loop,
+    /// Bodypart.cs:286), so the pose is untouched.
+    /// </summary>
     private void HoldBody()
     {
         var c = Owner;
@@ -694,7 +695,7 @@ public partial class AvatarPoseDriver
             c.IsLocal
             && c.input != null
             && c.input.movementInput.sqrMagnitude >= 1e-4f
-            && !Rig.RigDriver.FollowWalking
+            && !Rig.RigDriver.StanceWalking
         )
             return "stick walk";
         return null;

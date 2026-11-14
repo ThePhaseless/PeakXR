@@ -7,7 +7,13 @@ public class BodyLeanTests
     static readonly Vector3 Pivot = Vector3.Zero;
     static readonly Vector3 Eye = new(0f, 0.8f, 0.05f);
 
-    static Quaternion Swing(Vector3 head) => BodyLean.Swing(Pivot, Eye, head, Forward, Up);
+    static Quaternion Swing(Vector3 head) => Swing(Eye, head, Forward);
+
+    static Quaternion Swing(Vector3 eye, Vector3 head, Vector3 forward)
+    {
+        BodyLean.TrySwing(Pivot, eye, head, forward, Up, out var q);
+        return q;
+    }
 
     static Vector3 Moved(Quaternion q) => Vector3.Transform(Eye - Pivot, q) + Pivot;
 
@@ -67,7 +73,7 @@ public class BodyLeanTests
         var forward = Vector3.UnitX;
         var eye = new Vector3(0.05f, 0.8f, 0f);
         var head = eye + new Vector3(0.3f, 0f, 0f);
-        var q = BodyLean.Swing(Pivot, eye, head, forward, Up);
+        var q = Swing(eye, head, forward);
         var moved = Vector3.Transform(eye, q);
         Assert.True(MathF.Abs(moved.Z) < 1e-3f, $"rolled sideways to z {moved.Z:0.000}");
         Assert.True(moved.X > 0.25f);

@@ -238,7 +238,7 @@ namespace PeakXR.Core
         /// keep the full rate.</summary>
         public const float GroundedVerticalRate = 5f;
 
-        /// <summary>While room-scale walks the body under a still head (a follow and its settle), the view's height
+        /// <summary>While the stance walk walks the body under a still head (the walk and its settle), the view's height
         /// holds: the walk's stride bob is not the player's (run 39: 0.045 m within the far lean). Slow enough to
         /// filter a 2 Hz bob, quick enough to reach a new ground height within a couple of seconds.</summary>
         public const float FollowVerticalRate = 0.5f;

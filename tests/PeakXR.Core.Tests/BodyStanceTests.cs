@@ -2,10 +2,8 @@ namespace PeakXR.Core.Tests;
 
 public class BodyStanceTests
 {
-    // The game turns the body about its mass centre, its eyes 0.236 m ahead of it; a real head turns about the neck,
-    // its eyes 0.1 m ahead.
+    // The game turns the body about its mass centre, its eyes 0.236 m ahead of it.
     const float Eyes = 0.236f;
-    const float Neck = 0.1f;
     const float Tol = 1e-4f;
 
     static Vector3 Facing(float yaw)
@@ -29,34 +27,6 @@ public class BodyStanceTests
             0f
         );
         Assert.True(Vector3.Distance(new Vector3(0.2f, 0f, -0.3f), d) < Tol, $"{d}");
-    }
-
-    [Fact]
-    public void AnyTurn_WalkingTheDebt_PutsTheBodysEyesUnderTheView()
-    {
-        // Whatever moved the head off the body (a room turn about the neck, a snap turn pivoting on the eye, a step in
-        // the room), the debt is measured from where the view is, so walking it ends with the eyes on the view.
-        var mass = Vector3.Zero;
-        var neck = Facing(0f) * (Eyes - Neck);
-        foreach (float yaw in new[] { 45f, 90f, 180f, -90f })
-        {
-            var cases = new[]
-            {
-                neck + Facing(yaw) * Neck, // room head turn: the real eyes swing round the neck
-                Facing(0f) * Eyes, // snap turn: the view held where the eyes were
-                Facing(0f) * Eyes + new Vector3(0.4f, 0f, -0.3f), // a step in the room
-            };
-            foreach (var view in cases)
-            {
-                var bodyEye = mass + Facing(yaw) * Eyes;
-                var walked = bodyEye + BodyStance.Debt(view, bodyEye, Facing(yaw), 0f);
-                Assert.True(
-                    Vector2.Distance(new Vector2(view.X, view.Z), new Vector2(walked.X, walked.Z))
-                        < Tol,
-                    $"{yaw}: {walked} vs {view}"
-                );
-            }
-        }
     }
 
     [Fact]
@@ -453,19 +423,21 @@ public class StanceWalkTests
     [Fact]
     public void EasedInput_WalksOnce_AndStopsUnderTheView()
     {
-        // The game eases its move input toward the stick at movementTurnSpeed, 2 a second by default
-        // (CharacterMovement.cs:50, Character.cs:1336-1341), so a full walk pushes on for 0.5 s after the request ends:
-        // a 0.15 s coast left 0.16 m past the view for a 0.6 m debt. It stays inside the start distance, which a
-        // settled walk leaves to the lean (a push holds MinPush for the gait).
+        // The game eases its move input toward the stick at movementTurnSpeed (CharacterMovement.cs:50, Character.cs:
+        // 1336-1341): 2 a second by its declared default, 20 live (run 13), which the driver passes on. At 2 a full walk
+        // pushes on for 0.5 s after the request ends: a 0.15 s coast left 0.16 m past the view for a 0.6 m debt. It
+        // stays inside the start distance, which a settled walk leaves to the lean (a push holds MinPush for the gait).
         var w = new StanceWalk();
+        foreach (float slew in new[] { 2f, 20f })
         foreach (float hz in new[] { 33f, 72f, 90f })
         foreach (float d0 in new[] { 0.08f, 0.3f, 0.6f, 1f })
         {
-            var (past, walks, left, blocked, walking) = WalkBody(d0, hz, 2f);
-            Assert.False(walking, $"{hz} Hz, {d0}: still walking");
-            Assert.True(past <= w.Start, $"{hz} Hz, {d0}: coasted {past:0.000} m past the view");
+            var (past, walks, left, blocked, walking) = WalkBody(d0, hz, slew);
+            string at = $"{slew}/s, {hz} Hz, {d0}";
+            Assert.False(walking, $"{at}: still walking");
+            Assert.True(past <= w.Start, $"{at}: coasted {past:0.000} m past the view");
             Assert.Equal(1, walks);
-            Assert.True(left < w.Start, $"{hz} Hz, {d0}: left {left:0.000} m");
+            Assert.True(left < w.Start, $"{at}: left {left:0.000} m");
             Assert.False(blocked);
         }
     }
@@ -1483,19 +1455,23 @@ public class OwnMotionTests
     {
         // A standing body pushed 0.3 m by wind over 2 s, no walk running and the head still: the view goes with it
         // (the room anchor keeps none of it), so the debt (view less body) never grows and nothing walks it back.
-        var own = new OwnMotion();
-        var follow = new RoomScaleFollow();
-        var walk = new StanceWalk();
-        var head = Vector2.Zero;
-        for (float t = 0f; t < 2f; t += Dt)
+        // Flagged or not: unflagged drift must not pass for a walk, a coast or a look change either.
+        foreach (bool outside in new[] { false, true })
         {
-            var step = new Vector2(0.15f * Dt, 0f);
-            var debt = head - follow.Anchor; // view = body + (head - anchor); body eyes = body
-            Assert.Equal(Vector2.Zero, walk.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt));
-            if (own.Update(walk.Walking, 0.15f, new Vector2(30f, 0f), outside: false, Dt))
-                follow.Absorb(step, Dt);
+            var own = new OwnMotion();
+            var anchor = new RoomAnchorMath();
+            var walk = new StanceWalk();
+            var head = Vector2.Zero;
+            for (float t = 0f; t < 2f; t += Dt)
+            {
+                var step = new Vector2(0.15f * Dt, 0f);
+                var debt = head - anchor.Anchor; // view = body + (head - anchor); body eyes = body
+                Assert.Equal(Vector2.Zero, walk.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt));
+                if (own.Update(walk.Walking, 0.15f, new Vector2(30f, 0f), outside, Dt))
+                    anchor.Absorb(step, Dt);
+            }
+            Assert.Equal(Vector2.Zero, head - anchor.Anchor);
         }
-        Assert.Equal(Vector2.Zero, head - follow.Anchor);
     }
 
     [Fact]

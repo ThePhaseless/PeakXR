@@ -748,7 +748,7 @@ internal sealed partial class SelfTestRunner
             Extra(
                 "stance",
                 F(
-                    $"stance {(RigDriver.FollowWalking || LocomotionInput.StanceOwed ? "still walking" : "quiet")} after {stanceWaited:0.00} s"
+                    $"stance {(RigDriver.StanceWalking || LocomotionInput.StanceOwed ? "still walking" : "quiet")} after {stanceWaited:0.00} s"
                 )
             );
             yield return HandClearOfBodies();

@@ -24,23 +24,9 @@ public static class BodyLean
     /// World rotation about <paramref name="pivot"/> that swings <paramref name="eye"/> toward
     /// <paramref name="head"/>: forward/back pitch and sideways roll in the body frame
     /// (<paramref name="forward"/>, <paramref name="up"/>), each clamped to its limit. Distance along the line
-    /// (ducking) is left to the crouch. Identity when the head is on the eye's line.
-    /// </summary>
-    public static Quaternion Swing(
-        Vector3 pivot,
-        Vector3 eye,
-        Vector3 head,
-        Vector3 forward,
-        Vector3 up
-    )
-    {
-        TrySwing(pivot, eye, head, forward, up, out var q);
-        return q;
-    }
-
-    /// <summary>
-    /// <see cref="Swing"/>, false (with identity) when the eye or the head is not above the pivot: lying down or a
-    /// deep duck has no lean, and the caller fades out the last one.
+    /// (ducking) is left to the crouch. Identity when the head is on the eye's line. False (with identity) when the
+    /// eye or the head is not above the pivot: lying down or a deep duck has no lean, and the caller fades out the
+    /// last one.
     /// </summary>
     public static bool TrySwing(
         Vector3 pivot,

@@ -335,7 +335,7 @@ internal static class StanceSampler
             stepLines++;
             Plugin.Log.LogInfo(
                 FormattableString.Invariant(
-                    $"[selftest] stance step f{Time.frameCount} dt {Time.unscaledDeltaTime * 1000f:0.0} ms level {level:0.0000} m height {a.y:0.0000} m ground {Ground - lastGround:0.0000} m walking {RigDriver.FollowWalking} debt {Level(Debt):0.000} m"
+                    $"[selftest] stance step f{Time.frameCount} dt {Time.unscaledDeltaTime * 1000f:0.0} ms level {level:0.0000} m height {a.y:0.0000} m ground {Ground - lastGround:0.0000} m walking {RigDriver.StanceWalking} debt {Level(Debt):0.000} m"
                 )
             );
         }
@@ -402,7 +402,7 @@ internal static class StanceSampler
 
     static void TrackRest(Character c, float now, Vector3 head, Quaternion headRot, bool own)
     {
-        bool walking = RigDriver.FollowWalking;
+        bool walking = RigDriver.StanceWalking;
         if (lastWalking && !walking)
             walkEndedAt = now;
         lastWalking = walking;

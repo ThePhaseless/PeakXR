@@ -316,8 +316,6 @@ internal sealed class NetPoseSync
             p.LeftFingers = pose.LeftFingers;
             p.RightFingers = pose.RightFingers;
         }
-        if (pose.Seated)
-            p.Flags |= PoseFlags.Seated;
         // Hold flags: which hand carries the item and whether the other hand supports it. Pure flag bits, so peers
         // on an older build decode the same packet and ignore them (see PoseCodec remarks).
         if (pose.ItemInLeftHand)
@@ -472,7 +470,6 @@ internal sealed class NetPoseSync
             RightHandPosition = p.RightHandPosition.U(),
             RightHandRotation = p.RightHandRotation.U(),
             RightFingers = p.RightFingers,
-            Seated = p.Seated,
             ItemInLeftHand = p.ItemInLeftHand,
             TwoHandHold = p.TwoHandHold,
             HasAim = p.HasAim,
