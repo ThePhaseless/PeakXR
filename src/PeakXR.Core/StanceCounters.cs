@@ -70,7 +70,22 @@ public static class StanceCounters
     /// (<see cref="RoomAnchorMath.StickShare"/>): the stick walk closing the offset.</summary>
     public static float StickAbsorbed { get; private set; }
 
+    /// <summary>Step warnings (<see cref="StepWarn"/>) turned on and off, and the ticks sent, copied from its own
+    /// counts.</summary>
+    public static int WarnOns { get; private set; }
+
+    public static int WarnOffs { get; private set; }
+
+    public static int WarnTicks { get; private set; }
+
     public static void CountPush() => Pushes++;
+
+    public static void CountStepWarn(int ons, int offs, int ticks)
+    {
+        WarnOns += ons;
+        WarnOffs += offs;
+        WarnTicks += ticks;
+    }
 
     public static void CountStickAbsorb(float metres) => StickAbsorbed += metres;
 

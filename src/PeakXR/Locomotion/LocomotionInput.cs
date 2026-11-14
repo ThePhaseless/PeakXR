@@ -188,6 +188,12 @@ internal static class LocomotionInput
     /// <summary>The one walk that puts the body under the head (<see cref="RigDriver.StanceDebt"/>): turns of every
     /// kind, steps and leans in the room, and the step back while looking down.</summary>
     private static readonly StanceWalk Stance = new();
+    private static readonly StepWarn Warn = new();
+    private static readonly RampTrain WarnRamp = HapticVocabulary.StepWarningRamp();
+
+    /// <summary>When the movement stick (or <see cref="TestPush"/>) last moved (unscaled s): a stick walk closes the
+    /// offset itself, so the step warning stays quiet <see cref="StepWarn.StickQuiet"/> after it.</summary>
+    private static float stickMovedAt = float.NegativeInfinity;
 
     private static bool warnedFar;
     private static bool pointTriggerLeft;
@@ -344,6 +350,8 @@ internal static class LocomotionInput
             move = testPush;
         StickMove = move.Length();
         StickIdle = StickMove < 0.05f;
+        if (!StickIdle)
+            stickMovedAt = Time.unscaledTime;
         var room = RoomScale(c, active && StickIdle, dt);
         BodyGestures.Apply(c, input, active, move.Y, Time.unscaledDeltaTime);
 
@@ -456,6 +464,7 @@ internal static class LocomotionInput
         OutsideNow = false;
         ShoveNow = false;
         SlideOrGround = false;
+        StepWarning(canFollow: false);
         BodyGestures.Reset();
     }
 
@@ -517,6 +526,7 @@ internal static class LocomotionInput
             ShoveNow = false;
             SlideOrGround = false;
             Notice.Update(Time.time, 0f, suppressed: false, 0f, 0f);
+            StepWarning(canFollow: false);
             suppressFirst = -1;
             suppressSeen = 0;
             return NVector2.Zero;
@@ -676,6 +686,7 @@ internal static class LocomotionInput
         }
         StanceOwed =
             canFollow && Stance.Reason == StanceBlock.None && !Stance.Rested && owed > Stance.Start;
+        StepWarning(canFollow);
         // No silent failure: a debt past the band that waited the walk's delay behind a suppression gets one notice.
         if (Notice.Update(now, owed, waiting, Stance.Start, Stance.Delay))
             NoticeSuppressed(c, owed, suppressFirst, suppressSeen);
@@ -724,6 +735,40 @@ internal static class LocomotionInput
             );
         }
         return stick;
+    }
+
+    /// <summary>
+    /// The step warning (design 2.3.15): faint RAMP ticks on the off hand in the last stretch before the walk's next
+    /// step (<see cref="StanceWalk.ToStep"/>), silent while the walk walks. Quiet when no step can come or the offset
+    /// closes another way: VR off, the setting off, a body that cannot follow (room-scale walking off, the stick, a
+    /// climb, a carry, a warp), the stick within <see cref="StepWarn.StickQuiet"/>, a walking neck, or the walk blocked,
+    /// suppressed or waiting out tracking loss.
+    /// </summary>
+    private static void StepWarning(bool canFollow)
+    {
+        float now = Time.unscaledTime;
+        bool suppressed =
+            !VRSession.Active
+            || !LocomotionConfig.StepWarning
+            || !canFollow
+            || now - stickMovedAt < StepWarn.StickQuiet
+            || RigDriver.NeckRoomSpeed > StepWarn.NeckWalkSpeed
+            || Stance.Blocked
+            || Stance.Reason == StanceBlock.Suppressed;
+        int on = Warn.On;
+        int off = Warn.Off;
+        int ticks = Warn.Ticks;
+        // The whole walk, settles included, is the body moving: the warning stays gone until it ends.
+        bool tick = Warn.Update(now, Stance.ToStep, suppressed, Stance.Walking, out _);
+        StanceCounters.CountStepWarn(Warn.On - on, Warn.Off - off, Warn.Ticks - ticks);
+        if (!tick)
+            return;
+        // StepWarn paces the ticks on the vocabulary ramp's own 0.3-0.1 s curve; the ramp gives the felt pulse.
+        WarnRamp.Reset();
+        WarnRamp.TryTick(now, StepWarn.Urgency(Stance.ToStep), out var pulse);
+        bool left = VRInput.OffHandLeft;
+        bool delivered = Haptics.Play(left, pulse, HapticPriority.Cue, duckTail: false);
+        CueLog.Capture.Feel(left, CueFeel.StepWarn, pulse.Amplitude, delivered, Haptics.Muted, now);
     }
 
     /// <summary>Lean trace only: one line per stance walk phase change (push, settle, done, given up), so a run shows

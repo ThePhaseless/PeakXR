@@ -11,6 +11,7 @@ internal static class LocomotionConfig
     private static ConfigEntry<float> deadzone;
     private static ConfigEntry<bool> roomScale;
     private static ConfigEntry<float> leanRadius;
+    private static ConfigEntry<bool> stepWarning;
 
     public static bool HandRelative => moveRelativeTo?.Value == "Hand";
     public static bool SprintToggle => (sprintMode?.Value ?? "Toggle") == "Toggle";
@@ -18,6 +19,7 @@ internal static class LocomotionConfig
     public static float Deadzone => deadzone?.Value ?? 0.15f;
     public static bool RoomScale => roomScale?.Value ?? true;
     public static float LeanRadius => leanRadius?.Value ?? 0.35f;
+    public static bool StepWarning => stepWarning?.Value ?? true;
 
     /// <summary>The room-scale setting, so the self-test can hold the body still for its blocked step.</summary>
     internal static ConfigEntry<bool> RoomScaleSetting => roomScale;
@@ -86,6 +88,13 @@ internal static class LocomotionConfig
                     + "you hold still for a moment, so a glance or a quick lean does not move its feet.",
                 new AcceptableValueRange<float>(0.15f, 0.6f)
             )
+        );
+        stepWarning = file.Bind(
+            s,
+            "StepWarning",
+            true,
+            "A faint vibration on your off-hand controller as your lean nears the point where your character steps "
+                + "after you. Off keeps every other vibration."
         );
     }
 }

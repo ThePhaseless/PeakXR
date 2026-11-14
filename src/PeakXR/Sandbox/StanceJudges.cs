@@ -105,6 +105,9 @@ internal static class StanceJudges
         "vr.309-wall",
         "vr.395-walk",
         "I1-height",
+        // M9c: the step warning ticks on the off hand only in the last stretch before a step, and never for a glance,
+        // a turn, a stick walk or a room walk.
+        "I19",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
@@ -254,6 +257,9 @@ internal static class StanceJudges
     static int pieces0;
     static int sweep0;
     static int drops0;
+    static int warnOns0;
+    static int warnOffs0;
+    static int warnTicks0;
     static bool baselineAsked;
 
     /// <summary>The stance step being judged, null between steps.</summary>
@@ -289,6 +295,9 @@ internal static class StanceJudges
         pieces0 = StanceCounters.Pieces;
         sweep0 = StanceCounters.SweepRefusals;
         drops0 = StanceCounters.PivotDrops;
+        warnOns0 = StanceCounters.WarnOns;
+        warnOffs0 = StanceCounters.WarnOffs;
+        warnTicks0 = StanceCounters.WarnTicks;
         if (TallyExpected.ContainsKey(id))
         {
             displaced[id] = 0;
@@ -441,12 +450,13 @@ internal static class StanceJudges
             Judge(
                 "I19",
                 StanceSampler.DominantTicks == 0
-                    && StanceSampler.TickPeak <= 0.07f
+                    // The vocabulary's step-warning ramp tops out at 0.22 felt; the margin is float rounding.
+                    && StanceSampler.TickPeak <= 0.221f
                     && (!none || StanceSampler.OffTicks == 0),
                 F(
                     $"whole step: {StanceSampler.OffTicks} off-hand ticks, {StanceSampler.DominantTicks} on the dominant hand, peak {StanceSampler.TickPeak:0.00}{(StanceSampler.PartTicks > 0 ? F($" ({StanceSampler.PartTicks} more inside parts)") : "")}"
                 ),
-                none ? "0 ticks" : "0 dominant, peak 0.07",
+                none ? "0 ticks" : "0 dominant, peak 0.22",
                 fails,
                 notes
             );
@@ -455,7 +465,7 @@ internal static class StanceJudges
             JudgeTally(fails, notes);
         notes.Add(
             F(
-                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
+                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), step warning {StanceCounters.WarnOns - warnOns0} on, {StanceCounters.WarnOffs - warnOffs0} off, {StanceCounters.WarnTicks - warnTicks0} ticks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
             )
         );
     }
