@@ -90,10 +90,10 @@ public sealed class BodyHold
 
     public float BendSettleSeconds = 0.3f;
 
-    /// <summary>The body's heading turns faster than this (deg/s; <see cref="BodyTurn.Rate"/> is 120, idle sway a few, as
-    /// <see cref="TurnSkip"/> reads it): the ragdoll spins to it, and the body slides with no bend to arm the hold (vr.302,
-    /// #123: 0.073-0.189 m when the heading kept to the look). The eye's lag behind the turn
-    /// (<see cref="BodyLean.HeadBias"/>) used to arm it by accident.</summary>
+    /// <summary>The body's heading turns faster than this (deg/s; <see cref="BodyTurn.Rate"/> is 120, idle sway a few):
+    /// the ragdoll spins to it, and the body slides with no bend to arm the hold (vr.302, #123: 0.073-0.189 m when the
+    /// heading kept to the look). The step's eye turns with the heading (<see cref="BodyLean.StepEye"/>), so no lag of
+    /// it behind the turn arms the hold.</summary>
     public float SwingSpeed = 30f;
 
     /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances

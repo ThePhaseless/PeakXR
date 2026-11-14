@@ -28,7 +28,7 @@
 set -euo pipefail
 
 # Judge words that assert, as StanceJudges.Asserting does on A. Each unit that makes a judge hold appends its words here.
-ASSERTING="I10:walk-into I10:stand-on gait-snap gait-held-turn"
+ASSERTING="I10:walk-into I10:stand-on gait-snap gait-held-turn I14 I8-torso"
 RECORD_ONLY="vr.313-copy"
 
 MODDED=false

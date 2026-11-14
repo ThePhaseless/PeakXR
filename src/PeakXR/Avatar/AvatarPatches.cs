@@ -401,7 +401,7 @@ internal static class AvatarPatches
 
         /// <summary>The local body's heading (degrees), NaN while it keeps to the look. A rig turn since the last physics
         /// step counts: the next step stands on it, and the eye the pose starts from has to turn with it now, or a 45
-        /// degree snap reads as a 17 degree lean (vr.300; <see cref="BodyLean.HeadBias"/>).</summary>
+        /// degree snap reads as a 17 degree lean (vr.300; <see cref="BodyLean.StepEye"/>).</summary>
         internal static float Heading => Turn.HeadingAt(RigYaw());
 
         /// <summary>The rig yaw the last physics step counted (<see cref="BodyTurn.RigYaw"/>): the stance's provisional

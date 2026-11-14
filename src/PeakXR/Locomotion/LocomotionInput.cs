@@ -39,9 +39,9 @@ internal static class LocomotionInput
     /// (self-test: a step judges the stance once none is owed).</summary>
     internal static bool StanceOwed { get; private set; }
 
-    /// <summary>The body still creeps after a large look change (<see cref="OwnMotion.SettlingTurn"/>): the lean leaves
-    /// that travel out (<see cref="TurnSkip"/>).</summary>
-    internal static bool TurnSettling { get; private set; }
+    /// <summary>Stance walks that rested or ran out of pushes, counted: rig.camera's stance sets its rest offset to what
+    /// such a walk leaves (D§2.1 <c>rest</c>), so the body stands upright inside the band.</summary>
+    internal static int StanceRests { get; private set; }
 
     /// <summary>An outside force (an impulse or a steady force within 3 s, friend contact, a shove), a slide, or steep or
     /// moving ground moves the body this update: <see cref="BodyHold"/> stays off it, whatever its strength (#139), and
@@ -414,7 +414,6 @@ internal static class LocomotionInput
         Ramp.Reset();
         StickIdle = true;
         lastOwn = false;
-        TurnSettling = false;
         OutsideNow = false;
         ShoveNow = false;
         BodyGestures.Reset();
@@ -473,7 +472,6 @@ internal static class LocomotionInput
             Own.Reset();
             RigDriver.StanceWalking = false;
             StanceOwed = false;
-            TurnSettling = false;
             OutsideNow = false;
             ShoveNow = false;
             Notice.Update(Time.time, 0f, suppressed: false, 0f, 0f);
@@ -562,6 +560,8 @@ internal static class LocomotionInput
         var phase = Stance.State;
         float phaseFor = Stance.PhaseSeconds;
         float bodyYaw = RigDriver.BodyHeading(c, rig.Origin.eulerAngles.y);
+        bool wasRested = Stance.Rested;
+        bool wasBlocked = Stance.Blocked;
         var worldRequest = Stance.Update(
             new NVector2(worldDebt.x, worldDebt.z),
             new NVector2(levelVelocity.x, levelVelocity.z),
@@ -573,6 +573,13 @@ internal static class LocomotionInput
         );
         if (Stance.State == StanceWalkPhase.Push && phase != StanceWalkPhase.Push)
             StanceCounters.CountPush();
+        // A walk that rested, or gave up after all its pushes (not a stall against something), leaves its leftover to the
+        // rest offset (D§2.3.9).
+        if (
+            (Stance.Rested && !wasRested)
+            || (Stance.Blocked && !wasBlocked && Stance.Pushes >= Stance.MaxPushes)
+        )
+            StanceRests++;
         if (Stance.State != phase)
             TraceStance(
                 phase,
@@ -622,7 +629,6 @@ internal static class LocomotionInput
         var heading = Stance.Heading;
         absorbHeading =
             Stance.Walking || Own.Coasting ? new NVector2(heading.X, heading.Y) : NVector2.Zero;
-        TurnSettling = canFollow && Own.SettlingTurn;
         // A walk that cannot get the body within the lean limit (a wall, a ledge, a friend) ends in the recenter.
         bool stalled = Stance.Blocked && debt.Length() > LocomotionConfig.LeanRadius;
         if (!canFollow && stickIdle && HeadOffBody > LocomotionConfig.LeanRadius)

@@ -46,59 +46,279 @@ public class BodyStanceTests
         Assert.True(Vector3.Distance(debt, LeanPart(debt, f, 0f)) < Tol);
     }
 
-    [Fact]
-    public void LeanBeyond_TheLeanBendsNoFurtherThanItsLimit()
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(1.25f)]
+    public void LeanLimit_WhileTheNeckWalks_EasesDownAndBack(float scale)
     {
-        // vr.396: a head walking away owed 0.41 m before the body caught up and the spine bent 20.7 degrees for it.
-        var share = new Vector3(0.3f, -0.05f, 0.4f);
-        var skip = BodyStance.LeanBeyond(share, 0.35f);
-        var bent = share - skip;
-        Assert.True(MathF.Abs(new Vector2(bent.X, bent.Z).Length() - 0.35f) < Tol);
-        Assert.Equal(0f, skip.Y);
-        Assert.True(Vector3.Dot(skip, share) > 0f);
-        Assert.Equal(Vector3.Zero, BodyStance.LeanBeyond(new Vector3(0.2f, 0f, 0.1f), 0.35f));
-    }
-
-    [Fact]
-    public void LeanLimit_WhileWalking_EasesDownAndBack()
-    {
-        // vr.396: with the lean solved onto the eyes, the 0.35 m limit bends about 40 degrees while the walk steps.
-        // A held lean bent for 0.3 m when the walk starts: it eases down, never snaps.
-        float limit = 0.35f;
+        // vr.396: with the lean solved onto the eyes, the 0.35 m limit bends about 40 degrees while the head walks away.
+        // A held lean bent for 0.3 m when the neck starts walking: it eases down, never snaps. Both limits scale with s.
+        float full = 0.35f * scale;
+        float walk = BodyStance.WalkLeanLimit * scale;
+        float limit = full;
         for (int i = 0; i < 10; i++)
-            limit = BodyStance.LeanLimit(limit, 0.35f, true, 0.3f, 0.02f);
-        Assert.True(limit < 0.3f && limit > BodyStance.WalkLeanLimit, $"jumped to {limit:0.000}");
+            limit = BodyStance.LeanLimit(limit, full, walk, 0.5f, 0.3f * scale, 0.02f);
+        Assert.True(limit < 0.3f * scale && limit > walk, $"jumped to {limit:0.000}");
         for (int i = 0; i < 100; i++)
-            limit = BodyStance.LeanLimit(limit, 0.35f, true, 0.3f, 0.02f);
-        Assert.Equal(BodyStance.WalkLeanLimit, limit);
+            limit = BodyStance.LeanLimit(limit, full, walk, 0.5f, 0.3f * scale, 0.02f);
+        Assert.Equal(walk, limit);
         for (int i = 0; i < 100; i++)
-            limit = BodyStance.LeanLimit(limit, 0.35f, false, 0.3f, 0.02f);
-        Assert.Equal(0.35f, limit);
+            limit = BodyStance.LeanLimit(limit, full, walk, 0f, 0.3f * scale, 0.02f);
+        Assert.Equal(full, limit);
+        // A neck under the walking speed (a lean's own motion, a glance) keeps the whole limit.
+        Assert.Equal(full, BodyStance.LeanLimit(full, full, walk, 0.25f, 0.3f * scale, 0.02f));
         // A lower setting stays the limit while walking.
-        Assert.Equal(0.06f, BodyStance.LeanLimit(0.06f, 0.06f, true, 0.06f, 0.02f));
-        Assert.Equal(0.35f, BodyStance.LeanLimit(float.NaN, 0.35f, false, 0f, 0.02f));
+        Assert.Equal(0.06f, BodyStance.LeanLimit(0.06f, 0.06f, walk, 0.5f, 0.06f, 0.02f));
+        Assert.Equal(full, BodyStance.LeanLimit(float.NaN, full, walk, 0f, 0f, 0.02f));
     }
 
-    [Fact]
-    public void LeanLimit_AWalkStartingUpright_NeverBendsPastTheWalkLimit()
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(0.75f)]
+    public void LeanLimit_AWalkStartingUpright_NeverBendsPastTheWalkLimit(float scale)
     {
         // vr.396 (run 15): the head walked away in the room and the lean took the full 0.35 m (28.6 degrees) before the
         // first push; the cap only eased in after. Walking, the lean may shrink but never grow past what it bends now.
-        float limit = 0.35f;
+        float full = 0.35f * scale;
+        float walk = BodyStance.WalkLeanLimit * scale;
+        float limit = full;
         float bent = 0f;
         for (float share = 0f; share < 0.6f; share += 0.01f)
         {
-            limit = BodyStance.LeanLimit(limit, 0.35f, true, bent, 1f / 72f);
+            limit = BodyStance.LeanLimit(limit, full, walk, 0.5f, bent, 1f / 72f);
             bent = MathF.Min(share, limit);
-            Assert.True(
-                bent <= BodyStance.WalkLeanLimit + 1e-6f,
-                $"share {share:0.00}: bent {bent:0.000}"
-            );
+            Assert.True(bent <= walk + 1e-6f, $"share {share:0.00}: bent {bent:0.000}");
         }
         // Stood still again, the lean eases back to the full limit.
         for (int i = 0; i < 200; i++)
-            limit = BodyStance.LeanLimit(limit, 0.35f, false, bent, 1f / 72f);
-        Assert.Equal(0.35f, limit);
+            limit = BodyStance.LeanLimit(limit, full, walk, 0f, bent, 1f / 72f);
+        Assert.Equal(full, limit);
+    }
+
+    const float Band = 0.15f;
+
+    static Vector3 Turned(Vector3 v, float deg)
+    {
+        var r = YawMath.Rotate(new Vector2(v.X, v.Z), deg);
+        return new Vector3(r.X, 0f, r.Y);
+    }
+
+    static void Level(Vector3 want, Vector3 got, string why = "")
+    {
+        Assert.Equal(0f, got.Y);
+        Assert.True(Vector3.Distance(want, got) < Tol, $"{why} want {want}, got {got}");
+    }
+
+    [Fact]
+    public void LeanOffset_ARestedLeftover_BendsNothing()
+    {
+        // A walk rested on 0.09 m: the rest takes it, the body stands upright inside the band, for as long as it holds.
+        var d0 = new Vector3(0.07f, 0f, -0.06f);
+        var rest = d0;
+        for (int i = 0; i < 900; i++)
+        {
+            rest = BodyStance.KeepRest(rest, d0);
+            Level(
+                Vector3.Zero,
+                BodyStance.LeanOffset(d0, Vector3.Zero, rest, 0.35f, 1f),
+                $"frame {i}"
+            );
+        }
+        Level(d0, rest);
+    }
+
+    [Fact]
+    public void LeanOffset_LeaningPastTheRest_BendsOnlyTheExcess()
+    {
+        var f = Facing(30f);
+        var rest = f * 0.1f;
+        var d0 = f * 0.25f;
+        rest = BodyStance.KeepRest(rest, d0);
+        Level(f * 0.1f, rest, "the rest");
+        Level(f * 0.15f, BodyStance.LeanOffset(d0, Vector3.Zero, rest, 0.35f, 1f));
+    }
+
+    [Fact]
+    public void LeanOffset_LeaningAgainstTheRest_UsesItUp()
+    {
+        var f = Facing(-20f);
+        var rest = f * 0.1f;
+        // The head comes back over the body: the rest shrinks with it, and nothing bends.
+        var d0 = f * 0.04f;
+        rest = BodyStance.KeepRest(rest, d0);
+        Level(d0, rest, "the rest");
+        Level(Vector3.Zero, BodyStance.LeanOffset(d0, Vector3.Zero, rest, 0.35f, 1f));
+        // Leaning out again, the used-up part bends.
+        d0 = f * 0.1f;
+        rest = BodyStance.KeepRest(rest, d0);
+        Level(f * 0.06f, BodyStance.LeanOffset(d0, Vector3.Zero, rest, 0.35f, 1f));
+        // Past the body the other way, none of it is left.
+        d0 = -f * 0.05f;
+        rest = BodyStance.KeepRest(rest, d0);
+        Level(Vector3.Zero, rest, "the rest");
+        Level(d0, BodyStance.LeanOffset(d0, Vector3.Zero, rest, 0.35f, 1f));
+    }
+
+    [Fact]
+    public void KeepRest_OnlyEverShrinks()
+    {
+        var rng = new Random(169);
+        float R() => (float)(rng.NextDouble() * 0.8 - 0.4);
+        for (int i = 0; i < 5000; i++)
+        {
+            var rest = new Vector3(R(), 0f, R());
+            var free = new Vector3(R(), R(), R());
+            var kept = BodyStance.KeepRest(rest, free);
+            Assert.Equal(0f, kept.Y);
+            Assert.True(
+                kept.Length() <= rest.Length() + 1e-6f,
+                $"{rest} on {free}: grew to {kept}"
+            );
+            var flat = new Vector3(free.X, 0f, free.Z);
+            Assert.True(
+                kept.Length() <= flat.Length() + 1e-6f,
+                $"{rest} on {free}: past it, {kept}"
+            );
+            Assert.True(Vector3.Dot(kept, flat) >= -1e-6f, $"{rest} on {free}: against it, {kept}");
+        }
+        Assert.Equal(Vector3.Zero, BodyStance.KeepRest(new Vector3(0.1f, 0f, 0f), Vector3.Zero));
+    }
+
+    [Fact]
+    public void LeanOffset_TheStepBack_NeverBends()
+    {
+        // Looking down the body stands back; before, during and after the step back nothing bends, even with the neck
+        // model's pitch error moving the debt along the facing, anywhere up to the whole step back.
+        var f = Facing(-60f);
+        const float back = 0.28f;
+        for (float owed = 0f; owed <= back + 1e-4f; owed += back / 4f)
+        for (float error = owed - back; error <= owed + 1e-4f; error += back / 8f)
+        {
+            var d0 = f * (back - owed + error);
+            var skip = BodyStance.LeanSkip(d0 - f * back, f, back);
+            var offset = BodyStance.LeanOffset(d0, skip, Vector3.Zero, 0.35f, 1f);
+            Assert.True(
+                offset.Length() < Tol,
+                $"owed {owed:0.00} error {error:0.00}: bends {offset}"
+            );
+        }
+    }
+
+    [Fact]
+    public void LeanOffset_IsClampedToTheLimit()
+    {
+        var d0 = new Vector3(0.36f, 0.2f, 0.48f);
+        var offset = BodyStance.LeanOffset(d0, Vector3.Zero, Vector3.Zero, 0.35f, 1f);
+        Level(new Vector3(0.21f, 0f, 0.28f), offset);
+        Level(
+            new Vector3(0.105f, 0f, 0.14f),
+            BodyStance.LeanOffset(d0, Vector3.Zero, Vector3.Zero, 0.35f, 0.5f)
+        );
+        Level(
+            new Vector3(0.1f, 0f, 0f),
+            BodyStance.LeanOffset(new Vector3(0.1f, 0f, 0f), Vector3.Zero, Vector3.Zero, 0.35f, 1f)
+        );
+    }
+
+    [Theory]
+    [InlineData(45f, 0f)]
+    [InlineData(-90f, 0.1f)]
+    [InlineData(180f, 0.12f)]
+    public void LeanOffset_AChordThePivotCouldNotFollow_BendsNothing(float snap, float leftover)
+    {
+        // A snap with the pivot's gate closed (the stick, a grab): its chord stays on the debt and goes to the rest,
+        // with a rested leftover turning round with the body.
+        var f = Facing(10f);
+        var root = new Vector2(2f, 3f);
+        var head = root + new Vector2(f.X, f.Z) * 0.3f;
+        var d0 = f * leftover;
+        var rest = BodyStance.KeepRest(d0, d0);
+        var chord = BodyPivot.RigShift(snap, root, head, new Vector2(d0.X, d0.Z), Band);
+        var refused = new Vector3(chord.X, 0f, chord.Y);
+        var after = Turned(d0, snap) + refused;
+        rest = BodyStance.KeepRest(BodyStance.TurnRest(rest, snap, Band) + refused, after);
+        Level(Vector3.Zero, BodyStance.LeanOffset(after, Vector3.Zero, rest, 0.35f, 1f));
+        Assert.True(refused.Length() > 0.05f, $"chord {refused}");
+    }
+
+    [Theory]
+    [InlineData(45f, 0f)]
+    [InlineData(-90f, 0.1f)]
+    [InlineData(180f, 0.12f)]
+    public void LeanOffset_AChordRefusedAStepLater_BendsNothingOnEitherFrame(
+        float snap,
+        float leftover
+    )
+    {
+        // rig.camera's two frames: on the snap the chord is still pending (subtracted beside the rest, kept out of the
+        // rest's projection); on the step after, the refusal books it into the rest.
+        var f = Facing(10f);
+        var root = new Vector2(2f, 3f);
+        var head = root + new Vector2(f.X, f.Z) * 0.3f;
+        var d0 = f * leftover;
+        var rest = BodyStance.KeepRest(d0, d0);
+        var chord = BodyPivot.RigShift(snap, root, head, new Vector2(d0.X, d0.Z), Band);
+        var refusing = new Vector3(chord.X, 0f, chord.Y);
+        var after = Turned(d0, snap) + refusing;
+        rest = BodyStance.KeepRest(BodyStance.TurnRest(rest, snap, Band), after - refusing);
+        Level(Vector3.Zero, BodyStance.LeanOffset(after, Vector3.Zero, rest + refusing, 0.35f, 1f));
+        rest = BodyStance.KeepRest(rest + refusing, after);
+        Level(Vector3.Zero, BodyStance.LeanOffset(after, Vector3.Zero, rest, 0.35f, 1f));
+    }
+
+    [Theory]
+    [InlineData(0.1f, 30f)]
+    [InlineData(0.1f, -90f)]
+    [InlineData(0.3f, 90f)]
+    [InlineData(0.3f, 180f)]
+    [InlineData(0f, 90f)]
+    public void Rest_TurnsWithTheKeptPartOnARigTurn(float leftover, float turn)
+    {
+        // The pivot turns the debt up to the band round with the body (D0 = R(turn)·Dk + (D0 - Dk)); a rest on it turns
+        // the same way, so a rested leftover still bends nothing after a snap, and no rest gets none.
+        var d0 = Facing(-35f) * leftover;
+        var dk = leftover > Band ? d0 * (Band / leftover) : d0;
+        var after = Turned(dk, turn) + (d0 - dk);
+        var rest = BodyStance.TurnRest(d0, turn, Band);
+        Level(after, rest);
+        Level(
+            Vector3.Zero,
+            BodyStance.LeanOffset(after, Vector3.Zero, BodyStance.KeepRest(rest, after), 0.35f, 1f)
+        );
+        Level(Vector3.Zero, BodyStance.TurnRest(Vector3.Zero, turn, Band));
+    }
+
+    [Theory]
+    [InlineData(25f, true)]
+    [InlineData(72f, true)]
+    [InlineData(90f, true)]
+    [InlineData(144f, true)]
+    [InlineData(25f, false)]
+    [InlineData(72f, false)]
+    [InlineData(90f, false)]
+    [InlineData(144f, false)]
+    public void WalkFade_StickStanceAndSettle_FadeOverPointThreeSeconds(float fps, bool stick)
+    {
+        // The stick, or a stance push or its settle (walking): the lean fades out over 0.3 s, and back in once both stop.
+        float dt = 1f / fps;
+        float fade = 1f;
+        float t = 0f;
+        for (; fade > 0f; t += dt)
+        {
+            float was = fade;
+            fade = BodyStance.WalkFade(fade, stick, !stick, dt);
+            Assert.True(fade < was && fade >= 0f, $"{t:0.000} s: {was} to {fade}");
+        }
+        Assert.True(MathF.Abs(t - BodyStance.WalkFadeSeconds) <= dt + 1e-4f, $"out in {t:0.000} s");
+        Assert.Equal(0.3f, BodyStance.WalkFadeSeconds);
+        Assert.Equal(0f, BodyStance.WalkFade(0f, true, true, dt));
+        for (t = 0f; fade < 1f; t += dt)
+            fade = BodyStance.WalkFade(fade, false, false, dt);
+        Assert.True(
+            MathF.Abs(t - BodyStance.WalkFadeSeconds) <= dt + 1e-4f,
+            $"back in {t:0.000} s"
+        );
+        Assert.Equal(1f, BodyStance.WalkFade(1f, false, false, dt));
     }
 
     [Fact]

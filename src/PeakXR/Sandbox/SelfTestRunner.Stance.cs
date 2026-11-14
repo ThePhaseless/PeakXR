@@ -143,7 +143,7 @@ internal sealed partial class SelfTestRunner
             var judged = StanceSampler.Open();
             float took = float.NaN;
             if (rate <= 0f)
-                yield return Snap(c, rig, degrees, t => took = t);
+                yield return Snap(c, rig, degrees, t => took = t, trace: false);
             else
             {
                 float seconds = Mathf.Abs(degrees) / rate;
@@ -206,7 +206,6 @@ internal sealed partial class SelfTestRunner
         {
             string what = F($"snap {degrees:0} with the head 0.12 m forward");
             var w = StanceSampler.Open();
-            RigDriver.TraceEveryStepUntil = Time.unscaledTime + 0.5f;
             rig.RotateYaw(degrees);
             yield return Wait(1f);
             StanceSampler.Close(w);
@@ -222,12 +221,20 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>One snap turn and the second after it, tracing every step (until M8, design removal item 19), and
-    /// when the body's heading took it: its offset from the look back where it was before, within 3 degrees.</summary>
-    static IEnumerator Snap(Character c, VRRig rig, float degrees, Action<float> took)
+    /// <summary>One snap turn and the second after it, and when the body's heading took it: its offset from the look
+    /// back where it was before, within 3 degrees. The two-client steps' snaps <paramref name="trace"/> every step;
+    /// vr.300's no longer do, as its I17 judge checks the debt on every frame (design removal item 19).</summary>
+    static IEnumerator Snap(
+        Character c,
+        VRRig rig,
+        float degrees,
+        Action<float> took,
+        bool trace = true
+    )
     {
         float before = Mathf.DeltaAngle(RigDriver.BodyHeading(c, 0f), RigDriver.LookHeading(c, 0f));
-        RigDriver.TraceEveryStepUntil = Time.unscaledTime + 0.5f;
+        if (trace)
+            RigDriver.TraceEveryStepUntil = Time.unscaledTime + 0.5f;
         rig.RotateYaw(degrees);
         float t0 = Now;
         bool taken = false;
@@ -614,6 +621,15 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
+    /// <summary>The body's neck point S (D§2.1) this frame: the view's neck plus <see cref="RigDriver.BodyFromView"/>,
+    /// at the view's neck's height (the judges read it level); null while the view is off the body.</summary>
+    static Vector3? BodyNeckPoint(VRRig rig) =>
+        RigDriver.BodyAnchor != null
+            ? HeadNeck
+                .Point(rig.Head.position.N(), rig.Head.rotation.N(), HeadNeck.Offset, rig.Scale)
+                .U() + RigDriver.BodyFromView
+            : null;
+
     /// <summary><c>vr.303-belt</c>: the belt layout's neck pivot (<paramref name="pivot"/>, the point
     /// <c>BodySlotLayout.Anchor</c> builds the slots around, so their mean sits ~0.22 m ahead of it by construction) within
     /// 0.1 m level of the drawn avatar's neck, the head bone's joint (<c>refs.head</c>, Character.cs:502; the scout's
@@ -641,12 +657,8 @@ internal sealed partial class SelfTestRunner
             );
             return;
         }
-        if (RigDriver.LeanEye is { } eye)
+        if (BodyNeckPoint(rig) is { } s)
         {
-            var forward =
-                Quaternion.Euler(0f, RigDriver.BodyHeading(c, rig.Origin.eulerAngles.y), 0f)
-                * Vector3.forward;
-            var s = BodyStance.BodyNeck(eye.N(), forward.N(), HeadNeck.Offset, rig.Scale).U();
             notes.Add(
                 F(
                     $"vr.303-belt: the pivot {LevelOf(pivot - s):0.000} m level from the body's neck point S"
@@ -1211,8 +1223,17 @@ internal sealed partial class SelfTestRunner
                 walkLead = Mathf.Max(walkLead, lead);
                 walkLag = Mathf.Max(walkLag, -lead);
             }
-            if (RigDriver.LeanEye is { } model)
+            if (BodyNeckPoint(rig) is { } neck)
+            {
+                // The eye model ahead of S by the neck's level offset at the body's heading.
+                var forward =
+                    Quaternion.Euler(0f, RigDriver.BodyHeading(c, rig.Origin.eulerAngles.y), 0f)
+                    * Vector3.forward;
+                var model =
+                    neck
+                    - BodyStance.BodyNeck(default, forward.N(), HeadNeck.Offset, rig.Scale).U();
                 walkModelLead = Mathf.Max(walkModelLead, Vector3.Dot(model - view, along));
+            }
         }
     }
 

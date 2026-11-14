@@ -144,41 +144,110 @@ public static class BodyStance
         forward * (back - Math.Clamp(-Vector3.Dot(debt, forward), 0f, back));
 
     /// <summary>
-    /// The level part of what the lean would bend for (<paramref name="share"/>) past <paramref name="limit"/>, which
-    /// it leaves out: past the lean limit the stance walk steps under the head (<see cref="StanceWalk.AtOnce"/>), so a
-    /// head walking away in the room bends the spine no further than the limit while the body catches up (run 12,
-    /// vr.396: 0.41 m owed, 20.7 degrees, 24 at most).
+    /// The rest offset kept this frame (D§2.1 <c>rest</c>, item 2.3.9): <paramref name="rest"/> replaced by its projection
+    /// on <paramref name="free"/> (D0 less the skip, level), its share clamped to [0, 1], so it only ever shrinks, and only
+    /// as the debt does: a head leaning back over the body uses it up, one leaning on past it keeps it whole.
     /// </summary>
-    public static Vector3 LeanBeyond(Vector3 share, float limit)
+    public static Vector3 KeepRest(Vector3 rest, Vector3 free)
     {
-        var flat = new Vector3(share.X, 0f, share.Z);
-        float len = flat.Length();
-        return len > limit ? flat * (1f - limit / len) : Vector3.Zero;
+        var flat = new Vector3(free.X, 0f, free.Z);
+        float lengthSq = flat.LengthSquared();
+        if (lengthSq < 1e-12f)
+            return Vector3.Zero;
+        float share = Math.Clamp(
+            Vector3.Dot(new Vector3(rest.X, 0f, rest.Z), flat) / lengthSq,
+            0f,
+            1f
+        );
+        return flat * share;
     }
 
-    /// <summary>Most the lean takes of the debt (m) while the body walks under the head (the stance walk, or the head
-    /// walking away in the room): the walk is already closing it, and with the lean solved onto the eyes
+    /// <summary>
+    /// The rest offset after a rig turn of <paramref name="turnDeg"/> the pivot counted: its part up to
+    /// <paramref name="start"/> turns round with the body, as the pivot turns the debt's kept part Dk
+    /// (<see cref="BodyPivot.RigShift"/>), and the rest of it stays in the world, so a rested leftover still bends
+    /// nothing after the turn.
+    /// </summary>
+    public static Vector3 TurnRest(Vector3 rest, float turnDeg, float start)
+    {
+        var flat = new Vector2(rest.X, rest.Z);
+        float length = flat.Length();
+        var kept = length > start && length > 0f ? flat * (start / length) : flat;
+        var turned = flat + YawMath.Rotate(kept, turnDeg) - kept;
+        return new Vector3(turned.X, 0f, turned.Y);
+    }
+
+    /// <summary>
+    /// What the lean bends for (D§2.1 <c>LeanOffset</c>), locally and on every modded copy: the debt
+    /// <paramref name="d0"/> less the step back the lean leaves out (<paramref name="skip"/>, <see cref="LeanSkip"/>) and
+    /// the <paramref name="rest"/> a walk or a refused chord left, level, clamped to <paramref name="limit"/>
+    /// (<see cref="LeanLimit"/>) and faded by <paramref name="walkFade"/> (<see cref="WalkFade"/>). Past the limit the
+    /// stance walk steps under the head (<see cref="StanceWalk.AtOnce"/>), so a head walking away in the room bends the
+    /// spine no further than the limit while the body catches up (run 12, vr.396: 0.41 m owed, 20.7 degrees, 24 at most).
+    /// </summary>
+    public static Vector3 LeanOffset(
+        Vector3 d0,
+        Vector3 skip,
+        Vector3 rest,
+        float limit,
+        float walkFade
+    )
+    {
+        var free = d0 - skip - rest;
+        var flat = new Vector3(free.X, 0f, free.Z);
+        float length = flat.Length();
+        if (length > limit && length > 0f)
+            flat *= limit / length;
+        return flat * walkFade;
+    }
+
+    /// <summary>Seconds <see cref="WalkFade"/> takes to fade the lean out, and back in.</summary>
+    public const float WalkFadeSeconds = 0.3f;
+
+    /// <summary>
+    /// The lean's walk fade (D§2.1 <c>walkFade</c>) after <paramref name="dt"/>: toward 0 over
+    /// <see cref="WalkFadeSeconds"/> while the <paramref name="stick"/> moves the body or the stance walk is
+    /// <paramref name="walking"/> (a push or its settle), back to 1 over the same time after. A walker is upright: the
+    /// head trailing a stick walk's physics step read as a 0.12 m lean, 10.6 degrees (run 15, vr.395).
+    /// </summary>
+    public static float WalkFade(float now, bool stick, bool walking, float dt)
+    {
+        float step = dt / WalkFadeSeconds;
+        return stick || walking ? MathF.Max(0f, now - step) : MathF.Min(1f, now + step);
+    }
+
+    /// <summary>Most the lean takes of the debt (real m, scaled by s like the lean limit) while the player's neck walks
+    /// away in the room: the walk is about to close it, and with the lean solved onto the eyes
     /// (<see cref="BodyLean.TrySwingHeld"/>) the 0.35 m lean limit bends the spine about 40 degrees. A tester saw the
     /// scout bend walking and wants it upright: 0.08 m bends about 6 degrees (run 15, vr.396: 0.12 m bent 9-13).</summary>
     public const float WalkLeanLimit = 0.08f;
 
-    /// <summary>Level speed (m/s) of the tracked head in the room past which it walks away and the lean takes at most
-    /// <see cref="WalkLeanLimit"/>: vr.396's room walk passes it 0.1 s in (0.03 m out), a lean's motion passes it too,
-    /// and a held lean gets its full bend back at <see cref="LeanLimitEase"/> once the head holds.</summary>
+    /// <summary>Level speed (m/s) of the player's neck in the room past which it walks away and the lean takes at most
+    /// <see cref="WalkLeanLimit"/>: vr.396's room walk passes it 0.1 s in (0.03 m out), and a held lean gets its full
+    /// bend back at <see cref="LeanLimitEase"/> once the neck holds. A glance swings the eyes, not the neck.</summary>
     public const float HeadWalkSpeed = 0.3f;
 
     /// <summary>How fast (m/s) <see cref="LeanLimit"/> eases between the limits, so a walk starting or ending does not
     /// snap the bend.</summary>
     public const float LeanLimitEase = 0.5f;
 
-    /// <summary>The <see cref="LeanBeyond"/> limit this frame: <paramref name="full"/> (the lean limit), eased down to
-    /// <see cref="WalkLeanLimit"/> while <paramref name="walking"/> and back after; a NaN <paramref name="now"/> starts on it.
-    /// Walking, the limit also drops at once to what the lean bends now (<paramref name="bent"/>, m, never under
-    /// <see cref="WalkLeanLimit"/>), so the lean only shrinks: a walk that starts upright stays upright (run 15, vr.396:
-    /// the lean took the full 0.35 m, 28.6 degrees, before the first push, and the ease only began then).</summary>
-    public static float LeanLimit(float now, float full, bool walking, float bent, float dt)
+    /// <summary>The <see cref="LeanOffset"/> limit this frame: <paramref name="full"/> (the lean limit, world), eased down
+    /// to <paramref name="walk"/> (<see cref="WalkLeanLimit"/> at the same scale) while the neck's level room speed
+    /// <paramref name="neckSpeed"/> is past <see cref="HeadWalkSpeed"/> and back after; a NaN <paramref name="now"/>
+    /// starts on it. Walking, the limit also drops at once to what the lean bends now (<paramref name="bent"/>, m, never
+    /// under <paramref name="walk"/>), so the lean only shrinks: a walk that starts upright stays upright (run 15,
+    /// vr.396: the lean took the full 0.35 m, 28.6 degrees, before the first push, and the ease only began then).</summary>
+    public static float LeanLimit(
+        float now,
+        float full,
+        float walk,
+        float neckSpeed,
+        float bent,
+        float dt
+    )
     {
-        float want = walking ? MathF.Min(full, WalkLeanLimit) : full;
+        bool walking = neckSpeed > HeadWalkSpeed;
+        float want = walking ? MathF.Min(full, walk) : full;
         if (float.IsNaN(now))
             return want;
         if (walking)

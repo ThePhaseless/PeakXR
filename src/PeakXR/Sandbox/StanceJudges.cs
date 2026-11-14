@@ -64,6 +64,13 @@ internal static class StanceJudges
         "vr.310-far-180",
         "vr.305-no-pivot-on-impulse",
         "no-ledge-refusal",
+        // M8: the lean bends for the debt less the step back and the rest, clamped and faded while walking, from the
+        // step's eye that turns with the heading: no creep after a turn reaches it, and a walker stays upright.
+        "vr.45-bend",
+        "I4@vr.45b-head-turn",
+        "I4@vr.300-snap-turn-step",
+        "I4@vr.302-glance-still",
+        "I11-torso@vr.396-walk-forward-room",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>

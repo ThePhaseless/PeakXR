@@ -153,35 +153,31 @@ internal sealed class LocalAvatar : MonoBehaviour
         if (VRInput.HeadTracked)
         {
             pose.HasHead = true;
-            // The head as it stands over the body: without the view's follow lag, turn shift, crouch lift, the eyes'
-            // swing on the neck (the head bone turns on its own neck) and the look-down step back, which are not the
-            // player leaning (peers get the same lean). That leaves the calibrated eyes plus P and L (design 2.8:
-            // the pivot's queued and provisional shift and what it applied that the drawn body has not shown,
-            // RigDriver.PivotOwed) plus the clamped lean: the head sits on the body the pivot is moving, which the lean's
-            // clamp leaves out (RigDriver.UpdateStance), so a snap between steps sends no chord as a bend.
-            pose.HeadPosition = rig.Head.position - RigDriver.ViewOffset;
-            // The lean aims the animated eyes, which sit apart from the physical eyes the view is calibrated on
-            // (run 28: 0.12 m, a 7.5 degree back bend standing on the spot). Send the head's offset from the
-            // calibrated eyes applied to the animated ones, so the calibrated spot is upright here and for peers.
-            // Both ends on this frame's pose: the animated eye is from the last physics step, so it rides the hip and
-            // turns with a snap since. This reaches only the avatar's pose: the view never reads it.
-            if (
-                RigDriver.LeanEye is { } calibrated
-                && driver.UnleanedEye is { } eyeFromHip
-                && character.refs.hip != null
-            )
-                pose.HeadPosition += BodyLean
-                    .HeadBias(
-                        eyeFromHip.N(),
-                        character.refs.hip.Rig.transform.position.N(),
-                        calibrated.N(),
-                        Mathf.DeltaAngle(
-                            driver.UnleanedYaw,
-                            RigDriver.BodyHeading(character, driver.UnleanedYaw)
-                        ),
-                        driver.SwingRate
-                    )
-                    .U();
+            // The head as it stands over the body (design 2.8): the step's unbent eye (BodyLean.StepEye, the animated eye
+            // the lean bends from, on this frame's hip and turned with the heading since that step) plus P and L (the
+            // pivot's queued and provisional shift and what it applied that the drawn body has not shown,
+            // RigDriver.PivotOwed) plus what the lean bends for (RigDriver.LeanOffset), at the head's height over the
+            // body's eyes. The head sits on the body the next physics step stands on, so a snap between steps sends no
+            // bend; the view's follow lag, the crouch lift, the eyes' swing on the neck, the look-down step back and a
+            // walk's leftover are not the player leaning, and peers get the same lean. This reaches only the avatar's
+            // pose: the view never reads it.
+            pose.HeadPosition =
+                driver.UnleanedEye is { } eyeFromHip && character.refs.hip != null
+                    ? BodyLean
+                        .StepEye(
+                            eyeFromHip.N(),
+                            character.refs.hip.Rig.transform.position.N(),
+                            Mathf.DeltaAngle(
+                                driver.UnleanedYaw,
+                                RigDriver.BodyHeading(character, driver.UnleanedYaw)
+                            )
+                        )
+                        .U()
+                        + RigDriver.PivotOwed
+                        + RigDriver.LeanOffset
+                        + Vector3.up * RigDriver.LeanRise
+                    // No step has read the eyes yet (the lean is off until it does): the head where it is.
+                    : rig.Head.position;
             pose.HeadRotation = rig.Head.rotation;
         }
 
@@ -229,7 +225,7 @@ internal sealed class LocalAvatar : MonoBehaviour
         if (!holding)
             pose.ItemInLeftHand = pose.TwoHandHold = false;
         HoldHandsOnBody(ref pose);
-        // On the body the pose is this frame's, built on the interpolated hip (the head bias above, the rig riding
+        // On the body the pose is this frame's, built on the interpolated hip (the step's eye above, the rig riding
         // ViewRoot); detached it is rebuilt on the physical hip, as the IK pass reads it.
         var hip = character.refs.hip;
         driver.SetPose(

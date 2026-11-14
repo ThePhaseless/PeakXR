@@ -349,8 +349,8 @@ public partial class AvatarPoseDriver
     private System.Numerics.Vector2 holdLanded;
     private bool haveHoldLanded;
 
-    /// <summary>The body heading's smoothed rate (deg/s) as <see cref="HoldBody"/> reads it: <see cref="BodyLean.HeadBias"/>'s
-    /// trail.</summary>
+    /// <summary>The body heading's smoothed rate (deg/s) as <see cref="HoldBody"/> reads it (<see cref="BodyLean.SwingRate"/>):
+    /// a body turning past <see cref="BodyHold.SwingSpeed"/> arms the hold.</summary>
     internal float SwingRate { get; private set; }
 
     /// <summary>A tick the hold doesn't read still counts the heading: the next it reads would take the whole gap (from 0
@@ -618,7 +618,8 @@ public partial class AvatarPoseDriver
     /// driven into the lean like any animation, for remote characters as well. Every gate fades the lean over
     /// <see cref="LeanFadeSeconds"/> (the last swing is held while it fades): climbing, a piton or rope hang
     /// (<c>currentClimbHandle</c>, set by <c>StartHang</c>), gliding, a full-body emote, the setting, the head below
-    /// the pivot, and for the local player an uncalibrated eye (rig.camera samples the unleaned eyes first).
+    /// the pivot, for the local player an uncalibrated eye (rig.camera samples the unleaned eyes first), and for a copy
+    /// its synced move input ("walking"; the local lean fades through rig.camera's walk fade instead).
     /// </summary>
     private bool ApplyLean(float w)
     {
@@ -711,15 +712,11 @@ public partial class AvatarPoseDriver
             return "not upright";
         if (c.IsLocal && !Rig.RigDriver.EyeCalibrated)
             return "eyes not calibrated";
-        // The stick walks the body away from the head: an upright walker, not a bend (run 15, vr.395: the head trailing
-        // the physics step read as a 0.12 m lean, 10.6 degrees). The stance walk's own input keeps its capped lean.
-        if (
-            c.IsLocal
-            && c.input != null
-            && c.input.movementInput.sqrMagnitude >= 1e-4f
-            && !Rig.RigDriver.StanceWalking
-        )
-            return "stick walk";
+        // A walker is upright, not bent (run 15, vr.395: the head trailing the physics step read as a 0.12 m lean, 10.6
+        // degrees). The local target already fades through rig.camera's walk fade (RigDriver.LeanOffset); a copy closes on
+        // its synced move input (CharacterSyncer.cs:38, :106), a guard for senders that predate the fade.
+        if (!c.IsLocal && c.input != null && c.input.movementInput.sqrMagnitude >= 1e-4f)
+            return "walking";
         return null;
     }
 
@@ -738,8 +735,8 @@ public partial class AvatarPoseDriver
     internal Vector3 LeanShoulderShift { get; private set; }
 
     /// <summary>This tick's animated eyes before the bend, relative to the animated hip: where the lean starts from.
-    /// avatar.local carries it onto the rendered frame's hip (<see cref="BodyLean.HeadBias"/>) and sends the head
-    /// relative to it, so the head on the calibrated eyes is upright.</summary>
+    /// avatar.local carries it onto the rendered frame's hip (<see cref="BodyLean.StepEye"/>) and sends the head as that
+    /// eye plus what the lean bends for, so a head over the body is upright.</summary>
     internal Vector3? UnleanedEye { get; private set; }
 
     /// <summary>The body's heading (degrees) on the step that read <see cref="UnleanedEye"/>.</summary>

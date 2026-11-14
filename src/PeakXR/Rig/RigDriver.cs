@@ -63,25 +63,25 @@ internal sealed class RigDriver : MonoBehaviour
     /// self-test's stance sampler) see this frame's view and stance whatever order Unity runs other LateUpdates in.</summary>
     public static event System.Action ViewPlaced;
 
-    /// <summary>World offset of the first-person view from the avatar's calibrated eyes that the lean leaves out:
-    /// follow lag and the view hold, what a turn put on the debt (<see cref="TurnSkip"/>), the crouch lift, the eyes' swing on the neck
-    /// (<see cref="BodyStance.NeckSwing"/>), the step back while looking down
-    /// (<see cref="BodyStance.LeanSkip"/>), and the head's offset past the lean limit (<see cref="BodyStance.LeanBeyond"/>). avatar.local leans the body from the head minus this, so the lean bends
-    /// for the rest of <see cref="StanceDebt"/> while the stance walk is on its way. Zero while the view is
+    /// <summary>What the lean bends for (D§2.1 <c>LeanOffset</c>, <see cref="BodyStance.LeanOffset"/>), level world: D0
+    /// less the step back the lean leaves out and the rest a walk or a refused chord left, clamped to the lean limit and
+    /// faded while the stick or the stance walk moves the body. avatar.local sends the head as the step's unbent eye plus
+    /// P and L plus this (<see cref="LeanRise"/> for its height), here and to every modded copy. Zero while the view is
     /// elsewhere.</summary>
-    internal static Vector3 ViewOffset;
+    internal static Vector3 LeanOffset;
 
-    /// <summary>The part of <see cref="ViewOffset"/> a turn put on the debt (<see cref="TurnSkip"/>). Self-test notes
-    /// and the lean-view trace.</summary>
-    internal static Vector3 TurnSkipNow;
+    /// <summary>The head's height over the body's unbent eyes (world m) less follow lag and the crouch lift: the sent
+    /// head's height over the step's eye (a duck bends the lean down). Zero while the view is elsewhere.</summary>
+    internal static float LeanRise;
+
+    /// <summary>The player's neck's level speed in the room (m/s, real): past <see cref="BodyStance.HeadWalkSpeed"/> the
+    /// neck walks away, and the lean limit eases down to <see cref="BodyStance.WalkLeanLimit"/>. A glance swings the eyes
+    /// on the neck, not the neck. Zero while the view is elsewhere.</summary>
+    internal static float NeckRoomSpeed { get; private set; }
 
     /// <summary>player.locomotion's stance walk is walking the body under the head, or settling from it: the view
     /// hold treats it as a room walk and the view's height holds (<see cref="RigMath.FollowVerticalRate"/>).</summary>
     internal static bool StanceWalking;
-
-    /// <summary>The local avatar's calibrated, unleaned eyes this frame (the point the first-person view rides before
-    /// follow lag); null while the view is elsewhere. avatar.local leans from the head's offset to this point.</summary>
-    internal static Vector3? LeanEye;
 
     /// <summary>The level walk (world) that would put the local body where it belongs under the head: D (D§2.1),
     /// <see cref="HeadOffBody"/> less the step back, measured from the head's neck, so every source counts: a head or
@@ -345,9 +345,6 @@ internal sealed class RigDriver : MonoBehaviour
     internal static ViewStepTrace LastViewStep;
     private bool snap = true;
 
-    /// <summary>The lean's share of the debt a turn made (<see cref="ViewOffset"/>).</summary>
-    private readonly TurnSkip turnSkip = new();
-
     /// <summary>Eased push that keeps a spectate view out of the watched body (<see cref="RigMath.ClearOfBody"/>).</summary>
     private Vector3 clearShift,
         clearVelocity;
@@ -356,8 +353,8 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>Self-test (vr.16): log the turn per frame while set.</summary>
     internal static float TraceTurnsUntil;
 
-    /// <summary>Self-test (vr.300's snaps, and the snaps in the two-client steps): the lean trace runs on every frame
-    /// and physics step until this time, so a run shows the body and the debt at each of them around a snap.</summary>
+    /// <summary>Self-test (the snaps in the two-client steps): the lean trace runs on every frame and physics step until
+    /// this time, so a run shows the body and the debt at each of them around a snap.</summary>
     internal static float TraceEveryStepUntil;
 
     /// <summary>Self-test (vr.45, vr.15): while set, rig.camera, avatar.local and player.locomotion log the lean
@@ -522,8 +519,9 @@ internal sealed class RigDriver : MonoBehaviour
         HandleRecenterInput(c, dt);
 
         BodyAnchor = null;
-        ViewOffset = TurnSkipNow = Vector3.zero;
-        LeanEye = null;
+        LeanOffset = Vector3.zero;
+        LeanRise = 0f;
+        NeckRoomSpeed = 0f;
         StanceDebt = HeadOffBody = Vector3.zero;
         HeadOffBodyDebt = 0f;
         ArtificialViewStep = Vector3.zero;
@@ -573,7 +571,8 @@ internal sealed class RigDriver : MonoBehaviour
     }
 
     /// <summary>Lean trace, view side: where the view root sits against the hip and torso (forward, right in the
-    /// look frame), the root latch and its k, the view offset the lean ignores, the calibrated eyes, and the rig origin.</summary>
+    /// look frame), the root latch and its k, the lean offset with its rest and walk fade, the calibrated eyes, and the rig
+    /// origin.</summary>
     private void TraceLeanView(Character c)
     {
         if (c == null || c.refs.hip == null || !LeanTraceDue(ref nextLeanTrace))
@@ -588,12 +587,12 @@ internal sealed class RigDriver : MonoBehaviour
         var feet = FeetMid(c) - root;
         // The avatar's eye renderers against the eye model the stance debt uses (run 9: up to 0.12 m apart after turns).
         var seen =
-            LeanEye is { } model && TryEyeRenderers(c, out var drawn)
-                ? drawn - model
+            BodyAnchor != null && TryEyeRenderers(c, out var drawn)
+                ? drawn - BodyEye(c, BodyHeading(c, 0f))
                 : Vector3.zero;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} viewOffset f{Vector3.Dot(ViewOffset, f):0.000} r{Vector3.Dot(ViewOffset, r):0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} turn-skip f{Vector3.Dot(TurnSkipNow, f):0.000} r{Vector3.Dot(TurnSkipNow, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} settling {Locomotion.LocomotionInput.TurnSettling} frame {Time.frameCount}"
+                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} lean-offset f{Vector3.Dot(LeanOffset, f):0.000} r{Vector3.Dot(LeanOffset, r):0.000} rise {LeanRise:0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} rest f{Vector3.Dot(rest, f):0.000} r{Vector3.Dot(rest, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} walk-fade {walkFade:0.00} neck-speed {NeckRoomSpeed:0.00} frame {Time.frameCount}"
             )
         );
     }
@@ -1185,14 +1184,6 @@ internal sealed class RigDriver : MonoBehaviour
             VRFade.Clear(this);
 
         float yaw = rig.Origin.eulerAngles.y;
-        // TurnSkip starts over whenever the view is off the body or nothing is seen (and at every placement, OnPlaced).
-        // The drawn fade, not its request, which is black about 0.05 s early (run 21).
-        if (
-            shownKind != ViewKind.FirstPerson
-            || c == null
-            || UI.Common.FadeView.Alpha >= FadeCut.BlackLevel
-        )
-            turnSkip.Reset();
         // player.locomotion's placement requests (D§2.2): its recenter fade at black places the view on the body like a
         // recenter; a settling warp re-places only the room anchor and keeps the follow.
         if (cutRequested && shownKind == ViewKind.FirstPerson)
@@ -1225,8 +1216,8 @@ internal sealed class RigDriver : MonoBehaviour
             StanceWalking,
             sinceWalk
         );
-        // The standing body's idle sway stays out of the view (ViewHold); goal keeps the body's own point, so
-        // ViewOffset carries the held offset like follow lag and the lean never reads it as head motion.
+        // The standing body's idle sway stays out of the view (ViewHold); goal keeps the body's own point, so the held
+        // offset is lag like the follow's, and neither the debt nor the lean reads it as head motion (H = V - lag).
         var viewGoal = goal;
         if (shownKind == ViewKind.FirstPerson && !snap)
         {
@@ -1503,7 +1494,7 @@ internal sealed class RigDriver : MonoBehaviour
     {
         ledger.Reset();
         haveLedgerGoal = false;
-        turnSkip.Reset();
+        rest = Vector3.zero;
         frameOwn = false;
         rootLatch.Clear();
         lastAbsorbAnchor = anchor;
@@ -1621,19 +1612,18 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>
     /// The stance (<see cref="BodyStance"/>), on the view just placed: <see cref="StanceDebt"/> is the head's neck
-    /// (<see cref="HeadNeck"/>) less the body's neck behind its unbent eyes at its own heading (<see cref="LeanEye"/>;
+    /// (<see cref="HeadNeck"/>) less the body's neck behind its unbent eyes at its own heading (<see cref="BodyEye"/>;
     /// the body turns about its mass centre with the eyes 0.24 m ahead, Character.SetRotation, Character.cs:1539-1542,
     /// on <see cref="Avatar.AvatarPatches.BodyFacing"/>'s heading), less the step back while looking down. Measured,
     /// not added up from the view's shifts, so a turn in the room, a snap or smooth turn, a step, a lean and the
-    /// look-down all count. player.locomotion walks it off; the lean
-    /// bends for it meanwhile, except for the step back (<see cref="ViewOffset"/>).
+    /// look-down all count. player.locomotion walks it off; the lean bends for it meanwhile (<see cref="LeanOffset"/>),
+    /// except for the step back and the rest a walk or a refused chord left.
     /// </summary>
     private void UpdateStance(Character c, float yaw, Vector3 lag)
     {
         float bodyYaw = BodyHeading(c, yaw);
         var bodyForward = Quaternion.Euler(0f, bodyYaw, 0f) * Vector3.forward;
         var eye = BodyEye(c, bodyYaw);
-        LeanEye = eye;
         var view = rig.Head.position;
         // D§2.1: H is the head as the body's frame sees it (the view less follow lag and the view hold; while PeakXR's
         // own motion holds the view still and until its lag catches up, the view hold only, BodyStance.OwnFrame), N its
@@ -1663,53 +1653,95 @@ internal sealed class RigDriver : MonoBehaviour
         HeadOffBodyDebt = d0.magnitude / Mathf.Max(rig.Scale, 0.01f);
         HeadOffBody = stands ? d0 : Vector3.zero;
         StanceDebt = HeadOffBody - bodyForward * back;
-        // The eyes' swing on the neck owes no debt, so no walk takes it off: the lean leaves it out too, or a held head
-        // turn or look-down would bend the spine for as long as it is held.
-        var skip =
-            lag
-            + Vector3.up * rig.CrouchLift
-            + BodyStance.NeckSwing(headRot, bodyForward.N(), HeadNeck.Offset, rig.Scale).U()
-            + BodyStance.LeanSkip(StanceDebt.N(), bodyForward.N(), back).U();
-        // What a body or room turn put on the debt (a snap or smooth turn, the body swinging round) is the walk's: the
-        // lean bends only for a held offset of the head (#50, #97). A glance or a turned head on the neck no longer
-        // reaches the debt: NeckSwing above takes it out of the view.
-        // Measured on the debt, so the walk's progress takes it down (a turn term here outlived the walk and bent the
-        // lean away from the view, vr.300).
-        TurnSkipNow = turnSkip
-            .Update(
-                (view - skip - eye - PivotOwed).N(),
-                bodyYaw,
-                StanceWalking,
-                Time.unscaledDeltaTime,
-                back,
-                Locomotion.LocomotionInput.TurnSettling,
-                (eye - lastStanceEye).N(),
-                LookHeading(c, bodyYaw)
-            )
-            .U();
-        lastStanceEye = eye;
-        ViewOffset = skip + TurnSkipNow;
-        // Past the lean limit the walk steps under the head: a head walking away in the room bends the spine no
-        // further meanwhile (#97, vr.396: 0.41 m owed, 24 degrees).
-        // Less while the body walks under the head (the stance walk, or the head walking away in the room before the
-        // walk starts), which closes the debt itself; the lean only shrinks then.
+        // The lean never bends for the step back (D§2.1 skip); a glance or a turned head on the neck owes no debt, so it
+        // bends nothing either (the head bone turns on its own neck).
+        var skip = BodyStance.LeanSkip(StanceDebt.N(), bodyForward.N(), back).U();
+        // The chord a closed gate will refuse stays out: the lean subtracts it as rest already (pivotRefusing).
+        UpdateRest(stands, yaw, d0 - skip - pivotRefusing);
         float dt = Time.unscaledDeltaTime;
-        var tracked = VRInput.HeadPosition;
-        bool headWalks =
-            headMotion.Update(new System.Numerics.Vector3(tracked.x, 0f, tracked.z), dt)
-            > BodyStance.HeadWalkSpeed;
-        // The lean clamps the debt's own part (D0); P and L stay in the head, which sits on the body the pivot moves.
-        var share = (view - ViewOffset - eye - PivotOwed).N();
-        float bent = new System.Numerics.Vector2(share.X, share.Z).Length();
+        // A walker is upright: the stick or the stance walk moving the body fades the lean (D§2.1 walkFade), as the old
+        // "stick walk" gate did for the stick alone (run 15, vr.395: the head trailing the step read as a 10.6 degree lean).
+        walkFade = BodyStance.WalkFade(
+            walkFade,
+            !Locomotion.LocomotionInput.StickIdle,
+            StanceWalking,
+            dt
+        );
+        // The limit eases down while the player's neck walks away in the room, which the walk is about to close; the lean
+        // only shrinks then (#97, vr.396: 0.41 m owed, 24 degrees).
+        var neck = HeadNeck.Point(
+            VRInput.HeadPosition.N(),
+            VRInput.HeadRotation.N(),
+            HeadNeck.Offset,
+            1f
+        );
+        NeckRoomSpeed = headMotion.Update(new System.Numerics.Vector3(neck.X, 0f, neck.Z), dt);
+        // The rest a refused chord is about to leave: the step will refuse the provisional pivot a closed gate holds back.
+        var free = d0 - skip - rest - pivotRefusing;
+        float bent = new Vector2(free.x, free.z).magnitude;
         leanLimit = BodyStance.LeanLimit(
             leanLimit,
             Locomotion.LocomotionConfig.LeanRadius * rig.Scale,
-            StanceWalking || headWalks,
+            BodyStance.WalkLeanLimit * rig.Scale,
+            NeckRoomSpeed,
             float.IsNaN(leanLimit) ? bent : Mathf.Min(bent, leanLimit),
             dt
         );
-        ViewOffset += BodyStance.LeanBeyond(share, leanLimit).U();
+        LeanOffset = BodyStance
+            .LeanOffset(d0.N(), skip.N(), (rest + pivotRefusing).N(), leanLimit, walkFade)
+            .U();
+        LeanRise = (view - lag - eye).y - rig.CrouchLift;
     }
+
+    /// <summary>
+    /// The rest offset (D§2.1 <c>rest</c>, design 2.3.9) on this frame's <paramref name="free"/> (D0 less the skip and
+    /// the chord a closed gate is about to refuse, which the refusal adds once the step books it): turned
+    /// with the kept part by each rig turn, plus each chord and piece the pivot refused, set whole when a walk rests or
+    /// runs out of pushes, then kept only as far as the debt still reaches (it only shrinks). It turns on the frame the
+    /// rig does (<paramref name="yaw"/>), not on the step that counts it, as the provisional pivot turns D0 then (I17).
+    /// Off its feet (climbing, carried, before the first eye sample) the body owes no walk and keeps no rest.
+    /// </summary>
+    private void UpdateRest(bool stands, float yaw, Vector3 free)
+    {
+        var refused = AvatarPatches.Pivot.Queue.Refused;
+        int rests = Locomotion.LocomotionInput.StanceRests;
+        float turn = Mathf.DeltaAngle(restYaw, yaw);
+        var newlyRefused = new Vector3(refused.X - restRefused.X, 0f, refused.Y - restRefused.Y);
+        bool rested = rests != restWalks;
+        restYaw = yaw;
+        restRefused = refused;
+        restWalks = rests;
+        // The totals run on across characters and scenes: only what changes from the first read on counts.
+        bool seeded = restSeeded;
+        restSeeded = true;
+        if (!stands || !seeded)
+        {
+            rest = Vector3.zero;
+            return;
+        }
+        rest =
+            BodyStance
+                .TurnRest(rest.N(), turn, Locomotion.LocomotionInput.StanceStart * rig.Scale)
+                .U() + newlyRefused;
+        if (rested)
+            rest = Vector3.ProjectOnPlane(free, Vector3.up);
+        rest = BodyStance.KeepRest(rest.N(), free.N()).U();
+    }
+
+    /// <summary>D§2.1 <c>rest</c>: the leftover the lean leaves out (<see cref="UpdateRest"/>), level world; 0 at a
+    /// placement.</summary>
+    private Vector3 rest;
+    private float restYaw;
+    private System.Numerics.Vector2 restRefused;
+    private int restWalks;
+    private bool restSeeded;
+
+    /// <summary>The provisional pivot a closed gate will refuse at the next physics step (design 2.3.1): the lean counts
+    /// it as rest already, so the chord bends nothing between the snap and that step.</summary>
+    private Vector3 pivotRefusing;
+
+    /// <summary>D§2.1 <c>walkFade</c> (<see cref="BodyStance.WalkFade"/>).</summary>
+    private float walkFade = 1f;
 
     /// <summary>
     /// P and L in the stance (design 2.1, 2.3.1), what D0 leaves out of <paramref name="drawnDebt"/> (the neck less the
@@ -1751,25 +1783,23 @@ internal sealed class RigDriver : MonoBehaviour
             EyeLessNeck = RootEyes.Offset.X + HeadNeck.Offset.Z * rig.Scale,
             Start = start,
         };
-        var provisional =
-            valid && AvatarPatches.BodyFacing.GateOpen
-                ? BodyPivot.RigShift(uncounted, r, h, before, start)
-                : System.Numerics.Vector2.Zero;
+        var provisional = valid
+            ? BodyPivot.RigShift(uncounted, r, h, before, start)
+            : System.Numerics.Vector2.Zero;
         var p = new Vector3(provisional.X, 0f, provisional.Y);
-        PivotOwed = queued + p;
+        bool open = AvatarPatches.BodyFacing.GateOpen;
+        pivotRefusing = open ? Vector3.zero : p;
+        PivotOwed = queued + (open ? p : Vector3.zero);
         return PivotOwed;
     }
 
     /// <summary>H takes only the view hold out (<see cref="BodyStance.OwnFrame"/>).</summary>
     private bool frameOwn;
 
-    /// <summary>The body's eyes on the last <see cref="UpdateStance"/>, for the creep's travel (<see cref="TurnSkip"/>).</summary>
-    private Vector3 lastStanceEye;
-
     /// <summary>The lean limit eased for walking (<see cref="BodyStance.LeanLimit"/>).</summary>
     private float leanLimit = float.NaN;
 
-    /// <summary>The tracked head's level speed in the room, for <see cref="BodyStance.HeadWalkSpeed"/>.</summary>
+    /// <summary>The player's neck's level speed in the room (<see cref="NeckRoomSpeed"/>).</summary>
     private readonly LeanMotion headMotion = new();
 
     /// <summary>Self-test (vr.16): one line per frame of eye, rig and body yaw, torso and the eye model's forward offset.</summary>
