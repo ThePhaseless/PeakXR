@@ -2022,12 +2022,14 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>vr.83c's food distance from the fire base: 0.25 m outside the cook column (FireGestures' 0.6 m), well
-    /// inside its 0.5 m warmth margin.</summary>
+    /// <summary>vr.83c's food distance from the fire base: 0.25 m outside the cook column (FireGestures' 0.6 m), where
+    /// the removed warmth ramp used to play.</summary>
     const float WarmthOut = 0.85f;
 
-    /// <summary>vr.83c: food carried toward a lit fire's heat column but held 0.25 m short of it feels the warmth ramp
-    /// (progress feel) without the game holding the fire or cooking.</summary>
+    /// <summary>vr.83c: the cook ramp starts only once the game holds the fire (FireGestures.UpdateCook; the warmth
+    /// ramp outside the column went in the haptics audit, R6). Food held 0.25 m short of a lit fire's cook column gives
+    /// no progress feel for 2 s, and the game neither holds the fire nor cooks; carried into the column, the progress
+    /// feel comes once the campfire is the game's held interactable, not before.</summary>
     IEnumerator CookWarmthStep(Item foodPrefab)
     {
         var c = Character.localCharacter;
@@ -2053,9 +2055,9 @@ internal sealed partial class SelfTestRunner
         var food = HeldItem();
         bool left = LocalHold.ItemInLeftHand;
         yield return GripTo(left, 1f, 0.1f);
-        // Stand so the idle hold already puts the food in the warmth band, measured from this hold: a fixed stand
-        // left it in the cook column at 0.95 m (run 17: food 0.72 m ahead of the body, 0.28 m out) or out of the band
-        // at 2.01 m (run 18: the carry then reached 1.10 m from the eye).
+        // Stand so the idle hold already puts the food 0.85 m out, measured from this hold: a fixed stand left it in
+        // the cook column at 0.95 m (run 17: food 0.72 m ahead of the body, 0.28 m out) or far out at 2.01 m (run 18:
+        // the carry then reached 1.10 m from the eye).
         var ahead = Flat(VRRig.Instance.Head.forward);
         var held = food != null ? food.Center() - c.Center : Vector3.zero;
         float lead = Vector3.Dot(new Vector3(held.x, 0f, held.z), ahead);
@@ -2067,23 +2069,21 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"could not stand with the idle food in the warmth band: food {lead:0.00} m ahead of the body, stand {WarmthOut + lead:0.00} m asked, body {FlatDistance(c.Center, fireBase):0.00} m out, food {idleOut:0.00} m out"
+                    $"could not stand with the idle food just outside the column: food {lead:0.00} m ahead of the body, stand {WarmthOut + lead:0.00} m asked, body {FlatDistance(c.Center, fireBase):0.00} m out, food {idleOut:0.00} m out"
                 )
             );
             yield break;
         }
         int before = Cooked(food);
-        // FireGestures: the column is 0.6 m around the base, 0.2 to 1 m up; the warmth reaches 0.5 m past it. 0.85 m
-        // up is waist height, in reach of a standing player (0.55 m up was knee height, past an arm).
+        // FireGestures: the column is 0.6 m around the base, 0.2 to 1 m up. 0.85 m up is waist height, in reach of a
+        // standing player (0.55 m up was knee height, past an arm).
         var goal = fireBase + Flat(c.Center - fireBase) * WarmthOut + Vector3.up * 0.85f;
         var interaction = Interaction.instance;
         bool heldFire = false;
         float mark = CueMark();
-        float end = Now + 4f;
+        float end = Now + 2f;
         BeginCarry();
-        while (
-            Now < end && food != null && !CueLog.Capture.Felt(left, CueFeel.Progress, mark, out _)
-        )
+        while (Now < end && food != null)
         {
             CarryToward(left, food.Center(), goal);
             heldFire |=
@@ -2096,13 +2096,83 @@ internal sealed partial class SelfTestRunner
             Fail($"{far}: {trace}");
             yield break;
         }
+        if (food == null)
+        {
+            Fail("the food left the hand outside the column: " + trace);
+            yield break;
+        }
+        // Outside the column (FireGestures' 0.6 m, 0.2-1 m up), inside the old 0.5 m warmth margin.
+        float outside = HeatZone.Distance(food.Center().N(), fireBase.N(), 0.6f, 0.2f, 1f);
+        float progressAt = CueLog.Capture.Hand(left).FeelAt[(int)CueFeel.Progress];
+        if (outside < 0.05f || outside > 0.5f)
+        {
+            Fail(
+                F(
+                    $"the food ended {outside:0.00} m from the cook column, not 0.05-0.5 m outside it: {trace}"
+                )
+            );
+            yield break;
+        }
+        if (heldFire || Cooked(food) != before)
+        {
+            Fail("the food reached the heat column in the outside phase: " + trace);
+            yield break;
+        }
+        if (progressAt >= mark)
+        {
+            Fail(
+                F(
+                    $"a Progress feel {progressAt - mark:0.00} s into 2 s outside the column, where none should play: {trace}"
+                )
+            );
+            yield break;
+        }
+        var outsideNote = F($"no Progress for 2 s {outside:0.00} m outside the column");
+
+        // Into the near side of the column, as vr.25 cooks: from the usual fire stand, stooped, the hand in reach.
+        yield return ApproachFire(fireBase);
+        if (food == null)
+            yield break;
+        var into = fireBase + Flat(c.Center - fireBase) * 0.35f + Vector3.up * 0.55f;
+        yield return StoopOver(into, 0.6f);
+        float heldAt = float.PositiveInfinity;
+        mark = CueMark();
+        end = Now + GameTiming.Budget(1f, 3f);
+        BeginCarry();
+        while (
+            Now < end && food != null && !CueLog.Capture.Felt(left, CueFeel.Progress, mark, out _)
+        )
+        {
+            CarryToward(left, food.Center(), into);
+            HoldInReach(left);
+            if (
+                float.IsPositiveInfinity(heldAt)
+                && interaction != null
+                && ReferenceEquals(interaction.currentHeldInteractible, fire)
+            )
+                heldAt = CueMark();
+            yield return null;
+        }
+        trace = FireTrace("vr.83c", food != null ? food.Center() : into, fireBase, left);
         yield return ExpectFeel(left, CueFeel.Progress, mark, within: 0f);
         if (!stepOk)
-            stepNote = trace;
-        else if (heldFire || (food != null && Cooked(food) != before))
-            Fail("the food reached the heat column, so the ramp may be the cook's: " + trace);
+        {
+            stepNote = $"{outsideNote}; {ReachNote()}; {trace}";
+            yield break;
+        }
+        progressAt = CueLog.Capture.Hand(left).FeelAt[(int)CueFeel.Progress];
+        if (float.IsPositiveInfinity(heldAt))
+            Fail($"a Progress feel in the column, but the game never held the campfire: {trace}");
+        else if (progressAt < heldAt)
+            Fail(
+                F(
+                    $"a Progress feel {heldAt - progressAt:0.00} s before the game held the campfire: {trace}"
+                )
+            );
         else
-            stepNote = cueNote;
+            stepNote = F(
+                $"{outsideNote}; in the column {cueNote} {progressAt - heldAt:0.00} s after the game held the fire; {ReachNote()}"
+            );
     }
 
     /// <summary>
