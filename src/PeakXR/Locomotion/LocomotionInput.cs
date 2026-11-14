@@ -130,8 +130,8 @@ internal static class LocomotionInput
     }
 
     /// <summary>Seconds after a warp (Character.WarpPlayer, Character.cs:1849-1898) the body is still being placed and
-    /// settling: no walk, and the view goes onto the body.</summary>
-    private const float WarpSettleSeconds = 1f;
+    /// settling: no walk, and the view goes onto the body. The self-test's I1 skips the same window.</summary>
+    internal const float WarpSettleSeconds = 1f;
 
     /// <summary>
     /// What of the body's level travel this frame (<paramref name="travel"/>, world) rig.camera's own-travel absorb takes

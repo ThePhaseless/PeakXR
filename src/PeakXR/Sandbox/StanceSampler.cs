@@ -288,7 +288,9 @@ internal static class StanceSampler
     static float FeelAt(bool left) => CueLog.Capture.Hand(left).FeelAt[(int)CueFeel.StepWarn];
 
     /// <summary>Only PeakXR moves the body (design section 1): the stick idle, no outside force within 3 s, grounded
-    /// within 0.25 s, upright, and no takeover, climb, carry or warp. I1 judges only these frames.</summary>
+    /// within 0.25 s, upright, and no takeover, climb, carry or warp. A warp is the game's move and the settle after it
+    /// (<see cref="LocomotionInput.WarpSettleSeconds"/>), whose re-placements put the view on the settling body (D§2.2,
+    /// run 2026-11-14 vr.305: 0.0119 m frames at debt 0). I1 judges only these frames.</summary>
     internal static bool OnlyPeakXR(Character c) =>
         LocomotionInput.StickIdle
         && Time.time - LocomotionInput.OutsideForceAt >= 3f
@@ -298,7 +300,8 @@ internal static class StanceSampler
         && !RigDriver.ViewDetached
         && !c.data.isRopeClimbing
         && !c.data.isCarried
-        && !c.warping;
+        && !c.warping
+        && Time.time - c.timeLastWarped >= LocomotionInput.WarpSettleSeconds;
 
     /// <summary>The rest gate: <see cref="OnlyPeakXR"/>, grounded this frame and not on a rope.</summary>
     internal static bool RestGate(Character c) => OnlyPeakXR(c) && c.data.isGrounded;

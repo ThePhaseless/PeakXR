@@ -117,11 +117,7 @@ internal sealed partial class SelfTestRunner
         if (c == null)
             yield break;
         var rig = VRRig.Instance;
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var hands = HandsNow();
         ScriptHead(home, level);
@@ -289,11 +285,7 @@ internal sealed partial class SelfTestRunner
         if (c == null)
             yield break;
         var rig = VRRig.Instance;
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var forward = level * Vector3.forward;
         var right = level * Vector3.right;
@@ -428,11 +420,7 @@ internal sealed partial class SelfTestRunner
         if (c == null)
             yield break;
         var rig = VRRig.Instance;
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var forward = level * Vector3.forward;
         var hands = HandsNow();
@@ -551,8 +539,8 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.303-belt-look-down</c>: the belt slots sit on the body the player sees (#51). The scripted head pitches on
     /// its neck from level to 60 degrees down, where the body stands back about 0.28 m (vr.273). As today, the belt's
     /// level place along the look, from the hip, may change by at most 0.1 m between the two: before, the slots stayed
-    /// at the real body and floated 0.28 m ahead of the avatar's hips. Plus (<c>vr.303-belt</c>): at -60 the belt slots'
-    /// mean lies within 0.1 m level of the avatar's neck (the head bone's joint).
+    /// at the real body and floated 0.28 m ahead of the avatar's hips. Plus (<c>vr.303-belt</c>): at -60 the neck pivot
+    /// the belt layout is built around lies within 0.1 m level of the drawn avatar's neck, the head bone's joint.
     /// </summary>
     IEnumerator BeltLookDownStep()
     {
@@ -568,11 +556,7 @@ internal sealed partial class SelfTestRunner
             stepSkip = "body slots off";
             yield break;
         }
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var look = Flat(rig.Origin.rotation * (level * Vector3.forward));
         var fails = new List<string>();
@@ -591,13 +575,19 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             var belt = Vector3.zero;
+            var pivot = Vector3.zero;
             int n = 0;
             for (int i = 0; i < inv.Count; i++)
             {
                 // The hotbar's belt slots only: the backpack's and the shoulders' sit elsewhere.
-                if (inv.Slot(i).GameSlot >= 3)
+                var slot = inv.Slot(i);
+                if (slot.GameSlot >= 3)
                     continue;
-                belt += rig.Origin.TransformPoint(inv.Anchor(i));
+                var anchor = inv.Anchor(i);
+                belt += rig.Origin.TransformPoint(anchor);
+                // Anchor = pivot + R(body yaw)·Offset (BodySlotLayout.Anchor), and Facing = body yaw + Heading.
+                var yaw = inv.Facing(i) * Quaternion.Euler(0f, -slot.Heading, 0f);
+                pivot += rig.Origin.TransformPoint(anchor - yaw * slot.Offset.U());
                 n++;
             }
             if (n == 0)
@@ -609,7 +599,7 @@ internal sealed partial class SelfTestRunner
             belt /= n;
             along.Add(Vector3.Dot(belt - c.refs.hip.Rig.position, look));
             if (pitch > 0f)
-                JudgeBeltOnNeck(c, belt, fails, notes);
+                JudgeBeltOnNeck(c, rig, pivot / n, fails, notes);
         }
         ReleaseHead();
         float shift = along[1] - along[0];
@@ -624,10 +614,19 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary><c>vr.303-belt</c>: the belt slots' mean within 0.1 m level of the avatar's neck, the head bone's joint
-    /// (<c>refs.head</c>, Character.cs:502): the scout's ragdoll has no Neck part (CharacterRagdoll.cs:114 registers only
-    /// the parts it finds). No head bone fails the clause: a judge that never measures must not pass.</summary>
-    static void JudgeBeltOnNeck(Character c, Vector3 belt, List<string> fails, List<string> notes)
+    /// <summary><c>vr.303-belt</c>: the belt layout's neck pivot (<paramref name="pivot"/>, the point
+    /// <c>BodySlotLayout.Anchor</c> builds the slots around, so their mean sits ~0.22 m ahead of it by construction) within
+    /// 0.1 m level of the drawn avatar's neck, the head bone's joint (<c>refs.head</c>, Character.cs:502; the scout's
+    /// ragdoll has no Neck part, CharacterRagdoll.cs:114). The pivot is built on the body's neck point S
+    /// (<c>BodyFromView</c>), so judging it against S would only check the model against itself; S's distance is a
+    /// note. No head bone fails the clause: a judge that never measures must not pass.</summary>
+    static void JudgeBeltOnNeck(
+        Character c,
+        VRRig rig,
+        Vector3 pivot,
+        List<string> fails,
+        List<string> notes
+    )
     {
         var head = c.refs.head;
         if (head == null)
@@ -642,12 +641,23 @@ internal sealed partial class SelfTestRunner
             );
             return;
         }
-        var off = belt - head.transform.position;
-        float d = new Vector2(off.x, off.z).magnitude;
+        if (RigDriver.LeanEye is { } eye)
+        {
+            var forward =
+                Quaternion.Euler(0f, RigDriver.BodyHeading(c, rig.Origin.eulerAngles.y), 0f)
+                * Vector3.forward;
+            var s = BodyStance.BodyNeck(eye.N(), forward.N(), HeadNeck.Offset, rig.Scale).U();
+            notes.Add(
+                F(
+                    $"vr.303-belt: the pivot {LevelOf(pivot - s):0.000} m level from the body's neck point S"
+                )
+            );
+        }
+        float d = LevelOf(pivot - head.transform.position);
         StanceJudges.Judge(
             "vr.303-belt",
             d <= 0.1f,
-            F($"at -60 the belt slots' mean {d:0.000} m level from the head bone's joint"),
+            F($"at -60 the belt layout's neck pivot {d:0.000} m level from the head bone's joint"),
             "0.1 m",
             fails,
             notes
@@ -679,11 +689,7 @@ internal sealed partial class SelfTestRunner
         if (c == null)
             yield break;
         var rig = VRRig.Instance;
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         ScriptHead(home, Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward)));
         yield return Wait(0.5f);
         yield return Witness("C23-before-push");
@@ -864,11 +870,7 @@ internal sealed partial class SelfTestRunner
         if (LocomotionInput.OutsideNow)
             Fail("the last pass's outside force never ended");
         yield return RecenterHead(rig);
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var forward = level * Vector3.forward;
         var hands = HandsNow();
@@ -1240,11 +1242,7 @@ internal sealed partial class SelfTestRunner
             Fail("no pose driver or feet");
             yield break;
         }
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var forward = level * Vector3.forward;
         var hands = HandsNow();

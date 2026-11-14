@@ -285,6 +285,119 @@ public class RigMathTests
         );
     }
 
+    /// <summary>
+    /// rig.camera's chain from a zero-debt placement on: the anchor snaps to the goal and the room anchor goes on
+    /// <see cref="RigMath.ZeroDebtAnchor"/>; each frame after, the view hold holds the swaying body, the anchor follows
+    /// the held point at <paramref name="rate"/> (Camera.BodySmoothing, 0.1 m at most), and D0 reads H through
+    /// <see cref="BodyStance.OwnFrame"/> with own motion for the recenter's pose window (0.6 s). The tracked head stays
+    /// on its placed spot, plus <paramref name="step"/> (tracking space, eased in over 0.6 s from 3 s on). Returns the
+    /// largest |D0| of the first 3 s and D0 at the end.
+    /// </summary>
+    static (float Still, Vector3 End) DebtAfterPlacement(float hz, float rate, Vector3 step)
+    {
+        float dt = 1f / hz;
+        const float scale = 1f;
+        const float bodyYaw = 120f;
+        var bodyForward = RigMath.RotateYaw(bodyYaw, Vector3.UnitZ);
+        var eyes = new Vector2(0.207f, 0.8f);
+        var root0 = new Vector3(5f, 2f, -3f);
+        var tracked = new Vector3(0.4f, EyeHeight, -0.7f);
+        var headRot = UnityQuat.Euler(0f, 30f, 0f);
+        // A recenter turns the rig so the headset faces the body.
+        float yaw = RigMath.RecenterYaw(bodyYaw, 30f);
+        var viewRot = UnityQuat.Mul(UnityQuat.Euler(0f, yaw, 0f), headRot);
+        static Vector3 Root(Vector3 at, float t) =>
+            at + new Vector3(0.004f * MathF.Sin(5f * t), 0f, 0.004f * MathF.Cos(7f * t));
+        Vector3 Goal(float t) => Root(root0, t) + new Vector3(0f, eyes.Y, 0f);
+        Vector3 BodyNeckAt(float t) =>
+            BodyStance.BodyNeck(
+                RigMath.EyeAnchor(Root(root0, t), bodyYaw, eyes),
+                bodyForward,
+                Neck,
+                scale
+            );
+        var anchor = Goal(0f);
+        var room = RigMath.ZeroDebtAnchor(
+            tracked,
+            headRot,
+            yaw,
+            anchor,
+            BodyNeckAt(0f),
+            Neck,
+            scale
+        );
+        var hold = new ViewHold();
+        bool frameOwn = false;
+        float still = 0f;
+        var d0 = Vector3.Zero;
+        for (float t = 0f; t < 5f; t += dt)
+        {
+            var goal = Goal(t);
+            var viewHeld = Vector3.Zero;
+            if (t > 0f)
+            {
+                var held = hold.Update(goal, true, dt);
+                viewHeld = held - goal;
+                anchor = RigMath.Follow(anchor, held, dt, rate, rate, 0.1f);
+            }
+            var lag = anchor - goal;
+            var head = tracked + step * (t < 3f ? 0f : MathF.Min(1f, (t - 3f) / 0.6f));
+            var view = World(anchor, yaw, room, scale, head);
+            frameOwn = BodyStance.OwnFrame(t < 0.6f, frameOwn, lag, viewHeld);
+            var h = BodyStance.FrameHead(view, lag, viewHeld, frameOwn);
+            var eye = RigMath.EyeAnchor(Root(root0, t), bodyYaw, eyes);
+            d0 = BodyStance.NeckDebt(h, viewRot, eye, bodyForward, Neck, scale);
+            if (t < 3f)
+                still = MathF.Max(still, d0.Length());
+        }
+        return (still, d0);
+    }
+
+    [Theory]
+    [InlineData(25f, 5f)]
+    [InlineData(25f, 20f)]
+    [InlineData(90f, 5f)]
+    [InlineData(90f, 20f)]
+    public void APlacement_LeavesNoDebt_WhileTheHeadHoldsStill(float hz, float rate)
+    {
+        var (still, end) = DebtAfterPlacement(hz, rate, Vector3.Zero);
+        Assert.True(still < 0.005f, $"{still}");
+        Assert.True(end.Length() < 0.005f, $"{end}");
+    }
+
+    [Theory]
+    [InlineData(25f, 5f)]
+    [InlineData(90f, 20f)]
+    public void ARoomStepAfterAPlacement_OwesTheStep(float hz, float rate)
+    {
+        // The headset faces the body after the recenter: a 0.3 m step along its look owes 0.3 m along the body.
+        var look = UnityQuat.Rotate(UnityQuat.Euler(0f, 30f, 0f), Vector3.UnitZ);
+        var (_, end) = DebtAfterPlacement(hz, rate, look * 0.3f);
+        var bodyForward = RigMath.RotateYaw(120f, Vector3.UnitZ);
+        TestUtil.Near(bodyForward * 0.3f, end, 0.005f);
+    }
+
+    [Fact]
+    public void ZeroDebtAnchor_SitsTheEyesForwardBehindTheHead_NotOnIt()
+    {
+        // The room anchor carries the eyes' forward offset (D§2.2), so it is not the head's spot: a scripted head put
+        // back on the room anchor after a recenter steps the eye model's forward offset back, and that owes it.
+        var root = new Vector3(5f, 2f, -3f);
+        var eyes = new Vector2(0.207f, 0.8f);
+        var goal = root + new Vector3(0f, eyes.Y, 0f);
+        var bodyNeck = BodyStance.BodyNeck(
+            RigMath.EyeAnchor(root, 0f, eyes),
+            Vector3.UnitZ,
+            Neck,
+            1f
+        );
+        var head = new Vector3(0.4f, EyeHeight, -0.7f);
+
+        var room = RigMath.ZeroDebtAnchor(head, Quaternion.Identity, 0f, goal, bodyNeck, Neck, 1f);
+
+        TestUtil.Near(new Vector3(head.X, 0f, head.Z - 0.207f), new Vector3(room.X, 0f, room.Y));
+    }
+
     [Theory]
     [InlineData(30f, 1f)]
     [InlineData(-45f, 0.75f)]

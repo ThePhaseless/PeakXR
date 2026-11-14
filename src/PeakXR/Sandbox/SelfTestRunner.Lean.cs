@@ -92,11 +92,7 @@ internal sealed partial class SelfTestRunner
         // A recenter (under its fade) starts the view on the eyes, so the scripted hands sit on the shoulders.
         yield return RecenterHead(rig);
         RigDriver.TraceLeanUntil = Time.unscaledTime + 180f;
-        leanHome = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        leanHome = CaseHome(rig);
         HeadFrame(out _, out leanForward, out leanRight);
         leanLevel = Quaternion.LookRotation(leanForward);
         leanOffset = Vector3.zero;
@@ -376,11 +372,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.8f);
         yield return RecenterHead(rig);
 
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         bodyRestore = ReleaseHead;
         ScriptHead(home, level);
@@ -490,11 +482,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.8f);
         yield return RecenterHead(rig);
 
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         bodyRestore = ReleaseHead;
         ScriptHead(home, level);
@@ -601,7 +589,8 @@ internal sealed partial class SelfTestRunner
     static IEnumerator StanceRest(float most) => WaitFor(() => StanceSampler.AtRest, most);
 
     /// <summary>Waits out a walk the setup's turn owes, so it runs in every run and the step starts from feet that have
-    /// stepped. Recenters on the current head and waits for it, so the room anchor sits on the calibrated spot, then
+    /// stepped. Recenters on the current head and waits for it, so the body sits under the head with no debt (the
+    /// scripted head's home is the tracked head after this, <see cref="CaseHome"/>, not the room anchor), then
     /// for a stance walk the setup's turn started or still owes to end (run 10, vr.302: a walk from the setup ran
     /// through the glance). Turns the lean trace on for the stance step that follows.</summary>
     static IEnumerator RecenterHead(VRRig rig)

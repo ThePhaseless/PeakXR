@@ -215,11 +215,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         var rig = VRRig.Instance;
         var driver = AvatarPoseDriver.Of(c);
-        var home = new Vector3(
-            rig.RoomAnchor.X,
-            RigMath.TrackedEyeHeight(rig.HeightOffset),
-            rig.RoomAnchor.Y
-        );
+        var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
         var forward = level * Vector3.forward;
         var windows = new List<string>();

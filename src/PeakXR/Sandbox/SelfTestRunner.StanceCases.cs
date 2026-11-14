@@ -37,9 +37,14 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far vr.307 looks for an edge from where it stands (m).</summary>
     const float EdgeSearch = 3f;
 
-    /// <summary>The scripted head's eye spot on the room anchor, at the calibrated eye height.</summary>
+    /// <summary>The scripted head's home: where the tracked head stands now, at the calibrated eye height. Not the room
+    /// anchor, which a placement puts the eyes' forward offset behind the head (RigMath.ZeroDebtAnchor).</summary>
     static Vector3 CaseHome(VRRig rig) =>
-        new(rig.RoomAnchor.X, RigMath.TrackedEyeHeight(rig.HeightOffset), rig.RoomAnchor.Y);
+        new(
+            VRInput.HeadPosition.x,
+            RigMath.TrackedEyeHeight(rig.HeightOffset),
+            VRInput.HeadPosition.z
+        );
 
     /// <summary>The scripted head's level heading now (tracking space).</summary>
     static Quaternion LevelNow() =>
@@ -743,8 +748,9 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.310-roomscale-off</c> (design 7.3, #52): <c>Locomotion.RoomScaleWalking</c> off, restored after. A 45
     /// degree snap held 4 s (<c>vr.310-snaps</c>: no push); a 0.25 m lean held 4 s (<c>vr.310-lean</c>: target bend at
     /// least 5 degrees, no push; no tick; C27); the head 0.8 m away through a 180 degree snap (I15: the root moves at
-    /// most 0.9 m; <c>vr.310-far-180</c>: the excess stays); the head 1.1 m away (<c>vr.310-far-fade</c>: one recenter
-    /// fade; I2 over the step).
+    /// most 0.9 m; <c>vr.310-far-180</c>: the excess stays); the head 1.25 m away (<c>vr.310-far-fade</c>: one recenter
+    /// fade; I2 over the step). 1.25 m, not 1.1: the body carries up to 0.15 m of the offset, so at 1.1 m D0 peaked at
+    /// 0.947 m, under <c>RecenterDistance</c> (1 m, RoomScale.cs:33), and no fade was owed (run 2026-11-14).
     /// </summary>
     IEnumerator RoomScaleOffStep()
     {
@@ -841,13 +847,13 @@ internal sealed partial class SelfTestRunner
             far
         );
 
-        // The head 1.1 m away: one recenter fade.
+        // The head 1.25 m away: one recenter fade.
         int fades = 0;
         bool dark = false;
         t0 = Now;
         while (Now - t0 < 3.5f)
         {
-            var at = forward * Mathf.Lerp(0.8f, 1.1f, Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.5f));
+            var at = forward * Mathf.Lerp(0.8f, 1.25f, Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.5f));
             ScriptHead(home + at, level);
             PlaceHands(hands, home, Quaternion.identity, at);
             bool d = VRFade.Target > 0.5f;
@@ -859,7 +865,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Judge(
             "vr.310-far-fade",
             fades == 1,
-            F($"the head 1.1 m off: {fades} recenter fades"),
+            F($"the head 1.25 m off: {fades} recenter fades"),
             "1",
             fails,
             notes
