@@ -514,6 +514,7 @@ internal sealed class RigDriver : MonoBehaviour
         ViewDetached = false;
         BodyAnchor = null;
         haveAbsorbAnchor = false;
+        shareDebt = Vector3.zero;
         cutRequested = warpRequested = false;
     }
 
@@ -545,6 +546,7 @@ internal sealed class RigDriver : MonoBehaviour
             pendingEyes = false;
             eyeHandsOut = false;
             standingEye.Reset();
+            shareDebt = Vector3.zero;
             needInitialRecenter = c != null;
             snap = true;
             // A spawn or respawn can put the body (and the eyes) in rock.
@@ -1360,6 +1362,7 @@ internal sealed class RigDriver : MonoBehaviour
         else
         {
             haveAbsorbAnchor = false;
+            shareDebt = Vector3.zero;
             // A detached view placed (a switch or recenter, behind its blink) starts with the head on its point: no
             // walked-off room or first-person eye-forward offset carries over.
             if (placed)
@@ -1476,6 +1479,9 @@ internal sealed class RigDriver : MonoBehaviour
     private Vector3 lastAbsorbAnchor;
     private bool haveAbsorbAnchor;
 
+    /// <summary>The debt UpdateStance last measured: LateUpdate zeroes <see cref="StanceDebt"/> before AbsorbOwnTravel runs.</summary>
+    private Vector3 shareDebt;
+
     /// <summary>This frame's rigid shifts (<see cref="RigidShift"/>), which the absorb leaves out of the travel.</summary>
     private Vector3 shiftedThisFrame;
 
@@ -1588,6 +1594,7 @@ internal sealed class RigDriver : MonoBehaviour
         rootLatch.Clear();
         lastAbsorbAnchor = anchor;
         haveAbsorbAnchor = true;
+        shareDebt = Vector3.zero;
         shiftedThisFrame = Vector3.zero;
     }
 
@@ -1689,7 +1696,7 @@ internal sealed class RigDriver : MonoBehaviour
         {
             var t = level - Locomotion.LocomotionInput.SteadyW * Time.deltaTime;
             alpha = RoomAnchorMath.StickShare(
-                new System.Numerics.Vector2(StanceDebt.x, StanceDebt.z),
+                new System.Numerics.Vector2(shareDebt.x, shareDebt.z),
                 t
             );
             own = alpha * t;
@@ -1698,7 +1705,7 @@ internal sealed class RigDriver : MonoBehaviour
             walking
             && !string.Equals(why ?? "on", stickShareLogged, System.StringComparison.Ordinal)
         )
-            TraceStickShare(c, why, alpha, own);
+            TraceStickShare(c, why, alpha, own, shareDebt);
         if (own == System.Numerics.Vector2.Zero)
             return;
         var delta = RigMath.RoomDelta(
@@ -1792,7 +1799,8 @@ internal sealed class RigDriver : MonoBehaviour
         Character c,
         string why,
         float alpha,
-        System.Numerics.Vector2 own
+        System.Numerics.Vector2 own,
+        Vector3 debt
     )
     {
         if (!StickShareTraced || stickShareLines >= StickShareMaxLines)
@@ -1802,7 +1810,7 @@ internal sealed class RigDriver : MonoBehaviour
         var inputs = AvatarPoseDriver.GateInputs(c);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} stick share {stickShareLogged}: stick {Locomotion.LocomotionInput.StickMove:0.00}{(Locomotion.LocomotionInput.StickCoasting ? " (coast)" : "")}, debt {new Vector2(StanceDebt.x, StanceDebt.z).magnitude:0.000} m, alpha {alpha:0.00}, slope {inputs.SlopeDeg:0} deg of {inputs.MaxSlopeDeg:0}, since slide {inputs.SinceFallSlide:0.00} s, own {own.Length():0.000} m"
+                $"{Tag} stick share {stickShareLogged}: stick {Locomotion.LocomotionInput.StickMove:0.00}{(Locomotion.LocomotionInput.StickCoasting ? " (coast)" : "")}, debt {new Vector2(debt.x, debt.z).magnitude:0.000} m, alpha {alpha:0.00}, slope {inputs.SlopeDeg:0} deg of {inputs.MaxSlopeDeg:0}, since slide {inputs.SinceFallSlide:0.00} s, own {own.Length():0.000} m"
             )
         );
     }
@@ -1853,6 +1861,7 @@ internal sealed class RigDriver : MonoBehaviour
         HeadOffBody = stands ? d0 : Vector3.zero;
         StanceDebt = HeadOffBody - bodyForward * back;
         StanceDebtYaw = yaw;
+        shareDebt = StanceDebt;
         // The lean never bends for the step back (D§2.1 skip); a glance or a turned head on the neck owes no debt, so it
         // bends nothing either (the head bone turns on its own neck).
         var skip = BodyStance.LeanSkip(StanceDebt.N(), bodyForward.N(), back).U();
