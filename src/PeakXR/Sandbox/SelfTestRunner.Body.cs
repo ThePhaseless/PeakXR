@@ -2314,9 +2314,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.219: passed out, the detached view follows the body without the player. The body is moved 3 m (the game's
     /// warp, as a fall or a throw would move it) and the view must ease after it: the comfort vignette closes while
-    /// the view moves (LocomotionDriver reads the rig origin while detached), its acceleration stays under the
-    /// chase limit (<see cref="ViewMotionLimit"/>) and its speed under the cap; jumps over 1.5 m in a frame (a
-    /// re-place behind a fade) are left out. With Camera.ThirdPersonFollow 0 the view stays still, which passes.
+    /// the view moves (LocomotionDriver reads the view's artificial step, RigDriver.ArtificialViewStep), its
+    /// acceleration stays under the chase limit (<see cref="ViewMotionLimit"/>) and its speed under the cap; jumps over
+    /// 1.5 m in a frame (a re-place behind a fade) are left out. With Camera.ThirdPersonFollow 0 the view stays still, which passes.
     /// </summary>
     IEnumerator SpectateComfortStep()
     {

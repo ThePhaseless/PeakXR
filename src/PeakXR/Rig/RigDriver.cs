@@ -101,10 +101,10 @@ internal sealed class RigDriver : MonoBehaviour
     /// elsewhere.</summary>
     internal static float HeadOffBodyDebt { get; private set; }
 
-    // shortcut: no reader yet, the I1 artificial-step self-test judge will read it (Refs #169).
     /// <summary>The view's artificial step this frame (I1, <see cref="RigMath.ArtificialStep"/>): what this frame's
     /// origin moved the tracked head by, world. A turn about the head and an absorbed walk are zero; a placement, the
-    /// follow and an outside force show whole. Zero while the rig is not placed.</summary>
+    /// follow and an outside force show whole. Zero while the rig is not placed. Set in LateUpdate, so
+    /// LocomotionDriver's comfort vignette reads last frame's step as the view's artificial speed.</summary>
     internal static Vector3 ArtificialViewStep { get; private set; }
 
     /// <summary>

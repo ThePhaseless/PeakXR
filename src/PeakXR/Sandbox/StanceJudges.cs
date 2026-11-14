@@ -108,6 +108,8 @@ internal static class StanceJudges
         // M9c: the step warning ticks on the off hand only in the last stretch before a step, and never for a glance,
         // a turn, a stick walk or a room walk.
         "I19",
+        // M11: the vignette reads the view's artificial step, so a stance walk the room anchor absorbs closes nothing.
+        "vr.301-vignette",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
