@@ -1128,8 +1128,8 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         bool hand = VRInput.LeftHanded;
         float before = rig.Origin.eulerAngles.y;
-        // Turns pivot on the eye (RigDriver.UpdateTurnShift): the view must not slide sideways.
-        // Per-frame trace of eye, rig and body yaw, torso and turn shift, from a few frames before the turn.
+        // A turn rotates the view about the head and the view's anchor carries no turn term: it must not slide sideways.
+        // Per-frame trace of eye, rig and body yaw, torso and the eye model's offset, from a few frames before the turn.
         Rig.RigDriver.TraceTurnsUntil = Time.unscaledTime + 1f;
         yield return null;
         yield return null;

@@ -23,11 +23,14 @@ internal static class LocomotionInput
 
     private static readonly ActionMapper Mapper = new();
     private static readonly InputRamp Ramp = new();
-    private static readonly RoomAnchorMath Anchor = new();
 
-    /// <summary>The head's level distance (m, tracking space) from the room anchor (self-test: vr.140's head-body
-    /// gap).</summary>
-    internal static float HeadOffBody { get; private set; }
+    /// <summary>The recenter fade's distance (<see cref="RoomAnchorMath.RecenterDistance"/>, tracking m); rig.camera owns
+    /// the room anchor itself.</summary>
+    private static readonly float RecenterDistance = new RoomAnchorMath().RecenterDistance;
+
+    /// <summary>How far the head's neck stands off the body's, |D0| (tracking m, <see cref="RigDriver.HeadOffBodyDebt"/>): the
+    /// far and stall fades and <see cref="WarnFar"/> read it (self-test: vr.140's head-body gap).</summary>
+    internal static float HeadOffBody => RigDriver.HeadOffBodyDebt;
 
     /// <summary>The stance walk gave up against something (self-test: vr.140's stalled walk).</summary>
     internal static bool StanceBlocked => Stance.Blocked;
@@ -72,11 +75,9 @@ internal static class LocomotionInput
     private static int lastFrame = -10;
     private static int backpackFrame = -10;
     private static bool wroteSticky;
-    private static Vector3 lastBody;
-    private static bool hadBody;
 
     /// <summary>The body's travel at the last input update was PeakXR's own (<see cref="OwnMotion"/>): the view keeps
-    /// it out.</summary>
+    /// it out (<see cref="OwnTravel"/>).</summary>
     private static bool lastOwn;
 
     /// <summary><see cref="lastOwn"/> for rig.camera's stance: H takes only the view hold out while the view keeps it
@@ -123,49 +124,21 @@ internal static class LocomotionInput
     /// <summary>Seconds after a warp (Character.WarpPlayer, Character.cs:1849-1898) the body is still being placed and
     /// settling: no walk, and the view goes onto the body.</summary>
     private const float WarpSettleSeconds = 1f;
-    private static readonly System.Action<Vector3> AbsorbNowAction = AbsorbNow;
 
-    /// <summary>rig.camera's <see cref="RigDriver.BodyAnchorMoved"/>: absorbs the eye anchor's level travel into the
-    /// room anchor in the frame it moves while that travel is PeakXR's own (<see cref="OwnMotion"/>: the walk, its
-    /// coast to a stop, the body's shift under the head's turn or look down), so the origin placed right after carries
-    /// no frame of it (run 9: 0.02-0.04 m as a coast outlived the walk's settle). An impulse in the same frame keeps it
-    /// all in the view; under a steady force only the own share along the push is taken (<see cref="OwnMotion.OwnShare"/>).</summary>
-    private static void AbsorbNow(Vector3 anchor)
+    /// <summary>
+    /// What of the body's level travel this frame (<paramref name="travel"/>, world) rig.camera's own-travel absorb takes
+    /// into the room anchor: all of it while that travel is PeakXR's own (<see cref="OwnMotion"/>: the walk, its coast to
+    /// a stop, the body's shift under the head's turn or look down), none after an impulse, and under a steady force only
+    /// the push's own share along its heading, less w (<see cref="OwnMotion.OwnShare"/>, design 2.3.7). Zero when not own.
+    /// </summary>
+    internal static NVector2 OwnTravel(NVector2 travel, float dt)
     {
-        var rig = VRRig.Instance;
-        if (!hadBody || rig == null || rig.Origin == null || !VRInput.HeadTracked)
-            return;
-        var travel = anchor - lastBody;
-        var delta = rig.Origin.InverseTransformVector(travel);
-        lastBody = anchor;
         float now = Time.time;
-        // A placed view starts on the body: its placement is no travel, or the fresh room anchor takes it.
-        if (RigDriver.BodyAnchorPlaced || !lastOwn || Share.ImpulseRule(now))
-            return;
-        // The wind's travel is never absorbed: only the push's own share, less w (design 2.3.7).
-        if (Share.Steady(now))
-        {
-            var own = OwnMotion.OwnShare(
-                new NVector2(travel.x, travel.z),
-                Time.deltaTime,
-                Share,
-                steady: true,
-                absorbHeading
-            );
-            delta = rig.Origin.InverseTransformVector(new Vector3(own.X, 0f, own.Y));
-        }
-        Anchor.Anchor = rig.RoomAnchor;
-        // Under a black fade the view takes it unseen: no jump to report.
-        if (
-            !Anchor.Absorb(new NVector2(delta.x, delta.z), Time.unscaledDeltaTime)
-            && UI.Common.FadeView.Alpha < FadeCut.BlackLevel
-        )
-            Plugin.Log.LogInfo(
-                System.FormattableString.Invariant(
-                    $"[player.locomotion] kept out of the room anchor: {delta.magnitude:0.000} m in {Time.unscaledDeltaTime * 1000f:0} ms, own motion, the view takes it"
-                )
-            );
-        rig.RoomAnchor = Anchor.Anchor;
+        if (!lastOwn || Share.ImpulseRule(now))
+            return NVector2.Zero;
+        return Share.Steady(now)
+            ? OwnMotion.OwnShare(travel, dt, Share, steady: true, absorbHeading)
+            : travel;
     }
 
     /// <summary>The one walk that puts the body under the head (<see cref="RigDriver.StanceDebt"/>): turns of every
@@ -432,7 +405,7 @@ internal static class LocomotionInput
         VoiceInput.PushToTalkHeld = false;
         Ramp.Reset();
         StickIdle = true;
-        hadBody = false;
+        lastOwn = false;
         TurnSettling = false;
         OutsideNow = false;
         ShoveNow = false;
@@ -475,21 +448,18 @@ internal static class LocomotionInput
     private static float HeadYaw() => MoveInput.Yaw((VRInput.HeadRotation * Vector3.forward).N());
 
     /// <summary>
-    /// Room-scale: the camera feature keeps <see cref="VRRig.RoomAnchor"/> over the body's eyes, so stepping moves the
-    /// view exactly like the real head. The stance walk (<see cref="RigDriver.StanceDebt"/>, measured at the head's neck with the follow lag or view hold taken out)
-    /// walks the body under the head with stick input, and the anchor takes that walk's travel, so the view never
-    /// moves on its own. A blocked walk past the lean limit, or a head 1 m from a body that cannot follow, gets one
-    /// fade-out, recenter, fade-in. No teleport, no rig pulling.
+    /// Room-scale: rig.camera keeps <see cref="VRRig.RoomAnchor"/> over the body, so stepping moves the view exactly like
+    /// the real head. The stance walk (<see cref="RigDriver.StanceDebt"/>, measured at the head's neck with the follow lag
+    /// or view hold taken out) walks the body under the head with stick input, and rig.camera's absorb takes that walk's
+    /// travel (<see cref="OwnTravel"/> says which travel is own), so the view never moves on its own. A blocked walk past
+    /// the lean limit, or a head 1 m from a body that cannot follow, gets one fade-out, a placement at black, fade-in;
+    /// a settling warp asks for a placement every frame. No teleport, no rig pulling.
     /// </summary>
     private static NVector2 RoomScale(Character c, bool stickIdle, float dt)
     {
         var rig = VRRig.Instance;
-        // The smoothed eye anchor the view rides, not a raw body part: absorbing anything else moves the view.
-        RigDriver.BodyAnchorMoved = AbsorbNowAction;
-        var anchor = RigDriver.BodyAnchor;
         if (rig == null || rig.Origin == null || !VRInput.HeadTracked)
         {
-            hadBody = false;
             Stance.Reset();
             lastOwn = false;
             Own.Reset();
@@ -501,10 +471,6 @@ internal static class LocomotionInput
             Notice.Update(Time.time, 0f, suppressed: false, 0f, 0f);
             return NVector2.Zero;
         }
-
-        hadBody = anchor != null;
-        if (hadBody)
-            lastBody = anchor.Value;
 
         var data = c.data;
         // A warp places the body (respawns, segment jumps, scripted moves): nothing to walk, and the view goes with it.
@@ -521,9 +487,8 @@ internal static class LocomotionInput
             && !PhysicalInteraction.Mantling
             && data.carrier == null
             && !warped;
-        bool canFollow = hadBody && LocomotionConfig.RoomScale && stickIdle && standing;
-        var head = new NVector2(VRInput.HeadPosition.x, VRInput.HeadPosition.z);
-        Anchor.Anchor = rig.RoomAnchor;
+        bool canFollow =
+            RigDriver.BodyAnchor != null && LocomotionConfig.RoomScale && stickIdle && standing;
         // The brakes and the shove read the whole body's velocity, as RigDriver.ViewRoot weighs it: the game moves a
         // part with a pull answered on its parent and the hip (Bodypart.cs:193-205), so hand motion leaves this still
         // where an arm-less sum reads the recoil as walking.
@@ -572,7 +537,7 @@ internal static class LocomotionInput
         // The view takes the body's place over a warp, so it leaves no debt (a turn just before it) to walk off at the
         // spot it was put on (run 9, vr.44b: the walk took the body 2.3 m from the wall it was warped to).
         if (warped)
-            Anchor.Anchor += debt;
+            RigDriver.RequestPlacement(cut: false);
         Stance.AtOnce = LocomotionConfig.LeanRadius;
         Stance.InputSlew = c.refs.movement.movementTurnSpeed;
         // World heading, tracking scale (the walk's tuned distances): a snap or smooth turn mid-walk would turn
@@ -648,19 +613,17 @@ internal static class LocomotionInput
         absorbHeading =
             Stance.Walking || Own.Coasting ? new NVector2(heading.X, heading.Y) : NVector2.Zero;
         TurnSettling = canFollow && Own.SettlingTurn;
-        HeadOffBody = NVector2.Distance(head, Anchor.Anchor);
         // A walk that cannot get the body within the lean limit (a wall, a ledge, a friend) ends in the recenter.
         bool stalled = Stance.Blocked && debt.Length() > LocomotionConfig.LeanRadius;
         if (!canFollow && stickIdle && HeadOffBody > LocomotionConfig.LeanRadius)
             HeadAwayFrames++;
         WarnFar(c, canFollow, stickIdle, stalled);
         Fade.DrawnFade = UI.Common.FadeView.Alpha;
-        if (Fade.Update(stalled || HeadOffBody > Anchor.RecenterDistance, dt))
+        if (Fade.Update(stalled || HeadOffBody > RecenterDistance, dt))
         {
-            Anchor.Recenter(head);
+            RigDriver.RequestPlacement(cut: true);
             Stance.Reset();
         }
-        rig.RoomAnchor = Anchor.Anchor;
         if (Fade.Target > 0f)
             VRFade.Set(FadeOwner, Fade.Target);
         else
@@ -670,7 +633,7 @@ internal static class LocomotionInput
         {
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[player.locomotion] room t{Time.unscaledTime:0.00} head-anchor {HeadOffBody:0.000} debt ({debt.X:0.000},{debt.Y:0.000}) follow {canFollow} walking {Stance.Walking} blocked {Stance.Blocked} held {Stance.HeldSeconds:0.00} stick fwd {stick.Y:0.00} right {stick.X:0.00} body-v ({bodyVelocity.x:0.000},{bodyVelocity.z:0.000})"
+                    $"[player.locomotion] room t{Time.unscaledTime:0.00} head-body {HeadOffBody:0.000} debt ({debt.X:0.000},{debt.Y:0.000}) follow {canFollow} walking {Stance.Walking} blocked {Stance.Blocked} held {Stance.HeldSeconds:0.00} stick fwd {stick.Y:0.00} right {stick.X:0.00} body-v ({bodyVelocity.x:0.000},{bodyVelocity.z:0.000})"
                 )
             );
         }

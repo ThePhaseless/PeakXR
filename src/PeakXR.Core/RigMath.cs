@@ -80,43 +80,72 @@ namespace PeakXR.Core
         }
 
         /// <summary>
-        /// First-person eye point: <paramref name="offset"/> (see <see cref="EyeOffset"/>) in front of and above the
-        /// torso along the rig heading <paramref name="yawDeg"/>. The rig heading, not the head's, because the
-        /// tracked head already carries its own swing about the neck.
+        /// Eye point: <paramref name="offset"/> (see <see cref="EyeOffset"/>) in front of and above the torso along
+        /// <paramref name="yawDeg"/>: the body's own heading for the local stance (its neck, <see cref="BodyStance.BodyNeck"/>),
+        /// the rig heading for a watched player's eyes. The local first-person goal has no forward term: the room
+        /// anchor carries it (<see cref="ZeroDebtAnchor"/>), so a turn moves no goal.
         /// </summary>
         public static Vector3 EyeAnchor(Vector3 center, float yawDeg, Vector2 offset) =>
             center + RotateYaw(yawDeg, new Vector3(0f, offset.Y, offset.X));
 
         /// <summary>
-        /// The shift added to <see cref="EyeAnchor"/> after the rig turns from <paramref name="fromYawDeg"/> to
-        /// <paramref name="toYawDeg"/>: a turn pivots on the eye, so the eye stays put while the body (and the eye's
-        /// <paramref name="forward"/> offset) swings under it. Horizontal only; a full circle returns the shift.
+        /// The room anchor (tracking-space x, z) of a zero-debt placement: the origin placed on <paramref name="goal"/>
+        /// (<see cref="OriginPosition"/>) puts the player's neck (<paramref name="head"/> turned on
+        /// <paramref name="neckOffset"/> by <paramref name="headRot"/>, both in tracking space) level on
+        /// <paramref name="bodyNeck"/>, so D0 is zero at the body's own heading whatever way the headset faces.
         /// </summary>
-        public static Vector3 TurnShift(
-            Vector3 shift,
-            float fromYawDeg,
-            float toYawDeg,
-            float forward
-        ) =>
-            shift
-            - RotateYaw(toYawDeg, new Vector3(0f, 0f, forward))
-            + RotateYaw(fromYawDeg, new Vector3(0f, 0f, forward));
+        /// <param name="yawDeg">The rig's yaw.</param>
+        /// <param name="bodyNeck">The body's neck point S (world).</param>
+        public static Vector2 ZeroDebtAnchor(
+            Vector3 head,
+            Quaternion headRot,
+            float yawDeg,
+            Vector3 goal,
+            Vector3 bodyNeck,
+            Vector3 neckOffset,
+            float scale
+        )
+        {
+            var neck = head + UnityQuat.Rotate(headRot, neckOffset);
+            var room = RotateYaw(-yawDeg, bodyNeck - goal) / scale;
+            return new Vector2(neck.X - room.X, neck.Z - room.Z);
+        }
 
         /// <summary>
-        /// Rate (1/s) at which a <see cref="TurnShift"/> glides back onto the avatar's eyes: only while the player
-        /// moves (<paramref name="moveInput"/> 0..1, stick or room-scale walking), where their own motion masks it.
-        /// Standing still it is 0: a drift nobody asked for is vection.
+        /// A level world vector as tracking-space (x, z) metres: what the room anchor moves by so a goal that moved by
+        /// <paramref name="world"/> leaves the view where it was (the own-travel absorb, a rigid shift).
+        /// </summary>
+        public static Vector2 RoomDelta(Vector3 world, float yawDeg, float scale)
+        {
+            var t = RotateYaw(-yawDeg, world) / scale;
+            return new Vector2(t.X, t.Z);
+        }
+
+        /// <summary>
+        /// The view's artificial step (I1): where this frame's origin puts the tracked <paramref name="head"/> less
+        /// where last frame's put the same head. The head's own motion cancels; a turn about the head and a walk the
+        /// room anchor absorbed are zero; anything else moving the origin shows whole.
+        /// </summary>
+        public static Vector3 ArtificialStep(
+            Vector3 head,
+            Vector3 origin,
+            float yawDeg,
+            float scale,
+            Vector3 lastOrigin,
+            float lastYawDeg,
+            float lastScale
+        ) =>
+            origin
+            + scale * RotateYaw(yawDeg, head)
+            - (lastOrigin + lastScale * RotateYaw(lastYawDeg, head));
+
+        /// <summary>
+        /// Rate (1/s) at which a latched view offset glides away: only while the player moves (<paramref name="moveInput"/>
+        /// 0..1, stick or room-scale walking), where their own motion masks it. Standing still it is 0: a drift nobody
+        /// asked for is vection.
         /// </summary>
         public static float TurnSettleRate(float moveInput, float rate) =>
             moveInput > 0.1f ? rate * MathF.Min(moveInput, 1f) : 0f;
-
-        /// <summary>
-        /// The shift that keeps the eye's level position while the body eye drifts from <paramref name="from"/> to
-        /// <paramref name="to"/>: after a turn the ragdoll torso swings onto its new heading over several frames, and
-        /// that swing must not move the view either. Height still follows the body.
-        /// </summary>
-        public static Vector3 HoldLevel(Vector3 shift, Vector3 from, Vector3 to) =>
-            new Vector3(shift.X + from.X - to.X, 0f, shift.Z + from.Z - to.Z);
 
         /// <summary>Clear space around a watched character's head and torso centres that the eye never enters.</summary>
         public const float HeadClearance = 0.35f;

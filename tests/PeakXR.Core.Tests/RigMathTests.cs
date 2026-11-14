@@ -231,25 +231,6 @@ public class RigMathTests
     }
 
     [Fact]
-    public void TurnShift_KeepsTheEyeWhereItWasWhileTheBodyTurnsUnderIt()
-    {
-        var center = new Vector3(2f, 1f, -1f);
-        var offset = new Vector2(0.12f, 0.35f);
-        var shift = new Vector3(0.01f, 0f, -0.02f);
-        var eyeBefore = RigMath.EyeAnchor(center, 30f, offset) + shift;
-
-        var after = RigMath.TurnShift(shift, 30f, 75f, offset.X);
-
-        TestUtil.Near(eyeBefore, RigMath.EyeAnchor(center, 75f, offset) + after, 1e-5f);
-        Assert.Equal(0f, after.Y);
-        // A full circle of turns gives the shift back.
-        var round = shift;
-        for (int i = 0; i < 8; i++)
-            round = RigMath.TurnShift(round, 30f + 45f * i, 30f + 45f * (i + 1), offset.X);
-        TestUtil.Near(shift, round, 1e-5f);
-    }
-
-    [Fact]
     public void TurnSettleRate_IsZeroStandingStill_AndScalesWithMoveInput()
     {
         // No input: the view never drifts on its own.
@@ -259,19 +240,178 @@ public class RigMathTests
         TestUtil.Near(1.5f, RigMath.TurnSettleRate(3f, 1.5f), 1e-6f);
     }
 
-    [Fact]
-    public void HoldLevel_AbsorbsTheBodysLevelDriftButNotItsHeight()
+    const float EyeHeight = 1.6f;
+    static readonly Vector3 Neck = new(0f, -0.10f, -0.09f);
+
+    /// <summary>Where a tracking-space point lands in the world for an origin placed by <see cref="RigMath.OriginPosition"/>.</summary>
+    static Vector3 World(Vector3 goal, float yaw, Vector2 room, float scale, Vector3 tracked) =>
+        RigMath.OriginPosition(goal, yaw, room, EyeHeight, scale)
+        + scale * RigMath.RotateYaw(yaw, tracked);
+
+    [Theory]
+    [InlineData(0f, 0.75f)]
+    [InlineData(0f, 1f)]
+    [InlineData(90f, 1f)]
+    [InlineData(90f, 1.25f)]
+    [InlineData(180f, 0.75f)]
+    [InlineData(180f, 1f)]
+    [InlineData(-135f, 1f)]
+    [InlineData(-135f, 1.25f)]
+    public void ZeroDebtAnchor_PutsTheNeckOnTheBodysNeck_AtAnyHeadsetYaw(
+        float headsetYaw,
+        float scale
+    )
     {
-        var shift = new Vector3(0.05f, 0f, 0f);
-        var before = new Vector3(1f, 1.6f, 2f);
-        var after = new Vector3(1.03f, 1.62f, 1.98f);
+        // The goal carries no yaw term: the body's mass centre at eye height. The headset faces anywhere in the room,
+        // the rig turned any way, the head pitched and rolled a little: D0 is zero at the body's own heading.
+        var root = new Vector3(5f, 2f, -3f);
+        var goal = root + new Vector3(0f, 0.8f, 0f);
+        float rigYaw = 37f;
+        float bodyYaw = 120f;
+        var bodyForward = RigMath.RotateYaw(bodyYaw, Vector3.UnitZ);
+        var bodyEye = RigMath.EyeAnchor(root, bodyYaw, new Vector2(0.24f, 0.8f));
+        var bodyNeck = BodyStance.BodyNeck(bodyEye, bodyForward, Neck, scale);
+        var head = new Vector3(0.4f, 1.6f, -0.7f);
+        var headRot = UnityQuat.Euler(-10f, headsetYaw, 5f);
 
-        var held = RigMath.HoldLevel(shift, before, after);
+        var room = RigMath.ZeroDebtAnchor(head, headRot, rigYaw, goal, bodyNeck, Neck, scale);
 
-        // The eye goal (body eye + shift) keeps its level position; height still follows the body.
-        TestUtil.Near(before.X + shift.X, after.X + held.X, 1e-6f);
-        TestUtil.Near(before.Z + shift.Z, after.Z + held.Z, 1e-6f);
-        Assert.Equal(0f, held.Y);
+        var view = World(goal, rigYaw, room, scale, head);
+        var viewRot = UnityQuat.Mul(UnityQuat.Euler(0f, rigYaw, 0f), headRot);
+        TestUtil.Near(
+            Vector3.Zero,
+            BodyStance.NeckDebt(view, viewRot, bodyEye, bodyForward, Neck, scale),
+            1e-4f
+        );
+    }
+
+    [Theory]
+    [InlineData(30f, 1f)]
+    [InlineData(-45f, 0.75f)]
+    [InlineData(90f, 1.25f)]
+    [InlineData(180f, 1f)]
+    public void ARigTurnAboutTheHead_LeavesTheView_WithNoTurnTerm(float turn, float scale)
+    {
+        // VRRig.RotateYaw turns the origin about the head and moves the room anchor with AnchorAfterYaw; the goal has no
+        // yaw term, so nothing else moves and the view stays exactly where it was.
+        var goal = new Vector3(5f, 2.8f, -3f);
+        var room = new Vector2(0.3f, -0.1f);
+        var head = new Vector3(0.5f, 1.55f, -0.2f);
+        float yaw = 20f;
+        var before = World(goal, yaw, room, scale, head);
+
+        var turned = RoomAnchorMath.AnchorAfterYaw(room, new Vector2(head.X, head.Z), turn);
+
+        TestUtil.Near(before, World(goal, yaw + turn, turned, scale, head), 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(0f, 1f, 25f)]
+    [InlineData(37f, 0.75f, 72f)]
+    [InlineData(-120f, 1.25f, 90f)]
+    [InlineData(180f, 1f, 144f)]
+    public void ARigidShift_OfAnchorHoldAndRoomAnchor_LeavesTheViewExactly(
+        float yaw,
+        float scale,
+        float hz
+    )
+    {
+        // Two copies of the view chain on one swaying body: one gets a rigid shift of the eye anchor, the hold's held
+        // point and the room anchor by one level vector, as the body moves by it. The view is the other copy's.
+        float dt = 1f / hz;
+        var shifted = new ViewHold();
+        var plain = new ViewHold();
+        static Vector3 Body(float t) =>
+            new Vector3(5f + 0.01f * MathF.Sin(6f * t), 2.8f, -3f + 0.01f * MathF.Cos(6f * t));
+        float t = 0f;
+        for (; t < 1f; t += dt)
+        {
+            shifted.Update(Body(t), true, dt);
+            plain.Update(Body(t), true, dt);
+        }
+        var room = new Vector2(0.3f, -0.1f);
+        var head = new Vector3(0.5f, 1.55f, -0.2f);
+        var shift = new Vector3(0.04f, 0f, -0.03f);
+        shifted.Shift(shift);
+        var movedRoom = room + RigMath.RoomDelta(shift, yaw, scale);
+        for (float end = t + 1f; t < end; t += dt)
+        {
+            var a = shifted.Update(Body(t) + shift, true, dt);
+            var b = plain.Update(Body(t), true, dt);
+            TestUtil.Near(
+                World(b, yaw, room, scale, head),
+                World(a, yaw, movedRoom, scale, head),
+                1e-4f
+            );
+        }
+        Assert.True(shifted.Holding && plain.Holding);
+    }
+
+    static Vector3 Tracked(Vector3 origin, float yaw, float scale, Vector3 head) =>
+        origin + scale * RigMath.RotateYaw(yaw, head);
+
+    [Theory]
+    [InlineData(30f, 1f)]
+    [InlineData(-90f, 0.75f)]
+    [InlineData(180f, 1.25f)]
+    public void ArtificialStep_ARotationAboutTheHead_IsZero(float turn, float scale)
+    {
+        var origin = new Vector3(4f, 1f, -2f);
+        float yaw = 15f;
+        var head = new Vector3(0.6f, 1.6f, -0.3f);
+        var pivot = Tracked(origin, yaw, scale, head);
+        var turned = pivot + RigMath.RotateYaw(turn, origin - pivot);
+
+        TestUtil.Near(
+            Vector3.Zero,
+            RigMath.ArtificialStep(head, turned, yaw + turn, scale, origin, yaw, scale),
+            1e-4f
+        );
+    }
+
+    [Fact]
+    public void ArtificialStep_AnOriginMove_IsItsLength()
+    {
+        var origin = new Vector3(4f, 1f, -2f);
+        var move = new Vector3(0.03f, -0.01f, 0.02f);
+        var head = new Vector3(0.6f, 1.6f, -0.3f);
+        TestUtil.Near(
+            move,
+            RigMath.ArtificialStep(head, origin + move, 40f, 1.1f, origin, 40f, 1.1f),
+            1e-5f
+        );
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void ArtificialStep_AnAbsorbedWalk_IsZero(float hz)
+    {
+        // The body walks 0.6 m/s under a still head; the room anchor takes each frame's travel, so the origin moves with
+        // the goal and the view not at all.
+        float dt = 1f / hz,
+            yaw = -30f,
+            scale = 0.9f;
+        var goal = new Vector3(4f, 1.8f, -2f);
+        var room = new Vector2(0.2f, 0.1f);
+        var head = new Vector3(0.6f, 1.6f, -0.3f);
+        var velocity = new Vector3(0.5f, 0f, -0.33f);
+        var last = RigMath.OriginPosition(goal, yaw, room, EyeHeight, scale);
+        for (float t = 0f; t < 1f; t += dt)
+        {
+            var travel = velocity * dt;
+            goal += travel;
+            room += RigMath.RoomDelta(travel, yaw, scale);
+            var origin = RigMath.OriginPosition(goal, yaw, room, EyeHeight, scale);
+            TestUtil.Near(
+                Vector3.Zero,
+                RigMath.ArtificialStep(head, origin, yaw, scale, last, yaw, scale),
+                1e-5f
+            );
+            last = origin;
+        }
     }
 
     [Fact]

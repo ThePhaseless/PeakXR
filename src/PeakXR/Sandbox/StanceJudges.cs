@@ -36,6 +36,13 @@ internal static class StanceJudges
         "vr.303-belt",
         "vr.40-crouch",
         "vr.40-pitched-bow",
+        // M5: the anchor has no yaw term and every placement is zero-debt behind black, so the view's artificial step
+        // stays still and every placement is unseen; a recenter, a ragdoll's return and the far fade start with no debt.
+        "I1",
+        "I2",
+        "vr.308",
+        "vr.148-return",
+        "vr.310-far-fade",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>

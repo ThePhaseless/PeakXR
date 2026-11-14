@@ -43,38 +43,26 @@ public sealed class ViewHold
     public float Offset { get; private set; }
 
     /// <summary>
-    /// Instead of <see cref="Update"/> on every frame the turn shift is being set (a snap or smooth turn, and the
-    /// torso swing after it). The turn shift alone keeps the eye still there, so the view rides the body with its
-    /// offset frozen: no hold (that would cancel the swing twice) and no release (the turn's swing closes the gate,
-    /// and decaying the offset then slid the eye up to 5 cm: run 47, vr.16, 3.8 cm). The engage timer is kept.
+    /// A rigid shift (rig.camera): the body and the view move by the same level <paramref name="shift"/> this frame,
+    /// so the held point moves with them. The hold neither holds nor releases for it, and the engage timer is kept.
     /// </summary>
-    public Vector3 Carry(Vector3 body)
+    public void Shift(Vector3 shift)
     {
-        if (!have)
-            return Update(body, false, 0f);
-        output = body + off;
-        return output;
+        if (have)
+            output += shift;
     }
-
-    /// <summary>Lean travel (m) per e-fold of the held offset while <see cref="Lean"/> carries it.</summary>
-    public const float LeanBleed = 0.1f;
 
     /// <summary>
     /// Instead of <see cref="Update"/> while a lean is in motion (<see cref="ViewHoldGate.CarriesThrough"/>): the view
-    /// rides the body with the held offset kept whole, as turns do (a release slid the view by the whole offset in
-    /// 0.15 s on top of the lean: run 49, vr.45, 3.3 cm). With <paramref name="bleed"/>, for a lean room-scale has
-    /// walked under, the offset instead bleeds out with the body's own travel (a 0.3 m return leaves 5 % of it): kept
-    /// whole it outlived the far lean, and the follow walked the body 5.5 cm back to close it (run 50). Bleeding every
-    /// lean added the offset's change to the view (run 54: 3.8 cm against 2.5 cm carried). The engage timer is kept,
-    /// so a lean held still again is held at once.
+    /// rides the body with the held offset kept whole (a release slid the view by the whole offset in 0.15 s on top of
+    /// the lean: run 49, vr.45, 3.3 cm; bleeding it added its change to the view: run 54, 3.8 cm against 2.5 cm carried).
+    /// A held offset never reaches the debt (rig.camera measures the head less it), so nothing walks it back. The engage
+    /// timer is kept, so a lean held still again is held at once.
     /// </summary>
-    public Vector3 Lean(Vector3 body, bool bleed)
+    public Vector3 Lean(Vector3 body)
     {
         if (!have || (body - output).LengthSquared() > SnapDistance * SnapDistance)
             return Update(body, false, 0f);
-        float moved = (body - (output - off)).Length();
-        if (bleed)
-            off *= MathF.Exp(-moved / LeanBleed);
         output = body + off;
         Offset = off.Length();
         return output;
@@ -132,7 +120,8 @@ public struct ViewHoldInputs
     /// <summary>How fast the lean moves the eyes (m/s, <see cref="LeanMotion"/>).</summary>
     public float LeanSpeed;
 
-    /// <summary>The ragdoll's mean part speed (m/s, <c>CharacterData.avarageVelocity</c>).</summary>
+    /// <summary>The speed (m/s) of the system the view rides (rig.camera's <c>ViewVelocity</c>: every part and the
+    /// welded item, mass-weighted), so waving the arms does not release the hold.</summary>
     public float Speed;
     public bool Jumping;
 
@@ -166,11 +155,9 @@ public static class ViewHoldGate
     public const string LeanReason = "lean";
 
     /// <summary>
-    /// A closed gate whose motion the view rides with its held offset bleeding out into that motion
-    /// (<see cref="ViewHold.Lean"/>) instead of releasing: a lean in motion moves the body's eye anchor with the head,
-    /// so the view follows it at once either way, and releasing as well slid the view by the held offset on top of
-    /// the lean (run 49, vr.45: 3.3 cm over the slow leans, 2.2 cm over the fast one). Every other reason really
-    /// moves the body: release.
+    /// A closed gate whose motion the view rides with its held offset kept whole (<see cref="ViewHold.Lean"/>) instead
+    /// of releasing: releasing slid the view by the held offset on top of the lean (run 49, vr.45: 3.3 cm over the slow
+    /// leans, 2.2 cm over the fast one). Every other reason really moves the body: release.
     /// </summary>
     public static bool CarriesThrough(string why) => why == LeanReason;
 

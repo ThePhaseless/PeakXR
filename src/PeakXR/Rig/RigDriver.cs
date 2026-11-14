@@ -49,15 +49,6 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>Follow rate (1/s) of the opt-in cutscene glide; slow, never a cut.</summary>
     private const float CutsceneFollowRate = 1.5f;
 
-    /// <summary>Glide rate (1/s) back onto the avatar's eyes at full move input.</summary>
-    private const float TurnSettleRate = 1.5f;
-
-    /// <summary>Largest turn shift (m): twice the eye's forward offset, a 180 degree turn, with margin.</summary>
-    private const float MaxTurnShift = 0.3f;
-
-    /// <summary>After a turn the eye is held this long (s) while the ragdoll settles onto the new heading.</summary>
-    private const float TurnHoldSeconds = 0.6f;
-
     private static RigDriver instance;
 
     /// <summary>comfort.events wants the horizon-locked chase view this frame (a launch).</summary>
@@ -68,20 +59,12 @@ internal sealed class RigDriver : MonoBehaviour
     internal static bool FollowCutscene;
 
     /// <summary>The first-person eye anchor in world space, the point the view rides; null while the view is
-    /// elsewhere or jumped this frame. Room-scale following absorbs its movement.</summary>
+    /// elsewhere. player.locomotion's stance walk follows only while it is set.</summary>
     internal static Vector3? BodyAnchor;
-
-    /// <summary>Called with <see cref="BodyAnchor"/> the frame it is set, before the rig origin is placed, so
-    /// player.locomotion can absorb the body's travel into <see cref="VRRig.RoomAnchor"/> in the same frame.</summary>
-    internal static System.Action<Vector3> BodyAnchorMoved;
 
     /// <summary>Raised at the end of every <c>LateUpdate</c>, once the view is placed for this frame, so readers (the
     /// self-test's stance sampler) see this frame's view and stance whatever order Unity runs other LateUpdates in.</summary>
     public static event System.Action ViewPlaced;
-
-    /// <summary>The view was placed on the body this frame (a recenter, a new view): <see cref="BodyAnchor"/> jumped, it
-    /// did not travel.</summary>
-    internal static bool BodyAnchorPlaced;
 
     /// <summary>World offset of the first-person view from the avatar's calibrated eyes that the lean leaves out:
     /// follow lag and the view hold, what a turn put on the debt (<see cref="TurnSkip"/>), the crouch lift, the eyes' swing on the neck
@@ -114,8 +97,17 @@ internal sealed class RigDriver : MonoBehaviour
     /// hold.</summary>
     internal static Vector3 HeadOffBody;
 
-    /// <summary>How far the head's neck stands off the body's (|<see cref="HeadOffBody"/>|, m).</summary>
-    internal static float HeadOffBodyDebt => HeadOffBody.magnitude;
+    /// <summary>How far the head's neck stands off the body's (|D0| in tracking metres, so the world scale does not move
+    /// the limits it meets), measured whatever the body does (climbing, carried, before the first eye sample), where
+    /// <see cref="HeadOffBody"/> is zero: player.locomotion's far and stall fades read it. Zero while the view is
+    /// elsewhere.</summary>
+    internal static float HeadOffBodyDebt { get; private set; }
+
+    // shortcut: no reader yet, the I1 artificial-step self-test judge will read it (Refs #169).
+    /// <summary>The view's artificial step this frame (I1, <see cref="RigMath.ArtificialStep"/>): what this frame's
+    /// origin moved the tracked head by, world. A turn about the head and an absorbed walk are zero; a placement, the
+    /// follow and an outside force show whole. Zero while the rig is not placed.</summary>
+    internal static Vector3 ArtificialViewStep { get; private set; }
 
     /// <summary>The body's neck less the player's (world, level): where the body the player sees stands against the
     /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. Zero while the view is
@@ -325,7 +317,6 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>The last LateUpdate's <see cref="ViewStepTrace"/> (self-test).</summary>
     internal static ViewStepTrace LastViewStep;
     private bool snap = true;
-    private Vector3 turnShift;
 
     /// <summary>The lean's share of the debt a turn made (<see cref="ViewOffset"/>).</summary>
     private readonly TurnSkip turnSkip = new();
@@ -334,9 +325,6 @@ internal sealed class RigDriver : MonoBehaviour
     private Vector3 clearShift,
         clearVelocity;
     private const float ClearSmoothSeconds = 0.12f;
-    private float turnYaw;
-    private float turnHoldUntil;
-    private Vector3 lastBodyEye;
 
     /// <summary>Self-test (vr.16): log the turn per frame while set.</summary>
     internal static float TraceTurnsUntil;
@@ -464,6 +452,8 @@ internal sealed class RigDriver : MonoBehaviour
         haveLastGoal = false;
         ViewDetached = false;
         BodyAnchor = null;
+        haveAbsorbAnchor = false;
+        cutRequested = warpRequested = false;
     }
 
     private void OnDestroy()
@@ -510,6 +500,8 @@ internal sealed class RigDriver : MonoBehaviour
         ViewOffset = TurnSkipNow = Vector3.zero;
         LeanEye = null;
         StanceDebt = HeadOffBody = Vector3.zero;
+        HeadOffBodyDebt = 0f;
+        ArtificialViewStep = Vector3.zero;
         BodyFromView = Vector3.zero;
         if (rig.OriginOverride)
         {
@@ -717,8 +709,6 @@ internal sealed class RigDriver : MonoBehaviour
             // Past BodyTurn's band a turn is due: within it the body stands on its own heading, which the sample uses.
             || Mathf.Abs(Mathf.DeltaAngle(BodyHeading(c, 0f), LookHeading(c, 0f)))
                 > BodyTurn.HeadSlack
-            || Time.unscaledTime < turnHoldUntil
-            || Mathf.Abs(Mathf.DeltaAngle(turnYaw, rig.Origin.eulerAngles.y)) > 0.01f
             // The first sample (taken whole) waits for a still stand, past the beach wake-up: the first upright frame after
             // the wake-up fall reads a body still rising (eyes 1.32-1.43 m over the ground against 1.77 m standing),
             // and the calibration kept what that frame said (run 21: eyes 0.16 m ahead of the mass centre on that
@@ -1003,7 +993,8 @@ internal sealed class RigDriver : MonoBehaviour
     private void Recenter(Character c, HeightCause cause)
     {
         var hp = rig.Head.localPosition;
-        rig.RoomAnchor = new System.Numerics.Vector2(hp.x, hp.z);
+        // The room anchor is placed in PlaceOrigin, once the yaw below is set (snap is a placement): the zero-debt anchor
+        // in first person, the head itself in a detached view.
         // A scene load re-places and re-yaws only: a player seated, kneeling or leaning there keeps their height.
         bool measure = heightSession.ShouldMeasure(cause);
         if (measure)
@@ -1164,7 +1155,22 @@ internal sealed class RigDriver : MonoBehaviour
             VRFade.Clear(this);
 
         float yaw = rig.Origin.eulerAngles.y;
-        UpdateTurnShift(c, yaw, dt);
+        // TurnSkip starts over whenever the view is off the body or nothing is seen (and at every placement, OnPlaced).
+        // The drawn fade, not its request, which is black about 0.05 s early (run 21).
+        if (
+            shownKind != ViewKind.FirstPerson
+            || c == null
+            || UI.Common.FadeView.Alpha >= FadeCut.BlackLevel
+        )
+            turnSkip.Reset();
+        // player.locomotion's placement requests (D§2.2): its recenter fade at black places the view on the body like a
+        // recenter; a settling warp re-places only the room anchor and keeps the follow.
+        if (cutRequested && shownKind == ViewKind.FirstPerson)
+            snap = true;
+        bool warpPlace = warpRequested && shownKind == ViewKind.FirstPerson;
+        cutRequested = warpRequested = false;
+        // Read before TryGoal, which snaps a still shot every frame: only a real placement re-places a detached view.
+        bool placed = snap;
         if (!TryGoal(c, yaw, out var goal, out float rate, out float maxLag))
         {
             spectateFloor.Hide();
@@ -1192,31 +1198,14 @@ internal sealed class RigDriver : MonoBehaviour
         var viewGoal = goal;
         if (shownKind == ViewKind.FirstPerson && !snap)
         {
-            var extra = turnShift + Vector3.up * rig.CrouchLift;
+            var extra = Vector3.up * rig.CrouchLift;
             viewHoldWhy = ViewHoldGate.Why(ViewHoldNow(c, dt));
             var body = (goal - extra).N();
-            // A turn (and the torso swing after it) moves the eye anchor and turnShift cancels it: the hold neither
-            // holds nor releases then, or the turn pivots off the eye (vr.16: 3.2 cm in run 45, 3.8 cm in run 47).
-            // A lean after a room-scale walk bleeds its held offset into its own travel, so standing up leaves none
-            // for the follow to walk back to (run 50); any other lean carries it whole (run 54). The episode ends once
-            // the view has been held still for a while.
-            if (StanceWalking)
-            {
-                bleedLean = true;
-                heldSinceWalk = 0f;
-            }
-            else if (viewHoldWhy == null)
-            {
-                heldSinceWalk += dt;
-                if (heldSinceWalk > BleedEpisodeSeconds)
-                    bleedLean = false;
-            }
-            else
-                heldSinceWalk = 0f;
+            // A lean in motion carries the held offset whole (run 54); the debt never reads it (H = V - lag).
             var held = (
-                Time.unscaledTime < turnHoldUntil ? viewHold.Carry(body)
-                : ViewHoldGate.CarriesThrough(viewHoldWhy) ? viewHold.Lean(body, bleedLean)
-                : viewHold.Update(body, viewHoldWhy == null, dt)
+                ViewHoldGate.CarriesThrough(viewHoldWhy)
+                    ? viewHold.Lean(body)
+                    : viewHold.Update(body, viewHoldWhy == null, dt)
             ).U();
             // The height rides the ground, not the hip, while only PeakXR moves the body (#10, run 14).
             held.y = viewHeight.Update(held.y, GroundUnder(c), ViewHeightOpen(c), dt);
@@ -1252,14 +1241,29 @@ internal sealed class RigDriver : MonoBehaviour
             Chasing = chasing,
             Snap = snapped,
         };
-        if (shownKind == ViewKind.FirstPerson)
+        bool firstPerson = shownKind == ViewKind.FirstPerson;
+        if (firstPerson)
         {
             BodyAnchor = anchor;
-            BodyAnchorPlaced = snap;
-            // Room-scale absorbs this frame's body travel before the origin is placed from its anchor.
-            BodyAnchorMoved?.Invoke(anchor);
+            // The room anchor's one writer (VRRig.RotateYaw aside), before the origin is placed from it: a placement, or
+            // this frame's own travel, so a walking body never shows as a frame of view motion (run 32).
+            if (snap || warpPlace)
+                Place(c, yaw, goal);
+            else
+                AbsorbOwnTravel(yaw);
         }
-        bool firstPerson = shownKind == ViewKind.FirstPerson;
+        else
+        {
+            haveAbsorbAnchor = false;
+            // A detached view placed (a switch or recenter, behind its blink) starts with the head on its point: no
+            // walked-off room or first-person eye-forward offset carries over.
+            if (placed)
+            {
+                var hp = rig.Head.localPosition;
+                roomAnchor.Recenter(new System.Numerics.Vector2(hp.x, hp.z));
+                rig.RoomAnchor = roomAnchor.Anchor;
+            }
+        }
         var lag = anchor - goal;
         snap = false;
 
@@ -1309,62 +1313,154 @@ internal sealed class RigDriver : MonoBehaviour
         var written = rig.Origin.position;
         if (LastViewStep.Frame == Time.frameCount)
             LastViewStep.Origin = haveOriginWritten ? written - lastOriginWritten : Vector3.zero;
+        ArtificialViewStep = haveOriginWritten
+            ? RigMath
+                .ArtificialStep(
+                    rig.Head.localPosition.N(),
+                    written.N(),
+                    yaw,
+                    rig.Scale,
+                    lastOriginWritten.N(),
+                    lastOriginYaw,
+                    lastOriginScale
+                )
+                .U()
+            : Vector3.zero;
         lastOriginWritten = written;
+        lastOriginYaw = yaw;
+        lastOriginScale = rig.Scale;
         haveOriginWritten = true;
         spectateFloor.Tick(watching, rig);
     }
 
+    /// <summary>Player.locomotion's placement requests (<see cref="RequestPlacement"/>), consumed by the next
+    /// <see cref="PlaceOrigin"/>.</summary>
+    private static bool cutRequested,
+        warpRequested;
+
     /// <summary>
-    /// Snap and smooth turns rotate the tracking space around the head (<see cref="VRRig.RotateYaw"/>), but the eye
-    /// anchor sits ahead of the torso and swings round it with the rig heading. <see cref="turnShift"/> cancels that
-    /// swing so the eye stays put while the body turns under it. The shift glides back onto the avatar's eyes only
-    /// while the player walks (their own motion masks it, <see cref="RigMath.TurnSettleRate"/>) and drops at once
-    /// behind a black fade; standing still it stays, capped at <see cref="MaxTurnShift"/>. Hands follow the view, so
-    /// they stay where the controllers are.
+    /// player.locomotion asks for a zero-debt placement this frame (D§2.2). <paramref name="cut"/>: its recenter fade is
+    /// black, so the view is placed on the body as a recenter would (<see cref="snap"/>). Otherwise a warp settles: only
+    /// the room anchor is re-placed, every frame of it, and the follow goes on.
     /// </summary>
-    private void UpdateTurnShift(Character c, float yaw, float dt)
+    internal static void RequestPlacement(bool cut)
     {
-        if (
-            snap
-            || shownKind != ViewKind.FirstPerson
-            || c == null
-            || UI.Common.FadeView.Alpha >= FadeCut.BlackLevel
-        )
-        {
-            // The view is being placed anyway (recenter, new view) or nothing is seen: start on the avatar's eyes. The
-            // drawn fade, not its request, which is black about 0.05 s early (run 21: 0.163 m with the world still there).
-            turnShift = Vector3.zero;
-            turnSkip.Reset();
-            turnYaw = yaw;
-            turnHoldUntil = 0f;
-            if (c != null)
-                lastBodyEye = BodyEye(c, yaw);
-            return;
-        }
-        var bodyEye = BodyEye(c, yaw);
-        // The stance walk's own input glides the shift too: its travel goes into the room anchor, so the glide does
-        // not reach the view, and a snap turn's shift is gone once the body has stepped under it.
-        float move = c.input.movementInput.magnitude;
-        if (Mathf.Abs(Mathf.DeltaAngle(turnYaw, yaw)) > 0.01f)
-        {
-            turnShift = RigMath.TurnShift(turnShift.N(), turnYaw, yaw, EyeOffsetNow.X).U();
-            turnYaw = yaw;
-            turnHoldUntil = Time.unscaledTime + TurnHoldSeconds;
-        }
-        else if (Time.unscaledTime < turnHoldUntil && move <= 0.1f && !StanceWalking)
-        {
-            // SetRotation turns the animated rig at once (Character.cs:1542); the ragdoll torso the eye hangs on
-            // follows over several frames and swings sideways. Hold the eye through that swing too.
-            turnShift = RigMath.HoldLevel(turnShift.N(), lastBodyEye.N(), bodyEye.N()).U();
-        }
+        if (cut)
+            cutRequested = true;
         else
-        {
-            float rate = RigMath.TurnSettleRate(move, TurnSettleRate);
-            if (rate > 0f)
-                turnShift = RigMath.Follow(turnShift.N(), default, dt, rate, rate, -1f).U();
-        }
-        turnShift = Vector3.ClampMagnitude(turnShift, MaxTurnShift);
-        lastBodyEye = bodyEye;
+            warpRequested = true;
+    }
+
+    /// <summary>The room anchor's math: the absorb's cap and the placement (<see cref="RoomAnchorMath"/>).</summary>
+    private readonly RoomAnchorMath roomAnchor = new();
+
+    /// <summary>The eye anchor at the last absorb or placement, the start of this frame's travel.</summary>
+    private Vector3 lastAbsorbAnchor;
+    private bool haveAbsorbAnchor;
+
+    /// <summary>This frame's rigid shifts (<see cref="RigidShift"/>), which the absorb leaves out of the travel.</summary>
+    private Vector3 shiftedThisFrame;
+
+    private float lastOriginYaw;
+    private float lastOriginScale = 1f;
+
+    /// <summary>
+    /// A zero-debt placement (D§2.2): the room anchor goes where the player's neck lands on the body's neck at the body's
+    /// own heading (<see cref="RigMath.ZeroDebtAnchor"/>), so D0 is zero for any headset yaw. The goal has no forward or
+    /// yaw term, so the forward part lives here. Measured against <paramref name="goal"/>, the frame H reads, so a warp's
+    /// re-placement under follow lag owes nothing either.
+    /// </summary>
+    private void Place(Character c, float yaw, Vector3 goal)
+    {
+        float bodyYaw = BodyHeading(c, yaw);
+        var bodyForward = Quaternion.Euler(0f, bodyYaw, 0f) * Vector3.forward;
+        var bodyNeck = BodyStance.BodyNeck(
+            BodyEye(c, bodyYaw).N(),
+            bodyForward.N(),
+            HeadNeck.Offset,
+            rig.Scale
+        );
+        roomAnchor.Recenter(
+            RigMath.ZeroDebtAnchor(
+                rig.Head.localPosition.N(),
+                rig.Head.localRotation.N(),
+                yaw,
+                goal.N(),
+                bodyNeck,
+                HeadNeck.Offset,
+                rig.Scale
+            )
+        );
+        rig.RoomAnchor = roomAnchor.Anchor;
+        OnPlaced();
+    }
+
+    /// <summary>What every zero-debt placement starts over: the view is on the body with nothing owed, and its jump is
+    /// no travel for the absorb.</summary>
+    private void OnPlaced()
+    {
+        turnSkip.Reset();
+        frameOwn = false;
+        lastAbsorbAnchor = anchor;
+        haveAbsorbAnchor = true;
+        shiftedThisFrame = Vector3.zero;
+    }
+
+    // shortcut: no caller yet, the root latch's level jump and the pivot ledger will call it (Refs #169).
+    /// <summary>
+    /// A rigid shift (D§2.3.3): the eye anchor, the view hold's held point and the room anchor move by one level world
+    /// vector in the same frame, so the view does not move, the follow sees no lag, the hold neither holds nor releases,
+    /// and the own-travel absorb leaves it out. For the root latch's level jump and the pivot ledger's drawn pieces.
+    /// </summary>
+    internal void RigidShift(Vector3 shift)
+    {
+        shift.y = 0f;
+        anchor += shift;
+        viewHold.Shift(shift.N());
+        rig.RoomAnchor += RigMath.RoomDelta(shift.N(), rig.Origin.eulerAngles.y, rig.Scale);
+        shiftedThisFrame += shift;
+    }
+
+    /// <summary>
+    /// The own-travel absorb (D§2.2): the eye anchor's level travel since the last frame, less this frame's rigid shifts,
+    /// goes into the room anchor while player.locomotion says it is PeakXR's own (<see cref="Locomotion.LocomotionInput.OwnTravel"/>:
+    /// the walk, its coast to a stop, the body's shift under the head's turn or look down), under the absorb's cap
+    /// (<see cref="RoomAnchorMath.Absorb"/>), so the origin placed right after carries no frame of it (run 9: 0.02-0.04 m
+    /// as a coast outlived the walk's settle). An impulse keeps it all in the view; under a steady force only the own
+    /// share along the push is taken.
+    /// </summary>
+    private void AbsorbOwnTravel(float yaw)
+    {
+        var travel = anchor - lastAbsorbAnchor - shiftedThisFrame;
+        bool had = haveAbsorbAnchor;
+        lastAbsorbAnchor = anchor;
+        haveAbsorbAnchor = true;
+        shiftedThisFrame = Vector3.zero;
+        if (!had || !headTracked)
+            return;
+        var own = Locomotion.LocomotionInput.OwnTravel(
+            new System.Numerics.Vector2(travel.x, travel.z),
+            Time.deltaTime
+        );
+        if (own == System.Numerics.Vector2.Zero)
+            return;
+        var delta = RigMath.RoomDelta(
+            new System.Numerics.Vector3(own.X, 0f, own.Y),
+            yaw,
+            rig.Scale
+        );
+        roomAnchor.Anchor = rig.RoomAnchor;
+        // Under a black fade the view takes it unseen: no jump to report.
+        if (
+            !roomAnchor.Absorb(delta, Time.unscaledDeltaTime)
+            && UI.Common.FadeView.Alpha < FadeCut.BlackLevel
+        )
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"{Tag} kept out of the room anchor: {delta.Length():0.000} m in {Time.unscaledDeltaTime * 1000f:0} ms, own motion, the view takes it"
+                )
+            );
+        rig.RoomAnchor = roomAnchor.Anchor;
     }
 
     /// <summary>
@@ -1404,11 +1500,11 @@ internal sealed class RigDriver : MonoBehaviour
         // sample then replaces behind a blink: no walk on the guess.
         bool stands = !c.data.isClimbingAnything && c.data.carrier == null && massEyes.Have;
         float back = stands ? BodyStance.StepBack(c.data.lookValues.y) : 0f;
-        HeadOffBody = stands
-            ? BodyStance
-                .NeckDebt(head, headRot, eye.N(), bodyForward.N(), HeadNeck.Offset, rig.Scale)
-                .U()
-            : Vector3.zero;
+        var d0 = BodyStance
+            .NeckDebt(head, headRot, eye.N(), bodyForward.N(), HeadNeck.Offset, rig.Scale)
+            .U();
+        HeadOffBodyDebt = d0.magnitude / Mathf.Max(rig.Scale, 0.01f);
+        HeadOffBody = stands ? d0 : Vector3.zero;
         StanceDebt = HeadOffBody - bodyForward * back;
         // The eyes' swing on the neck owes no debt, so no walk takes it off: the lean leaves it out too, or a held head
         // turn or look-down would bend the spine for as long as it is held.
@@ -1420,8 +1516,8 @@ internal sealed class RigDriver : MonoBehaviour
         // What a body or room turn put on the debt (a snap or smooth turn, the body swinging round) is the walk's: the
         // lean bends only for a held offset of the head (#50, #97). A glance or a turned head on the neck no longer
         // reaches the debt: NeckSwing above takes it out of the view.
-        // Measured on the debt, so the walk's progress takes it down (the old turnShift here outlived the walk and bent
-        // the lean away from the view, vr.300).
+        // Measured on the debt, so the walk's progress takes it down (a turn term here outlived the walk and bent the
+        // lean away from the view, vr.300).
         TurnSkipNow = turnSkip
             .Update(
                 (view - skip - eye).N(),
@@ -1469,7 +1565,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>The tracked head's level speed in the room, for <see cref="BodyStance.HeadWalkSpeed"/>.</summary>
     private readonly LeanMotion headMotion = new();
 
-    /// <summary>Self-test (vr.16): one line per frame of eye, rig and body yaw, torso and turn shift.</summary>
+    /// <summary>Self-test (vr.16): one line per frame of eye, rig and body yaw, torso and the eye model's forward offset.</summary>
     private void TraceTurn(Character c)
     {
         if (Time.unscaledTime >= TraceTurnsUntil || c == null)
@@ -1480,7 +1576,7 @@ internal sealed class RigDriver : MonoBehaviour
             c.refs.rigCreator != null ? c.refs.rigCreator.transform.eulerAngles.y : float.NaN;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} turn f{Time.frameCount} eye ({eye.x:0.000},{eye.z:0.000}) rig {rig.Origin.eulerAngles.y:0.0} body {bodyYaw:0.0} torso ({torso.x:0.000},{torso.z:0.000}) shift ({turnShift.x:0.000},{turnShift.z:0.000}) offset {EyeOffsetNow.X:0.000} hold {(Time.unscaledTime < turnHoldUntil ? 1 : 0)} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000}"
+                $"{Tag} turn f{Time.frameCount} eye ({eye.x:0.000},{eye.z:0.000}) rig {rig.Origin.eulerAngles.y:0.0} body {bodyYaw:0.0} torso ({torso.x:0.000},{torso.z:0.000}) offset {EyeOffsetNow.X:0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000}"
             )
         );
     }
@@ -1592,7 +1688,11 @@ internal sealed class RigDriver : MonoBehaviour
             case ViewKind.FirstPerson:
                 if (c == null)
                     return false;
-                goal = BodyEye(c, yaw) + turnShift + Vector3.up * rig.CrouchLift;
+                // No forward or yaw term (D§2.2): the root at eye height. The eyes' forward part is the room anchor's
+                // (Place), so a turn about the head moves no goal and a new eye model moves only the debt.
+                goal =
+                    Vector3.Lerp(c.VirtualCenter, ViewRoot(c), rootBlend)
+                    + Vector3.up * (EyeOffsetNow.Y + rig.CrouchLift);
                 return true;
             case ViewKind.FollowFirstPerson:
                 if (target == null)
@@ -1736,18 +1836,9 @@ internal sealed class RigDriver : MonoBehaviour
 
     private readonly LeanMotion leanMotion = new();
 
-    /// <summary>A room-scale walk happened since the view was last held still for <see cref="BleedEpisodeSeconds"/>:
-    /// leans bleed the held offset (<see cref="ViewHold.Lean"/>) instead of carrying it.</summary>
-    private bool bleedLean;
-    private float heldSinceWalk;
-
-    /// <summary>Seconds of a held view that end a room-scale walk's episode: longer than a held far lean (2.5 s in
-    /// vr.45), so its stand-up still bleeds.</summary>
-    private const float BleedEpisodeSeconds = 3f;
-
     /// <summary>The local body for <see cref="ViewHoldGate"/>: the lean's body gate (grounded, upright, no stick,
-    /// not carried, swimming, warping, sliding or bouncing), how fast the lean moves the eyes, the mean part speed,
-    /// a jump, a room-scale walk. Only this player's view reads it; the body and what peers see are untouched.</summary>
+    /// not carried, swimming, warping, sliding or bouncing), how fast the lean moves the eyes, the speed of what the
+    /// view rides (<see cref="ViewVelocity"/>, so waving the arms releases nothing), a jump, a room-scale walk. Only this player's view reads it; the body and what peers see are untouched.</summary>
     private ViewHoldInputs ViewHoldNow(Character c, float dt)
     {
         var d = c.data;
@@ -1759,7 +1850,7 @@ internal sealed class RigDriver : MonoBehaviour
                 (driver != null ? driver.EyeLeanShift : Vector3.zero).N(),
                 dt
             ),
-            Speed = d.avarageVelocity.magnitude,
+            Speed = ViewVelocity(c).magnitude,
             Jumping = d.isJumping || (c.input != null && c.input.jumpWasPressed),
             RoomWalking = StanceWalking,
             Outside =
@@ -1767,8 +1858,9 @@ internal sealed class RigDriver : MonoBehaviour
         };
     }
 
-    /// <summary>The avatar's calibrated eyes: for the local player over <see cref="ViewRoot"/>, blended toward the
-    /// torso by <see cref="rootBlend"/>; for a watched player over the torso.</summary>
+    /// <summary>The avatar's calibrated eyes at <paramref name="yaw"/>: for the local player over <see cref="ViewRoot"/>,
+    /// blended toward the torso by <see cref="rootBlend"/> (the stance and the placements read it at the body's heading);
+    /// for a watched player over the torso.</summary>
     private Vector3 BodyEye(Character c, float yaw)
     {
         var torso = RigMath.EyeAnchor(c.VirtualCenter.N(), yaw, torsoEyes.Offset).U();

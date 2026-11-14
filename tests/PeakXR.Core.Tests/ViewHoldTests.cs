@@ -134,50 +134,78 @@ public class ViewHoldTests
     [InlineData(90f, 0.55f)]
     public void SnapTurn_EyeStaysPut_UnderSwayAndAHeldOffset(float snap, float phase)
     {
-        // rig.camera's first-person frame, in its order: the eye anchor ahead of the swaying torso along the rig
-        // heading, the turn shift (TurnShift on the turn frame, HoldLevel through the torso's swing after it), the
-        // hold carried through the turn window, then held again. The turn's swing closes the hold's gate in game
-        // (run 47, vr.16: the release then slid the eye 3.8 cm); Carry ignores the gate.
+        // rig.camera's first-person frame, in its order: the eye anchor over the swaying mass centre with no yaw term,
+        // so the snap itself (about the head, VRRig.RotateYaw) moves nothing here. The body then swings 3 cm onto its new
+        // heading in pieces that each land as a rigid shift: the held point moves with the body (Shift) and the room
+        // anchor takes the piece, so the view is the held output less the pieces so far. The hold stays on throughout.
         var eyes = new Vector2(0.244f, 0.98f);
+        var up = new Vector3(0f, eyes.Y, 0f);
         var hold = new ViewHold();
-        var shift = Vector3.Zero;
         Vector3 view = default;
-        Vector3 bodyEye;
         float t = phase;
         for (; t < phase + 3f; t += Dt)
-        {
-            bodyEye = RigMath.EyeAnchor(Sway(t), 0f, eyes);
-            view = hold.Update(bodyEye, true, Dt) + shift;
-        }
-        Assert.True(hold.Holding && hold.Offset > 0.003f, "no held offset to carry");
+            view = hold.Update(Sway(t) + up, true, Dt);
+        Assert.True(hold.Holding && hold.Offset > 0.003f, "no held offset to keep");
         var eye = view;
         float slide = 0f;
 
-        // The turn frame.
-        shift = RigMath.TurnShift(shift, 0f, snap, eyes.X);
-        var last = RigMath.EyeAnchor(Sway(t), snap, eyes);
-        slide = MathF.Max(slide, Slide(hold.Carry(last) + shift, eye));
-        // The turn window: the ragdoll torso swings 3 cm onto its new heading while the body sways.
+        // The turn window: the pivot's pieces swing the body 3 cm onto the new heading while it sways.
+        var shifted = Vector3.Zero;
+        var swing = Vector3.Zero;
         float end = t + 0.6f;
         for (float s = 0f; t < end; t += Dt, s += Dt)
         {
-            var swing = new Vector3(0.03f, 0f, -0.01f) * MathF.Min(s / 0.3f, 1f);
-            bodyEye = RigMath.EyeAnchor(Sway(t) + swing, snap, eyes);
-            shift = RigMath.HoldLevel(shift, last, bodyEye);
-            last = bodyEye;
-            slide = MathF.Max(slide, Slide(hold.Carry(bodyEye) + shift, eye));
+            var now = new Vector3(0.03f, 0f, -0.01f) * MathF.Min(s / 0.3f, 1f) * MathF.Sign(snap);
+            var piece = now - swing;
+            swing = now;
+            hold.Shift(piece);
+            shifted += piece;
+            slide = MathF.Max(
+                slide,
+                Slide(hold.Update(Sway(t) + up + swing, true, Dt) - shifted, eye)
+            );
+            Assert.True(hold.Holding, "a rigid shift released the hold");
         }
-        // Across the snap and its window the eye moves only by one frame of the sway the turn frame carries.
         Assert.True(slide < 0.002f, $"eye slid {slide:0.0000} m in the turn");
-        // Standing on after the window: held again. The window's sway is now in the turn shift, so the body can
-        // reach the deadband sooner and carry the view a few millimetres, slowly; never a slide.
+        // Standing on after the window: still held.
         float after = 0f;
         for (end = t + 1f; t < end; t += Dt)
-        {
-            bodyEye = RigMath.EyeAnchor(Sway(t) + new Vector3(0.03f, 0f, -0.01f), snap, eyes);
-            after = MathF.Max(after, Slide(hold.Update(bodyEye, true, Dt) + shift, eye));
-        }
+            after = MathF.Max(
+                after,
+                Slide(hold.Update(Sway(t) + up + swing, true, Dt) - shifted, eye)
+            );
         Assert.True(after < 0.01f, $"eye moved {after:0.0000} m standing after the turn");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Shift_MovesTheHeldPointWithTheBody(bool holding)
+    {
+        // Two holds with one history; one gets a rigid shift as its body moves by it. Holding or releasing, it gives the
+        // other's view moved by the shift: the shift neither holds nor releases anything.
+        var shifted = new ViewHold();
+        var plain = new ViewHold();
+        float t = 0f;
+        for (; t < 1f; t += Dt)
+        {
+            var body = Sway(t) + new Vector3(0.03f * t, 0f, 0f);
+            shifted.Update(body, true, Dt);
+            plain.Update(body, true, Dt);
+        }
+        Assert.True(plain.Holding && plain.Offset > 0.01f);
+        var shift = new Vector3(-0.04f, 0f, 0.025f);
+        shifted.Shift(shift);
+        for (float end = t + 0.5f; t < end; t += Dt)
+        {
+            var body = Sway(t) + new Vector3(0.03f, 0f, 0f);
+            var a = shifted.Update(body + shift, holding, Dt);
+            var b = plain.Update(body, holding, Dt);
+            TestUtil.Near(b + shift, a, 1e-5f);
+            Assert.Equal(plain.Holding, shifted.Holding);
+            TestUtil.Near(plain.Offset, shifted.Offset, 1e-5f);
+        }
+        Assert.Equal(holding, plain.Holding);
     }
 
     static float Slide(Vector3 a, Vector3 b) => new Vector2(a.X - b.X, a.Z - b.Z).Length();
@@ -461,58 +489,14 @@ public class ViewHoldTests
     }
 
     [Fact]
-    public void LeanInMotion_BleedsTheHeldOffsetIntoItsOwnTravel()
+    public void LeanInMotion_WithoutAFollowWalk_CarriesTheOffsetWhole()
     {
-        // Run 49: releasing during a slow lean slid the view by the held offset (3.3 cm) on top of the lean.
-        // Run 50: carrying it unchanged left it after standing up, and room-scale walked the body 5.5 cm back to
-        // close it. It now bleeds out with the lean's own travel: gone by the end, never faster than the lean.
+        // Run 49: releasing during a slow lean slid the view by the held offset (3.3 cm) on top of the lean; run 54:
+        // bleeding it added the offset's change to the view (3.8 cm against 2.5 cm carried). A lean keeps its offset
+        // whole, and the hold resumes on it. A held offset never reaches the debt (H = V - lag), so none is walked back.
         Assert.True(ViewHoldGate.CarriesThrough(ViewHoldGate.LeanReason));
         Assert.False(ViewHoldGate.CarriesThrough("moving"));
         Assert.False(ViewHoldGate.CarriesThrough(null));
-
-        var hold = new ViewHold();
-        float t = 0f;
-        // Held while standing; the body drifts 3 cm under the view, inside the deadband.
-        for (; t < 3f; t += Dt)
-            hold.Update(Sway(t) + new Vector3(0.01f * t, 0f, 0f), true, Dt);
-        var body0 = Sway(t) + new Vector3(0.03f, 0f, 0f);
-        var off0 = hold.Update(body0, true, Dt) - body0;
-        Assert.True(off0.Length() > 0.02f);
-
-        // A slow lean: the body anchor moves 0.3 m over 2 s while the gate reads "lean".
-        var lean = new Vector3(0f, 0f, 0.15f);
-        float start = t;
-        var lastBody = body0;
-        var lastOff = off0;
-        float worstStep = 0f;
-        for (; t < start + 2f; t += Dt)
-        {
-            var body = Sway(t) + new Vector3(0.03f, 0f, 0f) + lean * (t - start);
-            var off = hold.Lean(body, bleed: true) - body;
-            // Per frame the view leaves the body's path by at most a fraction of what the body moved.
-            float moved = MathF.Max((body - lastBody).Length(), 1e-6f);
-            worstStep = MathF.Max(worstStep, (off - lastOff).Length() / moved);
-            Assert.True(off.Length() <= lastOff.Length() + 1e-5f);
-            lastBody = body;
-            lastOff = off;
-        }
-        Assert.True(worstStep < 0.5f, $"offset slid {worstStep:0.00} m per metre of lean");
-        Assert.True(
-            lastOff.Length() < 0.2f * off0.Length(),
-            $"offset left {lastOff.Length():0.000} m"
-        );
-
-        // Held still again: no jump.
-        var end = Sway(t) + new Vector3(0.03f, 0f, 0f) + lean * 2f;
-        var after = hold.Update(end, true, Dt);
-        Assert.True(((after - end) - lastOff).Length() < 0.005f);
-    }
-
-    [Fact]
-    public void LeanInMotion_WithoutAFollowWalk_CarriesTheOffsetWhole()
-    {
-        // Run 54: bleeding every lean added the offset's change to the view (vr.45 leans 3.8 cm, carry 2.5 cm). A
-        // lean that room-scale did not walk under keeps its offset whole; the hold resumes on it.
         var hold = new ViewHold();
         float t = 0f;
         for (; t < 3f; t += Dt)
@@ -525,7 +509,7 @@ public class ViewHoldTests
         for (; t < start + 2f; t += Dt)
         {
             var body = Sway(t) + new Vector3(0.03f, 0f, 0f) + lean * (t - start);
-            worst = MathF.Max(worst, ((hold.Lean(body, bleed: false) - body) - off0).Length());
+            worst = MathF.Max(worst, ((hold.Lean(body) - body) - off0).Length());
         }
         Assert.True(worst < 0.001f, $"held offset moved {worst:0.000} m during the lean");
     }
@@ -545,14 +529,12 @@ public class ViewHoldTests
     }
 
     [Fact]
-    public void CarryAndLean_BeforeAnyUpdate_StartOnTheBody()
+    public void Lean_BeforeAnyUpdate_StartsOnTheBody()
     {
-        var a = new ViewHold();
-        Assert.Equal(Base, a.Carry(Base));
-        Assert.False(a.Holding);
         var b = new ViewHold();
-        Assert.Equal(Base, b.Lean(Base, bleed: true));
+        Assert.Equal(Base, b.Lean(Base));
         Assert.Equal(0f, b.Offset);
+        Assert.False(b.Holding);
     }
 
     static ViewHold HeldOffBody()
@@ -570,7 +552,7 @@ public class ViewHoldTests
     {
         var hold = HeldOffBody();
         var far = Base + new Vector3(0f, 0f, 2f);
-        Assert.Equal(far, hold.Lean(far, bleed: false));
+        Assert.Equal(far, hold.Lean(far));
         Assert.Equal(0f, hold.Offset);
         Assert.False(hold.Holding);
     }
