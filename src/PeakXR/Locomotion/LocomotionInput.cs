@@ -35,6 +35,10 @@ internal static class LocomotionInput
     /// <summary>The stance walk gave up against something (self-test: vr.140's stalled walk).</summary>
     internal static bool StanceBlocked => Stance.Blocked;
 
+    /// <summary>The last stance walk rested within its hold band (<see cref="StanceWalk.Closed"/>; self-test: I3's
+    /// 0.06 m limit applies only then).</summary>
+    internal static bool StanceClosed => Stance.Closed;
+
     /// <summary>The stance walk still owes a walk: the body can follow and is past the start distance, unblocked
     /// (self-test: a step judges the stance once none is owed).</summary>
     internal static bool StanceOwed { get; private set; }
@@ -42,6 +46,10 @@ internal static class LocomotionInput
     /// <summary>Stance walks that rested or ran out of pushes, counted: rig.camera's stance sets its rest offset to what
     /// such a walk leaves (D§2.1 <c>rest</c>), so the body stands upright inside the band.</summary>
     internal static int StanceRests { get; private set; }
+
+    /// <summary>Stance walks that rested short of the hold band, counted (self-test: the step's stance note, so an I3 at
+    /// the wider limit reads as "rested short", not closed).</summary>
+    internal static int StanceShortRests { get; private set; }
 
     /// <summary>An outside force (an impulse or a steady force within 3 s, friend contact, a shove), a slide, or steep or
     /// moving ground moves the body this update: <see cref="BodyHold"/> stays off it, whatever its strength (#139), and
@@ -71,6 +79,13 @@ internal static class LocomotionInput
     /// <summary>The debt (m, world) when the current or last push began (<see cref="StanceWalk.PushFrom"/>): the
     /// self-test branches on the walk's own start debt.</summary>
     internal static float StancePushFrom => Stance.PushFrom;
+
+    /// <summary>The current or last stance walk's push count (<see cref="StanceWalk.Pushes"/>): the self-test reads it
+    /// as each push's index in its walk (I7, <c>I7B</c>, vr.305).</summary>
+    internal static int StancePushes => Stance.Pushes;
+
+    /// <summary>The pushes one stance walk may make (<see cref="StanceWalk.MaxPushes"/>; self-test: vr.305).</summary>
+    internal static int StanceMaxPushes => Stance.MaxPushes;
 
     /// <summary>How far (world, level) the body still travels before the stance walk rests: the debt less
     /// <see cref="StanceWalk.PredictedRest"/> while it pushes or settles, else zero. A placement mid-walk puts the view
@@ -645,7 +660,11 @@ internal static class LocomotionInput
         // A walk that rested, or gave up after all its pushes (not a stall against something), leaves its leftover to the
         // rest offset (D§2.3.9).
         if (Stance.RestedThisUpdate)
+        {
             StanceRests++;
+            if (Stance.Rested && !Stance.Closed)
+                StanceShortRests++;
+        }
         var ahead = Stance.Walking ? walkDebt - Stance.PredictedRest : NVector2.Zero;
         StanceRestAhead = new Vector3(ahead.X, 0f, ahead.Y);
         float owed = walkDebt.Length();

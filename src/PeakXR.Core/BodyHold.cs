@@ -9,20 +9,28 @@ namespace PeakXR.Core;
 /// push the whole body sideways or toward the bend (run 30: 0.02-0.03 m over a second even with
 /// <see cref="BodyLean.LegShift"/>; run 32: about 1.3 m/s^2 on a back bend), which the view rides. A body turn (the
 /// heading coming round to a rested head, a snap or smooth turn, a catch-up) spins the ragdoll and does the same with
-/// nothing bent (<see cref="SwingSpeed"/>). A clamped spring-damper acceleration (applied to every part, so it moves only
-/// the mass centre, never the pose) pulls it back to where the lean or turn started.
+/// nothing bent (<see cref="SwingSpeed"/>). A clamped spring-damper acceleration with an integral term (applied to every
+/// part, so it moves only the mass centre, never the pose) pulls it back to where the lean or turn started.
 /// Parity with flat players comes first: outside forces (wind, a push, a slide, moving ground) move body and view as in
 /// vanilla, so the caller's <see cref="HoldGate"/> turns it off for those and for slopes, water, carrying, climbing and
 /// input; it suspends itself for <see cref="Cooldown"/> after any acceleration it did not cause, for a jolt the gate
 /// has not seen yet; and each lean gets at most <see cref="Budget"/> of correction
-/// and <see cref="MaxAfterLean"/> seconds after it. Each new body turn gets its own budget and the higher
-/// <see cref="SwingMaxAccel"/> for its episode, and the kick test leaves out the hold's own push.
+/// and <see cref="MaxAfterLean"/> seconds after it. A body turn's episode (until <see cref="MaxAfterLean"/> after its last
+/// swing) spends no budget and gets the higher <see cref="SwingMaxAccel"/> and <see cref="SwingKickAccel"/>, and the kick
+/// test leaves out the hold's own push.
 /// </summary>
 public sealed class BodyHold
 {
     /// <summary>Spring (1/s^2) and damper (1/s), about critically damped: a 1.3 m/s^2 creep holds within 0.01 m.</summary>
     public float Stiffness = 150f;
     public float Damping = 24f;
+
+    /// <summary>Integral gain (1/s^3): run 2026-11-14-rig-u19 vr.300 read <c>hold-off</c> 0.010-0.027 m under a 2 m/s^2
+    /// drive, the spring-damper's offset drive / <see cref="Stiffness"/>; this holds a steady creep on the anchor. With
+    /// the gains above it settles in about a second (damping ratio about 0.57).</summary>
+    public float Integral = 600f;
+
+    Vector2 _integral;
 
     /// <summary>Largest corrective acceleration (m/s^2): the measured creep with some margin, so a slip past the
     /// gate cannot do much. It does not let wind through: anything under it would be cancelled (#139), which is why
@@ -42,8 +50,9 @@ public sealed class BodyHold
     public float Cooldown = 1f;
 
     /// <summary>Corrective velocity (m/s, the integral of the push) one lean may spend: about the measured creep
-    /// (1.3 m/s^2) over six seconds. A head held off the eyes is one long lean: the hold then fades out and the
-    /// body settles on the creep's own rest point, a few centimetres off, instead of being held (or rocked) for good.</summary>
+    /// (1.3 m/s^2) over six seconds; a body turn's episode spends none. A head held off the eyes is one long lean:
+    /// the hold then fades out and the body settles on the creep's own rest point, a few centimetres off, instead of
+    /// being held (or rocked) for good.</summary>
     public float Budget = 8f;
 
     /// <summary>The last part of <see cref="Budget"/> (m/s) over which the push fades out.</summary>
@@ -53,7 +62,8 @@ public sealed class BodyHold
     /// anchor moves with it, so the hold keeps the spot it stops on (run 32 pulled it 0.08 m back). Creep is slower.</summary>
     public float CoastSpeed = 0.15f;
 
-    /// <summary>Drift (m) beyond which the hold re-anchors instead of pulling the body back.</summary>
+    /// <summary>Drift (m) beyond which the hold gives up (<see cref="GaveUp"/>) instead of pulling the body back; not
+    /// while the push fades.</summary>
     public float MaxOffset = 0.1f;
 
     /// <summary>Seconds the hold lasts at least after the lean ends: the body creeps while standing back up.</summary>
@@ -71,9 +81,9 @@ public sealed class BodyHold
     public Vector2 Anchor { get; private set; }
     public bool Holding { get; private set; }
 
-    /// <summary>The body went past <see cref="MaxOffset"/> during this lean or turn: something real moved it, so its
-    /// travel is not PeakXR's own (<see cref="OwnMotion"/>). It holds through later turns of the same episode, and is
-    /// cleared when the lean or turn ends.</summary>
+    /// <summary>The body went past <see cref="MaxOffset"/> during this lean or turn while the push was not fading:
+    /// something real moved it, so its travel is not PeakXR's own (<see cref="OwnMotion"/>). It holds through later
+    /// turns of the same episode, and is cleared when the lean or turn ends.</summary>
     public bool GaveUp { get; private set; }
 
     /// <summary>The centre's distance from <see cref="Anchor"/> (m) as this update began, 0 when not holding, for the trace.</summary>
@@ -83,7 +93,8 @@ public sealed class BodyHold
 
     float _quiet;
 
-    /// <summary>Why the hold is off this tick ("gate", "kick", "cooldown", "no lean", "budget"); null while it holds.
+    /// <summary>Why the hold is off this tick ("gate", "kick", "cooldown", "no lean", "offset" after a
+    /// <see cref="GaveUp"/>, "budget"); null while it holds.
     /// Traced by avatar.local.</summary>
     public string Why { get; private set; }
 
@@ -105,7 +116,8 @@ public sealed class BodyHold
 
     /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances
     /// when the heading kept to the look), against 15.6-16.7 for a knockback (vr.304). Past it the hold lets go, turn or
-    /// not.</summary>
+    /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 (run 2026-11-14-rig-u19
+    /// vr.311), past <see cref="ExternalAccel"/>.</summary>
     public float SwingKickAccel = 8f;
 
     float _jolt;
@@ -179,6 +191,7 @@ public sealed class BodyHold
             Holding = false;
             _haveVelocity = false;
             _lastPush = Vector2.Zero;
+            _integral = Vector2.Zero;
             return Vector2.Zero;
         }
         if (!float.IsFinite(velocity.X) || !float.IsFinite(velocity.Y))
@@ -200,9 +213,9 @@ public sealed class BodyHold
         float jolt =
             _haveVelocity && dt > 0f ? ((velocity - _lastVelocity) / dt - _lastPush).Length() : 0f;
         _jolt = MathF.Max(_jolt, jolt);
+        bool turning = _sinceSwing < MaxAfterLean;
         bool kicked =
-            _sinceBend >= BendSettleSeconds
-            && jolt > (_sinceSwing < BendSettleSeconds ? SwingKickAccel : ExternalAccel);
+            _sinceBend >= BendSettleSeconds && jolt > (turning ? SwingKickAccel : ExternalAccel);
         _lastVelocity = velocity;
         _haveVelocity = true;
         if (!free || kicked)
@@ -233,8 +246,13 @@ public sealed class BodyHold
             GaveUp = false;
 
         // Pushed past MaxOffset: something real moves the body. Give up for the rest of this lean rather than
-        // re-anchor and pull again, which under a steady push is a sawtooth the body rocks on (run 32).
-        if (Holding && Vector2.Distance(centre, Anchor) > MaxOffset)
+        // re-anchor and pull again, which under a steady push is a sawtooth the body rocks on (run 32). Not while the
+        // push fades: the creep then drifts the body on purpose (run 2026-11-14-rig-u19 vr.300 gave up at t315.79).
+        if (
+            Holding
+            && _spent <= Budget - FadeBudget
+            && Vector2.Distance(centre, Anchor) > MaxOffset
+        )
         {
             _spent = Budget;
             GaveUp = true;
@@ -246,10 +264,12 @@ public sealed class BodyHold
                 !free ? "gate"
                 : _sinceBlocked < Cooldown ? (kicked ? "kick" : "cooldown")
                 : _sinceLean == Never ? "no lean"
+                : GaveUp ? "offset"
                 : "budget";
             Holding = false;
             _quiet = 0f;
             Anchor = centre;
+            _integral = Vector2.Zero;
             _lastPush = Vector2.Zero;
             return Vector2.Zero;
         }
@@ -258,19 +278,33 @@ public sealed class BodyHold
         {
             Holding = true;
             Anchor = centre;
+            _integral = Vector2.Zero;
         }
         if (velocity.Length() > CoastSpeed)
+        {
             Anchor = centre;
-        var a = -Stiffness * (centre - Anchor) - Damping * velocity;
+            _integral = Vector2.Zero;
+        }
+        var e = centre - Anchor;
+        var a = -Stiffness * e - Damping * velocity - Integral * _integral;
         float len = a.Length();
         _quiet = len < QuietAccel ? _quiet + dt : 0f;
         // The last FadeBudget of the budget fades the push out, so the body eases onto the creep's own rest point
         // (a few centimetres, run 28) instead of being let go at once (a lurch that read as rocking).
-        float cap = _sinceSwing < MaxAfterLean ? SwingMaxAccel : MaxAccel;
+        float cap = turning ? SwingMaxAccel : MaxAccel;
         float scale =
             (len > cap ? cap / len : 1f) * Math.Clamp((Budget - _spent) / FadeBudget, 0f, 1f);
         a *= scale;
-        _spent += len * scale * dt;
+        // Conditional integration: neither the cap nor the fade winds it up, and the fade eases out as before.
+        if (scale >= 1f)
+            _integral += e * dt;
+        float wound = Integral * _integral.Length();
+        if (wound > cap)
+            _integral *= cap / wound;
+        // A turn's episode spends none: it is bounded by MaxAfterLean after its last swing (the 3 s smooth 180 of run
+        // 2026-11-14-rig-u19 vr.300 spent the budget mid-turn).
+        if (!turning)
+            _spent += len * scale * dt;
         _lastPush = a;
         return a;
     }

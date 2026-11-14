@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.Locomotion;
 using PeakXR.Rig;
 using PeakXR.VR;
 using UnityEngine;
@@ -252,6 +253,7 @@ internal static class StanceJudges
     static int pushes0;
     static int stalls0;
     static int exhausted0;
+    static int shortRests0;
     static int suppressed0;
     static int outside0;
     static int contact0;
@@ -290,6 +292,7 @@ internal static class StanceJudges
         pushes0 = StanceCounters.Pushes;
         stalls0 = StanceCounters.Stalls;
         exhausted0 = StanceCounters.Exhaustions;
+        shortRests0 = LocomotionInput.StanceShortRests;
         suppressed0 = StanceCounters.Suppressions;
         outside0 = StanceCounters.OutsideMarks;
         contact0 = StanceCounters.ContactMarks;
@@ -398,6 +401,7 @@ internal static class StanceJudges
             if (StanceSampler.JudgedFrames == 0 && StanceSampler.SwitchFrames == 0 && !needSwitch)
                 notes.Add("I1: no judged frames");
             else
+            {
                 Judge(
                     "I1",
                     // A root switch's 0.01 m is under a third of the smallest one run 2026-11-14-rig-u17 logged
@@ -413,6 +417,8 @@ internal static class StanceJudges
                     fails,
                     notes
                 );
+                notes.Add("I1 by cause: " + StanceSampler.StepCauses);
+            }
             if (StanceSampler.HeightFrames < 2)
                 notes.Add("I1-height: no judged frames");
             else
@@ -470,7 +476,7 @@ internal static class StanceJudges
             JudgeTally(fails, notes);
         notes.Add(
             F(
-                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), step warning {StanceCounters.WarnOns - warnOns0} on, {StanceCounters.WarnOffs - warnOffs0} off, {StanceCounters.WarnTicks - warnTicks0} ticks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
+                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {LocomotionInput.StanceShortRests - shortRests0} rested short, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), step warning {StanceCounters.WarnOns - warnOns0} on, {StanceCounters.WarnOffs - warnOffs0} off, {StanceCounters.WarnTicks - warnTicks0} ticks, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
             )
         );
     }
@@ -705,7 +711,8 @@ internal static class StanceJudges
     }
 
     /// <summary>I5 over <paramref name="w"/>: no push, the mass centre within <paramref name="most"/> (0.05 m) beyond the
-    /// pivot's own pieces, no foot lifted 0.02 m.</summary>
+    /// pivot's own pieces, no foot lifted 0.02 m. The value names the foot that rose most and what the body did then
+    /// (<see cref="StanceWindow.LiftNote"/>).</summary>
     internal static void I5(
         string at,
         StanceWindow w,
@@ -717,7 +724,7 @@ internal static class StanceJudges
             "I5",
             w.Pushes == 0 && w.RootOffPiecesMost <= most && w.LiftMost < 0.02f,
             F(
-                $"{at}: {w.Pushes} pushes, mass centre {w.RootOffPiecesMost:0.000} m beyond {w.Pieces} pivot pieces ({w.PieceTravel:0.000} m), foot lift {w.LiftMost:0.000} m"
+                $"{at}: {w.Pushes} pushes, mass centre {w.RootOffPiecesMost:0.000} m beyond {w.Pieces} pivot pieces ({w.PieceTravel:0.000} m), foot lift {w.LiftMost:0.000} m{(w.LiftNote.Length > 0 ? " (" + w.LiftNote + ")" : "")}"
             ),
             F($"0 pushes, {most:0.00} m, 0.02 m"),
             fails,
@@ -746,8 +753,9 @@ internal static class StanceJudges
         );
     }
 
-    /// <summary>I7 over the pushes inside <paramref name="w"/>: each moved the mass centre at least 0.12 m and lifted a
-    /// foot at least 0.02 m above its stand.</summary>
+    /// <summary>I7 over the pushes inside <paramref name="w"/>: each walk's first push (<see cref="StanceSampler.Push.Index"/>
+    /// 1) moved the mass centre at least 0.12 m, and every push lifted a foot at least 0.02 m above its stand. A real
+    /// step brings the body under the head, so a walk's short follow-up push stays and is not held to 0.12 m.</summary>
     internal static void I7(string at, StanceWindow w, List<string> fails, List<string> notes)
     {
         int n = StanceSampler.Pushes.Count - w.PushIndex0;
@@ -758,15 +766,30 @@ internal static class StanceJudges
         }
         float travel = float.PositiveInfinity;
         float lift = float.PositiveInfinity;
+        int followUps = 0;
+        bool first = false;
         for (int i = w.PushIndex0; i < StanceSampler.Pushes.Count; i++)
         {
-            travel = Mathf.Min(travel, StanceSampler.Pushes[i].Travel);
-            lift = Mathf.Min(lift, StanceSampler.Pushes[i].Lift);
+            var p = StanceSampler.Pushes[i];
+            if (p.Index == 1)
+            {
+                first = true;
+                travel = Mathf.Min(travel, p.Travel);
+            }
+            else if (p.Index > 1)
+                followUps++;
+            lift = Mathf.Min(lift, p.Lift);
         }
         Judge(
             "I7",
-            travel >= 0.12f && lift >= 0.02f,
-            F($"{at}: {n} pushes, least travel {travel:0.000} m, least foot lift {lift:0.000} m"),
+            (!first || travel >= 0.12f) && lift >= 0.02f,
+            first
+                ? F(
+                    $"{at}: {n} pushes ({followUps} follow-ups), least first-push travel {travel:0.000} m, least foot lift {lift:0.000} m"
+                )
+                : F(
+                    $"{at}: {n} pushes ({followUps} follow-ups), no first push in the window, travel not judged, least foot lift {lift:0.000} m"
+                ),
             "0.12 m, 0.02 m",
             fails,
             notes,

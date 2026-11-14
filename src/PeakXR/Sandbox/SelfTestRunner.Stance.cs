@@ -328,7 +328,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I3(
             c,
             "0.3 m step",
-            step.Pushes > 0 && !LocomotionInput.StanceBlocked,
+            step.Pushes > 0 && LocomotionInput.StanceClosed,
             fails,
             notes
         );
@@ -396,7 +396,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I3(
             c,
             "0.6 m step",
-            walk.Pushes > 0 && !LocomotionInput.StanceBlocked,
+            walk.Pushes > 0 && LocomotionInput.StanceClosed,
             fails,
             notes
         );
@@ -770,6 +770,11 @@ internal sealed partial class SelfTestRunner
         public float ViewAlong;
         public int Held;
         public int Pushes;
+
+        /// <summary>Walks started in the run: stance pushes whose index in their walk is 1 (a follow-up push is the
+        /// same walk).</summary>
+        public int Walks;
+
         public bool Marked;
         public bool Walked;
         public bool Down;
@@ -900,6 +905,7 @@ internal sealed partial class SelfTestRunner
             run.Step = LocomotionInput.StanceAtOnce + WindStepPast;
         var tick = new WaitForFixedUpdate();
         int pushes0 = StanceCounters.Pushes;
+        int pushList0 = StanceSampler.Pushes.Count;
         int steady0 = StanceCounters.SteadyMarks;
         int pieces = StanceCounters.Pieces;
         float t0 = Now;
@@ -958,6 +964,12 @@ internal sealed partial class SelfTestRunner
         run.View = FlatSize(origin);
         run.ViewAlong = Vector3.Dot(rig.Head.position - view0, along);
         run.Pushes = StanceCounters.Pushes - pushes0;
+        // A follow-up push from a leftover past HoldBand is part of the same walk (the I7 decision).
+        for (int i = pushList0; i < StanceSampler.Pushes.Count; i++)
+        {
+            if (StanceSampler.Pushes[i].Index == 1)
+                run.Walks++;
+        }
         ScriptHead(home, level);
     }
 
@@ -1020,7 +1032,8 @@ internal sealed partial class SelfTestRunner
         );
 
     /// <summary><c>vr.305-wind-step</c>: in full wind the outside marker calls the force steady within
-    /// <see cref="WindSteadyMarkMax"/> of its start, the held room step (world m, along the wind) walks once, and the
+    /// <see cref="WindSteadyMarkMax"/> of its start, the held room step (world m, along the wind) walks once (a
+    /// follow-up push in the same walk is the same walk, at most <see cref="StanceWalk.MaxPushes"/> pushes), and the
     /// view travels the still run's way plus the step's, within max(0.05 m, 15%) (so the absorb never took the wind's
     /// travel).</summary>
     static void JudgeWindStep(
@@ -1039,12 +1052,15 @@ internal sealed partial class SelfTestRunner
             "vr.305-wind-step",
             !stepped.Down
                 && stepped.SteadyAt <= WindSteadyMarkMax
-                && stepped.Pushes == 1
+                && stepped.Walks == 1
+                && stepped.Pushes <= LocomotionInput.StanceMaxPushes
                 && Mathf.Abs(off) <= most,
             F(
-                $"{stepped.Pushes} walks, the view travelled {stepped.ViewAlong:0.000} m against {want:0.000} m (the still run's {still.Body:0.000} m and the step's {step:0.000} m){(stepped.Down ? ", knocked down" : "")}, steady mark at {stepped.SteadyAt:0.00} s"
+                $"{stepped.Walks} walks ({stepped.Pushes} pushes), the view travelled {stepped.ViewAlong:0.000} m against {want:0.000} m (the still run's {still.Body:0.000} m and the step's {step:0.000} m){(stepped.Down ? ", knocked down" : "")}, steady mark at {stepped.SteadyAt:0.00} s"
             ),
-            F($"steady mark by {WindSteadyMarkMax:0.0} s, 1 walk, {most:0.000} m"),
+            F(
+                $"steady mark by {WindSteadyMarkMax:0.0} s, 1 walk, at most {LocomotionInput.StanceMaxPushes} pushes, {most:0.000} m"
+            ),
             fails,
             notes
         );

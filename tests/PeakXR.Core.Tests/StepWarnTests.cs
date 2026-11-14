@@ -339,21 +339,30 @@ public class StepWarnTests
         Assert.Equal(0, warn.On);
     }
 
-    /// <summary>A walk that pushed from 0.5 m and rested on <paramref name="rest"/> (at 90 Hz).</summary>
+    /// <summary>A walk that pushed twice from 0.5 m and rested on <paramref name="rest"/> (at 90 Hz): a leftover past
+    /// HoldBand that a fresh walk would tick on, left after <see cref="StanceWalk.MaxPushes"/>.</summary>
     static StanceWalk RestedOn(Vector2 rest)
     {
         const float dt = 1f / 90f;
         var w = new StanceWalk();
         w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, dt);
-        w.Update(rest, new Vector2(1.3f, 0f), 0f, canWalk: true, dt);
-        for (float t = 0f; t < w.SettleMax + 2f * dt; t += dt)
-            w.Update(rest, Vector2.Zero, 0f, canWalk: true, dt);
+        // Each push ends on rest and settles still there; past HoldBand the first settle pushes again.
+        for (int push = 0; push < w.MaxPushes; push++)
+        {
+            w.Update(rest, new Vector2(1.3f, 0f), 0f, canWalk: true, dt);
+            for (float t = 0f; t < w.SettleMax + 2f * dt; t += dt)
+                w.Update(rest, Vector2.Zero, 0f, canWalk: true, dt);
+        }
+        // Out of pushes inside Start: a rest, not a block, so the step warning and the at-once step read it as one.
         Assert.True(w.Rested);
+        Assert.False(w.Blocked);
+        Assert.Equal(w.MaxPushes, w.Pushes);
         return w;
     }
 
     /// <summary>Drives a walk and the warning together for <paramref name="seconds"/> on the debt
-    /// <paramref name="debt"/> gives for each time; the warning reads the walk's <see cref="StanceWalk.ToStep"/>.</summary>
+    /// <paramref name="debt"/> gives for each time; the warning reads the walk's <see cref="StanceWalk.ToStep"/> and is
+    /// quiet while the walk is blocked or suppressed, as LocomotionInput.StepWarning keeps it.</summary>
     static List<Tick> DriveWalk(
         StanceWalk walk,
         float fps,
@@ -369,7 +378,11 @@ public class StepWarnTests
             t =>
             {
                 walk.Update(debt(t), Vector2.Zero, 0f, canWalk: true, 1f / fps);
-                return (walk.ToStep, false, walk.State == StanceWalkPhase.Push);
+                return (
+                    walk.ToStep,
+                    walk.Blocked || walk.Reason == StanceBlock.Suppressed,
+                    walk.State == StanceWalkPhase.Push
+                );
             }
         );
     }
@@ -381,7 +394,7 @@ public class StepWarnTests
     [InlineData(144f)]
     public void StepWarn_AfterARest_ReadsFromTheRestPoint(float fps)
     {
-        // A walk rested 0.1 m off: the head held there, or 0.03 m further out, is far from the next step (Start from the
+        // A walk left 0.1 m off after both its pushes: the head held there, or 0.03 m further out, is far from the next step (Start from the
         // rest point), so nothing ticks, though the debt alone sits in the stretch. Leaning on 0.12 m from the rest
         // point enters the stretch, and it ticks.
         var rest = new Vector2(0.1f, 0f);

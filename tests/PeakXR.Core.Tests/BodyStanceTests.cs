@@ -1084,16 +1084,19 @@ public class StanceWalkTests
         // stepped, and the body sprang back; the walk had ended, so the next one waited another delay (vr.45b +180:
         // 0.259 m still owed at the settle's end).
         // Run 11: a walk's first push from a 0.15-0.38 m debt kept 0.04-0.45 m, but sprang back about 0.1 m, and the
-        // pushes after it on the 0.07-0.2 m left mostly sprang back whole. One eased push: legs and body stop
-        // together, and what it leaves stays inside the band for the rest.
+        // pushes after it on the 0.07-0.2 m left mostly sprang back whole. Eased pushes: legs and body stop together,
+        // and the walk closes within HoldBand in one push or two (design I3).
         var w = new StanceWalk();
         foreach (float d0 in new[] { 0.2f, 0.26f, 0.6f })
         {
             var (walks, left, blocked, ons, pushes, walking) = WalkPlanted(d0, hz);
-            Assert.True(left <= w.Start, $"{hz} Hz, {d0}: left {left:0.000} m");
+            // Closed within HoldBand, or out of the walk's two pushes: a rest inside Start, exhausted past it (design I3).
+            Assert.True(
+                left <= w.HoldBand || (pushes == 2 && (left <= w.Start) != blocked),
+                $"{hz} Hz, {d0}: left {left:0.000} m after {pushes} pushes"
+            );
             Assert.Equal(1, walks);
-            Assert.Equal(1, pushes);
-            Assert.False(blocked, $"{hz} Hz, {d0}: gave up");
+            Assert.True(pushes <= 2, $"{hz} Hz, {d0}: {pushes} pushes");
             Assert.True(
                 ons <= 2,
                 $"{hz} Hz, {d0}: the request switched on {ons} times in a second"
@@ -1155,33 +1158,32 @@ public class StanceWalkTests
     [Fact]
     public void ALeftoverInsideTheBand_IsTheRest_UntilTheDebtMoves()
     {
-        // Run 11: follow-up pushes on 0.07-0.2 m mostly sprang back whole. What a settled walk leaves inside the band stays
-        // with the lean, and a body creeping back over its feet afterwards starts no new walk.
-        var w = new StanceWalk();
-        w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
-        w.Update(new Vector2(0.15f, 0f), new Vector2(2f, 0f), 0f, canWalk: true, Dt);
-        Hold(w, new Vector2(0.12f, 0f), w.SettleMax + Dt);
+        // Run 11: follow-up pushes on 0.07-0.2 m mostly sprang back whole. What a settled walk leaves within HoldBand
+        // stays with the lean, and a body creeping back over its feet afterwards, past Start but under Start from the
+        // rest, starts no new walk.
+        var rest = new Vector2(0.04f, 0f);
+        var w = Settling(rest);
+        Hold(w, rest, w.SettleMax + Dt);
         Assert.False(w.Walking);
         Assert.True(w.Rested);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.15f, 0f), w.Delay + 1f));
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.18f, 0f), w.Delay + 1f));
         Assert.False(w.Walking);
         // The head moves on: a new debt, walked after its delay.
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.12f, 0.2f), w.Delay - 0.1f));
-        Assert.NotEqual(Vector2.Zero, Hold(w, new Vector2(0.12f, 0.2f), 0.2f));
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.04f, 0.2f), w.Delay - 0.1f));
+        Assert.NotEqual(Vector2.Zero, Hold(w, new Vector2(0.04f, 0.2f), 0.2f));
     }
 
     [Fact]
     public void ARestedLeftover_StaysRested_ThroughAMomentTheBodyCannotWalk()
     {
         // A push, the stick touched or a mantle stops the walk for a moment: the leftover is still the lean's.
-        var w = new StanceWalk();
-        w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
-        w.Update(new Vector2(0.15f, 0f), new Vector2(2f, 0f), 0f, canWalk: true, Dt);
-        Hold(w, new Vector2(0.12f, 0f), w.SettleMax + Dt);
+        var rest = new Vector2(0.04f, 0f);
+        var w = Settling(rest);
+        Hold(w, rest, w.SettleMax + Dt);
         Assert.True(w.Rested);
-        w.Update(new Vector2(0.12f, 0f), Vector2.Zero, 0f, canWalk: false, Dt);
+        w.Update(rest, Vector2.Zero, 0f, canWalk: false, Dt);
         Assert.True(w.Rested);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.12f, 0f), w.Delay + 1f));
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.18f, 0f), w.Delay + 1f));
     }
 
     [Fact]
@@ -1189,15 +1191,13 @@ public class StanceWalkTests
     {
         // Run 20, vr.273 t231.07: the look was coming back up, the debt left the spot it rested on while the older held
         // spot still read as held, and a push fired at once on a moving debt and ended 0.09 s later.
-        var w = new StanceWalk();
-        w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
-        // The push ends at 0.10 m, and the body springs back to rest at 0.13 m, within Start of it.
-        w.Update(new Vector2(0.1f, 0f), new Vector2(1.3f, 0f), 0f, canWalk: true, Dt);
-        Hold(w, new Vector2(0.13f, 0f), w.SettleMax + Dt);
+        // The push ends at 0.03 m, and the body springs back to rest at 0.045 m, within HoldBand.
+        var w = Settling(new Vector2(0.03f, 0f));
+        Hold(w, new Vector2(0.045f, 0f), w.SettleMax + Dt);
         Assert.True(w.Rested);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.13f, 0f), 1f));
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.045f, 0f), 1f));
         // Past Start from the rested spot: a new debt, which waits its own delay.
-        var moved = new Vector2(0.13f, w.Start + 0.01f);
+        var moved = new Vector2(0.045f, w.Start + 0.01f);
         Assert.Equal(Vector2.Zero, Hold(w, moved, w.Delay - 0.1f));
         Assert.NotEqual(Vector2.Zero, Hold(w, moved, 0.2f));
     }
@@ -1670,7 +1670,9 @@ public class StanceWalkTests
     {
         var debt = new Vector2(0.1f, 0f);
         var w = Settling(debt);
+        // It coasts on to about 0.15 m: a band wide enough that the judge rests it instead of pushing again.
         w.Start = 0.2f;
+        w.HoldBand = 0.2f;
         Coast(w, ref debt, 2f * w.StillSpeed, w.SettleMax + 1f + 2f * Dt);
         Assert.True(w.Rested);
     }
@@ -1773,25 +1775,25 @@ public class StanceWalkTests
     public void ARestedLeftover_StaysInTheBand_AndReArmsOnlyPastStart(float hz)
     {
         float dt = 1f / hz;
-        // A walk rests 0.1 m off; the head sways 0.04 m out and back over a second: no push. A debt past the band but
-        // under Start from the rest point is still the rest's; only past Start from it does the walk re-arm.
-        var rest = new Vector2(0.1f, 0f);
+        // A walk rests 0.04 m off; the head sways 0.12 m out and back over a second, past Start: no push. A debt past
+        // the band but under Start from the rest point is still the rest's; only past Start from it does the walk re-arm.
+        var rest = new Vector2(0.04f, 0f);
         var w = Settling(rest);
         Hold(w, rest, w.SettleMax + dt, dt);
         Assert.True(w.Rested);
         for (float t = 0f; t < 3f; t += dt)
         {
-            float k = 0.04f * MathF.Sin(MathF.PI * 2f * t);
+            float k = 0.12f * MathF.Sin(MathF.PI * 2f * t);
             Assert.Equal(
                 Vector2.Zero,
-                w.Update(rest + new Vector2(k, k), Vector2.Zero, 0f, canWalk: true, dt)
+                w.Update(rest + new Vector2(k, 0f), Vector2.Zero, 0f, canWalk: true, dt)
             );
         }
-        var near = rest + new Vector2(0f, w.Start - 0.01f);
+        var near = rest + new Vector2(w.Start - 0.01f, 0f);
         Assert.True(near.Length() > w.Start);
         Assert.Equal(Vector2.Zero, Hold(w, near, w.Delay + 1f, dt));
         Assert.True(w.Rested);
-        var past = rest + new Vector2(0f, w.Start + 0.02f);
+        var past = rest + new Vector2(w.Start + 0.02f, 0f);
         Assert.Equal(Vector2.Zero, Hold(w, past, w.Delay - 0.1f, dt));
         Assert.NotEqual(Vector2.Zero, Hold(w, past, 0.2f, dt));
         Assert.False(w.Rested);
@@ -1815,9 +1817,87 @@ public class StanceWalkTests
         Assert.True(w.Blocked);
         Assert.Equal(StanceBlock.Exhausted, w.Reason);
         Assert.True(w.RestedThisUpdate);
+        Assert.False(w.Closed);
         Assert.Equal(Vector2.Zero, Hold(w, debt, 5f, dt));
         Assert.False(w.RestedThisUpdate);
         Assert.Equal(2, w.Pushes);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void AWalkThatClosesWithinHoldBand_RestsAfterOnePush(float hz)
+    {
+        float dt = 1f / hz;
+        // The body coasts on past the push's end (PushAndSettle stops it dead, so back -0.2 stands in for the coast):
+        // within HoldBand the walk is done after one push.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * dt, dt);
+        PushAndSettle(w, ref debt, back: -0.2f, viewMoves: 0f, dt);
+        Assert.True(debt.Length() <= w.HoldBand, $"{hz} Hz: left {debt.Length():0.000} m");
+        Assert.True(w.Rested);
+        Assert.True(w.RestedThisUpdate);
+        Assert.True(w.Closed);
+        Assert.Equal(1, w.Pushes);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ALeftoverPastHoldBand_IsPushedAgain_ThenRests(float hz)
+    {
+        float dt = 1f / hz;
+        // Design I3: a walk closes to HoldBand. A still leftover past it, though inside Start, gets the same walk's next
+        // push in the same update, with no new delay (run 2026-11-14-rig-u19: rests of 0.10-0.13 m were the I3 reds).
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * dt, dt);
+        PushAndSettle(w, ref debt, back: 0f, viewMoves: 0f, dt);
+        float left = debt.Length();
+        Assert.True(left > w.HoldBand && left < w.Start, $"{hz} Hz: left {left:0.000} m");
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.Equal(2, w.Pushes);
+        Assert.False(w.Rested);
+        Assert.False(w.RestedThisUpdate);
+        PushAndSettle(w, ref debt, back: 0f, viewMoves: 0f, dt);
+        Assert.True(
+            debt.Length() <= w.HoldBand,
+            $"{hz} Hz: left {debt.Length():0.000} m after the second push"
+        );
+        Assert.True(w.Rested);
+        Assert.True(w.Closed);
+        Assert.Equal(2, w.Pushes);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void TwoPushesThatLeaveMoreThanHoldBand_RestOnTheLeftover_AsAClosedWalkWould(float hz)
+    {
+        float dt = 1f / hz;
+        // The second push springs all the way back: MaxPushes are spent, and the leftover, past HoldBand but inside
+        // Start, is the rest, so the body stands upright on it instead of shuffling for peers. It is a rest, not a
+        // block: the step warning ticks before the next step and a lean past AtOnce walks at once, as after any rest.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * dt, dt);
+        PushAndSettle(w, ref debt, back: 0f, viewMoves: 0f, dt);
+        float left = debt.Length();
+        Assert.True(left > w.HoldBand && left < w.Start, $"{hz} Hz: left {left:0.000} m");
+        PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, dt);
+        Assert.True(w.Rested);
+        Assert.False(w.Blocked);
+        Assert.Equal(StanceBlock.None, w.Reason);
+        Assert.True(w.RestedThisUpdate);
+        // Rested, not closed: the body stands on a leftover past HoldBand, so I3 holds it to the band, not 0.06 m.
+        Assert.True(debt.Length() > w.HoldBand, $"{hz} Hz: left {debt.Length():0.000} m");
+        Assert.False(w.Closed);
+        Assert.Equal(2, w.Pushes);
+        Assert.Equal(Vector2.Zero, Hold(w, debt, w.Delay + 1f, dt));
+        Assert.Equal(2, w.Pushes);
+        // Leaning on past AtOnce (a 0.2 m lean limit), less than Start from the leftover: walked at once.
+        w.AtOnce = w.AtOnceFor(0.2f);
+        var lean = debt + Vector2.Normalize(debt) * 0.14f;
+        Assert.True(lean.Length() > w.AtOnce, $"{hz} Hz: lean {lean.Length():0.000} m");
+        Assert.NotEqual(Vector2.Zero, w.Update(lean, Vector2.Zero, 0f, canWalk: true, dt));
     }
 
     [Theory]
@@ -2014,7 +2094,7 @@ public class StanceWalkTests
         var w = new StanceWalk();
         w.Update(new Vector2(0.1f, 0f), Vector2.Zero, 0f, true, dt);
         TestUtil.Near(w.Start - 0.1f, w.ToStep, 1e-5f);
-        var rest = new Vector2(0.1f, 0f);
+        var rest = new Vector2(0.04f, 0f);
         var r = Settling(rest);
         Hold(r, rest, r.SettleMax + dt, dt);
         Assert.True(r.Rested);

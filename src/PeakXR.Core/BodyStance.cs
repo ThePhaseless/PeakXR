@@ -268,8 +268,9 @@ public enum StanceBlock
     /// <summary>A push made no headway (a wall, a friend): no rest is set, so the lean bends toward the head.</summary>
     Stalled,
 
-    /// <summary><see cref="StanceWalk.MaxPushes"/> pushes did not bring the body inside the band: the leftover becomes the
-    /// rest, so the body stands upright.</summary>
+    /// <summary><see cref="StanceWalk.MaxPushes"/> pushes left the body past <see cref="StanceWalk.Start"/>: the leftover
+    /// becomes the rest, so the body stands upright on it. A leftover inside Start rests instead
+    /// (<see cref="StanceWalk.Rested"/>).</summary>
     Exhausted,
 
     /// <summary>An impulse, a shove, a steady force with no baseline yet, a slide, or head tracking lost within
@@ -285,24 +286,26 @@ public enum StanceBlock
 /// <see cref="InputSlew"/>), never under <see cref="MinInput"/>. A push holds for at least <see cref="MinPush"/> so the
 /// game's gait steps the feet, and ends once the body would come to rest under the view (or <see cref="HoldBand"/> past
 /// it, sooner). Then the walk settles until the body has been still for <see cref="StillSeconds"/> (at most
-/// <see cref="SettleMax"/>) and judges the debt: inside the band the walk is done and the leftover is the rest
-/// (<see cref="Rested"/> until the debt moves <see cref="Start"/> from it), otherwise the same walk pushes again without
-/// another delay. A head that moves on during the settle ends the walk (past <see cref="AtOnce"/> it pushes at once). A
-/// push with no headway stalls (<see cref="StanceBlock.Stalled"/>); <see cref="MaxPushes"/> pushes exhaust the walk
-/// (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167).
+/// <see cref="SettleMax"/>) and judges the debt: within <see cref="HoldBand"/> the walk is done and the leftover is the
+/// rest (<see cref="Rested"/> until the debt moves <see cref="Start"/> from it); past it the same walk pushes again
+/// without another delay (design I3), and after <see cref="MaxPushes"/> pushes a leftover inside Start rests too. A head
+/// that moves on during the settle ends the walk (past <see cref="AtOnce"/> it pushes at once). A push with no headway
+/// stalls (<see cref="StanceBlock.Stalled"/>); <see cref="MaxPushes"/> pushes that leave the body past Start exhaust the
+/// walk (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167).
 /// </summary>
 public sealed class StanceWalk
 {
     /// <summary>The band (m, world): the offset tolerated standing still, on flat ground and at edges (the user's
-    /// decision, 2026-11-13). A debt past it walks; a settled walk inside it is done, its leftover the rest; a rest re-arms
-    /// only once the debt moves this far from it. vr.313 (two probe runs, 2026-11-14 m0b): one push of MinInput closed
+    /// decision, 2026-11-13). A debt past it walks; a settled walk is done only within <see cref="HoldBand"/>; a rest
+    /// re-arms only once the debt moves this far from it. vr.313 (two probe runs, 2026-11-14 m0b): one push of MinInput closed
     /// it to within HoldBand in 2 and 4 of 4 tries, run-to-run noise as wide as HoldBand, so it stays at the band: the
     /// walk takes a second push where one falls short.</summary>
     public float Start = 0.15f;
 
-    /// <summary>How close (m) the debt stays to where it settled to count as held still; also how far the view may move
-    /// in a settle before it is a new debt, and how far past the view a push may land before the gait minimum. A third
-    /// of <see cref="Start"/>, clear of a still head's noise (design 2.4).</summary>
+    /// <summary>The distance (m) a walk closes to (design I3): a settle past it pushes again. Also how close the debt
+    /// stays to where it settled to count as held still, how far the view may move in a settle before it is a new debt,
+    /// and how far past the view a push may land before the gait minimum. A third of <see cref="Start"/>, clear of a
+    /// still head's noise (design 2.4).</summary>
     public float HoldBand = 0.05f;
 
     /// <summary>A push aims to bring the body to rest this close (m) to the view.</summary>
@@ -378,8 +381,9 @@ public sealed class StanceWalk
     public int MaxFruitless = 1;
 
     /// <summary>Most pushes in one walk: a body that keeps swinging past the view, or a head that keeps drifting, stops
-    /// shuffling for peers; what is left becomes the rest (<see cref="StanceBlock.Exhausted"/>). Was 6 (design 2.4):
-    /// vr.313 (2026-11-14 m0b) closes the band in one push or two.</summary>
+    /// shuffling for peers; a leftover these pushes did not bring within <see cref="HoldBand"/> becomes the rest
+    /// (<see cref="Rested"/> inside <see cref="Start"/>, <see cref="StanceBlock.Exhausted"/> past it). Was 6 (design 2.4): vr.313 (2026-11-14 m0b) closes the band in one push
+    /// or two.</summary>
     public int MaxPushes = 2;
 
     /// <summary>A follow-up push gets no <see cref="FeetLead"/> after a settle that sprang back less than this (m): T8-1,
@@ -420,6 +424,7 @@ public sealed class StanceWalk
     float _steppedYaw = float.NaN;
     bool _noLead;
     bool _placed;
+    bool _closed;
     StanceBlock _blockedBy;
     float _trackedFor = float.PositiveInfinity;
 
@@ -435,8 +440,14 @@ public sealed class StanceWalk
     /// <summary>The last walk stalled or was exhausted (<see cref="Reason"/>); it waits for the debt to change.</summary>
     public bool Blocked { get; private set; }
 
-    /// <summary>The last walk ended inside the band with its leftover as the rest; the next waits for the debt to move.</summary>
+    /// <summary>The last walk ended within <see cref="HoldBand"/>, or inside <see cref="Start"/> after
+    /// <see cref="MaxPushes"/> pushes, with its leftover as the rest; the next waits for the debt to move.</summary>
     public bool Rested { get; private set; }
+
+    /// <summary>The last walk rested within <see cref="HoldBand"/> (design I3): a rest after <see cref="MaxPushes"/>
+    /// pushes that fell short is <see cref="Rested"/> but not closed, and its body stands up to <see cref="Start"/>
+    /// off the view.</summary>
+    public bool Closed => Rested && _closed;
 
     /// <summary>This update a walk rested or was exhausted: the stance sets its rest offset to the leftover (D§2.3.9).</summary>
     public bool RestedThisUpdate { get; private set; }
@@ -603,19 +614,19 @@ public sealed class StanceWalk
                             < SettleMax + (velocity.Length() >= 2f * StillSpeed ? 1f : 0f)
                     )
                         return Vector2.Zero;
-                    if (dist <= Start)
-                    {
-                        // Done inside the band; a body still creeping back over its feet is not a new debt to walk.
-                        Rested = RestedThisUpdate = true;
-                        _blockedAt = debt;
-                        Enter(StanceWalkPhase.Idle);
-                        return Vector2.Zero;
-                    }
+                    // A walk closes to HoldBand (design I3); a leftover past it falls through to the same walk's next
+                    // push, up to MaxPushes. A body still creeping back over its feet is not a new debt to walk.
+                    if (dist <= HoldBand)
+                        return Rest(debt, closed: true);
                 }
                 _fruitless = _headway < StallProgress ? _fruitless + 1 : 0;
                 if (_fruitless > MaxFruitless || Pushes >= MaxPushes)
                 {
-                    // Out of tries: the leftover is the rest, and the body stands upright inside it.
+                    // Out of tries: the leftover is the rest, and the body stands upright on it. Inside Start it is a
+                    // rest like a closed walk's, so the step warning, the at-once step and the stall fade read it as one
+                    // (vr.313: one push reaches HoldBand in 2-4 of 4 tries); past Start the walk is exhausted.
+                    if (dist <= Start)
+                        return Rest(debt, closed: false);
                     Block(debt, StanceBlock.Exhausted);
                     RestedThisUpdate = true;
                     return Vector2.Zero;
@@ -660,6 +671,7 @@ public sealed class StanceWalk
         // A settle that kept its place shows these feet pull nothing back: walking on for them only overshoots again.
         _noLead = Pushes > 0 && SpringBack < NoLeadSpringBack;
         Pushes++;
+        _closed = false;
         PushFrom = Closest = _best = dist;
         _stallFor = 0f;
         _heading = debt / dist;
@@ -711,6 +723,15 @@ public sealed class StanceWalk
         PhaseSeconds = 0f;
         _stallFor = 0f;
         _placed = false;
+    }
+
+    Vector2 Rest(Vector2 debt, bool closed)
+    {
+        Rested = RestedThisUpdate = true;
+        _closed = closed;
+        _blockedAt = debt;
+        Enter(StanceWalkPhase.Idle);
+        return Vector2.Zero;
     }
 
     void Block(Vector2 debt, StanceBlock reason)

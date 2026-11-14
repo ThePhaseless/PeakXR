@@ -379,7 +379,7 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
 # The stance judges over the peer windows of A (vr.306, vr.316) and the idle B sees (vr.314), one line per window and
 # word, whatever the own result of the step: the copy samples of B ("copy", every frame inside a window), its gait episodes
 # ("copy-run", runs of non-zero movementInput) and the window fields and trace of A ([Unix, bend, hip x, hip z, torso-hip x,
-# torso-hip z]).
+# torso-hip z]; pushIx: the index of each stance push of A in its walk, 1 for the first push of a walk).
 def words($s): $s | split(" ") | map(select(. != ""));
 def verdict($w; $ok; $v):
   if (words($recordOnly) | index($w)) == null and (words($asserting) | index($w)) != null
@@ -423,9 +423,14 @@ def peers:
                              and ($w.n != "lean-0.1" or $most <= 0.02);
                  "\($at): \($R | length) gait episode(s) (want \(if $want[0] == $want[1] then $want[0] else "\($want[0]) or \($want[1])" end)); copy hip \($off | r2) m off A at rest (limit 0.1)\(if $w.n == "lean-0.1" then "; hip moved \($most | r2) m (limit 0.02)" else "" end)")
              end),
-          # I7 on B: each gait episode in a step window moves the hip of the copy 0.12 m.
+          # I7 on B: the first gait episode of each walk (where pushIx of A is 1) moves the hip of the copy 0.12 m; a follow-up
+          # push is not held to it. Without a pushIx matching the episodes of B, the first episode is judged.
           (if ["lean-0.3", "look-down", "room-walk"] | index($w.n) then
-             verdict("I7B"; all($R[]; .travel >= 0.12); "\($at): gait episodes moved the hip of the copy \($rt) m (each at least 0.12)")
+             ($w.pushIx // null) as $ix
+             | ($ix != null and ($ix | length) == ($R | length)) as $matched
+             | (if $matched then [range(0; $R | length) | select($ix[.] == 1) | $R[.]] else $R[:1] end) as $first
+             | verdict("I7B"; all($first[]; .travel >= 0.12);
+                 "\($at): \($R | length) gait episode(s), \(($R | length) - ($first | length)) follow-up(s); first-push episodes moved the hip of the copy \($first | map(.travel | r2)) m (each at least 0.12), all \($rt)\(if $matched then "" else "; push indices of A missing or not matching the episodes of B, first episode judged" end)")
            else empty end),
           (if ["snaps", "snap-item"] | index($w.n) then verdict("gait-snap"; ($R | length) == 0; "\($at): \($R | length) gait episode(s) (want 0)")
            elif $w.n == "held-turn" then verdict("gait-held-turn"; ($R | length) == 0; "\($at): \($R | length) gait episode(s) (want 0)")

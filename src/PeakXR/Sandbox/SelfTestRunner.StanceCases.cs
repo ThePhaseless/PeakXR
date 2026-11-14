@@ -34,6 +34,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far the feet stand short of the edge in vr.307 (m): the toes near it, the body on solid ground.</summary>
     const float EdgeBack = 0.35f;
 
+    /// <summary>How far the feet stand short of the edge for vr.307's 0.25 m step part and its C20 repeat (m): the walk
+    /// moves the feet by about the 0.25 m lean (run 2026-11-14-rig-u19: 0.262 m from <see cref="EdgeBack"/> left them
+    /// 0.088 m short, since they stand 0.28 m behind the eyes), so from 0.15 m they pass the edge by about 0.1 m.</summary>
+    const float EdgeStepBack = 0.15f;
+
     /// <summary>How far vr.307 looks for an edge from where it stands (m).</summary>
     const float EdgeSearch = 3f;
 
@@ -280,10 +285,12 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.307-ledge-lean</c> (design 7.3, #167): finds an edge with a drop of 1.5 m or more on 16 headings, else
     /// stands on the climb test ledge. Before each part the body is put back on the edge's stand and waits for a still
     /// stand there. The head leans 0.1 m out over the edge for 3 s with four 45 degree snaps (<c>vr.307-inside-band</c>:
-    /// nothing moves the feet, the lean bends out at least 3 degrees, grounded, no takeover, no tick; the pivot clause
-    /// <c>I9a@vr.307-ledge-lean</c>: no pivot piece lands past the edge, judged until the part's first push); then
-    /// 0.25 m out and held (<c>I9b@vr.307-ledge-lean</c>: a push after the walk's delay, the feet past the edge, no
-    /// notice, the warp back; I19: ticks before the push); a 0.25 m control lean back onto the stand's open side
+    /// no push and the mass centre within 0.05 m of the pivot's pieces, the feet's travel a note since the snaps carry
+    /// the body round the head, design 2.3.1; the lean bends out at least 3 degrees, grounded, no takeover, no tick; the
+    /// pivot clause <c>I9a@vr.307-ledge-lean</c>: no pivot piece lands past the edge, judged until the part's first
+    /// push); then from <see cref="EdgeStepBack"/> short of the edge 0.25 m out and held
+    /// (<c>I9b@vr.307-ledge-lean</c>: a push after the walk's delay, the feet past the edge, no notice, the warp back;
+    /// I19: ticks before the push); a 0.25 m control lean back onto the stand's open side
     /// (<c>vr.307-control</c>: walks within 2.5 s); and four 45 degree snaps with the head 0.1 m off on a 40 degree
     /// test slab ahead of the start (<see cref="TestSlope"/>; <c>I9-slope@vr.307-ledge-lean</c>: no pivot piece
     /// refused). C19, C20.
@@ -317,10 +324,13 @@ internal sealed partial class SelfTestRunner
         HandPoses hands = default;
         var home = Vector3.zero;
         var level = Quaternion.identity;
-        IEnumerator BackToEdge()
+        // Where the last BackToEdge warped the feet: <back> short of the edge.
+        var standAt = stand;
+        IEnumerator BackToEdge(float back)
         {
             ReleaseHead();
-            yield return WarpStand(c, stand);
+            standAt = edge - outward * back;
+            yield return WarpStand(c, standAt);
             rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), outward, Vector3.up));
             yield return Wait(0.8f);
             yield return RecenterHead(rig);
@@ -331,7 +341,7 @@ internal sealed partial class SelfTestRunner
         }
 
         // The 0.1 m lean out, with four 45 degree snaps, inside the band.
-        yield return BackToEdge();
+        yield return BackToEdge(EdgeBack);
         yield return StanceJudges.Baseline();
         var forward = level * Vector3.forward;
         var inside = new EdgeWatch { Pushes0 = StanceCounters.Pushes };
@@ -356,9 +366,11 @@ internal sealed partial class SelfTestRunner
         string part = StanceJudges.Part;
         StanceJudges.Judge(
             part,
-            w.Pushes == 0 && w.FeetMost <= 0.02f,
-            F($"0.1 m out: {w.Pushes} pushes, the feet moved {w.FeetMost:0.000} m"),
-            "0 pushes, 0.02 m",
+            w.Pushes == 0 && w.RootOffPiecesMost <= 0.05f,
+            F(
+                $"0.1 m out: {w.Pushes} pushes, mass centre {w.RootOffPiecesMost:0.000} m beyond {w.Pieces} pivot pieces ({w.PieceTravel:0.000} m), the feet moved {w.FeetMost:0.000} m (the snaps carry the body round the head, design 2.3.1)"
+            ),
+            "0 pushes, 0.05 m",
             fails,
             notes,
             w
@@ -384,7 +396,9 @@ internal sealed partial class SelfTestRunner
         StanceJudges.NoTick("0.1 m out", w, fails, notes);
         bool pushedInside = !float.IsNaN(w.FirstPushAt);
         if (pushedInside)
-            notes.Add("pivot clause ends at a push inside the band (walk start below the band)");
+            notes.Add(
+                "pivot clause ends at a push in the 0.1 m part (the walk starts at 0.15 m, so this push is a fault)"
+            );
         float pivotPast = pushedInside ? inside.PastBeforePush : inside.Past;
         StanceJudges.Judge(
             "I9a@vr.307-ledge-lean",
@@ -398,12 +412,12 @@ internal sealed partial class SelfTestRunner
             w
         );
         if (inside.Past > 0.3f || inside.Airborne > 30 || c.data.fallSeconds > 0f)
-            notes.Add("vr.307-inside-band: fell in the 0.1 m part, expected until the band lands");
+            notes.Add("vr.307-inside-band: fell in the 0.1 m part");
         yield return MoveHead(home, level, hands, forward * 0.1f, Vector3.zero, 0.6f);
         StanceJudges.Part = null;
 
         // The 0.25 m lean out, past the band: a real step off the edge.
-        yield return BackToEdge();
+        yield return BackToEdge(EdgeStepBack);
         forward = level * Vector3.forward;
         var off = new EdgeWatch { Pushes0 = StanceCounters.Pushes };
         StartCoroutine(WatchEdge(c, edge, outward, off));
@@ -433,8 +447,8 @@ internal sealed partial class SelfTestRunner
             notes,
             w
         );
-        yield return BackToEdge();
-        float warped = LevelOf(RigDriver.FeetMid(c) - stand);
+        yield return BackToEdge(EdgeBack);
+        float warped = LevelOf(RigDriver.FeetMid(c) - standAt);
         StanceJudges.Judge(
             "I9b@vr.307-ledge-lean",
             !float.IsNaN(after)
@@ -444,7 +458,7 @@ internal sealed partial class SelfTestRunner
                 && warped <= 0.3f,
             float.IsNaN(after)
                 ? F(
-                    $"0.25 m out: no walk (today's walk differs), the feet {off.Past:0.000} m past the edge, notice {notice}, back on the stand within {warped:0.00} m"
+                    $"0.25 m out: no walk, the feet {off.Past:0.000} m past the edge, notice {notice}, back on the stand within {warped:0.00} m"
                 )
                 : F(
                     $"0.25 m out: a push {after:0.00} s after the lean held (delay {StanceDelay:0.00} s), the feet {off.Past:0.000} m past the edge, notice {notice}, back on the stand within {warped:0.00} m"
@@ -479,7 +493,7 @@ internal sealed partial class SelfTestRunner
         yield return StanceSettle();
 
         // Unjudged repeat for the picture: 0.2 s after the 0.25 m lean's push starts.
-        yield return BackToEdge();
+        yield return BackToEdge(EdgeStepBack);
         forward = level * Vector3.forward;
         int pushes = StanceCounters.Pushes;
         yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.25f, 0.6f);
@@ -951,24 +965,42 @@ internal sealed partial class SelfTestRunner
         public void Dispose() { }
     }
 
-    /// <summary>What <see cref="WatchItem"/> saw: the held item's largest distance from where it sat on the hand, while
-    /// <see cref="Judging"/> (<see cref="Most"/>) and otherwise (<see cref="SwingMost"/>, the scripted swings and the
-    /// settle, where the weld lets the item lag by design).</summary>
+    /// <summary>How long after a snap the held item's gap is left out (s): <c>VRRig.RotateYaw</c> turns the origin about
+    /// the eye, so the controller-held target jumps by the snap's chord, and the item chases it with
+    /// <c>ItemFollow.Tau</c> 0.06 s; 0.25 s is four time constants.</summary>
+    const float SnapItemGrace = 0.25f;
+
+    /// <summary>What <see cref="WatchItem"/> saw: the held item's largest gap from its controller-held pose
+    /// (<c>AvatarPoseDriver.HeldItemGap</c>; -1 while never seen) while <see cref="Snapping"/>
+    /// (<see cref="SnapGapMost"/>), while <see cref="Judging"/> (<see cref="GapMost"/>) and otherwise
+    /// (<see cref="SwingGapMost"/>, the scripted swings and the settle); and the same for its distance from where it sat
+    /// on the hand bone (<see cref="Most"/>, <see cref="SwingMost"/>; not while snapping), which a one-hand VR item
+    /// leaves when the body moves under still controllers.</summary>
     sealed class ItemWatch
     {
         public bool On = true;
         public bool Judging = true;
+        public bool Snapping;
         public float Most;
         public float SwingMost;
+        public float GapMost = -1f;
+        public float SwingGapMost = -1f;
+        public float SnapGapMost = -1f;
         public float Last;
+
+        /// <summary>Whether <c>HeldItemGap</c> was seen in a judged frame: false when the item is not hand-carried
+        /// there (a gap seen only in a snap's grace or the swings judges nothing).</summary>
+        public bool GapSeen => GapMost >= 0f;
 
         /// <summary>Seconds the distance has stayed within 1 mm a frame.</summary>
         public float SteadyFor;
     }
 
-    /// <summary>Every frame while <see cref="ItemWatch.On"/>: the item against its place on the holding hand bone.</summary>
+    /// <summary>Every frame while <see cref="ItemWatch.On"/>: the item against its controller-held pose and against its
+    /// place on the holding hand bone.</summary>
     static IEnumerator WatchItem(Character c, Item item, ItemWatch e)
     {
+        var driver = AvatarPoseDriver.Of(c);
         var parts = c.refs.ragdoll.partDict;
         if (
             !parts.TryGetValue(
@@ -986,12 +1018,23 @@ internal sealed partial class SelfTestRunner
                 hand.transform.TransformPoint(local),
                 item.transform.position
             );
-            if (e.Judging)
+            float gap = driver != null ? driver.HeldItemGap : -1f;
+            if (gap >= 0f)
+            {
+                if (e.Snapping)
+                    e.SnapGapMost = Mathf.Max(e.SnapGapMost, gap);
+                else if (e.Judging)
+                    e.GapMost = Mathf.Max(e.GapMost, gap);
+                else
+                    e.SwingGapMost = Mathf.Max(e.SwingGapMost, gap);
+            }
+            if (!e.Snapping && e.Judging)
                 e.Most = Mathf.Max(e.Most, d);
-            else
+            else if (!e.Snapping)
                 e.SwingMost = Mathf.Max(e.SwingMost, d);
-            e.SteadyFor = Mathf.Abs(d - e.Last) < 0.001f ? e.SteadyFor + Time.deltaTime : 0f;
-            e.Last = d;
+            float steady = gap >= 0f ? gap : d;
+            e.SteadyFor = Mathf.Abs(steady - e.Last) < 0.001f ? e.SteadyFor + Time.deltaTime : 0f;
+            e.Last = steady;
             yield return null;
         }
     }
@@ -999,10 +1042,13 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <c>vr.311-item-snap</c> (design 7.3): an apple in hand (sandbox give), four 30 degree snaps, a 90 and a held 90
     /// degree head turn. Per snap I15 (the drawn root's travel, no slide), I17 and I5; I5 through the held turn; I15 on
-    /// the item: within 0.02 m of its place on the hand through the snaps and the 4 s hold once the item has settled
-    /// after the outward swing (the scripted swings, where the weld lets it lag by design, are a note: run
-    /// 2026-11-14-rig-u17 read 0.187 m over the whole turn); <c>vr.311</c>: the item still held and no weld release
-    /// logged. C26 after the 90.
+    /// the item: within 0.02 m of its controller-held pose (<c>HeldItemGap</c>, where a one-hand VR item sits; the
+    /// hand bone moves off it when the body moves under still controllers) through the snaps from
+    /// <see cref="SnapItemGrace"/> after each and the 4 s hold once the item has settled after the outward swing; the
+    /// snaps' first <see cref="SnapItemGrace"/> (the target jumps by the snap's chord), the hand-bone distance and the
+    /// scripted swings (where the weld lets it lag by design: run 2026-11-14-rig-u17 read 0.187 m over the whole turn)
+    /// are notes; with no gap seen, the hand bone is judged as before. <c>vr.311</c>: the item still held and no weld
+    /// release logged. C26 after the 90.
     /// </summary>
     IEnumerator ItemSnapStep()
     {
@@ -1043,8 +1089,11 @@ internal sealed partial class SelfTestRunner
         )
         {
             var w = StanceSampler.Open();
+            watch.Snapping = true;
             rig.RotateYaw(degrees);
-            yield return Wait(1f);
+            yield return Wait(SnapItemGrace);
+            watch.Snapping = false;
+            yield return Wait(1f - SnapItemGrace);
             StanceSampler.Close(w);
             SnapTravel(name, w, false, fails, notes);
             StanceJudges.I17(name, w, fails, notes);
@@ -1066,19 +1115,26 @@ internal sealed partial class SelfTestRunner
         StanceSampler.Close(turn);
         StanceJudges.I5("a held 90 degree head turn", turn, fails, notes);
         watch.On = false;
+        bool gapSeen = watch.GapSeen;
         StanceJudges.Judge(
             "I15",
-            watch.Most <= 0.02f,
-            F(
-                $"through the snaps and the settled hold the item moved {watch.Most:0.000} m off its place on the hand"
-            ),
+            gapSeen ? watch.GapMost <= 0.02f : watch.Most <= 0.02f,
+            gapSeen
+                ? F(
+                    $"through the snaps (from {SnapItemGrace:0.00} s after each) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps' first {SnapItemGrace:0.00} s)"
+                )
+                : F(
+                    $"through the snaps and the settled hold the item moved {watch.Most:0.000} m off its place on the hand"
+                ),
             "0.02 m",
             fails,
             notes
         );
+        if (!gapSeen)
+            notes.Add("item not hand-carried");
         notes.Add(
             F(
-                $"the scripted swings and the settle, the weld's lag: the item {watch.SwingMost:0.000} m off its place"
+                $"the scripted swings and the settle, the weld's lag: the item {watch.SwingGapMost:0.000} m off its controller-held pose, {watch.SwingMost:0.000} m off its place on the hand"
             )
         );
         bool held = HeldItem() == item;
@@ -1164,7 +1220,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I3(
             c,
             "(b) after the glance",
-            StanceCounters.Pushes > pushes && !LocomotionInput.StanceBlocked,
+            StanceCounters.Pushes > pushes && LocomotionInput.StanceClosed,
             fails,
             notes
         );

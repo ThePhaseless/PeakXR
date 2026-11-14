@@ -580,6 +580,9 @@ internal sealed partial class SelfTestRunner
         public float Root;
         public float View;
         public float ItemOff;
+
+        /// <summary>The largest <c>HeldItemGap</c> over the five frames (-1 with no hand-carried item).</summary>
+        public float Gap = -1f;
         public float Depth;
     }
 
@@ -602,12 +605,16 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>What one real snap showed, frame by frame: the held item's largest distance from its place on the hand
-    /// and each foot's deepest below its stand.</summary>
+    /// <summary>What one real snap showed, frame by frame: the held item's largest gap from its controller-held pose
+    /// from <see cref="SnapItemGrace"/> after the snap (<see cref="GapOff"/>) and before it (<see cref="SnapGapOff"/>;
+    /// both -1 while never seen), its largest distance from its place on the hand bone, and each foot's deepest below
+    /// its stand.</summary>
     sealed class SnapWatch
     {
         public bool On = true;
         public float ItemOff;
+        public float GapOff = -1f;
+        public float SnapGapOff = -1f;
         public float Depth;
     }
 
@@ -618,7 +625,9 @@ internal sealed partial class SelfTestRunner
     /// slot (<c>CharacterItems.EquipSlot</c>, CharacterItems.cs:482, whose <c>Equip</c> runs the ragdoll's step by hand,
     /// CharacterItems.cs:606, :619) while the 180's pieces are still queued. Per snap, from the product's counters and
     /// the drawn root: <c>I15@vr.315-pivot-probe</c> (the root's travel within 0.01 m of the applied pieces, 0.9 m for
-    /// the 180, the ledger dropping under 0.01 m, the item within 0.02 m of its place on the hand),
+    /// the 180, the ledger dropping under 0.01 m, the item within 0.02 m of its controller-held pose from
+    /// <see cref="SnapItemGrace"/> after the snap, the snap's first <see cref="SnapItemGrace"/> and the hand bone as
+    /// notes, or within 0.02 m of the hand bone when the item is not hand-carried),
     /// <c>vr.315-slope</c> on the slab (each foot under 0.005 m below its stand, the M0 decision's threshold) and
     /// <c>vr.315-equip-once</c> through the equip (at most one piece and one hold step per <c>Time.fixedTime</c>).
     /// The manual part's restores put the apple and the stand back.
@@ -722,18 +731,29 @@ internal sealed partial class SelfTestRunner
             watch.On = false;
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.315 real {at}: {w.Pieces} pieces ({w.PieceTravel:0.000} m), drawn root {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off the pieces, ledger dropped {w.Dropped:0.000} m, {w.LedgeRefusals} ledge and {w.SweepRefusals} sweep refusals, {w.HoldSteps} hold steps, repeats {w.PieceRepeats} pieces / {w.HoldRepeats} hold steps, item {watch.ItemOff:0.000} m off its hand, feet {watch.Depth:0.000} m below their stand, queued {AvatarPatches.BodyFacing.Pending.magnitude:0.000} m"
+                    $"[selftest] vr.315 real {at}: {w.Pieces} pieces ({w.PieceTravel:0.000} m), drawn root {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off the pieces, ledger dropped {w.Dropped:0.000} m, {w.LedgeRefusals} ledge and {w.SweepRefusals} sweep refusals, {w.HoldSteps} hold steps, repeats {w.PieceRepeats} pieces / {w.HoldRepeats} hold steps, item {watch.GapOff:0.000} m off its controller-held pose ({watch.SnapGapOff:0.000} m in the snap's first {SnapItemGrace:0.00} s), {watch.ItemOff:0.000} m off its hand, feet {watch.Depth:0.000} m below their stand, queued {AvatarPatches.BodyFacing.Pending.magnitude:0.000} m"
                 )
             );
             bool hasItem = item != null && hand != null;
+            // The judged gap only: one seen only in the snap's grace judges nothing.
+            bool gapSeen = watch.GapOff >= 0f;
+            string itemText = "";
+            if (hasItem && gapSeen)
+                itemText = F(
+                    $", the item {watch.GapOff:0.000} m off its controller-held pose from {SnapItemGrace:0.00} s after the snap ({watch.SnapGapOff:0.000} m before; the hand bone {watch.ItemOff:0.000} m)"
+                );
+            else if (hasItem)
+                itemText = F(
+                    $", the item {watch.ItemOff:0.000} m off its hand (item not hand-carried)"
+                );
             StanceJudges.Judge(
                 "I15@vr.315-pivot-probe",
                 w.RootOffPieces <= 0.01f
                     && w.Dropped < 0.01f
                     && (degrees < 180f || w.RootMost <= 0.9f)
-                    && (!hasItem || watch.ItemOff <= 0.02f),
+                    && (!hasItem || (gapSeen ? watch.GapOff <= 0.02f : watch.ItemOff <= 0.02f)),
                 F(
-                    $"{at}: the drawn root {w.RootOffPieces:0.000} m off {w.Pieces} pieces, moved {w.RootMost:0.000} m, the ledger dropped {w.Dropped:0.000} m{(hasItem ? F($", the item {watch.ItemOff:0.000} m off its hand") : "")}"
+                    $"{at}: the drawn root {w.RootOffPieces:0.000} m off {w.Pieces} pieces, moved {w.RootMost:0.000} m, the ledger dropped {w.Dropped:0.000} m{itemText}"
                 ),
                 "0.01 m off the pieces, 0.9 m for the 180, under 0.01 m dropped, item 0.02 m",
                 fails,
@@ -768,8 +788,9 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>Every frame while <see cref="SnapWatch.On"/>: the item against its place on the hand, and each foot's
-    /// depth below where it stood when the snap began.</summary>
+    /// <summary>Every frame while <see cref="SnapWatch.On"/>: the item against its controller-held pose and its place on
+    /// the hand, and each foot's depth below where it stood when the snap began. Started in the snap's frame, so its
+    /// <c>t0</c> is the snap's.</summary>
     static IEnumerator WatchSnap(
         Character c,
         Item item,
@@ -785,9 +806,15 @@ internal sealed partial class SelfTestRunner
                 : Vector3.zero;
         float standL = FootOverGround(footL);
         float standR = FootOverGround(footR);
+        var driver = AvatarPoseDriver.Of(c);
         float t0 = Now;
         while (e.On && c != null && Now - t0 < 10f)
         {
+            float gap = driver != null ? driver.HeldItemGap : -1f;
+            if (gap >= 0f && Now - t0 < SnapItemGrace)
+                e.SnapGapOff = Mathf.Max(e.SnapGapOff, gap);
+            else if (gap >= 0f)
+                e.GapOff = Mathf.Max(e.GapOff, gap);
             if (item != null && hand != null)
                 e.ItemOff = Mathf.Max(
                     e.ItemOff,
@@ -1007,6 +1034,7 @@ internal sealed partial class SelfTestRunner
     {
         yield return StillStand(c, 3f);
         var rig = VRRig.Instance;
+        var driver = AvatarPoseDriver.Of(c);
         var parts = c.refs.ragdoll.partDict;
         parts.TryGetValue(BodypartType.Foot_L, out var footL);
         parts.TryGetValue(BodypartType.Foot_R, out var footR);
@@ -1061,6 +1089,8 @@ internal sealed partial class SelfTestRunner
             for (int f = 0; f < 5; f++)
             {
                 yield return null;
+                if (driver != null && driver.HeldItemGap >= 0f)
+                    r.Gap = Mathf.Max(r.Gap, driver.HeldItemGap);
                 var hip = c.refs.hip.Rig;
                 r.HipOff = Mathf.Max(
                     r.HipOff,
@@ -1088,7 +1118,7 @@ internal sealed partial class SelfTestRunner
             reads.Add(r);
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.315 {label} shift {i + 1}: hip rb.position {r.HipOff:0.0000} m off its transform, drawn root {r.Root:0.000} m, view {r.View:0.000} m, avarageVelocity {r.Residual:0.000} m/s (peak {r.Spike:0.000}), ViewVelocity {RigDriver.ViewVelocity(c).magnitude:0.000} m/s, item {r.ItemOff:0.000} m off its hand, feet {r.Depth:0.000} m below their stand, grounded {grounded}"
+                    $"[selftest] vr.315 {label} shift {i + 1}: hip rb.position {r.HipOff:0.0000} m off its transform, drawn root {r.Root:0.000} m, view {r.View:0.000} m, avarageVelocity {r.Residual:0.000} m/s (peak {r.Spike:0.000}), ViewVelocity {RigDriver.ViewVelocity(c).magnitude:0.000} m/s, item {r.ItemOff:0.000} m off its hand ({r.Gap:0.000} m off its controller-held pose), feet {r.Depth:0.000} m below their stand, grounded {grounded}"
                 )
             );
         }

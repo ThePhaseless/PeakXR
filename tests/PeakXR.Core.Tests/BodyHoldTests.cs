@@ -393,15 +393,23 @@ public class BodyHoldTests
     [Fact]
     public void AJoltAfterTheTurnHasRungOut_IsAKick()
     {
-        // The turn's higher limit lasts BendSettleSeconds: half a second on, a turn's own jolt is a shove.
+        // The turn's higher limit lasts its episode, MaxAfterLean after the last swing: past it, held by a lean, a
+        // turn's own jolt is a shove.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
-        for (float t = 0f; t < 0.5f; t += Dt)
-            h.Update(Start, Vector2.Zero, false, true, Dt);
+        for (float t = 0f; t < h.MaxAfterLean + 0.1f; t += Dt)
+            h.Update(Start, Vector2.Zero, true, true, Dt);
         Assert.True(h.Holding, h.Why);
-        h.Update(Start, new Vector2(5f * Dt, 0f), false, true, Dt);
+        h.Update(Start, new Vector2(5f * Dt, 0f), true, true, Dt);
         Assert.False(h.Holding);
         Assert.Equal("kick", h.Why);
+
+        var inside = new BodyHold();
+        inside.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        for (int i = 0; i < 25; i++)
+            inside.Update(Start, Vector2.Zero, false, true, Dt);
+        inside.Update(Start, new Vector2(5f * Dt, 0f), false, true, Dt);
+        Assert.True(inside.Holding, inside.Why);
     }
 
     [Fact]
@@ -409,9 +417,9 @@ public class BodyHoldTests
     {
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
-        // Pushed past MaxOffset: this turn's budget is gone.
+        // Pushed past MaxOffset: this turn gives up.
         h.Update(Start + new Vector2(0.2f, 0f), Vector2.Zero, false, true, Dt);
-        Assert.Equal("budget", h.Why);
+        Assert.Equal("offset", h.Why);
         for (float t = 0f; t < h.MaxAfterLean + Dt; t += Dt)
             h.Update(Start, Vector2.Zero, false, true, Dt);
         Assert.Equal("no lean", h.Why);
@@ -639,7 +647,7 @@ public class BodyHoldTests
         int ticks,
         Func<int, float> look,
         Func<int, float> drive,
-        Action check = null
+        Action<int> check = null
     )
     {
         var x = new List<float>();
@@ -655,7 +663,7 @@ public class BodyHoldTests
                 Dt,
                 lookRate: look(i)
             );
-            check?.Invoke();
+            check?.Invoke(i);
             vel += (a.X + drive(i)) * Dt;
             pos += vel * Dt;
             x.Add(pos);
@@ -739,7 +747,8 @@ public class BodyHoldTests
             h,
             x,
             25,
-            i => i == 5 ? 5f : 0f,
+            // Past SwingKickAccel: the turn's episode raises the limit, it does not switch it off.
+            i => i == 5 ? 9f : 0f,
             i =>
             {
                 if (kickedAt < 0 && h.Why == "kick")
@@ -756,16 +765,22 @@ public class BodyHoldTests
     public void ASkippedTick_NeverReadsAsAKick(bool skip)
     {
         // A stale pose, no rig or no mass: the caller applied none of the last push, so the next update must not
-        // take its absence for a jolt.
+        // take its absence for a jolt. Inside the turn's episode the missing push (past ExternalAccel, under
+        // SwingKickAccel) is no kick either way, so the read jolt shows it.
         var h = new BodyHold();
         var at = Start + new Vector2(SetUpAPush(h), 0f);
         var push = h.Update(at, Vector2.Zero, false, true, Dt);
         Assert.True(push.Length() > h.ExternalAccel, $"push {push}");
+        h.TakeJolt();
         if (skip)
             h.Skip();
         h.Update(at, Vector2.Zero, false, true, Dt);
-        Assert.Equal(skip, h.Why != "kick");
-        Assert.Equal(skip, h.Holding);
+        float jolt = h.TakeJolt();
+        if (skip)
+            Assert.True(jolt < 0.01f, $"jolt {jolt}");
+        else
+            TestUtil.Near(push.Length(), jolt, 1e-3f);
+        Assert.True(h.Holding, h.Why);
     }
 
     [Fact]
@@ -778,7 +793,7 @@ public class BodyHoldTests
             7 * 50,
             i => i % 50 == 0 && i < 6 * 50 ? 1800f : 0f,
             i => i < 6 * 50 ? 2f : 0f,
-            () =>
+            _ =>
             {
                 Assert.False(h.GaveUp);
                 Assert.NotEqual("budget", h.Why);
@@ -803,5 +818,199 @@ public class BodyHoldTests
             Assert.Equal(Vector2.Zero, h.Update(far, Vector2.Zero, true, true, Dt, lookRate: 200f));
             Assert.True(h.GaveUp);
         }
+    }
+
+    /// <summary>The swing of <see cref="TurnCreep"/> in ticks: 0.6 s at 120 deg/s.</summary>
+    const int SwingTicks = 30;
+
+    [Fact]
+    public void ATurnsCreepJolts_AreNoKick_ThroughItsEpisode()
+    {
+        // Run 2026-11-14-rig-u19 vr.311: past BendSettleSeconds the creep's own 2.6-3.6 m/s^2 jolts read as kicks, and
+        // each put the hold in a second's cooldown while the body slid.
+        var h = new BodyHold();
+        int[] jolts = [SwingTicks + 25, SwingTicks + 75, SwingTicks + 125];
+        Driven(
+            h,
+            160,
+            i => i < SwingTicks ? 120f : 0f,
+            i => jolts.Contains(i) ? 3f : 2f,
+            i =>
+            {
+                float jolt = h.TakeJolt();
+                if (jolts.Contains(i - 1))
+                    Assert.InRange(jolt, h.ExternalAccel, h.SwingKickAccel);
+                Assert.True(h.Holding, $"{h.Why} at {i}");
+                Assert.Null(h.Why);
+            }
+        );
+
+        // A knockback is still one.
+        var kicked = new BodyHold();
+        const int at = SwingTicks + 50;
+        Driven(
+            kicked,
+            at + 2,
+            i => i < SwingTicks ? 120f : 0f,
+            i => i == at ? 9f : 2f,
+            i => Assert.Equal(i == at + 1 ? "kick" : null, kicked.Why)
+        );
+    }
+
+    [Fact]
+    public void ALongSmoothTurn_IsHeldToItsEnd()
+    {
+        // Run 2026-11-14-rig-u19 vr.300: the 3 s smooth 180 spent the budget mid-turn, the hold faded and the mass centre
+        // went 0.388 m out. A turn's episode spends none.
+        var h = new BodyHold();
+        int swing = (int)MathF.Round(3f / Dt);
+        int after = (int)MathF.Round((h.MaxAfterLean + 0.1f) / Dt);
+        float peak = 0f;
+        Driven(
+            h,
+            swing + after,
+            i => i < swing ? 60f : 0f,
+            _ => 2f,
+            i =>
+            {
+                Assert.Equal(0f, h.Spent);
+                if (i < swing)
+                    Assert.True(h.Holding, $"{h.Why} at {i}");
+                if (!h.Holding)
+                    return;
+                peak = MathF.Max(peak, h.AnchorOffset);
+                if (i >= 50)
+                    Assert.True(h.AnchorOffset < 0.01f, $"{h.AnchorOffset:0.0000} m off at {i}");
+            }
+        );
+        Assert.True(peak < 0.015f, $"peak {peak:0.0000} m");
+        Assert.False(h.Holding);
+        Assert.Equal("no lean", h.Why);
+    }
+
+    [Fact]
+    public void ASteadyDrive_IsHeldOnTheAnchor()
+    {
+        // Run 2026-11-14-rig-u19 vr.300: the spring-damper alone sat drive / Stiffness (0.013 m) off under the turn's
+        // 2 m/s^2; the integral brings it back without rocking.
+        var x = TurnCreep(new BodyHold());
+        Assert.True(MathF.Abs(x[^1]) < 0.003f, $"ended {x[^1]:0.0000} m off");
+        Assert.True(x.Max(MathF.Abs) < 0.015f, $"peak {x.Max(MathF.Abs):0.0000} m");
+        Assert.True(x.Min() > -0.005f, $"overshot to {x.Min():0.0000} m");
+    }
+
+    /// <summary>A lean held a second under a 1.3 m/s^2 drive, so the integral holds the drive. Returns the centre.</summary>
+    static Vector2 BuildTheIntegral(BodyHold h)
+    {
+        float pos = 0f,
+            vel = 0f;
+        Vector2 centre = Start,
+            velocity = Vector2.Zero,
+            push = Vector2.Zero;
+        for (int i = 0; i < 50; i++)
+        {
+            centre = Start + new Vector2(pos, 0f);
+            velocity = new Vector2(vel, 0f);
+            push = h.Update(centre, velocity, true, true, Dt);
+            vel += (push.X + 1.3f) * Dt;
+            pos += vel * Dt;
+        }
+        var spring = -h.Stiffness * (centre - h.Anchor) - h.Damping * velocity;
+        Assert.True(Vector2.Distance(push, spring) > 0.05f, $"push {push}, spring-damper {spring}");
+        Assert.True(h.Holding, h.Why);
+        return centre;
+    }
+
+    /// <summary>The two updates after a new anchor at <paramref name="centre"/>: the first pushes the damper's term
+    /// alone, the next (3 mm on) the spring-damper's, so a leftover integral would show in either.</summary>
+    static void PushesFresh(BodyHold h, Vector2 centre, Vector2 v0, Vector2 v1, float bendRate = 0f)
+    {
+        var a = h.Update(centre, v0, true, true, Dt, bendRate: bendRate);
+        Assert.True(h.Holding, h.Why);
+        Assert.Null(h.Why);
+        Assert.True(Vector2.Distance(-h.Damping * v0, a) <= 1e-5f, $"push {a}");
+        var off = h.Anchor + new Vector2(0.003f, 0f);
+        var e = off - h.Anchor;
+        TestUtil.Near(0.003f, e.X, 1e-5f);
+        a = h.Update(off, v1, true, true, Dt, bendRate: bendRate);
+        Assert.True(h.Holding, h.Why);
+        Assert.Null(h.Why);
+        Assert.True(Vector2.Distance(-h.Stiffness * e - h.Damping * v1, a) <= 1e-5f, $"push {a}");
+    }
+
+    [Fact]
+    public void TheIntegral_StartsOverAtEachAnchor()
+    {
+        var v = new Vector2(0.02f, 0f);
+
+        // A closed gate, then its cooldown.
+        var gate = new BodyHold();
+        var c = BuildTheIntegral(gate);
+        gate.Update(c, Vector2.Zero, true, false, Dt);
+        Assert.Equal("gate", gate.Why);
+        for (float t = 0f; t < gate.Cooldown + Dt; t += Dt)
+            gate.Update(c, Vector2.Zero, false, true, Dt);
+        Assert.Equal("no lean", gate.Why);
+        PushesFresh(gate, c + new Vector2(0.04f, 0f), v, v);
+
+        // The lean let go.
+        var release = new BodyHold();
+        BuildTheIntegral(release);
+        for (int i = 0; i < 500 && release.Holding; i++)
+            release.Update(release.Anchor, Vector2.Zero, false, true, Dt);
+        Assert.Equal("no lean", release.Why);
+        PushesFresh(release, release.Anchor + new Vector2(0.04f, 0f), v, v);
+
+        // A coast re-anchors: uncapped, and the bend's rate keeps the 10 m/s^2 jump in speed out of the kick test.
+        var coast = new BodyHold { MaxAccel = 10f };
+        c = BuildTheIntegral(coast);
+        PushesFresh(coast, c, new Vector2(0.2f, 0f), new Vector2(0.05f, 0f), bendRate: 30f);
+    }
+
+    [Fact]
+    public void TheIntegral_NeverPushesPastTheCap()
+    {
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        for (float t = 0f; t < 2f; t += Dt)
+        {
+            var a = h.Update(Start + new Vector2(0.01f, 0f), Vector2.Zero, true, true, Dt);
+            Assert.True(a.Length() <= h.MaxAccel + 1e-5f, $"push {a}");
+        }
+        for (float t = 0f; t < 1f; t += Dt)
+        {
+            var a = h.Update(Start, Vector2.Zero, true, true, Dt);
+            Assert.True(a.Length() <= h.MaxAccel + 1e-5f, $"integral alone {a}");
+        }
+    }
+
+    [Fact]
+    public void AFadingHold_DoesNotGiveUpForTheOffset()
+    {
+        // Run 2026-11-14-rig-u19 vr.300: the faded push let the creep drift past MaxOffset, the hold gave up, and the
+        // view rode the creep as an outside force. A fading hold eases out on the budget instead.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        for (int i = 0; i < 1000 && h.Spent <= h.Budget - h.FadeBudget + 0.5f; i++)
+            h.Update(Start + new Vector2(0.012f, 0f), Vector2.Zero, true, true, Dt);
+        Assert.True(h.Spent > h.Budget - h.FadeBudget + 0.5f, $"spent {h.Spent:0.00}");
+        Assert.True(h.Holding, h.Why);
+        for (float t = 0f; t < 15f && h.Holding; t += Dt)
+        {
+            h.Update(Start + new Vector2(0.15f, 0f), Vector2.Zero, true, true, Dt);
+            Assert.False(h.GaveUp);
+        }
+        Assert.False(h.Holding);
+        Assert.Equal("budget", h.Why);
+    }
+
+    [Fact]
+    public void AGiveUpPastMaxOffset_ReadsOffset()
+    {
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Update(Start + new Vector2(0.15f, 0f), Vector2.Zero, true, true, Dt);
+        Assert.True(h.GaveUp);
+        Assert.Equal("offset", h.Why);
     }
 }

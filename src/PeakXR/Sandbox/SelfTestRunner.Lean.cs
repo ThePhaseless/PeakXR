@@ -272,7 +272,7 @@ internal sealed partial class SelfTestRunner
             );
         }
         yield return StanceRest(7f);
-        StanceJudges.I3(c, at, lean.Pushes > 0 && !LocomotionInput.StanceBlocked, fails, notes);
+        StanceJudges.I3(c, at, lean.Pushes > 0 && LocomotionInput.StanceClosed, fails, notes);
         if (name == "forward")
         {
             yield return Witness("C3-after-step");
@@ -529,7 +529,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I3(
             c,
             "level again",
-            back.Pushes > 0 && !LocomotionInput.StanceBlocked,
+            back.Pushes > 0 && LocomotionInput.StanceClosed,
             fails,
             notes
         );

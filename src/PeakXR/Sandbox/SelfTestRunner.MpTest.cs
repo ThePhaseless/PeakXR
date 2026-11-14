@@ -292,6 +292,8 @@ internal sealed partial class SelfTestRunner
     double peerFrom;
     Vector3 peerHip0;
     StringBuilder peerTrace;
+    readonly List<int> peerPushIx = new();
+    int peerPushSeen;
 
     /// <summary>The step's peer windows start; each later goes into its checkpoint's <c>windows</c>.</summary>
     void PeerBegin(Character c, string step)
@@ -320,6 +322,8 @@ internal sealed partial class SelfTestRunner
         peerHip0 = PeerHip(mpPeer);
         peerTrace = new StringBuilder();
         peerFields.Clear();
+        peerPushIx.Clear();
+        peerPushSeen = StanceCounters.Pushes;
         int id = ++peerWindowId;
         if (!SendRequest(MpRequest.WindowLine(++mpRequestId, Unix, peerStep, name), out var error))
             Plugin.Log.LogWarning($"[mptest] peer window {name}: request not written: {error}");
@@ -329,14 +333,28 @@ internal sealed partial class SelfTestRunner
     /// <summary>A field of the open window (raw JSON).</summary>
     void PeerField(string key, string json) => peerFields[key] = json;
 
+    /// <summary>Records a stance push started since the last sample with its index in its walk, so mp-check can tell
+    /// B's first-push episodes from follow-ups (B sees only input runs).</summary>
+    void PeerPushSample()
+    {
+        if (StanceCounters.Pushes > peerPushSeen)
+        {
+            peerPushIx.Add(LocomotionInput.StancePushes);
+            peerPushSeen = StanceCounters.Pushes;
+        }
+    }
+
     /// <summary>Closes the open window: its name, Unix span, A's level hip at both ends, the trace and its fields go
     /// into the checkpoint's <c>windows</c>, and B samples on for its short tail.</summary>
     void PeerClose()
     {
         if (peerWindow == null)
             return;
+        // A push raised after the trace loop's last sample.
+        PeerPushSample();
         var hip = PeerHip(mpPeer);
         var j = new JsonLine()
+            .Raw("pushIx", "[" + string.Join(",", peerPushIx) + "]")
             .Str("n", peerWindow)
             .Num("from", peerFrom)
             .Num("to", Unix)
@@ -359,6 +377,7 @@ internal sealed partial class SelfTestRunner
         float end = Now + PeerWindowMost;
         while (peerWindowId == id && Now < end)
         {
+            PeerPushSample();
             var c = mpPeer;
             var driver = c != null ? AvatarPoseDriver.Of(c) : null;
             // A non-finite value would make the whole checkpoint file unreadable to mp-check's jq.

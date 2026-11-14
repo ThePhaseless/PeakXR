@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Locomotion;
 using PeakXR.Rig;
@@ -87,11 +88,13 @@ internal static class StanceSampler
 
     internal static readonly List<Rest> Rests = new();
 
-    /// <summary>One stance push (<see cref="StanceCounters.Pushes"/>): when it began (sampler clock), the mass centre's
-    /// level travel from there and the highest a foot rose above its stand, over 1.5 s or until the next push.</summary>
+    /// <summary>One stance push (<see cref="StanceCounters.Pushes"/>): when it began (sampler clock), its index in its
+    /// walk (<see cref="LocomotionInput.StancePushes"/>, 1 for a walk's first push), the mass centre's level travel from
+    /// there and the highest a foot rose above its stand, over 1.5 s or until the next push.</summary>
     internal struct Push
     {
         public float At;
+        public int Index;
         public Vector3 Root0;
         public float FootL0;
         public float FootR0;
@@ -128,6 +131,42 @@ internal static class StanceSampler
 
     // The last frame the body climbed or hung (Time.time), for OnlyPeakXR's grounded grace.
     static float climbedAt = float.NegativeInfinity;
+
+    // The last frame the top-out walk ran (Time.time), for OnlyPeakXR's mantle grace.
+    static float mantledAt = float.NegativeInfinity;
+
+    /// <summary>The top-out walk leaves the body coasting up the ledge lip: run 2026-11-14-rig-u19 vr.54
+    /// f29321-f29330, about 0.4 s of grounded frames up to 0.11 m each, after "char move-forward off".</summary>
+    const float MantleSettleSeconds = 1f;
+
+    // The rig's yaw on the last sampled frame, for the turn I17 leaves out (DebtJump).
+    static float lastRigYaw;
+
+    /// <summary>This frame's rig turn (degrees, <c>rig.Origin</c>'s yaw since the last sampled frame), as
+    /// <c>RigDriver.UpdateRest</c> reads it.</summary>
+    internal static float RigTurn { get; private set; }
+
+    // The body's heading on the last sampled frame, for HeadingRate.
+    static float lastHeading;
+
+    /// <summary>The body's heading rate this frame (deg/s, <see cref="RigDriver.BodyHeading"/>) and whether the
+    /// body hold holds it (<see cref="Avatar.AvatarPoseDriver.BodyHeld"/>): I5's lift note.</summary>
+    internal static float HeadingRate { get; private set; }
+
+    internal static bool BodyHeldNow { get; private set; }
+
+    // I1's level sum split by what moved the view that frame (StepCauses), in CauseNames order.
+    static readonly float[] causeSums = new float[6];
+    static readonly string[] CauseNames =
+    {
+        "walk",
+        "own",
+        "hold gave up",
+        "hold off",
+        "view hold edge",
+        "other",
+    };
+    static Avatar.AvatarPoseDriver driver;
 
     // I1-height diagnostics (#169): which frames move the judged range, and the same rule on a ray that stays put.
     const int TopSize = 5;
@@ -229,7 +268,9 @@ internal static class StanceSampler
         OffTicks = DominantTicks = PartTicks = 0;
         Seconds = StepMost = StepSum = TickPeak = SwitchMost = 0f;
         SwitchFrames = switchLines = 0;
-        climbedAt = float.NegativeInfinity;
+        climbedAt = mantledAt = float.NegativeInfinity;
+        Array.Clear(causeSums, 0, causeSums.Length);
+        RigTurn = HeadingRate = 0f;
         heightRun = heightMin = heightMax = 0f;
         viewRun.Reset();
         rootRun.Reset();
@@ -256,6 +297,7 @@ internal static class StanceSampler
         {
             ReadBody(c);
             FixProbe();
+            lastHeading = RigDriver.BodyHeading(c, 0f);
         }
         // After the pose build (design 2.6): the build hooks first, so this frame's pose is in by the time Tick runs.
         Avatar.LocalAvatar.HookViewPlaced();
@@ -293,7 +335,14 @@ internal static class StanceSampler
         return w;
     }
 
-    internal static void Close(StanceWindow w) => open.Remove(w);
+    internal static void Close(StanceWindow w)
+    {
+        // A coroutine that waits on the counter closes in the push's own frame, before Tick records it (vr.307-control,
+        // run 2026-11-14-rig-u19); a push raised before the window opened is not its push (w.Pushes is 0 then).
+        if (w.Pushes > 0 && StanceCounters.Pushes > lastPushes)
+            w.FirstPush(Clock);
+        open.Remove(w);
+    }
 
     /// <summary>The frame rate over the whole step so far (I13).</summary>
     internal static float Fps => Seconds > 0f ? Frames / Seconds : float.NaN;
@@ -311,12 +360,14 @@ internal static class StanceSampler
     /// 2026-11-14-rig-u17 vr.46 f29887-f29893, vr.54 f30388-f30395). No game timer covers the time after a hang
     /// (<c>sinceClimbHandle</c> is zeroed only in <c>StartHang</c>, <c>:663</c>), hence the sampler's own. The top-out
     /// walk is PeakXR's input through the game's movement (<see cref="Interact.PhysicalInteraction.Mantling"/>), which
-    /// <see cref="LocomotionInput.StickIdle"/> does not see.</summary>
+    /// <see cref="LocomotionInput.StickIdle"/> does not see, and the body coasts on from it for
+    /// <see cref="MantleSettleSeconds"/>.</summary>
     internal static bool OnlyPeakXR(Character c) =>
         LocomotionInput.StickIdle
         && Time.time - LocomotionInput.OutsideForceAt >= 3f
         && (c.data.isGrounded || c.data.sinceGrounded <= 0.25f && Time.time - climbedAt >= 0.25f)
         && !Interact.PhysicalInteraction.Mantling
+        && Time.time - mantledAt >= MantleSettleSeconds
         && RigDriver.Upright(c)
         && RigDriver.ViewOnBody
         && !RigDriver.ViewDetached
@@ -414,6 +465,14 @@ internal static class StanceSampler
         ReadBody(c);
         if (c.data.isClimbingAnything || c.data.currentClimbHandle != null)
             climbedAt = Time.time;
+        if (Interact.PhysicalInteraction.Mantling)
+            mantledAt = Time.time;
+        driver = Avatar.AvatarPoseDriver.Of(c);
+        BodyHeldNow = driver != null && driver.BodyHeld;
+        float heading = RigDriver.BodyHeading(c, 0f);
+        HeadingRate = haveLast && dt > 0f ? Mathf.DeltaAngle(lastHeading, heading) / dt : 0f;
+        float rigYaw = rig.Origin.eulerAngles.y;
+        RigTurn = haveLast ? Mathf.DeltaAngle(lastRigYaw, rigYaw) : 0f;
         if (!haveFixed)
             FixProbe();
         else
@@ -478,6 +537,8 @@ internal static class StanceSampler
         lastGround = Ground;
         lastFixedGround = fixedGround;
         lastStep = step;
+        lastHeading = heading;
+        lastRigYaw = rigYaw;
         haveLast = true;
     }
 
@@ -520,6 +581,7 @@ internal static class StanceSampler
         float level = Level(a);
         StepMost = Mathf.Max(StepMost, level);
         StepSum += level;
+        causeSums[StepCause()] += level;
         JudgedFrames++;
         if (!float.IsNaN(Ground) && !float.IsNaN(lastGround))
         {
@@ -538,6 +600,33 @@ internal static class StanceSampler
                     $"[selftest] stance step f{Time.frameCount} dt {Time.unscaledDeltaTime * 1000f:0.0} ms level {level:0.0000} m height {a.y:0.0000} m ground {Ground - lastGround:0.0000} m walking {RigDriver.StanceWalking} debt {Level(Debt):0.000} m"
                 )
             );
+        }
+    }
+
+    /// <summary>What moved the view on a judged frame, the first that holds (<see cref="CauseNames"/>): the walk,
+    /// PeakXR's own travel, the body hold gave up or is off, the view hold at its edge, else other.</summary>
+    static int StepCause()
+    {
+        if (RigDriver.StanceWalking)
+            return 0;
+        if (LocomotionInput.OwnNow)
+            return 1;
+        if (driver != null && driver.BodyGaveUp)
+            return 2;
+        if (driver != null && !driver.BodyHeld)
+            return 3;
+        return Level(RigDriver.ViewHeld) >= ViewHold.Deadband - 0.002f ? 4 : 5;
+    }
+
+    /// <summary>I1's level sum split by cause (a note, <see cref="StepCause"/>).</summary>
+    internal static string StepCauses
+    {
+        get
+        {
+            var parts = new string[causeSums.Length];
+            for (int i = 0; i < causeSums.Length; i++)
+                parts[i] = FormattableString.Invariant($"{CauseNames[i]} {causeSums[i]:0.000} m");
+            return string.Join(", ", parts);
         }
     }
 
@@ -657,6 +746,7 @@ internal static class StanceSampler
                 new Push
                 {
                     At = now,
+                    Index = LocomotionInput.StancePushes,
                     Root0 = Root,
                     FootL0 = FootRel(FootL),
                     FootR0 = FootRel(FootR),
@@ -731,8 +821,15 @@ internal static class StanceSampler
         return float.NaN;
     }
 
-    /// <summary>The level debt's change this frame less the head's own room motion (I17).</summary>
-    internal static float DebtJump(Vector3 headMove) => Level(Debt - lastDebt - headMove);
+    /// <summary>The level debt's change this frame less the head's own room motion and the rig turn's designed carry
+    /// (I17): design 2.3.1 turns the kept part Dk with the rig on the snap's own frame (as <c>RigDriver.UpdateRest</c>
+    /// turns the rest), so only change beyond that is a jump.</summary>
+    internal static float DebtJump(Vector3 headMove) =>
+        Level(
+            Debt
+                - BodyStance.TurnRest(lastDebt.N(), RigTurn, LocomotionInput.StanceStart).U()
+                - headMove
+        );
 }
 
 /// <summary>A span a stance step judges (a turn, a hold, a glance), fed by <see cref="StanceSampler"/> every frame
@@ -827,6 +924,22 @@ internal sealed class StanceWindow
 
     internal float LiftMost { get; private set; }
 
+    // Where LiftMost last rose: the foot, the body's heading rate, the hold, the pieces so far and the frame.
+    bool liftLeft;
+    float liftHeadingRate;
+    bool liftHeld;
+    int liftPieces;
+    int liftFrame = -1;
+
+    /// <summary>I5's lift attribution: which foot rose most and what the body did on that frame; empty without a
+    /// lift.</summary>
+    internal string LiftNote =>
+        liftFrame < 0
+            ? ""
+            : FormattableString.Invariant(
+                $"lift on {(liftLeft ? "L" : "R")} at f{liftFrame}: heading {liftHeadingRate:0} deg/s, hold {(liftHeld ? "on" : "off")}, {liftPieces} pieces"
+            );
+
     /// <summary>I16: the debt's largest change from the window's start. I17: its largest jump in one frame beyond the
     /// head's own room motion.</summary>
     internal float DebtMost { get; private set; }
@@ -895,10 +1008,18 @@ internal sealed class StanceWindow
         );
         RootOffPieces = Level(StanceSampler.Root - root0 - (StanceSampler.Applied - applied0));
         FeetMost = Mathf.Max(FeetMost, Level(StanceSampler.Feet - feet0));
-        LiftMost = Mathf.Max(
-            LiftMost,
-            Mathf.Max(Rel(StanceSampler.FootL) - footL0, Rel(StanceSampler.FootR) - footR0)
-        );
+        float liftL = Rel(StanceSampler.FootL) - footL0;
+        float liftR = Rel(StanceSampler.FootR) - footR0;
+        float lift = Mathf.Max(liftL, liftR);
+        if (lift > LiftMost)
+        {
+            LiftMost = lift;
+            liftLeft = liftL >= liftR;
+            liftHeadingRate = StanceSampler.HeadingRate;
+            liftHeld = StanceSampler.BodyHeldNow;
+            liftPieces = Pieces;
+            liftFrame = Time.frameCount;
+        }
         DebtMost = Mathf.Max(DebtMost, Level(StanceSampler.Debt - debt0));
         if (float.IsNaN(DebtOverAt) && Level(StanceSampler.Debt) >= debtOver)
             DebtOverAt = now;
