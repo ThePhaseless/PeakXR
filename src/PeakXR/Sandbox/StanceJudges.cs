@@ -97,18 +97,18 @@ internal static class StanceJudges
         "I1@vr.312-glance-from-rest",
         "I1@vr.396-walk-forward-room",
         "I1@vr.45-lean",
+        // M9b: the stick walk's own travel brings the body back under the head (the stick share of the absorb), with no
+        // glide and no push after it; the view's height holds while PeakXR moves the feet.
+        "I18@vr.309-stick-snap",
+        "I18@vr.395-walk-forward-stick",
+        "vr.309-no-push",
+        "vr.309-wall",
+        "vr.395-walk",
+        "I1-height",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
-    internal static readonly HashSet<string> Pending = new(StringComparer.Ordinal)
-    {
-        // M9b, the stick share of the absorb: 0.07-0.09 m artificial-step frames decaying right after a stick walk
-        // stops.
-        "I1@vr.309-stick-snap",
-        "I1@vr.395-walk-forward-stick",
-        "I1@vr.317-step-warning",
-        "I1@vr.148-ragdoll-getup",
-    };
+    internal static readonly HashSet<string> Pending = new(StringComparer.Ordinal) { };
 
     /// <summary>Keys that record by design and never assert, so the "not asserting" line leaves them out.</summary>
     internal static readonly HashSet<string> RecordOnlyByDesign = new(StringComparer.Ordinal)

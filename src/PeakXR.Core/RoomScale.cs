@@ -55,6 +55,18 @@ public sealed class RoomAnchorMath
         return true;
     }
 
+    /// <summary>
+    /// The stick share α of the absorb (D§2.3.5): while the stick walks the body, the absorb takes α·<paramref name="travel"/>
+    /// (T, the body's own level travel less w·dt) into the anchor, so the view moves (1 - α)·T, along T and never against
+    /// it. α = clamp(D·T / |T|², 0, 1): the part of the walk that carries the body into the offset
+    /// <paramref name="debt"/> (D, the head's neck less the body's). A body standing still (T = 0) gives 0.
+    /// </summary>
+    public static float StickShare(Vector2 debt, Vector2 travel)
+    {
+        float t2 = travel.LengthSquared();
+        return t2 < 1e-12f ? 0f : Math.Clamp(Vector2.Dot(debt, travel) / t2, 0f, 1f);
+    }
+
     public void Recenter(Vector2 head) => Anchor = head;
 
     /// <summary>

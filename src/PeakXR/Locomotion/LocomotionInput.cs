@@ -52,6 +52,10 @@ internal static class LocomotionInput
     /// holds' gates (<see cref="HoldInputs.Shove"/>) and stops the walk while it lasts.</summary>
     internal static bool ShoveNow { get; private set; }
 
+    /// <summary>A slide, or steep or moving ground under the feet, moves the body this update: vanilla outside travel the
+    /// stick share leaves in the view (D§2.3.5), as it does a shove's.</summary>
+    internal static bool SlideOrGround { get; private set; }
+
     /// <summary>The pivot's outside gate (design 2.3.1): an outside impulse, a short friend contact or a shove within 3 s
     /// closes it; a measured steady force leaves it open, as it does the walk.</summary>
     internal static bool PivotHeldOff => ShoveNow || Share.ImpulseRule(Time.time);
@@ -88,6 +92,10 @@ internal static class LocomotionInput
     /// <summary>The movement stick (or <see cref="TestPush"/>) is idle this frame (avatar.local's neck fit samples only
     /// a body standing still).</summary>
     internal static bool StickIdle { get; private set; } = true;
+
+    /// <summary>The movement stick's (or <see cref="TestPush"/>'s) length this frame, after the deadzone and the ramp:
+    /// rig.camera's stick share runs while it is past 0.1 (D§2.3.5).</summary>
+    internal static float StickMove { get; private set; }
 
     private static NVector2 testPush;
     private static float testPushUntil = float.NegativeInfinity;
@@ -164,6 +172,17 @@ internal static class LocomotionInput
         return Share.Steady(now)
             ? OwnMotion.OwnShare(travel, dt, Share, steady: true, absorbHeading)
             : travel;
+    }
+
+    /// <summary>The steady outside force's baseline w (m/s, world, level): zero unless a marked force is steady with no
+    /// impulse rule holding (<see cref="OutsideShare"/>). rig.camera's stick share takes the travel less w·dt.</summary>
+    internal static NVector2 SteadyW
+    {
+        get
+        {
+            float now = Time.time;
+            return !Share.ImpulseRule(now) && Share.Steady(now) ? Share.W : NVector2.Zero;
+        }
     }
 
     /// <summary>The one walk that puts the body under the head (<see cref="RigDriver.StanceDebt"/>): turns of every
@@ -323,7 +342,8 @@ internal static class LocomotionInput
         var move = active ? MoveStick(dominantLeft, dt) : Ramp.Update(NVector2.Zero, dt);
         if (Time.time < testPushUntil)
             move = testPush;
-        StickIdle = move.LengthSquared() < 0.0025f;
+        StickMove = move.Length();
+        StickIdle = StickMove < 0.05f;
         var room = RoomScale(c, active && StickIdle, dt);
         BodyGestures.Apply(c, input, active, move.Y, Time.unscaledDeltaTime);
 
@@ -430,10 +450,12 @@ internal static class LocomotionInput
         VoiceInput.PushToTalkHeld = false;
         Ramp.Reset();
         StickIdle = true;
+        StickMove = 0f;
         lastOwn = false;
         StanceRestAhead = Vector3.zero;
         OutsideNow = false;
         ShoveNow = false;
+        SlideOrGround = false;
         BodyGestures.Reset();
     }
 
@@ -493,6 +515,7 @@ internal static class LocomotionInput
             StanceRestAhead = Vector3.zero;
             OutsideNow = false;
             ShoveNow = false;
+            SlideOrGround = false;
             Notice.Update(Time.time, 0f, suppressed: false, 0f, 0f);
             suppressFirst = -1;
             suppressSeen = 0;
@@ -523,7 +546,10 @@ internal static class LocomotionInput
         var level = new NVector2(bodyVelocity.x, bodyVelocity.z);
         float now = Time.time;
         // A pivot piece in the last 0.1 s moves the body too (design 2.3.7, 2.3.8).
-        bool pieceWithinTenth = now - AvatarPatches.BodyFacing.LastPieceAt < 0.1f;
+        bool pieceWithinTenth = RigMath.MovesTheFeet(
+            false,
+            now - AvatarPatches.BodyFacing.LastPieceAt
+        );
         bool peakXRMoving = Stance.Walking || Own.Coasting || pieceWithinTenth;
         // A shove (design 2.3.8): a standing body flying off at over 0.6 m/s less w with no input of any kind (the
         // stick, or the game's eased input: a keyboard, the mantle's walk) and nothing of PeakXR's moving it. Speed
@@ -531,7 +557,7 @@ internal static class LocomotionInput
         // (vr.305); a friend's shove across or against the wind still is.
         inputIdleFor =
             stickIdle && data.worldMovementInput_Lerp.sqrMagnitude < 0.01f ? inputIdleFor + dt : 0f;
-        var w = !Share.ImpulseRule(now) && Share.Steady(now) ? Share.W : NVector2.Zero;
+        var w = SteadyW;
         bool shoving = Shove.Update(
             now,
             level,
@@ -556,6 +582,7 @@ internal static class LocomotionInput
         bool slideOrGround =
             data.sinceFallSlide < HoldGate.SlideCooldown
             || data.isGrounded && OnMovingOrSteepGround(c);
+        SlideOrGround = slideOrGround;
         bool suppress = impulse || slideOrGround;
         OutsideNow = HoldGate.OutsideActs(Share, now) || shoving || slideOrGround;
         // w freezes while PeakXR moves the body or the stick does, and through a shove or off the ground (a fall, a

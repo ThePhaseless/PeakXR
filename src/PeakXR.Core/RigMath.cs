@@ -275,26 +275,37 @@ namespace PeakXR.Core
         /// keep the full rate.</summary>
         public const float GroundedVerticalRate = 5f;
 
-        /// <summary>While the stance walk walks the body under a still head (the walk and its settle), the view's height
-        /// holds: the walk's stride bob is not the player's (run 39: 0.045 m within the far lean). Slow enough to
-        /// filter a 2 Hz bob, quick enough to reach a new ground height within a couple of seconds.</summary>
+        /// <summary>While PeakXR moves the feet under a still head (<see cref="MovesTheFeet"/>: the stance walk and its
+        /// settle, or the pivot), the view's height holds: the walk's stride bob is not the player's (run 39: 0.045 m within
+        /// the far lean). Slow enough to filter a 2 Hz bob, quick enough to reach a new ground height within a couple of
+        /// seconds.</summary>
         public const float FollowVerticalRate = 0.5f;
 
-        /// <summary>Seconds after a walk over which the rate eases from <see cref="FollowVerticalRate"/> to
+        /// <summary>Seconds after a pivot piece during which the pivot still counts as moving the feet.</summary>
+        public const float PieceSeconds = 0.1f;
+
+        /// <summary>Seconds after PeakXR last moved the feet over which the rate eases from <see cref="FollowVerticalRate"/> to
         /// <see cref="GroundedVerticalRate"/>: the ground the walk reached is still owed, and switching at once rose the
         /// view 0.047 m in 0.3 s (run 20, vr.45 t183.74-184.05).</summary>
         public const float WalkEaseSeconds = 1f;
 
+        /// <summary>PeakXR moves the feet (D§2.2): the stance walk walks, or a pivot piece landed within
+        /// <see cref="PieceSeconds"/>.</summary>
+        /// <param name="sincePiece">Seconds since the last pivot piece.</param>
+        public static bool MovesTheFeet(bool walking, float sincePiece) =>
+            walking || sincePiece < PieceSeconds;
+
         /// <summary>The eye anchor's vertical follow rate for the view's own <paramref name="rate"/>.</summary>
-        /// <param name="sinceWalk">Seconds since the stance walk last walked.</param>
+        /// <param name="feetMoving"><see cref="MovesTheFeet"/> this frame.</param>
+        /// <param name="sinceWalk">Seconds since PeakXR last moved the feet.</param>
         public static float ViewVerticalRate(
             float rate,
             bool grounded,
-            bool followWalking,
+            bool feetMoving,
             float sinceWalk = float.PositiveInfinity
         ) =>
             !grounded ? rate
-            : followWalking ? MathF.Min(rate, FollowVerticalRate)
+            : feetMoving ? MathF.Min(rate, FollowVerticalRate)
             : MathF.Min(
                 rate,
                 FollowVerticalRate

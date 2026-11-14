@@ -66,7 +66,13 @@ public static class StanceCounters
 
     public static int HoldStepRepeats { get; private set; }
 
+    /// <summary>Level travel (m, world) the stick share of the absorb took into the room anchor
+    /// (<see cref="RoomAnchorMath.StickShare"/>): the stick walk closing the offset.</summary>
+    public static float StickAbsorbed { get; private set; }
+
     public static void CountPush() => Pushes++;
+
+    public static void CountStickAbsorb(float metres) => StickAbsorbed += metres;
 
     public static void CountBlock(StanceBlock reason)
     {

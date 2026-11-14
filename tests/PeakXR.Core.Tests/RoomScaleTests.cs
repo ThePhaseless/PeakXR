@@ -119,4 +119,86 @@ public class RoomScaleTests
         Assert.Equal(0f, f.Target);
         Assert.False(f.Update(false, 1f));
     }
+
+    /// <summary>A stick walk at 1.4 m/s, <paramref name="hz"/> frames a second, along <paramref name="walk"/> into <paramref name="debt"/> (D, world),
+    /// with a wind <paramref name="wind"/> (m/s) on top. Each frame the absorb takes α·T of T, the travel less w·dt;
+    /// the view moves by the rest of the travel and D loses α·T.</summary>
+    static (Vector2 Debt, Vector2 View, Vector2 Body, Vector2 Wind, bool Against) StickWalk(
+        Vector2 debt,
+        Vector2 walk,
+        float metres,
+        float hz,
+        Vector2 wind = default
+    )
+    {
+        float dt = 1f / hz;
+        Vector2 view = Vector2.Zero,
+            body = Vector2.Zero,
+            blown = Vector2.Zero;
+        bool against = false;
+        var step = walk * (1.4f * dt);
+        for (float walked = 0f; walked < metres; walked += step.Length())
+        {
+            var travel = step + wind * dt;
+            var own = travel - wind * dt;
+            float alpha = RoomAnchorMath.StickShare(debt, own);
+            Assert.InRange(alpha, 0f, 1f);
+            var viewStep = travel - alpha * own;
+            against |= Vector2.Dot(viewStep - wind * dt, own) < -1e-6f;
+            debt -= alpha * own;
+            view += viewStep;
+            body += travel;
+            blown += wind * dt;
+        }
+        return (debt, view, body, blown, against);
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void StickShare_TakesOnlyTheTravelTowardTheHead(float hz)
+    {
+        // D§2.3.5: a forward walk into a 0.3 m forward debt closes it within 0.05 m once 0.3 m is walked, the view moving
+        // (1 - α)·T, along the travel and never against it.
+        var forward = new Vector2(0f, 1f);
+        var into = StickWalk(new Vector2(0f, 0.3f), forward, 0.3f, hz);
+        Assert.True(into.Debt.Length() <= 0.05f, $"debt {into.Debt.Length():0.000} m");
+        Assert.False(into.Against);
+        Assert.True(into.View.Y >= 0f && into.View.Y < into.Body.Y);
+        // A debt across the walk: nothing absorbed, the view takes the whole walk.
+        var across = StickWalk(new Vector2(0.3f, 0f), forward, 0.3f, hz);
+        TestUtil.Near(0.3f, across.Debt.X);
+        TestUtil.Near(across.Body.Y, across.View.Y);
+        // A debt behind the walk: nothing either, the body walks away from the head with the view.
+        Assert.Equal(0f, RoomAnchorMath.StickShare(new Vector2(0f, -0.3f), forward * 0.02f));
+        // A stick into a wall: T is 0, nothing kept out.
+        Assert.Equal(0f, RoomAnchorMath.StickShare(new Vector2(0f, 0.3f), Vector2.Zero));
+        // A debt shorter than this frame's travel: only the debt is taken, never more than T.
+        TestUtil.Near(0.5f, RoomAnchorMath.StickShare(new Vector2(0f, 0.01f), forward * 0.02f));
+        Assert.Equal(1f, RoomAnchorMath.StickShare(new Vector2(0f, 0.3f), forward * 0.02f));
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void StickShare_UnderWind_LeavesTheWindInTheView(float hz)
+    {
+        // T is the travel less w·dt, so the wind's travel is never kept out of the view, whichever way it blows.
+        var wind = new Vector2(0.8f, 0.4f);
+        var r = StickWalk(new Vector2(0f, 0.3f), new Vector2(0f, 1f), 0.3f, hz, wind);
+        Assert.True(r.Debt.Length() <= 0.05f, $"debt {r.Debt.Length():0.000} m");
+        Assert.False(r.Against);
+        // Everything kept out lies along the walk, and no more than the walk: the wind's travel stays in the view.
+        var keptOut = r.Body - r.View;
+        TestUtil.Near(0f, keptOut.X);
+        TestUtil.Near(r.Wind.X, r.View.X);
+        Assert.True(
+            r.View.Y >= r.Wind.Y - 1e-4f,
+            $"view {r.View.Y:0.000} m, wind {r.Wind.Y:0.000} m"
+        );
+    }
 }

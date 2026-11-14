@@ -1235,11 +1235,16 @@ internal sealed class RigDriver : MonoBehaviour
         lastRawGoal = rawGoal;
         haveLastGoal = true;
         DrawPivot(goal, shownKind == ViewKind.FirstPerson && !snap);
-        sinceWalk = StanceWalking ? 0f : sinceWalk + dt;
+        // D§2.2: the stance walk or the pivot moves the feet under a still head, so the stride bob stays out of the view.
+        bool feetMoving = RigMath.MovesTheFeet(
+            StanceWalking,
+            Time.time - AvatarPatches.BodyFacing.LastPieceAt
+        );
+        sinceWalk = feetMoving ? 0f : sinceWalk + dt;
         float verticalRate = RigMath.ViewVerticalRate(
             rate,
             shownKind == ViewKind.FirstPerson && c.data.isGrounded && !c.data.isClimbingAnything,
-            StanceWalking,
+            feetMoving,
             sinceWalk
         );
         // The standing body's idle sway stays out of the view (ViewHold); goal keeps the body's own point, so the held
@@ -1303,7 +1308,7 @@ internal sealed class RigDriver : MonoBehaviour
             if (snap || warpPlace)
                 Place(c, yaw, goal);
             else
-                AbsorbOwnTravel(yaw);
+                AbsorbOwnTravel(c, yaw);
         }
         else
         {
@@ -1611,9 +1616,13 @@ internal sealed class RigDriver : MonoBehaviour
     /// the walk, its coast to a stop, the body's shift under the head's turn or look down), under the absorb's cap
     /// (<see cref="RoomAnchorMath.Absorb"/>), so the origin placed right after carries no frame of it (run 9: 0.02-0.04 m
     /// as a coast outlived the walk's settle). An impulse keeps it all in the view; under a steady force only the own
-    /// share along the push is taken.
+    /// share along the push is taken. While the stick walks the body on its feet instead, the stick share
+    /// (<see cref="RoomAnchorMath.StickShare"/>, D§2.3.5) takes the part of the travel less w·dt that carries the body
+    /// into <see cref="StanceDebt"/>, so the walk itself closes the offset with no glide; never through a shove, an
+    /// impulse (<see cref="Locomotion.LocomotionInput.PivotHeldOff"/>), a slide or steep or moving ground
+    /// (<see cref="Locomotion.LocomotionInput.SlideOrGround"/>), whose travel stays in the view.
     /// </summary>
-    private void AbsorbOwnTravel(float yaw)
+    private void AbsorbOwnTravel(Character c, float yaw)
     {
         var travel = anchor - lastAbsorbAnchor - shiftedThisFrame;
         bool had = haveAbsorbAnchor;
@@ -1622,10 +1631,18 @@ internal sealed class RigDriver : MonoBehaviour
         shiftedThisFrame = Vector3.zero;
         if (!had || !headTracked)
             return;
-        var own = Locomotion.LocomotionInput.OwnTravel(
-            new System.Numerics.Vector2(travel.x, travel.z),
-            Time.deltaTime
-        );
+        var level = new System.Numerics.Vector2(travel.x, travel.z);
+        var own = Locomotion.LocomotionInput.OwnTravel(level, Time.deltaTime);
+        bool stick = own == System.Numerics.Vector2.Zero && StickWalks(c);
+        if (stick)
+        {
+            var t = level - Locomotion.LocomotionInput.SteadyW * Time.deltaTime;
+            own =
+                RoomAnchorMath.StickShare(
+                    new System.Numerics.Vector2(StanceDebt.x, StanceDebt.z),
+                    t
+                ) * t;
+        }
         if (own == System.Numerics.Vector2.Zero)
             return;
         var delta = RigMath.RoomDelta(
@@ -1635,14 +1652,14 @@ internal sealed class RigDriver : MonoBehaviour
         );
         var ra0 = rig.RoomAnchor;
         roomAnchor.Anchor = rig.RoomAnchor;
+        bool absorbed = roomAnchor.Absorb(delta, Time.unscaledDeltaTime);
+        if (absorbed && stick)
+            StanceCounters.CountStickAbsorb(own.Length());
         // Under a black fade the view takes it unseen: no jump to report.
-        if (
-            !roomAnchor.Absorb(delta, Time.unscaledDeltaTime)
-            && UI.Common.FadeView.Alpha < FadeCut.BlackLevel
-        )
+        if (!absorbed && UI.Common.FadeView.Alpha < FadeCut.BlackLevel)
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"{Tag} kept out of the room anchor: {delta.Length():0.000} m in {Time.unscaledDeltaTime * 1000f:0} ms, own motion, the view takes it"
+                    $"{Tag} kept out of the room anchor: {delta.Length():0.000} m in {Time.unscaledDeltaTime * 1000f:0} ms, {(stick ? "stick walk" : "own motion")}, the view takes it"
                 )
             );
         rig.RoomAnchor = roomAnchor.Anchor;
@@ -1650,6 +1667,22 @@ internal sealed class RigDriver : MonoBehaviour
         if (LastViewStep.Frame == Time.frameCount)
             LastViewStep.Absorbed =
                 RigMath.RotateYaw(yaw, new System.Numerics.Vector3(d.X, 0f, d.Y)).U() * rig.Scale;
+    }
+
+    /// <summary>The stick walks the body on its feet (D§2.3.5): the stick past 0.1, upright, grounded within 0.25 s, not
+    /// climbing, carried or on a handle (<see cref="Upright"/>), no shove or impulse holding the pivot off, and no slide or
+    /// steep or moving ground. Room-scale
+    /// walking on or off: it is the player's own stick. The stance walk's own input never counts: that travel is own.</summary>
+    private static bool StickWalks(Character c)
+    {
+        var d = c.data;
+        return Locomotion.LocomotionInput.StickMove > 0.1f
+            && !StanceWalking
+            && Upright(c)
+            && (d.isGrounded || d.sinceGrounded < 0.25f)
+            && d.carrier == null
+            && !Locomotion.LocomotionInput.PivotHeldOff
+            && !Locomotion.LocomotionInput.SlideOrGround;
     }
 
     /// <summary>
