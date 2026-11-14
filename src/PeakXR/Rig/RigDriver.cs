@@ -36,9 +36,6 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>Eyes in front of and above the torso (the root while the body is pitched), same rough guess.</summary>
     private static readonly System.Numerics.Vector2 DefaultTorsoEyeOffset = new(0.1f, 0.4f);
 
-    /// <summary>Seconds the view root takes to blend between the mass centre and the torso.</summary>
-    private const float RootBlendSeconds = 0.3f;
-
     /// <summary>The eyes are sampled only while the look is within about 20 degrees of level: the animated head
     /// pitches with the look (Look Y), which would carry the eye renderers down and forward.</summary>
     private const float LevelLookY = 0.35f;
@@ -284,14 +281,14 @@ internal sealed class RigDriver : MonoBehaviour
         pendingTorsoEyes;
     private string pendingEyesLog;
 
-    /// <summary>1: the view rides the mass centre (upright on foot, where the lean runs); 0: the torso, as before the
-    /// lean. On a pitched body (climbing, hanging, gliding, ragdolled) a root at the hip puts the eyes 0.8 (1 - cos
-    /// pitch) off, twice the torso's error, so the root blends over <see cref="RootBlendSeconds"/>, never in a frame.</summary>
-    private float rootBlend = 1f;
+    /// <summary>The view's root (D§2.3.4): the mass centre upright on foot, where the lean runs; the torso on a pitched
+    /// body (climbing, hanging, gliding, ragdolled), where a root at the hip puts the eyes 0.8 (1 - cos pitch) off, twice
+    /// the torso's error. It switches in one frame with the jump latched (<see cref="UpdateRootLatch"/>), so no glide at a
+    /// climb start or top-out.</summary>
+    private RootLatch rootLatch = new();
 
-    /// <summary>The eye offset the view uses now (forward is what a turn swings).</summary>
-    private System.Numerics.Vector2 EyeOffsetNow =>
-        System.Numerics.Vector2.Lerp(torsoEyes.Offset, massEyes.Offset, rootBlend);
+    /// <summary>The eye model the view uses now, e: over the torso or the mass centre, as <see cref="rootLatch"/> says.</summary>
+    private EyeCalibration RootEyes => rootLatch.OnTorso ? torsoEyes : massEyes;
     private Vector3 anchor;
     private readonly ViewMotionLimit chaseLimit = new();
     private Vector3 lastOriginWritten;
@@ -493,8 +490,6 @@ internal sealed class RigDriver : MonoBehaviour
         LandPendingEyes(dt);
         MeasureStandingEye(c, eyeSampled, eyePoint);
         HandleRecenterInput(c, dt);
-        float upright = c != null && Upright(c) ? 1f : 0f;
-        rootBlend = snap ? upright : Mathf.MoveTowards(rootBlend, upright, dt / RootBlendSeconds);
 
         BodyAnchor = null;
         ViewOffset = TurnSkipNow = Vector3.zero;
@@ -546,7 +541,7 @@ internal sealed class RigDriver : MonoBehaviour
     }
 
     /// <summary>Lean trace, view side: where the view root sits against the hip and torso (forward, right in the
-    /// look frame), the root blend, the view offset the lean ignores, the calibrated eyes, and the rig origin.</summary>
+    /// look frame), the root latch and its k, the view offset the lean ignores, the calibrated eyes, and the rig origin.</summary>
     private void TraceLeanView(Character c)
     {
         if (c == null || c.refs.hip == null || !LeanTraceDue(ref nextLeanTrace))
@@ -557,7 +552,7 @@ internal sealed class RigDriver : MonoBehaviour
         var hip = c.refs.hip.Rig.position;
         var torso = c.Center;
         var origin = rig.Origin.position;
-        var eyes = EyeOffsetNow;
+        var eyes = RootEyes.Offset;
         var feet = FeetMid(c) - root;
         // The avatar's eye renderers against the eye model the stance debt uses (run 9: up to 0.12 m apart after turns).
         var seen =
@@ -566,7 +561,7 @@ internal sealed class RigDriver : MonoBehaviour
                 : Vector3.zero;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} blend {rootBlend:0.00} viewOffset f{Vector3.Dot(ViewOffset, f):0.000} r{Vector3.Dot(ViewOffset, r):0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} turn-skip f{Vector3.Dot(TurnSkipNow, f):0.000} r{Vector3.Dot(TurnSkipNow, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} settling {Locomotion.LocomotionInput.TurnSettling} frame {Time.frameCount}"
+                $"{Tag} lean-view t{Time.unscaledTime:0.00} root ({root.x:0.000},{root.z:0.000}) root-hip f{Vector3.Dot(root - hip, f):0.000} r{Vector3.Dot(root - hip, r):0.000} torso-hip f{Vector3.Dot(torso - hip, f):0.000} r{Vector3.Dot(torso - hip, r):0.000} root {(rootLatch.OnTorso ? "torso" : "mass")} k {rootLatch.K:0.000} viewOffset f{Vector3.Dot(ViewOffset, f):0.000} r{Vector3.Dot(ViewOffset, r):0.000} eyes f{eyes.X:0.000} u{eyes.Y:0.000} converged {massEyes.Converged} origin ({origin.x:0.000},{origin.z:0.000}) origin-y {origin.y:0.000} hip-y {hip.y:0.000} debt f{Vector3.Dot(StanceDebt, f):0.000} r{Vector3.Dot(StanceDebt, r):0.000} walking {StanceWalking} body-view f{Vector3.Dot(BodyFromView, f):0.000} r{Vector3.Dot(BodyFromView, r):0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000} renderers-model f{Vector3.Dot(seen, f):0.000} r{Vector3.Dot(seen, r):0.000} turn-skip f{Vector3.Dot(TurnSkipNow, f):0.000} r{Vector3.Dot(TurnSkipNow, r):0.000} view-height {(viewHeight.Holding ? "held" : "free")} {viewHeight.Offset:0.000} ground-y {groundY:0.000} lean-limit {leanLimit:0.000} feet f{Vector3.Dot(feet, f):0.000} r{Vector3.Dot(feet, r):0.000} settling {Locomotion.LocomotionInput.TurnSettling} frame {Time.frameCount}"
             )
         );
     }
@@ -1169,6 +1164,7 @@ internal sealed class RigDriver : MonoBehaviour
             snap = true;
         bool warpPlace = warpRequested && shownKind == ViewKind.FirstPerson;
         cutRequested = warpRequested = false;
+        UpdateRootLatch(c, dt);
         // Read before TryGoal, which snaps a still shot every frame: only a real placement re-places a detached view.
         bool placed = snap;
         if (!TryGoal(c, yaw, out var goal, out float rate, out float maxLag))
@@ -1326,6 +1322,19 @@ internal sealed class RigDriver : MonoBehaviour
                 )
                 .U()
             : Vector3.zero;
+        // k bleeds only while view motion from any cause masks it (the stick, an outside force, a fall); the head's own
+        // motion in the room is not in the artificial step. The move term is the stick alone (LocomotionInput.StickIdle):
+        // movementInput also carries the stance walk, which moves the body under a still view, and the climb pulls,
+        // top-out walk and lunge (PhysicalInteraction), plus WASD or a gamepad, which bleed only at the view-speed rate.
+        // So climbing leaves k held until the next black frame; held k never moves the view.
+        if (firstPerson && dt > 0f)
+            rootLatch.Bleed(
+                dt,
+                Locomotion.LocomotionInput.StickIdle || c.input == null
+                    ? 0f
+                    : c.input.movementInput.magnitude,
+                new Vector2(ArtificialViewStep.x, ArtificialViewStep.z).magnitude / dt
+            );
         lastOriginWritten = written;
         lastOriginYaw = yaw;
         lastOriginScale = rig.Scale;
@@ -1365,6 +1374,60 @@ internal sealed class RigDriver : MonoBehaviour
     private float lastOriginScale = 1f;
 
     /// <summary>
+    /// The root latch (D§2.3.4), first on the follow chain: on the frame the root switches, the goal's level jump goes into
+    /// a rigid shift and its vertical jump into k, so the view does not move; the switch logs both. A first-person
+    /// placement starts a fresh latch, so a body placed down rides the torso at once and one placed standing the mass
+    /// centre, as the old blend snapped there; the placement's own clear (<see cref="OnPlaced"/>) drops k.
+    /// </summary>
+    private void UpdateRootLatch(Character c, float dt)
+    {
+        if (c == null)
+            return;
+        bool firstPerson = shownKind == ViewKind.FirstPerson;
+        // A placement is rare (a recenter, a takeover's fade, a new character); a still shot's per-frame snap is not first person.
+        if (snap && firstPerson)
+            rootLatch = new RootLatch();
+        bool wasTorso = rootLatch.OnTorso;
+        if (
+            !rootLatch.Update(dt, LatchUpright(c), c.data.currentRagdollControll)
+            || snap
+            || !firstPerson
+        )
+            return;
+        var jump = FirstPersonGoal(c, rootLatch.OnTorso) - FirstPersonGoal(c, wasTorso);
+        RigidShift(jump);
+        rootLatch.Latch(-jump.y);
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"{Tag} root latch to the {(rootLatch.OnTorso ? "torso" : "mass centre")}: level {new Vector2(jump.x, jump.z).magnitude:0.000} m shifted, {-jump.y:0.000} m latched, k {rootLatch.K:0.000} m"
+            )
+        );
+    }
+
+    /// <summary><see cref="Upright"/> as the root latch reads it: the glider's airborne term waits out
+    /// <see cref="HoldGate.GroundGrace"/>, so a one-tick ground drop (CharacterMovement.cs:757) never flips the root.
+    /// Ragdoll control is the latch's own (<see cref="RootLatch.SwitchControl"/>, <see cref="RootLatch.ReturnControl"/>).</summary>
+    private static bool LatchUpright(Character c)
+    {
+        var d = c.data;
+        return !d.isClimbingAnything
+            && d.currentClimbHandle == null
+            && !(
+                d.currentItem != null
+                && d.currentItem.gliderHold
+                && !d.isGrounded
+                && d.sinceGrounded >= HoldGate.GroundGrace
+            );
+    }
+
+    /// <summary>The first-person goal on the mass centre or the torso: the root at eye height,
+    /// <c>root + up·(e.Y + k + CrouchLift)</c>. No forward or yaw term (D§2.2): the eyes' forward part is the room
+    /// anchor's (<see cref="Place"/>), so a turn about the head moves no goal and a new eye model moves only the debt.</summary>
+    private Vector3 FirstPersonGoal(Character c, bool onTorso) =>
+        (onTorso ? c.VirtualCenter : ViewRoot(c))
+        + Vector3.up * ((onTorso ? torsoEyes : massEyes).Offset.Y + rootLatch.K + rig.CrouchLift);
+
+    /// <summary>
     /// A zero-debt placement (D§2.2): the room anchor goes where the player's neck lands on the body's neck at the body's
     /// own heading (<see cref="RigMath.ZeroDebtAnchor"/>), so D0 is zero for any headset yaw. The goal has no forward or
     /// yaw term, so the forward part lives here. Measured against <paramref name="goal"/>, the frame H reads, so a warp's
@@ -1395,18 +1458,18 @@ internal sealed class RigDriver : MonoBehaviour
         OnPlaced();
     }
 
-    /// <summary>What every zero-debt placement starts over: the view is on the body with nothing owed, and its jump is
-    /// no travel for the absorb.</summary>
+    /// <summary>What every zero-debt placement starts over: the view is on the body with nothing owed or latched, and its
+    /// jump is no travel for the absorb.</summary>
     private void OnPlaced()
     {
         turnSkip.Reset();
         frameOwn = false;
+        rootLatch.Clear();
         lastAbsorbAnchor = anchor;
         haveAbsorbAnchor = true;
         shiftedThisFrame = Vector3.zero;
     }
 
-    // shortcut: no caller yet, the root latch's level jump and the pivot ledger will call it (Refs #169).
     /// <summary>
     /// A rigid shift (D§2.3.3): the eye anchor, the view hold's held point and the room anchor move by one level world
     /// vector in the same frame, so the view does not move, the follow sees no lag, the hold neither holds nor releases,
@@ -1576,7 +1639,7 @@ internal sealed class RigDriver : MonoBehaviour
             c.refs.rigCreator != null ? c.refs.rigCreator.transform.eulerAngles.y : float.NaN;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"{Tag} turn f{Time.frameCount} eye ({eye.x:0.000},{eye.z:0.000}) rig {rig.Origin.eulerAngles.y:0.0} body {bodyYaw:0.0} torso ({torso.x:0.000},{torso.z:0.000}) offset {EyeOffsetNow.X:0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000}"
+                $"{Tag} turn f{Time.frameCount} eye ({eye.x:0.000},{eye.z:0.000}) rig {rig.Origin.eulerAngles.y:0.0} body {bodyYaw:0.0} torso ({torso.x:0.000},{torso.z:0.000}) offset {RootEyes.Offset.X:0.000} view-hold {viewHoldWhy ?? "on"} {viewHold.Offset:0.000}"
             )
         );
     }
@@ -1688,11 +1751,7 @@ internal sealed class RigDriver : MonoBehaviour
             case ViewKind.FirstPerson:
                 if (c == null)
                     return false;
-                // No forward or yaw term (D§2.2): the root at eye height. The eyes' forward part is the room anchor's
-                // (Place), so a turn about the head moves no goal and a new eye model moves only the debt.
-                goal =
-                    Vector3.Lerp(c.VirtualCenter, ViewRoot(c), rootBlend)
-                    + Vector3.up * (EyeOffsetNow.Y + rig.CrouchLift);
+                goal = FirstPersonGoal(c, rootLatch.OnTorso);
                 return true;
             case ViewKind.FollowFirstPerson:
                 if (target == null)
@@ -1858,17 +1917,13 @@ internal sealed class RigDriver : MonoBehaviour
         };
     }
 
-    /// <summary>The avatar's calibrated eyes at <paramref name="yaw"/>: for the local player over <see cref="ViewRoot"/>,
-    /// blended toward the torso by <see cref="rootBlend"/> (the stance and the placements read it at the body's heading);
-    /// for a watched player over the torso.</summary>
-    private Vector3 BodyEye(Character c, float yaw)
-    {
-        var torso = RigMath.EyeAnchor(c.VirtualCenter.N(), yaw, torsoEyes.Offset).U();
-        if (c != Character.localCharacter || rootBlend <= 0f)
-            return torso;
-        var mass = RigMath.EyeAnchor(ViewRoot(c).N(), yaw, massEyes.Offset).U();
-        return rootBlend >= 1f ? mass : Vector3.Lerp(torso, mass, rootBlend);
-    }
+    /// <summary>The avatar's calibrated eyes at <paramref name="yaw"/>: for the local player over the root
+    /// <see cref="rootLatch"/> picks (the stance and the placements read it at the body's heading); for a watched player
+    /// over the torso.</summary>
+    private Vector3 BodyEye(Character c, float yaw) =>
+        c != Character.localCharacter || rootLatch.OnTorso
+            ? RigMath.EyeAnchor(c.VirtualCenter.N(), yaw, torsoEyes.Offset).U()
+            : RigMath.EyeAnchor(ViewRoot(c).N(), yaw, massEyes.Offset).U();
 
     /// <summary>The heading the body faces, the frame the eyes are measured in (<see cref="UpdateEyeOffset"/>): the local
     /// VR body's own (<see cref="Avatar.AvatarPatches.BodyFacing"/>), else its flat look (Character.cs:1350), or

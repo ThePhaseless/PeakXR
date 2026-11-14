@@ -43,14 +43,14 @@ internal static class StanceJudges
         "vr.308",
         "vr.148-return",
         "vr.310-far-fade",
-    };
-
-    /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
-    internal static readonly HashSet<string> Pending = new(StringComparer.Ordinal)
-    {
+        // M6: the root latch holds the view still across the climb's root switches.
         "I1@vr.54-mantle",
         "I1@vr.46-lunge",
     };
+
+    /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
+    // M6 emptied it.
+    internal static readonly HashSet<string> Pending = new(StringComparer.Ordinal);
 
     /// <summary>Keys that record by design and never assert, so the "not asserting" line leaves them out.</summary>
     internal static readonly HashSet<string> RecordOnlyByDesign = new(StringComparer.Ordinal)

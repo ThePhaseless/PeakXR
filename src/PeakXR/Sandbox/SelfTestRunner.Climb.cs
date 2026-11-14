@@ -4299,7 +4299,7 @@ internal sealed partial class SelfTestRunner
     /// none. Its stance clauses: the outside marker off within 0.1 s of the top-out and the body hold's gate never
     /// "outside" after it (<c>vr.54-topout</c>); with the body standing on the ledge, the scripted head steps 0.3 m on
     /// and that debt past the walk's start walks after its delay, not before and not 3 s later, and no such debt fails
-    /// (<c>vr.54-walk-after-delay</c>); I1 runs across both root switches (whole step, pending until the root latch).
+    /// (<c>vr.54-walk-after-delay</c>); I1 asserts across both root switches (whole step; the root latch holds the view still).
     /// </summary>
     IEnumerator MantleStep()
     {
