@@ -1461,14 +1461,16 @@ internal sealed class RigDriver : MonoBehaviour
     /// A zero-debt placement (D§2.2): the room anchor goes where the player's neck lands on the body's neck at the body's
     /// own heading (<see cref="RigMath.ZeroDebtAnchor"/>), so D0 is zero for any headset yaw. The goal has no forward or
     /// yaw term, so the forward part lives here. Measured against <paramref name="goal"/>, the frame H reads, so a warp's
-    /// re-placement under follow lag owes nothing either.
+    /// re-placement under follow lag owes nothing either. During a stance push or its coast the neck lands where the walk
+    /// will rest (<see cref="Locomotion.LocomotionInput.StanceRestAhead"/>): the absorb takes the rest of the walk, so no
+    /// coast is left over as a fresh debt.
     /// </summary>
     private void Place(Character c, float yaw, Vector3 goal)
     {
         float bodyYaw = BodyHeading(c, yaw);
         var bodyForward = Quaternion.Euler(0f, bodyYaw, 0f) * Vector3.forward;
         var bodyNeck = BodyStance.BodyNeck(
-            BodyEye(c, bodyYaw).N(),
+            (BodyEye(c, bodyYaw) + Locomotion.LocomotionInput.StanceRestAhead).N(),
             bodyForward.N(),
             HeadNeck.Offset,
             rig.Scale
@@ -1489,9 +1491,10 @@ internal sealed class RigDriver : MonoBehaviour
     }
 
     /// <summary>What every zero-debt placement starts over: the view is on the body with nothing owed or latched, and its
-    /// jump is no travel for the absorb.</summary>
+    /// jump is no travel for the absorb. A stance walk under way coasts out as its own travel first.</summary>
     private void OnPlaced()
     {
+        Locomotion.LocomotionInput.StancePlaced();
         ledger.Reset();
         haveLedgerGoal = false;
         rest = Vector3.zero;
@@ -1720,9 +1723,8 @@ internal sealed class RigDriver : MonoBehaviour
             return;
         }
         rest =
-            BodyStance
-                .TurnRest(rest.N(), turn, Locomotion.LocomotionInput.StanceStart * rig.Scale)
-                .U() + newlyRefused;
+            BodyStance.TurnRest(rest.N(), turn, Locomotion.LocomotionInput.StanceStart).U()
+            + newlyRefused;
         if (rested)
             rest = Vector3.ProjectOnPlane(free, Vector3.up);
         rest = BodyStance.KeepRest(rest.N(), free.N()).U();
@@ -1773,7 +1775,7 @@ internal sealed class RigDriver : MonoBehaviour
         var away = new System.Numerics.Vector2(debt.x, debt.z) + r - h;
         var before = YawMath.Rotate(away, -uncounted) - (r - h);
         bool valid = stands && !float.IsNaN(AvatarPatches.BodyFacing.Heading);
-        float start = Locomotion.LocomotionInput.StanceStart * rig.Scale;
+        float start = Locomotion.LocomotionInput.StanceStart;
         Pivot = new PivotInputs
         {
             Valid = valid,

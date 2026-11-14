@@ -20,13 +20,23 @@ public class RoomScaleTests
         TestUtil.Near(1f, input.Y);
     }
 
-    [Fact]
-    public void Absorb_LeavesAJumpToTheView()
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void Absorb_TravelOverTheCap_StaysInTheView(float hz)
     {
-        // A warp or a knock moves the body farther in one frame than a walk can: the view goes with it.
+        // A warp or a knock moves the body farther in one frame than a walk can: the view goes with it, and the anchor
+        // keeps what it had. Travel just under the cap is a walk's and is taken whole.
+        float dt = 1f / hz;
         var f = new RoomAnchorMath();
-        Assert.False(f.Absorb(new Vector2(0f, f.MaxFollowStep + 0.05f), 1f / 90f));
-        Assert.Equal(Vector2.Zero, f.Anchor);
+        float cap = MathF.Max(f.MaxFollowStep, f.MaxFollowSpeed * dt);
+        var walk = new Vector2(cap - 0.001f, 0f);
+        Assert.True(f.Absorb(walk, dt));
+        Assert.Equal(walk, f.Anchor);
+        Assert.False(f.Absorb(new Vector2(0f, cap + 0.001f), dt));
+        Assert.Equal(walk, f.Anchor);
     }
 
     [Fact]

@@ -10,6 +10,15 @@ public static class StanceCounters
     /// <summary>Stance walk pushes started: the walk entered <see cref="StanceWalkPhase.Push"/>.</summary>
     public static int Pushes { get; private set; }
 
+    /// <summary>Stance walks that gave up, by <see cref="StanceBlock"/>: a push with no headway, pushes run out (the
+    /// leftover becomes the rest), and the times the walk started waiting behind a suppression (an outside force, a slide,
+    /// or head tracking loss).</summary>
+    public static int Stalls { get; private set; }
+
+    public static int Exhaustions { get; private set; }
+
+    public static int Suppressions { get; private set; }
+
     /// <summary>Outside forces marked on the local body (the game's whole-body push or a force at a point).</summary>
     public static int OutsideMarks { get; private set; }
 
@@ -58,6 +67,16 @@ public static class StanceCounters
     public static int HoldStepRepeats { get; private set; }
 
     public static void CountPush() => Pushes++;
+
+    public static void CountBlock(StanceBlock reason)
+    {
+        if (reason == StanceBlock.Stalled)
+            Stalls++;
+        else if (reason == StanceBlock.Exhausted)
+            Exhaustions++;
+        else if (reason == StanceBlock.Suppressed)
+            Suppressions++;
+    }
 
     public static void CountPiece(float fixedTime)
     {

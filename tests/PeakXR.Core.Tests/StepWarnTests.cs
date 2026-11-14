@@ -4,8 +4,8 @@ namespace PeakXR.Core.Tests;
 
 public class StepWarnTests
 {
-    /// <summary>The design's band (<c>StanceWalk.Start</c> once the band lands): the debt at which a step comes.</summary>
-    const float Band = 0.15f;
+    /// <summary>The band (<c>StanceWalk.Start</c>): the debt at which a step comes.</summary>
+    static readonly float Band = new StanceWalk().Start;
 
     /// <summary>How far a debt of <paramref name="debt"/> still is from the step, as <c>StanceWalk.ToStep</c> reads it
     /// with no rest.</summary>
@@ -337,5 +337,74 @@ public class StepWarnTests
         var warn = new StepWarn();
         Assert.Empty(Drive(warn, 90f, 2f, _ => (float.NaN, false, false)));
         Assert.Equal(0, warn.On);
+    }
+
+    /// <summary>A walk that pushed from 0.5 m and rested on <paramref name="rest"/> (at 90 Hz).</summary>
+    static StanceWalk RestedOn(Vector2 rest)
+    {
+        const float dt = 1f / 90f;
+        var w = new StanceWalk();
+        w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, dt);
+        w.Update(rest, new Vector2(1.3f, 0f), 0f, canWalk: true, dt);
+        for (float t = 0f; t < w.SettleMax + 2f * dt; t += dt)
+            w.Update(rest, Vector2.Zero, 0f, canWalk: true, dt);
+        Assert.True(w.Rested);
+        return w;
+    }
+
+    /// <summary>Drives a walk and the warning together for <paramref name="seconds"/> on the debt
+    /// <paramref name="debt"/> gives for each time; the warning reads the walk's <see cref="StanceWalk.ToStep"/>.</summary>
+    static List<Tick> DriveWalk(
+        StanceWalk walk,
+        float fps,
+        float seconds,
+        Func<float, Vector2> debt
+    )
+    {
+        var warn = new StepWarn();
+        return Drive(
+            warn,
+            fps,
+            seconds,
+            t =>
+            {
+                walk.Update(debt(t), Vector2.Zero, 0f, canWalk: true, 1f / fps);
+                return (walk.ToStep, false, walk.State == StanceWalkPhase.Push);
+            }
+        );
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void StepWarn_AfterARest_ReadsFromTheRestPoint(float fps)
+    {
+        // A walk rested 0.1 m off: the head held there, or 0.03 m further out, is far from the next step (Start from the
+        // rest point), so nothing ticks, though the debt alone sits in the stretch. Leaning on 0.12 m from the rest
+        // point enters the stretch, and it ticks.
+        var rest = new Vector2(0.1f, 0f);
+        Assert.Empty(DriveWalk(RestedOn(rest), fps, 3f, _ => rest + new Vector2(0.03f, 0f)));
+        var fresh = new StanceWalk();
+        Assert.NotEmpty(DriveWalk(fresh, fps, 1f, _ => new Vector2(0.13f, 0f)));
+        Assert.NotEmpty(DriveWalk(RestedOn(rest), fps, 1f, _ => rest + new Vector2(0f, 0.13f)));
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void StepWarn_AtAnEdge_RampsTowardStartAsOnFlatGround(float fps)
+    {
+        // #167: the band is the only cut-off, at an edge too. The walk takes no ground input, so a head easing toward a
+        // drop reads the same ToStep, and the same ticks, as on flat ground: rising to the step at Start.
+        static Vector2 Lean(float t) => new(0.1001f + 0.0499f * Math.Min(t / 4f, 1f), 0f);
+        var ticks = DriveWalk(new StanceWalk(), fps, 4f, Lean);
+        var flat = Drive(new StepWarn(), fps, 4f, t => (ToStep(Lean(t).X), false, false));
+        Assert.NotEmpty(ticks);
+        Assert.Equal(flat, ticks);
+        Assert.True(ticks[^1].Amplitude > ticks[0].Amplitude, "never rose");
     }
 }

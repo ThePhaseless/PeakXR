@@ -4429,6 +4429,8 @@ internal sealed partial class SelfTestRunner
 
     static readonly float StanceStart = new StanceWalk().Start;
 
+    static readonly float StanceHoldBand = new StanceWalk().HoldBand;
+
     /// <summary>vr.54's walk clause: with the body standing on the ledge after the top-out, the grips open (a hand left
     /// on the lip could hold the body, and a held body owes no debt) and the scripted head steps <see cref="LedgeStep"/>
     /// on over it, a debt past the walk's start. Records when the head set off and came to rest, and waits for the walk
@@ -4468,10 +4470,10 @@ internal sealed partial class SelfTestRunner
         );
         t.HeldAt = Now;
         var debt = Rig.RigDriver.StanceDebt;
-        t.HeldDebt = new Vector2(debt.x, debt.z).magnitude / rig.Scale;
-        // The delay restarts each time the debt moves Start off its held spot, so the last restart can come up to the
-        // time the head took over its last Start before it stopped; a frame more for the clock. Both in tracking metres.
-        t.Slack = LedgeStepSeconds * Mathf.Min(1f, StanceStart / LedgeStep) + 0.1f;
+        t.HeldDebt = new Vector2(debt.x, debt.z).magnitude;
+        // The delay restarts each time the view moves HoldBand off its held spot, so the last restart can come up to the
+        // time the head took over its last HoldBand before it stopped; a frame more for the clock. Both in world metres.
+        t.Slack = LedgeStepSeconds * Mathf.Min(1f, StanceHoldBand / (LedgeStep * rig.Scale)) + 0.1f;
         yield return WaitFor(() => !float.IsNaN(t.WalkAt), StanceDelay + 3f);
         yield return WaitFor(() => StanceQuiet, StanceWaitMax);
     }
@@ -4528,12 +4530,8 @@ internal sealed partial class SelfTestRunner
             if (float.IsNaN(t.MoveAt))
                 continue;
             var debt = Rig.RigDriver.StanceDebt;
-            // StanceDebt is world metres; the walk's Start is tracking metres (LocomotionInput.RoomScale).
-            float scale = VRRig.Instance != null ? VRRig.Instance.Scale : 1f;
-            if (
-                float.IsNaN(t.DebtPast)
-                && new Vector2(debt.x, debt.z).magnitude > StanceStart * scale
-            )
+            // StanceDebt and the walk's Start are both world metres.
+            if (float.IsNaN(t.DebtPast) && new Vector2(debt.x, debt.z).magnitude > StanceStart)
                 t.DebtPast = now;
             if (float.IsNaN(t.WalkAt) && StanceCounters.Pushes > t.Pushes0)
                 t.WalkAt = now;

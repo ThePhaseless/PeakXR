@@ -67,10 +67,36 @@ internal static class StanceJudges
         // M8: the lean bends for the debt less the step back and the rest, clamped and faded while walking, from the
         // step's eye that turns with the heading: no creep after a turn reaches it, and a walker stays upright.
         "vr.45-bend",
-        "I4@vr.45b-head-turn",
-        "I4@vr.300-snap-turn-step",
-        "I4@vr.302-glance-still",
         "I11-torso@vr.396-walk-forward-room",
+        // M9a: the walk tolerates the 0.15 m band and steps for real past it (one push of at least MinInput, two at
+        // most, the leftover the rest), so the body stands upright inside the band and no push starts inside it.
+        "I3",
+        "I4",
+        "I6",
+        "I7",
+        "I12",
+        "vr.45-hold-still",
+        "vr.45-fast-lean",
+        "vr.45-far-lean",
+        "vr.273-no-push",
+        "vr.273-quick-look",
+        "vr.301-at-once",
+        "I11@vr.301-room-step",
+        "I11@vr.396-walk-forward-room",
+        "I9b@vr.307-ledge-lean",
+        "vr.307-control",
+        "vr.310-lean",
+        "vr.312",
+        "vr.45-inside-band",
+        "vr.300-inside-band",
+        "vr.301-inside-band",
+        "vr.302-inside-band",
+        "vr.307-inside-band",
+        "I1@vr.307-ledge-lean",
+        "I1@vr.301-room-step",
+        "I1@vr.312-glance-from-rest",
+        "I1@vr.396-walk-forward-room",
+        "I1@vr.45-lean",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
@@ -82,13 +108,6 @@ internal static class StanceJudges
         "I1@vr.395-walk-forward-stick",
         "I1@vr.317-step-warning",
         "I1@vr.148-ragdoll-getup",
-        // M9a, the walk's band: today's walk pushes from 0.05 m, inside the 0.15 m band, and each push is an artificial
-        // step.
-        "I1@vr.307-ledge-lean",
-        "I1@vr.301-room-step",
-        "I1@vr.312-glance-from-rest",
-        "I1@vr.396-walk-forward-room",
-        "I1@vr.45-lean",
     };
 
     /// <summary>Keys that record by design and never assert, so the "not asserting" line leaves them out.</summary>
@@ -223,6 +242,9 @@ internal static class StanceJudges
     static readonly SortedSet<string> recorded = new(StringComparer.Ordinal);
     static readonly List<string> stepNotes = new();
     static int pushes0;
+    static int stalls0;
+    static int exhausted0;
+    static int suppressed0;
     static int outside0;
     static int contact0;
     static int steady0;
@@ -255,6 +277,9 @@ internal static class StanceJudges
         baselineAsked = false;
         stepNotes.Clear();
         pushes0 = StanceCounters.Pushes;
+        stalls0 = StanceCounters.Stalls;
+        exhausted0 = StanceCounters.Exhaustions;
+        suppressed0 = StanceCounters.Suppressions;
         outside0 = StanceCounters.OutsideMarks;
         contact0 = StanceCounters.ContactMarks;
         steady0 = StanceCounters.SteadyMarks;
@@ -423,7 +448,7 @@ internal static class StanceJudges
             JudgeTally(fails, notes);
         notes.Add(
             F(
-                $"stance: {StanceCounters.Pushes - pushes0} pushes, {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
+                $"stance: {StanceCounters.Pushes - pushes0} pushes ({StanceCounters.Stalls - stalls0} stalled, {StanceCounters.Exhaustions - exhausted0} exhausted, {StanceCounters.Suppressions - suppressed0} suppressed), {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
             )
         );
     }

@@ -56,9 +56,18 @@ internal static class LocomotionInput
     /// closes it; a measured steady force leaves it open, as it does the walk.</summary>
     internal static bool PivotHeldOff => ShoveNow || Share.ImpulseRule(Time.time);
 
-    /// <summary>The walk's band (m, tracking scale; multiply by <c>rig.Scale</c> for world): the pivot carries the debt
-    /// up to it round with the body.</summary>
+    /// <summary>The walk's band (m, world): the pivot carries the debt up to it round with the body, and a rig turn
+    /// turns that much of the rest.</summary>
     internal static float StanceStart => Stance.Start;
+
+    /// <summary>How far (world, level) the body still travels before the stance walk rests: the debt less
+    /// <see cref="StanceWalk.PredictedRest"/> while it pushes or settles, else zero. A placement mid-walk puts the view
+    /// on that rest point (D§2.2).</summary>
+    internal static Vector3 StanceRestAhead { get; private set; }
+
+    /// <summary>rig.camera placed the view on the body (D§2.2): a walk under way coasts out as its own travel, then
+    /// resets (<see cref="StanceWalk.Placed"/>).</summary>
+    internal static void StancePlaced() => Stance.Placed();
 
     /// <summary><c>Time.realtimeSinceStartup</c> the last stance walk started (self-test: vr.45 checks a held lean
     /// is stepped under only after the walk's delay).</summary>
@@ -414,6 +423,7 @@ internal static class LocomotionInput
         Ramp.Reset();
         StickIdle = true;
         lastOwn = false;
+        StanceRestAhead = Vector3.zero;
         OutsideNow = false;
         ShoveNow = false;
         BodyGestures.Reset();
@@ -465,13 +475,14 @@ internal static class LocomotionInput
     private static NVector2 RoomScale(Character c, bool stickIdle, float dt)
     {
         var rig = VRRig.Instance;
-        if (rig == null || rig.Origin == null || !VRInput.HeadTracked)
+        if (rig == null || rig.Origin == null)
         {
             Stance.Reset();
             lastOwn = false;
             Own.Reset();
             RigDriver.StanceWalking = false;
             StanceOwed = false;
+            StanceRestAhead = Vector3.zero;
             OutsideNow = false;
             ShoveNow = false;
             Notice.Update(Time.time, 0f, suppressed: false, 0f, 0f);
@@ -546,45 +557,56 @@ internal static class LocomotionInput
         // spot it was put on (run 9, vr.44b: the walk took the body 2.3 m from the wall it was warped to).
         if (warped)
             RigDriver.RequestPlacement(cut: false);
-        Stance.AtOnce = LocomotionConfig.LeanRadius;
+        // The lean limit is real metres; the walk's distances are world metres, as the debt is.
+        float leanLimit = LocomotionConfig.LeanRadius * rig.Scale;
+        Stance.AtOnce = Stance.AtOnceFor(leanLimit);
         Stance.InputSlew = c.refs.movement.movementTurnSpeed;
-        // World heading, tracking scale (the walk's tuned distances): a snap or smooth turn mid-walk would turn
-        // tracking-space debt against the walk's heading and use up its one walk back.
-        float toTracking = 1f / Mathf.Max(rig.Scale, 0.01f);
-        var worldDebt = RigDriver.StanceDebt * toTracking;
+        // World heading: a snap or smooth turn mid-walk would turn tracking-space debt against the walk's heading and
+        // use up its walk back.
+        var worldDebt = RigDriver.StanceDebt;
         // The walk brakes on the body's speed: it coasts on after the request stops (cf6aa3e: 0.1-0.16 m past the view).
         // Under a steady force its coast and headway read the own share, the speed less w.
-        var levelVelocity = (bodyVelocity - new Vector3(w.X, 0f, w.Y)) * toTracking;
+        var levelVelocity = bodyVelocity - new Vector3(w.X, 0f, w.Y);
         // Where the feet stand against the body: a push that leaves them behind springs back onto them (#52).
-        var feet = (RigDriver.FeetMid(c) - RigDriver.ViewRoot(c)) * toTracking;
+        var feet = RigDriver.FeetMid(c) - RigDriver.ViewRoot(c);
         var phase = Stance.State;
         float phaseFor = Stance.PhaseSeconds;
         float bodyYaw = RigDriver.BodyHeading(c, rig.Origin.eulerAngles.y);
-        bool wasRested = Stance.Rested;
+        var wasReason = Stance.Reason;
         bool wasBlocked = Stance.Blocked;
+        var walkDebt = new NVector2(worldDebt.x, worldDebt.z);
+        // A head that jumps back when tracking returns is no step: the walk waits Delay after it (design 2.3.14).
         var worldRequest = Stance.Update(
-            new NVector2(worldDebt.x, worldDebt.z),
+            walkDebt,
             new NVector2(levelVelocity.x, levelVelocity.z),
             data.worldMovementInput_Lerp.magnitude,
-            canFollow && !suppress,
+            canFollow,
             dt,
             new NVector2(feet.x, feet.z),
-            bodyYaw
+            bodyYaw,
+            suppress,
+            VRInput.HeadTracked
         );
         if (Stance.State == StanceWalkPhase.Push && phase != StanceWalkPhase.Push)
             StanceCounters.CountPush();
+        // Once per walk that gives up, and per suppression that begins: a suppression ending on a blocked walk puts its
+        // reason back without a second count.
+        if (Stance.Blocked && !wasBlocked)
+            StanceCounters.CountBlock(Stance.Reason);
+        else if (Stance.Reason == StanceBlock.Suppressed && wasReason != StanceBlock.Suppressed)
+            StanceCounters.CountBlock(StanceBlock.Suppressed);
         // A walk that rested, or gave up after all its pushes (not a stall against something), leaves its leftover to the
         // rest offset (D§2.3.9).
-        if (
-            (Stance.Rested && !wasRested)
-            || (Stance.Blocked && !wasBlocked && Stance.Pushes >= Stance.MaxPushes)
-        )
+        if (Stance.RestedThisUpdate)
             StanceRests++;
+        var ahead = Stance.Walking ? walkDebt - Stance.PredictedRest : NVector2.Zero;
+        StanceRestAhead = new Vector3(ahead.X, 0f, ahead.Y);
+        float owed = walkDebt.Length();
         if (Stance.State != phase)
             TraceStance(
                 phase,
                 phaseFor,
-                debt.Length(),
+                owed,
                 worldRequest.Length(),
                 new NVector2(worldDebt.x, worldDebt.z),
                 new NVector2(feet.x, feet.z),
@@ -599,16 +621,12 @@ internal static class LocomotionInput
         if (following && !RigDriver.StanceWalking)
             StanceWalkStartedAt = Time.realtimeSinceStartup;
         RigDriver.StanceWalking = following;
+        bool waiting = canFollow && Stance.Reason == StanceBlock.Suppressed;
         StanceOwed =
-            canFollow
-            && !suppress
-            && !Stance.Blocked
-            && !Stance.Rested
-            && debt.Length() > Stance.Start;
+            canFollow && Stance.Reason == StanceBlock.None && !Stance.Rested && owed > Stance.Start;
         // No silent failure: a debt past the band that waited the walk's delay behind a suppression gets one notice.
-        float owed = new NVector2(worldDebt.x, worldDebt.z).Length();
-        if (Notice.Update(now, owed, canFollow && suppress, BodyStance.NoticeBand, Stance.Delay))
-            NoticeSuppressed(c, owed, SuppressedBy(data, shoving));
+        if (Notice.Update(now, owed, waiting, Stance.Start, Stance.Delay))
+            NoticeSuppressed(c, owed, SuppressedBy(data, shoving, suppress));
         // A body that cannot follow (stick walking, airborne, climbing, carried) is moved by something else: a coast
         // kept over that would claim its travel once it can follow again.
         if (!canFollow)
@@ -629,8 +647,8 @@ internal static class LocomotionInput
         var heading = Stance.Heading;
         absorbHeading =
             Stance.Walking || Own.Coasting ? new NVector2(heading.X, heading.Y) : NVector2.Zero;
-        // A walk that cannot get the body within the lean limit (a wall, a ledge, a friend) ends in the recenter.
-        bool stalled = Stance.Blocked && debt.Length() > LocomotionConfig.LeanRadius;
+        // A walk that cannot get the body within the lean limit (a wall, a friend) ends in the recenter.
+        bool stalled = Stance.Blocked && owed > leanLimit;
         if (!canFollow && stickIdle && HeadOffBody > LocomotionConfig.LeanRadius)
             HeadAwayFrames++;
         WarnFar(c, canFollow, stickIdle, stalled);
@@ -638,7 +656,7 @@ internal static class LocomotionInput
         if (Fade.Update(stalled || HeadOffBody > RecenterDistance, dt))
         {
             RigDriver.RequestPlacement(cut: true);
-            Stance.Reset();
+            Stance.Placed();
         }
         if (Fade.Target > 0f)
             VRFade.Set(FadeOwner, Fade.Target);
@@ -675,14 +693,17 @@ internal static class LocomotionInput
         var bodyFeet = YawMath.Rotate(feet, -yaw);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[player.locomotion] stance t{Time.unscaledTime:0.00} {from} {seconds:0.00} s -> {Stance.State}{(Stance.Blocked ? " (blocked)" : Stance.Rested ? " (rested)" : "")}: debt {debt:0.000} m, push {Stance.Pushes} from {Stance.PushFrom:0.000} m, closest {Stance.Closest:0.000} m, request {request:0.00}, push-len {Stance.PushSeconds:0.00} s, headway {Stance.Headway:0.000} m, spring-back {Stance.SpringBack:0.000} m, feet-behind {Stance.FeetBehind:0.000} m, slew {Stance.InputSlew:0.0}/s, along {NVector2.Dot(worldDebt, heading):0.000} across {NVector2.Dot(worldDebt, new NVector2(heading.Y, -heading.X)):0.000} feet f{bodyFeet.Y:0.000} r{bodyFeet.X:0.000} yaw-off {Mathf.DeltaAngle(Stance.SteppedYaw, yaw):0.0} v-along {NVector2.Dot(velocity, heading):0.000} push-off {Mathf.DeltaAngle(yaw, YawMath.Yaw(heading)):0}"
+                $"[player.locomotion] stance t{Time.unscaledTime:0.00} {from} {seconds:0.00} s -> {Stance.State}{(Stance.Blocked ? " (blocked)" : Stance.Rested ? " (rested)" : "")}: debt {debt:0.000} m, push {Stance.Pushes} from {Stance.PushFrom:0.000} m, closest {Stance.Closest:0.000} m, request {request:0.00}, push-len {Stance.PushSeconds:0.00} s, headway {Stance.Headway:0.000} m, spring-back {Stance.SpringBack:0.000} m, feet-behind {Stance.FeetBehind:0.000} m, slew {Stance.InputSlew:0.0}/s, along {NVector2.Dot(worldDebt, heading):0.000} across {NVector2.Dot(worldDebt, new NVector2(heading.Y, -heading.X)):0.000} feet f{bodyFeet.Y:0.000} r{bodyFeet.X:0.000} yaw-off {Mathf.DeltaAngle(Stance.SteppedYaw, yaw):0.0} v-along {NVector2.Dot(velocity, heading):0.000} push-off {Mathf.DeltaAngle(yaw, YawMath.Yaw(heading)):0} reason {Stance.Reason}"
             )
         );
     }
 
-    /// <summary>What keeps the walk waiting, for the suppression notice's log line.</summary>
-    private static string SuppressedBy(CharacterData data, bool shoving)
+    /// <summary>What keeps the walk waiting, for the suppression notice's log line: head tracking loss when nothing
+    /// outside (<paramref name="outside"/>) suppresses it.</summary>
+    private static string SuppressedBy(CharacterData data, bool shoving, bool outside)
     {
+        if (!outside)
+            return "head tracking loss";
         if (shoving)
             return "a shove";
         if (Share.ImpulseRule(Time.time))

@@ -570,12 +570,33 @@ public class StanceWalkTests
     const float Dt = 1f / 90f;
 
     /// <summary>Holds <paramref name="debt"/> for <paramref name="seconds"/>; the last request.</summary>
-    static Vector2 Hold(StanceWalk w, Vector2 debt, float seconds)
+    static Vector2 Hold(StanceWalk w, Vector2 debt, float seconds, float dt = Dt)
     {
         var r = Vector2.Zero;
-        for (float t = 0f; t < seconds; t += Dt)
-            r = w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt);
+        for (float t = 0f; t < seconds; t += dt)
+            r = w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt);
         return r;
+    }
+
+    /// <summary>The frame rates every timed walk case runs at.</summary>
+    static readonly float[] Hz = [25f, 33f, 72f, 90f, 144f];
+
+    public static TheoryData<float> Rates => new(Hz);
+
+    public static TheoryData<float, float> StepTimesAtRates => AtRates(0.3f, 0.35f);
+
+    public static TheoryData<float, float> PastStartAtRates => AtRates(0.2f, 0.3f, 0.5f);
+
+    public static TheoryData<float, float> InsideBandAtRates => AtRates(0.05f, 0.1f, 0.14f);
+
+    /// <summary>Each of <paramref name="values"/> at each of <see cref="Hz"/>.</summary>
+    static TheoryData<float, float> AtRates(params float[] values)
+    {
+        var data = new TheoryData<float, float>();
+        foreach (float v in values)
+        foreach (float hz in Hz)
+            data.Add(v, hz);
+        return data;
     }
 
     [Fact]
@@ -600,13 +621,13 @@ public class StanceWalkTests
     [Fact]
     public void TimeUnderStart_DoesNotCountTowardTheDelay()
     {
-        // Run 11, vr.45: the debt sat at 0.04 m for 4 s, the lean then took it to 0.06 m and the walk started at once,
-        // 0.36 s before the lean's hold began. The delay runs from when the debt is owed.
+        // Run 11, vr.45: the debt sat inside the band for 4 s, the lean then took it just past and the walk started at
+        // once, 0.36 s before the lean's hold began. The delay runs from when the debt is owed.
         var w = new StanceWalk();
-        Hold(w, new Vector2(-0.06f, 0f), 0.1f);
-        Hold(w, new Vector2(0.04f, 0f), 4f);
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.06f, 0f), w.Delay - 0.1f));
-        Assert.NotEqual(Vector2.Zero, Hold(w, new Vector2(0.06f, 0f), 0.2f));
+        Hold(w, new Vector2(-0.17f, 0f), 0.1f);
+        Hold(w, new Vector2(0.14f, 0f), 4f);
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.17f, 0f), w.Delay - 0.1f));
+        Assert.NotEqual(Vector2.Zero, Hold(w, new Vector2(0.17f, 0f), 0.2f));
     }
 
     [Fact]
@@ -640,7 +661,7 @@ public class StanceWalkTests
     }
 
     [Fact]
-    public void FarDebt_WalksAtOnce()
+    public void ADebtPastAtOnce_WalksAtOnce()
     {
         var w = new StanceWalk();
         var far = w.Update(new Vector2(0f, w.AtOnce + 0.5f), Vector2.Zero, 0f, canWalk: true, Dt);
@@ -660,7 +681,7 @@ public class StanceWalkTests
     {
         // Run 9: a 0.05 m debt asked for 0.1 of the stick, which never moved the standing body, and stalled.
         var w = new StanceWalk();
-        var r = Hold(w, new Vector2(0.06f, 0f), w.Delay + 0.1f);
+        var r = Hold(w, new Vector2(w.Start + 0.01f, 0f), w.Delay + 0.1f);
         Assert.True(r.Length() >= w.MinInput - 1e-4f, $"{r.Length():0.00}");
     }
 
@@ -670,7 +691,7 @@ public class StanceWalkTests
         // The standing body does not move for input under the gait's 0.125 snap (CharacterAnimations.cs:189-196): its
         // feet hold it (run 9, 0.08-0.11 of the stick for 1.6 s, no headway).
         var w = new StanceWalk();
-        var debt = new Vector2(0.08f, 0f);
+        var debt = new Vector2(0.2f, 0f);
         var v = Vector2.Zero;
         for (float t = 0f; t < 4f; t += Dt)
         {
@@ -743,30 +764,38 @@ public class StanceWalkTests
         // The request runs down as the game's input does, then stays at nothing.
         Assert.Equal(Vector2.Zero, Hold(w, stuck, 1f / w.InputSlew + Dt));
         Assert.False(w.Walking);
-        // The head moved on: try again.
+        // Moving inside the band from where it gave up is still the same debt.
+        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.5f, w.Start - 0.01f), 1f));
+        // The head moved on past Start: try again.
         Assert.NotEqual(
             Vector2.Zero,
-            w.Update(new Vector2(0.5f, 0.1f), Vector2.Zero, 0f, canWalk: true, Dt)
+            w.Update(new Vector2(0.5f, w.Start + 0.01f), Vector2.Zero, 0f, canWalk: true, Dt)
         );
         Assert.False(w.Blocked);
     }
 
-    [Fact]
-    public void WalkedBody_EndsUnderTheView()
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(33f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void WalkedBody_EndsUnderTheView(float hz)
     {
         // A body that walks after its request like the game's driven ragdoll (speed eases toward input x 1.1 m/s
         // with a 0.12 s time constant: movementForce 10 under drag 0.85 a 50 Hz step), its travel paid off the debt.
+        float dt = 1f / hz;
         foreach (var start in new[] { new Vector2(0.19f, -0.19f), new Vector2(0f, -0.6f) })
         {
             var w = new StanceWalk();
             var debt = start;
             var v = Vector2.Zero;
             float maxAfter = 0f;
-            for (float t = 0f; t < 5f; t += Dt)
+            for (float t = 0f; t < 5f; t += dt)
             {
-                var request = w.Update(debt, v, 0f, canWalk: true, Dt);
-                v += (request * 1.1f - v) * (1f - MathF.Exp(-Dt / 0.12f));
-                debt -= v * Dt;
+                var request = w.Update(debt, v, 0f, canWalk: true, dt);
+                v += (request * 1.1f - v) * (1f - MathF.Exp(-dt / 0.12f));
+                debt -= v * dt;
                 if (t > 4f)
                     maxAfter = MathF.Max(maxAfter, debt.Length());
             }
@@ -780,13 +809,17 @@ public class StanceWalkTests
     /// Walks <paramref name="d0"/> m off with a game-like body: 2 m/s top speed, 0.12 s time constant, the request
     /// reaching it one update late and eased toward at <paramref name="slew"/> a second (Character.cs:1341,
     /// worldMovementInput_Lerp), <paramref name="hz"/> updates a second. Returns the most it went past the view, the
-    /// walks, what is left, and whether it gave up.
+    /// walks, what is left, whether it gave up or still walks, the pushes, and the least input it asked for.
     /// </summary>
-    static (float Past, int Walks, float Left, bool Blocked, bool Walking) WalkBody(
-        float d0,
-        float hz,
-        float slew
-    )
+    static (
+        float Past,
+        int Walks,
+        float Left,
+        bool Blocked,
+        bool Walking,
+        int Pushes,
+        float Least
+    ) WalkBody(float d0, float hz, float slew)
     {
         float dt = 1f / hz;
         var w = new StanceWalk { InputSlew = slew };
@@ -795,6 +828,7 @@ public class StanceWalkTests
         var late = Vector2.Zero;
         var eased = Vector2.Zero;
         float past = 0f;
+        float least = float.PositiveInfinity;
         int walks = 0;
         bool was = false;
         for (float t = 0f; t < 6f; t += dt)
@@ -803,6 +837,8 @@ public class StanceWalkTests
             if (w.Walking && !was)
                 walks++;
             was = w.Walking;
+            if (request != Vector2.Zero)
+                least = MathF.Min(least, request.Length());
             for (int i = 0; i < 10; i++)
             {
                 float h = dt / 10f;
@@ -815,20 +851,25 @@ public class StanceWalkTests
             late = request;
             past = MathF.Max(past, -debt.Y);
         }
-        return (past, walks, debt.Length(), w.Blocked, w.Walking);
+        return (past, walks, debt.Length(), w.Blocked, w.Walking, w.Pushes, least);
     }
 
-    [Fact]
-    public void FastBody_WalksOnce_AndStopsUnderTheView()
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(33f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void FastBody_WalksOnce_AndStopsUnderTheView(float hz)
     {
         // cf6aa3e vr.45: the walked body reached about 2 m/s and coasted 0.1-0.16 m past the view after the request
-        // stopped, and each overshoot walked again after the delay. Input that reaches the body unslowed, 33 updates
-        // a second (the rig's frame rate then). A push holds MinPush for the gait, so a small debt may end up to Start
-        // past the view, which a settled walk leaves to the lean.
+        // stopped, and each overshoot walked again after the delay. Input that reaches the body unslowed. A push holds
+        // MinPush for the gait at MinInput or more, so a debt just past the band may end inside it past the view, which
+        // a settled walk leaves to the rest.
         var w = new StanceWalk();
-        foreach (float d0 in new[] { 0.08f, 0.3f, 0.6f })
+        foreach (float d0 in new[] { 0.2f, 0.3f, 0.6f })
         {
-            var (past, walks, left, _, walking) = WalkBody(d0, 33f, float.PositiveInfinity);
+            var (past, walks, left, _, walking, _, _) = WalkBody(d0, hz, float.PositiveInfinity);
             Assert.False(walking, $"{d0}: still walking");
             Assert.True(past <= w.Start, $"{d0}: coasted {past:0.000} m past the view");
             Assert.Equal(1, walks);
@@ -836,19 +877,22 @@ public class StanceWalkTests
         }
     }
 
-    [Fact]
-    public void EasedInput_WalksOnce_AndStopsUnderTheView()
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(33f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void EasedInput_WalksOnce_AndStopsUnderTheView(float hz)
     {
         // The game eases its move input toward the stick at movementTurnSpeed (CharacterMovement.cs:50, Character.cs:
-        // 1336-1341): 2 a second by its declared default, 20 live (run 13), which the driver passes on. At 2 a full walk
-        // pushes on for 0.5 s after the request ends: a 0.15 s coast left 0.16 m past the view for a 0.6 m debt. It
-        // stays inside the start distance, which a settled walk leaves to the lean (a push holds MinPush for the gait).
+        // 1336-1341): 20 a second live (run 13), which the driver passes on. A walk stays inside the band past the view,
+        // which a settled walk leaves to the rest (a push holds MinPush for the gait).
         var w = new StanceWalk();
-        foreach (float slew in new[] { 2f, 20f })
-        foreach (float hz in new[] { 33f, 72f, 90f })
-        foreach (float d0 in new[] { 0.08f, 0.3f, 0.6f, 1f })
+        const float slew = 20f;
+        foreach (float d0 in new[] { 0.2f, 0.3f, 0.6f, 1f })
         {
-            var (past, walks, left, blocked, walking) = WalkBody(d0, hz, slew);
+            var (past, walks, left, blocked, walking, _, _) = WalkBody(d0, hz, slew);
             string at = $"{slew}/s, {hz} Hz, {d0}";
             Assert.False(walking, $"{at}: still walking");
             Assert.True(past <= w.Start, $"{at}: coasted {past:0.000} m past the view");
@@ -954,7 +998,7 @@ public class StanceWalkTests
             was = w.State;
         }
         Assert.False(w.Walking);
-        Assert.True(pushes <= w.MaxPushes, $"{pushes} pushes");
+        Assert.True(pushes <= 2, $"{pushes} pushes");
     }
 
     /// <summary>
@@ -1028,21 +1072,25 @@ public class StanceWalkTests
         return (walks, (head - p).Length(), w.Blocked, most, w.Pushes, w.Walking);
     }
 
-    [Fact]
-    public void BodyOnPlantedFeet_IsWalkedUnderTheView_InOneWalkOfSteadyPushes()
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(33f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void BodyOnPlantedFeet_IsWalkedUnderTheView_InOneWalkOfSteadyPushes(float hz)
     {
         // Run 10: the request ended after a frame or two and then flipped on and off every frame, the gait never
         // stepped, and the body sprang back; the walk had ended, so the next one waited another delay (vr.45b +180:
         // 0.259 m still owed at the settle's end).
         // Run 11: a walk's first push from a 0.15-0.38 m debt kept 0.04-0.45 m, but sprang back about 0.1 m, and the
         // pushes after it on the 0.07-0.2 m left mostly sprang back whole. One eased push: legs and body stop
-        // together, and what it leaves stays under Again for the lean.
+        // together, and what it leaves stays inside the band for the rest.
         var w = new StanceWalk();
-        foreach (float hz in new[] { 33f, 72f })
-        foreach (float d0 in new[] { 0.06f, 0.08f, 0.12f, 0.26f, 0.6f })
+        foreach (float d0 in new[] { 0.2f, 0.26f, 0.6f })
         {
             var (walks, left, blocked, ons, pushes, walking) = WalkPlanted(d0, hz);
-            Assert.True(left <= w.Again, $"{hz} Hz, {d0}: left {left:0.000} m");
+            Assert.True(left <= w.Start, $"{hz} Hz, {d0}: left {left:0.000} m");
             Assert.Equal(1, walks);
             Assert.Equal(1, pushes);
             Assert.False(blocked, $"{hz} Hz, {d0}: gave up");
@@ -1055,22 +1103,20 @@ public class StanceWalkTests
     }
 
     [Theory]
-    [InlineData(0.3f)]
-    [InlineData(0.35f)]
-    public void SlowerGait_StillWalksUnderTheView_OrGivesUpQuietly(float stepTime)
+    [MemberData(nameof(StepTimesAtRates))]
+    public void SlowerGait_StillWalksUnderTheView_OrGivesUpQuietly(float stepTime, float hz)
     {
         // The feet's step time is a guess (WalkPlanted). A gait slower than MinPush springs every push back; the walk
         // must then end, not twitch on for peers, and never stop in the middle of a walk.
         var w = new StanceWalk();
-        foreach (float hz in new[] { 72f, 90f })
-        foreach (float d0 in new[] { 0.06f, 0.12f, 0.26f, 0.6f })
+        foreach (float d0 in new[] { 0.2f, 0.26f, 0.6f })
         {
             var (_, left, blocked, ons, pushes, walking) = WalkPlanted(d0, hz, stepTime);
             Assert.False(walking, $"{stepTime} s, {hz} Hz, {d0}: still walking");
             Assert.True(ons <= 2, $"{stepTime} s, {hz} Hz, {d0}: {ons} pushes in a second");
-            Assert.True(pushes <= w.MaxPushes, $"{stepTime} s, {hz} Hz, {d0}: {pushes} pushes");
+            Assert.True(pushes <= 2, $"{stepTime} s, {hz} Hz, {d0}: {pushes} pushes");
             Assert.True(
-                blocked || left <= w.Again,
+                blocked || left <= w.Start,
                 $"{stepTime} s, {hz} Hz, {d0}: left {left:0.000} m"
             );
         }
@@ -1094,22 +1140,22 @@ public class StanceWalkTests
     public void CoastingBody_EndsTheRequestEarly_AndTheWalkOnceStill()
     {
         var w = new StanceWalk();
-        // 0.15 m to go at 2 m/s: the coast alone carries it more than Start past.
+        // 0.15 m to go at 2 m/s: the coast alone carries it more than HoldBand past.
         w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
         Assert.Equal(
             Vector2.Zero,
             w.Update(new Vector2(0.15f, 0f), new Vector2(2f, 0f), 0f, canWalk: true, Dt)
         );
-        // Stopped short, past Again: once still, the same walk pushes again, with no new delay.
+        // Stopped short, past the band: once still, the same walk pushes again, with no new delay.
         Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.17f, 0f), w.StillSeconds - 2f * Dt));
         Assert.NotEqual(Vector2.Zero, Hold(w, new Vector2(0.17f, 0f), 3f * Dt));
         Assert.Equal(2, w.Pushes);
     }
 
     [Fact]
-    public void ALeftoverUnderAgain_IsLeftToTheLean_UntilTheDebtMoves()
+    public void ALeftoverInsideTheBand_IsTheRest_UntilTheDebtMoves()
     {
-        // Run 11: follow-up pushes on 0.07-0.2 m mostly sprang back whole. What a settled walk leaves under Again stays
+        // Run 11: follow-up pushes on 0.07-0.2 m mostly sprang back whole. What a settled walk leaves inside the band stays
         // with the lean, and a body creeping back over its feet afterwards starts no new walk.
         var w = new StanceWalk();
         w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
@@ -1150,9 +1196,10 @@ public class StanceWalkTests
         Hold(w, new Vector2(0.13f, 0f), w.SettleMax + Dt);
         Assert.True(w.Rested);
         Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.13f, 0f), 1f));
-        // 0.075 m is Start from the rested spot, and less from the held one.
-        Assert.Equal(Vector2.Zero, Hold(w, new Vector2(0.075f, 0f), w.Delay - 0.1f));
-        Assert.NotEqual(Vector2.Zero, Hold(w, new Vector2(0.075f, 0f), 0.2f));
+        // Past Start from the rested spot: a new debt, which waits its own delay.
+        var moved = new Vector2(0.13f, w.Start + 0.01f);
+        Assert.Equal(Vector2.Zero, Hold(w, moved, w.Delay - 0.1f));
+        Assert.NotEqual(Vector2.Zero, Hold(w, moved, 0.2f));
     }
 
     /// <summary>Seconds to the first request on a debt from 0.15 m growing at <paramref name="rate"/> (m/s) with the body
@@ -1374,23 +1421,29 @@ public class StanceWalkTests
     /// <summary>The walk's push ends (the body walks along +x at 0.5 m/s, paying the debt), then the body springs
     /// <paramref name="back"/> of its travel back over 0.3 s while the view moves <paramref name="viewMoves"/> m along
     /// +x, then stands still until the settle is judged.</summary>
-    static void PushAndSettle(StanceWalk w, ref Vector2 debt, float back, float viewMoves)
+    static void PushAndSettle(
+        StanceWalk w,
+        ref Vector2 debt,
+        float back,
+        float viewMoves,
+        float dt = Dt
+    )
     {
         float travel = 0f;
         for (int i = 0; i < 500 && w.State == StanceWalkPhase.Push; i++)
         {
-            w.Update(debt, new Vector2(0.5f, 0f), 0f, canWalk: true, Dt);
-            debt.X -= 0.5f * Dt;
-            travel += 0.5f * Dt;
+            w.Update(debt, new Vector2(0.5f, 0f), 0f, canWalk: true, dt);
+            debt.X -= 0.5f * dt;
+            travel += 0.5f * dt;
         }
-        int n = (int)(0.3f / Dt);
+        int n = (int)(0.3f / dt);
         for (int i = 0; i < n && w.State == StanceWalkPhase.Settle; i++)
         {
-            w.Update(debt, new Vector2(-back * travel / 0.3f, 0f), 0f, canWalk: true, Dt);
+            w.Update(debt, new Vector2(-back * travel / 0.3f, 0f), 0f, canWalk: true, dt);
             debt.X += (back * travel + viewMoves) / n;
         }
         for (int i = 0; i < 500 && w.State == StanceWalkPhase.Settle; i++)
-            w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt);
+            w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt);
     }
 
     /// <summary>Holds the debt with the feet still under the body, then pushes the body along +x at 0.5 m/s, its
@@ -1472,7 +1525,7 @@ public class StanceWalkTests
     [InlineData(0.012f)]
     public void AFollowUp_AfterASettleThatKeptItsPlace_HasNoFeetLead(float springBack)
     {
-        // T8-1 vr.45: five pushes over 9 s, swinging about +-0.17 m, each settle just over Again with 0.000-0.008 m of
+        // T8-1 vr.45: five pushes over 9 s, swinging about +-0.17 m, each settle just past the walk's old 0.15 m with 0.000-0.008 m of
         // spring-back and feet-behind 0.21-0.29 m. Those feet pulled nothing back, so walking on for them overshot again.
         float end = FollowUpEnd(springBack);
         Assert.True(end < 0f, $"ended {end:0.000} m past the view, want short of it by the coast");
@@ -1506,7 +1559,7 @@ public class StanceWalkTests
     [Fact]
     public void HeadThatMovesOn_DuringASettle_EndsTheWalk_AndWaitsAFreshDelay()
     {
-        // A settle cannot tell a spring-back from the head moving: once the view has moved more than Start since the
+        // A settle cannot tell a spring-back from the head moving: once the view has moved more than HoldBand since the
         // push ended, the head is doing something new, and the walk waits for it to hold still again.
         var w = new StanceWalk();
         var debt = new Vector2(0.3f, 0f);
@@ -1517,10 +1570,10 @@ public class StanceWalkTests
             debt.X -= 0.5f * Dt;
         }
         Assert.Equal(StanceWalkPhase.Settle, w.State);
-        // The head steps 0.1 m aside, the body still.
+        // The head steps 0.2 m aside, the body still.
         for (float t = 0f; t < 0.2f; t += Dt)
         {
-            debt.Y += 0.1f * Dt / 0.2f;
+            debt.Y += 0.2f * Dt / 0.2f;
             w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt);
         }
         Assert.False(w.Walking);
@@ -1545,10 +1598,10 @@ public class StanceWalkTests
     [Fact]
     public void Push_LandingJustPastTheView_HoldsForTheGait()
     {
-        // 0.06 m to go at 0.8 m/s: the coast lands 0.037 m past, inside Start. Ending there gave small debts a push too
-        // short to step (0.25 s), so the body slid over planted feet and sprang back, a leg twitch for peers.
+        // 0.06 m to go at 0.8 m/s: the coast lands 0.037 m past, inside HoldBand. Ending there gave small debts a push
+        // too short to step, so the body slid over planted feet and sprang back, a leg twitch for peers.
         var w = new StanceWalk();
-        Hold(w, new Vector2(0.1f, 0f), w.Delay + 3f * Dt);
+        Hold(w, new Vector2(0.2f, 0f), w.Delay + 3f * Dt);
         Assert.NotEqual(
             Vector2.Zero,
             w.Update(new Vector2(0.06f, 0f), new Vector2(0.8f, 0f), 0f, canWalk: true, Dt)
@@ -1560,14 +1613,14 @@ public class StanceWalkTests
     public void Pushes_AreCappedPerWalk()
     {
         // Each push makes headway (the body walks and stays), but the head keeps moving away by as much, short of
-        // Start each time: the walk stops after MaxPushes instead of shuffling on.
+        // HoldBand each time: the walk stops after MaxPushes instead of shuffling on.
         var w = new StanceWalk();
         var debt = new Vector2(0.3f, 0f);
         Hold(w, debt, w.Delay + 3f * Dt);
         for (int i = 0; i < 20 && w.Walking; i++)
             PushAndSettle(w, ref debt, back: 0f, viewMoves: 0.045f);
         Assert.False(w.Walking);
-        Assert.True(w.Pushes <= w.MaxPushes, $"{w.Pushes} pushes");
+        Assert.True(w.Pushes <= 2, $"{w.Pushes} pushes");
     }
 
     [Fact]
@@ -1585,6 +1638,7 @@ public class StanceWalkTests
     /// <summary>A walk that has just pushed, settling on <paramref name="debt"/>.</summary>
     static StanceWalk Settling(Vector2 debt)
     {
+        // At the fixed rate: at 25 Hz the 1.3 m/s frame alone moves the view past HoldBand, a new debt, not a settle.
         var w = new StanceWalk();
         w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
         w.Update(debt, new Vector2(1.3f, 0f), 0f, canWalk: true, Dt);
@@ -1616,7 +1670,7 @@ public class StanceWalkTests
     {
         var debt = new Vector2(0.1f, 0f);
         var w = Settling(debt);
-        w.Again = 0.2f;
+        w.Start = 0.2f;
         Coast(w, ref debt, 2f * w.StillSpeed, w.SettleMax + 1f + 2f * Dt);
         Assert.True(w.Rested);
     }
@@ -1640,9 +1694,332 @@ public class StanceWalkTests
         Coast(w, ref debt, -0.06f, 1.2f);
         Coast(w, ref debt, -0.153f, 0.8f);
         Assert.False(w.Rested);
-        Assert.True(debt.X > w.Again);
+        Assert.True(debt.X > w.Start);
         Coast(w, ref debt, 0f, w.StillSeconds + 2f * Dt);
         Assert.Equal(StanceWalkPhase.Push, w.State);
+    }
+
+    // ---------------------------------------------------------------- the band (M9)
+
+    [Theory]
+    [MemberData(nameof(InsideBandAtRates))]
+    public void ADebtInsideTheBand_NeverMovesTheBody(float debt, float hz)
+    {
+        float dt = 1f / hz;
+        // The user's decision (2026-11-13): standing still, an offset inside the band is tolerated. Nothing walks it.
+        foreach (
+            var dir in new[]
+            {
+                new Vector2(0f, 1f),
+                new Vector2(-1f, 0f),
+                Vector2.Normalize(Vector2.One),
+            }
+        )
+        {
+            var w = new StanceWalk();
+            for (float t = 0f; t < 10f; t += dt)
+                Assert.Equal(
+                    Vector2.Zero,
+                    w.Update(dir * debt, Vector2.Zero, 0f, canWalk: true, dt)
+                );
+            Assert.False(w.Walking);
+            Assert.Equal(0, w.Pushes);
+            Assert.Equal(StanceBlock.None, w.Reason);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(PastStartAtRates))]
+    public void AHeldDebtPastStart_WalksInOnePush_NeverUnderMinInput(float d0, float hz)
+    {
+        // Past the band the displacement is a real step: one push of at least MinInput, so a copy's stride (full speed
+        // for any input) does not outrun its hip.
+        var w = new StanceWalk();
+        var run = WalkBody(d0, hz, 20f);
+        string at = $"{d0} m, {hz} Hz";
+        Assert.Equal(1, run.Walks);
+        Assert.Equal(1, run.Pushes);
+        Assert.True(run.Least >= w.MinInput - 1e-4f, $"{at}: asked {run.Least:0.00}");
+        Assert.True(run.Left <= w.Start, $"{at}: left {run.Left:0.000} m");
+        Assert.False(run.Walking, $"{at}: still walking");
+        Assert.False(run.Blocked, $"{at}: gave up");
+    }
+
+    [Theory]
+    [InlineData(0.75f)]
+    [InlineData(1f)]
+    [InlineData(1.25f)]
+    public void AtOnce_IsNeverInsideStartPlusHoldBand(float scale)
+    {
+        // Locomotion.LeanLimit may be set to its floor, 0.15: an AtOnce that low would walk a debt hovering in the
+        // band's noise at once.
+        var w = new StanceWalk();
+        w.AtOnce = w.AtOnceFor(0.15f * scale);
+        Assert.True(w.AtOnce >= w.Start + w.HoldBand - 1e-6f, $"AtOnce {w.AtOnce:0.000}");
+        Assert.Equal(
+            Vector2.Zero,
+            Hold(w, new Vector2(w.Start + w.HoldBand * 0.8f, 0f), w.Delay - 0.1f)
+        );
+        Assert.False(w.Walking);
+        // Past it, at once.
+        Assert.NotEqual(
+            Vector2.Zero,
+            w.Update(new Vector2(w.AtOnce + 0.01f, 0f), Vector2.Zero, 0f, canWalk: true, Dt)
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ARestedLeftover_StaysInTheBand_AndReArmsOnlyPastStart(float hz)
+    {
+        float dt = 1f / hz;
+        // A walk rests 0.1 m off; the head sways 0.04 m out and back over a second: no push. A debt past the band but
+        // under Start from the rest point is still the rest's; only past Start from it does the walk re-arm.
+        var rest = new Vector2(0.1f, 0f);
+        var w = Settling(rest);
+        Hold(w, rest, w.SettleMax + dt, dt);
+        Assert.True(w.Rested);
+        for (float t = 0f; t < 3f; t += dt)
+        {
+            float k = 0.04f * MathF.Sin(MathF.PI * 2f * t);
+            Assert.Equal(
+                Vector2.Zero,
+                w.Update(rest + new Vector2(k, k), Vector2.Zero, 0f, canWalk: true, dt)
+            );
+        }
+        var near = rest + new Vector2(0f, w.Start - 0.01f);
+        Assert.True(near.Length() > w.Start);
+        Assert.Equal(Vector2.Zero, Hold(w, near, w.Delay + 1f, dt));
+        Assert.True(w.Rested);
+        var past = rest + new Vector2(0f, w.Start + 0.02f);
+        Assert.Equal(Vector2.Zero, Hold(w, past, w.Delay - 0.1f, dt));
+        Assert.NotEqual(Vector2.Zero, Hold(w, past, 0.2f, dt));
+        Assert.False(w.Rested);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ABodyThatSpringsBackWhole_GetsTwoPushes_ThenIsExhausted(float hz)
+    {
+        float dt = 1f / hz;
+        // Each push walks the body, which springs all the way back: two tries, then the walk sets the rest and the body
+        // stands upright instead of shuffling for peers.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        Hold(w, debt, w.Delay + 3f * dt, dt);
+        PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, dt);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.False(w.RestedThisUpdate);
+        PushAndSettle(w, ref debt, back: 1f, viewMoves: 0f, dt);
+        Assert.Equal(2, w.Pushes);
+        Assert.True(w.Blocked);
+        Assert.Equal(StanceBlock.Exhausted, w.Reason);
+        Assert.True(w.RestedThisUpdate);
+        Assert.Equal(Vector2.Zero, Hold(w, debt, 5f, dt));
+        Assert.False(w.RestedThisUpdate);
+        Assert.Equal(2, w.Pushes);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ABodyThatMakesNoHeadway_Stalls(float hz)
+    {
+        float dt = 1f / hz;
+        // A wall or a friend: the push makes no progress for StallSeconds and the walk gives up without setting a rest,
+        // so the lean bends toward the head.
+        var w = new StanceWalk();
+        var stuck = new Vector2(0.5f, 0f);
+        bool rested = false;
+        for (float t = 0f; t < w.StallSeconds + 0.1f; t += dt)
+        {
+            w.Update(stuck, Vector2.Zero, 0f, canWalk: true, dt);
+            rested |= w.RestedThisUpdate;
+        }
+        Assert.True(w.Blocked);
+        Assert.Equal(StanceBlock.Stalled, w.Reason);
+        Assert.False(rested);
+        Assert.Equal(1, w.Pushes);
+    }
+
+    [Fact]
+    public void PastTheBand_TheWalkIsNeverAskedAboutTheGround()
+    {
+        // #167: past the band the body follows the head, at an edge too. The pivot's ledge guard answers "no ground"
+        // here, and the walk has no ground input to refuse with: a delayed and an at-once walk both push.
+        var missing = LedgeGuard.CanStand(
+            Vector3.Zero,
+            Vector3.UnitY,
+            new Vector2(0.3f, 0f),
+            default,
+            50f,
+            out _
+        );
+        Assert.False(missing);
+        var delayed = new StanceWalk();
+        Assert.NotEqual(
+            Vector2.Zero,
+            Hold(delayed, new Vector2(0.25f, 0f), delayed.Delay + 3f * Dt)
+        );
+        var atOnce = new StanceWalk();
+        Assert.NotEqual(
+            Vector2.Zero,
+            atOnce.Update(new Vector2(atOnce.AtOnce + 0.1f, 0f), Vector2.Zero, 0f, true, Dt)
+        );
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void TrackingLost_StartsNoPush_ForDelayAfterItReturns(float hz)
+    {
+        // A head that jumps 0.3 m when tracking comes back is not a step: no push while it is lost or for Delay after,
+        // then one push if the debt still holds.
+        float dt = 1f / hz;
+        var w = new StanceWalk();
+        var small = new Vector2(0.05f, 0f);
+        for (float t = 0f; t < 1f; t += dt)
+            w.Update(small, Vector2.Zero, 0f, true, dt);
+        for (float t = 0f; t < 2f; t += dt)
+        {
+            Assert.Equal(Vector2.Zero, w.Update(small, Vector2.Zero, 0f, true, dt, tracked: false));
+            Assert.Equal(StanceBlock.Suppressed, w.Reason);
+        }
+        var jumped = new Vector2(0.35f, 0f);
+        float back = 0f;
+        for (; back < w.Delay - dt; back += dt)
+        {
+            Assert.Equal(Vector2.Zero, w.Update(jumped, Vector2.Zero, 0f, true, dt));
+            Assert.Equal(StanceBlock.Suppressed, w.Reason);
+        }
+        // The debt held through the wait: it walks as the wait ends, not a second Delay later.
+        int pushes = 0;
+        float firstAt = float.NaN;
+        var was = w.State;
+        for (; back < 2f * w.Delay + 0.3f; back += dt)
+        {
+            w.Update(jumped, Vector2.Zero, 0f, true, dt);
+            if (w.State == StanceWalkPhase.Push && was != StanceWalkPhase.Push)
+            {
+                pushes++;
+                if (float.IsNaN(firstAt))
+                    firstAt = back;
+            }
+            was = w.State;
+        }
+        Assert.Equal(1, pushes);
+        Assert.InRange(firstAt, w.Delay - 2f * dt, w.Delay + 2f * dt);
+    }
+
+    [Fact]
+    public void TrackingLost_MidPush_CoastsOut()
+    {
+        var w = new StanceWalk();
+        w.Update(new Vector2(w.AtOnce + 0.2f, 0f), Vector2.Zero, 0f, true, Dt);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.Equal(
+            Vector2.Zero,
+            w.Update(new Vector2(w.AtOnce, 0f), new Vector2(1f, 0f), 0f, true, Dt, tracked: false)
+        );
+        Assert.False(w.Walking);
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(33f)]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void PredictedRest_IsWhereThePushCoastsTo(float hz)
+    {
+        // A placement mid-walk lands on PredictedRest: the game-like body of WalkBody, its request cut once it runs at
+        // speed, comes to rest within 0.03 m of what the walk predicted at the cut.
+        float dt = 1f / hz;
+        const float Slew = 20f;
+        var w = new StanceWalk { InputSlew = Slew };
+        var debt = new Vector2(0f, 2f);
+        var v = Vector2.Zero;
+        var late = Vector2.Zero;
+        var eased = Vector2.Zero;
+        var predicted = new Vector2(float.NaN, float.NaN);
+        for (float t = 0f; t < 4f; t += dt)
+        {
+            var request = Vector2.Zero;
+            if (float.IsNaN(predicted.X))
+            {
+                request = w.Update(debt, v, eased.Length(), canWalk: true, dt);
+                // Cut once the push runs at speed, its eased input caught up with the request: this update's request
+                // ends now, as PredictedRest assumes.
+                if (w.State == StanceWalkPhase.Push && eased.Length() > 0.99f && v.Length() > 1.9f)
+                {
+                    predicted = w.PredictedRest;
+                    request = Vector2.Zero;
+                }
+            }
+            for (int i = 0; i < 10; i++)
+            {
+                float h = dt / 10f;
+                var step = late - eased;
+                float most = Slew * h;
+                eased += step.Length() > most ? step / step.Length() * most : step;
+                v += (eased * 2f - v) * (1f - MathF.Exp(-h / 0.12f));
+                debt -= v * h;
+            }
+            late = request;
+        }
+        Assert.False(float.IsNaN(predicted.X), "never ran at speed");
+        Assert.True(
+            Vector2.Distance(predicted, debt) <= 0.03f,
+            $"predicted {predicted}, rested {debt}"
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void APlacementMidPush_CoastsOutAsTheWalks_ThenResets(float hz)
+    {
+        float dt = 1f / hz;
+        // The view is placed on PredictedRest: the push ends, the coast stays the walk's own travel (Walking) until the
+        // body is still, and then the walk starts over with nothing rested or blocked.
+        var w = new StanceWalk();
+        var debt = new Vector2(w.AtOnce + 0.2f, 0f);
+        w.Update(debt, Vector2.Zero, 0f, true, dt);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        w.Placed();
+        var coast = new Vector2(0.3f, 0f);
+        for (float t = 0f; t < 0.3f; t += dt)
+        {
+            Assert.Equal(Vector2.Zero, w.Update(coast, new Vector2(0.5f, 0f), 0f, true, dt));
+            Assert.True(w.Walking);
+            coast.X -= 0.5f * dt;
+        }
+        Hold(w, coast, w.StillSeconds + 2f * dt, dt);
+        Assert.False(w.Walking);
+        Assert.False(w.Rested);
+        Assert.False(w.Blocked);
+        Assert.Equal(1, w.Pushes);
+        // Idle, a placement starts over at once.
+        var idle = new StanceWalk();
+        Hold(idle, new Vector2(0.3f, 0f), w.StallSeconds + 2f, dt);
+        idle.Placed();
+        Assert.False(idle.Blocked);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ToStep_IsTheDistanceToStart_FromTheRestPointAfterARest(float hz)
+    {
+        float dt = 1f / hz;
+        var w = new StanceWalk();
+        w.Update(new Vector2(0.1f, 0f), Vector2.Zero, 0f, true, dt);
+        TestUtil.Near(w.Start - 0.1f, w.ToStep, 1e-5f);
+        var rest = new Vector2(0.1f, 0f);
+        var r = Settling(rest);
+        Hold(r, rest, r.SettleMax + dt, dt);
+        Assert.True(r.Rested);
+        r.Update(rest + new Vector2(0f, 0.04f), Vector2.Zero, 0f, true, dt);
+        TestUtil.Near(r.Start - 0.04f, r.ToStep, 1e-5f);
     }
 }
 
@@ -2168,7 +2545,7 @@ public class OutsideForceTests
             bool suppressed = share.ImpulseRule(t);
             Assert.True(suppressed);
             Assert.Equal(Vector2.Zero, walk.Update(debt, Vector2.Zero, 0f, !suppressed, dt));
-            if (notice.Update(t, debt.Length(), suppressed, BodyStance.NoticeBand, walk.Delay))
+            if (notice.Update(t, debt.Length(), suppressed, walk.Start, walk.Delay))
                 shown.Add(t);
         }
         Assert.Single(shown);
@@ -2181,9 +2558,7 @@ public class OutsideForceTests
             bool suppressed = share.ImpulseRule(t);
             Assert.False(suppressed);
             walk.Update(debt, Vector2.Zero, 0f, !suppressed, dt);
-            Assert.False(
-                notice.Update(t, debt.Length(), suppressed, BodyStance.NoticeBand, walk.Delay)
-            );
+            Assert.False(notice.Update(t, debt.Length(), suppressed, walk.Start, walk.Delay));
         }
         Assert.True(walk.Walking);
 
@@ -2194,7 +2569,7 @@ public class OutsideForceTests
         {
             bool suppressed = share.ImpulseRule(t);
             walk.Update(debt, Vector2.Zero, 0f, !suppressed, dt);
-            if (notice.Update(t, debt.Length(), suppressed, BodyStance.NoticeBand, walk.Delay))
+            if (notice.Update(t, debt.Length(), suppressed, walk.Start, walk.Delay))
                 shown.Add(t - again);
         }
         Assert.Equal(2, shown.Count);
@@ -2203,6 +2578,6 @@ public class OutsideForceTests
         // A debt inside the band waits behind the impulse without a notice.
         var small = new StanceNotice();
         for (t = 0f; t < 3f; t += dt)
-            Assert.False(small.Update(t, 0.05f, true, BodyStance.NoticeBand, walk.Delay));
+            Assert.False(small.Update(t, 0.05f, true, walk.Start, walk.Delay));
     }
 }
