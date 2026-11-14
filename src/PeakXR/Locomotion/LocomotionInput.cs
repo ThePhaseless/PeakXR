@@ -60,6 +60,14 @@ internal static class LocomotionInput
     /// turns that much of the rest.</summary>
     internal static float StanceStart => Stance.Start;
 
+    /// <summary>The walk's at-once distance (m, world): a debt past it walks without the delay. It scales with the world
+    /// (<see cref="StanceWalk.AtOnceFor"/> of the lean limit), so the self-test sizes its steps from it.</summary>
+    internal static float StanceAtOnce => Stance.AtOnce;
+
+    /// <summary>The debt (m, world) when the current or last push began (<see cref="StanceWalk.PushFrom"/>): the
+    /// self-test branches on the walk's own start debt.</summary>
+    internal static float StancePushFrom => Stance.PushFrom;
+
     /// <summary>How far (world, level) the body still travels before the stance walk rests: the debt less
     /// <see cref="StanceWalk.PredictedRest"/> while it pushes or settles, else zero. A placement mid-walk puts the view
     /// on that rest point (D§2.2).</summary>
@@ -486,6 +494,8 @@ internal static class LocomotionInput
             OutsideNow = false;
             ShoveNow = false;
             Notice.Update(Time.time, 0f, suppressed: false, 0f, 0f);
+            suppressFirst = -1;
+            suppressSeen = 0;
             return NVector2.Zero;
         }
 
@@ -622,11 +632,26 @@ internal static class LocomotionInput
             StanceWalkStartedAt = Time.realtimeSinceStartup;
         RigDriver.StanceWalking = following;
         bool waiting = canFollow && Stance.Reason == StanceBlock.Suppressed;
+        // The suppression's first kind and every kind seen, reset on the edge CountBlock(StanceBlock.Suppressed) counts
+        // and recorded while waiting: the notice fires after the delay, when the kind holding the walk may have ended
+        // (vr.305: a wind's impulse tail).
+        if (Stance.Reason != StanceBlock.Suppressed)
+        {
+            suppressFirst = -1;
+            suppressSeen = 0;
+        }
+        else if (waiting)
+        {
+            int k = SuppressedBy(data, shoving, suppress);
+            if (suppressFirst < 0)
+                suppressFirst = k;
+            suppressSeen |= 1 << k;
+        }
         StanceOwed =
             canFollow && Stance.Reason == StanceBlock.None && !Stance.Rested && owed > Stance.Start;
         // No silent failure: a debt past the band that waited the walk's delay behind a suppression gets one notice.
         if (Notice.Update(now, owed, waiting, Stance.Start, Stance.Delay))
-            NoticeSuppressed(c, owed, SuppressedBy(data, shoving, suppress));
+            NoticeSuppressed(c, owed, suppressFirst, suppressSeen);
         // A body that cannot follow (stick walking, airborne, climbing, carried) is moved by something else: a coast
         // kept over that would claim its travel once it can follow again.
         if (!canFollow)
@@ -698,24 +723,52 @@ internal static class LocomotionInput
         );
     }
 
-    /// <summary>What keeps the walk waiting, for the suppression notice's log line: head tracking loss when nothing
+    /// <summary>The kinds of suppression, indexed by <see cref="SuppressedBy"/> and named in the notice's log line.</summary>
+    private static readonly string[] SuppressReasons =
+    {
+        "head tracking loss",
+        "a shove",
+        "an outside impulse",
+        "a steady outside force with no baseline yet",
+        "a slide",
+        "steep or moving ground",
+    };
+
+    /// <summary>The kind (<see cref="SuppressReasons"/> index) that began the current suppression, -1 when none.</summary>
+    private static int suppressFirst = -1;
+
+    /// <summary>Every kind seen in the current suppression, one bit per <see cref="SuppressReasons"/> index.</summary>
+    private static int suppressSeen;
+
+    /// <summary>What keeps the walk waiting, as a <see cref="SuppressReasons"/> index: head tracking loss when nothing
     /// outside (<paramref name="outside"/>) suppresses it.</summary>
-    private static string SuppressedBy(CharacterData data, bool shoving, bool outside)
+    private static int SuppressedBy(CharacterData data, bool shoving, bool outside)
     {
         if (!outside)
-            return "head tracking loss";
+            return 0;
         if (shoving)
-            return "a shove";
+            return 1;
         if (Share.ImpulseRule(Time.time))
-            return Share.Steady(Time.time)
-                ? "a steady outside force with no baseline yet"
-                : "an outside impulse";
-        return data.sinceFallSlide < HoldGate.SlideCooldown ? "a slide" : "steep or moving ground";
+            return Share.Steady(Time.time) ? 3 : 2;
+        return data.sinceFallSlide < HoldGate.SlideCooldown ? 4 : 5;
+    }
+
+    /// <summary>The other kinds in <paramref name="seen"/> than <paramref name="first"/>, for the log line only.</summary>
+    private static string OtherReasons(int first, int seen)
+    {
+        var others = new System.Collections.Generic.List<string>();
+        for (int k = 0; k < SuppressReasons.Length; k++)
+        {
+            if (k != first && (seen & (1 << k)) != 0)
+                others.Add(SuppressReasons[k]);
+        }
+        return others.Count == 0 ? "none" : string.Join(", ", others);
     }
 
     /// <summary>The suppressed walk's notice (design 2.3.7): NotNow on the off hand, the ring at the feet and one soft
-    /// tick, once per suppression; the log names what keeps the walk waiting.</summary>
-    private static void NoticeSuppressed(Character c, float owed, string reason)
+    /// tick, once per suppression; the log names the kind that began the suppression, the others seen since, and the
+    /// outside share's state.</summary>
+    private static void NoticeSuppressed(Character c, float owed, int first, int seen)
     {
         StanceCounters.CountSuppressionCue();
         var feet = c.data.isGrounded ? c.data.groundPos : c.Center;
@@ -725,9 +778,10 @@ internal static class LocomotionInput
             DenyReason.NotNow,
             DenyHint.At(feet)
         );
+        float now = Time.time;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[player.locomotion] stance walk waits for {reason}: debt {owed:0.000} m held {Stance.Delay:0.0} s, notice {(shown ? "shown" : "not shown (another cue on the hand)")}"
+                $"[player.locomotion] stance walk waits for {SuppressReasons[first]} (also {OtherReasons(first, seen)}): debt {owed:0.000} m held {Stance.Delay:0.0} s, share steady {Share.Steady(now)} baseline {Share.HasBaseline} acting {Share.Acting(now)}, notice {(shown ? "shown" : "not shown (another cue on the hand)")}"
             )
         );
     }

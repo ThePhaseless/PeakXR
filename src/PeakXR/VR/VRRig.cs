@@ -94,7 +94,8 @@ public class VRRig : MonoBehaviour
     /// <summary>
     /// Re-centres the player: the camera feature places the view on the body with nothing owed (in first person
     /// <see cref="RoomAnchor"/> goes where the head's neck sits on the body's; in a detached view, on the head), turns
-    /// the headset's heading to the body's and recalibrates the eye height, on its next frame behind a short fade.
+    /// the headset's heading to the look (the body may stand off it by the head-on-neck angle, and turns to the rested
+    /// head after) and recalibrates the eye height, on its next frame behind a short fade.
     /// </summary>
     public void Recenter() => RecenterRequested = true;
 

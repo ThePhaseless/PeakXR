@@ -390,11 +390,15 @@ internal static class AvatarPatches
     /// a closed gate refuses the shift. All of it once per <c>Time.fixedTime</c>: <c>CharacterItems.Equip</c> runs the
     /// ragdoll's <c>FixedUpdate</c> by hand in a tick that already ran (CharacterItems.cs:606, :619), and that call only
     /// re-applies the heading.</para>
+    /// <para>A rig yaw written after the look (a coroutine's snap, a write in LateUpdate) reaches the look only at the
+    /// next look write, so the look is turned by it here (<see cref="BodyTurn.LookAt"/>); Character.SetRotation
+    /// (Character.cs:1569-1586) would otherwise stand the body on last frame's look. A rig-yaw write that is no player
+    /// turn goes through <see cref="Pivot.Rebase"/>, and a placement drops what is queued (<see cref="Pivot.DropQueued"/>).</para>
     /// </summary>
     [HarmonyPatch]
     internal static class BodyFacing
     {
-        private static readonly BodyTurn Turn = new();
+        private static BodyTurn Turn => Pivot.Turn;
         private static float steppedAt = float.NaN;
         private static System.Numerics.Vector2 appliedBefore;
         private static float headingChangedAt = float.NegativeInfinity;
@@ -493,7 +497,11 @@ internal static class AvatarPatches
                 inputs.Shove = false;
                 float before = Turn.Heading;
                 Turn.Update(
-                    Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
+                    BodyTurn.LookAt(
+                        Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
+                        Look.LookPatches.LookRigYaw,
+                        RigYaw()
+                    ),
                     HoldGate.Free(inputs),
                     Time.fixedDeltaTime,
                     rigTurn
@@ -528,6 +536,9 @@ internal static class AvatarPatches
     internal static class Pivot
     {
         internal static readonly PivotQueue Queue = new();
+
+        /// <summary><see cref="BodyFacing"/>'s heading, here so a rig-yaw write outside the patch can rebase it.</summary>
+        internal static readonly BodyTurn Turn = new();
         private static readonly RaycastHit[] SweepHits = new RaycastHit[32];
         private static float refusalLoggedAt = float.NegativeInfinity;
         private static int refusalsUnlogged;
@@ -535,6 +546,13 @@ internal static class AvatarPatches
         private static float torsoRadius;
 
         internal static Vector3 Level(System.Numerics.Vector2 v) => new(v.X, 0f, v.Y);
+
+        /// <summary>A rig-yaw write that is no player turn: the heading stays where it is in the world and nothing is
+        /// queued (<see cref="BodyTurn.RebaseRig"/>).</summary>
+        internal static void Rebase(float before, float after) => Turn.RebaseRig(before, after);
+
+        /// <summary>A placement puts the view on the body where it stands: a shift still queued would only make a debt.</summary>
+        internal static void DropQueued() => Queue.Clear();
 
         /// <summary>No heading: the body keeps to the look, and whatever the pivot still owed goes to its refused total.</summary>
         internal static void Stop(float now) =>

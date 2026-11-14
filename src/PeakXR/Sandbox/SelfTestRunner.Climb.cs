@@ -4421,9 +4421,12 @@ internal sealed partial class SelfTestRunner
         yield return LetGoAll(c);
     }
 
-    /// <summary>The scripted head's step on over the ledge for <c>vr.54-walk-after-delay</c> (m, tracking space) and how
-    /// long it takes (s, linear): past the band, like vr.301's 0.3 m step, and well inside the ledge's 1.5 m top.</summary>
-    const float LedgeStep = 0.3f;
+    /// <summary>The scripted head's step on over the ledge for <c>vr.54-walk-after-delay</c> (world m; the scripted head
+    /// moves it in tracking metres, divided by <c>rig.Scale</c>) and how long it takes (s, linear): past the walk's
+    /// <c>Start</c> (0.15 m) with the top-out's leftover, and under <c>AtOnce</c> (0.35 m at scale 1) even with 0.1 m of
+    /// leftover (run 2026-11-14-rig-u17: 0.3 m made a 0.363 m start and walked at once). World metres like
+    /// <c>Start</c> and <c>AtOnce</c>; well inside the ledge's 1.5 m top.</summary>
+    const float LedgeStep = 0.2f;
 
     const float LedgeStepSeconds = 0.4f;
 
@@ -4464,7 +4467,7 @@ internal sealed partial class SelfTestRunner
             level,
             HandsNow(),
             Vector3.zero,
-            level * Vector3.forward * LedgeStep,
+            level * Vector3.forward * (LedgeStep / rig.Scale),
             LedgeStepSeconds,
             linear: true
         );
@@ -4473,7 +4476,7 @@ internal sealed partial class SelfTestRunner
         t.HeldDebt = new Vector2(debt.x, debt.z).magnitude;
         // The delay restarts each time the view moves HoldBand off its held spot, so the last restart can come up to the
         // time the head took over its last HoldBand before it stopped; a frame more for the clock. Both in world metres.
-        t.Slack = LedgeStepSeconds * Mathf.Min(1f, StanceHoldBand / (LedgeStep * rig.Scale)) + 0.1f;
+        t.Slack = LedgeStepSeconds * Mathf.Min(1f, StanceHoldBand / LedgeStep) + 0.1f;
         yield return WaitFor(() => !float.IsNaN(t.WalkAt), StanceDelay + 3f);
         yield return WaitFor(() => StanceQuiet, StanceWaitMax);
     }
@@ -4490,6 +4493,10 @@ internal sealed partial class SelfTestRunner
         public int Pushes0;
         public float DebtPast = float.NaN;
         public float WalkAt = float.NaN;
+
+        /// <summary>The walk's start debt and the <c>AtOnce</c> it was judged against, read as it started (world m).</summary>
+        public float WalkDebt = float.NaN;
+        public float AtOnce = float.NaN;
         public string Gate;
         public string Skip;
     }
@@ -4534,7 +4541,11 @@ internal sealed partial class SelfTestRunner
             if (float.IsNaN(t.DebtPast) && new Vector2(debt.x, debt.z).magnitude > StanceStart)
                 t.DebtPast = now;
             if (float.IsNaN(t.WalkAt) && StanceCounters.Pushes > t.Pushes0)
+            {
                 t.WalkAt = now;
+                t.WalkDebt = LocomotionInput.StancePushFrom;
+                t.AtOnce = LocomotionInput.StanceAtOnce;
+            }
         }
     }
 
@@ -4561,8 +4572,23 @@ internal sealed partial class SelfTestRunner
             notes.Add("vr.54-walk-after-delay: " + t.Skip);
             return;
         }
-        // From the head's rest: not before the delay (less the slack the step's own travel gives), not 3 s late.
         float walk = t.WalkAt - t.HeldAt;
+        // A walk from past AtOnce starts at once, possibly before the head rests, so it has no delay to keep.
+        if (!float.IsNaN(t.WalkAt) && t.WalkDebt > t.AtOnce)
+        {
+            StanceJudges.Judge(
+                "vr.54-walk-after-delay",
+                !float.IsNaN(t.DebtPast) && walk <= 0.2f,
+                F(
+                    $"a {t.HeldDebt:0.000} m debt walked at once ({t.WalkDebt:0.000} m past AtOnce {t.AtOnce:0.000} m), {walk:0.00} s after the head came to rest"
+                ),
+                "0.2 s (at once)",
+                fails,
+                notes
+            );
+            return;
+        }
+        // From the head's rest: not before the delay (less the slack the step's own travel gives), not 3 s late.
         float soonest = StanceDelay - t.Slack;
         StanceJudges.Judge(
             "vr.54-walk-after-delay",
@@ -4578,7 +4604,7 @@ internal sealed partial class SelfTestRunner
                         $"a {t.HeldDebt:0.000} m debt held from {t.HeldAt - t.ClimbEnd:0.00} s after the top-out, never walked"
                     )
                 : F(
-                    $"a {t.HeldDebt:0.000} m debt held from {t.HeldAt - t.ClimbEnd:0.00} s after the top-out, walked {walk:0.00} s later"
+                    $"a {t.HeldDebt:0.000} m debt held from {t.HeldAt - t.ClimbEnd:0.00} s after the top-out, walked {walk:0.00} s later, walk from {t.WalkDebt:0.000} m"
                 ),
             F($"{soonest:0.00}-{StanceDelay + 0.5f:0.00} s"),
             fails,

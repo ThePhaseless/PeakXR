@@ -37,6 +37,12 @@ internal static class StanceSampler
 
     internal static float StepSum { get; private set; }
 
+    /// <summary>Root-latch switches judged on their own (I1 skips them with the game's moves), and the worst of their
+    /// three terms (m): lag, hold past the body's frame travel, origin.</summary>
+    internal static int SwitchFrames { get; private set; }
+
+    internal static float SwitchMost { get; private set; }
+
     /// <summary><c>I1-height</c>: judged frame pairs, and the range of the running artificial vertical step less the
     /// ground's change under the feet (m).</summary>
     internal static int HeightFrames { get; private set; }
@@ -117,6 +123,11 @@ internal static class StanceSampler
     static float stillSince;
     static float walkEndedAt;
     static int stepLines;
+    static int switchLines;
+    static RigDriver.ViewStepTrace lastStep;
+
+    // The last frame the body climbed or hung (Time.time), for OnlyPeakXR's grounded grace.
+    static float climbedAt = float.NegativeInfinity;
 
     // I1-height diagnostics (#169): which frames move the judged range, and the same rule on a ray that stays put.
     const int TopSize = 5;
@@ -216,7 +227,9 @@ internal static class StanceSampler
     {
         Frames = JudgedFrames = HeightFrames = Placements = Unfaded = GameWarps = 0;
         OffTicks = DominantTicks = PartTicks = 0;
-        Seconds = StepMost = StepSum = TickPeak = 0f;
+        Seconds = StepMost = StepSum = TickPeak = SwitchMost = 0f;
+        SwitchFrames = switchLines = 0;
+        climbedAt = float.NegativeInfinity;
         heightRun = heightMin = heightMax = 0f;
         viewRun.Reset();
         rootRun.Reset();
@@ -290,11 +303,18 @@ internal static class StanceSampler
     /// <summary>Only PeakXR moves the body (design section 1): the stick idle, no outside force within 3 s, grounded
     /// within 0.25 s, upright, and no takeover, climb, carry or warp. A warp is the game's move and the settle after it
     /// (<see cref="LocomotionInput.WarpSettleSeconds"/>), whose re-placements put the view on the settling body (D§2.2,
-    /// run 2026-11-14 vr.305: 0.0119 m frames at debt 0). I1 judges only these frames.</summary>
+    /// run 2026-11-14 vr.305: 0.0119 m frames at debt 0). I1 judges only these frames.
+    /// The 0.25 s grace counts only from 0.25 s after the last climb or hang: both reset <c>sinceGrounded</c> every step
+    /// (decomp <c>CharacterClimbing.cs:274</c>, <c>:227</c>), so the fall or carry right after read as grounded (run
+    /// 2026-11-14-rig-u17 vr.46 f29887-f29893, vr.54 f30388-f30395). No game timer covers the time after a hang
+    /// (<c>sinceClimbHandle</c> is zeroed only in <c>StartHang</c>, <c>:663</c>), hence the sampler's own. The top-out
+    /// walk is PeakXR's input through the game's movement (<see cref="Interact.PhysicalInteraction.Mantling"/>), which
+    /// <see cref="LocomotionInput.StickIdle"/> does not see.</summary>
     internal static bool OnlyPeakXR(Character c) =>
         LocomotionInput.StickIdle
         && Time.time - LocomotionInput.OutsideForceAt >= 3f
-        && (c.data.isGrounded || c.data.sinceGrounded <= 0.25f)
+        && (c.data.isGrounded || c.data.sinceGrounded <= 0.25f && Time.time - climbedAt >= 0.25f)
+        && !Interact.PhysicalInteraction.Mantling
         && RigDriver.Upright(c)
         && RigDriver.ViewOnBody
         && !RigDriver.ViewDetached
@@ -390,6 +410,8 @@ internal static class StanceSampler
         Frames++;
         Seconds += dt;
         ReadBody(c);
+        if (c.data.isClimbingAnything || c.data.currentClimbHandle != null)
+            climbedAt = Time.time;
         if (!haveFixed)
             FixProbe();
         else
@@ -425,6 +447,17 @@ internal static class StanceSampler
                     origin.MultiplyPoint3x4(head) - lastOrigin.MultiplyPoint3x4(head),
                     Root.y - lastRoot.y
                 );
+            if (
+                RigDriver.RootSwitchFrame == Time.frameCount
+                && step.Frame == Time.frameCount
+                && lastStep.Frame == Time.frameCount - 1
+                && !placed
+                && !black
+                && !c.warping
+                && Time.time - c.timeLastWarped >= LocomotionInput.WarpSettleSeconds
+                && Quaternion.Angle(origin.rotation, lastOrigin.rotation) < 0.01f
+            )
+                JudgeSwitch(step, origin, head);
         }
         Ticks(now);
         PushEpisodes(now);
@@ -442,7 +475,42 @@ internal static class StanceSampler
         lastDebt = Debt;
         lastGround = Ground;
         lastFixedGround = fixedGround;
+        lastStep = step;
         haveLast = true;
+    }
+
+    /// <summary>
+    /// One root-latch switch, judged on its own (I1 leaves it out, since a switch comes exactly when the game moves the
+    /// body). lag: the goal's level jump less the anchor's move between the two follows, 0 for a hidden switch and the
+    /// whole jump for a missing or partial rigid shift. hold: the view hold's own one-frame change, which carries the
+    /// jump when <c>ViewHold.Shift</c> is skipped, allowed the body's frame travel at the gate's speed. origin: the
+    /// origin's step less the follow and the absorb, which catches a leak into the room anchor or the origin.
+    /// </summary>
+    static void JudgeSwitch(RigDriver.ViewStepTrace step, Matrix4x4 origin, Vector3 head)
+    {
+        float lag = Level(
+            step.LagIn
+                - lastStep.LagOut
+                - (RigDriver.RootSwitchFrom - lastStep.Goal)
+                - (step.Held - lastStep.Held)
+        );
+        float hold = Level(step.Held - lastStep.Held);
+        float holdAllow = ViewHoldGate.MaxSpeed * step.Dt;
+        float originOff = Level(
+            origin.MultiplyPoint3x4(head)
+                - lastOrigin.MultiplyPoint3x4(head)
+                - (step.Anchor - step.Absorbed)
+        );
+        SwitchFrames++;
+        SwitchMost = Mathf.Max(SwitchMost, Mathf.Max(lag, Mathf.Max(originOff, hold - holdAllow)));
+        if (switchLines >= 10)
+            return;
+        switchLines++;
+        Plugin.Log.LogInfo(
+            FormattableString.Invariant(
+                $"[selftest] stance switch f{Time.frameCount}: lag {lag:0.0000} m, hold {hold:0.0000} m (allowed {holdAllow:0.0000} m over 0.01), origin {originOff:0.0000} m; follow {Level(step.Anchor):0.0000} m, absorb {Level(step.Absorbed):0.0000} m"
+            )
+        );
     }
 
     static void JudgeStep(Character c, Vector3 a, float rootY)

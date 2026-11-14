@@ -113,6 +113,10 @@ public sealed class PivotQueue
         return true;
     }
 
+    /// <summary>Drops what is queued and refuses nothing: a placement puts the view on the body where it stands, so a
+    /// shift still queued would only make a debt.</summary>
+    public void Clear() => Pending = Vector2.Zero;
+
     /// <summary>A swept hit or the ledge guard turned this step's piece down: it and the queue go to
     /// <see cref="Refused"/>, so the body keeps its place.</summary>
     public void Refuse()

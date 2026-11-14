@@ -95,6 +95,23 @@ public class RigMathTests
     }
 
     [Fact]
+    public void Follow_AVerticalLagPastMaxLag_LeavesTheLevelLag()
+    {
+        // vr.40: a crouch's vertical lag pulled the level view through a 3D clamp.
+        Vector3 p = RigMath.Follow(
+            Vector3.Zero,
+            new Vector3(0.05f, -0.5f, 0f),
+            0.01f,
+            5f,
+            5f,
+            0.1f
+        );
+        TestUtil.Near(0.05f * ExpSmooth.Factor(5f, 0.01f), p.X, 1e-6f);
+        TestUtil.Near(0f, p.Z, 1e-6f);
+        TestUtil.Near(-0.4f, p.Y, 1e-6f);
+    }
+
+    [Fact]
     public void Follow_NegativeRateSnaps()
     {
         var target = new Vector3(3f, 4f, 5f);

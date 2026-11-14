@@ -122,7 +122,7 @@ public sealed class CameraFeature : Feature
             20f,
             new ConfigDescription(
                 "Filters the physics jitter of the body the view rides on (per second; higher follows tighter). "
-                    + "The view never trails the body by more than 10 cm.",
+                    + "The view never trails the body by more than 10 cm across or 10 cm in height.",
                 new AcceptableValueRange<float>(5f, 60f)
             )
         );

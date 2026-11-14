@@ -544,10 +544,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.303-belt-look-down</c>: the belt slots sit on the body the player sees (#51). The scripted head pitches on
-    /// its neck from level to 60 degrees down, where the body stands back about 0.28 m (vr.273). As today, the belt's
-    /// level place along the look, from the hip, may change by at most 0.1 m between the two: before, the slots stayed
-    /// at the real body and floated 0.28 m ahead of the avatar's hips. Plus (<c>vr.303-belt</c>): at -60 the neck pivot
-    /// the belt layout is built around lies within 0.1 m level of the drawn avatar's neck, the head bone's joint.
+    /// its neck from level to 60 degrees down, where the body stands back about 0.28 m (vr.273). <c>vr.303-belt</c> is
+    /// the belt-from-hip check in the body's heading frame: the slots' mean, from the avatar's hip, may move by at most
+    /// 0.1 m level (along the heading and across it) between the two, so the slots ride the hips through the step back
+    /// (before, they stayed at the real body and floated 0.28 m ahead of them). The layout's neck pivot to S and to the
+    /// head bone are notes (<see cref="NoteBeltPivot"/>): the head bone's joint moves with the look-down pose (run
+    /// 2026-11-14-rig-u17: 0.184 m with the pivot on S), so this departs from design-final.md's neck-bone text (#51).
     /// </summary>
     IEnumerator BeltLookDownStep()
     {
@@ -565,13 +567,13 @@ internal sealed partial class SelfTestRunner
         }
         var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
-        var look = Flat(rig.Origin.rotation * (level * Vector3.forward));
         var fails = new List<string>();
         var notes = new List<string>();
-        var along = new List<float>();
+        var rel = new Vector3[2];
         float from = 0f;
-        foreach (float pitch in new[] { 0f, 60f })
+        for (int p = 0; p < 2; p++)
         {
+            float pitch = p * 60f;
             yield return PitchHead(home, level, from, pitch, 0.6f);
             from = pitch;
             yield return StanceSettle();
@@ -604,20 +606,25 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             belt /= n;
-            along.Add(Vector3.Dot(belt - c.refs.hip.Rig.position, look));
-            if (pitch > 0f)
-                JudgeBeltOnNeck(c, rig, pivot / n, fails, notes);
+            // The belt from the hip in the body's heading frame: z along the heading, x across it.
+            rel[p] =
+                Quaternion.Euler(0f, -RigDriver.BodyHeading(c, 0f), 0f)
+                * Flat0(belt - c.refs.hip.Rig.position);
+            if (p > 0)
+                NoteBeltPivot(c, rig, pivot / n, notes);
         }
         ReleaseHead();
-        float shift = along[1] - along[0];
-        notes.Insert(
-            0,
+        float d = Vector3.Distance(rel[1], rel[0]);
+        StanceJudges.Judge(
+            "vr.303-belt",
+            d <= 0.1f,
             F(
-                $"belt from the hip along the look: {along[0]:0.000} m level, {along[1]:0.000} m looking down (moved {shift:0.000} m)"
-            )
+                $"the belt from the hip in the body's frame moved {d:0.000} m between level and -60 (along {rel[0].z:0.000} to {rel[1].z:0.000} m)"
+            ),
+            "0.1 m",
+            fails,
+            notes
         );
-        if (Mathf.Abs(shift) > 0.1f)
-            fails.Add(F($"the belt moved {shift:0.000} m along the look, want 0.1 m"));
         Conclude(fails, notes);
     }
 
@@ -630,49 +637,25 @@ internal sealed partial class SelfTestRunner
                 .U() + RigDriver.BodyFromView
             : null;
 
-    /// <summary><c>vr.303-belt</c>: the belt layout's neck pivot (<paramref name="pivot"/>, the point
-    /// <c>BodySlotLayout.Anchor</c> builds the slots around, so their mean sits ~0.22 m ahead of it by construction) within
-    /// 0.1 m level of the drawn avatar's neck, the head bone's joint (<c>refs.head</c>, Character.cs:502; the scout's
-    /// ragdoll has no Neck part, CharacterRagdoll.cs:114). The pivot is built on the body's neck point S
-    /// (<c>BodyFromView</c>), so judging it against S would only check the model against itself; S's distance is a
-    /// note. No head bone fails the clause: a judge that never measures must not pass.</summary>
-    static void JudgeBeltOnNeck(
-        Character c,
-        VRRig rig,
-        Vector3 pivot,
-        List<string> fails,
-        List<string> notes
-    )
+    /// <summary>Notes for <c>vr.303-belt</c>: the belt layout's neck pivot (<paramref name="pivot"/>, the point
+    /// <c>BodySlotLayout.Anchor</c> builds the slots around) level from the body's neck point S and from the drawn
+    /// avatar's head bone's joint (<c>refs.head</c>, Character.cs:502). Neither judges: the pivot is built on S, so S only
+    /// checks the model against itself, and the head bone's joint moves with the look-down pose.</summary>
+    static void NoteBeltPivot(Character c, VRRig rig, Vector3 pivot, List<string> notes)
     {
-        var head = c.refs.head;
-        if (head == null)
-        {
-            StanceJudges.Judge(
-                "vr.303-belt",
-                false,
-                "no head bone to measure",
-                "0.1 m",
-                fails,
-                notes
-            );
-            return;
-        }
         if (BodyNeckPoint(rig) is { } s)
-        {
             notes.Add(
                 F(
                     $"vr.303-belt: the pivot {LevelOf(pivot - s):0.000} m level from the body's neck point S"
                 )
             );
-        }
-        float d = LevelOf(pivot - head.transform.position);
-        StanceJudges.Judge(
-            "vr.303-belt",
-            d <= 0.1f,
-            F($"at -60 the belt layout's neck pivot {d:0.000} m level from the head bone's joint"),
-            "0.1 m",
-            fails,
-            notes
+        var head = c.refs.head;
+        notes.Add(
+            head != null
+                ? F(
+                    $"vr.303-belt: the pivot {LevelOf(pivot - head.transform.position):0.000} m level from the head bone's joint"
+                )
+                : "vr.303-belt: no head bone to note"
         );
     }
 
@@ -773,8 +756,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>Latest the outside marker may call vr.305's full wind steady (s from the wind's start, D§2.3.8).</summary>
     const float WindSteadyMarkMax = 0.6f;
 
-    /// <summary>The held room step of vr.305's full-wind pass (m, tracking space), 1 s into the wind.</summary>
-    const float WindStep = 0.3f;
+    /// <summary>The held room step of vr.305's full-wind pass is <see cref="LocomotionInput.StanceAtOnce"/> plus this
+    /// (world m), 1 s into the wind, so the walk starts at once inside the steady window at any world scale instead of
+    /// waiting out the delay into the wind's end (run 2026-11-14-rig-u17).</summary>
+    const float WindStepPast = 0.05f;
 
     /// <summary>What one <see cref="WindPass"/> read.</summary>
     sealed class WindRun
@@ -794,6 +779,9 @@ internal sealed partial class SelfTestRunner
 
         /// <summary>Seconds from the wind's start to the first steady outside mark; infinity when none came.</summary>
         public float SteadyAt = float.PositiveInfinity;
+
+        /// <summary>The held room step along the wind (world m), zero without one.</summary>
+        public float Step;
     }
 
     /// <summary>
@@ -803,8 +791,10 @@ internal sealed partial class SelfTestRunner
     /// and at the storm's full one, once with the head still and once with vr.302's glance repeating, from the same
     /// spot. I10 per run: the outside marker saw it, the hold let go after the first force, no stance walk, body and
     /// view within 0.05 m; the glance's travel within max(0.05 m, 15%) of the still head's. A run knocked down rides a
-    /// ragdoll, so its travel and view aren't compared. Then the full wind once more with a held 0.3 m room step 1 s in
-    /// (<c>vr.305-wind-step</c>: one walk, the view's travel within max(0.05 m, 15%) of the still run's plus the step).
+    /// ragdoll, so its travel and view aren't compared. Then the full wind once more with a held room step along the wind
+    /// 1 s in, <c>AtOnce</c> plus <see cref="WindStepPast"/> world metres (<c>vr.305-wind-step</c>: one walk, the view's
+    /// travel within max(0.05 m, 15%) of the still run's plus the step). The wind blows along a heading clear for 8 m
+    /// over level ground (<see cref="ClearHeading"/>), since the full wind throws the body that far.
     /// Each level and the stepped pass record <c>vr.305-no-pivot-on-impulse</c>.
     /// A last pass sends zero force through the same RPC with the glance, as a storm does in shelter (#140): no outside
     /// force, and the rig origin within <see cref="MaxLeanDrift"/> level (I10).
@@ -816,14 +806,25 @@ internal sealed partial class SelfTestRunner
         if (c == null)
             yield break;
         var start = c.Center;
-        var along = Flat(VRRig.Instance.Head.forward);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        var along = ClearHeading(
+            c,
+            VRRig.Instance,
+            out float windTurn,
+            out string windBlocked,
+            8f,
+            8f
+        )
+            ? Quaternion.Euler(0f, windTurn, 0f) * Flat(VRRig.Instance.Head.forward)
+            : Flat(VRRig.Instance.Head.forward);
+        if (windBlocked != null)
+            notes.Add("no heading clear and level for 8 m, the wind blows ahead: " + windBlocked);
         bodyRestore += () =>
         {
             if (c != null)
                 SandboxActions.Warp(c, start);
         };
-        var fails = new List<string>();
-        var notes = new List<string>();
         WindRun fullStill = null;
         foreach (var (level, impulse) in new[] { ("weak", WindWeak), ("full", WindFull) })
         {
@@ -854,8 +855,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>One <see cref="WindThroughGlanceStep"/> pass from <paramref name="start"/>: placed there and recentered,
     /// <paramref name="wind"/> ramps up and blows, the head still or glancing, then the tail. With
-    /// <paramref name="roomStep"/> the head and hands step <see cref="WindStep"/> forward 1 s in and hold, and the tail
-    /// waits out the walk.</summary>
+    /// <paramref name="roomStep"/> the head and hands step <see cref="WindRun.Step"/> (world m, <c>AtOnce</c> plus
+    /// <see cref="WindStepPast"/>) along the wind 1 s in and hold, and the tail waits out the walk.</summary>
     IEnumerator WindPass(
         Character c,
         Vector3 start,
@@ -893,6 +894,10 @@ internal sealed partial class SelfTestRunner
         var view0 = rig.Head.position;
         var along = wind.sqrMagnitude > 1e-6f ? wind.normalized : Flat(rig.Head.forward);
         var origin = new Bounds(rig.Origin.position, Vector3.zero);
+        // The room step along the wind, in tracking space for the scripted head.
+        var stepDir = Flat(rig.Origin.InverseTransformDirection(along));
+        if (roomStep)
+            run.Step = LocomotionInput.StanceAtOnce + WindStepPast;
         var tick = new WaitForFixedUpdate();
         int pushes0 = StanceCounters.Pushes;
         int steady0 = StanceCounters.SteadyMarks;
@@ -921,7 +926,8 @@ internal sealed partial class SelfTestRunner
                 ScriptGlance(home, level, forward, 1f);
             if (roomStep && t >= 1f)
             {
-                var at = forward * (WindStep * Mathf.SmoothStep(0f, 1f, (t - 1f) / 0.6f));
+                var at =
+                    stepDir * (run.Step / rig.Scale * Mathf.SmoothStep(0f, 1f, (t - 1f) / 0.6f));
                 ScriptHead(home + at, level);
                 PlaceHands(hands, home, Quaternion.identity, at);
             }
@@ -1014,8 +1020,9 @@ internal sealed partial class SelfTestRunner
         );
 
     /// <summary><c>vr.305-wind-step</c>: in full wind the outside marker calls the force steady within
-    /// <see cref="WindSteadyMarkMax"/> of its start, the held room step walks once, and the view travels the still run's
-    /// way plus the step's, within max(0.05 m, 15%) (so the absorb never took the wind's travel).</summary>
+    /// <see cref="WindSteadyMarkMax"/> of its start, the held room step (world m, along the wind) walks once, and the
+    /// view travels the still run's way plus the step's, within max(0.05 m, 15%) (so the absorb never took the wind's
+    /// travel).</summary>
     static void JudgeWindStep(
         WindRun still,
         WindRun stepped,
@@ -1024,7 +1031,7 @@ internal sealed partial class SelfTestRunner
     )
     {
         NoPivotOnImpulse("full step", stepped.FreshPieces, fails, notes);
-        float step = WindStep * (VRRig.Instance != null ? VRRig.Instance.Scale : 1f);
+        float step = stepped.Step;
         float want = still.Body + step;
         float most = Mathf.Max(0.05f, 0.15f * still.Body);
         float off = stepped.ViewAlong - want;

@@ -429,7 +429,11 @@ public partial class AvatarPoseDriver
             mass += body.mass;
         }
         if (mass <= 0f)
+        {
+            // The push did not act this step, so the next jolt must not subtract it.
+            bodyHold.Skip();
             return;
+        }
         var centre = sum / mass;
         var velocity = momentum / mass;
         float dt = Time.fixedDeltaTime;
@@ -517,12 +521,18 @@ public partial class AvatarPoseDriver
             SeedHoldLook();
             if (rigReady)
                 RestoreFingers();
+            // The push did not act this step, so the next jolt must not subtract it.
+            if (bodyHold.TryStep(Time.fixedTime))
+                bodyHold.Skip();
             return;
         }
         if (!EnsureRig())
         {
             FadeUnreached();
             SeedHoldLook();
+            // The push did not act this step, so the next jolt must not subtract it.
+            if (bodyHold.TryStep(Time.fixedTime))
+                bodyHold.Skip();
             return;
         }
         var refs = Owner.refs;

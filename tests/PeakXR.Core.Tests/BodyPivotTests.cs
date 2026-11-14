@@ -433,6 +433,20 @@ public class BodyPivotTests
     }
 
     [Fact]
+    public void Clear_DropsWhatIsQueued_AndRefusesNothing()
+    {
+        // A placement puts the view on the body where it stands.
+        var queue = new PivotQueue();
+        queue.Step(0f, new Vector2(0.12f, 0f), true, false, out _);
+        queue.Clear();
+        Assert.Equal(Vector2.Zero, queue.Pending);
+        Assert.Equal(Vector2.Zero, queue.Refused);
+        Near(new Vector2(0.05f, 0f), queue.Applied, 1e-6f);
+        queue.Step(Step, Vector2.Zero, true, false, out var piece);
+        Assert.Equal(Vector2.Zero, piece);
+    }
+
+    [Fact]
     public void TheSecondCallInOneFixedTime_DoesNothing()
     {
         var queue = new PivotQueue();

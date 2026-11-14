@@ -236,8 +236,9 @@ namespace PeakXR.Core
 
         /// <summary>
         /// Frame-rate independent exponential follow with separate horizontal and vertical rates
-        /// (1/s; 0 = hold, negative = snap), then clamped so the result never lags more than
-        /// <paramref name="maxLag"/> metres behind the target.
+        /// (1/s; 0 = hold, negative = snap), then clamped so neither the level lag nor the vertical lag passes
+        /// <paramref name="maxLag"/> metres (negative: no clamp). Each on its own: a crouch's vertical lag pulled
+        /// the level view through a 3D clamp (vr.40).
         /// </summary>
         public static Vector3 Follow(
             Vector3 current,
@@ -255,10 +256,17 @@ namespace PeakXR.Core
                 current.Y + (target.Y - current.Y) * v,
                 current.Z + (target.Z - current.Z) * h
             );
-            Vector3 lag = p - target;
-            float d = lag.Length();
-            if (maxLag >= 0f && d > maxLag)
-                p = target + lag * (maxLag / d);
+            if (maxLag < 0f)
+                return p;
+            float lx = p.X - target.X;
+            float lz = p.Z - target.Z;
+            float d = MathF.Sqrt(lx * lx + lz * lz);
+            if (d > maxLag)
+            {
+                p.X = target.X + lx * (maxLag / d);
+                p.Z = target.Z + lz * (maxLag / d);
+            }
+            p.Y = target.Y + Math.Clamp(p.Y - target.Y, -maxLag, maxLag);
             return p;
         }
 

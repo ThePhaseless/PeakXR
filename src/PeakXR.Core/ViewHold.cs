@@ -6,17 +6,19 @@ namespace PeakXR.Core;
 /// <summary>
 /// Holds the first-person view still against the standing body's idle sway. Since PEAK 3.0 the ragdoll sways about
 /// 0.07 m/s and bobs about 4 cm while standing (2 mm on 2.6.b); the view rides the body, so a still player saw the
-/// world move. While <see cref="ViewHoldGate"/> says the body is only idling (or holding a lean still), the view stays where it is unless the
-/// body wanders past <see cref="Deadband"/> (then it is carried along, never left behind) and glides back onto the
-/// body very slowly; the moment the body really moves, the held offset decays onto it in a fraction of a second.
-/// Local view only: nothing about the body changes.
+/// world move. While <see cref="ViewHoldGate"/> says the body is only idling (or holding a lean still), the level view
+/// stays where it is unless the body wanders past <see cref="Deadband"/> (then it is carried along, never left behind)
+/// and glides back onto the body very slowly; the moment the body really moves, the held offset decays onto it in a
+/// fraction of a second. Level only: the height belongs to <c>ViewHeight</c> and the follow's vertical rate (run
+/// 2026-11-14-rig-u17, vr.40: a 3D offset took the crouch's drop, its 3D clamp shrank the level part from 0.050 to
+/// 0.020 m and slid the level view). Local view only: nothing about the body changes.
 /// </summary>
 public sealed class ViewHold
 {
     /// <summary>Seconds the gate must stay open before the hold takes over, so a pause in a walk is not held.</summary>
     public const float EngageSeconds = 0.3f;
 
-    /// <summary>How far (m) the body may sway from the held view before the view is carried along. Above the
+    /// <summary>How far (m, level) the body may sway from the held view before the view is carried along. Above the
     /// measured sway's 2.2 cm amplitude, both ways.</summary>
     public const float Deadband = 0.05f;
 
@@ -93,8 +95,9 @@ public sealed class ViewHold
         stillFor = still ? stillFor + dt : 0f;
         if (Holding)
         {
-            // The held view stays where it was in the world while the body sways under it.
+            // The held view stays where it was in the world while the body sways under it; its height is the body's.
             off = output - body;
+            off.Y = 0f;
             float len = off.Length();
             if (len > Deadband)
                 off *= Deadband / len;
@@ -120,8 +123,9 @@ public struct ViewHoldInputs
     /// <summary>How fast the lean moves the eyes (m/s, <see cref="LeanMotion"/>).</summary>
     public float LeanSpeed;
 
-    /// <summary>The speed (m/s) of the system the view rides (rig.camera's <c>ViewVelocity</c>: every part and the
-    /// welded item, mass-weighted), so waving the arms does not release the hold.</summary>
+    /// <summary>The level speed (m/s) of the system the view rides (rig.camera's <c>ViewVelocity</c>: every part and
+    /// the welded item, mass-weighted), so waving the arms does not release the hold. Level, because a crouch's drop
+    /// is height.</summary>
     public float Speed;
     public bool Jumping;
 

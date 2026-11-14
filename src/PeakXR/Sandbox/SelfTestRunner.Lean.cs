@@ -641,24 +641,35 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// The yaw turn (degrees, smallest first) that faces the body toward 1.3 m of open space ahead with 0.8 m to the
-    /// right (the forward, far and sideways leans), probed with 0.3 m spheres from the torso and the head. False with
-    /// the colliders in the way when no heading of 16 is clear.
+    /// The yaw turn (degrees, smallest first) that faces the body toward <paramref name="distance"/> of open space ahead
+    /// (1.3 m for the forward, far and sideways leans) with 0.8 m to the right, probed with 0.3 m spheres from the torso
+    /// and the head. With <paramref name="levelFor"/> the ground ahead also stays within 0.2 m of the ground underfoot
+    /// at each metre up to it (vr.305's wind, which threw the body up rising ground 1.6 s in, run 2026-11-14-rig-u17).
+    /// False with the colliders in the way ("ground" for a slope or a gap) when no heading of 16 is clear.
     /// </summary>
-    static bool ClearHeading(Character c, VRRig rig, out float turn, out string blocked)
+    static bool ClearHeading(
+        Character c,
+        VRRig rig,
+        out float turn,
+        out string blocked,
+        float distance = 1.3f,
+        float levelFor = 0f
+    )
     {
         var facing = Flat(rig.Head.forward);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        float g0 = levelFor > 0f ? GroundY(c.Center) : 0f;
         for (int i = 0; i < 16; i++)
         {
             turn = (i + 1) / 2 * 22.5f * (i % 2 == 0 ? 1f : -1f);
             var f = Quaternion.Euler(0f, turn, 0f) * facing;
             var r = Vector3.Cross(Vector3.up, f);
             if (
-                Open(c.Center, f, 1.3f, seen)
-                && Open(c.Head, f, 1.3f, seen)
+                Open(c.Center, f, distance, seen)
+                && Open(c.Head, f, distance, seen)
                 && Open(c.Center, r, 0.8f, seen)
                 && Open(c.Head, r, 0.8f, seen)
+                && Level(c.Center, f, g0, levelFor, seen)
             )
             {
                 blocked = null;
@@ -668,6 +679,20 @@ internal sealed partial class SelfTestRunner
         turn = 0f;
         blocked = string.Join(", ", seen);
         return false;
+
+        static bool Level(Vector3 from, Vector3 dir, float g0, float levelFor, HashSet<string> seen)
+        {
+            for (int k = 1; k <= levelFor; k++)
+            {
+                float g = GroundY(from + dir * k);
+                if (float.IsNaN(g) || float.IsNaN(g0) || Mathf.Abs(g - g0) > 0.2f)
+                {
+                    seen.Add("ground");
+                    return false;
+                }
+            }
+            return true;
+        }
 
         static bool Open(Vector3 from, Vector3 dir, float distance, HashSet<string> seen)
         {

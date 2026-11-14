@@ -54,6 +54,9 @@ public sealed class BodyTurn
             return Heading;
         }
         Heading += rigTurn;
+        // A rig turn moves the room and the rest spot with it: left behind, a settled body turns back 2-5 degrees at the
+        // start of each smooth turn, and at a snap the look has not caught up with (vr.300-heading, run 2026-11-14-rig-u17).
+        _quietFrom += rigTurn;
         if (MathF.Abs(BodySlotLayout.DeltaAngle(_quietFrom, look)) > QuietDegrees)
         {
             _quietFrom = look;
@@ -95,6 +98,26 @@ public sealed class BodyTurn
         RigYaw = rigYaw;
         return turn;
     }
+
+    /// <summary>A rig-yaw write that is no player turn (a recenter, a takeover's restore, a static view): the rig goes
+    /// from <paramref name="before"/> to <paramref name="after"/> and the body stays where it faces. A turn made before
+    /// the write and not yet counted is real, so it still turns the heading.</summary>
+    public void RebaseRig(float before, float after)
+    {
+        float turn = BodySlotLayout.DeltaAngle(RigYaw, before);
+        if (!float.IsNaN(Heading))
+        {
+            Heading += turn;
+            _quietFrom += turn;
+        }
+        RigYaw = after;
+    }
+
+    /// <summary>The look (degrees) as the head holds it now: the look was written at the rig's yaw
+    /// <paramref name="lookRigYaw"/>, and the head turns with the rig until the next write. NaN means the look does not
+    /// turn with the rig (an untracked head).</summary>
+    public static float LookAt(float lookYaw, float lookRigYaw, float rigYaw) =>
+        float.IsNaN(lookRigYaw) ? lookYaw : lookYaw + BodySlotLayout.DeltaAngle(lookRigYaw, rigYaw);
 
     /// <summary><see cref="Heading"/> with the rig's turn since the last count: the next step stands on it, and a pose
     /// built between steps has to turn with it now.</summary>

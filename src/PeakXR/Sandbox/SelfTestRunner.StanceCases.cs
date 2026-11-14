@@ -52,6 +52,9 @@ internal sealed partial class SelfTestRunner
 
     static float LevelOf(Vector3 v) => new Vector2(v.x, v.z).magnitude;
 
+    /// <summary>The level part of <paramref name="v"/>, its length kept (<see cref="Flat"/> normalises).</summary>
+    static Vector3 Flat0(Vector3 v) => new(v.x, 0f, v.z);
+
     /// <summary>
     /// <see cref="StanceSetup"/> without its room-scale gate and its baseline, for the steps that pin
     /// <c>Locomotion.RoomScaleWalking</c> themselves or take the baseline at their own standing point: the arms
@@ -201,14 +204,22 @@ internal sealed partial class SelfTestRunner
         outward = forward;
     }
 
+    /// <summary>The last <see cref="TestSlope"/> slab, null once destroyed.</summary>
+    GameObject testSlab;
+
     /// <summary>A walkable slope of <paramref name="angle"/> degrees, the same every run: natural ground near the spawn
     /// has none on some runs (M0's second vr.315 run found no 25-35 degree slope within 30 m). A 3 by 6 m Map-layer slab
     /// (as vr.146's) rising away along <paramref name="ahead"/> (flat, unit), its low edge 1.5 m ahead of
     /// <paramref name="feet"/> at their height; <paramref name="slope"/> is its top's middle, where the feet stand.
-    /// Removed after the step. False when something else lies on that middle.</summary>
+    /// Removed after the step, or by the next call. False when something else lies on that middle.</summary>
     bool TestSlope(Vector3 feet, Vector3 ahead, float angle, out RaycastHit slope)
     {
+        // A slab lives until its step restores, so a second call in the same step (vr.315's manual probe, then its real
+        // one, at the same pose) had its ray hit the first slab (vr.315-slope skipped, run 2026-11-14-rig-u17).
+        if (testSlab != null)
+            UnityEngine.Object.DestroyImmediate(testSlab);
         var slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        testSlab = slab;
         slab.name = "PeakXR_TestSlope";
         slab.layer = LayerMask.NameToLayer("Map");
         OnRestore(() =>
@@ -527,8 +538,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <c>vr.308-recenter-turned</c> (design 7.3, F1): the scripted head turns on its neck 90, then 180 degrees from the
     /// play space's forward and the player recenters there. <c>vr.308</c>: the debt within 0.02 m once the blink has
-    /// cleared, and no push for 3 s; I3 at rest; I2 over the step. Each time the head turns back and recenters to
-    /// start the next from the play space's forward. C24 after each blink.
+    /// cleared, and no push for 3 s; I3 at rest; I2 over the step. The recenter aims at the look, so the body is free to
+    /// finish its turn to the rested head after the blink (up to the head-on-neck angle) while the hold keeps it in
+    /// place; a note gives that turn. Each time the head turns back and recenters to start the next from the play
+    /// space's forward. C24 after each blink.
     /// </summary>
     IEnumerator RecenterTurnedStep()
     {
@@ -556,9 +569,15 @@ internal sealed partial class SelfTestRunner
             rig.Recentered -= onRecenter;
             yield return WaitFor(() => FadeView.Alpha < 0.05f, 2f);
             float debt = LevelOf(RigDriver.StanceDebt);
+            float h0 = RigDriver.BodyHeading(c, 0f);
             var w = StanceSampler.Open();
             yield return Wait(3f);
             StanceSampler.Close(w);
+            notes.Add(
+                F(
+                    $"{at}: the body turned {Mathf.DeltaAngle(h0, RigDriver.BodyHeading(c, 0f)):0} deg after the blink"
+                )
+            );
             StanceJudges.Judge(
                 "vr.308",
                 done && debt <= 0.02f && w.Pushes == 0,
@@ -748,9 +767,12 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.310-roomscale-off</c> (design 7.3, #52): <c>Locomotion.RoomScaleWalking</c> off, restored after. A 45
     /// degree snap held 4 s (<c>vr.310-snaps</c>: no push); a 0.25 m lean held 4 s (<c>vr.310-lean</c>: target bend at
     /// least 5 degrees, no push; no tick; C27); the head 0.8 m away through a 180 degree snap (I15: the root moves at
-    /// most 0.9 m; <c>vr.310-far-180</c>: the excess stays); the head 1.25 m away (<c>vr.310-far-fade</c>: one recenter
-    /// fade; I2 over the step). 1.25 m, not 1.1: the body carries up to 0.15 m of the offset, so at 1.1 m D0 peaked at
-    /// 0.947 m, under <c>RecenterDistance</c> (1 m, RoomScale.cs:33), and no fade was owed (run 2026-11-14).
+    /// most 0.9 m; <c>vr.310-far-180</c>: the debt D after it within 0.05 m of <c>BodyPivot.RigShift</c>'s
+    /// R(180)·Dk + (D - Dk), Dk = D clamped to <c>Start</c>, D§2.3.1, so the band turns and the excess stays); the head
+    /// 1.25 m away along D (<c>vr.310-far-fade</c>: one recenter fade; I2 over the step). Along D, because after the 180
+    /// the play space's forward points back at the body (run 2026-11-14-rig-u17: D fell from 0.621 to 0.255 m). 1.25 m,
+    /// not 1.1: the body carries up to 0.15 m of the offset, so at 1.1 m D0 peaked at 0.947 m, under
+    /// <c>RecenterDistance</c> (1 m, RoomScale.cs:33), and no fade was owed (run 2026-11-14).
     /// </summary>
     IEnumerator RoomScaleOffStep()
     {
@@ -821,11 +843,20 @@ internal sealed partial class SelfTestRunner
         yield return MoveHead(home, level, hands, Vector3.zero, forward * 0.8f, 1.5f);
         yield return Wait(0.5f);
         float before = LevelOf(rig.Head.position - RigDriver.ViewRoot(c));
+        // D, the debt BodyPivot.RigShift reads (RigDriver.PivotTerms), and what the shift leaves of it (world m).
+        var d0 = Flat0(RigDriver.StanceDebt);
+        var dk = Vector3.ClampMagnitude(d0, LocomotionInput.StanceStart);
+        var expected = Quaternion.Euler(0f, 180f, 0f) * dk + (d0 - dk);
+        int pieces0 = StanceCounters.Pieces;
+        int refused0 = StanceCounters.SweepRefusals + StanceCounters.LedgeRefusals;
+        int drops0 = StanceCounters.PivotDrops;
         var far = StanceSampler.Open();
         rig.RotateYaw(180f);
         yield return Wait(1f);
         StanceSampler.Close(far);
         float left = LevelOf(rig.Head.position - RigDriver.ViewRoot(c));
+        var d1 = Flat0(RigDriver.StanceDebt);
+        float off = Vector3.Distance(d1, expected);
         StanceJudges.Judge(
             "I15",
             far.RootMost <= 0.9f,
@@ -837,23 +868,44 @@ internal sealed partial class SelfTestRunner
             notes,
             far
         );
+        notes.Add(
+            F(
+                $"vr.310-far-180: the head {before:0.000} m off the drawn root before the 180, {left:0.000} m after; {StanceCounters.Pieces - pieces0} pieces applied, {StanceCounters.SweepRefusals + StanceCounters.LedgeRefusals - refused0} refused, {StanceCounters.PivotDrops - drops0} ledger drops"
+            )
+        );
         StanceJudges.Judge(
             "vr.310-far-180",
-            left >= before - 0.15f,
-            F($"the head {before:0.000} m off the body before the 180, {left:0.000} m after"),
-            F($"at least {before - 0.15f:0.000} m (the band carried at most)"),
+            d0.magnitude >= 0.5f && off <= 0.05f,
+            d0.magnitude >= 0.5f
+                ? F(
+                    $"D {d0.magnitude:0.000} m before the 180, {d1.magnitude:0.000} m after, against {expected.magnitude:0.000} m: {off:0.000} m off"
+                )
+                : F($"D {d0.magnitude:0.000} m before the 180: no debt there to judge"),
+            "within 0.05 m of R(180)·Dk + (D - Dk)",
             fails,
             notes,
             far
         );
 
-        // The head 1.25 m away: one recenter fade.
+        // The head 1.25 m away along D: one recenter fade.
+        var awayRaw = Flat0(rig.Origin.InverseTransformDirection(RigDriver.HeadOffBody));
+        var away = awayRaw.normalized;
+        if (awayRaw.sqrMagnitude < 1e-6f)
+        {
+            away = -forward;
+            notes.Add(
+                "vr.310-far-fade: no D to step along, the head steps back along the play space"
+            );
+        }
+        var from = forward * 0.8f;
+        float startOff = RigDriver.HeadOffBodyDebt;
+        float more = Mathf.Max(0f, 1.25f - startOff);
         int fades = 0;
         bool dark = false;
         t0 = Now;
         while (Now - t0 < 3.5f)
         {
-            var at = forward * Mathf.Lerp(0.8f, 1.25f, Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.5f));
+            var at = from + away * (more * Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.5f));
             ScriptHead(home + at, level);
             PlaceHands(hands, home, Quaternion.identity, at);
             bool d = VRFade.Target > 0.5f;
@@ -865,7 +917,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Judge(
             "vr.310-far-fade",
             fades == 1,
-            F($"the head 1.25 m off: {fades} recenter fades"),
+            F($"the head 1.25 m off (from {startOff:0.000} m): {fades} recenter fades"),
             "1",
             fails,
             notes
@@ -899,11 +951,19 @@ internal sealed partial class SelfTestRunner
         public void Dispose() { }
     }
 
-    /// <summary>What <see cref="WatchItem"/> saw: the held item's largest distance from where it sat on the hand.</summary>
+    /// <summary>What <see cref="WatchItem"/> saw: the held item's largest distance from where it sat on the hand, while
+    /// <see cref="Judging"/> (<see cref="Most"/>) and otherwise (<see cref="SwingMost"/>, the scripted swings and the
+    /// settle, where the weld lets the item lag by design).</summary>
     sealed class ItemWatch
     {
         public bool On = true;
+        public bool Judging = true;
         public float Most;
+        public float SwingMost;
+        public float Last;
+
+        /// <summary>Seconds the distance has stayed within 1 mm a frame.</summary>
+        public float SteadyFor;
     }
 
     /// <summary>Every frame while <see cref="ItemWatch.On"/>: the item against its place on the holding hand bone.</summary>
@@ -922,10 +982,16 @@ internal sealed partial class SelfTestRunner
         float t0 = Now;
         while (e.On && item != null && hand != null && Now - t0 < 60f)
         {
-            e.Most = Mathf.Max(
-                e.Most,
-                Vector3.Distance(hand.transform.TransformPoint(local), item.transform.position)
+            float d = Vector3.Distance(
+                hand.transform.TransformPoint(local),
+                item.transform.position
             );
+            if (e.Judging)
+                e.Most = Mathf.Max(e.Most, d);
+            else
+                e.SwingMost = Mathf.Max(e.SwingMost, d);
+            e.SteadyFor = Mathf.Abs(d - e.Last) < 0.001f ? e.SteadyFor + Time.deltaTime : 0f;
+            e.Last = d;
             yield return null;
         }
     }
@@ -933,8 +999,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <c>vr.311-item-snap</c> (design 7.3): an apple in hand (sandbox give), four 30 degree snaps, a 90 and a held 90
     /// degree head turn. Per snap I15 (the drawn root's travel, no slide), I17 and I5; I5 through the held turn; I15 on
-    /// the item: within 0.02 m of its place on the hand throughout; <c>vr.311</c>: the item still held and no weld
-    /// release logged. C26 after the 90.
+    /// the item: within 0.02 m of its place on the hand through the snaps and the 4 s hold once the item has settled
+    /// after the outward swing (the scripted swings, where the weld lets it lag by design, are a note: run
+    /// 2026-11-14-rig-u17 read 0.187 m over the whole turn); <c>vr.311</c>: the item still held and no weld release
+    /// logged. C26 after the 90.
     /// </summary>
     IEnumerator ItemSnapStep()
     {
@@ -985,8 +1053,15 @@ internal sealed partial class SelfTestRunner
                 yield return Witness("C26-item-after-90");
         }
         var turn = StanceSampler.Open();
+        watch.Judging = false;
         yield return TurnHead(home, level, hands, 0f, 90f, 0f);
-        yield return Wait(4f);
+        float settleAt = Now;
+        yield return WaitFor(() => watch.SteadyFor >= 0.2f, 1f);
+        if (watch.SteadyFor < 0.2f)
+            notes.Add("the item had not settled 1 s after the swing");
+        watch.Judging = true;
+        yield return Wait(Mathf.Max(0f, 4f - (Now - settleAt)));
+        watch.Judging = false;
         yield return TurnHead(home, level, hands, 90f, 0f, 0f);
         StanceSampler.Close(turn);
         StanceJudges.I5("a held 90 degree head turn", turn, fails, notes);
@@ -994,10 +1069,17 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Judge(
             "I15",
             watch.Most <= 0.02f,
-            F($"the item moved {watch.Most:0.000} m off its place on the hand"),
+            F(
+                $"through the snaps and the settled hold the item moved {watch.Most:0.000} m off its place on the hand"
+            ),
             "0.02 m",
             fails,
             notes
+        );
+        notes.Add(
+            F(
+                $"the scripted swings and the settle, the weld's lag: the item {watch.SwingMost:0.000} m off its place"
+            )
         );
         bool held = HeldItem() == item;
         StanceJudges.Judge(

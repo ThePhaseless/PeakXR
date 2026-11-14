@@ -379,16 +379,23 @@ internal static class StanceJudges
     {
         if (Array.IndexOf(StanceSteps, step) >= 0)
         {
-            if (StanceSampler.JudgedFrames == 0)
+            // These steps switch the root latch by design, so judging none fails instead of passing on a note.
+            bool needSwitch = step is "vr.54-mantle" or "vr.46-lunge";
+            if (StanceSampler.JudgedFrames == 0 && StanceSampler.SwitchFrames == 0 && !needSwitch)
                 notes.Add("I1: no judged frames");
             else
                 Judge(
                     "I1",
-                    StanceSampler.StepMost <= 0.002f && StanceSampler.StepSum <= 0.02f,
+                    // A root switch's 0.01 m is under a third of the smallest one run 2026-11-14-rig-u17 logged
+                    // (0.033 m shifted), so a switch that leaks its jump fails.
+                    StanceSampler.StepMost <= 0.002f
+                        && StanceSampler.StepSum <= 0.02f
+                        && StanceSampler.SwitchMost <= 0.01f
+                        && (!needSwitch || StanceSampler.SwitchFrames > 0),
                     F(
-                        $"{StanceSampler.StepMost:0.0000} m in a frame, {StanceSampler.StepSum:0.000} m summed over {StanceSampler.JudgedFrames} frames"
+                        $"{StanceSampler.StepMost:0.0000} m in a frame, {StanceSampler.StepSum:0.000} m summed over {StanceSampler.JudgedFrames} frames, {StanceSampler.SwitchFrames} root switches judged, worst {StanceSampler.SwitchMost:0.000} m"
                     ),
-                    "0.002 m a frame, 0.02 m summed",
+                    "0.002 m a frame, 0.02 m summed, a root switch 0.01 m (lag, hold past the body's frame travel, origin)",
                     fails,
                     notes
                 );

@@ -15,7 +15,8 @@ namespace PeakXR.Core;
 /// vanilla, so the caller's <see cref="HoldGate"/> turns it off for those and for slopes, water, carrying, climbing and
 /// input; it suspends itself for <see cref="Cooldown"/> after any acceleration it did not cause, for a jolt the gate
 /// has not seen yet; and each lean gets at most <see cref="Budget"/> of correction
-/// and <see cref="MaxAfterLean"/> seconds after it.
+/// and <see cref="MaxAfterLean"/> seconds after it. Each new body turn gets its own budget and the higher
+/// <see cref="SwingMaxAccel"/> for its episode, and the kick test leaves out the hold's own push.
 /// </summary>
 public sealed class BodyHold
 {
@@ -25,8 +26,13 @@ public sealed class BodyHold
 
     /// <summary>Largest corrective acceleration (m/s^2): the measured creep with some margin, so a slip past the
     /// gate cannot do much. It does not let wind through: anything under it would be cancelled (#139), which is why
-    /// <see cref="HoldInputs.Outside"/> closes the gate.</summary>
+    /// <see cref="HoldInputs.Outside"/> closes the gate. A body turn's episode uses <see cref="SwingMaxAccel"/>.</summary>
     public float MaxAccel = 2f;
+
+    /// <summary>The cap (m/s^2) for a body turn's episode (<see cref="MaxAfterLean"/> after the last swing), above the
+    /// turn creep's measured 2 m/s^2 drive: run 2026-11-14-rig-u17's vr.308 slid 0.15-0.22 m/s for 2 s under the
+    /// 2 m/s^2 cap.</summary>
+    public float SwingMaxAccel = 5f;
 
     /// <summary>Mass-centre acceleration (m/s^2) the lean's creep never reaches: anything above it is an outside
     /// force, and the hold stays off for <see cref="Cooldown"/>.</summary>
@@ -66,7 +72,8 @@ public sealed class BodyHold
     public bool Holding { get; private set; }
 
     /// <summary>The body went past <see cref="MaxOffset"/> during this lean or turn: something real moved it, so its
-    /// travel is not PeakXR's own (<see cref="OwnMotion"/>). Cleared when the lean or turn ends.</summary>
+    /// travel is not PeakXR's own (<see cref="OwnMotion"/>). It holds through later turns of the same episode, and is
+    /// cleared when the lean or turn ends.</summary>
     public bool GaveUp { get; private set; }
 
     /// <summary>The centre's distance from <see cref="Anchor"/> (m) as this update began, 0 when not holding, for the trace.</summary>
@@ -117,6 +124,7 @@ public sealed class BodyHold
     /// <summary>Corrective velocity (m/s) this lean or turn has spent of <see cref="Budget"/>, for the trace.</summary>
     public float Spent => _spent;
     Vector2 _lastVelocity;
+    Vector2 _lastPush;
     bool _haveVelocity;
     float _steppedAt = float.NaN;
 
@@ -129,6 +137,14 @@ public sealed class BodyHold
             return false;
         _steppedAt = fixedTime;
         return true;
+    }
+
+    /// <summary>A physics step on which the caller applied no push (a stale pose, no rig, no mass): the next update
+    /// neither subtracts a push that never acted nor reads the gap as a jolt.</summary>
+    public void Skip()
+    {
+        _haveVelocity = false;
+        _lastPush = Vector2.Zero;
     }
 
     /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on the last step: the anchor moves
@@ -162,6 +178,7 @@ public sealed class BodyHold
         {
             Holding = false;
             _haveVelocity = false;
+            _lastPush = Vector2.Zero;
             return Vector2.Zero;
         }
         if (!float.IsFinite(velocity.X) || !float.IsFinite(velocity.Y))
@@ -174,11 +191,14 @@ public sealed class BodyHold
         else if (_sinceBend < Never)
             _sinceBend += dt;
         bool swinging = MathF.Abs(lookRate) > SwingSpeed;
+        bool freshSwing = swinging && _sinceSwing >= BendSettleSeconds;
         if (swinging)
             _sinceSwing = 0f;
         else if (_sinceSwing < Never)
             _sinceSwing += dt;
-        float jolt = _haveVelocity && dt > 0f ? (velocity - _lastVelocity).Length() / dt : 0f;
+        // The push goes to every part, so it is the mass centre's own: only the rest can be a kick.
+        float jolt =
+            _haveVelocity && dt > 0f ? ((velocity - _lastVelocity) / dt - _lastPush).Length() : 0f;
         _jolt = MathF.Max(_jolt, jolt);
         bool kicked =
             _sinceBend >= BendSettleSeconds
@@ -195,6 +215,10 @@ public sealed class BodyHold
         else if (leaning || swinging)
         {
             if (_sinceLean == Never)
+                _spent = 0f;
+            // Snaps a second apart keep one episode alive, and each turn's creep spends about 5 of the budget
+            // (vr.311); a give-up holds through later turns of the episode (run 32).
+            if (freshSwing && !GaveUp)
                 _spent = 0f;
             _sinceLean = 0f;
         }
@@ -226,6 +250,7 @@ public sealed class BodyHold
             Holding = false;
             _quiet = 0f;
             Anchor = centre;
+            _lastPush = Vector2.Zero;
             return Vector2.Zero;
         }
         Why = null;
@@ -241,11 +266,12 @@ public sealed class BodyHold
         _quiet = len < QuietAccel ? _quiet + dt : 0f;
         // The last FadeBudget of the budget fades the push out, so the body eases onto the creep's own rest point
         // (a few centimetres, run 28) instead of being let go at once (a lurch that read as rocking).
+        float cap = _sinceSwing < MaxAfterLean ? SwingMaxAccel : MaxAccel;
         float scale =
-            (len > MaxAccel ? MaxAccel / len : 1f)
-            * Math.Clamp((Budget - _spent) / FadeBudget, 0f, 1f);
+            (len > cap ? cap / len : 1f) * Math.Clamp((Budget - _spent) / FadeBudget, 0f, 1f);
         a *= scale;
         _spent += len * scale * dt;
+        _lastPush = a;
         return a;
     }
 }

@@ -339,10 +339,32 @@ internal sealed class RigDriver : MonoBehaviour
         public Vector3 ChaseVelocity;
         public bool Chasing;
         public bool Snap;
+
+        /// <summary>The level world move the own-travel absorb took into the room anchor this frame (the origin moves
+        /// back by it; zero when none).</summary>
+        public Vector3 Absorbed;
+
+        /// <summary><c>viewGoal - before</c>: the lag the follow started from (after this frame's rigid shifts).</summary>
+        public Vector3 LagIn;
+
+        /// <summary><c>viewGoal - anchor</c>: the lag after the follow.</summary>
+        public Vector3 LagOut;
+
+        /// <summary>This frame's first-person goal.</summary>
+        public Vector3 Goal;
+
+        /// <summary><see cref="ViewHeld"/>: the view hold's and height's offset from the goal.</summary>
+        public Vector3 Held;
     }
 
     /// <summary>The last LateUpdate's <see cref="ViewStepTrace"/> (self-test).</summary>
     internal static ViewStepTrace LastViewStep;
+
+    /// <summary>Self-test: the <c>Time.frameCount</c> of the last root-latch switch the view hid, -1 before any.</summary>
+    internal static int RootSwitchFrame { get; private set; } = -1;
+
+    /// <summary>Self-test: that switch frame's goal on the old root.</summary>
+    internal static Vector3 RootSwitchFrom { get; private set; }
     private bool snap = true;
 
     /// <summary>Eased push that keeps a spectate view out of the watched body (<see cref="RigMath.ClearOfBody"/>).</summary>
@@ -1030,15 +1052,19 @@ internal sealed class RigDriver : MonoBehaviour
             CalibrateHeight();
         if (c != null)
         {
-            var body = c.data.lookDirection_Flat;
+            var look = c.data.lookDirection_Flat;
             var hmd = rig.Head.localRotation * Vector3.forward;
-            if (body.sqrMagnitude > 1e-4f && (hmd.x * hmd.x + hmd.z * hmd.z) > 1e-4f)
+            if (look.sqrMagnitude > 1e-4f && (hmd.x * hmd.x + hmd.z * hmd.z) > 1e-4f)
             {
                 float yaw = RigMath.RecenterYaw(
-                    Mathf.Atan2(body.x, body.z) * Mathf.Rad2Deg,
+                    Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg,
                     Mathf.Atan2(hmd.x, hmd.z) * Mathf.Rad2Deg
                 );
-                rig.Origin.rotation = Quaternion.Euler(0f, yaw, 0f);
+                // Aimed at the look, not the body (design-final 2.2): a recenter must not turn the world by the
+                // head-on-neck angle. The body then turns to the rested head while BodyHold holds it, and the next
+                // look write repeats this look.
+                SetRigYaw(yaw);
+                Look.LookPatches.RebaseLook(yaw);
             }
         }
         snap = true;
@@ -1065,7 +1091,7 @@ internal sealed class RigDriver : MonoBehaviour
     {
         spectateFloor.Hide();
         if (haveSavedYaw)
-            rig.Origin.rotation = Quaternion.Euler(0f, savedYaw, 0f);
+            SetRigYaw(savedYaw);
         haveSavedYaw = false;
         takeover.Reset(false);
         shownKind = ViewKind.FirstPerson;
@@ -1263,6 +1289,10 @@ internal sealed class RigDriver : MonoBehaviour
             ChaseVelocity = chaseLimit.Velocity.U(),
             Chasing = chasing,
             Snap = snapped,
+            LagIn = viewGoal - before,
+            LagOut = viewGoal - anchor,
+            Goal = goal,
+            Held = ViewHeld,
         };
         bool firstPerson = shownKind == ViewKind.FirstPerson;
         if (firstPerson)
@@ -1421,7 +1451,10 @@ internal sealed class RigDriver : MonoBehaviour
             || !firstPerson
         )
             return;
-        var jump = FirstPersonGoal(c, rootLatch.OnTorso) - FirstPersonGoal(c, wasTorso);
+        var from = FirstPersonGoal(c, wasTorso);
+        var jump = FirstPersonGoal(c, rootLatch.OnTorso) - from;
+        RootSwitchFrame = Time.frameCount;
+        RootSwitchFrom = from;
         RigidShift(jump);
         // The ledger reads the root's travel, which the switch just jumped: what it still owed counts as drawn.
         ledger.Settle();
@@ -1495,6 +1528,7 @@ internal sealed class RigDriver : MonoBehaviour
     private void OnPlaced()
     {
         Locomotion.LocomotionInput.StancePlaced();
+        Avatar.AvatarPatches.Pivot.DropQueued();
         ledger.Reset();
         haveLedgerGoal = false;
         rest = Vector3.zero;
@@ -1599,6 +1633,7 @@ internal sealed class RigDriver : MonoBehaviour
             yaw,
             rig.Scale
         );
+        var ra0 = rig.RoomAnchor;
         roomAnchor.Anchor = rig.RoomAnchor;
         // Under a black fade the view takes it unseen: no jump to report.
         if (
@@ -1611,6 +1646,10 @@ internal sealed class RigDriver : MonoBehaviour
                 )
             );
         rig.RoomAnchor = roomAnchor.Anchor;
+        var d = rig.RoomAnchor - ra0;
+        if (LastViewStep.Frame == Time.frameCount)
+            LastViewStep.Absorbed =
+                RigMath.RotateYaw(yaw, new System.Numerics.Vector3(d.X, 0f, d.Y)).U() * rig.Scale;
     }
 
     /// <summary>
@@ -2013,15 +2052,24 @@ internal sealed class RigDriver : MonoBehaviour
                     Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg,
                     Mathf.Atan2(hmd.x, hmd.z) * Mathf.Rad2Deg
                 );
-                rig.Origin.rotation = Quaternion.Euler(0f, yaw, 0f);
+                SetRigYaw(yaw);
             }
             return;
         }
         if (shownKind != ViewKind.Static && haveSavedYaw)
         {
-            rig.Origin.rotation = Quaternion.Euler(0f, savedYaw, 0f);
+            SetRigYaw(savedYaw);
             haveSavedYaw = false;
         }
+    }
+
+    /// <summary>A rig-yaw write that is no player turn (a recenter, a takeover's restore, a static view's face and
+    /// restore): the body's heading stays where it is in the world and no pivot is queued.</summary>
+    private void SetRigYaw(float yaw)
+    {
+        float before = rig.Origin.eulerAngles.y;
+        rig.Origin.rotation = Quaternion.Euler(0f, yaw, 0f);
+        Avatar.AvatarPatches.Pivot.Rebase(before, yaw);
     }
 
     private readonly ViewHold viewHold = new();
@@ -2085,7 +2133,8 @@ internal sealed class RigDriver : MonoBehaviour
                 (driver != null ? driver.EyeLeanShift : Vector3.zero).N(),
                 dt
             ),
-            Speed = ViewVelocity(c).magnitude,
+            // Level: a crouch's drop is height, ViewHeight's job (vr.40).
+            Speed = Vector3.ProjectOnPlane(ViewVelocity(c), Vector3.up).magnitude,
             Jumping = d.isJumping || (c.input != null && c.input.jumpWasPressed),
             RoomWalking = StanceWalking,
             Outside =

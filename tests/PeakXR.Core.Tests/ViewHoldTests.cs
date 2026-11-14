@@ -18,6 +18,7 @@ public class ViewHoldTests
             );
     }
 
+    /// <summary>The view's level peak-to-peak: the bob passes through, since the height belongs to ViewHeight.</summary>
     static float PeakToPeak(
         ViewHold hold,
         Func<float, Vector3> raw,
@@ -36,7 +37,42 @@ public class ViewHoldTests
             min = Vector3.Min(min, o);
             max = Vector3.Max(max, o);
         }
-        return (max - min).Length();
+        return Level(max - min);
+    }
+
+    static float Level(Vector3 v) => new Vector2(v.X, v.Z).Length();
+
+    [Fact]
+    public void AVerticalDrop_LeavesTheHeldLevelOffsetWhole()
+    {
+        // vr.40: a 3D offset took the crouch's drop and its 3D clamp shrank the level part, sliding the view.
+        var hold = new ViewHold();
+        float t = 0f;
+        Vector3 o = default;
+        for (; t < 3f; t += Dt)
+            o = hold.Update(Sway(t), true, Dt);
+        Assert.True(hold.Holding);
+        var last = Sway(t);
+        var level = o;
+        for (float d = 0f; d <= 0.3f; d += Dt)
+        {
+            var body = last - new Vector3(0f, 0.6f * d / 0.3f, 0f);
+            var view = hold.Update(body, true, Dt);
+            Assert.True(
+                Level(view - level) < 0.001f,
+                $"level view moved {Level(view - level):0.0000} m"
+            );
+            Assert.Equal(body.Y, view.Y);
+        }
+    }
+
+    [Fact]
+    public void TheHeightRidesTheBody()
+    {
+        var hold = new ViewHold();
+        for (float t = 0f; t < 1f; t += Dt)
+            hold.Update(Base, true, Dt);
+        Assert.Equal(Base.Y + 0.03f, hold.Update(Base + new Vector3(0f, 0.03f, 0f), true, Dt).Y);
     }
 
     [Theory]
@@ -422,7 +458,8 @@ public class ViewHoldTests
             min = Vector3.Min(min, frames[f].view);
             max = Vector3.Max(max, frames[f].view);
         }
-        float p2p = (max - min).Length();
+        // Level only: the bob belongs to ViewHeight.
+        float p2p = Level(max - min);
         Assert.True(p2p < 0.005f, $"view moved {p2p:0.0000} m during the held lean");
     }
 
