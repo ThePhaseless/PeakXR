@@ -196,35 +196,33 @@ internal sealed partial class SelfTestRunner
         outward = forward;
     }
 
-    /// <summary>A walkable slope of <paramref name="from"/>-<paramref name="to"/> degrees within 30 m on 16 headings:
-    /// the ground normal there and half a metre either way along the heading all inside the range.</summary>
-    static bool FindSlope(Character c, float from, float to, out RaycastHit slope)
+    /// <summary>A walkable slope of <paramref name="angle"/> degrees, the same every run: natural ground near the spawn
+    /// has none on some runs (M0's second vr.315 run found no 25-35 degree slope within 30 m). A 3 by 6 m Map-layer slab
+    /// (as vr.146's) rising away along <paramref name="ahead"/> (flat, unit), its low edge 1.5 m ahead of
+    /// <paramref name="feet"/> at their height; <paramref name="slope"/> is its top's middle, where the feet stand.
+    /// Removed after the step. False when something else lies on that middle.</summary>
+    bool TestSlope(Vector3 feet, Vector3 ahead, float angle, out RaycastHit slope)
     {
-        var feet = Feet(c);
-        var facing = Flat(VRRig.Instance.Head.forward);
-        for (int i = 0; i < 16; i++)
+        var slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        slab.name = "PeakXR_TestSlope";
+        slab.layer = LayerMask.NameToLayer("Map");
+        OnRestore(() =>
         {
-            var dir = Quaternion.Euler(0f, i * 22.5f, 0f) * facing;
-            for (float r = 2f; r <= 30f; r += 1f)
-            {
-                if (
-                    Steep(feet + dir * r, from, to, out slope)
-                    && Steep(feet + dir * (r - 0.5f), from, to, out _)
-                    && Steep(feet + dir * (r + 0.5f), from, to, out _)
-                )
-                    return true;
-            }
-        }
-        slope = default;
-        return false;
-
-        static bool Steep(Vector3 at, float from, float to, out RaycastHit hit)
-        {
-            if (!Terrain(at + Vector3.up * 15f, Vector3.down, 40f, out hit))
-                return false;
-            float angle = Vector3.Angle(hit.normal, Vector3.up);
-            return angle >= from && angle <= to;
-        }
+            if (slab != null)
+                UnityEngine.Object.Destroy(slab);
+        });
+        float a = angle * Mathf.Deg2Rad;
+        var uphill = ahead * Mathf.Cos(a) + Vector3.up * Mathf.Sin(a);
+        var normal = Vector3.up * Mathf.Cos(a) - ahead * Mathf.Sin(a);
+        var top = feet + ahead * 1.5f + uphill * 3f;
+        slab.transform.SetPositionAndRotation(
+            top - normal * 0.2f,
+            Quaternion.LookRotation(uphill, normal)
+        );
+        slab.transform.localScale = new Vector3(3f, 0.4f, 6f);
+        Physics.SyncTransforms();
+        return Terrain(top + Vector3.up * 6f, Vector3.down, 8f, out slope)
+            && slope.collider.gameObject == slab;
     }
 
     /// <summary>What <see cref="WatchEdge"/> saw while it ran.</summary>
@@ -270,8 +268,9 @@ internal sealed partial class SelfTestRunner
     /// <c>I9a@vr.307-ledge-lean</c>: no pivot piece lands past the edge, judged until the part's first push); then
     /// 0.25 m out and held (<c>I9b@vr.307-ledge-lean</c>: a push after the walk's delay, the feet past the edge, no
     /// notice, the warp back; I19: ticks before the push); a 0.25 m control lean back onto the stand's open side
-    /// (<c>vr.307-control</c>: walks within 2.5 s); and four 45 degree snaps with the head 0.1 m off on a walkable
-    /// slope of 35-48 degrees within 30 m (<c>I9-slope@vr.307-ledge-lean</c>: no pivot piece refused). C19, C20.
+    /// (<c>vr.307-control</c>: walks within 2.5 s); and four 45 degree snaps with the head 0.1 m off on a 40 degree
+    /// test slab ahead of the start (<see cref="TestSlope"/>; <c>I9-slope@vr.307-ledge-lean</c>: no pivot piece
+    /// refused). C19, C20.
     /// </summary>
     IEnumerator LedgeLeanStep()
     {
@@ -281,6 +280,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         var rig = VRRig.Instance;
         var start = Feet(c);
+        var ahead = Flat(rig.Head.forward);
         OnRestore(() =>
         {
             if (c != null)
@@ -293,7 +293,7 @@ internal sealed partial class SelfTestRunner
             where = "an edge of the map";
         else
         {
-            TestLedge(c, Flat(rig.Head.forward), out stand, out outward);
+            TestLedge(c, ahead, out stand, out outward);
             where = "the climb test ledge";
         }
         var edge = stand + outward * EdgeBack;
@@ -478,10 +478,11 @@ internal sealed partial class SelfTestRunner
         yield return Wait(2f);
         yield return WaitFor(() => c.data.fullyConscious && c.data.isGrounded, 8f);
 
-        // A walkable slope: four 45 degree snaps with the head 0.1 m off.
+        // A walkable slope: four 45 degree snaps with the head 0.1 m off. The slab starts 3 m further out, past the
+        // test ledge's far side (4 m ahead), so the two never overlap.
         ReleaseHead();
-        if (!FindSlope(c, 35f, 48f, out var slope))
-            notes.Add("I9-slope: no 35-48 degree slope within 30 m");
+        if (!TestSlope(start + ahead * 3f, ahead, 40f, out var slope))
+            notes.Add("I9-slope: skipped, something lies on the 40 degree test slab");
         else
         {
             yield return WarpStand(c, slope.point);

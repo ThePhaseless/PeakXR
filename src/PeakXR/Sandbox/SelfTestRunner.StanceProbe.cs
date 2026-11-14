@@ -3,12 +3,14 @@ using System.Collections;
 using System.Collections.Generic;
 using HarmonyLib;
 using PeakXR.Avatar;
+using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Locomotion;
 using PeakXR.Rig;
 using PeakXR.VR;
 using Photon.Pun;
 using UnityEngine;
+using Zorro.Core;
 
 namespace PeakXR.Sandbox;
 
@@ -57,11 +59,13 @@ internal sealed partial class SelfTestRunner
     /// <c>vr.313-step-response</c> (design 7.3, M0, record only): with <c>Locomotion.RoomScaleWalking</c> pinned off
     /// (restored after, on success, failure and timeout) so the stance walk cannot push, stick pushes through
     /// <see cref="LocomotionInput.TestPush"/> of 0.3, 0.5, 0.7 and 1.0 for 0.1-0.5 s, forward, sideways and back, each
-    /// from a still stand with the scripted head still, one log line each. <c>MinInput</c> is the smallest input that
-    /// lifts a foot 0.02 m, <c>MinPush</c> the shortest push at it that does; then four pushes at <c>MinInput</c>
-    /// (forward, back, left, right) of the length whose forward travel came nearest 0.15 m, k of them landing within
-    /// 0.05 m of 0.15 m 1.5 s after. The body warps back to its start when it has drifted 1.5 m. The MP half (the copy's
-    /// travel on B) is vr.316's push-response window.
+    /// from a still stand with the scripted head still, one log line each. X is the smallest input that lifts a foot
+    /// 0.02 m, <c>MinInput</c> max(X, 0.5) as the design sets it, <c>MinPush</c> the shortest push at
+    /// <c>MinInput</c> that lifts a foot. Then, forward, back, left and right at <c>MinInput</c>: the push length on a
+    /// 0.10-0.35 s grid (0.025 s steps) whose travel 1.5 s after lands nearest 0.15 m, and three more pushes of it;
+    /// k counts the directions whose median lands within 0.05 m of 0.15 m, and a <c>vr.313 closes:</c> line gives each
+    /// direction's length, median and spread. The body warps back to its start when it has drifted 1.5 m. The MP half
+    /// (the copy's travel on B) is vr.316's push-response window.
     /// </summary>
     IEnumerator StepResponseStep()
     {
@@ -107,29 +111,26 @@ internal sealed partial class SelfTestRunner
             }
         }
 
-        float minInput = float.NaN;
+        // X, the smallest input that lifts a foot; the design's MinInput is max(X, 0.5) (design 7.3), and every
+        // figure "at min-input" below is read at that.
+        float liftInput = float.NaN;
         foreach (var r in reads)
         {
-            if (r.Lift >= 0.02f && !(r.Input >= minInput))
-                minInput = r.Input;
+            if (r.Lift >= 0.02f && !(r.Input >= liftInput))
+                liftInput = r.Input;
         }
+        float minInput = float.IsNaN(liftInput) ? float.NaN : Mathf.Max(liftInput, 0.5f);
         float minPush = float.NaN;
-        float best = float.NaN;
-        float bestOff = float.PositiveInfinity;
         foreach (var r in reads)
         {
-            if (r.Input != minInput)
-                continue;
-            if (r.Lift >= 0.02f && !(r.Seconds >= minPush))
+            if (r.Input == minInput && r.Lift >= 0.02f && !(r.Seconds >= minPush))
                 minPush = r.Seconds;
-            if (r.Dir == "forward" && Mathf.Abs(r.Late - 0.15f) < bestOff)
-            {
-                bestOff = Mathf.Abs(r.Late - 0.15f);
-                best = r.Seconds;
-            }
         }
+        // Per direction: the push length on a 0.10-0.35 s grid (0.025 s steps) whose travel 1.5 s after lands
+        // nearest 0.15 m, then three more pushes of it; k counts directions whose median lands within HoldBand.
         int k = 0;
-        if (!float.IsNaN(best))
+        var closes = new List<string>();
+        if (!float.IsNaN(minInput))
         {
             foreach (
                 var (dir, stick) in new[]
@@ -141,12 +142,53 @@ internal sealed partial class SelfTestRunner
                 }
             )
             {
-                if (LevelOf(Feet(c) - start) > 1.5f)
-                    yield return WarpStand(c, start);
-                int n = reads.Count;
-                yield return ProbePush(c, "closes " + dir, stick, minInput, best, reads);
-                if (reads.Count > n && Mathf.Abs(reads[n].Late - 0.15f) <= 0.05f)
+                float best = float.NaN;
+                float bestOff = float.PositiveInfinity;
+                for (int i = 0; i <= 10; i++)
+                {
+                    float seconds = 0.1f + (0.025f * i);
+                    if (LevelOf(Feet(c) - start) > 1.5f)
+                        yield return WarpStand(c, start);
+                    int n = reads.Count;
+                    yield return ProbePush(c, "grid " + dir, stick, minInput, seconds, reads);
+                    if (reads.Count == n)
+                        break;
+                    float late = reads[n].Late;
+                    if (Mathf.Abs(late - 0.15f) < bestOff)
+                    {
+                        bestOff = Mathf.Abs(late - 0.15f);
+                        best = seconds;
+                    }
+                    // shortcut: assumes travel grows with push length, so past the band's top (0.2 m) a longer push
+                    // only lands further; sweep the whole grid if a run shows travel falling with length.
+                    if (late > 0.2f)
+                        break;
+                }
+                var lates = new float[3];
+                int got = 0;
+                for (int j = 0; j < lates.Length && !float.IsNaN(best); j++)
+                {
+                    if (LevelOf(Feet(c) - start) > 1.5f)
+                        yield return WarpStand(c, start);
+                    int n = reads.Count;
+                    yield return ProbePush(c, "closes " + dir, stick, minInput, best, reads);
+                    if (reads.Count > n)
+                        lates[got++] = reads[n].Late;
+                }
+                if (got == 0)
+                {
+                    closes.Add(dir + " no read");
+                    continue;
+                }
+                float median = ReadableText.Median(lates, got); // sorts the read part, so the spread is its ends
+                float spread = lates[got - 1] - lates[0];
+                if (Mathf.Abs(median - 0.15f) <= 0.05f)
                     k++;
+                closes.Add(
+                    F(
+                        $"{dir} {best:0.000} s median {median:0.000} m spread {spread:0.000} m over {got}"
+                    )
+                );
             }
         }
         float spring = float.NaN;
@@ -158,13 +200,17 @@ internal sealed partial class SelfTestRunner
         string summary = F(
             $"min-input {minInput:0.0} lifts-foot-in {minPush:0.00} s; one push closes 0.15 m {k}/4 at min-input; spring-back {spring:0.000} m"
         );
+        string closing = F(
+            $"input {minInput:0.0} (a foot lifts from {liftInput:0.0}); {(closes.Count == 0 ? "no closing pushes" : string.Join("; ", closes))}"
+        );
         Plugin.Log.LogInfo("[selftest] vr.313 summary: " + summary);
+        Plugin.Log.LogInfo("[selftest] vr.313 closes: " + closing);
         var fails = new List<string>();
         var notes = new List<string>();
         StanceJudges.Judge(
             "vr.313-step-response",
             true,
-            summary + F($" ({reads.Count} pushes, the 4 closing ones {best:0.00} s long)"),
+            summary + F($" ({reads.Count} pushes; closes: {closing})"),
             "record only",
             fails,
             notes
@@ -270,11 +316,15 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Each idle index (<c>SetCharacterIdle_RPC</c>, CharacterCustomization.cs:705, so a peer sees it too) and then
-    /// the item idle with an apple held (<c>holdingItemIdleIndex</c> 2, CharacterAnimations.cs:29, :255), still for
-    /// 2 s each: the eye model (<see cref="RigDriver.EyeModel"/>), the head joint against the mass centre and a witness
-    /// pair, one log line each, under <c>vr.314-idle</c>. With <paramref name="peerShot"/> (an MP run) the apple comes
-    /// from the master (<see cref="GiveOnline"/>) and B shoots the item idle (C35). The pickup and the drop each keep
-    /// the drawn eyes within 0.17 m of the view 6 s after, with no push (<c>vr.314-item-switch</c>). The idle the character had is set back after. Concludes the step.
+    /// the item idle with an apple held (<c>holdingItemIdleIndex</c> 2, CharacterAnimations.cs:29, :255), each read
+    /// on a still stand with the lean off (<see cref="ReadIdle"/>): the drawn eyes and the head joint against the mass
+    /// centre, a witness pair and one log line each, under <c>vr.314-idle</c>. With the lean on, the drawn eyes sit on
+    /// the calibrated spot and the eye model (<see cref="RigDriver.EyeModel"/>) stops learning, so every idle read the
+    /// same (M0 run). With <paramref name="peerShot"/> (an MP run) the apple comes from the master
+    /// (<see cref="GiveOnline"/>) and B shoots the item idle (C35). The lean and the walk then come back on with the
+    /// character's own idle re-learned, and a second pickup and its drop each keep the drawn eyes within 0.17 m of the
+    /// view 6 s after, with no push (<c>vr.314-item-switch</c>). The idle the character had is set back after.
+    /// Concludes the step.
     /// </summary>
     internal IEnumerator IdleEyes(bool peerShot)
     {
@@ -291,26 +341,91 @@ internal sealed partial class SelfTestRunner
         int count = Mathf.Max(1, c.refs.customization.maxIdles);
         var fails = new List<string>();
         var notes = new List<string>();
+
+        // Lean off (ClosedGate "setting off"); the eye model learns each idle meanwhile, so the walk is pinned off too or
+        // the view gliding off the still head would push the body.
+        var leanBack = SetForStep("Avatar", "BodyLean", false);
+        var walk = LocomotionConfig.RoomScaleSetting;
+        bool walkWas = walk.Value;
+        Action walkBack = () => walk.Value = walkWas;
+        OnRestore(walkBack);
+        walk.Value = false;
+        var driver = AvatarPoseDriver.Of(c);
+        yield return WaitFor(() => driver == null || driver.LeanWeight <= 0f, 2f);
+        if (leanBack == null || driver != null && driver.LeanWeight > 0f)
+            notes.Add(
+                F(
+                    $"the lean did not go off (setting {(leanBack == null ? "missing" : "off")}, weight {(driver != null ? driver.LeanWeight : 0f):0.00})"
+                )
+            );
+
         var eyes = new Vector2[count];
+        var drawnEyes = new bool[count];
         int upright = 0;
         float uprightLean = float.PositiveInfinity;
+        var read = new IdleRead();
         for (int i = 0; i < count; i++)
         {
             SetIdle(c, i);
-            yield return Wait(2f);
-            eyes[i] = ReadIdle(c, F($"idle {i}"), out float lean);
-            if (lean < uprightLean)
+            yield return ReadIdle(c, F($"idle {i}"), read);
+            eyes[i] = read.Eyes;
+            drawnEyes[i] = read.AllDrawn;
+            if (read.Lean < uprightLean)
             {
-                uprightLean = lean;
+                uprightLean = read.Lean;
                 upright = i;
             }
             yield return Witness(F($"vr314-idle-{i}"));
         }
 
         EmptyHotbar(c);
+        var apple = FindItem(SandboxActions.Items, AppleFragment);
+        yield return peerShot ? GiveOnline(apple) : GiveAndHold(apple);
+        if (!stepOk)
+        {
+            SetIdle(c, was);
+            yield break;
+        }
+        yield return ReadIdle(c, "item idle", read);
+        float apart = Vector2.Distance(read.Eyes, eyes[upright]);
+        yield return Witness("vr314-item-idle");
+        if (peerShot)
+            yield return PeerShot("C35-item-idle");
+        yield return DropHeld();
+        if (!stepOk)
+        {
+            SetIdle(c, was);
+            yield break;
+        }
+
+        // Back to the product's state: the own idle re-learned (the model glides at 1/s), then the lean and the walk.
+        SetIdle(c, was);
+        // The eye model's fallback point (RigDriver.TryEyePoint) is not ReadIdle's head joint, so only drawn eyes compare.
+        if (was >= 0 && was < count && drawnEyes[was])
+        {
+            var own = eyes[was];
+            yield return WaitFor(() => Vector2.Distance(Model(), own) < 0.02f, 6f);
+            float gap = Vector2.Distance(Model(), own);
+            if (gap >= 0.02f)
+                notes.Add(F($"eye model {gap:0.000} m off idle {was}'s eyes after 6 s"));
+        }
+        else
+        {
+            if (was >= 0 && was < count)
+                notes.Add(
+                    F(
+                        $"idle {was} was not read from the drawn eyes alone, so the eye model's re-learn was not checked"
+                    )
+                );
+            yield return Wait(3f);
+        }
+        leanBack?.Invoke();
+        walkBack();
+        yield return WaitFor(() => driver == null || driver.LeanWeight >= 1f, 2f);
+
+        EmptyHotbar(c);
         var pick = StanceSampler.Open();
         float t0 = Now;
-        var apple = FindItem(SandboxActions.Items, AppleFragment);
         yield return peerShot ? GiveOnline(apple) : GiveAndHold(apple);
         if (!stepOk)
         {
@@ -318,12 +433,6 @@ internal sealed partial class SelfTestRunner
             SetIdle(c, was);
             yield break;
         }
-        yield return Wait(2f);
-        var item = ReadIdle(c, "item idle", out _);
-        float apart = Vector2.Distance(item, eyes[upright]);
-        yield return Witness("vr314-item-idle");
-        if (peerShot)
-            yield return PeerShot("C35-item-idle");
         yield return WaitFor(() => false, 6f - (Now - t0));
         StanceSampler.Close(pick);
         ItemSwitch(c, "pickup", pick, fails, notes);
@@ -342,13 +451,18 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Judge(
             "vr.314-idle",
             true,
-            summary + F($" ({count} idles, the character's own {was})"),
+            summary
+                + F(
+                    $" ({count} idles read with the lean off, from the {read.Source}; the character's own {was})"
+                ),
             "record only",
             fails,
             notes
         );
         Conclude(fails, notes);
     }
+
+    static Vector2 Model() => new(RigDriver.EyeModel.X, RigDriver.EyeModel.Y);
 
     /// <summary>
     /// The give on an MP run: <see cref="SandboxActions.GiveItem(Item)"/> refuses online, so this asks the master (B by
@@ -376,22 +490,61 @@ internal sealed partial class SelfTestRunner
             c.photonView.RPC("SetCharacterIdle_RPC", RpcTarget.All, index);
     }
 
-    /// <summary>Logs the eye model (forward, up of the mass centre) and the head joint's offset from the mass centre in
-    /// the body's heading; hands back the eye model and the head joint's level distance (smallest is most upright).</summary>
-    static Vector2 ReadIdle(Character c, string what, out float lean)
+    /// <summary>One idle as <see cref="ReadIdle"/> read it.</summary>
+    sealed class IdleRead
     {
+        public Vector2 Eyes;
+        public float Lean;
+        public string Source;
+
+        /// <summary>Every averaged frame read the drawn eyes, so the read compares with the eye model.</summary>
+        public bool AllDrawn;
+    }
+
+    /// <summary>Waits 1.5 s and for a still stand, then averages over 0.5 s the drawn eyes
+    /// (<see cref="RigDriver.TryEyeRenderers"/>; the head joint without them) and the head joint, each against the mass
+    /// centre in the body's heading, the frame the eye model samples in (RigDriver's eye sampling); logs them with the
+    /// eye model for contrast. <see cref="IdleRead.Lean"/> is the head joint's level distance (smallest is most
+    /// upright).</summary>
+    static IEnumerator ReadIdle(Character c, string what, IdleRead into)
+    {
+        yield return Wait(1.5f);
+        yield return StillStand(c, 2f);
+        var eyes = Vector2.zero;
+        var head = Vector3.zero;
+        int n = 0;
+        int drawn = 0;
+        float end = Now + 0.5f;
+        while (Now < end)
+        {
+            var root = RigDriver.ViewRoot(c);
+            float facing = RigDriver.BodyHeading(c, 0f);
+            var joint = c.refs.head.transform.position;
+            bool have = RigDriver.TryEyeRenderers(c, out var eye);
+            var at = Core.RigMath.EyeOffset((have ? eye : joint).N(), root.N(), facing);
+            eyes += new Vector2(at.X, at.Y);
+            head += Quaternion.Euler(0f, -facing, 0f) * (joint - root);
+            n++;
+            if (have)
+                drawn++;
+            yield return null;
+        }
+        n = Mathf.Max(n, 1);
+        eyes /= n;
+        head /= n;
+        into.Eyes = eyes;
+        into.Lean = new Vector2(head.z, head.x).magnitude;
+        into.AllDrawn = drawn == n;
+        into.Source =
+            drawn == n ? "eye renderers"
+            : drawn == 0 ? "head joint"
+            : "eye renderers and head joint";
         var model = RigDriver.EyeModel;
-        var off = c.refs.head.transform.position - RigDriver.ViewRoot(c);
-        var facing = Quaternion.Euler(0f, RigDriver.BodyHeading(c, 0f), 0f);
-        float forward = Vector3.Dot(off, facing * Vector3.forward);
-        float side = Vector3.Dot(off, facing * Vector3.right);
-        lean = new Vector2(forward, side).magnitude;
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.314 {what}: eyes ({model.X:0.000},{model.Y:0.000}) m (forward, up of the mass centre), head joint {forward:0.000} m forward {side:0.000} m right {off.y:0.000} m up of it"
+                $"[selftest] vr.314 {what}: eyes ({eyes.x:0.000},{eyes.y:0.000}) m (forward, up of the mass centre, {into.Source}, {n} frames, lean off), head joint {head.z:0.000} m forward {head.x:0.000} m right {head.y:0.000} m up of it, eye model ({model.X:0.000},{model.Y:0.000})"
             )
         );
-        return new Vector2(model.X, model.Y);
     }
 
     /// <summary><c>vr.314-item-switch</c>: 6 s after a pickup or a drop, no push and the drawn eyes within 0.17 m of the
@@ -451,11 +604,11 @@ internal sealed partial class SelfTestRunner
     /// vr.315's manual part, the scripted head still: on a still stand, without and with an apple in hand, ten 0.05 m
     /// shifts with <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272, <c>MovePosition</c> on each
     /// part) and the item moved as <c>WarpPlayer</c> moves it (Character.cs:1909-1923), then the same with
-    /// <c>rb.position</c> set directly (<c>vr.315-primitive</c>); on a slope of 25-35 degrees, ten level shifts and ten
-    /// along the ground's plane (<c>vr.315-slope-manual</c>: each foot's depth below its stand and the
-    /// <c>avarageVelocity</c> spike); and an apple equipped (<c>CharacterItems.Equip</c>, CharacterItems.cs:582) in the
-    /// middle of ten shifts (<c>vr.315-equip-manual</c>: pieces per <c>Time.fixedTime</c>; the hold steps get their
-    /// counter with the pivot). Each shift logs, for its five frames after, the hip's <c>rb.position</c> against its
+    /// <c>rb.position</c> set directly (<c>vr.315-primitive</c>); on a 30 degree test slab (<see cref="TestSlope"/>),
+    /// ten level shifts and ten along the ground's plane (<c>vr.315-slope-manual</c>: each foot's depth below its stand
+    /// and the <c>avarageVelocity</c> spike); and an apple equipped from its hotbar slot
+    /// (<c>CharacterItems.EquipSlot</c>, CharacterItems.cs:482) in the middle of ten shifts (<c>vr.315-equip-manual</c>:
+    /// pieces per <c>Time.fixedTime</c>; the hold steps get their counter with the pivot). Each shift logs, for its five frames after, the hip's <c>rb.position</c> against its
     /// transform, the drawn root's and the view's travel, <c>avarageVelocity</c> and <see cref="RigDriver.ViewVelocity"/>,
     /// the item's offset from its hand and whether the body stays grounded.
     /// </summary>
@@ -464,6 +617,15 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         ScriptHead(CaseHome(rig), LevelNow());
         var start = Feet(c);
+        // Whatever exit the step takes, no apple stays in hand or in the hotbar for later steps.
+        OnRestore(() =>
+        {
+            if (c == null)
+                return;
+            if (c.data.currentItem != null)
+                c.refs.items.EquipSlot(Optionable<byte>.None);
+            EmptyHotbar(c);
+        });
         OnRestore(() =>
         {
             if (c != null)
@@ -520,14 +682,18 @@ internal sealed partial class SelfTestRunner
             notes
         );
 
-        float levelDepth = float.NaN;
-        float slopedDepth = float.NaN;
-        float levelSpike = float.NaN;
-        float slopedSpike = float.NaN;
-        if (!FindSlope(c, 25f, 35f, out var slope))
-            notes.Add("vr.315: no 25-35 degree slope within 30 m");
+        string slopeSummary;
+        if (!TestSlope(start, forward, 30f, out var slope))
+        {
+            slopeSummary = "slope part skipped (something lies on the test slab)";
+            notes.Add("vr.315-slope-manual: skipped, something lies on the 30 degree test slab");
+        }
         else
         {
+            float levelDepth = 0f;
+            float slopedDepth = 0f;
+            float levelSpike = 0f;
+            float slopedSpike = 0f;
             var n = slope.normal;
             // Along the ground's plane: the level piece lifted or lowered so it stays on the slope.
             Func<Vector3> sloped = () =>
@@ -572,36 +738,52 @@ internal sealed partial class SelfTestRunner
                 fails,
                 notes
             );
+            slopeSummary = F(
+                $"slope foot depth level {levelDepth:0.000} / sloped {slopedDepth:0.000} m, velocity spike level/sloped {levelSpike:0.00}/{slopedSpike:0.00} m/s"
+            );
         }
 
+        // The equip goes through a real slot, as the game's: the apple given into a hotbar slot and pocketed, then
+        // EquipSlot halfway through the shifts. A world item equipped with no slot can never drop
+        // (DoDropping needs currentSelectedSlot.IsSome, CharacterItems.cs:264).
         yield return WarpStand(c, start);
         int perFixed = 0;
-        Item equip = null;
-        var apple = FindItem(SandboxActions.Items, AppleFragment);
-        yield return SpawnItem(apple, c.Center + forward * 0.6f);
-        if (stepOk && SandboxActions.LastSpawned != null)
-            equip = SandboxActions.LastSpawned.GetComponent<Item>();
-        if (equip == null)
-            notes.Add("vr.315: no item to equip");
+        EmptyHotbar(c);
+        yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+        var slot = c.refs.items.currentSelectedSlot;
+        if (!stepOk || slot.IsNone)
+            notes.Add("vr.315-equip-manual: skipped, no apple in a hotbar slot");
         else
         {
+            // Pocketed (EquipSlot None, CharacterItems.cs:482): the slot keeps the apple, the hands are empty.
+            c.refs.items.EquipSlot(Optionable<byte>.None);
+            yield return WaitFor(() => HeldItem() == null, 2f);
             var reads = new List<ShiftRead>();
-            yield return Shifts(c, "equip", false, level, equip, reads, k => perFixed = k);
+            yield return Shifts(
+                c,
+                "equip",
+                false,
+                level,
+                () => c.refs.items.EquipSlot(slot),
+                reads,
+                k => perFixed = k
+            );
             StanceJudges.Judge(
                 "vr.315-equip-manual",
                 true,
                 F(
-                    $"an Equip in the middle of ten shifts: at most {perFixed} pieces per fixedTime; hold steps not counted before the pivot"
+                    $"an EquipSlot in the middle of ten shifts: at most {perFixed} pieces per fixedTime; hold steps not counted before the pivot"
                 ),
                 "record only",
                 fails,
                 notes
             );
-            yield return DropHeld();
+            yield return WaitFor(() => HeldItem() != null, 2f);
         }
+        yield return DropHeld();
 
         string summary = F(
-            $"MovePosition residual {move:0.000} m/s (baseline {baseline:0.000}) vs rb.position {set:0.000}; slope foot depth level {levelDepth:0.000} / sloped {slopedDepth:0.000} m, velocity spike level/sloped {levelSpike:0.00}/{slopedSpike:0.00} m/s; equip pieces/hold steps per fixedTime {perFixed}/-"
+            $"MovePosition residual {move:0.000} m/s (baseline {baseline:0.000}) vs rb.position {set:0.000}; {slopeSummary}; equip pieces/hold steps per fixedTime {perFixed}/-"
         );
         Plugin.Log.LogInfo("[selftest] vr.315 summary: " + summary);
     }
@@ -609,7 +791,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// Ten shifts of <paramref name="delta"/>, each right after a physics step as <c>WarpPlayer</c> moves the body
     /// (Character.cs:1909-1923): with <c>MovePosition</c> (<c>MoveAllRigsInDirection</c>) or <c>rb.position</c> set
-    /// directly, the held item with it; <paramref name="equip"/>, when given, equipped after the fifth. Five frames
+    /// directly, the held item with it; <paramref name="equip"/>, when given, runs after the fifth. Five frames
     /// read after each; <paramref name="perFixed"/> gets the most shifts one <c>Time.fixedTime</c> took.
     /// </summary>
     static IEnumerator Shifts(
@@ -617,7 +799,7 @@ internal sealed partial class SelfTestRunner
         string label,
         bool direct,
         Func<Vector3> delta,
-        Item equip,
+        Action equip,
         List<ShiftRead> reads,
         Action<int> perFixed
     )
@@ -664,8 +846,8 @@ internal sealed partial class SelfTestRunner
             inFixed = Time.fixedTime == lastFixed ? inFixed + 1 : 1;
             lastFixed = Time.fixedTime;
             most = Mathf.Max(most, inFixed);
-            if (equip != null && i == 4)
-                c.refs.items.Equip(equip);
+            if (i == 4)
+                equip?.Invoke();
             var hand = HoldingHand(c);
             var itemOn =
                 held != null && hand != null

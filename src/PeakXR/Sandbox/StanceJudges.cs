@@ -449,8 +449,9 @@ internal static class StanceJudges
             asserts = Asserting.Contains(Part);
         }
         float fps = w != null ? w.Fps : StanceSampler.Fps;
+        // A RECORD line still says how the asserting rule would read it, so the M0 table builds from the log.
         string status =
-            !asserts ? "RECORD"
+            !asserts ? (ok ? "RECORD would PASS" : "RECORD would FAIL")
             : ok ? "PASS"
             : "FAIL";
         Plugin.Log.LogInfo(
@@ -459,7 +460,9 @@ internal static class StanceJudges
         if (!asserts)
         {
             recorded.Add(line);
-            notes.Add($"not asserted: {line} {value} limit {limit}");
+            notes.Add(
+                $"not asserted: {line} {(ok ? "would PASS" : "would FAIL")} {value} limit {limit}"
+            );
         }
         else if (!ok)
             fails.Add($"{line} {value} limit {limit}");

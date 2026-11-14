@@ -118,6 +118,69 @@ internal static class StanceSampler
     static float walkEndedAt;
     static int stepLines;
 
+    // I1-height diagnostics (#169): which frames move the judged range, and the same rule on a ray that stays put.
+    const int TopSize = 5;
+    static readonly HeightFrame[] top = new HeightFrame[TopSize];
+    static readonly IComparer<HeightFrame> ByPart = Comparer<HeightFrame>.Create(
+        (x, y) => Mathf.Abs(y.Part).CompareTo(Mathf.Abs(x.Part))
+    );
+    static readonly RunSpan viewRun = new();
+    static readonly RunSpan rootRun = new();
+    static readonly RunSpan groundRun = new();
+    static readonly RunSpan fixedRun = new();
+    static readonly RunSpan fixedGroundRun = new();
+    static int topCount;
+    static int heightLines;
+    static int fixedFrames;
+    static int heightMinFrame;
+    static int heightMaxFrame;
+    static bool haveFixed;
+    static Vector3 fixedAt;
+    static float fixedGround = float.NaN;
+    static float lastFixedGround = float.NaN;
+    static Collider feetHit;
+    static float feetDist;
+    static Collider fixedHit;
+    static float fixedDist;
+
+    /// <summary>One judged frame's share of <c>I1-height</c> (<see cref="Part"/>, the view's artificial vertical step
+    /// less the ground's change under the feet) with what could cause it.</summary>
+    struct HeightFrame
+    {
+        public int Frame;
+        public float Part;
+        public float ViewY;
+        public float RootY;
+        public float GroundStep;
+        public Collider FeetHit;
+        public float FeetDist;
+        public float FixedStep;
+        public Collider FixedHit;
+        public float FixedDist;
+        public float FeetOff;
+        public bool Grounded;
+        public float SinceGrounded;
+    }
+
+    /// <summary>The range of a running sum, the way <c>I1-height</c> reads its own.</summary>
+    sealed class RunSpan
+    {
+        float sum;
+        float min;
+        float max;
+
+        internal float Span => max - min;
+
+        internal void Reset() => sum = min = max = 0f;
+
+        internal void Add(float d)
+        {
+            sum += d;
+            min = Mathf.Min(min, sum);
+            max = Mathf.Max(max, sum);
+        }
+    }
+
     // The drawn root over the last frames, for its speed over 0.1 s (I15).
     const int RingSize = 64;
     static readonly float[] ringTime = new float[RingSize];
@@ -149,6 +212,13 @@ internal static class StanceSampler
         OffTicks = DominantTicks = PartTicks = 0;
         Seconds = StepMost = StepSum = TickPeak = 0f;
         heightRun = heightMin = heightMax = 0f;
+        viewRun.Reset();
+        rootRun.Reset();
+        groundRun.Reset();
+        fixedRun.Reset();
+        fixedGroundRun.Reset();
+        topCount = heightLines = fixedFrames = heightMinFrame = heightMaxFrame = 0;
+        haveFixed = false;
         AtRest = false;
         Baseline = null;
         Rests.Clear();
@@ -164,7 +234,10 @@ internal static class StanceSampler
         lastRightFeel = FeelAt(false);
         var c = Character.localCharacter;
         if (c != null)
+        {
             ReadBody(c);
+            FixProbe();
+        }
         if (!subscribed)
             RigDriver.ViewPlaced += TickAction;
         subscribed = true;
@@ -172,6 +245,8 @@ internal static class StanceSampler
 
     internal static void Stop()
     {
+        if (subscribed && HeightFrames > 0)
+            LogHeight();
         if (subscribed)
             RigDriver.ViewPlaced -= TickAction;
         subscribed = false;
@@ -241,7 +316,7 @@ internal static class StanceSampler
     {
         Root = RigDriver.ViewRoot(c);
         Feet = RigDriver.FeetMid(c);
-        Ground = SelfTestRunner.GroundY(Feet);
+        Ground = Probe(Feet, out feetHit, out feetDist);
         Debt = RigDriver.HeadOffBody;
         TorsoHip = TorsoHipOf(c);
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
@@ -253,6 +328,37 @@ internal static class StanceSampler
             parts != null && parts.TryGetValue(BodypartType.Foot_R, out var r) && r != null
                 ? r.transform.position.y
                 : Feet.y;
+    }
+
+    /// <summary><see cref="SelfTestRunner.GroundY"/>'s ray, keeping what it hit for the <c>I1-height</c> lines.</summary>
+    static float Probe(Vector3 at, out Collider hitCollider, out float distance)
+    {
+        if (
+            Physics.Raycast(
+                at + Vector3.up,
+                Vector3.down,
+                out var hit,
+                4f,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+        )
+        {
+            hitCollider = hit.collider;
+            distance = hit.distance;
+            return hit.point.y;
+        }
+        hitCollider = null;
+        distance = float.NaN;
+        return float.NaN;
+    }
+
+    /// <summary>Pins the fixed ground probe at the step's first FeetMid.</summary>
+    static void FixProbe()
+    {
+        fixedAt = Feet;
+        haveFixed = true;
+        lastFixedGround = fixedGround = Probe(fixedAt, out fixedHit, out fixedDist);
     }
 
     static float Level(Vector3 v) => new Vector2(v.x, v.z).magnitude;
@@ -271,6 +377,10 @@ internal static class StanceSampler
         Frames++;
         Seconds += dt;
         ReadBody(c);
+        if (!haveFixed)
+            FixProbe();
+        else
+            fixedGround = Probe(fixedAt, out fixedHit, out fixedDist);
         var head = VRInput.HeadPosition;
         var headRot = VRInput.HeadRotation;
         var origin = rig.Origin.localToWorldMatrix;
@@ -297,7 +407,11 @@ internal static class StanceSampler
         {
             headMove = origin.MultiplyVector(head - lastHead);
             if (judged && lastJudged)
-                JudgeStep(origin.MultiplyPoint3x4(head) - lastOrigin.MultiplyPoint3x4(head));
+                JudgeStep(
+                    c,
+                    origin.MultiplyPoint3x4(head) - lastOrigin.MultiplyPoint3x4(head),
+                    Root.y - lastRoot.y
+                );
         }
         Ticks(now);
         PushEpisodes(now);
@@ -314,10 +428,11 @@ internal static class StanceSampler
         lastView = view;
         lastDebt = Debt;
         lastGround = Ground;
+        lastFixedGround = fixedGround;
         haveLast = true;
     }
 
-    static void JudgeStep(Vector3 a)
+    static void JudgeStep(Character c, Vector3 a, float rootY)
     {
         float level = Level(a);
         StepMost = Mathf.Max(StepMost, level);
@@ -329,6 +444,7 @@ internal static class StanceSampler
             heightMin = Mathf.Min(heightMin, heightRun);
             heightMax = Mathf.Max(heightMax, heightRun);
             HeightFrames++;
+            HeightDiagnostics(c, a.y, rootY);
         }
         // The frame I1 fails on, with what may cause it (the lean extreme lines vr.45 logged before).
         if (level > 0.002f && stepLines < 10)
@@ -340,6 +456,83 @@ internal static class StanceSampler
                 )
             );
         }
+    }
+
+    /// <summary>
+    /// Splits one judged frame of <c>I1-height</c> into its parts, so a rerun tells the product moving the view
+    /// (view and fixed-probe ranges large) from the FeetMid ray jumping as the feet move (ground under the feet large,
+    /// view and fixed-probe ranges small). Logs frames past 5 mm as they happen, ten per step, and keeps the top five.
+    /// </summary>
+    static void HeightDiagnostics(Character c, float viewY, float rootY)
+    {
+        float groundStep = Ground - lastGround;
+        float fixedStep = fixedGround - lastFixedGround;
+        if (heightRun <= heightMin)
+            heightMinFrame = Time.frameCount;
+        if (heightRun >= heightMax)
+            heightMaxFrame = Time.frameCount;
+        viewRun.Add(viewY);
+        rootRun.Add(rootY);
+        groundRun.Add(groundStep);
+        if (!float.IsNaN(fixedStep))
+        {
+            fixedRun.Add(viewY - fixedStep);
+            fixedGroundRun.Add(fixedStep);
+            fixedFrames++;
+        }
+        var h = new HeightFrame
+        {
+            Frame = Time.frameCount,
+            Part = viewY - groundStep,
+            ViewY = viewY,
+            RootY = rootY,
+            GroundStep = groundStep,
+            FeetHit = feetHit,
+            FeetDist = feetDist,
+            FixedStep = fixedStep,
+            FixedHit = fixedHit,
+            FixedDist = fixedDist,
+            FeetOff = Level(Feet - fixedAt),
+            Grounded = c.data.isGrounded,
+            SinceGrounded = c.data.sinceGrounded,
+        };
+        if (Mathf.Abs(h.Part) >= 0.005f && heightLines < 10)
+        {
+            heightLines++;
+            Plugin.Log.LogInfo("[selftest] stance height frame " + Describe(h));
+        }
+        if (topCount < TopSize)
+        {
+            top[topCount++] = h;
+            return;
+        }
+        int least = 0;
+        for (int i = 1; i < TopSize; i++)
+            if (Mathf.Abs(top[i].Part) < Mathf.Abs(top[least].Part))
+                least = i;
+        if (Mathf.Abs(h.Part) > Mathf.Abs(top[least].Part))
+            top[least] = h;
+    }
+
+    static string Describe(HeightFrame h) =>
+        FormattableString.Invariant(
+            $"f{h.Frame} part {h.Part:0.0000} m: view {h.ViewY:0.0000} m, body {h.RootY:0.0000} m, ground under feet {h.GroundStep:0.0000} m (hit {Name(h.FeetHit)} at {h.FeetDist:0.000} m), fixed probe ground {h.FixedStep:0.0000} m (hit {Name(h.FixedHit)} at {h.FixedDist:0.000} m), feet {h.FeetOff:0.000} m off the probe, grounded {h.Grounded} since {h.SinceGrounded:0.00} s"
+        );
+
+    static string Name(Collider hit) => hit != null ? hit.name : "nothing";
+
+    /// <summary>The step's <c>I1-height</c> split: the judged range beside the view's, the body's and the ground's own
+    /// ranges, the same rule on the fixed probe, and the five frames that moved it most.</summary>
+    static void LogHeight()
+    {
+        Plugin.Log.LogInfo(
+            FormattableString.Invariant(
+                $"[selftest] stance height {StanceJudges.Step}: range {HeightRange:0.000} m over {HeightFrames} of {JudgedFrames} judged frames (low f{heightMinFrame}, high f{heightMaxFrame}); view alone {viewRun.Span:0.000} m, body {rootRun.Span:0.000} m, ground under feet {groundRun.Span:0.000} m; fixed probe at ({fixedAt.x:0.00}, {fixedAt.z:0.00}): range {fixedRun.Span:0.000} m over {fixedFrames} frames, its ground {fixedGroundRun.Span:0.000} m"
+            )
+        );
+        Array.Sort(top, 0, topCount, ByPart);
+        for (int i = 0; i < topCount; i++)
+            Plugin.Log.LogInfo($"[selftest] stance height top {i + 1}: {Describe(top[i])}");
     }
 
     static void Ticks(float now)
