@@ -192,6 +192,27 @@ internal sealed class AvatarConfig
             ),
         };
         Instance = c;
+        var neckBack = file.Bind(
+            s,
+            "NeckBack",
+            -Core.BodySlotLayout.NeckFromHead.Z,
+            new ConfigDescription(
+                "Metres from your eyes back to the point your head turns and nods about. Your character stands "
+                    + "under this point and your belt hangs from it, so a turn or a look down does not move them.",
+                new AcceptableValueRange<float>(0f, 0.2f)
+            )
+        );
+        var neckDrop = file.Bind(
+            s,
+            "NeckDrop",
+            -Core.BodySlotLayout.NeckFromHead.Y,
+            new ConfigDescription(
+                "Metres from your eyes down to the point your head turns and nods about (see Avatar.NeckBack). "
+                    + "A crouch is measured at this point, so looking at the floor does not crouch.",
+                new AcceptableValueRange<float>(0f, 0.25f)
+            )
+        );
+        LocalAvatar.BindNeck(neckBack, neckDrop);
         // 0.55 was derived through the old fixed 0.87 world scale; the world now follows the real eye height (~1).
         Framework.ConfigMigration.FromOldDefault(c.handScale, 0.55f);
     }

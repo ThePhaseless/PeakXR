@@ -7,9 +7,10 @@ namespace PeakXR.Core;
 /// Where the local body should stand under the first-person view. The view moves only with the head, and many things
 /// move the head off the body: a head turned in the room (the game turns the body about its mass centre,
 /// Character.SetRotation, Character.cs:1539-1542, its eyes about 0.24 m ahead, while a real head turns about the neck),
-/// a snap or smooth turn pivoting on the eye, a step or a lean in the room. <see cref="Debt"/> measures the one offset
-/// they all leave, from where the view is, so no source is missed; looking down, the body stands back so the player
-/// sees the ground in front of its feet. The body closes it by walking (<see cref="StanceWalk"/>, vanilla movement
+/// a snap or smooth turn pivoting on the eye, a step or a lean in the room. <see cref="NeckDebt"/> measures the one
+/// offset they all leave, at the head's neck (<see cref="FrameHead"/>: the view with follow lag or view hold taken
+/// out), so no source is missed; looking down, the body stands back so the player sees the ground in front of its
+/// feet. The body closes it by walking (<see cref="StanceWalk"/>, vanilla movement
 /// input), and the view keeps that walk out of itself, so it never moves the view.
 /// </summary>
 public static class BodyStance
@@ -42,13 +43,95 @@ public static class BodyStance
     }
 
     /// <summary>
-    /// The level walk (world) that puts the body where it belongs: the <paramref name="view"/> eye less the body's
-    /// unbent eyes at its own heading (<paramref name="bodyEye"/>), stood <paramref name="back"/> m behind it along
-    /// <paramref name="bodyForward"/>.
+    /// The eye debt of a level head facing the body: the <paramref name="view"/> eye less the body's unbent eyes at its
+    /// own heading (<paramref name="bodyEye"/>), stood <paramref name="back"/> m behind it along
+    /// <paramref name="bodyForward"/>. The stance measures at the neck (<see cref="NeckDebt"/>); tests keep this as its
+    /// reference.
     /// </summary>
     public static Vector3 Debt(Vector3 view, Vector3 bodyEye, Vector3 bodyForward, float back)
     {
         var d = view - bodyEye - bodyForward * back;
+        return new Vector3(d.X, 0f, d.Z);
+    }
+
+    /// <summary>
+    /// H (D§2.1): the <paramref name="view"/> as the body's frame sees it. Outside motion takes the whole
+    /// <paramref name="lag"/> (follow lag and view hold) out, so a push or slide never owes debt. While PeakXR's own
+    /// motion holds the view still (<paramref name="own"/>, <see cref="OwnFrame"/>) only the <paramref name="viewHeld"/>
+    /// comes out: the debt then shrinks with the body's real travel and the walk stops where it should, not one follow
+    /// lag past.
+    /// </summary>
+    public static Vector3 FrameHead(Vector3 view, Vector3 lag, Vector3 viewHeld, bool own) =>
+        view - (own ? viewHeld : lag);
+
+    /// <summary>Level follow lag (m) under which <see cref="OwnFrame"/> hands H back to the whole lag.</summary>
+    public const float OwnFrameTail = 0.001f;
+
+    /// <summary>
+    /// Whether <see cref="FrameHead"/> takes only the view hold out: through PeakXR's <paramref name="own"/> motion (the
+    /// walk, its coast, the pose window, the turn-settle creep: the view is held still, the anchor absorbs it), and
+    /// after it until the follow lag it left (<paramref name="lag"/> less <paramref name="viewHeld"/>, level) is under
+    /// <see cref="OwnFrameTail"/>. The unabsorbed view catches up meanwhile, so the switch moves H by under a millimetre.
+    /// </summary>
+    // shortcut: an outside push inside the tail counts its follow lag until the anchor catches up (about 1 s at
+    // BodySmoothing 5); if I17 or a push check catches it, end the tail on outside motion too.
+    public static bool OwnFrame(bool own, bool wasOwnFrame, Vector3 lag, Vector3 viewHeld)
+    {
+        var d = lag - viewHeld;
+        return own || (wasOwnFrame && d.X * d.X + d.Z * d.Z > OwnFrameTail * OwnFrameTail);
+    }
+
+    /// <summary>
+    /// The body's neck point S (D§2.1): its unbent <paramref name="bodyEye"/> moved by the neck offset's level part at
+    /// the body's heading, so a level head facing the body has its neck exactly there.
+    /// </summary>
+    public static Vector3 BodyNeck(
+        Vector3 bodyEye,
+        Vector3 bodyForward,
+        Vector3 neckOffset,
+        float scale
+    )
+    {
+        var right = new Vector3(bodyForward.Z, 0f, -bodyForward.X);
+        return bodyEye + (bodyForward * neckOffset.Z + right * neckOffset.X) * scale;
+    }
+
+    /// <summary>
+    /// The level shift of the eyes that the head's turn, pitch or roll on its neck makes, against a level head facing
+    /// the body. The lean leaves it out: the debt owes nothing for it, and the avatar's head bone turns on its own
+    /// neck.
+    /// </summary>
+    public static Vector3 NeckSwing(
+        Quaternion headRot,
+        Vector3 bodyForward,
+        Vector3 neckOffset,
+        float scale
+    )
+    {
+        var d =
+            BodyNeck(Vector3.Zero, bodyForward, neckOffset, scale)
+            - UnityQuat.Rotate(headRot, neckOffset) * scale;
+        return new Vector3(d.X, 0f, d.Z);
+    }
+
+    /// <summary>
+    /// D0 (D§2.1): the level offset of the player's neck (the <paramref name="head"/> turned on
+    /// <paramref name="neckOffset"/>, <see cref="HeadNeck.Point"/>) from the body's (<see cref="BodyNeck"/>). A head
+    /// turning, pitching or rolling on its neck moves none of it; a level head facing the body gives
+    /// <see cref="Debt"/>'s eye debt.
+    /// </summary>
+    public static Vector3 NeckDebt(
+        Vector3 head,
+        Quaternion headRot,
+        Vector3 bodyEye,
+        Vector3 bodyForward,
+        Vector3 neckOffset,
+        float scale
+    )
+    {
+        var d =
+            HeadNeck.Point(head, headRot, neckOffset, scale)
+            - BodyNeck(bodyEye, bodyForward, neckOffset, scale);
         return new Vector3(d.X, 0f, d.Z);
     }
 

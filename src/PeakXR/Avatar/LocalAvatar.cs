@@ -114,6 +114,19 @@ internal sealed class LocalAvatar : MonoBehaviour
         );
     }
 
+    /// <summary>Sets <see cref="HeadNeck.Offset"/> (the stance, the belt and the crouch share it) from
+    /// <c>Avatar.NeckBack</c> and <c>Avatar.NeckDrop</c> now and on every change.</summary>
+    internal static void BindNeck(
+        BepInEx.Configuration.ConfigEntry<float> back,
+        BepInEx.Configuration.ConfigEntry<float> drop
+    )
+    {
+        void Apply() => HeadNeck.Offset = new System.Numerics.Vector3(0f, -drop.Value, -back.Value);
+        Apply();
+        back.SettingChanged += (_, _) => Apply();
+        drop.SettingChanged += (_, _) => Apply();
+    }
+
     private void Awake()
     {
         character = GetComponent<Character>();
@@ -140,8 +153,9 @@ internal sealed class LocalAvatar : MonoBehaviour
         if (VRInput.HeadTracked)
         {
             pose.HasHead = true;
-            // The head as it stands over the body: without the view's follow lag, turn shift, crouch lift and the
-            // look-down step back, which are not the player leaning (peers get the same lean).
+            // The head as it stands over the body: without the view's follow lag, turn shift, crouch lift, the eyes'
+            // swing on the neck (the head bone turns on its own neck) and the look-down step back, which are not the
+            // player leaning (peers get the same lean).
             pose.HeadPosition = rig.Head.position - RigDriver.ViewOffset;
             // The lean aims the animated eyes, which sit apart from the physical eyes the view is calibrated on
             // (run 28: 0.12 m, a 7.5 degree back bend standing on the spot). Send the head's offset from the

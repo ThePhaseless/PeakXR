@@ -136,7 +136,7 @@ public class BodyStanceTests
         Assert.Equal(0f, BodyStance.StepBack(30f));
         float mid = BodyStance.StepBack(-50f);
         Assert.True(mid > 0f && mid < BodyStance.MaxStepBack, $"{mid}");
-        // vr.273 looks down 60 degrees and wants the body at least 0.2 m back.
+        // vr.273 looks down 60 degrees: the body stands about 0.28 m back there, at least 0.25 m.
         Assert.True(BodyStance.StepBack(-60f) >= 0.25f, $"{BodyStance.StepBack(-60f)}");
         Assert.True(MathF.Abs(BodyStance.MaxStepBack - BodyStance.StepBack(-85f)) < Tol);
         float last = 0f;
@@ -145,6 +145,202 @@ public class BodyStanceTests
             float b = BodyStance.StepBack(p);
             Assert.True(b >= last, $"step back shrank at {p}");
             last = b;
+        }
+    }
+
+    // The model neck: 0.09 m back and 0.10 m down from the eyes.
+    static readonly Vector3 ModelNeck = BodySlotLayout.NeckFromHead;
+    static readonly Vector3 Pivot = new(0.12f, 1.5f, -0.07f);
+    static readonly Vector3 BodyEye = new(0.05f, 1.55f, 0.2f);
+
+    /// <summary>D0 for eyes turned by <paramref name="rot"/> about a neck at <see cref="Pivot"/>, the head-local
+    /// offset <paramref name="realNeck"/> away, measured with the model neck against a body facing +z.</summary>
+    static Vector3 DebtOn(Quaternion rot, Vector3 realNeck) =>
+        BodyStance.NeckDebt(
+            Pivot - UnityQuat.Rotate(rot, realNeck),
+            rot,
+            BodyEye,
+            Vector3.UnitZ,
+            ModelNeck,
+            1f
+        );
+
+    static void AssertStill(Func<float, Quaternion> rot, float from, float to)
+    {
+        var d0 = DebtOn(Quaternion.Identity, ModelNeck);
+        for (float a = from; a <= to + 0.01f; a += 5f)
+        {
+            var d = DebtOn(rot(a), ModelNeck);
+            Assert.True(Vector3.Distance(d0, d) < Tol, $"{a}: {d} against {d0}");
+        }
+    }
+
+    [Fact]
+    public void Neck_AGlanceOnTheNeck_MovesNoDebt() =>
+        AssertStill(yaw => UnityQuat.Euler(0f, yaw, 0f), -80f, 80f);
+
+    [Fact]
+    public void Neck_APitchOnTheNeck_MovesNoDebt() =>
+        // Up positive, as the look pitch; Unity's x turns down for positive angles.
+        AssertStill(pitch => UnityQuat.Euler(-pitch, 0f, 0f), -85f, 40f);
+
+    [Fact]
+    public void Neck_ARollOnTheNeck_MovesNoDebt() =>
+        AssertStill(roll => UnityQuat.Euler(0f, 0f, roll), -45f, 45f);
+
+    [Theory]
+    [InlineData(0f, 1f)]
+    [InlineData(90f, 1f)]
+    [InlineData(-135f, 0.75f)]
+    [InlineData(180f, 1.25f)]
+    public void Neck_ALevelHeadFacingTheBody_IsTheEyeDebt(float yaw, float scale)
+    {
+        var f = Facing(yaw);
+        var head = new Vector3(0.3f, 1.62f, -0.4f);
+        var eye = new Vector3(-0.1f, 1.5f, 0.15f);
+        var d = BodyStance.NeckDebt(head, UnityQuat.Euler(0f, yaw, 0f), eye, f, ModelNeck, scale);
+        var was = BodyStance.Debt(head, eye, f, 0f);
+        Assert.True(Vector3.Distance(was, d) < Tol, $"{d} against {was}");
+    }
+
+    [Theory]
+    [InlineData(0f, 0f)]
+    [InlineData(75f, 0f)]
+    [InlineData(-80f, 0f)]
+    [InlineData(0f, -60f)]
+    [InlineData(40f, -45f)]
+    public void Neck_AHeadTurnedOnTheNeck_LeavesTheLeanNothing(float yaw, float pitch)
+    {
+        // The neck sits on the body's, so nothing is owed: the eyes' swing is all the lean would see.
+        const float s = 1.2f;
+        var f = Facing(30f);
+        var rot = UnityQuat.Euler(-pitch, 30f + yaw, 0f);
+        var view =
+            BodyStance.BodyNeck(BodyEye, f, ModelNeck, s) - UnityQuat.Rotate(rot, ModelNeck) * s;
+        Assert.True(BodyStance.NeckDebt(view, rot, BodyEye, f, ModelNeck, s).Length() < Tol);
+        var swing = BodyStance.NeckSwing(rot, f, ModelNeck, s);
+        var share = view - swing - BodyEye;
+        Assert.True(new Vector2(share.X, share.Z).Length() < Tol, $"{share}");
+        // A level head facing the body swings nothing, so the lean keeps its input there.
+        if (yaw == 0f && pitch == 0f)
+            Assert.True(swing.Length() < Tol, $"{swing}");
+    }
+
+    [Fact]
+    public void Neck_AHeadOnALowerNeck_MovesTheDebtByTheNecksDifference()
+    {
+        // A real neck 0.08 m back and 0.15 m down, read through the model's: at -60 the debt moves 0.048 m forward,
+        // the error I16 allows for.
+        var real = new Vector3(0f, -0.15f, -0.08f);
+        var moved = DebtOn(UnityQuat.Euler(60f, 0f, 0f), real) - DebtOn(Quaternion.Identity, real);
+        Assert.True(MathF.Abs(moved.Z - 0.048f) <= 0.002f, $"{moved}");
+        Assert.True(MathF.Abs(moved.X) < Tol, $"{moved}");
+    }
+
+    /// <summary>Where a stance walk at 1 m/s toward a still view 1 m ahead stops: the first frame its debt is
+    /// gone. The view follows the body at <paramref name="rate"/> (Camera.BodySmoothing; negative: no lag), up to
+    /// rig.camera's 0.1 m.</summary>
+    static float WalkStop(bool own, float rate)
+    {
+        const float dt = 1f / 90f;
+        var view = new Vector3(0f, 1.6f, 1f);
+        var body = new Vector3(0f, 1.6f, 0f);
+        var anchor = body;
+        for (int i = 0; i < 400; i++)
+        {
+            var head = BodyStance.FrameHead(view, anchor - body, Vector3.Zero, own);
+            if (
+                BodyStance.NeckDebt(head, Quaternion.Identity, body, Vector3.UnitZ, ModelNeck, 1f).Z
+                <= 0f
+            )
+                break;
+            body += Vector3.UnitZ * dt;
+            anchor = RigMath.Follow(anchor, body, dt, rate, rate, 0.1f);
+        }
+        return body.Z;
+    }
+
+    [Fact]
+    public void FrameHead_OwnWalk_StopsWhereItWouldWithNoLag()
+    {
+        float unlagged = WalkStop(own: true, rate: -1f);
+        float lagged = WalkStop(own: true, rate: 5f);
+        Assert.True(MathF.Abs(lagged - unlagged) <= 0.02f, $"{lagged} against {unlagged}");
+        // Taking the follow lag out of an own walk's head would carry it one lag (0.1 m) past.
+        Assert.True(WalkStop(own: false, rate: 5f) - unlagged > 0.05f);
+    }
+
+    /// <summary>A stance walk at 0.5 m/s for 60 frames, then still: the largest per-frame change of the debt once the
+    /// own motion ends with the follow lag still behind (rate 5), and whether H is back on the whole lag at the end.
+    /// Unabsorbed, the view rides the anchor's catch-up. <paramref name="tail"/> false switches H the frame own ends.</summary>
+    static (float Step, bool StillOwn) DebtStepAfterWalk(bool tail)
+    {
+        const float dt = 1f / 90f;
+        var view = new Vector3(0f, 1.6f, 1f);
+        var body = new Vector3(0f, 1.6f, 0f);
+        var anchor = body;
+        bool frameOwn = false;
+        float prev = 0f,
+            step = 0f;
+        for (int i = 0; i < 300; i++)
+        {
+            bool own = i < 60;
+            var lag = anchor - body;
+            frameOwn = tail ? BodyStance.OwnFrame(own, frameOwn, lag, Vector3.Zero) : own;
+            var head = BodyStance.FrameHead(view, lag, Vector3.Zero, frameOwn);
+            float d = BodyStance
+                .NeckDebt(head, Quaternion.Identity, body, Vector3.UnitZ, ModelNeck, 1f)
+                .Z;
+            if (i >= 60)
+                step = MathF.Max(step, MathF.Abs(d - prev));
+            prev = d;
+            if (own)
+                body += Vector3.UnitZ * (0.5f * dt);
+            var next = RigMath.Follow(anchor, body, dt, 5f, 5f, 0.1f);
+            if (!own)
+                view += next - anchor;
+            anchor = next;
+        }
+        return (step, frameOwn);
+    }
+
+    [Fact]
+    public void OwnFrame_AWalkEndingWithLag_MovesTheDebtSmoothly()
+    {
+        var (step, stillOwn) = DebtStepAfterWalk(tail: true);
+        Assert.True(step < 0.01f, $"{step}");
+        Assert.False(stillOwn);
+        // Switching to the whole lag the frame own motion ends jumps H by the lag left (about 0.1 m).
+        Assert.True(DebtStepAfterWalk(tail: false).Step > 0.05f);
+    }
+
+    [Fact]
+    public void FrameHead_APushWithTheSameLag_AddsNoDebt()
+    {
+        // Outside motion: the view rides the lagging anchor, so H takes the lag out and the debt stays at its start.
+        const float dt = 1f / 90f;
+        var headOffEye = new Vector3(0f, 0f, 0.1f);
+        var body = new Vector3(0f, 1.6f, 0f);
+        var anchor = body;
+        for (int i = 0; i < 90; i++)
+        {
+            body += Vector3.UnitX * dt;
+            anchor = RigMath.Follow(anchor, body, dt, 5f, 5f, 0.1f);
+            var head = BodyStance.FrameHead(
+                anchor + headOffEye,
+                anchor - body,
+                Vector3.Zero,
+                false
+            );
+            var d = BodyStance.NeckDebt(
+                head,
+                Quaternion.Identity,
+                body,
+                Vector3.UnitZ,
+                ModelNeck,
+                1f
+            );
+            Assert.True(Vector3.Distance(headOffEye, d) < Tol, $"{i}: {d}");
         }
     }
 }

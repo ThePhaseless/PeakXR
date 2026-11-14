@@ -10,8 +10,8 @@ namespace PeakXR.Core;
 /// </summary>
 public static class HeadNeck
 {
-    /// <summary>Head-local eyes-to-neck offset in real metres. Nothing writes it yet: it holds the old belt guess until
-    /// the avatar settings for the neck land.</summary>
+    /// <summary>Head-local eyes-to-neck offset in real metres. Set by avatar.local from <c>Avatar.NeckBack</c> and
+    /// <c>Avatar.NeckDrop</c>; the default is the old belt guess.</summary>
     // shortcut: the default is the old belt guess, not a measurement; H1's NeckFit windows decide the real default.
     public static Vector3 Offset { get; set; } = BodySlotLayout.NeckFromHead;
 

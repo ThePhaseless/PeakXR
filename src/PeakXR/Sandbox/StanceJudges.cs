@@ -29,6 +29,13 @@ internal static class StanceJudges
         "vr.305-wind-step",
         "I10@vr.304-push-moves-view",
         "I10@vr.305-wind-through-glance",
+        // M4: the debt is measured at the neck, so a glance or a pitch on it owes nothing; the belt and the crouch
+        // read the same neck.
+        "I16@vr.302-glance-still",
+        "I16@vr.273-look-down-step-back",
+        "vr.303-belt",
+        "vr.40-crouch",
+        "vr.40-pitched-bow",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>

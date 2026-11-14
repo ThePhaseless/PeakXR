@@ -197,7 +197,8 @@ internal sealed class BodyInventory : IGripExtension
             BodySlotLayout.HeadPitchDeg(headRot),
             dt
         );
-        neck = BodySlotLayout.Neck(headPos, headRot);
+        // The stance's neck, so neck + BodyFromView lands on the body's neck and the neck settings move the belt.
+        neck = HeadNeck.Point(headPos, headRot, HeadNeck.Offset, 1f);
         // The slots sit on the body the player sees, which stands off the head while it steps back for a look down
         // or has not yet stepped under a turn or a lean (rig.camera's stance): tracking space, level.
         var rig = VRRig.Instance;

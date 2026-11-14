@@ -157,9 +157,12 @@ internal static class BodyGestures
                 ? eye
                 : HeightCalibration.DefaultStandingEyeHeight;
             Crouch.SetDepth(crouchDepth?.Value ?? PhysicalCrouch.DefaultDepth);
+            // On the neck's height (HeadNeck), so looking at the floor never counts toward a crouch.
             crouch = Crouch.Update(
                 CrouchOn && !rig.SeatedMode && VRInput.HeadTracked,
-                VRInput.HeadPosition.y,
+                VRInput.HeadPosition.N(),
+                VRInput.HeadRotation.N(),
+                HeadNeck.Offset,
                 eye,
                 standing
             );

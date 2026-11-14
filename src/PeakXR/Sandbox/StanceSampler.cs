@@ -135,6 +135,7 @@ internal static class StanceSampler
 
     internal static float Ground { get; private set; } = float.NaN;
 
+    /// <summary>D0, the head's neck off the body's (<see cref="RigDriver.HeadOffBody"/>): I16 and I17 judge its change.</summary>
     internal static Vector3 Debt { get; private set; }
 
     internal static float FootL { get; private set; }
@@ -241,7 +242,7 @@ internal static class StanceSampler
         Root = RigDriver.ViewRoot(c);
         Feet = RigDriver.FeetMid(c);
         Ground = SelfTestRunner.GroundY(Feet);
-        Debt = RigDriver.StanceDebt;
+        Debt = RigDriver.HeadOffBody;
         TorsoHip = TorsoHipOf(c);
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
         FootL =

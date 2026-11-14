@@ -79,6 +79,10 @@ internal static class LocomotionInput
     /// it out.</summary>
     private static bool lastOwn;
 
+    /// <summary><see cref="lastOwn"/> for rig.camera's stance: H takes only the view hold out while the view keeps it
+    /// out (<see cref="BodyStance.OwnFrame"/>).</summary>
+    internal static bool OwnNow => lastOwn;
+
     private static readonly OwnMotion Own = new();
 
     /// <summary><c>Time.time</c> of the last outside force on the local body (<see cref="MarkOutside"/>).</summary>
@@ -472,7 +476,7 @@ internal static class LocomotionInput
 
     /// <summary>
     /// Room-scale: the camera feature keeps <see cref="VRRig.RoomAnchor"/> over the body's eyes, so stepping moves the
-    /// view exactly like the real head. The stance walk (<see cref="RigDriver.StanceDebt"/>, measured from the view)
+    /// view exactly like the real head. The stance walk (<see cref="RigDriver.StanceDebt"/>, measured at the head's neck with the follow lag or view hold taken out)
     /// walks the body under the head with stick input, and the anchor takes that walk's travel, so the view never
     /// moves on its own. A blocked walk past the lean limit, or a head 1 m from a body that cannot follow, gets one
     /// fade-out, recenter, fade-in. No teleport, no rig pulling.
