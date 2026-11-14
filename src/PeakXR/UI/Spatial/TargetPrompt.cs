@@ -666,6 +666,9 @@ internal sealed class TargetPrompt
 
     private void HideGlyphs()
     {
+        // At quit Unity may destroy the glyph root first; its line renderers are gone then (#181).
+        if (glyphRoot == null)
+            return;
         foreach (var v in views)
         {
             if (v != null && v.Verb != PromptVerb.None)
