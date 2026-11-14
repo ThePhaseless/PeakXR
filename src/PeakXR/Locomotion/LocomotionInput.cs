@@ -532,7 +532,9 @@ internal static class LocomotionInput
         float now = Time.time;
         bool peakXRMoving = Stance.Walking || Own.Coasting;
         // A shove (design 2.3.8): a standing body flying off at over 0.6 m/s less w with no input of any kind (the
-        // stick, or the game's eased input: a keyboard, the mantle's walk) and nothing of PeakXR's moving it.
+        // stick, or the game's eased input: a keyboard, the mantle's walk) and nothing of PeakXR's moving it. Speed
+        // along a marked force's drift is that force's: a ramping wind's lead over w is no shove, which would freeze w
+        // (vr.305); a friend's shove across or against the wind still is.
         inputIdleFor =
             stickIdle && data.worldMovementInput_Lerp.sqrMagnitude < 0.01f ? inputIdleFor + dt : 0f;
         var w = !Share.ImpulseRule(now) && Share.Steady(now) ? Share.W : NVector2.Zero;
@@ -542,7 +544,8 @@ internal static class LocomotionInput
             w,
             standing && inputIdleFor >= 0.5f,
             peakXRMoving,
-            pieceWithinTenth: false
+            pieceWithinTenth: false,
+            Share.Drift(now)
         );
         if (shoving && !ShoveNow)
         {

@@ -4297,7 +4297,8 @@ internal sealed partial class SelfTestRunner
     /// the game's climb on the flat top (CharacterClimbing.cs:265-271) and starts the mantle (<c>TryStartMantle</c>):
     /// the body walks onto the ledge and one gripping hand (the off hand if it grips) feels the settle tick, the other
     /// none. Its stance clauses: the outside marker off within 0.1 s of the top-out and the body hold's gate never
-    /// "outside" after it (<c>vr.54-topout</c>); a debt past the walk's start walks after its delay, not 3 s later
+    /// "outside" after it (<c>vr.54-topout</c>); with the body standing on the ledge, the scripted head steps 0.3 m on
+    /// and that debt past the walk's start walks after its delay, not before and not 3 s later, and no such debt fails
     /// (<c>vr.54-walk-after-delay</c>); I1 runs across both root switches (whole step, pending until the root latch).
     /// </summary>
     IEnumerator MantleStep()
@@ -4391,9 +4392,13 @@ internal sealed partial class SelfTestRunner
         );
         if (onTop)
             yield return Witness("C22-on-ledge");
-        // The walk clause: a debt past the walk's start held its delay, then a few seconds to see the walk.
+        if (LocomotionConfig.RoomScaleSetting == null || !LocomotionConfig.RoomScale)
+            topOut.Skip = "RoomScaleWalking off: the body does not walk by itself";
+        else if (onTop && !float.IsNaN(topOut.ClimbEnd))
+            yield return StepOnLedge(c, rig, topOut);
+        // vr.54-topout reads the hold gate to 1.5 s after the top-out.
         yield return WaitFor(
-            () => !float.IsNaN(topOut.ClimbEnd) && Now - topOut.ClimbEnd >= StanceDelay + 3f,
+            () => !float.IsNaN(topOut.ClimbEnd) && Now - topOut.ClimbEnd >= 1.5f,
             StanceDelay + 4f
         );
         watching = false;
@@ -4411,7 +4416,64 @@ internal sealed partial class SelfTestRunner
         else
             notes.Insert(1, note);
         Conclude(fails, notes);
+        // Back to the player's head before the warp, so its walk back runs through LetGoAll's waits.
+        ReleaseHead();
         yield return LetGoAll(c);
+    }
+
+    /// <summary>The scripted head's step on over the ledge for <c>vr.54-walk-after-delay</c> (m, tracking space) and how
+    /// long it takes (s, linear): past the band, like vr.301's 0.3 m step, and well inside the ledge's 1.5 m top.</summary>
+    const float LedgeStep = 0.3f;
+
+    const float LedgeStepSeconds = 0.4f;
+
+    static readonly float StanceStart = new StanceWalk().Start;
+
+    /// <summary>vr.54's walk clause: with the body standing on the ledge after the top-out, the grips open (a hand left
+    /// on the lip could hold the body, and a held body owes no debt) and the scripted head steps <see cref="LedgeStep"/>
+    /// on over it, a debt past the walk's start. Records when the head set off and came to rest, and waits for the walk
+    /// and its end.</summary>
+    IEnumerator StepOnLedge(Character c, VRRig rig, TopOut t)
+    {
+        Script(true).Grip = 0f;
+        Script(false).Grip = 0f;
+        OnRestore(ReleaseHead);
+        var home = VRInput.HeadPosition;
+        var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
+        ScriptHead(home, level);
+        yield return Wait(0.3f);
+        // Standing with the top-out's and the leveled head's debts walked off, so the step's walk is timed from its own
+        // rest. A debt an outside tail holds owes nothing (StanceOwed) and stays in: that walk is what the clause is after.
+        yield return WaitFor(
+            () => c.data.isGrounded && !c.data.isClimbing && StanceQuiet,
+            StanceWaitMax
+        );
+        if (!(c.data.isGrounded && !c.data.isClimbing && StanceQuiet))
+        {
+            t.Skip = F(
+                $"the stance never settled on the ledge (grounded {c.data.isGrounded}, walking {Rig.RigDriver.StanceWalking}, owed {LocomotionInput.StanceOwed}), so no step was timed"
+            );
+            yield break;
+        }
+        t.Pushes0 = StanceCounters.Pushes;
+        t.MoveAt = Now;
+        yield return MoveHead(
+            home,
+            level,
+            HandsNow(),
+            Vector3.zero,
+            level * Vector3.forward * LedgeStep,
+            LedgeStepSeconds,
+            linear: true
+        );
+        t.HeldAt = Now;
+        var debt = Rig.RigDriver.StanceDebt;
+        t.HeldDebt = new Vector2(debt.x, debt.z).magnitude / rig.Scale;
+        // The delay restarts each time the debt moves Start off its held spot, so the last restart can come up to the
+        // time the head took over its last Start before it stopped; a frame more for the clock. Both in tracking metres.
+        t.Slack = LedgeStepSeconds * Mathf.Min(1f, StanceStart / LedgeStep) + 0.1f;
+        yield return WaitFor(() => !float.IsNaN(t.WalkAt), StanceDelay + 3f);
+        yield return WaitFor(() => StanceQuiet, StanceWaitMax);
     }
 
     /// <summary>What vr.54's stance clauses saw from the top-out on (the runner's clock).</summary>
@@ -4419,9 +4481,15 @@ internal sealed partial class SelfTestRunner
     {
         public float ClimbEnd = float.NaN;
         public float OutsideOff = float.NaN;
+        public float MoveAt = float.NaN;
+        public float HeldAt = float.NaN;
+        public float HeldDebt = float.NaN;
+        public float Slack;
+        public int Pushes0;
         public float DebtPast = float.NaN;
         public float WalkAt = float.NaN;
         public string Gate;
+        public string Skip;
     }
 
     /// <summary>The body hold's closed gate (<c>AvatarPoseDriver.holdGateWhy</c>, read by name: the self-test is its
@@ -4430,13 +4498,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Watches vr.54's top-out while <paramref name="running"/>: the first frame the climb is over after the
     /// mantle, the first after it with no outside force marked, a "outside" hold gate from 0.1 s to 1.5 s after it,
-    /// and when the debt first passes the walk's start and the first push after the top-out.</summary>
+    /// and, from the head's step on the ledge (<see cref="StepOnLedge"/>), when the debt first passes the walk's start
+    /// and the first push.</summary>
     static IEnumerator WatchTopOut(Character c, float mark, TopOut t, Func<bool> running)
     {
         holdGateWhy ??= Framework.GameMember.Field<AvatarPoseDriver, string>("holdGateWhy");
         var driver = AvatarPoseDriver.Of(c);
-        float start = new StanceWalk().Start;
-        int pushes = StanceCounters.Pushes;
         float t0 = Now;
         // Capped, so a vr.54 that timed out (its tail never clears running) does not leave it polling.
         while (running() && c != null && Now - t0 < 60f)
@@ -4449,10 +4516,7 @@ internal sealed partial class SelfTestRunner
                 continue;
             float now = Now;
             if (float.IsNaN(t.ClimbEnd))
-            {
                 t.ClimbEnd = now;
-                pushes = StanceCounters.Pushes;
-            }
             if (float.IsNaN(t.OutsideOff) && !LocomotionInput.OutsideNow)
                 t.OutsideOff = now;
             if (
@@ -4461,10 +4525,17 @@ internal sealed partial class SelfTestRunner
                 && holdGateWhy(driver) == "outside"
             )
                 t.Gate = "outside";
+            if (float.IsNaN(t.MoveAt))
+                continue;
             var debt = Rig.RigDriver.StanceDebt;
-            if (float.IsNaN(t.DebtPast) && new Vector2(debt.x, debt.z).magnitude > start)
+            // StanceDebt is world metres; the walk's Start is tracking metres (LocomotionInput.RoomScale).
+            float scale = VRRig.Instance != null ? VRRig.Instance.Scale : 1f;
+            if (
+                float.IsNaN(t.DebtPast)
+                && new Vector2(debt.x, debt.z).magnitude > StanceStart * scale
+            )
                 t.DebtPast = now;
-            if (float.IsNaN(t.WalkAt) && StanceCounters.Pushes > pushes)
+            if (float.IsNaN(t.WalkAt) && StanceCounters.Pushes > t.Pushes0)
                 t.WalkAt = now;
         }
     }
@@ -4472,31 +4543,46 @@ internal sealed partial class SelfTestRunner
     static void JudgeTopOut(TopOut t, List<string> fails, List<string> notes)
     {
         if (float.IsNaN(t.ClimbEnd))
-        {
             notes.Add("vr.54 stance clauses: no top-out seen");
+        else
+        {
+            float outside = t.OutsideOff - t.ClimbEnd;
+            StanceJudges.Judge(
+                "vr.54-topout",
+                outside <= 0.1f && t.Gate == null,
+                F(
+                    $"outside marker off {outside:0.00} s after the top-out, hold gate {t.Gate ?? "never outside"}"
+                ),
+                "0.1 s, gate not outside",
+                fails,
+                notes
+            );
+        }
+        if (t.Skip != null)
+        {
+            notes.Add("vr.54-walk-after-delay: " + t.Skip);
             return;
         }
-        float outside = t.OutsideOff - t.ClimbEnd;
-        StanceJudges.Judge(
-            "vr.54-topout",
-            outside <= 0.1f && t.Gate == null,
-            F(
-                $"outside marker off {outside:0.00} s after the top-out, hold gate {t.Gate ?? "never outside"}"
-            ),
-            "0.1 s, gate not outside",
-            fails,
-            notes
-        );
-        float walk = t.WalkAt - t.DebtPast;
+        // From the head's rest: not before the delay (less the slack the step's own travel gives), not 3 s late.
+        float walk = t.WalkAt - t.HeldAt;
+        float soonest = StanceDelay - t.Slack;
         StanceJudges.Judge(
             "vr.54-walk-after-delay",
-            float.IsNaN(t.DebtPast) || walk <= StanceDelay + 0.5f,
-            float.IsNaN(t.DebtPast)
-                ? "no debt past the walk's start after the top-out"
+            !float.IsNaN(t.DebtPast) && walk >= soonest && walk <= StanceDelay + 0.5f,
+            float.IsNaN(t.MoveAt)
+                    ? "no head step on the ledge: the body never stood on it after a top-out"
+                : float.IsNaN(t.DebtPast)
+                    ? F(
+                        $"the head's {LedgeStep:0.0} m step on the ledge made no debt past the walk's start ({StanceStart:0.00} m): {t.HeldDebt:0.000} m at rest"
+                    )
+                : float.IsNaN(t.WalkAt)
+                    ? F(
+                        $"a {t.HeldDebt:0.000} m debt held from {t.HeldAt - t.ClimbEnd:0.00} s after the top-out, never walked"
+                    )
                 : F(
-                    $"debt past the start {t.DebtPast - t.ClimbEnd:0.00} s after the top-out, walked {walk:0.00} s later"
+                    $"a {t.HeldDebt:0.000} m debt held from {t.HeldAt - t.ClimbEnd:0.00} s after the top-out, walked {walk:0.00} s later"
                 ),
-            F($"{StanceDelay + 0.5f:0.0} s"),
+            F($"{soonest:0.00}-{StanceDelay + 0.5f:0.00} s"),
             fails,
             notes
         );

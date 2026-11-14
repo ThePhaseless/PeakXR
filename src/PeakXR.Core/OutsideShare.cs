@@ -37,8 +37,9 @@ public sealed class OutsideShare
     /// <summary>True once w has <see cref="BaselineSeconds"/> of samples since the current force began.</summary>
     public bool HasBaseline { get; private set; }
 
-    /// <summary>The force's baseline level velocity (m/s). Read it only while <see cref="Steady"/>: it belongs to the
-    /// current run of marks and is cleared when a new one begins.</summary>
+    /// <summary>The force's baseline level velocity (m/s). Read it only while <see cref="Acting"/> (as
+    /// <see cref="Drift"/>) or <see cref="Steady"/> (the baseline): it belongs to the current run of marks and is
+    /// cleared when a new one begins.</summary>
     public Vector2 W { get; private set; }
 
     /// <summary>An outside force acted on the body at <paramref name="now"/>. A gap past
@@ -57,8 +58,14 @@ public sealed class OutsideShare
 
     /// <summary>Marks at least every <see cref="SteadyGap"/> for <see cref="SteadySeconds"/>, the last one still
     /// within <see cref="SteadyGap"/>.</summary>
-    public bool Steady(float now) =>
-        now - lastMark <= SteadyGap && lastMark - runStart >= SteadySeconds;
+    public bool Steady(float now) => Acting(now) && lastMark - runStart >= SteadySeconds;
+
+    /// <summary>A marked force acts now: its last mark lies within <see cref="SteadyGap"/>.</summary>
+    public bool Acting(float now) => now - lastMark <= SteadyGap;
+
+    /// <summary>The level drift of the force acting now (<see cref="W"/>, its travel so far even before the baseline),
+    /// zero with none: the <see cref="ShoveTail"/> leaves speed along it to the force.</summary>
+    public Vector2 Drift(float now) => Acting(now) ? W : Vector2.Zero;
 
     /// <summary>The impulse rule (the walk and the pivot stop): within <see cref="ImpulseSeconds"/> of a mark, unless
     /// the force is steady and its baseline measured. So the first 0.5 s of a force and the 3 s after one ends count.</summary>
@@ -113,8 +120,8 @@ public sealed class OutsideShare
 }
 
 /// <summary>
-/// A shove (design 2.3.8): the body's level speed less w over <see cref="Start"/> with the stick idle and PeakXR
-/// moving nothing counts as outside until it stays under <see cref="Stop"/> for <see cref="SlowSeconds"/>, at most
+/// A shove (design 2.3.8): the body's level speed less w over <see cref="Start"/> with the stick idle and PeakXR moving
+/// nothing counts as outside until it stays under <see cref="Stop"/> for <see cref="SlowSeconds"/>, at most
 /// <see cref="MaxSeconds"/>. A friend's shove gives one contact mark; this keeps the walk and the holds off while the
 /// body still flies from it.
 /// </summary>
@@ -138,17 +145,31 @@ public sealed class ShoveTail
     float startedAt;
     float slowSince = float.NaN;
 
-    /// <summary>Steps the tail; true while the shove counts as outside.</summary>
+    /// <summary>Steps the tail; true while the shove counts as outside. <paramref name="drift"/> is
+    /// <see cref="OutsideShare.Drift"/>: speed less w along a marked force's drift is that force's own build-up, since
+    /// w lags a ramping wind by over 0.6 m/s and a shove there froze w for 1.5 s (vr.305, run2-rig: steady at
+    /// 2.11 s); a shove across or against it still counts.</summary>
     public bool Update(
         float now,
         Vector2 velocity,
         Vector2 w,
         bool stickIdleHalfSecond,
         bool pushOrCoast,
-        bool pieceWithinTenth
+        bool pieceWithinTenth,
+        Vector2 drift = default
     )
     {
-        float speed = (velocity - w).Length();
+        var excess = velocity - w;
+        // shortcut: a shove along the drift is not caught while the force acts; tell it from the force's own ramp
+        // (w's trend) if downwind shoves turn out to matter.
+        // A drift under Stop is idle sway with no real heading, so it masks nothing.
+        float driftLength = drift.Length();
+        if (driftLength >= Stop)
+        {
+            var heading = drift / driftLength;
+            excess -= heading * MathF.Max(0f, Vector2.Dot(excess, heading));
+        }
+        float speed = excess.Length();
         if (active)
         {
             if (speed >= Stop)

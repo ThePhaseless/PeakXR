@@ -547,7 +547,7 @@ internal sealed partial class SelfTestRunner
     /// its neck from level to 60 degrees down, where the body stands back about 0.28 m (vr.273). As today, the belt's
     /// level place along the look, from the hip, may change by at most 0.1 m between the two: before, the slots stayed
     /// at the real body and floated 0.28 m ahead of the avatar's hips. Plus (<c>vr.303-belt</c>): at -60 the belt slots'
-    /// mean lies within 0.1 m level of the avatar's neck bone.
+    /// mean lies within 0.1 m level of the avatar's neck (the head bone's joint).
     /// </summary>
     IEnumerator BeltLookDownStep()
     {
@@ -619,21 +619,30 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary><c>vr.303-belt</c>: the belt slots' mean within 0.1 m level of the avatar's neck bone.</summary>
+    /// <summary><c>vr.303-belt</c>: the belt slots' mean within 0.1 m level of the avatar's neck, the head bone's joint
+    /// (<c>refs.head</c>, Character.cs:502): the scout's ragdoll has no Neck part (CharacterRagdoll.cs:114 registers only
+    /// the parts it finds). No head bone fails the clause: a judge that never measures must not pass.</summary>
     static void JudgeBeltOnNeck(Character c, Vector3 belt, List<string> fails, List<string> notes)
     {
-        var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
-        if (parts == null || !parts.TryGetValue(BodypartType.Neck, out var neck) || neck == null)
+        var head = c.refs.head;
+        if (head == null)
         {
-            notes.Add("vr.303-belt: no neck bone");
+            StanceJudges.Judge(
+                "vr.303-belt",
+                false,
+                "no head bone to measure",
+                "0.1 m",
+                fails,
+                notes
+            );
             return;
         }
-        var off = belt - neck.transform.position;
+        var off = belt - head.transform.position;
         float d = new Vector2(off.x, off.z).magnitude;
         StanceJudges.Judge(
             "vr.303-belt",
             d <= 0.1f,
-            F($"at -60 the belt slots' mean {d:0.000} m level from the neck bone"),
+            F($"at -60 the belt slots' mean {d:0.000} m level from the head bone's joint"),
             "0.1 m",
             fails,
             notes

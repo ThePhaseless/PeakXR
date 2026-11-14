@@ -50,6 +50,111 @@ public class OutsideShareTests
         Assert.False(share.ImpulseRule(last + 3.1f));
     }
 
+    /// <summary>Steps vr.305's full wind (run2-rig) as <c>LocomotionInput.RoomScale</c> does: marks every 0.02 s
+    /// physics step before each frame's update, the force ramping over 1 s, the standing body drifting with it up to
+    /// 3.6 m/s, plus <paramref name="shove"/> for 0.3 s from <paramref name="shoveAt"/> s after the first mark. Returns
+    /// when the force first read steady with a baseline and when a shove first started (s after the first mark, NaN
+    /// for never), whether steady was lost after, and w at the end.</summary>
+    static (float SteadyAt, float ShoveAt, bool SteadyLost, Vector2 W) BlowWind(
+        float hz,
+        float shoveAt,
+        Vector2 shove
+    )
+    {
+        const float fixedDt = 0.02f;
+        float dt = 1f / hz;
+        var share = new OutsideShare();
+        var tail = new ShoveTail();
+        float fixedTime = 0f;
+        float firstMark = float.NaN;
+        float steadyAt = float.NaN;
+        float shovedAt = float.NaN;
+        bool lost = false;
+        bool wasShoving = false;
+        for (float now = dt; now < 3f; now += dt)
+        {
+            // Unity runs the frame's physics steps before its Update.
+            while (fixedTime + fixedDt <= now)
+            {
+                fixedTime += fixedDt;
+                share.Mark(fixedTime);
+                if (float.IsNaN(firstMark))
+                    firstMark = fixedTime;
+            }
+            if (float.IsNaN(firstMark))
+                continue;
+            float since = now - firstMark;
+            var velocity = new Vector2(3.6f * Math.Clamp(since, 0f, 1f), 0f);
+            if (since >= shoveAt && since < shoveAt + 0.3f)
+                velocity += shove;
+            var w = !share.ImpulseRule(now) && share.Steady(now) ? share.W : Vector2.Zero;
+            bool shoving = tail.Update(now, velocity, w, true, false, false, share.Drift(now));
+            if (shoving && !wasShoving)
+            {
+                share.Mark(now);
+                if (float.IsNaN(shovedAt))
+                    shovedAt = since;
+            }
+            wasShoving = shoving;
+            share.Sample(dt, velocity * dt, shoving, stickIdle: true);
+            bool steady = !shoving && share.Steady(now) && !share.ImpulseRule(now);
+            if (steady && float.IsNaN(steadyAt))
+                steadyAt = since;
+            else if (!steady && !float.IsNaN(steadyAt))
+                lost = true;
+        }
+        return (steadyAt, shovedAt, lost, share.W);
+    }
+
+    /// <summary>The force must read steady with a baseline by 0.6 s after its first mark and stay so while it blows:
+    /// the body's lead over the lagging w is the wind's, never a shove that freezes w (run2-rig: steady at 2.11 s).</summary>
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(30f)]
+    [InlineData(90f)]
+    public void ARampingWind_IsSteadyWithinSixTenths_AndNeverAShove(float hz)
+    {
+        var (steadyAt, shoveAt, lost, w) = BlowWind(hz, float.PositiveInfinity, Vector2.Zero);
+        Assert.True(float.IsNaN(shoveAt), $"a shove at {shoveAt:0.00} s ({hz} Hz)");
+        Assert.True(steadyAt <= 0.6f, $"steady at {steadyAt:0.00} s ({hz} Hz)");
+        Assert.False(lost, $"steady lost ({hz} Hz)");
+        // Past the ramp w has caught up with the wind.
+        TestUtil.Near(new Vector3(3.6f, 0f, 0f), new Vector3(w, 0f), 0.05f);
+    }
+
+    /// <summary>A friend's 0.7 m/s shove across the wind, its contact mark chained into the wind's run, is a shove:
+    /// mid-ramp, with w still lagging the wind, and once w has caught up.</summary>
+    [Theory]
+    [InlineData(25f, 0.8f)]
+    [InlineData(30f, 0.8f)]
+    [InlineData(90f, 0.8f)]
+    [InlineData(25f, 2f)]
+    [InlineData(90f, 2f)]
+    public void AShoveAcrossARampingWind_IsAShove(float hz, float at)
+    {
+        var (_, shoveAt, _, _) = BlowWind(hz, at, new Vector2(0f, 0.7f));
+        Assert.True(
+            shoveAt >= at && shoveAt <= at + 0.1f,
+            $"shove at {shoveAt:0.00} s, across from {at} s ({hz} Hz)"
+        );
+    }
+
+    [Fact]
+    public void AMarkedForcesDrift_IsNoShove_UntilItsMarksStop()
+    {
+        var share = new OutsideShare();
+        var tail = new ShoveTail();
+        var fast = new Vector2(0.9f, 0f);
+        share.Mark(1f);
+        share.Sample(0.02f, fast * 0.02f, peakXRMoving: false, stickIdle: true);
+        Assert.False(
+            tail.Update(1.05f, fast, Vector2.Zero, true, false, false, share.Drift(1.05f))
+        );
+        // Its marks stopped: the body still flying is a shove.
+        Assert.Equal(Vector2.Zero, share.Drift(1.15f));
+        Assert.True(tail.Update(1.15f, fast, Vector2.Zero, true, false, false, share.Drift(1.15f)));
+    }
+
     [Fact]
     public void AnIsolatedMark_IsAnImpulse()
     {
@@ -138,18 +243,37 @@ public class OutsideShareTests
     [Fact]
     public void AShoveUnderWind_ComparesSpeedLessTheBaseline()
     {
+        // A measured wind still marks every physics step, so its drift is w (LocomotionInput passes both).
         var w = new Vector2(0.5f, 0f);
         // The wind alone, or a little faster along it: no shove.
         Assert.False(
-            new ShoveTail().Update(0f, new Vector2(1f, 0f), new Vector2(1f, 0f), true, false, false)
+            new ShoveTail().Update(
+                0f,
+                new Vector2(1f, 0f),
+                new Vector2(1f, 0f),
+                true,
+                false,
+                false,
+                new Vector2(1f, 0f)
+            )
         );
-        Assert.False(new ShoveTail().Update(0f, new Vector2(0.9f, 0f), w, true, false, false));
+        Assert.False(new ShoveTail().Update(0f, new Vector2(0.9f, 0f), w, true, false, false, w));
         // 0.7 m/s across the wind is a shove, so is 0.7 m/s against it (1.2 m/s relative).
-        Assert.True(new ShoveTail().Update(0f, new Vector2(0.5f, 0.7f), w, true, false, false));
-        Assert.True(new ShoveTail().Update(0f, new Vector2(-0.2f, 0f), w, true, false, false));
-        // Without the baseline the wind's 0.9 m/s would read as a shove.
+        Assert.True(new ShoveTail().Update(0f, new Vector2(0.5f, 0.7f), w, true, false, false, w));
+        Assert.True(new ShoveTail().Update(0f, new Vector2(-0.2f, 0f), w, true, false, false, w));
+        // With no force marked and no baseline, 0.9 m/s is a shove.
         Assert.True(
             new ShoveTail().Update(0f, new Vector2(0.9f, 0f), Vector2.Zero, true, false, false)
+        );
+    }
+
+    [Fact]
+    public void AShoveUnderAForceThatBarelyMovesTheBody_StillCounts()
+    {
+        // A friend leans on a player who holds their ground: w is idle sway, its heading arbitrary.
+        var sway = new Vector2(0.005f, 0f);
+        Assert.True(
+            new ShoveTail().Update(0f, new Vector2(0.9f, 0f), sway, true, false, false, sway)
         );
     }
 
