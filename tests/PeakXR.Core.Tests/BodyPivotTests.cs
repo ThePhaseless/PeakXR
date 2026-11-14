@@ -392,20 +392,44 @@ public class BodyPivotTests
     }
 
     [Fact]
-    public void HoldForWalk_KeepsTheShiftQueued_AndAppliesItAfter()
+    public void DuringAPushOrSettle_PIsHeld_AndLandsAtRest()
     {
+        // A snap during a stance push: the pivot queues its chord, neither applied nor refused, and lands it once the
+        // walk rests. D0 includes P meanwhile, so the walk closes the debt as if it had landed and the debt does not
+        // move when it lands.
+        const float eye = 0.2f;
+        var root = new Vector2(0.5f, -2f);
+        const float heading = 10f;
+        var debt = new Vector2(0.03f, 0.05f);
+        var head = HeadFor(debt, heading, root, heading, eye);
+        var shift = BodyPivot.RigShift(45f, root, head, debt, Start);
+        var turned = YawMath.Rotate(debt, 45f);
         var queue = new PivotQueue();
-        var shift = new Vector2(0f, 0.08f);
-        queue.Step(0f, shift, true, true, out var piece);
-        Assert.Equal(Vector2.Zero, piece);
-        queue.Step(Step, Vector2.Zero, true, true, out piece);
-        Assert.Equal(Vector2.Zero, piece);
-        Near(shift, queue.Pending, 1e-6f);
+        float time = 0f;
+        for (int s = 0; s < 10; s++, time += Step)
+        {
+            queue.Step(time, s == 0 ? shift : Vector2.Zero, true, true, out var piece);
+            Assert.Equal(Vector2.Zero, piece);
+            Near(shift, queue.Pending, 1e-6f, $"held step {s}");
+            Near(turned, Debt(head, heading + 45f, root, heading + 45f, eye, queue.Pending), 1e-4f);
+        }
         Assert.Equal(Vector2.Zero, queue.Refused);
+        Assert.Equal(Vector2.Zero, queue.Applied);
 
-        queue.Step(2f * Step, Vector2.Zero, true, false, out piece);
-        Near(new Vector2(0f, 0.05f), piece, 1e-6f);
-        Near(new Vector2(0f, 0.03f), queue.Pending, 1e-6f);
+        for (int s = 0; s < 10; s++, time += Step)
+        {
+            queue.Step(time, Vector2.Zero, true, false, out var piece);
+            Assert.True(piece.Length() <= BodyPivot.MaxPiece + 1e-6f);
+            root += piece;
+            Near(
+                turned,
+                Debt(head, heading + 45f, root, heading + 45f, eye, queue.Pending),
+                1e-4f,
+                $"landing step {s}"
+            );
+        }
+        Assert.Equal(Vector2.Zero, queue.Pending);
+        Near(shift, queue.Applied, 1e-6f);
     }
 
     [Fact]

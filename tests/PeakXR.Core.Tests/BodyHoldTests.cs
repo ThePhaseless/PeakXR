@@ -582,4 +582,52 @@ public class BodyHoldTests
         var a = h.Update(Start, new Vector2(float.NaN, 0f), true, true, Dt);
         Assert.True(float.IsFinite(a.X) && float.IsFinite(a.Y));
     }
+
+    [Fact]
+    public void Shift_MovesTheAnchor_SoTheHoldPullsNothingBack()
+    {
+        // A pivot piece moves the held body 0.05 m; the hold's anchor follows on the next step.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        var piece = new Vector2(0.03f, -0.04f);
+        h.Shift(piece);
+        var a = h.Update(Start + piece, Vector2.Zero, true, true, Dt);
+        Assert.True(a.Length() < 1e-4f, $"pulled back with {a}");
+        TestUtil.Near(0f, Vector2.Distance(Start + piece, h.Anchor), 1e-5f);
+
+        var unshifted = new BodyHold();
+        unshifted.Update(Start, Vector2.Zero, true, true, Dt);
+        unshifted.Update(Start, Vector2.Zero, true, true, Dt);
+        var back = unshifted.Update(Start + piece, Vector2.Zero, true, true, Dt);
+        Assert.True(Vector2.Dot(back, piece) < 0f, $"without the shift it pulls back: {back}");
+    }
+
+    [Fact]
+    public void HoldBody_TwiceInOneFixedTime_StepsTheSpringOnce()
+    {
+        // CharacterItems.Equip runs the ragdoll's FixedUpdate by hand in a tick that already ran: HoldBody's second call
+        // in that fixedTime is turned away, so the spring and its budget step once, as a hold called once does.
+        var twice = new BodyHold();
+        var once = new BodyHold();
+        float t = 10f;
+        var centre = Start;
+        for (int s = 0; s < 20; s++)
+        {
+            centre += new Vector2(0.002f, 0f);
+            var a = Vector2.Zero;
+            for (int call = 0; call < 2; call++)
+            {
+                if (twice.TryStep(t))
+                    a += twice.Update(centre, new Vector2(0.1f, 0f), true, true, Dt);
+            }
+            Assert.True(once.TryStep(t));
+            var b = once.Update(centre, new Vector2(0.1f, 0f), true, true, Dt);
+            TestUtil.Near(b.X, a.X, 1e-6f);
+            TestUtil.Near(b.Y, a.Y, 1e-6f);
+            t += Dt;
+        }
+        TestUtil.Near(once.Spent, twice.Spent, 1e-6f);
+        Assert.False(twice.TryStep(t - Dt));
+    }
 }

@@ -584,8 +584,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.315-pivot-probe</c> (design 7.3, M0, record only). One coroutine per part, so the real-pivot part (M7)
-    /// follows the manual one here.
+    /// <c>vr.315-pivot-probe</c> (design 7.3): the manual part (M0, record only), then the real-pivot part (M7), which
+    /// drives the product pivot and asserts.
     /// </summary>
     IEnumerator PivotProbeStep()
     {
@@ -596,8 +596,209 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
         yield return PivotProbeManual(c, fails, notes);
+        if (stepOk)
+            yield return PivotProbeReal(c, fails, notes);
         ReleaseHead();
         Conclude(fails, notes);
+    }
+
+    /// <summary>What one real snap showed, frame by frame: the held item's largest distance from its place on the hand
+    /// and each foot's deepest below its stand.</summary>
+    sealed class SnapWatch
+    {
+        public bool On = true;
+        public float ItemOff;
+        public float Depth;
+    }
+
+    /// <summary>
+    /// vr.315's real-pivot part (M7, design 7.3 "vr.315 rerun on the real pivot"): snaps of 30, 90 and 180 degrees
+    /// through the product snap turn (<c>VRRig.RotateYaw</c>, as vr.300), so the product pivot moves the body: empty
+    /// handed on level ground, with an apple in hand, on the 30 degree test slab, and with the apple equipped from its
+    /// slot (<c>CharacterItems.EquipSlot</c>, CharacterItems.cs:482, whose <c>Equip</c> runs the ragdoll's step by hand,
+    /// CharacterItems.cs:606, :619) while the 180's pieces are still queued. Per snap, from the product's counters and
+    /// the drawn root: <c>I15@vr.315-pivot-probe</c> (the root's travel within 0.01 m of the applied pieces, 0.9 m for
+    /// the 180, the ledger dropping under 0.01 m, the item within 0.02 m of its place on the hand),
+    /// <c>vr.315-slope</c> on the slab (each foot under 0.005 m below its stand, the M0 decision's threshold) and
+    /// <c>vr.315-equip-once</c> through the equip (at most one piece and one hold step per <c>Time.fixedTime</c>).
+    /// The manual part's restores put the apple and the stand back.
+    /// </summary>
+    IEnumerator PivotProbeReal(Character c, List<string> fails, List<string> notes)
+    {
+        var rig = VRRig.Instance;
+        var start = Feet(c);
+        var forward = Flat(c.data.lookDirection_Flat);
+        yield return WarpStand(c, start);
+        yield return RealSnaps(c, rig, "level", null, false, fails, notes);
+
+        EmptyHotbar(c);
+        yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+        if (!stepOk)
+            yield break;
+        yield return WarpStand(c, start);
+        yield return RealSnaps(c, rig, "with an item", null, false, fails, notes);
+        yield return DropHeld();
+
+        if (!TestSlope(start, forward, 30f, out var slope))
+            notes.Add("vr.315-slope: skipped, something lies on the 30 degree test slab");
+        else
+        {
+            yield return WarpStand(c, slope.point);
+            yield return RealSnaps(c, rig, "on the slope", null, true, fails, notes);
+        }
+
+        yield return WarpStand(c, start);
+        EmptyHotbar(c);
+        yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+        var slot = c.refs.items.currentSelectedSlot;
+        if (!stepOk || slot.IsNone)
+            notes.Add("vr.315-equip-once: skipped, no apple in a hotbar slot");
+        else
+        {
+            c.refs.items.EquipSlot(Optionable<byte>.None);
+            yield return WaitFor(() => HeldItem() == null, 2f);
+            yield return RealSnaps(
+                c,
+                rig,
+                "with an equip",
+                () => c.refs.items.EquipSlot(slot),
+                false,
+                fails,
+                notes
+            );
+            yield return WaitFor(() => HeldItem() != null, 2f);
+        }
+        yield return DropHeld();
+        yield return WarpStand(c, start);
+    }
+
+    /// <summary>One condition's snaps of 30, 90 and 180 degrees with the head still, each read for a second.
+    /// <paramref name="equip"/>, when given, runs on the 180's first physics step that leaves pieces queued.</summary>
+    IEnumerator RealSnaps(
+        Character c,
+        VRRig rig,
+        string label,
+        Action equip,
+        bool slope,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        ScriptHead(CaseHome(rig), LevelNow());
+        // The pivot's gate waits out a warp's second and a still stand.
+        yield return WaitFor(() => AvatarPatches.BodyFacing.GateOpen, 3f);
+        if (!AvatarPatches.BodyFacing.GateOpen)
+            notes.Add($"vr.315 {label}: the pivot's gate was still closed after 3 s");
+        var parts = c.refs.ragdoll.partDict;
+        parts.TryGetValue(BodypartType.Foot_L, out var footL);
+        parts.TryGetValue(BodypartType.Foot_R, out var footR);
+        var tick = new WaitForFixedUpdate();
+        foreach (float degrees in new[] { 30f, 90f, 180f })
+        {
+            string at = F($"{label}, snap {degrees:0}");
+            var item = HeldItem();
+            var hand = HoldingHand(c);
+            var watch = new SnapWatch();
+            StartCoroutine(WatchSnap(c, item, hand, footL, footR, watch));
+            var w = StanceSampler.Open();
+            rig.RotateYaw(degrees);
+            bool equipped = false;
+            float t0 = Now;
+            while (Now - t0 < 1f)
+            {
+                yield return tick;
+                if (
+                    equip != null
+                    && degrees >= 180f
+                    && !equipped
+                    && AvatarPatches.BodyFacing.Pending.sqrMagnitude > 0f
+                )
+                {
+                    equipped = true;
+                    equip();
+                }
+            }
+            StanceSampler.Close(w);
+            watch.On = false;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.315 real {at}: {w.Pieces} pieces ({w.PieceTravel:0.000} m), drawn root {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off the pieces, ledger dropped {w.Dropped:0.000} m, {w.LedgeRefusals} ledge and {w.SweepRefusals} sweep refusals, {w.HoldSteps} hold steps, repeats {w.PieceRepeats} pieces / {w.HoldRepeats} hold steps, item {watch.ItemOff:0.000} m off its hand, feet {watch.Depth:0.000} m below their stand, queued {AvatarPatches.BodyFacing.Pending.magnitude:0.000} m"
+                )
+            );
+            bool hasItem = item != null && hand != null;
+            StanceJudges.Judge(
+                "I15@vr.315-pivot-probe",
+                w.RootOffPieces <= 0.01f
+                    && w.Dropped < 0.01f
+                    && (degrees < 180f || w.RootMost <= 0.9f)
+                    && (!hasItem || watch.ItemOff <= 0.02f),
+                F(
+                    $"{at}: the drawn root {w.RootOffPieces:0.000} m off {w.Pieces} pieces, moved {w.RootMost:0.000} m, the ledger dropped {w.Dropped:0.000} m{(hasItem ? F($", the item {watch.ItemOff:0.000} m off its hand") : "")}"
+                ),
+                "0.01 m off the pieces, 0.9 m for the 180, under 0.01 m dropped, item 0.02 m",
+                fails,
+                notes,
+                w
+            );
+            if (slope)
+                StanceJudges.Judge(
+                    "vr.315-slope",
+                    watch.Depth < 0.005f,
+                    F($"{at}: the feet {watch.Depth:0.000} m below their stand"),
+                    "0.005 m",
+                    fails,
+                    notes,
+                    w
+                );
+            if (equip != null && degrees >= 180f)
+                StanceJudges.Judge(
+                    "vr.315-equip-once",
+                    equipped && w.PieceRepeats == 0 && w.HoldRepeats == 0,
+                    equipped
+                        ? F(
+                            $"{at}: an EquipSlot with {w.Pieces} pieces landing, {w.PieceRepeats} pieces and {w.HoldRepeats} hold steps in a repeated fixedTime ({w.HoldSteps} hold steps)"
+                        )
+                        : F($"{at}: no pieces queued to equip during"),
+                    "0 repeats",
+                    fails,
+                    notes,
+                    w
+                );
+            yield return StillStand(c, 3f);
+        }
+    }
+
+    /// <summary>Every frame while <see cref="SnapWatch.On"/>: the item against its place on the hand, and each foot's
+    /// depth below where it stood when the snap began.</summary>
+    static IEnumerator WatchSnap(
+        Character c,
+        Item item,
+        Bodypart hand,
+        Bodypart footL,
+        Bodypart footR,
+        SnapWatch e
+    )
+    {
+        var local =
+            item != null && hand != null
+                ? hand.transform.InverseTransformPoint(item.transform.position)
+                : Vector3.zero;
+        float standL = FootOverGround(footL);
+        float standR = FootOverGround(footR);
+        float t0 = Now;
+        while (e.On && c != null && Now - t0 < 10f)
+        {
+            if (item != null && hand != null)
+                e.ItemOff = Mathf.Max(
+                    e.ItemOff,
+                    Vector3.Distance(hand.transform.TransformPoint(local), item.transform.position)
+                );
+            e.Depth = Mathf.Max(
+                e.Depth,
+                Mathf.Max(standL - FootOverGround(footL), standR - FootOverGround(footR))
+            );
+            yield return null;
+        }
     }
 
     /// <summary>
@@ -772,7 +973,7 @@ internal sealed partial class SelfTestRunner
                 "vr.315-equip-manual",
                 true,
                 F(
-                    $"an EquipSlot in the middle of ten shifts: at most {perFixed} pieces per fixedTime; hold steps not counted before the pivot"
+                    $"an EquipSlot in the middle of ten shifts: at most {perFixed} pieces per fixedTime (the real-pivot part counts the hold steps)"
                 ),
                 "record only",
                 fails,

@@ -205,6 +205,12 @@ internal static class StanceSampler
 
     internal static float FootR { get; private set; }
 
+    /// <summary>The pivot's applied pieces and what of them the drawn root has shown (level world, cumulative), so a
+    /// window judges the mass centre less the pivot's own pieces (I5, I15).</summary>
+    internal static Vector3 Applied { get; private set; }
+
+    internal static Vector3 Drawn { get; private set; }
+
     /// <summary>Resets every record and subscribes to <see cref="RigDriver.ViewPlaced"/>.</summary>
     internal static void Start()
     {
@@ -264,7 +270,9 @@ internal static class StanceSampler
             Feet,
             Debt,
             FootRel(FootL),
-            FootRel(FootR)
+            FootRel(FootR),
+            Applied,
+            Drawn
         );
         open.Add(w);
         return w;
@@ -318,6 +326,8 @@ internal static class StanceSampler
         Feet = RigDriver.FeetMid(c);
         Ground = Probe(Feet, out feetHit, out feetDist);
         Debt = RigDriver.HeadOffBody;
+        Applied = Avatar.AvatarPatches.BodyFacing.Applied;
+        Drawn = RigDriver.PivotDrawn;
         TorsoHip = TorsoHipOf(c);
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
         FootL =
@@ -663,6 +673,15 @@ internal sealed class StanceWindow
     readonly Vector3 debt0;
     readonly float footL0;
     readonly float footR0;
+    readonly Vector3 applied0;
+    readonly Vector3 drawn0;
+    readonly int pieces0 = StanceCounters.Pieces;
+    readonly int pieceRepeats0 = StanceCounters.PieceRepeats;
+    readonly int holdSteps0 = StanceCounters.HoldSteps;
+    readonly int holdRepeats0 = StanceCounters.HoldStepRepeats;
+    readonly int ledge0 = StanceCounters.LedgeRefusals;
+    readonly int sweep0 = StanceCounters.SweepRefusals;
+    readonly float dropped0 = StanceCounters.PivotDropped;
 
     internal StanceWindow(
         float debtOver,
@@ -672,9 +691,13 @@ internal sealed class StanceWindow
         Vector3 feet0,
         Vector3 debt0,
         float footL0,
-        float footR0
+        float footR0,
+        Vector3 applied0,
+        Vector3 drawn0
     )
     {
+        this.applied0 = applied0;
+        this.drawn0 = drawn0;
         this.debtOver = debtOver;
         this.pushes0 = pushes0;
         PushIndex0 = pushIndex0;
@@ -684,6 +707,32 @@ internal sealed class StanceWindow
         this.footL0 = footL0;
         this.footR0 = footR0;
     }
+
+    /// <summary>Pivot pieces applied, hold steps, the pivot's ledge and sweep refusals, and the ledger's dropped metres
+    /// since the window opened (<see cref="StanceCounters"/>); pieces and hold steps a <c>Time.fixedTime</c> repeated.</summary>
+    internal int Pieces => StanceCounters.Pieces - pieces0;
+
+    internal int PieceRepeats => StanceCounters.PieceRepeats - pieceRepeats0;
+
+    internal int HoldSteps => StanceCounters.HoldSteps - holdSteps0;
+
+    internal int HoldRepeats => StanceCounters.HoldStepRepeats - holdRepeats0;
+
+    internal int LedgeRefusals => StanceCounters.LedgeRefusals - ledge0;
+
+    internal int SweepRefusals => StanceCounters.SweepRefusals - sweep0;
+
+    internal float Dropped => StanceCounters.PivotDropped - dropped0;
+
+    /// <summary>The level length of the pivot's applied pieces since the window opened.</summary>
+    internal float PieceTravel => Level(StanceSampler.Applied - applied0);
+
+    /// <summary>I5: the mass centre's largest distance from where it was beyond the pivot's own pieces as drawn
+    /// (<see cref="RigDriver.PivotDrawn"/>, so a piece Unity has not drawn yet is no slide). I15's snap: the same against
+    /// the applied pieces on the last frame, once they have all been drawn.</summary>
+    internal float RootOffPiecesMost { get; private set; }
+
+    internal float RootOffPieces { get; private set; }
 
     /// <summary>The first <see cref="StanceSampler.Pushes"/> entry inside this window.</summary>
     internal int PushIndex0 { get; }
@@ -767,6 +816,11 @@ internal sealed class StanceWindow
         Frames++;
         Seconds += dt;
         RootMost = Mathf.Max(RootMost, Level(StanceSampler.Root - root0));
+        RootOffPiecesMost = Mathf.Max(
+            RootOffPiecesMost,
+            Level(StanceSampler.Root - root0 - (StanceSampler.Drawn - drawn0))
+        );
+        RootOffPieces = Level(StanceSampler.Root - root0 - (StanceSampler.Applied - applied0));
         FeetMost = Mathf.Max(FeetMost, Level(StanceSampler.Feet - feet0));
         LiftMost = Mathf.Max(
             LiftMost,

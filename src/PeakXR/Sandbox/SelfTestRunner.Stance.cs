@@ -172,7 +172,7 @@ internal sealed partial class SelfTestRunner
                     notes,
                     judged
                 );
-                SnapTravel(name, judged, 0.01f, fails, notes);
+                SnapTravel(name, judged, false, fails, notes);
             }
             else
             {
@@ -215,7 +215,7 @@ internal sealed partial class SelfTestRunner
             yield return Wait(1f);
             StanceSampler.Close(w);
             StanceJudges.NoPush(StanceJudges.Part, what, w, fails, notes);
-            SnapTravel(what, w, degrees >= 180f ? 0.9f : 0.01f, fails, notes);
+            SnapTravel(what, w, degrees >= 180f, fails, notes);
             StanceJudges.I17(what, w, fails, notes);
             yield return Wait(1f);
         }
@@ -250,20 +250,25 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>I15 for a snap: the drawn root's travel within <paramref name="most"/> of the pivot's applied pieces
-    /// (none before M7), so no slide after it; a 180 may move the root 0.9 m.</summary>
+    /// <summary>I15 for a snap: the drawn root's travel within 0.01 m of the pivot's applied pieces once they are drawn,
+    /// so no slide after it, and the ledger dropping under 0.01 m; a 180 (<paramref name="halfTurn"/>) moves the root at
+    /// most 0.9 m.</summary>
     static void SnapTravel(
         string name,
         StanceWindow w,
-        float most,
+        bool halfTurn,
         List<string> fails,
         List<string> notes
     ) =>
         StanceJudges.Judge(
             "I15",
-            w.RootMost <= most,
-            F($"{name}: the drawn root moved {w.RootMost:0.000} m (no pivot pieces yet)"),
-            F($"{most:0.00} m"),
+            w.RootOffPieces <= 0.01f && w.Dropped < 0.01f && (!halfTurn || w.RootMost <= 0.9f),
+            F(
+                $"{name}: the drawn root moved {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off {w.Pieces} pivot pieces ({w.PieceTravel:0.000} m), the ledger dropped {w.Dropped:0.000} m"
+            ),
+            halfTurn
+                ? "0.01 m off the pieces, 0.01 m dropped, 0.9 m"
+                : "0.01 m off the pieces, 0.01 m dropped",
             fails,
             notes,
             w
@@ -766,6 +771,9 @@ internal sealed partial class SelfTestRunner
         public bool Walked;
         public bool Down;
 
+        /// <summary>Pivot pieces applied while the impulse rule held (an impulse fresh, design 2.3.7).</summary>
+        public int FreshPieces;
+
         /// <summary>Seconds from the wind's start to the first steady outside mark; infinity when none came.</summary>
         public float SteadyAt = float.PositiveInfinity;
     }
@@ -874,6 +882,7 @@ internal sealed partial class SelfTestRunner
         var tick = new WaitForFixedUpdate();
         int pushes0 = StanceCounters.Pushes;
         int steady0 = StanceCounters.SteadyMarks;
+        int pieces = StanceCounters.Pieces;
         float t0 = Now;
         float gateBy = float.PositiveInfinity;
         while (Now - t0 < WindSeconds + WindTailSeconds)
@@ -907,6 +916,13 @@ internal sealed partial class SelfTestRunner
             run.Marked |= LocomotionInput.OutsideNow;
             run.Walked |= RigDriver.StanceWalking;
             run.Down |= c.data.fallSeconds > 0f;
+            // Only a piece after the mark: one landed earlier in the same tick saw no impulse (both are fixedTime).
+            if (
+                LocomotionInput.PivotHeldOff
+                && StanceCounters.PieceAt > LocomotionInput.OutsideForceAt
+            )
+                run.FreshPieces += StanceCounters.Pieces - pieces;
+            pieces = StanceCounters.Pieces;
             if (float.IsPositiveInfinity(run.SteadyAt) && StanceCounters.SteadyMarks > steady0)
                 run.SteadyAt = Now - t0;
             if (t >= gateBy && driver != null && driver.BodyHeld)
@@ -934,7 +950,7 @@ internal sealed partial class SelfTestRunner
         List<string> notes
     )
     {
-        NoPivotOnImpulse(level, fails, notes);
+        NoPivotOnImpulse(level, still.FreshPieces + glancing.FreshPieces, fails, notes);
         foreach (var (name, run) in new[] { ("still", still), ("glance", glancing) })
             StanceJudges.Judge(
                 "I10",
@@ -966,13 +982,18 @@ internal sealed partial class SelfTestRunner
             fails.Add(F($"full: moved the body {still.Body:0.000} m, too little to judge"));
     }
 
-    /// <summary><c>vr.305-no-pivot-on-impulse</c>: no pivot piece while an impulse is fresh. Recorded with 0 pieces
-    /// until the pivot exists (M7), so the key has a line to turn on.</summary>
-    static void NoPivotOnImpulse(string level, List<string> fails, List<string> notes) =>
+    /// <summary><c>vr.305-no-pivot-on-impulse</c>: no pivot piece while an impulse is fresh (the pivot's outside
+    /// gate, <see cref="LocomotionInput.PivotHeldOff"/>), counted each physics step of the passes.</summary>
+    static void NoPivotOnImpulse(
+        string level,
+        int pieces,
+        List<string> fails,
+        List<string> notes
+    ) =>
         StanceJudges.Judge(
             "vr.305-no-pivot-on-impulse",
-            true,
-            F($"{level}: 0 pivot pieces while an impulse was fresh (no pivot before M7)"),
+            pieces == 0,
+            F($"{level}: {pieces} pivot pieces while an impulse was fresh"),
             "0 pieces",
             fails,
             notes
@@ -988,7 +1009,7 @@ internal sealed partial class SelfTestRunner
         List<string> notes
     )
     {
-        NoPivotOnImpulse("full step", fails, notes);
+        NoPivotOnImpulse("full step", stepped.FreshPieces, fails, notes);
         float step = WindStep * (VRRig.Instance != null ? VRRig.Instance.Scale : 1f);
         float want = still.Body + step;
         float most = Mathf.Max(0.05f, 0.15f * still.Body);

@@ -118,6 +118,26 @@ public sealed class BodyHold
     public float Spent => _spent;
     Vector2 _lastVelocity;
     bool _haveVelocity;
+    float _steppedAt = float.NaN;
+
+    /// <summary>Whether this physics step (<paramref name="fixedTime"/>) may step the spring: false for a second call
+    /// in the same step, which <c>CharacterItems.Equip</c>'s manual <c>CharacterRagdoll.FixedUpdate</c> makes
+    /// (CharacterItems.cs:606, :619), so its push lands once a tick.</summary>
+    public bool TryStep(float fixedTime)
+    {
+        if (fixedTime == _steppedAt)
+            return false;
+        _steppedAt = fixedTime;
+        return true;
+    }
+
+    /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on the last step: the anchor moves
+    /// with it, so the hold pulls none of it back (design 2.3.1).</summary>
+    public void Shift(Vector2 piece)
+    {
+        if (Holding)
+            Anchor += piece;
+    }
 
     /// <param name="centre">Horizontal mass centre (x, z).</param>
     /// <param name="velocity">Its horizontal velocity.</param>

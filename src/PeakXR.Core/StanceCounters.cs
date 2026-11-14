@@ -29,7 +29,61 @@ public static class StanceCounters
     /// (<see cref="StanceNotice"/>).</summary>
     public static int SuppressionCues { get; private set; }
 
+    /// <summary>Pivot pieces applied to the body (<see cref="PivotQueue"/>), and the <c>Time.fixedTime</c> of the last.</summary>
+    public static int Pieces { get; private set; }
+
+    public static float PieceAt { get; private set; } = float.NaN;
+
+    /// <summary>Pieces applied in a <c>Time.fixedTime</c> that already had one: always 0 while the pivot steps once per
+    /// physics step (<c>CharacterItems.Equip</c> runs the ragdoll's step a second time).</summary>
+    public static int PieceRepeats { get; private set; }
+
+    /// <summary>Undrawn pivot remainders the ledger dropped (<see cref="PivotLedger"/>), and their summed length (m).</summary>
+    public static int PivotDrops { get; private set; }
+
+    public static float PivotDropped { get; private set; }
+
+    /// <summary>Pieces the pivot's sweep refused (something in the way).</summary>
+    public static int SweepRefusals { get; private set; }
+
+    /// <summary>Pieces the ledge guard refused (<see cref="LedgeGuard"/>).</summary>
+    public static int LedgeRefusals { get; private set; }
+
+    /// <summary>Steps of the body hold's spring (<see cref="BodyHold"/>), the <c>Time.fixedTime</c> of the last, and
+    /// those in a <c>Time.fixedTime</c> that already had one.</summary>
+    public static int HoldSteps { get; private set; }
+
+    public static float HoldStepAt { get; private set; } = float.NaN;
+
+    public static int HoldStepRepeats { get; private set; }
+
     public static void CountPush() => Pushes++;
+
+    public static void CountPiece(float fixedTime)
+    {
+        if (fixedTime == PieceAt)
+            PieceRepeats++;
+        Pieces++;
+        PieceAt = fixedTime;
+    }
+
+    public static void CountPivotDrop(float metres)
+    {
+        PivotDrops++;
+        PivotDropped += metres;
+    }
+
+    public static void CountSweepRefusal() => SweepRefusals++;
+
+    public static void CountLedgeRefusal() => LedgeRefusals++;
+
+    public static void CountHoldStep(float fixedTime)
+    {
+        if (fixedTime == HoldStepAt)
+            HoldStepRepeats++;
+        HoldSteps++;
+        HoldStepAt = fixedTime;
+    }
 
     public static void CountOutsideMark() => OutsideMarks++;
 

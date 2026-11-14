@@ -230,14 +230,6 @@ public sealed class StanceWalk
     /// travel) before it is walked.</summary>
     public float Delay = 1.5f;
 
-    /// <summary>Body turn (degrees) since the feet last stepped past which the walk takes <see cref="TurnDelay"/>.</summary>
-    public float TurnedDegrees = 20f;
-
-    /// <summary>The delay (s) just after a body turn past <see cref="TurnedDegrees"/>: the head came to rest before the body
-    /// came, so there is no glance left to wait out, and the feet the turn swung pull the body over them all this time
-    /// (vr.45b: 0.1-0.34 m of slide peers see before the walk).</summary>
-    public float TurnDelay = 0.3f;
-
     /// <summary>A debt past this (m, the lean limit) is walked at once.</summary>
     public float AtOnce = 0.35f;
 
@@ -335,7 +327,6 @@ public sealed class StanceWalk
     Vector2 _feet;
     Vector2 _feetStand;
     float _yaw;
-    float _sinceTurn = float.MaxValue;
     float _steppedYaw = float.NaN;
     bool _noLead;
 
@@ -393,7 +384,6 @@ public sealed class StanceWalk
     {
         float dist = debt.Length();
         _feet = feet;
-        _sinceTurn = MathF.Abs(BodySlotLayout.DeltaAngle(_yaw, yaw)) > 0.01f ? 0f : _sinceTurn + dt;
         _yaw = yaw;
         // The gait has stepped the feet at this heading; a body that cannot be walked (the stick, a landing) gets new ones.
         if (float.IsNaN(_steppedYaw) || !canWalk || eased > GaitInput)
@@ -496,14 +486,9 @@ public sealed class StanceWalk
         }
     }
 
-    /// <summary>The debt has waited out its delay: <see cref="TurnDelay"/> from the end of a body turn past
-    /// <see cref="TurnedDegrees"/> the feet haven't stepped for, only just after it, as a lean later on is a lean, whose
-    /// <see cref="Delay"/> lets a glance return.</summary>
-    bool HeldLongEnough =>
-        _sinceTurn < Delay
-        && MathF.Abs(BodySlotLayout.DeltaAngle(_steppedYaw, _yaw)) > TurnedDegrees
-            ? _heldFor >= TurnDelay && _sinceTurn >= TurnDelay
-            : _heldFor >= Delay;
+    /// <summary>The debt has waited out its <see cref="Delay"/>, which lets a glance return. A turn owes nothing (the pivot
+    /// keeps the body under the head, D§2.3.1), so no turn shortens it.</summary>
+    bool HeldLongEnough => _heldFor >= Delay;
 
     void HoldFrom(Vector2 debt)
     {

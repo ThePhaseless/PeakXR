@@ -46,6 +46,24 @@ internal static class StanceJudges
         // M6: the root latch holds the view still across the climb's root switches.
         "I1@vr.54-mantle",
         "I1@vr.46-lunge",
+        // M7: the pivot keeps the body under the head through every turn, with no stride, and never onto a drop.
+        "I5",
+        "I15",
+        "I17",
+        "I15@vr.315-pivot-probe",
+        "vr.315-equip-once",
+        // The M0 decision keeps the sloped pieces (vr.315: sloped foot depth 0.000-0.001 m against 0.008 level).
+        "vr.315-slope",
+        "I16@vr.45b-head-turn",
+        "vr.45b-facing",
+        "vr.300-heading",
+        "I9a@vr.307-ledge-lean",
+        "I9-slope@vr.307-ledge-lean",
+        "vr.311",
+        "vr.310-snaps",
+        "vr.310-far-180",
+        "vr.305-no-pivot-on-impulse",
+        "no-ledge-refusal",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
@@ -189,6 +207,10 @@ internal static class StanceJudges
     static int steady0;
     static int shoves0;
     static int cues0;
+    static int ledge0;
+    static int pieces0;
+    static int sweep0;
+    static int drops0;
     static bool baselineAsked;
 
     /// <summary>The stance step being judged, null between steps.</summary>
@@ -217,6 +239,10 @@ internal static class StanceJudges
         steady0 = StanceCounters.SteadyMarks;
         shoves0 = StanceCounters.Shoves;
         cues0 = StanceCounters.SuppressionCues;
+        ledge0 = StanceCounters.LedgeRefusals;
+        pieces0 = StanceCounters.Pieces;
+        sweep0 = StanceCounters.SweepRefusals;
+        drops0 = StanceCounters.PivotDrops;
         if (TallyExpected.ContainsKey(id))
         {
             displaced[id] = 0;
@@ -342,6 +368,19 @@ internal static class StanceJudges
                 notes
             );
             JudgeRests(fails, notes);
+            // vr.307 expects refusals at its edge and counts them under I9a.
+            if (step != "vr.307-ledge-lean")
+            {
+                int refused = StanceCounters.LedgeRefusals - ledge0;
+                Judge(
+                    "no-ledge-refusal",
+                    refused == 0,
+                    F($"{refused} pivot pieces the ledge guard refused"),
+                    "0",
+                    fails,
+                    notes
+                );
+            }
         }
         if (Runs("I19", step))
         {
@@ -363,7 +402,7 @@ internal static class StanceJudges
             JudgeTally(fails, notes);
         notes.Add(
             F(
-                $"stance: {StanceCounters.Pushes - pushes0} pushes, {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
+                $"stance: {StanceCounters.Pushes - pushes0} pushes, {StanceCounters.OutsideMarks - outside0} outside marks ({StanceCounters.ContactMarks - contact0} contact, {StanceCounters.SteadyMarks - steady0} steady), {StanceCounters.Shoves - shoves0} shoves, {StanceCounters.SuppressionCues - cues0} suppression cues, {StanceCounters.Pieces - pieces0} pivot pieces ({StanceCounters.LedgeRefusals - ledge0} ledge and {StanceCounters.SweepRefusals - sweep0} sweep refusals, {StanceCounters.PivotDrops - drops0} ledger drops), {StanceSampler.Frames} frames at {StanceSampler.Fps:0} fps"
             )
         );
     }
@@ -597,8 +636,8 @@ internal static class StanceJudges
         );
     }
 
-    /// <summary>I5 over <paramref name="w"/>: no push, the mass centre within <paramref name="most"/> (0.05 m; the
-    /// pivot's own pieces come with M7), no foot lifted 0.02 m.</summary>
+    /// <summary>I5 over <paramref name="w"/>: no push, the mass centre within <paramref name="most"/> (0.05 m) beyond the
+    /// pivot's own pieces, no foot lifted 0.02 m.</summary>
     internal static void I5(
         string at,
         StanceWindow w,
@@ -608,9 +647,9 @@ internal static class StanceJudges
     ) =>
         Judge(
             "I5",
-            w.Pushes == 0 && w.RootMost <= most && w.LiftMost < 0.02f,
+            w.Pushes == 0 && w.RootOffPiecesMost <= most && w.LiftMost < 0.02f,
             F(
-                $"{at}: {w.Pushes} pushes, mass centre {w.RootMost:0.000} m, foot lift {w.LiftMost:0.000} m"
+                $"{at}: {w.Pushes} pushes, mass centre {w.RootOffPiecesMost:0.000} m beyond {w.Pieces} pivot pieces ({w.PieceTravel:0.000} m), foot lift {w.LiftMost:0.000} m"
             ),
             F($"0 pushes, {most:0.00} m, 0.02 m"),
             fails,

@@ -345,6 +345,10 @@ public partial class AvatarPoseDriver
     private float lastHoldYaw;
     private float peakLookRate;
 
+    /// <summary>The pivot's landed pieces (<see cref="AvatarPatches.BodyFacing.Landed"/>) at the last hold step.</summary>
+    private System.Numerics.Vector2 holdLanded;
+    private bool haveHoldLanded;
+
     /// <summary>The body heading's smoothed rate (deg/s) as <see cref="HoldBody"/> reads it: <see cref="BodyLean.HeadBias"/>'s
     /// trail.</summary>
     internal float SwingRate { get; private set; }
@@ -393,10 +397,21 @@ public partial class AvatarPoseDriver
     /// turns past <see cref="BodyHold.SwingSpeed"/> (a body turn or a snap), on free ground (<see cref="HoldGate"/>),
     /// <see cref="BodyHold"/> pulls the ragdoll's mass centre back to where the lean or turn started, with the same
     /// acceleration on every part (<c>Bodypart.AddForce</c>, Bodypart.cs:262, applied in the movement loop,
-    /// Bodypart.cs:286), so the pose is untouched.
+    /// Bodypart.cs:286), so the pose is untouched. Once per <c>Time.fixedTime</c>: the <c>ConfigureIK</c> postfix also
+    /// runs inside <c>CharacterItems.Equip</c>'s manual <c>CharacterRagdoll.FixedUpdate</c> (CharacterItems.cs:606, :619;
+    /// CharacterRagdoll.cs:170), which would step the spring twice in one tick. The anchor moves by the pivot pieces that
+    /// landed since the last step (<see cref="BodyHold.Shift"/>), so the hold pulls none back.
     /// </summary>
     private void HoldBody()
     {
+        if (!bodyHold.TryStep(Time.fixedTime))
+            return;
+        StanceCounters.CountHoldStep(Time.fixedTime);
+        var landed = AvatarPatches.BodyFacing.Landed;
+        if (haveHoldLanded)
+            bodyHold.Shift(landed - holdLanded);
+        holdLanded = landed;
+        haveHoldLanded = true;
         var c = Owner;
         var parts = c.refs.ragdoll.partList;
         holdGateWhy = HoldGate.Why(GateInputs(c));

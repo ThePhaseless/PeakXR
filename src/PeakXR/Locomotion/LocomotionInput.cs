@@ -52,6 +52,14 @@ internal static class LocomotionInput
     /// holds' gates (<see cref="HoldInputs.Shove"/>) and stops the walk while it lasts.</summary>
     internal static bool ShoveNow { get; private set; }
 
+    /// <summary>The pivot's outside gate (design 2.3.1): an outside impulse, a short friend contact or a shove within 3 s
+    /// closes it; a measured steady force leaves it open, as it does the walk.</summary>
+    internal static bool PivotHeldOff => ShoveNow || Share.ImpulseRule(Time.time);
+
+    /// <summary>The walk's band (m, tracking scale; multiply by <c>rig.Scale</c> for world): the pivot carries the debt
+    /// up to it round with the body.</summary>
+    internal static float StanceStart => Stance.Start;
+
     /// <summary><c>Time.realtimeSinceStartup</c> the last stance walk started (self-test: vr.45 checks a held lean
     /// is stepped under only after the walk's delay).</summary>
     internal static float StanceWalkStartedAt { get; private set; } = float.NegativeInfinity;
@@ -495,7 +503,9 @@ internal static class LocomotionInput
         var bodyVelocity = RigDriver.ViewVelocity(c);
         var level = new NVector2(bodyVelocity.x, bodyVelocity.z);
         float now = Time.time;
-        bool peakXRMoving = Stance.Walking || Own.Coasting;
+        // A pivot piece in the last 0.1 s moves the body too (design 2.3.7, 2.3.8).
+        bool pieceWithinTenth = now - AvatarPatches.BodyFacing.LastPieceAt < 0.1f;
+        bool peakXRMoving = Stance.Walking || Own.Coasting || pieceWithinTenth;
         // A shove (design 2.3.8): a standing body flying off at over 0.6 m/s less w with no input of any kind (the
         // stick, or the game's eased input: a keyboard, the mantle's walk) and nothing of PeakXR's moving it. Speed
         // along a marked force's drift is that force's: a ramping wind's lead over w is no shove, which would freeze w
@@ -509,7 +519,7 @@ internal static class LocomotionInput
             w,
             standing && inputIdleFor >= 0.5f,
             peakXRMoving,
-            pieceWithinTenth: false,
+            pieceWithinTenth,
             Share.Drift(now)
         );
         if (shoving && !ShoveNow)

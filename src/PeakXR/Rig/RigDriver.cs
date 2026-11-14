@@ -106,6 +106,36 @@ internal sealed class RigDriver : MonoBehaviour
     /// follow and an outside force show whole. Zero while the rig is not placed.</summary>
     internal static Vector3 ArtificialViewStep { get; private set; }
 
+    /// <summary>
+    /// The pivot's inputs (design 2.3.1) from the last <see cref="UpdateStance"/>, for
+    /// <see cref="Avatar.AvatarPatches.BodyFacing"/>'s next physics step: the root moved by what is queued or not yet
+    /// drawn (P + L), the head H and the debt D0 before the rig turn that step will count, all level world (x, z), so
+    /// the shift it queues equals the provisional one this frame added and D0 does not move when it lands (I17).
+    /// </summary>
+    internal struct PivotInputs
+    {
+        public bool Valid;
+        public System.Numerics.Vector2 Root;
+        public System.Numerics.Vector2 Head;
+        public System.Numerics.Vector2 Debt;
+
+        /// <summary>The eye model's forward term less the neck's level offset (m): the body's neck ahead of its root.</summary>
+        public float EyeLessNeck;
+
+        /// <summary>The walk's band (m, world): the debt up to it turns with the body (Dk).</summary>
+        public float Start;
+    }
+
+    internal static PivotInputs Pivot;
+
+    /// <summary>P and L (design 2.1): the pivot's queued and provisional shift plus what it applied that the drawn
+    /// root has not shown yet, level world. D0 leaves it out, as the body will stand there.</summary>
+    internal static Vector3 PivotOwed { get; private set; }
+
+    /// <summary>Of the pivot's applied pieces, what the drawn root has shown (or the ledger dropped), level world,
+    /// cumulative: <c>BodyFacing.Applied - PivotDrawn</c> is L.</summary>
+    internal static Vector3 PivotDrawn { get; private set; }
+
     /// <summary>The body's neck less the player's (world, level): where the body the player sees stands against the
     /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. Zero while the view is
     /// elsewhere.</summary>
@@ -498,6 +528,8 @@ internal sealed class RigDriver : MonoBehaviour
         HeadOffBodyDebt = 0f;
         ArtificialViewStep = Vector3.zero;
         BodyFromView = Vector3.zero;
+        Pivot = default;
+        PivotOwed = Vector3.zero;
         if (rig.OriginOverride)
         {
             // The title stage and its menus stand at the game's own size; the scale returns behind the load.
@@ -704,6 +736,9 @@ internal sealed class RigDriver : MonoBehaviour
             // Past BodyTurn's band a turn is due: within it the body stands on its own heading, which the sample uses.
             || Mathf.Abs(Mathf.DeltaAngle(BodyHeading(c, 0f), LookHeading(c, 0f)))
                 > BodyTurn.HeadSlack
+            // A pivot on its way moves the body under the eyes, and a heading that just turned has not settled.
+            || PivotOwed.sqrMagnitude > 1e-6f
+            || AvatarPatches.BodyFacing.HeadingStillSeconds < 0.6f
             // The first sample (taken whole) waits for a still stand, past the beach wake-up: the first upright frame after
             // the wake-up fall reads a body still rising (eyes 1.32-1.43 m over the ground against 1.77 m standing),
             // and the calibration kept what that frame said (run 21: eyes 0.16 m ahead of the mass centre on that
@@ -1182,6 +1217,7 @@ internal sealed class RigDriver : MonoBehaviour
         lastGoal = goal;
         lastRawGoal = rawGoal;
         haveLastGoal = true;
+        DrawPivot(goal, shownKind == ViewKind.FirstPerson && !snap);
         sinceWalk = StanceWalking ? 0f : sinceWalk + dt;
         float verticalRate = RigMath.ViewVerticalRate(
             rate,
@@ -1396,6 +1432,9 @@ internal sealed class RigDriver : MonoBehaviour
             return;
         var jump = FirstPersonGoal(c, rootLatch.OnTorso) - FirstPersonGoal(c, wasTorso);
         RigidShift(jump);
+        // The ledger reads the root's travel, which the switch just jumped: what it still owed counts as drawn.
+        ledger.Settle();
+        haveLedgerGoal = false;
         rootLatch.Latch(-jump.y);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
@@ -1462,12 +1501,66 @@ internal sealed class RigDriver : MonoBehaviour
     /// jump is no travel for the absorb.</summary>
     private void OnPlaced()
     {
+        ledger.Reset();
+        haveLedgerGoal = false;
         turnSkip.Reset();
         frameOwn = false;
         rootLatch.Clear();
         lastAbsorbAnchor = anchor;
         haveAbsorbAnchor = true;
         shiftedThisFrame = Vector3.zero;
+    }
+
+    /// <summary>The pivot ledger (D§2.3.2): applied, not yet drawn, booked from the pivot's pieces.</summary>
+    private readonly PivotLedger ledger = new();
+    private System.Numerics.Vector2 ledgerBooked;
+    private Vector3 ledgerGoal;
+    private bool haveLedgerGoal;
+
+    /// <summary>
+    /// The pivot ledger's step (D§2.3.2), on the follow chain after the goal: the part of the root's drawn level travel
+    /// along L becomes a rigid shift, so the view stays still however Unity draws a pivot piece; 0.1 s after the last
+    /// piece what the body has not shown is dropped, with a line past 0.005 m. Off the body (<paramref name="draw"/>
+    /// false, a placement among them) the ledger books nothing and starts over.
+    /// </summary>
+    private void DrawPivot(Vector3 goal, bool draw)
+    {
+        var applied = AvatarPatches.BodyFacing.Applied;
+        var total = new System.Numerics.Vector2(applied.x, applied.z);
+        var fresh = total - ledgerBooked;
+        ledgerBooked = total;
+        if (!draw)
+        {
+            ledger.Reset();
+            haveLedgerGoal = false;
+        }
+        else
+        {
+            if (fresh != System.Numerics.Vector2.Zero)
+                ledger.Book(fresh, AvatarPatches.BodyFacing.LastPieceAt);
+            var travel = haveLedgerGoal ? goal - ledgerGoal : Vector3.zero;
+            ledgerGoal = goal;
+            haveLedgerGoal = true;
+            var rigid = ledger.Draw(
+                new System.Numerics.Vector2(travel.x, travel.z),
+                Time.time,
+                out float dropped
+            );
+            if (rigid != System.Numerics.Vector2.Zero)
+                RigidShift(new Vector3(rigid.X, 0f, rigid.Y));
+            if (dropped > 0f)
+            {
+                StanceCounters.CountPivotDrop(dropped);
+                if (dropped > 0.005f)
+                    Plugin.Log.LogInfo(
+                        System.FormattableString.Invariant(
+                            $"{Tag} pivot ledger dropped {dropped:0.000} m the body did not show {PivotLedger.DropAfter:0.0} s after its last piece"
+                        )
+                    );
+            }
+        }
+        var outstanding = ledger.Outstanding;
+        PivotDrawn = new Vector3(total.X - outstanding.X, 0f, total.Y - outstanding.Y);
     }
 
     /// <summary>
@@ -1566,6 +1659,7 @@ internal sealed class RigDriver : MonoBehaviour
         var d0 = BodyStance
             .NeckDebt(head, headRot, eye.N(), bodyForward.N(), HeadNeck.Offset, rig.Scale)
             .U();
+        d0 -= PivotTerms(c, yaw, head, stands, d0);
         HeadOffBodyDebt = d0.magnitude / Mathf.Max(rig.Scale, 0.01f);
         HeadOffBody = stands ? d0 : Vector3.zero;
         StanceDebt = HeadOffBody - bodyForward * back;
@@ -1583,7 +1677,7 @@ internal sealed class RigDriver : MonoBehaviour
         // lean away from the view, vr.300).
         TurnSkipNow = turnSkip
             .Update(
-                (view - skip - eye).N(),
+                (view - skip - eye - PivotOwed).N(),
                 bodyYaw,
                 StanceWalking,
                 Time.unscaledDeltaTime,
@@ -1604,7 +1698,8 @@ internal sealed class RigDriver : MonoBehaviour
         bool headWalks =
             headMotion.Update(new System.Numerics.Vector3(tracked.x, 0f, tracked.z), dt)
             > BodyStance.HeadWalkSpeed;
-        var share = (view - ViewOffset - eye).N();
+        // The lean clamps the debt's own part (D0); P and L stay in the head, which sits on the body the pivot moves.
+        var share = (view - ViewOffset - eye - PivotOwed).N();
         float bent = new System.Numerics.Vector2(share.X, share.Z).Length();
         leanLimit = BodyStance.LeanLimit(
             leanLimit,
@@ -1614,6 +1709,55 @@ internal sealed class RigDriver : MonoBehaviour
             dt
         );
         ViewOffset += BodyStance.LeanBeyond(share, leanLimit).U();
+    }
+
+    /// <summary>
+    /// P and L in the stance (design 2.1, 2.3.1), what D0 leaves out of <paramref name="drawnDebt"/> (the neck less the
+    /// drawn body's), the body standing where the pivot puts it: the queued P, L, and the provisional pivot, the rig turn
+    /// no physics step has counted yet (<see cref="Avatar.AvatarPatches.BodyFacing.CountedRigYaw"/>) from the debt before
+    /// that turn, so a snap moves no debt between its Update and the step. The provisional part is queued only while the
+    /// gate was last open, as a closed one refuses it. Publishes <see cref="Pivot"/> and <see cref="PivotOwed"/>.
+    /// </summary>
+    private Vector3 PivotTerms(
+        Character c,
+        float yaw,
+        System.Numerics.Vector3 head,
+        bool stands,
+        Vector3 drawnDebt
+    )
+    {
+        var facing = AvatarPatches.BodyFacing.Pending;
+        var queued = new Vector3(
+            facing.x + ledger.Outstanding.X,
+            0f,
+            facing.z + ledger.Outstanding.Y
+        );
+        var debt = drawnDebt - queued;
+        var root = (rootLatch.OnTorso ? c.VirtualCenter : ViewRoot(c)) + queued;
+        var r = new System.Numerics.Vector2(root.x, root.z);
+        var h = new System.Numerics.Vector2(head.X, head.Z);
+        float uncounted = Mathf.DeltaAngle(AvatarPatches.BodyFacing.CountedRigYaw, yaw);
+        // The debt before the uncounted turn: the head's neck turned back about the head, the body's heading with it.
+        var away = new System.Numerics.Vector2(debt.x, debt.z) + r - h;
+        var before = YawMath.Rotate(away, -uncounted) - (r - h);
+        bool valid = stands && !float.IsNaN(AvatarPatches.BodyFacing.Heading);
+        float start = Locomotion.LocomotionInput.StanceStart * rig.Scale;
+        Pivot = new PivotInputs
+        {
+            Valid = valid,
+            Root = r,
+            Head = h,
+            Debt = before,
+            EyeLessNeck = RootEyes.Offset.X + HeadNeck.Offset.Z * rig.Scale,
+            Start = start,
+        };
+        var provisional =
+            valid && AvatarPatches.BodyFacing.GateOpen
+                ? BodyPivot.RigShift(uncounted, r, h, before, start)
+                : System.Numerics.Vector2.Zero;
+        var p = new Vector3(provisional.X, 0f, provisional.Y);
+        PivotOwed = queued + p;
+        return PivotOwed;
     }
 
     /// <summary>H takes only the view hold out (<see cref="BodyStance.OwnFrame"/>).</summary>

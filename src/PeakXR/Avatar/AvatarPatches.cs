@@ -21,9 +21,16 @@ internal static class AvatarPatches
     /// <summary><c>CharacterMovement.maxAngle</c> (CharacterMovement.cs:132, private): the walkable slope limit.</summary>
     internal static AccessTools.FieldRef<CharacterMovement, float> MaxAngle;
 
+    /// <summary><c>CharacterData.grabbedPlayer</c> and <c>grabbingPlayer</c> (CharacterData.cs:256, :258, internal), set
+    /// by <c>CharacterGrabbing.RPCA_GrabAttach</c> (CharacterGrabbing.cs:55-69): a grab either way closes the pivot.</summary>
+    private static AccessTools.FieldRef<CharacterData, Character> grabbedPlayer;
+    private static AccessTools.FieldRef<CharacterData, Character> grabbingPlayer;
+
     public static void Resolve()
     {
         MaxAngle = GameMember.Field<CharacterMovement, float>("maxAngle");
+        grabbedPlayer = GameMember.Field<CharacterData, Character>("grabbedPlayer");
+        grabbingPlayer = GameMember.Field<CharacterData, Character>("grabbingPlayer");
         AvatarPoseDriver.VanillaAttach = GameMember.Method(typeof(CharacterItems), "AttachItem");
         animationsCharacter = GameMember.Field<CharacterAnimations, Character>("character");
         ragdollCharacter = GameMember.Field<CharacterRagdoll, Character>("character");
@@ -369,21 +376,68 @@ internal static class AvatarPatches
     }
 
     /// <summary>
-    /// Character.SetRotation (Character.cs:1526, from CharacterRagdoll.RotateCharacter, CharacterRagdoll.cs:201-205) stands
+    /// Character.SetRotation (Character.cs:1569, from CharacterRagdoll.RotateCharacter, CharacterRagdoll.cs:201-205) stands
     /// the whole animated pose on the look each physics step, which swings the feet across the ground on every glance. The
     /// local VR body stands on <see cref="BodyTurn"/>'s heading instead, whatever turns the head. Only the look's branch
-    /// (Character.cs:1540-1543): a carrier, rope or wall keeps the game's. Peers turn this body to the synced look as
+    /// (Character.cs:1583-1586): a carrier, rope or wall keeps the game's. Peers turn this body to the synced look as
     /// ever (their own CharacterRagdoll, on <c>lookValues</c>).
+    /// <para>The pivot (design 2.3.1) keeps the body where each turn puts it: a rig turn carries the body round the head
+    /// by its eye term and the debt up to the band, a heading change turns it about its own neck under a still head, so no
+    /// turn makes a debt or swings the body on idle legs. Its shift waits in <see cref="PivotQueue"/> and lands at most
+    /// <see cref="BodyPivot.MaxPiece"/> a step, sloped along the ground, through
+    /// <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272-285) and the held item as
+    /// <c>WarpPlayer</c> moves it (Character.cs:1959-1975), collisions on. The ledge guard and a sweep turn a piece down;
+    /// a closed gate refuses the shift. All of it once per <c>Time.fixedTime</c>: <c>CharacterItems.Equip</c> runs the
+    /// ragdoll's <c>FixedUpdate</c> by hand in a tick that already ran (CharacterItems.cs:606, :619), and that call only
+    /// re-applies the heading.</para>
     /// </summary>
     [HarmonyPatch]
     internal static class BodyFacing
     {
         private static readonly BodyTurn Turn = new();
+        private static float steppedAt = float.NaN;
+        private static System.Numerics.Vector2 appliedBefore;
+        private static float headingChangedAt = float.NegativeInfinity;
 
         /// <summary>The local body's heading (degrees), NaN while it keeps to the look. A rig turn since the last physics
         /// step counts: the next step stands on it, and the eye the pose starts from has to turn with it now, or a 45
         /// degree snap reads as a 17 degree lean (vr.300; <see cref="BodyLean.HeadBias"/>).</summary>
         internal static float Heading => Turn.HeadingAt(RigYaw());
+
+        /// <summary>The rig yaw the last physics step counted (<see cref="BodyTurn.RigYaw"/>): the stance's provisional
+        /// pivot carries the turn since.</summary>
+        internal static float CountedRigYaw => Turn.RigYaw;
+
+        /// <summary>P queued, not yet applied (level world metres).</summary>
+        internal static Vector3 Pending => Pivot.Level(Pivot.Queue.Pending);
+
+        /// <summary>Every piece applied so far (level world metres, cumulative): the ledger books it.</summary>
+        internal static Vector3 Applied => Pivot.Level(Pivot.Queue.Applied);
+
+        /// <summary><see cref="Applied"/> less a piece this physics step applied, which lands only when the step
+        /// simulates: what <see cref="BodyHold.Shift"/> moves the hold's anchor by on the step after.</summary>
+        internal static System.Numerics.Vector2 Landed =>
+            steppedAt == Time.fixedTime ? appliedBefore : Pivot.Queue.Applied;
+
+        /// <summary><c>Time.time</c> of the last applied piece (the shove's and the vertical rate's "a piece within
+        /// 0.1 s").</summary>
+        internal static float LastPieceAt { get; private set; } = float.NegativeInfinity;
+
+        /// <summary>The pivot's gate at the last physics step: with it closed, the stance's provisional pivot is not
+        /// queued, as the step will refuse it.</summary>
+        internal static bool GateOpen { get; private set; }
+
+        /// <summary>Seconds the heading has stood still (no rig or body turn), for the eye model's samples.</summary>
+        internal static float HeadingStillSeconds => Time.time - headingChangedAt;
+
+        /// <summary>No heading this step: the body keeps to the look, and the pivot refuses what it still owed.</summary>
+        private static void Halt()
+        {
+            Turn.Reset();
+            headingChangedAt = Time.time;
+            GateOpen = false;
+            Pivot.Stop(Time.fixedTime);
+        }
 
         private static float RigYaw()
         {
@@ -403,6 +457,19 @@ internal static class AvatarPatches
                 var c = __instance;
                 if (!c.IsLocal)
                     return;
+                float now = Time.fixedTime;
+                if (now == steppedAt)
+                {
+                    if (!float.IsNaN(Turn.Heading))
+                        c.refs.rigCreator.transform.rotation = Quaternion.Euler(
+                            0f,
+                            Turn.Heading,
+                            0f
+                        );
+                    return;
+                }
+                steppedAt = now;
+                appliedBefore = Pivot.Queue.Applied;
                 float rigTurn = Turn.TurnRig(RigYaw());
                 var d = c.data;
                 var flat = d.lookDirection_Flat;
@@ -416,7 +483,7 @@ internal static class AvatarPatches
                     || flat.sqrMagnitude < 1e-4f
                 )
                 {
-                    Turn.Reset();
+                    Halt();
                     return;
                 }
                 // An outside force or a shove moves the body, not its feet against it: a glance stays out of it as
@@ -424,19 +491,259 @@ internal static class AvatarPatches
                 var inputs = AvatarPoseDriver.GateInputs(c);
                 inputs.Outside = false;
                 inputs.Shove = false;
+                float before = Turn.Heading;
                 Turn.Update(
                     Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
                     HoldGate.Free(inputs),
                     Time.fixedDeltaTime,
                     rigTurn
                 );
+                if (
+                    float.IsNaN(before)
+                    || Mathf.Abs(Mathf.DeltaAngle(before, Turn.Heading)) > 0.01f
+                )
+                    headingChangedAt = Time.time;
+                GateOpen = Pivot.Gate(c) == null;
+                Pivot.Queue.Step(
+                    now,
+                    Pivot.Shift(rigTurn, before, Turn.Heading),
+                    GateOpen,
+                    Rig.RigDriver.StanceWalking,
+                    out var piece
+                );
+                if (piece != System.Numerics.Vector2.Zero && Pivot.Land(c, piece, now))
+                    LastPieceAt = Time.time;
                 c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Heading, 0f);
             }
             catch (System.Exception e)
             {
-                Turn.Reset();
+                Halt();
                 PatchGuard.Fail<AvatarFeature>(e);
             }
+        }
+    }
+
+    /// <summary><see cref="BodyFacing"/>'s pivot (design 2.3.1): its queue, gate, ledge guard rays, sweep and the
+    /// pieces it lands. Out of the patch class, whose every method the Harmony analyzer reads as a patch.</summary>
+    internal static class Pivot
+    {
+        internal static readonly PivotQueue Queue = new();
+        private static readonly RaycastHit[] SweepHits = new RaycastHit[32];
+        private static float refusalLoggedAt = float.NegativeInfinity;
+        private static int refusalsUnlogged;
+        private static Character radiusOf;
+        private static float torsoRadius;
+
+        internal static Vector3 Level(System.Numerics.Vector2 v) => new(v.X, 0f, v.Y);
+
+        /// <summary>No heading: the body keeps to the look, and whatever the pivot still owed goes to its refused total.</summary>
+        internal static void Stop(float now) =>
+            Queue.Step(now, System.Numerics.Vector2.Zero, false, false, out _);
+
+        /// <summary>This step's shift (design 2.3.1) from the last stance's root, head and debt, the same ones its
+        /// provisional pivot read, so the queued shift equals that provisional one and the debt does not move.</summary>
+        internal static System.Numerics.Vector2 Shift(float rigTurn, float before, float heading)
+        {
+            var b = Rig.RigDriver.Pivot;
+            if (!b.Valid || float.IsNaN(before))
+                return System.Numerics.Vector2.Zero;
+            float turned = before + rigTurn;
+            return BodyPivot.RigShift(rigTurn, b.Root, b.Head, b.Debt, b.Start)
+                + BodyPivot.BodyShift(Mathf.DeltaAngle(turned, heading), turned, b.EyeLessNeck);
+        }
+
+        /// <summary>The pivot's gate (design 2.3.1), or null when it is open: a grab either way
+        /// (<c>data.grabJoint</c>, CharacterData.cs:164, and the grab pair), a stuck part (<c>Character.IsStuck</c>,
+        /// Character.cs:2205-2212), a warp (<c>timeLastWarped</c>, Character.cs:282, set at :1948) and a carry
+        /// (CharacterData.cs:240-266) among the rest.</summary>
+        internal static string Gate(Character c)
+        {
+            var d = c.data;
+            if (!Rig.RigDriver.EyeCalibrated)
+                return "no eye model";
+            if (
+                !Rig.RigDriver.Upright(c)
+                || d.isClimbingAnything
+                || Interact.PhysicalInteraction.Mantling
+            )
+                return "not upright";
+            if (!(d.isGrounded || d.sinceGrounded < 0.25f))
+                return "airborne";
+            if (!d.fullyConscious || d.currentRagdollControll < 0.9f)
+                return "control";
+            if (c.warping || Time.time - c.timeLastWarped < 1f)
+                return "warp";
+            if (!Locomotion.LocomotionInput.StickIdle)
+                return "stick";
+            if (Locomotion.LocomotionInput.PivotHeldOff)
+                return "outside";
+            if (d.grabJoint != null || grabbedPlayer(d) != null || grabbingPlayer(d) != null)
+                return "grab";
+            if (c.IsStuck())
+                return "stuck";
+            if (
+                d.isCarried
+                || d.carrier != null
+                || d.carrierCondor != null
+                || d.carriedPlayer != null
+            )
+                return "carry";
+            return null;
+        }
+
+        /// <summary>One piece: along the ground's plane while grounded (design 2.3.1), refused by the ledge guard or the
+        /// sweep, else moved onto the body and the held item.</summary>
+        /// <returns>Whether the piece landed.</returns>
+        internal static bool Land(Character c, System.Numerics.Vector2 piece, float now)
+        {
+            var d = c.data;
+            var n = d.groundNormal;
+            bool grounded = d.isGrounded || d.sinceGrounded < HoldGate.GroundGrace;
+            var move = new Vector3(
+                piece.X,
+                grounded ? BodyPivot.SlopeY(piece, n.N()) : 0f,
+                piece.Y
+            );
+            if (!LedgeAllows(c, n, piece, out string why))
+            {
+                Queue.Refuse();
+                StanceCounters.CountLedgeRefusal();
+                LogRefusal(why, piece);
+                return false;
+            }
+            if (Swept(c, move))
+            {
+                Queue.Refuse();
+                StanceCounters.CountSweepRefusal();
+                LogRefusal("the sweep hit something", piece);
+                return false;
+            }
+            c.refs.ragdoll.MoveAllRigsInDirection(move);
+            var item = d.currentItem != null ? d.currentItem.rig : null;
+            if (item != null)
+            {
+                if (item.isKinematic)
+                    item.transform.position += move;
+                else
+                    item.MovePosition(item.position + move);
+            }
+            StanceCounters.CountPiece(now);
+            return true;
+        }
+
+        /// <summary>The ledge guard's seven rays (design 2.3.6) at the shifted feet, on the walkable limit the game
+        /// uses (<see cref="MaxAngle"/>, 50 degrees without it, as <see cref="AvatarPoseDriver.GateInputs"/> reads it).</summary>
+        private static bool LedgeAllows(
+            Character c,
+            Vector3 groundNormal,
+            System.Numerics.Vector2 piece,
+            out string why
+        )
+        {
+            var parts = c.refs.ragdoll.partDict;
+            var feet =
+                parts.TryGetValue(BodypartType.Foot_L, out var l)
+                && parts.TryGetValue(BodypartType.Foot_R, out var r)
+                && l != null
+                && r != null
+                    ? (l.Rig.position + r.Rig.position) * 0.5f
+                    : c.Center;
+            var movement = c.refs.movement;
+            float maxAngle = movement != null && MaxAngle != null ? MaxAngle(movement) : 50f;
+            var (above, length) = LedgeGuard.RayExtent(piece.Length(), maxAngle);
+            float top = feet.y + above;
+            var level = new System.Numerics.Vector2(feet.x, feet.z);
+            var stand = LedgeGuard.StandPoint(level, piece);
+            var hits = new LedgeHits(
+                Down(stand, top, length),
+                Down(level + (stand - level) * 0.5f, top, length),
+                Down(LedgeGuard.CornerPoint(stand, 0), top, length),
+                Down(LedgeGuard.CornerPoint(stand, 1), top, length),
+                Down(LedgeGuard.CornerPoint(stand, 2), top, length),
+                Down(LedgeGuard.CornerPoint(stand, 3), top, length)
+            );
+            return LedgeGuard.CanStand(feet.N(), groundNormal.N(), piece, hits, maxAngle, out why);
+        }
+
+        private static LedgeHit Down(System.Numerics.Vector2 at, float top, float length) =>
+            Physics.Raycast(
+                new Vector3(at.X, top, at.Y),
+                Vector3.down,
+                out var hit,
+                length,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+                ? new LedgeHit(hit.point.N())
+                : default;
+
+        /// <summary>The sweep (design 2.3.1): a capsule from the hip to the torso with the torso's radius along the
+        /// piece, 0.02 m further, on <c>HelperFunctions.AllPhysicalExceptCharacter</c> (HelperFunctions.cs:23), which
+        /// leaves out the body's own parts. Colliders it starts inside and the held item are not in the way.</summary>
+        private static bool Swept(Character c, Vector3 move)
+        {
+            var hip = c.refs.hip;
+            if (
+                hip == null
+                || !c.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var torso)
+                || torso == null
+            )
+                return false;
+            float distance = move.magnitude;
+            if (distance <= 0f)
+                return false;
+            var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
+            int count = Physics.CapsuleCastNonAlloc(
+                hip.Rig.position,
+                torso.Rig.position,
+                TorsoRadius(c, torso),
+                move / distance,
+                SweepHits,
+                distance + 0.02f,
+                HelperFunctions.AllPhysicalExceptCharacter,
+                QueryTriggerInteraction.Ignore
+            );
+            // A full buffer may have dropped the real blocker behind start-overlaps: refuse rather than land blind.
+            if (count == SweepHits.Length)
+                return true;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = SweepHits[i];
+                if (hit.distance > 0f && (item == null || hit.rigidbody != item))
+                    return true;
+            }
+            return false;
+        }
+
+        // shortcut: the torso's capsule radius, 0.15 m when it has none; read a box or sphere if a rig ever lacks one.
+        private static float TorsoRadius(Character c, Bodypart torso)
+        {
+            if (radiusOf != c)
+            {
+                radiusOf = c;
+                var capsule = torso.GetComponentInChildren<CapsuleCollider>();
+                var s = capsule != null ? capsule.transform.lossyScale : Vector3.one;
+                torsoRadius =
+                    capsule != null
+                        ? capsule.radius * Mathf.Max(Mathf.Abs(s.x), Mathf.Abs(s.z))
+                        : 0.15f;
+            }
+            return torsoRadius;
+        }
+
+        /// <summary>A refused piece keeps the body in place, logged at most twice a second with how many went since.</summary>
+        private static void LogRefusal(string why, System.Numerics.Vector2 piece)
+        {
+            refusalsUnlogged++;
+            if (Time.time - refusalLoggedAt < 0.5f)
+                return;
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] pivot piece refused: {why} ({piece.Length():0.000} m, {refusalsUnlogged} since the last line)"
+                )
+            );
+            refusalLoggedAt = Time.time;
+            refusalsUnlogged = 0;
         }
     }
 

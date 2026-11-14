@@ -374,7 +374,7 @@ internal sealed partial class SelfTestRunner
             "I9a@vr.307-ledge-lean",
             pivotPast <= 0f,
             F(
-                $"0.1 m out{(pushedInside ? " until its first push" : "")}: the feet {pivotPast:0.000} m past the edge; 0 pivot pieces refused (no pivot before M7)"
+                $"0.1 m out{(pushedInside ? " until its first push" : "")}: the feet {pivotPast:0.000} m past the edge; {w.Pieces} pivot pieces, {w.LedgeRefusals} refused by the ledge guard, {w.SweepRefusals} by the sweep"
             ),
             "0 m past the edge",
             fails,
@@ -502,9 +502,9 @@ internal sealed partial class SelfTestRunner
             StanceSampler.Close(w);
             StanceJudges.Judge(
                 "I9-slope@vr.307-ledge-lean",
-                true,
+                w.LedgeRefusals == 0 && w.SweepRefusals == 0,
                 F(
-                    $"four snaps on a {Vector3.Angle(slope.normal, Vector3.up):0} deg slope: 0 pivot pieces refused (no pivot before M7), the feet moved {w.FeetMost:0.000} m, {w.Pushes} pushes"
+                    $"four snaps on a {Vector3.Angle(slope.normal, Vector3.up):0} deg slope: {w.Pieces} pivot pieces, {w.LedgeRefusals} refused by the ledge guard, {w.SweepRefusals} by the sweep, the feet moved {w.FeetMost:0.000} m, {w.Pushes} pushes"
                 ),
                 "0 refused",
                 fails,
@@ -972,7 +972,7 @@ internal sealed partial class SelfTestRunner
             rig.RotateYaw(degrees);
             yield return Wait(1f);
             StanceSampler.Close(w);
-            SnapTravel(name, w, 0.01f, fails, notes);
+            SnapTravel(name, w, false, fails, notes);
             StanceJudges.I17(name, w, fails, notes);
             StanceJudges.I5(name, w, fails, notes);
             if (degrees >= 90f)
