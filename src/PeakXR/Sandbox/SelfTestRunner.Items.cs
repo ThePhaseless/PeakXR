@@ -3280,8 +3280,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.166: food at the mouth runs its cast (<c>castProgress</c>, Item.cs:344); pulled away at half it is
     /// called off (<c>CancelUsePrimary</c>, Item.cs:918) with the cancel feel: not eaten
     /// (<c>CharacterData.lastConsumedItem</c>, CharacterData.cs:170), still held, Hunger not lowered. With
-    /// comfort.events on, the eating buzz (<c>ItemVFX.Shake</c> every frame, ItemVFX.cs:26-37) reaches its shake hook
-    /// and is ignored there: some shakes counted as ignored (the source is there), no shake rumble across the cast.</summary>
+    /// comfort.events on, no shake rumble across the cast. The eating buzz (<c>ItemVFX.Shake</c> every frame,
+    /// ItemVFX.cs:26-37) comes only from an item whose prefab carries an enabled <c>ItemVFX</c> (it turns itself off
+    /// at Start when nobody holds the item, ItemVFX.cs:17-23); when its Shake ran (it copies <c>castProgress</c>,
+    /// ItemVFX.cs:46), the shakes must have reached the hook and been ignored there. Without one, the note says no
+    /// eating shake was raised.</summary>
     IEnumerator EatCancelStep(Item prefab)
     {
         if (!Affordance.Enabled)
@@ -3313,12 +3316,16 @@ internal sealed partial class SelfTestRunner
         bool comfort = PeakXR.Comfort.ComfortEventsRuntime.Running;
         int ignoredBefore = PeakXR.Comfort.ComfortEventsRuntime.ShakesIgnored;
         int rumblesBefore = PeakXR.Comfort.ComfortEventsRuntime.ShakeRumbles;
+        var vfx = item.GetComponent<ItemVFX>();
+        float shook = 0f;
         float progress = 0f;
         float end = Now + GameTiming.Budget(useTime * 0.5f, 3f);
         while (Now < end && item != null && c.data.currentItem == item && item.castProgress < 0.5f)
         {
             ApproachHand(left, MouthGoal());
             progress = Mathf.Max(progress, item.castProgress);
+            if (vfx != null)
+                shook = Mathf.Max(shook, vfx.castProgress);
             yield return null;
         }
         if (item != null)
@@ -3332,18 +3339,22 @@ internal sealed partial class SelfTestRunner
         float after = afflictions.GetCurrentStatus(STATUS.Hunger);
         bool eaten = Bitten(c, item, consumedBefore, usesBefore);
         bool kept = item != null && c.data.currentItem == item;
+        // Shake runs only while the ItemVFX is enabled, and sets its castProgress from the item's every time.
+        bool raised = shook > 0f;
+        string source =
+            vfx == null ? "no ItemVFX on the item"
+            : raised ? "ItemVFX.Shake ran"
+            : $"ItemVFX enabled {vfx.enabled}, its Shake never ran";
         string buzz = comfort
-            ? $"eating shakes ignored {ignored}, shake rumbles {rumbles}"
+            ? $"{source}; eating shakes ignored {ignored}, shake rumbles {rumbles}"
+                + (raised ? "" : "; no eating shake was raised")
             : "comfort.events not installed, eating buzz unchecked";
         var note =
             $"{prefab.name}: cast {progress:0.00} of {useTime:0.0} s at the mouth, pulled away: eaten {eaten}, still held {kept}, Hunger {before:0.00} -> {after:0.00}; {buzz}";
         if (progress < 0.5f)
             Fail("the cast did not reach half at the mouth: " + note);
-        else if (comfort && ignored == 0)
-            Fail(
-                "no eating shake reached comfort.events to be ignored (the buzz source is gone): "
-                    + note
-            );
+        else if (comfort && raised && ignored == 0)
+            Fail("the eating shake was raised but comfort.events did not ignore it: " + note);
         else if (comfort && rumbles > 0)
             Fail("a shake rumble played while eating: " + note);
         else if (eaten)
