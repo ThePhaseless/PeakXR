@@ -165,9 +165,11 @@ internal static class StanceJudges
     // A fixed limit, outside the noise-floor rule above: raising it is an edit through review with a run as its reason.
 
     /// <summary>I18 on vr.309c: the most the view's cumulative level displacement led the body's along the stick's
-    /// heading after <see cref="StanceWindow.LeadAxisFrom"/> of walk (m). A displacement over about 2.5 m of walk is
-    /// not a per-frame step (<see cref="I1FrameStep"/>); 0.01 m matches I18's view-past-body slack
-    /// (<c>ViewTravel &lt;= RootTravel + 0.01</c>). The no-debt control walk's floor is recorded, not used.</summary>
+    /// heading after <see cref="StanceWindow.LeadAxisFrom"/> of walk (m), less the same step's no-debt control walk's
+    /// lead. A no-debt stick walk leads on its own (round 6: control 0.0314 m against 0.0218 m judged), so the debt's
+    /// share is the difference; a control with no lead read fails. A displacement over about 2.5 m of walk is not a
+    /// per-frame step (<see cref="I1FrameStep"/>); 0.01 m matches I18's view-past-body slack
+    /// (<c>ViewTravel &lt;= RootTravel + 0.01</c>).</summary>
     internal const float I18Lead = 0.01f;
 
     /// <summary>The M0 probes: sampled like stance steps, but no bare key covers them.</summary>

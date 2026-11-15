@@ -771,7 +771,10 @@ public partial class AvatarPoseDriver
     /// physical torso and shoulders against the physical hip. Proves whether the bend is made and whether the
     /// ragdoll follows it. The tail (physics time, queued pieces, L, the lean offset, the bend P would have asked, the
     /// held item's gap and the feet's height) shows per step through a snap whether the bend follows the lean offset
-    /// alone, and tells a foot lift from the bend snapping back apart from one from the item's weld.</summary>
+    /// alone, and tells a foot lift from the bend snapping back apart from one from the item's weld. The last fields
+    /// (the mass centre with a welded item, which the rigid turn keeps, the parts-only centre the hold holds, and the
+    /// pivot's cumulative applied pieces, turn shift and landed sum, all world level) read against lean-view's drawn
+    /// root locate where the root drifts from the centre through a turn.</summary>
     private void TraceLean(Vector3 want, Vector3 forward)
     {
         var c = Owner;
@@ -799,9 +802,33 @@ public partial class AvatarPoseDriver
             parts != null && parts.TryGetValue(BodypartType.Foot_R, out var footR) && footR != null
                 ? footR.Rig.position.y
                 : float.NaN;
+        // Mass centres as HoldBody sums them. RigDriver.ViewRoot is not read here: its cache is keyed on the frame
+        // (RigDriver.cs:2457-2481), so a physics-step call would hand that frame's later readers a stale pose.
+        var centreSum = Vector3.zero;
+        float centreMass = 0f;
+        var partList = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;
+        for (int i = 0; partList != null && i < partList.Count; i++)
+        {
+            var body = partList[i] != null ? partList[i].Rig : null;
+            if (body == null)
+                continue;
+            centreSum += body.worldCenterOfMass * body.mass;
+            centreMass += body.mass;
+        }
+        var partsCentre = centreMass > 0f ? centreSum / centreMass : Vector3.zero;
+        var welded = Rig.RigDriver.WeldedItem(c);
+        if (welded != null)
+        {
+            centreSum += welded.worldCenterOfMass * welded.mass;
+            centreMass += welded.mass;
+        }
+        var allCentre = centreMass > 0f ? centreSum / centreMass : Vector3.zero;
+        var applied = AvatarPatches.BodyFacing.Applied;
+        var turnShift = AvatarPatches.Pivot.TurnShift;
+        var landed = AvatarPatches.BodyFacing.Landed;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar.local] lean t{Time.unscaledTime:0.00} gate {LeanGate ?? "open"} weight {leanWeight:0.00} spine {(spine != null ? spine.partType.ToString() : "none")} want f{Vector3.Dot(want, f):0.000} r{Vector3.Dot(want, r):0.000} u{want.y:0.000} bend {LeanDegrees:0.0} eye-shift f{Vector3.Dot(EyeLeanShift, f):0.000} shoulder-shift f{Vector3.Dot(LeanShoulderShift, f):0.000} r{Vector3.Dot(LeanShoulderShift, r):0.000} leg-shift f{Vector3.Dot(LegShiftNow, f):0.000} r{Vector3.Dot(LegShiftNow, r):0.000} hold {(bodyHold.Holding ? "1" : "0 (" + (holdGateWhy ?? bodyHold.Why) + ")")} hold-off {bodyHold.AnchorOffset:0.000} | phys torso-hip f{Vector3.Dot(torsoPhys, f):0.000} shoulders-hip f{Vector3.Dot(shoulderPhys, f):0.000} r{Vector3.Dot(shoulderPhys, r):0.000} hip ({hipPos.x:0.000},{hipPos.y:0.000},{hipPos.z:0.000}) head-height {c.data.currentHeadHeight:0.000} target {c.data.targetHeadHeight:0.000} anim-offset {AnimatedOffset().magnitude:0.000} frame {Time.frameCount} jolt {bodyHold.TakeJolt():0.0} look {peakLookRate:0} spent {bodyHold.Spent:0.00} facing-off {Mathf.DeltaAngle(Rig.RigDriver.BodyHeading(Owner, 0f), Rig.RigDriver.LookHeading(Owner, 0f)):0} fixed {Time.fixedTime:0.000} pending {AvatarPatches.BodyFacing.Pending.magnitude:0.000} L f{Vector3.Dot(drawnLag, f):0.000} r{Vector3.Dot(drawnLag, r):0.000} lean-offset f{Vector3.Dot(leanOffset, f):0.000} r{Vector3.Dot(leanOffset, r):0.000} old-want f{Vector3.Dot(oldWant, f):0.000} r{Vector3.Dot(oldWant, r):0.000} item-gap {HeldItemGap:0.000} feet-y {footLY:0.000} {footRY:0.000}"
+                $"[avatar.local] lean t{Time.unscaledTime:0.00} gate {LeanGate ?? "open"} weight {leanWeight:0.00} spine {(spine != null ? spine.partType.ToString() : "none")} want f{Vector3.Dot(want, f):0.000} r{Vector3.Dot(want, r):0.000} u{want.y:0.000} bend {LeanDegrees:0.0} eye-shift f{Vector3.Dot(EyeLeanShift, f):0.000} shoulder-shift f{Vector3.Dot(LeanShoulderShift, f):0.000} r{Vector3.Dot(LeanShoulderShift, r):0.000} leg-shift f{Vector3.Dot(LegShiftNow, f):0.000} r{Vector3.Dot(LegShiftNow, r):0.000} hold {(bodyHold.Holding ? "1" : "0 (" + (holdGateWhy ?? bodyHold.Why) + ")")} hold-off {bodyHold.AnchorOffset:0.000} | phys torso-hip f{Vector3.Dot(torsoPhys, f):0.000} shoulders-hip f{Vector3.Dot(shoulderPhys, f):0.000} r{Vector3.Dot(shoulderPhys, r):0.000} hip ({hipPos.x:0.000},{hipPos.y:0.000},{hipPos.z:0.000}) head-height {c.data.currentHeadHeight:0.000} target {c.data.targetHeadHeight:0.000} anim-offset {AnimatedOffset().magnitude:0.000} frame {Time.frameCount} jolt {bodyHold.TakeJolt():0.0} look {peakLookRate:0} spent {bodyHold.Spent:0.00} facing-off {Mathf.DeltaAngle(Rig.RigDriver.BodyHeading(Owner, 0f), Rig.RigDriver.LookHeading(Owner, 0f)):0} fixed {Time.fixedTime:0.000} pending {AvatarPatches.BodyFacing.Pending.magnitude:0.000} L f{Vector3.Dot(drawnLag, f):0.000} r{Vector3.Dot(drawnLag, r):0.000} lean-offset f{Vector3.Dot(leanOffset, f):0.000} r{Vector3.Dot(leanOffset, r):0.000} old-want f{Vector3.Dot(oldWant, f):0.000} r{Vector3.Dot(oldWant, r):0.000} item-gap {HeldItemGap:0.000} feet-y {footLY:0.000} {footRY:0.000} centre ({allCentre.x:0.000},{allCentre.z:0.000}) parts-centre ({partsCentre.x:0.000},{partsCentre.z:0.000}) applied ({applied.x:0.000},{applied.z:0.000}) turn-shift ({turnShift.X:0.000},{turnShift.Y:0.000}) landed ({landed.X:0.000},{landed.Y:0.000})"
             )
         );
         peakLookRate = 0f;

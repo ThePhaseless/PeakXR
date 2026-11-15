@@ -1120,4 +1120,58 @@ public class BodyHoldTests
         }
         Assert.InRange(kickedAt, onset + 1, onset + 2);
     }
+
+    static readonly Vector2 Piece = new(0.05f, 0f);
+    static readonly Vector2 Jolt = new(10f * Dt, 0f);
+
+    [Fact]
+    public void ALandedPiecesJolt_IsNoKick()
+    {
+        // Round 6: the pivot's own piece jolted past SwingKickAccel and switched the hold off as a kick.
+        var h = new BodyHold();
+        h.Shift(Piece);
+        for (int i = 0; i < 5; i++)
+            h.Update(Start + Piece, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        Assert.True(h.Holding, h.Why);
+        h.Update(Start + Piece, Jolt, false, true, Dt, lookRate: 200f);
+        Assert.True(h.Holding, h.Why);
+        Assert.Null(h.Why);
+    }
+
+    [Theory]
+    [InlineData(20, true)]
+    [InlineData(0, false)]
+    public void APiecesSettleWindow_RestartsMidHold_AndRunsOut(int after, bool kick)
+    {
+        var h = new BodyHold();
+        for (int i = 0; i < 5; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        h.Shift(Piece);
+        for (int i = 0; i < after; i++)
+        {
+            h.Shift(Vector2.Zero);
+            h.Update(Start + Piece, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        }
+        h.Update(Start + Piece, Jolt, false, true, Dt, lookRate: 200f);
+        Assert.Equal(!kick, h.Holding);
+        if (kick)
+            Assert.Equal("kick", h.Why);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APieceWhileNotHolding_StillRestartsTheWindow(bool shifted)
+    {
+        var h = new BodyHold();
+        for (int i = 0; i < 5; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt);
+        Assert.False(h.Holding);
+        if (shifted)
+            h.Shift(Piece);
+        h.Update(Start + Piece, Jolt, false, true, Dt, lookRate: 200f);
+        Assert.Equal(shifted, h.Holding);
+        if (!shifted)
+            Assert.Equal("kick", h.Why);
+    }
 }

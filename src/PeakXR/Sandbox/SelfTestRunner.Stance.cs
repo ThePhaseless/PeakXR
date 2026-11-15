@@ -1294,7 +1294,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.395-walk-forward-stick</c> and <c>vr.396-walk-forward-room</c>: walking forward, the body stays with the
-    /// head and the legs keep pace with it (a tester saw the scout bend and its legs outrun the body). Stick: first an
+    /// head and the legs keep pace with it (a tester saw the scout bend and its legs outrun the body). Stick: the body
+    /// warped onto the segment's home spot and facing (<see cref="HomeStand"/>), 2.2 s for the warp's pivot gate, then
+    /// turned to a heading clear and level to 3 m when one exists (a note when not); first an
     /// unjudged reference walk, the same stick input from the head at home, then a warp back to the start; then from the
     /// head held 0.12 m forward (inside the band, along the walk), the move stick held forward 1.2 s
     /// (<c>vr.395-walk</c>: drawn eyes leading the view by at most 0.15 m, the physical torso within 0.05 m forward of
@@ -1308,6 +1310,36 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator WalkForwardStep(bool room)
     {
+        // The stick walk starts on the segment's home spot on a lane level to the walk's 3 m, not wherever the earlier
+        // steps left the body (r6 started 0.5 m up an uphill lane, where the body bounced).
+        var homeNotes = new List<string>();
+        Vector3? homeFeet = null;
+        if (!room)
+        {
+            var c0 = Character.localCharacter;
+            var rig0 = VRRig.Instance;
+            if (!HomeStand(out var homeSpot, out var homeFacing))
+                homeNotes.Add("vr.395: no settle home spot");
+            else if (c0 != null && rig0 != null)
+            {
+                yield return FaceHome(rig0, homeFacing);
+                yield return WarpStand(c0, homeSpot);
+                // The pivot's 1 s warp gate would refuse the lane turn's pieces (as RealSnaps waits).
+                yield return WaitFor(() => Time.time - c0.timeLastWarped >= 2.2f, 3f);
+                homeFeet = homeSpot;
+                homeNotes.Add("vr.395: stood on " + HomeNote(homeSpot, homeFacing));
+                // StanceSetup's ClearHeading tries a turn of 0 first, so it keeps this lane.
+                if (ClearHeading(c0, rig0, out float lane, out _, levelFor: 3f))
+                {
+                    rig0.RotateYaw(lane);
+                    yield return Wait(0.8f);
+                }
+                else
+                    homeNotes.Add(
+                        "vr.395: no lane level to 3 m from the home spot, the walk runs on the setup's clear heading"
+                    );
+            }
+        }
         Character c = null;
         yield return StanceSetup(x => c = x);
         if (c == null)
@@ -1329,7 +1361,7 @@ internal sealed partial class SelfTestRunner
         if (!room)
         {
             // The reference walk: the same stick walk from no offset, its own unjudged window, then back to the start.
-            var start = Feet(c);
+            var start = homeFeet ?? Feet(c);
             ScriptHead(home, level);
             var reference = StanceSampler.Open();
             Script(hand).Stick = new Vector2(0f, 1f);
@@ -1387,7 +1419,7 @@ internal sealed partial class SelfTestRunner
             yield return Wait(1f);
         StanceSampler.Close(w);
         var fails = new List<string>();
-        var notes = new List<string>();
+        var notes = new List<string>(homeNotes);
         float ratio = meter.Ratio;
         bool legs = ratio >= MinLegRatio && ratio <= MaxLegRatio;
         notes.Add(

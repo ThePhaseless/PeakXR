@@ -1800,7 +1800,7 @@ internal sealed class RigDriver : MonoBehaviour
         roomAnchor.Anchor = rig.RoomAnchor;
         bool absorbed = roomAnchor.Absorb(delta, Time.unscaledDeltaTime);
         if (absorbed && stick)
-            StanceCounters.CountStickAbsorb(own.Length());
+            StanceCounters.CountStickAbsorb(own);
         // Under a black fade the view takes it unseen: no jump to report.
         if (!absorbed && UI.Common.FadeView.Alpha < FadeCut.BlackLevel)
             Plugin.Log.LogInfo(

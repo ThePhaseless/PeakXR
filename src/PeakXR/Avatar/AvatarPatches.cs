@@ -396,7 +396,8 @@ internal static class AvatarPatches
     /// <para>The pivot (design 2.3.1) keeps the body where each turn puts it: a rig turn carries the body round the head
     /// by its eye term and the debt up to the band, a heading change turns it about its own neck under a still head, so no
     /// turn makes a debt or swings the body on idle legs. Its shift waits in <see cref="PivotQueue"/> and lands at most
-    /// <see cref="BodyPivot.MaxPiece"/> a step, sloped along the ground, through
+    /// <see cref="BodyPivot.MaxPiece"/> a step, sloped along the ground's plane at the destination feet (the game's
+    /// normal when the rays find none), through
     /// <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272-285) and the held item as
     /// <c>WarpPlayer</c> moves it (Character.cs:1959-1975), collisions on. The ledge guard and a sweep turn a piece down;
     /// a closed gate refuses the shift. On the step the heading changes, with the gate open, the ragdoll and the held item
@@ -681,14 +682,19 @@ internal static class AvatarPatches
             return HoldGate.Why(inputs) is "water" or "slide" or "bounce" or "slope";
         }
 
-        /// <summary>One step's piece and the heading's change <paramref name="degrees"/> in one write per body. The
-        /// piece goes along the ground's plane while grounded (design 2.3.1) and is refused by the ledge guard or the
-        /// sweep, which leaves the turn. The turn rotates every part and the held item rigidly about their level mass
-        /// centre, so the root stays and the legs need not swing onto the turned pose (vr.300, vr.311). A turn its hands'
-        /// or item's sweep refuses also refuses the step's piece and the queue, which become rest: the piece used to land
-        /// through <c>MoveAllRigsInDirection</c> into the wall, and the ledger then dropped what the body did not show
-        /// (run 2026-11-15-round5-filtered vr.309d: 0.166 m dropped, 0.149 m walked off by the stick share). A queue held
-        /// for a stance push lands no piece, so it is left as it is.</summary>
+        /// <summary>One step's piece and the heading's change <paramref name="degrees"/> in one write per body. While
+        /// grounded, the piece and the turn's per-part height follow the ground's plane from four rays around the
+        /// destination feet (<see cref="GroundAt"/>, design 2.3.1), falling back to the game's normal when fewer than
+        /// three hit or the plane is past the walkable limit: the game's normal comes from its highest contact and
+        /// tilted about 11 degrees under a raised foot (run 2026-11-16-round6-filtered vr.311). The ledge guard still
+        /// judges drops against the game's normal. The piece is refused by the ledge guard or the sweep, which leaves
+        /// the turn. While <c>RigDriver.TraceEveryStepUntil</c> is live, each call logs a <c>pivot-ground</c> line
+        /// with both normals and the heights each gives. The turn rotates every part and the held item rigidly about
+        /// their level mass centre, so the root stays and the legs need not swing onto the turned pose (vr.300,
+        /// vr.311). A turn its hands' or item's sweep refuses also refuses the step's piece and the queue, which become
+        /// rest: the piece used to land through <c>MoveAllRigsInDirection</c> into the wall, and the ledger then
+        /// dropped what the body did not show (run 2026-11-15-round5-filtered vr.309d: 0.166 m dropped, 0.149 m walked
+        /// off by the stick share). A queue held for a stance push lands no piece, so it is left as it is.</summary>
         /// <param name="turned">The rigid turn wrote the pose on this step, the piece with it.</param>
         /// <returns>Whether anything moved: the piece landed or the body turned.</returns>
         internal static bool Apply(
@@ -700,15 +706,41 @@ internal static class AvatarPatches
         )
         {
             var d = c.data;
-            var n = d.groundNormal;
+            var game = d.groundNormal.N();
             bool grounded = d.isGrounded || d.sinceGrounded < HoldGate.GroundGrace;
+            bool landed = piece != System.Numerics.Vector2.Zero;
+            bool trace = Time.unscaledTime < Rig.RigDriver.TraceEveryStepUntil;
+            var feet = FeetMid(c);
+            float maxAngle = MaxAngleOf(c);
+            var ground = game;
+            bool fromRays = false;
+            LedgeHit g0 = default,
+                g1 = default,
+                g2 = default,
+                g3 = default;
+            if (grounded && (landed || degrees != 0f))
+                ground = GroundAt(
+                    feet,
+                    piece,
+                    maxAngle,
+                    game,
+                    out fromRays,
+                    out g0,
+                    out g1,
+                    out g2,
+                    out g3
+                );
             var move = new Vector3(
                 piece.X,
-                grounded ? BodyPivot.SlopeY(piece, n.N()) : 0f,
+                grounded ? BodyPivot.SlopeY(piece, ground) : 0f,
                 piece.Y
             );
-            bool landed = piece != System.Numerics.Vector2.Zero;
-            if (landed && !LedgeAllows(c, n, piece, out string why))
+            bool guarded = landed;
+            var hits = landed ? LedgeRays(feet, piece, maxAngle) : default;
+            if (
+                landed
+                && !LedgeGuard.CanStand(feet.N(), game, piece, hits, maxAngle, out string why)
+            )
             {
                 var refused0 = Queue.Refused;
                 Queue.Refuse();
@@ -743,9 +775,31 @@ internal static class AvatarPatches
             if (!landed)
                 move = Vector3.zero;
             var item = d.currentItem != null ? d.currentItem.rig : null;
+            // TurnBody writes the turned pose straight to body.position, so the trace reads the feet before it.
+            var footL = new Vector3(float.NaN, float.NaN, float.NaN);
+            var footR = footL;
+            if (trace && degrees != 0f)
+            {
+                var partDict = c.refs.ragdoll.partDict;
+                if (partDict.TryGetValue(BodypartType.Foot_L, out var fl) && fl != null)
+                    footL = fl.Rig.position;
+                if (partDict.TryGetValue(BodypartType.Foot_R, out var fr) && fr != null)
+                    footR = fr.Rig.position;
+            }
             bool sweepHit = false;
+            var turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
             turned =
-                degrees != 0f && TurnRigid(c, item, move, degrees, n.N(), grounded, out sweepHit);
+                degrees != 0f
+                && TurnRigid(
+                    c,
+                    item,
+                    move,
+                    degrees,
+                    ground,
+                    grounded,
+                    out sweepHit,
+                    out turnCentre
+                );
             if (sweepHit && landed)
             {
                 var refused0 = Queue.Refused;
@@ -763,6 +817,24 @@ internal static class AvatarPatches
                 );
                 landed = false;
                 move = Vector3.zero;
+            }
+            if (trace)
+            {
+                string guard = guarded
+                    ? System.FormattableString.Invariant(
+                        $"guard centre-y {HitY(hits.Centre):0.000} half-y {HitY(hits.Half):0.000}"
+                    )
+                    : "guard -";
+                string turnY = turned
+                    ? System.FormattableString.Invariant(
+                        $"turn-y game L {TurnY(footL, turnCentre, degrees, game, grounded):0.0000} R {TurnY(footR, turnCentre, degrees, game, grounded):0.0000} plane L {TurnY(footL, turnCentre, degrees, ground, grounded):0.0000} R {TurnY(footR, turnCentre, degrees, ground, grounded):0.0000}"
+                    )
+                    : "turn-y -";
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[avatar.local] pivot-ground t{Time.unscaledTime:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} piece ({piece.X:0.000},{piece.Y:0.000}) deg {degrees:0.00} grounded {grounded} landed {landed} turned {turned} game-normal ({game.X:0.000},{game.Y:0.000},{game.Z:0.000}) tilt {Tilt(game):0.0} plane {(fromRays ? "rays" : "game")} ({ground.X:0.000},{ground.Y:0.000},{ground.Z:0.000}) tilt {Tilt(ground):0.0} feet-y {feet.y:0.000} corners-y {HitY(g0):0.000} {HitY(g1):0.000} {HitY(g2):0.000} {HitY(g3):0.000} {guard} piece-y game {BodyPivot.SlopeY(piece, game):0.0000} plane {BodyPivot.SlopeY(piece, ground):0.0000} {turnY}"
+                    )
+                );
             }
             if (!turned)
             {
@@ -802,10 +874,12 @@ internal static class AvatarPatches
             float degrees,
             System.Numerics.Vector3 groundNormal,
             bool grounded,
-            out bool sweepHit
+            out bool sweepHit,
+            out System.Numerics.Vector2 turnCentre
         )
         {
             sweepHit = false;
+            turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
             var parts = c.refs.ragdoll.partList;
             var own = Vector3.zero;
             var momentum = Vector3.zero;
@@ -833,6 +907,7 @@ internal static class AvatarPatches
             all /= allMass;
             var vc = momentum / allMass;
             var centre = new System.Numerics.Vector2(all.x, all.z);
+            turnCentre = centre;
             var ragdoll = c.refs.ragdoll.partDict;
             if (
                 TurnSwept(
@@ -982,30 +1057,40 @@ internal static class AvatarPatches
             body.angularVelocity = q * body.angularVelocity;
         }
 
-        /// <summary>The ledge guard's seven rays (design 2.3.6) at the shifted feet, on the walkable limit the game
-        /// uses (<see cref="MaxAngle"/>, 50 degrees without it, as <see cref="AvatarPoseDriver.GateInputs"/> reads it).</summary>
-        private static bool LedgeAllows(
-            Character c,
-            Vector3 groundNormal,
-            System.Numerics.Vector2 piece,
-            out string why
-        )
+        /// <summary>The midpoint of the feet's rigidbodies, or <c>c.Center</c> without them.</summary>
+        private static Vector3 FeetMid(Character c)
         {
             var parts = c.refs.ragdoll.partDict;
-            var feet =
+            return
                 parts.TryGetValue(BodypartType.Foot_L, out var l)
                 && parts.TryGetValue(BodypartType.Foot_R, out var r)
                 && l != null
                 && r != null
-                    ? (l.Rig.position + r.Rig.position) * 0.5f
-                    : c.Center;
+                ? (l.Rig.position + r.Rig.position) * 0.5f
+                : c.Center;
+        }
+
+        /// <summary>The walkable limit the game uses (<see cref="MaxAngle"/>, 50 degrees without it, as
+        /// <see cref="AvatarPoseDriver.GateInputs"/> reads it).</summary>
+        private static float MaxAngleOf(Character c)
+        {
             var movement = c.refs.movement;
-            float maxAngle = movement != null && MaxAngle != null ? MaxAngle(movement) : 50f;
+            return movement != null && MaxAngle != null ? MaxAngle(movement) : 50f;
+        }
+
+        /// <summary>The ledge guard's rays (design 2.3.6) at the shifted feet: the stand point, halfway to it and
+        /// the four corners around it.</summary>
+        private static LedgeHits LedgeRays(
+            Vector3 feet,
+            System.Numerics.Vector2 piece,
+            float maxAngle
+        )
+        {
             var (above, length) = LedgeGuard.RayExtent(piece.Length(), maxAngle);
             float top = feet.y + above;
             var level = new System.Numerics.Vector2(feet.x, feet.z);
             var stand = LedgeGuard.StandPoint(level, piece);
-            var hits = new LedgeHits(
+            return new LedgeHits(
                 Down(stand, top, length),
                 Down(level + (stand - level) * 0.5f, top, length),
                 Down(LedgeGuard.CornerPoint(stand, 0), top, length),
@@ -1013,8 +1098,52 @@ internal static class AvatarPatches
                 Down(LedgeGuard.CornerPoint(stand, 2), top, length),
                 Down(LedgeGuard.CornerPoint(stand, 3), top, length)
             );
-            return LedgeGuard.CanStand(feet.N(), groundNormal.N(), piece, hits, maxAngle, out why);
         }
+
+        /// <summary>The ground's plane at the destination feet, <c>feet + piece</c> (the feet themselves on a turn
+        /// alone), from four corner rays (<see cref="LedgeGuard.PieceNormal"/>), or <paramref name="game"/>. Not the
+        /// guard's stand point: that sits <see cref="LedgeGuard.Probe"/> past the move, and the turn happens over the
+        /// body, not ahead of it.</summary>
+        private static System.Numerics.Vector3 GroundAt(
+            Vector3 feet,
+            System.Numerics.Vector2 piece,
+            float maxAngle,
+            System.Numerics.Vector3 game,
+            out bool fromRays,
+            out LedgeHit c0,
+            out LedgeHit c1,
+            out LedgeHit c2,
+            out LedgeHit c3
+        )
+        {
+            var (above, length) = LedgeGuard.RayExtent(piece.Length(), maxAngle);
+            float top = feet.y + above;
+            var at = new System.Numerics.Vector2(feet.x, feet.z) + piece;
+            c0 = Down(LedgeGuard.CornerPoint(at, 0), top, length);
+            c1 = Down(LedgeGuard.CornerPoint(at, 1), top, length);
+            c2 = Down(LedgeGuard.CornerPoint(at, 2), top, length);
+            c3 = Down(LedgeGuard.CornerPoint(at, 3), top, length);
+            return LedgeGuard.PieceNormal(c0, c1, c2, c3, game, maxAngle, out fromRays);
+        }
+
+        private static float HitY(in LedgeHit hit) => hit.Hit ? hit.Point.Y : float.NaN;
+
+        /// <summary>The slope of <paramref name="n"/> from level, in degrees, for the trace.</summary>
+        private static float Tilt(System.Numerics.Vector3 n) =>
+            Mathf.Acos(Mathf.Clamp(n.Y / n.Length(), -1f, 1f)) * Mathf.Rad2Deg;
+
+        /// <summary>A foot's <see cref="BodyPivot.PartTurn"/> height under <paramref name="n"/>, for the trace; NaN
+        /// without the foot or the turn's centre.</summary>
+        private static float TurnY(
+            Vector3 foot,
+            System.Numerics.Vector2 centre,
+            float degrees,
+            System.Numerics.Vector3 n,
+            bool grounded
+        ) =>
+            float.IsNaN(foot.x) || float.IsNaN(centre.X)
+                ? float.NaN
+                : BodyPivot.PartTurn(foot.N(), centre, degrees, n, grounded).Y;
 
         private static LedgeHit Down(System.Numerics.Vector2 at, float top, float length) =>
             Physics.Raycast(

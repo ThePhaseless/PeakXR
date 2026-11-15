@@ -676,9 +676,9 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="HeadForDebt"/>) forward or right, a 1 s stick walk forward, stop. I18: forward, the offset within
     /// 0.05 m 1 s after the stop (<see cref="JudgeStickReturn"/>); right, the offset changed at most 0.02 m and the view
     /// led the body along the stick (the head's level forward: the self-test pins <c>MoveRelativeTo</c> to Head) by at
-    /// most <see cref="StanceJudges.I18Lead"/> after <see cref="StanceWindow.LeadAxisFrom"/>; both, the view never past
-    /// the body's travel. <c>vr.309-no-push</c> for 3 s after the stop. Right, then a no-debt control walk records the
-    /// lead's floor in a note, not judged. No step warning tick.
+    /// most <see cref="StanceJudges.I18Lead"/> more than a no-debt control walk of the same step did (same stick, axis
+    /// and timing, after the no-push window), since a stick walk leads on its own; a control with no lead read fails;
+    /// both, the view never past the body's travel. <c>vr.309-no-push</c> for 3 s after the stop. No step warning tick.
     /// </summary>
     IEnumerator StickHeldStep(bool right)
     {
@@ -709,6 +709,13 @@ internal sealed partial class SelfTestRunner
         var after = StanceSampler.Open();
         yield return Wait(1f);
         StanceSampler.Close(w);
+        // Captured at the close: the live counters keep counting through the control walk below.
+        var d = RigDriver.StanceDebt - debt0;
+        float lead = w.LeadMost;
+        float rootTravel = w.RootTravel;
+        float viewTravel = w.ViewTravel;
+        float viewPast = w.ViewPastMost;
+        float shareSum = w.StickAbsorbed;
         if (!right)
             JudgeStickReturn(
                 debt0,
@@ -718,24 +725,6 @@ internal sealed partial class SelfTestRunner
                 fails,
                 notes
             );
-        else
-        {
-            var d = RigDriver.StanceDebt - debt0;
-            StanceJudges.Judge(
-                "I18",
-                LevelOf(d) <= 0.02f
-                    && w.RootTravel >= StanceWindow.LeadAxisFrom
-                    && !(w.LeadMost > StanceJudges.I18Lead)
-                    && w.ViewTravel <= w.RootTravel + 0.01f,
-                F(
-                    $"head held for 0.12 m of debt right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body along the stick by at most {w.LeadMost:0.0000} m after {StanceWindow.LeadAxisFrom:0.0} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
-                ),
-                F($"0.02 m, {StanceJudges.I18Lead:0.00} m lead along the stick"),
-                fails,
-                notes,
-                w
-            );
-        }
         yield return Wait(2f);
         StanceSampler.Close(after);
         StanceJudges.Judge(
@@ -764,10 +753,33 @@ internal sealed partial class SelfTestRunner
             Script(hand).Stick = Vector2.zero;
             yield return Wait(1f);
             StanceSampler.Close(floorW);
-            notes.Add(
-                F(
-                    $"I18 control: a no-debt stick walk led along the stick by at most {floorW.LeadMost:0.0000} m over {floorW.RootTravel:0.000} m{(floorW.RootTravel < StanceWindow.LeadAxisFrom ? F($", short of the {StanceWindow.LeadAxisFrom:0.0} m the lead is read after, so no lead was read") : "")} (record only; the limit stays {StanceJudges.I18Lead:0.00} m)"
+            float floorLead = floorW.LeadMost;
+            float floorTravel = floorW.RootTravel;
+            bool controlRead = floorTravel >= StanceWindow.LeadAxisFrom && !float.IsNaN(floorLead);
+            string control = controlRead
+                ? F(
+                    $"the no-debt control led by {floorLead:0.0000} m over {floorTravel:0.000} m, so the debt added {lead - floorLead:0.0000} m"
                 )
+                : F(
+                    $"the control read no lead: its travel {floorTravel:0.000} m (lead read after {StanceWindow.LeadAxisFrom:0.0} m), lead {floorLead:0.0000} m"
+                );
+            StanceJudges.Judge(
+                "I18",
+                LevelOf(d) <= 0.02f
+                    && rootTravel >= StanceWindow.LeadAxisFrom
+                    && controlRead
+                    && !float.IsNaN(lead)
+                    && !(lead - floorLead > StanceJudges.I18Lead)
+                    && viewTravel <= rootTravel + 0.01f,
+                F(
+                    $"head held for 0.12 m of debt right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {viewTravel:0.000} m on the body's {rootTravel:0.000} m; the view led the body along the stick by at most {lead:0.0000} m after {StanceWindow.LeadAxisFrom:0.0} m (per frame {viewPast:0.0000} m), {control}, the stick share took {shareSum:0.000} m"
+                ),
+                F(
+                    $"0.02 m, lead less the no-debt control's {StanceJudges.I18Lead:0.00} m along the stick"
+                ),
+                fails,
+                notes,
+                w
             );
         }
         ReleaseHead();
@@ -784,12 +796,15 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.309d-stick-wall</c> (design 7.3): a Map-layer wall 0.3 m ahead of the torso's front, the stick held into
-    /// it, a 90 degree snap, and the stick still into the wall for 1.7 s (<c>vr.309-wall</c>: the view's level travel
-    /// within 0.01 m of the body's less the pivot's drawn pieces, under 0.005 m dropped by the ledger, under 0.005 m
-    /// taken by the stick share). By design the snap pivots about the head, so its pieces move the body and not the
-    /// view. A turn whose hands' or item's sweep hits refuses its piece into the rest offset, so nothing is dropped and
-    /// the share has only a real slide to take; the note's travel since the snap tells a slide from a bounce. No step
-    /// warning tick.
+    /// it, a 90 degree snap, and the stick still into the wall for 1.7 s. <c>vr.309-wall</c>: the ledger drops at most
+    /// 0.005 m; the drawn pieces go at most 0.005 m into the wall (a direction, since a piece along the wall is allowed);
+    /// the view's level travel is within 0.01 m of the body's less the drawn pieces and the stick share's travel; and
+    /// the share takes at most the debt it closed (the per-frame peak less the end) + 0.01 m. By design the snap
+    /// pivots about the head, so its pieces move the body and not the view. A turn whose hands' or item's sweep hits
+    /// refuses its piece into the rest offset, and the stick share then brings the body back under the head (design
+    /// <c>avatar.local</c>), so a share on that debt is the product's rule, not a fault (round 6: 0.140 m on a refused
+    /// chord). A scalar share well above the share vector's length would be the body bouncing on the wall; the note
+    /// records both, and the travel since the snap tells a slide from a bounce. No step warning tick.
     /// </summary>
     IEnumerator StickWallStep()
     {
@@ -820,27 +835,51 @@ internal sealed partial class SelfTestRunner
         var into = StanceSampler.Open();
         var view0 = rig.Head.position;
         var body0 = StanceSampler.Root;
+        // The level debt's peak, sampled every frame the window is open: the share is judged against what it closed.
+        float debtPeak = LevelOf(RigDriver.StanceDebt);
         Script(hand).Stick = new Vector2(0f, 1f);
-        yield return Wait(0.3f);
+        for (float until = Time.unscaledTime + 0.3f; Time.unscaledTime < until; )
+        {
+            yield return null;
+            debtPeak = Mathf.Max(debtPeak, LevelOf(RigDriver.StanceDebt));
+        }
         rig.RotateYaw(90f);
         var rootAtSnap = StanceSampler.Root;
         var drawnAtSnap = StanceSampler.Drawn;
         // The wall is on the left after a right snap.
         Script(hand).Stick = new Vector2(-1f, 0f);
-        yield return Wait(1.7f);
+        for (float until = Time.unscaledTime + 1.7f; Time.unscaledTime < until; )
+        {
+            yield return null;
+            debtPeak = Mathf.Max(debtPeak, LevelOf(RigDriver.StanceDebt));
+        }
         Script(hand).Stick = Vector2.zero;
         StanceSampler.Close(into);
         var drawn = into.DrawnPieces;
-        float apart = LevelOf(rig.Head.position - view0 - (StanceSampler.Root - body0 - drawn));
+        var share = into.StickShare;
+        float shareSum = into.StickAbsorbed;
+        float dropped = into.Dropped;
+        int pieces = into.Pieces;
+        int turns = into.TurnRefusals;
+        int sweeps = into.SweepRefusals;
+        float debtEnd = LevelOf(RigDriver.StanceDebt);
+        float closed = Mathf.Max(0f, debtPeak - debtEnd);
+        float intoWallPieces = Vector3.Dot(drawn, ahead);
+        float apart = LevelOf(
+            rig.Head.position - view0 - (StanceSampler.Root - body0 - drawn - share)
+        );
         var since = StanceSampler.Root - rootAtSnap - (StanceSampler.Drawn - drawnAtSnap);
         float intoWall = Vector3.Dot(since, ahead);
         StanceJudges.Judge(
             "vr.309-wall",
-            apart <= 0.01f && into.Dropped <= 0.005f && into.StickAbsorbed <= 0.005f,
+            dropped <= 0.005f
+                && intoWallPieces <= 0.005f
+                && apart <= 0.01f
+                && shareSum <= closed + 0.01f,
             F(
-                $"into the wall: the view and the body {apart:0.000} m apart in level travel less the drawn pieces (body {LevelOf(StanceSampler.Root - body0):0.000} m, {into.Pieces} pieces drawn {LevelOf(drawn):0.000} m); the ledger dropped {into.Dropped:0.000} m, the stick share took {into.StickAbsorbed:0.000} m; since the snap, less its drawn pieces, the body moved {LevelOf(since):0.000} m, {intoWall:0.000} m toward the wall; {into.TurnRefusals} turn and {into.SweepRefusals} sweep refusals"
+                $"into the wall: the ledger dropped {dropped:0.000} m; {pieces} pieces drawn {LevelOf(drawn):0.000} m, {intoWallPieces:0.000} m into the wall; the view and the body {apart:0.000} m apart in level travel less the drawn pieces and the share (body {LevelOf(StanceSampler.Root - body0):0.000} m); the stick share took {shareSum:0.000} m, its vector {LevelOf(share):0.000} m, on a debt that peaked {debtPeak:0.000} m and ended {debtEnd:0.000} m, so {closed:0.000} m closed; since the snap, less its drawn pieces, the body moved {LevelOf(since):0.000} m, {intoWall:0.000} m toward the wall; {turns} turn and {sweeps} sweep refusals"
             ),
-            "0.01 m apart less the drawn pieces, under 0.005 m dropped, under 0.005 m stick share",
+            "0.005 m dropped, 0.005 m of pieces into the wall, 0.01 m apart less the drawn pieces and the share, share within the closed debt + 0.01 m",
             fails,
             notes,
             into

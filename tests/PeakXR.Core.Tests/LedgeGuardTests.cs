@@ -200,4 +200,134 @@ public class LedgeGuardTests
         Assert.False(Stand(Step(-0.6f), Vector3.Zero, new Vector2(0.3f, 0f), out _));
         Assert.True(Stand(Step(-0.4f), Vector3.Zero, new Vector2(0.3f, 0f), out var why), why);
     }
+
+    /// <summary>The four corner hits around the feet on <paramref name="ground"/>, <paramref name="missing"/> left
+    /// out (-1 for none).</summary>
+    static LedgeHit[] Corners(Ground ground, int missing = -1)
+    {
+        var feet = new Vector2(Feet.X, Feet.Z);
+        var hits = new LedgeHit[4];
+        for (int i = 0; i < 4; i++)
+        {
+            var at = LedgeGuard.CornerPoint(feet, i);
+            hits[i] =
+                i == missing
+                    ? default
+                    : new LedgeHit(new Vector3(at.X, ground(at.X - feet.X, at.Y - feet.Y), at.Y));
+        }
+        return hits;
+    }
+
+    static float AngleDeg(Vector3 a, Vector3 b) =>
+        MathF.Acos(MathF.Min(1f, Vector3.Dot(Vector3.Normalize(a), Vector3.Normalize(b))))
+        * 180f
+        / MathF.PI;
+
+    [Fact]
+    public void TryPlane_FourHits_NormalPointsUp()
+    {
+        // The raw cross product of the diagonals points down, so this catches a missing orientation.
+        var h = Corners(Plane(30f));
+        Assert.True(LedgeGuard.TryPlane(in h[0], in h[1], in h[2], in h[3], out var normal));
+        Assert.True(normal.Y > 0f, $"{normal}");
+        var want = new Vector3(-MathF.Sin(MathF.PI / 6f), MathF.Cos(MathF.PI / 6f), 0f);
+        Assert.True(AngleDeg(want, normal) <= 0.1f, $"expected {want}, got {normal}");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void TryPlane_ThreeHits_SameNormal(int missing)
+    {
+        var h = Corners(Plane(30f), missing);
+        Assert.True(LedgeGuard.TryPlane(in h[0], in h[1], in h[2], in h[3], out var normal));
+        Assert.True(AngleDeg(PlaneNormal(30f), normal) <= 0.1f, $"{normal}");
+    }
+
+    [Fact]
+    public void TryPlane_TwoHits_False()
+    {
+        var h = Corners(Plane(30f), 0);
+        h[2] = default;
+        Assert.False(LedgeGuard.TryPlane(in h[0], in h[1], in h[2], in h[3], out _));
+    }
+
+    [Fact]
+    public void PieceNormal_LevelRaysBeatATiltedGameNormal()
+    {
+        // r6 vr.311 snap 90: the game's highest-contact normal tilted about 11 degrees under a raised foot.
+        var h = Corners(Plane(0f));
+        var game = PlaneNormal(11f);
+        var normal = LedgeGuard.PieceNormal(
+            in h[0],
+            in h[1],
+            in h[2],
+            in h[3],
+            game,
+            MaxAngle,
+            out bool fromRays
+        );
+        Assert.True(fromRays);
+        TestUtil.Near(Vector3.UnitY, normal);
+        Assert.Equal(0f, BodyPivot.SlopeY(new Vector2(0.05f, 0f), normal));
+    }
+
+    [Fact]
+    public void PieceNormal_TwoHits_GameNormal()
+    {
+        var h = Corners(Plane(0f), 1);
+        h[3] = default;
+        var game = PlaneNormal(11f);
+        var normal = LedgeGuard.PieceNormal(
+            in h[0],
+            in h[1],
+            in h[2],
+            in h[3],
+            game,
+            MaxAngle,
+            out bool fromRays
+        );
+        Assert.False(fromRays);
+        Assert.Equal(game, normal);
+    }
+
+    [Fact]
+    public void PieceNormal_PlanePastMaxAngle_GameNormal()
+    {
+        var h = Corners(Plane(60f));
+        var game = PlaneNormal(11f);
+        var normal = LedgeGuard.PieceNormal(
+            in h[0],
+            in h[1],
+            in h[2],
+            in h[3],
+            game,
+            MaxAngle,
+            out bool fromRays
+        );
+        Assert.False(fromRays);
+        Assert.Equal(game, normal);
+    }
+
+    [Fact]
+    public void PieceNormal_BumpUnderOneCorner_GameNormal()
+    {
+        // A 5 cm pebble under one of four rays 0.2 m apart would tilt the diagonals' plane about 14 degrees.
+        var h = Corners(Plane(0f));
+        h[1] = new LedgeHit(h[1].Point + new Vector3(0f, 0.05f, 0f));
+        var game = PlaneNormal(11f);
+        var normal = LedgeGuard.PieceNormal(
+            in h[0],
+            in h[1],
+            in h[2],
+            in h[3],
+            game,
+            MaxAngle,
+            out bool fromRays
+        );
+        Assert.False(fromRays);
+        Assert.Equal(game, normal);
+    }
 }

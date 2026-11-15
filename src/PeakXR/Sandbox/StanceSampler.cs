@@ -1094,6 +1094,7 @@ internal sealed class StanceWindow
     readonly float dropped0 = StanceCounters.PivotDropped;
     readonly int exhaustions0 = StanceCounters.Exhaustions;
     readonly float stick0 = StanceCounters.StickAbsorbed;
+    readonly System.Numerics.Vector2 share0 = StanceCounters.StickShare;
     Vector2 viewDisp;
     Vector2 rootDisp;
 
@@ -1146,6 +1147,17 @@ internal sealed class StanceWindow
 
     /// <summary>Level travel the stick share took into the room anchor since the window opened (m).</summary>
     internal float StickAbsorbed => StanceCounters.StickAbsorbed - stick0;
+
+    /// <summary>The stick share's level travel (x, 0, z, m) since the window opened, live like <see cref="StickAbsorbed"/>:
+    /// the vector a judge subtracts from the body's travel.</summary>
+    internal Vector3 StickShare
+    {
+        get
+        {
+            var d = StanceCounters.StickShare - share0;
+            return new Vector3(d.X, 0f, d.Y);
+        }
+    }
 
     /// <summary>The level length of the pivot's applied pieces since the window opened.</summary>
     internal float PieceTravel => Level(StanceSampler.Applied - applied0);

@@ -651,7 +651,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.315's real-pivot part (M7, design 7.3 "vr.315 rerun on the real pivot"): snaps of 30, 90 and 180 degrees
     /// through the product snap turn (<c>VRRig.RotateYaw</c>, as vr.300), so the product pivot moves the body: empty
-    /// handed on level ground, with an apple in hand, on the 30 degree test slab, and with the apple equipped from its
+    /// handed on level ground, with an apple in hand, on the 30 degree test slab (built from the segment's home spot and
+    /// facing, <see cref="HomeStand"/>, the body warped there first, and removed after it), and with the apple equipped from its
     /// slot (<c>CharacterItems.EquipSlot</c>, CharacterItems.cs:482, whose <c>Equip</c> runs the ragdoll's step by hand,
     /// CharacterItems.cs:606, :619) while the 180's pieces are still queued. Per snap, from the product's counters and
     /// the drawn root: <c>I15@vr.315-pivot-probe</c> (the root's travel within 0.01 m of the applied pieces, 0.9 m for
@@ -679,13 +680,33 @@ internal sealed partial class SelfTestRunner
         yield return RealSnaps(c, rig, "with an item", null, false, fails, notes);
         yield return DropHeld();
 
-        if (!TestSlope(start, forward, 30f, out var slope))
+        // The slab stands on the segment's home spot, not where the earlier cases left the body (r6 stood 1 m from r5).
+        var slopeFeet = start;
+        var slopeAhead = forward;
+        // The manual part's slab still stands 1.5 m ahead of start, where the home warp can land.
+        RemoveTestSlab();
+        if (HomeStand(out var homeSpot, out var homeFacing))
+        {
+            yield return FaceHome(rig, homeFacing);
+            // Off start before the slab exists: it runs 1.5-6.5 m ahead of the spot, and start is within 2 m of it.
+            yield return WarpStand(c, homeSpot);
+            slopeFeet = homeSpot;
+            slopeAhead = homeFacing;
+            notes.Add("vr.315-slope: stood on " + HomeNote(homeSpot, homeFacing));
+        }
+        else
+            notes.Add(
+                "vr.315-slope: no settle home spot, the slab stands where the settle left the body"
+            );
+        if (!TestSlope(slopeFeet, slopeAhead, 30f, out var slope))
             notes.Add("vr.315-slope: skipped, something lies on the 30 degree test slab");
         else
         {
             yield return WarpStand(c, slope.point);
             yield return RealSnaps(c, rig, "on the slope", null, true, fails, notes);
         }
+        // A slab built from the home spot can cover start, where the equip case stands.
+        RemoveTestSlab();
 
         yield return WarpStand(c, start);
         EmptyHotbar(c);
@@ -710,6 +731,14 @@ internal sealed partial class SelfTestRunner
         }
         yield return DropHeld();
         yield return WarpStand(c, start);
+    }
+
+    /// <summary>Destroys the last <see cref="TestSlope"/> slab now, not at the step's restore.</summary>
+    void RemoveTestSlab()
+    {
+        if (testSlab != null)
+            UnityEngine.Object.DestroyImmediate(testSlab);
+        testSlab = null;
     }
 
     /// <summary>One condition's snaps of 30, 90 and 180 degrees with the head still, each read for a second.

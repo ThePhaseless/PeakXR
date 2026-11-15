@@ -17,7 +17,9 @@ namespace PeakXR.Core;
 /// has not seen yet; and each lean gets at most <see cref="Budget"/> of correction
 /// and <see cref="MaxAfterLean"/> seconds after it. A body turn's episode (until <see cref="MaxAfterLean"/> after its last
 /// swing) spends no budget and gets the higher <see cref="SwingMaxAccel"/> and <see cref="SwingKickAccel"/>, and the kick
-/// test leaves out the hold's own push and the steady drive its integral holds.
+/// test leaves out the hold's own push and the steady drive its integral holds. A landed pivot piece (and a welded item's
+/// rigid-turn shift) jolts the body too: <see cref="Shift"/> gives it the same <see cref="BendSettleSeconds"/> as a
+/// fast bend, so the pivot's own step never reads as a kick.
 /// </summary>
 public sealed class BodyHold
 {
@@ -104,8 +106,9 @@ public sealed class BodyHold
     float _sinceBlocked = Never;
     float _sinceBend = Never;
 
-    /// <summary>Bend rate (deg/s) below which the bend counts as steady, and the seconds after a faster bend during
-    /// which a jolt is not taken for an outside force.</summary>
+    /// <summary>Bend rate (deg/s) below which the bend counts as steady, and the seconds after a faster bend or a
+    /// nonzero <see cref="Shift"/> (a landed piece, a welded item's rigid-turn shift) during which a jolt is not taken
+    /// for an outside force.</summary>
     public float BendRateQuiet = 20f;
 
     public float BendSettleSeconds = 0.3f;
@@ -165,9 +168,13 @@ public sealed class BodyHold
     }
 
     /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on the last step: the anchor moves
-    /// with it, so the hold pulls none of it back (design 2.3.1).</summary>
+    /// with it, so the hold pulls none of it back (design 2.3.1). A nonzero shift (a landed piece, or a rigid turn with
+    /// a welded item) also restarts the <see cref="BendSettleSeconds"/> window, holding or not: the step's own jolt is
+    /// no outside kick, which would start the <see cref="Cooldown"/> and keep the hold from arming.</summary>
     public void Shift(Vector2 piece)
     {
+        if (piece != Vector2.Zero)
+            _sinceBend = 0f;
         if (Holding)
             Anchor += piece;
     }

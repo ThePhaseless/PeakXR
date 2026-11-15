@@ -69,6 +69,11 @@ public static class LedgeGuard
     // Float slack so a drop of exactly MaxDrop, or a slope of exactly maxAngle, passes.
     const float Slack = 1e-4f;
 
+    /// <summary>How far, in metres, the four corner hits' diagonal midpoints may disagree before
+    /// <see cref="PieceNormal"/> takes them for a bump (a 5 cm pebble under one ray gives 0.05) and keeps the game's
+    /// normal.</summary>
+    const float NonPlanar = 0.02f;
+
     /// <summary>Where the feet would stand: <paramref name="feet"/> plus the move plus <see cref="Probe"/> along it.</summary>
     public static Vector2 StandPoint(Vector2 feet, Vector2 move)
     {
@@ -139,12 +144,11 @@ public static class LedgeGuard
             why = "fewer than three corner hits";
             return false;
         }
-        var plane =
-            corners == 4
-                ? Vector3.Cross(hits.C2.Point - hits.C0.Point, hits.C3.Point - hits.C1.Point)
-                : Triangle(hits);
-        float cos = MathF.Abs(plane.Y) / plane.Length();
-        if (cos < MathF.Cos((maxAngleDeg + Slack) * MathF.PI / 180f))
+        // A degenerate plane (no length) is not judged, as before the plane moved into TryPlane.
+        if (
+            TryPlane(hits.C0, hits.C1, hits.C2, hits.C3, out var plane)
+            && plane.Y < MathF.Cos((maxAngleDeg + Slack) * MathF.PI / 180f)
+        )
         {
             why = "slope past maxAngle";
             return false;
@@ -158,15 +162,74 @@ public static class LedgeGuard
     static bool Drop(Vector3 feet, Vector3 n, Vector2 d, LedgeHit hit) =>
         !hit.Hit || feet.Y - (n.X * d.X + n.Z * d.Y) / n.Y - hit.Point.Y > MaxDrop + Slack;
 
-    /// <summary>The plane's normal through the three corners that hit (orientation does not matter).</summary>
-    static Vector3 Triangle(in LedgeHits h)
+    /// <summary>
+    /// The ground's unit normal, pointing up, through the corner hits (<see cref="CornerPoint"/>): the diagonals'
+    /// cross product with four hits, the triangle with three. False with fewer than three hits or no plane.
+    /// </summary>
+    public static bool TryPlane(
+        in LedgeHit c0,
+        in LedgeHit c1,
+        in LedgeHit c2,
+        in LedgeHit c3,
+        out Vector3 normal
+    )
     {
-        if (!h.C0.Hit)
-            return Vector3.Cross(h.C2.Point - h.C1.Point, h.C3.Point - h.C1.Point);
-        if (!h.C1.Hit)
-            return Vector3.Cross(h.C2.Point - h.C0.Point, h.C3.Point - h.C0.Point);
-        if (!h.C2.Hit)
-            return Vector3.Cross(h.C1.Point - h.C0.Point, h.C3.Point - h.C0.Point);
-        return Vector3.Cross(h.C1.Point - h.C0.Point, h.C2.Point - h.C0.Point);
+        int corners = (c0.Hit ? 1 : 0) + (c1.Hit ? 1 : 0) + (c2.Hit ? 1 : 0) + (c3.Hit ? 1 : 0);
+        normal = default;
+        if (corners < 3)
+            return false;
+        var plane =
+            corners == 4
+                ? Vector3.Cross(c2.Point - c0.Point, c3.Point - c1.Point)
+                : Triangle(c0, c1, c2, c3);
+        float length = plane.Length();
+        if (length < 1e-6f)
+            return false;
+        normal = plane.Y < 0f ? -plane / length : plane / length;
+        return true;
+    }
+
+    /// <summary>
+    /// The normal a pivot piece and the rigid turn follow: the plane through the corner rays around the destination
+    /// feet, or <paramref name="gameNormal"/> when fewer than three hit, four hit off one plane (a bump under one ray)
+    /// or the plane is steeper than walkable. The
+    /// game's normal comes from its highest contact sample (CharacterMovement.cs:724-751), which tilts under one foot
+    /// raised on a rock (run 2026-11-16-round6-filtered vr.311 snap 90: about 11 degrees, a 0.097 m foot lift).
+    /// </summary>
+    /// <param name="fromRays">The rays gave the normal.</param>
+    public static Vector3 PieceNormal(
+        in LedgeHit c0,
+        in LedgeHit c1,
+        in LedgeHit c2,
+        in LedgeHit c3,
+        Vector3 gameNormal,
+        float maxAngleDeg,
+        out bool fromRays
+    )
+    {
+        // Four hits whose diagonals' midpoints disagree by more than NonPlanar are a bump under one ray, not a slope.
+        bool bumped =
+            c0.Hit
+            && c1.Hit
+            && c2.Hit
+            && c3.Hit
+            && MathF.Abs(c0.Point.Y + c2.Point.Y - c1.Point.Y - c3.Point.Y) > NonPlanar;
+        fromRays =
+            TryPlane(c0, c1, c2, c3, out var plane)
+            && !bumped
+            && plane.Y >= MathF.Cos((maxAngleDeg + Slack) * MathF.PI / 180f);
+        return fromRays ? plane : gameNormal;
+    }
+
+    /// <summary>The plane's normal through the three corners that hit (orientation does not matter).</summary>
+    static Vector3 Triangle(in LedgeHit c0, in LedgeHit c1, in LedgeHit c2, in LedgeHit c3)
+    {
+        if (!c0.Hit)
+            return Vector3.Cross(c2.Point - c1.Point, c3.Point - c1.Point);
+        if (!c1.Hit)
+            return Vector3.Cross(c2.Point - c0.Point, c3.Point - c0.Point);
+        if (!c2.Hit)
+            return Vector3.Cross(c1.Point - c0.Point, c3.Point - c0.Point);
+        return Vector3.Cross(c1.Point - c0.Point, c2.Point - c0.Point);
     }
 }

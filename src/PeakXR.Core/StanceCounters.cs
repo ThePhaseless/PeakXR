@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace PeakXR.Core;
 
 /// <summary>
@@ -73,6 +75,9 @@ public static class StanceCounters
     /// (<see cref="RoomAnchorMath.StickShareAlong"/>): the stick walk closing the offset.</summary>
     public static float StickAbsorbed { get; private set; }
 
+    /// <summary>The stick share's level travel (world x, z), cumulative, so a judge can subtract it as a vector.</summary>
+    public static Vector2 StickShare { get; private set; }
+
     /// <summary>Step warnings (<see cref="StepWarn"/>) turned on and off, and the ticks sent, copied from its own
     /// counts.</summary>
     public static int WarnOns { get; private set; }
@@ -90,7 +95,11 @@ public static class StanceCounters
         WarnTicks += ticks;
     }
 
-    public static void CountStickAbsorb(float metres) => StickAbsorbed += metres;
+    public static void CountStickAbsorb(Vector2 own)
+    {
+        StickAbsorbed += own.Length();
+        StickShare += own;
+    }
 
     public static void CountBlock(StanceBlock reason)
     {

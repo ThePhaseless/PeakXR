@@ -390,6 +390,11 @@ internal sealed partial class SelfTestRunner
             string at = rate > 0f ? F($"turn {to:0} at {rate:0} deg/s") : F($"turn {to:0}");
             var whole = StanceSampler.Open();
             var motion = StanceSampler.Open();
+            // Round 6 jumped on the 180's outward leg (f6678): trace both legs every step, 2.5 s for the 0.6 s turn and
+            // the body heading's 1.5 s catch-up.
+            bool traceLegs = to == 180f && rate == 0f;
+            if (traceLegs)
+                RigDriver.TraceEveryStepUntil = Time.unscaledTime + 2.5f;
             yield return TurnHead(home, level, hands, 0f, to, rate);
             StanceSampler.Close(motion);
             StanceJudges.I16(at, motion, 0.02f, fails, notes);
@@ -406,6 +411,8 @@ internal sealed partial class SelfTestRunner
                 notes
             );
             StanceJudges.I3(c, at + " held", false, fails, notes);
+            if (traceLegs)
+                RigDriver.TraceEveryStepUntil = Time.unscaledTime + 2.5f;
             yield return TurnHead(home, level, hands, to, 0f, rate);
             StanceSampler.Close(whole);
             StanceJudges.I5(at, whole, fails, notes);
