@@ -682,4 +682,81 @@ public class RigMathTests
             );
         }
     }
+
+    [Fact]
+    public void ViewVerticalRate_PastHalfTheClamp_RampsToTheViewsRate()
+    {
+        // Run 2026-11-15-body-full vr.307 f45897: at 0.5/s a ledge step-down took the lag to the clamp (-0.1199 m of
+        // 0.12 m), which then dragged the view.
+        float inf = float.PositiveInfinity;
+        Assert.Equal(20f, RigMath.ViewVerticalRate(20f, true, true, inf, 0f, 0.12f, -0.12f), 4);
+        Assert.Equal(10.25f, RigMath.ViewVerticalRate(20f, true, true, inf, 0f, 0.12f, 0.09f), 4);
+        // Idle, from the grounded rate: a sixth of the way past half the clamp.
+        Assert.Equal(7.5f, RigMath.ViewVerticalRate(20f, true, false, inf, 0f, 0.12f, -0.07f), 4);
+        // At or below half the clamp, unknown, or no clamp: today's rate.
+        Assert.Equal(
+            RigMath.FollowVerticalRate,
+            RigMath.ViewVerticalRate(20f, true, true, inf, 0f, 0.12f, -0.06f),
+            4
+        );
+        Assert.Equal(
+            RigMath.FollowVerticalRate,
+            RigMath.ViewVerticalRate(20f, true, true, inf, 0f, 0.12f, float.NaN)
+        );
+        Assert.Equal(
+            RigMath.FollowVerticalRate,
+            RigMath.ViewVerticalRate(20f, true, true, inf, 0f, 0f, -0.1f)
+        );
+    }
+
+    [Theory]
+    [InlineData(0.3f, true, 25f)]
+    [InlineData(0.3f, true, 90f)]
+    [InlineData(0.3f, true, 144f)]
+    [InlineData(1f, false, 25f)]
+    [InlineData(1f, false, 90f)]
+    [InlineData(1f, false, 144f)]
+    [InlineData(2f, false, 90f)]
+    public void ViewVerticalRate_ASteadyDescent_StepsTheViewEvenly(
+        float speed,
+        bool feetMoving,
+        float hz
+    )
+    {
+        // A switch to the full rate at half the clamp, read on last frame's lag, pulsed a 0.3 m/s descent 2.7 mm to
+        // 10.6 mm a frame every 7 frames at 90 Hz. The ramp steps it evenly, short of the clamp.
+        const float maxLag = 0.1f;
+        float dt = 1f / hz;
+        var view = Vector3.Zero;
+        var goal = Vector3.Zero;
+        float lag = float.NaN;
+        float min = float.PositiveInfinity,
+            max = float.NegativeInfinity;
+        for (int i = 0; i < (int)(6f * hz); i++)
+        {
+            goal.Y -= speed * dt;
+            float rate = RigMath.ViewVerticalRate(
+                20f,
+                true,
+                feetMoving,
+                float.PositiveInfinity,
+                -speed,
+                maxLag,
+                lag
+            );
+            var next = RigMath.Follow(view, goal, dt, 20f, rate, maxLag);
+            if (i >= (int)(3f * hz))
+            {
+                min = MathF.Min(min, next.Y - view.Y);
+                max = MathF.Max(max, next.Y - view.Y);
+            }
+            view = next;
+            lag = view.Y - goal.Y;
+        }
+        Assert.True(
+            max - min <= 0.1f * speed * dt,
+            $"steps {min * 1000f:0.00}..{max * 1000f:0.00} mm"
+        );
+        Assert.True(MathF.Abs(lag) < maxLag * 0.99f, $"lag {lag:0.0000} m");
+    }
 }

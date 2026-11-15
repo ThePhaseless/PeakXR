@@ -448,6 +448,11 @@ public sealed class StanceWalk
     bool _walkRefused;
     bool _restLeftWalk;
 
+    // The step warning's debt speed (WarnToStep).
+    Vector2 _warnLast;
+    bool _warnHaveLast;
+    float _debtSpeed;
+
     /// <summary>The current or last push's direction, in the frame of the debt, for the trace.</summary>
     public Vector2 Heading => _heading;
 
@@ -486,6 +491,19 @@ public sealed class StanceWalk
     /// block less its distance from where it rested, as the walk arms. Zero or less once past it. The step warning
     /// reads it.</summary>
     public float ToStep { get; private set; }
+
+    /// <summary>Debt speed (m/s, smoothed over <see cref="WarnSpeedSeconds"/>) past which the head is still moving: it
+    /// waits out no <see cref="Delay"/>, so only the at-once step can come (<see cref="WarnToStep"/>).</summary>
+    public const float WarnMoveSpeed = 0.2f;
+
+    const float WarnSpeedSeconds = 0.1f;
+
+    /// <summary>The distance (m) the step warning reads: <see cref="ToStep"/> while the head holds, and while the debt
+    /// moves faster than <see cref="WarnMoveSpeed"/> the distance to the at-once step (<see cref="AtOnce"/>), never
+    /// less than ToStep; infinite when no step can come at once (a block, a refusal's rest). The user's rule: no
+    /// false-positive ticks. Run 2026-11-15-body-full vr.301: a 0.6 m step at 0.6 m/s off a 0.132 m rest ticked 5 times
+    /// for the delayed step, which a moving head never meets.</summary>
+    public float WarnToStep { get; private set; }
 
     /// <summary>The body's travel is the walk's: pushing, or settling from a push.</summary>
     public bool Walking => State != StanceWalkPhase.Idle;
@@ -573,6 +591,22 @@ public sealed class StanceWalk
             _kept = _keptRefusal = false;
         }
         ToStep = Start - ((Blocked || Rested) ? Vector2.Distance(debt, _blockedAt) : dist);
+        float moved = _warnHaveLast && dt > 0f ? Vector2.Distance(debt, _warnLast) / dt : 0f;
+        _debtSpeed += (moved - _debtSpeed) * ExpSmooth.Factor(1f / WarnSpeedSeconds, dt);
+        _warnLast = debt;
+        _warnHaveLast = true;
+        // The at-once step reads as the Idle case below does: a block or a refusal's rest is never walked at once.
+        float atOnceFrom =
+            Blocked || Rested && _restFromRefusal ? float.NaN
+            : _keptRefusal ? Vector2.Distance(debt, _keptAt)
+            : dist;
+        WarnToStep =
+            _debtSpeed > WarnMoveSpeed
+                ? MathF.Max(
+                    ToStep,
+                    float.IsNaN(atOnceFrom) ? float.PositiveInfinity : AtOnce - atOnceFrom
+                )
+                : ToStep;
         Reason =
             canWalk && (suppressed || waiting) ? StanceBlock.Suppressed
             : Blocked ? _blockedBy
@@ -588,6 +622,7 @@ public sealed class StanceWalk
                 // outside force (suppressed) moves body and view together, so the point stays.
                 _kept = _keptRefusal = false;
                 _restLeftWalk = true;
+                WarnToStep = ToStep;
             }
             Halt();
             return Vector2.Zero;
@@ -828,6 +863,8 @@ public sealed class StanceWalk
         Reason = StanceBlock.None;
         _kept = _keptRefusal = false;
         _restFromRefusal = _walkRefused = _restLeftWalk = false;
+        _warnHaveLast = false;
+        _debtSpeed = 0f;
     }
 
     /// <summary>
@@ -908,6 +945,7 @@ public sealed class StanceWalk
         _heldAt = TurnLevel(_heldAt - held, degrees, Start) + held;
         _blockedAt = TurnLevel(_blockedAt, degrees, Start);
         _keptAt = TurnLevel(_keptAt, degrees, Start);
+        _warnLast = TurnLevel(_warnLast, degrees, Start);
     }
 
     static Vector2 TurnLevel(Vector2 v, float deg, float start)

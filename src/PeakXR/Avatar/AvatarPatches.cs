@@ -940,7 +940,9 @@ internal static class AvatarPatches
                 return;
             }
             // shortcut: a direct write skips the part's Interpolate (RigCreator.cs:100), so a smooth turn may render in
-            // physics-step jumps; if it judders in the headset, write directly only on a snap's step.
+            // physics-step jumps; the judder check is on the headset list. Kept for every turn step, not only a snap's:
+            // MovePosition on head and smooth turns (2.4 degrees a step) lifted the feet 0.049-0.089 m (I5, run
+            // 2026-11-14-rig-final vr.45b and vr.300), against 0.033 m with the direct write.
             var at = body.position;
             body.position =
                 at + BodyPivot.PartTurn(at.N(), centre, degrees, groundNormal, grounded).U() + move;

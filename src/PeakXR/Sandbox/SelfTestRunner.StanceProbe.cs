@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
@@ -613,7 +614,9 @@ internal sealed partial class SelfTestRunner
     /// and before then (<see cref="SnapGapOff"/>; both -1 while never seen), its largest distance from its place on the
     /// hand bone, each foot's deepest below its stand after the pieces (<see cref="Depth"/>) and during them
     /// (<see cref="DepthPeak"/>: a turn on a slope moves each foot across it), and the gap's decay 0.25, 0.5 and 1 s
-    /// after the last piece (NaN until reached, -1 with no gap).</summary>
+    /// after the last piece (NaN until reached, -1 with no gap); for vr.311's trace, the gap on the first frame after
+    /// the last piece (<see cref="GapAt0"/>) and the drawn root's level travel from the snap to there
+    /// (<see cref="RootLanded"/>) and from <see cref="Root0"/>, where it stood at the snap.</summary>
     sealed class SnapWatch
     {
         public bool On = true;
@@ -628,6 +631,9 @@ internal sealed partial class SelfTestRunner
         public float GapAt025 = float.NaN;
         public float GapAt05 = float.NaN;
         public float GapAt10 = float.NaN;
+        public float GapAt0 = float.NaN;
+        public float RootLanded = float.NaN;
+        public Vector3 Root0;
     }
 
     /// <summary>
@@ -715,6 +721,8 @@ internal sealed partial class SelfTestRunner
         parts.TryGetValue(BodypartType.Foot_L, out var footL);
         parts.TryGetValue(BodypartType.Foot_R, out var footR);
         var tick = new WaitForFixedUpdate();
+        if (equip == null)
+            yield return NoiseFloor(c, label, tick, fails, notes);
         foreach (float degrees in new[] { 30f, 90f, 180f })
         {
             string at = F($"{label}, snap {degrees:0}");
@@ -772,14 +780,16 @@ internal sealed partial class SelfTestRunner
                 );
             StanceJudges.Judge(
                 "I15@vr.315-pivot-probe",
-                w.RootOffPieces <= 0.01f
+                w.RootOffPieces <= StanceJudges.I15OffPieces
                     && w.Dropped < 0.01f
-                    && (degrees < 180f || w.RootMost <= 0.9f)
+                    && (degrees < 180f || w.RootMost <= StanceJudges.I15HalfTurn)
                     && (!hasItem || (gapSeen ? watch.GapOff <= 0.02f : watch.ItemOff <= 0.02f)),
                 F(
                     $"{at}: the drawn root {w.RootOffPieces:0.000} m off {w.Pieces} pieces, moved {w.RootMost:0.000} m, the ledger dropped {w.Dropped:0.000} m{itemText}"
                 ),
-                "0.01 m off the pieces, 0.9 m for the 180, under 0.01 m dropped, item 0.02 m",
+                F(
+                    $"{StanceJudges.I15OffPieces:0.000} m off the pieces, {StanceJudges.I15HalfTurn:0.000} m for the 180, under 0.01 m dropped, item 0.02 m"
+                ),
                 fails,
                 notes,
                 w
@@ -814,6 +824,72 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>
+    /// <c>vr.315-noise-floor</c> (record only): before a condition's snaps, after the same waits, the head held still
+    /// with no input for three windows as long as a snap's. What each limit's metric reads when nothing turns, with the
+    /// fps it was read at, since a per-frame limit measured at 30 fps does not hold at 18: the drawn root off the
+    /// pieces (I15), the debt's largest one-frame jump on any frame (I17), the view's level step (I1), the view off the
+    /// body's eye height and the vertical step past its rate (<c>I1-height</c>), the drawn eyes off the view (I3). The
+    /// limits in <see cref="StanceJudges"/> are set from it as max(current, 1.5 x floor).
+    /// </summary>
+    static IEnumerator NoiseFloor(
+        Character c,
+        string label,
+        WaitForFixedUpdate tick,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        yield return WaitFor(() => Time.time - c.timeLastWarped >= 2.2f, 3f);
+        var windows = new StanceWindow[3];
+        for (int i = 0; i < windows.Length; i++)
+        {
+            windows[i] = StanceSampler.Open();
+            float t0 = Now;
+            while (Now - t0 < 1f)
+                yield return tick;
+            StanceSampler.Close(windows[i]);
+        }
+        int judged = 0;
+        foreach (var w in windows)
+            judged += w.FloorFrames;
+        StanceJudges.Judge(
+            "vr.315-noise-floor",
+            true,
+            F(
+                $"{label}, the head still, three 1 s windows (max / mean): I15 root off the pieces {MaxMean(windows, w => w.RootOffPieces)} m, I17 debt jump {MaxMean(windows, w => Mathf.Max(w.DebtJumpTurn, w.DebtJumpOther))} m, I1 view step {MaxMean(windows, w => w.ViewStepMost)} m, I1-height gap {MaxMean(windows, w => w.HeightGapMost)} m, I1-height excess {MaxMean(windows, w => w.HeightExcessMost)} m, I3 eyes {MaxMean(windows, w => w.EyesOffMost)} m, {judged} judged frames, fps {MaxMean(windows, w => w.Fps, "0")} (longest frame {MaxMean(windows, w => w.FrameMost * 1000f, "0.0")} ms)"
+            ),
+            "record only",
+            fails,
+            notes
+        );
+    }
+
+    /// <summary>"max / mean" of <paramref name="of"/> over the windows that read it (NaN skipped; NaN when none did).</summary>
+    static string MaxMean(
+        StanceWindow[] windows,
+        Func<StanceWindow, float> of,
+        string format = "0.0000"
+    )
+    {
+        float most = float.NaN;
+        float sum = 0f;
+        int n = 0;
+        foreach (var w in windows)
+        {
+            float v = of(w);
+            if (float.IsNaN(v))
+                continue;
+            most = float.IsNaN(most) ? v : Mathf.Max(most, v);
+            sum += v;
+            n++;
+        }
+        float mean = n > 0 ? sum / n : float.NaN;
+        return most.ToString(format, CultureInfo.InvariantCulture)
+            + " / "
+            + mean.ToString(format, CultureInfo.InvariantCulture);
+    }
+
     /// <summary>Every frame while <see cref="SnapWatch.On"/>: the item against its controller-held pose and its place on
     /// the hand, and each foot's depth below where it stood when the snap began, split at
     /// <see cref="PiecesLanded"/>; then the gap's decay marks after the last piece. Started in the snap's frame, so its
@@ -836,6 +912,8 @@ internal sealed partial class SelfTestRunner
         var driver = AvatarPoseDriver.Of(c);
         float t0 = Now;
         float snapAt = Time.time;
+        e.Root0 = StanceSampler.Root;
+        float landedAt = float.NaN;
         while (e.On && c != null && Now - t0 < 10f)
         {
             float gap = driver != null ? driver.HeldItemGap : -1f;
@@ -866,6 +944,17 @@ internal sealed partial class SelfTestRunner
             // The decay counts from the snap's last piece, or from the snap when it landed none.
             float since = Time.time - Mathf.Max(snapAt, AvatarPatches.BodyFacing.LastPieceAt);
             bool queued = AvatarPatches.BodyFacing.Pending.sqrMagnitude >= 1e-6f;
+            // Re-taken while pieces keep landing, so it is the frame after the last of them.
+            if (
+                !queued
+                && AvatarPatches.BodyFacing.LastPieceAt >= snapAt
+                && AvatarPatches.BodyFacing.LastPieceAt != landedAt
+            )
+            {
+                landedAt = AvatarPatches.BodyFacing.LastPieceAt;
+                e.GapAt0 = gap;
+                e.RootLanded = FlatDistance(StanceSampler.Root, e.Root0);
+            }
             if (!queued && since >= 0.25f && float.IsNaN(e.GapAt025))
                 e.GapAt025 = gap;
             if (!queued && since >= 0.5f && float.IsNaN(e.GapAt05))

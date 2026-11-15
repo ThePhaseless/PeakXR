@@ -1790,12 +1790,20 @@ internal sealed partial class SelfTestRunner
         return fireTraceText;
     }
 
+    /// <summary>vr.27's away hand stands at least this far outside the flames (m): <c>FlameOnset</c> (0.3 m, no
+    /// rumble) plus 0.15 m of room for the ragdoll hand's sway.</summary>
+    const float WarmAwayGap = EnvironmentFeel.FlameOnset + 0.15f;
+
     static int Cooked(Item item) => item.GetData<IntItemData>(DataEntryKey.CookedAmount).Value;
 
     /// <summary>vr.27: a hand in a lit campfire's flames feels the fire rumble at full strength
     /// (<c>EnvironmentRumble.Level(Fire)</c>, fed by interact.items), while the other hand, held low at the body
     /// past <c>EnvironmentFeel.FlameOnset</c> from the flames, feels none; then the hands swap. Uses the campfire
-    /// vr.25 lit; skips when none is lit.</summary>
+    /// vr.25 lit; skips when none is lit. The away hand's place is set by its gap from the flames
+    /// (<see cref="WarmAwayGap"/>), not by where the body stands against the head: placed from the head alone it sat
+    /// 0.20-0.39 m out on the body-under-head branch (runs 2026-11-14-rig-final and 2026-11-15-body-full) against
+    /// master's 0.45-0.48 m, where a 0.26 m gap rumbles as designed. An away hand the reach cap keeps near the flames
+    /// is reported "not posed" and its quiet clause skipped.</summary>
     IEnumerator WarmStep()
     {
         var c = Character.localCharacter;
@@ -1811,39 +1819,56 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return ApproachFire(ItemGestures.FireBase(fire));
-        HeadFrame(out var head, out var forward, out var right);
-        var low = head - forward * 0.1f + Vector3.down * 0.6f;
+        var rig = VRRig.Instance;
+        float headOff = FlatDistance(rig.Head.position, c.Center);
         float inLeft = 0f,
             outRight = 0f,
             inRight = 0f,
             outLeft = 0f;
         string far = null;
         var gaps = new string[2];
+        // How far a world point is outside the measured flame surface (negative inside).
+        static float FlameGapAt(Vector3 world) =>
+            EnvironmentFeel.FlameGap(
+                world.N(),
+                FireGestures.FlameCentre.N(),
+                FireGestures.FlameExtents.N()
+            );
+        float Gap(bool l) => FlameGapAt(rig.Hand(l).position);
+        // Per away hand: placed clear of the flames, so its quiet clause applies.
+        bool rightPosed = true,
+            leftPosed = true;
         for (int pass = 0; pass < 2 && far == null; pass++)
         {
             bool left = pass == 0;
             // The flames as interact.items measures them (their particle bounds' centre), a world point: reached
             // stooping, as the flames sit low and ahead (a tracking-space move put the hand 362 m off).
             yield return ReachDown(left, () => FireGestures.FlameCentre, 0.5f);
-            yield return MoveTrack(!left, low + (left ? right : -right) * 0.2f, 0.5f);
+            // The away hand low at the body, from the head as it stoops now; then out along the level line from the
+            // flames until it is WarmAwayGap clear of them, within a player's reach. HeadFrame and MoveTrack are
+            // tracking space; the flames are world.
+            HeadFrame(out var head, out var forward, out var right);
+            var away = head - forward * 0.1f + Vector3.down * 0.6f + (left ? right : -right) * 0.2f;
+            var awayWorld = rig.Origin.TransformPoint(away);
+            for (int i = 0; i < 10 && FlameGapAt(awayWorld) < WarmAwayGap; i++)
+                awayWorld += Flat(awayWorld - FireGestures.FlameCentre) * 0.05f;
+            away = rig.Origin.InverseTransformPoint(awayWorld);
+            away = head + Vector3.ClampMagnitude(away - head, MaxHandFromEye);
+            yield return MoveTrack(!left, away, 0.5f);
             far = OverReach(left);
             yield return Wait(0.8f);
             float hot = EnvironmentRumble.Level(EnvSource.Fire, left);
             float cold = EnvironmentRumble.Level(EnvSource.Fire, !left);
-            // How far each hand is outside the measured flame surface (negative inside), for the note.
-            float Gap(bool l) =>
-                EnvironmentFeel.FlameGap(
-                    VRRig.Instance.Hand(l).position.N(),
-                    FireGestures.FlameCentre.N(),
-                    FireGestures.FlameExtents.N()
-                );
+            float awayGap = Gap(!left);
+            bool posed = awayGap >= EnvironmentFeel.FlameOnset + 0.05f;
             gaps[pass] = F(
-                $"{(left ? "left" : "right")} in at {Gap(left):0.00} m, other at {Gap(!left):0.00} m"
+                $"{(left ? "left" : "right")} in at {Gap(left):0.00} m, other at {awayGap:0.00} m{(posed ? "" : " (away hand not posed)")}"
             );
             if (left)
             {
                 inLeft = hot;
                 outRight = cold;
+                rightPosed = posed;
                 // On the flames with the hand in them: the stooped head looks level, over the fire.
                 yield return ShotAt("vr-27-warm-hands", FireGestures.FlameCentre);
             }
@@ -1851,17 +1876,20 @@ internal sealed partial class SelfTestRunner
             {
                 inRight = hot;
                 outLeft = cold;
+                leftPosed = posed;
             }
         }
         var size = FireGestures.FlameExtents * 2f;
         var note = F(
-            $"{fire.name}: fire rumble left in the flames {inLeft:0.00} (right away {outRight:0.00}), right in the flames {inRight:0.00} (left away {outLeft:0.00}); flames {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m; surface gaps {gaps[0]}; {gaps[1]}"
+            $"{fire.name}: fire rumble left in the flames {inLeft:0.00} (right away {outRight:0.00}), right in the flames {inRight:0.00} (left away {outLeft:0.00}); flames {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m; surface gaps {gaps[0]}; {gaps[1]}; head {headOff:0.00} m level from the body centre"
         );
+        if (!(leftPosed && rightPosed))
+            note = "away hand not posed (its quiet clause skipped): " + note;
         if (far != null)
             Fail(far);
         else if (inLeft < 0.85f || inRight < 0.85f)
             Fail("a hand in the flames is not at full rumble: " + note);
-        else if (outLeft > 0.02f || outRight > 0.02f)
+        else if ((leftPosed && outLeft > 0.02f) || (rightPosed && outRight > 0.02f))
             Fail("a hand away from the fire rumbles: " + note);
         else
             stepNote = note;

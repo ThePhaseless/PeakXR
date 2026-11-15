@@ -70,7 +70,7 @@ public static class StanceCounters
     public static int HoldStepRepeats { get; private set; }
 
     /// <summary>Level travel (m, world) the stick share of the absorb took into the room anchor
-    /// (<see cref="RoomAnchorMath.StickShare"/>): the stick walk closing the offset.</summary>
+    /// (<see cref="RoomAnchorMath.StickShareAlong"/>): the stick walk closing the offset.</summary>
     public static float StickAbsorbed { get; private set; }
 
     /// <summary>Step warnings (<see cref="StepWarn"/>) turned on and off, and the ticks sent, copied from its own

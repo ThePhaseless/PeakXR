@@ -2243,6 +2243,141 @@ public class StanceWalkTests
         TestUtil.Near(r.Start - 0.04f, r.ToStep, 1e-5f);
     }
 
+    // ---------------------------------------------------------------- the step warning's distance (WarnToStep)
+
+    /// <summary>A walk rested on a 0.13 m leftover, as run 2026-11-15-body-full vr.301's 0.6 m step began (0.132 m):
+    /// one push of one, which settles short and rests inside Start.</summary>
+    static StanceWalk RestedAt(Vector2 rest)
+    {
+        var w = new StanceWalk { MaxPushes = 1 };
+        w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        w.Update(rest, new Vector2(2f, 0f), 0f, canWalk: true, Dt);
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        Hold(w, rest, w.SettleMax + Dt);
+        Assert.True(w.Rested);
+        Assert.False(w.Walking);
+        return w;
+    }
+
+    /// <summary>Moves the debt from <paramref name="debt"/> at <paramref name="velocity"/> (m/s) for
+    /// <paramref name="seconds"/>, calling <paramref name="each"/> after every update.</summary>
+    static Vector2 Move(
+        StanceWalk w,
+        Vector2 debt,
+        Vector2 velocity,
+        float seconds,
+        float dt,
+        Action<StanceWalk, Vector2> each = null
+    )
+    {
+        for (float t = 0f; t < seconds; t += dt)
+        {
+            debt += velocity * dt;
+            w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt);
+            each?.Invoke(w, debt);
+        }
+        return debt;
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void AHeadMovingOn_WarnsOnlyForTheAtOnceStep(float hz)
+    {
+        // Run 2026-11-15-body-full vr.301: the head moved sideways at 0.6 m/s off a 0.132 m rest, and the warning ticked
+        // 5 times for the delayed step, which a moving head never meets (the user's rule: no false-positive ticks). Only
+        // the at-once step can come, so the warning reads its distance until the debt is within Stretch of it.
+        float dt = 1f / hz;
+        var w = RestedAt(new Vector2(0.13f, 0f));
+        bool toStepInStretch = false;
+        Move(
+            w,
+            new Vector2(0.13f, 0f),
+            new Vector2(0f, 0.6f),
+            0.6f,
+            dt,
+            (s, d) =>
+            {
+                if (s.Walking || d.Length() >= s.AtOnce - StepWarn.Stretch)
+                    return;
+                toStepInStretch |= s.ToStep <= StepWarn.Stretch;
+                Assert.True(
+                    s.WarnToStep > StepWarn.Stretch,
+                    $"{hz} Hz: warn {s.WarnToStep:0.000} at {d.Length():0.000} m"
+                );
+            }
+        );
+        Assert.True(toStepInStretch, $"{hz} Hz: the delayed step's distance never reached Stretch");
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void AHeadThatHolds_WarnsForTheDelayedStep(float hz)
+    {
+        float dt = 1f / hz;
+        var w = RestedAt(new Vector2(0.13f, 0f));
+        var debt = Move(w, new Vector2(0.13f, 0f), new Vector2(0f, 0.6f), 0.18f, dt);
+        Hold(w, debt, 0.3f, dt);
+        Assert.Equal(w.ToStep, w.WarnToStep);
+        Assert.True(w.WarnToStep <= StepWarn.Stretch, $"{hz} Hz: warn {w.WarnToStep:0.000}");
+    }
+
+    [Fact]
+    public void ARefusalRest_WithTheHeadMoving_WarnsForNoStep()
+    {
+        // A refusal's rest is never walked at once, and a moving head waits out no delay: no step can come.
+        var w = RefusedIdle(new Vector2(-0.2f, 0.05f), out _);
+        var debt = new Vector2(-0.2f, 0.124f);
+        Move(w, debt, new Vector2(0.6f, 0f), 0.12f, Dt);
+        Assert.True(w.Rested);
+        Assert.True(float.IsPositiveInfinity(w.WarnToStep), $"warn {w.WarnToStep}");
+    }
+
+    [Fact]
+    public void ASnapDuringASlowLean_IsNoHeadSpeed()
+    {
+        // The debt's kept part turns with a snap (TurnRest): a jump of 2 Start sin(15) in one frame, which read as head
+        // speed would quiet the warning.
+        var w = new StanceWalk();
+        var debt = Move(w, Vector2.Zero, new Vector2(0.07f, 0f), 1.7f, Dt);
+        w.Turn(30f);
+        var turned = BodyStance.TurnRest(new Vector3(debt.X, 0f, debt.Y), 30f, w.Start);
+        Move(
+            w,
+            new Vector2(turned.X, turned.Z),
+            new Vector2(0.07f, 0f),
+            0.3f,
+            Dt,
+            (s, _) => Assert.Equal(s.ToStep, s.WarnToStep)
+        );
+    }
+
+    [Fact]
+    public void Reset_ForgetsTheHeadSpeed()
+    {
+        var w = new StanceWalk();
+        var debt = Move(w, Vector2.Zero, new Vector2(0.6f, 0f), 0.15f, Dt);
+        Assert.NotEqual(w.ToStep, w.WarnToStep);
+        w.Reset();
+        w.Update(debt + new Vector2(0f, 0.05f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(w.ToStep, w.WarnToStep);
+    }
+
+    [Theory]
+    [MemberData(nameof(Rates))]
+    public void ASlowLean_WarnsForTheDelayedStep(float hz)
+    {
+        float dt = 1f / hz;
+        var w = new StanceWalk();
+        Move(
+            w,
+            Vector2.Zero,
+            new Vector2(0.07f, 0f),
+            3f,
+            dt,
+            (s, _) => Assert.Equal(s.ToStep, s.WarnToStep)
+        );
+    }
+
     // ---------------------------------------------------------------- refused chords (Refused)
 
     /// <summary>An idle walk at (0, 0.074) given a refused <paramref name="chord"/>, then held on the debt it leaves for

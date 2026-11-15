@@ -45,7 +45,10 @@ internal sealed partial class SelfTestRunner
         // Budgets include the up-to-3 s baseline wait and a recenter per restore.
         yield return Restoring("vr.307-ledge-lean", 220f, LedgeLeanStep());
         yield return Restoring("vr.308-recenter-turned", 80f, RecenterTurnedStep());
-        yield return Restoring("vr.309-stick-snap", 100f, StickSnapStep());
+        yield return Restoring("vr.309-stick-snap", 45f, StickSnapStep());
+        yield return Restoring("vr.309b-stick-forward", 30f, StickHeldStep(right: false));
+        yield return Restoring("vr.309c-stick-right", 30f, StickHeldStep(right: true));
+        yield return Restoring("vr.309d-stick-wall", 30f, StickWallStep());
         yield return Restoring("vr.310-roomscale-off", 70f, RoomScaleOffStep());
         yield return Restoring("vr.311-item-snap", 70f, ItemSnapStep());
         yield return Restoring("vr.312-glance-from-rest", 90f, GlanceFromRestStep());
@@ -767,20 +770,52 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         bool still2 = c.data.isRopeClimbing;
         float rise2 = still2 ? api.GetPosition(c.data.ropePercent).y - y1 : 0f;
-        // A regrip inside Interaction.ClimbRegripGrace: the only gripping hand opens for half the grace and closes
-        // again where it is, and the rope stays held.
+        // A regrip inside Interaction.ClimbRegripGrace: the only gripping hand opens for 0.4 of the grace and closes
+        // again where it is, and the rope stays held. The grip jumps with no ramp and the open time is measured,
+        // because ClimbHands counts the grace in real frames: at 50-98 ms frames the ramps alone pushed a half-grace
+        // open past the grace (run 2026-11-15-body-full). An open at or past the grace is no posed regrip.
         float grace = Interact.InteractConfig.Instance.ClimbRegripGrace;
-        yield return GripTo(other, 0f, 0.02f);
-        yield return Wait(grace * 0.5f);
-        yield return GripTo(other, 1f, 0.02f);
-        yield return Wait(grace * 2f);
-        bool kept = c.data.isRopeClimbing;
+        bool kept = false;
+        bool posed = false;
+        string regrips = "";
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (attempt > 0)
+            {
+                // Dropped on a slow frame: the hand open and off the rope, take it again as the second hand did
+                // (a fresh press), and regrip once more.
+                Script(other).Grip = 0f;
+                yield return WaitFor(() => !c.data.isRopeClimbing, 1f);
+                yield return Wait(0.1f);
+                var again = RopeSegmentNear(other, out _, out _);
+                if (again == null)
+                    break;
+                yield return MoveTo(other, () => again.position, 0.5f);
+                yield return GripTo(other, 1f, 0.1f);
+                yield return WaitFor(() => c.data.isRopeClimbing, 2f);
+                if (!c.data.isRopeClimbing)
+                {
+                    regrips += "; the rope not taken again";
+                    break;
+                }
+                yield return Wait(0.5f);
+            }
+            yield return Regrip(c, other, grace * 0.4f);
+            yield return Wait(grace * 2f);
+            kept = !regripDropped && c.data.isRopeClimbing;
+            posed = regripOpen < grace;
+            regrips += F(
+                $"{(attempt > 0 ? "; " : "")}open {regripOpen:0.000} s at worst frame {regripWorst * 1000f:0} ms, kept {kept}"
+            );
+            if (kept || posed)
+                break;
+        }
         yield return GripTo(other, 0f, 0.1f);
         yield return WaitFor(() => !c.data.isRopeClimbing, 1.5f);
         var note =
             $"climb point rose {rise:0.00} m for a 0.40 m pull, on the rope after the pull {still}, "
             + $"then {rise2:0.00} m for the other hand's pull (on the rope {still2}), "
-            + F($"on the rope after a {grace * 0.5f:0.00} s regrip {kept}, ")
+            + F($"regrip (grace {grace:0.00} s): {regrips}, ")
             + $"after letting go {c.data.isRopeClimbing}";
         if (far != null)
             Fail(far + ": " + note);
@@ -788,13 +823,76 @@ internal sealed partial class SelfTestRunner
             Fail("arm pull did not climb the rope: " + note);
         else if (rise2 < MinPullRise)
             Fail("the second hand's pull did not climb on: " + note);
-        else if (!kept)
+        else if (!kept && posed)
             Fail("a regrip inside the grace dropped the rope: " + note);
+        else if (!kept)
+        {
+            if (c.data.isRopeClimbing)
+                Fail("letting go did not leave the rope: " + note);
+            else
+                stepNote = F(
+                    $"regrip not posed: open {regripOpen:0.000} s at worst frame {regripWorst * 1000f:0} ms (grace {grace:0.00} s); {note}"
+                );
+        }
         else if (c.data.isRopeClimbing)
             Fail("letting go did not leave the rope: " + note);
         else
             stepNote = note;
         yield return LetGoAll(c);
+    }
+
+    /// <summary>The last <see cref="Regrip"/>'s open time and its longest frame (s), and whether the rope dropped
+    /// while the hand was open.</summary>
+    float regripOpen;
+    float regripWorst;
+    bool regripDropped;
+
+    /// <summary>
+    /// Opens the <paramref name="hand"/>'s grip at once, holds it open <paramref name="hold"/> s of real time and
+    /// closes it at once. <see cref="regripOpen"/> is the time the hand stood unanchored as ClimbHands sees it, from
+    /// the frame before it let go (that frame's time counts toward the grace) to the frame it anchored again or the
+    /// rope dropped; <see cref="regripWorst"/> is the longest frame inside. After a drop the hand stays open: closed
+    /// beside the rope it would take it again as a fresh grab and read as kept.
+    /// </summary>
+    IEnumerator Regrip(Character c, bool hand, float hold)
+    {
+        regripOpen = regripWorst = 0f;
+        regripDropped = false;
+        float from = float.NaN;
+        Script(hand).Grip = 0f;
+        float close = Time.unscaledTime + hold;
+        bool closed = false;
+        for (float end = Time.unscaledTime + hold + 1f; Time.unscaledTime < end; )
+        {
+            yield return null;
+            bool anchored = ClimbHands.HandAnchored(hand);
+            if (float.IsNaN(from))
+            {
+                if (!anchored)
+                {
+                    from = Time.unscaledTime - Time.unscaledDeltaTime;
+                    regripWorst = Time.unscaledDeltaTime;
+                }
+            }
+            else
+            {
+                regripWorst = Mathf.Max(regripWorst, Time.unscaledDeltaTime);
+                regripOpen = Time.unscaledTime - from;
+                if (!c.data.isRopeClimbing)
+                {
+                    regripDropped = true;
+                    yield break;
+                }
+                if (anchored)
+                    break;
+            }
+            if (!closed && Time.unscaledTime >= close)
+            {
+                Script(hand).Grip = 1f;
+                closed = true;
+            }
+        }
+        Script(hand).Grip = 1f;
     }
 
     /// <summary>
@@ -4331,7 +4429,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
 
         float mark = CueMark();
-        var topOut = new TopOut();
+        var topOut = new TopOut { Ledge = forward, Pulling = true };
         bool watching = true;
         StartCoroutine(WatchTopOut(c, mark, topOut, () => watching));
         bool hand = VRInput.LeftHanded;
@@ -4361,6 +4459,7 @@ internal sealed partial class SelfTestRunner
                 break;
             hand = !hand;
         }
+        topOut.Pulling = false;
         // The highest the feet got in that second: a body that went up and slid back off the lip reads differently
         // from one the mantle never lifted (run 54: feet 1.67 m under the top after a mantle that fired).
         float peakFeet = Feet(c).y;
@@ -4387,8 +4486,14 @@ internal sealed partial class SelfTestRunner
             )
                 Fail($"the settle tick reached both hands ({other}): {settle}");
         }
+        // Issue #192's trace: how far and how fast the mantle carried the body toward the ledge, the frame time over
+        // the pulls (the failing run went at 66 ms against 38 ms) and the pivot's gate at the top-out.
+        var frames = topOut.Frames.Summarize(0f);
+        string trace = F(
+            $"{peaked}; mantle travel {topOut.MantleTravel:0.00} m toward the ledge in 1 s, slowest {topOut.MantleSlowest:0.00} m/s; frame p50 {frames.P50:0} ms over {frames.Count} pull frames; pivot gate at the top-out {topOut.PivotGate ?? "not seen"}"
+        );
         var note = F(
-            $"climb started {started}, mantle {mantled}, feet {Feet(c).y - top:0.00} m from the top; {settle}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+            $"climb started {started}, mantle {mantled}, feet {Feet(c).y - top:0.00} m from the top; {settle}; {trace}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
         );
         if (onTop)
             yield return Witness("C22-on-ledge");
@@ -4403,7 +4508,7 @@ internal sealed partial class SelfTestRunner
         );
         watching = false;
         var fails = new List<string>();
-        var notes = new List<string> { peaked };
+        var notes = new List<string>();
         JudgeTopOut(topOut, fails, notes);
         if (far != null)
             Fail(far + ": " + note);
@@ -4414,7 +4519,7 @@ internal sealed partial class SelfTestRunner
         else if (!onTop)
             Fail("the mantle did not carry the body onto the ledge: " + note);
         else
-            notes.Insert(1, note);
+            notes.Insert(0, note);
         Conclude(fails, notes);
         // Back to the player's head before the warp, so its walk back runs through LetGoAll's waits.
         ReleaseHead();
@@ -4499,6 +4604,17 @@ internal sealed partial class SelfTestRunner
         public float AtOnce = float.NaN;
         public string Gate;
         public string Skip;
+
+        /// <summary>vr.54's trace: the level direction onto the ledge; frame times (ms) while <see cref="Pulling"/>;
+        /// the body's travel along <see cref="Ledge"/> and its slowest level speed along it in the 1 s after the
+        /// mantle began (NaN until seen); the pivot's gate at the top-out ("open" when none closes it).</summary>
+        public Vector3 Ledge;
+        public bool Pulling;
+        public readonly FrameRing Frames = new();
+        public Vector3 MantleFrom;
+        public float MantleTravel = float.NaN;
+        public float MantleSlowest = float.NaN;
+        public string PivotGate;
     }
 
     /// <summary>The body hold's closed gate (<c>AvatarPoseDriver.holdGateWhy</c>, read by name: the self-test is its
@@ -4518,14 +4634,30 @@ internal sealed partial class SelfTestRunner
         while (running() && c != null && Now - t0 < 60f)
         {
             yield return null;
-            if (
-                PeakXR.Interact.PhysicalInteraction.LastMantleAt < mark
-                || c.data.isClimbing && float.IsNaN(t.ClimbEnd)
-            )
+            if (t.Pulling)
+                t.Frames.Add(Time.unscaledDeltaTime * 1000f);
+            float mantleAt = PeakXR.Interact.PhysicalInteraction.LastMantleAt;
+            // LastMantleAt runs on the cue clock (Time.unscaledTime), not Now.
+            if (mantleAt >= mark && CueLog.Now - mantleAt <= 1f)
+            {
+                var at = c.Center;
+                float along = Vector3.Dot(c.data.avarageVelocity, t.Ledge);
+                if (float.IsNaN(t.MantleTravel))
+                {
+                    t.MantleFrom = at;
+                    t.MantleSlowest = along;
+                }
+                t.MantleTravel = Vector3.Dot(at - t.MantleFrom, t.Ledge);
+                t.MantleSlowest = Mathf.Min(t.MantleSlowest, along);
+            }
+            if (mantleAt < mark || c.data.isClimbing && float.IsNaN(t.ClimbEnd))
                 continue;
             float now = Now;
             if (float.IsNaN(t.ClimbEnd))
+            {
                 t.ClimbEnd = now;
+                t.PivotGate = AvatarPatches.Pivot.Gate(c) ?? "open";
+            }
             if (float.IsNaN(t.OutsideOff) && !LocomotionInput.OutsideNow)
                 t.OutsideOff = now;
             if (

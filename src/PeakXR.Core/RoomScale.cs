@@ -56,15 +56,24 @@ public sealed class RoomAnchorMath
     }
 
     /// <summary>
-    /// The stick share α of the absorb (D§2.3.5): while the stick walks the body, the absorb takes α·<paramref name="travel"/>
-    /// (T, the body's own level travel less w·dt) into the anchor, so the view moves (1 - α)·T, along T and never against
-    /// it. α = clamp(D·T / |T|², 0, 1): the part of the walk that carries the body into the offset
-    /// <paramref name="debt"/> (D, the head's neck less the body's). A body standing still (T = 0) gives 0.
+    /// The stick share of the absorb (D§2.3.5) along the walk's own <paramref name="heading"/> û (the body's level travel
+    /// direction, averaged over a fraction of a second): min(T·û, D·û)·û, the part of this frame's
+    /// <paramref name="travel"/> (T, the body's own level travel less w·dt) that carries the body along its walk into the
+    /// offset <paramref name="debt"/> (D), never more than T's own share along û. Nothing when either is 0 or less, or
+    /// with no heading. Reading α on each frame's T instead turned stride sway into a one-way absorb: frames swaying
+    /// toward D took some, those swaying away were clamped at 0 (run 2026-11-15-body-full vr.309 right: 0.145 m taken
+    /// across the walk).
     /// </summary>
-    public static float StickShare(Vector2 debt, Vector2 travel)
+    /// <returns>The level travel (m) the room anchor takes.</returns>
+    public static Vector2 StickShareAlong(Vector2 debt, Vector2 travel, Vector2 heading)
     {
-        float t2 = travel.LengthSquared();
-        return t2 < 1e-12f ? 0f : Math.Clamp(Vector2.Dot(debt, travel) / t2, 0f, 1f);
+        float h = heading.Length();
+        if (!(h > 1e-6f))
+            return Vector2.Zero;
+        var u = heading / h;
+        float a = Vector2.Dot(travel, u),
+            d = Vector2.Dot(debt, u);
+        return a <= 0f || d <= 0f ? Vector2.Zero : MathF.Min(a, d) * u;
     }
 
     public void Recenter(Vector2 head) => Anchor = head;

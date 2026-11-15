@@ -39,6 +39,9 @@ internal static class LocomotionInput
     /// 0.06 m limit applies only then).</summary>
     internal static bool StanceClosed => Stance.Closed;
 
+    /// <summary>The stance walk itself, for the self-test's tick and torso traces.</summary>
+    internal static StanceWalk StanceWalkForTrace => Stance;
+
     /// <summary>The stance walk still owes a walk: the body can follow and is past the start distance, unblocked
     /// (self-test: a step judges the stance once none is owed).</summary>
     internal static bool StanceOwed { get; private set; }
@@ -869,7 +872,8 @@ internal static class LocomotionInput
 
     /// <summary>
     /// The step warning (design 2.3.15): faint RAMP ticks on the off hand in the last stretch before the walk's next
-    /// step (<see cref="StanceWalk.ToStep"/>), silent while the walk walks. Quiet when no step can come or the offset
+    /// step, silent while the walk walks. It reads <see cref="StanceWalk.WarnToStep"/>: while the head is still moving
+    /// only the at-once step can come, so it does not tick for the delayed one. Quiet when no step can come or the offset
     /// closes another way: VR off, the setting off, a body that cannot follow (room-scale walking off, the stick, a
     /// climb, a carry, a warp), the stick within <see cref="StepWarn.StickQuiet"/>, a walking neck, or the walk blocked,
     /// suppressed or waiting out tracking loss. While the head is turned on its neck (<paramref name="glancing"/>) the
@@ -890,13 +894,20 @@ internal static class LocomotionInput
         int off = Warn.Off;
         int ticks = Warn.Ticks;
         // The whole walk, settles included, is the body moving: the warning stays gone until it ends.
-        bool tick = Warn.Update(now, Stance.ToStep, suppressed, Stance.Walking, out _, glancing);
+        bool tick = Warn.Update(
+            now,
+            Stance.WarnToStep,
+            suppressed,
+            Stance.Walking,
+            out _,
+            glancing
+        );
         StanceCounters.CountStepWarn(Warn.On - on, Warn.Off - off, Warn.Ticks - ticks);
         if (!tick)
             return;
         // StepWarn paces the ticks on the vocabulary ramp's own 0.3-0.1 s curve; the ramp gives the felt pulse.
         WarnRamp.Reset();
-        WarnRamp.TryTick(now, StepWarn.Urgency(Stance.ToStep), out var pulse);
+        WarnRamp.TryTick(now, StepWarn.Urgency(Stance.WarnToStep), out var pulse);
         bool left = VRInput.OffHandLeft;
         bool delivered = Haptics.Play(left, pulse, HapticPriority.Cue, duckTail: false);
         CueLog.Capture.Feel(left, CueFeel.StepWarn, pulse.Amplitude, delivered, Haptics.Muted, now);

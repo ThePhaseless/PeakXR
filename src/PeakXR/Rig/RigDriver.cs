@@ -1322,6 +1322,8 @@ internal sealed class RigDriver : MonoBehaviour
             Time.time - AvatarPatches.BodyFacing.LastPieceAt
         );
         sinceWalk = feetMoving ? 0f : sinceWalk + dt;
+        float lastLagY =
+            LastViewStep.Frame == Time.frameCount - 1 ? LastViewStep.LagOut.y : float.NaN;
         float verticalRate = RigMath.ViewVerticalRate(
             rate,
             shownKind == ViewKind.FirstPerson && c.data.isGrounded && !c.data.isClimbingAnything,
@@ -1332,10 +1334,12 @@ internal sealed class RigDriver : MonoBehaviour
                 goalRise,
                 goalRiseFast,
                 Time.time - AvatarPatches.BodyFacing.LastPieceAt,
-                LastViewStep.Frame == Time.frameCount - 1 ? LastViewStep.LagOut.y : float.NaN,
+                lastLagY,
                 Mathf.Max(maxLag, 0f)
             ),
-            Mathf.Max(maxLag, 0f)
+            Mathf.Max(maxLag, 0f),
+            // Past half the clamp, ramping up to the view's own rate (RigMath.ViewVerticalRate).
+            lastLagY
         );
         // The standing body's idle sway stays out of the view (ViewHold); goal keeps the body's own point, so the held
         // offset is lag like the follow's, and neither the debt nor the lean reads it as head motion (H = V - lag).
@@ -1524,6 +1528,12 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>The debt UpdateStance last measured: LateUpdate zeroes <see cref="StanceDebt"/> before AbsorbOwnTravel runs.</summary>
     private Vector3 shareDebt;
+
+    /// <summary>The stick walk's level travel velocity (m/s, world) averaged over <see cref="ShareHeadingSeconds"/>: the
+    /// heading the stick share absorbs along (<see cref="RoomAnchorMath.StickShareAlong"/>), so stride sway across the
+    /// walk is never taken. Zero while the share is closed.</summary>
+    private System.Numerics.Vector2 shareHeading;
+    private const float ShareHeadingSeconds = 0.3f;
 
     /// <summary>This frame's rigid shifts (<see cref="RigidShift"/>), which the absorb leaves out of the travel.</summary>
     private Vector3 shiftedThisFrame;
@@ -1729,8 +1739,9 @@ internal sealed class RigDriver : MonoBehaviour
     /// (<see cref="RoomAnchorMath.Absorb"/>), so the origin placed right after carries no frame of it (run 9: 0.02-0.04 m
     /// as a coast outlived the walk's settle). An impulse keeps it all in the view; under a steady force only the own
     /// share along the push is taken. While the stick walks the body on its feet instead, the stick share
-    /// (<see cref="RoomAnchorMath.StickShare"/>, D§2.3.5) takes the part of the travel less w·dt that carries the body
-    /// into <see cref="StanceDebt"/>, so the walk itself closes the offset with no glide; never through a shove, an
+    /// (<see cref="RoomAnchorMath.StickShareAlong"/>, D§2.3.5) takes the part of the travel less w·dt that carries the
+    /// body along the walk's own heading (<see cref="shareHeading"/>) into <see cref="StanceDebt"/>, so the walk itself
+    /// closes the offset with no glide and sway across the walk stays in the view; never through a shove, an
     /// impulse (<see cref="Locomotion.LocomotionInput.PivotHeldOff"/>), a slide or steep or moving ground
     /// (<see cref="Locomotion.LocomotionInput.SlideOrGround"/>), whose travel stays in the view.
     /// </summary>
@@ -1744,20 +1755,34 @@ internal sealed class RigDriver : MonoBehaviour
         bool walking = Locomotion.LocomotionInput.StickWalking;
         TraceStickWalk(walking);
         if (!had || !headTracked)
+        {
+            shareHeading = System.Numerics.Vector2.Zero;
             return;
+        }
         var level = new System.Numerics.Vector2(travel.x, travel.z);
         var own = Locomotion.LocomotionInput.OwnTravel(level, Time.deltaTime);
         string why = own != System.Numerics.Vector2.Zero ? "own motion" : StickShareWhy(c);
         bool stick = why == null;
         float alpha = 0f;
-        if (stick)
+        if (!stick)
+            shareHeading = System.Numerics.Vector2.Zero;
+        else
         {
-            var t = level - Locomotion.LocomotionInput.SteadyW * Time.deltaTime;
-            alpha = RoomAnchorMath.StickShare(
+            float dt = Time.deltaTime;
+            var t = level - Locomotion.LocomotionInput.SteadyW * dt;
+            if (dt > 0f)
+                shareHeading = System.Numerics.Vector2.Lerp(
+                    shareHeading,
+                    t / dt,
+                    ExpSmooth.Factor(1f / ShareHeadingSeconds, dt)
+                );
+            own = RoomAnchorMath.StickShareAlong(
                 new System.Numerics.Vector2(shareDebt.x, shareDebt.z),
-                t
+                t,
+                shareHeading
             );
-            own = alpha * t;
+            float tl = t.Length();
+            alpha = tl > 1e-6f ? own.Length() / tl : 0f;
         }
         if (
             walking

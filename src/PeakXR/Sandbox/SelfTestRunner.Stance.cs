@@ -262,9 +262,9 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>I15 for a snap: the drawn root's travel within 0.01 m of the pivot's applied pieces once they are drawn,
-    /// so no slide after it, and the ledger dropping under 0.01 m; a 180 (<paramref name="halfTurn"/>) moves the root at
-    /// most 0.9 m.</summary>
+    /// <summary>I15 for a snap: the drawn root's travel within <see cref="StanceJudges.I15OffPieces"/> of the pivot's
+    /// applied pieces once they are drawn, so no slide after it, and the ledger dropping under 0.01 m; a 180
+    /// (<paramref name="halfTurn"/>) moves the root at most <see cref="StanceJudges.I15HalfTurn"/>.</summary>
     static void SnapTravel(
         string name,
         StanceWindow w,
@@ -274,13 +274,17 @@ internal sealed partial class SelfTestRunner
     ) =>
         StanceJudges.Judge(
             "I15",
-            w.RootOffPieces <= 0.01f && w.Dropped < 0.01f && (!halfTurn || w.RootMost <= 0.9f),
+            w.RootOffPieces <= StanceJudges.I15OffPieces
+                && w.Dropped < 0.01f
+                && (!halfTurn || w.RootMost <= StanceJudges.I15HalfTurn),
             F(
                 $"{name}: the drawn root moved {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off {w.Pieces} pivot pieces ({w.PieceTravel:0.000} m), the ledger dropped {w.Dropped:0.000} m"
             ),
             halfTurn
-                ? "0.01 m off the pieces, 0.01 m dropped, 0.9 m"
-                : "0.01 m off the pieces, 0.01 m dropped",
+                ? F(
+                    $"{StanceJudges.I15OffPieces:0.000} m off the pieces, 0.01 m dropped, {StanceJudges.I15HalfTurn:0.000} m"
+                )
+                : F($"{StanceJudges.I15OffPieces:0.000} m off the pieces, 0.01 m dropped"),
             fails,
             notes,
             w
@@ -390,13 +394,13 @@ internal sealed partial class SelfTestRunner
             "I11",
             walkLead <= MaxWalkLead
                 && walkLag <= MaxWalkLag
-                && !(walk.TorsoMost > 0.05f)
+                && !(walk.TorsoMost > StanceJudges.I11Torso)
                 && !(ratio < MinLegRatio),
             F(
-                $"0.6 m step: drawn eyes led {walkLead:0.000} m and trailed {walkLag:0.000} m, torso {walk.TorsoMost:0.000} m forward of its baseline, legs {ratio:0.00} x the ground"
+                $"0.6 m step: drawn eyes led {walkLead:0.000} m and trailed {walkLag:0.000} m, torso {walk.TorsoMost:0.000} m forward of its baseline ({walk.TorsoNote}), legs {ratio:0.00} x the ground"
             ),
             F(
-                $"lead {MaxWalkLead:0.00} m, lag {MaxWalkLag:0.0} m, torso 0.05 m, legs {MinLegRatio:0.0}"
+                $"lead {MaxWalkLead:0.00} m, lag {MaxWalkLag:0.0} m, torso {StanceJudges.I11Torso:0.000} m, legs {MinLegRatio:0.0}"
             ),
             fails,
             notes,
@@ -1410,9 +1414,11 @@ internal sealed partial class SelfTestRunner
             );
             StanceJudges.Judge(
                 "I11-torso@vr.396-walk-forward-room",
-                !(w.TorsoMost > 0.05f),
-                F($"room walk: the physical torso {w.TorsoMost:0.000} m forward of its baseline"),
-                "0.05 m",
+                !(w.TorsoMost > StanceJudges.I11Torso),
+                F(
+                    $"room walk: the physical torso {w.TorsoMost:0.000} m forward of its baseline ({w.TorsoNote})"
+                ),
+                F($"{StanceJudges.I11Torso:0.000} m"),
                 fails,
                 notes,
                 w
@@ -1422,12 +1428,14 @@ internal sealed partial class SelfTestRunner
         {
             StanceJudges.Judge(
                 "vr.395-walk",
-                walkLead <= MaxWalkLead && !(w.TorsoMost - torsoRef > 0.05f) && legs,
+                walkLead <= MaxWalkLead
+                    && !(w.TorsoMost - torsoRef > StanceJudges.I11Torso)
+                    && legs,
                 F(
-                    $"stick walk: drawn eyes led {walkLead:0.000} m, the physical torso {w.TorsoMost:0.000} m forward of its baseline against {torsoRef:0.000} m on the reference walk, legs {ratio:0.00} x the ground"
+                    $"stick walk: drawn eyes led {walkLead:0.000} m, the physical torso {w.TorsoMost:0.000} m forward of its baseline ({w.TorsoNote}) against {torsoRef:0.000} m on the reference walk, legs {ratio:0.00} x the ground"
                 ),
                 F(
-                    $"lead {MaxWalkLead:0.00} m, torso 0.05 m past the reference walk, legs {MinLegRatio:0.0}-{MaxLegRatio:0.0}"
+                    $"lead {MaxWalkLead:0.00} m, torso {StanceJudges.I11Torso:0.000} m past the reference walk, legs {MinLegRatio:0.0}-{MaxLegRatio:0.0}"
                 ),
                 fails,
                 notes,

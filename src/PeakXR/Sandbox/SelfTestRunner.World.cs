@@ -812,9 +812,14 @@ internal sealed partial class SelfTestRunner
         // which is the torch's length.
         var driver = AvatarPoseDriver.Of(c);
         float Gap() => driver != null ? driver.HeldItemGap : -1f;
+        // Issue #193's watch runs from here, as a torch can come in free of the hand from the warp (runs 20 and 21).
+        var weld = new WeldWatch(driver);
+        weldTrace = "";
+        StartCoroutine(WatchWeld(driver, weld));
         yield return WaitFor(() => flame != null && Gap() >= 0f && Gap() <= ItemOnHand, 1.5f);
         if (flame == null)
         {
+            weld.Running = false;
             Fail("the torch left the hand after the warp to the fuse");
             yield break;
         }
@@ -845,6 +850,7 @@ internal sealed partial class SelfTestRunner
         yield return null;
         if (flame == null)
         {
+            weld.Running = false;
             Fail("the torch left the hand while tipping it toward the fuse");
             yield break;
         }
@@ -859,9 +865,11 @@ internal sealed partial class SelfTestRunner
         LookAtHand(torchLeft);
         carryMark = CueMark();
         yield return ReachDown(left, () => Touch() + lead, 0.6f);
+        float reachEnd = Now;
         if (flame == null)
         {
-            Fail("the torch left the hand while reaching for the fuse");
+            weld.Running = false;
+            Fail("the torch left the hand while reaching for the fuse: " + weld.Trace(reachEnd));
             yield break;
         }
         // A held item must stay on its stooped hand (avatar.local FollowHeld lets it leave a ragdoll arm that cannot
@@ -874,12 +882,14 @@ internal sealed partial class SelfTestRunner
             new WeldGate().ReleaseHold + 0.5f
         );
         float stoopedGap = Gap();
+        weld.Running = false;
+        weldTrace = weld.Trace(reachEnd);
         if (flame == null || stoopedGap < 0f || stoopedGap > ItemOnHand)
         {
             // A held item that does not follow its hand cannot be brought anywhere: say so instead of a fuse miss.
             Fail(
                 F(
-                    $"the held {torch.name} is {stoopedGap:0.00} m from its place in the {(left ? "left" : "right")} hand after the stoop ({inHandGap:0.00} m as the reach ended, stooped {headDrop:0.00} m, free of the ragdoll hand {driver != null && driver.HeldReleased}); the held item does not follow a stooped hand"
+                    $"the held {torch.name} is {stoopedGap:0.00} m from its place in the {(left ? "left" : "right")} hand after the stoop ({inHandGap:0.00} m as the reach ended, stooped {headDrop:0.00} m, free of the ragdoll hand {driver != null && driver.HeldReleased}); the held item does not follow a stooped hand; {weldTrace}"
                 )
             );
             yield break;
@@ -969,10 +979,101 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(fuseCol.ClosestPointOnBounds(flame.position), flame.position)
                 : Vector3.Distance(at, flame.position);
         flameNote = F(
-            $"flame {gap:0.00} m from {(fuseCol != null ? fuseCol.name : fuse.name)} ({Touch().y - Feet(c).y:0.00} m over the feet), hand {Vector3.Distance(rig.Head.position, rig.Hand(left).position):0.00} m from the eye and {Vector3.Distance(rig.Hand(left).position, flame.position):0.00} m from the flame, stooped {headDrop:0.00} m, body {FlatDistance(c.Center, Touch()):0.00} m from the fuse standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground, {CarryNote}; {fuseWay}"
+            $"flame {gap:0.00} m from {(fuseCol != null ? fuseCol.name : fuse.name)} ({Touch().y - Feet(c).y:0.00} m over the feet), hand {Vector3.Distance(rig.Head.position, rig.Hand(left).position):0.00} m from the eye and {Vector3.Distance(rig.Hand(left).position, flame.position):0.00} m from the flame, stooped {headDrop:0.00} m, body {FlatDistance(c.Center, Touch()):0.00} m from the fuse standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground, {CarryNote}; {fuseWay}; {weldTrace}"
         );
         if (OverReach(left) is { } far)
             Fail($"{far}: {flameNote}");
+    }
+
+    /// <summary>The last <see cref="FlameToFuse"/>'s <see cref="WeldWatch.Trace"/>, for its notes.</summary>
+    string weldTrace = "";
+
+    /// <summary>
+    /// Issue #193's trace from <see cref="FlameToFuse"/>'s warp beside the fuse to its stooped wait: whether a rigid
+    /// turn or a pivot piece moved the body just before the held torch left the hand's weld (its first and last
+    /// break, the weld closing and breaking again counted). Pieces and refused turns are
+    /// <see cref="StanceCounters"/> deltas; applied rigid turns have no counter, so they are the frames where
+    /// <c>Pivot.TurnShift</c> moved (it moves on every turn of a body holding an item, whose centre the turn keeps).
+    /// </summary>
+    sealed class WeldWatch
+    {
+        public bool Running = true;
+        public readonly bool FreeAtStart;
+        public bool Released;
+        readonly int pieces0 = StanceCounters.Pieces;
+        readonly int refused0 = StanceCounters.TurnRefusals;
+        readonly float since = Time.time;
+        public int Turns;
+        public int Breaks;
+
+        /// <summary>At the first and the last break: <c>Now</c>, and the seconds since the last piece or rigid turn
+        /// (NaN with neither since the warp).</summary>
+        public float FirstBrokeAt = float.NaN;
+        public float FirstMoveGap = float.NaN;
+        public float BrokeAt = float.NaN;
+        public float LastMoveGap = float.NaN;
+
+        /// <summary>The gap since <paramref name="moveAt"/> (<c>Time.time</c> of the last piece or rigid turn), NaN
+        /// when it came before the warp.</summary>
+        public float Gap(float moveAt) => moveAt >= since ? Time.time - moveAt : float.NaN;
+
+        public WeldWatch(AvatarPoseDriver driver) =>
+            Released = FreeAtStart = driver != null && driver.HeldReleased;
+
+        public string Trace(float reachEnd)
+        {
+            string broke =
+                Breaks == 0
+                    ? FreeAtStart
+                        ? "the torch free of the hand's weld from the warp on"
+                        : "the weld held"
+                    : F(
+                        $"weld breaks {Breaks}{(FreeAtStart ? " (free at the warp)" : "")}, the first {Break(FirstBrokeAt, FirstMoveGap)}, the last {Break(BrokeAt, LastMoveGap)}"
+                    );
+            string Break(float at, float gap) =>
+                F($"{at - reachEnd:0.00} s from the reach end, ")
+                + (
+                    float.IsNaN(gap)
+                        ? "no turn or piece since the warp"
+                        : F($"{gap:0.00} s after the last rigid turn or piece")
+                );
+            return F(
+                $"weld trace: pieces +{StanceCounters.Pieces - pieces0}, rigid-turn frames {Turns}, turns refused +{StanceCounters.TurnRefusals - refused0}; {broke}"
+            );
+        }
+    }
+
+    /// <summary>Samples <paramref name="w"/> each frame while it runs (capped at 30 s): rigid turns, and each frame
+    /// the held item leaves the hand's weld.</summary>
+    static IEnumerator WatchWeld(AvatarPoseDriver driver, WeldWatch w)
+    {
+        var shift = AvatarPatches.Pivot.TurnShift;
+        float lastTurnAt = float.NegativeInfinity;
+        float t0 = Now;
+        while (w.Running && driver != null && Now - t0 < 30f)
+        {
+            yield return null;
+            var now = AvatarPatches.Pivot.TurnShift;
+            if (now != shift)
+            {
+                w.Turns++;
+                shift = now;
+                lastTurnAt = Time.time;
+            }
+            bool released = driver.HeldReleased;
+            if (released && !w.Released)
+            {
+                w.Breaks++;
+                w.BrokeAt = Now;
+                w.LastMoveGap = w.Gap(Mathf.Max(AvatarPatches.BodyFacing.LastPieceAt, lastTurnAt));
+                if (w.Breaks == 1)
+                {
+                    w.FirstBrokeAt = w.BrokeAt;
+                    w.FirstMoveGap = w.LastMoveGap;
+                }
+            }
+            w.Released = released;
+        }
     }
 
     /// <summary>A stooping head reaches <paramref name="target"/>: the body stands on the ground (not up on a prop)

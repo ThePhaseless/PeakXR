@@ -618,17 +618,13 @@ internal sealed partial class SelfTestRunner
     }
 
     // ---------------------------------------------------------------- vr.309
+    // Four steps, each from its own setup's recentred home: the stick share walks the body under the head, so moving
+    // the head back to the old home left 0.118 m of debt that the next 0.12 m pushed past Start, and the wall clause
+    // began with 0.137 m the share then took. One step per case keeps a red on its own cause.
 
     /// <summary>
-    /// <c>vr.309-stick-snap</c> (design 7.3): a 1.5 s stick walk with three 30 degree snaps, stop, hold 3 s; the head
-    /// held for 0.12 m of debt forward (<see cref="HeadForDebt"/>), a 1 s stick walk forward, stop; the same to the
-    /// right; then facing a wall, a 90 degree snap with the stick held into it for 2 s. <c>vr.309-no-push</c> after
-    /// each stop; I18 (the forward offset within 0.05 m 1 s after the stop, the sideways one unchanged within 0.02 m,
-    /// the view never past the body's travel); I3 3 s after the walk with snaps; <c>vr.309-wall</c>: the view's level
-    /// travel within 0.01 m of the body's. No step warning tick over the step. C25. Each clause starts recentered with
-    /// home re-read where the head is: the stick share walks the body under the head, so moving the head back to the
-    /// old home left 0.118 m of debt that the next 0.12 m pushed past Start, and the wall clause began with 0.137 m the
-    /// share then took.
+    /// <c>vr.309-stick-snap</c> (design 7.3): a 1.5 s stick walk with three 30 degree snaps, stop, hold 3 s
+    /// (<c>vr.309-no-push</c>; I3 at 3 s; C25 2 s after the stop). No step warning tick over the step.
     /// </summary>
     IEnumerator StickSnapStep()
     {
@@ -637,28 +633,10 @@ internal sealed partial class SelfTestRunner
         if (c == null)
             yield break;
         var rig = VRRig.Instance;
-        var home = CaseHome(rig);
-        var level = LevelNow();
-        var forward = level * Vector3.forward;
-        var right = level * Vector3.right;
-        var hands = HandsNow();
-        ScriptHead(home, level);
+        ScriptHead(CaseHome(rig), LevelNow());
         var fails = new List<string>();
         var notes = new List<string>();
         bool hand = !VRInput.LeftHanded;
-        // The body under the head where it is now: the clause's walk moved it there, so that is the next home.
-        IEnumerator ReHome()
-        {
-            yield return RecenterHead(rig);
-            home = CaseHome(rig);
-            level = LevelNow();
-            forward = level * Vector3.forward;
-            right = level * Vector3.right;
-            hands = HandsNow();
-            ScriptHead(home, level);
-        }
-
-        // A stick walk with three 30 degree snaps.
         Script(hand).Stick = new Vector2(0f, 1f);
         float t0 = Now;
         int snaps = 0;
@@ -689,66 +667,102 @@ internal sealed partial class SelfTestRunner
             still
         );
         StanceJudges.I3(c, "3 s after the stick walk with snaps", false, fails, notes);
-        yield return ReHome();
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
 
-        // The head held for 0.12 m of debt forward, then right, through a 1 s stick walk forward.
-        foreach (string side in new[] { "forward", "right" })
+    /// <summary>
+    /// <c>vr.309b-stick-forward</c> and <c>vr.309c-stick-right</c> (design 7.3): the head held for 0.12 m of debt
+    /// (<see cref="HeadForDebt"/>) forward or right, a 1 s stick walk forward, stop. I18: forward, the offset within
+    /// 0.05 m 1 s after the stop (<see cref="JudgeStickReturn"/>); right, the offset changed at most 0.02 m; both, the
+    /// view never past the body's travel. <c>vr.309-no-push</c> for 3 s after the stop. No step warning tick.
+    /// </summary>
+    IEnumerator StickHeldStep(bool right)
+    {
+        Character c = null;
+        yield return StanceSetup(x => c = x);
+        if (c == null)
+            yield break;
+        var rig = VRRig.Instance;
+        var home = CaseHome(rig);
+        var level = LevelNow();
+        var hands = HandsNow();
+        ScriptHead(home, level);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        bool hand = !VRInput.LeftHanded;
+        string side = right ? "right" : "forward";
+        var held = level * (right ? Vector3.right : Vector3.forward) * HeadForDebt(0.12f);
+        yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
+        yield return Wait(1f);
+        var w = StanceSampler.Open();
+        var debt0 = RigDriver.StanceDebt;
+        var root0 = StanceSampler.Root;
+        Script(hand).Stick = new Vector2(0f, 1f);
+        yield return Wait(1f);
+        Script(hand).Stick = Vector2.zero;
+        var after = StanceSampler.Open();
+        yield return Wait(1f);
+        StanceSampler.Close(w);
+        if (!right)
+            JudgeStickReturn(
+                debt0,
+                RigDriver.StanceDebt,
+                StanceSampler.Root - root0,
+                w,
+                fails,
+                notes
+            );
+        else
         {
-            var held = (side == "forward" ? forward : right) * HeadForDebt(0.12f);
-            yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
-            yield return Wait(1f);
-            var w = StanceSampler.Open();
-            var debt0 = RigDriver.StanceDebt;
-            var root0 = StanceSampler.Root;
-            Script(hand).Stick = new Vector2(0f, 1f);
-            yield return Wait(1f);
-            Script(hand).Stick = Vector2.zero;
-            var after = StanceSampler.Open();
-            yield return Wait(1f);
-            StanceSampler.Close(w);
-            if (side == "forward")
-                JudgeStickReturn(
-                    debt0,
-                    RigDriver.StanceDebt,
-                    StanceSampler.Root - root0,
-                    w,
-                    fails,
-                    notes
-                );
-            else
-            {
-                var d = RigDriver.StanceDebt - debt0;
-                StanceJudges.Judge(
-                    "I18",
-                    LevelOf(d) <= 0.02f
-                        && !(w.LeadMost > 0.002f)
-                        && w.ViewTravel <= w.RootTravel + 0.01f,
-                    F(
-                        $"head held for 0.12 m of debt right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body's travel by at most {w.LeadMost:0.0000} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
-                    ),
-                    "0.02 m, 0.002 m lead",
-                    fails,
-                    notes,
-                    w
-                );
-            }
-            yield return Wait(2f);
-            StanceSampler.Close(after);
+            var d = RigDriver.StanceDebt - debt0;
             StanceJudges.Judge(
-                "vr.309-no-push",
-                after.Pushes == 0,
+                "I18",
+                LevelOf(d) <= 0.02f
+                    && !(w.LeadMost > 0.002f)
+                    && w.ViewTravel <= w.RootTravel + 0.01f,
                 F(
-                    $"after the walk with the head held for 0.12 m of debt {side}: {after.Pushes} pushes in 3 s"
+                    $"head held for 0.12 m of debt right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body's travel by at most {w.LeadMost:0.0000} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
                 ),
-                "0 pushes",
+                "0.02 m, 0.002 m lead",
                 fails,
                 notes,
-                after
+                w
             );
-            yield return ReHome();
         }
+        yield return Wait(2f);
+        StanceSampler.Close(after);
+        StanceJudges.Judge(
+            "vr.309-no-push",
+            after.Pushes == 0,
+            F(
+                $"after the walk with the head held for 0.12 m of debt {side}: {after.Pushes} pushes in 3 s"
+            ),
+            "0 pushes",
+            fails,
+            notes,
+            after
+        );
+        ReleaseHead();
+        Conclude(fails, notes);
+    }
 
-        // Facing a wall 0.3 m ahead of the torso's front: a 90 degree snap with the stick held into it.
+    /// <summary>
+    /// <c>vr.309d-stick-wall</c> (design 7.3): a Map-layer wall 0.3 m ahead of the torso's front, the stick held into
+    /// it, a 90 degree snap, and the stick still into the wall for 1.7 s (<c>vr.309-wall</c>: the view's level travel
+    /// within 0.01 m of the body's). No step warning tick.
+    /// </summary>
+    IEnumerator StickWallStep()
+    {
+        Character c = null;
+        yield return StanceSetup(x => c = x);
+        if (c == null)
+            yield break;
+        var rig = VRRig.Instance;
+        ScriptHead(CaseHome(rig), LevelNow());
+        var fails = new List<string>();
+        var notes = new List<string>();
+        bool hand = !VRInput.LeftHanded;
         var ahead = Flat(rig.Head.forward);
         var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
         wall.name = "PeakXR_TestWallAhead";
@@ -894,11 +908,11 @@ internal sealed partial class SelfTestRunner
         float off = Vector3.Distance(d1, expected);
         StanceJudges.Judge(
             "I15",
-            far.RootMost <= 0.9f,
+            far.RootMost <= StanceJudges.I15HalfTurn,
             F(
                 $"the 180 with the head {before:0.00} m off: the drawn root moved {far.RootMost:0.000} m"
             ),
-            "0.9 m",
+            F($"{StanceJudges.I15HalfTurn:0.000} m"),
             fails,
             notes,
             far
@@ -1079,7 +1093,9 @@ internal sealed partial class SelfTestRunner
     /// pieces carry the hand), the hand-bone distance and the
     /// scripted swings (where the weld lets it lag by design: run 2026-11-14-rig-u17 read 0.187 m over the whole turn)
     /// are notes; with no gap seen, the hand bone is judged as before. <c>vr.311</c>: the item still held and no weld
-    /// release logged. C26 after the 90.
+    /// release logged. C26 after the 90. Each snap logs a <c>vr.311 trace</c> line: the drawn root at the last piece and at
+    /// the window's end, the turn's shift and the item's gap after the last piece, which split the root's move between
+    /// the turn and the item's settle (run 2026-11-15-body-full snap 90: I15 0.048 m with the item 0.108 m off).
     /// </summary>
     IEnumerator ItemSnapStep()
     {
@@ -1119,6 +1135,11 @@ internal sealed partial class SelfTestRunner
             }
         )
         {
+            // The trace splits the root's move between the turn (the root at the last piece, the turn's shift) and the
+            // item's settle after it (the gap's decay).
+            var trace = new SnapWatch();
+            StartCoroutine(WatchSnap(c, item, HoldingHand(c), null, null, trace));
+            var shift0 = AvatarPatches.Pivot.TurnShift;
             var w = StanceSampler.Open();
             watch.Snapping = true;
             rig.RotateYaw(degrees);
@@ -1128,6 +1149,16 @@ internal sealed partial class SelfTestRunner
             watch.Snapping = false;
             yield return Wait(Mathf.Max(0f, 1f - (Now - t0)));
             StanceSampler.Close(w);
+            float rootEnd = FlatDistance(StanceSampler.Root, trace.Root0);
+            float shift = (AvatarPatches.Pivot.TurnShift - shift0).Length();
+            trace.Judging = false;
+            yield return WaitFor(() => !float.IsNaN(trace.GapAt05), 1f);
+            trace.On = false;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.311 trace {name}: {w.Pieces} pieces ({w.PieceTravel:0.000} m), drawn root {trace.RootLanded:0.000} m at the last piece and {rootEnd:0.000} m at the window end ({w.RootOffPieces:0.000} m off the pieces), turn shift {shift:0.000} m, item gap {trace.GapAt0:0.000} / {trace.GapAt025:0.000} / {trace.GapAt05:0.000} m at 0 / 0.25 / 0.5 s after the last piece"
+                )
+            );
             SnapTravel(name, w, false, fails, notes);
             StanceJudges.I17(name, w, fails, notes);
             StanceJudges.I5(name, w, fails, notes);
@@ -1398,31 +1429,45 @@ internal sealed partial class SelfTestRunner
             over
         );
 
-        // Back to 0.05 m.
+        // Back to 0.05 m, timed from the walk's own off point (ToStep, which falls steadily here; WarnToStep can rise
+        // past it while the head moves and fall back): it runs about 5 % past the head (HeadForDebt) and is read a frame later (run 2026-11-15-body-full: 0.15 s at 18 fps).
         var drop = StanceSampler.Open();
+        var stance = StanceSampler.Walk;
         float under08 = float.NaN;
+        float offAt = float.NaN;
         t0 = Now;
-        while (Now - t0 < 0.6f)
+        while (Now - t0 < 1.6f)
         {
             float d = Mathf.Lerp(0.14f, 0.05f, Mathf.SmoothStep(0f, 1f, (Now - t0) / 0.6f));
             if (float.IsNaN(under08) && d < 0.08f)
                 under08 = StanceSampler.Clock;
+            if (
+                float.IsNaN(offAt)
+                && stance != null
+                && stance.ToStep >= StepWarn.Stretch + StepWarn.OffMargin
+            )
+                offAt = StanceSampler.Clock;
             Hold(d);
             yield return null;
         }
-        Hold(0.05f);
-        yield return Wait(1f);
         StanceSampler.Close(drop);
-        float late = drop.LastTickAt - under08;
+        // Without the walk to read, the head's crossing stands in.
+        float from = stance != null ? offAt : under08;
+        float late = drop.LastTickAt - from;
+        float allow = Mathf.Max(0.05f, drop.FrameMost);
+        bool ticked = !float.IsNaN(drop.LastTickAt);
         StanceJudges.Judge(
             "I19",
-            !(late > 0.05f),
-            float.IsNaN(drop.LastTickAt)
-                ? $"{run}: back to 0.05 m, no tick"
+            !ticked || !float.IsNaN(from) && late <= allow,
+            !ticked ? $"{run}: back to 0.05 m, no tick"
+                : float.IsNaN(from)
+                    ? F(
+                        $"{run}: back to 0.05 m, ticks but the walk never reached its off point ({StepWarn.Stretch + StepWarn.OffMargin:0.00} m to the step; {(stance != null ? stance.ToStep : float.NaN):0.000} m at the end)"
+                    )
                 : F(
-                    $"{run}: back to 0.05 m, the last tick {late:0.00} s after the head dropped under 0.08 m"
+                    $"{run}: back to 0.05 m, the last tick {late:0.00} s after the walk's off point ({drop.LastTickAt - under08:0.00} s after the head dropped under 0.08 m, the walk {offAt - under08:0.00} s after the head), longest frame {drop.FrameMost * 1000f:0} ms{(stance == null ? ", timed from the head: no walk to read" : "")}"
                 ),
-            "0.05 s",
+            F($"0.05 s or the longest frame ({allow:0.00} s)"),
             fails,
             notes,
             drop

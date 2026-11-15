@@ -327,13 +327,18 @@ namespace PeakXR.Core
         /// <param name="sinceWalk">Seconds since PeakXR last moved the feet.</param>
         /// <param name="goalRise">The goal's vertical speed (m/s), averaged over about a second so a stride bob stays out.</param>
         /// <param name="maxLag">The follow's lag clamp (m); 0 leaves the slow floor at <see cref="FollowVerticalRate"/>.</param>
+        /// <param name="lastLagY">Last frame's vertical lag (m); NaN when unknown. Past <see cref="SlopeLagShare"/> of
+        /// the clamp the rate ramps up linearly to <paramref name="rate"/> at the clamp, so a ledge step-down cannot drag
+        /// the view by the clamp: at 0.5/s one took the lag to -0.1199 m of 0.12 m (run 2026-11-15-body-full vr.307
+        /// f45897).</param>
         public static float ViewVerticalRate(
             float rate,
             bool grounded,
             bool feetMoving,
             float sinceWalk = float.PositiveInfinity,
             float goalRise = 0f,
-            float maxLag = 0f
+            float maxLag = 0f,
+            float lastLagY = float.NaN
         )
         {
             if (!grounded)
@@ -346,7 +351,7 @@ namespace PeakXR.Core
                 FollowVerticalRate,
                 maxLag > 0f ? MathF.Abs(goalRise) / (SlopeLagShare * maxLag) : 0f
             );
-            return feetMoving
+            float computed = feetMoving
                 ? MathF.Min(rate, floor)
                 : MathF.Min(
                     rate,
@@ -354,6 +359,17 @@ namespace PeakXR.Core
                         + (GroundedVerticalRate - floor)
                             * MathF.Min(sinceWalk / WalkEaseSeconds, 1f)
                 );
+            // A ramp, not a switch: the rate reads last frame's lag, and a switch at half the clamp pulsed the view.
+            float k =
+                maxLag > 0f && float.IsFinite(lastLagY)
+                    ? Math.Clamp(
+                        (MathF.Abs(lastLagY) - SlopeLagShare * maxLag)
+                            / ((1f - SlopeLagShare) * maxLag),
+                        0f,
+                        1f
+                    )
+                    : 0f;
+            return computed + (rate - computed) * k;
         }
 
         // Follow's own rule: 0 holds an axis (a still vertical); negative snaps like ExpSmooth.

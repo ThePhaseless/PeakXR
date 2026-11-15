@@ -155,6 +155,22 @@ internal static class StanceSampler
     static string settleWhy;
     static float settleCrouch;
 
+    // This frame's judged values for the open windows' noise floor, NaN on a frame that does not judge them: the I1
+    // level view step, the I1-height gap (Held.y - LagOut.y), the rate clause's excess and I3's drawn eyes. Tick
+    // clears them once the windows have read them.
+    static float frameStep = float.NaN;
+    static float frameGap = float.NaN;
+    static float frameExcess = float.NaN;
+    static float frameEyes = float.NaN;
+
+    /// <summary>A |goal vertical speed| over this (m/s) restarts the settle clock: the body's eye height itself moves,
+    /// which the rate clause judges (run 2026-11-15-body-full vr.40 f31280, goal -0.943 m/s mid-crouch, settle gap
+    /// 0.036 m).</summary>
+    const float GoalStillSpeed = 0.1f;
+
+    /// <summary>The product's stance walk, for the tick and torso attribution and vr.317's off point.</summary>
+    internal static StanceWalk Walk => LocomotionInput.StanceWalkForTrace;
+
     // The last frame the body climbed or hung (Time.time), for OnlyPeakXR's grounded grace.
     static float climbedAt = float.NegativeInfinity;
 
@@ -642,13 +658,24 @@ internal static class StanceSampler
                 JudgeSwitch(step, origin, head);
         }
         HeightSettle(judged, step, dt);
+        if (judged && open.Count > 0)
+        {
+            float eyes = StanceJudges.EyesOff(c, out float facing);
+            // As I3 reads it: only with the body facing within 6 degrees of the look.
+            if (facing <= 6f)
+                frameEyes = eyes;
+        }
         Ticks(now);
         PushEpisodes(now);
         TrackRest(c, now, head, headRot, own);
         RootRing(now);
         float rootSpeed = RootSpeed(now);
         for (int i = 0; i < open.Count; i++)
+        {
             open[i].Add(now, dt, haveLast, headMove, view - lastView, Root - lastRoot, rootSpeed);
+            open[i].AddFloor(frameStep, frameGap, frameExcess, frameEyes);
+        }
+        frameStep = frameGap = frameExcess = frameEyes = float.NaN;
         lastJudged = judged;
         lastOrigin = origin;
         lastHead = head;
@@ -701,6 +728,7 @@ internal static class StanceSampler
     static void JudgeStep(Character c, Vector3 a, float rootY, RigDriver.ViewStepTrace step)
     {
         float level = Level(a);
+        frameStep = level;
         StepMost = Mathf.Max(StepMost, level);
         StepSum += level;
         int cause = StepCause();
@@ -725,7 +753,7 @@ internal static class StanceSampler
             HeightDiagnostics(c, a.y, rootY);
         }
         // The frame I1 fails on, with what may cause it (the lean extreme lines vr.45 logged before).
-        if (level > 0.002f && stepLines < 10)
+        if (level > StanceJudges.I1FrameStep && stepLines < 10)
         {
             stepLines++;
             Plugin.Log.LogInfo(
@@ -745,7 +773,8 @@ internal static class StanceSampler
         float blend = step.VerticalRate == 0f ? 0f : ExpSmooth.Factor(step.VerticalRate, step.Dt);
         float allowed = blend * Mathf.Abs(step.LagIn.y) + 0.0005f;
         float over = Mathf.Abs(viewY) - allowed;
-        if (over <= 0f)
+        frameExcess = over;
+        if (over <= StanceJudges.I1HeightRateSlack)
             return;
         HeightFast++;
         HeightFastMost = Mathf.Max(HeightFastMost, over);
@@ -760,10 +789,17 @@ internal static class StanceSampler
     }
 
     /// <summary><c>I1-height</c>'s settle clause: 2 s after PeakXR last moved the feet, with the stick idle, out of its
-    /// coast and every frame judged, the view's anchor sits within 0.03 m of the body's eye height (the follow's
-    /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal).</summary>
+    /// coast and every frame judged, the view's anchor sits within <see cref="StanceJudges.I1HeightSettle"/> of the body's eye height (the follow's
+    /// vertical lag plus the view-height hold: <c>Held - LagOut</c> is the anchor less the goal). A goal moving faster
+    /// than <see cref="GoalStillSpeed"/> restarts the 2 s.</summary>
     static void HeightSettle(bool judged, RigDriver.ViewStepTrace step, float dt)
     {
+        float goalSpeed =
+            lastStep.Frame == step.Frame - 1 && step.Dt > 0f
+                ? (step.Goal.y - lastStep.Goal.y) / step.Dt
+                : float.NaN;
+        if (judged && step.Frame == Time.frameCount)
+            frameGap = Mathf.Abs(step.Held.y - step.LagOut.y);
         bool feetMoving =
             RigMath.MovesTheFeet(
                 RigDriver.StanceWalking,
@@ -771,7 +807,8 @@ internal static class StanceSampler
             )
             || !LocomotionInput.StickIdle
             || LocomotionInput.StickCoasting
-            || !judged;
+            || !judged
+            || Mathf.Abs(goalSpeed) > GoalStillSpeed;
         settledFor = feetMoving ? 0f : settledFor + dt;
         if (settledFor < 2f || step.Frame != Time.frameCount)
             return;
@@ -784,10 +821,7 @@ internal static class StanceSampler
             settleLag = step.LagOut.y;
             settleHeld = step.Held.y;
             settleRate = step.VerticalRate;
-            settleGoalSpeed =
-                lastStep.Frame == step.Frame - 1 && step.Dt > 0f
-                    ? (step.Goal.y - lastStep.Goal.y) / step.Dt
-                    : float.NaN;
+            settleGoalSpeed = goalSpeed;
             settleWhy = RigDriver.ViewHoldWhy ?? "on";
             settleCrouch = VRRig.Instance != null ? VRRig.Instance.CrouchLift : float.NaN;
         }
@@ -1135,6 +1169,22 @@ internal sealed class StanceWindow
 
     internal float Fps => Seconds > 0f ? Frames / Seconds : float.NaN;
 
+    /// <summary>The longest frame in the window (s, unscaled): a judge timed in frames allows one.</summary>
+    internal float FrameMost { get; private set; }
+
+    /// <summary>The noise floor's per-frame maxima over the frames that judge each (NaN while none did): I1's level
+    /// view step, <c>I1-height</c>'s gap (|Held.y - LagOut.y|) on frames with a view step and its rate clause's excess,
+    /// and I3's drawn eyes off the view; <see cref="FloorFrames"/> counts the frames I1 judged.</summary>
+    internal float ViewStepMost { get; private set; } = float.NaN;
+
+    internal float HeightGapMost { get; private set; } = float.NaN;
+
+    internal float HeightExcessMost { get; private set; } = float.NaN;
+
+    internal float EyesOffMost { get; private set; } = float.NaN;
+
+    internal int FloorFrames { get; private set; }
+
     /// <summary>The mass centre's (<see cref="RigDriver.ViewRoot"/>) and the feet's largest distance from where they
     /// were, and the highest a foot rose above its stand (each over the ground under itself).</summary>
     internal float RootMost { get; private set; }
@@ -1208,6 +1258,63 @@ internal sealed class StanceWindow
     /// <summary>I11: the most the physical torso sat forward of <see cref="StanceSampler.Baseline"/>; NaN without one.</summary>
     internal float TorsoMost { get; private set; } = float.NaN;
 
+    // Where TorsoMost last rose: the frame and the walk's phase.
+    int torsoFrame = -1;
+    string torsoPhase;
+
+    /// <summary>I11's torso attribution: the frame <see cref="TorsoMost"/> was read on and the walk's phase there
+    /// (a lean bends while idle; a push or settle is the walk's own); empty without one.</summary>
+    internal string TorsoNote =>
+        torsoFrame < 0 ? "" : FormattableString.Invariant($"at f{torsoFrame}, walk {torsoPhase}");
+
+    // What the walk read at the first and last tick.
+    TickAt firstTick;
+    TickAt lastTick;
+
+    struct TickAt
+    {
+        public string Phase;
+        public float ToStep;
+        public float WarnToStep;
+        public float Held;
+        public float Debt;
+    }
+
+    /// <summary>The walk at the first and last tick: its phase, how far it was from its step
+    /// (<see cref="StanceWalk.ToStep"/>) and from the step the warning reads (<see cref="StanceWalk.WarnToStep"/>), how
+    /// long the debt had held and the level debt; empty without a tick.</summary>
+    internal string TickNote =>
+        float.IsNaN(FirstTickAt)
+            ? ""
+            : "first tick " + Describe(firstTick) + ", last " + Describe(lastTick);
+
+    static string Describe(TickAt t) =>
+        FormattableString.Invariant(
+            $"walk {t.Phase}, {t.ToStep:0.000} m to the step ({t.WarnToStep:0.000} m warned), held {t.Held:0.00} s, debt {t.Debt:0.000} m"
+        );
+
+    static TickAt TickNow()
+    {
+        var walk = StanceSampler.Walk;
+        return new TickAt
+        {
+            Phase = Phase(),
+            ToStep = walk != null ? walk.ToStep : float.NaN,
+            WarnToStep = walk != null ? walk.WarnToStep : float.NaN,
+            Held = walk != null ? walk.HeldSeconds : float.NaN,
+            Debt = Level(StanceSampler.Debt),
+        };
+    }
+
+    static string Phase()
+    {
+        var walk = StanceSampler.Walk;
+        return walk == null ? "unknown"
+            : walk.State == StanceWalkPhase.Push ? "Push"
+            : walk.State == StanceWalkPhase.Settle ? "Settle"
+            : "Idle";
+    }
+
     /// <summary>Step warning ticks inside the window, per hand, the strongest, and the first and last (sampler clock).</summary>
     internal int OffTicks { get; private set; }
 
@@ -1249,6 +1356,7 @@ internal sealed class StanceWindow
     {
         Frames++;
         Seconds += dt;
+        FrameMost = Mathf.Max(FrameMost, dt);
         RootMost = Mathf.Max(RootMost, Level(StanceSampler.Root - root0));
         RootOffPiecesMost = Mathf.Max(
             RootOffPiecesMost,
@@ -1274,11 +1382,15 @@ internal sealed class StanceWindow
             DebtOverAt = now;
         if (!float.IsNaN(rootSpeed))
             RootSpeedMost = Mathf.Max(RootSpeedMost, rootSpeed);
-        if (StanceSampler.Baseline is { } baseline)
-            TorsoMost = Mathf.Max(
-                float.IsNaN(TorsoMost) ? float.NegativeInfinity : TorsoMost,
-                StanceSampler.TorsoHip.z - baseline.z
-            );
+        if (
+            StanceSampler.Baseline is { } baseline
+            && (float.IsNaN(TorsoMost) || StanceSampler.TorsoHip.z - baseline.z > TorsoMost)
+        )
+        {
+            TorsoMost = StanceSampler.TorsoHip.z - baseline.z;
+            torsoFrame = Time.frameCount;
+            torsoPhase = Phase();
+        }
         if (!haveLast)
             return;
         float jump = StanceSampler.DebtJump(headMove);
@@ -1308,6 +1420,22 @@ internal sealed class StanceWindow
         }
     }
 
+    /// <summary>One frame's noise-floor values from <see cref="StanceSampler"/>, NaN where that frame judged none.</summary>
+    internal void AddFloor(float viewStep, float heightGap, float heightExcess, float eyesOff)
+    {
+        if (!float.IsNaN(viewStep))
+            FloorFrames++;
+        ViewStepMost = Most(ViewStepMost, viewStep);
+        HeightGapMost = Most(HeightGapMost, heightGap);
+        HeightExcessMost = Most(HeightExcessMost, heightExcess);
+        EyesOffMost = Most(EyesOffMost, eyesOff);
+    }
+
+    static float Most(float most, float v) =>
+        float.IsNaN(v) ? most
+        : float.IsNaN(most) ? v
+        : Mathf.Max(most, v);
+
     static void Record(ref Jump j, float jump, float pending, bool piece)
     {
         if (jump <= j.Most)
@@ -1331,7 +1459,7 @@ internal sealed class StanceWindow
 
     static void LogJump(string kind, Jump j)
     {
-        if (j.Most <= 0.01f || j.Frame < 0)
+        if (j.Most <= StanceJudges.I17TurnJump || j.Frame < 0)
             return;
         Plugin.Log.LogInfo(
             FormattableString.Invariant(
@@ -1347,11 +1475,14 @@ internal sealed class StanceWindow
         else
             OffTicks++;
         TickPeak = Mathf.Max(TickPeak, amplitude);
+        var at = TickNow();
         if (float.IsNaN(FirstTickAt))
         {
             FirstTickAt = now;
             FirstTickAmplitude = amplitude;
+            firstTick = at;
         }
+        lastTick = at;
         if (float.IsNaN(LastTickAt) || now - LastTickAt > TickGap)
             TickRuns++;
         LastTickAt = now;

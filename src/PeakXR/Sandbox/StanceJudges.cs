@@ -102,7 +102,8 @@ internal static class StanceJudges
         "I1@vr.45-lean",
         // M9b: the stick walk's own travel brings the body back under the head (the stick share of the absorb), with no
         // glide and no push after it; the view's height holds while PeakXR moves the feet.
-        "I18@vr.309-stick-snap",
+        "I18@vr.309b-stick-forward",
+        "I18@vr.309c-stick-right",
         "I18@vr.395-walk-forward-stick",
         "vr.309-no-push",
         "vr.309-wall",
@@ -127,9 +128,39 @@ internal static class StanceJudges
         "vr.313-step-response",
         "vr.314-idle",
         "vr.315-primitive",
+        "vr.315-noise-floor",
         "vr.315-slope-manual",
         "vr.315-equip-manual",
     };
+
+    // The limits the noise floor covers (vr.315-noise-floor measures each with the head still, with its fps). Each
+    // starts at the design's literal and is raised only to 1.5 x the largest floor a measuring run reads, never lowered.
+
+    /// <summary>I15: the drawn root's travel past the pivot's applied pieces after a snap (m). Design I15's literal; a
+    /// still head's root drift is its floor (<see cref="StanceWindow.RootOffPieces"/>).</summary>
+    internal const float I15OffPieces = 0.01f;
+
+    /// <summary>I15: the drawn root's travel through a 180 degree snap (m), the design's literal.</summary>
+    internal const float I15HalfTurn = 0.9f;
+
+    /// <summary>I17: the debt's largest jump in one turning frame beyond the head's own motion (m). Design I17's
+    /// literal; a still head's per-frame debt change is its floor.</summary>
+    internal const float I17TurnJump = 0.01f;
+
+    /// <summary>I1: the view's largest level artificial step in one judged frame (m). Design I1's literal; per frame,
+    /// so its floor is read at the window's fps.</summary>
+    internal const float I1FrameStep = 0.002f;
+
+    /// <summary><c>I1-height</c>'s settle clause: the view off the body's eye height 2 s after the feet stop (m), the
+    /// design's literal.</summary>
+    internal const float I1HeightSettle = 0.03f;
+
+    /// <summary><c>I1-height</c>'s rate clause counts frames whose vertical step passes the follow's rate by more
+    /// than this (m): none, past the 0.5 mm rounding <c>StanceSampler</c> already allows.</summary>
+    internal const float I1HeightRateSlack = 0f;
+
+    /// <summary>I11: the physical torso forward of its baseline through a walk (m), the design's literal.</summary>
+    internal const float I11Torso = 0.05f;
 
     /// <summary>The M0 probes: sampled like stance steps, but no bare key covers them.</summary>
     static readonly string[] Probes =
@@ -161,6 +192,9 @@ internal static class StanceJudges
         "vr.307-ledge-lean",
         "vr.308-recenter-turned",
         "vr.309-stick-snap",
+        "vr.309b-stick-forward",
+        "vr.309c-stick-right",
+        "vr.309d-stick-wall",
         "vr.310-roomscale-off",
         "vr.311-item-snap",
         "vr.312-glance-from-rest",
@@ -203,7 +237,12 @@ internal static class StanceJudges
         },
         ["I16"] = new[] { "vr.45b-head-turn", "vr.273-look-down-step-back", "vr.302-glance-still" },
         ["I17"] = new[] { "vr.45b-head-turn", "vr.300-snap-turn-step", "vr.311-item-snap" },
-        ["I18"] = new[] { "vr.309-stick-snap", "vr.395-walk-forward-stick" },
+        ["I18"] = new[]
+        {
+            "vr.309b-stick-forward",
+            "vr.309c-stick-right",
+            "vr.395-walk-forward-stick",
+        },
         ["I19"] = new[]
         {
             "vr.317-step-warning",
@@ -214,6 +253,9 @@ internal static class StanceJudges
             "vr.301-room-step",
             "vr.302-glance-still",
             "vr.309-stick-snap",
+            "vr.309b-stick-forward",
+            "vr.309c-stick-right",
+            "vr.309d-stick-wall",
             "vr.310-roomscale-off",
             "vr.312-glance-from-rest",
             "vr.395-walk-forward-stick",
@@ -221,8 +263,8 @@ internal static class StanceJudges
     };
 
     /// <summary>Steps whose design row says "no step warning tick" for the whole step outside its parts; the
-    /// whole-step I19 then also wants no tick at all. vr.300, vr.309 and vr.395 hold 0.12 m inside the stretch on
-    /// purpose; the whole-step I19 judges the off hand and the peak. vr.312's (b) leans past the band and must tick
+    /// whole-step I19 then also wants no tick at all. vr.300, vr.309b, vr.309c and vr.395 hold 0.12 m inside the
+    /// stretch on purpose; the whole-step I19 judges the off hand and the peak. vr.312's (b) leans past the band and must tick
     /// before its push (I19), so its glances are judged in their own windows (design-final.md:628).</summary>
     static readonly HashSet<string> NoTickSteps = new(StringComparer.Ordinal)
     {
@@ -413,14 +455,16 @@ internal static class StanceJudges
                     "I1",
                     // A root switch's 0.01 m is under a third of the smallest one run 2026-11-14-rig-u17 logged
                     // (0.033 m shifted), so a switch that leaks its jump fails.
-                    StanceSampler.StepMost <= 0.002f
+                    StanceSampler.StepMost <= I1FrameStep
                         && StanceSampler.StepSum <= 0.02f
                         && StanceSampler.SwitchMost <= 0.01f
                         && (!needSwitch || StanceSampler.SwitchFrames > 0),
                     F(
                         $"{StanceSampler.StepMost:0.0000} m in a frame, {StanceSampler.StepSum:0.000} m summed over {StanceSampler.JudgedFrames} frames, {StanceSampler.SwitchFrames} root switches judged, worst {StanceSampler.SwitchMost:0.000} m"
                     ),
-                    "0.002 m a frame, 0.02 m summed, a root switch 0.01 m (lag, hold past the body's frame travel, origin)",
+                    F(
+                        $"{I1FrameStep:0.0000} m a frame, 0.02 m summed, a root switch 0.01 m (lag, hold past the body's frame travel, origin)"
+                    ),
                     fails,
                     notes
                 );
@@ -436,12 +480,12 @@ internal static class StanceJudges
                     StanceSampler.HeightFast == 0
                         && (
                             StanceSampler.HeightSettleFrames == 0
-                            || StanceSampler.HeightSettleMost <= 0.03f
+                            || StanceSampler.HeightSettleMost <= I1HeightSettle
                         ),
                     F(
                         $"the view's vertical step past its rate on {StanceSampler.HeightFast} frames (worst {StanceSampler.HeightFastMost:0.0000} m over); 2 s after the feet: {StanceSampler.HeightSettleMost:0.000} m off the body's eye height over {StanceSampler.HeightSettleFrames} frames{(StanceSampler.HeightSettleFrame >= 0 ? F($" (worst f{StanceSampler.HeightSettleFrame})") : "")}; running range {StanceSampler.HeightRange:0.000} m (note)"
                     ),
-                    "the follow's rate, 0.03 m",
+                    F($"the follow's rate, {I1HeightSettle:0.000} m"),
                     fails,
                     notes
                 );
@@ -859,12 +903,12 @@ internal static class StanceJudges
         );
 
     /// <summary>I17 over <paramref name="w"/>: on frames where the turn machinery acts
-    /// (<see cref="StanceWindow.DebtJumpTurn"/>), the debt jumped at most 0.01 m beyond the head's own room motion.
+    /// (<see cref="StanceWindow.DebtJumpTurn"/>), the debt jumped at most <see cref="I17TurnJump"/> beyond the head's own room motion.
     /// Design I17's subject is the pivot's continuity through every snap and smooth turn; a jump on a frame with no
     /// turn is own creep (OwnMotion, design.md avatar.local) and only a note (user decision, plan Q2).</summary>
     internal static void I17(string at, StanceWindow w, List<string> fails, List<string> notes)
     {
-        if (w.DebtJumpOther > 0.01f)
+        if (w.DebtJumpOther > I17TurnJump)
             notes.Add(
                 F(
                     $"I17 {at}: debt moved {w.DebtJumpOther:0.000} m in a frame with no turn (own creep)"
@@ -872,16 +916,18 @@ internal static class StanceJudges
             );
         Judge(
             "I17",
-            w.DebtJumpTurn <= 0.01f,
+            w.DebtJumpTurn <= I17TurnJump,
             F($"{at}: debt jumped {w.DebtJumpTurn:0.000} m in a turning frame"),
-            "0.01 m",
+            F($"{I17TurnJump:0.000} m"),
             fails,
             notes,
             w
         );
     }
 
-    /// <summary>A "no step warning tick" clause over <paramref name="w"/> (I19's, or the part's inside one).</summary>
+    /// <summary>A "no step warning tick" clause over <paramref name="w"/> (I19's, or the part's inside one), with what
+    /// the walk read at the first and last tick (<see cref="StanceWindow.TickNote"/>): a tick while the head still
+    /// moves reads differently from one after a settle that left debt (vr.301's 0.6 m step, 5 ticks).</summary>
     internal static void NoTick(
         string at,
         StanceWindow w,
@@ -891,7 +937,9 @@ internal static class StanceJudges
         Judge(
             "I19",
             w.Ticks == 0,
-            F($"{at}: {w.Ticks} ticks, peak {w.TickPeak:0.00}, held debt {w.DebtPeak:0.000} m"),
+            F(
+                $"{at}: {w.Ticks} ticks, peak {w.TickPeak:0.00}, held debt {w.DebtPeak:0.000} m{(w.Ticks > 0 ? "; " + w.TickNote : "")}"
+            ),
             "0 ticks",
             fails,
             notes,

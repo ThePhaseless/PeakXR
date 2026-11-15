@@ -121,8 +121,8 @@ public class RoomScaleTests
     }
 
     /// <summary>A stick walk at 1.4 m/s, <paramref name="hz"/> frames a second, along <paramref name="walk"/> into <paramref name="debt"/> (D, world),
-    /// with a wind <paramref name="wind"/> (m/s) on top. Each frame the absorb takes α·T of T, the travel less w·dt;
-    /// the view moves by the rest of the travel and D loses α·T.</summary>
+    /// with a wind <paramref name="wind"/> (m/s) on top. Each frame the absorb takes the share along the walk's heading
+    /// of T, the travel less w·dt; the view moves by the rest of the travel and D loses what was taken.</summary>
     static (Vector2 Debt, Vector2 View, Vector2 Body, Vector2 Wind, bool Against) StickWalk(
         Vector2 debt,
         Vector2 walk,
@@ -141,11 +141,11 @@ public class RoomScaleTests
         {
             var travel = step + wind * dt;
             var own = travel - wind * dt;
-            float alpha = RoomAnchorMath.StickShare(debt, own);
-            Assert.InRange(alpha, 0f, 1f);
-            var viewStep = travel - alpha * own;
+            var taken = RoomAnchorMath.StickShareAlong(debt, own, walk);
+            Assert.InRange(taken.Length(), 0f, own.Length() + 1e-6f);
+            var viewStep = travel - taken;
             against |= Vector2.Dot(viewStep - wind * dt, own) < -1e-6f;
-            debt -= alpha * own;
+            debt -= taken;
             view += viewStep;
             body += travel;
             blown += wind * dt;
@@ -171,13 +171,6 @@ public class RoomScaleTests
         var across = StickWalk(new Vector2(0.3f, 0f), forward, 0.3f, hz);
         TestUtil.Near(0.3f, across.Debt.X);
         TestUtil.Near(across.Body.Y, across.View.Y);
-        // A debt behind the walk: nothing either, the body walks away from the head with the view.
-        Assert.Equal(0f, RoomAnchorMath.StickShare(new Vector2(0f, -0.3f), forward * 0.02f));
-        // A stick into a wall: T is 0, nothing kept out.
-        Assert.Equal(0f, RoomAnchorMath.StickShare(new Vector2(0f, 0.3f), Vector2.Zero));
-        // A debt shorter than this frame's travel: only the debt is taken, never more than T.
-        TestUtil.Near(0.5f, RoomAnchorMath.StickShare(new Vector2(0f, 0.01f), forward * 0.02f));
-        Assert.Equal(1f, RoomAnchorMath.StickShare(new Vector2(0f, 0.3f), forward * 0.02f));
     }
 
     [Theory]
@@ -199,6 +192,71 @@ public class RoomScaleTests
         Assert.True(
             r.View.Y >= r.Wind.Y - 1e-4f,
             $"view {r.View.Y:0.000} m, wind {r.Wind.Y:0.000} m"
+        );
+    }
+
+    static void Near(Vector2 expected, Vector2 actual)
+    {
+        TestUtil.Near(expected.X, actual.X);
+        TestUtil.Near(expected.Y, actual.Y);
+    }
+
+    [Fact]
+    public void StickShareAlong_DebtAcrossASwayingWalk_TakesNothing()
+    {
+        // Run 2026-11-15-body-full vr.309 right: α on each frame's travel took 0.145 m with D across the walk, as every
+        // stride frame swaying toward D absorbed and those swaying away were clamped at 0.
+        var heading = new Vector2(0f, 1f);
+        var debt = new Vector2(0.3f, 0f);
+        float taken = 0f;
+        for (int i = 0; i < 40; i++)
+        {
+            var t = YawMath.Rotate(heading, 30f * MathF.Sin(i * 0.5f)) * 0.02f;
+            var own = RoomAnchorMath.StickShareAlong(debt, t, heading);
+            debt -= own;
+            taken += own.Length();
+        }
+        Assert.True(taken < 0.002f, $"took {taken:0.000} m");
+    }
+
+    [Fact]
+    public void StickShareAlong_DebtAlongTheHeading_TakesTheSmallerAlongPart()
+    {
+        var heading = new Vector2(0f, 2f);
+        var u = new Vector2(0f, 1f);
+        // Travel swaying 20 deg off the heading: only its along part counts, never more than T.
+        var t = YawMath.Rotate(u, 20f) * 0.02f;
+        var all = RoomAnchorMath.StickShareAlong(new Vector2(0f, 0.3f), t, heading);
+        Near(Vector2.Dot(t, u) * u, all);
+        Assert.True(all.Length() <= t.Length());
+        // A debt shorter than the travel's along part: only the debt.
+        Near(0.005f * u, RoomAnchorMath.StickShareAlong(new Vector2(0.1f, 0.005f), t, heading));
+        // Nothing once D·û ≤ 0.
+        Assert.Equal(
+            Vector2.Zero,
+            RoomAnchorMath.StickShareAlong(new Vector2(0.3f, 0f), t, heading)
+        );
+        Assert.Equal(
+            Vector2.Zero,
+            RoomAnchorMath.StickShareAlong(new Vector2(0f, -0.3f), t, heading)
+        );
+    }
+
+    [Fact]
+    public void StickShareAlong_NoHeadingOrTravelAgainstIt_TakesNothing()
+    {
+        var debt = new Vector2(0f, 0.3f);
+        var t = new Vector2(0f, 0.02f);
+        Assert.Equal(Vector2.Zero, RoomAnchorMath.StickShareAlong(debt, t, Vector2.Zero));
+        Assert.Equal(Vector2.Zero, RoomAnchorMath.StickShareAlong(debt, t, new Vector2(0f, 1e-8f)));
+        Assert.Equal(
+            Vector2.Zero,
+            RoomAnchorMath.StickShareAlong(debt, t, new Vector2(float.NaN, 1f))
+        );
+        Assert.Equal(Vector2.Zero, RoomAnchorMath.StickShareAlong(debt, -t, new Vector2(0f, 1f)));
+        Assert.Equal(
+            Vector2.Zero,
+            RoomAnchorMath.StickShareAlong(debt, new Vector2(0.02f, 0f), new Vector2(0f, 1f))
         );
     }
 }
