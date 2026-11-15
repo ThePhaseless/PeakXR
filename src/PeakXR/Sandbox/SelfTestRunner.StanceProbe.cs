@@ -320,7 +320,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Each idle index (<c>SetCharacterIdle_RPC</c>, CharacterCustomization.cs:705, so a peer sees it too) and then
-    /// the item idle with an apple held (<c>holdingItemIdleIndex</c> 2, CharacterAnimations.cs:29, :255), each read
+    /// an apple held on the character's own idle (the game plays <c>holdingItemIdleIndex</c>, 2 at CharacterAnimations.cs:29,
+    /// :255, and in VR <see cref="AvatarPoseDriver"/> holds it on the own idle), the held read compared against the own
+    /// idle's eyes (the upright idle's when the own is out of range) with the game's item idle 2 beside it, each read
     /// on a still stand with the lean off (<see cref="ReadIdle"/>): the drawn eyes and the head joint against the mass
     /// centre, a witness pair and one log line each, under <c>vr.314-idle</c>. With the lean on, the drawn eyes sit on
     /// the calibrated spot and the eye model (<see cref="RigDriver.EyeModel"/>) stops learning, so every idle read the
@@ -382,6 +384,10 @@ internal sealed partial class SelfTestRunner
             yield return Witness(F($"vr314-idle-{i}"));
         }
 
+        // The own idle under the item, so the read is what the product plays with an item (AvatarPoseDriver.HoldOwnIdle).
+        bool wasInRange = was >= 0 && was < count;
+        int baseIdle = wasInRange ? was : upright;
+        SetIdle(c, baseIdle);
         EmptyHotbar(c);
         var apple = FindItem(SandboxActions.Items, AppleFragment);
         yield return peerShot ? GiveOnline(apple) : GiveAndHold(apple);
@@ -391,7 +397,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return ReadIdle(c, "item idle", read);
-        float apart = Vector2.Distance(read.Eyes, eyes[upright]);
+        int itemIdleIndex = c.refs.animations.holdingItemIdleIndex;
+        float apart = Vector2.Distance(read.Eyes, eyes[baseIdle]);
         yield return Witness("vr314-item-idle");
         if (peerShot)
             yield return PeerShot("C35-item-idle");
@@ -448,9 +455,14 @@ internal sealed partial class SelfTestRunner
         ItemSwitch(c, "drop", drop, fails, notes);
         SetIdle(c, was);
 
+        string baseName = wasInRange ? "own" : F($"upright (own idle {was} out of range)");
         string summary = F(
-            $"upright idle {upright} eyes ({eyes[upright].x:0.000},{eyes[upright].y:0.000}); item idle 2 eyes off by {apart:0.000} m"
+            $"item held: eyes {apart:0.000} m off the {baseName} idle {baseIdle} (item idle index {itemIdleIndex})"
         );
+        if (count > 2)
+            summary += F(
+                $"; the game's item idle 2 sits {Vector2.Distance(eyes[2], eyes[baseIdle]):0.000} m off it"
+            );
         Plugin.Log.LogInfo("[selftest] vr.314 summary: " + summary);
         StanceJudges.Judge(
             "vr.314-idle",
@@ -733,6 +745,10 @@ internal sealed partial class SelfTestRunner
             var watch = new SnapWatch();
             StartCoroutine(WatchSnap(c, item, hand, footL, footR, watch));
             var w = StanceSampler.Open();
+            // The level and item snap 90 trace every physics step for its second: the bend against the lean offset
+            // and the feet through the pieces (round 6, the sent head without P and the 0.122 m foot lift).
+            if (degrees == 90f && !slope && equip == null)
+                RigDriver.TraceEveryStepUntil = Time.unscaledTime + 1f;
             rig.RotateYaw(degrees);
             bool equipped = false;
             float t0 = Now;

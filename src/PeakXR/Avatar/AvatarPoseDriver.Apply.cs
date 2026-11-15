@@ -474,6 +474,7 @@ public partial class AvatarPoseDriver
     private void LateUpdate()
     {
         var c = Owner;
+        HoldOwnIdle();
         if (headPairs.Count > 0 && armsPastHeadOn != PeakXR.VR.VRSession.Active)
             SetArmsPastHead(PeakXR.VR.VRSession.Active);
         if (HasFreshPose && c != null)
@@ -768,7 +769,9 @@ public partial class AvatarPoseDriver
     /// <summary>Lean trace, avatar side (local player only): the gate, the eased weight, what the head asks of the
     /// animated eye (forward, right), the bend applied and how far it moved the animated eye and shoulders, and the
     /// physical torso and shoulders against the physical hip. Proves whether the bend is made and whether the
-    /// ragdoll follows it.</summary>
+    /// ragdoll follows it. The tail (physics time, queued pieces, L, the lean offset, the bend P would have asked, the
+    /// held item's gap and the feet's height) shows per step through a snap whether the bend follows the lean offset
+    /// alone, and tells a foot lift from the bend snapping back apart from one from the item's weld.</summary>
     private void TraceLean(Vector3 want, Vector3 forward)
     {
         var c = Owner;
@@ -782,9 +785,23 @@ public partial class AvatarPoseDriver
             shoulderL != null && shoulderR != null
                 ? (shoulderL.Rig.position + shoulderR.Rig.position) * 0.5f - hipPos
                 : torsoPhys;
+        // L: the pivot's applied pieces the drawn body has not shown yet; old-want: what the bend asked while the sent
+        // head carried P (round 6 dropped it). Read here only, so nothing runs unless tracing.
+        var drawnLag = AvatarPatches.BodyFacing.Applied - Rig.RigDriver.PivotDrawn;
+        var leanOffset = Rig.RigDriver.LeanOffset;
+        var oldWant = want + Rig.RigDriver.PivotOwed;
+        var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
+        float footLY =
+            parts != null && parts.TryGetValue(BodypartType.Foot_L, out var footL) && footL != null
+                ? footL.Rig.position.y
+                : float.NaN;
+        float footRY =
+            parts != null && parts.TryGetValue(BodypartType.Foot_R, out var footR) && footR != null
+                ? footR.Rig.position.y
+                : float.NaN;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar.local] lean t{Time.unscaledTime:0.00} gate {LeanGate ?? "open"} weight {leanWeight:0.00} spine {(spine != null ? spine.partType.ToString() : "none")} want f{Vector3.Dot(want, f):0.000} r{Vector3.Dot(want, r):0.000} u{want.y:0.000} bend {LeanDegrees:0.0} eye-shift f{Vector3.Dot(EyeLeanShift, f):0.000} shoulder-shift f{Vector3.Dot(LeanShoulderShift, f):0.000} r{Vector3.Dot(LeanShoulderShift, r):0.000} leg-shift f{Vector3.Dot(LegShiftNow, f):0.000} r{Vector3.Dot(LegShiftNow, r):0.000} hold {(bodyHold.Holding ? "1" : "0 (" + (holdGateWhy ?? bodyHold.Why) + ")")} hold-off {bodyHold.AnchorOffset:0.000} | phys torso-hip f{Vector3.Dot(torsoPhys, f):0.000} shoulders-hip f{Vector3.Dot(shoulderPhys, f):0.000} r{Vector3.Dot(shoulderPhys, r):0.000} hip ({hipPos.x:0.000},{hipPos.y:0.000},{hipPos.z:0.000}) head-height {c.data.currentHeadHeight:0.000} target {c.data.targetHeadHeight:0.000} anim-offset {AnimatedOffset().magnitude:0.000} frame {Time.frameCount} jolt {bodyHold.TakeJolt():0.0} look {peakLookRate:0} spent {bodyHold.Spent:0.00} facing-off {Mathf.DeltaAngle(Rig.RigDriver.BodyHeading(Owner, 0f), Rig.RigDriver.LookHeading(Owner, 0f)):0}"
+                $"[avatar.local] lean t{Time.unscaledTime:0.00} gate {LeanGate ?? "open"} weight {leanWeight:0.00} spine {(spine != null ? spine.partType.ToString() : "none")} want f{Vector3.Dot(want, f):0.000} r{Vector3.Dot(want, r):0.000} u{want.y:0.000} bend {LeanDegrees:0.0} eye-shift f{Vector3.Dot(EyeLeanShift, f):0.000} shoulder-shift f{Vector3.Dot(LeanShoulderShift, f):0.000} r{Vector3.Dot(LeanShoulderShift, r):0.000} leg-shift f{Vector3.Dot(LegShiftNow, f):0.000} r{Vector3.Dot(LegShiftNow, r):0.000} hold {(bodyHold.Holding ? "1" : "0 (" + (holdGateWhy ?? bodyHold.Why) + ")")} hold-off {bodyHold.AnchorOffset:0.000} | phys torso-hip f{Vector3.Dot(torsoPhys, f):0.000} shoulders-hip f{Vector3.Dot(shoulderPhys, f):0.000} r{Vector3.Dot(shoulderPhys, r):0.000} hip ({hipPos.x:0.000},{hipPos.y:0.000},{hipPos.z:0.000}) head-height {c.data.currentHeadHeight:0.000} target {c.data.targetHeadHeight:0.000} anim-offset {AnimatedOffset().magnitude:0.000} frame {Time.frameCount} jolt {bodyHold.TakeJolt():0.0} look {peakLookRate:0} spent {bodyHold.Spent:0.00} facing-off {Mathf.DeltaAngle(Rig.RigDriver.BodyHeading(Owner, 0f), Rig.RigDriver.LookHeading(Owner, 0f)):0} fixed {Time.fixedTime:0.000} pending {AvatarPatches.BodyFacing.Pending.magnitude:0.000} L f{Vector3.Dot(drawnLag, f):0.000} r{Vector3.Dot(drawnLag, r):0.000} lean-offset f{Vector3.Dot(leanOffset, f):0.000} r{Vector3.Dot(leanOffset, r):0.000} old-want f{Vector3.Dot(oldWant, f):0.000} r{Vector3.Dot(oldWant, r):0.000} item-gap {HeldItemGap:0.000} feet-y {footLY:0.000} {footRY:0.000}"
             )
         );
         peakLookRate = 0f;
@@ -1109,10 +1126,13 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>Tracked head minus the avatar's eyes (zero until the eyes are learned): how far the body lags the
-    /// head.</summary>
+    /// head. For the local player the pivot's pieces still to land (<c>RigDriver.PivotOwed</c>) count as lag too, so
+    /// the reach ghost excuses them as it did while the sent head carried them.</summary>
     internal Vector3 BodyToHead() =>
         haveEyeInHead && head != null
-            ? Pose.HeadPosition - head.transform.TransformPoint(eyeInHead)
+            ? Pose.HeadPosition
+                - head.transform.TransformPoint(eyeInHead)
+                + (Owner.IsLocal ? Rig.RigDriver.PivotOwed : Vector3.zero)
             : Vector3.zero;
 
     private void ApplyFingers()

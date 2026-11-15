@@ -2705,6 +2705,261 @@ public class StanceWalkTests
         Hold(w, TurnDebt(w, p, 90f), 1f);
         Assert.True(w.Rested);
     }
+
+    // ---------------------------------------------------------------- the hold's body point (body mode)
+
+    /// <summary>One body-mode update: the hold reads <paramref name="body"/>, never the velocity.</summary>
+    static Vector2 Body(StanceWalk w, Vector2 debt, Vector2 body, Vector2 velocity = default) =>
+        w.Update(debt, velocity, 0f, canWalk: true, Dt, body: body);
+
+    /// <summary>A standing ragdoll's velocity: a 0.1 m/s square wave every 0.1 s on a 0.05 m/s bias, 0.075 m over the
+    /// delay, past HoldBand.</summary>
+    static Vector2 RagdollNoise(int i) => new((i / 9 % 2 == 0 ? 0.1f : -0.1f) + 0.05f, 0f);
+
+    /// <summary>Updates from the hold's anchor to its push at <see cref="Dt"/>.</summary>
+    static int DelayUpdates(StanceWalk w) => (int)MathF.Round(w.Delay / Dt);
+
+    [Fact]
+    public void AStandingRagdoll_VelocityNoise_KeepsTheHold()
+    {
+        // Run 2026-11-15-round5-filtered vr.54 t972.34: "path drift 0.050" with the drawn root under 4 mm and the debt
+        // under 2 mm. The velocity integral drifts on a standing ragdoll; its drawn root does not.
+        var debt = new Vector2(0.2f, 0f);
+        var body = new Vector2(0.3f, -0.1f);
+        var w = new StanceWalk();
+        int delay = DelayUpdates(w);
+        int push = -1;
+        for (int i = 0; i < 400 && push < 0; i++)
+        {
+            if (Body(w, debt, body, RagdollNoise(i)) != Vector2.Zero)
+                push = i;
+        }
+        Assert.InRange(push, delay, delay + 1);
+
+        // The same input on the velocity path restarts and walks late (or never).
+        var v = new StanceWalk();
+        bool restarted = false;
+        float last = 0f;
+        push = -1;
+        for (int i = 0; i < 400 && push < 0; i++)
+        {
+            if (v.Update(debt, RagdollNoise(i), 0f, canWalk: true, Dt) != Vector2.Zero)
+                push = i;
+            restarted |= v.HeldSeconds < last;
+            last = v.HeldSeconds;
+        }
+        Assert.True(restarted);
+        Assert.True(push < 0 || push > delay + 1, $"push at {push}");
+    }
+
+    [Fact]
+    public void AMovingHead_StartsTheDelayAtRest()
+    {
+        // Run 2026-11-15-round5-filtered vr.54 t972.34: 0.022 m of the head's last travel latched, so the delay ran
+        // from before the head came to rest.
+        var w = new StanceWalk();
+        var body = new Vector2(0.3f, -0.1f);
+        var debt = new Vector2(0.1f, 0f);
+        bool moving = false,
+            fast = false;
+        for (int i = 0; i < (int)MathF.Round(0.5f / Dt); i++)
+        {
+            debt.X += 0.3f * Dt;
+            Body(w, debt, body);
+            Assert.Equal(0f, w.HeldSeconds);
+            moving |= w.HeldMoving && debt.Length() > w.Start;
+            fast |= w.DebtSpeed > StanceWalk.WarnMoveSpeed;
+        }
+        Assert.True(moving);
+        Assert.True(fast);
+        int delay = DelayUpdates(w);
+        int push = -1;
+        for (int i = 1; i < 400 && push < 0; i++)
+        {
+            if (Body(w, debt, body) != Vector2.Zero)
+                push = i;
+            if (i * Dt >= 0.3f)
+                Assert.False(w.HeldMoving, $"moving at {i}");
+        }
+        // The debt speed's 0.1 s smoothing lets the hold start a few updates after rest.
+        Assert.InRange(push, delay, delay + (int)MathF.Round(0.2f / Dt));
+    }
+
+    [Fact]
+    public void ACreepingBody_UnderAStillHead_KeepsTheHold()
+    {
+        // 0.08 m of creep: the debt alone moves past HoldBand, the view does not.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.3f, 0f);
+        var body = Vector2.Zero;
+        int push = -1;
+        for (int i = 0; i < 400 && push < 0; i++)
+        {
+            if (i is > 0 and <= 90)
+            {
+                debt.X -= 0.08f / 90f;
+                body.X += 0.08f / 90f;
+            }
+            if (Body(w, debt, body) != Vector2.Zero)
+                push = i;
+        }
+        Assert.InRange(push, DelayUpdates(w), DelayUpdates(w) + 1);
+    }
+
+    [Fact]
+    public void AHeadThatDrifts_RestartsTheHold_AndTracesTheTravelItTested()
+    {
+        // The restart trace printed the travel after the restart zeroed it (always 0.000).
+        var w = new StanceWalk();
+        var debt = new Vector2(0.2f, 0f);
+        var body = Vector2.Zero;
+        Body(w, debt, body);
+        for (int i = 0; i < 18; i++)
+        {
+            body.Y += 0.01f / 18f;
+            Body(w, debt, body);
+        }
+        bool restarted = false;
+        for (int i = 0; i < 90 && !restarted; i++)
+        {
+            debt.Y += 0.06f / 90f;
+            float before = w.HeldSeconds;
+            Body(w, debt, body);
+            if (w.HeldSeconds < before)
+            {
+                restarted = true;
+                TestUtil.Near(0.01f, w.HeldTravel.Length(), 1e-3f);
+                Assert.True(w.HeldDrift.Length() > w.HoldBand, $"{w.HeldDrift.Length():0.000}");
+                Assert.False(w.HeldMoving);
+            }
+        }
+        Assert.True(restarted);
+    }
+
+    [Fact]
+    public void ASnapWhileHeld_InBodyMode_KeepsTheDelay()
+    {
+        // The body crept 0.03 m before the snap: the held spot turns about the body point the update passes.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.25f, 0f);
+        var body = new Vector2(0.3f, -0.1f);
+        float last = 0f;
+        int push = -1;
+        for (int i = 0; i < 400 && push < 0; i++)
+        {
+            if (i is > 0 and <= 27)
+            {
+                debt.X -= 0.03f / 27f;
+                body.X += 0.03f / 27f;
+            }
+            if (i == 60)
+            {
+                w.Turn(30f, body);
+                debt = TurnDebt(w, debt, 30f);
+            }
+            if (Body(w, debt, body) != Vector2.Zero)
+                push = i;
+            Assert.True(w.HeldSeconds >= last, $"restart at {i}");
+            Assert.False(w.HeldMoving, $"moving at {i}");
+            last = w.HeldSeconds;
+        }
+        Assert.InRange(push, DelayUpdates(w), DelayUpdates(w) + 1);
+    }
+
+    [Fact]
+    public void APush_WithAFastDebt_DoesNotReAnchorTheHold()
+    {
+        // The speed rule is the idle head's: a walk's own travel moves the debt fast too.
+        var w = new StanceWalk();
+        var debt = new Vector2(0.2f, 0f);
+        var body = Vector2.Zero;
+        for (int i = 0; i < 400 && w.State != StanceWalkPhase.Push; i++)
+            Body(w, debt, body);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        bool fast = false;
+        for (int i = 0; i < 500 && w.State == StanceWalkPhase.Push; i++)
+        {
+            debt.X -= Dt;
+            body.X += Dt;
+            Body(w, debt, body, new Vector2(1f, 0f));
+            Assert.False(w.HeldMoving, $"moving at {i}");
+            fast |= w.DebtSpeed > StanceWalk.WarnMoveSpeed;
+        }
+        Assert.True(fast);
+    }
+
+    /// <summary>One snap 90 driven as LocomotionInput drives it: <see cref="StanceHoldBody.Next"/>, then Turn on the
+    /// turn update, then Update with the same body. 10 warm-up updates, the turn, 3 landing updates whose fresh root
+    /// takes 0.1 m of pieces a frame before PivotDrawn shows them, and 2 tail updates. <paramref name="paired"/> false
+    /// reads the body as the fresh root less that drawn instead.</summary>
+    static (bool Restarted, bool Moving, float BodyOff) SnapPairing(bool paired)
+    {
+        var w = new StanceWalk();
+        var hold = new StanceHoldBody();
+        var debt = new Vector2(0.2f, 0f);
+        var root = Vector2.Zero;
+        var drawn = Vector2.Zero;
+        Vector2? first = null;
+        bool restarted = false,
+            moving = false;
+        float off = 0f,
+            last = 0f;
+        for (int i = 0; i < 16; i++)
+        {
+            if (i is >= 11 and <= 13)
+            {
+                drawn = root;
+                root.X += 0.1f;
+            }
+            else if (i > 13)
+                drawn = root;
+            var next = hold.Next(root, drawn, Vector2.Zero, Dt);
+            var body = paired ? next : root - drawn;
+            first ??= body;
+            off = MathF.Max(off, Vector2.Distance(body, first.Value));
+            if (i == 10)
+            {
+                w.Turn(90f, body);
+                debt = TurnDebt(w, debt, 90f);
+            }
+            w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt, body: body);
+            restarted |= w.HeldSeconds < last;
+            last = w.HeldSeconds;
+            moving |= w.HeldMoving;
+        }
+        return (restarted, moving, off);
+    }
+
+    [Fact]
+    public void ASnapsPieces_PairedWithTheirDrawn_KeepTheHold()
+    {
+        var (restarted, moving, off) = SnapPairing(paired: true);
+        TestUtil.Near(0f, off, 1e-5f);
+        Assert.False(restarted);
+        Assert.False(moving);
+        // Read a frame ahead of its drawn, the body jumps 0.1 m on the first landing update: why the pairing exists.
+        Assert.True(SnapPairing(paired: false).Restarted);
+    }
+
+    [Fact]
+    public void HoldBody_FollowsASteadyForce_FromTheFirstCall()
+    {
+        // A steady force moves body and view together: no view move, so no hold travel.
+        var hold = new StanceHoldBody();
+        var force = new Vector2(1f, 0f);
+        var root = new Vector2(0.01f, -0.02f);
+        var first = hold.Next(root, Vector2.Zero, force, Dt);
+        TestUtil.Near(0f, Vector2.Distance(root, first), 1e-6f);
+        for (int i = 1; i < 90; i++)
+        {
+            root += force * Dt;
+            TestUtil.Near(
+                0f,
+                Vector2.Distance(first, hold.Next(root, Vector2.Zero, force, Dt)),
+                1e-5f
+            );
+        }
+    }
 }
 
 public class OwnMotionTests

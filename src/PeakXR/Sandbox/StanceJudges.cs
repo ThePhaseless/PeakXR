@@ -162,6 +162,14 @@ internal static class StanceJudges
     /// <summary>I11: the physical torso forward of its baseline through a walk (m), the design's literal.</summary>
     internal const float I11Torso = 0.05f;
 
+    // A fixed limit, outside the noise-floor rule above: raising it is an edit through review with a run as its reason.
+
+    /// <summary>I18 on vr.309c: the most the view's cumulative level displacement led the body's along the stick's
+    /// heading after <see cref="StanceWindow.LeadAxisFrom"/> of walk (m). A displacement over about 2.5 m of walk is
+    /// not a per-frame step (<see cref="I1FrameStep"/>); 0.01 m matches I18's view-past-body slack
+    /// (<c>ViewTravel &lt;= RootTravel + 0.01</c>). The no-debt control walk's floor is recorded, not used.</summary>
+    internal const float I18Lead = 0.01f;
+
     /// <summary>The M0 probes: sampled like stance steps, but no bare key covers them.</summary>
     static readonly string[] Probes =
     {

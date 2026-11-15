@@ -50,9 +50,10 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return HandStep("vr.84-book-of-bones", 30f, BookStep(usedUp: false));
         yield return HandStep("vr.84b-book-used-up", 30f, BookStep(usedUp: true));
-        yield return ItemStep("vr.87-fuse-lit", "Torch", 40f, FuseLitStep);
+        // 55 s: FlameToFuse's stand check can step down up to four times, about 3.1 s per warp (#193).
+        yield return ItemStep("vr.87-fuse-lit", "Torch", 55f, FuseLitStep);
         yield return WarpBack();
-        yield return ItemStep("vr.88-scout-cannon", "Torch", 40f, CannonStep);
+        yield return ItemStep("vr.88-scout-cannon", "Torch", 55f, CannonStep);
         yield return WarpBack();
         yield return HandStep("vr.92-checkpoint", 40f, CheckpointStep());
         yield return HandStep("vr.94-effigy-nobody-down", 20f, EffigyStep());
@@ -734,7 +735,10 @@ internal sealed partial class SelfTestRunner
     /// fuse, on the side away from a cannon's entry (it pulls in and launches whoever is within 1 m of it, dropping
     /// what they hold, ScoutCannon.cs:66-110); the head stoops until it is at most <see cref="StoopReach"/> over the
     /// hand's goal, as a player kneels at a fuse low on its prop (vr45 and vr46: a standing body's ragdoll arm stalled
-    /// the flame 0.96 m short and the hand never moved); then the hand carries the flame onto the fuse's collider
+    /// the flame 0.96 m short and the hand never moved). Before the stoop the stand is checked: run
+    /// 2026-11-15-round5-filtered had the warp leave the body on the prop, the hip 1.1-1.3 m over the ground and the
+    /// fuse about 1 m below the feet (#193), so a stand too high over the fuse or out of stooped reach steps down to
+    /// the fuse's other sides first; then the hand carries the flame onto the fuse's collider
     /// (FireGestures: within 0.12 m of it; vr43 aimed at its transform) until <paramref name="done"/> or
     /// <paramref name="seconds"/>. Fails when the torch is lost or the hand ends past a player's reach.
     /// </summary>
@@ -785,10 +789,67 @@ internal sealed partial class SelfTestRunner
             outSide ? fuseOut
             : entry != null ? at - entry.position
             : default;
+        var fuseCol = fuse.GetComponentInChildren<Collider>();
+        Vector3 Touch() => fuseCol != null ? fuseCol.bounds.center : at;
+        // The side the first warp stands on, read before it moves the body (WarpFacing stands on the player's side).
+        var standSide = side == default ? Flat(c.Center - at) : side;
+        float standDist = 0.8f;
         if (side != default)
             yield return WarpBeside(at, 0.8f, side);
         else
             yield return WarpFacing(at, 0.8f);
+        // A warp that leaves the body up on the fuse's prop stoops at a fuse out of reach (#193): step down beside it.
+        bool High() => Feet(c).y > Touch().y + 0.3f || !InStoopReach(c, Touch());
+        string standNote = "";
+        if (HeldItem() != null && High())
+        {
+            float firstOver = Feet(c).y - Touch().y;
+            var tries = new (Vector3 Dir, float Dist, string Label)[]
+            {
+                (Quaternion.AngleAxis(90f, Vector3.up) * standSide, 0.8f, "+90 degrees"),
+                (Quaternion.AngleAxis(-90f, Vector3.up) * standSide, 0.8f, "-90 degrees"),
+                (-standSide, 0.8f, "the far side"),
+                (standSide, 1.2f, "the first side"),
+            };
+            var tried = new List<string>();
+            bool stood = false;
+            foreach (var (dir, dist, label) in tries)
+            {
+                if (
+                    entry != null
+                    && Vector3.Distance(at + Flat(dir) * dist, entry.position) <= 1.2f
+                )
+                    continue;
+                yield return WarpBeside(at, dist, dir);
+                standSide = dir;
+                standDist = dist;
+                tried.Add(F($"{dist:0.0} m at {label}: feet {Feet(c).y - Touch().y:0.00} m above"));
+                if (HeldItem() == null)
+                {
+                    Fail(
+                        "the lit torch left the hand on a step-down beside the fuse: "
+                            + string.Join(", ", tried)
+                            + "; "
+                            + Whereabouts(given, entry)
+                    );
+                    yield break;
+                }
+                if (!High())
+                {
+                    stood = true;
+                    standNote = F(
+                        $"stood {dist:0.0} m at {label} after {tried.Count} step-down(s); feet {firstOver:0.00} m above the fuse at first ({string.Join(", ", tried)})"
+                    );
+                    break;
+                }
+            }
+            if (!stood)
+                standNote = F(
+                    $"no stand beside the fuse off its prop after {tried.Count} tries; feet {firstOver:0.00} m above it at first ({string.Join(", ", tried)})"
+                );
+        }
+        if (standNote.Length > 0)
+            Note(standNote);
         var torch = HeldItem();
         if (torch == null)
         {
@@ -803,8 +864,6 @@ internal sealed partial class SelfTestRunner
         var flame = FireGestures.FlamePoint(torch);
         if (flame == null)
             flame = torch.transform;
-        var fuseCol = fuse.GetComponentInChildren<Collider>();
-        Vector3 Touch() => fuseCol != null ? fuseCol.bounds.center : at;
         var rig = VRRig.Instance;
         // The torch must ride the hand before the hand can carry it: run 48 carried a controller that ended 1.17 m
         // from the flame, so the flame never reached the fuse. Give the held copy up to 1.5 s to settle in the hand.
@@ -899,7 +958,7 @@ internal sealed partial class SelfTestRunner
         if (!InStoopReach(c, Touch()))
         {
             yield return StandUp(left);
-            yield return WarpBeside(at, 0.8f, side);
+            yield return WarpBeside(at, standDist, standSide);
             if (flame == null || HeldItem() != torch)
             {
                 Fail("the torch left the hand on the step back beside the fuse");
@@ -910,7 +969,7 @@ internal sealed partial class SelfTestRunner
             {
                 Fail(
                     F(
-                        $"the fuse stays past a stooped reach after stepping beside it again: body {FlatDistance(c.Center, Touch()):0.00} m from it, standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground"
+                        $"the fuse stays past a stooped reach after stepping beside it again: body {FlatDistance(c.Center, Touch()):0.00} m from it, standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground; {standNote}"
                     )
                 );
                 yield break;
@@ -979,7 +1038,7 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(fuseCol.ClosestPointOnBounds(flame.position), flame.position)
                 : Vector3.Distance(at, flame.position);
         flameNote = F(
-            $"flame {gap:0.00} m from {(fuseCol != null ? fuseCol.name : fuse.name)} ({Touch().y - Feet(c).y:0.00} m over the feet), hand {Vector3.Distance(rig.Head.position, rig.Hand(left).position):0.00} m from the eye and {Vector3.Distance(rig.Hand(left).position, flame.position):0.00} m from the flame, stooped {headDrop:0.00} m, body {FlatDistance(c.Center, Touch()):0.00} m from the fuse standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground, {CarryNote}; {fuseWay}; {weldTrace}"
+            $"flame {gap:0.00} m from {(fuseCol != null ? fuseCol.name : fuse.name)} ({Touch().y - Feet(c).y:0.00} m over the feet), hand {Vector3.Distance(rig.Head.position, rig.Hand(left).position):0.00} m from the eye and {Vector3.Distance(rig.Hand(left).position, flame.position):0.00} m from the flame, stooped {headDrop:0.00} m, body {FlatDistance(c.Center, Touch()):0.00} m from the fuse standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground, {CarryNote}; {fuseWay}; {weldTrace}; {standNote}"
         );
         if (OverReach(left) is { } far)
             Fail($"{far}: {flameNote}");

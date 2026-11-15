@@ -289,6 +289,38 @@ public enum StanceBlock
 }
 
 /// <summary>
+/// The stance hold's body point, paired with the debt. The debt and the pivot's drawn total are measured in the rig's
+/// LateUpdate on that frame's drawn root, and the walk reads them a frame later, so the root that pairs with them is the
+/// one read on the previous update: this update's already carries this frame's pieces. Pieces move the body under a
+/// still view and a steady force moves body and view together, so neither is the view's move. The first call has no
+/// earlier root and returns its own, with no drift.
+/// </summary>
+public sealed class StanceHoldBody
+{
+    Vector2 _root;
+    Vector2 _drift;
+    bool _have;
+
+    /// <param name="rootNow">The drawn root read this update (level world, m).</param>
+    /// <param name="drawn">The pivot's drawn total, from the last LateUpdate (level world, m).</param>
+    /// <param name="w">The steady force's drift (level world, m/s).</param>
+    /// <returns>The body's place for <see cref="StanceWalk.Update"/>'s <c>body</c>.</returns>
+    public Vector2 Next(Vector2 rootNow, Vector2 drawn, Vector2 w, float dt)
+    {
+        if (!_have)
+        {
+            _root = rootNow;
+            _have = true;
+            return rootNow - drawn;
+        }
+        var body = _root - drawn - _drift;
+        _drift += w * dt;
+        _root = rootNow;
+        return body;
+    }
+}
+
+/// <summary>
 /// Walks the body off a <see cref="BodyStance.Debt"/> (world m) in real steps, the way a player nudges the stick. Inside
 /// the band (<see cref="Start"/>) nothing moves the body. Past it, once the debt has held still for <see cref="Delay"/>
 /// (a glance returns before the body moves) or at once past <see cref="AtOnce"/>, it pushes toward where the body would
@@ -417,6 +449,9 @@ public sealed class StanceWalk
     Vector2 _blockedAt;
     Vector2 _heldAt;
     Vector2 _heldTravel;
+    Vector2 _bodyNow;
+    Vector2 _heldBody;
+    bool _bodyMode;
     float _heldFor;
     Vector2 _heading;
     float _best;
@@ -514,17 +549,27 @@ public sealed class StanceWalk
     /// <summary>Seconds in the current phase.</summary>
     public float PhaseSeconds { get; private set; }
 
-    /// <summary>Seconds the debt has held on the view (traced: a creep that restarts it walks late).</summary>
+    /// <summary>Seconds the debt has held on the view since the head came to rest (traced: a creep that restarts it
+    /// walks late).</summary>
     public float HeldSeconds => _heldFor;
 
     /// <summary>The view's move (m) since the hold began, the debt's change plus the body's travel, as the hold last
     /// tested it against <see cref="HoldBand"/>: for the hold-restart trace (vr.54, run 2026-11-14-rig-last
-    /// t1020.02).</summary>
+    /// t1020.02). With a body point the body's part is that point's change (<see cref="HeldTravel"/>).</summary>
     public Vector2 HeldDrift { get; private set; }
 
-    /// <summary>The body's travel (m) since the hold began, the part of <see cref="HeldDrift"/> the body made, for the
-    /// hold-restart trace.</summary>
-    public Vector2 HeldTravel => _heldTravel;
+    /// <summary>The body's travel (m) since the hold began, the part of <see cref="HeldDrift"/> the body made, as the
+    /// hold last tested it, before a restart zeroes it, for the hold-restart trace. With a body point it is that point's
+    /// change, not the velocity's integral: run 2026-11-15-round5-filtered vr.54 t972.34 restarted on "path drift 0.050"
+    /// with the drawn root under 4 mm and the debt under 2 mm, and 0.022 m of the head's last travel latched.</summary>
+    public Vector2 HeldTravel { get; private set; }
+
+    /// <summary>True on the update the hold re-anchored because the debt moved faster than <see cref="WarnMoveSpeed"/>
+    /// (the head still moving), for the restart trace.</summary>
+    public bool HeldMoving { get; private set; }
+
+    /// <summary>The debt's smoothed speed (m/s), the one the step warning and the hold's speed rule read.</summary>
+    public float DebtSpeed => _debtSpeed;
 
     /// <summary>Debt (m) when the current or last push began.</summary>
     public float PushFrom { get; private set; }
@@ -544,6 +589,8 @@ public sealed class StanceWalk
     /// baseline yet, a slide): the walk waits (<see cref="StanceBlock.Suppressed"/>).</param>
     /// <param name="tracked">The head is tracked: while it is not, and for <see cref="Delay"/> after it returns, the
     /// walk waits, so a head that jumps back is no step (design 2.3.14).</param>
+    /// <param name="body">The body's place for the hold, level and in the debt's frame (m), from
+    /// <see cref="StanceHoldBody.Next"/>. Null integrates <paramref name="velocity"/> and keeps the hold as it was.</param>
     /// <returns>Requested move input in the frame of <paramref name="debt"/>, length 0..1.</returns>
     public Vector2 Update(
         Vector2 debt,
@@ -554,10 +601,16 @@ public sealed class StanceWalk
         Vector2 feet = default,
         float yaw = 0f,
         bool suppressed = false,
-        bool tracked = true
+        bool tracked = true,
+        Vector2? body = null
     )
     {
         float dist = debt.Length();
+        _bodyMode = body.HasValue;
+        // Before the halt below returns: the trace reads it after every update.
+        HeldMoving = false;
+        if (body.HasValue)
+            _bodyNow = body.Value;
         _feet = feet;
         _yaw = yaw;
         RestedThisUpdate = false;
@@ -630,9 +683,15 @@ public sealed class StanceWalk
         // The delay runs from when the debt is owed: time inside the band does not count, or the first few cm past it
         // read as held (run 11, vr.45: a debt walked 0.36 s before the lean's hold began).
         // Held on the view: a creeping body moves the debt with the head still (run 23: runaways walked only at AtOnce).
-        _heldTravel += _step;
+        // The body's travel from its paired point (StanceHoldBody): a standing ragdoll's velocity integral drifts, its
+        // drawn root does not. A head still moving re-anchors, so the delay starts when it comes to rest.
+        // shortcut: a null body keeps the velocity integral and no speed re-anchor for tests that drive only velocity;
+        // drop it in the cleanup pass once they pass a body.
+        _heldTravel = _bodyMode ? _bodyNow - _heldBody : _heldTravel + _step;
         HeldDrift = debt - _heldAt + _heldTravel;
-        if (dist <= Start || HeldDrift.Length() > HoldBand)
+        HeldTravel = _heldTravel;
+        HeldMoving = _bodyMode && State == StanceWalkPhase.Idle && _debtSpeed > WarnMoveSpeed;
+        if (dist <= Start || HeldDrift.Length() > HoldBand || HeldMoving)
             HoldFrom(debt);
         else
             _heldFor += dt;
@@ -760,6 +819,7 @@ public sealed class StanceWalk
     void HoldFrom(Vector2 debt)
     {
         _heldAt = debt;
+        _heldBody = _bodyNow;
         _heldTravel = Vector2.Zero;
         _heldFor = 0f;
     }
@@ -932,16 +992,17 @@ public sealed class StanceWalk
     /// (design 2.3.1, <see cref="BodyStance.TurnRest"/>), so the walk's references (the settle's, the held spot, the
     /// rest) turn the same way and a snap is never a head move (run 2026-11-14-rig-final vr.300: a snap mid-settle read
     /// as "the head moved on"). Each reference is a view spot: its debt from where the body stands now turns, the body's
-    /// travel since stays in the world.
+    /// travel since stays in the world. With a <paramref name="body"/> the held spot turns about the body point the
+    /// coming update will pass.
     /// </summary>
-    public void Turn(float degrees)
+    public void Turn(float degrees, Vector2? body = null)
     {
         if (!(MathF.Abs(degrees) >= 1e-4f))
             return;
         // The travel the next update adds before it compares (the debt is a frame old, so _step counts then).
         var settled = _travel + _step - _settleTravel;
         _settleDebt = TurnLevel(_settleDebt - settled, degrees, Start) + settled;
-        var held = _heldTravel + _step;
+        var held = _bodyMode && body.HasValue ? body.Value - _heldBody : _heldTravel + _step;
         _heldAt = TurnLevel(_heldAt - held, degrees, Start) + held;
         _blockedAt = TurnLevel(_blockedAt, degrees, Start);
         _keptAt = TurnLevel(_keptAt, degrees, Start);

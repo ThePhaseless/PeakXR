@@ -238,6 +238,9 @@ internal static class LocomotionInput
     /// <summary>The one walk that puts the body under the head (<see cref="RigDriver.StanceDebt"/>): turns of every
     /// kind, steps and leans in the room, and the step back while looking down.</summary>
     private static readonly StanceWalk Stance = new();
+
+    /// <summary>The stance hold's body point, paired with the frame-old debt.</summary>
+    private static readonly StanceHoldBody HoldBody = new();
     private static readonly StepWarn Warn = new();
     private static readonly RampTrain WarnRamp = HapticVocabulary.StepWarningRamp();
 
@@ -649,6 +652,16 @@ internal static class LocomotionInput
         bool impulse = Share.ImpulseRule(now) || shoving;
         bool steady = !impulse && Share.Steady(now);
         w = steady ? Share.W : NVector2.Zero;
+        // Pieces move the body under a still view, and a steady force moves body and view together; the debt is a
+        // frame old, so the root that pairs with it is the last update's.
+        var rootNow = RigDriver.ViewRoot(c);
+        var drawn = RigDriver.PivotDrawn;
+        var body = HoldBody.Next(
+            new NVector2(rootNow.x, rootNow.z),
+            new NVector2(drawn.x, drawn.z),
+            w,
+            dt
+        );
         bool slideOrGround =
             data.sinceFallSlide < HoldGate.SlideCooldown
             || data.isGrounded && OnMovingOrSteepGround(c);
@@ -675,7 +688,7 @@ internal static class LocomotionInput
         // Under a steady force its coast and headway read the own share, the speed less w.
         var levelVelocity = bodyVelocity - new Vector3(w.X, 0f, w.Y);
         // Where the feet stand against the body: a push that leaves them behind springs back onto them (#52).
-        var feet = RigDriver.FeetMid(c) - RigDriver.ViewRoot(c);
+        var feet = RigDriver.FeetMid(c) - rootNow;
         var phase = Stance.State;
         float phaseFor = Stance.PhaseSeconds;
         float bodyYaw = RigDriver.BodyHeading(c, rig.Origin.eulerAngles.y);
@@ -689,7 +702,7 @@ internal static class LocomotionInput
             haveDebtYaw && !float.IsNaN(debtYaw) ? Mathf.DeltaAngle(lastDebtYaw, debtYaw) : 0f;
         if (haveDebtYaw && !float.IsNaN(debtYaw))
         {
-            Stance.Turn(debtTurn);
+            Stance.Turn(debtTurn, body);
             // A chord the ledge guard or the sweep refused is no step: the walk rests on it as the lean's rest does,
             // and a settle or push ends on it (run 2026-11-14-rig-last vr.307 t579.31). Before Stance.Update, which
             // reads the walk's flag.
@@ -710,7 +723,8 @@ internal static class LocomotionInput
             new NVector2(feet.x, feet.z),
             bodyYaw,
             suppress,
-            VRInput.HeadTracked
+            VRInput.HeadTracked,
+            body
         );
         if (Stance.HeldSeconds > 0f && lastHeld == 0f)
         {
@@ -740,11 +754,12 @@ internal static class LocomotionInput
                 string path =
                     !canFollow || suppress ? "halt"
                     : rearmed ? "rearm"
+                    : Stance.HeldMoving ? "moving"
                     : drift.Length() > Stance.HoldBand ? "drift"
                     : "inside";
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[player.locomotion] stance hold restarted after {lastHeld:0.00} s: path {path} t{Time.unscaledTime:0.00}; halt follow {canFollow} stick-idle {stickIdle} grounded {data.isGrounded} since-grounded {data.sinceGrounded:0.00} conscious {data.fullyConscious} climbing {data.isClimbingAnything} handle {data.currentClimbHandle != null} mantling {PhysicalInteraction.Mantling} carried {data.carrier != null} warped {warped} anchor {RigDriver.BodyAnchor != null} impulse {impulse} slide-or-ground {slideOrGround} tracked {VRInput.HeadTracked}; drift ({drift.X:0.000},{drift.Y:0.000}) {drift.Length():0.000} band {Stance.HoldBand:0.000} travel {Stance.HeldTravel.Length():0.000} turn {heldTurn:0.0} debt-moved {NVector2.Distance(walkDebt, heldFromDebt):0.000}; rearm {rearmed}; body-v ({level.X:0.000},{level.Y:0.000})"
+                        $"[player.locomotion] stance hold restarted after {lastHeld:0.00} s: path {path} t{Time.unscaledTime:0.00}; halt follow {canFollow} stick-idle {stickIdle} grounded {data.isGrounded} since-grounded {data.sinceGrounded:0.00} conscious {data.fullyConscious} climbing {data.isClimbingAnything} handle {data.currentClimbHandle != null} mantling {PhysicalInteraction.Mantling} carried {data.carrier != null} warped {warped} anchor {RigDriver.BodyAnchor != null} impulse {impulse} slide-or-ground {slideOrGround} tracked {VRInput.HeadTracked}; drift ({drift.X:0.000},{drift.Y:0.000}) {drift.Length():0.000} band {Stance.HoldBand:0.000} debt-speed {Stance.DebtSpeed:0.000} travel {Stance.HeldTravel.Length():0.000} turn {heldTurn:0.0} debt-moved {NVector2.Distance(walkDebt, heldFromDebt):0.000}; rearm {rearmed}; body-v ({level.X:0.000},{level.Y:0.000})"
                     )
                 );
             }

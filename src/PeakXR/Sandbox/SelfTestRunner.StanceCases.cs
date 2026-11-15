@@ -674,8 +674,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// <c>vr.309b-stick-forward</c> and <c>vr.309c-stick-right</c> (design 7.3): the head held for 0.12 m of debt
     /// (<see cref="HeadForDebt"/>) forward or right, a 1 s stick walk forward, stop. I18: forward, the offset within
-    /// 0.05 m 1 s after the stop (<see cref="JudgeStickReturn"/>); right, the offset changed at most 0.02 m; both, the
-    /// view never past the body's travel. <c>vr.309-no-push</c> for 3 s after the stop. No step warning tick.
+    /// 0.05 m 1 s after the stop (<see cref="JudgeStickReturn"/>); right, the offset changed at most 0.02 m and the view
+    /// led the body along the stick (the head's level forward: the self-test pins <c>MoveRelativeTo</c> to Head) by at
+    /// most <see cref="StanceJudges.I18Lead"/> after <see cref="StanceWindow.LeadAxisFrom"/>; both, the view never past
+    /// the body's travel. <c>vr.309-no-push</c> for 3 s after the stop. Right, then a no-debt control walk records the
+    /// lead's floor in a note, not judged. No step warning tick.
     /// </summary>
     IEnumerator StickHeldStep(bool right)
     {
@@ -696,6 +699,8 @@ internal sealed partial class SelfTestRunner
         yield return MoveHead(home, level, hands, Vector3.zero, held, 0.6f);
         yield return Wait(1f);
         var w = StanceSampler.Open();
+        if (right)
+            w.LeadAxis = StickAxis(rig);
         var debt0 = RigDriver.StanceDebt;
         var root0 = StanceSampler.Root;
         Script(hand).Stick = new Vector2(0f, 1f);
@@ -719,12 +724,13 @@ internal sealed partial class SelfTestRunner
             StanceJudges.Judge(
                 "I18",
                 LevelOf(d) <= 0.02f
-                    && !(w.LeadMost > 0.002f)
+                    && w.RootTravel >= StanceWindow.LeadAxisFrom
+                    && !(w.LeadMost > StanceJudges.I18Lead)
                     && w.ViewTravel <= w.RootTravel + 0.01f,
                 F(
-                    $"head held for 0.12 m of debt right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body's travel by at most {w.LeadMost:0.0000} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
+                    $"head held for 0.12 m of debt right: the offset changed {LevelOf(d):0.000} m over the walk; the view travelled {w.ViewTravel:0.000} m on the body's {w.RootTravel:0.000} m; the view led the body along the stick by at most {w.LeadMost:0.0000} m after {StanceWindow.LeadAxisFrom:0.0} m (per frame {w.ViewPastMost:0.0000} m), the stick share took {w.StickAbsorbed:0.000} m"
                 ),
-                "0.02 m, 0.002 m lead",
+                F($"0.02 m, {StanceJudges.I18Lead:0.00} m lead along the stick"),
                 fails,
                 notes,
                 w
@@ -743,14 +749,47 @@ internal sealed partial class SelfTestRunner
             notes,
             after
         );
+        if (right)
+        {
+            // The floor: the same stick walk with no debt, after the no-push window so it does not add travel to it.
+            yield return RecenterHead(rig);
+            home = CaseHome(rig);
+            level = LevelNow();
+            ScriptHead(home, level);
+            yield return Wait(1f);
+            var floorW = StanceSampler.Open();
+            floorW.LeadAxis = StickAxis(rig);
+            Script(hand).Stick = new Vector2(0f, 1f);
+            yield return Wait(1f);
+            Script(hand).Stick = Vector2.zero;
+            yield return Wait(1f);
+            StanceSampler.Close(floorW);
+            notes.Add(
+                F(
+                    $"I18 control: a no-debt stick walk led along the stick by at most {floorW.LeadMost:0.0000} m over {floorW.RootTravel:0.000} m{(floorW.RootTravel < StanceWindow.LeadAxisFrom ? F($", short of the {StanceWindow.LeadAxisFrom:0.0} m the lead is read after, so no lead was read") : "")} (record only; the limit stays {StanceJudges.I18Lead:0.00} m)"
+                )
+            );
+        }
         ReleaseHead();
         Conclude(fails, notes);
+    }
+
+    /// <summary>The stick's forward walk heading, level (x, z): the head's level forward, since the self-test pins
+    /// <c>Locomotion.MoveRelativeTo</c> to Head.</summary>
+    static Vector2 StickAxis(VRRig rig)
+    {
+        var axis = Flat(rig.Head.forward);
+        return new Vector2(axis.x, axis.z).normalized;
     }
 
     /// <summary>
     /// <c>vr.309d-stick-wall</c> (design 7.3): a Map-layer wall 0.3 m ahead of the torso's front, the stick held into
     /// it, a 90 degree snap, and the stick still into the wall for 1.7 s (<c>vr.309-wall</c>: the view's level travel
-    /// within 0.01 m of the body's). No step warning tick.
+    /// within 0.01 m of the body's less the pivot's drawn pieces, under 0.005 m dropped by the ledger, under 0.005 m
+    /// taken by the stick share). By design the snap pivots about the head, so its pieces move the body and not the
+    /// view. A turn whose hands' or item's sweep hits refuses its piece into the rest offset, so nothing is dropped and
+    /// the share has only a real slide to take; the note's travel since the snap tells a slide from a bounce. No step
+    /// warning tick.
     /// </summary>
     IEnumerator StickWallStep()
     {
@@ -784,19 +823,24 @@ internal sealed partial class SelfTestRunner
         Script(hand).Stick = new Vector2(0f, 1f);
         yield return Wait(0.3f);
         rig.RotateYaw(90f);
+        var rootAtSnap = StanceSampler.Root;
+        var drawnAtSnap = StanceSampler.Drawn;
         // The wall is on the left after a right snap.
         Script(hand).Stick = new Vector2(-1f, 0f);
         yield return Wait(1.7f);
         Script(hand).Stick = Vector2.zero;
         StanceSampler.Close(into);
-        float apart = LevelOf(rig.Head.position - view0 - (StanceSampler.Root - body0));
+        var drawn = into.DrawnPieces;
+        float apart = LevelOf(rig.Head.position - view0 - (StanceSampler.Root - body0 - drawn));
+        var since = StanceSampler.Root - rootAtSnap - (StanceSampler.Drawn - drawnAtSnap);
+        float intoWall = Vector3.Dot(since, ahead);
         StanceJudges.Judge(
             "vr.309-wall",
-            apart <= 0.01f,
+            apart <= 0.01f && into.Dropped <= 0.005f && into.StickAbsorbed <= 0.005f,
             F(
-                $"into the wall: the view and the body {apart:0.000} m apart in level travel (body {LevelOf(StanceSampler.Root - body0):0.000} m)"
+                $"into the wall: the view and the body {apart:0.000} m apart in level travel less the drawn pieces (body {LevelOf(StanceSampler.Root - body0):0.000} m, {into.Pieces} pieces drawn {LevelOf(drawn):0.000} m); the ledger dropped {into.Dropped:0.000} m, the stick share took {into.StickAbsorbed:0.000} m; since the snap, less its drawn pieces, the body moved {LevelOf(since):0.000} m, {intoWall:0.000} m toward the wall; {into.TurnRefusals} turn and {into.SweepRefusals} sweep refusals"
             ),
-            "0.01 m",
+            "0.01 m apart less the drawn pieces, under 0.005 m dropped, under 0.005 m stick share",
             fails,
             notes,
             into
@@ -1142,6 +1186,9 @@ internal sealed partial class SelfTestRunner
             var shift0 = AvatarPatches.Pivot.TurnShift;
             var w = StanceSampler.Open();
             watch.Snapping = true;
+            // The snap 90 traces every physics step for 1 s: the lean's want against the pieces still to land.
+            if (degrees >= 90f)
+                RigDriver.TraceEveryStepUntil = Time.unscaledTime + 1f;
             rig.RotateYaw(degrees);
             float t0 = Now;
             float snapAt = Time.time;
@@ -1361,10 +1408,17 @@ internal sealed partial class SelfTestRunner
     /// One vr.317 run: the head eased 0 to 0.14 m forward over 2 s and held 3 s (silent under 0.10 m; past it ticks on
     /// the off hand only, rising); back to 0.05 m (silent within 0.05 s of dropping under 0.08 m); held at about 0.10 m
     /// of debt (<see cref="HeadForDebt"/>) with 0.01 m of noise for 5 s (toggled at most once); eased to 0.25 m and held
-    /// until the push (ticks while held, silent within 0.05 s of the push); a glance from 0.08 m of debt and a 1 s stick
-    /// walk from 0.13 m (no tick). Starts recentered with home where the head is: the last run's stick walk took the
-    /// body under its 0.13 m head, so the old home sat 0.105-0.13 m behind the body and the 0.25 m clause never
-    /// pushed.
+    /// until the push (ticks while held, silent within 0.05 s of the push); the walk home from 0.25 m (off hand only;
+    /// a tick with no push fails unless the walk closed Blocked or Suppressed; silent within 0.05 s or a frame of its
+    /// push); a glance from 0.08 m of debt; the move to the 0.13 m hold (off hand only) and a 1 s stick walk from it (no
+    /// tick). The walk home's no-push clause is the no-false-positive check: <see cref="StanceSettle"/> holds the head
+    /// still and waits while the walk is owed, up to <see cref="StanceWaitMax"/>, so a walk still owed then is a step
+    /// that never came, and a settle timeout fails it (run 2026-11-15-round5-filtered pushed on all three walks home:
+    /// t681.42, t712.31, t745.59). Only a Blocked or Suppressed close, the walk reporting why it cannot step, excuses a
+    /// tick. Both new cycles also need the gate open at the first tick (<c>CanStep</c>), which restates the warning's own
+    /// gate and catches only a gate regression; the 0.13 m hold has no independent check, because the stick cuts it
+    /// short. Starts recentered with home where the head is: the last run's stick walk took the body under its 0.13 m
+    /// head, so the old home sat 0.105-0.13 m behind the body and the 0.25 m clause never pushed.
     /// </summary>
     IEnumerator WarnRun(string run, List<string> fails, List<string> notes)
     {
@@ -1525,8 +1579,35 @@ internal sealed partial class SelfTestRunner
             );
         }
         yield return WaitFor(() => StanceQuiet, StanceWaitMax);
+
+        // The walk home from 0.25 m: its debt ticks, then walks.
+        var home0 = StanceSampler.Open();
         yield return MoveHead(home, level, hands, forward * 0.25f, Vector3.zero, 0.6f);
         yield return StanceSettle();
+        bool blockedAtClose =
+            LocomotionInput.StanceBlocked
+            || StanceSampler.Walk != null && StanceSampler.Walk.Reason == StanceBlock.Suppressed;
+        bool timedOut = stanceTimedOut;
+        StanceSampler.Close(home0);
+        bool pushed = !float.IsNaN(home0.FirstPushAt);
+        // A tick with no push warned for a step that never came; a settle that timed out is that failure.
+        bool falseTick = home0.Ticks > 0 && !pushed && !blockedAtClose;
+        float homeAfter = home0.LastTickAt - home0.FirstPushAt;
+        float homeAllow = Mathf.Max(0.05f, home0.FrameMost);
+        StanceJudges.Judge(
+            "I19",
+            home0.DominantTicks == 0
+                && !falseTick
+                && (home0.Ticks == 0 || home0.FirstTickCanStep)
+                && (!pushed || !(homeAfter > homeAllow)),
+            F(
+                $"{run}: the walk home from 0.25 m, {home0.OffTicks} ticks on {off}, {home0.DominantTicks} on the dominant hand, {home0.Pushes} pushes, the last tick {homeAfter:0.00} s after the first push (allowed {homeAllow:0.00} s), debt at close {LevelOf(StanceSampler.Debt):0.000} m, blocked or suppressed at close {blockedAtClose}, settle timed out {timedOut}{(!pushed && home0.Ticks > 0 && blockedAtClose ? "; ticked with no push; the walk closed blocked or suppressed, the silence not judged" : "")}; {home0.TickNote}"
+            ),
+            "off hand only, no tick without a push unless the walk closed blocked or suppressed, silent 0.05 s or a frame after its push, the gate open at the first tick",
+            fails,
+            notes,
+            home0
+        );
 
         // A glance from 0.08 m of debt.
         var glanceAt = forward * HeadForDebt(0.08f);
@@ -1539,12 +1620,26 @@ internal sealed partial class SelfTestRunner
         StanceJudges.NoTick(run + ": a glance from 0.08 m of debt", glance, fails, notes);
 
         // A 1 s stick walk from 0.13 m of debt. The raw 0.13 m head read 0.158 m, past Start, and the window opened
-        // before the stick registered (run 2026-11-14-rig-last). The warning may tick before the stick, outside the window.
+        // before the stick registered (run 2026-11-14-rig-last). The warning may tick on the move to the hold, before
+        // the stick: that cycle is judged on its own (off hand, the gate open), since the stick cuts the hold short.
+        var pre = StanceSampler.Open();
         yield return MoveHead(home, level, hands, glanceAt, forward * HeadForDebt(0.13f), 0.4f);
         yield return Wait(0.5f);
         bool stickHand = !VRInput.LeftHanded;
         Script(stickHand).Stick = new Vector2(0f, 1f);
         yield return WaitFor(() => !LocomotionInput.StickIdle, 0.5f);
+        StanceSampler.Close(pre);
+        StanceJudges.Judge(
+            "I19",
+            pre.DominantTicks == 0 && (pre.Ticks == 0 || pre.FirstTickCanStep),
+            F(
+                $"{run}: the move to the 0.13 m hold, {pre.OffTicks} ticks on {off}, {pre.DominantTicks} on the dominant hand, debt at close {LevelOf(StanceSampler.Debt):0.000} m; {pre.TickNote}"
+            ),
+            "off hand only, the gate open at the first tick",
+            fails,
+            notes,
+            pre
+        );
         var walk = StanceSampler.Open();
         yield return Wait(1f);
         Script(stickHand).Stick = Vector2.zero;

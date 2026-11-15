@@ -1252,8 +1252,21 @@ internal sealed class StanceWindow
     /// <summary>I18: the most the view's level displacement since the window opened led the root's, along the root's
     /// travel (design I18: never further than the body); NaN until the root has moved 0.05 m. The per-frame
     /// <see cref="ViewPastMost"/> reads the follow's lag catching up as the body slows, which no frame shows as a lead
-    /// (run 2026-11-14-rig-final vr.309 "right" 0.0125 m).</summary>
+    /// (run 2026-11-14-rig-final vr.309 "right" 0.0125 m). With a <see cref="LeadAxis"/>, along that axis from
+    /// <see cref="LeadAxisFrom"/> of root travel instead: on the root's own travel, stride sway read as lead (run
+    /// 2026-11-15-round5-filtered vr.309c, 0.0026 m over 2.48 m).</summary>
     internal float LeadMost { get; private set; } = float.NaN;
+
+    /// <summary>The level axis (x, z, normalized by the caller) <see cref="LeadMost"/> is read along, such as a stick
+    /// walk's heading; zero reads it along the root's own travel.</summary>
+    internal Vector2 LeadAxis { get; set; }
+
+    /// <summary>The root travel (m) before a <see cref="LeadAxis"/> lead is read: the walk's first stride is no lead.</summary>
+    internal const float LeadAxisFrom = 0.3f;
+
+    /// <summary>The pivot's pieces the drawn root has shown since the window opened (<see cref="RigDriver.PivotDrawn"/>):
+    /// they move the body under a still view.</summary>
+    internal Vector3 DrawnPieces => StanceSampler.Drawn - drawn0;
 
     /// <summary>I11: the most the physical torso sat forward of <see cref="StanceSampler.Baseline"/>; NaN without one.</summary>
     internal float TorsoMost { get; private set; } = float.NaN;
@@ -1278,6 +1291,14 @@ internal sealed class StanceWindow
         public float WarnToStep;
         public float Held;
         public float Debt;
+
+        /// <summary>A step can come from here by the warning's own gate: the walk idle, unblocked
+        /// (<c>LocomotionInput.StepWarning</c> suppresses on Blocked or Suppressed, <see cref="StepWarn"/> is quiet while
+        /// walking) and inside <c>Stretch + OffMargin</c> of its step, where the warning stays on. It restates that
+        /// gate, so false means the gate regressed, not that the no-false-positive rule held. <see cref="WarnToStep"/>
+        /// is measured from the rest point while the walk rests, so this is the walk's own test, which the absolute
+        /// debt would misread after a rest.</summary>
+        public bool CanStep;
     }
 
     /// <summary>The walk at the first and last tick: its phase, how far it was from its step
@@ -1290,7 +1311,7 @@ internal sealed class StanceWindow
 
     static string Describe(TickAt t) =>
         FormattableString.Invariant(
-            $"walk {t.Phase}, {t.ToStep:0.000} m to the step ({t.WarnToStep:0.000} m warned), held {t.Held:0.00} s, debt {t.Debt:0.000} m"
+            $"walk {t.Phase}, {t.ToStep:0.000} m to the step ({t.WarnToStep:0.000} m warned), held {t.Held:0.00} s, debt {t.Debt:0.000} m, can step {t.CanStep}"
         );
 
     static TickAt TickNow()
@@ -1303,6 +1324,11 @@ internal sealed class StanceWindow
             WarnToStep = walk != null ? walk.WarnToStep : float.NaN,
             Held = walk != null ? walk.HeldSeconds : float.NaN,
             Debt = Level(StanceSampler.Debt),
+            CanStep =
+                walk != null
+                && walk.State == StanceWalkPhase.Idle
+                && walk.Reason == StanceBlock.None
+                && !(walk.WarnToStep > StepWarn.Stretch + StepWarn.OffMargin),
         };
     }
 
@@ -1325,6 +1351,9 @@ internal sealed class StanceWindow
     internal float TickPeak { get; private set; }
 
     internal float FirstTickAt { get; private set; } = float.NaN;
+
+    /// <summary>The first tick's <see cref="TickAt.CanStep"/>; false without a tick.</summary>
+    internal bool FirstTickCanStep => !float.IsNaN(FirstTickAt) && firstTick.CanStep;
 
     internal float LastTickAt { get; private set; } = float.NaN;
 
@@ -1413,7 +1442,15 @@ internal sealed class StanceWindow
         viewDisp += new Vector2(viewMove.x, viewMove.z);
         rootDisp += new Vector2(rootMove.x, rootMove.z);
         float travelled = rootDisp.magnitude;
-        if (travelled >= 0.05f)
+        if (LeadAxis != Vector2.zero)
+        {
+            if (travelled >= LeadAxisFrom)
+            {
+                float lead = Vector2.Dot(viewDisp - rootDisp, LeadAxis);
+                LeadMost = float.IsNaN(LeadMost) ? lead : Mathf.Max(LeadMost, lead);
+            }
+        }
+        else if (travelled >= 0.05f)
         {
             float lead = Vector2.Dot(viewDisp - rootDisp, rootDisp / travelled);
             LeadMost = float.IsNaN(LeadMost) ? lead : Mathf.Max(LeadMost, lead);

@@ -684,7 +684,11 @@ internal static class AvatarPatches
         /// <summary>One step's piece and the heading's change <paramref name="degrees"/> in one write per body. The
         /// piece goes along the ground's plane while grounded (design 2.3.1) and is refused by the ledge guard or the
         /// sweep, which leaves the turn. The turn rotates every part and the held item rigidly about their level mass
-        /// centre, so the root stays and the legs need not swing onto the turned pose (vr.300, vr.311).</summary>
+        /// centre, so the root stays and the legs need not swing onto the turned pose (vr.300, vr.311). A turn its hands'
+        /// or item's sweep refuses also refuses the step's piece and the queue, which become rest: the piece used to land
+        /// through <c>MoveAllRigsInDirection</c> into the wall, and the ledger then dropped what the body did not show
+        /// (run 2026-11-15-round5-filtered vr.309d: 0.166 m dropped, 0.149 m walked off by the stick share). A queue held
+        /// for a stance push lands no piece, so it is left as it is.</summary>
         /// <param name="turned">The rigid turn wrote the pose on this step, the piece with it.</param>
         /// <returns>Whether anything moved: the piece landed or the body turned.</returns>
         internal static bool Apply(
@@ -739,7 +743,27 @@ internal static class AvatarPatches
             if (!landed)
                 move = Vector3.zero;
             var item = d.currentItem != null ? d.currentItem.rig : null;
-            turned = degrees != 0f && TurnRigid(c, item, move, degrees, n.N(), grounded);
+            bool sweepHit = false;
+            turned =
+                degrees != 0f && TurnRigid(c, item, move, degrees, n.N(), grounded, out sweepHit);
+            if (sweepHit && landed)
+            {
+                var refused0 = Queue.Refused;
+                Queue.Refuse();
+                var refusedNow = Queue.Refused - refused0;
+                PlaceRefused += refusedNow;
+                // TurnRigid already counted this as a turn refusal.
+                LogRefusal(
+                    "piece",
+                    "the turn's hand or item sweep hit something",
+                    refusedNow.Length(),
+                    "m",
+                    ref pieceRefusalsUnlogged,
+                    ref pieceRefusalLoggedAt
+                );
+                landed = false;
+                move = Vector3.zero;
+            }
             if (!turned)
             {
                 if (!landed)
@@ -767,6 +791,8 @@ internal static class AvatarPatches
         /// Bodypart.cs:125-141, :193-211, CharacterMovement.cs:293-324). With <c>MovePosition</c> the follow pulled
         /// every part along the chord a second time (run 2026-11-14-rig-last vr.300: I15 0.015 m at 30 degrees,
         /// 0.03-0.08 m at 90-180, lifts of 0.017-0.119 m).</summary>
+        /// <param name="sweepHit">The hands' or the item's sweep refused the turn, so <see cref="Apply"/> refuses the
+        /// step's piece with it.</param>
         /// <returns>False when nothing turned: no mass, or the hands or the item would sweep into something, which
         /// leaves the game's swing for this step.</returns>
         private static bool TurnRigid(
@@ -775,9 +801,11 @@ internal static class AvatarPatches
             Vector3 move,
             float degrees,
             System.Numerics.Vector3 groundNormal,
-            bool grounded
+            bool grounded,
+            out bool sweepHit
         )
         {
+            sweepHit = false;
             var parts = c.refs.ragdoll.partList;
             var own = Vector3.zero;
             var momentum = Vector3.zero;
@@ -828,6 +856,7 @@ internal static class AvatarPatches
                 || TurnSwept(item, item, centre, move, degrees, groundNormal, grounded)
             )
             {
+                sweepHit = true;
                 StanceCounters.CountTurnRefusal();
                 LogRefusal(
                     "turn",
@@ -868,7 +897,8 @@ internal static class AvatarPatches
         /// <summary>Whether <paramref name="body"/>'s turn chord would put it into something: a sphere cast from its
         /// mass centre along the chord on <c>HelperFunctions.AllPhysicalExceptCharacter</c>, start overlaps and the
         /// held item left out, as <see cref="Swept"/> does for the piece. A teleport into a wall would depenetrate
-        /// through the weld and the arm joints into the body (a jolt that reads as a shove).</summary>
+        /// through the weld and the arm joints into the body (a jolt that reads as a shove). A hit leaves the body
+        /// unturned and refuses the step's piece and the queue into rest (<see cref="Apply"/>).</summary>
         // shortcut: a 0.05 m sphere at the item's mass centre misses a long item's tip; sweep its colliders if a tip shows.
         private static bool TurnSwept(
             Rigidbody body,

@@ -56,6 +56,53 @@ public partial class AvatarPoseDriver : MonoBehaviour
             ByCharacter.Remove(Character);
     }
 
+    /// <summary>The game's <c>holdingItemIdleIndex</c> while <see cref="HoldOwnIdle"/> overrides it, -1 otherwise.</summary>
+    private int itemIdleWas = -1;
+
+    private static bool idleMissingLogged;
+
+    /// <summary>
+    /// Keeps a VR player's character on its own idle while it holds an item. The game plays
+    /// <c>holdingItemIdleIndex</c> (2, decomp CharacterAnimations.cs:29) whenever an item is held (:255). In vr.314
+    /// (run 2026-11-15-round5-filtered) own idle 7 had the eyes 0.257 m forward against 0.168 m with an item, and the
+    /// view stays on the calibrated eyes, so the drawn eyes sat 0.09 m behind it with the head still. The arms are on
+    /// IK, so the item idle adds nothing in VR. A copy with a fresh pose is a VR player (NetPoseSync sends only in
+    /// VR and the stream accepts only <c>VrActive</c> poses), and its sent head sits on its own idle's eyes: on idle 2
+    /// the copy would lean about 0.07 m (mp-check I14 on <c>snap-item</c>). Never for a flat player: a local flat
+    /// session, or a copy whose poses stop, gets the game's value back.
+    /// </summary>
+    private void HoldOwnIdle()
+    {
+        var c = Owner;
+        var anim = c != null ? c.refs.animations : null;
+        if (anim == null)
+            return;
+        bool vr = c.IsLocal ? PeakXR.VR.VRSession.Active : HasFreshPose;
+        var idle = Rig.CameraPatches.AnimIdle;
+        if (idle == null)
+        {
+            if (vr && !idleMissingLogged)
+            {
+                idleMissingLogged = true;
+                Plugin.Log.LogWarning(
+                    "[avatar] item idle hold has no CharacterAnimations._idle (renamed?); a held item plays the game's item idle"
+                );
+            }
+            return;
+        }
+        if (vr)
+        {
+            if (itemIdleWas < 0)
+                itemIdleWas = anim.holdingItemIdleIndex;
+            anim.holdingItemIdleIndex = idle(anim);
+        }
+        else if (itemIdleWas >= 0)
+        {
+            anim.holdingItemIdleIndex = itemIdleWas;
+            itemIdleWas = -1;
+        }
+    }
+
     /// <summary>The physical hip the world-space <see cref="Pose"/> was built against, if its writer gave one.</summary>
     internal Vector3? PoseHip { get; private set; }
 
