@@ -637,7 +637,14 @@ internal static class StanceSampler
         var headMove = Vector3.zero;
         if (haveLast)
         {
-            headMove = origin.MultiplyVector(head - lastHead);
+            // The debt is measured at the neck (RigDriver HeadOffBody), so the neck's room motion is what it may follow;
+            // the eye swings 0.08 m about the neck on a turn, which read as a 0.03-0.06 m "jump" on slow frames (#169).
+            headMove = origin.MultiplyVector(
+                (
+                    HeadNeck.Point(head.N(), headRot.N(), HeadNeck.Offset, 1f)
+                    - HeadNeck.Point(lastHead.N(), lastHeadRot.N(), HeadNeck.Offset, 1f)
+                ).U()
+            );
             if (judged && lastJudged)
                 JudgeStep(
                     c,
