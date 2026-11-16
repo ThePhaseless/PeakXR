@@ -203,7 +203,7 @@ internal sealed partial class SelfTestRunner
     /// stays on its heading, and names when it held in the checkpoint's <c>glances</c> (Unix seconds, from once the pose
     /// buffer has caught up). A modded B logs the bend of A's copy, which faces the look (CharacterSyncer.cs:33-55), and
     /// mp-check judges it there: read on the look, the head asks that copy for 0.27 m. Each whole glance, 0 to 1.05 s,
-    /// is also a peer window (<see cref="PeerOpen"/>, design 7.4): B's copy sampler reads it for <c>vr.306-vanilla</c>,
+    /// is also a peer window (<see cref="PeerOpen"/>): B's copy sampler reads it for <c>vr.306-vanilla</c>,
     /// <c>I8</c> and <c>I14-glance</c>. B shoots the first glance held at 0.8 s (C28). A fails only if its body came
     /// along, which would prove nothing.
     /// </summary>
@@ -275,7 +275,7 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    // ---------------------------------------------------------------- peer windows (design 7.2, 7.4)
+    // ---------------------------------------------------------------- peer windows
 
     /// <summary>How often (s) A traces itself inside a peer window, for mp-check's time-aligned compares.</summary>
     const float PeerTraceInterval = 0.05f;
@@ -441,12 +441,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.316-peer-stance</c> (design 7.4, M0, judged by mp-check only): named peer windows (<see cref="PeerOpen"/>)
+    /// <c>vr.316-peer-stance</c> (#169 M0, judged by mp-check only): named peer windows (<see cref="PeerOpen"/>)
     /// for a 90 degree snap with an item in hand, a glance from a 0.1 m rest, a held 90 degree turn, a 0.12 m held
     /// offset through a 1 s stick walk, 70 degrees at 20 deg/s, four 30 degree snaps, a 0.1 m held lean, a 0.3 m held
     /// lean with its step, a -60 look and back, a 0.6 m room walk, B walking into A for 2 s
     /// (<see cref="MpRequest.WalkInto"/>), B standing on A (<see cref="MpRequest.StandOn"/>), and last the
-    /// <c>push-response</c> window, vr.313's MP half. The item snap goes first: fetching the item walks with the head
+    /// <c>push-response</c> window, the step response's two-client window. The item snap goes first: fetching the item walks with the head
     /// free, and the scripted head is set up once after it. C29-C34. A judges nothing here; a request B refuses only
     /// logs, so every window still reaches mp-check.
     /// </summary>
@@ -653,7 +653,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.316's last window, <c>push-response</c> (vr.313's MP half): with <c>Locomotion.RoomScaleWalking</c> pinned off
+    /// vr.316's last window, <c>push-response</c> (the step response's two-client window): with <c>Locomotion.RoomScaleWalking</c> pinned off
     /// (restored after, also on a failure or timeout) so the stance walk cannot push, four stick pushes through
     /// <see cref="LocomotionInput.TestPush"/>, forward: 0.5 for 0.15 s and 0.3 s, 1.0 for 0.15 s and 0.3 s, each from a
     /// still stand, 3 s apart. The window's <c>pushes</c> names each (Unix start, input, seconds, A's own mass-centre
@@ -706,7 +706,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.314-idle-eyes</c> on an MP run (design 7.3): the single-player probe's <see cref="IdleEyes"/> with B's shot
+    /// <c>vr.314-idle-eyes</c> on an MP run: the single-player probe's <see cref="IdleEyes"/> with B's shot
     /// of the item idle (C35), and A's own idle index after it in the checkpoint (<c>idle</c>), which mp-check compares
     /// with the idle A's copy plays on B (<c>vr.314-peer-idle</c>).
     /// </summary>
@@ -1274,8 +1274,8 @@ internal sealed partial class SelfTestRunner
     /// <c>HostLobby</c>), and the step keeps the join's checkpoint name and fields. The lobby type is set to Friends for
     /// the hosting, so B can join by id (the default InviteOnly is a Private lobby, LobbyTypeSetting.cs:34,
     /// SteamLobbyAPI.cs:78-81), and put back when the step ends. The title's Host button (MainMenuMainPage.cs:47,
-    /// :228) -> StartMultiplayerLobby (:250) -> NetCode.Matchmaking.CreateLobby (:331-334) loads the Airport, and
-    /// NetworkConnector creates the Photon room (NetworkConnector.cs:143-153). Then A writes <c>lobby.json</c> for B
+    /// :231) -> StartMultiplayerLobby (:253) -> NetCode.Matchmaking.CreateLobby (:331-334) loads the Airport, and
+    /// NetworkConnector creates the Photon room (NetworkConnector.cs:146-156). Then A writes <c>lobby.json</c> for B
     /// (a temp file, then a move), checks that it is the master and waits for B in the room. A, as master, later loads
     /// the island itself (<see cref="Board"/>), and spawns its own items (<see cref="MpSpawnItem"/>).
     /// </summary>

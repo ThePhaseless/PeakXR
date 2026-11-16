@@ -138,7 +138,7 @@ public static class BodyLean
     }
 
     /// <summary>
-    /// The step's unbent eye (D§2.6 <c>StepEye</c>), where the sent head starts from: the unbent animated eye
+    /// The step's unbent eye (<c>StepEye</c>), where the sent head starts from: the unbent animated eye
     /// (<paramref name="eyeFromHip"/>, relative to the animated hip, taken on a physics step) carried onto the rendered
     /// frame's physical <paramref name="hip"/>, so a moving body adds nothing, and turned by <paramref name="turned"/>
     /// (degrees), the heading's change since that step: the next step stands the pose on it

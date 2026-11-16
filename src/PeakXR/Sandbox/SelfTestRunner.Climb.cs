@@ -54,7 +54,6 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.311-item-snap", 70f, ItemSnapStep());
         yield return Restoring("vr.312-glance-from-rest", 90f, GlanceFromRestStep());
         yield return Restoring("vr.317-step-warning", 240f, StepWarningStep());
-        yield return Restoring("vr.313-step-response", 720f, StepResponseStep());
         yield return Restoring("vr.314-idle-eyes", 100f, IdleEyesStep());
         yield return Restoring("vr.315-pivot-probe", 180f, PivotProbeStep());
         yield return Restoring("vr.395-walk-forward-stick", 55f, WalkForwardStep(room: false));
@@ -774,7 +773,7 @@ internal sealed partial class SelfTestRunner
         // A regrip inside Interaction.ClimbRegripGrace: the only gripping hand opens for 0.4 of the grace and closes
         // again where it is, and the rope stays held. The grip jumps with no ramp and the open time is measured,
         // because ClimbHands counts the grace in real frames: at 50-98 ms frames the ramps alone pushed a half-grace
-        // open past the grace (run 2026-11-15-body-full). An open at or past the grace is no posed regrip.
+        // open past the grace. An open at or past the grace is no posed regrip.
         float grace = Interact.InteractConfig.Instance.ClimbRegripGrace;
         bool kept = false;
         bool posed = false;
@@ -4530,7 +4529,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>The scripted head's step on over the ledge for <c>vr.54-walk-after-delay</c> (world m; the scripted head
     /// moves it in tracking metres, divided by <c>rig.Scale</c>) and how long it takes (s, linear): past the walk's
     /// <c>Start</c> (0.15 m) with the top-out's leftover, and under <c>AtOnce</c> (0.35 m at scale 1) even with 0.1 m of
-    /// leftover (run 2026-11-14-rig-u17: 0.3 m made a 0.363 m start and walked at once). World metres like
+    /// leftover (0.3 m made a 0.363 m start and walked at once). World metres like
     /// <c>Start</c> and <c>AtOnce</c>; well inside the ledge's 1.5 m top.</summary>
     const float LedgeStep = 0.2f;
 

@@ -21,10 +21,10 @@ using HandPoses = (
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// The new stance cases of the design's 7.3 table (#52, #167, #169): a lean over a ledge, a recenter with the head
+/// The new stance cases (#52, #167, #169): a lean over a ledge, a recenter with the head
 /// turned, a stick walk with snaps, room-scale walking off, snaps with an item, a glance from a rest and the step
 /// warning. Each is a stance step: I1, I2 and I4 run over it through <see cref="StanceJudges"/>, and every clause
-/// reports under its key. In M0 every key records.
+/// reports under its key. In #169 M0 every key records.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -35,7 +35,7 @@ internal sealed partial class SelfTestRunner
     const float EdgeBack = 0.35f;
 
     /// <summary>How far the feet stand short of the edge for vr.307's 0.25 m step part and its C20 repeat (m): the walk
-    /// moves the feet by about the 0.25 m lean (run 2026-11-14-rig-u19: 0.262 m from <see cref="EdgeBack"/> left them
+    /// moves the feet by about the 0.25 m lean (0.262 m from <see cref="EdgeBack"/> left them
     /// 0.088 m short, since they stand 0.28 m behind the eyes), so from 0.15 m they pass the edge by about 0.1 m.</summary>
     const float EdgeStepBack = 0.15f;
 
@@ -213,14 +213,15 @@ internal sealed partial class SelfTestRunner
     GameObject testSlab;
 
     /// <summary>A walkable slope of <paramref name="angle"/> degrees, the same every run: natural ground near the spawn
-    /// has none on some runs (M0's second vr.315 run found no 25-35 degree slope within 30 m). A 3 by 6 m Map-layer slab
-    /// (as vr.146's) rising away along <paramref name="ahead"/> (flat, unit), its low edge 1.5 m ahead of
-    /// <paramref name="feet"/> at their height; <paramref name="slope"/> is its top's middle, where the feet stand.
+    /// has none on some runs (#169 M0's second vr.315 run found no 25-35 degree slope within 30 m). A 3 by 6 m
+    /// Map-layer slab (as vr.146's) rising away along <paramref name="ahead"/> (flat, unit), its low edge 1.5 m
+    /// ahead of <paramref name="feet"/> at their height; <paramref name="slope"/> is its top's middle, where the
+    /// feet stand.
     /// Removed after the step, or by the next call. False when something else lies on that middle.</summary>
     bool TestSlope(Vector3 feet, Vector3 ahead, float angle, out RaycastHit slope)
     {
-        // A slab lives until its step restores, so a second call in the same step (vr.315's manual probe, then its real
-        // one, at the same pose) had its ray hit the first slab (vr.315-slope skipped, run 2026-11-14-rig-u17).
+        // A slab lives until its step restores, so a second call in the same step (vr.315's level stand, then its slope
+        // case) would have its ray hit the first slab.
         if (testSlab != null)
             UnityEngine.Object.DestroyImmediate(testSlab);
         var slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -282,11 +283,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.307-ledge-lean</c> (design 7.3, #167): finds an edge with a drop of 1.5 m or more on 16 headings, else
+    /// <c>vr.307-ledge-lean</c> (#167): finds an edge with a drop of 1.5 m or more on 16 headings, else
     /// stands on the climb test ledge. Before each part the body is put back on the edge's stand and waits for a still
     /// stand there. The head leans out over the edge to about 0.08 m of debt (<see cref="HeadForDebt"/>) for 3 s with
     /// four 45 degree snaps (<c>vr.307-inside-band</c>: no push and the mass centre within 0.05 m of the pivot's
-    /// pieces, the feet's travel a note since the snaps carry the body round the head, design 2.3.1; the lean bends out
+    /// pieces, the feet's travel a note since the snaps carry the body round the head; the lean bends out
     /// at least 3 degrees, grounded, no takeover, no tick; the pivot clause <c>I9a@vr.307-ledge-lean</c>: no pivot
     /// piece lands past the edge, judged until the part's first push); then from <see cref="EdgeStepBack"/> short of
     /// the edge 0.25 m out and held (<c>I9b@vr.307-ledge-lean</c>: a push after the walk's delay, the feet past the
@@ -553,7 +554,7 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.308
 
     /// <summary>
-    /// <c>vr.308-recenter-turned</c> (design 7.3, F1): the scripted head turns on its neck 90, then 180 degrees from the
+    /// <c>vr.308-recenter-turned</c> (#169 F1): the scripted head turns on its neck 90, then 180 degrees from the
     /// play space's forward and the player recenters there. <c>vr.308</c>: the debt within 0.02 m once the blink has
     /// cleared, and no push for 3 s; I3 at rest; I2 over the step. The recenter aims at the look, so the body is free to
     /// finish its turn to the rested head after the blink (up to the head-on-neck angle) while the hold keeps it in
@@ -623,7 +624,7 @@ internal sealed partial class SelfTestRunner
     // began with 0.137 m the share then took. One step per case keeps a red on its own cause.
 
     /// <summary>
-    /// <c>vr.309-stick-snap</c> (design 7.3): a 1.5 s stick walk with three 30 degree snaps, stop, hold 3 s
+    /// <c>vr.309-stick-snap</c>: a 1.5 s stick walk with three 30 degree snaps, stop, hold 3 s
     /// (<c>vr.309-no-push</c>; I3 at 3 s; C25 2 s after the stop). No step warning tick over the step.
     /// </summary>
     IEnumerator StickSnapStep()
@@ -672,7 +673,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.309b-stick-forward</c> and <c>vr.309c-stick-right</c> (design 7.3): the head held for 0.12 m of debt
+    /// <c>vr.309b-stick-forward</c> and <c>vr.309c-stick-right</c>: the head held for 0.12 m of debt
     /// (<see cref="HeadForDebt"/>) forward or right, a 1 s stick walk forward, stop. I18: forward, the offset within
     /// 0.05 m 1 s after the stop (<see cref="JudgeStickReturn"/>); right, the offset changed at most 0.02 m and the view
     /// led the body along the stick (the head's level forward: the self-test pins <c>MoveRelativeTo</c> to Head) by at
@@ -795,16 +796,16 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.309d-stick-wall</c> (design 7.3): a Map-layer wall 0.3 m ahead of the torso's front, the stick held into
+    /// <c>vr.309d-stick-wall</c>: a Map-layer wall 0.3 m ahead of the torso's front, the stick held into
     /// it, a 90 degree snap, and the stick still into the wall for 1.7 s. <c>vr.309-wall</c>: the ledger drops at most
     /// 0.005 m; the drawn pieces go at most 0.005 m into the wall (a direction, since a piece along the wall is allowed);
     /// the view's level travel is within 0.01 m of the body's less the drawn pieces and the stick share's travel; and
     /// the share takes at most the debt it closed (the per-frame peak less the end) + 0.01 m. By design the snap
     /// pivots about the head, so its pieces move the body and not the view. A turn whose hands' or item's sweep hits
-    /// refuses its piece into the rest offset, and the stick share then brings the body back under the head (design
-    /// <c>avatar.local</c>), so a share on that debt is the product's rule, not a fault (round 6: 0.140 m on a refused
-    /// chord). A scalar share well above the share vector's length would be the body bouncing on the wall; the note
-    /// records both, and the travel since the snap tells a slide from a bounce. No step warning tick.
+    /// refuses its piece into the rest offset, and the stick share then brings the body back under the head
+    /// (<c>avatar.local</c>), so a share on that debt is the product's rule, not a fault (a share of 0.140 m on a
+    /// refused chord). A scalar share well above the share vector's length would be the body bouncing on the wall;
+    /// the note records both, and the travel since the snap tells a slide from a bounce. No step warning tick.
     /// </summary>
     IEnumerator StickWallStep()
     {
@@ -893,15 +894,15 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.310
 
     /// <summary>
-    /// <c>vr.310-roomscale-off</c> (design 7.3, #52): <c>Locomotion.RoomScaleWalking</c> off, restored after. A 45
+    /// <c>vr.310-roomscale-off</c> (#52): <c>Locomotion.RoomScaleWalking</c> off, restored after. A 45
     /// degree snap held 4 s (<c>vr.310-snaps</c>: no push); a 0.25 m lean held 4 s (<c>vr.310-lean</c>: target bend at
     /// least 5 degrees, no push; no tick; C27); the head 0.8 m away through a 180 degree snap (I15: the root moves at
     /// most 0.9 m; <c>vr.310-far-180</c>: the debt D after it within 0.05 m of <c>BodyPivot.RigShift</c>'s
-    /// R(180)·Dk + (D - Dk), Dk = D clamped to <c>Start</c>, D§2.3.1, so the band turns and the excess stays); the head
+    /// R(180)·Dk + (D - Dk), Dk = D clamped to <c>Start</c>, so the band turns and the excess stays); the head
     /// 1.25 m away along D (<c>vr.310-far-fade</c>: one recenter fade; I2 over the step). Along D, because after the 180
-    /// the play space's forward points back at the body (run 2026-11-14-rig-u17: D fell from 0.621 to 0.255 m). 1.25 m,
+    /// the play space's forward points back at the body (D fell from 0.621 to 0.255 m). 1.25 m,
     /// not 1.1: the body carries up to 0.15 m of the offset, so at 1.1 m D0 peaked at 0.947 m, under
-    /// <c>RecenterDistance</c> (1 m, RoomScale.cs:33), and no fade was owed (run 2026-11-14).
+    /// <c>RecenterDistance</c> (1 m, RoomScale.cs:33), and no fade was owed.
     /// </summary>
     IEnumerator RoomScaleOffStep()
     {
@@ -1085,7 +1086,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>How long after a snap's last pivot piece the held item's gap is left out (s): <c>VRRig.RotateYaw</c>
     /// turns the origin about the eye, so the controller-held target jumps by the snap's chord, and the welded item comes
-    /// back through the hand, which the pieces move with the body for their whole span (run 2026-11-14-rig-final vr.315:
+    /// back through the hand, which the pieces move with the body for their whole span (vr.315:
     /// 11-12 pieces, 0.22-0.24 s for a 180); 0.25 s is four of <c>ItemFollow.Tau</c>'s 0.06 s.</summary>
     const float SnapItemGrace = 0.25f;
 
@@ -1167,23 +1168,24 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.311-item-snap</c> (design 7.3): an apple in hand (sandbox give), four 30 degree snaps, a 90 and a held 90
+    /// <c>vr.311-item-snap</c>: an apple in hand (sandbox give), four 30 degree snaps, a 90 and a held 90
     /// degree head turn. Per snap I15 (the drawn root's travel, no slide), I17 and I5; I5 through the held turn; I15 on
     /// the item: within 0.02 m of its controller-held pose (<c>HeldItemGap</c>, where a one-hand VR item sits; the
     /// hand bone moves off it when the body moves under still controllers) through the snaps from
     /// <see cref="SnapItemGrace"/> after each one's last pivot piece (<see cref="PiecesLanded"/>) and the 4 s hold once
     /// the item has settled after the outward swing; the snaps until then (the target jumps by the snap's chord and the
     /// pieces carry the hand), the hand-bone distance and the
-    /// scripted swings (where the weld lets it lag by design: run 2026-11-14-rig-u17 read 0.187 m over the whole turn)
+    /// scripted swings (where the weld lets it lag by design: 0.187 m over the whole turn)
     /// are notes; with no gap seen, the hand bone is judged as before. <c>vr.311</c>: the item still held and no weld
     /// release logged. C26 after the 90. Each snap logs a <c>vr.311 trace</c> line: the drawn root at the last piece and at
     /// the window's end, the turn's shift and the item's gap after the last piece, which split the root's move between
-    /// the turn and the item's settle (run 2026-11-15-body-full snap 90: I15 0.048 m with the item 0.108 m off).
+    /// the turn and the item's settle (snap 90: I15 0.048 m with the item 0.108 m off).
     /// </summary>
     IEnumerator ItemSnapStep()
     {
         var notes = new List<string>();
-        // Before the setup: its turn and baseline then stand on the level stand (r7 snapped on a 14.2 degree face).
+        // Before the setup: its turn and baseline then stand on the level stand (a 14.2 degree face read slope
+        // effects).
         var c0 = Character.localCharacter;
         var rig0 = VRRig.Instance;
         if (c0 != null && rig0 != null)
@@ -1314,7 +1316,7 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.312
 
     /// <summary>
-    /// <c>vr.312-glance-from-rest</c> (design 7.3): (a) the head forward to about 0.08 m of debt
+    /// <c>vr.312-glance-from-rest</c>: (a) the head forward to about 0.08 m of debt
     /// (<see cref="HeadForDebt"/>) and held, a 70 degree glance out and back 0.5 s in, hold 3 s: no push and the mass
     /// centre within 0.02 m, then I3 at rest; (b) the head 0.25 m forward and held until its walk rests, the same glance
     /// within 0.3 s of the rest, hold 3 s: no second push, then I3. Both under <c>vr.312</c>; no step warning tick in
@@ -1407,7 +1409,7 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.317
 
     /// <summary>
-    /// <c>vr.317-step-warning</c> (design 7.3): the step warning, read from <c>CueCapture</c> through I19, three times:
+    /// <c>vr.317-step-warning</c>: the step warning, read from <c>CueCapture</c> through I19, three times:
     /// as set, with <c>Interaction.Haptics</c> off, and with <c>Input.DominantHand</c> flipped (restored after). Until
     /// the warning exists every tick clause records zero ticks. Runs 2 and 3 warp back to the first run's feet: each
     /// run's stick walk carries the body about 2.5 m forward, and three of them put the last run on rough ground (the
@@ -1459,8 +1461,8 @@ internal sealed partial class SelfTestRunner
     /// push); a glance from 0.08 m of debt; the move to the 0.13 m hold (off hand only) and a 1 s stick walk from it (no
     /// tick). The walk home's no-push clause is the no-false-positive check: <see cref="StanceSettle"/> holds the head
     /// still and waits while the walk is owed, up to <see cref="StanceWaitMax"/>, so a walk still owed then is a step
-    /// that never came, and a settle timeout fails it (run 2026-11-15-round5-filtered pushed on all three walks home:
-    /// t681.42, t712.31, t745.59). Only a Blocked or Suppressed close, the walk reporting why it cannot step, excuses a
+    /// that never came, and a settle timeout fails it (a run pushed on all three walks home).
+    /// Only a Blocked or Suppressed close, the walk reporting why it cannot step, excuses a
     /// tick. Both new cycles also need the gate open at the first tick (<c>CanStep</c>), which restates the warning's own
     /// gate and catches only a gate regression; the 0.13 m hold has no independent check, because the stick cuts it
     /// short. Starts recentered with home where the head is: the last run's stick walk took the body under its 0.13 m
@@ -1530,7 +1532,8 @@ internal sealed partial class SelfTestRunner
         );
 
         // Back to 0.05 m, timed from the walk's own off point (ToStep, which falls steadily here; WarnToStep can rise
-        // past it while the head moves and fall back): it runs about 5 % past the head (HeadForDebt) and is read a frame later (run 2026-11-15-body-full: 0.15 s at 18 fps).
+        // past it while the head moves and fall back): it runs about 5 % past the head (HeadForDebt) and is read a
+        // frame later (0.15 s at 18 fps).
         var drop = StanceSampler.Open();
         var stance = StanceSampler.Walk;
         float under08 = float.NaN;
@@ -1666,7 +1669,7 @@ internal sealed partial class SelfTestRunner
         StanceJudges.NoTick(run + ": a glance from 0.08 m of debt", glance, fails, notes);
 
         // A 1 s stick walk from 0.13 m of debt. The raw 0.13 m head read 0.158 m, past Start, and the window opened
-        // before the stick registered (run 2026-11-14-rig-last). The warning may tick on the move to the hold, before
+        // before the stick registered. The warning may tick on the move to the hold, before
         // the stick: that cycle is judged on its own (off hand, the gate open), since the stick cuts the hold short.
         var pre = StanceSampler.Open();
         yield return MoveHead(home, level, hands, glanceAt, forward * HeadForDebt(0.13f), 0.4f);

@@ -38,7 +38,7 @@ public class ViewVerticalTests
         float hz
     )
     {
-        // D§2.2: PeakXR moves the feet under a still head while the stance walk walks or a pivot piece landed in the
+        // PeakXR moves the feet under a still head while the stance walk walks or a pivot piece landed in the
         // last 0.1 s; the view's height holds at 0.5/s then, and eases back to 5/s over 1 s after.
         Assert.True(RigMath.MovesTheFeet(true, float.PositiveInfinity));
         Assert.True(RigMath.MovesTheFeet(false, 0.05f));

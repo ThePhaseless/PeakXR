@@ -270,8 +270,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The near pack's distance from the view, where the step placed it, and from the body's head, where the
-    /// pick measures its reach (PackStash.cs:314): inside the band the body stands up to 0.15 m off the view (run
-    /// 2026-11-14-rig-final vr.430: OutOfReach on the near pack).</summary>
+    /// pick measures its reach (PackStash.cs:314): inside the band the body stands up to 0.15 m off the view
+    /// (vr.430: OutOfReach on the near pack).</summary>
     string NearPackReach()
     {
         var c = Character.localCharacter;

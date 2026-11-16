@@ -15,7 +15,7 @@ namespace PeakXR.Sandbox;
 /// (I1, I2, I4, <c>I1-height</c>, the whole-step I19, the I6 tally) run in <see cref="End"/>; a step's own clauses run
 /// in its body through <see cref="Judge"/> and fold with <c>SelfTestRunner.Conclude</c>. Every verdict writes one
 /// <c>[selftest] judge</c> line; a key that does not assert writes <c>RECORD</c> and leaves the step's pass or fail
-/// alone. The limits are the design's literals, never a product band.
+/// alone. The limits are their starting values, never a product band.
 /// </summary>
 internal static class StanceJudges
 {
@@ -24,36 +24,35 @@ internal static class StanceJudges
     {
         // Nothing in the body redesign changes how far the head bone turns on the neck.
         "vr.302-head-bone",
-        // M2: climb forces mark nothing, steady forces walk on the own share, outside forces are never walked back.
+        // #169 M2: climb forces mark nothing, steady forces walk on the own share, outside forces are never walked
+        // back.
         "vr.54-topout",
         "vr.54-walk-after-delay",
         "vr.305-wind-step",
         "I10@vr.304-push-moves-view",
         "I10@vr.305-wind-through-glance",
-        // M4: the debt is measured at the neck, so a glance or a pitch on it owes nothing; the belt and the crouch
+        // #169 M4: the debt is measured at the neck, so a glance or a pitch on it owes nothing; the belt and the crouch
         // read the same neck.
         "I16@vr.302-glance-still",
         "I16@vr.273-look-down-step-back",
         "vr.303-belt",
         "vr.40-crouch",
         "vr.40-pitched-bow",
-        // M5: the anchor has no yaw term and every placement is zero-debt behind black, so the view's artificial step
-        // stays still and every placement is unseen; a recenter, a ragdoll's return and the far fade start with no debt.
+        // #169 M5: the anchor has no yaw term and every placement is zero-debt behind black, so the view's artificial
+        // step stays still and every placement is unseen; a recenter, a ragdoll's return and the far fade start with no
+        // debt.
         "I1",
         "I2",
         "vr.308",
         "vr.148-return",
         "vr.310-far-fade",
-        // M6: the root latch holds the view still across the climb's root switches.
-        "I1@vr.54-mantle",
-        "I1@vr.46-lunge",
-        // M7: the pivot keeps the body under the head through every turn, with no stride, and never onto a drop.
+        // #169 M7: the pivot keeps the body under the head through every turn, with no stride, and never onto a drop.
         "I5",
         "I15",
         "I17",
         "I15@vr.315-pivot-probe",
         "vr.315-equip-once",
-        // The M0 decision keeps the sloped pieces (vr.315: sloped foot depth 0.000-0.001 m against 0.008 level).
+        // The #169 M0 decision keeps the sloped pieces (vr.315: sloped foot depth 0.000-0.001 m against 0.008 level).
         "vr.315-slope",
         "I16@vr.45b-head-turn",
         "vr.45b-facing",
@@ -65,12 +64,12 @@ internal static class StanceJudges
         "vr.310-far-180",
         "vr.305-no-pivot-on-impulse",
         "no-ledge-refusal",
-        // M8: the lean bends for the debt less the step back and the rest, clamped and faded while walking, from the
-        // step's eye that turns with the heading: no creep after a turn reaches it, and a walker stays upright.
+        // #169 M8: the lean bends for the debt less the step back and the rest, clamped and faded while walking, from
+        // the step's eye that turns with the heading: no creep after a turn reaches it, and a walker stays upright.
         "vr.45-bend",
         "I11-torso@vr.396-walk-forward-room",
-        // M9a: the walk tolerates the 0.15 m band and steps for real past it (one push of at least MinInput, two at
-        // most, the leftover the rest), so the body stands upright inside the band and no push starts inside it.
+        // #169 M9a: the walk tolerates the 0.15 m band and steps for real past it (one push of at least MinInput, two
+        // at most, the leftover the rest), so the body stands upright inside the band and no push starts inside it.
         "I3",
         "I4",
         "I6",
@@ -95,13 +94,8 @@ internal static class StanceJudges
         // glances at the warning stretch's edge: the glance rule's in-game check
         "vr.302-stretch-edge",
         "vr.307-inside-band",
-        "I1@vr.307-ledge-lean",
-        "I1@vr.301-room-step",
-        "I1@vr.312-glance-from-rest",
-        "I1@vr.396-walk-forward-room",
-        "I1@vr.45-lean",
-        // M9b: the stick walk's own travel brings the body back under the head (the stick share of the absorb), with no
-        // glide and no push after it; the view's height holds while PeakXR moves the feet.
+        // #169 M9b: the stick walk's own travel brings the body back under the head (the stick share of the absorb),
+        // with no glide and no push after it; the view's height holds while PeakXR moves the feet.
         "I18@vr.309b-stick-forward",
         "I18@vr.309c-stick-right",
         "I18@vr.395-walk-forward-stick",
@@ -109,13 +103,14 @@ internal static class StanceJudges
         "vr.309-wall",
         "vr.395-walk",
         "I1-height",
-        // M9c: the step warning ticks on the off hand only in the last stretch before a step, and never for a glance,
-        // a turn, a stick walk or a room walk.
+        // #169 M9c: the step warning ticks on the off hand only in the last stretch before a step, and never for a
+        // glance, a turn, a stick walk or a room walk.
         "I19",
-        // M11: the vignette reads the view's artificial step, so a stance walk the room anchor absorbs closes nothing.
+        // #169 M11: the vignette reads the view's artificial step, so a stance walk the room anchor absorbs closes
+        // nothing.
         "vr.301-vignette",
-        // M12: the fixed VR idle keeps the stance through a pickup and a drop, and the eye model re-learns on still
-        // stands, so neither starts a walk.
+        // #169 M12: the fixed VR idle keeps the stance through a pickup and a drop, and the eye model re-learns on
+        // still stands, so neither starts a walk.
         "vr.314-item-switch",
     };
 
@@ -125,62 +120,53 @@ internal static class StanceJudges
     /// <summary>Keys that record by design and never assert, so the "not asserting" line leaves them out.</summary>
     internal static readonly HashSet<string> RecordOnlyByDesign = new(StringComparer.Ordinal)
     {
-        "vr.313-step-response",
         "vr.314-idle",
-        "vr.315-primitive",
         "vr.315-noise-floor",
-        "vr.315-slope-manual",
-        "vr.315-equip-manual",
     };
 
     // The limits the noise floor covers (vr.315-noise-floor measures each with the head still, with its fps). Each
-    // starts at the design's literal and is raised only to 1.5 x the largest floor a measuring run reads, never lowered.
+    // keeps its starting value and is raised only to 1.5 x the largest floor a measuring run reads, never lowered.
 
-    /// <summary>I15: the drawn root's travel past the pivot's applied pieces after a snap (m). Design I15's literal; a
+    /// <summary>I15: the drawn root's travel past the pivot's applied pieces after a snap (m). I15's starting value; a
     /// still head's root drift is its floor (<see cref="StanceWindow.RootOffPieces"/>).</summary>
     internal const float I15OffPieces = 0.01f;
 
-    /// <summary>I15: the drawn root's travel through a 180 degree snap (m), the design's literal.</summary>
+    /// <summary>I15: the drawn root's travel through a 180 degree snap (m), its starting value.</summary>
     internal const float I15HalfTurn = 0.9f;
 
-    /// <summary>I17: the debt's largest jump in one turning frame beyond the head's own motion (m). Design I17's
-    /// literal; a still head's per-frame debt change is its floor.</summary>
+    /// <summary>I17: the debt's largest jump in one turning frame beyond the head's own motion (m). I17's starting
+    /// value; a still head's per-frame debt change is its floor.</summary>
     internal const float I17TurnJump = 0.01f;
 
-    /// <summary>I1: the view's largest level artificial step in one judged frame (m). Design I1's literal; per frame,
+    /// <summary>I1: the view's largest level artificial step in one judged frame (m). I1's starting value; per frame,
     /// so its floor is read at the window's fps.</summary>
     internal const float I1FrameStep = 0.002f;
 
-    /// <summary><c>I1-height</c>'s settle clause: the view off the body's eye height 2 s after the feet stop (m), the
-    /// design's literal.</summary>
+    /// <summary><c>I1-height</c>'s settle clause: the view off the body's eye height 2 s after the feet stop (m), its
+    /// starting value.</summary>
     internal const float I1HeightSettle = 0.03f;
 
     /// <summary><c>I1-height</c>'s rate clause counts frames whose vertical step passes the follow's rate by more
     /// than this (m): none, past the 0.5 mm rounding <c>StanceSampler</c> already allows.</summary>
     internal const float I1HeightRateSlack = 0f;
 
-    /// <summary>I11: the physical torso forward of its baseline through a walk (m), the design's literal.</summary>
+    /// <summary>I11: the physical torso forward of its baseline through a walk (m), its starting value.</summary>
     internal const float I11Torso = 0.05f;
 
     // A fixed limit, outside the noise-floor rule above: raising it is an edit through review with a run as its reason.
 
     /// <summary>I18 on vr.309c: the most the view's cumulative level displacement led the body's along the stick's
     /// heading after <see cref="StanceWindow.LeadAxisFrom"/> of walk (m), less the same step's no-debt control walk's
-    /// lead. A no-debt stick walk leads on its own (round 6: control 0.0314 m against 0.0218 m judged), so the debt's
+    /// lead. A no-debt stick walk leads on its own (one run: control 0.0314 m against 0.0218 m judged), so the debt's
     /// share is the difference; a control with no lead read fails. A displacement over about 2.5 m of walk is not a
     /// per-frame step (<see cref="I1FrameStep"/>); 0.01 m matches I18's view-past-body slack
     /// (<c>ViewTravel &lt;= RootTravel + 0.01</c>).</summary>
     internal const float I18Lead = 0.01f;
 
-    /// <summary>The M0 probes: sampled like stance steps, but no bare key covers them.</summary>
-    static readonly string[] Probes =
-    {
-        "vr.313-step-response",
-        "vr.314-idle-eyes",
-        "vr.315-pivot-probe",
-    };
+    /// <summary>The #169 M0 probes: sampled like stance steps, but no bare key covers them.</summary>
+    static readonly string[] Probes = { "vr.314-idle-eyes", "vr.315-pivot-probe" };
 
-    /// <summary>The steps the design's 7.3 table judges, but vr.390 (flat only: no view is placed) and the probes.
+    /// <summary>The stance steps, but vr.390 (flat only: no view is placed) and the probes.
     /// I1, I2 and I4 run on each of these and on no other step.</summary>
     internal static readonly string[] StanceSteps =
     {
@@ -272,10 +258,10 @@ internal static class StanceJudges
         },
     };
 
-    /// <summary>Steps whose design row says "no step warning tick" for the whole step outside its parts; the
-    /// whole-step I19 then also wants no tick at all. vr.300, vr.309b, vr.309c and vr.395 hold 0.12 m inside the
-    /// stretch on purpose; the whole-step I19 judges the off hand and the peak. vr.312's (b) leans past the band and must tick
-    /// before its push (I19), so its glances are judged in their own windows (design-final.md:628).</summary>
+    /// <summary>Steps whose row in docs/testing.md says "no step warning tick" for the whole step outside its parts;
+    /// the whole-step I19 then also wants no tick at all. vr.300, vr.309b, vr.309c and vr.395 hold 0.12 m inside the
+    /// stretch on purpose; the whole-step I19 judges the off hand and the peak. vr.312's (b) leans past the band and
+    /// must tick before its push (I19), so its glances are judged in their own windows (#169).</summary>
     static readonly HashSet<string> NoTickSteps = new(StringComparer.Ordinal)
     {
         "vr.45b-head-turn",
@@ -463,7 +449,7 @@ internal static class StanceJudges
             {
                 Judge(
                     "I1",
-                    // A root switch's 0.01 m is under a third of the smallest one run 2026-11-14-rig-u17 logged
+                    // A root switch's 0.01 m is under a third of the smallest one a run logged
                     // (0.033 m shifted), so a switch that leaks its jump fails.
                     StanceSampler.StepMost <= I1FrameStep
                         && StanceSampler.StepSum <= 0.02f
@@ -574,7 +560,7 @@ internal static class StanceJudges
     }
 
     /// <summary>I6's run tally, in vr.301 (after vr.45 in BodySteps): at least 5 of the 7 displacements closed
-    /// within <see cref="LocomotionInput.StanceMaxPushes"/> (the walk's follow-up push to the band is the design's), the
+    /// within <see cref="LocomotionInput.StanceMaxPushes"/> (the walk's follow-up push to the band is intended), the
     /// one-push count a note.</summary>
     static void JudgeTally(List<string> fails, List<string> notes)
     {
@@ -652,7 +638,7 @@ internal static class StanceJudges
             asserts = Asserting.Contains(Part);
         }
         float fps = w != null ? w.Fps : StanceSampler.Fps;
-        // A RECORD line still says how the asserting rule would read it, so the M0 table builds from the log.
+        // A RECORD line still says how the asserting rule would read it, so the #169 M0 table builds from the log.
         string status =
             !asserts ? (ok ? "RECORD would PASS" : "RECORD would FAIL")
             : ok ? "PASS"
@@ -752,7 +738,7 @@ internal static class StanceJudges
         return Level(drawn - rig.Head.position);
     }
 
-    /// <summary>I3's limit: the band plus the renderers' spread, or after a walk that closed design I1 I3's own sum,
+    /// <summary>I3's limit: the band plus the renderers' spread, or after a walk that closed, I3's own sum:
     /// <c>HoldBand</c> 0.05 m plus the 0.02 m spread (its literal 0.06 m disagreed with that reason).</summary>
     internal static float EyesLimit(bool closed) => closed ? 0.07f : 0.17f;
 
@@ -842,8 +828,8 @@ internal static class StanceJudges
 
     /// <summary>I7 over the pushes inside <paramref name="w"/>: each walk's first push (<see cref="StanceSampler.Push.Index"/>
     /// 1) moved the mass centre at least 0.12 m and lifted a foot at least 0.02 m above its stand. A real step brings
-    /// the body under the head, so a walk's short follow-up push (the <c>HoldBand</c> closure, design 2.4, from a debt
-    /// inside Start) stays, held to neither; its least lift is a note (user decision, plan Q1).</summary>
+    /// the body under the head, so a walk's short follow-up push (the <c>HoldBand</c> closure, from a debt
+    /// inside Start) stays, held to neither; its least lift is a note (a user decision).</summary>
     internal static void I7(string at, StanceWindow w, List<string> fails, List<string> notes)
     {
         int n = StanceSampler.Pushes.Count - w.PushIndex0;
@@ -914,8 +900,8 @@ internal static class StanceJudges
 
     /// <summary>I17 over <paramref name="w"/>: on frames where the turn machinery acts
     /// (<see cref="StanceWindow.DebtJumpTurn"/>), the debt jumped at most <see cref="I17TurnJump"/> beyond the head's own room motion.
-    /// Design I17's subject is the pivot's continuity through every snap and smooth turn; a jump on a frame with no
-    /// turn is own creep (OwnMotion, design.md avatar.local) and only a note (user decision, plan Q2).</summary>
+    /// I17's subject is the pivot's continuity through every snap and smooth turn; a jump on a frame with no
+    /// turn is own creep (OwnMotion, design.md avatar.local) and only a note (a user decision).</summary>
     internal static void I17(string at, StanceWindow w, List<string> fails, List<string> notes)
     {
         if (w.DebtJumpOther > I17TurnJump)

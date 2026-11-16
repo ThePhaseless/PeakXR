@@ -1,11 +1,11 @@
 namespace PeakXR.Core;
 
 /// <summary>The stick walking the body, and the coast after it lets go: the game's eased input and drag carry the
-/// body on for 0.3-0.5 s (run 2026-11-14-rig-final vr.395 f35503-f35512), and that travel is still the stick's, so the
+/// body on for 0.3-0.5 s (vr.395), and that travel is still the stick's, so the
 /// stick share covers it and the self-test's I1 leaves it out.</summary>
 public sealed class StickCoast
 {
-    /// <summary>Stick deflection past which the stick walks the body (D§2.3.5).</summary>
+    /// <summary>Stick deflection past which the stick walks the body.</summary>
     public const float WalkMove = 0.1f;
 
     /// <summary>Level body speed (m/s) under which the coast has ended, as <see cref="OwnMotion"/>'s walk coast.</summary>
@@ -64,8 +64,8 @@ public sealed class StickCoast
 }
 
 /// <summary>Why the stick share is closed this frame: the first closed term, in the gate's order, so one trace line
-/// names the term that kept the share from absorbing (run 2026-11-14-rig-final: a stick walk never absorbed and no log
-/// said which term held it).</summary>
+/// names the term that kept the share from absorbing (a stick walk that never absorbed left no log of which term held
+/// it).</summary>
 public static class StickShareGate
 {
     /// <summary>The first closed term's name, or null when the share is open.</summary>

@@ -20,11 +20,11 @@ using HandPoses = (
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// The body stays under the head (#10, #50, #51, #52, #169): the stance steps of the design's 7.3 table. Each step
+/// The body stays under the head (#10, #50, #51, #52, #169): the stance steps. Each step
 /// faces open ground and recenters, takes I4's baseline, scripts the head on the calibrated spot, and reports every
 /// clause under its key through <see cref="StanceJudges"/>; the runner-owned <see cref="StanceSampler"/> judges I1, I2
-/// and I4 over the whole step. In M0 every key records (<c>RECORD</c>) and only the steps' existing checks the design
-/// keeps "as today" still fail a step.
+/// and I4 over the whole step. In #169 M0 every key records (<c>RECORD</c>) and only the steps' existing checks
+/// still fail a step.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -61,7 +61,7 @@ internal sealed partial class SelfTestRunner
         ready(c);
     }
 
-    /// <summary>Steepest stand tilt (deg) the flat-ground snap cases run on: a 90 degree snap on run r7's 14.2 degree
+    /// <summary>Steepest stand tilt (deg) the flat-ground snap cases run on: a 90 degree snap on a 14.2 degree
     /// face moved each foot 0.4 m along the slope and the game lifted the downhill one 0.1 m (I5, I15, I17).</summary>
     const float LevelTilt = 3f;
 
@@ -168,7 +168,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.300-snap-turn-step</c> (design 7.3): with the head still, four 30 degree snaps one way and two the other,
+    /// <c>vr.300-snap-turn-step</c>: with the head still, four 30 degree snaps one way and two the other,
     /// two of 45, a smooth 180 at 60 deg/s and a 90 at 150 deg/s (<c>VRRig.RotateYaw</c>, as the turn stick does). Each:
     /// I17 and I15 on the drawn root through it and the second after, the body's heading taking a snap within 0.1 s
     /// (<c>vr.300-heading</c>), I3 2 s after it and I5 over it all; then a rest for I4. Then the head held forward to
@@ -297,7 +297,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>One snap turn and the second after it, and when the body's heading took it: its offset from the look
     /// back where it was before, within 3 degrees. The two-client steps' snaps <paramref name="trace"/> every step;
-    /// vr.300's no longer do, as its I17 judge checks the debt on every frame (design removal item 19).</summary>
+    /// vr.300's no longer do, as its I17 judge checks the debt on every frame.</summary>
     static IEnumerator Snap(
         Character c,
         VRRig rig,
@@ -356,7 +356,7 @@ internal sealed partial class SelfTestRunner
         );
 
     /// <summary>
-    /// <c>vr.301-room-step</c> (design 7.3): the scripted head and hands step forward to about 0.08 m of debt
+    /// <c>vr.301-room-step</c>: the scripted head and hands step forward to about 0.08 m of debt
     /// (<see cref="HeadForDebt"/>) and hold it 6 s, inside the band (<c>vr.301-inside-band</c>: no push, no tick, I3),
     /// and back; step 0.3 m forward and hold (I6, I7, I3 at
     /// rest); step 0.6 m right at 0.6 m/s (I6, I7, the walk starting by the time the debt passes the at-once distance
@@ -494,11 +494,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.302-glance-still</c> (design 7.3): the scripted head looks 70 degrees aside on its neck and back within a
+    /// <c>vr.302-glance-still</c>: the scripted head looks 70 degrees aside on its neck and back within a
     /// second, four times, then holds 3 s: I5 with the mass centre within 0.03 m over it all, I16's glance clause per
     /// glance, the head bone turned at least 50 degrees on the body at a peak (<c>vr.302-head-bone</c>); a rest for
     /// I4. Then the same from about 0.08 m of held debt (<see cref="HeadForDebt"/>), just before the warning's stretch:
-    /// its start of 0.10 m less I16's 0.02 m (<c>vr.302-inside-band</c>). Then the same from the design's raw 0.09 m
+    /// its start of 0.10 m less I16's 0.02 m (<c>vr.302-inside-band</c>). Then the same from the raw 0.09 m
     /// head offset, at the stretch's edge, the glance rule's check (<c>vr.302-stretch-edge</c>). No step warning tick
     /// in any part. C10, C11.
     /// </summary>
@@ -551,7 +551,7 @@ internal sealed partial class SelfTestRunner
 
         // The raw 0.09 m head reads about 0.095 m of debt, so ToStep sits about 0.055 m held still. A scripted
         // glance's 0.011 m neck error takes it inside StepWarn.Stretch, so this part ticks unless the warning starts
-        // late in a glance (StepWarn.GlanceMargin). Run 2026-11-14-rig-last: 21 ticks.
+        // late in a glance (StepWarn.GlanceMargin): a run read 21 ticks.
         StanceJudges.Part = "vr.302-stretch-edge";
         var edge = forward * 0.09f;
         yield return MoveHead(home, level, hands, held, edge, 0.6f);
@@ -645,8 +645,8 @@ internal sealed partial class SelfTestRunner
     /// avatar's hip, may move by at most 0.1 m level (along the heading and across it) between the two, so the slots
     /// ride the hips through the step back (before, they stayed at the real body and floated 0.28 m ahead of them). The
     /// layout's neck pivot to S and to the head bone are notes (<see cref="NoteBeltPivot"/>): the head bone's joint
-    /// moves with the look-down pose (run 2026-11-14-rig-u17: 0.184 m with the pivot on S), so this departs from
-    /// design-final.md's neck-bone text (#51).
+    /// moves with the look-down pose (0.184 m with the pivot on S), so this departs from
+    /// the neck-bone check #51 asked for.
     /// </summary>
     IEnumerator BeltLookDownStep()
     {
@@ -725,7 +725,7 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>The body's neck point S (D§2.1) this frame: the view's neck plus <see cref="RigDriver.BodyFromView"/>,
+    /// <summary>The body's neck point S this frame: the view's neck plus <see cref="RigDriver.BodyFromView"/>,
     /// at the view's neck's height (the judges read it level); null while the view is off the body.</summary>
     static Vector3? BodyNeckPoint(VRRig rig) =>
         RigDriver.BodyAnchor != null
@@ -769,7 +769,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.304-push-moves-view</c>: a push on a standing body (the game's knockback RPC,
-    /// <c>Character.RPCA_AddForceAtPosition</c>, Character.cs:458, as vr.07 sends it) is vanilla motion. I10: the view
+    /// <c>Character.RPCA_AddForceAtPosition</c>, Character.cs:460, as vr.07 sends it) is vanilla motion. I10: the view
     /// goes with the body (its level travel within 0.05 m of the body's after 2 s) and no stance walk starts in those
     /// 2 s, so a push is never walked back and peers never see the scout resist it. A push that moved the body under
     /// 0.05 m fails as too weak to judge, as today. C23.
@@ -850,12 +850,12 @@ internal sealed partial class SelfTestRunner
     /// gate on the next rendered frame, and then the next physics step, at 25 fps up to 0.06 s.</summary>
     const float WindGateSeconds = 0.15f;
 
-    /// <summary>Latest the outside marker may call vr.305's full wind steady (s from the wind's start, D§2.3.8).</summary>
+    /// <summary>Latest the outside marker may call vr.305's full wind steady (s from the wind's start).</summary>
     const float WindSteadyMarkMax = 0.6f;
 
     /// <summary>The held room step of vr.305's full-wind pass is <see cref="LocomotionInput.StanceAtOnce"/> plus this
     /// (world m), 1 s into the wind, so the walk starts at once inside the steady window at any world scale instead of
-    /// waiting out the delay into the wind's end (run 2026-11-14-rig-u17).</summary>
+    /// waiting out the delay into the wind's end.</summary>
     const float WindStepPast = 0.05f;
 
     /// <summary>What one <see cref="WindPass"/> read.</summary>
@@ -876,7 +876,7 @@ internal sealed partial class SelfTestRunner
         public bool Walked;
         public bool Down;
 
-        /// <summary>Pivot pieces applied while the impulse rule held (an impulse fresh, design 2.3.7).</summary>
+        /// <summary>Pivot pieces applied while the impulse rule held (an impulse fresh).</summary>
         public int FreshPieces;
 
         /// <summary>Seconds from the wind's start to the first steady outside mark; infinity when none came.</summary>
@@ -888,7 +888,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// <c>vr.305-wind-through-glance</c>: wind moves body and view together at any strength, with the head still or
-    /// looking around (#139). Wind-like impulses (<c>Character.RPCA_AddForceAtPosition</c>, Character.cs:458, every
+    /// looking around (#139). Wind-like impulses (<c>Character.RPCA_AddForceAtPosition</c>, Character.cs:460, every
     /// physics step as WindChillZone.cs:250 sends them, so the outside marker sees them) blow for 3 s, at a weak level
     /// and at the storm's full one, once with the head still and once with vr.302's glance repeating, from the same
     /// spot. I10 per run: the outside marker saw it, the hold let go after the first force, no stance walk, body and
@@ -1173,9 +1173,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The animated legs' speed against the ground's (<see cref="WalkForwardStep"/>): 1 when the stance foot
     /// stays put. Outside this the legs visibly run ahead of, or drag behind, the body. The floor is vanilla's own gait
-    /// floor: <c>vr.390-walk-legs-flat</c> read 0.55-0.65 with VR off, and vr.395 read 0.55 and 0.71 across runs 20 and
-    /// 21, with PeakXR's only part in that gait <c>input.movementInput</c>, what the animator
-    /// (CharacterAnimations.cs:186-187) and the force (Bodypart.cs:291-298) read in vanilla (#97).</summary>
+    /// floor: <c>vr.390-walk-legs-flat</c> read 0.55-0.65 with VR off, and vr.395 read 0.55 and 0.71 across two
+    /// runs, with PeakXR's only part in that gait <c>input.movementInput</c>, what the animator
+    /// (CharacterAnimations.cs:185-186) and the force (Bodypart.cs:291-298) read in vanilla (#97).</summary>
     const float MinLegRatio = 0.5f;
 
     const float MaxLegRatio = 1.6f;
@@ -1327,7 +1327,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The drawn eyes' lead and lag on the view along <paramref name="along"/> (and the eye model's lead), at the
     /// end of each rendered frame, where the view, the eye model and the eye renderers are the same frame's. Read after
-    /// a physics step, the renderers were up to a frame and a step ahead of the view (run 12, vr.395: 0.216 m against
+    /// a physics step, the renderers were up to a frame and a step ahead of the view (vr.395: 0.216 m against
     /// the model's 0.085 m at 2.5 m/s).</summary>
     IEnumerator SampleWalkLead(Character c, VRRig rig, Vector3 along)
     {
@@ -1365,7 +1365,7 @@ internal sealed partial class SelfTestRunner
     /// unjudged reference walk, the same stick input from the head at home, then a warp back to the start; then from the
     /// head held 0.12 m forward (inside the band, along the walk), the move stick held forward 1.2 s
     /// (<c>vr.395-walk</c>: drawn eyes leading the view by at most 0.15 m, the physical torso within 0.05 m forward of
-    /// the reference walk's peak in place of the old 5 degree bend, since D§7.3's torso clause catches PeakXR's bend,
+    /// the reference walk's peak, since the torso clause (#169) catches PeakXR's bend,
     /// not the game's own run pose that a standing baseline counts; the legs' ratio 0.5-1.6; I18: the offset within
     /// 0.05 m 1 s after the stop when the walk went past it, never larger than it started, and the view moving only along the body's own
     /// travel). Room: the scripted head and hands walk 1.2 m forward over 2 s (I11: the drawn eyes leading by at most
@@ -1376,7 +1376,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator WalkForwardStep(bool room)
     {
         // The stick walk starts on the segment's home spot on a lane level to the walk's 3 m, not wherever the earlier
-        // steps left the body (r6 started 0.5 m up an uphill lane, where the body bounced).
+        // steps left the body (a run started 0.5 m up an uphill lane, where the body bounced).
         var homeNotes = new List<string>();
         Vector3? homeFeet = null;
         if (!room)

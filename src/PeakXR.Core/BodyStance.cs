@@ -6,7 +6,7 @@ namespace PeakXR.Core;
 /// <summary>
 /// Where the local body should stand under the first-person view. The view moves only with the head, and many things
 /// move the head off the body: a head turned in the room (the game turns the body about its mass centre,
-/// Character.SetRotation, Character.cs:1539-1542, its eyes about 0.24 m ahead, while a real head turns about the neck),
+/// Character.SetRotation, Character.cs:1569, its eyes about 0.24 m ahead, while a real head turns about the neck),
 /// a snap or smooth turn pivoting on the eye, a step or a lean in the room. <see cref="NeckDebt"/> measures the one
 /// offset they all leave, at the head's neck (<see cref="FrameHead"/>: the view with follow lag or view hold taken
 /// out), so no source is missed; looking down, the body stands back so the player sees the ground in front of its
@@ -38,7 +38,7 @@ public static class BodyStance
 
     /// <summary>The step back for a look pitch less what the body's own eyes already lead its mass centre by
     /// (<paramref name="eyeAhead"/>, the eye model's forward term, m): the feet stand the larger of the two behind the
-    /// eyes, so looking down they stay under the view (I12; run 2026-11-14-rig-final vr.273: eyes 0.272 m ahead plus the
+    /// eyes, so looking down they stay under the view (I12; vr.273: eyes 0.272 m ahead plus the
     /// whole step back put the feet 0.64 m behind it). Eyes behind the mass centre or a non-finite term add nothing.</summary>
     public static float StepBack(float pitchDeg, float eyeAhead) =>
         MathF.Max(
@@ -47,19 +47,7 @@ public static class BodyStance
         );
 
     /// <summary>
-    /// The eye debt of a level head facing the body: the <paramref name="view"/> eye less the body's unbent eyes at its
-    /// own heading (<paramref name="bodyEye"/>), stood <paramref name="back"/> m behind it along
-    /// <paramref name="bodyForward"/>. The stance measures at the neck (<see cref="NeckDebt"/>); tests keep this as its
-    /// reference.
-    /// </summary>
-    public static Vector3 Debt(Vector3 view, Vector3 bodyEye, Vector3 bodyForward, float back)
-    {
-        var d = view - bodyEye - bodyForward * back;
-        return new Vector3(d.X, 0f, d.Z);
-    }
-
-    /// <summary>
-    /// H (D§2.1): the <paramref name="view"/> as the body's frame sees it. Outside motion takes the whole
+    /// H (#169): the <paramref name="view"/> as the body's frame sees it. Outside motion takes the whole
     /// <paramref name="lag"/> (follow lag and view hold) out, so a push or slide never owes debt. While PeakXR's own
     /// motion holds the view still (<paramref name="own"/>, <see cref="OwnFrame"/>) only the <paramref name="viewHeld"/>
     /// comes out: the debt then shrinks with the body's real travel and the walk stops where it should, not one follow
@@ -86,7 +74,7 @@ public static class BodyStance
     }
 
     /// <summary>
-    /// The body's neck point S (D§2.1): its unbent <paramref name="bodyEye"/> moved by the neck offset's level part at
+    /// The body's neck point S (#169): its unbent <paramref name="bodyEye"/> moved by the neck offset's level part at
     /// the body's heading, so a level head facing the body has its neck exactly there.
     /// </summary>
     public static Vector3 BodyNeck(
@@ -101,28 +89,10 @@ public static class BodyStance
     }
 
     /// <summary>
-    /// The level shift of the eyes that the head's turn, pitch or roll on its neck makes, against a level head facing
-    /// the body. The lean leaves it out: the debt owes nothing for it, and the avatar's head bone turns on its own
-    /// neck.
-    /// </summary>
-    public static Vector3 NeckSwing(
-        Quaternion headRot,
-        Vector3 bodyForward,
-        Vector3 neckOffset,
-        float scale
-    )
-    {
-        var d =
-            BodyNeck(Vector3.Zero, bodyForward, neckOffset, scale)
-            - UnityQuat.Rotate(headRot, neckOffset) * scale;
-        return new Vector3(d.X, 0f, d.Z);
-    }
-
-    /// <summary>
-    /// D0 (D§2.1): the level offset of the player's neck (the <paramref name="head"/> turned on
+    /// D0 (#169): the level offset of the player's neck (the <paramref name="head"/> turned on
     /// <paramref name="neckOffset"/>, <see cref="HeadNeck.Point"/>) from the body's (<see cref="BodyNeck"/>). A head
     /// turning, pitching or rolling on its neck moves none of it; a level head facing the body gives
-    /// <see cref="Debt"/>'s eye debt.
+    /// the level eye debt.
     /// </summary>
     public static Vector3 NeckDebt(
         Vector3 head,
@@ -148,7 +118,7 @@ public static class BodyStance
         forward * (back - Math.Clamp(-Vector3.Dot(debt, forward), 0f, back));
 
     /// <summary>
-    /// The rest offset kept this frame (D§2.1 <c>rest</c>, item 2.3.9): <paramref name="rest"/> replaced by its projection
+    /// The rest offset kept this frame (<c>rest</c>, #169): <paramref name="rest"/> replaced by its projection
     /// on <paramref name="free"/> (D0 less the skip, level), its share clamped to [0, 1], so it only ever shrinks, and only
     /// as the debt does: a head leaning back over the body uses it up, one leaning on past it keeps it whole.
     /// </summary>
@@ -182,12 +152,12 @@ public static class BodyStance
     }
 
     /// <summary>
-    /// What the lean bends for (D§2.1 <c>LeanOffset</c>), locally and on every modded copy: the debt
+    /// What the lean bends for, locally and on every modded copy: the debt
     /// <paramref name="d0"/> less the step back the lean leaves out (<paramref name="skip"/>, <see cref="LeanSkip"/>) and
     /// the <paramref name="rest"/> a walk or a refused chord left, level, clamped to <paramref name="limit"/>
     /// (<see cref="LeanLimit"/>) and faded by <paramref name="walkFade"/> (<see cref="WalkFade"/>). Past the limit the
     /// stance walk steps under the head (<see cref="StanceWalk.AtOnce"/>), so a head walking away in the room bends the
-    /// spine no further than the limit while the body catches up (run 12, vr.396: 0.41 m owed, 20.7 degrees, 24 at most).
+    /// spine no further than the limit while the body catches up (vr.396: 0.41 m owed, 20.7 degrees, 24 at most).
     /// </summary>
     public static Vector3 LeanOffset(
         Vector3 d0,
@@ -209,10 +179,10 @@ public static class BodyStance
     public const float WalkFadeSeconds = 0.3f;
 
     /// <summary>
-    /// The lean's walk fade (D§2.1 <c>walkFade</c>) after <paramref name="dt"/>: toward 0 over
+    /// The lean's walk fade after <paramref name="dt"/>: toward 0 over
     /// <see cref="WalkFadeSeconds"/> while the <paramref name="stick"/> moves the body or the stance walk is
     /// <paramref name="walking"/> (a push or its settle), back to 1 over the same time after. A walker is upright: the
-    /// head trailing a stick walk's physics step read as a 0.12 m lean, 10.6 degrees (run 15, vr.395).
+    /// head trailing a stick walk's physics step read as a 0.12 m lean, 10.6 degrees (vr.395).
     /// </summary>
     public static float WalkFade(float now, bool stick, bool walking, float dt)
     {
@@ -239,8 +209,8 @@ public static class BodyStance
     /// to <paramref name="walk"/> (<see cref="WalkLeanLimit"/> at the same scale) while the neck's level room speed
     /// <paramref name="neckSpeed"/> is past <see cref="HeadWalkSpeed"/> and back after; a NaN <paramref name="now"/>
     /// starts on it. Walking, the limit also drops at once to what the lean bends now (<paramref name="bent"/>, m, never
-    /// under <paramref name="walk"/>), so the lean only shrinks: a walk that starts upright stays upright (run 15,
-    /// vr.396: the lean took the full 0.35 m, 28.6 degrees, before the first push, and the ease only began then).</summary>
+    /// under <paramref name="walk"/>), so the lean only shrinks: a walk that starts upright stays upright (vr.396:
+    /// the lean took the full 0.35 m, 28.6 degrees, before the first push, and the ease only began then).</summary>
     public static float LeanLimit(
         float now,
         float full,
@@ -269,7 +239,7 @@ public enum StanceWalkPhase
     Settle,
 }
 
-/// <summary>Why a <see cref="StanceWalk"/> is not walking (design 2.4): the step warning, the stall fade and the
+/// <summary>Why a <see cref="StanceWalk"/> is not walking: the step warning, the stall fade and the
 /// counters read it.</summary>
 public enum StanceBlock
 {
@@ -321,33 +291,34 @@ public sealed class StanceHoldBody
 }
 
 /// <summary>
-/// Walks the body off a <see cref="BodyStance.Debt"/> (world m) in real steps, the way a player nudges the stick. Inside
-/// the band (<see cref="Start"/>) nothing moves the body. Past it, once the debt has held still for <see cref="Delay"/>
-/// (a glance returns before the body moves) or at once past <see cref="AtOnce"/>, it pushes toward where the body would
-/// come to rest (the debt less its coast: <see cref="CoastSeconds"/> of drag and the game's eased input running down at
-/// <see cref="InputSlew"/>), never under <see cref="MinInput"/>. A push holds for at least <see cref="MinPush"/> so the
-/// game's gait steps the feet, and ends once the body would come to rest under the view (or <see cref="HoldBand"/> past
-/// it, sooner). Then the walk settles until the body has been still for <see cref="StillSeconds"/> (at most
-/// <see cref="SettleMax"/>) and judges the debt: within <see cref="HoldBand"/> the walk is done and the leftover is the
-/// rest (<see cref="Rested"/> until the debt moves <see cref="Start"/> from it); past it the same walk pushes again
-/// without another delay (design I3), and after <see cref="MaxPushes"/> pushes a leftover inside Start rests too. A head
-/// that moves on during the settle ends the walk (past <see cref="AtOnce"/> it pushes at once). A push with no headway
-/// stalls (<see cref="StanceBlock.Stalled"/>); <see cref="MaxPushes"/> pushes that leave the body past Start exhaust the
-/// walk (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167).
+/// Walks the body off the stance's debt (<see cref="BodyStance.NeckDebt"/>, world m) in real steps, the way a player
+/// nudges the stick. Inside the band (<see cref="Start"/>) nothing moves the body. Past it, once the debt has held
+/// still for <see cref="Delay"/> (a glance returns before the body moves) or at once past <see cref="AtOnce"/>, it
+/// pushes toward where the body would come to rest (the debt less its coast: <see cref="CoastSeconds"/> of drag and the
+/// game's eased input running down at <see cref="InputSlew"/>), never under <see cref="MinInput"/>. A push holds for at
+/// least <see cref="MinPush"/> so the game's gait steps the feet, and ends once the body would come to rest under the
+/// view (or <see cref="HoldBand"/> past it, sooner). Then the walk settles until the body has been still for
+/// <see cref="StillSeconds"/> (at most <see cref="SettleMax"/>) and judges the debt: within <see cref="HoldBand"/> the
+/// walk is done and the leftover is the rest (<see cref="Rested"/> until the debt moves <see cref="Start"/> from it);
+/// past it the same walk pushes again without another delay (I3), and after <see cref="MaxPushes"/> pushes a leftover
+/// inside Start rests too. A head that moves on during the settle ends the walk (past <see cref="AtOnce"/> it pushes at
+/// once). A push with no headway stalls (<see cref="StanceBlock.Stalled"/>); <see cref="MaxPushes"/> pushes that leave
+/// the body past Start exhaust the walk (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The
+/// ground is never asked (#167).
 /// </summary>
 public sealed class StanceWalk
 {
     /// <summary>The band (m, world): the offset tolerated standing still, on flat ground and at edges (the user's
-    /// decision, 2026-11-13). A debt past it walks; a settled walk is done only within <see cref="HoldBand"/>; a rest
-    /// re-arms only once the debt moves this far from it. vr.313 (two probe runs, 2026-11-14 m0b): one push of MinInput closed
-    /// it to within HoldBand in 2 and 4 of 4 tries, run-to-run noise as wide as HoldBand, so it stays at the band: the
-    /// walk takes a second push where one falls short.</summary>
+    /// decision). A debt past it walks; a settled walk is done only within <see cref="HoldBand"/>; a rest re-arms only
+    /// once the debt moves this far from it. In two runs of the removed vr.313 probe (#169), one push of MinInput
+    /// closed it to within HoldBand in 2 and 4 of 4 tries, run-to-run noise as wide as HoldBand, so it stays at the
+    /// band: the walk takes a second push where one falls short.</summary>
     public float Start = 0.15f;
 
-    /// <summary>The distance (m) a walk closes to (design I3): a settle past it pushes again. Also how close the debt
+    /// <summary>The distance (m) a walk closes to (I3): a settle past it pushes again. Also how close the debt
     /// stays to where it settled to count as held still, how far the view may move in a settle before it is a new debt,
     /// and how far past the view a push may land before the gait minimum. A third of <see cref="Start"/>, clear of a
-    /// still head's noise (design 2.4).</summary>
+    /// still head's noise.</summary>
     public float HoldBand = 0.05f;
 
     /// <summary>A push aims to bring the body to rest this close (m) to the view.</summary>
@@ -356,8 +327,8 @@ public sealed class StanceWalk
     /// <summary>Most (m) a push walks the body on past its coast while its feet trail it. A body settles over its feet, so
     /// a push that slid it over planted feet sprang back onto them (run 15: follow-up and backward pushes closed to
     /// 0.04-0.07 m and came back 0.12-0.25 m, each time to the same spot); walking on gives the gait time to step them.
-    /// Run 20's trace: the spring-back follows the trail at the push's end, up to 0.19 m on 0.17 m (#52). vr.313 (two
-    /// probe runs, 2026-11-14 m0b) still springs back 0.174 and 0.130 m after a MinInput push, so the lead stays.</summary>
+    /// A trace showed the spring-back follows the trail at the push's end, up to 0.19 m on 0.17 m (#52). In two runs of
+    /// the removed vr.313 probe (#169) a MinInput push still sprang back 0.174 and 0.130 m, so the lead stays.</summary>
     public float FeetLead = 0.2f;
 
     /// <summary>Seconds a debt must hold still (the view within <see cref="HoldBand"/>: the debt's change plus the
@@ -375,14 +346,14 @@ public sealed class StanceWalk
     /// <summary>Distance past <see cref="Stop"/> (m) over which the request ramps to full.</summary>
     public float Ramp = 0.2f;
 
-    /// <summary>Least request while pushing. vr.313 (two probe runs, 2026-11-14 m0b) lifted a foot 0.02 m from 0.3 of
-    /// the stick; the design's floor of 0.5 applies, since a copy strides at full speed for any input and the nearer the
+    /// <summary>Least request while pushing. The removed vr.313 probe (#169) lifted a foot 0.02 m from 0.3 of
+    /// the stick; a floor of 0.5 applies, since a copy strides at full speed for any input and the nearer the
     /// push to a full stride, the less its feet outrun its hip.</summary>
     public float MinInput = 0.5f;
 
-    /// <summary>Least seconds a push holds its request, so the gait steps the feet (CharacterAnimations.cs:185-196 damps
-    /// the move input over 0.125 s; a shorter push slid the body over planted feet, run 10). vr.313 (two probe runs,
-    /// 2026-11-14 m0b): a push at MinInput lifts a foot within 0.10 s.</summary>
+    /// <summary>Least seconds a push holds its request, so the gait steps the feet (CharacterAnimations.cs:185-196
+    /// damps the move input over 0.125 s; a shorter push slid the body over planted feet). In the removed vr.313 probe
+    /// (#169), a push at MinInput lifted a foot within 0.10 s.</summary>
     public float MinPush = 0.1f;
 
     /// <summary>Eased move input past which the game's gait steps the feet: the animator snaps its input to 0 under
@@ -405,7 +376,7 @@ public sealed class StanceWalk
     public float SettleMax = 1.5f;
 
     /// <summary>How fast (a second) the game eases its move input toward the stick: movementTurnSpeed
-    /// (Character.cs:1336-1341; set live, 20/s in run 13's stance trace, not the decompiled field default of 2). An eased
+    /// (Character.cs:1379; set live, 20/s in a stance trace, not the decompiled field default of 2). An eased
     /// input u runs down for u / slew seconds after the request ends, still pushing, which adds v x u / (2 slew) to the
     /// coast: 0.025 s at full input. At that rate the game's eased input and the raw request the gait reads are a frame
     /// apart, so the walk sends its request as it is.</summary>
@@ -418,14 +389,14 @@ public sealed class StanceWalk
 
     /// <summary>Settled pushes in a row whose body walked less than <see cref="StallProgress"/> along the push that the
     /// walk still pushes again after: one, so a body that springs all the way back gets a second try and then stops
-    /// shuffling for peers. The body's own travel, not the debt, which a head moving meanwhile also changes. Was 2
-    /// (design 2.4). A backstop: at <see cref="MaxPushes"/> 2 the push cap ends such a walk first.</summary>
+    /// shuffling for peers. The body's own travel, not the debt, which a head moving meanwhile also changes. A
+    /// backstop: at <see cref="MaxPushes"/> 2 the push cap ends such a walk first.</summary>
     public int MaxFruitless = 1;
 
     /// <summary>Most pushes in one walk: a body that keeps swinging past the view, or a head that keeps drifting, stops
     /// shuffling for peers; a leftover these pushes did not bring within <see cref="HoldBand"/> becomes the rest
-    /// (<see cref="Rested"/> inside <see cref="Start"/>, <see cref="StanceBlock.Exhausted"/> past it). Was 6 (design 2.4): vr.313 (2026-11-14 m0b) closes the band in one push
-    /// or two.</summary>
+    /// (<see cref="Rested"/> inside <see cref="Start"/>, <see cref="StanceBlock.Exhausted"/> past it).
+    /// The removed vr.313 probe (#169) closed the band in one push or two.</summary>
     public int MaxPushes = 2;
 
     /// <summary>A follow-up push gets no <see cref="FeetLead"/> after a settle that sprang back less than this (m): T8-1,
@@ -446,7 +417,7 @@ public sealed class StanceWalk
     /// heading, for the trace.</summary>
     public float FeetBehind { get; private set; }
 
-    Vector2 _blockedAt;
+    RestPoint _rest = new() { Keepable = true };
     Vector2 _heldAt;
     Vector2 _heldTravel;
     Vector2 _bodyNow;
@@ -469,19 +440,13 @@ public sealed class StanceWalk
     float _steppedYaw = float.NaN;
     bool _noLead;
     bool _placed;
-    bool _closed;
     StanceBlock _blockedBy;
     float _trackedFor = float.PositiveInfinity;
 
     // The last rest point outlives a re-arm until a push, so a debt that only left and came back is the same rest (the
-    // user's decision, 2026-11-14). A frame the body cannot be walked makes the point unkeepable.
-    Vector2 _keptAt;
-    bool _kept;
-    bool _keptClosed;
-    bool _keptRefusal;
-    bool _restFromRefusal;
+    // user's decision). A frame the body cannot be walked makes the point unkeepable.
+    RestPoint _kept;
     bool _walkRefused;
-    bool _restLeftWalk;
 
     // The step warning's debt speed (WarnToStep).
     Vector2 _warnLast;
@@ -507,12 +472,12 @@ public sealed class StanceWalk
     /// came between.</summary>
     public bool Rested { get; private set; }
 
-    /// <summary>The last walk rested within <see cref="HoldBand"/> (design I3): a rest after <see cref="MaxPushes"/>
+    /// <summary>The last walk rested within <see cref="HoldBand"/> (I3): a rest after <see cref="MaxPushes"/>
     /// pushes that fell short is <see cref="Rested"/> but not closed, and its body stands up to <see cref="Start"/>
     /// off the view.</summary>
-    public bool Closed => Rested && _closed;
+    public bool Closed => Rested && _rest.Closed;
 
-    /// <summary>This update a walk rested or was exhausted: the stance sets its rest offset to the leftover (D§2.3.9).</summary>
+    /// <summary>This update a walk rested or was exhausted: the stance sets its rest offset to the leftover.</summary>
     public bool RestedThisUpdate { get; private set; }
 
     /// <summary>Why the walk is not walking this update: suppressed now, else how the last walk gave up.</summary>
@@ -536,7 +501,7 @@ public sealed class StanceWalk
     /// <summary>The distance (m) the step warning reads: <see cref="ToStep"/> while the head holds, and while the debt
     /// moves faster than <see cref="WarnMoveSpeed"/> the distance to the at-once step (<see cref="AtOnce"/>), never
     /// less than ToStep; infinite when no step can come at once (a block, a refusal's rest). The user's rule: no
-    /// false-positive ticks. Run 2026-11-15-body-full vr.301: a 0.6 m step at 0.6 m/s off a 0.132 m rest ticked 5 times
+    /// false-positive ticks. vr.301: a 0.6 m step at 0.6 m/s off a 0.132 m rest ticked 5 times
     /// for the delayed step, which a moving head never meets.</summary>
     public float WarnToStep { get; private set; }
 
@@ -554,13 +519,13 @@ public sealed class StanceWalk
     public float HeldSeconds => _heldFor;
 
     /// <summary>The view's move (m) since the hold began, the debt's change plus the body's travel, as the hold last
-    /// tested it against <see cref="HoldBand"/>: for the hold-restart trace (vr.54, run 2026-11-14-rig-last
-    /// t1020.02). With a body point the body's part is that point's change (<see cref="HeldTravel"/>).</summary>
+    /// tested it against <see cref="HoldBand"/>: for the hold-restart trace (vr.54). With a body point the body's part
+    /// is that point's change (<see cref="HeldTravel"/>).</summary>
     public Vector2 HeldDrift { get; private set; }
 
     /// <summary>The body's travel (m) since the hold began, the part of <see cref="HeldDrift"/> the body made, as the
     /// hold last tested it, before a restart zeroes it, for the hold-restart trace. With a body point it is that point's
-    /// change, not the velocity's integral: run 2026-11-15-round5-filtered vr.54 t972.34 restarted on "path drift 0.050"
+    /// change, not the velocity's integral: vr.54 restarted on "path drift 0.050"
     /// with the drawn root under 4 mm and the debt under 2 mm, and 0.022 m of the head's last travel latched.</summary>
     public Vector2 HeldTravel { get; private set; }
 
@@ -588,7 +553,7 @@ public sealed class StanceWalk
     /// <param name="suppressed">Something outside moves the body (an impulse, a shove, a steady force with no
     /// baseline yet, a slide): the walk waits (<see cref="StanceBlock.Suppressed"/>).</param>
     /// <param name="tracked">The head is tracked: while it is not, and for <see cref="Delay"/> after it returns, the
-    /// walk waits, so a head that jumps back is no step (design 2.3.14).</param>
+    /// walk waits, so a head that jumps back is no step.</param>
     /// <param name="body">The body's place for the hold, level and in the debt's frame (m), from
     /// <see cref="StanceHoldBody.Next"/>. Null integrates <paramref name="velocity"/> and keeps the hold as it was.</param>
     /// <returns>Requested move input in the frame of <paramref name="debt"/>, length 0..1.</returns>
@@ -623,7 +588,7 @@ public sealed class StanceWalk
             if (State != StanceWalkPhase.Idle)
             {
                 Rest(debt, closed: false);
-                _restFromRefusal = true;
+                _rest.Refusal = true;
             }
         }
         _trackedFor = tracked ? _trackedFor + dt : 0f;
@@ -633,25 +598,25 @@ public sealed class StanceWalk
         if (float.IsNaN(_steppedYaw) || !canWalk || eased > GaitInput)
             _steppedYaw = yaw;
         // A head that left a rest past Start and came back to it before any push rests there again (the user's
-        // decision, 2026-11-14: no false step warning; run 2026-11-14-rig-last vr.45 -> vr.45b, a returned 0.102 m
+        // decision: no false step warning; vr.45 -> vr.45b, a returned 0.102 m
         // leftover ticked). The stance's rest offset is unchanged, so RestedThisUpdate stays false.
-        if (_kept && canWalk && Vector2.Distance(debt, _keptAt) <= HoldBand)
+        if (_kept.Keepable && canWalk && Vector2.Distance(debt, _kept.At) <= HoldBand)
         {
             Rested = true;
-            _closed = _keptClosed;
-            _blockedAt = _keptAt;
-            _restFromRefusal = _keptRefusal;
-            _kept = _keptRefusal = false;
+            _rest.Closed = _kept.Closed;
+            _rest.At = _kept.At;
+            _rest.Refusal = _kept.Refusal;
+            ForgetKept();
         }
-        ToStep = Start - ((Blocked || Rested) ? Vector2.Distance(debt, _blockedAt) : dist);
+        ToStep = Start - ((Blocked || Rested) ? Vector2.Distance(debt, _rest.At) : dist);
         float moved = _warnHaveLast && dt > 0f ? Vector2.Distance(debt, _warnLast) / dt : 0f;
         _debtSpeed += (moved - _debtSpeed) * ExpSmooth.Factor(1f / WarnSpeedSeconds, dt);
         _warnLast = debt;
         _warnHaveLast = true;
         // The at-once step reads as the Idle case below does: a block or a refusal's rest is never walked at once.
         float atOnceFrom =
-            Blocked || Rested && _restFromRefusal ? float.NaN
-            : _keptRefusal ? Vector2.Distance(debt, _keptAt)
+            Blocked || Rested && _rest.Refusal ? float.NaN
+            : _kept.Refusal ? Vector2.Distance(debt, _kept.At)
             : dist;
         WarnToStep =
             _debtSpeed > WarnMoveSpeed
@@ -673,20 +638,21 @@ public sealed class StanceWalk
                 // The stick, the air or a climb moves the body, so neither a kept point nor the current rest point marks
                 // where it stood any longer (the user's rule: stick movement brings the body back under the head). An
                 // outside force (suppressed) moves body and view together, so the point stays.
-                _kept = _keptRefusal = false;
-                _restLeftWalk = true;
+                ForgetKept();
+                _rest.Keepable = false;
                 WarnToStep = ToStep;
             }
             Halt();
             return Vector2.Zero;
         }
         // The delay runs from when the debt is owed: time inside the band does not count, or the first few cm past it
-        // read as held (run 11, vr.45: a debt walked 0.36 s before the lean's hold began).
+        // read as held (vr.45: a debt walked 0.36 s before the lean's hold began).
         // Held on the view: a creeping body moves the debt with the head still (run 23: runaways walked only at AtOnce).
         // The body's travel from its paired point (StanceHoldBody): a standing ragdoll's velocity integral drifts, its
         // drawn root does not. A head still moving re-anchors, so the delay starts when it comes to rest.
-        // shortcut: a null body keeps the velocity integral and no speed re-anchor for tests that drive only velocity;
-        // drop it in the cleanup pass once they pass a body.
+        // shortcut: a null body (Core tests only; LocomotionInput always passes HoldBody.Next) integrates the velocity
+        // and skips the speed re-anchor, so those tests do not cover the product's hold; move them onto a body point
+        // when the hold rule next changes.
         _heldTravel = _bodyMode ? _bodyNow - _heldBody : _heldTravel + _step;
         HeldDrift = debt - _heldAt + _heldTravel;
         HeldTravel = _heldTravel;
@@ -696,15 +662,16 @@ public sealed class StanceWalk
         else
             _heldFor += dt;
         // A debt that moved Start off a leftover is a new debt, which waits its own delay: the old held spot may still
-        // read as held (run 20, vr.273 t231.07: a push fired on a moving debt and ended 0.09 s later).
-        if ((Blocked || Rested) && Vector2.Distance(debt, _blockedAt) > Start)
+        // read as held (vr.273: a push fired on a moving debt and ended 0.09 s later).
+        if ((Blocked || Rested) && Vector2.Distance(debt, _rest.At) > Start)
         {
             // Only a rest is kept to rest again; a refused block keeps its point for the at-once test too.
-            _kept = Rested && !_restLeftWalk;
-            _keptAt = _blockedAt;
-            _keptClosed = _closed;
-            _keptRefusal = _restFromRefusal && !_restLeftWalk;
-            _restFromRefusal = _restLeftWalk = false;
+            _kept.Keepable = Rested && _rest.Keepable;
+            _kept.At = _rest.At;
+            _kept.Closed = _rest.Closed;
+            _kept.Refusal = _rest.Refusal && _rest.Keepable;
+            _rest.Refusal = false;
+            _rest.Keepable = true;
             Blocked = Rested = false;
             if (!waiting)
                 Reason = StanceBlock.None;
@@ -734,10 +701,10 @@ public sealed class StanceWalk
                 // A refusal's rest can be past AtOnce by itself, so it is never walked at once. After it re-arms, the
                 // at-once step reads from its point until a push (a 0.37 m refused chord and a 0.15 m lean would have
                 // walked at once).
-                float fromRest = _keptRefusal ? Vector2.Distance(debt, _keptAt) : dist;
+                float fromRest = _kept.Refusal ? Vector2.Distance(debt, _kept.At) : dist;
                 if (
                     !Blocked
-                    && (!Rested || !_restFromRefusal && dist > AtOnce)
+                    && (!Rested || !_rest.Refusal && dist > AtOnce)
                     && dist > Start
                     && (fromRest > AtOnce || HeldLongEnough)
                 )
@@ -781,7 +748,7 @@ public sealed class StanceWalk
                             < SettleMax + (velocity.Length() >= 2f * StillSpeed ? 1f : 0f)
                     )
                         return Vector2.Zero;
-                    // A walk closes to HoldBand (design I3); a leftover past it falls through to the same walk's next
+                    // A walk closes to HoldBand (I3); a leftover past it falls through to the same walk's next
                     // push, up to MaxPushes. A body still creeping back over its feet is not a new debt to walk.
                     if (dist <= HoldBand)
                         return Rest(debt, closed: true);
@@ -791,7 +758,8 @@ public sealed class StanceWalk
                 {
                     // Out of tries: the leftover is the rest, and the body stands upright on it. Inside Start it is a
                     // rest like a closed walk's, so the step warning, the at-once step and the stall fade read it as one
-                    // (vr.313: one push reaches HoldBand in 2-4 of 4 tries); past Start the walk is exhausted.
+                    // (in the removed vr.313 probe (#169), one push reached HoldBand in 2-4 of 4 tries); past Start the
+                    // walk is exhausted.
                     if (dist <= Start)
                         return Rest(debt, closed: false);
                     Block(debt, StanceBlock.Exhausted);
@@ -808,7 +776,7 @@ public sealed class StanceWalk
     }
 
     /// <summary>The debt has waited out its <see cref="Delay"/>, which lets a glance return. A turn owes nothing (the pivot
-    /// keeps the body under the head, D§2.3.1), so no turn shortens it.</summary>
+    /// keeps the body under the head), so no turn shortens it.</summary>
     bool HeldLongEnough => _heldFor >= Delay;
 
     /// <summary>Seconds of the body's speed it still travels once the request ends: the drag's coast, the game's eased
@@ -836,11 +804,11 @@ public sealed class StanceWalk
     {
         float dist = debt.Length();
         Enter(StanceWalkPhase.Push);
-        _kept = _keptRefusal = false;
+        ForgetKept();
         // A settle that kept its place shows these feet pull nothing back: walking on for them only overshoots again.
         _noLead = Pushes > 0 && SpringBack < NoLeadSpringBack;
         Pushes++;
-        _closed = false;
+        _rest.Closed = false;
         PushFrom = Closest = _best = dist;
         _stallFor = 0f;
         _heading = debt / dist;
@@ -897,10 +865,9 @@ public sealed class StanceWalk
     Vector2 Rest(Vector2 debt, bool closed)
     {
         Rested = RestedThisUpdate = true;
-        _closed = closed;
-        _blockedAt = debt;
-        _kept = _keptRefusal = false;
-        _restFromRefusal = _restLeftWalk = false;
+        _rest.Closed = closed;
+        _rest.At = debt;
+        ForgetPoints();
         Enter(StanceWalkPhase.Idle);
         return Vector2.Zero;
     }
@@ -909,10 +876,28 @@ public sealed class StanceWalk
     {
         Blocked = true;
         Reason = _blockedBy = reason;
-        _blockedAt = debt;
-        _kept = _keptRefusal = false;
-        _restFromRefusal = _restLeftWalk = false;
+        _rest.At = debt;
+        ForgetPoints();
         Enter(StanceWalkPhase.Idle);
+    }
+
+    /// <summary>A rest or block point: where it is, whether its walk closed, whether a refused chord set it, and
+    /// whether it may be kept to rest again (on <c>_kept</c>: it is kept).</summary>
+    struct RestPoint
+    {
+        internal Vector2 At;
+        internal bool Closed;
+        internal bool Refusal;
+        internal bool Keepable;
+    }
+
+    void ForgetKept() => _kept.Keepable = _kept.Refusal = false;
+
+    void ForgetPoints()
+    {
+        ForgetKept();
+        _rest.Refusal = false;
+        _rest.Keepable = true;
     }
 
     /// <summary>Forget the walk (the body cannot be walked, or the view was placed again).</summary>
@@ -921,23 +906,22 @@ public sealed class StanceWalk
         Halt();
         Blocked = Rested = false;
         Reason = StanceBlock.None;
-        _kept = _keptRefusal = false;
-        _restFromRefusal = _walkRefused = _restLeftWalk = false;
+        ForgetPoints();
+        _walkRefused = false;
         _warnHaveLast = false;
         _debtSpeed = 0f;
     }
 
     /// <summary>
-    /// A pivot chord (m, the debt's frame) the ledge guard or the sweep turned down is no step (design 2.3 items 1 and
-    /// 6, section 4): the body cannot stand where the turn would have put it. Idle, the walk rests on the chord, as the
-    /// lean does, and re-arms only once the debt moves <see cref="Start"/> off that point (run 2026-11-14-rig-last
-    /// vr.307: a refused 0.196 m chord walked toward the edge after <see cref="Delay"/>). A second refusal adds to the
-    /// current rest point, or to the kept one, so the first chord's point is never lost. In a settle (pieces land there,
-    /// AvatarPatches <c>Pivot.Queue.Step</c>) the next update ends the walk as a rest on the whole debt. A push holds
-    /// its pieces, but a refusal reaches the walk a frame after it landed, when an idle walk or a settle may have begun a
-    /// push: that push ends the same way, or it would walk the chord toward the ledge. A refused point that the stick,
-    /// the air or a climb moved before its re-arm is not kept. Sets no <see cref="RestedThisUpdate"/>: the stance's rest
-    /// already adds the chord itself.
+    /// A pivot chord (m, the debt's frame) the ledge guard or the sweep turned down is no step: the body cannot stand
+    /// where the turn would have put it. Idle, the walk rests on the chord, as the lean does, and re-arms only once the
+    /// debt moves <see cref="Start"/> off that point (vr.307: a refused 0.196 m chord walked toward the edge after
+    /// <see cref="Delay"/>). A second refusal adds to the current rest point, or to the kept one, so the first chord's
+    /// point is never lost. In a settle (pieces land there, AvatarPatches <c>Pivot.Queue.Step</c>) the next update ends
+    /// the walk as a rest on the whole debt. A push holds its pieces, but a refusal reaches the walk a frame after it
+    /// landed, when an idle walk or a settle may have begun a push: that push ends the same way, or it would walk the
+    /// chord toward the ledge. A refused point that the stick, the air or a climb moved before its re-arm is not kept.
+    /// Sets no <see cref="RestedThisUpdate"/>: the stance's rest already adds the chord itself.
     /// </summary>
     public void Refused(Vector2 chord)
     {
@@ -949,24 +933,24 @@ public sealed class StanceWalk
             return;
         }
         if (!(Blocked || Rested))
-            _restLeftWalk = false;
-        _blockedAt =
+            _rest.Keepable = true;
+        _rest.At =
             (
-                Blocked || Rested ? _blockedAt
-                : _kept || _keptRefusal ? _keptAt
+                Blocked || Rested ? _rest.At
+                : _kept.Keepable || _kept.Refusal ? _kept.At
                 : Vector2.Zero
             ) + chord;
         if (!Blocked)
         {
             Rested = true;
-            _closed = false;
+            _rest.Closed = false;
         }
-        _restFromRefusal = true;
-        _kept = _keptRefusal = false;
+        _rest.Refusal = true;
+        ForgetKept();
     }
 
     /// <summary>
-    /// A placement put the view on <see cref="PredictedRest"/> (D§2.2): a push ends now and its coast stays the walk's
+    /// A placement put the view on <see cref="PredictedRest"/>: a push ends now and its coast stays the walk's
     /// own travel (<see cref="Walking"/>) until the body is still, so the absorb takes the rest of the walk; then the walk
     /// resets. With no walk running it resets at once.
     /// </summary>
@@ -989,8 +973,8 @@ public sealed class StanceWalk
 
     /// <summary>
     /// A rig turn of <paramref name="degrees"/> before this update's debt: the debt's kept part turns with each rig turn
-    /// (design 2.3.1, <see cref="BodyStance.TurnRest"/>), so the walk's references (the settle's, the held spot, the
-    /// rest) turn the same way and a snap is never a head move (run 2026-11-14-rig-final vr.300: a snap mid-settle read
+    /// (<see cref="BodyStance.TurnRest"/>), so the walk's references (the settle's, the held spot, the
+    /// rest) turn the same way and a snap is never a head move (vr.300: a snap mid-settle read
     /// as "the head moved on"). Each reference is a view spot: its debt from where the body stands now turns, the body's
     /// travel since stays in the world. With a <paramref name="body"/> the held spot turns about the body point the
     /// coming update will pass.
@@ -1004,8 +988,8 @@ public sealed class StanceWalk
         _settleDebt = TurnLevel(_settleDebt - settled, degrees, Start) + settled;
         var held = _bodyMode && body.HasValue ? body.Value - _heldBody : _heldTravel + _step;
         _heldAt = TurnLevel(_heldAt - held, degrees, Start) + held;
-        _blockedAt = TurnLevel(_blockedAt, degrees, Start);
-        _keptAt = TurnLevel(_keptAt, degrees, Start);
+        _rest.At = TurnLevel(_rest.At, degrees, Start);
+        _kept.At = TurnLevel(_kept.At, degrees, Start);
         _warnLast = TurnLevel(_warnLast, degrees, Start);
     }
 
@@ -1017,7 +1001,7 @@ public sealed class StanceWalk
 }
 
 /// <summary>
-/// The suppressed walk's notice (design 2.3.7, no silent failure): a debt past the band that has waited the walk's delay
+/// The suppressed walk's notice (no silent failure): a debt past the band that has waited the walk's delay
 /// while something suppresses the walk (an impulse's 3 s, a shove, a steady force with no baseline yet) gets one NotNow
 /// notice, never a second in the same suppression.
 /// </summary>
@@ -1112,7 +1096,7 @@ public sealed class OwnMotion
     public bool Coasting => _coasting;
 
     /// <summary>
-    /// What of the body's own-motion <paramref name="travel"/> the absorb takes (design 2.3.7). With no measured steady
+    /// What of the body's own-motion <paramref name="travel"/> the absorb takes. With no measured steady
     /// force, all of it. Under one (<paramref name="steady"/>: marked steadily with its baseline w), only the travel less
     /// w·dt along <paramref name="pushHeading"/> and never below zero, so the force's travel across or against the push
     /// stays in the view; with no push heading, nothing.

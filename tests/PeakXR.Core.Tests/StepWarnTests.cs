@@ -11,8 +11,8 @@ public class StepWarnTests
     /// with no rest.</summary>
     static float ToStep(float debt) => Band - debt;
 
-    /// <summary>One tick: when, and how strong.</summary>
-    readonly record struct Tick(float At, float Amplitude);
+    /// <summary>One tick: when.</summary>
+    readonly record struct Tick(float At);
 
     /// <summary>Runs <paramref name="warn"/> at <paramref name="fps"/> from frame <paramref name="from"/> for
     /// <paramref name="seconds"/>, with the inputs <paramref name="at"/> gives for each time (and whether the head
@@ -33,8 +33,8 @@ public class StepWarnTests
             float now = i / fps;
             var (toStep, suppressed, pushing) = at(now);
             bool glance = glancing?.Invoke(now) ?? false;
-            if (warn.Update(now, toStep, suppressed, pushing, out float amplitude, glance))
-                ticks.Add(new Tick(now, amplitude));
+            if (warn.Update(now, toStep, suppressed, pushing, glance))
+                ticks.Add(new Tick(now));
         }
         return ticks;
     }
@@ -52,8 +52,6 @@ public class StepWarnTests
         Assert.Equal(0.25f, StepWarn.Urgency(StepWarn.Stretch / 2f), 5);
         Assert.Equal(0.3f, StepWarn.Interval(0f), 5);
         Assert.Equal(0.1f, StepWarn.Interval(1f), 5);
-        Assert.Equal(0.06f, StepWarn.Amplitude(0f), 5);
-        Assert.Equal(0.14f, StepWarn.Amplitude(1f), 5);
     }
 
     [Theory]
@@ -91,15 +89,9 @@ public class StepWarnTests
 
         Assert.True(ticks.Count > 10, $"{ticks.Count} ticks");
         Assert.InRange(ticks[0].At, StepWarn.Dwell - 1e-4f, StepWarn.Dwell + 1f / fps + 1e-4f);
-        Assert.InRange(ticks[0].Amplitude, 0.06f, 0.065f);
-        Assert.Equal(0.14f, ticks[^1].Amplitude, 4);
         float frame = 1f / fps;
         for (int i = 1; i < ticks.Count; i++)
         {
-            Assert.True(
-                ticks[i].Amplitude >= ticks[i - 1].Amplitude,
-                $"amplitude fell at tick {i}"
-            );
             if (i < 2)
                 continue;
             float gap = ticks[i].At - ticks[i - 1].At;
@@ -129,7 +121,6 @@ public class StepWarnTests
         var ticks = Hold(warn, fps, StepWarn.Dwell + delay, 0.2f);
 
         Assert.True(warn.Active);
-        Assert.All(ticks, t => Assert.Equal(StepWarn.Amplitude(1f), t.Amplitude, 5));
         // A tick every 0.1 s, rounded up to whole frames (0.12 s at 25 Hz).
         float gap = MathF.Ceiling(0.1f * fps - 1e-3f) / fps;
         Assert.InRange(ticks.Count, (int)(delay / gap) - 1, (int)(delay / gap) + 2);
@@ -371,48 +362,6 @@ public class StepWarnTests
         Assert.Equal(1, on.Off);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void OnlyTheOffHand(bool leftHanded)
-    {
-        bool offLeft = StepWarn.HandLeft(leftHanded);
-        Assert.Equal(!leftHanded, offLeft);
-
-        var capture = new CueCapture();
-        var warn = new StepWarn();
-        for (int i = 0; i < 90; i++)
-        {
-            float now = i / 90f;
-            if (warn.Update(now, ToStep(0.14f), false, false, out float amplitude))
-                capture.Feel(
-                    offLeft,
-                    CueFeel.StepWarn,
-                    amplitude,
-                    delivered: true,
-                    muted: false,
-                    now
-                );
-        }
-
-        Assert.True(capture.Felt(offLeft, CueFeel.StepWarn, 0f, out var why), why);
-        Assert.False(capture.Felt(!offLeft, CueFeel.StepWarn, 0f, out _));
-    }
-
-    [Fact]
-    public void Reset_StopsAndCountsTheOff()
-    {
-        var warn = new StepWarn();
-        Assert.NotEmpty(Hold(warn, 90f, 1f, 0.14f));
-        warn.Reset();
-        Assert.False(warn.Active);
-        Assert.Equal(1, warn.Off);
-
-        // The dwell starts over.
-        Assert.False(warn.Update(1f, ToStep(0.14f), false, false, out _));
-        Assert.False(warn.Active);
-    }
-
     [Fact]
     public void ANaNDistance_IsOutsideTheStretch()
     {
@@ -500,6 +449,5 @@ public class StepWarnTests
         var flat = Drive(new StepWarn(), fps, 4f, t => (ToStep(Lean(t).X), false, false));
         Assert.NotEmpty(ticks);
         Assert.Equal(flat, ticks);
-        Assert.True(ticks[^1].Amplitude > ticks[0].Amplitude, "never rose");
     }
 }

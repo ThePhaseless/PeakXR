@@ -44,7 +44,7 @@ internal sealed partial class SelfTestRunner
     static float Budget(float body) => SettleSeconds + body;
 
     /// <summary>Stance debt per metre of scripted head offset: the debt is measured neck to neck, so a lean reads more
-    /// than the head moved (run 2026-11-14-rig-final: a 0.1 m scripted lean read 0.117-0.123 m of debt and vr.300's
+    /// than the head moved (a 0.1 m scripted lean read 0.117-0.123 m of debt and vr.300's
     /// 0.12 m read 0.154 m).</summary>
     internal const float DebtPerHeadMetre = 1.2f;
 
@@ -127,7 +127,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Where the scripted neck sits under the eyes looking level (tracking space, m, head-local: up, back):
-    /// 0.15 m below and 0.08 m behind them (design 7.2). Against the product's neck that is 1 cm of yaw error, and at
+    /// 0.15 m below and 0.08 m behind them. Against the product's neck that is 1 cm of yaw error, and at
     /// -60 it moves the eyes 0.090 m forward where the model predicts 0.042 m, about a real neck.</summary>
     static readonly Vector3 EyeOnNeck = new(0f, 0.15f, 0.08f);
 
@@ -141,7 +141,7 @@ internal sealed partial class SelfTestRunner
     Quaternion HeadLevel() => Quaternion.LookRotation(Flat(headTurn * Vector3.forward));
 
     /// <summary>
-    /// <c>LookDownShot(tag)</c> (design 7.2): the scripted head pitches on its neck to -45 over 0.2 s, holds 0.2 s,
+    /// <c>LookDownShot(tag)</c>: the scripted head pitches on its neck to -45 over 0.2 s, holds 0.2 s,
     /// takes <see cref="ShotNow"/>, and comes back over 0.2 s. Its step back sits inside the band and it lasts under the
     /// walk's delay, so nothing follows. Needs a scripted head (<see cref="ScriptHead(Vector3, Quaternion)"/>).
     /// </summary>
@@ -353,7 +353,7 @@ internal sealed partial class SelfTestRunner
         float back0 = Vector3.Dot(c.Center - start, back);
         yield return ExpectCue(DomLeft, DenyReason.NotNow, since, false, 0.1f, seen: false);
         string cue = cueNote;
-        // What the walk did, so a miss names its cause (run 52 failed with no numbers).
+        // What the walk did, so a miss names its cause (a run failed with no numbers).
         string trail = F(
             $"head-body gap up to {maxGap:0.00} m, stalled {everStalled}, walk dropouts {LocomotionInput.HeadAwayFrames - drops}, crouched {crouched}, NotNow on the right {CueLog.Capture.Fired(false, DenyReason.NotNow, since, false, out _)}, on the left {CueLog.Capture.Fired(true, DenyReason.NotNow, since, false, out _)}, fade {faded:0.00}"
         );

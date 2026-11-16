@@ -55,7 +55,7 @@ public sealed class BodyTurn
         }
         Heading += rigTurn;
         // A rig turn moves the room and the rest spot with it: left behind, a settled body turns back 2-5 degrees at the
-        // start of each smooth turn, and at a snap the look has not caught up with (vr.300-heading, run 2026-11-14-rig-u17).
+        // start of each smooth turn, and at a snap the look has not caught up with (vr.300-heading).
         _quietFrom += rigTurn;
         if (MathF.Abs(BodySlotLayout.DeltaAngle(_quietFrom, look)) > QuietDegrees)
         {

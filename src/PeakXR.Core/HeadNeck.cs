@@ -11,8 +11,8 @@ namespace PeakXR.Core;
 public static class HeadNeck
 {
     /// <summary>Head-local eyes-to-neck offset in real metres. Set by avatar.local from <c>Avatar.NeckBack</c> and
-    /// <c>Avatar.NeckDrop</c>; the default is the old belt guess.</summary>
-    // shortcut: the default is the old belt guess, not a measurement; H1's NeckFit windows decide the real default.
+    /// <c>Avatar.NeckDrop</c>; the default is a belt-height guess.</summary>
+    // shortcut: the default is a belt-height guess, not a measurement; a measured NeckFit decides the real default (#169).
     public static Vector3 Offset { get; set; } = BodySlotLayout.NeckFromHead;
 
     /// <summary>The neck point for a head pose: <c>head + headRot·offset·scale</c>.</summary>
@@ -21,7 +21,7 @@ public static class HeadNeck
 
     /// <summary>
     /// How far the neck sits above the neck of a level head at <paramref name="eyeY"/>. The stance reads its rise here,
-    /// on the same neck as the belt and the crouch (D§2.3.11), so a pitch about the neck lowers no body.
+    /// on the same neck as the belt and the crouch, so a pitch about the neck lowers no body.
     /// </summary>
     public static float Rise(
         Vector3 head,

@@ -10,7 +10,7 @@ public class BodyPivotTests
 
     static Vector2 Forward(float yawDeg) => YawMath.Rotate(new Vector2(0f, 1f), yawDeg);
 
-    /// <summary>The model the design's D0 reads: N = the level neck under a level head turned to
+    /// <summary>The model D0 reads: N = the level neck under a level head turned to
     /// <paramref name="headYaw"/>, S = the root plus the eye term along the heading, less what the pivot owes.</summary>
     static Vector2 Debt(
         Vector2 head,

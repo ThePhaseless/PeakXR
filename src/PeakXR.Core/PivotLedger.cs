@@ -4,7 +4,7 @@ using System.Numerics;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The pivot ledger L, applied less drawn (design 2.3 item 2). It reads what the root actually drew, so the view
+/// The pivot ledger L, applied less drawn. It reads what the root actually drew, so the view
 /// stays still whether Unity shows a <c>MovePosition</c> at once, interpolated over a step or a frame late: the drawn
 /// part along L becomes a rigid shift of the view's anchors, and the debt stays continuous through every snap.
 /// Level vectors are world (x, z) metres.

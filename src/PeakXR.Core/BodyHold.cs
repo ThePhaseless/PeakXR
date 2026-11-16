@@ -7,7 +7,7 @@ namespace PeakXR.Core;
 /// Holds the body's horizontal mass centre still while the avatar leans or the body's heading turns, against the contact creep
 /// those make and nothing else. Bending moves the slippery ragdoll's parts against the planted feet, and the contacts
 /// push the whole body sideways or toward the bend (run 30: 0.02-0.03 m over a second even with
-/// <see cref="BodyLean.LegShift"/>; run 32: about 1.3 m/s^2 on a back bend), which the view rides. A body turn (the
+/// <see cref="BodyLean.LegShift"/>; about 1.3 m/s^2 on a back bend), which the view rides. A body turn (the
 /// heading coming round to a rested head, a snap or smooth turn, a catch-up) spins the ragdoll and does the same with
 /// nothing bent (<see cref="SwingSpeed"/>). A clamped spring-damper acceleration with an integral term (applied to every
 /// part, so it moves only the mass centre, never the pose) pulls it back to where the lean or turn started.
@@ -27,7 +27,7 @@ public sealed class BodyHold
     public float Stiffness = 150f;
     public float Damping = 24f;
 
-    /// <summary>Integral gain (1/s^3): run 2026-11-14-rig-u19 vr.300 read <c>hold-off</c> 0.010-0.027 m under a 2 m/s^2
+    /// <summary>Integral gain (1/s^3): vr.300 read <c>hold-off</c> 0.010-0.027 m under a 2 m/s^2
     /// drive, the spring-damper's offset drive / <see cref="Stiffness"/>; this holds a steady creep on the anchor. With
     /// the gains above it settles in about a second (damping ratio about 0.57).</summary>
     public float Integral = 600f;
@@ -40,13 +40,13 @@ public sealed class BodyHold
     public float MaxAccel = 2f;
 
     /// <summary>The cap (m/s^2) for a body turn's episode (<see cref="MaxAfterLean"/> after the last swing), above the
-    /// turn creep's measured 2 m/s^2 drive: run 2026-11-14-rig-u17's vr.308 slid 0.15-0.22 m/s for 2 s under the
+    /// turn creep's measured 2 m/s^2 drive: vr.308 slid 0.15-0.22 m/s for 2 s under the
     /// 2 m/s^2 cap.</summary>
     public float SwingMaxAccel = 5f;
 
     /// <summary>Mass-centre acceleration (m/s^2), less the hold's push and the drive its integral holds, that the lean's
     /// creep never reaches: anything above it is an outside force, and the hold stays off for <see cref="Cooldown"/>.
-    /// A steady drive past it that the integral holds, and its stopping, are no kick (run 2026-11-14-rig-final vr.300's
+    /// A steady drive past it that the integral holds, and its stopping, are no kick (vr.300's
     /// 2.8 m/s^2 when a turn's episode ran out).</summary>
     public float ExternalAccel = 2.5f;
 
@@ -121,8 +121,8 @@ public sealed class BodyHold
 
     /// <summary>Mass-centre jolt (m/s^2) a body turn's own contacts never reach: 5.1 at most standing (vr.302's glances
     /// when the heading kept to the look), against 15.6-16.7 for a knockback (vr.304). Past it the hold lets go, turn or
-    /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 raw (run 2026-11-14-rig-u19
-    /// vr.311), past <see cref="ExternalAccel"/>; read like it, less the drive the integral holds.</summary>
+    /// not. It lasts the turn's episode: the creep's own jolts after the swing reach 2.6-3.6 raw (vr.311),
+    /// past <see cref="ExternalAccel"/>; read like it, less the drive the integral holds.</summary>
     public float SwingKickAccel = 8f;
 
     float _jolt;
@@ -168,7 +168,7 @@ public sealed class BodyHold
     }
 
     /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on the last step: the anchor moves
-    /// with it, so the hold pulls none of it back (design 2.3.1). A nonzero shift (a landed piece, or a rigid turn with
+    /// with it, so the hold pulls none of it back. A nonzero shift (a landed piece, or a rigid turn with
     /// a welded item) also restarts the <see cref="BendSettleSeconds"/> window, holding or not: the step's own jolt is
     /// no outside kick, which would start the <see cref="Cooldown"/> and keep the hold from arming.</summary>
     public void Shift(Vector2 piece)
@@ -223,8 +223,8 @@ public sealed class BodyHold
         else if (_sinceSwing < Never)
             _sinceSwing += dt;
         // The push goes to every part, so it is the mass centre's own: only the rest can be a kick. The integral's
-        // push equals the steady drive it holds, so that drive and its stopping are the creep's own (run
-        // 2026-11-14-rig-final vr.300 t318.08-t319.68: a 2.8 m/s^2 drive read as a kick when the turn's limit ran out).
+        // push equals the steady drive it holds, so that drive and its stopping are the creep's own
+        // (vr.300: a 2.8 m/s^2 drive read as a kick when the turn's limit ran out).
         // It is kept past a release, where the drive then acts alone, and dropped once the drive reads as stopped.
         float jolt = 0f;
         if (_haveVelocity && dt > 0f)
@@ -254,7 +254,7 @@ public sealed class BodyHold
             if (_sinceLean == Never)
                 _spent = 0f;
             // Snaps a second apart keep one episode alive, and each turn's creep spends about 5 of the budget
-            // (vr.311); a give-up holds through later turns of the episode (run 32).
+            // (vr.311); a give-up holds through later turns of the episode.
             if (freshSwing && !GaveUp)
                 _spent = 0f;
             _sinceLean = 0f;
@@ -270,8 +270,8 @@ public sealed class BodyHold
             GaveUp = false;
 
         // Pushed past MaxOffset: something real moves the body. Give up for the rest of this lean rather than
-        // re-anchor and pull again, which under a steady push is a sawtooth the body rocks on (run 32). Not while the
-        // push fades: the creep then drifts the body on purpose (run 2026-11-14-rig-u19 vr.300 gave up at t315.79).
+        // re-anchor and pull again, which under a steady push is a sawtooth the body rocks on. Not while the
+        // push fades: the creep then drifts the body on purpose (vr.300 gave up).
         if (
             Holding
             && _spent <= Budget - FadeBudget
@@ -327,8 +327,8 @@ public sealed class BodyHold
         float wound = Integral * _integral.Length();
         if (wound > cap)
             _integral *= cap / wound;
-        // A turn's episode spends none: it is bounded by MaxAfterLean after its last swing (the 3 s smooth 180 of run
-        // 2026-11-14-rig-u19 vr.300 spent the budget mid-turn).
+        // A turn's episode spends none: it is bounded by MaxAfterLean after its last swing (vr.300's
+        // 3 s smooth 180 spent the budget mid-turn).
         if (!turning)
             _spent += len * scale * dt;
         _lastPush = a;
@@ -342,7 +342,7 @@ public struct HoldInputs
     public bool Grounded;
 
     /// <summary>Seconds since the body was last grounded (<c>CharacterData.sinceGrounded</c>): with
-    /// <see cref="Grounded"/> false, under <see cref="HoldGate.GroundGrace"/> still counts as grounded (F8).</summary>
+    /// <see cref="Grounded"/> false, under <see cref="HoldGate.GroundGrace"/> still counts as grounded (#169 F8).</summary>
     public float SinceGrounded;
 
     /// <summary>rig.camera's upright: under ragdoll control, not climbing (wall, rope, vine, handle), not gliding.</summary>
@@ -387,7 +387,7 @@ public static class HoldGate
     public const float DryBlend = 0.99f;
 
     /// <summary>Seconds off the ground that still count as grounded: <c>isGrounded</c> drops for one physics step
-    /// (CharacterMovement.cs:757), and that is no jump or fall (F8). One grounded test for every hold.</summary>
+    /// (CharacterMovement.cs:757), and that is no jump or fall (#169 F8). One grounded test for every hold.</summary>
     public const float GroundGrace = 0.1f;
 
     public static bool Free(in HoldInputs i) => Why(i) == null;
@@ -395,7 +395,7 @@ public static class HoldGate
     /// <summary><see cref="HoldInputs.Outside"/>'s force part: any outside mark within
     /// <see cref="OutsideShare.ImpulseSeconds"/>, an impulse or a steady force alike. The walk runs again under a
     /// measured steady force, but <see cref="BodyHold"/> and <see cref="ViewHold"/> would hold the body or the view
-    /// against it, so they stay off for all of it (design 2.3.7).</summary>
+    /// against it, so they stay off for all of it.</summary>
     public static bool OutsideActs(OutsideShare share, float now) =>
         share.ImpulseRule(now) || share.Steady(now);
 

@@ -9,8 +9,8 @@ namespace PeakXR.Core;
 /// world move. While <see cref="ViewHoldGate"/> says the body is only idling (or holding a lean still), the level view
 /// stays where it is unless the body wanders past <see cref="Deadband"/> (then it is carried along, never left behind)
 /// and glides back onto the body very slowly; the moment the body really moves, the held offset decays onto it in a
-/// fraction of a second. Level only: the height belongs to <c>ViewHeight</c> and the follow's vertical rate (run
-/// 2026-11-14-rig-u17, vr.40: a 3D offset took the crouch's drop, its 3D clamp shrank the level part from 0.050 to
+/// fraction of a second. Level only: the height belongs to <c>ViewHeight</c> and the follow's vertical rate
+/// (vr.40: a 3D offset took the crouch's drop, its 3D clamp shrank the level part from 0.050 to
 /// 0.020 m and slid the level view). Local view only: nothing about the body changes.
 /// </summary>
 public sealed class ViewHold
@@ -57,7 +57,7 @@ public sealed class ViewHold
     /// <summary>
     /// Instead of <see cref="Update"/> while a lean is in motion (<see cref="ViewHoldGate.CarriesThrough"/>): the view
     /// rides the body with the held offset kept whole (a release slid the view by the whole offset in 0.15 s on top of
-    /// the lean: run 49, vr.45, 3.3 cm; bleeding it added its change to the view: run 54, 3.8 cm against 2.5 cm carried).
+    /// the lean: vr.45, 3.3 cm; bleeding it added its change to the view: 3.8 cm against 2.5 cm carried).
     /// A held offset never reaches the debt (rig.camera measures the head less it), so nothing walks it back. The engage
     /// timer is kept, so a lean held still again is held at once.
     /// </summary>
@@ -160,7 +160,7 @@ public static class ViewHoldGate
 
     /// <summary>
     /// A closed gate whose motion the view rides with its held offset kept whole (<see cref="ViewHold.Lean"/>) instead
-    /// of releasing: releasing slid the view by the held offset on top of the lean (run 49, vr.45: 3.3 cm over the slow
+    /// of releasing: releasing slid the view by the held offset on top of the lean (vr.45: 3.3 cm over the slow
     /// leans, 2.2 cm over the fast one). Every other reason really moves the body: release.
     /// </summary>
     public static bool CarriesThrough(string why) => why == LeanReason;

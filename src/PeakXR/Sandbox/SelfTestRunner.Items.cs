@@ -1801,7 +1801,7 @@ internal sealed partial class SelfTestRunner
     /// past <c>EnvironmentFeel.FlameOnset</c> from the flames, feels none; then the hands swap. Uses the campfire
     /// vr.25 lit; skips when none is lit. The away hand's place is set by its gap from the flames
     /// (<see cref="WarmAwayGap"/>), not by where the body stands against the head: placed from the head alone it sat
-    /// 0.20-0.39 m out on the body-under-head branch (runs 2026-11-14-rig-final and 2026-11-15-body-full) against
+    /// 0.20-0.39 m out on the body-under-head branch against
     /// master's 0.45-0.48 m, where a 0.26 m gap rumbles as designed. An away hand the reach cap keeps near the flames
     /// is reported "not posed" and its quiet clause skipped.</summary>
     IEnumerator WarmStep()

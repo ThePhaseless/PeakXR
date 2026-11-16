@@ -363,7 +363,7 @@ public partial class AvatarPoseDriver
 
     /// <summary>What the game says about <paramref name="c"/>'s body this tick, for <see cref="HoldGate"/> (the lean's
     /// body hold here, rig.camera's view hold and view height, <see cref="AvatarPatches.BodyFacing"/>'s turn): one
-    /// grounded test for all of them, with <see cref="HoldGate.GroundGrace"/> over a one-step drop (F8).</summary>
+    /// grounded test for all of them, with <see cref="HoldGate.GroundGrace"/> over a one-step drop (#169 F8).</summary>
     internal static HoldInputs GateInputs(Character c)
     {
         var d = c.data;
@@ -621,7 +621,7 @@ public partial class AvatarPoseDriver
             }
             else
             {
-                // A copy LevelLook kept level has a level animated head, so it takes the pose's whole pitch (design F5);
+                // A copy LevelLook kept level has a level animated head, so it takes the pose's whole pitch (#169 F5);
                 // one that is not upright bows with the game and takes only what the synced pitch leaves.
                 var look = Owner.data.lookValues;
                 float pitch = LookLevelled ? 0f : look.y;
@@ -734,7 +734,7 @@ public partial class AvatarPoseDriver
             return "not upright";
         if (c.IsLocal && !Rig.RigDriver.EyeCalibrated)
             return "eyes not calibrated";
-        // A walker is upright, not bent (run 15, vr.395: the head trailing the physics step read as a 0.12 m lean, 10.6
+        // A walker is upright, not bent (vr.395: the head trailing the physics step read as a 0.12 m lean, 10.6
         // degrees). The local target already fades through rig.camera's walk fade (RigDriver.LeanOffset); a copy closes on
         // its synced move input (CharacterSyncer.cs:38, :106), a guard for senders that predate the fade.
         if (!c.IsLocal && c.input != null && c.input.movementInput.sqrMagnitude >= 1e-4f)
@@ -788,8 +788,8 @@ public partial class AvatarPoseDriver
             shoulderL != null && shoulderR != null
                 ? (shoulderL.Rig.position + shoulderR.Rig.position) * 0.5f - hipPos
                 : torsoPhys;
-        // L: the pivot's applied pieces the drawn body has not shown yet; old-want: what the bend asked while the sent
-        // head carried P (round 6 dropped it). Read here only, so nothing runs unless tracing.
+        // L: the pivot's applied pieces the drawn body has not shown yet; old-want: what the bend would ask if the sent
+        // head still carried P. Read here only, so nothing runs unless tracing.
         var drawnLag = AvatarPatches.BodyFacing.Applied - Rig.RigDriver.PivotDrawn;
         var leanOffset = Rig.RigDriver.LeanOffset;
         var oldWant = want + Rig.RigDriver.PivotOwed;
@@ -802,8 +802,8 @@ public partial class AvatarPoseDriver
             parts != null && parts.TryGetValue(BodypartType.Foot_R, out var footR) && footR != null
                 ? footR.Rig.position.y
                 : float.NaN;
-        // Mass centres as HoldBody sums them. RigDriver.ViewRoot is not read here: its cache is keyed on the frame
-        // (RigDriver.cs:2457-2481), so a physics-step call would hand that frame's later readers a stale pose.
+        // Mass centres as HoldBody sums them. RigDriver.ViewRoot is not read here: its cache is keyed on the frame,
+        // so a physics-step call would hand that frame's later readers a stale pose.
         var centreSum = Vector3.zero;
         float centreMass = 0f;
         var partList = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;
@@ -1032,9 +1032,6 @@ public partial class AvatarPoseDriver
     private bool haveReachR;
     private Vector3 reachShiftL;
     private Vector3 reachShiftR;
-
-    /// <summary>How far the reach map holds this hand's target off its controller (m). Read by the self-test.</summary>
-    internal float ReachPull(bool left) => (left ? reachShiftL : reachShiftR).magnitude;
 
     /// <summary>Drops this tick's reach shifts, so <see cref="HandTarget"/> never adds one from a tick that skipped
     /// <see cref="Reach"/>.</summary>

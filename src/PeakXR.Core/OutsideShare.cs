@@ -5,9 +5,9 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// Tells a steady outside force from an impulse and measures the steady one's baseline velocity w, so the stance walk
-/// and the pivot keep running in wind or under a friend's lean and correct only the player's own share (design 2.3.7).
-/// Wind marks every physics step (<c>decomp: WindChillZone.cs:250</c>); before this, each mark stopped the stance for
-/// 3 s, so a storm switched it off for good. Outside travel is never walked back or held back: the absorb takes only
+/// and the pivot keep running in wind or under a friend's lean and correct only the player's own share.
+/// Wind marks every physics step (<c>decomp: WindChillZone.cs:250</c>): if each mark stopped the stance for
+/// 3 s, a storm would switch it off for good. Outside travel is never walked back or held back: the absorb takes only
 /// the own travel along the push's heading.
 /// </summary>
 public sealed class OutsideShare
@@ -120,7 +120,7 @@ public sealed class OutsideShare
 }
 
 /// <summary>
-/// A shove (design 2.3.8): the body's level speed less w over <see cref="Start"/> with the stick idle and PeakXR moving
+/// A shove: the body's level speed less w over <see cref="Start"/> with the stick idle and PeakXR moving
 /// nothing counts as outside until it stays under <see cref="Stop"/> for <see cref="SlowSeconds"/>, at most
 /// <see cref="MaxSeconds"/>. A friend's shove gives one contact mark; this keeps the walk and the holds off while the
 /// body still flies from it.

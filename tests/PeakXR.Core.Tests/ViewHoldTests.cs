@@ -311,7 +311,7 @@ public class ViewHoldTests
     [Fact]
     public void AOneStepGroundDrop_KeepsTheGateOpen()
     {
-        // F8: one physics step off the ground releases neither the view hold nor the view height.
+        // #169 F8: one physics step off the ground releases neither the view hold nor the view height.
         var body = Standing();
         body.Grounded = false;
         body.SinceGrounded = 0.02f;
@@ -528,7 +528,7 @@ public class ViewHoldTests
     [Fact]
     public void LeanInMotion_WithoutAFollowWalk_CarriesTheOffsetWhole()
     {
-        // Run 49: releasing during a slow lean slid the view by the held offset (3.3 cm) on top of the lean; run 54:
+        // vr.45: releasing during a slow lean slid the view by the held offset (3.3 cm) on top of the lean;
         // bleeding it added the offset's change to the view (3.8 cm against 2.5 cm carried). A lean keeps its offset
         // whole, and the hold resumes on it. A held offset never reaches the debt (H = V - lag), so none is walked back.
         Assert.True(ViewHoldGate.CarriesThrough(ViewHoldGate.LeanReason));

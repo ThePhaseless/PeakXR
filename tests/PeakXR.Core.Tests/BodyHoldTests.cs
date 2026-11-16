@@ -446,7 +446,7 @@ public class BodyHoldTests
     [Fact]
     public void ABodyTurnsOwnJolt_IsNotAKick()
     {
-        // T5-2 vr.302: the turn's own spin jolts the mass centre past ExternalAccel, and the hold sat in cooldown through it.
+        // vr.302: the turn's own spin jolts the mass centre past ExternalAccel, and the hold sat in cooldown through it.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
         var v = Vector2.Zero;
@@ -529,7 +529,7 @@ public class BodyHoldTests
     [Fact]
     public void AShortFriendContact_IsOutsideForThreeSeconds()
     {
-        // A friend brushing past marks once (design 2.3.8): an impulse, which keeps the hold off for 3 s, then a lean
+        // A friend brushing past marks once: an impulse, which keeps the hold off for 3 s, then a lean
         // holds again.
         var share = new OutsideShare();
         var h = new BodyHold();
@@ -671,7 +671,7 @@ public class BodyHoldTests
         return x;
     }
 
-    /// <summary>vr.308 (run 2026-11-14-rig-u17): the heading came round 0.6 s at 120 deg/s, and the spin's contacts drove
+    /// <summary>vr.308: the heading came round 0.6 s at 120 deg/s, and the spin's contacts drove
     /// the body at about 2 m/s^2 for 2.6 s.</summary>
     static List<float> TurnCreep(BodyHold h) =>
         Driven(h, (int)MathF.Round(2.6f / Dt), i => i * Dt < 0.6f ? 120f : 0f, _ => 2f);
@@ -805,7 +805,7 @@ public class BodyHoldTests
     [Fact]
     public void AGiveUp_HoldsThroughTheNextTurn()
     {
-        // Run 32: past MaxOffset something real moves the body; a later turn in the same episode must not pull it back.
+        // Past MaxOffset something real moves the body; a later turn in the same episode must not pull it back.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, true, true, Dt);
         var far = Start + new Vector2(0.15f, 0f);
@@ -826,7 +826,7 @@ public class BodyHoldTests
     [Fact]
     public void ATurnsCreepJolts_AreNoKick_ThroughItsEpisode()
     {
-        // Run 2026-11-14-rig-u19 vr.311: past BendSettleSeconds the creep's own 2.6-3.6 m/s^2 jolts read as kicks, and
+        // vr.311: past BendSettleSeconds the creep's own 2.6-3.6 m/s^2 jolts read as kicks, and
         // each put the hold in a second's cooldown while the body slid. Read against the 2 m/s^2 drive the integral
         // holds, each step to 3 is about 1, under ExternalAccel too (the raw 3 read past it).
         var h = new BodyHold();
@@ -861,7 +861,7 @@ public class BodyHoldTests
     [Fact]
     public void ALongSmoothTurn_IsHeldToItsEnd()
     {
-        // Run 2026-11-14-rig-u19 vr.300: the 3 s smooth 180 spent the budget mid-turn, the hold faded and the mass centre
+        // vr.300: the 3 s smooth 180 spent the budget mid-turn, the hold faded and the mass centre
         // went 0.388 m out. A turn's episode spends none.
         var h = new BodyHold();
         int swing = (int)MathF.Round(3f / Dt);
@@ -892,7 +892,7 @@ public class BodyHoldTests
     [Fact]
     public void ASteadyDrive_IsHeldOnTheAnchor()
     {
-        // Run 2026-11-14-rig-u19 vr.300: the spring-damper alone sat drive / Stiffness (0.013 m) off under the turn's
+        // vr.300: the spring-damper alone sat drive / Stiffness (0.013 m) off under the turn's
         // 2 m/s^2; the integral brings it back without rocking.
         var x = TurnCreep(new BodyHold());
         Assert.True(MathF.Abs(x[^1]) < 0.003f, $"ended {x[^1]:0.0000} m off");
@@ -988,7 +988,7 @@ public class BodyHoldTests
     [Fact]
     public void AFadingHold_DoesNotGiveUpForTheOffset()
     {
-        // Run 2026-11-14-rig-u19 vr.300: the faded push let the creep drift past MaxOffset, the hold gave up, and the
+        // vr.300: the faded push let the creep drift past MaxOffset, the hold gave up, and the
         // view rode the creep as an outside force. A fading hold eases out on the budget instead.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, true, true, Dt);
@@ -1018,7 +1018,7 @@ public class BodyHoldTests
     [Fact]
     public void ASteadyDrive_PastTheTurnsEpisode_IsNoKick()
     {
-        // Run 2026-11-14-rig-final vr.300 t318.08-t319.68: the hold cancelled a 2.8 m/s^2 drive through a snap's
+        // vr.300: the hold cancelled a 2.8 m/s^2 drive through a snap's
         // episode; when the episode ran out the drive read as a kick, and the next turn started in the cooldown.
         var h = new BodyHold();
         int ticks = (int)MathF.Round((0.6f + h.MaxAfterLean + 0.6f) / Dt);
@@ -1127,7 +1127,7 @@ public class BodyHoldTests
     [Fact]
     public void ALandedPiecesJolt_IsNoKick()
     {
-        // Round 6: the pivot's own piece jolted past SwingKickAccel and switched the hold off as a kick.
+        // A run's pivot piece jolted past SwingKickAccel and switched the hold off as a kick.
         var h = new BodyHold();
         h.Shift(Piece);
         for (int i = 0; i < 5; i++)

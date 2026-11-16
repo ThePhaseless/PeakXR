@@ -735,8 +735,8 @@ internal sealed partial class SelfTestRunner
     /// fuse, on the side away from a cannon's entry (it pulls in and launches whoever is within 1 m of it, dropping
     /// what they hold, ScoutCannon.cs:66-110); the head stoops until it is at most <see cref="StoopReach"/> over the
     /// hand's goal, as a player kneels at a fuse low on its prop (vr45 and vr46: a standing body's ragdoll arm stalled
-    /// the flame 0.96 m short and the hand never moved). Before the stoop the stand is checked: run
-    /// 2026-11-15-round5-filtered had the warp leave the body on the prop, the hip 1.1-1.3 m over the ground and the
+    /// the flame 0.96 m short and the hand never moved). Before the stoop the stand is checked: a
+    /// run had the warp leave the body on the prop, the hip 1.1-1.3 m over the ground and the
     /// fuse about 1 m below the feet (#193), so a stand too high over the fuse or out of stooped reach steps down to
     /// the fuse's other sides first; then the hand carries the flame onto the fuse's collider
     /// (FireGestures: within 0.12 m of it; vr43 aimed at its transform) until <paramref name="done"/> or
@@ -871,7 +871,7 @@ internal sealed partial class SelfTestRunner
         // which is the torch's length.
         var driver = AvatarPoseDriver.Of(c);
         float Gap() => driver != null ? driver.HeldItemGap : -1f;
-        // Issue #193's watch runs from here, as a torch can come in free of the hand from the warp (runs 20 and 21).
+        // Issue #193's watch runs from here, as a torch can come in free of the hand from the warp.
         var weld = new WeldWatch(driver);
         weldTrace = "";
         StartCoroutine(WatchWeld(driver, weld));

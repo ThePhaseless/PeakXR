@@ -106,7 +106,7 @@ namespace PeakXR.Core
             float scale
         )
         {
-            var neck = head + UnityQuat.Rotate(headRot, neckOffset);
+            var neck = HeadNeck.Point(head, headRot, neckOffset, 1f);
             var room = RotateYaw(-yawDeg, bodyNeck - goal) / scale;
             return new Vector2(neck.X - room.X, neck.Z - room.Z);
         }
@@ -144,7 +144,7 @@ namespace PeakXR.Core
         /// 0..1, stick or room-scale walking), where their own motion masks it. Standing still it is 0: a drift nobody
         /// asked for is vection.
         /// </summary>
-        public static float TurnSettleRate(float moveInput, float rate) =>
+        public static float MaskedBleedRate(float moveInput, float rate) =>
             moveInput > 0.1f ? rate * MathF.Min(moveInput, 1f) : 0f;
 
         /// <summary>Clear space around a watched character's head and torso centres that the eye never enters.</summary>
@@ -276,7 +276,7 @@ namespace PeakXR.Core
         public const float GroundedVerticalRate = 5f;
 
         /// <summary>While PeakXR moves the feet under a still head (<see cref="MovesTheFeet"/>: the stance walk and its
-        /// settle, or the pivot), the view's height holds: the walk's stride bob is not the player's (run 39: 0.045 m within
+        /// settle, or the pivot), the view's height holds: the walk's stride bob is not the player's (0.045 m within
         /// the far lean). Slow enough to filter a 2 Hz bob, quick enough to reach a new ground height within a couple of
         /// seconds.</summary>
         public const float FollowVerticalRate = 0.5f;
@@ -289,7 +289,7 @@ namespace PeakXR.Core
         /// view 0.047 m in 0.3 s (run 20, vr.45 t183.74-184.05).</summary>
         public const float WalkEaseSeconds = 1f;
 
-        /// <summary>PeakXR moves the feet (D§2.2): the stance walk walks, or a pivot piece landed within
+        /// <summary>PeakXR moves the feet: the stance walk walks, or a pivot piece landed within
         /// <see cref="PieceSeconds"/>.</summary>
         /// <param name="sincePiece">Seconds since the last pivot piece.</param>
         public static bool MovesTheFeet(bool walking, float sincePiece) =>
@@ -304,7 +304,7 @@ namespace PeakXR.Core
         /// stride's bob out; the 0.1 s average <paramref name="fast"/> takes over, when it is larger, within
         /// <see cref="PieceSeconds"/> of a pivot piece or while last frame's vertical lag is past
         /// <see cref="SlopeLagShare"/> of the clamp: a snap's pieces or a stride down a bump move the goal 0.1-0.14 m in a
-        /// few frames (run 2026-11-14-rig-last vr.273 f9153, vr.300 f10614-16, vr.396 f32026).</summary>
+        /// few frames (vr.273, vr.300, vr.396).</summary>
         /// <param name="sincePiece">Seconds since the last pivot piece.</param>
         /// <param name="lastLagY">Last frame's vertical lag (m); NaN when unknown, which fails the lag test.</param>
         /// <param name="maxLag">The follow's lag clamp (m).</param>
@@ -329,8 +329,7 @@ namespace PeakXR.Core
         /// <param name="maxLag">The follow's lag clamp (m); 0 leaves the slow floor at <see cref="FollowVerticalRate"/>.</param>
         /// <param name="lastLagY">Last frame's vertical lag (m); NaN when unknown. Past <see cref="SlopeLagShare"/> of
         /// the clamp the rate ramps up linearly to <paramref name="rate"/> at the clamp, so a ledge step-down cannot drag
-        /// the view by the clamp: at 0.5/s one took the lag to -0.1199 m of 0.12 m (run 2026-11-15-body-full vr.307
-        /// f45897).</param>
+        /// the view by the clamp: at 0.5/s one took the lag to -0.1199 m of 0.12 m (vr.307).</param>
         public static float ViewVerticalRate(
             float rate,
             bool grounded,

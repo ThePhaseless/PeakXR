@@ -9,7 +9,7 @@ namespace PeakXR.Avatar;
 /// Builds the local VR player's <see cref="AvatarPose"/> from <see cref="VRRig"/> and <see cref="VRInput"/> every
 /// frame and feeds the character's <see cref="AvatarPoseDriver"/>. It builds in <see cref="RigDriver.ViewPlaced"/>,
 /// so it reads this frame's rig and stance whatever Unity does with <c>DefaultExecutionOrder</c> on runtime-loaded
-/// types (design F13); the driver applies the pose on the next physics tick like any other character's pose.
+/// types (#169 F13); the driver applies the pose on the next physics tick like any other character's pose.
 /// While the view is detached from the body (third person, spectate, cutscene) the controllers are near the view,
 /// metres from the body, so the head and hands hold their last tracked place on the body instead (for the local IK
 /// and for peers alike).
@@ -42,8 +42,8 @@ internal sealed class LocalAvatar : MonoBehaviour
     private BodyPoint heldLeft;
     private BodyPoint heldRight;
 
-    /// <summary>Debug.Mode only: the neck pivot fitted from the tracked head while the body stands (H1 decides the
-    /// neck default from these logs; nothing applies a fit).</summary>
+    /// <summary>Debug.Mode only: the neck pivot fitted from the tracked head while the body stands (a measured neck fit
+    /// decides the neck default from these logs, #169; nothing applies a fit).</summary>
     private readonly NeckFit neckFit = new();
     private float neckWindowEnd = float.NegativeInfinity;
     private float nextNeckSample;
@@ -200,11 +200,11 @@ internal sealed class LocalAvatar : MonoBehaviour
         if (VRInput.HeadTracked)
         {
             pose.HasHead = true;
-            // The head as it stands over the body (design 2.8): the step's unbent eye (BodyLean.StepEye, the animated eye
+            // The head as it stands over the body: the step's unbent eye (BodyLean.StepEye, the animated eye
             // the lean bends from, on this frame's hip and turned with the heading since that step) plus what the lean
             // bends for (RigDriver.LeanOffset), at the head's height over the body's eyes (RigDriver.LeanRise). P stays
             // out: LeanOffset is already net of it, and adding RigDriver.PivotOwed bent the lean toward pieces not yet
-            // landed (run 2026-11-15-round5-filtered, vr.315 level snap 90 with no debt: 17.4 degrees at f22090, and the
+            // landed (vr.315 level snap 90 with no debt: 17.4 degrees, and the
             // ragdoll crept after the last piece, I15 0.030 / 0.042 m at 90 / 180). The view's follow lag, the crouch
             // lift, the eyes' swing on the neck, the look-down step back and a walk's leftover are not the player
             // leaning, and peers get the same lean. This reaches only the avatar's pose: the view never reads it.

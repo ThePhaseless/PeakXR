@@ -64,7 +64,7 @@ public partial class AvatarPoseDriver : MonoBehaviour
     /// <summary>
     /// Keeps a VR player's character on its own idle while it holds an item. The game plays
     /// <c>holdingItemIdleIndex</c> (2, decomp CharacterAnimations.cs:29) whenever an item is held (:255). In vr.314
-    /// (run 2026-11-15-round5-filtered) own idle 7 had the eyes 0.257 m forward against 0.168 m with an item, and the
+    /// own idle 7 had the eyes 0.257 m forward against 0.168 m with an item, and the
     /// view stays on the calibrated eyes, so the drawn eyes sat 0.09 m behind it with the head still. The arms are on
     /// IK, so the item idle adds nothing in VR. A copy with a fresh pose is a VR player (NetPoseSync sends only in
     /// VR and the stream accepts only <c>VrActive</c> poses), and its sent head sits on its own idle's eyes: on idle 2

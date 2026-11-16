@@ -14,20 +14,17 @@ public sealed class StepWarn
     public const float Stretch = 0.05f;
 
     /// <summary>Seconds the distance must stay inside the stretch before the first tick, so a quick glance's error
-    /// never starts it. Alone it let a glance held longer than this start the warning (vr.302, design 2.3 item 15), so
+    /// never starts it. Alone it let a glance held longer than this start the warning (vr.302), so
     /// a glance also moves the start in by <see cref="GlanceMargin"/>.</summary>
     public const float Dwell = 0.2f;
 
     /// <summary>How much later the warning starts while the head is turned on its neck (m): I16's allowance for a real
-    /// head's glance error after H1, so the warning then starts only in the last <c>Stretch - GlanceMargin</c>.</summary>
+    /// head's glance error after a measured neck fit (#169), so the warning then starts only in the last <c>Stretch - GlanceMargin</c>.</summary>
     public const float GlanceMargin = 0.03f;
 
     /// <summary>How far past the stretch's start the distance must drop back before it stops (m), so a head wavering
     /// at the start does not flicker.</summary>
     public const float OffMargin = 0.02f;
-
-    /// <summary>Length of one tick (s): the shortest pulse a controller reliably plays.</summary>
-    public const float TickSeconds = 0.02f;
 
     /// <summary>The caller suppresses the warning while the stick moved within this many seconds: a stick walk closes
     /// the offset itself.</summary>
@@ -64,34 +61,24 @@ public sealed class StepWarn
     /// <summary>Seconds between ticks: 0.3 s at the stretch's start, 0.1 s at the step.</summary>
     public static float Interval(float urgency) => 0.3f - 0.2f * System.Math.Clamp(urgency, 0f, 1f);
 
-    /// <summary>Built-in amplitude: 0.06 to 0.14 (0.03 to 0.07 felt at the default slider), under the vocabulary's
-    /// RAMP floor; the reworked train for this cue is <see cref="HapticVocabulary.StepWarningRamp"/>.</summary>
-    public static float Amplitude(float urgency) =>
-        0.06f + 0.08f * System.Math.Clamp(urgency, 0f, 1f);
-
-    /// <summary>The hand that feels it: the off hand, so it never competes with the dominant hand's item cues.</summary>
-    public static bool HandLeft(bool leftHanded) => !leftHanded;
-
     /// <summary>
     /// One frame at <paramref name="now"/> with the walk <paramref name="toStep"/> metres from its next step (zero or
     /// less while it waits out its delay). <paramref name="suppressed"/> covers the stick moved within
     /// <see cref="StickQuiet"/>, the neck faster than <see cref="NeckWalkSpeed"/>, the walk blocked, suppressed or
     /// waiting out tracking loss, room-scale walking off and the setting off. While <paramref name="glancing"/> (the
     /// head turned on its neck) the warning starts only within the last <c>Stretch - GlanceMargin</c>: the dwell alone
-    /// let a glance held longer than it start the warning (vr.302, design 2.3 item 15), so a glance's error cannot
+    /// let a glance held longer than it start the warning (vr.302), so a glance's error cannot
     /// start it, and a real lean still warns before its step. A warning already on stops by the usual rule. True on
-    /// the frame a tick goes out, with its <paramref name="amplitude"/>.
+    /// the frame a tick goes out.
     /// </summary>
     public bool Update(
         float now,
         float toStep,
         bool suppressed,
         bool pushing,
-        out float amplitude,
         bool glancing = false
     )
     {
-        amplitude = 0f;
         bool quiet = suppressed || pushing;
         float startAt = glancing ? Stretch - GlanceMargin : Stretch;
         // A NaN distance reads as outside the stretch.
@@ -117,16 +104,7 @@ public sealed class StepWarn
             return false;
         last = now;
         Ticks++;
-        amplitude = Amplitude(urgency);
         return true;
-    }
-
-    /// <summary>Stops the warning (counted as an off when it was on) and starts the dwell over.</summary>
-    public void Reset()
-    {
-        if (Active)
-            Stop();
-        inSince = float.NaN;
     }
 
     private void Stop()

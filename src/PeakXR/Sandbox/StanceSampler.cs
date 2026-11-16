@@ -12,7 +12,7 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// The stance judges' per-frame record (design 7.2), owned by the runner, not the product: it runs in
+/// The stance judges' per-frame record, owned by the runner, not the product: it runs in
 /// <see cref="RigDriver.ViewPlaced"/> between <see cref="StanceJudges.Begin"/> and <see cref="StanceJudges.End"/>, so a
 /// blocking shot pauses a step's coroutine without leaving the judges a gap. It computes I1's artificial step from
 /// <c>rig.Origin</c> and the sampled head (never from product offsets), I2's placement frames, the
@@ -82,7 +82,7 @@ internal static class StanceSampler
     /// <summary>Ticks recorded while a part was set (judged under the part, left out of the whole-step count).</summary>
     internal static int PartTicks { get; private set; }
 
-    /// <summary>The body is at rest (design section 1): the head still and the stick idle for 6 s, or 2.5 s after the
+    /// <summary>The body is at rest: the head still and the stick idle for 6 s, or 2.5 s after the
     /// last walk rested, on frames that pass the rest gate (only PeakXR moves the body; grounded, upright, no climb,
     /// rope, carry or takeover).</summary>
     internal static bool AtRest { get; private set; }
@@ -164,7 +164,7 @@ internal static class StanceSampler
     static float frameEyes = float.NaN;
 
     /// <summary>A |goal vertical speed| over this (m/s) restarts the settle clock: the body's eye height itself moves,
-    /// which the rate clause judges (run 2026-11-15-body-full vr.40 f31280, goal -0.943 m/s mid-crouch, settle gap
+    /// which the rate clause judges (vr.40: goal -0.943 m/s mid-crouch, settle gap
     /// 0.036 m).</summary>
     const float GoalStillSpeed = 0.1f;
 
@@ -191,8 +191,8 @@ internal static class StanceSampler
     // The dominance the last frame's ticks were attributed by, so a tick on the frame it flips keeps the old hand.
     static bool lastDomLeft;
 
-    /// <summary>The top-out walk leaves the body coasting up the ledge lip: run 2026-11-14-rig-u19 vr.54
-    /// f29321-f29330, about 0.4 s of grounded frames up to 0.11 m each, after "char move-forward off".</summary>
+    /// <summary>The top-out walk leaves the body coasting up the ledge lip: vr.54 read
+    /// about 0.4 s of grounded frames up to 0.11 m each, after "char move-forward off".</summary>
     const float MantleSettleSeconds = 1f;
 
     // The rig's yaw on the last sampled frame, for the turn I17 leaves out (DebtJump).
@@ -311,7 +311,7 @@ internal static class StanceSampler
 
     /// <summary>The ground under each foot (<see cref="ProbeShort"/>, NaN on a miss), and the higher of the two the body
     /// stands on. Each foot is measured over the ground under itself: the mid-feet ray read the slope's run under a
-    /// turned pose (run 2026-11-14-rig-final I5, decomp <c>Character.cs:1569-1586</c>) and the drop below a ledge
+    /// turned pose (I5, decomp <c>Character.cs:1569-1586</c>) and the drop below a ledge
     /// (vr.307 1.238 m).</summary>
     internal static float GroundL { get; private set; } = float.NaN;
 
@@ -377,7 +377,7 @@ internal static class StanceSampler
             FixProbe();
             lastHeading = RigDriver.BodyHeading(c, 0f);
         }
-        // After the pose build (design 2.6): the build hooks first, so this frame's pose is in by the time Tick runs.
+        // After the pose build: the build hooks first, so this frame's pose is in by the time Tick runs.
         Avatar.LocalAvatar.HookViewPlaced();
         if (!subscribed)
             RigDriver.ViewPlaced += TickAction;
@@ -421,8 +421,8 @@ internal static class StanceSampler
 
     internal static void Close(StanceWindow w)
     {
-        // A coroutine that waits on the counter closes in the push's own frame, before Tick records it (vr.307-control,
-        // run 2026-11-14-rig-u19); a push raised before the window opened is not its push (w.Pushes is 0 then).
+        // A coroutine that waits on the counter closes in the push's own frame, before Tick records it
+        // (vr.307-control); a push raised before the window opened is not its push (w.Pushes is 0 then).
         if (w.Pushes > 0 && StanceCounters.Pushes > lastPushes)
             w.FirstPush(Clock);
         open.Remove(w);
@@ -439,22 +439,22 @@ internal static class StanceSampler
 
     static float FeelAt(bool left) => CueLog.Capture.Hand(left).FeelAt[(int)CueFeel.StepWarn];
 
-    /// <summary>Only PeakXR moves the body (design section 1): the stick idle, no outside force or shove within 3 s
-    /// (a shove is design I1's "outside force" too, run 2026-11-14-rig-fix3 vr.148: 0.079 m "hold off"), grounded
+    /// <summary>Only PeakXR moves the body (docs/design.md, Stance rules): the stick idle, no outside force or shove
+    /// within 3 s (a shove is I1's "outside force" too, vr.148: 0.079 m "hold off"), grounded
     /// within 0.25 s, upright, and no takeover, climb, carry or warp. A warp is the game's move and the settle after it
-    /// (<see cref="LocomotionInput.WarpSettleSeconds"/>), whose re-placements put the view on the settling body (D§2.2,
-    /// run 2026-11-14 vr.305: 0.0119 m frames at debt 0). A warp is one of the game's own moves, its landing slide
-    /// included (design-final.md:50): the latch ends on the first frame after that settle the body moves slower than
-    /// 0.02 m/s, or 3 s after the warp (run 2026-11-14-rig-last vr.310 f22078, vr.395 f30550). I1 judges only these
+    /// (<see cref="LocomotionInput.WarpSettleSeconds"/>), whose re-placements put the view on the settling body
+    /// (vr.305: 0.0119 m frames at debt 0). A warp is one of the game's own moves, its landing slide
+    /// included: the latch ends on the first frame after that settle the body moves slower than
+    /// 0.02 m/s, or 3 s after the warp (vr.310, vr.395). I1 judges only these
     /// frames.
     /// The 0.25 s grace counts only from 0.25 s after the last climb or hang: both reset <c>sinceGrounded</c> every step
-    /// (decomp <c>CharacterClimbing.cs:274</c>, <c>:227</c>), so the fall or carry right after read as grounded (run
-    /// 2026-11-14-rig-u17 vr.46 f29887-f29893, vr.54 f30388-f30395). No game timer covers the time after a hang
+    /// (decomp <c>CharacterClimbing.cs:274</c>, <c>:227</c>), so the fall or carry right after read as grounded (vr.46,
+    /// vr.54). No game timer covers the time after a hang
     /// (<c>sinceClimbHandle</c> is zeroed only in <c>StartHang</c>, <c>:663</c>), hence the sampler's own. The top-out
     /// walk is PeakXR's input through the game's movement (<see cref="Interact.PhysicalInteraction.Mantling"/>), which
     /// <see cref="LocomotionInput.StickIdle"/> does not see, and the body coasts on from it for
     /// <see cref="MantleSettleSeconds"/>. The body's coast after the stick's release is the stick's travel too
-    /// (<see cref="LocomotionInput.StickCoasting"/>; run 2026-11-14-rig-final vr.395 f35503-f35512).</summary>
+    /// (<see cref="LocomotionInput.StickCoasting"/>; vr.395).</summary>
     internal static bool OnlyPeakXR(Character c) =>
         LocomotionInput.StickIdle
         && !LocomotionInput.StickCoasting
@@ -747,7 +747,7 @@ internal static class StanceSampler
             otherBy[holdWhy] = sum + level;
         }
         JudgedFrames++;
-        // The follow runs at its full rate in the air, and a fall is the game's move (run 2026-11-14-rig-last vr.307 f18573).
+        // The follow runs at its full rate in the air, and a fall is the game's move (vr.307).
         if (step.Frame == Time.frameCount && c.data.isGrounded)
             JudgeHeightRate(a.y, step);
         // The running sum stays a note: the ground under the stand (the higher foot's), from frame to frame.
@@ -945,7 +945,7 @@ internal static class StanceSampler
     }
 
     /// <summary>Attributes this frame's step-warning ticks by the dominance of the frame before: a tick on the frame
-    /// <c>Input.DominantHand</c> flips was raised for the old hand (run 2026-11-14-rig-fix3 vr.317 left-handed).</summary>
+    /// <c>Input.DominantHand</c> flips was raised for the old hand (vr.317 left-handed).</summary>
     static void Ticks(float now)
     {
         bool domLeft = lastDomLeft;
@@ -1021,8 +1021,7 @@ internal static class StanceSampler
             && (head - lastHead).sqrMagnitude < 1e-6f
             && Quaternion.Angle(headRot, lastHeadRot) < 0.2f;
         bool was = AtRest;
-        // A deliberate lean inside the band bends the torso by design (D§2.1); a rest is the body standing (run
-        // 2026-11-14-rig-final I4 at ~14 s).
+        // A deliberate lean inside the band bends the torso by design; a rest is the body standing (I4 at ~14 s).
         bool standing = Level(RigDriver.LeanOffset) < 0.01f;
         if (!(own && RestGate(c) && still && !walking && standing))
         {
@@ -1067,8 +1066,8 @@ internal static class StanceSampler
         return float.NaN;
     }
 
-    /// <summary>The level debt's change this frame less the head's own room motion and the rig turn's designed carry
-    /// (I17): design 2.3.1 turns the kept part Dk with the rig on the snap's own frame (as <c>RigDriver.UpdateRest</c>
+    /// <summary>The level debt's change this frame less the neck's room motion and the rig turn's designed carry
+    /// (I17): a rig turn turns the kept part Dk with the rig on the snap's own frame (as <c>RigDriver.UpdateRest</c>
     /// turns the rest), so only change beyond that is a jump.</summary>
     internal static float DebtJump(Vector3 headMove) =>
         Level(
@@ -1269,11 +1268,11 @@ internal sealed class StanceWindow
     internal float ViewPastMost { get; private set; }
 
     /// <summary>I18: the most the view's level displacement since the window opened led the root's, along the root's
-    /// travel (design I18: never further than the body); NaN until the root has moved 0.05 m. The per-frame
+    /// travel (I18: never further than the body); NaN until the root has moved 0.05 m. The per-frame
     /// <see cref="ViewPastMost"/> reads the follow's lag catching up as the body slows, which no frame shows as a lead
-    /// (run 2026-11-14-rig-final vr.309 "right" 0.0125 m). With a <see cref="LeadAxis"/>, along that axis from
-    /// <see cref="LeadAxisFrom"/> of root travel instead: on the root's own travel, stride sway read as lead (run
-    /// 2026-11-15-round5-filtered vr.309c, 0.0026 m over 2.48 m).</summary>
+    /// (vr.309 "right" 0.0125 m). With a <see cref="LeadAxis"/>, along that axis from
+    /// <see cref="LeadAxisFrom"/> of root travel instead: on the root's own travel, stride sway read as lead
+    /// (vr.309c, 0.0026 m over 2.48 m).</summary>
     internal float LeadMost { get; private set; } = float.NaN;
 
     /// <summary>The level axis (x, z, normalized by the caller) <see cref="LeadMost"/> is read along, such as a stick

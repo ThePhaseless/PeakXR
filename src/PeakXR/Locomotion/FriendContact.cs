@@ -5,7 +5,7 @@ using UnityEngine;
 namespace PeakXR.Locomotion;
 
 /// <summary>
-/// Friend contact (design 2.3.8): another character's body touching the local one is an outside force, so a friend's
+/// Friend contact: another character's body touching the local one is an outside force, so a friend's
 /// lean-in, a crowd at a rope or someone standing on the player moves body and view together and is never walked back
 /// (<see cref="LocomotionInput.MarkOutside"/>: an impulse when short, a steady force when it lasts). The local
 /// character's parts subscribe to the game's public <c>Bodypart.collisionEnterAction</c> and

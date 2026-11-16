@@ -69,7 +69,7 @@ internal static class BodyGestures
             s,
             "PhysicalCrouch",
             true,
-            "Crouch for real (head lower than your calibrated standing height by Locomotion.CrouchDepth) to crouch "
+            "Crouch for real (your neck lower than its calibrated standing height by Locomotion.CrouchDepth) to crouch "
                 + "in game. Never in seated mode. The crouch button keeps working."
         );
         crouchDepth = file.Bind(
@@ -77,7 +77,7 @@ internal static class BodyGestures
             "CrouchDepth",
             PhysicalCrouch.DefaultDepth,
             new ConfigDescription(
-                "How far your head drops (share of your standing height) before your character crouches; the "
+                "How far your neck drops (share of your standing height) before your character crouches; the "
                     + "default crouches it as you stoop to the ground, so its hands reach where yours are.",
                 new AcceptableValueRange<float>(0.1f, 0.45f)
             )

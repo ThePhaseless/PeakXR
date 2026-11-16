@@ -190,7 +190,7 @@ public class BodyTurnTests
     public void ARigTurn_FromASettledBody_NeverTurnsItBack(float rate)
     {
         // The rest spot turns with the room: left behind, a settled body turned back 2-5 degrees at the start of every
-        // smooth turn (vr.300-heading, run 2026-11-14-rig-u17).
+        // smooth turn (vr.300-heading).
         var turn = new BodyTurn();
         turn.Update(0f, true, Dt);
         Run(turn, 0f, 3f);

@@ -4,7 +4,7 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// Picks the view's root, the mass centre (upright) or the torso (climbing, hanging, gliding, ragdolled), and
-/// switches it in one frame instead of the old 0.3 s blend, which glided the view at every climb start and top-out.
+/// switches it in one frame: a blend would glide the view at every climb start and top-out.
 /// Hysteresis keeps a one-tick ground drop or control hovering at 0.5 from flipping it. The switch's vertical jump
 /// is held in <see cref="K"/> so the view does not move; it bleeds only while view motion masks it, and the rest
 /// goes behind the next black frame (<see cref="Clear"/>).
@@ -20,7 +20,7 @@ public sealed class RootLatch
     /// <summary>Seconds the body must hold upright at <see cref="ReturnControl"/> before the root returns.</summary>
     public const float ReturnSeconds = 0.2f;
 
-    /// <summary>Bleed rate (1/s) per unit of move input: the turn shift's old glide rule.</summary>
+    /// <summary>Bleed rate (1/s) per unit of move input.</summary>
     public const float MoveBleed = 1.5f;
 
     /// <summary>Bleed rate (1/s) per m/s of the view's level speed, from any cause.</summary>
@@ -57,12 +57,12 @@ public sealed class RootLatch
 
     /// <summary>
     /// Bleeds <see cref="K"/> toward 0 at max(1.5·|move|, 0.25·|v|) per second, with move under 0.1 as idle
-    /// (<see cref="RigMath.TurnSettleRate"/>). A still view bleeds nothing: a drift nobody caused is vection.
+    /// (<see cref="RigMath.MaskedBleedRate"/>). A still view bleeds nothing: a drift nobody caused is vection.
     /// </summary>
     public void Bleed(float dt, float moveInput, float viewLevelSpeed)
     {
         float rate = MathF.Max(
-            RigMath.TurnSettleRate(MathF.Abs(moveInput), MoveBleed),
+            RigMath.MaskedBleedRate(MathF.Abs(moveInput), MoveBleed),
             ViewBleed * MathF.Abs(viewLevelSpeed)
         );
         K *= MathF.Exp(-rate * dt);

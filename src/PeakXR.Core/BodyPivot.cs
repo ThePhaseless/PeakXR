@@ -4,7 +4,7 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// The level shift that keeps the body where a turn puts it, so no turn makes a debt and no snap swings the body
-/// round the whole lean on idle legs (design 2.3 item 1). Level vectors are (x, z); yaw is Unity's (positive turns
+/// round the whole lean on idle legs. Level vectors are (x, z); yaw is Unity's (positive turns
 /// +Z toward +X), as in <see cref="YawMath"/>.
 /// </summary>
 public static class BodyPivot

@@ -202,7 +202,7 @@ public sealed class JsonLine
 /// <summary>
 /// Requests from the VR side (A) to the observer (B) in the two-client test: A appends a line to
 /// <see cref="RequestFile"/>, B does it to its own character with the game's own commands, RPCs or input, and
-/// answers in <see cref="AckFile"/>. Lets A test what needs a friend in a state (passed out, webbed, crouching).
+/// answers in <see cref="AckFile"/>. Lets A test what needs a friend in a state (passed out, webbed).
 /// </summary>
 public static class MpRequest
 {
@@ -217,10 +217,6 @@ public static class MpRequest
 
     /// <summary>Clear statuses and wake or revive where B lies.</summary>
     public const string Wake = "wake";
-
-    /// <summary>Hold the crouch input; <see cref="Stand"/> lets go.</summary>
-    public const string Crouch = "crouch";
-    public const string Stand = "stand";
 
     /// <summary>Warp B onto A's head (the game's WarpPlayerRPC), to stand on A for a pal jump.</summary>
     public const string StandOn = "stand-on";
@@ -247,11 +243,11 @@ public static class MpRequest
     public const string Ping = "ping";
 
     /// <summary>B walks toward A at 0.3 of the stick for 2 s, writing its input and look the way the game's bots do
-    /// (decomp: BotToCharacterTranslator.cs:15-20): a friend walking into A (design 7.2, vr.316's walk-into window).</summary>
+    /// (decomp: BotToCharacterTranslator.cs:15-20): a friend walking into A (vr.316's walk-into window).</summary>
     public const string WalkInto = "walk-into";
 
     /// <summary>B samples A's copy every frame inside the named window (<see cref="WindowLine"/>) until the next window,
-    /// a close (no window name) or B's next checkpoint, plus a short tail for the pose delay (design 7.2, B's copy
+    /// a close (no window name) or B's next checkpoint, plus a short tail for the pose delay (B's copy
     /// sampler). Not waited on: A sends it as a window opens and keeps its own times.</summary>
     public const string CopyWindow = "copy-window";
 
@@ -260,8 +256,6 @@ public static class MpRequest
             is PassOut
                 or Web
                 or Wake
-                or Crouch
-                or Stand
                 or StandOn
                 or HangBelow
                 or StartClimb

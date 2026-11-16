@@ -39,7 +39,7 @@ public class HoldGateTests
     [Fact]
     public void AOneStepGroundDrop_KeepsTheGateOpen()
     {
-        // isGrounded drops for one physics step (CharacterMovement.cs:757): one 50 Hz step is no airborne body (F8).
+        // isGrounded drops for one physics step (CharacterMovement.cs:757): one 50 Hz step is no airborne body (#169 F8).
         var i = Calm();
         i.Grounded = false;
         i.SinceGrounded = 0.02f;
@@ -59,7 +59,7 @@ public class HoldGateTests
     [Fact]
     public void AShove_ClosesTheGate()
     {
-        // A fast unflagged push (design 2.3.8): the hold never pulls the body back against it.
+        // A fast unflagged push: the hold never pulls the body back against it.
         var i = Calm();
         i.Shove = true;
         Assert.False(HoldGate.Free(i));

@@ -2,8 +2,6 @@ namespace PeakXR.Core.Tests;
 
 public class BodyStanceTests
 {
-    // The game turns the body about its mass centre, its eyes 0.236 m ahead of it.
-    const float Eyes = 0.236f;
     const float Tol = 1e-4f;
 
     static Vector3 Facing(float yaw)
@@ -16,26 +14,6 @@ public class BodyStanceTests
     /// leaves out (rig.camera adds the skip to the view offset the lean ignores).</summary>
     static Vector3 LeanPart(Vector3 debt, Vector3 forward, float back) =>
         debt + forward * back - BodyStance.LeanSkip(debt, forward, back);
-
-    [Fact]
-    public void Debt_IsTheViewLessTheBodysEyes_Level()
-    {
-        var d = BodyStance.Debt(
-            new Vector3(0.3f, 1.6f, 0.2f),
-            new Vector3(0.1f, 1.2f, 0.5f),
-            Vector3.UnitZ,
-            0f
-        );
-        Assert.True(Vector3.Distance(new Vector3(0.2f, 0f, -0.3f), d) < Tol, $"{d}");
-    }
-
-    [Fact]
-    public void LookingDown_StepsBackAwayFromTheFacing()
-    {
-        var f = Facing(90f);
-        var d = BodyStance.Debt(f * Eyes, f * Eyes, f, 0.2f);
-        Assert.True(Vector3.Distance(new Vector3(-0.2f, 0f, 0f), d) < Tol, $"{d}");
-    }
 
     [Fact]
     public void LeanSkip_LevelLook_TheLeanBendsForTheWholeDebt()
@@ -374,8 +352,7 @@ public class BodyStanceTests
         float full = BodyStance.StepBack(-60f);
         Assert.True(MathF.Abs(BodyStance.StepBack(-60f, 0f) - full) < Tol);
         Assert.True(MathF.Abs(BodyStance.StepBack(-60f, 0.1f) - (full - 0.1f)) < Tol);
-        // Run 2026-11-14-rig-final vr.273: the learned eyes (eyes f0.272) put the feet past I12's 0.5 m with the whole
-        // 0.278 m step back.
+        // vr.273: the learned eyes (eyes f0.272) put the feet past I12's 0.5 m with the whole 0.278 m step back.
         float learned = BodyStance.StepBack(-60f, 0.272f);
         Assert.True(learned >= 0f && learned <= 0.01f, $"{learned}");
         Assert.Equal(0f, BodyStance.StepBack(-85f, 0.4f));
@@ -451,8 +428,8 @@ public class BodyStanceTests
         var head = new Vector3(0.3f, 1.62f, -0.4f);
         var eye = new Vector3(-0.1f, 1.5f, 0.15f);
         var d = BodyStance.NeckDebt(head, UnityQuat.Euler(0f, yaw, 0f), eye, f, ModelNeck, scale);
-        var was = BodyStance.Debt(head, eye, f, 0f);
-        Assert.True(Vector3.Distance(was, d) < Tol, $"{d} against {was}");
+        var eyeDebt = new Vector3(head.X - eye.X, 0f, head.Z - eye.Z);
+        Assert.True(Vector3.Distance(eyeDebt, d) < Tol, $"{d} against {eyeDebt}");
     }
 
     [Theory]
@@ -463,19 +440,13 @@ public class BodyStanceTests
     [InlineData(40f, -45f)]
     public void Neck_AHeadTurnedOnTheNeck_LeavesTheLeanNothing(float yaw, float pitch)
     {
-        // The neck sits on the body's, so nothing is owed: the eyes' swing is all the lean would see.
+        // The neck sits on the body's, so nothing is owed.
         const float s = 1.2f;
         var f = Facing(30f);
         var rot = UnityQuat.Euler(-pitch, 30f + yaw, 0f);
         var view =
             BodyStance.BodyNeck(BodyEye, f, ModelNeck, s) - UnityQuat.Rotate(rot, ModelNeck) * s;
         Assert.True(BodyStance.NeckDebt(view, rot, BodyEye, f, ModelNeck, s).Length() < Tol);
-        var swing = BodyStance.NeckSwing(rot, f, ModelNeck, s);
-        var share = view - swing - BodyEye;
-        Assert.True(new Vector2(share.X, share.Z).Length() < Tol, $"{share}");
-        // A level head facing the body swings nothing, so the lean keeps its input there.
-        if (yaw == 0f && pitch == 0f)
-            Assert.True(swing.Length() < Tol, $"{swing}");
     }
 
     [Fact]
@@ -653,8 +624,8 @@ public class StanceWalkTests
     [Fact]
     public void TimeUnderStart_DoesNotCountTowardTheDelay()
     {
-        // Run 11, vr.45: the debt sat inside the band for 4 s, the lean then took it just past and the walk started at
-        // once, 0.36 s before the lean's hold began. The delay runs from when the debt is owed.
+        // vr.45: the debt sat inside the band for 4 s, the lean then took it just past and the walk started at once,
+        // 0.36 s before the lean's hold began. The delay runs from when the debt is owed.
         var w = new StanceWalk();
         Hold(w, new Vector2(-0.17f, 0f), 0.1f);
         Hold(w, new Vector2(0.14f, 0f), 4f);
@@ -917,8 +888,8 @@ public class StanceWalkTests
     [InlineData(144f)]
     public void EasedInput_WalksOnce_AndStopsUnderTheView(float hz)
     {
-        // The game eases its move input toward the stick at movementTurnSpeed (CharacterMovement.cs:50, Character.cs:
-        // 1336-1341): 20 a second live (run 13), which the driver passes on. A walk stays inside the band past the view,
+        // The game eases its move input toward the stick at movementTurnSpeed (CharacterMovement.cs:50,
+        // Character.cs:1379): 20 a second live, which the driver passes on. A walk stays inside the band past the view,
         // which a settled walk leaves to the rest (a push holds MinPush for the gait).
         var w = new StanceWalk();
         const float slew = 20f;
@@ -1117,12 +1088,12 @@ public class StanceWalkTests
         // 0.259 m still owed at the settle's end).
         // Run 11: a walk's first push from a 0.15-0.38 m debt kept 0.04-0.45 m, but sprang back about 0.1 m, and the
         // pushes after it on the 0.07-0.2 m left mostly sprang back whole. Eased pushes: legs and body stop together,
-        // and the walk closes within HoldBand in one push or two (design I3).
+        // and the walk closes within HoldBand in one push or two (I3).
         var w = new StanceWalk();
         foreach (float d0 in new[] { 0.2f, 0.26f, 0.6f })
         {
             var (walks, left, blocked, ons, pushes, walking) = WalkPlanted(d0, hz);
-            // Closed within HoldBand, or out of the walk's two pushes: a rest inside Start, exhausted past it (design I3).
+            // Closed within HoldBand, or out of the walk's two pushes: a rest inside Start, exhausted past it (I3).
             Assert.True(
                 left <= w.HoldBand || (pushes == 2 && (left <= w.Start) != blocked),
                 $"{hz} Hz, {d0}: left {left:0.000} m after {pushes} pushes"
@@ -1190,7 +1161,7 @@ public class StanceWalkTests
     [Fact]
     public void ALeftoverInsideTheBand_IsTheRest_UntilTheDebtMoves()
     {
-        // Run 11: follow-up pushes on 0.07-0.2 m mostly sprang back whole. What a settled walk leaves within HoldBand
+        // Follow-up pushes on 0.07-0.2 m mostly sprang back whole. What a settled walk leaves within HoldBand
         // stays with the lean, and a body creeping back over its feet afterwards, past Start but under Start from the
         // rest, starts no new walk.
         var rest = new Vector2(0.04f, 0f);
@@ -1557,7 +1528,7 @@ public class StanceWalkTests
     [InlineData(0.012f)]
     public void AFollowUp_AfterASettleThatKeptItsPlace_HasNoFeetLead(float springBack)
     {
-        // T8-1 vr.45: five pushes over 9 s, swinging about +-0.17 m, each settle just past the walk's old 0.15 m with 0.000-0.008 m of
+        // vr.45: five pushes over 9 s, swinging about +-0.17 m, each settle just past 0.15 m with 0.000-0.008 m of
         // spring-back and feet-behind 0.21-0.29 m. Those feet pulled nothing back, so walking on for them overshot again.
         float end = FollowUpEnd(springBack);
         Assert.True(end < 0f, $"ended {end:0.000} m past the view, want short of it by the coast");
@@ -1665,8 +1636,8 @@ public class StanceWalkTests
     [MemberData(nameof(Rates))]
     public void ASnapDuringTheSettle_IsNoHeadMove(float hz)
     {
-        // Run 2026-11-14-rig-final vr.300: a snap turned the kept debt mid-settle and the walk read it as the head
-        // moving on ("Settle 0.13 s -> Idle"). The reference turns with the debt, so the settle is judged as it was.
+        // vr.300: a snap turned the kept debt mid-settle and the walk read it as the head moving on
+        // ("Settle 0.13 s -> Idle"). The reference turns with the debt, so the settle is judged as it was.
         float dt = 1f / hz;
         var w = SettledShort(out var debt, dt);
         w.Turn(90f);
@@ -1842,14 +1813,14 @@ public class StanceWalkTests
         Assert.Equal(StanceWalkPhase.Push, w.State);
     }
 
-    // ---------------------------------------------------------------- the band (M9)
+    // ---------------------------------------------------------------- the band (#169 M9)
 
     [Theory]
     [MemberData(nameof(InsideBandAtRates))]
     public void ADebtInsideTheBand_NeverMovesTheBody(float debt, float hz)
     {
         float dt = 1f / hz;
-        // The user's decision (2026-11-13): standing still, an offset inside the band is tolerated. Nothing walks it.
+        // The user's decision: standing still, an offset inside the band is tolerated. Nothing walks it.
         foreach (
             var dir in new[]
             {
@@ -1987,8 +1958,8 @@ public class StanceWalkTests
     public void ALeftoverPastHoldBand_IsPushedAgain_ThenRests(float hz)
     {
         float dt = 1f / hz;
-        // Design I3: a walk closes to HoldBand. A still leftover past it, though inside Start, gets the same walk's next
-        // push in the same update, with no new delay (run 2026-11-14-rig-u19: rests of 0.10-0.13 m were the I3 reds).
+        // I3: a walk closes to HoldBand. A still leftover past it, though inside Start, gets the same walk's next
+        // push in the same update, with no new delay (rests of 0.10-0.13 m were the I3 reds).
         var w = new StanceWalk();
         var debt = new Vector2(0.3f, 0f);
         Hold(w, debt, w.Delay + 3f * dt, dt);
@@ -2245,7 +2216,7 @@ public class StanceWalkTests
 
     // ---------------------------------------------------------------- the step warning's distance (WarnToStep)
 
-    /// <summary>A walk rested on a 0.13 m leftover, as run 2026-11-15-body-full vr.301's 0.6 m step began (0.132 m):
+    /// <summary>A walk rested on a 0.13 m leftover, as vr.301's 0.6 m step began (0.132 m):
     /// one push of one, which settles short and rests inside Start.</summary>
     static StanceWalk RestedAt(Vector2 rest)
     {
@@ -2283,9 +2254,9 @@ public class StanceWalkTests
     [MemberData(nameof(Rates))]
     public void AHeadMovingOn_WarnsOnlyForTheAtOnceStep(float hz)
     {
-        // Run 2026-11-15-body-full vr.301: the head moved sideways at 0.6 m/s off a 0.132 m rest, and the warning ticked
-        // 5 times for the delayed step, which a moving head never meets (the user's rule: no false-positive ticks). Only
-        // the at-once step can come, so the warning reads its distance until the debt is within Stretch of it.
+        // vr.301: the head moved sideways at 0.6 m/s off a 0.132 m rest, and the warning ticked 5 times for the delayed
+        // step, which a moving head never meets (the user's rule: no false-positive ticks). Only the at-once step can
+        // come, so the warning reads its distance until the debt is within Stretch of it.
         float dt = 1f / hz;
         var w = RestedAt(new Vector2(0.13f, 0f));
         bool toStepInStretch = false;
@@ -2394,7 +2365,7 @@ public class StanceWalkTests
     [Fact]
     public void ARefusedChord_RestsAnIdleWalk()
     {
-        // Run 2026-11-14-rig-last vr.307: a refused 0.196 m chord walked toward the edge after Delay.
+        // vr.307: a refused 0.196 m chord walked toward the edge after Delay.
         var w = RefusedIdle(new Vector2(-0.2f, 0.05f), out var last);
         Assert.Equal(Vector2.Zero, last);
         Assert.True(w.Rested);
@@ -2536,7 +2507,7 @@ public class StanceWalkTests
     [Fact]
     public void HeldDrift_IsWhatTheHoldTests()
     {
-        // The hold-restart trace (vr.54, run 2026-11-14-rig-last t1020.02) reads the drift the hold compares.
+        // The hold-restart trace (vr.54) reads the drift the hold compares.
         var w = new StanceWalk();
         var debt = new Vector2(0.2f, 0f);
         Hold(w, debt, 0.3f);
@@ -2664,8 +2635,8 @@ public class StanceWalkTests
     [Fact]
     public void AReArmedRest_TheHeadBackWithinHoldBand_RestsAgain()
     {
-        // Run 2026-11-14-rig-last vr.45 -> vr.45b: a re-armed 0.102 m leftover the head came back to ticked the step
-        // warning. The user's decision (2026-11-14): it rests again.
+        // vr.45 -> vr.45b: a re-armed 0.102 m leftover the head came back to ticked the step warning. The user's
+        // decision: it rests again.
         var w = ReArmedRest(out var p, out _);
         Assert.True(w.Start - w.HoldBand > StepWarn.Stretch + StepWarn.OffMargin);
         var back = p + new Vector2(0.01f, 0.01f);
@@ -2722,8 +2693,8 @@ public class StanceWalkTests
     [Fact]
     public void AStandingRagdoll_VelocityNoise_KeepsTheHold()
     {
-        // Run 2026-11-15-round5-filtered vr.54 t972.34: "path drift 0.050" with the drawn root under 4 mm and the debt
-        // under 2 mm. The velocity integral drifts on a standing ragdoll; its drawn root does not.
+        // vr.54: "path drift 0.050" with the drawn root under 4 mm and the debt under 2 mm. The velocity integral
+        // drifts on a standing ragdoll; its drawn root does not.
         var debt = new Vector2(0.2f, 0f);
         var body = new Vector2(0.3f, -0.1f);
         var w = new StanceWalk();
@@ -2755,8 +2726,7 @@ public class StanceWalkTests
     [Fact]
     public void AMovingHead_StartsTheDelayAtRest()
     {
-        // Run 2026-11-15-round5-filtered vr.54 t972.34: 0.022 m of the head's last travel latched, so the delay ran
-        // from before the head came to rest.
+        // vr.54: 0.022 m of the head's last travel latched, so the delay ran from before the head came to rest.
         var w = new StanceWalk();
         var body = new Vector2(0.3f, -0.1f);
         var debt = new Vector2(0.1f, 0f);
@@ -2959,6 +2929,36 @@ public class StanceWalkTests
                 1e-5f
             );
         }
+    }
+
+    [Fact]
+    public void APushAtOnceFromARest_KeepsRested_AndAStallLeavesBothRestedAndBlocked()
+    {
+        // #191: pins today's behaviour, not a decision.
+        var w = new StanceWalk();
+        w.AtOnce = w.AtOnceFor(0.15f);
+        var rest = new Vector2(0.1f, 0f);
+        w.Update(new Vector2(0.5f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        // Each push ends on the rest and settles still there; out of pushes inside Start, the leftover rests.
+        for (int push = 0; push < w.MaxPushes; push++)
+        {
+            w.Update(rest, new Vector2(1.3f, 0f), 0f, canWalk: true, Dt);
+            for (float t = 0f; t < w.SettleMax + 2f * Dt; t += Dt)
+                w.Update(rest, Vector2.Zero, 0f, canWalk: true, Dt);
+        }
+        Assert.True(w.Rested);
+        Assert.False(w.Blocked);
+        Assert.Equal(w.MaxPushes, w.Pushes);
+        // 0.11 m off the rest point does not re-arm it, but 0.21 m is past AtOnce: it pushes at once, still rested.
+        var debt = new Vector2(0.21f, 0f);
+        w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.True(w.Rested);
+        // The push makes no headway and stalls, with the rest still set.
+        Hold(w, debt, w.StallSeconds + 4f * Dt);
+        Assert.True(w.Blocked);
+        Assert.True(w.Rested);
+        Assert.Equal(StanceBlock.Stalled, w.Reason);
     }
 }
 
@@ -3322,8 +3322,8 @@ public class OwnMotionTests
     }
 
     /// <summary>A stick released at 0, the body coasting from 1 m/s to still by 0.6 s, a snap 90 at 0.2 s, the hold
-    /// holding the creep until 3 s, then letting go. <paramref name="resetThroughCoast"/> is the old wiring: OwnMotion
-    /// reset on every frame of the coast (to 0.9 s). Returns whether the creep after the let-go is kept as own.</summary>
+    /// holding the creep until 3 s, then letting go. <paramref name="resetThroughCoast"/> resets OwnMotion on every
+    /// frame of the coast (to 0.9 s) instead. Returns whether the creep after the let-go is kept as own.</summary>
     static bool CreepAfterASnapInTheCoast(bool resetThroughCoast)
     {
         var own = new OwnMotion();
@@ -3372,7 +3372,7 @@ public class OwnMotionTests
     }
 }
 
-/// <summary>Outside forces against the walk and the absorb (design 2.3.7, 2.3.8): what <c>LocomotionInput.RoomScale</c>
+/// <summary>Outside forces against the walk and the absorb: what <c>LocomotionInput.RoomScale</c>
 /// feeds them, with a model body that walks after the request like <see cref="StanceWalkTests"/>'s.</summary>
 public class OutsideForceTests
 {

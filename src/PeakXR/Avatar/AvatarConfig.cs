@@ -37,7 +37,6 @@ internal sealed class AvatarConfig
     public bool ReachGhostHand => reachGhostHand?.Value ?? true;
     public bool AimHoldAlignment => aimHoldAlignment?.Value ?? true;
     public string OwnBody => ownBody?.Value ?? ShowArms;
-    public ConfigEntry<string> OwnBodyEntry => ownBody;
     public float WristBack => wristBack?.Value ?? 0.07f;
     public float WristSide => wristSide?.Value ?? 0f;
     public float WristUp => wristUp?.Value ?? 0f;

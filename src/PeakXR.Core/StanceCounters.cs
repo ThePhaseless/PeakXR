@@ -30,9 +30,6 @@ public static class StanceCounters
     /// <summary>Of <see cref="OutsideMarks"/>, those that arrived as a measured steady force (<see cref="OutsideShare"/>).</summary>
     public static int SteadyMarks { get; private set; }
 
-    /// <summary>Of <see cref="OutsideMarks"/>, those read as an impulse: the walk and the holds stop for 3 s.</summary>
-    public static int ImpulseMarks { get; private set; }
-
     /// <summary>Shoves started (<see cref="ShoveTail"/>): a fast unflagged push of the standing body.</summary>
     public static int Shoves { get; private set; }
 
@@ -144,8 +141,6 @@ public static class StanceCounters
     public static void CountContactMark() => ContactMarks++;
 
     public static void CountSteadyMark() => SteadyMarks++;
-
-    public static void CountImpulseMark() => ImpulseMarks++;
 
     public static void CountShove() => Shoves++;
 

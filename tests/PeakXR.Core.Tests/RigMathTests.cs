@@ -248,13 +248,13 @@ public class RigMathTests
     }
 
     [Fact]
-    public void TurnSettleRate_IsZeroStandingStill_AndScalesWithMoveInput()
+    public void MaskedBleedRate_IsZeroStandingStill_AndScalesWithMoveInput()
     {
         // No input: the view never drifts on its own.
-        Assert.Equal(0f, RigMath.TurnSettleRate(0f, 1.5f));
-        Assert.Equal(0f, RigMath.TurnSettleRate(0.05f, 1.5f));
-        TestUtil.Near(0.75f, RigMath.TurnSettleRate(0.5f, 1.5f), 1e-6f);
-        TestUtil.Near(1.5f, RigMath.TurnSettleRate(3f, 1.5f), 1e-6f);
+        Assert.Equal(0f, RigMath.MaskedBleedRate(0f, 1.5f));
+        Assert.Equal(0f, RigMath.MaskedBleedRate(0.05f, 1.5f));
+        TestUtil.Near(0.75f, RigMath.MaskedBleedRate(0.5f, 1.5f), 1e-6f);
+        TestUtil.Near(1.5f, RigMath.MaskedBleedRate(3f, 1.5f), 1e-6f);
     }
 
     const float EyeHeight = 1.6f;
@@ -397,7 +397,7 @@ public class RigMathTests
     [Fact]
     public void ZeroDebtAnchor_SitsTheEyesForwardBehindTheHead_NotOnIt()
     {
-        // The room anchor carries the eyes' forward offset (D§2.2), so it is not the head's spot: a scripted head put
+        // The room anchor carries the eyes' forward offset, so it is not the head's spot: a scripted head put
         // back on the room anchor after a recenter steps the eye model's forward offset back, and that owes it.
         var root = new Vector3(5f, 2f, -3f);
         var eyes = new Vector2(0.207f, 0.8f);
@@ -667,7 +667,7 @@ public class RigMathTests
     [InlineData(144f)]
     public void ViewVerticalRate_AStrideBobThroughASecondsAverage_StaysHeld(float hz)
     {
-        // D§2.2, run 20: a 2 Hz ±0.02 m stride bob stays out of the view; the 1 s average of its speed is the guard.
+        // A 2 Hz ±0.02 m stride bob stays out of the view; the 1 s average of its speed is the guard.
         float dt = 1f / hz;
         float last = 0f;
         float rise = 0f;
@@ -686,7 +686,7 @@ public class RigMathTests
     [Fact]
     public void ViewVerticalRate_PastHalfTheClamp_RampsToTheViewsRate()
     {
-        // Run 2026-11-15-body-full vr.307 f45897: at 0.5/s a ledge step-down took the lag to the clamp (-0.1199 m of
+        // vr.307: at 0.5/s a ledge step-down took the lag to the clamp (-0.1199 m of
         // 0.12 m), which then dragged the view.
         float inf = float.PositiveInfinity;
         Assert.Equal(20f, RigMath.ViewVerticalRate(20f, true, true, inf, 0f, 0.12f, -0.12f), 4);

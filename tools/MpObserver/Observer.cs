@@ -815,19 +815,10 @@ internal sealed partial class Observer : MonoBehaviour
             case MpRequest.Wake:
                 // ClearAllStatus (CharacterAfflictions.cs:1427), then the revive RPC the game's own revives send
                 // (RPCA_ReviveAtPosition, Character.cs:1802) where the body lies.
-                InputHold.Crouch = false;
                 c.refs.afflictions.ClearAllStatus(excludeCurse: false, excludePetrify: false);
                 if (c.data.dead || c.data.passedOut)
                     c.refs.view.RPC("RPCA_ReviveAtPosition", RpcTarget.All, c.Center, false, -1);
                 note = "awake";
-                return true;
-            case MpRequest.Crouch:
-                InputHold.Crouch = true;
-                note = "crouching";
-                return true;
-            case MpRequest.Stand:
-                InputHold.Crouch = false;
-                note = "standing";
                 return true;
             case MpRequest.StandOn:
                 // The game's own warp RPC on our view (Character.cs:1822), onto the VR player's head.

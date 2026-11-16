@@ -11,10 +11,10 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// <c>vr.45-lean</c>, <c>vr.45b-head-turn</c> and <c>vr.273-look-down-step-back</c> (design 7.3), and the waits every
-/// stance step shares. The scripts follow the design's rows; every clause reports under its key through
+/// <c>vr.45-lean</c>, <c>vr.45b-head-turn</c> and <c>vr.273-look-down-step-back</c>, and the waits every stance
+/// step shares. The scripts follow the stance rows in docs/testing.md; every clause reports under its key through
 /// <see cref="StanceJudges"/>, and the whole-step judges (I1, I2, I4, <c>I1-height</c>, I19) run when the step ends.
-/// The limits come from what a player or a peer sees (design section 1), never from a product band.
+/// The limits come from what a player or a peer sees (docs/design.md, Stance rules), never from a product band.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -31,7 +31,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>Hip to eyes (m, tracking space): the length a lean bends about, which sets the head's own drop.</summary>
     const float LeanLength = 0.8f;
 
-    /// <summary>How far the eyes drop leaning <paramref name="d"/> metres level: the bend's own drop (design 7.3).</summary>
+    /// <summary>How far the eyes drop leaning <paramref name="d"/> metres level: the bend's own drop.</summary>
     static float LeanDrop(float d) => LeanLength - Mathf.Sqrt(LeanLength * LeanLength - d * d);
 
     Vector3 leanOffset;
@@ -62,7 +62,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.45-lean</c> (design 7.3): a lean forward to about 0.08 m of debt (<see cref="HeadForDebt"/>) held 6 s
+    /// <c>vr.45-lean</c>: a lean forward to about 0.08 m of debt (<see cref="HeadForDebt"/>) held 6 s
     /// inside the band (<c>vr.45-inside-band</c>: target bend at least 3 degrees, no push, mass centre within 0.02 m,
     /// no step warning tick, I3); leans of 0.25 m forward, right, back and left with the head lowered by the bend's own
     /// drop, judged at 1 s into each hold (<c>vr.45-bend</c>, <c>vr.45-hold-still</c>, I19's off-hand ticking) and held
@@ -190,7 +190,7 @@ internal sealed partial class SelfTestRunner
         yield return Track(c, Vector3.zero, 0.6f, 0f);
         yield return StanceSettle();
         // The unjudged lean right re-armed a rested-short leftover and the head's return left 0.102 m in
-        // the stretch, so the warning was still on at vr.45b's start (run 2026-11-14-rig-last). The walk
+        // the stretch, so the warning was still on at vr.45b's start. The walk
         // now rests again there; the recentre still hands vr.45b a body under the head (the user's choice).
         yield return RecenterHead(rig);
 
@@ -350,7 +350,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.45b-head-turn</c> (design 7.3): the scripted head turns on its neck in the room (no snap turn) by 40, 90
+    /// <c>vr.45b-head-turn</c>: the scripted head turns on its neck in the room (no snap turn) by 40, 90
     /// and 180 degrees and by 70 at 20 deg/s, each held 4 s and back, then held until the body rests (I4). Each turn:
     /// I5 through it, I16's glance clause and I17 through the turn, the body facing within 6 degrees of the head at the
     /// hold's end (<c>vr.45b-facing</c>, once <c>BodyTurn</c> has brought it round) and I3 there. No step warning tick
@@ -390,7 +390,7 @@ internal sealed partial class SelfTestRunner
             string at = rate > 0f ? F($"turn {to:0} at {rate:0} deg/s") : F($"turn {to:0}");
             var whole = StanceSampler.Open();
             var motion = StanceSampler.Open();
-            // Round 6 jumped on the 180's outward leg (f6678): trace both legs every step, 2.5 s for the 0.6 s turn and
+            // A run jumped on the 180's outward leg: trace both legs every step, 2.5 s for the 0.6 s turn and
             // the body heading's 1.5 s catch-up.
             bool traceLegs = to == 180f && rate == 0f;
             if (traceLegs)
@@ -467,7 +467,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.273-look-down-step-back</c> (design 7.3): the scripted head pitches on its neck to -45, -60 and -80 for
+    /// <c>vr.273-look-down-step-back</c>: the scripted head pitches on its neck to -45, -60 and -80 for
     /// 4 s each, then level, then a 0.8 s look to -60 and back. -45's step back sits inside the band and -80's change
     /// from -60 too (<c>vr.273-no-push</c>); -60 and the return to level each close within two pushes (I6, I7) where
     /// the step back less the eyes' lead passes <c>Start</c>, else neither pushes (<c>vr.273-no-push</c>); at -60 and
@@ -675,7 +675,7 @@ internal sealed partial class SelfTestRunner
     /// The yaw turn (degrees, smallest first) that faces the body toward <paramref name="distance"/> of open space ahead
     /// (1.3 m for the forward, far and sideways leans) with 0.8 m to the right, probed with 0.3 m spheres from the torso
     /// and the head. With <paramref name="levelFor"/> the ground ahead also stays within 0.2 m of the ground underfoot
-    /// at each metre up to it (vr.305's wind, which threw the body up rising ground 1.6 s in, run 2026-11-14-rig-u17).
+    /// at each metre up to it (vr.305's wind, which threw the body up rising ground 1.6 s in).
     /// False with the colliders in the way ("ground" for a slope or a gap) when no heading of 16 is clear.
     /// </summary>
     static bool ClearHeading(

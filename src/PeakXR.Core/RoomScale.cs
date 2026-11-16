@@ -56,12 +56,12 @@ public sealed class RoomAnchorMath
     }
 
     /// <summary>
-    /// The stick share of the absorb (D§2.3.5) along the walk's own <paramref name="heading"/> û (the body's level travel
+    /// The stick share of the absorb along the walk's own <paramref name="heading"/> û (the body's level travel
     /// direction, averaged over a fraction of a second): min(T·û, D·û)·û, the part of this frame's
     /// <paramref name="travel"/> (T, the body's own level travel less w·dt) that carries the body along its walk into the
     /// offset <paramref name="debt"/> (D), never more than T's own share along û. Nothing when either is 0 or less, or
     /// with no heading. Reading α on each frame's T instead turned stride sway into a one-way absorb: frames swaying
-    /// toward D took some, those swaying away were clamped at 0 (run 2026-11-15-body-full vr.309 right: 0.145 m taken
+    /// toward D took some, those swaying away were clamped at 0 (vr.309 right: 0.145 m taken
     /// across the walk).
     /// </summary>
     /// <returns>The level travel (m) the room anchor takes.</returns>

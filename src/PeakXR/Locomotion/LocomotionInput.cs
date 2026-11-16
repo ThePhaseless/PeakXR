@@ -47,7 +47,7 @@ internal static class LocomotionInput
     internal static bool StanceOwed { get; private set; }
 
     /// <summary>Stance walks that rested or ran out of pushes, counted: rig.camera's stance sets its rest offset to what
-    /// such a walk leaves (D§2.1 <c>rest</c>), so the body stands upright inside the band.</summary>
+    /// such a walk leaves (#169), so the body stands upright inside the band.</summary>
     internal static int StanceRests { get; private set; }
 
     /// <summary>Stance walks that rested short of the hold band, counted (self-test: the step's stance note, so an I3 at
@@ -59,15 +59,15 @@ internal static class LocomotionInput
     /// stays off under a steady force too, which the walk runs through (<see cref="HoldGate.OutsideActs"/>).</summary>
     internal static bool OutsideNow { get; private set; }
 
-    /// <summary>A shove moves the body (<see cref="ShoveTail"/>, design 2.3.8): a fast push nothing marked. Closes the
+    /// <summary>A shove moves the body (<see cref="ShoveTail"/>, #169): a fast push nothing marked. Closes the
     /// holds' gates (<see cref="HoldInputs.Shove"/>) and stops the walk while it lasts.</summary>
     internal static bool ShoveNow { get; private set; }
 
     /// <summary>A slide, or steep or moving ground under the feet, moves the body this update: vanilla outside travel the
-    /// stick share leaves in the view (D§2.3.5), as it does a shove's.</summary>
+    /// stick share leaves in the view (#169), as it does a shove's.</summary>
     internal static bool SlideOrGround { get; private set; }
 
-    /// <summary>The pivot's outside gate (design 2.3.1): an outside impulse, a short friend contact or a shove within 3 s
+    /// <summary>The pivot's outside gate (#169): an outside impulse, a short friend contact or a shove within 3 s
     /// closes it; a measured steady force leaves it open, as it does the walk.</summary>
     internal static bool PivotHeldOff => ShoveNow || Share.ImpulseRule(Time.time);
 
@@ -92,16 +92,12 @@ internal static class LocomotionInput
 
     /// <summary>How far (world, level) the body still travels before the stance walk rests: the debt less
     /// <see cref="StanceWalk.PredictedRest"/> while it pushes or settles, else zero. A placement mid-walk puts the view
-    /// on that rest point (D§2.2).</summary>
+    /// on that rest point (#169).</summary>
     internal static Vector3 StanceRestAhead { get; private set; }
 
-    /// <summary>rig.camera placed the view on the body (D§2.2): a walk under way coasts out as its own travel, then
+    /// <summary>rig.camera placed the view on the body (#169): a walk under way coasts out as its own travel, then
     /// resets (<see cref="StanceWalk.Placed"/>).</summary>
     internal static void StancePlaced() => Stance.Placed();
-
-    /// <summary><c>Time.realtimeSinceStartup</c> the last stance walk started (self-test: vr.45 checks a held lean
-    /// is stepped under only after the walk's delay).</summary>
-    internal static float StanceWalkStartedAt { get; private set; } = float.NegativeInfinity;
 
     /// <summary>Frames the body could not walk while the stick was idle and the head was past the lean (self-test:
     /// vr.140's dropouts).</summary>
@@ -112,7 +108,7 @@ internal static class LocomotionInput
     internal static bool StickIdle { get; private set; } = true;
 
     /// <summary>The movement stick's (or <see cref="TestPush"/>'s) length this frame, after the deadzone and the ramp:
-    /// rig.camera's stick share runs while it is past 0.1 (D§2.3.5).</summary>
+    /// rig.camera's stick share runs while it is past 0.1 (#169).</summary>
     internal static float StickMove { get; private set; }
 
     private static readonly StickCoast Coast = new();
@@ -137,7 +133,7 @@ internal static class LocomotionInput
     /// refused since (<see cref="StanceWalk.Refused"/>).</summary>
     private static NVector2 lastPlaceRefused;
 
-    // The hold-restart trace (vr.54, run 2026-11-14-rig-last t1020.02: a held debt past Start restarted its hold with no
+    // The hold-restart trace (vr.54: a held debt past Start restarted its hold with no
     // suppression, piece or placement): the hold last update, the debt and the rig turn since it began, whether the walk
     // was rested or blocked, and the line budget per 10 s.
     private static float lastHeld;
@@ -172,7 +168,7 @@ internal static class LocomotionInput
     /// <summary><c>Time.time</c> of the last outside force on the local body (<see cref="MarkOutside"/>).</summary>
     internal static float OutsideForceAt = float.NegativeInfinity;
 
-    /// <summary>The outside marks read as an impulse or a steady force, and the steady one's baseline w (design 2.3.7).</summary>
+    /// <summary>The outside marks read as an impulse or a steady force, and the steady one's baseline w (#169).</summary>
     private static readonly OutsideShare Share = new();
 
     private static readonly ShoveTail Shove = new();
@@ -198,9 +194,7 @@ internal static class LocomotionInput
         StanceCounters.CountOutsideMark();
         if (contact)
             StanceCounters.CountContactMark();
-        if (Share.ImpulseRule(now))
-            StanceCounters.CountImpulseMark();
-        else
+        if (!Share.ImpulseRule(now))
             StanceCounters.CountSteadyMark();
     }
 
@@ -212,7 +206,7 @@ internal static class LocomotionInput
     /// What of the body's level travel this frame (<paramref name="travel"/>, world) rig.camera's own-travel absorb takes
     /// into the room anchor: all of it while that travel is PeakXR's own (<see cref="OwnMotion"/>: the walk, its coast to
     /// a stop, the body's shift under the head's turn or look down), none after an impulse, and under a steady force only
-    /// the push's own share along its heading, less w (<see cref="OwnMotion.OwnShare"/>, design 2.3.7). Zero when not own.
+    /// the push's own share along its heading, less w (<see cref="OwnMotion.OwnShare"/>, #169). Zero when not own.
     /// </summary>
     internal static NVector2 OwnTravel(NVector2 travel, float dt)
     {
@@ -484,7 +478,7 @@ internal static class LocomotionInput
     }
 
     /// <summary>
-    /// Self-test only (vr.313's pushes, vr.316's push-response window): <paramref name="input"/> stands in for the
+    /// Self-test only (vr.316's push-response window): <paramref name="input"/> stands in for the
     /// player's movement stick for <paramref name="seconds"/> of game time, where <see cref="Apply"/> reads the stick
     /// and before the room-scale term. So every gate that asks whether the stick moved (the absorb, the body hold,
     /// own motion, the stance walk's stick suppression) sees stick input, and the view follows the body as it does under
@@ -607,7 +601,7 @@ internal static class LocomotionInput
             && !PhysicalInteraction.Mantling
             && data.carrier == null
             && !warped;
-        // Own travel needs no room-scale walk: I1 holds in both room-scale modes (design 1), so a look, pitch or lean
+        // Own travel needs no room-scale walk: I1 holds in both room-scale modes, so a look, pitch or lean
         // creep is absorbed with RoomScaleWalking off too. With it off no walk or coast exists, so only those windows open.
         bool canOwn = RigDriver.BodyAnchor != null && stickIdle && standing;
         bool canFollow = canOwn && LocomotionConfig.RoomScale;
@@ -618,13 +612,13 @@ internal static class LocomotionInput
         var level = new NVector2(bodyVelocity.x, bodyVelocity.z);
         Coast.Update(StickMove, (level - SteadyW).Length(), dt);
         float now = Time.time;
-        // A pivot piece in the last 0.1 s moves the body too (design 2.3.7, 2.3.8).
+        // A pivot piece in the last 0.1 s moves the body too (#169).
         bool pieceWithinTenth = RigMath.MovesTheFeet(
             false,
             now - AvatarPatches.BodyFacing.LastPieceAt
         );
         bool peakXRMoving = Stance.Walking || Own.Coasting || pieceWithinTenth;
-        // A shove (design 2.3.8): a standing body flying off at over 0.6 m/s less w with no input of any kind (the
+        // A shove (#169): a standing body flying off at over 0.6 m/s less w with no input of any kind (the
         // stick, or the game's eased input: a keyboard, the mantle's walk) and nothing of PeakXR's moving it. Speed
         // along a marked force's drift is that force's: a ramping wind's lead over w is no shove, which would freeze w
         // (vr.305); a friend's shove across or against the wind still is.
@@ -648,7 +642,7 @@ internal static class LocomotionInput
         ShoveNow = shoving;
         // An impulse, a shove, a slide, steep ground or a moving surface under the feet: vanilla motion of body and view
         // alike, never walked back, and the walk waits. A measured steady force is not one of them: the walk runs on the
-        // own share above its w (design 2.3.7).
+        // own share above its w (#169).
         bool impulse = Share.ImpulseRule(now) || shoving;
         bool steady = !impulse && Share.Steady(now);
         w = steady ? Share.W : NVector2.Zero;
@@ -695,8 +689,8 @@ internal static class LocomotionInput
         var wasReason = Stance.Reason;
         bool wasBlocked = Stance.Blocked;
         var walkDebt = new NVector2(worldDebt.x, worldDebt.z);
-        // The debt's kept part turned with the rig since it was last measured (design 2.3.1): so do the walk's
-        // references, or a snap mid-settle reads as the head moving on (run 2026-11-14-rig-final vr.300).
+        // The debt's kept part turned with the rig since it was last measured: so do the walk's
+        // references, or a snap mid-settle reads as the head moving on (vr.300).
         float debtYaw = RigDriver.StanceDebtYaw;
         float debtTurn =
             haveDebtYaw && !float.IsNaN(debtYaw) ? Mathf.DeltaAngle(lastDebtYaw, debtYaw) : 0f;
@@ -704,7 +698,7 @@ internal static class LocomotionInput
         {
             Stance.Turn(debtTurn, body);
             // A chord the ledge guard or the sweep refused is no step: the walk rests on it as the lean's rest does,
-            // and a settle or push ends on it (run 2026-11-14-rig-last vr.307 t579.31). Before Stance.Update, which
+            // and a settle or push ends on it (vr.307). Before Stance.Update, which
             // reads the walk's flag.
             var refusedNow = RigDriver.StancePlaceRefused - lastPlaceRefused;
             if (refusedNow != NVector2.Zero)
@@ -713,7 +707,7 @@ internal static class LocomotionInput
         lastPlaceRefused = RigDriver.StancePlaceRefused;
         lastDebtYaw = debtYaw;
         haveDebtYaw = !float.IsNaN(debtYaw);
-        // A head that jumps back when tracking returns is no step: the walk waits Delay after it (design 2.3.14).
+        // A head that jumps back when tracking returns is no step: the walk waits Delay after it (#169).
         var worldRequest = Stance.Update(
             walkDebt,
             new NVector2(levelVelocity.x, levelVelocity.z),
@@ -775,7 +769,7 @@ internal static class LocomotionInput
         else if (Stance.Reason == StanceBlock.Suppressed && wasReason != StanceBlock.Suppressed)
             StanceCounters.CountBlock(StanceBlock.Suppressed);
         // A walk that rested, or gave up after all its pushes (not a stall against something), leaves its leftover to the
-        // rest offset (D§2.3.9).
+        // rest offset (#169).
         if (Stance.RestedThisUpdate)
         {
             StanceRests++;
@@ -801,8 +795,6 @@ internal static class LocomotionInput
             * new Vector3(worldRequest.X, 0f, worldRequest.Y);
         var request = new NVector2(request3.x, request3.z);
         bool following = canFollow && Stance.Walking;
-        if (following && !RigDriver.StanceWalking)
-            StanceWalkStartedAt = Time.realtimeSinceStartup;
         RigDriver.StanceWalking = following;
         StancePushing = following && Stance.State == StanceWalkPhase.Push;
         bool waiting = canFollow && Stance.Reason == StanceBlock.Suppressed;
@@ -886,7 +878,7 @@ internal static class LocomotionInput
     }
 
     /// <summary>
-    /// The step warning (design 2.3.15): faint RAMP ticks on the off hand in the last stretch before the walk's next
+    /// The step warning (#169): faint RAMP ticks on the off hand in the last stretch before the walk's next
     /// step, silent while the walk walks. It reads <see cref="StanceWalk.WarnToStep"/>: while the head is still moving
     /// only the at-once step can come, so it does not tick for the delayed one. Quiet when no step can come or the offset
     /// closes another way: VR off, the setting off, a body that cannot follow (room-scale walking off, the stick, a
@@ -909,14 +901,7 @@ internal static class LocomotionInput
         int off = Warn.Off;
         int ticks = Warn.Ticks;
         // The whole walk, settles included, is the body moving: the warning stays gone until it ends.
-        bool tick = Warn.Update(
-            now,
-            Stance.WarnToStep,
-            suppressed,
-            Stance.Walking,
-            out _,
-            glancing
-        );
+        bool tick = Warn.Update(now, Stance.WarnToStep, suppressed, Stance.Walking, glancing);
         StanceCounters.CountStepWarn(Warn.On - on, Warn.Off - off, Warn.Ticks - ticks);
         if (!tick)
             return;
@@ -929,7 +914,7 @@ internal static class LocomotionInput
     }
 
     /// <summary>Lean trace only: one line per stance walk phase change (push, settle, done, given up), so a run shows
-    /// each push's length and how far the body sprang back after it (run 10: walks of a few frames, 85 % back).</summary>
+    /// each push's length and how far the body sprang back after it (walks of a few frames, 85 % back).</summary>
     private static void TraceStance(
         StanceWalkPhase from,
         float seconds,
@@ -994,7 +979,7 @@ internal static class LocomotionInput
         return others.Count == 0 ? "none" : string.Join(", ", others);
     }
 
-    /// <summary>The suppressed walk's notice (design 2.3.7): NotNow on the off hand, the ring at the feet and one soft
+    /// <summary>The suppressed walk's notice (#169): NotNow on the off hand, the ring at the feet and one soft
     /// tick, once per suppression; the log names the kind that began the suppression, the others seen since, and the
     /// outside share's state.</summary>
     private static void NoticeSuppressed(Character c, float owed, int first, int seen)

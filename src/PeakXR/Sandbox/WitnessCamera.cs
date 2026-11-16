@@ -14,8 +14,8 @@ namespace PeakXR.Sandbox;
 /// only touch XR passes, so a manual render here leaves the eyes alone. <see cref="Place"/> picks a view that sees the
 /// whole body and names what blocks it when none does. Head-locked overlays (comfort vignette, wall cue, hazes, fade)
 /// are hidden for its render only: the vignette is a black disc 1 m in front of the eyes, 57 m across with depth test
-/// off, so from the side its plane covered the image from the centre line out (C15/C18/C20-C22 in the M0 run) while
-/// the physics rays saw nothing. Shared as a source file by the observer.
+/// off, so from the side its plane covered the image from the centre line out (C15/C18/C20-C22 in the #169 M0 run)
+/// while the physics rays saw nothing. Shared as a source file by the observer.
 /// </summary>
 internal sealed class WitnessCamera
 {

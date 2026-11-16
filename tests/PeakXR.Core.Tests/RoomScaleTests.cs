@@ -160,7 +160,7 @@ public class RoomScaleTests
     [InlineData(144f)]
     public void StickShare_TakesOnlyTheTravelTowardTheHead(float hz)
     {
-        // D§2.3.5: a forward walk into a 0.3 m forward debt closes it within 0.05 m once 0.3 m is walked, the view moving
+        // A forward walk into a 0.3 m forward debt closes it within 0.05 m once 0.3 m is walked, the view moving
         // (1 - α)·T, along the travel and never against it.
         var forward = new Vector2(0f, 1f);
         var into = StickWalk(new Vector2(0f, 0.3f), forward, 0.3f, hz);
@@ -204,7 +204,7 @@ public class RoomScaleTests
     [Fact]
     public void StickShareAlong_DebtAcrossASwayingWalk_TakesNothing()
     {
-        // Run 2026-11-15-body-full vr.309 right: α on each frame's travel took 0.145 m with D across the walk, as every
+        // vr.309 right: α on each frame's travel took 0.145 m with D across the walk, as every
         // stride frame swaying toward D absorbed and those swaying away were clamped at 0.
         var heading = new Vector2(0f, 1f);
         var debt = new Vector2(0.3f, 0f);

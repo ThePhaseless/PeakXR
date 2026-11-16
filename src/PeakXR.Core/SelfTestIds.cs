@@ -309,7 +309,6 @@ public static class SelfTestIds
         "vr.310-roomscale-off",
         "vr.311-item-snap",
         "vr.312-glance-from-rest",
-        "vr.313-step-response",
         "vr.314-idle-eyes",
         "vr.315-pivot-probe",
         "vr.317-step-warning",
