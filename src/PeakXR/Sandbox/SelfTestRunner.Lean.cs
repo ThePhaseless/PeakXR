@@ -397,7 +397,21 @@ internal sealed partial class SelfTestRunner
                 RigDriver.TraceEveryStepUntil = Time.unscaledTime + 2.5f;
             yield return TurnHead(home, level, hands, 0f, to, rate);
             StanceSampler.Close(motion);
-            StanceJudges.I16(at, motion, 0.02f, fails, notes);
+            // The scripted head turns about EyeOnNeck (0.08 m back); the product's neck sits HeadNeck.Offset back (Avatar.NeckBack, 0.09 m by default).
+            // A turn of `to` swings the product's neck 2·|Δback|·sin(to/2) for real (0.020 m at 180; r7b read 0.023 m), which the debt rightly sees, on top of I16's 0.02 m.
+            var neck = HeadNeck.Offset;
+            float neckGap =
+                Mathf.Abs(
+                    new Vector2(EyeOnNeck.x, EyeOnNeck.z).magnitude
+                        - new Vector2(neck.X, neck.Z).magnitude
+                ) * rig.Scale;
+            StanceJudges.I16(
+                at,
+                motion,
+                0.02f + 2f * neckGap * Mathf.Sin(to * 0.5f * Mathf.Deg2Rad),
+                fails,
+                notes
+            );
             yield return Wait(4f);
             float facing = Mathf.Abs(
                 Mathf.DeltaAngle(RigDriver.BodyHeading(c, 0f), RigDriver.LookHeading(c, 0f))

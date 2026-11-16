@@ -442,14 +442,16 @@ internal sealed partial class SelfTestRunner
         StanceJudges.I6("0.6 m step", walk, fails, notes);
         StanceJudges.I7("0.6 m step", walk, fails, notes);
         float late = walk.FirstPushAt - walk.DebtOverAt;
+        // The push and the debt are both seen once per frame: one frame late is on time (flake-2: 0.06 s at 15 fps), as vr.317's drop allows (SelfTestRunner.StanceCases.cs:1560).
+        float allow = Mathf.Max(0.05f, walk.FrameMost);
         StanceJudges.Judge(
             "vr.301-at-once",
-            !float.IsNaN(walk.FirstPushAt) && (float.IsNaN(walk.DebtOverAt) || late <= 0.05f),
+            !float.IsNaN(walk.FirstPushAt) && (float.IsNaN(walk.DebtOverAt) || late <= allow),
             float.IsNaN(walk.FirstPushAt) ? "no push"
                 : float.IsNaN(walk.DebtOverAt)
                     ? "the walk began before the debt reached the at-once distance"
                 : F($"the walk began {late:0.00} s after the debt passed the at-once distance"),
-            "by the time the debt passes it",
+            F($"by the time the debt passes it ({allow:0.00} s, longest frame)"),
             fails,
             notes,
             walk

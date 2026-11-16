@@ -370,8 +370,8 @@ internal sealed partial class SelfTestRunner
     /// segment 0 is the rope's root, which SpawnRope puts at <c>anchorPoint</c> (RopeAnchorWithRope.cs:32), and
     /// AddSegment (Rope.cs:315-351) places the first segment there on a world-anchored joint. That is not a Tie result:
     /// offline, AttachToAnchor_Rpc runs while the rope has no segment, so its <c>ropeSegments.Count &gt; 0</c> guard
-    /// skips Tie (Rope.cs:281). An antigrav rope must rise (Rope.cs:159-165); a normal one lies on the ground, as the
-    /// anchor spawns 0.5 m up (SandboxActions.cs:395), so its hang is not judged.
+    /// skips Tie (Rope.cs:281). An antigrav rope must rise: its highest segment 1 m over the root (Rope.cs:159-165);
+    /// a normal one lies on the ground, as the anchor spawns 0.5 m up (SandboxActions.cs:395), so its hang is not judged.
     /// </summary>
     string AnchorRopeCheck()
     {
@@ -387,13 +387,13 @@ internal sealed partial class SelfTestRunner
                 : float.PositiveInfinity;
         float rise = Rise(segs);
         var detail = F(
-            $"rope {rope.attachmenState}, {segs.Count} segments (want {need}), root gap {gap:0.00} m, last segment {rise:+0.00;-0.00} m over the first{(rope.antigrav ? ", antigrav" : "")}"
+            $"rope {rope.attachmenState}, {segs.Count} segments (want {need}), root gap {gap:0.00} m, highest segment {rise:+0.00;-0.00} m over the root{(rope.antigrav ? ", antigrav" : "")}"
         );
         bool ok =
             rope.attachmenState == Rope.ATTACHMENT.anchored
             && segs.Count >= need
             && gap <= 0.5f
-            && (!rope.antigrav || rise >= 0.3f);
+            && (!rope.antigrav || rise >= MinAntigravRise);
         return (ok ? "ok: " : "fail: ") + detail;
     }
 
@@ -410,10 +410,17 @@ internal sealed partial class SelfTestRunner
         return (ok ? "ok: " : "fail: ") + detail;
     }
 
-    static float Rise(List<Transform> segs) =>
-        segs.Count > 1 && segs[0] != null && segs[^1] != null
-            ? segs[^1].position.y - segs[0].position.y
-            : 0f;
+    // segs[^1] is the root's neighbour (AddSegment, Rope.cs:313-361), not the free end, so judge the highest segment.
+    static float Rise(List<Transform> segs)
+    {
+        if (segs.Count < 2 || segs[0] == null)
+            return 0f;
+        float top = float.NegativeInfinity;
+        for (int i = 1; i < segs.Count; i++)
+            if (segs[i] != null)
+                top = Mathf.Max(top, segs[i].position.y);
+        return float.IsNegativeInfinity(top) ? 0f : top - segs[0].position.y;
+    }
 
     static float MeanSegmentY(Rope rope)
     {
@@ -606,6 +613,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far (m) an item in a bubble must rise: it accelerates at 0.2 g (AntiSphere.cs:147), metres in the
     /// 3 s watch, where a resting Apple does not move.</summary>
     const float MinBubbleRise = 0.2f;
+
+    // Antigrav anchor ropes only: above every root-neighbour height seen (antigrav at most +0.44 m, the hanging Helicopter rope's swing +0.64 m),
+    // and a tenth of a straight rise (29-39 segments at about 0.4 m spacing, Rope.cs:21/:359 and the logged neighbours, stand about 10 m up).
+    const float MinAntigravRise = 1f;
 
     static float BoundsSize(GameObject go)
     {

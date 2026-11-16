@@ -4526,11 +4526,11 @@ internal sealed partial class SelfTestRunner
         yield return LetGoAll(c);
     }
 
-    /// <summary>The scripted head's step on over the ledge for <c>vr.54-walk-after-delay</c> (world m; the scripted head
-    /// moves it in tracking metres, divided by <c>rig.Scale</c>) and how long it takes (s, linear): past the walk's
-    /// <c>Start</c> (0.15 m) with the top-out's leftover, and under <c>AtOnce</c> (0.35 m at scale 1) even with 0.1 m of
-    /// leftover (0.3 m made a 0.363 m start and walked at once). World metres like
-    /// <c>Start</c> and <c>AtOnce</c>; well inside the ledge's 1.5 m top.</summary>
+    /// <summary>Where the scripted head's step on over the ledge for <c>vr.54-walk-after-delay</c> leaves the debt along
+    /// the head's forward (world m, like <c>Start</c> and <c>AtOnce</c>): past the walk's <c>Start</c> (0.15 m) and under
+    /// <c>AtOnce</c> (0.35 m at scale 1). The step itself is this less the debt the top-out left along it (a push that
+    /// overshot behind the head, #197, makes it longer); the scripted head moves it in tracking metres, divided by
+    /// <c>rig.Scale</c>, in <see cref="LedgeStepSeconds"/> (linear), well inside the ledge's 1.5 m top.</summary>
     const float LedgeStep = 0.2f;
 
     const float LedgeStepSeconds = 0.4f;
@@ -4540,9 +4540,9 @@ internal sealed partial class SelfTestRunner
     static readonly float StanceHoldBand = new StanceWalk().HoldBand;
 
     /// <summary>vr.54's walk clause: with the body standing on the ledge after the top-out, the grips open (a hand left
-    /// on the lip could hold the body, and a held body owes no debt) and the scripted head steps <see cref="LedgeStep"/>
-    /// on over it, a debt past the walk's start. Records when the head set off and came to rest, and waits for the walk
-    /// and its end.</summary>
+    /// on the lip could hold the body, and a held body owes no debt) and the scripted head steps on over it until the
+    /// debt stands <see cref="LedgeStep"/> along it, past the walk's start. Records when the head set off and came to
+    /// rest, and waits for the walk and its end.</summary>
     IEnumerator StepOnLedge(Character c, VRRig rig, TopOut t)
     {
         Script(true).Grip = 0f;
@@ -4565,6 +4565,11 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        var ahead = Flat(rig.Origin.TransformDirection(level * Vector3.forward));
+        float along = Vector3.Dot(Rig.RigDriver.StanceDebt, ahead);
+        // A short follow-up push can overshoot and rest behind the head (-0.06..-0.10 m, #197): step what is left to
+        // LedgeStep, so the debt lands at LedgeStep whatever the top-out left.
+        t.Step = Mathf.Max(0.05f, LedgeStep - along);
         t.Pushes0 = StanceCounters.Pushes;
         t.MoveAt = Now;
         yield return MoveHead(
@@ -4572,7 +4577,7 @@ internal sealed partial class SelfTestRunner
             level,
             HandsNow(),
             Vector3.zero,
-            level * Vector3.forward * (LedgeStep / rig.Scale),
+            level * Vector3.forward * (t.Step / rig.Scale),
             LedgeStepSeconds,
             linear: true
         );
@@ -4580,8 +4585,9 @@ internal sealed partial class SelfTestRunner
         var debt = Rig.RigDriver.StanceDebt;
         t.HeldDebt = new Vector2(debt.x, debt.z).magnitude;
         // The delay restarts each time the view moves HoldBand off its held spot, so the last restart can come up to the
-        // time the head took over its last HoldBand before it stopped; a frame more for the clock. Both in world metres.
-        t.Slack = LedgeStepSeconds * Mathf.Min(1f, StanceHoldBand / LedgeStep) + 0.1f;
+        // time the head took over its last HoldBand before it stopped, over the step actually taken; a frame more for the
+        // clock. Both in world metres.
+        t.Slack = LedgeStepSeconds * Mathf.Min(1f, StanceHoldBand / t.Step) + 0.1f;
         yield return WaitFor(() => !float.IsNaN(t.WalkAt), StanceDelay + 3f);
         yield return WaitFor(() => StanceQuiet, StanceWaitMax);
     }
@@ -4595,6 +4601,9 @@ internal sealed partial class SelfTestRunner
         public float HeldAt = float.NaN;
         public float HeldDebt = float.NaN;
         public float Slack;
+
+        /// <summary>The head step's length (world m), sized so the debt lands at <see cref="LedgeStep"/>.</summary>
+        public float Step = LedgeStep;
         public int Pushes0;
         public float DebtPast = float.NaN;
         public float WalkAt = float.NaN;
@@ -4729,7 +4738,7 @@ internal sealed partial class SelfTestRunner
                     ? "no head step on the ledge: the body never stood on it after a top-out"
                 : float.IsNaN(t.DebtPast)
                     ? F(
-                        $"the head's {LedgeStep:0.0} m step on the ledge made no debt past the walk's start ({StanceStart:0.00} m): {t.HeldDebt:0.000} m at rest"
+                        $"the head's {t.Step:0.00} m step on the ledge made no debt past the walk's start ({StanceStart:0.00} m): {t.HeldDebt:0.000} m at rest"
                     )
                 : float.IsNaN(t.WalkAt)
                     ? F(

@@ -892,7 +892,7 @@ internal static class StanceJudges
             "I16",
             w.DebtMost <= most,
             F($"{at}: debt moved {w.DebtMost:0.000} m"),
-            F($"{most:0.00} m"),
+            F($"{most:0.000} m"),
             fails,
             notes,
             w
