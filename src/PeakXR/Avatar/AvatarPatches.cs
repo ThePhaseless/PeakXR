@@ -718,7 +718,8 @@ internal static class AvatarPatches
                 g1 = default,
                 g2 = default,
                 g3 = default;
-            if (grounded && (landed || degrees != 0f))
+            // The ray plane is traced only: in game it matched the game's normal on every traced step (vr.311, #169).
+            if (trace && grounded && (landed || degrees != 0f))
                 ground = GroundAt(
                     feet,
                     piece,
@@ -730,11 +731,7 @@ internal static class AvatarPatches
                     out g2,
                     out g3
                 );
-            var move = new Vector3(
-                piece.X,
-                grounded ? BodyPivot.SlopeY(piece, ground) : 0f,
-                piece.Y
-            );
+            var move = new Vector3(piece.X, grounded ? BodyPivot.SlopeY(piece, game) : 0f, piece.Y);
             bool guarded = landed;
             var hits = landed ? LedgeRays(feet, piece, maxAngle) : default;
             if (
@@ -790,16 +787,7 @@ internal static class AvatarPatches
             var turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
             turned =
                 degrees != 0f
-                && TurnRigid(
-                    c,
-                    item,
-                    move,
-                    degrees,
-                    ground,
-                    grounded,
-                    out sweepHit,
-                    out turnCentre
-                );
+                && TurnRigid(c, item, move, degrees, game, grounded, out sweepHit, out turnCentre);
             if (sweepHit && landed)
             {
                 var refused0 = Queue.Refused;
