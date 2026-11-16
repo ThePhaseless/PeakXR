@@ -1182,6 +1182,12 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator ItemSnapStep()
     {
+        var notes = new List<string>();
+        // Before the setup: its turn and baseline then stand on the level stand (r7 snapped on a 14.2 degree face).
+        var c0 = Character.localCharacter;
+        var rig0 = VRRig.Instance;
+        if (c0 != null && rig0 != null)
+            yield return LevelStand(c0, rig0, "vr.311", notes);
         Character c = null;
         yield return StanceSetup(x => c = x);
         if (c == null)
@@ -1204,7 +1210,6 @@ internal sealed partial class SelfTestRunner
         ScriptHead(home, level);
         yield return Wait(1f);
         var fails = new List<string>();
-        var notes = new List<string>();
         var watch = new ItemWatch();
         StartCoroutine(WatchItem(c, item, watch));
         foreach (

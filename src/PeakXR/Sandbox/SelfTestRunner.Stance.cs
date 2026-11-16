@@ -61,6 +61,50 @@ internal sealed partial class SelfTestRunner
         ready(c);
     }
 
+    /// <summary>Steepest stand tilt (deg) the flat-ground snap cases run on: a 90 degree snap on run r7's 14.2 degree
+    /// face moved each foot 0.4 m along the slope and the game lifted the downhill one 0.1 m (I5, I15, I17).</summary>
+    const float LevelTilt = 3f;
+
+    /// <summary>Tilt (deg) of the stand: the game's ground normal (<c>CharacterData.groundNormal</c>, CharacterData.cs:66)
+    /// and four down-rays 0.2 m around the feet (<see cref="Slope"/>), whichever is steepest.</summary>
+    static float StandTilt(Character c)
+    {
+        float tilt = Vector3.Angle(c.data.groundNormal, Vector3.up);
+        for (int i = 0; i < 4; i++)
+            tilt = Mathf.Max(
+                tilt,
+                Slope(c.Center + Quaternion.Euler(0f, i * 90f, 0f) * Vector3.forward * 0.2f)
+            );
+        return tilt;
+    }
+
+    /// <summary>Keeps the body on a stand within <see cref="LevelTilt"/>: where it stands, else the segment's home spot
+    /// and facing (<see cref="HomeStand"/>), else flat open ground nearby (<see cref="OpenSpotNear"/>), each warp waited
+    /// out to 2.2 s for the pivot's warp gate. Notes the stand's tilt, and <c>stand not level</c> when none was.</summary>
+    IEnumerator LevelStand(Character c, VRRig rig, string label, List<string> notes)
+    {
+        float tilt = StandTilt(c);
+        string at = "where it stood";
+        if (tilt > LevelTilt && HomeStand(out var spot, out var facing))
+        {
+            yield return FaceHome(rig, facing);
+            yield return WarpStand(c, spot);
+            yield return WaitFor(() => Time.time - c.timeLastWarped >= 2.2f, 3f);
+            tilt = StandTilt(c);
+            at = HomeNote(spot, facing);
+        }
+        if (tilt > LevelTilt && OpenSpotNear(Feet(c), LevelTilt) is { } flat)
+        {
+            yield return WarpStand(c, flat);
+            yield return WaitFor(() => Time.time - c.timeLastWarped >= 2.2f, 3f);
+            tilt = StandTilt(c);
+            at = F($"flat ground at ({flat.x:0.00}, {flat.z:0.00})");
+        }
+        notes.Add(F($"{label}: stand tilt {tilt:0.0} deg, {at}"));
+        if (tilt > LevelTilt)
+            notes.Add(F($"{label}: stand not level ({tilt:0.0} deg)"));
+    }
+
     /// <summary>The scripted hands' poses, for <see cref="PlaceHands"/>.</summary>
     HandPoses HandsNow() =>
         (scriptLeft.Position, scriptLeft.Rotation, scriptRight.Position, scriptRight.Rotation);

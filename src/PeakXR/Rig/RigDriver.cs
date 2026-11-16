@@ -2469,15 +2469,24 @@ internal sealed class RigDriver : MonoBehaviour
             var body = part != null ? part.Rig : null;
             // The interpolated pose, like everything the view shows; Rigidbody.worldCenterOfMass is the 50 Hz state.
             if (body != null)
-                centre.Add(body.transform.TransformPoint(body.centerOfMass).N(), body.mass);
+                centre.Add(DrawnCentre(body).N(), body.mass);
         }
         var itemBody = WeldedItem(c);
         if (itemBody != null)
-            centre.Add(itemBody.transform.TransformPoint(itemBody.centerOfMass).N(), itemBody.mass);
+            centre.Add(DrawnCentre(itemBody).N(), itemBody.mass);
         rootCharacter = c;
         rootFrame = Time.frameCount;
         rootCached = centre.Root(hip.transform.position.y).U() + (c.VirtualCenter - c.Center);
         return rootCached;
+    }
+
+    /// <summary>A body's mass centre on its drawn (interpolated) pose, unscaled like <c>Rigidbody.worldCenterOfMass</c>:
+    /// <c>TransformPoint</c> applied the bone's scale, which put the view root a body-fixed 0.016 m off the centre the
+    /// rigid turn rotates about, so every turn swung it by that offset's chord (vr.315 level snap 90: 0.023 m, #169).</summary>
+    private static Vector3 DrawnCentre(Rigidbody body)
+    {
+        var t = body.transform;
+        return t.position + t.rotation * body.centerOfMass;
     }
 
     /// <summary>Midpoint of the feet as drawn (the interpolated pose, on <see cref="ViewRoot"/>'s virtual offset), or

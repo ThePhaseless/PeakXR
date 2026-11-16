@@ -667,6 +667,10 @@ internal sealed partial class SelfTestRunner
     IEnumerator PivotProbeReal(Character c, List<string> fails, List<string> notes)
     {
         var rig = VRRig.Instance;
+        // The manual part's slab still stands 1.5 m ahead of its start, where a warp to level ground can land.
+        RemoveTestSlab();
+        // The level, item and equip cases share this stand (r7's 14.2 degree face read slope effects as I5, I15, I17).
+        yield return LevelStand(c, rig, "vr.315 level, item and equip", notes);
         var start = Feet(c);
         var forward = Flat(c.data.lookDirection_Flat);
         yield return WarpStand(c, start);
@@ -683,8 +687,6 @@ internal sealed partial class SelfTestRunner
         // The slab stands on the segment's home spot, not where the earlier cases left the body (r6 stood 1 m from r5).
         var slopeFeet = start;
         var slopeAhead = forward;
-        // The manual part's slab still stands 1.5 m ahead of start, where the home warp can land.
-        RemoveTestSlab();
         if (HomeStand(out var homeSpot, out var homeFacing))
         {
             yield return FaceHome(rig, homeFacing);
