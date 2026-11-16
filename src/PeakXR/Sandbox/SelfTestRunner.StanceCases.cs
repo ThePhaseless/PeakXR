@@ -1192,6 +1192,8 @@ internal sealed partial class SelfTestRunner
         yield return StanceSetup(x => c = x);
         if (c == null)
             yield break;
+        // The setup's restore replaces the level slab's.
+        OnRestore(RemoveTestSlab);
         EmptyHotbar(c);
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
         if (!stepOk)

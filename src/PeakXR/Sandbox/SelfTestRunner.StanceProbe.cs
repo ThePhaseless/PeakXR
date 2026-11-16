@@ -713,13 +713,14 @@ internal sealed partial class SelfTestRunner
         // A slab built from the home spot can cover start, where the equip case stands.
         RemoveTestSlab();
 
-        yield return WarpStand(c, start);
         if (onSlab)
         {
             // Start was on the level slab, gone with the slope's: a new one for the equip case.
             yield return LevelStand(c, rig, "vr.315 equip", notes);
             start = Feet(c);
         }
+        else
+            yield return WarpStand(c, start);
         EmptyHotbar(c);
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
         var slot = c.refs.items.currentSelectedSlot;
