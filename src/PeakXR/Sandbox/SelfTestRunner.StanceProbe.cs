@@ -671,6 +671,7 @@ internal sealed partial class SelfTestRunner
         RemoveTestSlab();
         // The level, item and equip cases share this stand (r7's 14.2 degree face read slope effects as I5, I15, I17).
         yield return LevelStand(c, rig, "vr.315 level, item and equip", notes);
+        bool onSlab = testSlab != null;
         var start = Feet(c);
         var forward = Flat(c.data.lookDirection_Flat);
         yield return WarpStand(c, start);
@@ -687,6 +688,8 @@ internal sealed partial class SelfTestRunner
         // The slab stands on the segment's home spot, not where the earlier cases left the body (r6 stood 1 m from r5).
         var slopeFeet = start;
         var slopeAhead = forward;
+        // The level slab can lie where the slope's slab goes.
+        RemoveTestSlab();
         if (HomeStand(out var homeSpot, out var homeFacing))
         {
             yield return FaceHome(rig, homeFacing);
@@ -711,6 +714,12 @@ internal sealed partial class SelfTestRunner
         RemoveTestSlab();
 
         yield return WarpStand(c, start);
+        if (onSlab)
+        {
+            // Start was on the level slab, gone with the slope's: a new one for the equip case.
+            yield return LevelStand(c, rig, "vr.315 equip", notes);
+            start = Feet(c);
+        }
         EmptyHotbar(c);
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
         var slot = c.refs.items.currentSelectedSlot;

@@ -79,8 +79,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Keeps the body on a stand within <see cref="LevelTilt"/>: where it stands, else the segment's home spot
-    /// and facing (<see cref="HomeStand"/>), else flat open ground nearby (<see cref="OpenSpotNear"/>), each warp waited
-    /// out to 2.2 s for the pivot's warp gate. Notes the stand's tilt, and <c>stand not level</c> when none was.</summary>
+    /// and facing (<see cref="HomeStand"/>), else flat open ground nearby (<see cref="OpenSpotNear"/>), else a level
+    /// <see cref="TestSlope"/> slab (removed after the step, or by <see cref="RemoveTestSlab"/>), each warp waited out to
+    /// 2.2 s for the pivot's warp gate. Notes the stand's tilt, and <c>stand not level</c> when none was.</summary>
     IEnumerator LevelStand(Character c, VRRig rig, string label, List<string> notes)
     {
         float tilt = StandTilt(c);
@@ -99,6 +100,26 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(() => Time.time - c.timeLastWarped >= 2.2f, 3f);
             tilt = StandTilt(c);
             at = F($"flat ground at ({flat.x:0.00}, {flat.z:0.00})");
+        }
+        // A home spot on a 14.2 degree face with no flat ground within 5 m (vr.311, vr.315): a level slab, downhill first
+        // so it floats clear of the ground rather than sinking into it (TestSlope is false with ground over its middle).
+        if (tilt > LevelTilt)
+        {
+            var feet = Feet(c);
+            var downhill = Flat(c.data.groundNormal);
+            RaycastHit top = default;
+            bool built = false;
+            for (int i = 0; i < 8 && !built; i++)
+                built = TestSlope(feet, Quaternion.Euler(0f, i * 45f, 0f) * downhill, 0f, out top);
+            if (built)
+            {
+                yield return WarpStand(c, top.point);
+                yield return WaitFor(() => Time.time - c.timeLastWarped >= 2.2f, 3f);
+                tilt = StandTilt(c);
+                at = F($"a level test slab at ({top.point.x:0.00}, {top.point.z:0.00})");
+            }
+            else
+                RemoveTestSlab();
         }
         notes.Add(F($"{label}: stand tilt {tilt:0.0} deg, {at}"));
         if (tilt > LevelTilt)
