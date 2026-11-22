@@ -21,21 +21,41 @@ namespace PeakXR.Avatar;
 /// hand (<see cref="HandRig.BoneFromController"/>, drawn <see cref="DrawnHands.Factor"/> times about the grip,
 /// <see cref="GhostHand.HandBone"/>), its fingers copy the drawn hand's joints, and it rebuilds when the outfit swaps
 /// the mesh (CharacterCustomization.cs:288-289). A refused build warns once per character and mesh and stays hidden.
+/// It looks like the drawn hand, see-through (<see cref="GhostHand.Alpha"/>): each submesh wears its own material's
+/// colour (the skin colour, or the outfit's texture for gloves and sleeves), lit by URP/Lit, which the build ships
+/// with its transparent variant (globalgamemanagers.assets). A depth-only twin draws first, so only the nearest
+/// surface shows: no finger doubles up over the palm, and with culling off the mirrored left hand cannot draw
+/// inside out.
 /// Local only: a renderer on the rig side, never sent. LateUpdate allocates nothing and poses only what shows.
 /// </summary>
 internal sealed class ReachGhost : MonoBehaviour
 {
-    /// <summary>GhostDemo's ghost tint (UI/Guide/GhostDemo.cs), so every ghost reads the same.</summary>
-    private static readonly Color GhostColor = new(0.85f, 0.92f, 1f, 0.32f);
-
     private const int RenderQueue = 3100;
+
+    private static readonly int SkinColorId = Shader.PropertyToID("_SkinColor");
+    private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+
+    /// <summary>Where a source material may keep its colour texture: the game's W/ shaders, URP, built-in.</summary>
+    private static readonly int[] TextureIds =
+    {
+        Shader.PropertyToID("_BaseTexture"),
+        BaseMapId,
+        Shader.PropertyToID("_MainTex"),
+    };
 
     private sealed class Hand
     {
         public readonly GhostFade Fade = new();
         public Transform Root;
-        public Material Material;
+
+        /// <summary>One see-through material per submesh, and the colour each wears at full strength.</summary>
+        public Material[] Materials = Array.Empty<Material>();
+        public Color[] Tints = Array.Empty<Color>();
         public SkinnedMeshRenderer Skin;
+
+        /// <summary>Depth-only twin of <see cref="Skin"/>, drawn just before it.</summary>
+        public SkinnedMeshRenderer Depth;
+        public Material DepthMaterial;
         public Transform RealHand;
 
         /// <summary>Every bone that is not the hand's lands here: scale zero at the wrist pivot.</summary>
@@ -63,6 +83,7 @@ internal sealed class ReachGhost : MonoBehaviour
     private Mesh builtMesh;
     private Character failedFor;
     private Mesh failedMesh;
+    private readonly List<Material> sourceMaterials = new();
 
     /// <summary>Ghost strength (0..1) of a hand; read by the self-test.</summary>
     internal static float Alpha(bool isLeft) =>
@@ -96,8 +117,10 @@ internal sealed class ReachGhost : MonoBehaviour
 
     /// <summary>The ghost material's shader, for the self-test; null before the first build.</summary>
     internal static string ShaderName =>
-        instance != null && instance.right.Material != null
-            ? instance.right.Material.shader.name
+        instance != null
+        && instance.right.Materials.Length > 0
+        && instance.right.Materials[0] != null
+            ? instance.right.Materials[0].shader.name
             : null;
 
     internal static void Create()
@@ -157,7 +180,10 @@ internal sealed class ReachGhost : MonoBehaviour
             return;
         }
         if (!h.Root.gameObject.activeSelf)
+        {
+            Dress(h, null);
             h.Root.gameObject.SetActive(true);
+        }
         driver
             .HandRigOf(isLeft)
             .BoneFromController(
@@ -179,9 +205,12 @@ internal sealed class ReachGhost : MonoBehaviour
         if (!Mathf.Approximately(alpha, h.ShownAlpha))
         {
             h.ShownAlpha = alpha;
-            var col = GhostColor;
-            col.a *= alpha;
-            h.Material.color = col;
+            for (int i = 0; i < h.Materials.Length; i++)
+            {
+                var col = h.Tints[i];
+                col.a = GhostHand.Alpha * alpha;
+                h.Materials[i].color = col;
+            }
         }
         // The real joints hold the drawn curls by now (the driver curls them in ConfigureIK and its LateUpdate).
         for (int i = 0; i < h.Real.Length; i++)
@@ -246,9 +275,12 @@ internal sealed class ReachGhost : MonoBehaviour
         builtMesh = mesh;
         failedFor = null;
         failedMesh = null;
+        var slots = new System.Text.StringBuilder();
+        Dress(left, null);
+        Dress(right, slots);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar.local] ghost hands: mesh {mesh.name}, {nl} + {nr} bones under the hands of {bones.Length}, {mesh.subMeshCount} submeshes, shader {right.Material.shader.name}"
+                $"[avatar.local] ghost hands: mesh {mesh.name}, {nl} + {nr} bones under the hands of {bones.Length}, {mesh.subMeshCount} submeshes, shader {ShaderName}, slots {slots}"
             )
         );
         return true;
@@ -285,11 +317,20 @@ internal sealed class ReachGhost : MonoBehaviour
             h.Collapse = new GameObject("Collapse").transform;
             h.Collapse.SetParent(root, false);
             h.Collapse.localScale = Vector3.zero;
-            h.Material = GhostMaterial();
-            h.Skin = root.gameObject.AddComponent<SkinnedMeshRenderer>();
-            h.Skin.shadowCastingMode = ShadowCastingMode.Off;
-            h.Skin.receiveShadows = false;
-            h.Skin.rootBone = root;
+            h.Skin = Renderer(root.gameObject, root);
+            var depth = new GameObject("Depth");
+            depth.transform.SetParent(root, false);
+            h.Depth = Renderer(depth, root);
+            h.DepthMaterial = GhostMaterial(depthOnly: true);
+        }
+        if (h.Materials.Length != mesh.subMeshCount)
+        {
+            foreach (var m in h.Materials)
+                Destroy(m);
+            h.Materials = new Material[mesh.subMeshCount];
+            h.Tints = new Color[mesh.subMeshCount];
+            for (int i = 0; i < h.Materials.Length; i++)
+                h.Materials[i] = GhostMaterial(depthOnly: false);
         }
         foreach (var m in h.Mirror)
         {
@@ -314,17 +355,22 @@ internal sealed class ReachGhost : MonoBehaviour
         }
         h.Real = real.ToArray();
         h.Mirror = mirror.ToArray();
-        h.Skin.sharedMesh = mesh;
-        h.Skin.bones = mapped;
-        var materials = new Material[mesh.subMeshCount];
-        for (int i = 0; i < materials.Length; i++)
-            materials[i] = h.Material;
-        h.Skin.sharedMaterials = materials;
+        h.Skin.sharedMaterials = h.Materials;
+        var depthMaterials = new Material[mesh.subMeshCount];
+        for (int i = 0; i < depthMaterials.Length; i++)
+            depthMaterials[i] = h.DepthMaterial;
+        h.Depth.sharedMaterials = depthMaterials;
         // Fixed in the root's space (about 0.5 m in the world at full size), so the body's bounds never cull it.
-        h.Skin.localBounds = new Bounds(
+        var bounds = new Bounds(
             Vector3.zero,
             Vector3.one * (0.5f / Mathf.Max(1e-4f, Mathf.Abs(realHand.lossyScale.x)))
         );
+        foreach (var r in new[] { h.Skin, h.Depth })
+        {
+            r.sharedMesh = mesh;
+            r.bones = mapped;
+            r.localBounds = bounds;
+        }
         h.RealHand = realHand;
         h.ShownAlpha = -1f;
         return skinned;
@@ -352,29 +398,91 @@ internal sealed class ReachGhost : MonoBehaviour
         return m;
     }
 
-    /// <summary>A see-through unlit material: URP Unlit as transparent, else the UI material. Not Internal-Colored
-    /// first: the body mesh's vertex colours mark the outfit (BodyGhost), and it multiplies by them.</summary>
-    private static Material GhostMaterial()
+    private static SkinnedMeshRenderer Renderer(GameObject on, Transform root)
     {
-        var shader = Shader.Find("Universal Render Pipeline/Unlit");
-        Material material;
-        if (shader != null)
+        var r = on.AddComponent<SkinnedMeshRenderer>();
+        r.shadowCastingMode = ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        r.rootBone = root;
+        return r;
+    }
+
+    /// <summary>Gives each submesh of <paramref name="h"/> the look of the character's own material in that slot: the
+    /// skin colour on the skin slot (slot 0, the one the game tints with <c>_SkinColor</c>, CharacterCustomization.cs:280,
+    /// 291), the colour texture on the outfit's slots (gloves, sleeves; same mesh, so same UVs). Read again on every
+    /// show, since the skin colour changes without a mesh swap. Allocates nothing unless <paramref name="log"/> is
+    /// given.</summary>
+    private void Dress(Hand h, System.Text.StringBuilder log)
+    {
+        var skin = builtFor != null ? builtFor.refs.mainRenderer : null;
+        if (skin == null)
+            return;
+        skin.GetSharedMaterials(sourceMaterials);
+        for (int i = 0; i < h.Materials.Length; i++)
         {
-            material = new Material(shader) { renderQueue = RenderQueue };
-            material.SetFloat("_Surface", 1f);
-            material.SetFloat("_Blend", 0f);
-            material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            material.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
-            material.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
-            material.SetFloat("_ZWrite", 0f);
-            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            material.SetOverrideTag("RenderType", "Transparent");
+            var src = i < sourceMaterials.Count ? sourceMaterials[i] : null;
+            var tint = Color.white;
+            Texture texture = null;
+            if (src != null && i == 0 && src.HasColor(SkinColorId))
+                tint = src.GetColor(SkinColorId);
+            else if (src != null)
+            {
+                foreach (int id in TextureIds)
+                {
+                    if (src.HasTexture(id) && src.GetTexture(id) != null)
+                    {
+                        texture = src.GetTexture(id);
+                        break;
+                    }
+                }
+            }
+            h.Tints[i] = tint;
+            if (h.Materials[i].HasTexture(BaseMapId))
+                h.Materials[i].SetTexture(BaseMapId, texture);
+            log?.Append(
+                System.FormattableString.Invariant(
+                    $"{(i > 0 ? ", " : "")}{i}: {(texture != null ? "texture " + texture.name : "colour " + ColorUtility.ToHtmlStringRGB(tint))}"
+                )
+            );
         }
-        else
-            material = UIMaterials.Create(GhostColor, drawOnTop: false, renderQueue: RenderQueue);
-        material.SetFloat("_Cull", (float)CullMode.Back);
-        material.color = GhostColor;
+        h.ShownAlpha = -1f;
+    }
+
+    /// <summary>A see-through lit material: URP/Lit as transparent, else URP/Unlit, else the UI material. Not
+    /// Internal-Colored first: the body mesh's vertex colours mark the outfit (BodyGhost), and it multiplies by them;
+    /// URP Lit and Unlit ignore vertex colours. <paramref name="depthOnly"/> makes the twin that writes depth and no
+    /// colour, one queue earlier. Culling is off on both: the depth pass leaves only the nearest face.</summary>
+    private static Material GhostMaterial(bool depthOnly)
+    {
+        var shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (shader == null || !shader.isSupported)
+            shader = Shader.Find("Universal Render Pipeline/Unlit");
+        int queue = depthOnly ? RenderQueue - 1 : RenderQueue;
+        var material =
+            shader != null
+                ? new Material(shader) { renderQueue = queue }
+                : UIMaterials.Create(Color.white, drawOnTop: false, renderQueue: queue);
+        material.SetFloat("_Surface", 1f);
+        material.SetFloat("_Blend", 0f);
+        material.SetFloat("_AlphaClip", 0f);
+        material.SetFloat("_SrcBlend", (float)(depthOnly ? BlendMode.Zero : BlendMode.SrcAlpha));
+        material.SetFloat(
+            "_DstBlend",
+            (float)(depthOnly ? BlendMode.One : BlendMode.OneMinusSrcAlpha)
+        );
+        material.SetFloat("_SrcBlendAlpha", (float)(depthOnly ? BlendMode.Zero : BlendMode.One));
+        material.SetFloat(
+            "_DstBlendAlpha",
+            (float)(depthOnly ? BlendMode.One : BlendMode.OneMinusSrcAlpha)
+        );
+        material.SetFloat("_ZWrite", depthOnly ? 1f : 0f);
+        material.SetFloat("_Cull", (float)CullMode.Off);
+        // A soft sheen: the environment's Fresnel reflection brightens the silhouette's edge against the sand.
+        material.SetFloat("_Metallic", 0f);
+        material.SetFloat("_Smoothness", 0.5f);
+        material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        material.SetOverrideTag("RenderType", "Transparent");
+        material.color = new Color(1f, 1f, 1f, GhostHand.Alpha);
         return material;
     }
 }

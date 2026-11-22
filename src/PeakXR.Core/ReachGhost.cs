@@ -67,6 +67,11 @@ public sealed class GhostFade
 /// the grip stays in the palm at any hand size.</summary>
 public static class GhostHand
 {
+    /// <summary>Ghost opacity at full fade. The ghost wears the hand's own glove or skin colour, so at one half a dark
+    /// glove (luminance ~0.25) over bright beach sand (~0.75) blends to ~0.5, a third darker than the sand around it,
+    /// while the sand still shows plainly through; the old near-white tint at 0.32 all but vanished on sand.</summary>
+    public const float Alpha = 0.5f;
+
     /// <summary>The hand bone the controller implies, moved <paramref name="scale"/> times about <paramref name="grip"/>.</summary>
     public static System.Numerics.Vector3 HandBone(
         System.Numerics.Vector3 grip,

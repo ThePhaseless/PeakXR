@@ -69,7 +69,7 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.170-throw-mid-cast", "Bandage", 25f, ThrowMidCastStep);
         yield return HandStep("vr.171-vine-no-path", 30f, VineNoPathStep());
         yield return HandStep("vr.172-warp-refund", 25f, WarpRefundStep());
-        yield return HandStep("vr.173-reach-ghost", 30f, ReachGhostStep());
+        yield return HandStep("vr.173-reach-ghost", 50f, ReachGhostStep());
         yield return HandStep("vr.243-grab-drawn-shape", 25f, DrawnShapeGrabStep());
         yield return HandStep("vr.244-left-hold", 180f, LeftHoldStep());
         yield return HandStep("vr.245-item-front", 90f, ItemFrontStep());
@@ -713,12 +713,15 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.173: the ghost hand (avatar.local <see cref="ReachGhost"/>) shows where the real hand is when the character's
-    /// arm cannot get there, and only then: none with the hand at rest; standing tall with the right controller on the
-    /// floor 0.6 m ahead (past the arm's reach from a standing shoulder) it fades in; back at rest it fades out.
-    /// While it shows (<see cref="GhostShownChecks"/>): the ghost hand bone sits within 1 cm and 2 deg of where the
-    /// drawn hand would at the controller, every finger joint is on its real joint's pose and mapped to the body mesh's
-    /// bone slot, a fist of skeletal curls bends a ghost joint at least 30 deg (skipped with Avatar.Fingers off), and
-    /// the renderer is drawn; eye shot vr.173-ghost-hand and witness vr.173-ghost.
+    /// arm cannot get there, and only then, for the right hand and then the left: none with the hand at rest; with the
+    /// controller held out ahead at shoulder height 0.35 m past the arm's reach, fingers up, it fades in; back at rest
+    /// it fades out. While it shows (<see cref="GhostShownChecks"/>): the ghost hand bone sits within 1 cm and 2 deg of
+    /// where the drawn hand would at the controller, every finger joint is on its real joint's pose and mapped to the
+    /// body mesh's bone slot, a fist of skeletal curls bends a ghost joint at least 30 deg (skipped with Avatar.Fingers
+    /// off), and the hand's joints are inside the eye camera's view, above the ground and not behind terrain; close
+    /// eye shot vr.173-ghost-hand and witness vr.173-ghost (with -left for the left hand). Run 1 held the controller 5
+    /// cm over the tracking floor: the ghost sat in the beach's sand, while the renderer's isVisible (any camera, no
+    /// depth) passed.
     /// </summary>
     IEnumerator ReachGhostStep()
     {
@@ -727,80 +730,145 @@ internal sealed partial class SelfTestRunner
             stepSkip = "Avatar.ReachGhostHand off";
             yield break;
         }
+        var fails = new List<string>();
+        var notes = new List<string>();
+        yield return GhostReach(false, fails, notes);
+        yield return GhostReach(true, fails, notes);
+        if (fails.Count > 0)
+            Fail(string.Join("; ", fails) + " | " + string.Join("; ", notes));
+        else
+            stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>vr.173 for one hand: rest, out past the arm's reach, back.</summary>
+    IEnumerator GhostReach(bool left, List<string> fails, List<string> notes)
+    {
+        string side = left ? "left" : "right";
         var rig = VRRig.Instance;
         // Fade time from the rule (GhostFade.Rate) plus the arm's settling.
         float settle = 1f / GhostFade.Rate + 0.6f;
-        var rest = Script(false).Position;
+        var rest = Script(left).Position;
         yield return Wait(settle);
-        float atRest = ReachGhost.Alpha(false);
-        float eye = RigMath.TrackedEyeHeight(rig.HeightOffset);
-        float floor = XR.XRRuntimeInfo.FloorTracking
-            ? 0f
-            : eye - HeightCalibration.DefaultStandingEyeHeight;
-        HeadFrame(out var head, out var forward, out var right);
-        var low = new Vector3(head.x, floor + 0.05f, head.z) + forward * 0.6f + right * 0.15f;
-        float start = Now;
-        while (Now - start < 0.5f)
+        float atRest = ReachGhost.Alpha(left);
+        var c = Character.localCharacter;
+        var drv = c != null ? AvatarPoseDriver.Of(c) : null;
+        if (
+            drv == null
+            || rig.Head == null
+            || !drv.ReachGap(left, out _, out var shoulder, out _, out var arm)
+        )
         {
-            SetHand(false, Vector3.Lerp(rest, low, (Now - start) / 0.5f));
-            yield return null;
+            fails.Add($"{side}: no reach to measure");
+            yield break;
         }
+        // Ahead of the shoulder at its height, 0.35 m past the reach (full fade by 0.15 m), in the eye's view and far
+        // from the ground; fingers up and the thumb inward, so the eye sees the hand broadside.
+        var ahead = Flat(rig.Head.forward);
+        var outWorld = shoulder + ahead * (arm + 0.35f);
+        var reach = rig.Origin.InverseTransformPoint(outWorld);
+        HeadFrame(out _, out _, out var trackRight);
+        HoldTurn(left, HandLook(Vector3.up, left ? trackRight : -trackRight));
+        yield return MoveTrack(left, reach, 0.5f);
         yield return Wait(settle);
-        float reaching = ReachGhost.Alpha(false);
+        float reaching = ReachGhost.Alpha(left);
         var ghostFails = new List<string>();
         var ghostNotes = new List<string>();
         if (reaching >= 0.5f)
-            yield return GhostShownChecks(ghostFails, ghostNotes);
-        start = Now;
-        while (Now - start < 0.5f)
-        {
-            SetHand(false, Vector3.Lerp(low, rest, (Now - start) / 0.5f));
-            yield return null;
-        }
+            yield return GhostShownChecks(left, ghostFails, ghostNotes);
+        yield return MoveTrack(left, rest, 0.5f);
+        FreeTurn(left);
         // Poll the fade-out from the moment the hand is back (frames run ~28 ms in the VR runs).
-        start = Now;
-        while (Now - start < 1f && ReachGhost.Alpha(false) > 0f)
+        float start = Now;
+        while (Now - start < 1f && ReachGhost.Alpha(left) > 0f)
             yield return null;
         float fadeOut = Now - start;
-        float back = ReachGhost.Alpha(false);
-        var note = F(
-            $"ghost alpha at rest {atRest:0.00}, controller on the floor ahead {reaching:0.00}, back at rest {back:0.00} after {fadeOut:0.00} s"
+        float back = ReachGhost.Alpha(left);
+        notes.Add(
+            F(
+                $"{side}: ghost alpha at rest {atRest:0.00}, controller {arm + 0.35f:0.00} m ahead of the shoulder {reaching:0.00}, back at rest {back:0.00} after {fadeOut:0.00} s"
+            )
         );
         if (atRest > 0f)
-            Fail("ghost hand shown with the hand at rest: " + note);
+            fails.Add($"{side}: ghost hand shown with the hand at rest");
         else if (reaching < 0.5f)
-            Fail("no ghost hand at a controller the arm cannot reach: " + note);
+            fails.Add($"{side}: no ghost hand at a controller the arm cannot reach");
         else if (back > 0f)
-            Fail("ghost hand stayed after the hand came back: " + note);
-        else if (ghostFails.Count > 0)
-            Fail(
-                "ghost hand: "
-                    + string.Join("; ", ghostFails)
-                    + " | "
-                    + note
-                    + "; "
-                    + string.Join("; ", ghostNotes)
-            );
-        else
-            stepNote = note + "; " + string.Join("; ", ghostNotes);
+            fails.Add($"{side}: ghost hand stayed after the hand came back");
+        if (ghostNotes.Count > 0)
+            notes.Add($"{side}: " + string.Join(", ", ghostNotes));
+        foreach (var f in ghostFails)
+            fails.Add($"{side} ghost hand: {f}");
+    }
+
+    /// <summary>The ghost as the eye sees it: its hand bone and finger joints inside the eye camera's view, each above
+    /// the ground under it, and no terrain between the eye and the hand. The renderer's isVisible counts any camera
+    /// and no depth: run 1's ghost sat in the sand and passed it.</summary>
+    static void Seen(bool left, Transform hand, List<string> fails, List<string> notes)
+    {
+        var rig = VRRig.Instance;
+        var cam = rig != null ? rig.HeadCamera : null;
+        if (cam == null)
+        {
+            fails.Add("no eye camera");
+            return;
+        }
+        ReachGhost.Parts(left, out _, out _, out _, out var joints);
+        var centre = hand.position;
+        float clear = float.MaxValue;
+        int outside = 0;
+        void Point(Vector3 p)
+        {
+            var v = cam.WorldToViewportPoint(p);
+            if (v.z <= 0f || v.x < 0.05f || v.x > 0.95f || v.y < 0.05f || v.y > 0.95f)
+                outside++;
+            if (Terrain(p + Vector3.up * 2f, Vector3.down, 4f, out var hit))
+                clear = Mathf.Min(clear, p.y - hit.point.y);
+        }
+        Point(hand.position);
+        foreach (var j in joints)
+        {
+            if (j == null)
+                continue;
+            Point(j.position);
+            centre += j.position;
+        }
+        centre /= joints.Length + 1;
+        var view = cam.WorldToViewportPoint(centre);
+        bool hidden = Physics.Linecast(
+            cam.transform.position,
+            centre,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        notes.Add(
+            F(
+                $"seen at viewport ({view.x:0.00}, {view.y:0.00}) {view.z:0.00} m, {outside} of {joints.Length + 1} joints outside the view, lowest joint {(clear < float.MaxValue ? clear.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m over the ground" : "over no ground within 2 m")}{(hidden ? ", terrain between eye and hand" : "")}"
+            )
+        );
+        if (outside > 0)
+            fails.Add("ghost hand not inside the eye's view");
+        if (clear < 0.02f)
+            fails.Add("ghost hand in the ground");
+        if (hidden)
+            fails.Add("terrain between the eye and the ghost hand");
     }
 
     static readonly float[] CurlsOpen = { 0f, 0f, 0f, 0f, 0f };
     static readonly float[] CurlsFist = { 1f, 1f, 1f, 1f, 1f };
 
-    /// <summary>vr.173 while the right ghost shows, with the scripted hand held still. The step runs between Update and
+    /// <summary>vr.173 while a ghost shows, with the scripted hand held still. The step runs between Update and
     /// LateUpdate, so the ghost root and its joints hold the previous frame's LateUpdate pose; with the hand static
     /// that equals this frame's.</summary>
-    IEnumerator GhostShownChecks(List<string> fails, List<string> notes)
+    IEnumerator GhostShownChecks(bool left, List<string> fails, List<string> notes)
     {
         var c = Character.localCharacter;
         var drv = c != null ? AvatarPoseDriver.Of(c) : null;
-        var hr = drv != null ? drv.HandRigOf(false) : null;
-        var grip = VRRig.Instance != null ? VRRig.Instance.Hand(false) : null;
+        var hr = drv != null ? drv.HandRigOf(left) : null;
+        var grip = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
         bool rigged = hr != null && grip != null;
         if (!rigged)
             fails.Add("no hand rig");
-        if (!ReachGhost.Parts(false, out var hand, out _, out _, out _))
+        if (!ReachGhost.Parts(left, out var hand, out _, out _, out _))
         {
             fails.Add("ghost hand not built");
             yield break;
@@ -820,18 +888,18 @@ internal sealed partial class SelfTestRunner
         Attached("held");
         if (!AvatarConfig.Instance.Fingers)
             notes.Add("curl skipped: Avatar.Fingers off");
-        else if (rigged && ReachGhost.Parts(false, out _, out _, out _, out var joints))
+        else if (rigged && ReachGhost.Parts(left, out _, out _, out _, out var joints))
         {
             var open = new Quaternion[joints.Length];
             float bend = 0f;
             try
             {
-                Script(false).SkeletalCurls = CurlsOpen;
+                Script(left).SkeletalCurls = CurlsOpen;
                 yield return Wait(0.5f); // curls ease at 20/s
                 for (int i = 0; i < joints.Length; i++)
                     open[i] = joints[i] != null ? joints[i].localRotation : Quaternion.identity;
                 Attached("open");
-                Script(false).SkeletalCurls = CurlsFist;
+                Script(left).SkeletalCurls = CurlsFist;
                 yield return Wait(0.5f);
                 for (int i = 0; i < joints.Length; i++)
                     if (joints[i] != null)
@@ -840,26 +908,27 @@ internal sealed partial class SelfTestRunner
             }
             finally
             {
-                Script(false).SkeletalCurls = null;
+                Script(left).SkeletalCurls = null;
             }
             notes.Add(F($"open to fist bends a ghost joint {bend:0.0} deg"));
             if (bend < 30f)
                 fails.Add("ghost fingers do not follow the skeletal curls");
-            if (ReachGhost.Alpha(false) < 0.5f)
-                fails.Add(F($"ghost faded during the curls ({ReachGhost.Alpha(false):0.00})"));
+            if (ReachGhost.Alpha(left) < 0.5f)
+                fails.Add(F($"ghost faded during the curls ({ReachGhost.Alpha(left):0.00})"));
         }
-        if (!ReachGhost.Parts(false, out hand, out var skin, out _, out _))
+        if (!ReachGhost.Parts(left, out hand, out _, out _, out _))
         {
             fails.Add("ghost hand hidden before the shots");
             yield break;
         }
-        yield return ShotAt("vr.173-ghost-hand", hand.position);
-        yield return Witness("vr.173-ghost");
-        if (skin == null || !skin.isVisible)
-            fails.Add("ghost renderer culled or never drawn");
+        string suffix = left ? "-left" : "";
+        Seen(left, hand, fails, notes);
+        // Close up along the eye's line: from the eye a hand-sized ghost is ~30 px.
+        yield return ShotAt("vr.173-ghost-hand" + suffix, hand.position, 0.3f);
+        yield return Witness("vr.173-ghost" + suffix);
         notes.Add(
             F(
-                $"ghost alpha after the shots {ReachGhost.Alpha(false):0.00}, shader {ReachGhost.ShaderName}"
+                $"ghost alpha after the shots {ReachGhost.Alpha(left):0.00}, shader {ReachGhost.ShaderName}"
             )
         );
 
@@ -868,10 +937,10 @@ internal sealed partial class SelfTestRunner
         // joint (one left on the collapse transform folds the finger onto the wrist); every other slot is collapsed.
         void Attached(string when)
         {
-            var realHand = ReachGhost.RealHand(false);
+            var realHand = ReachGhost.RealHand(left);
             if (
                 !ReachGhost.Parts(
-                    false,
+                    left,
                     out var root,
                     out var ghostSkin,
                     out var real,
