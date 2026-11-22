@@ -1001,7 +1001,7 @@ internal sealed partial class SelfTestRunner
                 id,
                 name + ".no-back-shift",
                 s.Back <= MaxLeanBackShift,
-                F($"shifted back {s.Back:0.000} m (weight {s.BackWeight:0.00})"),
+                F($"shifted back and down {s.Back:0.000} m (weight {s.BackWeight:0.00})"),
                 F($"{MaxLeanBackShift:0.00} m"),
                 fails
             );
@@ -1012,7 +1012,7 @@ internal sealed partial class SelfTestRunner
                 name + ".behind-back",
                 s.BackAhead < 0f,
                 F(
-                    $"hand {s.BackAhead:0.000} m ahead of the torso's back (shifted back {s.Back:0.000} m, weight {s.BackWeight:0.00})"
+                    $"hand {s.BackAhead:0.000} m ahead of the torso's back (shifted back and down {s.Back:0.000} m, weight {s.BackWeight:0.00})"
                 ),
                 "< 0 m",
                 fails

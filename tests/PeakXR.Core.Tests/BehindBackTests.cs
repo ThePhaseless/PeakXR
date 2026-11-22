@@ -13,14 +13,14 @@ public class BehindBackTests
     [InlineData(0.05f, -0.1f)] // hanging at the side
     [InlineData(0.12f, -0.1f)] // just behind the shoulder line
     public void Target_InFrontOfTheRealBody_IsZero(float behind, float viewCos) =>
-        Assert.Equal(0f, BehindBack.Target(behind, viewCos, false));
+        Assert.Equal(0f, BehindBack.Target(behind, viewCos, -0.6f, false));
 
     [Theory]
     [InlineData(0.24f)]
     [InlineData(0.3f)]
     [InlineData(0.6f)]
     public void Target_BehindTheRealBack_IsOne(float behind) =>
-        Assert.Equal(1f, BehindBack.Target(behind, -0.3f, false));
+        Assert.Equal(1f, BehindBack.Target(behind, -0.3f, -0.6f, false));
 
     /// <summary>Bent over and looking down at a hand that hangs 0.3 m behind the eye: in plain view, never
     /// moved.</summary>
@@ -28,7 +28,7 @@ public class BehindBackTests
     [InlineData(0.3f, 0.6f)]
     [InlineData(0.5f, BehindBack.SeenCos)]
     public void Target_WhereTheEyesSeeIt_IsZero(float behind, float viewCos) =>
-        Assert.Equal(0f, BehindBack.Target(behind, viewCos, false));
+        Assert.Equal(0f, BehindBack.Target(behind, viewCos, -0.6f, false));
 
     /// <summary>Leaning or bowing 0.3 m forward with the view level, hands hanging at the sides: measured from the
     /// head they are 0.3 m behind it and out of view (the old measure gave the whole shift); measured from the body
@@ -41,10 +41,10 @@ public class BehindBackTests
         var hand = new Vector3(0.25f, -0.75f, 0f);
         var toHand = hand - head;
         float viewCos = Vector3.Normalize(toHand).Z;
-        Assert.Equal(1f, BehindBack.Target(-toHand.Z, viewCos, false));
+        Assert.Equal(1f, BehindBack.Target(-toHand.Z, viewCos, -0.6f, false));
         float depth = BehindBack.Depth(toHand, head - body, Vector3.UnitZ, 1f);
         TestUtil.Near(0f, depth, 1e-5f);
-        Assert.Equal(0f, BehindBack.Target(depth, viewCos, false));
+        Assert.Equal(0f, BehindBack.Target(depth, viewCos, -0.6f, false));
     }
 
     /// <summary>Hands behind the real back stay behind it while the player bows; a head leaned back or lagging
@@ -71,27 +71,27 @@ public class BehindBackTests
 
     [Fact]
     public void Target_WhileClimbingOrGripping_IsZero() =>
-        Assert.Equal(0f, BehindBack.Target(0.4f, -0.5f, true));
+        Assert.Equal(0f, BehindBack.Target(0.4f, -0.5f, -0.6f, true));
 
     /// <summary>No pop: the weight is continuous in the controller's place, rising with depth and falling as the view
     /// turns onto the hand.</summary>
     [Fact]
     public void Target_RampsSmoothly()
     {
-        float last = BehindBack.Target(0f, -0.2f, false);
+        float last = BehindBack.Target(0f, -0.2f, -0.6f, false);
         // smoothstep's steepest slope is 1.5 over the ramp's width.
         float maxPerMm = 1.5f * 0.001f / (BehindBack.FullDepth - BehindBack.FromDepth) + 1e-5f;
         for (int mm = 1; mm <= 400; mm++)
         {
-            float w = BehindBack.Target(mm * 0.001f, -0.2f, false);
+            float w = BehindBack.Target(mm * 0.001f, -0.2f, -0.6f, false);
             Assert.True(w >= last, $"{mm} mm: falls");
             Assert.True(w - last <= maxPerMm, $"{mm} mm: steps {w - last}");
             last = w;
         }
-        last = BehindBack.Target(0.4f, -0.5f, false);
+        last = BehindBack.Target(0.4f, -0.5f, -0.6f, false);
         for (int i = 1; i <= 100; i++)
         {
-            float w = BehindBack.Target(0.4f, -0.5f + i * 0.01f, false);
+            float w = BehindBack.Target(0.4f, -0.5f + i * 0.01f, -0.6f, false);
             Assert.True(w <= last, $"view cos {-0.5f + i * 0.01f}: rises");
             last = w;
         }
@@ -114,8 +114,8 @@ public class BehindBackTests
         }
         Assert.True(ticks * Dt <= BehindBack.RampSeconds + Dt);
         // Climbing starts: the shift eases out the same way, and stays out.
-        for (int i = 0; i < 20; i++)
-            w = BehindBack.Step(w, BehindBack.Target(0.4f, -0.5f, true), Dt);
+        for (int i = 0; i <= ticks; i++)
+            w = BehindBack.Step(w, BehindBack.Target(0.4f, -0.5f, -0.6f, true), Dt);
         Assert.Equal(0f, w);
     }
 
@@ -130,4 +130,44 @@ public class BehindBackTests
         float scale,
         float expected
     ) => TestUtil.Near(expected, BehindBack.Amount(scout, scale), 1e-5f);
+
+    /// <summary>The scout's shoulders sit 0.45 m under its eyes, a person's about 0.25: a hand behind the back also
+    /// moves down by the difference, or it lands at the scout's shoulder blade with the arm folded shut (#199).</summary>
+    [Theory]
+    [InlineData(0.45f, 1f, 0.20f)]
+    [InlineData(0.45f, 1.2f, 0.15f)]
+    [InlineData(0.2f, 1f, 0f)]
+    public void Drop_IsTheScoutsEyeToShoulderHeightLessAPersons(
+        float scout,
+        float scale,
+        float expected
+    ) => TestUtil.Near(expected, BehindBack.Drop(scout, scale), 1e-5f);
+
+    /// <summary>Behind the head is not behind the back: a hand at the head's own height stays on its controller,
+    /// however far behind the eye (#199).</summary>
+    [Theory]
+    [InlineData(0.1f)] // behind the head
+    [InlineData(0f)]
+    [InlineData(-0.1f)] // chin height
+    public void Target_AtTheHeadsHeight_IsZero(float rise) =>
+        Assert.Equal(0f, BehindBack.Target(0.4f, -0.5f, rise, false));
+
+    [Theory]
+    [InlineData(-0.25f)] // a person's shoulder height
+    [InlineData(-0.6f)]
+    public void Target_FromTheShouldersDown_IsWhole(float rise) =>
+        Assert.Equal(1f, BehindBack.Target(0.4f, -0.5f, rise, false));
+
+    [Fact]
+    public void Target_FadesBetweenTheShouldersAndTheChin()
+    {
+        float last = 1f;
+        for (int mm = -250; mm <= -100; mm++)
+        {
+            float w = BehindBack.Target(0.4f, -0.5f, mm * 0.001f, false);
+            Assert.InRange(last - w, 0f, 0.012f);
+            last = w;
+        }
+        Assert.Equal(0f, last);
+    }
 }

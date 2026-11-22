@@ -90,7 +90,7 @@ public static class ArmPoseCatalog
         // the head and out of view, yet not behind the back, so BehindBack must not move them (#199).
         new("sides-lean", Sides.At, Down, Forward, lean: 0.3f),
         // Behind the scout's back: its eye sits about 0.37 m ahead of its shoulders (vr.500's arm-geom), so this grip
-        // is 0.18 m behind them and 0.32 m under, and BehindBack draws it 0.27 m further back.
+        // is 0.18 m behind them and 0.32 m under, and BehindBack draws it 0.27 m further back and 0.20 m lower.
         new(
             "behind-back",
             new Vector3(0.2f, -0.77f, -0.55f),
@@ -98,7 +98,8 @@ public static class ArmPoseCatalog
             new Vector3(-0.5f, 0f, 0.5f)
         ),
         // Where a player's hands meet behind their own back, 0.25 m behind the eye: on the scout that is in front
-        // of the chest, so the driver draws it behind the scout's back (BehindBack, #199).
+        // of the chest and 0.15 m under its shoulders, so the driver draws it behind the scout's back and as far under
+        // its shoulders as under the player's (BehindBack, #199).
         new(
             "own-back",
             new Vector3(0.2f, -0.6f, -0.25f),
@@ -114,6 +115,7 @@ public static class ArmPoseCatalog
         ),
         new("out-side", new Vector3(0.75f, -0.2f, 0.05f), Right, Forward),
         new("overhead", new Vector3(0.2f, 0.6f, 0.15f), Up, Left, held: true),
+        // At the head's own height: behind the head, not behind the back, so BehindBack leaves it (#199).
         new(
             "behind-head",
             new Vector3(0.18f, 0.1f, -0.25f),

@@ -54,6 +54,17 @@ internal static class Scout
     /// (rms 0.5 degrees; the arms-3 run, not fitted, 0.7).</summary>
     public static readonly Vector3 WristLine = Vector3.Normalize(new(-0.468f, -0.883f, -0.033f));
 
+    /// <summary>The hand bone (the wrist, what the arm IK places) from the grip, in the grip's frame: 0.07 m back
+    /// along the forearm (<c>AvatarConfig.WristBack</c>, <c>HandRig.ControllerToBone</c>).</summary>
+    public static readonly Vector3 WristInGrip = GripFrame.Forearm * 0.07f;
+
+    /// <summary>The forearm's frame in the grip's at the wrist's rest pose, its +Z along
+    /// <see cref="WristLine"/>. The roll about that line at rest is not measured, so the
+    /// wrist's twist reads off by a constant: its change from frame to frame, what the roll-flip judge reads, does
+    /// not depend on it.</summary>
+    public static Quaternion WristRest(bool left) =>
+        UnityQuat.LookRotation(Mirror(WristLine, left), GripFrame.ThumbSide);
+
     /// <summary><see cref="WristLine"/> in the eye frame for a grip turned by <paramref name="grip"/>.</summary>
     public static Vector3 WristLineOf(Quaternion grip, bool left) =>
         Vector3.Transform(Mirror(WristLine, left), grip);
@@ -61,8 +72,8 @@ internal static class Scout
 
 /// <summary>
 /// The arm sweep of vr.500/vr.501 (<see cref="ArmPoseCatalog"/>) replayed on the <see cref="Scout"/> model: each
-/// hand's target (for an empty hand the <see cref="BehindBack"/> shift with the player's head at the eye, the reach
-/// map, then <see cref="BodyClearance.Deflect"/> followed at <see cref="BodyClearance.MaxDeflectRate"/>), the wrist
+/// hand's target (the hand bone 0.07 m up the forearm from the grip; for an empty hand the <see cref="BehindBack"/>
+/// shift back and down with the player's head at the eye, the reach map, then <see cref="BodyClearance.Deflect"/> followed at <see cref="BodyClearance.MaxDeflectRate"/>), the wrist
 /// weighed on <see cref="Scout.WristLine"/>, the elbow from
 /// <see cref="ArmSwivel.Target"/> and <see cref="ArmSwivel.Step"/> at 50 Hz, as <c>AvatarPoseDriver.SetHint</c>
 /// does. The empty run must keep both bones out of the body and the wrist within 95 degrees; the held run (no
@@ -73,14 +84,13 @@ internal static class Scout
 /// <para>Held run (<see cref="Held_RecordsTheClearanceWithoutDeflection"/>), recorded on the measured model: held
 /// overhead runs 0.09 m inside the head (vr.501 read the upper arm 0.088 m and the forearm 0.048 m in) and held
 /// cross-chest touches the torso (0.001 m); the other held poses clear. Held hands are not deflected yet (#199).</para>
-/// <para>Empty run, own-back: the hand sits high on the scout's back (its shoulders are 0.45 m under the eye, a
-/// person's about 0.25), so no swivel brings the forearm within 95 degrees of the straight-wrist line, and the wrist
-/// is judged against that floor plus <see cref="ArmPoseJudge.WristFloorSlack"/> (#199). Behind-back and behind-head
-/// are behind the player's back too, so they are shifted as own-back is; behind the head the shifted hand is still
-/// turned 0.19 m out of the head.</para>
+/// <para>Empty run, own-back: moved back alone the hand sat 0.185 m from the scout's shoulder (its shoulders are
+/// 0.45 m under the eye, a person's about 0.25) with the arm folded shut, and arms-5 read the wrist bent 174-176
+/// degrees (168 here); moved down by that difference too it settles 0.32 m from the shoulder with the wrist at 68.
+/// Behind-back is shifted the same way. Behind-head is at the head's height, so it is not shifted, and is turned
+/// 0.23 m out of the head (0.20 and 0.21 in game before the shift existed).</para>
 /// <para>The model agrees with the game where both were read before the behind-the-back shift: the deflection is
-/// 0.041 m at cross-chest (0.040 and 0.046 in game), 0.20 m overhead (0.22) and was 0.24 m behind the head (0.20
-/// and 0.21).</para>
+/// 0.041 m at cross-chest (0.040 and 0.046 in game) and 0.20 m overhead (0.22).</para>
 /// </summary>
 public class ArmPoseReplayTests(ITestOutputHelper output)
 {
@@ -144,12 +154,20 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         /// <summary>The player's head off the scout's unleaned eye (a lean, <see cref="ArmPoseSpec.Lean"/>).</summary>
         public Vector3 HeadOff;
 
+        /// <summary>The wrist's twist about the forearm after <see cref="ArmTwist.Spread"/>, degrees, off an unknown
+        /// constant (<see cref="Scout.WristRest"/>).</summary>
+        public float WristTwist;
+        ArmTwist.TwistState twist;
+        Vector3 bendNormal = Vector3.UnitX;
+
         public Vector3 Shoulder => Scout.Shoulder(Left);
 
         public void Tick()
         {
             var s = Shoulder;
-            var hand = Controller;
+            // The IK places the hand bone, not the grip.
+            var bone = Controller + Vector3.Transform(Scout.WristInGrip, Rotation);
+            var hand = bone;
             Moved = 0f;
             Back = Vector3.Zero;
             if (!held)
@@ -161,12 +179,18 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     BehindBack.Target(
                         BehindBack.Depth(toHand, HeadOff, Forward, 1f),
                         Vector3.Normalize(toHand).Z,
+                        toHand.Y,
                         false
                     ),
                     Dt
                 );
-                Back = -Forward * (BackWeight * BehindBack.Amount(-Scout.Chest.Z, 1f));
-                var mapped = ArmReach.Target(s, Controller + Back, Scout.Arm, Scout.PlayerReach);
+                Back =
+                    BackWeight
+                    * (
+                        -Forward * BehindBack.Amount(-Scout.Chest.Z, 1f)
+                        - Up * BehindBack.Drop(-Scout.Chest.Y, 1f)
+                    );
+                var mapped = ArmReach.Target(s, bone + Back, Scout.Arm, Scout.PlayerReach);
                 var wanted =
                     BodyClearance.Deflect(
                         s,
@@ -209,6 +233,21 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             float d = off.Length();
             Hand = d > Scout.Arm - 1e-4f ? s + off * ((Scout.Arm - 1e-4f) / d) : hand;
             Elbow = ArmSwivel.ElbowAt(s, Hand, Scout.Upper, Scout.Fore, Swivel, out _);
+            // The wrist as AvatarPoseDriver.SpreadTwist shares its roll: the forearm's frame from the bend's plane.
+            var fore = Vector3.Normalize(Hand - Elbow);
+            var normal = Vector3.Cross(Elbow - s, fore);
+            if (normal.Length() > 1e-5f)
+                bendNormal = Vector3.Normalize(normal);
+            var relative = UnityQuat.Mul(
+                UnityQuat.Mul(
+                    Quaternion.Inverse(UnityQuat.LookRotation(fore, bendNormal)),
+                    Rotation
+                ),
+                Scout.WristRest(Left)
+            );
+            var wrist = ArmTwist.Spread(relative, Vector3.UnitZ, ref twist, Dt, out _);
+            ArmTwist.Decompose(wrist, Vector3.UnitZ, out _, out var roll);
+            WristTwist = ArmTwist.TwistAngle(roll, Vector3.UnitZ) * 180f / MathF.PI;
         }
     }
 
@@ -285,6 +324,10 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         /// bounded step moved (m): a pop from the shift's interplay with the reach map and the deflection.</summary>
         public float WorstHandStep = float.MinValue;
         public string WorstHandStepAt = "";
+
+        /// <summary>Per pose, the most the wrist's twist changed between two 13 fps frames on the way in and while
+        /// settling, degrees: vr.500's roll-flip.</summary>
+        public readonly Dictionary<string, float> Roll = new(StringComparer.Ordinal);
     }
 
     /// <summary>The route one hand takes through the catalog, as the self-test moves it: a pose across the body
@@ -346,6 +389,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             lastArm = arm.Hand - arm.Shoulder,
             frameElbow = arm.Elbow,
             frameHand = arm.Hand;
+        float frameTwist = arm.WristTwist;
         int tick = 0;
         foreach (var (name, pose) in route)
         {
@@ -403,6 +447,12 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     }
                     frameElbow = arm.Elbow;
                     frameHand = arm.Hand;
+                    float rolled = MathF.Abs(
+                        MathF.IEEERemainder(arm.WristTwist - frameTwist, 360f)
+                    );
+                    if (name != null)
+                        run.Roll[name] = MathF.Max(run.Roll.GetValueOrDefault(name), rolled);
+                    frameTwist = arm.WristTwist;
                 }
             }
             if (name != null)
@@ -525,6 +575,14 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                         $"{arm}: deflected {a.Moved:0.000} m, the ghost shows"
                     );
                     TestUtil.Near(BehindBack.Amount(-Scout.Chest.Z, 1f), -a.Back.Z, 1e-4f);
+                    TestUtil.Near(BehindBack.Drop(-Scout.Chest.Y, 1f), -a.Back.Y, 1e-4f);
+                    // Moved back alone, the hand sat 0.185 m from the shoulder with the arm folded shut and the
+                    // wrist bent 174-176 degrees in game (arms-5); dropped to the scout's shoulders it bends as a
+                    // wrist can.
+                    Assert.True(
+                        a.WristSwing <= ArmPoseJudge.MaxWristSwingDegrees,
+                        $"{arm}: wrist bent {a.WristSwing:0} deg"
+                    );
                     break;
                 case "sides-lean":
                     // Leaning 0.3 m forward, view level, hands at the sides: not behind the back (#199).
@@ -533,8 +591,17 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                         $"{arm}: shifted back {a.Back.Length():0.000} m"
                     );
                     break;
-                case "overhead":
                 case "behind-head":
+                    // Behind the head is not behind the back: no shift (#199). On its controller the hand is turned
+                    // out beside the head and the wrist's strain brings the elbow forward of the shoulder, still
+                    // outside it.
+                    Assert.True(
+                        a.Back.Length() < 1e-4f,
+                        $"{arm}: shifted {a.Back.Length():0.000} m"
+                    );
+                    Assert.True(side * (a.Elbow.X - s.X) > 0.1f, $"{arm}: elbow {a.Elbow} in");
+                    break;
+                case "overhead":
                     Assert.True(side * a.Swivel.X >= 0.5f, $"{arm}: elbow not out, dir {a.Swivel}");
                     break;
                 case "front":
@@ -600,6 +667,79 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         Assert.True(onLine < onFingers - 5f, $"line {onLine:0.0}, fingers {onFingers:0.0}");
     }
 
+    /// <summary>vr.500 own-back in the arms-5 run, shifted back 0.237 m and not down: the drawn right arm as its
+    /// arm-geom line measured it (from the shoulders' middle: shoulder (0.261, -0.001, 0), elbow (0.162, -0.208,
+    /// -0.320), hand (0.223, -0.108, -0.145)) is 0.184 m from shoulder to hand on bones of 0.394 and 0.211 m, folded
+    /// shut, and read wrist-bend 176 with 165 the least any swivel gives. Nothing about the elbow or the hand's
+    /// rotation helps there: behind-back holds the same rotation at 0.49 m and read 42. Dropped by the scout's
+    /// shoulder height less a person's (<see cref="BehindBack.Drop"/>), the same hand bends as a wrist can.</summary>
+    [Fact]
+    public void OwnBack_Arms5_TheFoldedArmBendsTheWristAndTheDropFreesIt()
+    {
+        var s = new Vector3(0.261f, -0.001f, 0f);
+        var elbow = new Vector3(0.162f, -0.208f, -0.320f);
+        var hand = new Vector3(0.223f, -0.108f, -0.145f);
+        float upper = Vector3.Distance(s, elbow);
+        float fore = Vector3.Distance(elbow, hand);
+        var spec = Array.Find(ArmPoseCatalog.All, p => p.Name == "own-back");
+        Grip(spec, false, out _, out var rotation);
+        var line = Scout.WristLineOf(rotation, false);
+        // The shapes as that line logged them, from the shoulders' middle.
+        BodyShape[] shapes =
+        [
+            new(new(0.163f, -0.364f, -0.012f), new(-0.160f, -0.369f, -0.015f), 0.100f, false),
+            new(new(-0.149f, -0.262f, -0.012f), new(0.151f, -0.260f, -0.011f), 0.122f, false),
+            new(new(0.116f, -0.013f, 0.001f), new(-0.116f, -0.009f, -0.017f), 0.125f, false),
+            new(new(0.002f, 0.448f, 0.061f), new(0.002f, 0.448f, 0.061f), 0.380f, true),
+        ];
+        float Bend(Vector3 at, out float least)
+        {
+            least = ArmPoseJudge.LeastWristSwing(s, at, upper, fore, line);
+            var dir = ArmSwivel.Target(
+                s,
+                at,
+                upper,
+                fore,
+                line,
+                Right,
+                Up,
+                Forward,
+                false,
+                shapes,
+                shapes.Length,
+                default,
+                out _
+            );
+            return Deg(at - ArmSwivel.ElbowAt(s, at, upper, fore, dir, out _), line);
+        }
+        float measured = Deg(hand - elbow, line);
+        float chosen = Bend(hand, out float floor);
+        var dropped = hand - Up * BehindBack.Drop(-Scout.Chest.Y, 1f);
+        float after = Bend(dropped, out float floorAfter);
+        output.WriteLine(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"own-back arms-5: wrist {measured:F1} deg as drawn, {chosen:F1} at the best elbow, least {floor:F1}; dropped {after:F1}, least {floorAfter:F1}"
+            )
+        );
+        Assert.InRange(measured, 170f, 180f);
+        Assert.InRange(floor, 159f, 170f);
+        Assert.True(after <= ArmPoseJudge.MaxWristSwingDegrees, $"dropped {after:0.0}");
+        float depth = float.MinValue;
+        for (int i = 0; i < Scout.Head; i++)
+            depth = MathF.Max(
+                depth,
+                BodyClearance.CapsuleDepth(
+                    dropped,
+                    dropped,
+                    shapes[i].A,
+                    shapes[i].B,
+                    shapes[i].Radius
+                )
+            );
+        Assert.True(depth < 0f, $"dropped hand {depth:0.000} m inside the torso");
+    }
+
     [Theory]
     [MemberData(nameof(EmptyPoses))]
     public void Empty_SettledPose_DoesNotDependOnTheWayIn(string pose)
@@ -659,6 +799,31 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             run.WorstHandStep <= MaxHandStep,
             $"hand step {run.WorstHandStep} at {run.WorstHandStepAt}"
         );
+    }
+
+    /// <summary>arms-5 read the wrist's roll jumping 77 and 46 degrees a frame at own-back and 63 and 80 on the way
+    /// out of it to the hips: with the arm folded shut the wrist was bent 174-176 degrees, where its twist about the
+    /// forearm has no defined value (<see cref="ArmTwist.Decompose"/>), so it spun as the hand came and went. The
+    /// model's forearm frame is the bend's plane, not the IK's own, so only these two sweeps are held to the judge's
+    /// limit; the others are printed.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Sweep_ThroughOwnBack_NeverSpinsTheWrist(bool left)
+    {
+        var run = RunOf(left, false);
+        foreach (var (pose, roll) in run.Roll)
+            output.WriteLine(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{pose}: wrist roll {roll:F1} deg a frame"
+                )
+            );
+        foreach (string pose in new[] { "own-back", "hips" })
+            Assert.True(
+                run.Roll[pose] <= ArmPoseJudge.MaxFlipDegrees,
+                $"{pose}: wrist rolled {run.Roll[pose]:0.0} deg in a 13 fps frame"
+            );
     }
 
     [Theory]
