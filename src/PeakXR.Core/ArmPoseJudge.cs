@@ -25,12 +25,13 @@ public static class ArmPoseJudge
     /// swinging about the shoulder carries the elbow's pole round with it.</summary>
     public const float FlipPerArmTurn = 2f;
 
-    /// <summary>Most roll one joint (the elbow's skin under the forearm roll, or the wrist) may show, degrees:
-    /// <see cref="ArmTwist.MaxWrist"/> (a quarter turn each), the 21 the wrist reads off its bind pose with no roll
-    /// at all (the elbow reads 8), and 9 of ragdoll lag. It was 105 (the cap plus 15 of lag), which left the rest
-    /// reading out: at a half turn of roll the elbow read 109-110 and the wrist 115-116 with the same fists and
-    /// cuffs in the pictures as at a quarter turn (#199). A wrist carrying the 135 of a roll held just before the
-    /// 225 degree wrap still fails.</summary>
+    /// <summary>Most roll one joint (the elbow's skin under the forearm roll, or the wrist) may show, degrees. It
+    /// was 105: <see cref="ArmTwist.MaxWrist"/> (a quarter turn each) plus 15 of lag. At a half turn of roll the
+    /// elbow reads 109-110 with or without the forearm's rate limit, so that is not lag, and the wrist reads 115-116
+    /// since the hand stays on its controller (92 while it was held 24 degrees off it): the scripted half turn is
+    /// more than 180 about the forearm, and the joints read 8 and 21 with no roll at all. The pictures show the same
+    /// fists and cuffs as at a quarter turn, so the limit moved to clear those readings by 4 (#199). A wrist carrying
+    /// the 135 of a roll held just before the 225 degree wrap still fails.</summary>
     public const float MaxTwistDegrees = 120f;
 
     /// <summary>Most the hand may bend off the forearm's line, degrees: a wrist flexes about 80 and extends about
