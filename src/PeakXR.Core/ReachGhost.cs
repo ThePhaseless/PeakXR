@@ -62,3 +62,15 @@ public sealed class GhostFade
         float armLength
     ) => WeldGate.Shortfall(shoulder + bodyToHead, hand, armLength);
 }
+
+/// <summary>Where the ghost hand sits: drawn <c>scale</c> times about the grip like the drawn hand (DrawnHands), so
+/// the grip stays in the palm at any hand size.</summary>
+public static class GhostHand
+{
+    /// <summary>The hand bone the controller implies, moved <paramref name="scale"/> times about <paramref name="grip"/>.</summary>
+    public static System.Numerics.Vector3 HandBone(
+        System.Numerics.Vector3 grip,
+        System.Numerics.Vector3 bone,
+        float scale
+    ) => grip + (bone - grip) * scale;
+}

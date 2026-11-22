@@ -66,10 +66,6 @@ public static class HandScale
     /// gentle steps (elbow and shoulder) instead of one at the wrist.</summary>
     public static float UpperArm(float hand) => 0.5f * (1f + hand);
 
-    /// <summary>Size of a ghost hand modelled on a real <paramref name="ghostPalm"/>-wide palm that matches the
-    /// drawn hand.</summary>
-    public static float Ghost(float hand, float ghostPalm) => ScoutPalmWidth * hand / ghostPalm;
-
     /// <summary>Curl at which the drawn fingers meet a held item of drawn <paramref name="radius"/>: smaller fingers
     /// bend less round the same item (<see cref="HandPose.WrapCurl"/>).</summary>
     public static float Wrap(float radius, float hand) =>
