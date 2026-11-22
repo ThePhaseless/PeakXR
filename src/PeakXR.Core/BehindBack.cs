@@ -50,10 +50,8 @@ public static class BehindBack
     public const float UnseenCos = 0f;
 
     /// <summary>Seconds the weight takes from 0 to 1: a 0.27 m shift back with 0.20 m down (0.34 m) moves the hand at
-    /// most 0.7 m/s, 1.4 cm a 50 Hz tick. At 0.3 s a hand brought from behind the back to the hips passed the scout's
-    /// shoulder within 0.2 m so fast that the forearm swung round it and the wrist rolled over 45 degrees in a 13 fps
-    /// frame (the offline replay: 52 at 0.3 s, 47 at 0.4, 37 at 0.5).</summary>
-    public const float RampSeconds = 0.5f;
+    /// most 1.1 m/s, 2.2 cm a 50 Hz tick.</summary>
+    public const float RampSeconds = 0.3f;
 
     /// <summary>
     /// The weight the shift heads for: <paramref name="behind"/> is how far the controller lies behind the player's

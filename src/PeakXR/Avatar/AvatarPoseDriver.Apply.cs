@@ -1362,6 +1362,11 @@ public partial class AvatarPoseDriver
     /// the scout's back (<see cref="BehindBack"/>, world); zero in front of the player or for a held hand.</summary>
     internal Vector3 BackShift(bool left) => left ? backL : backR;
 
+    /// <summary>How far the reach map alone (<see cref="ArmReach.Target"/>) moved the <paramref name="left"/> hand's
+    /// IK target this tick (world): the tick's whole shift less the behind-the-back shift and the deflection.</summary>
+    internal Vector3 ReachMapShift(bool left) =>
+        left ? reachShiftL - backL - deflectL : reachShiftR - backR - deflectR;
+
     /// <summary>The <paramref name="left"/> hand's behind-the-back weight now (0-1, before the reach map's).</summary>
     internal float BackWeight(bool left) => left ? backWeightL : backWeightR;
 

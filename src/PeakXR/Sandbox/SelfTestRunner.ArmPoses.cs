@@ -696,7 +696,10 @@ internal sealed partial class SelfTestRunner
         {
             // An empty hand the driver moved out of the body (BodyClearance.Deflect) or behind the back (BehindBack)
             // belongs where that put it, not on the controller inside the head: the IK target's shift, as the drawn
-            // arm's stretch about the shoulder scales it. in-torso and in-head judge where it ended.
+            // arm's stretch about the shoulder scales it. in-torso and in-head judge where it ended. A hand behind the
+            // back also keeps what the reach map took off (behind-back's shifted target is 0.62 m from the shoulder,
+            // mapped to 0.54): the drawn arm stretches toward the controller's distance, which is short of the shifted
+            // hand's, so it does not undo the map there as it does in front.
             float ragdollReach = Vector3.Distance(
                 upper.transform.position,
                 hand.transform.position
@@ -708,7 +711,12 @@ internal sealed partial class SelfTestRunner
                 fist.N(),
                 (
                     (left ? pose.LeftHandPosition : pose.RightHandPosition)
-                    + drawnScale * (driver.DeflectionShift(left) + driver.BackShift(left))
+                    + drawnScale
+                        * (
+                            driver.DeflectionShift(left)
+                            + driver.BackShift(left)
+                            + driver.BackWeight(left) * driver.ReachMapShift(left)
+                        )
                 ).N(),
                 reach,
                 out gap,

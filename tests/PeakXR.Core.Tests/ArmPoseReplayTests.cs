@@ -58,12 +58,22 @@ internal static class Scout
     /// along the forearm (<c>AvatarConfig.WristBack</c>, <c>HandRig.ControllerToBone</c>).</summary>
     public static readonly Vector3 WristInGrip = GripFrame.Forearm * 0.07f;
 
-    /// <summary>The forearm's frame in the grip's at the wrist's rest pose, its +Z along
-    /// <see cref="WristLine"/>. The roll about that line at rest is not measured, so the
-    /// wrist's twist reads off by a constant: its change from frame to frame, what the roll-flip judge reads, does
-    /// not depend on it.</summary>
+    /// <summary>The roll about <see cref="WristLine"/> of the wrist's rest pose, degrees: fitted so the replay's
+    /// settled wrist twist matches vr.500's wrist-twist readings of the arms-5 run on the 17 poses no shift moves
+    /// (forward 23 against 23, sides 68/69, hips 35/40, overhead 9/9, face 3/3, roll-90 62/62, roll+180 76/77,
+    /// roll-180 119/116, pitch-down 73/75; the worst is 5 degrees off).</summary>
+    public const float WristRoll = 79f;
+
+    /// <summary>The forearm's frame in the grip's at the wrist's rest pose: +Z along <see cref="WristLine"/>, rolled
+    /// by <see cref="WristRoll"/>.</summary>
     public static Quaternion WristRest(bool left) =>
-        UnityQuat.LookRotation(Mirror(WristLine, left), GripFrame.ThumbSide);
+        UnityQuat.Mul(
+            UnityQuat.LookRotation(Mirror(WristLine, left), GripFrame.ThumbSide),
+            Quaternion.CreateFromAxisAngle(
+                Vector3.UnitZ,
+                (left ? -WristRoll : WristRoll) * UnityQuat.Deg2Rad
+            )
+        );
 
     /// <summary><see cref="WristLine"/> in the eye frame for a grip turned by <paramref name="grip"/>.</summary>
     public static Vector3 WristLineOf(Quaternion grip, bool left) =>
@@ -154,8 +164,8 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         /// <summary>The player's head off the scout's unleaned eye (a lean, <see cref="ArmPoseSpec.Lean"/>).</summary>
         public Vector3 HeadOff;
 
-        /// <summary>The wrist's twist about the forearm after <see cref="ArmTwist.Spread"/>, degrees, off an unknown
-        /// constant (<see cref="Scout.WristRest"/>).</summary>
+        /// <summary>The wrist's twist about the forearm after <see cref="ArmTwist.Spread"/>, degrees
+        /// (<see cref="Scout.WristRest"/>).</summary>
         public float WristTwist;
         ArmTwist.TwistState twist;
         Vector3 bendNormal = Vector3.UnitX;
@@ -236,8 +246,9 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             // The wrist as AvatarPoseDriver.SpreadTwist shares its roll: the forearm's frame from the bend's plane.
             var fore = Vector3.Normalize(Hand - Elbow);
             var normal = Vector3.Cross(Elbow - s, fore);
+            // Mirrored on the left, as the cross product is not.
             if (normal.Length() > 1e-5f)
-                bendNormal = Vector3.Normalize(normal);
+                bendNormal = Vector3.Normalize(normal) * (Left ? -1f : 1f);
             var relative = UnityQuat.Mul(
                 UnityQuat.Mul(
                     Quaternion.Inverse(UnityQuat.LookRotation(fore, bendNormal)),
@@ -262,7 +273,8 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         Vector3 Swivel,
         float Moved,
         float SideGap,
-        Vector3 Back
+        Vector3 Back,
+        float WristTwist
     )
     {
         public Vector3 UpperFrom => Shoulder + 0.3f * (Elbow - Shoulder);
@@ -466,7 +478,8 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     arm.Swivel,
                     arm.Moved,
                     arm.SideGap,
-                    arm.Back
+                    arm.Back,
+                    arm.WristTwist
                 );
         }
         return run;
@@ -582,6 +595,21 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     Assert.True(
                         a.WristSwing <= ArmPoseJudge.MaxWristSwingDegrees,
                         $"{arm}: wrist bent {a.WristSwing:0} deg"
+                    );
+                    Assert.True(
+                        MathF.Abs(a.WristTwist) <= ArmPoseJudge.MaxTwistDegrees,
+                        $"{arm}: wrist twisted {a.WristTwist:0} deg"
+                    );
+                    // vr.500's hand clause: the hand within MaxHandGap of its controller's bone moved by the shift
+                    // and the deflection. The reach map must not take it further (the drawn arm's stretch follows
+                    // the controller, not the shifted hand): own-back lands inside the map's knee.
+                    float gap = Vector3.Distance(
+                        a.Hand,
+                        a.Controller - a.Fingers * Scout.WristInGrip.Length() + a.Back
+                    );
+                    Assert.True(
+                        gap <= ArmPoseJudge.MaxHandGap + a.Moved,
+                        $"{arm}: hand {gap:0.000} m off its shifted place, deflected {a.Moved:0.000}"
                     );
                     break;
                 case "sides-lean":
@@ -803,9 +831,10 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
 
     /// <summary>arms-5 read the wrist's roll jumping 77 and 46 degrees a frame at own-back and 63 and 80 on the way
     /// out of it to the hips: with the arm folded shut the wrist was bent 174-176 degrees, where its twist about the
-    /// forearm has no defined value (<see cref="ArmTwist.Decompose"/>), so it spun as the hand came and went. The
-    /// model's forearm frame is the bend's plane, not the IK's own, so only these two sweeps are held to the judge's
-    /// limit; the others are printed.</summary>
+    /// forearm has no defined value (<see cref="ArmTwist.Decompose"/>), so it spun as the hand came and went (79 and
+    /// 60 here without the drop; 4 and 22 with it). The model's forearm frame is the bend's plane, not the IK's own:
+    /// it reads 46 on the way to the face where the game read 17, so only these two sweeps are held to the judge's
+    /// limit and the others are printed.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -824,6 +853,32 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                 run.Roll[pose] <= ArmPoseJudge.MaxFlipDegrees,
                 $"{pose}: wrist rolled {run.Roll[pose]:0.0} deg in a 13 fps frame"
             );
+    }
+
+    /// <summary>A hand behind the back raised behind the head crosses the height where the shift fades out
+    /// (<see cref="BehindBack.FullRise"/> to <see cref="BehindBack.NoRise"/>): no pop of the hand and no elbow flip
+    /// on the way. The wrist's roll is printed, not held: before the fade starts the hand rises past the shoulder
+    /// 0.11 m behind it, nearer than the scout's arm folds (0.16 m, an upper arm of 0.375 on a forearm of 0.215), so
+    /// the wrist bends 170 degrees and its roll jumps 108 in a frame. Any hand passing that close to the shoulder
+    /// does, shifted or not (#199).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Sweep_FromOwnBackToBehindHead_FadesTheShiftWithoutAPop(bool left)
+    {
+        var from = Array.Find(ArmPoseCatalog.All, p => p.Name == "own-back");
+        var to = Array.Find(ArmPoseCatalog.All, p => p.Name == "behind-head");
+        var run = Replay(left, false, from, [(to.Name, to)]);
+        output.WriteLine(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"hand step {run.WorstHandStep:F4} m at {run.WorstHandStepAt}; flip {run.WorstFlip:F1} at {run.WorstFlipAt}; tick excess {run.WorstTickExcess:F2}; wrist roll {run.Roll[to.Name]:F1}"
+            )
+        );
+        Assert.True(run.Poses[to.Name].Back.Length() < 1e-4f);
+        Assert.True(run.WorstHandStep <= MaxHandStep, $"hand step {run.WorstHandStep}");
+        Assert.True(run.WorstTickExcess <= 0.01f, $"tick excess {run.WorstTickExcess}");
+        Assert.True(run.WorstFlip <= ArmPoseJudge.MaxFlipDegrees, $"flip {run.WorstFlip}");
     }
 
     [Theory]
