@@ -165,9 +165,9 @@ internal sealed class AvatarConfig
                 Core.HandScale.Default,
                 new ConfigDescription(
                     "Draws your own hands smaller (your forearms and upper arms taper to match), about where you hold the "
-                        + "controller, so the game's chunky cartoon hands read like real hands in front of your eyes. The "
-                        + "default is a real hand's size. Only what you see: grabbing, reach, physics and what other players "
-                        + "see keep the game's size. 1 = game size.",
+                        + "controller, if the game's chunky cartoon hands look too big in front of your eyes; 0.5 is about a "
+                        + "real hand's size. Only what you see: grabbing, reach, physics and what other players see keep the "
+                        + "game's size. 1 = game size (the default).",
                     new AcceptableValueRange<float>(Core.HandScale.Min, Core.HandScale.Max)
                 )
             ),
@@ -214,5 +214,7 @@ internal sealed class AvatarConfig
         LocalAvatar.BindNeck(neckBack, neckDrop);
         // 0.55 was derived through the old fixed 0.87 world scale; the world now follows the real eye height (~1).
         Framework.ConfigMigration.FromOldDefault(c.handScale, 0.55f);
+        // 0.5 (a real hand's size) gave way to the game's own hand (#200).
+        Framework.ConfigMigration.FromOldDefault(c.handScale, 0.5f);
     }
 }

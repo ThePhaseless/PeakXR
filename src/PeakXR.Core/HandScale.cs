@@ -3,11 +3,11 @@ using System;
 namespace PeakXR.Core;
 
 /// <summary>
-/// How big the local VR player's own hands are drawn (<c>Avatar.HandScale</c>, 1 = the game's size). The scout's
-/// cartoon hand is about twice an adult's width and three times its thickness, and in VR it sits right in front of
-/// the eyes, so it made everything read as gigantic (tester: "the scale problem comes mainly from the hands"). The
-/// hand is drawn smaller about the controller grip, the forearm at the same thickness and the upper arm halfway, so
-/// the arm tapers without a step.
+/// How big the local VR player's own hands are drawn (<c>Avatar.HandScale</c>, 1 = the game's size, the default: the
+/// hand stays as close to the vanilla game as possible, #200). The scout's cartoon hand is about twice an adult's
+/// width and three times its thickness, and in VR it sits right in front of the eyes, so a player who finds it reads
+/// as gigantic can draw it smaller about the controller grip, the forearm at the same thickness and the upper arm
+/// halfway, so the arm tapers without a step.
 /// </summary>
 public static class HandScale
 {
@@ -33,9 +33,13 @@ public static class HandScale
         (0.205f, 0.190f), // hand length, wrist joint to fingertip
     };
 
-    /// <summary>The default (0.5): the hand at an adult's size at 1:1, the world scale that follows the player's real
-    /// eye height lands near. Seen at 1:1: 8.9 cm wide, a 5.3 cm palm, 2.3 cm fingers, 10.3 cm long.</summary>
-    public static readonly float Default = LifeSize(References, 1f);
+    /// <summary>The default: the game's own hand.</summary>
+    public const float Default = Max;
+
+    /// <summary>The scale (0.5) that draws the hand at an adult's size at 1:1, the world scale that follows the
+    /// player's real eye height lands near; the default before #200. Seen at 1:1: 8.9 cm wide, a 5.3 cm palm, 2.3 cm
+    /// fingers, 10.3 cm long.</summary>
+    public static readonly float RealHand = LifeSize(References, 1f);
 
     /// <summary>
     /// The scale that draws the hand life-size for a rig <paramref name="rigScale"/> world units per real metre: the
