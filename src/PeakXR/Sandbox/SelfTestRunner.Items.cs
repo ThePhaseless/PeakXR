@@ -856,12 +856,13 @@ internal sealed partial class SelfTestRunner
             fails.Add("terrain between the eye and the ghost hand");
     }
 
-    /// <summary>vr.173's colour check, from the eye's own pixels: hiding the shown ghost must uncover pixels that
+    /// <summary>vr.173's colour read, from the eye's own pixels, logged and never failed (its noise is as large as
+    /// its signal): how many pixels hiding the shown ghost uncovers that
     /// differ clearly from it (<see cref="DrawnPixels.Uncovered"/>). The first see-through hand was a pale tan 20 to 30
     /// a channel off the sand behind it and all but invisible (run ghost-3); the placement checks passed it. Time
     /// stands still for the reads (the ghost shows and hides without it), and what still moved in the frame before the
     /// hide is taken off the count. It cannot tell a solid hand from a see-through one: the close shot shows that.</summary>
-    static IEnumerator GhostInEye(List<string> fails, List<string> notes)
+    static IEnumerator GhostInEye(List<string> notes)
     {
         var rig = VRRig.Instance;
         var display = XRRuntimeInfo.Display;
@@ -912,17 +913,13 @@ internal sealed partial class SelfTestRunner
         int noise = Mathf.RoundToInt(
             DrawnPixels.ChangedShare(before.Pixels[0], shown.Pixels[0]) * shown.Width * shown.Height
         );
+        // A note, never a fail: a frame's own motion is as large as the ghost (run ghost-4: 987 px uncovered, 1168
+        // moved anyway, with the ghost plain in the shots), and a rim covers fewer pixels still.
         notes.Add(
             F(
-                $"hiding the ghost uncovered {count} px of the left eye's {shown.Width}x{shown.Height} (a frame moved {noise}), mean colour {drawn:X6} over {behind:X6} behind"
+                $"hiding the ghost uncovered {count} px of the left eye's {shown.Width}x{shown.Height} by {DrawnPixels.ChannelStep} a channel (a frame moved {noise}, {(count - noise < DrawnPixels.MinUncovered ? "under" : "over")} the {DrawnPixels.MinUncovered} px mark), mean colour {drawn:X6} over {behind:X6} behind"
             )
         );
-        if (count - noise < DrawnPixels.MinUncovered)
-            fails.Add(
-                F(
-                    $"ghost hand does not stand out from what is behind it ({count} px moved by {DrawnPixels.ChannelStep}, {noise} in a frame anyway)"
-                )
-            );
     }
 
     static readonly float[] CurlsOpen = { 0f, 0f, 0f, 0f, 0f };
@@ -1003,7 +1000,7 @@ internal sealed partial class SelfTestRunner
                 $"ghost alpha after the shots {ReachGhost.Alpha(left):0.00}, shader {ReachGhost.ShaderName}"
             )
         );
-        yield return GhostInEye(fails, notes);
+        yield return GhostInEye(notes);
 
         // Each finger joint copies its real joint's local pose, sits where its real joint does relative to the hand
         // (a mirror under the wrong parent or a skipped ancestor moves it), and fills the body mesh's bone slot of that

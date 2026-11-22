@@ -67,11 +67,9 @@ public sealed class GhostFade
 /// the grip stays in the palm at any hand size.</summary>
 public static class GhostHand
 {
-    /// <summary>Ghost opacity at full fade: the share of the hand's pixels the game's character shader draws
-    /// (<c>_Opacity</c>, a screen-door dither). The ghost wears the hand's own materials, so at one half every other
-    /// pixel is the glove or skin at full colour and the rest is the scene behind: a dark glove stays plain on bright
-    /// sand while the sand shows through.</summary>
-    public const float Alpha = 0.5f;
+    /// <summary>Opacity of the ghost's rim at full fade (the glass shader's <c>_MaxTransparency</c>): the outline is
+    /// nearly solid grey-blue, the middle of the hand stays clear.</summary>
+    public const float Alpha = 0.9f;
 
     /// <summary>The hand bone the controller implies, moved <paramref name="scale"/> times about <paramref name="grip"/>.</summary>
     public static System.Numerics.Vector3 HandBone(
