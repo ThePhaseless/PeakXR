@@ -33,6 +33,9 @@ public static class DrawOrder
     /// smoke and other transparent effects, under the keyboard and every comfort overlay.</summary>
     public const short HandUi = 29000;
 
+    /// <summary>The see-through controller model at a hinted hand: under its labels and leader lines.</summary>
+    public const short ControllerGhost = HandUi - 1;
+
     /// <summary>Base of the game's canvases once converted to world space (menus, HUD, name tags). On a monitor their
     /// order only ranked them against other UI; in the world they tie with glass, water and particles at 0, and URP
     /// then draws whichever centre is nearer last, so a window pane or smoke blended over a menu. World walls still
