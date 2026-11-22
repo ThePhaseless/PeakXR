@@ -81,6 +81,7 @@ public static class SelfTestIds
         "two-hand",
         "ui.01-target-prompt",
         "ui.02-button-labels",
+        "ui.02b-controller-model",
         "ui.03-world-banner",
         "ui.04-rope-gauge",
         "ui.05-wrist-hud",

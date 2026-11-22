@@ -114,6 +114,11 @@ internal static class XRInputSampler
     internal static string DeviceNames() =>
         $"head {Head.Name}, left {LeftReader.Name}, right {RightReader.Name}";
 
+    /// <summary>The <paramref name="left"/> controller's device name, or null with none. The same string until the
+    /// device changes, so a per-frame caller compares it by reference; no allocation.</summary>
+    internal static string ControllerName(bool left) =>
+        (left ? LeftReader : RightReader).DeviceName;
+
     private static void Sample()
     {
         if (Time.frameCount == lastFrame)

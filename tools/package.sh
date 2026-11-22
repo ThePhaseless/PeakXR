@@ -6,7 +6,8 @@
 #   manifest.json README.md LICENSE icon.png
 #   BepInEx/plugins/PeakXR/PeakXR*.dll
 #   BepInEx/plugins/PeakXR/RuntimeDeps/*.dll                 managed XR assemblies
-#   BepInEx/plugins/PeakXR/licenses/*                        upstream licenses of the XR deps
+#   BepInEx/plugins/PeakXR/licenses/*                        upstream licenses of the XR deps and models
+#   BepInEx/plugins/PeakXR/controllers/<profile>/*.glb       controller models (webxr-input-profiles, MIT)
 #   BepInEx/patchers/PeakXR/PeakXR.Preloader.dll
 #   BepInEx/patchers/PeakXR/RuntimeDeps/{OpenXR,OpenVR}/*    native plugins + subsystem manifests
 set -euo pipefail
@@ -33,6 +34,7 @@ PRELOADER_BIN="$(dirname "$(find "$ROOT/src/PeakXR.Preloader/bin/$CONFIG" -name 
 [[ -f "$PLUGIN_BIN/PeakXR.dll" ]] || die "PeakXR.dll not built; run 'mise run build'"
 [[ -f "$PRELOADER_BIN/PeakXR.Preloader.dll" ]] || die "PeakXR.Preloader.dll not built; run 'mise run build'"
 [[ -f "$ROOT/deps/xr/managed/Unity.XR.OpenXR.dll" ]] || die "XR deps missing; run 'mise run deps'"
+[[ -f "$ROOT/assets/controllers/LICENSE.md" ]] || die "assets/controllers is missing; run 'mise run models'"
 
 rm -rf "$STAGE"
 PLUGIN_DIR="$STAGE/BepInEx/plugins/PeakXR"
@@ -58,6 +60,12 @@ else
     log "warning: OpenVR deps missing; packaging without the OpenVR fallback"
 fi
 cp "$ROOT"/deps/licenses/* "$PLUGIN_DIR/licenses/"
+# Controller models, committed in assets/controllers/ by `mise run models`.
+mkdir -p "$PLUGIN_DIR/controllers"
+for d in "$ROOT"/assets/controllers/*/; do
+    cp -r "${d%/}" "$PLUGIN_DIR/controllers/"
+done
+cp "$ROOT/assets/controllers/LICENSE.md" "$PLUGIN_DIR/licenses/webxr-input-profiles-LICENSE.md"
 
 # Thunderstore metadata.
 cp "$ROOT/LICENSE" "$STAGE/LICENSE"
@@ -74,7 +82,8 @@ $DESCRIPTION
 Work in progress. See $WEBSITE for install notes and launch options.
 
 PeakXR is MIT licensed. The bundled Unity XR assemblies and native plugins (OpenXR, XR Management) are under
-the Unity Companion License and Valve's OpenVR plugin under BSD-3-Clause; see BepInEx/plugins/PeakXR/licenses/.
+the Unity Companion License, Valve's OpenVR plugin under BSD-3-Clause and the controller models
+(webxr-input-profiles) under MIT; see BepInEx/plugins/PeakXR/licenses/.
 EOF
 fi
 [[ -f "$ROOT/assets/icon.png" ]] || die "assets/icon.png is missing; export a 256x256 PNG from assets/icon.svg"
