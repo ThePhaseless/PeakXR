@@ -59,9 +59,10 @@ internal static class Scout
     public static readonly Vector3 WristInGrip = GripFrame.Forearm * 0.07f;
 
     /// <summary>The roll about <see cref="WristLine"/> of the wrist's rest pose, degrees: fitted so the replay's
-    /// settled wrist twist matches vr.500's wrist-twist readings of the arms-5 run on the 17 poses no shift moves
+    /// settled wrist twist matches vr.500's wrist-twist readings of the arms-5 run on the 16 upright poses no shift moves
     /// (forward 23 against 23, sides 68/69, hips 35/40, overhead 9/9, face 3/3, roll-90 62/62, roll+180 76/77,
-    /// roll-180 119/116, pitch-down 73/75; the worst is 5 degrees off).</summary>
+    /// roll-180 119/116, pitch-down 73/75; the worst is 5 degrees off, and sides-lean, on a bent body the model does not
+    /// have, reads 68 against 77).</summary>
     public const float WristRoll = 79f;
 
     /// <summary>The forearm's frame in the grip's at the wrist's rest pose: +Z along <see cref="WristLine"/>, rolled
