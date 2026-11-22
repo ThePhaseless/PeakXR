@@ -84,6 +84,8 @@ internal static class HeldGestures
         Face.Reset();
         FaceUse.Reset();
         facing = false;
+        FaceDistance = float.PositiveInfinity;
+        FacePutAway = false;
     }
 
     /// <summary>The held item is at your own body this frame, whether or not it counts yet (self-test vr.495).</summary>
@@ -97,6 +99,21 @@ internal static class HeldGestures
 
     /// <summary>The face gesture holds primary this frame (self-test reads it).</summary>
     public static bool AtFace => facing;
+
+    /// <summary>The last face check's held item to face spot, real m (self-test vr.164's release trace, #198).</summary>
+    internal static float FaceDistance { get; private set; } = float.PositiveInfinity;
+
+    /// <summary>Where that check's contact ends: the spot's radius plus the contact exit, real m (#198).</summary>
+    internal static float FaceReach { get; private set; }
+
+    /// <summary>The face contact holds this frame, before the dwell (#198).</summary>
+    internal static bool FaceContact => Face.Active;
+
+    /// <summary>How far the face dwell has run, 0 to 1 (#198).</summary>
+    internal static float FaceDwellFraction => FaceUse.Fraction;
+
+    /// <summary>The last face check passed TakesHeld as put-away, which ends the face use (#198).</summary>
+    internal static bool FacePutAway { get; private set; }
 
     /// <summary>Where a resting hand is measured (<see cref="HandStill.OnBody"/>).</summary>
     internal static System.Numerics.Vector3 RestPoint(bool left) =>
@@ -159,19 +176,15 @@ internal static class HeldGestures
         var at = read
             ? ItemMiddle(item, hand, left)
             : HeldItemPoints.Nearest(item, hand, left, spot);
-        float distance = Mathf.Max(
-            RealScale.Real(Vector3.Distance(at, spot)) - (read ? ReadZone.Radius : CommuneRadius),
-            0f
-        );
+        float radius = read ? ReadZone.Radius : CommuneRadius;
+        FaceDistance = RealScale.Real(Vector3.Distance(at, spot));
+        FaceReach = radius + Face.Exit;
+        float distance = Mathf.Max(FaceDistance - radius, 0f);
         // The book over bones revives (interact.world); it must never read there.
         if (read && !ReadZone.Allowed(hand.position.N(), ItemGestures.NearHips))
             distance = float.PositiveInfinity;
-        bool on = FaceUse.Update(
-            RestPoint(left),
-            Face.Update(distance, dt),
-            Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left),
-            dt
-        );
+        FacePutAway = Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left);
+        bool on = FaceUse.Update(RestPoint(left), Face.Update(distance, dt), FacePutAway, dt);
         if (on && !facing)
         {
             // It starts: warn once that this harms (the warning's tick is the start tick), then the cast's progress.

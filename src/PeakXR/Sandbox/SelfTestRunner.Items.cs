@@ -2815,7 +2815,7 @@ internal sealed partial class SelfTestRunner
     /// Item.cs:344) passes <paramref name="stopAt"/>, then pulls the hand away in that same frame, long before the
     /// cast could finish (a finished Cursed Skull kills, Action_Die.cs:7; a finished Book of Bones makes a skeleton,
     /// Action_BecomeSkeleton.cs:7). Sets <see cref="faceProgress"/> and <see cref="faceSeen"/>.</summary>
-    IEnumerator FaceCastUntil(Item item, bool left, bool read, float stopAt)
+    IEnumerator FaceCastUntil(Item item, bool left, bool read, float stopAt, bool trace = false)
     {
         var c = Character.localCharacter;
         faceProgress = 0f;
@@ -2836,7 +2836,43 @@ internal sealed partial class SelfTestRunner
             faceProgress = Mathf.Max(faceProgress, item.castProgress);
         faceDanger = CueLog.Capture.Felt(left, CueFeel.Danger, dangerMark, out _);
         PullAway(left, lower: read);
+        faceCastAfter = faceProgress;
+        if (trace)
+            StartCoroutine(TraceFaceRelease(item));
     }
+
+    /// <summary>Highest cast progress seen from the pull-away on (<see cref="TraceFaceRelease"/>).</summary>
+    float faceCastAfter;
+
+    /// <summary>#198: once the cast hand pulls away, one line per frame until the game's primary is let go (or
+    /// <see cref="FaceTraceSeconds"/>), naming every writer that could still hold it: the face hold and its dwell,
+    /// the trigger, the mouth, GestureRequests and the primary edge they feed.</summary>
+    IEnumerator TraceFaceRelease(Item item)
+    {
+        var c = Character.localCharacter;
+        float t0 = Now;
+        int f0 = Time.frameCount;
+        while (true)
+        {
+            float cast = item != null ? item.castProgress : -1f;
+            faceCastAfter = Mathf.Max(faceCastAfter, cast);
+            bool pressed = c.input.usePrimaryIsPressed;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] face release f{Time.frameCount} (+{Time.frameCount - f0}) t+{Now - t0:0.000} s: cast {cast:0.000}, item {HeldGestures.FaceDistance:0.000} m from the spot (contact ends past {HeldGestures.FaceReach:0.000}), contact {HeldGestures.FaceContact}, AtFace {HeldGestures.AtFace}, dwell {HeldGestures.FaceDwellFraction:0.00}, TakesHeld {HeldGestures.FacePutAway}, GestureRequests.PrimaryHeld {GestureRequests.PrimaryHeld}, PrimaryEdge.Held {PhysicalInteraction.PrimaryEdgeHeld}, primaryDown {PhysicalInteraction.PrimaryDown}, atMouth {PhysicalInteraction.PrimaryAtMouth}, usePrimaryIsPressed {pressed}"
+                )
+            );
+            if (
+                item == null
+                || (!pressed && !PhysicalInteraction.PrimaryEdgeHeld)
+                || Now - t0 >= FaceTraceSeconds
+            )
+                yield break;
+            yield return null;
+        }
+    }
+
+    const float FaceTraceSeconds = 1.5f;
 
     /// <summary>Skips a face step when a feature it needs is off. True when it can run.</summary>
     bool FaceReady(bool read)
@@ -3228,15 +3264,18 @@ internal sealed partial class SelfTestRunner
 
         // Eye to eye: the cast runs; pulled away at 0.4 it is called off.
         float faceMark = CueMark();
-        yield return FaceCastUntil(item, left, read: false, 0.4f);
+        yield return FaceCastUntil(item, left, read: false, 0.4f, trace: true);
         float cancelMark = CueMark();
         yield return ExpectFeel(left, CueFeel.Cancel, cancelMark, 1f);
         yield return ExpectFeel(left, CueFeel.Progress, faceMark, 0f);
         yield return Wait(0.3f);
         bool kept = item != null && c.data.currentItem == item;
         var note =
-            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, pulled away: alive {!c.data.dead}, still held {kept}";
-        if (faceProgress < 0.4f)
+            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, {faceCastAfter:0.00} at most after the pull-away: alive {!c.data.dead}, still held {kept}";
+        // A missed cancel feel failed the step already: its note carries the cast too (#198).
+        if (!stepOk)
+            Note(note);
+        else if (faceProgress < 0.4f)
             Fail("the cast did not run eye to eye: " + note);
         else if (Affordance.Enabled && !faceDanger)
             Fail("no danger warning as the face hold started: " + note);
