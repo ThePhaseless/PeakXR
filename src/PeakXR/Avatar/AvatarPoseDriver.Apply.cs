@@ -1116,6 +1116,10 @@ public partial class AvatarPoseDriver
     private Vector3 deflectL;
     private Vector3 deflectR;
 
+    /// <summary>This tick's reach map input per hand (<see cref="ReachMapInput"/>): distance from the shoulder, arm.</summary>
+    private Vector2 mapInL;
+    private Vector2 mapInR;
+
     /// <summary>The deflection each empty hand follows (<see cref="BodyClearance.Follow"/>), kept across ticks in
     /// <see cref="bodyFrame"/>'s local axes so a snap turn carries it round with the body.</summary>
     private Vector3 followDeflectL;
@@ -1146,6 +1150,11 @@ public partial class AvatarPoseDriver
     private float backAmount;
     private float dropAmount;
     private Vector3 backDir;
+
+    /// <summary>Each hand's share of <see cref="dropAmount"/> (<see cref="BehindBack.DropFade"/>), kept from the last
+    /// tick that could measure it.</summary>
+    private float dropFadeL = 1f;
+    private float dropFadeR = 1f;
 
     /// <summary>Drops this tick's reach shifts, so <see cref="HandTarget"/> never adds one from a tick that skipped
     /// <see cref="Reach"/>.</summary>
@@ -1227,6 +1236,7 @@ public partial class AvatarPoseDriver
             // controller that tick, so a hand easing in from 0.34 m off it would tug the weld against the hold
             // spring, and DrawnHands.Miss would ghost it. Fade it once held hands get their own remap (#199).
             result = target + StepBehindBack(left, weight, dt);
+            (left ? ref mapInL : ref mapInR) = new Vector2(Vector3.Distance(shoulder, result), arm);
             if (weight > 0f)
                 result = Vector3.Lerp(
                     result,
@@ -1308,8 +1318,9 @@ public partial class AvatarPoseDriver
     /// This tick's shift of the <paramref name="left"/> hand's IK target back along the body and down
     /// (<see cref="BehindBack"/>): a controller behind the player's back, under their head and out of their view is
     /// drawn behind the scout's back, whose shoulders sit <see cref="eyeDepth"/> behind its eyes and
-    /// <see cref="eyeRise"/> under them, not a person's 0.10 and 0.25 m. The depth is taken from the
-    /// body the head leans off (<see cref="headOffBody"/>), so a bow does not count hands at the sides. Scaled by the
+    /// <see cref="eyeRise"/> under them, not a person's 0.10 and 0.25 m. The depth and height are taken from the
+    /// body the head leans off (<see cref="headOffBody"/>), so a bow neither counts hands at the sides nor lifts hands
+    /// on the back to the chin; the drop fades out below the hips, so a hand reaching to the ground stays out of it. Scaled by the
     /// reach map's <paramref name="reachWeight"/>: none on a hand holding an item (the item sits on its controller,
     /// welded to the hand) and none while climbing, hanging or gliding; none while the local hand grips a hold or a
     /// peer carries a friend. A tick that cannot measure keeps the last amount and direction and eases the weight
@@ -1329,6 +1340,8 @@ public partial class AvatarPoseDriver
             dropAmount = BehindBack.Drop(eyeRise, scale);
         }
         float target = 0f;
+        // Kept from the last tick with a head, so a tick without one cannot pop the drop.
+        ref float dropFade = ref left ? ref dropFadeL : ref dropFadeR;
         if (fwd.sqrMagnitude > 1e-6f)
         {
             fwd.Normalize();
@@ -1337,12 +1350,14 @@ public partial class AvatarPoseDriver
             {
                 var toHand =
                     (left ? pose.LeftHandPosition : pose.RightHandPosition) - pose.HeadPosition;
+                float rise = BehindBack.Rise(toHand.N(), headOffBody.N(), scale);
+                dropFade = BehindBack.DropFade(rise);
                 target = BehindBack.Target(
                     BehindBack.Depth(toHand.N(), headOffBody.N(), fwd.N(), scale),
                     toHand.sqrMagnitude > 1e-8f
                         ? Vector3.Dot(toHand.normalized, pose.HeadRotation * Vector3.forward)
                         : 1f,
-                    toHand.y / scale,
+                    rise,
                     // A peer's hand grip on a hold is not sent: carrying a friend, its hands hold them (erring toward
                     // no shift); climbing, hanging and gliding fade the reach map on every client.
                     c.IsLocal
@@ -1353,7 +1368,8 @@ public partial class AvatarPoseDriver
         }
         ref float w = ref left ? ref backWeightL : ref backWeightR;
         w = BehindBack.Step(w, target, dt);
-        var shift = (backDir * backAmount + Vector3.down * dropAmount) * (w * reachWeight);
+        var shift =
+            (backDir * backAmount + Vector3.down * (dropAmount * dropFade)) * (w * reachWeight);
         (left ? ref backL : ref backR) = shift;
         return shift;
     }
@@ -1366,6 +1382,17 @@ public partial class AvatarPoseDriver
     /// IK target this tick (world): the tick's whole shift less the behind-the-back shift and the deflection.</summary>
     internal Vector3 ReachMapShift(bool left) =>
         left ? reachShiftL - backL - deflectL : reachShiftR - backR - deflectR;
+
+    /// <summary>What the reach map was given this tick for the <paramref name="left"/> hand: the shifted target's
+    /// distance from the shoulder, the arm, and the player's reach. The self-test bounds
+    /// <see cref="ReachMapShift"/> by the pull-in <see cref="ArmReach.Map"/> gives these.</summary>
+    internal void ReachMapInput(bool left, out float distance, out float arm, out float playerReach)
+    {
+        var input = left ? mapInL : mapInR;
+        distance = input.x;
+        arm = input.y;
+        playerReach = Mathf.Max(reachL.Reach, reachR.Reach);
+    }
 
     /// <summary>The <paramref name="left"/> hand's behind-the-back weight now (0-1, before the reach map's).</summary>
     internal float BackWeight(bool left) => left ? backWeightL : backWeightR;

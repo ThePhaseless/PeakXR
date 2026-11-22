@@ -37,6 +37,10 @@ internal sealed partial class SelfTestRunner
     /// noise.</summary>
     const float MaxLeanBackShift = 0.01f;
 
+    /// <summary>Most the reach map's shift may pass the pull-in <see cref="ArmReach.Map"/> gives its own input (m):
+    /// float noise only, since both come from the same tick.</summary>
+    const float MaxMapExcess = 0.002f;
+
     /// <summary>Rendered frames a pose is judged over; each clause takes its worst.</summary>
     const int ArmPoseFrames = 8;
 
@@ -121,6 +125,13 @@ internal sealed partial class SelfTestRunner
         public float BackAhead;
         public float Back;
         public float BackWeight;
+
+        /// <summary>The judge's reach-map term (back weight times <see cref="AvatarPoseDriver.ReachMapShift"/>), the
+        /// pull-in <see cref="ArmReach.Map"/> gives the map's input, and how far the shift passed that pull-in: the
+        /// most over the frames.</summary>
+        public float MapTerm;
+        public float MapPullIn;
+        public float MapExcess;
         public float LineOff;
         public Vector3 ElbowLocal;
         public Vector3 HandLocal;
@@ -706,6 +717,25 @@ internal sealed partial class SelfTestRunner
             );
             float drawnScale =
                 ragdollReach > 1e-4f ? Vector3.Distance(shoulder, wrist) / ragdollReach : 1f;
+            // The term below makes the expected hand the driver's own target, so bound it on its own: never more than
+            // the pull-in ArmReach.Map gives the map's input (arms-6: about 0.08 m at behind-back).
+            var mapShift = driver.ReachMapShift(left);
+            driver.ReachMapInput(
+                left,
+                out float mapDistance,
+                out float mapArm,
+                out float playerReach
+            );
+            float pullIn = mapDistance - ArmReach.Map(mapDistance, mapArm, playerReach);
+            s.MapTerm = Mathf.Max(
+                first ? 0f : s.MapTerm,
+                driver.BackWeight(left) * mapShift.magnitude
+            );
+            s.MapPullIn = Mathf.Max(first ? 0f : s.MapPullIn, pullIn);
+            s.MapExcess = Mathf.Max(
+                first ? float.NegativeInfinity : s.MapExcess,
+                mapShift.magnitude - pullIn
+            );
             reached = ArmPoseJudge.HandReached(
                 shoulder.N(),
                 fist.N(),
@@ -715,7 +745,7 @@ internal sealed partial class SelfTestRunner
                         * (
                             driver.DeflectionShift(left)
                             + driver.BackShift(left)
-                            + driver.BackWeight(left) * driver.ReachMapShift(left)
+                            + driver.BackWeight(left) * mapShift
                         )
                 ).N(),
                 reach,
@@ -1023,6 +1053,25 @@ internal sealed partial class SelfTestRunner
                     $"hand {s.BackAhead:0.000} m ahead of the torso's back (shifted back and down {s.Back:0.000} m, weight {s.BackWeight:0.00})"
                 ),
                 "< 0 m",
+                fails
+            );
+        // The hand clause expects the reach map's pull-in behind the back (above): a term past what the map gives
+        // would hide a hand drawn off its place.
+        if (
+            !held
+            && (
+                name.StartsWith("own-back.", System.StringComparison.Ordinal)
+                || name.StartsWith("behind-back.", System.StringComparison.Ordinal)
+            )
+        )
+            ArmClause(
+                id,
+                name + ".reach-map",
+                s.MapExcess <= MaxMapExcess,
+                F(
+                    $"term {s.MapTerm:0.000} m in the hand's expected place, map shift {s.MapExcess:+0.000;-0.000} m past ArmReach.Map's pull-in {s.MapPullIn:0.000} m"
+                ),
+                F($"{MaxMapExcess:0.000} m past the pull-in"),
                 fails
             );
         ArmClause(

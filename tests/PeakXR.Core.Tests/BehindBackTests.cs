@@ -170,4 +170,51 @@ public class BehindBackTests
         }
         Assert.Equal(0f, last);
     }
+
+    /// <summary>Bowed about 45 degrees with the hands on the upper back: the head drops 0.2 m and moves 0.25 m ahead,
+    /// so the raw head-to-hand height (-0.1 m, chin height) faded the shift out and drew the hand back toward the
+    /// chest. Measured from the scout's unleaned eye, the hands are at a person's shoulder height: the whole shift
+    /// (#199).</summary>
+    [Fact]
+    public void Rise_BowedHead_IsFromTheUnleanedEye()
+    {
+        var head = new Vector3(0f, -0.2f, 0.25f);
+        var hand = new Vector3(0.2f, -0.3f, -0.25f);
+        var toHand = hand - head;
+        Assert.Equal(0f, BehindBack.Target(0.3f, -0.5f, toHand.Y, false));
+        float rise = BehindBack.Rise(toHand, head, 1f);
+        TestUtil.Near(-0.3f, rise, 1e-5f);
+        Assert.Equal(1f, BehindBack.Target(0.3f, -0.5f, rise, false));
+    }
+
+    [Fact]
+    public void Rise_IsInRealMetres() =>
+        TestUtil.Near(-0.3f, BehindBack.Rise(new(0f, -0.4f, 0f), new(0f, -0.2f, 0f), 2f), 1e-5f);
+
+    /// <summary>The drop is whole down to a person's hands clasped behind the back (behind-back's grip, 0.77 m under
+    /// the eye) and gone by knee height, so a hand reaching back to the ground stays on its controller, not in the
+    /// terrain (#199).</summary>
+    [Theory]
+    [InlineData(-0.3f, 1f)]
+    [InlineData(-0.77f, 1f)]
+    [InlineData(-1.2f, 0f)]
+    [InlineData(-1.6f, 0f)]
+    public void DropFade_WholeOnTheBack_GoneByTheKnees(float rise, float expected) =>
+        TestUtil.Near(expected, BehindBack.DropFade(rise), 1e-5f);
+
+    /// <summary>The drawn hand keeps moving down as the controller does through the fade: the scout's largest measured
+    /// drop (0.47 m eye rise less a person's 0.25) never outpaces the controller.</summary>
+    [Fact]
+    public void DropFade_KeepsTheTargetMovingWithTheController()
+    {
+        const float drop = 0.22f;
+        float last = float.PositiveInfinity;
+        for (int mm = -600; mm >= -1400; mm--)
+        {
+            float rise = mm * 0.001f;
+            float y = rise - drop * BehindBack.DropFade(rise);
+            Assert.True(y < last, $"{mm} mm: the target rises");
+            last = y;
+        }
+    }
 }
