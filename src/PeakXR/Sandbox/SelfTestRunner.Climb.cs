@@ -4529,7 +4529,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>Where the scripted head's step on over the ledge for <c>vr.54-walk-after-delay</c> leaves the debt along
     /// the head's forward (world m, like <c>Start</c> and <c>AtOnce</c>): past the walk's <c>Start</c> (0.15 m) and under
     /// <c>AtOnce</c> (0.35 m at scale 1). The step itself is this less the debt the top-out left along it (a push that
-    /// overshot behind the head, #197, makes it longer); the scripted head moves it in tracking metres, divided by
+    /// overshot behind the head, #197, makes it longer; a leftover ahead of it never makes it shorter, so the debt moves
+    /// the full step off that rest point and past <c>Start</c>); the scripted head moves it in tracking metres, divided by
     /// <c>rig.Scale</c>, in <see cref="LedgeStepSeconds"/> (linear), well inside the ledge's 1.5 m top.</summary>
     const float LedgeStep = 0.2f;
 
@@ -4568,8 +4569,10 @@ internal sealed partial class SelfTestRunner
         var ahead = Flat(rig.Origin.TransformDirection(level * Vector3.forward));
         float along = Vector3.Dot(Rig.RigDriver.StanceDebt, ahead);
         // A short follow-up push can overshoot and rest behind the head (-0.06..-0.10 m, #197): step what is left to
-        // LedgeStep, so the debt lands at LedgeStep whatever the top-out left.
-        t.Step = Mathf.Max(0.05f, LedgeStep - along);
+        // LedgeStep, so the debt lands at LedgeStep. A leftover ahead of the head keeps the full step: the walk's Start
+        // counts from that rest point (BodyStance.cs:666), and a 0.152 m step off a 0.047 m rest ended 0.142 m from
+        // it, so the rest held and the walk waited for AtOnce (#197, run b).
+        t.Step = LedgeStep - Mathf.Min(0f, along);
         t.Pushes0 = StanceCounters.Pushes;
         t.MoveAt = Now;
         yield return MoveHead(
@@ -4602,7 +4605,7 @@ internal sealed partial class SelfTestRunner
         public float HeldDebt = float.NaN;
         public float Slack;
 
-        /// <summary>The head step's length (world m), sized so the debt lands at <see cref="LedgeStep"/>.</summary>
+        /// <summary>The head step's length (world m), sized so the debt lands at least <see cref="LedgeStep"/> along.</summary>
         public float Step = LedgeStep;
         public int Pushes0;
         public float DebtPast = float.NaN;

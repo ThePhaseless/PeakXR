@@ -2811,6 +2811,20 @@ internal sealed partial class SelfTestRunner
     /// <summary>The danger warning (<see cref="CueFeel.Danger"/>) came as the face hold started.</summary>
     bool faceDanger;
 
+    /// <summary>What <see cref="FaceCastUntil"/>'s hold saw, so a missed cast names its cause (#198): the closest
+    /// <see cref="HeldGestures.FaceDistance"/>, whether <see cref="HeldGestures.FaceContact"/> came, the highest
+    /// <see cref="HeldGestures.FaceDwellFraction"/> and whether <see cref="HeldGestures.FacePutAway"/> came.</summary>
+    float faceClosest;
+
+    /// <inheritdoc cref="faceClosest"/>
+    bool faceContactSeen;
+
+    /// <inheritdoc cref="faceClosest"/>
+    float faceDwellPeak;
+
+    /// <inheritdoc cref="faceClosest"/>
+    bool facePutAwaySeen;
+
     /// <summary>Carries the held item to its face spot and holds it there until the cast (<c>Item.castProgress</c>,
     /// Item.cs:344) passes <paramref name="stopAt"/>, then pulls the hand away in that same frame, long before the
     /// cast could finish (a finished Cursed Skull kills, Action_Die.cs:7; a finished Book of Bones makes a skeleton,
@@ -2822,7 +2836,20 @@ internal sealed partial class SelfTestRunner
         faceSeen = false;
         faceDanger = false;
         float dangerMark = CueMark();
+        faceClosest = float.PositiveInfinity;
+        faceContactSeen = false;
+        faceDwellPeak = 0f;
+        facePutAwaySeen = false;
         float end = Now + GameTiming.Budget(GameTiming.UseSeconds(item) * stopAt, 2f);
+        // #198: the read's goal leads the hand by the book (hand.rotation times a game-sized offset), and SetHand
+        // re-aims the hand from the head each frame. At rig x0.91 that put the hand almost under the eyes, where the
+        // aim is near-degenerate, so the goal chased itself and the 0.05 m dwell never held. As the drink does: the
+        // head looks ahead and the hand keeps the turn it starts with.
+        if (read)
+        {
+            EndGlance();
+            HoldTurn(left, Script(left).Rotation);
+        }
         while (
             Now < end && item != null && c.data.currentItem == item && item.castProgress < stopAt
         )
@@ -2830,8 +2857,15 @@ internal sealed partial class SelfTestRunner
             ApproachHand(left, FaceGoal(item, left, read));
             faceSeen |= HeldGestures.AtFace;
             faceProgress = Mathf.Max(faceProgress, item.castProgress);
+            faceClosest = Mathf.Min(faceClosest, HeldGestures.FaceDistance);
+            faceContactSeen |= HeldGestures.FaceContact;
+            faceDwellPeak = Mathf.Max(faceDwellPeak, HeldGestures.FaceDwellFraction);
+            facePutAwaySeen |= HeldGestures.FacePutAway;
             yield return null;
         }
+        // The pull-away lowers the book as before, aimed from the head.
+        if (read)
+            FreeTurn(left);
         if (item != null)
             faceProgress = Mathf.Max(faceProgress, item.castProgress);
         faceDanger = CueLog.Capture.Felt(left, CueFeel.Danger, dangerMark, out _);
@@ -3383,7 +3417,7 @@ internal sealed partial class SelfTestRunner
         // Run 18: the read went on after the hand came back to the rest, 1.3 s short of a skeleton.
         bool reading = item != null && item.isUsingPrimary;
         var note =
-            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}): still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
+            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, hold closest {faceClosest:0.000} m, contact {faceContactSeen}, dwell peak {faceDwellPeak:0.00}, put away {facePutAwaySeen}, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}): still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
         if (reading)
             Fail("the read went on after the book was lowered: " + note);
         else if (faceProgress < 0.3f)
