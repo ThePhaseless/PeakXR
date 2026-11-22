@@ -54,11 +54,13 @@ public class OutsideShareTests
     /// physics step before each frame's update, the force ramping over 1 s, the standing body drifting with it up to
     /// 3.6 m/s, plus <paramref name="shove"/> for 0.3 s from <paramref name="shoveAt"/> s after the first mark. Returns
     /// when the force first read steady with a baseline and when a shove first started (s after the first mark, NaN
-    /// for never), whether steady was lost after, and w at the end.</summary>
+    /// for never), whether steady was lost after, and w at the end. With <paramref name="holdsFor"/> the body stands
+    /// still that long against the wind, then gives and jumps onto the ramp.</summary>
     static (float SteadyAt, float ShoveAt, bool SteadyLost, Vector2 W) BlowWind(
         float hz,
         float shoveAt,
-        Vector2 shove
+        Vector2 shove,
+        float holdsFor = 0f
     )
     {
         const float fixedDt = 0.02f;
@@ -84,11 +86,23 @@ public class OutsideShareTests
             if (float.IsNaN(firstMark))
                 continue;
             float since = now - firstMark;
-            var velocity = new Vector2(3.6f * Math.Clamp(since, 0f, 1f), 0f);
+            var velocity = new Vector2(
+                since < holdsFor ? 0f : 3.6f * Math.Clamp(since, 0f, 1f),
+                0f
+            );
             if (since >= shoveAt && since < shoveAt + 0.3f)
                 velocity += shove;
             var w = !share.ImpulseRule(now) && share.Steady(now) ? share.W : Vector2.Zero;
-            bool shoving = tail.Update(now, velocity, w, true, false, false, share.Drift(now));
+            bool shoving = tail.Update(
+                now,
+                velocity,
+                w,
+                true,
+                false,
+                false,
+                share.Drift(now),
+                share.Unmeasured(now)
+            );
             if (shoving && !wasShoving)
             {
                 share.Mark(now);
@@ -122,6 +136,27 @@ public class OutsideShareTests
         TestUtil.Near(new Vector3(3.6f, 0f, 0f), new Vector3(w, 0f), 0.05f);
     }
 
+    /// <summary>A model of vr.305-wind-step's shove at 0.6 m/s mid-ramp (steady at 2.17 s): a standing body that holds
+    /// against the wind's first 0.15 s, then gives. w, measured over the still frames, is under
+    /// <see cref="ShoveTail.Stop"/> and masks nothing, so the lead read as a shove that froze w for 1.5 s. The impulse
+    /// rule holds the walk until w is measured anyway.</summary>
+    [Theory]
+    [InlineData(72f)]
+    [InlineData(90f)]
+    [InlineData(144f)]
+    public void AWindTheBodyFirstHoldsAgainst_IsSteadyWithinSixTenths_AndNeverAShove(float hz)
+    {
+        var (steadyAt, shoveAt, lost, _) = BlowWind(
+            hz,
+            float.PositiveInfinity,
+            Vector2.Zero,
+            holdsFor: 0.15f
+        );
+        Assert.True(float.IsNaN(shoveAt), $"a shove at {shoveAt:0.00} s ({hz} Hz)");
+        Assert.True(steadyAt <= 0.6f, $"steady at {steadyAt:0.00} s ({hz} Hz)");
+        Assert.False(lost, $"steady lost ({hz} Hz)");
+    }
+
     /// <summary>A friend's 0.7 m/s shove across the wind, its contact mark chained into the wind's run, is a shove:
     /// mid-ramp, with w still lagging the wind, and once w has caught up.</summary>
     [Theory]
@@ -148,11 +183,32 @@ public class OutsideShareTests
         share.Mark(1f);
         share.Sample(0.02f, fast * 0.02f, peakXRMoving: false, stickIdle: true);
         Assert.False(
-            tail.Update(1.05f, fast, Vector2.Zero, true, false, false, share.Drift(1.05f))
+            tail.Update(
+                1.05f,
+                fast,
+                Vector2.Zero,
+                true,
+                false,
+                false,
+                share.Drift(1.05f),
+                share.Unmeasured(1.05f)
+            )
         );
         // Its marks stopped: the body still flying is a shove.
         Assert.Equal(Vector2.Zero, share.Drift(1.15f));
-        Assert.True(tail.Update(1.15f, fast, Vector2.Zero, true, false, false, share.Drift(1.15f)));
+        Assert.False(share.Unmeasured(1.15f));
+        Assert.True(
+            tail.Update(
+                1.15f,
+                fast,
+                Vector2.Zero,
+                true,
+                false,
+                false,
+                share.Drift(1.15f),
+                share.Unmeasured(1.15f)
+            )
+        );
     }
 
     [Fact]

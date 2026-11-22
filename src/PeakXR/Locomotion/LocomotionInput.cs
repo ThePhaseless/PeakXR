@@ -621,7 +621,8 @@ internal static class LocomotionInput
         // A shove (#169): a standing body flying off at over 0.6 m/s less w with no input of any kind (the
         // stick, or the game's eased input: a keyboard, the mantle's walk) and nothing of PeakXR's moving it. Speed
         // along a marked force's drift is that force's: a ramping wind's lead over w is no shove, which would freeze w
-        // (vr.305); a friend's shove across or against the wind still is.
+        // (vr.305); a friend's shove across or against the wind still is. None starts before the force's w is
+        // measured: the impulse rule already stops everything a shove would, and a shove would freeze w.
         inputIdleFor =
             stickIdle && data.worldMovementInput_Lerp.sqrMagnitude < 0.01f ? inputIdleFor + dt : 0f;
         var w = SteadyW;
@@ -632,7 +633,8 @@ internal static class LocomotionInput
             standing && inputIdleFor >= 0.5f,
             peakXRMoving,
             pieceWithinTenth,
-            Share.Drift(now)
+            Share.Drift(now),
+            Share.Unmeasured(now)
         );
         if (shoving && !ShoveNow)
         {

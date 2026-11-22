@@ -67,6 +67,10 @@ public sealed class OutsideShare
     /// zero with none: the <see cref="ShoveTail"/> leaves speed along it to the force.</summary>
     public Vector2 Drift(float now) => Acting(now) ? W : Vector2.Zero;
 
+    /// <summary>A marked force acts and its w has no baseline yet: <see cref="ImpulseRule"/> already stops the walk, the
+    /// pivot and the holds, and w may still lag the body, so the <see cref="ShoveTail"/> starts no shove.</summary>
+    public bool Unmeasured(float now) => Acting(now) && !HasBaseline;
+
     /// <summary>The impulse rule (the walk and the pivot stop): within <see cref="ImpulseSeconds"/> of a mark, unless
     /// the force is steady and its baseline measured. So the first 0.5 s of a force and the 3 s after one ends count.</summary>
     public bool ImpulseRule(float now) =>
@@ -148,7 +152,9 @@ public sealed class ShoveTail
     /// <summary>Steps the tail; true while the shove counts as outside. <paramref name="drift"/> is
     /// <see cref="OutsideShare.Drift"/>: speed less w along a marked force's drift is that force's own build-up, since
     /// w lags a ramping wind by over 0.6 m/s and a shove there froze w for 1.5 s (vr.305, run2-rig: steady at
-    /// 2.11 s); a shove across or against it still counts.</summary>
+    /// 2.11 s); a shove across or against it still counts. <paramref name="forceUnmeasured"/> is
+    /// <see cref="OutsideShare.Unmeasured"/>: no shove starts then, since w can still lag the body under
+    /// <see cref="Stop"/> and mask nothing (vr.305-wind-step: a shove at 0.6 m/s mid-ramp, steady at 2.17 s).</summary>
     public bool Update(
         float now,
         Vector2 velocity,
@@ -156,7 +162,8 @@ public sealed class ShoveTail
         bool stickIdleHalfSecond,
         bool pushOrCoast,
         bool pieceWithinTenth,
-        Vector2 drift = default
+        Vector2 drift = default,
+        bool forceUnmeasured = false
     )
     {
         var excess = velocity - w;
@@ -185,7 +192,9 @@ public sealed class ShoveTail
             armed = true;
             return false;
         }
-        if (armed && stickIdleHalfSecond && !pushOrCoast && !pieceWithinTenth)
+        // shortcut: a shove in a force's first 0.5 s is read into w if it still flies once w is measured; tell the two
+        // apart if friends' shoves into a rising wind turn out to matter.
+        if (armed && stickIdleHalfSecond && !pushOrCoast && !pieceWithinTenth && !forceUnmeasured)
         {
             active = true;
             armed = false;
