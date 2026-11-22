@@ -1,0 +1,451 @@
+namespace PeakXR.Core.Tests;
+
+public class BodyClearanceTests
+{
+    const float Margin = 0.02f;
+
+    static BodyShape[] Sphere(float radius, bool clearsLine) =>
+        [new BodyShape(Vector3.Zero, Vector3.Zero, radius, clearsLine)];
+
+    [Fact]
+    public void SegmentDepth_IsTheDeepestShape()
+    {
+        BodyShape[] shapes =
+        [
+            new(new Vector3(0f, -1f, 0f), new Vector3(0f, 1f, 0f), 0.1f, false),
+            new(new Vector3(1f, 0f, 0f), new Vector3(1f, 0f, 0f), 0.3f, true),
+        ];
+        // 5 cm into the capsule, far from the sphere; then 0.2 from the sphere's centre (0.1 deep), far from the
+        // capsule.
+        TestUtil.Near(
+            0.05f,
+            BodyClearance.SegmentDepth(
+                new Vector3(0.05f, 0f, -1f),
+                new Vector3(0.05f, 0f, 1f),
+                shapes,
+                2
+            ),
+            1e-5f
+        );
+        TestUtil.Near(
+            0.1f,
+            BodyClearance.SegmentDepth(
+                new Vector3(0.8f, 0f, -1f),
+                new Vector3(0.8f, 0f, 1f),
+                shapes,
+                2
+            ),
+            1e-5f
+        );
+        // Only the shapes under the count are read.
+        TestUtil.Near(
+            -0.7f,
+            BodyClearance.SegmentDepth(
+                new Vector3(0.8f, 0f, -1f),
+                new Vector3(0.8f, 0f, 1f),
+                shapes,
+                1
+            ),
+            1e-5f
+        );
+    }
+
+    [Fact]
+    public void Deflect_TargetInsideASphere_LandsOnItsInflatedSurfaceAtTheSameReach()
+    {
+        var shoulder = new Vector3(0.3f, 0f, 0f);
+        var target = new Vector3(0.05f, -0.02f, 0.01f);
+        var result = BodyClearance.Deflect(
+            shoulder,
+            target,
+            0.6f,
+            Sphere(0.1f, false),
+            1,
+            Margin,
+            Vector3.UnitX,
+            out float moved
+        );
+        TestUtil.Near(0.1f + Margin, result.Length(), 1e-4f);
+        TestUtil.Near(
+            Vector3.Distance(shoulder, target),
+            Vector3.Distance(shoulder, result),
+            1e-4f
+        );
+        TestUtil.Near(Vector3.Distance(target, result), moved, 1e-6f);
+        Assert.True(moved > 0.01f);
+    }
+
+    [Fact]
+    public void Deflect_TargetOutside_IsUntouched()
+    {
+        var target = new Vector3(0f, 0.3f, 0f);
+        var result = BodyClearance.Deflect(
+            new Vector3(0.3f, 0f, 0f),
+            target,
+            0.6f,
+            Sphere(0.1f, true),
+            1,
+            Margin,
+            Vector3.UnitX,
+            out float moved
+        );
+        Assert.Equal(target, result);
+        Assert.Equal(0f, moved);
+    }
+
+    [Fact]
+    public void Deflect_StraightArmThroughAClearsLineSphere_EndsOnTheTangent()
+    {
+        var shoulder = new Vector3(0.5f, 0f, 0f);
+        float d = 0.78f;
+        var target = shoulder + d * Vector3.Normalize(new Vector3(-1f, 0.1f, 0f));
+        var result = BodyClearance.Deflect(
+            shoulder,
+            target,
+            0.8f,
+            Sphere(0.1f, true),
+            1,
+            Margin,
+            Vector3.UnitX,
+            out _
+        );
+        TestUtil.Near(d, Vector3.Distance(shoulder, result), 1e-4f);
+        // The line from the shoulder now just touches the inflated sphere.
+        var line = Vector3.Normalize(result - shoulder);
+        var toCentre = -shoulder;
+        float off = (toCentre - line * Vector3.Dot(toCentre, line)).Length();
+        TestUtil.Near(0.1f + Margin, off, 1e-4f);
+    }
+
+    [Fact]
+    public void Deflect_BentArmPastAClearsLineSphere_IsUntouched()
+    {
+        var shoulder = new Vector3(0.5f, 0f, 0f);
+        var target = shoulder + 0.78f * Vector3.Normalize(new Vector3(-1f, 0.1f, 0f));
+        var result = BodyClearance.Deflect(
+            shoulder,
+            target,
+            1f,
+            Sphere(0.1f, true),
+            1,
+            Margin,
+            Vector3.UnitX,
+            out float moved
+        );
+        Assert.Equal(target, result);
+        Assert.Equal(0f, moved);
+    }
+
+    [Fact]
+    public void Deflect_ShoulderInsideTheShape_PushesTheTargetStraightOut()
+    {
+        // Turning about a shoulder inside the shape cannot clear it, so the target goes out from the axis instead.
+        var target = new Vector3(-0.05f, 0.02f, 0f);
+        var result = BodyClearance.Deflect(
+            new Vector3(0.05f, 0f, 0f),
+            target,
+            0.6f,
+            Sphere(0.1f, true),
+            1,
+            Margin,
+            Vector3.UnitX,
+            out float moved
+        );
+        TestUtil.Near(Vector3.Normalize(target) * (0.1f + Margin), result, 1e-4f);
+        TestUtil.Near(Vector3.Distance(target, result), moved, 1e-6f);
+    }
+
+    /// <summary>The replay's scout torso, and a shoulder outside it but inside its margin
+    /// (<see cref="Scout"/>).</summary>
+    static readonly BodyShape[] Torso = [Scout.Shapes[0]];
+
+    static float Depth(Vector3 p, BodyShape s) =>
+        BodyClearance.CapsuleDepth(p, p, s.A, s.B, s.Radius);
+
+    static Vector3 ScoutDeflect(Vector3 shoulder, Vector3 target) =>
+        BodyClearance.Deflect(
+            shoulder,
+            target,
+            Scout.Arm,
+            Torso,
+            1,
+            ArmSwivel.ClearMargin,
+            Vector3.UnitX,
+            out _
+        );
+
+    [Theory]
+    [InlineData(0.20f, -0.47f, -0.20f)]
+    [InlineData(0.12f, -0.52f, -0.20f)]
+    [InlineData(0.175f, -0.60f, -0.20f)]
+    public void Deflect_SweptDownThroughTheChest_StaysOutAndMovesSmoothly(float x, float y, float z)
+    {
+        // The scout's shoulder (outside the torso, inside its margin), one inside the torso as the real rig's may be,
+        // and one on the fade between turning and pushing out. The target runs down the front of the sternum, 12 cm ahead of the axis, in 0.5 mm steps.
+        var shoulder = new Vector3(x, y, z);
+        var last = ScoutDeflect(shoulder, new Vector3(0f, -0.40f, -0.08f));
+        float worst = 0f;
+        float deepest = float.MinValue;
+        for (int i = 1; i <= 700; i++)
+        {
+            var next = ScoutDeflect(shoulder, new Vector3(0f, -0.40f - 0.0005f * i, -0.08f));
+            worst = MathF.Max(worst, Vector3.Distance(last, next));
+            deepest = MathF.Max(deepest, Depth(next, Torso[0]));
+            last = next;
+        }
+        Assert.True(worst <= 0.01f, $"worst step {worst} m");
+        Assert.True(deepest <= 0f, $"target left {deepest} m inside the torso");
+    }
+
+    [Fact]
+    public void Deflect_TargetInFrontOfTheSternum_LeavesTheTorso()
+    {
+        var shoulder = Scout.Shoulder(false);
+        foreach (
+            var target in new[]
+            {
+                new Vector3(0f, -0.52f, -0.08f),
+                new Vector3(-0.07f, -0.65f, -0.21f),
+            }
+        )
+        {
+            var result = ScoutDeflect(shoulder, target);
+            Assert.True(
+                Depth(result, Torso[0]) <= 0f,
+                $"{target} -> {result}, {Depth(result, Torso[0])} m deep"
+            );
+        }
+    }
+
+    [Fact]
+    public void Deflect_AnyTargetInsideTheTorso_EndsOutsideIt()
+    {
+        var rng = new Random(199);
+        var torso = Torso[0];
+        foreach (
+            var shoulder in new[]
+            {
+                Scout.Shoulder(false),
+                Scout.Shoulder(true),
+                new Vector3(0.12f, -0.52f, -0.2f),
+                new Vector3(0.175f, -0.6f, -0.2f),
+            }
+        )
+        {
+            int tried = 0;
+            while (tried < 2000)
+            {
+                var p = new Vector3(
+                    (float)(rng.NextDouble() * 0.4 - 0.2),
+                    (float)(rng.NextDouble() * 0.85 - 1.1),
+                    (float)(rng.NextDouble() * 0.4 - 0.4)
+                );
+                if (Depth(p, torso) <= 0f)
+                    continue;
+                tried++;
+                var result = ScoutDeflect(shoulder, p);
+                Assert.True(
+                    Depth(result, torso) <= 1e-4f,
+                    $"shoulder {shoulder}: {p} -> {result}, {Depth(result, torso)} m deep"
+                );
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0.175f)]
+    [InlineData(0.185f)]
+    [InlineData(0.215f)]
+    [InlineData(0.25f)]
+    public void Deflect_OneMillimetreApart_StaysWithinACentimetre(float x)
+    {
+        // Random targets about the torso and head, each against a neighbour 1 mm off; the shoulder-axis plane
+        // (|z + 0.2| < 3 cm), where the side flips by design, is left out.
+        var shoulder = new Vector3(x, -0.6f, -0.2f);
+        var shapes = Scout.Shapes;
+        var rng = new Random(1);
+        float worst = 0f;
+        string at = "";
+        for (int n = 0; n < 20000; n++)
+        {
+            var p = new Vector3(
+                (float)(rng.NextDouble() * 0.5 - 0.25),
+                (float)(rng.NextDouble() * 0.9 - 1.1),
+                (float)(rng.NextDouble() * 0.5 - 0.45)
+            );
+            var step =
+                0.001f
+                * Vector3.Normalize(
+                    new Vector3(
+                        (float)(rng.NextDouble() - 0.5),
+                        (float)(rng.NextDouble() - 0.5),
+                        (float)(rng.NextDouble() - 0.5)
+                    )
+                );
+            var p2 = p + step;
+            if (MathF.Abs(p.Z + 0.2f) < 0.03f || MathF.Abs(p2.Z + 0.2f) < 0.03f)
+                continue;
+            float jump = Vector3.Distance(Deflect(p), Deflect(p2));
+            if (jump > worst)
+            {
+                worst = jump;
+                at = $"{p} -> {p2}";
+            }
+        }
+        Assert.True(worst <= 0.01f, $"shoulder {shoulder}: worst step {worst} m at {at}");
+
+        Vector3 Deflect(Vector3 target) =>
+            BodyClearance.Deflect(
+                shoulder,
+                target,
+                Scout.Arm,
+                shapes,
+                shapes.Length,
+                ArmSwivel.ClearMargin,
+                Vector3.UnitX,
+                out _
+            );
+    }
+
+    [Fact]
+    public void Deflect_ShoulderAcrossTheFadeBandEdge_DoesNotSnap()
+    {
+        // The shoulder walks out of the band where the turn fades in (sDist = Radius + InsideBlend) in 0.1 mm steps;
+        // a fixed target the one-sphere turn leaves inside the grown torso must not jump at the band's edge.
+        var target = new Vector3(-0.0578f, -0.5206f, -0.23f);
+        var shapes = Scout.Shapes;
+        Vector3? last = null;
+        float worst = 0f;
+        string at = "";
+        for (float x = 0.165f; x <= 0.195f; x += 0.0001f)
+        {
+            var result = BodyClearance.Deflect(
+                new Vector3(x, -0.6f, -0.2f),
+                target,
+                Scout.Arm,
+                shapes,
+                shapes.Length,
+                ArmSwivel.ClearMargin,
+                Vector3.UnitX,
+                out _
+            );
+            if (last is { } prev && Vector3.Distance(prev, result) > worst)
+            {
+                worst = Vector3.Distance(prev, result);
+                at = $"x {x}: {prev} -> {result}";
+            }
+            last = result;
+        }
+        // The fade itself moves this target about 2 mm per step across the 1 cm band; the old snap added 8 mm.
+        Assert.True(worst <= 0.003f, $"worst step {worst} m at {at}");
+    }
+
+    [Fact]
+    public void Deflect_SweptAcrossASphere_MovesSmoothly()
+    {
+        var shoulder = new Vector3(0.4f, 0f, 0f);
+        var shapes = Sphere(0.1f, false);
+        // Off the shoulder-centre line by 2 cm in z, so the side the target is pushed to is always defined.
+        var last = BodyClearance.Deflect(
+            shoulder,
+            new Vector3(0f, -0.15f, 0.02f),
+            0.6f,
+            shapes,
+            1,
+            Margin,
+            Vector3.UnitX,
+            out _
+        );
+        float worst = 0f;
+        for (int i = 1; i <= 300; i++)
+        {
+            var next = BodyClearance.Deflect(
+                shoulder,
+                new Vector3(0f, -0.15f + 0.001f * i, 0.02f),
+                0.6f,
+                shapes,
+                1,
+                Margin,
+                Vector3.UnitX,
+                out _
+            );
+            worst = MathF.Max(worst, Vector3.Distance(last, next));
+            last = next;
+        }
+        // A 1 mm step of the target; the push swings round the 2 cm offset at most about 6 mm.
+        Assert.True(worst < 0.01f, $"worst step {worst} m");
+    }
+
+    [Fact]
+    public void CapsuleDepth_SegmentThroughTheCapsule_IsTheRadiusAtTheAxis()
+    {
+        var c0 = new Vector3(0f, 0f, 0f);
+        var c1 = new Vector3(0f, 1f, 0f);
+        // Crosses the axis: as deep as the radius.
+        TestUtil.Near(
+            0.2f,
+            BodyClearance.CapsuleDepth(
+                new Vector3(-1f, 0.5f, 0f),
+                new Vector3(1f, 0.5f, 0f),
+                c0,
+                c1,
+                0.2f
+            ),
+            1e-4f
+        );
+        // Passes 0.15 m beside it: 0.05 m inside.
+        TestUtil.Near(
+            0.05f,
+            BodyClearance.CapsuleDepth(
+                new Vector3(-1f, 0.5f, 0.15f),
+                new Vector3(1f, 0.5f, 0.15f),
+                c0,
+                c1,
+                0.2f
+            ),
+            1e-4f
+        );
+        // Clear of it: negative, the gap.
+        TestUtil.Near(
+            -0.3f,
+            BodyClearance.CapsuleDepth(
+                new Vector3(-1f, 1.5f, 0f),
+                new Vector3(1f, 1.5f, 0f),
+                c0,
+                c1,
+                0.2f
+            ),
+            1e-4f
+        );
+    }
+
+    [Fact]
+    public void CapsuleDepth_ASphereAndParallelSegments()
+    {
+        var c = new Vector3(0f, 1f, 0f);
+        // A zero-length capsule is a sphere; the segment ends 0.1 m from its centre.
+        TestUtil.Near(
+            0.1f,
+            BodyClearance.CapsuleDepth(
+                new Vector3(0f, 1f, 1f),
+                new Vector3(0f, 1f, 0.1f),
+                c,
+                c,
+                0.2f
+            ),
+            1e-4f
+        );
+        // Parallel to the axis, 0.3 m away.
+        TestUtil.Near(
+            -0.1f,
+            BodyClearance.CapsuleDepth(
+                new Vector3(0.3f, 0f, 0f),
+                new Vector3(0.3f, 2f, 0f),
+                Vector3.Zero,
+                c,
+                0.2f
+            ),
+            1e-4f
+        );
+    }
+}

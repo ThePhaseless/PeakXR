@@ -74,9 +74,15 @@ public partial class AvatarPoseDriver
     private bool hintOnL;
     private bool hintOnR;
 
-    /// <summary>Last tick's elbow bend direction per arm (<see cref="ArmMath.StableHint"/>), zero when the hint is off.</summary>
-    private System.Numerics.Vector3 bendL;
-    private System.Numerics.Vector3 bendR;
+    /// <summary>The elbow swivel each arm follows (<see cref="ArmSwivel"/>), in <see cref="bodyFrame"/>'s local
+    /// axes so a snap turn does not swing the elbow; zero when the hint is off.</summary>
+    private System.Numerics.Vector3 swivelL;
+    private System.Numerics.Vector3 swivelR;
+
+    /// <summary>The rig capsules the arms keep out of (<see cref="BodyShapes"/>), and this tick's shapes.</summary>
+    private BodyShapes bodyShapes;
+    private readonly BodyShape[] shapeBuf = new BodyShape[16];
+    private int shapeCount;
     private HandRig leftRig;
     private HandRig rightRig;
     private readonly ItemHoldInfo hold = new();
@@ -187,6 +193,7 @@ public partial class AvatarPoseDriver
         if (c.IsLocal)
             ArmsPastHead(parts);
         bodyFrame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
+        bodyShapes = new BodyShapes(c);
         if (c.refs.ikLeft != null)
             hintWeightL = c.refs.ikLeft.data.hintWeight;
         if (c.refs.ikRight != null)
@@ -497,8 +504,8 @@ public partial class AvatarPoseDriver
             )
         )
         {
-            SetHint(true, false, default, 0f);
-            SetHint(false, false, default, 0f);
+            SetHint(true, false, default, Quaternion.identity, 0f);
+            SetHint(false, false, default, Quaternion.identity, 0f);
         }
     }
 
@@ -563,6 +570,11 @@ public partial class AvatarPoseDriver
         {
             var offset = AnimatedOffset();
             var pose = Pose;
+            // After the lean: the shapes stand where the shoulders the arms reach from are.
+            shapeCount = bodyShapes.Collect(
+                shapeBuf,
+                haveEyeInHead && head != null ? head.transform.TransformPoint(eyeInHead) : null
+            );
             if (pose.HasLeftHand)
             {
                 leftRig.BoneFromController(
@@ -575,7 +587,13 @@ public partial class AvatarPoseDriver
                 p = HeldBackReach(true, p);
                 BlendTarget(refs.IKHandTargetLeft, Reach(true, refs.ikLeft, p + offset), r, w);
             }
-            SetHint(true, pose.HasLeftHand, refs.IKHandTargetLeft.position, w);
+            SetHint(
+                true,
+                pose.HasLeftHand,
+                refs.IKHandTargetLeft.position,
+                pose.LeftHandRotation,
+                w
+            );
             if (pose.HasRightHand)
             {
                 rightRig.BoneFromController(
@@ -588,7 +606,13 @@ public partial class AvatarPoseDriver
                 p = HeldBackReach(false, p);
                 BlendTarget(refs.IKHandTargetRight, Reach(false, refs.ikRight, p + offset), r, w);
             }
-            SetHint(false, pose.HasRightHand, refs.IKHandTargetRight.position, w);
+            SetHint(
+                false,
+                pose.HasRightHand,
+                refs.IKHandTargetRight.position,
+                pose.RightHandRotation,
+                w
+            );
             // The IK solved this tick's arms on the unleaned shoulders; reach again from where the lean put them.
             if (leaned && pose.HasLeftHand)
                 ReachAfterLean(refs.ikLeft, refs.IKHandTargetLeft, tipL, w);
@@ -899,36 +923,65 @@ public partial class AvatarPoseDriver
         );
 
     /// <summary>
-    /// Turns one arm's elbow hint on (pointed down, out and back from the shoulder toward
-    /// <paramref name="hand"/>, all in animated space) or back to the prefab weight. The scout's
-    /// <c>IK_Arm_Left/Right</c> constraints carry an <c>Elbow</c> hint at weight 0, so without this the solver keeps the
-    /// idle animation's bend plane (<c>AnimationRuntimeUtils.SolveTwoBoneIK</c>) and raised hands get sideways elbows.
+    /// Turns one arm's elbow hint on toward <paramref name="hand"/> (animated space) or back to the prefab weight. The
+    /// scout's <c>IK_Arm_Left/Right</c> constraints carry an <c>Elbow</c> hint at weight 0, so without this the solver
+    /// keeps the idle animation's bend plane (<c>AnimationRuntimeUtils.SolveTwoBoneIK</c>) and raised hands get
+    /// sideways elbows. The elbow follows <see cref="ArmSwivel"/>'s choice, rate-limited: the body's preference
+    /// (down, out and back), the wrist's strain against the controller's fingers (<paramref name="grip"/>, the
+    /// controller's rotation, the same in animated and physics space), clearance of <see cref="bodyShapes"/> and a
+    /// hold on the last swivel, not a pole fixed in the body (#199).
     /// </summary>
-    private void SetHint(bool left, bool on, Vector3 hand, float w)
+    private void SetHint(bool left, bool on, Vector3 hand, Quaternion grip, float w)
     {
         var ik = left ? Owner.refs.ikLeft : Owner.refs.ikRight;
         var shoulder = left ? shoulderL : shoulderR;
-        if (ik == null || shoulder == null || ik.data.hint == null)
+        if (
+            ik == null
+            || shoulder == null
+            || ik.data.hint == null
+            || ik.data.root == null
+            || ik.data.mid == null
+            || ik.data.tip == null
+        )
             return;
         ref var data = ref ik.data;
-        ref var bend = ref left ? ref bendL : ref bendR;
+        ref var swivel = ref left ? ref swivelL : ref swivelR;
         if (on)
         {
             var s = shoulder.transform.position.N();
-            var hint = ArmMath.ElbowHint(
+            var h = hand.N();
+            var mid = data.mid.position;
+            float upper = Vector3.Distance(data.root.position, mid);
+            float fore = Vector3.Distance(mid, data.tip.position);
+            var current = bodyFrame.TransformDirection(swivel.U()).N();
+            var target = ArmSwivel.Target(
                 s,
-                hand.N(),
+                h,
+                upper,
+                fore,
+                (grip * GripFrame.Fingers.U()).N(),
                 bodyFrame.right.N(),
                 bodyFrame.up.N(),
                 bodyFrame.forward.N(),
-                left
+                left,
+                shapeBuf,
+                shapeCount,
+                current,
+                out _
             );
-            data.hint.position = ArmMath.StableHint(s, hand.N(), hint, ref bend).U();
+            ArmSwivel.Step(
+                ref current,
+                target,
+                h - s,
+                ArmSwivel.MaxSwivelRate * Time.fixedDeltaTime
+            );
+            data.hint.position = ((s + h) * 0.5f + current * ArmMath.HintDistance).U();
+            swivel = bodyFrame.InverseTransformDirection(current.U()).N();
             data.hintWeight = Mathf.Lerp(left ? hintWeightL : hintWeightR, 1f, w);
         }
         else
         {
-            bend = default;
+            swivel = default;
             if (left ? hintOnL : hintOnR)
                 data.hintWeight = left ? hintWeightL : hintWeightR;
         }
@@ -936,6 +989,22 @@ public partial class AvatarPoseDriver
             hintOnL = on;
         else
             hintOnR = on;
+    }
+
+    /// <summary>How far this tick moved the <paramref name="left"/> empty hand's target out of the body (m, weighted
+    /// by the reach map), 0 for a held hand or a tick that skipped <see cref="Reach"/>.</summary>
+    internal float Deflection(bool left) => left ? deflectL : deflectR;
+
+    /// <summary>The world direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the
+    /// driver's swivel); false while the hint is off or not yet set.</summary>
+    internal bool SwivelDirection(bool left, out Vector3 dir)
+    {
+        var swivel = left ? swivelL : swivelR;
+        dir = default;
+        if (bodyFrame == null || swivel.LengthSquared() < 1e-8f)
+            return false;
+        dir = bodyFrame.TransformDirection(swivel.U());
+        return true;
     }
 
     /// <summary>The wrist bone pose a tracked hand asks for, in physics (world) space; false when the hand is not
@@ -998,6 +1067,8 @@ public partial class AvatarPoseDriver
         // A welded item the world holds back holds its hand off a controller within reach: ghost that too (#17).
         if (left == heldBlockedLeft && Time.fixedTime - heldBlockedAt <= HeldBlockedFresh)
             gap = Mathf.Max(gap, heldBlockedLag);
+        // A hand moved out of the body shows its ghost.
+        gap = Mathf.Max(gap, left ? deflectL : deflectR);
         return true;
     }
 
@@ -1032,6 +1103,8 @@ public partial class AvatarPoseDriver
     private bool haveReachR;
     private Vector3 reachShiftL;
     private Vector3 reachShiftR;
+    private float deflectL;
+    private float deflectR;
 
     /// <summary>Drops this tick's reach shifts, so <see cref="HandTarget"/> never adds one from a tick that skipped
     /// <see cref="Reach"/>.</summary>
@@ -1039,6 +1112,7 @@ public partial class AvatarPoseDriver
     {
         haveReachL = haveReachR = false;
         reachShiftL = reachShiftR = Vector3.zero;
+        deflectL = deflectR = 0f;
     }
 
     /// <summary>Fades out the map of a hand <see cref="Reach"/> did not run for this tick.</summary>
@@ -1110,6 +1184,25 @@ public partial class AvatarPoseDriver
                         .U(),
                     weight
                 );
+            // An empty hand turns out of the torso and past the head about the shoulder, at the same distance; out of a
+            // shape the shoulder itself sits in, straight out from its axis.
+            if (!holding && weight > 0f && shapeCount > 0)
+            {
+                var deflected = BodyClearance
+                    .Deflect(
+                        shoulder.N(),
+                        result.N(),
+                        arm,
+                        shapeBuf,
+                        shapeCount,
+                        ArmSwivel.ClearMargin,
+                        (bodyFrame.right * (left ? -1f : 1f)).N(),
+                        out _
+                    )
+                    .U();
+                (left ? ref deflectL : ref deflectR) = Vector3.Distance(deflected, result) * weight;
+                result = Vector3.Lerp(result, deflected, weight);
+            }
         }
         if (left)
         {

@@ -1,0 +1,502 @@
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace PeakXR.Core.Tests;
+
+/// <summary>
+/// The scout's right arm and body in its eye frame (x out to the right, y up, z forward), the left mirrored. The
+/// shoulder's height and setback are <see cref="ArmReach"/>'s (0.47 m under, 0.2 m behind the eye); its 0.2 m out,
+/// the head and the torso are assumed, sized from the pictures. The game's own shapes come from vr.500's arm-geom
+/// line.
+/// </summary>
+internal static class Scout
+{
+    public const float Upper = 0.30f;
+    public const float Fore = 0.305f;
+    public const float Arm = Upper + Fore;
+
+    /// <summary>The learned player reach the replay maps with, metres.</summary>
+    public const float PlayerReach = 0.9f;
+
+    public static Vector3 Shoulder(bool left) => new(left ? -0.20f : 0.20f, -0.47f, -0.20f);
+
+    /// <summary>The torso capsule, then the head sphere (the only shape a straight arm's line must clear).</summary>
+    public static readonly BodyShape[] Shapes =
+    [
+        new(new Vector3(0f, -0.95f, -0.20f), new Vector3(0f, -0.50f, -0.20f), 0.17f, false),
+        new(new Vector3(0f, -0.05f, -0.20f), new Vector3(0f, -0.05f, -0.20f), 0.20f, true),
+    ];
+
+    public static Vector3 Mirror(Vector3 v, bool left) => left ? new Vector3(-v.X, v.Y, v.Z) : v;
+}
+
+/// <summary>
+/// The arm sweep of vr.500/vr.501 (<see cref="ArmPoseCatalog"/>) replayed on the <see cref="Scout"/> model: each
+/// hand's target (the reach map, then <see cref="BodyClearance.Deflect"/> for an empty hand), the elbow from
+/// <see cref="ArmSwivel.Target"/> and <see cref="ArmSwivel.Step"/> at 50 Hz, as <c>AvatarPoseDriver.SetHint</c>
+/// does. The empty run must keep both bones out of the body and the wrist within 95 degrees; the held run (no
+/// deflection: a held item is welded to the hand at its controller) asserts the wrist and the continuity and records
+/// how deep the arm goes into the body.
+/// <para><c>feet</c> is left out: its 0.55 m stoop crouches the body, which a static body model cannot show. It is
+/// judged in game only.</para>
+/// <para>Held run (<see cref="Held_RecordsTheClearanceWithoutDeflection"/>), recorded with these constants: on this
+/// model every held pose (forward, sides, hips, overhead, face, cross-chest, front, roll+90, roll-90) clears the body
+/// without help, both arms, the IK arm and the drawn arm stretched to its controller alike. The tightest are
+/// cross-chest against the torso (-0.007 m) and overhead against the head (-0.042 m, drawn -0.045 m); the game's own
+/// shapes (vr.501's in-head) decide the follow-up.</para>
+/// <para>Empty run, behind-head: the scripted hand ends 0.53 m over the shoulder (the scout's shoulder sits 0.47 m
+/// under the eye) with its fingers pointing down and back, so the forearm, which tilts at most about 28 degrees off
+/// the shoulder-hand line, cannot come within 96 degrees of the fingers by any swivel (the elbow choice reaches 100).
+/// So its wrist is judged against that floor plus <see cref="ArmPoseJudge.WristFloorSlack"/> (#199).</para>
+/// </summary>
+public class ArmPoseReplayTests(ITestOutputHelper output)
+{
+    const int Hz = 50;
+    const float Dt = 1f / Hz;
+    const int SweepTicks = (int)(1.5f * Hz);
+    const int SettleTicks = Hz;
+
+    /// <summary>Ticks between two rendered frames at the virtual headset's 13 fps.</summary>
+    const int FrameTicks = 4;
+
+    const float MaxPathSplit = 20f;
+    const float MaxFrontOff = 10f;
+
+    static readonly Vector3 Right = Vector3.UnitX;
+    static readonly Vector3 Up = Vector3.UnitY;
+    static readonly Vector3 Forward = Vector3.UnitZ;
+
+    /// <summary>A pose's grip for one hand as the self-test scripts it (<c>SelfTestRunner.PoseGrip</c>): mirrored
+    /// on the left, the roll turning the other way.</summary>
+    static void Grip(ArmPoseSpec pose, bool left, out Vector3 position, out Quaternion rotation)
+    {
+        float side = left ? -1f : 1f;
+        Vector3 World(Vector3 v) => new(side * v.X, v.Y, v.Z);
+        position = World(pose.At);
+        rotation = UnityQuat.Mul(
+            UnityQuat.Mul(
+                UnityQuat.LookRotation(World(pose.Fingers), World(pose.Thumb)),
+                Quaternion.Inverse(GripFrame.FromHand)
+            ),
+            Quaternion.CreateFromAxisAngle(GripFrame.Fingers, side * pose.Roll * UnityQuat.Deg2Rad)
+        );
+    }
+
+    /// <summary>One arm of the driver, ticked at 50 Hz.</summary>
+    sealed class ArmSim(bool left, bool held)
+    {
+        public readonly bool Left = left;
+        public Vector3 Controller;
+        public Quaternion Rotation = Quaternion.Identity;
+        public Vector3 Swivel;
+        public Vector3 Hand;
+        public Vector3 Elbow;
+        public Vector3 Fingers;
+        public float Moved;
+        public float SideGap;
+
+        public Vector3 Shoulder => Scout.Shoulder(Left);
+
+        public void Tick()
+        {
+            var s = Shoulder;
+            var hand = Controller;
+            Moved = 0f;
+            if (!held)
+                hand = BodyClearance.Deflect(
+                    s,
+                    ArmReach.Target(s, Controller, Scout.Arm, Scout.PlayerReach),
+                    Scout.Arm,
+                    Scout.Shapes,
+                    Scout.Shapes.Length,
+                    ArmSwivel.ClearMargin,
+                    Left ? -Right : Right,
+                    out Moved
+                );
+            Fingers = Vector3.Transform(GripFrame.Fingers, Rotation);
+            var target = ArmSwivel.Target(
+                s,
+                hand,
+                Scout.Upper,
+                Scout.Fore,
+                Fingers,
+                Right,
+                Up,
+                Forward,
+                Left,
+                Scout.Shapes,
+                Scout.Shapes.Length,
+                Swivel,
+                out SideGap
+            );
+            ArmSwivel.Step(ref Swivel, target, hand - s, ArmSwivel.MaxSwivelRate * Dt);
+            // The IK hand: a held controller past the arm's reach leaves it at full stretch on that line.
+            var off = hand - s;
+            float d = off.Length();
+            Hand = d > Scout.Arm - 1e-4f ? s + off * ((Scout.Arm - 1e-4f) / d) : hand;
+            Elbow = ArmSwivel.ElbowAt(s, Hand, Scout.Upper, Scout.Fore, Swivel, out _);
+        }
+    }
+
+    /// <summary>What one arm looked like once settled on a pose.</summary>
+    readonly record struct Settled(
+        Vector3 Shoulder,
+        Vector3 Elbow,
+        Vector3 Hand,
+        Vector3 Controller,
+        Vector3 Fingers,
+        Vector3 Swivel,
+        float Moved,
+        float SideGap
+    )
+    {
+        public Vector3 UpperFrom => Shoulder + 0.3f * (Elbow - Shoulder);
+
+        public float WristSwing => Deg(Hand - Elbow, Fingers);
+
+        /// <summary>The least <see cref="WristSwing"/> any swivel could give this hand: over it, no elbow choice
+        /// can keep the wrist in range.</summary>
+        public float LeastWristSwing =>
+            ArmPoseJudge.LeastWristSwing(Shoulder, Hand, Scout.Upper, Scout.Fore, Fingers);
+
+        /// <summary>The deepest of the forearm and the outer upper arm in <paramref name="shape"/> (all when -1).</summary>
+        public float Depth(int shape) => Depth(shape, 1f);
+
+        /// <summary><see cref="Depth(int)"/> on the arm stretched about the shoulder by <paramref name="k"/>.</summary>
+        public float Depth(int shape, float k)
+        {
+            var e = Shoulder + k * (Elbow - Shoulder);
+            var h = Shoulder + k * (Hand - Shoulder);
+            var u = Shoulder + 0.3f * (e - Shoulder);
+            float worst = float.MinValue;
+            for (int i = 0; i < Scout.Shapes.Length; i++)
+            {
+                if (shape >= 0 && i != shape)
+                    continue;
+                var c = Scout.Shapes[i];
+                worst = MathF.Max(
+                    worst,
+                    MathF.Max(
+                        BodyClearance.CapsuleDepth(e, h, c.A, c.B, c.Radius),
+                        BodyClearance.CapsuleDepth(u, e, c.A, c.B, c.Radius)
+                    )
+                );
+            }
+            return worst;
+        }
+
+        /// <summary>The drawn arm's stretch toward its controller (<see cref="ArmReach.DrawnStretch"/>).</summary>
+        public float Stretch =>
+            ArmReach.DrawnStretch(
+                Vector3.Distance(Shoulder, Hand),
+                Vector3.Distance(Shoulder, Controller),
+                Scout.Arm,
+                1f
+            );
+    }
+
+    /// <summary>A whole route's result: the settled arm per pose and the worst continuity numbers.</summary>
+    sealed class Run
+    {
+        public readonly Dictionary<string, Settled> Poses = new(StringComparer.Ordinal);
+        public float WorstTickExcess = float.MinValue;
+        public string WorstTickAt = "";
+        public float WorstFlip = float.MinValue;
+        public string WorstFlipAt = "";
+    }
+
+    /// <summary>The route one hand takes through the catalog, as the self-test moves it: a pose across the body
+    /// takes the right hand first, then the left, the other hand at its side meanwhile (null name: not recorded).</summary>
+    static List<(string Name, ArmPoseSpec Pose)> Route(bool left, bool held)
+    {
+        var route = new List<(string, ArmPoseSpec)>();
+        foreach (var pose in ArmPoseCatalog.All)
+        {
+            // The stoop crouches the body, which a static body model cannot show: judged in game only.
+            if (pose.Name == "feet" || (held && !pose.Held))
+                continue;
+            if (!held && pose.Alone)
+            {
+                if (left)
+                    route.Add((null, ArmPoseCatalog.Sides));
+                route.Add((pose.Name, pose));
+                if (!left)
+                    route.Add((null, ArmPoseCatalog.Sides));
+            }
+            else
+                route.Add((pose.Name, pose));
+        }
+        return route;
+    }
+
+    static readonly Dictionary<(bool, bool), Run> Runs = new();
+
+    static Run RunOf(bool left, bool held)
+    {
+        lock (Runs)
+        {
+            if (!Runs.TryGetValue((left, held), out var run))
+                Runs[(left, held)] = run = Replay(
+                    left,
+                    held,
+                    ArmPoseCatalog.Sides,
+                    Route(left, held)
+                );
+            return run;
+        }
+    }
+
+    /// <summary>Settles on <paramref name="start"/>, then sweeps through <paramref name="route"/> (1.5 s smoothstep,
+    /// 1 s settle each), checking every tick and every 13 fps frame.</summary>
+    static Run Replay(
+        bool left,
+        bool held,
+        ArmPoseSpec start,
+        List<(string Name, ArmPoseSpec Pose)> route
+    )
+    {
+        var run = new Run();
+        var arm = new ArmSim(left, held);
+        Grip(start, left, out arm.Controller, out arm.Rotation);
+        for (int i = 0; i < SettleTicks; i++)
+            arm.Tick();
+        Vector3 lastSwivel = arm.Swivel,
+            lastArm = arm.Hand - arm.Shoulder,
+            frameElbow = arm.Elbow,
+            frameHand = arm.Hand;
+        int tick = 0;
+        foreach (var (name, pose) in route)
+        {
+            var fromP = arm.Controller;
+            var fromR = arm.Rotation;
+            Grip(pose, left, out var toP, out var toR);
+            for (int i = 1; i <= SweepTicks + SettleTicks; i++)
+            {
+                float t = MathF.Min(1f, (float)i / SweepTicks);
+                t = t * t * (3f - 2f * t);
+                arm.Controller = Vector3.Lerp(fromP, toP, t);
+                arm.Rotation = Quaternion.Slerp(fromR, toR, t);
+                arm.Tick();
+                tick++;
+                var line = arm.Hand - arm.Shoulder;
+                float excess =
+                    Deg(lastSwivel, arm.Swivel)
+                    - (ArmSwivel.MaxSwivelRate * Dt * 180f / MathF.PI)
+                    - 2f * Deg(lastArm, line);
+                if (excess > run.WorstTickExcess)
+                {
+                    run.WorstTickExcess = excess;
+                    run.WorstTickAt = $"{name ?? "sides"} tick {i}";
+                }
+                lastSwivel = arm.Swivel;
+                lastArm = line;
+                if (tick % FrameTicks == 0)
+                {
+                    float flip = ArmPoseJudge.FlipExcess(
+                        arm.Shoulder,
+                        frameElbow,
+                        frameHand,
+                        arm.Shoulder,
+                        arm.Elbow,
+                        arm.Hand
+                    );
+                    if (flip > run.WorstFlip)
+                    {
+                        run.WorstFlip = flip;
+                        run.WorstFlipAt = $"{name ?? "sides"} tick {i}";
+                    }
+                    frameElbow = arm.Elbow;
+                    frameHand = arm.Hand;
+                }
+            }
+            if (name != null)
+                run.Poses[name] = new Settled(
+                    arm.Shoulder,
+                    arm.Elbow,
+                    arm.Hand,
+                    arm.Controller,
+                    arm.Fingers,
+                    arm.Swivel,
+                    arm.Moved,
+                    arm.SideGap
+                );
+        }
+        return run;
+    }
+
+    public static TheoryData<string> EmptyPoses()
+    {
+        var data = new TheoryData<string>();
+        foreach (var (name, _) in Route(false, false))
+            if (name != null)
+                data.Add(name);
+        return data;
+    }
+
+    public static TheoryData<string> HeldPoses()
+    {
+        var data = new TheoryData<string>();
+        foreach (var (name, _) in Route(false, true))
+            data.Add(name);
+        return data;
+    }
+
+    void Print(string run, string pose, bool left, Settled a)
+    {
+        var s = a.Shoulder;
+        float side = left ? -1f : 1f;
+        output.WriteLine(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"{run} {pose}.{(left ? "L" : "R")} elbow {a.Elbow - s:F3} hand {a.Hand - s:F3} dir {a.Swivel:F2} out {side * a.Swivel.X:F2} wrist {a.WristSwing:F0} torso {a.Depth(0):F3} head {a.Depth(1):F3} drawn x{a.Stretch:F2} torso {a.Depth(0, a.Stretch):F3} head {a.Depth(1, a.Stretch):F3} deflect {a.Moved:F3} sideGap {a.SideGap:F2}"
+            )
+        );
+    }
+
+    [Fact]
+    public void Grip_PointsTheFingersWhereThePoseSays()
+    {
+        foreach (var pose in ArmPoseCatalog.All)
+        foreach (bool left in new[] { false, true })
+        {
+            Grip(pose, left, out _, out var rotation);
+            TestUtil.Near(
+                Vector3.Normalize(Scout.Mirror(pose.Fingers, left)),
+                Vector3.Transform(GripFrame.Fingers, rotation),
+                1e-4f
+            );
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(EmptyPoses))]
+    public void Empty_SettledPose_ClearsTheBodyAndKeepsTheWrist(string pose)
+    {
+        foreach (bool left in new[] { false, true })
+        {
+            var a = RunOf(left, false).Poses[pose];
+            Print("empty", pose, left, a);
+            string arm = pose + (left ? ".L" : ".R");
+            Assert.True(a.Depth(-1) <= 0f, $"{arm}: arm {a.Depth(-1):0.000} m inside the body");
+            // Where the scout's geometry puts the floor over the limit (behind-head), the elbow choice must come
+            // within WristFloorSlack of the best any swivel can give instead.
+            float wristLimit = ArmPoseJudge.WristLimit(a.LeastWristSwing);
+            Assert.True(
+                a.WristSwing <= wristLimit,
+                $"{arm}: wrist bent {a.WristSwing:0} deg, limit {wristLimit:0.0} (no swivel gives under {a.LeastWristSwing:0.0})"
+            );
+            var s = a.Shoulder;
+            float side = left ? -1f : 1f;
+            switch (pose)
+            {
+                case "behind-back":
+                    Assert.True(a.Elbow.Z < s.Z, $"{arm}: elbow {a.Elbow} ahead of the shoulder");
+                    Assert.True(side * (a.Elbow.X - s.X) > 0f, $"{arm}: elbow {a.Elbow} in");
+                    break;
+                case "overhead":
+                case "behind-head":
+                    Assert.True(side * a.Swivel.X >= 0.5f, $"{arm}: elbow not out, dir {a.Swivel}");
+                    break;
+                case "front":
+                case "forward":
+                    var hint = ArmMath.BendDirection(
+                        s,
+                        ArmMath.ElbowHint(s, a.Hand, Right, Up, Forward, left),
+                        a.Hand
+                    );
+                    Assert.True(
+                        Deg(a.Swivel, hint) <= MaxFrontOff,
+                        $"{arm}: {Deg(a.Swivel, hint):0.0} deg off the body pole"
+                    );
+                    break;
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(EmptyPoses))]
+    public void Empty_SettledPose_DoesNotDependOnTheWayIn(string pose)
+    {
+        ArmPoseSpec spec = default;
+        foreach (var p in ArmPoseCatalog.All)
+            if (p.Name == pose)
+                spec = p;
+        ArmPoseSpec front = default;
+        foreach (var p in ArmPoseCatalog.All)
+            if (p.Name == "front")
+                front = p;
+        foreach (bool left in new[] { false, true })
+        {
+            var swept = RunOf(left, false).Poses[pose].Swivel;
+            var fromFront = Replay(left, false, front, [(pose, spec)]).Poses[pose].Swivel;
+            float split = Deg(swept, fromFront);
+            output.WriteLine(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{pose}.{(left ? "L" : "R")} from its neighbour vs from front: {split:F1} deg"
+                )
+            );
+            Assert.True(split <= MaxPathSplit, $"{pose}: {split:0.0} deg apart by the way in");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Sweep_NeverFlipsTheElbow(bool left, bool held)
+    {
+        var run = RunOf(left, held);
+        output.WriteLine(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"worst tick excess {run.WorstTickExcess:F2} deg at {run.WorstTickAt}; worst 13 fps flip {run.WorstFlip:F1} at {run.WorstFlipAt}"
+            )
+        );
+        Assert.True(
+            run.WorstTickExcess <= 0.01f,
+            $"tick excess {run.WorstTickExcess} at {run.WorstTickAt}"
+        );
+        Assert.True(
+            run.WorstFlip <= ArmPoseJudge.MaxFlipDegrees,
+            $"flip {run.WorstFlip} at {run.WorstFlipAt}"
+        );
+    }
+
+    [Theory]
+    [MemberData(nameof(HeldPoses))]
+    public void Held_KeepsTheWrist(string pose)
+    {
+        foreach (bool left in new[] { false, true })
+        {
+            var a = RunOf(left, true).Poses[pose];
+            Assert.True(
+                a.WristSwing <= ArmPoseJudge.MaxWristSwingDegrees,
+                $"{pose}.{(left ? "L" : "R")}: wrist bent {a.WristSwing:0} deg"
+            );
+        }
+    }
+
+    /// <summary>Recorded, not asserted: held hands are not deflected (a #199 follow-up decides whether they should
+    /// be), so this is the list of held poses that clear the body without help.</summary>
+    [Theory]
+    [MemberData(nameof(HeldPoses))]
+    public void Held_RecordsTheClearanceWithoutDeflection(string pose)
+    {
+        foreach (bool left in new[] { false, true })
+        {
+            var a = RunOf(left, true).Poses[pose];
+            Print("held", pose, left, a);
+            Assert.InRange(a.Depth(-1), -1f, 1f);
+        }
+    }
+
+    static float Deg(Vector3 a, Vector3 b)
+    {
+        float n = a.Length() * b.Length();
+        return n < 1e-12f
+            ? 0f
+            : MathF.Acos(Math.Clamp(Vector3.Dot(a, b) / n, -1f, 1f)) * 180f / MathF.PI;
+    }
+}

@@ -45,7 +45,7 @@ public class ArmPoseJudgeTests
             out float pole
         );
         Assert.False(ArmPoseJudge.BendSideJudged(bend, pole));
-        // The hint nearly on the shoulder-hand line: StableHint holds history there, so the side means nothing.
+        // The expected direction nearly along the shoulder-hand line: the side means nothing there.
         ArmPoseJudge.BendSide(
             Shoulder,
             new Vector3(0f, -0.15f, 0.25f),
@@ -54,7 +54,7 @@ public class ArmPoseJudgeTests
             out bend,
             out pole
         );
-        Assert.True(pole < ArmMath.FreeSin);
+        Assert.True(pole < ArmPoseJudge.MinPoleSin);
         Assert.False(ArmPoseJudge.BendSideJudged(bend, pole));
     }
 
@@ -181,79 +181,6 @@ public class ArmPoseJudgeTests
     }
 
     [Fact]
-    public void CapsuleDepth_SegmentThroughTheCapsule_IsTheRadiusAtTheAxis()
-    {
-        var c0 = new Vector3(0f, 0f, 0f);
-        var c1 = new Vector3(0f, 1f, 0f);
-        // Crosses the axis: as deep as the radius.
-        TestUtil.Near(
-            0.2f,
-            ArmPoseJudge.CapsuleDepth(
-                new Vector3(-1f, 0.5f, 0f),
-                new Vector3(1f, 0.5f, 0f),
-                c0,
-                c1,
-                0.2f
-            ),
-            1e-4f
-        );
-        // Passes 0.15 m beside it: 0.05 m inside.
-        TestUtil.Near(
-            0.05f,
-            ArmPoseJudge.CapsuleDepth(
-                new Vector3(-1f, 0.5f, 0.15f),
-                new Vector3(1f, 0.5f, 0.15f),
-                c0,
-                c1,
-                0.2f
-            ),
-            1e-4f
-        );
-        // Clear of it: negative, the gap.
-        TestUtil.Near(
-            -0.3f,
-            ArmPoseJudge.CapsuleDepth(
-                new Vector3(-1f, 1.5f, 0f),
-                new Vector3(1f, 1.5f, 0f),
-                c0,
-                c1,
-                0.2f
-            ),
-            1e-4f
-        );
-    }
-
-    [Fact]
-    public void CapsuleDepth_ASphereAndParallelSegments()
-    {
-        var c = new Vector3(0f, 1f, 0f);
-        // A zero-length capsule is a sphere; the segment ends 0.1 m from its centre.
-        TestUtil.Near(
-            0.1f,
-            ArmPoseJudge.CapsuleDepth(
-                new Vector3(0f, 1f, 1f),
-                new Vector3(0f, 1f, 0.1f),
-                c,
-                c,
-                0.2f
-            ),
-            1e-4f
-        );
-        // Parallel to the axis, 0.3 m away.
-        TestUtil.Near(
-            -0.1f,
-            ArmPoseJudge.CapsuleDepth(
-                new Vector3(0.3f, 0f, 0f),
-                new Vector3(0.3f, 2f, 0f),
-                Vector3.Zero,
-                c,
-                0.2f
-            ),
-            1e-4f
-        );
-    }
-
-    [Fact]
     public void MirrorError_MirroredPointsAgree_AndAShiftShows()
     {
         var origin = new Vector3(1f, 2f, 3f);
@@ -272,5 +199,52 @@ public class ArmPoseJudgeTests
             ArmPoseJudge.MirrorError(l - new Vector3(0.05f, 0f, 0f), r, origin, right),
             1e-5f
         );
+    }
+
+    [Fact]
+    public void LeastWristSwing_FingersAlongAStraightArm_IsNone()
+    {
+        // Full reach: the elbow sits on the line whatever the swivel, so the forearm points at the hand (ElbowAt
+        // keeps 0.1 mm of bend, about a degree).
+        var hand = new Vector3(0f, 0f, 0.6f);
+        TestUtil.Near(
+            0f,
+            ArmPoseJudge.LeastWristSwing(Shoulder, hand, 0.3f, 0.3f, Vector3.UnitZ),
+            1.5f
+        );
+        TestUtil.Near(
+            90f,
+            ArmPoseJudge.LeastWristSwing(Shoulder, hand, 0.3f, 0.3f, Vector3.UnitY),
+            1.5f
+        );
+    }
+
+    [Fact]
+    public void LeastWristSwing_ABentArm_FindsTheBestSwivel()
+    {
+        // Bent to 0.5 m: the forearm runs about 34 degrees off the arm line. Fingers square to the line are met
+        // best by the elbow on the far side, the forearm leaning toward them (90 - 34).
+        float least = ArmPoseJudge.LeastWristSwing(Shoulder, Hand, 0.3f, 0.3f, Vector3.UnitY);
+        float lean = MathF.Acos(0.25f / 0.3f) * (180f / MathF.PI);
+        TestUtil.Near(90f - lean, least, 1f);
+        // Fingers pointing back at the shoulder: no swivel brings the forearm round, the floor is over the limit.
+        Assert.True(
+            ArmPoseJudge.LeastWristSwing(Shoulder, Hand, 0.3f, 0.3f, -Vector3.UnitZ)
+                > ArmPoseJudge.MaxWristSwingDegrees
+        );
+    }
+
+    [Fact]
+    public void WristLimit_RisesOnlyOverTheFloor()
+    {
+        TestUtil.Near(ArmPoseJudge.MaxWristSwingDegrees, ArmPoseJudge.WristLimit(60f), 1e-4f);
+        TestUtil.Near(
+            ArmPoseJudge.MaxWristSwingDegrees,
+            ArmPoseJudge.WristLimit(
+                ArmPoseJudge.MaxWristSwingDegrees - ArmPoseJudge.WristFloorSlack
+            ),
+            1e-4f
+        );
+        TestUtil.Near(96.4f + ArmPoseJudge.WristFloorSlack, ArmPoseJudge.WristLimit(96.4f), 1e-4f);
     }
 }

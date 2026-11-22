@@ -1,0 +1,220 @@
+using System;
+using System.Numerics;
+
+namespace PeakXR.Core;
+
+/// <summary>
+/// Where the elbow goes, chosen afresh every tick: the swivel of the elbow about the shoulder-hand line. A pole fixed
+/// in the body (<see cref="ArmMath.ElbowHint"/>) is right in front and at the sides but lies along the arm behind the
+/// back and overhead, where it put the forearm through the belly and along the face (#199). Here 24 swivels are
+/// scored on the body's preference, the wrist's strain against the controller's fingers, clearance of the body's
+/// shapes and a small bonus for staying put; the best is refined and followed at <see cref="MaxSwivelRate"/>
+/// (<see cref="Step"/>), so a near-tie between two sides turns the elbow round instead of flipping it.
+/// </summary>
+public static class ArmSwivel
+{
+    /// <summary>Swivels scored per tick: 15 degrees apart, refined between neighbours.</summary>
+    public const int Candidates = 24;
+
+    /// <summary>Weight of the body's preference (the pole, unit cost for the elbow opposite it on an arm square to
+    /// it): the scale the other weights are set against.</summary>
+    public const float WBody = 1f;
+
+    /// <summary>Weight of the out-and-back pull for a hand behind the shoulder, per unit of the arm's backward lean:
+    /// an arm reaching behind the back opens its elbow out and back, as a person's does.</summary>
+    public const float BehindWeight = 1f;
+
+    /// <summary>Wrist strain weight per square radian past <see cref="WristEase"/>: 30 degrees of extra bend costs
+    /// about half the body's whole preference.</summary>
+    public const float WWrist = 2f;
+
+    /// <summary>Hand bend off the forearm (radians, 60 degrees) a wrist takes at no cost, so idle, sides and front keep
+    /// the body's elbow.</summary>
+    public const float WristEase = MathF.PI / 3f;
+
+    /// <summary>Clearance weight per square metre of depth: 5 cm into a shape (plus the margin) outweighs the body's
+    /// whole preference.</summary>
+    public const float WClear = 400f;
+
+    /// <summary>Distance (m) an arm bone's centre line keeps from a shape's surface: about the scout arm's half
+    /// thickness, so the skin, not the bone, meets the body.</summary>
+    public const float ClearMargin = 0.04f;
+
+    /// <summary>Bonus for the last tick's swivel (cost for turning it a half turn away is twice this): a near-tie
+    /// does not dither between two sides.</summary>
+    public const float WHold = 0.3f;
+
+    /// <summary>Fastest the elbow swivels about the arm, radians per second (360 degrees/s): 7.2 degrees per 50 Hz
+    /// tick, about 28 per frame at the virtual headset's 13 fps, under <see cref="ArmPoseJudge.MaxFlipDegrees"/>.</summary>
+    public const float MaxSwivelRate = 2f * MathF.PI;
+
+    /// <summary>Elbow offset (m) off the shoulder-hand line under which the arm is straight: the elbow barely moves
+    /// with the swivel, so only the body's preference and the hold choose it.</summary>
+    public const float MinCircle = 0.02f;
+
+    /// <summary>
+    /// The elbow of a two-bone arm (<paramref name="upper"/>, <paramref name="fore"/> long) from
+    /// <paramref name="shoulder"/> to <paramref name="hand"/>, swivelled toward unit <paramref name="dir"/> (square to
+    /// the arm). <paramref name="offset"/> is its distance off the shoulder-hand line. The reach is held within what
+    /// the bones can span.
+    /// </summary>
+    public static Vector3 ElbowAt(
+        Vector3 shoulder,
+        Vector3 hand,
+        float upper,
+        float fore,
+        Vector3 dir,
+        out float offset
+    )
+    {
+        var axis = hand - shoulder;
+        float len = axis.Length();
+        var u = len > 1e-6f ? axis / len : Vector3.Zero;
+        float d = Math.Clamp(len, MathF.Abs(upper - fore) + 1e-4f, upper + fore - 1e-4f);
+        float x = (upper * upper - fore * fore + d * d) / (2f * d);
+        offset = MathF.Sqrt(MathF.Max(0f, upper * upper - x * x));
+        return shoulder + u * x + dir * offset;
+    }
+
+    /// <summary>
+    /// The best elbow swivel for this tick: a unit direction square to the shoulder-hand line, zero for an arm with no
+    /// length (<paramref name="sideGap"/> 0). <paramref name="fingers"/> is the hand's finger direction in the same
+    /// space (the controller's rotation times <see cref="GripFrame.Fingers"/>; zero leaves the wrist out);
+    /// <paramref name="right"/>, <paramref name="up"/> and <paramref name="forward"/> are the body's axes. The first
+    /// <paramref name="count"/> <paramref name="shapes"/> are the body to clear. <paramref name="current"/> is the
+    /// swivel being followed (zero for none). <paramref name="sideGap"/> is the cost margin by which the chosen side
+    /// beats the best swivel on the other side: near 0, the two sides tie.
+    /// </summary>
+    public static Vector3 Target(
+        Vector3 shoulder,
+        Vector3 hand,
+        float upper,
+        float fore,
+        Vector3 fingers,
+        Vector3 right,
+        Vector3 up,
+        Vector3 forward,
+        bool left,
+        BodyShape[] shapes,
+        int count,
+        Vector3 current,
+        out float sideGap
+    )
+    {
+        sideGap = 0f;
+        var axis = hand - shoulder;
+        float len = axis.Length();
+        if (len < 1e-5f)
+            return Vector3.Zero;
+        var u = axis / len;
+        var g1 = Vector3.Normalize(
+            ArmMath.ElbowHint(shoulder, hand, right, up, forward, left) - (shoulder + hand) * 0.5f
+        );
+        float side = left ? -1f : 1f;
+        var g2 =
+            (side * right - forward) * (BehindWeight * MathF.Max(0f, -Vector3.Dot(u, forward)));
+        // Unnormalized: the preference fades where the arm lies along it.
+        var p = Square(g1 + g2, u);
+        float pl = p.Length();
+        var pHat = pl > 1e-6f ? p / pl : Vector3.Zero;
+        var e1 = pl >= 1e-3f ? pHat : Square(-up, u);
+        if (e1.LengthSquared() < 1e-6f)
+            e1 = Square(forward, u);
+        e1 = Vector3.Normalize(e1);
+        var e2 = Vector3.Cross(u, e1);
+
+        ElbowAt(shoulder, hand, upper, fore, Vector3.Zero, out float h);
+        bool wrist = fingers.LengthSquared() > 1e-8f;
+        bool hold = current.LengthSquared() > 1e-8f;
+        Span<float> cost = stackalloc float[Candidates];
+        int best = 0;
+        for (int k = 0; k < Candidates; k++)
+        {
+            float theta = k * (2f * MathF.PI / Candidates);
+            var dir = MathF.Cos(theta) * e1 + MathF.Sin(theta) * e2;
+            float c = WBody * pl * (1f - Vector3.Dot(dir, pHat));
+            if (hold)
+                c += WHold * (1f - Vector3.Dot(dir, current));
+            if (h >= MinCircle)
+            {
+                var elbow = ElbowAt(shoulder, hand, upper, fore, dir, out _);
+                if (wrist)
+                {
+                    float strain = MathF.Max(0f, Angle(hand - elbow, fingers) - WristEase);
+                    c += WWrist * strain * strain;
+                }
+                var from = shoulder + 0.3f * (elbow - shoulder);
+                for (int i = 0; i < count; i++)
+                {
+                    var s = shapes[i];
+                    float fd = MathF.Max(
+                        0f,
+                        BodyClearance.CapsuleDepth(elbow, hand, s.A, s.B, s.Radius) + ClearMargin
+                    );
+                    float ud = MathF.Max(
+                        0f,
+                        BodyClearance.CapsuleDepth(from, elbow, s.A, s.B, s.Radius) + ClearMargin
+                    );
+                    c += WClear * (fd * fd + ud * ud);
+                }
+            }
+            cost[k] = c;
+            if (c < cost[best])
+                best = k;
+        }
+
+        // A parabola through the best and its two neighbours.
+        float cm = cost[(best + Candidates - 1) % Candidates];
+        float cp = cost[(best + 1) % Candidates];
+        float curve = cm - 2f * cost[best] + cp;
+        float shift = curve > 1e-9f ? Math.Clamp(0.5f * (cm - cp) / curve, -0.5f, 0.5f) : 0f;
+        float at = (best + shift) * (2f * MathF.PI / Candidates);
+        var chosen = MathF.Cos(at) * e1 + MathF.Sin(at) * e2;
+
+        float other = float.MaxValue;
+        for (int k = 0; k < Candidates; k++)
+        {
+            float theta = k * (2f * MathF.PI / Candidates);
+            // Past a quarter turn by a margin: the swivel exactly square to the choice belongs to neither side.
+            if (Vector3.Dot(MathF.Cos(theta) * e1 + MathF.Sin(theta) * e2, chosen) < -1e-3f)
+                other = MathF.Min(other, cost[k]);
+        }
+        sideGap = MathF.Max(0f, other - cost[best]);
+        return chosen;
+    }
+
+    /// <summary>
+    /// <paramref name="current"/> (updated and returned) turned about <paramref name="axis"/> (the shoulder-hand line)
+    /// toward <paramref name="target"/> by at most <paramref name="maxStep"/> radians, and kept square to the axis. A
+    /// zero or along-the-axis current takes the target at once; a zero target keeps the current.
+    /// </summary>
+    public static Vector3 Step(ref Vector3 current, Vector3 target, Vector3 axis, float maxStep)
+    {
+        if (target.LengthSquared() < 1e-8f)
+            return current;
+        float len = axis.Length();
+        if (len < 1e-6f)
+            return current = target;
+        var a = axis / len;
+        var c = Square(current, a);
+        var t = Square(target, a);
+        if (c.Length() < 1e-3f || t.Length() < 1e-3f)
+            return current = target;
+        c = Vector3.Normalize(c);
+        t = Vector3.Normalize(t);
+        float angle = MathF.Atan2(Vector3.Dot(Vector3.Cross(c, t), a), Vector3.Dot(c, t));
+        if (MathF.Abs(angle) <= maxStep)
+            return current = t;
+        float step = MathF.Sign(angle) * maxStep;
+        return current = MathF.Cos(step) * c + MathF.Sin(step) * Vector3.Cross(a, c);
+    }
+
+    /// <summary>The part of <paramref name="v"/> square to unit <paramref name="u"/>.</summary>
+    static Vector3 Square(Vector3 v, Vector3 u) => v - u * Vector3.Dot(v, u);
+
+    static float Angle(Vector3 a, Vector3 b)
+    {
+        float n = a.Length() * b.Length();
+        return n < 1e-12f ? 0f : MathF.Acos(Math.Clamp(Vector3.Dot(a, b) / n, -1f, 1f));
+    }
+}
