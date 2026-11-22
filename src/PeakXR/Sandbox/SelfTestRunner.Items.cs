@@ -2835,11 +2835,69 @@ internal sealed partial class SelfTestRunner
         if (item != null)
             faceProgress = Mathf.Max(faceProgress, item.castProgress);
         faceDanger = CueLog.Capture.Felt(left, CueFeel.Danger, dangerMark, out _);
+        facePullMark = CueMark();
         PullAway(left, lower: read);
         faceCastAfter = faceProgress;
         if (trace)
             StartCoroutine(TraceFaceRelease(item));
+        yield return PullClear(item, left, read);
     }
+
+    /// <summary>The cue clock at the pull-away: the Cancel is judged from here, not from the end of
+    /// <see cref="PullClear"/>.</summary>
+    float facePullMark;
+
+    /// <summary>The held item to face spot distance once <see cref="PullClear"/> ended, real metres.</summary>
+    float facePulledTo;
+
+    /// <summary>
+    /// #198: the hand back at the rest left a Cursed Skull 0.178 m from the face spot at rig x0.91 (contact ends past
+    /// 0.200) against 0.209 m at x1.03. The rest and the spot are real metres, the item is game-sized: as the world
+    /// scale grows it reaches farther toward the eyes in real metres. So the hand goes on, level and straight out from
+    /// the spot (never down into the hips, where a lowered book's read ends for other reasons), until
+    /// <see cref="HeldGestures.FaceDistance"/> is <see cref="PullMargin"/> past contact's end, or fails after
+    /// <see cref="PullSeconds"/>. Sets <see cref="facePulledTo"/>.
+    /// </summary>
+    IEnumerator PullClear(Item item, bool left, bool read)
+    {
+        var c = Character.localCharacter;
+        float end = Now + PullSeconds;
+        int moved = Time.frameCount;
+        facePulledTo = HeldGestures.FaceDistance;
+        while (item != null && c.data.currentItem == item)
+        {
+            // HeldGestures sees a scripted move two frames on (#198 trace: the rest showed at +2): judge and push on
+            // a reading taken after the last move only.
+            if (Time.frameCount - moved >= 2)
+            {
+                facePulledTo = HeldGestures.FaceDistance;
+                float want = HeldGestures.FaceReach + PullMargin;
+                if (facePulledTo > want)
+                    yield break;
+                if (Now >= end)
+                {
+                    Fail(
+                        F(
+                            $"the pull-away left {item.name} {facePulledTo:0.000} m from the face spot after {PullSeconds:0.0} s, short of {want:0.000} (contact ends past {HeldGestures.FaceReach:0.000})"
+                        )
+                    );
+                    yield break;
+                }
+                var rig = VRRig.Instance;
+                var spot = rig.Origin.InverseTransformPoint(FaceSpot(rig.Head, read));
+                var hand = Script(left).Position;
+                SetHand(left, hand + Flat(hand - spot) * (want - facePulledTo + 0.02f));
+                moved = Time.frameCount;
+            }
+            yield return null;
+        }
+    }
+
+    /// <summary>How far past the face contact's end <see cref="PullClear"/> takes the item, real metres.</summary>
+    const float PullMargin = 0.1f;
+
+    /// <summary>Longest <see cref="PullClear"/> pulls, well inside the Cancel's 1.0 s window.</summary>
+    const float PullSeconds = 0.5f;
 
     /// <summary>Highest cast progress seen from the pull-away on (<see cref="TraceFaceRelease"/>).</summary>
     float faceCastAfter;
@@ -3265,13 +3323,12 @@ internal sealed partial class SelfTestRunner
         // Eye to eye: the cast runs; pulled away at 0.4 it is called off.
         float faceMark = CueMark();
         yield return FaceCastUntil(item, left, read: false, 0.4f, trace: true);
-        float cancelMark = CueMark();
-        yield return ExpectFeel(left, CueFeel.Cancel, cancelMark, 1f);
+        yield return ExpectFeel(left, CueFeel.Cancel, facePullMark, 1f);
         yield return ExpectFeel(left, CueFeel.Progress, faceMark, 0f);
         yield return Wait(0.3f);
         bool kept = item != null && c.data.currentItem == item;
         var note =
-            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, {faceCastAfter:0.00} at most after the pull-away: alive {!c.data.dead}, still held {kept}";
+            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, {faceCastAfter:0.00} at most after the pull-away, pulled to {facePulledTo:0.000} m from the face spot (contact ends past {HeldGestures.FaceReach:0.000}): alive {!c.data.dead}, still held {kept}";
         // A missed cancel feel failed the step already: its note carries the cast too (#198).
         if (!stepOk)
             Note(note);
@@ -3318,16 +3375,15 @@ internal sealed partial class SelfTestRunner
         bool canUse = item.CanUsePrimary();
         yield return GripTo(left, 1f, 0.1f);
         yield return FaceCastUntil(item, left, read: true, 0.3f);
-        float cancelMark = CueMark();
         // No cast, nothing to cancel: let the checks below name why (run 17 reported only the missing Cancel).
         if (faceSeen)
-            yield return ExpectFeel(left, CueFeel.Cancel, cancelMark, 1f);
+            yield return ExpectFeel(left, CueFeel.Cancel, facePullMark, 1f);
         yield return Wait(0.3f);
         bool kept = item != null && c.data.currentItem == item;
         // Run 18: the read went on after the hand came back to the rest, 1.3 s short of a skeleton.
         bool reading = item != null && item.isUsingPrimary;
         var note =
-            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, lowered: still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
+            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}): still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
         if (reading)
             Fail("the read went on after the book was lowered: " + note);
         else if (faceProgress < 0.3f)
