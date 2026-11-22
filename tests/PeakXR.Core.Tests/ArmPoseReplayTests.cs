@@ -4,28 +4,47 @@ using System.Globalization;
 namespace PeakXR.Core.Tests;
 
 /// <summary>
-/// The scout's right arm and body in its eye frame (x out to the right, y up, z forward), the left mirrored. The
-/// shoulder's height and setback are <see cref="ArmReach"/>'s (0.47 m under, 0.2 m behind the eye); its 0.2 m out,
-/// the head and the torso are assumed, sized from the pictures. The game's own shapes come from vr.500's arm-geom
-/// line.
+/// The scout's right arm and body in its eye frame (x out to the right, y up, z forward), the left mirrored, as
+/// vr.500's arm-geom lines measured them in game (#199): the shoulders 0.26 m out, 0.45 m under and 0.37 m behind
+/// the eye (the eye sits on the face of a head 0.38 m in radius), an upper arm of 0.375 m and a forearm of 0.215 m,
+/// and the ragdoll's hip, mid and torso capsules lying across the body. A hand 0.25 m behind the eye is therefore
+/// still in front of this chest.
 /// </summary>
 internal static class Scout
 {
-    public const float Upper = 0.30f;
-    public const float Fore = 0.305f;
+    public const float Upper = 0.375f;
+    public const float Fore = 0.215f;
     public const float Arm = Upper + Fore;
 
     /// <summary>The learned player reach the replay maps with, metres.</summary>
     public const float PlayerReach = 0.9f;
 
-    public static Vector3 Shoulder(bool left) => new(left ? -0.20f : 0.20f, -0.47f, -0.20f);
+    /// <summary>The middle of the shoulders from the eye.</summary>
+    public static readonly Vector3 Chest = new(0f, -0.45f, -0.37f);
 
-    /// <summary>The torso capsule, then the head sphere (the only shape a straight arm's line must clear).</summary>
+    public static Vector3 Shoulder(bool left) =>
+        Chest + new Vector3(left ? -0.261f : 0.261f, 0f, 0f);
+
+    /// <summary>The hip, mid and torso capsules, then the head sphere (the only shape a straight arm's line must
+    /// clear).</summary>
     public static readonly BodyShape[] Shapes =
     [
-        new(new Vector3(0f, -0.95f, -0.20f), new Vector3(0f, -0.50f, -0.20f), 0.17f, false),
-        new(new Vector3(0f, -0.05f, -0.20f), new Vector3(0f, -0.05f, -0.20f), 0.20f, true),
+        Across(0.16f, -0.367f, 0.010f, 0.100f),
+        Across(0.15f, -0.262f, 0.003f, 0.122f),
+        Across(0.116f, -0.012f, -0.007f, 0.125f),
+        new(
+            Chest + new Vector3(0f, 0.449f, 0.047f),
+            Chest + new Vector3(0f, 0.449f, 0.047f),
+            0.38f,
+            true
+        ),
     ];
+
+    /// <summary>The last torso shape's index + 1: the head follows.</summary>
+    public const int Head = 3;
+
+    static BodyShape Across(float half, float y, float z, float radius) =>
+        new(Chest + new Vector3(-half, y, z), Chest + new Vector3(half, y, z), radius, false);
 
     public static Vector3 Mirror(Vector3 v, bool left) => left ? new Vector3(-v.X, v.Y, v.Z) : v;
 }
@@ -39,15 +58,14 @@ internal static class Scout
 /// how deep the arm goes into the body.
 /// <para><c>feet</c> is left out: its 0.55 m stoop crouches the body, which a static body model cannot show. It is
 /// judged in game only.</para>
-/// <para>Held run (<see cref="Held_RecordsTheClearanceWithoutDeflection"/>), recorded with these constants: on this
-/// model every held pose (forward, sides, hips, overhead, face, cross-chest, front, roll+90, roll-90) clears the body
-/// without help, both arms, the IK arm and the drawn arm stretched to its controller alike. The tightest are
-/// cross-chest against the torso (-0.007 m) and overhead against the head (-0.042 m, drawn -0.045 m); the game's own
-/// shapes (vr.501's in-head) decide the follow-up.</para>
-/// <para>Empty run, behind-head: the scripted hand ends 0.53 m over the shoulder (the scout's shoulder sits 0.47 m
-/// under the eye) with its fingers pointing down and back, so the forearm, which tilts at most about 28 degrees off
-/// the shoulder-hand line, cannot come within 96 degrees of the fingers by any swivel (the elbow choice reaches 100).
-/// So its wrist is judged against that floor plus <see cref="ArmPoseJudge.WristFloorSlack"/> (#199).</para>
+/// <para>Held run (<see cref="Held_RecordsTheClearanceWithoutDeflection"/>), recorded on the measured model: held
+/// overhead runs 0.09 m inside the head (vr.501 read the upper arm 0.088 m and the forearm 0.048 m in) and held
+/// cross-chest touches the torso (0.001 m); the other held poses clear. Held hands are not deflected yet (#199).</para>
+/// <para>Empty run, behind-head: the scripted hand is inside the head, is turned 0.24 m out of it and ends over the
+/// shoulder with its fingers pointing down and back, so no swivel brings the forearm within 95 degrees of the
+/// fingers. Its wrist is judged against that floor plus <see cref="ArmPoseJudge.WristFloorSlack"/> (#199).</para>
+/// <para>The model agrees with the game where both were read: the deflection is 0.041 m at cross-chest (0.040 and
+/// 0.046 in game), 0.20 m overhead (0.22) and 0.24 m behind the head (0.20 and 0.21).</para>
 /// </summary>
 public class ArmPoseReplayTests(ITestOutputHelper output)
 {
@@ -159,7 +177,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         public float LeastWristSwing =>
             ArmPoseJudge.LeastWristSwing(Shoulder, Hand, Scout.Upper, Scout.Fore, Fingers);
 
-        /// <summary>The deepest of the forearm and the outer upper arm in <paramref name="shape"/> (all when -1).</summary>
+        /// <summary>The deepest of the forearm and the outer upper arm in the torso (0), the head (1) or both (-1).</summary>
         public float Depth(int shape) => Depth(shape, 1f);
 
         /// <summary><see cref="Depth(int)"/> on the arm stretched about the shoulder by <paramref name="k"/>.</summary>
@@ -171,7 +189,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             float worst = float.MinValue;
             for (int i = 0; i < Scout.Shapes.Length; i++)
             {
-                if (shape >= 0 && i != shape)
+                if (shape >= 0 && (i >= Scout.Head) != (shape == 1))
                     continue;
                 var c = Scout.Shapes[i];
                 worst = MathF.Max(
@@ -366,6 +384,19 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                 1e-4f
             );
         }
+    }
+
+    /// <summary>The scout's eye sits 0.37 m ahead of its shoulders, so "behind the back" has to be scripted behind
+    /// the scout's back, not just behind the eye: 0.25 m behind the eye was in front of its chest (#199).</summary>
+    [Fact]
+    public void BehindBack_IsScriptedBehindTheScoutsBack()
+    {
+        foreach (var pose in ArmPoseCatalog.All)
+            if (pose.Name == "behind-back")
+                Assert.True(
+                    pose.At.Z < Scout.Chest.Z - Scout.Shapes[2].Radius,
+                    $"behind-back grip z {pose.At.Z} is ahead of the back at {Scout.Chest.Z - Scout.Shapes[2].Radius}"
+                );
     }
 
     [Theory]

@@ -111,7 +111,7 @@ public class ArmSwivelTests
     [Fact]
     public void BehindTheBack_ElbowGoesBackAndOut()
     {
-        var hand = Hand(false, new Vector3(0.2f, -0.6f, -0.25f));
+        var hand = Hand(false, new Vector3(0.2f, -0.77f, -0.55f));
         var dir = Choose(
             false,
             hand,

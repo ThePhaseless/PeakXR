@@ -80,8 +80,18 @@ public static class ArmPoseCatalog
     [
         new("forward", new Vector3(0.18f, -0.2f, 0.7f), Forward, Up, held: true),
         Sides,
+        // Behind the scout's back: its eye sits about 0.37 m ahead of its shoulders (vr.500's arm-geom), so this is
+        // 0.18 m behind them and 0.32 m under.
         new(
             "behind-back",
+            new Vector3(0.2f, -0.77f, -0.55f),
+            new Vector3(0f, -0.8f, -0.6f),
+            new Vector3(-0.5f, 0f, 0.5f)
+        ),
+        // Where a player's hands meet behind their own back, 0.25 m behind the eye: on the scout that is in front
+        // of the chest and 0.19 m from the shoulder, an arm folded nearly shut (#199).
+        new(
+            "own-back",
             new Vector3(0.2f, -0.6f, -0.25f),
             new Vector3(0f, -0.8f, -0.6f),
             new Vector3(-0.5f, 0f, 0.5f)

@@ -155,9 +155,20 @@ public class BodyClearanceTests
         TestUtil.Near(Vector3.Distance(target, result), moved, 1e-6f);
     }
 
-    /// <summary>The replay's scout torso, and a shoulder outside it but inside its margin
-    /// (<see cref="Scout"/>).</summary>
-    static readonly BodyShape[] Torso = [Scout.Shapes[0]];
+    /// <summary>An upright torso capsule and a head sphere over it (the body the replay assumed before vr.500
+    /// measured the scout's, <see cref="Scout"/>): the shapes these tests' coordinates are written against.</summary>
+    static readonly BodyShape[] Upright =
+    [
+        new(new Vector3(0f, -0.95f, -0.20f), new Vector3(0f, -0.50f, -0.20f), 0.17f, false),
+        new(new Vector3(0f, -0.05f, -0.20f), new Vector3(0f, -0.05f, -0.20f), 0.20f, true),
+    ];
+
+    /// <summary>A shoulder outside that torso but inside its margin.</summary>
+    static Vector3 UprightShoulder(bool left) => new(left ? -0.20f : 0.20f, -0.47f, -0.20f);
+
+    const float UprightArm = 0.605f;
+
+    static readonly BodyShape[] Torso = [Upright[0]];
 
     static float Depth(Vector3 p, BodyShape s) =>
         BodyClearance.CapsuleDepth(p, p, s.A, s.B, s.Radius);
@@ -166,7 +177,7 @@ public class BodyClearanceTests
         BodyClearance.Deflect(
             shoulder,
             target,
-            Scout.Arm,
+            UprightArm,
             Torso,
             1,
             ArmSwivel.ClearMargin,
@@ -200,7 +211,7 @@ public class BodyClearanceTests
     [Fact]
     public void Deflect_TargetInFrontOfTheSternum_LeavesTheTorso()
     {
-        var shoulder = Scout.Shoulder(false);
+        var shoulder = UprightShoulder(false);
         foreach (
             var target in new[]
             {
@@ -225,8 +236,8 @@ public class BodyClearanceTests
         foreach (
             var shoulder in new[]
             {
-                Scout.Shoulder(false),
-                Scout.Shoulder(true),
+                UprightShoulder(false),
+                UprightShoulder(true),
                 new Vector3(0.12f, -0.52f, -0.2f),
                 new Vector3(0.175f, -0.6f, -0.2f),
             }
@@ -262,7 +273,7 @@ public class BodyClearanceTests
         // Random targets about the torso and head, each against a neighbour 1 mm off; the shoulder-axis plane
         // (|z + 0.2| < 3 cm), where the side flips by design, is left out.
         var shoulder = new Vector3(x, -0.6f, -0.2f);
-        var shapes = Scout.Shapes;
+        var shapes = Upright;
         var rng = new Random(1);
         float worst = 0f;
         string at = "";
@@ -298,7 +309,7 @@ public class BodyClearanceTests
             BodyClearance.Deflect(
                 shoulder,
                 target,
-                Scout.Arm,
+                UprightArm,
                 shapes,
                 shapes.Length,
                 ArmSwivel.ClearMargin,
@@ -313,7 +324,7 @@ public class BodyClearanceTests
         // The shoulder walks out of the band where the turn fades in (sDist = Radius + InsideBlend) in 0.1 mm steps;
         // a fixed target the one-sphere turn leaves inside the grown torso must not jump at the band's edge.
         var target = new Vector3(-0.0578f, -0.5206f, -0.23f);
-        var shapes = Scout.Shapes;
+        var shapes = Upright;
         Vector3? last = null;
         float worst = 0f;
         string at = "";
@@ -322,7 +333,7 @@ public class BodyClearanceTests
             var result = BodyClearance.Deflect(
                 new Vector3(x, -0.6f, -0.2f),
                 target,
-                Scout.Arm,
+                UprightArm,
                 shapes,
                 shapes.Length,
                 ArmSwivel.ClearMargin,
