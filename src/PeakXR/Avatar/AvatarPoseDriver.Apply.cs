@@ -993,7 +993,10 @@ public partial class AvatarPoseDriver
 
     /// <summary>How far this tick moved the <paramref name="left"/> empty hand's target out of the body (m, weighted
     /// by the reach map), 0 for a held hand or a tick that skipped <see cref="Reach"/>.</summary>
-    internal float Deflection(bool left) => left ? deflectL : deflectR;
+    internal float Deflection(bool left) => DeflectionShift(left).magnitude;
+
+    /// <summary><see cref="Deflection"/> as the world offset it moved the hand's IK target by.</summary>
+    internal Vector3 DeflectionShift(bool left) => left ? deflectL : deflectR;
 
     /// <summary>The world direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the
     /// driver's swivel); false while the hint is off or not yet set.</summary>
@@ -1068,7 +1071,7 @@ public partial class AvatarPoseDriver
         if (left == heldBlockedLeft && Time.fixedTime - heldBlockedAt <= HeldBlockedFresh)
             gap = Mathf.Max(gap, heldBlockedLag);
         // A hand moved out of the body shows its ghost.
-        gap = Mathf.Max(gap, left ? deflectL : deflectR);
+        gap = Mathf.Max(gap, Deflection(left));
         return true;
     }
 
@@ -1103,8 +1106,8 @@ public partial class AvatarPoseDriver
     private bool haveReachR;
     private Vector3 reachShiftL;
     private Vector3 reachShiftR;
-    private float deflectL;
-    private float deflectR;
+    private Vector3 deflectL;
+    private Vector3 deflectR;
 
     /// <summary>Drops this tick's reach shifts, so <see cref="HandTarget"/> never adds one from a tick that skipped
     /// <see cref="Reach"/>.</summary>
@@ -1112,7 +1115,7 @@ public partial class AvatarPoseDriver
     {
         haveReachL = haveReachR = false;
         reachShiftL = reachShiftR = Vector3.zero;
-        deflectL = deflectR = 0f;
+        deflectL = deflectR = Vector3.zero;
     }
 
     /// <summary>Fades out the map of a hand <see cref="Reach"/> did not run for this tick.</summary>
@@ -1200,8 +1203,9 @@ public partial class AvatarPoseDriver
                         out _
                     )
                     .U();
-                (left ? ref deflectL : ref deflectR) = Vector3.Distance(deflected, result) * weight;
-                result = Vector3.Lerp(result, deflected, weight);
+                var shift = (deflected - result) * weight;
+                (left ? ref deflectL : ref deflectR) = shift;
+                result += shift;
             }
         }
         if (left)

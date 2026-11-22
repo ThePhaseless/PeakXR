@@ -116,14 +116,18 @@ internal sealed partial class SelfTestRunner
     /// <summary>The worst flip seen on one arm since the last pose's judgment.</summary>
     readonly float[] armFlip = new float[2];
 
-    /// <summary>The most either joint's roll changed in one rendered frame since the last judgment, degrees, and the
-    /// rolls last read (elbow, wrist per arm): a forearm roll moves no joint, so <see cref="armFlip"/> cannot see
-    /// the roll changing side (<see cref="ArmTwist.Unwrap"/>).</summary>
+    /// <summary>The most either joint's roll changed in one rendered frame since the last judgment, degrees: a
+    /// forearm roll moves no joint, so <see cref="armFlip"/> cannot see the roll changing side
+    /// (<see cref="ArmTwist.Unwrap"/>). The elbow's is the forearm's spin about its own axis
+    /// (<see cref="ArmPoseJudge.SpinDegrees"/>, from <see cref="elbowLast"/>): the roll split off about the upper arm
+    /// blows up on a folded elbow and read 91 degrees leaving one (#199). The wrist's is its roll's change
+    /// (<see cref="rollLast"/>).</summary>
     readonly float[] rollFlip = new float[2];
 
     /// <summary>Whether the wrist (not the elbow) set <see cref="rollFlip"/>.</summary>
     readonly bool[] rollFlipWrist = new bool[2];
-    readonly float[] rollLast = new float[4];
+    readonly float[] rollLast = new float[2];
+    readonly Quaternion[] elbowLast = new Quaternion[2];
     readonly bool[] rollSeen = new bool[2];
     readonly ArmRead[] armLast = new ArmRead[2];
     readonly float[] shoulderRest = { -1f, -1f };
@@ -322,8 +326,14 @@ internal sealed partial class SelfTestRunner
                         )
                     );
                     yield return Witness(label);
-                    if (live)
-                        yield return Wait(ArmPoseLiveDwell);
+                    // Watched through the dwell: the next sweep's first frame is then one frame after the last read,
+                    // not four seconds, and an arm that will not hold still shows on its own pose.
+                    for (float until = Now + ArmPoseLiveDwell; live && Now < until; )
+                    {
+                        yield return endOfFrame;
+                        TrackFlip(c, driver, true);
+                        TrackFlip(c, driver, false);
+                    }
                 }
             }
             // Stand up and bring the hands down before the teardown's own rest pose.
@@ -441,23 +451,29 @@ internal sealed partial class SelfTestRunner
             now.Shoulder = up.position;
             now.Elbow = mid.position;
             now.Hand = tip.position;
+            var elbow = Quaternion.Inverse(up.rotation) * mid.rotation;
+            var along = Quaternion.Inverse(mid.rotation) * (tip.position - mid.position);
             if (
-                driver.JointAngles(left, true, up, mid, out float elbowRoll, out _)
+                along.sqrMagnitude > 1e-8f
                 && driver.JointAngles(left, false, mid, tip, out float wristRoll, out _)
             )
             {
                 if (rollSeen[i])
                 {
-                    float elbowStep = Mathf.Abs(Mathf.DeltaAngle(rollLast[2 * i], elbowRoll));
-                    float wristStep = Mathf.Abs(Mathf.DeltaAngle(rollLast[2 * i + 1], wristRoll));
+                    float elbowStep = ArmPoseJudge.SpinDegrees(
+                        elbowLast[i].N(),
+                        elbow.N(),
+                        along.normalized.N()
+                    );
+                    float wristStep = Mathf.Abs(Mathf.DeltaAngle(rollLast[i], wristRoll));
                     if (Mathf.Max(elbowStep, wristStep) > rollFlip[i])
                     {
                         rollFlip[i] = Mathf.Max(elbowStep, wristStep);
                         rollFlipWrist[i] = wristStep > elbowStep;
                     }
                 }
-                rollLast[2 * i] = elbowRoll;
-                rollLast[2 * i + 1] = wristRoll;
+                elbowLast[i] = elbow;
+                rollLast[i] = wristRoll;
                 rollSeen[i] = true;
             }
         }
@@ -623,10 +639,22 @@ internal sealed partial class SelfTestRunner
         }
         else
         {
+            // An empty hand the driver moved out of the body (BodyClearance.Deflect) belongs where that put it, not
+            // on the controller inside the head: the IK target's shift, as the drawn arm's stretch about the shoulder
+            // scales it. in-torso and in-head judge where it ended.
+            float ragdollReach = Vector3.Distance(
+                upper.transform.position,
+                hand.transform.position
+            );
+            float drawnScale =
+                ragdollReach > 1e-4f ? Vector3.Distance(shoulder, wrist) / ragdollReach : 1f;
             reached = ArmPoseJudge.HandReached(
                 shoulder.N(),
                 fist.N(),
-                (left ? pose.LeftHandPosition : pose.RightHandPosition).N(),
+                (
+                    (left ? pose.LeftHandPosition : pose.RightHandPosition)
+                    + drawnScale * driver.DeflectionShift(left)
+                ).N(),
                 reach,
                 out gap,
                 out offLine,
@@ -725,34 +753,6 @@ internal sealed partial class SelfTestRunner
             s.HandLocal = Local(wrist);
         }
         s.Count++;
-    }
-
-    /// <summary>
-    /// <see cref="ArmClause"/> for a clause with a fault already tracked on #199 and awaiting its fix: where
-    /// <paramref name="known"/> holds, a miss is logged as SKIP with its reason (<paramref name="why"/>) and noted
-    /// instead of failing, so a full VR run is not red for it and a new fail stands apart. The limit stays.
-    /// </summary>
-    static void KnownClause(
-        string id,
-        string key,
-        bool ok,
-        bool known,
-        string value,
-        string limit,
-        string why,
-        List<string> fails,
-        List<string> notes
-    )
-    {
-        if (ok || !known)
-        {
-            ArmClause(id, key, ok, value, limit, fails);
-            return;
-        }
-        Plugin.Log.LogInfo(
-            $"[selftest] judge {id} {key} SKIP known #199 follow-up ({why}): {value} limit {limit}"
-        );
-        notes.Add($"{key} known #199 follow-up ({why})");
     }
 
     static void ArmClause(
@@ -874,7 +874,7 @@ internal sealed partial class SelfTestRunner
             held
                 ? F($"{s.Gap:0.000} m off the item's grip")
                 : F(
-                    $"{s.Gap:0.000} m off its controller, {s.OffLine:0} deg off its line, past the drawn reach {s.Clamped}"
+                    $"{s.Gap:0.000} m off its controller as moved out of the body (deflected {s.Deflect:0.000} m, drawn arm x{s.Drawn:0.00}), {s.OffLine:0} deg off its line, past the drawn reach {s.Clamped}"
                 ),
             held
                 ? F($"{DrawnGripTolerance:0.00} m")
@@ -893,38 +893,32 @@ internal sealed partial class SelfTestRunner
             fails
         );
         // The forearm only: the upper arm passes the scout's oversized head by design (ArmsPastHead) and is logged.
-        // A held hand is not moved out of the body yet, so a held arm in the head is a note until that follow-up.
-        KnownClause(
+        // A held hand is not moved out of the body yet (a #199 follow-up), so a held arm in the head fails.
+        ArmClause(
             id,
             name + ".in-head",
             !s.NoHead && s.Head <= ArmPoseJudge.MaxDepth,
-            held && !s.NoHead,
             s.NoHead
                 ? "no rig capsule found under Head"
                 : F($"forearm {s.Head:0.000} m (upper arm {s.HeadUpper:0.000} m, not judged)"),
             F($"{ArmPoseJudge.MaxDepth:0.00} m"),
-            "held hands are not moved out of the body yet",
-            fails,
-            notes
+            fails
         );
         // The item in the fist, not the bone DrawnHands aims at the grip: a front item turned about the wrist bone
-        // swings off the palm (ItemFront.Turn), which the hand clause cannot see. That is known for a front item until
-        // it turns about the fist: a note, so a front item's gap does not hide the step's other fails.
+        // swings off the palm (ItemFront.Turn), which the hand clause cannot see. A front item fails this until it
+        // turns about the fist (a #199 follow-up): the red is the signal.
         if (held)
-            KnownClause(
+            ArmClause(
                 id,
                 name + ".item-gap",
                 !s.NoItemSolid && s.ItemGap <= ArmPoseJudge.MaxItemGap,
-                s.HasFront && !s.NoItemSolid,
                 s.NoItemSolid
                     ? "no enabled solid collider on the held item"
                     : F(
                         $"{s.ItemGap:0.000} m fist to the item's colliders (drawn bone {s.Gap:0.000} m off Hand_R, front {s.HasFront}, hand and item {s.ItemAngle:0} deg apart in their controller, item centre {s.ItemCentre:0.000} m off the fist)"
                     ),
                 F($"{ArmPoseJudge.MaxItemGap:0.00} m"),
-                "a front item turns about Hand_R, not the fist",
-                fails,
-                notes
+                fails
             );
         ArmClause(
             id,
@@ -1001,7 +995,7 @@ internal sealed partial class SelfTestRunner
         }
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] arm-geom {id} {name} shoulder {s.GeomShoulder:F3} elbow {s.GeomElbow:F3} hand {s.GeomHand:F3} (body frame, m) stateless-dir {s.GeomStateless:F2} driver-dir {s.GeomSwivel:F2} angle {s.SwivelAngle:0} deg sideGap {s.SideGap:0.00} deflect {s.Deflect:0.000} m torso-radii {(radii.Length > 0 ? radii.ToString() : "none")} head-radius {head:0.000} shape-ends {(ends.Length > 0 ? ends.ToString() : "none")} parts hip={armShapes.Count(BodypartType.Hip)} mid={armShapes.Count(BodypartType.Mid)} torso={armShapes.Count(BodypartType.Torso)} head={armShapes.Count(BodypartType.Head)}"
+                $"[selftest] arm-geom {id} {name} shoulder {s.GeomShoulder:F3} elbow {s.GeomElbow:F3} hand {s.GeomHand:F3} (body frame, m) reach {(s.GeomHand - s.GeomShoulder).magnitude:0.000} m fold {180f - Vector3.Angle(s.GeomShoulder - s.GeomElbow, s.GeomHand - s.GeomElbow):0} deg stateless-dir {s.GeomStateless:F2} driver-dir {s.GeomSwivel:F2} angle {s.SwivelAngle:0} deg sideGap {s.SideGap:0.00} deflect {s.Deflect:0.000} m torso-radii {(radii.Length > 0 ? radii.ToString() : "none")} head-radius {head:0.000} shape-ends {(ends.Length > 0 ? ends.ToString() : "none")} parts hip={armShapes.Count(BodypartType.Hip)} mid={armShapes.Count(BodypartType.Mid)} torso={armShapes.Count(BodypartType.Torso)} head={armShapes.Count(BodypartType.Head)}"
             )
         );
     }

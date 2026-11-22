@@ -26,10 +26,12 @@ public static class ArmPoseJudge
     public const float FlipPerArmTurn = 2f;
 
     /// <summary>Most roll one joint (the elbow's skin under the forearm roll, or the wrist) may show, degrees:
-    /// <see cref="ArmTwist.MaxWrist"/> (a quarter turn each) plus 15 of ragdoll lag, as vr.08 judges the wrist.
-    /// roll+180 read 109 before #199: the forearm's 90 cap plus 19 of lag; kept, and re-judged once the forearm roll
-    /// is rate-limited.</summary>
-    public const float MaxTwistDegrees = 105f;
+    /// <see cref="ArmTwist.MaxWrist"/> (a quarter turn each), the 21 the wrist reads off its bind pose with no roll
+    /// at all (the elbow reads 8), and 9 of ragdoll lag. It was 105 (the cap plus 15 of lag), which left the rest
+    /// reading out: at a half turn of roll the elbow read 109-110 and the wrist 115-116 with the same fists and
+    /// cuffs in the pictures as at a quarter turn (#199). A wrist carrying the 135 of a roll held just before the
+    /// 225 degree wrap still fails.</summary>
+    public const float MaxTwistDegrees = 120f;
 
     /// <summary>Most the hand may bend off the forearm's line, degrees: a wrist flexes about 80 and extends about
     /// 70, plus the lag. <see cref="ArmTwist.Spread"/> limits the roll only; the elbow choice
@@ -112,9 +114,8 @@ public static class ArmPoseJudge
 
     /// <summary>Most the fist point (where a drawn hand closes on its controller's grip) may sit off a held item's
     /// colliders, metres: the fist closes on the handle, and 6 cm is about the scout fist's radius. A front item
-    /// (the Compass) misses it until it turns about the fist instead of the wrist bone (<c>ItemFront.Turn</c> about
-    /// <c>Hand_R</c>, a #199 follow-up), so vr.501 notes that miss instead of failing; do not raise it to hide
-    /// that.</summary>
+    /// (the Compass, 0.161 m) fails it until it turns about the fist instead of the wrist bone
+    /// (<c>ItemFront.Turn</c> about <c>Hand_R</c>, a #199 follow-up); do not raise it to hide that.</summary>
     public const float MaxItemGap = 0.06f;
 
     /// <summary>Most a mirrored pose's elbows may differ once mirrored, metres, over the hands' own difference: the
@@ -189,6 +190,18 @@ public static class ArmPoseJudge
         ArmTwist.Decompose(relative, axis, out var swing, out _);
         return 2f * MathF.Acos(Math.Clamp(MathF.Abs(swing.W), 0f, 1f)) * (180f / MathF.PI);
     }
+
+    /// <summary>
+    /// Degrees a bone spun about its own long axis between two samples: <paramref name="before"/> and
+    /// <paramref name="after"/> are its rotation in its parent's frame, <paramref name="axis"/> its unit long axis in
+    /// its own frame. This is the roll <see cref="ArmTwist.Spread"/> rate-limits on the forearm. The roll split off
+    /// about the parent's axis (<see cref="ArmTwist.Decompose"/>) multiplies any sideways tilt by the tangent of half
+    /// the bend, so on an elbow folded 160 degrees a 15 degree tilt read as 76 degrees of roll (#199).
+    /// </summary>
+    public static float SpinDegrees(Quaternion before, Quaternion after, Vector3 axis) =>
+        MathF.Abs(
+            ArmTwist.TwistAngle(Quaternion.Multiply(Quaternion.Conjugate(before), after), axis)
+        ) * (180f / MathF.PI);
 
     /// <summary>
     /// Whether the drawn <paramref name="hand"/> is where its <paramref name="target"/> asks: within

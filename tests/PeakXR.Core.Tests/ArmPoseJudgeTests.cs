@@ -247,4 +247,35 @@ public class ArmPoseJudgeTests
         );
         TestUtil.Near(96.4f + ArmPoseJudge.WristFloorSlack, ArmPoseJudge.WristLimit(96.4f), 1e-4f);
     }
+
+    [Fact]
+    public void SpinDegrees_ReadsARollAboutTheBonesOwnAxis()
+    {
+        float deg = MathF.PI / 180f;
+        var bent = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 100f * deg);
+        var rolled = Quaternion.Multiply(
+            bent,
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, 30f * deg)
+        );
+        TestUtil.Near(30f, ArmPoseJudge.SpinDegrees(bent, rolled, Vector3.UnitY), 0.05f);
+        TestUtil.Near(0f, ArmPoseJudge.SpinDegrees(bent, bent, Vector3.UnitY), 0.05f);
+    }
+
+    /// <summary>vr.500's hips roll-flip of 91 degrees (#199): the sweep left an elbow folded 160 degrees, where the
+    /// roll split off about the upper arm multiplies a sideways tilt of the forearm by tan(80 degrees).</summary>
+    [Fact]
+    public void SpinDegrees_OnAFoldedElbow_DoesNotBlowUpATilt()
+    {
+        float deg = MathF.PI / 180f;
+        var folded = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 160f * deg);
+        var tilted = Quaternion.Multiply(
+            Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 15f * deg),
+            folded
+        );
+        ArmTwist.Decompose(tilted, Vector3.UnitY, out _, out var roll);
+        float split = MathF.Abs(ArmTwist.TwistAngle(roll, Vector3.UnitY)) / deg;
+        Assert.True(split > ArmPoseJudge.MaxFlipDegrees, $"the split reads {split} deg");
+        float spin = ArmPoseJudge.SpinDegrees(folded, tilted, Vector3.UnitY);
+        Assert.True(spin <= 15f, $"spin {spin} deg for a 15 degree tilt");
+    }
 }
