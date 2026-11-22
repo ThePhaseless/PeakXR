@@ -25,6 +25,10 @@ public readonly struct ArmPoseSpec
     /// <summary>Metres the head stoops (the character crouches).</summary>
     public readonly float Stoop;
 
+    /// <summary>Metres the head leans forward, the view level; the hands stay where <see cref="At"/> puts them from
+    /// the unleaned eye.</summary>
+    public readonly float Lean;
+
     public ArmPoseSpec(
         string name,
         Vector3 at,
@@ -33,7 +37,8 @@ public readonly struct ArmPoseSpec
         float roll = 0f,
         bool alone = false,
         bool held = false,
-        float stoop = 0f
+        float stoop = 0f,
+        float lean = 0f
     )
     {
         Name = name;
@@ -44,6 +49,7 @@ public readonly struct ArmPoseSpec
         Alone = alone;
         Held = held;
         Stoop = stoop;
+        Lean = lean;
     }
 }
 
@@ -80,6 +86,9 @@ public static class ArmPoseCatalog
     [
         new("forward", new Vector3(0.18f, -0.2f, 0.7f), Forward, Up, held: true),
         Sides,
+        // Leaning or bowing 0.3 m forward with the view level and the hands at the sides: the hands are 0.3 m behind
+        // the head and out of view, yet not behind the back, so BehindBack must not move them (#199).
+        new("sides-lean", Sides.At, Down, Forward, lean: 0.3f),
         // Behind the scout's back: its eye sits about 0.37 m ahead of its shoulders (vr.500's arm-geom), so this grip
         // is 0.18 m behind them and 0.32 m under, and BehindBack draws it 0.27 m further back.
         new(

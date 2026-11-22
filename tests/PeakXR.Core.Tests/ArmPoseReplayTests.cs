@@ -137,8 +137,12 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         public float BackWeight;
         public Vector3 Back;
 
-        /// <summary>The deflection applied, following Deflect's at <see cref="BodyClearance.MaxDeflectRate"/>.</summary>
+        /// <summary>The deflection applied, following Deflect's at
+        /// <see cref="BodyClearance.MaxDeflectRate"/>.</summary>
         public Vector3 Deflection;
+
+        /// <summary>The player's head off the scout's unleaned eye (a lean, <see cref="ArmPoseSpec.Lean"/>).</summary>
+        public Vector3 HeadOff;
 
         public Vector3 Shoulder => Scout.Shoulder(Left);
 
@@ -150,10 +154,15 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             Back = Vector3.Zero;
             if (!held)
             {
-                // The player's head is the eye, level, at real scale: depth along the body's forward (+z).
+                // The player's head is the eye plus any lean, level, at real scale: depth along the body's forward.
+                var toHand = Controller - HeadOff;
                 BackWeight = BehindBack.Step(
                     BackWeight,
-                    BehindBack.Target(-Controller.Z, Vector3.Normalize(Controller).Z, false),
+                    BehindBack.Target(
+                        BehindBack.Depth(toHand, HeadOff, Forward, 1f),
+                        Vector3.Normalize(toHand).Z,
+                        false
+                    ),
                     Dt
                 );
                 Back = -Forward * (BackWeight * BehindBack.Amount(-Scout.Chest.Z, 1f));
@@ -342,6 +351,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         {
             var fromP = arm.Controller;
             var fromR = arm.Rotation;
+            var fromHead = arm.HeadOff;
             Grip(pose, left, out var toP, out var toR);
             for (int i = 1; i <= SweepTicks + SettleTicks; i++)
             {
@@ -352,6 +362,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                 var wasBack = arm.Back;
                 arm.Controller = Vector3.Lerp(fromP, toP, t);
                 arm.Rotation = Quaternion.Slerp(fromR, toR, t);
+                arm.HeadOff = Vector3.Lerp(fromHead, Forward * pose.Lean, t);
                 arm.Tick();
                 tick++;
                 float handStep =
@@ -514,6 +525,13 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                         $"{arm}: deflected {a.Moved:0.000} m, the ghost shows"
                     );
                     TestUtil.Near(BehindBack.Amount(-Scout.Chest.Z, 1f), -a.Back.Z, 1e-4f);
+                    break;
+                case "sides-lean":
+                    // Leaning 0.3 m forward, view level, hands at the sides: not behind the back (#199).
+                    Assert.True(
+                        a.Back.Length() < 1e-4f,
+                        $"{arm}: shifted back {a.Back.Length():0.000} m"
+                    );
                     break;
                 case "overhead":
                 case "behind-head":

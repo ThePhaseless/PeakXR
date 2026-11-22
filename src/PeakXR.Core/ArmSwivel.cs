@@ -80,8 +80,8 @@ public static class ArmSwivel
 
     /// <summary>
     /// The best elbow swivel for this tick: a unit direction square to the shoulder-hand line, zero for an arm with no
-    /// length (<paramref name="sideGap"/> 0). <paramref name="wristLine"/> is the hand's straight-wrist line in the same
-    /// space (the controller's rotation times <see cref="WristLine"/>; zero leaves the wrist out);
+    /// length (<paramref name="sideGap"/> 0). <paramref name="wristLine"/> is the hand's straight-wrist line in the
+    /// same space (the controller's rotation times <see cref="WristLine"/>; zero leaves the wrist out);
     /// <paramref name="right"/>, <paramref name="up"/> and <paramref name="forward"/> are the body's axes. The first
     /// <paramref name="count"/> <paramref name="shapes"/> are the body to clear. <paramref name="current"/> is the
     /// swivel being followed (zero for none). <paramref name="sideGap"/> is the cost margin by which the chosen side

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Locomotion;
 using PeakXR.VR;
 using UnityEngine;
 using Vector3 = UnityEngine.Vector3;
@@ -31,6 +32,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>Seconds the arms settle on a pose before it is judged (vr.08 waits 1 s after a jump; here they
     /// arrive eased).</summary>
     const float ArmPoseSettle = 0.7f;
+
+    /// <summary>Most a hand at the sides may be shifted behind the back while the head leans (m): none, less
+    /// noise.</summary>
+    const float MaxLeanBackShift = 0.01f;
 
     /// <summary>Rendered frames a pose is judged over; each clause takes its worst.</summary>
     const int ArmPoseFrames = 8;
@@ -111,7 +116,8 @@ internal sealed partial class SelfTestRunner
         public float Pop;
 
         /// <summary>The drawn hand ahead of the torso's back surface along the body, m (worst frame); the last
-        /// frame's behind-the-back shift (m) and weight, and the straight-wrist line's angle off the grip's fingers.</summary>
+        /// frame's behind-the-back shift (m) and weight, and the straight-wrist line's angle off the grip's
+        /// fingers.</summary>
         public float BackAhead;
         public float Back;
         public float BackWeight;
@@ -182,6 +188,11 @@ internal sealed partial class SelfTestRunner
         bool gestures = Emotes.EmotesFeature.Gestures.Value;
         // Both open hands over the head cheer (GestureEmotes), and a full-body emote suspends the arms.
         Emotes.EmotesFeature.Gestures.Value = false;
+        // sides-lean leans 0.3 m: a lean limit set under that would walk the body under the head at once.
+        var leanLimit = LocomotionConfig.LeanRadiusSetting;
+        float savedLeanLimit = leanLimit?.Value ?? 0f;
+        if (leanLimit != null)
+            leanLimit.Value = (float)leanLimit.DefaultValue;
         armFlip[0] = armFlip[1] = 0f;
         rollFlip[0] = rollFlip[1] = 0f;
         rollFlipWrist[0] = rollFlipWrist[1] = false;
@@ -218,9 +229,13 @@ internal sealed partial class SelfTestRunner
                         right,
                         moveLeft ? pose : ArmPoseCatalog.Sides,
                         moveRight ? pose : ArmPoseCatalog.Sides,
-                        pose.Stoop
+                        pose.Stoop,
+                        pose.Lean
                     );
-                    float settle = Now + ArmPoseSettle;
+                    // A lean held still past StanceWalk.Delay (1.5 s, from the head's last 0.05 m, about 0.4 s
+                    // before the sweep ends) walks the body under the head: judged at once, the hands are already
+                    // at the sides.
+                    float settle = Now + (pose.Lean > 0f ? 0f : ArmPoseSettle);
                     var endOfFrame = new WaitForEndOfFrame();
                     var hip = c.refs.hip != null ? c.refs.hip.Rig : null;
                     // A stoop crouches the body: judged once it stands still, 2 s at most.
@@ -352,12 +367,19 @@ internal sealed partial class SelfTestRunner
                 right,
                 ArmPoseCatalog.Sides,
                 ArmPoseCatalog.Sides,
+                0f,
                 0f
             );
         }
         finally
         {
             Emotes.EmotesFeature.Gestures.Value = gestures;
+            if (leanLimit != null)
+                leanLimit.Value = savedLeanLimit;
+            if (armLeanHead)
+                ReleaseHead();
+            armLeanHead = false;
+            armLean = 0f;
         }
         notes.Add(
             F(
@@ -367,8 +389,14 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
+    /// <summary>Whether the arm sweep scripts the head for a lean (<see cref="ArmPoseSpec.Lean"/>), and how far it
+    /// leans now (m).</summary>
+    bool armLeanHead;
+    float armLean;
+
     /// <summary>Both scripted hands eased from where they are onto their poses (left mirrored) and the head onto
-    /// <paramref name="stoop"/>, the elbows watched every frame (<see cref="TrackFlip"/>).</summary>
+    /// <paramref name="stoop"/> and <paramref name="lean"/> (forward, the view level, lowered by the bend's own drop),
+    /// the elbows watched every frame (<see cref="TrackFlip"/>).</summary>
     IEnumerator ArmSweepTo(
         Character c,
         AvatarPoseDriver driver,
@@ -377,9 +405,11 @@ internal sealed partial class SelfTestRunner
         Vector3 right,
         ArmPoseSpec left,
         ArmPoseSpec rightPose,
-        float stoop
+        float stoop,
+        float lean
     )
     {
+        float fromLean = armLean;
         var fromL = scriptLeft;
         var fromR = scriptRight;
         float fromStoop = headDrop;
@@ -393,6 +423,20 @@ internal sealed partial class SelfTestRunner
             float drop = Mathf.Lerp(fromStoop, stoop, t);
             headDrop = drop;
             var at = eye + Vector3.down * drop;
+            armLean = Mathf.Lerp(fromLean, lean, t);
+            if (armLean > 0f || armLeanHead)
+            {
+                armLeanHead = true;
+                ScriptHead(
+                    at + forward * armLean + Vector3.down * LeanDrop(armLean),
+                    Quaternion.LookRotation(forward)
+                );
+            }
+            if (t >= 1f && armLean <= 0f && armLeanHead)
+            {
+                armLeanHead = false;
+                ReleaseHead();
+            }
             PoseGrip(at, forward, right, left, true, out var lp, out var lr);
             PoseGrip(at, forward, right, rightPose, false, out var rp, out var rr);
             scriptLeft.Position = Vector3.Lerp(fromL.Position, lp, t);
@@ -648,8 +692,8 @@ internal sealed partial class SelfTestRunner
         else
         {
             // An empty hand the driver moved out of the body (BodyClearance.Deflect) or behind the back (BehindBack)
-            // belongs where that put it, not on the controller inside the head: the IK target's shift, as the drawn arm's stretch about the shoulder
-            // scales it. in-torso and in-head judge where it ended.
+            // belongs where that put it, not on the controller inside the head: the IK target's shift, as the drawn
+            // arm's stretch about the shoulder scales it. in-torso and in-head judge where it ended.
             float ragdollReach = Vector3.Distance(
                 upper.transform.position,
                 hand.transform.position
@@ -945,6 +989,17 @@ internal sealed partial class SelfTestRunner
                         $"{s.ItemGap:0.000} m fist to the item's colliders (drawn bone {s.Gap:0.000} m off Hand_R, front {s.HasFront}, hand and item {s.ItemAngle:0} deg apart in their controller, item centre {s.ItemCentre:0.000} m off the fist)"
                     ),
                 F($"{ArmPoseJudge.MaxItemGap:0.00} m"),
+                fails
+            );
+        // Leaning forward with the hands at the sides: 0.3 m behind the head and out of view, yet not behind the
+        // back, so not shifted (BehindBack.Depth, #199).
+        if (name.StartsWith("sides-lean.", System.StringComparison.Ordinal))
+            ArmClause(
+                id,
+                name + ".no-back-shift",
+                s.Back <= MaxLeanBackShift,
+                F($"shifted back {s.Back:0.000} m (weight {s.BackWeight:0.00})"),
+                F($"{MaxLeanBackShift:0.00} m"),
                 fails
             );
         // The player's hands behind their own back are drawn behind the scout's (BehindBack, #199).

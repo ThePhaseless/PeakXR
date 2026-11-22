@@ -22,12 +22,52 @@ public class BehindBackTests
     public void Target_BehindTheRealBack_IsOne(float behind) =>
         Assert.Equal(1f, BehindBack.Target(behind, -0.3f, false));
 
-    /// <summary>Bent over and looking down at a hand that hangs 0.3 m behind the eye: in plain view, never moved.</summary>
+    /// <summary>Bent over and looking down at a hand that hangs 0.3 m behind the eye: in plain view, never
+    /// moved.</summary>
     [Theory]
     [InlineData(0.3f, 0.6f)]
     [InlineData(0.5f, BehindBack.SeenCos)]
     public void Target_WhereTheEyesSeeIt_IsZero(float behind, float viewCos) =>
         Assert.Equal(0f, BehindBack.Target(behind, viewCos, false));
+
+    /// <summary>Leaning or bowing 0.3 m forward with the view level, hands hanging at the sides: measured from the
+    /// head they are 0.3 m behind it and out of view (the old measure gave the whole shift); measured from the body
+    /// the head leaned off, they stay put (#199).</summary>
+    [Fact]
+    public void Depth_LeaningForward_HandsAtTheSides_IsNoShift()
+    {
+        var body = Vector3.Zero;
+        var head = body + new Vector3(0f, -0.06f, 0.3f);
+        var hand = new Vector3(0.25f, -0.75f, 0f);
+        var toHand = hand - head;
+        float viewCos = Vector3.Normalize(toHand).Z;
+        Assert.Equal(1f, BehindBack.Target(-toHand.Z, viewCos, false));
+        float depth = BehindBack.Depth(toHand, head - body, Vector3.UnitZ, 1f);
+        TestUtil.Near(0f, depth, 1e-5f);
+        Assert.Equal(0f, BehindBack.Target(depth, viewCos, false));
+    }
+
+    /// <summary>Hands behind the real back stay behind it while the player bows; a head leaned back or lagging
+    /// behind the body adds no depth, so hands at the sides then stay put too.</summary>
+    [Theory]
+    [InlineData(0.3f, -0.25f, 0.25f)] // bowed, hands met behind the back
+    [InlineData(-0.2f, 0f, -0.2f)] // leaned back, hands at the sides
+    [InlineData(-0.2f, -0.25f, 0.05f)] // leaned back, hands behind the back (judged from the head)
+    public void Depth_TakesOnlyTheHeadsLeanAhead(float lean, float handZ, float expected)
+    {
+        var head = new Vector3(0f, 0f, lean);
+        var hand = new Vector3(0.2f, -0.6f, handZ);
+        TestUtil.Near(expected, BehindBack.Depth(hand - head, head, Vector3.UnitZ, 1f), 1e-5f);
+    }
+
+    /// <summary>Real metres: a world twice the player's size halves the depth.</summary>
+    [Fact]
+    public void Depth_IsInRealMetres() =>
+        TestUtil.Near(
+            0.1f,
+            BehindBack.Depth(new(0f, -1f, -0.2f), Vector3.Zero, Vector3.UnitZ, 2f),
+            1e-5f
+        );
 
     [Fact]
     public void Target_WhileClimbingOrGripping_IsZero() =>

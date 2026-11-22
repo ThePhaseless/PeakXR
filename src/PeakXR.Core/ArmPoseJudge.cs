@@ -49,8 +49,8 @@ public static class ArmPoseJudge
 
     /// <summary>
     /// The least wrist bend, degrees, any elbow swivel could give an arm of <paramref name="upper"/> and
-    /// <paramref name="fore"/> from <paramref name="shoulder"/> to <paramref name="hand"/> whose hand's straight-wrist line
-    /// (<see cref="ArmSwivel.WristLine"/>, what the wrist bends off) is
+    /// <paramref name="fore"/> from <paramref name="shoulder"/> to <paramref name="hand"/> whose hand's
+    /// straight-wrist line (<see cref="ArmSwivel.WristLine"/>, what the wrist bends off) is
     /// <paramref name="wristLine"/>: the angle between the forearm and that line, at its smallest round the swivel
     /// circle in 1-degree steps. Over <see cref="MaxWristSwingDegrees"/> the scout's own proportions bend the wrist,
     /// not the elbow choice. 0 for an arm or line with no length.

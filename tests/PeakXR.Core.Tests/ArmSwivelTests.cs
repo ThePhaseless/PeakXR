@@ -271,7 +271,8 @@ public class ArmSwivelTests
     }
 
     /// <summary>The wrist's bend is read off the hand's rest pose on its forearm (the driver's <c>JointAngles</c>),
-    /// so a hand posed at rest reads its straight-wrist line along the forearm, whatever its grip (#199, arms-4).</summary>
+    /// so a hand posed at rest reads its straight-wrist line along the forearm, whatever its grip (#199,
+    /// arms-4).</summary>
     [Fact]
     public void WristLine_OfAHandAtRest_LiesAlongItsForearm()
     {
