@@ -188,11 +188,16 @@ internal sealed partial class SelfTestRunner
         bool gestures = Emotes.EmotesFeature.Gestures.Value;
         // Both open hands over the head cheer (GestureEmotes), and a full-body emote suspends the arms.
         Emotes.EmotesFeature.Gestures.Value = false;
-        // sides-lean leans 0.3 m: a lean limit set under that would walk the body under the head at once.
+        // sides-lean leans 0.3 m: a lean limit set under that would walk the body under the head at once, and a
+        // lean held still past the walk's delay (1.5 s) walks it there too, through the judge, the witness pair or the
+        // 4 s dwell, leaving the next poses on a moved body. The scripted hands never move the head otherwise.
         var leanLimit = LocomotionConfig.LeanRadiusSetting;
         float savedLeanLimit = leanLimit?.Value ?? 0f;
         if (leanLimit != null)
             leanLimit.Value = (float)leanLimit.DefaultValue;
+        var walk = LocomotionInput.StanceWalkForTrace;
+        float savedWalkDelay = walk.Delay;
+        walk.Delay = float.PositiveInfinity;
         armFlip[0] = armFlip[1] = 0f;
         rollFlip[0] = rollFlip[1] = 0f;
         rollFlipWrist[0] = rollFlipWrist[1] = false;
@@ -232,10 +237,7 @@ internal sealed partial class SelfTestRunner
                         pose.Stoop,
                         pose.Lean
                     );
-                    // A lean held still past StanceWalk.Delay (1.5 s, from the head's last 0.05 m, about 0.4 s
-                    // before the sweep ends) walks the body under the head: judged at once, the hands are already
-                    // at the sides.
-                    float settle = Now + (pose.Lean > 0f ? 0f : ArmPoseSettle);
+                    float settle = Now + ArmPoseSettle;
                     var endOfFrame = new WaitForEndOfFrame();
                     var hip = c.refs.hip != null ? c.refs.hip.Rig : null;
                     // A stoop crouches the body: judged once it stands still, 2 s at most.
@@ -376,6 +378,7 @@ internal sealed partial class SelfTestRunner
             Emotes.EmotesFeature.Gestures.Value = gestures;
             if (leanLimit != null)
                 leanLimit.Value = savedLeanLimit;
+            walk.Delay = savedWalkDelay;
             if (armLeanHead)
                 ReleaseHead();
             armLeanHead = false;
