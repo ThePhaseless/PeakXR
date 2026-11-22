@@ -557,8 +557,10 @@ public partial class AvatarPoseDriver
         float w = armBlend.Weight;
         var tipL = TipRotation(refs.ikLeft);
         var tipR = TipRotation(refs.ikRight);
-        // Before the lean: the scout's own eye-to-shoulder depth, not the bend's.
-        MeasureEyeDepth();
+        // Before the lean: the scout's own eye-to-shoulder depth, not the bend's; not while the arms are off (an
+        // emote's bow would linger in the low-pass).
+        if (cfg.ArmIK && !ArmsSuspended && w > 0f)
+            MeasureEyeDepth();
         bool leaned = ApplyLean(w);
         if (Owner.IsLocal)
             HoldBody();
