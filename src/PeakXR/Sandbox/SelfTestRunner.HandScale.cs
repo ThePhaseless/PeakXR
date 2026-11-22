@@ -8,7 +8,7 @@ using UnityEngine;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// <c>vr.08b-hand-scale</c>: the own hands drawn at <c>Avatar.HandScale</c>'s default and at the game's size (1), a
+/// <c>vr.08b-hand-scale</c>: the own hands drawn at a real hand's size (<see cref="HandScale.RealHand"/>, 0.5) and at the game's size (1, the default), a
 /// screenshot of each. The right hand is measured as drawn: the body mesh baked as it renders, its hand vertices
 /// (thumb left out) found by their nearest drawn bone, for the width along the index-to-pinky line, the thickness
 /// across the palm and the length from the drawn wrist. Run 1 read the bake through the Scout transform's x0.33
@@ -63,7 +63,7 @@ internal sealed partial class SelfTestRunner
         float before = entry.Value;
         var sizes = new HandSize[2];
         var armError = new float[2];
-        var scales = new[] { HandScale.Default, 1f };
+        var scales = new[] { HandScale.RealHand, 1f };
         try
         {
             for (int i = 0; i < scales.Length; i++)
@@ -100,17 +100,17 @@ internal sealed partial class SelfTestRunner
         float meshRatio = sizes[1].Width > 1e-4f ? sizes[0].Width / sizes[1].Width : 0f;
         notes.Add(
             F(
-                $"drawn/game knuckle span {ratio:0.00}, mesh width {meshRatio:0.00} (setting {HandScale.Default:0.00})"
+                $"drawn/game knuckle span {ratio:0.00}, mesh width {meshRatio:0.00} (setting {HandScale.RealHand:0.00})"
             )
         );
-        if (Mathf.Abs(ratio - HandScale.Default) > HandScaleSlack)
+        if (Mathf.Abs(ratio - HandScale.RealHand) > HandScaleSlack)
             fails.Add(
-                F($"drawn knuckle span ratio {ratio:0.00}, setting {HandScale.Default:0.00}")
+                F($"drawn knuckle span ratio {ratio:0.00}, setting {HandScale.RealHand:0.00}")
             );
-        if (Mathf.Abs(meshRatio - HandScale.Default) > MeshRatioSlack)
+        if (Mathf.Abs(meshRatio - HandScale.RealHand) > MeshRatioSlack)
             fails.Add(
                 F(
-                    $"drawn mesh width ratio {meshRatio:0.00}, setting {HandScale.Default:0.00}: the mesh does not follow the drawn bones"
+                    $"drawn mesh width ratio {meshRatio:0.00}, setting {HandScale.RealHand:0.00}: the mesh does not follow the drawn bones"
                 )
             );
         if (sizes[1].Width < MinGameWidth || sizes[1].Width > MaxGameWidth)
@@ -121,7 +121,7 @@ internal sealed partial class SelfTestRunner
             );
         notes.Add(
             F(
-                $"physical hands {armError[0]:0.000} m from their targets at {HandScale.Default:0.00}, {armError[1]:0.000} m at 1"
+                $"physical hands {armError[0]:0.000} m from their targets at {HandScale.RealHand:0.00}, {armError[1]:0.000} m at 1"
             )
         );
         if (Mathf.Abs(armError[0] - armError[1]) > MaxArmShift)
