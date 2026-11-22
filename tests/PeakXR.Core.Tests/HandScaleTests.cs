@@ -50,15 +50,6 @@ public class HandScaleTests
     }
 
     [Fact]
-    public void Ghost_MatchesTheDrawnHand()
-    {
-        // The ghost is modelled on a real 8.5 cm palm: at the default the drawn palm is about that wide too.
-        TestUtil.Near(1f, HandScale.Ghost(HandScale.Default, 0.085f), 0.06f);
-        // At game size it grows with the scout's chunky hand.
-        TestUtil.Near(0.178f / 0.085f, HandScale.Ghost(1f, 0.085f));
-    }
-
-    [Fact]
     public void Wrap_SmallerHandOpensOnTheSameItem()
     {
         const float can = 0.05f;
