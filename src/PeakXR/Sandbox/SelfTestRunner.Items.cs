@@ -69,7 +69,7 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.170-throw-mid-cast", "Bandage", 25f, ThrowMidCastStep);
         yield return HandStep("vr.171-vine-no-path", 30f, VineNoPathStep());
         yield return HandStep("vr.172-warp-refund", 25f, WarpRefundStep());
-        yield return HandStep("vr.173-reach-ghost", 20f, ReachGhostStep());
+        yield return HandStep("vr.173-reach-ghost", 30f, ReachGhostStep());
         yield return HandStep("vr.243-grab-drawn-shape", 25f, DrawnShapeGrabStep());
         yield return HandStep("vr.244-left-hold", 180f, LeftHoldStep());
         yield return HandStep("vr.245-item-front", 90f, ItemFrontStep());
@@ -715,6 +715,10 @@ internal sealed partial class SelfTestRunner
     /// vr.173: the ghost hand (avatar.local <see cref="ReachGhost"/>) shows where the real hand is when the character's
     /// arm cannot get there, and only then: none with the hand at rest; standing tall with the right controller on the
     /// floor 0.6 m ahead (past the arm's reach from a standing shoulder) it fades in; back at rest it fades out.
+    /// While it shows (<see cref="GhostShownChecks"/>): the ghost hand bone sits within 1 cm and 2 deg of where the
+    /// drawn hand would at the controller, every finger joint is on its real joint's pose and mapped to the body mesh's
+    /// bone slot, a fist of skeletal curls bends a ghost joint at least 30 deg (skipped with Avatar.Fingers off), and
+    /// the renderer is drawn; eye shot vr.173-ghost-hand and witness vr.173-ghost.
     /// </summary>
     IEnumerator ReachGhostStep()
     {
@@ -743,6 +747,10 @@ internal sealed partial class SelfTestRunner
         }
         yield return Wait(settle);
         float reaching = ReachGhost.Alpha(false);
+        var ghostFails = new List<string>();
+        var ghostNotes = new List<string>();
+        if (reaching >= 0.5f)
+            yield return GhostShownChecks(ghostFails, ghostNotes);
         start = Now;
         while (Now - start < 0.5f)
         {
@@ -764,8 +772,184 @@ internal sealed partial class SelfTestRunner
             Fail("no ghost hand at a controller the arm cannot reach: " + note);
         else if (back > 0f)
             Fail("ghost hand stayed after the hand came back: " + note);
+        else if (ghostFails.Count > 0)
+            Fail(
+                "ghost hand: "
+                    + string.Join("; ", ghostFails)
+                    + " | "
+                    + note
+                    + "; "
+                    + string.Join("; ", ghostNotes)
+            );
         else
-            stepNote = note;
+            stepNote = note + "; " + string.Join("; ", ghostNotes);
+    }
+
+    static readonly float[] CurlsOpen = { 0f, 0f, 0f, 0f, 0f };
+    static readonly float[] CurlsFist = { 1f, 1f, 1f, 1f, 1f };
+
+    /// <summary>vr.173 while the right ghost shows, with the scripted hand held still. The step runs between Update and
+    /// LateUpdate, so the ghost root and its joints hold the previous frame's LateUpdate pose; with the hand static
+    /// that equals this frame's.</summary>
+    IEnumerator GhostShownChecks(List<string> fails, List<string> notes)
+    {
+        var c = Character.localCharacter;
+        var drv = c != null ? AvatarPoseDriver.Of(c) : null;
+        var hr = drv != null ? drv.HandRigOf(false) : null;
+        var grip = VRRig.Instance != null ? VRRig.Instance.Hand(false) : null;
+        bool rigged = hr != null && grip != null;
+        if (!rigged)
+            fails.Add("no hand rig");
+        if (!ReachGhost.Parts(false, out var hand, out _, out _, out _))
+        {
+            fails.Add("ghost hand not built");
+            yield break;
+        }
+        if (rigged)
+        {
+            hr.BoneFromController(grip.position, grip.rotation, out var wantBone, out var wantRot);
+            var want = GhostHand.HandBone(grip.position.N(), wantBone.N(), DrawnHands.Factor).U();
+            float off = Vector3.Distance(hand.position, want);
+            float turn = Quaternion.Angle(hand.rotation, wantRot);
+            notes.Add(
+                F($"ghost hand bone {off * 100f:0.00} cm, {turn:0.00} deg off the controller's")
+            );
+            if (off > 0.01f || turn > 2f)
+                fails.Add("ghost hand away from the controller");
+        }
+        Attached("held");
+        if (!AvatarConfig.Instance.Fingers)
+            notes.Add("curl skipped: Avatar.Fingers off");
+        else if (rigged && ReachGhost.Parts(false, out _, out _, out _, out var joints))
+        {
+            var open = new Quaternion[joints.Length];
+            float bend = 0f;
+            try
+            {
+                Script(false).SkeletalCurls = CurlsOpen;
+                yield return Wait(0.5f); // curls ease at 20/s
+                for (int i = 0; i < joints.Length; i++)
+                    open[i] = joints[i] != null ? joints[i].localRotation : Quaternion.identity;
+                Attached("open");
+                Script(false).SkeletalCurls = CurlsFist;
+                yield return Wait(0.5f);
+                for (int i = 0; i < joints.Length; i++)
+                    if (joints[i] != null)
+                        bend = Mathf.Max(bend, Quaternion.Angle(open[i], joints[i].localRotation));
+                Attached("fist");
+            }
+            finally
+            {
+                Script(false).SkeletalCurls = null;
+            }
+            notes.Add(F($"open to fist bends a ghost joint {bend:0.0} deg"));
+            if (bend < 30f)
+                fails.Add("ghost fingers do not follow the skeletal curls");
+            if (ReachGhost.Alpha(false) < 0.5f)
+                fails.Add(F($"ghost faded during the curls ({ReachGhost.Alpha(false):0.00})"));
+        }
+        if (!ReachGhost.Parts(false, out hand, out var skin, out _, out _))
+        {
+            fails.Add("ghost hand hidden before the shots");
+            yield break;
+        }
+        yield return ShotAt("vr.173-ghost-hand", hand.position);
+        yield return Witness("vr.173-ghost");
+        if (skin == null || !skin.isVisible)
+            fails.Add("ghost renderer culled or never drawn");
+        notes.Add(
+            F(
+                $"ghost alpha after the shots {ReachGhost.Alpha(false):0.00}, shader {ReachGhost.ShaderName}"
+            )
+        );
+
+        // Each finger joint copies its real joint's local pose, sits where its real joint does relative to the hand
+        // (a mirror under the wrong parent or a skipped ancestor moves it), and fills the body mesh's bone slot of that
+        // joint (one left on the collapse transform folds the finger onto the wrist); every other slot is collapsed.
+        void Attached(string when)
+        {
+            var realHand = ReachGhost.RealHand(false);
+            if (
+                !ReachGhost.Parts(
+                    false,
+                    out var root,
+                    out var ghostSkin,
+                    out var real,
+                    out var mirror
+                )
+                || realHand == null
+                || c == null
+                || c.refs.mainRenderer == null
+            )
+            {
+                fails.Add($"ghost hand gone ({when})");
+                return;
+            }
+            float worstPos = 0f,
+                worstRot = 0f,
+                worstRel = 0f;
+            for (int i = 0; i < real.Length; i++)
+            {
+                if (real[i] == null || mirror[i] == null)
+                {
+                    fails.Add($"a finger joint or its copy destroyed ({when})");
+                    return;
+                }
+                worstPos = Mathf.Max(
+                    worstPos,
+                    Vector3.Distance(mirror[i].localPosition, real[i].localPosition)
+                );
+                worstRot = Mathf.Max(
+                    worstRot,
+                    Quaternion.Angle(mirror[i].localRotation, real[i].localRotation)
+                );
+                // The ghost joint carried into the real hand's frame, in metres at the real hand's size.
+                var carried = realHand.TransformPoint(
+                    root.InverseTransformPoint(mirror[i].position)
+                );
+                worstRel = Mathf.Max(worstRel, Vector3.Distance(carried, real[i].position));
+            }
+            var bodyBones = DrawnHands.Bones(c.refs.mainRenderer);
+            var ghostBones = ghostSkin.bones;
+            int under = 0,
+                misplaced = 0;
+            for (int j = 0; j < bodyBones.Length; j++)
+            {
+                var b = bodyBones[j];
+                if (b == null || (b != realHand && !b.IsChildOf(realHand)))
+                {
+                    // Any other bone must sit on the collapse transform, or it draws body triangles at the hand.
+                    if (
+                        j < ghostBones.Length
+                        && (ghostBones[j] == root || Array.IndexOf(mirror, ghostBones[j]) >= 0)
+                    )
+                        misplaced++;
+                    continue;
+                }
+                int k = Array.IndexOf(real, b);
+                var expect =
+                    b == realHand ? root
+                    : k >= 0 ? mirror[k]
+                    : null;
+                if (b != realHand)
+                    under++;
+                if (j >= ghostBones.Length || expect == null || ghostBones[j] != expect)
+                    misplaced++;
+            }
+            notes.Add(
+                F(
+                    $"{when}: {real.Length} joints, {under} skinned under the hand, {misplaced} slots off, worst copy {worstPos * 1000f:0.0} mm {worstRot:0.0} deg, worst hand-relative {worstRel * 1000f:0.0} mm"
+                )
+            );
+            if (real.Length < 9)
+                fails.Add($"only {real.Length} finger joints copied ({when})");
+            if (misplaced > 0 || ghostBones.Length != bodyBones.Length)
+                fails.Add(
+                    $"{misplaced} bone slots off (hand joints not on their copy, or body bones on the hand) ({when})"
+                );
+            if (worstPos > 0.001f || worstRot > 1f || worstRel > 0.001f)
+                fails.Add($"a ghost finger joint off its real joint ({when})");
+        }
     }
 
     IEnumerator ItemStep(string id, string fragment, float timeout, Func<Item, IEnumerator> body)
