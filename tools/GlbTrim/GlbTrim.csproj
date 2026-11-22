@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Trims the webxr-input-profiles controller GLBs to geometry only (positions, normals, indices, node tree) for
+    assets/controllers/. Run by `mise run models` (tools/update-controller-models.sh); not part of the solution or
+    of `mise run package`.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>GlbTrim</AssemblyName>
+    <RootNamespace>PeakXR.GlbTrim</RootNamespace>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+</Project>
