@@ -9,8 +9,14 @@ namespace PeakXR.Core;
 /// the one wrist joint: the skin wraps around the wrist, and near a half turn the ragdoll's wrist drive and
 /// alignment torque (Bodypart.cs:175-191) cannot tell which way round to go and wind the arm back and forth.
 /// Here the roll is split into swing and twist about the forearm, the twist is kept continuous across the half
-/// turn, and it is shared between the forearm (rolling about its own axis, which moves neither the elbow nor the
-/// hand) and the wrist, each held to a natural <see cref="MaxWrist"/>.
+/// turn, and the forearm (rolling about its own axis, which moves neither the elbow nor the hand) takes its share,
+/// capped at <see cref="MaxWrist"/> and rate-limited to <see cref="MaxRollRate"/>. The hand always keeps the
+/// controller's rotation and the wrist takes the rest: up to 135 degrees just before the 225 degree wrap, and more
+/// while the forearm trails a flick faster than <see cref="MaxRollRate"/> or unwinds after the wrap (about 0.44 s,
+/// with no hand movement). Forearm plus wrist is the hand's twist, so that unwinding carries the wrist through a half
+/// turn; with the hand still or rolling on, the forearm's rate keeps it within 11.5 degrees of one for at most 4
+/// ticks (0.08 s), longer while the hand rolls back. A faster crossing would step the joint past the self-test's 45
+/// degrees a frame at 13 fps, and unwinding the other way would turn the forearm through a half turn instead.
 /// </summary>
 public static class ArmTwist
 {
@@ -23,6 +29,24 @@ public static class ArmTwist
     /// <summary>How far (radians) past a half turn the twist keeps its side before it wraps to the other. A hand
     /// held at the half turn would otherwise alternate between rolling the arm one way and the other.</summary>
     public const float WrapHysteresis = MathF.PI / 4f;
+
+    /// <summary>Fastest the forearm roll moves (radians per second): 7.2 degrees per 50 Hz tick and about 28 per
+    /// frame at 13 fps, under the self-test judge's 45 with room for the controller's own roll in that frame.</summary>
+    public const float MaxRollRate = 2f * MathF.PI;
+
+    /// <summary>Roll carried between ticks of <see cref="Spread"/> (radians). <c>default</c> is a reset: the next
+    /// tick snaps the forearm to its share instead of ramping it from rest.</summary>
+    public struct TwistState
+    {
+        /// <summary>Last unwrapped twist of the hand, so it keeps its side past a half turn.</summary>
+        public float Total;
+
+        /// <summary>The forearm roll applied last tick.</summary>
+        public float Forearm;
+
+        /// <summary>False after a reset: the next tick snaps <see cref="Forearm"/>.</summary>
+        public bool Ready;
+    }
 
     /// <summary>
     /// Swing-twist split of <paramref name="q"/> about unit <paramref name="axis"/>: q = swing * twist, twist about
@@ -68,7 +92,7 @@ public static class ArmTwist
     }
 
     /// <summary>Splits a <paramref name="total"/> twist (radians) into the forearm's roll and the wrist's twist,
-    /// each within <see cref="MaxWrist"/>; past twice that the hand stops rolling with the controller.</summary>
+    /// each within <see cref="MaxWrist"/>. <see cref="Spread"/> uses only the forearm's share.</summary>
     public static void Split(float total, out float forearm, out float wrist)
     {
         forearm = Math.Clamp(total * ForearmShare, -MaxWrist, MaxWrist);
@@ -79,26 +103,40 @@ public static class ArmTwist
     /// Shares the wrist roll with the forearm. <paramref name="relative"/> is the hand's rotation off its rest
     /// pose in the forearm's frame (forearm^-1 * hand * rest^-1) and <paramref name="axis"/> the forearm's unit
     /// long axis in that frame. Returns the hand's new relative rotation for a forearm turned by
-    /// <paramref name="forearm"/> (forearm' = forearm * <paramref name="forearm"/>): within range, forearm' * result
-    /// is the original hand, and the hand always keeps its pointing direction (the swing).
-    /// <paramref name="twist"/> carries the unwrapped twist from tick to tick; start it at 0.
+    /// <paramref name="forearm"/> (forearm' = forearm * <paramref name="forearm"/>): forearm' * result is always the
+    /// original hand. Only the forearm's roll is capped and moved at most <see cref="MaxRollRate"/> *
+    /// <paramref name="dt"/> per tick; the wrist takes the rest. <paramref name="state"/> carries the roll from tick
+    /// to tick; <c>default</c> resets it.
     /// </summary>
     public static Quaternion Spread(
         Quaternion relative,
         Vector3 axis,
-        ref float twist,
+        ref TwistState state,
+        float dt,
         out Quaternion forearm
     )
     {
         Decompose(relative, axis, out var swing, out var raw);
-        twist = Unwrap(TwistAngle(raw, axis), twist);
-        Split(twist, out float f, out float w);
-        forearm = Quaternion.CreateFromAxisAngle(axis, f);
-        // forearm^-1 * swing * forearm is still a swing (turned about the axis), so the hand's twist is w.
+        float total = Unwrap(TwistAngle(raw, axis), state.Total);
+        Split(total, out float f, out _);
+        if (!state.Ready)
+        {
+            state.Forearm = f;
+            state.Ready = true;
+        }
+        else
+        {
+            float step = MaxRollRate * MathF.Max(dt, 0f);
+            state.Forearm += Math.Clamp(f - state.Forearm, -step, step);
+        }
+        state.Total = total;
+        float wrist = MathF.IEEERemainder(total - state.Forearm, 2f * MathF.PI);
+        forearm = Quaternion.CreateFromAxisAngle(axis, state.Forearm);
+        // forearm * result = swing * twist(total) = relative, so the hand is always on its controller.
         var turned = Quaternion.Multiply(
             Quaternion.Conjugate(forearm),
             Quaternion.Multiply(swing, forearm)
         );
-        return Quaternion.Multiply(turned, Quaternion.CreateFromAxisAngle(axis, w));
+        return Quaternion.Multiply(turned, Quaternion.CreateFromAxisAngle(axis, wrist));
     }
 }
