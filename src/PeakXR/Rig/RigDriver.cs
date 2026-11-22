@@ -31,8 +31,9 @@ internal sealed class RigDriver : MonoBehaviour
     private const float MaxBodyLag = 0.1f;
 
     /// <summary>Eyes in front of (x) the mass centre and above (y) the hip until the first upright sample of the character; a
-    /// rough guess, the first sample replaces it at once.</summary>
-    private static readonly System.Numerics.Vector2 DefaultEyeOffset = new(0.1f, 0.8f);
+    /// guess near the scout's measured (0.25-0.32, 0.95-0.99), so the view starts at the avatar's eyes and the first
+    /// sample, which can land seconds after the wake-up fade, needs no blink.</summary>
+    private static readonly System.Numerics.Vector2 DefaultEyeOffset = new(0.27f, 0.97f);
 
     /// <summary>Eyes in front of and above the torso (the root while the body is pitched), same rough guess.</summary>
     private static readonly System.Numerics.Vector2 DefaultTorsoEyeOffset = new(0.1f, 0.4f);
