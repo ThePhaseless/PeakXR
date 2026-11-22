@@ -80,8 +80,8 @@ public static class ArmPoseCatalog
     [
         new("forward", new Vector3(0.18f, -0.2f, 0.7f), Forward, Up, held: true),
         Sides,
-        // Behind the scout's back: its eye sits about 0.37 m ahead of its shoulders (vr.500's arm-geom), so this is
-        // 0.18 m behind them and 0.32 m under.
+        // Behind the scout's back: its eye sits about 0.37 m ahead of its shoulders (vr.500's arm-geom), so this grip
+        // is 0.18 m behind them and 0.32 m under, and BehindBack draws it 0.27 m further back.
         new(
             "behind-back",
             new Vector3(0.2f, -0.77f, -0.55f),

@@ -712,7 +712,8 @@ internal sealed partial class SelfTestRunner
             }
         }
         s.NoTorso |= torsoShapes == 0;
-        // The drawn hand against the torso shapes' back surface along the body: behind it (negative) for own-back.
+        // The drawn fist (the grip point; the wrist bone sits 0.07 m up its forearm, ahead with the fingers down and
+        // back) against the torso shapes' back surface along the body: behind it (negative) for own-back.
         var level = Vector3.ProjectOnPlane(frame.forward, Vector3.up).normalized;
         float backPlane = float.PositiveInfinity;
         for (int k = 0; k < armShapeCount; k++)
@@ -725,7 +726,7 @@ internal sealed partial class SelfTestRunner
                         - shape.Radius
                 );
         }
-        float ahead = Vector3.Dot(wrist, level) - backPlane;
+        float ahead = Vector3.Dot(fist, level) - backPlane;
         s.BackAhead = first ? ahead : Mathf.Max(s.BackAhead, ahead);
         s.Back = driver.BackShift(left).magnitude;
         s.BackWeight = driver.BackWeight(left);
