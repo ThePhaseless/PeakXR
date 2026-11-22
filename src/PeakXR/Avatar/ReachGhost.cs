@@ -22,9 +22,10 @@ namespace PeakXR.Avatar;
 /// the mesh (CharacterCustomization.cs:288-289). A refused build warns once per character and mesh and stays hidden.
 /// It looks like the drawn hand, see-through: each submesh wears a clone of the body's own material in that slot, so
 /// the game's W/Character shader draws the glove or skin exactly as on the body. That shader is opaque only (every
-/// pass blends One/Zero and writes depth, PEAK 3.1.0 data), so the see-through is its own <c>_Opacity</c> screen-door
-/// (an 8x8 Bayer dither, the fade the game tweens at CharacterCustomization.cs:609-638) at
-/// <see cref="GhostHand.Alpha"/>. A copy lit by URP/Lit as transparent was tried first: the knight glove's dark brown
+/// pass blends One/Zero and writes depth, PEAK 3.1.0 data), so the see-through is its own <c>_Opacity</c> at
+/// <see cref="GhostHand.Alpha"/>, the fade the game tweens at CharacterCustomization.cs:609-638. An opaque pass can
+/// only fade by dropping pixels, and its programs carry an 8x8 Bayer table, so a screen-door is expected; that
+/// <c>_Opacity</c> drives it is not read from the bytecode (needs an in-game look). A copy lit by URP/Lit as transparent was tried first: the knight glove's dark brown
 /// came out a pale tan that vanished on sand (run ghost-3, #199). The dither is per screen pixel and depth-tested, so
 /// no finger doubles up over the palm, and the shader culls nothing, so the mirrored left hand cannot draw inside out.
 /// Local only: a renderer on the rig side, never sent. LateUpdate allocates nothing and poses only what shows.

@@ -858,7 +858,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.173's colour check, from the eye's own pixels: hiding the shown ghost must uncover pixels that
     /// differ clearly from it (<see cref="DrawnPixels.Uncovered"/>). The first see-through hand was a pale tan 20 to 30
-    /// a channel off the sand behind it and all but invisible (run ghost-3); the placement checks passed it.</summary>
+    /// a channel off the sand behind it and all but invisible (run ghost-3); the placement checks passed it. Time
+    /// stands still for the reads (the ghost shows and hides without it), and what still moved in the frame before the
+    /// hide is taken off the count. It cannot tell a solid hand from a see-through one: the close shot shows that.</summary>
     static IEnumerator GhostInEye(List<string> fails, List<string> notes)
     {
         var rig = VRRig.Instance;
@@ -873,13 +875,17 @@ internal sealed partial class SelfTestRunner
         var before = new EyeImages(passes);
         var shown = new EyeImages(passes);
         var hidden = new EyeImages(passes);
-        yield return ReadEyes(cam, display, before);
-        // Hiding the ghost below spends one more frame; the same here, so both windows hold as much scene motion.
-        yield return null;
-        yield return ReadEyes(cam, display, shown);
-        // Guard's Unwind only disposes a cut-off step, so the restore must sit in finally.
+        float timeScale = Time.timeScale;
+        // Guard's Unwind only disposes a cut-off step, so the restores must sit in finally.
         try
         {
+            // Smoke, fronds and water would count as uncovered; Wait and ReadEyes run on real time.
+            Time.timeScale = 0f;
+            yield return null;
+            yield return ReadEyes(cam, display, before);
+            // Hiding the ghost below spends one more frame; the same here, so both windows hold as much motion.
+            yield return null;
+            yield return ReadEyes(cam, display, shown);
             ReachGhost.HiddenForTest = true;
             yield return null;
             yield return ReadEyes(cam, display, hidden);
@@ -887,6 +893,7 @@ internal sealed partial class SelfTestRunner
         finally
         {
             ReachGhost.HiddenForTest = false;
+            Time.timeScale = timeScale;
         }
         string problem = before.Problem ?? shown.Problem ?? hidden.Problem;
         if (problem != null)
@@ -901,15 +908,19 @@ internal sealed partial class SelfTestRunner
             out int drawn,
             out int behind
         );
+        // What moved in the frame before the hide, with time held: about as much again moved during the hide.
+        int noise = Mathf.RoundToInt(
+            DrawnPixels.ChangedShare(before.Pixels[0], shown.Pixels[0]) * shown.Width * shown.Height
+        );
         notes.Add(
             F(
-                $"hiding the ghost uncovered {count} px of the left eye's {shown.Width}x{shown.Height}, mean colour {drawn:X6} over {behind:X6} behind"
+                $"hiding the ghost uncovered {count} px of the left eye's {shown.Width}x{shown.Height} (a frame moved {noise}), mean colour {drawn:X6} over {behind:X6} behind"
             )
         );
-        if (count < DrawnPixels.MinUncovered)
+        if (count - noise < DrawnPixels.MinUncovered)
             fails.Add(
                 F(
-                    $"ghost hand does not stand out from what is behind it ({count} px moved by {DrawnPixels.ChannelStep})"
+                    $"ghost hand does not stand out from what is behind it ({count} px moved by {DrawnPixels.ChannelStep}, {noise} in a frame anyway)"
                 )
             );
     }
