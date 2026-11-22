@@ -40,6 +40,14 @@ internal sealed partial class SelfTestRunner
     /// <summary>The hand steps, after vr.07 on the beach.</summary>
     IEnumerator HandSteps()
     {
+        // First: a run filtered to them reaches them straight after the beach, with nothing held or worn yet.
+        yield return HandStep("vr.500-arm-poses", 300f, ArmPosesStep("vr.500-arm-poses", null));
+        yield return ItemStep(
+            "vr.501-arm-poses-held",
+            "Compass",
+            150f,
+            item => ArmPosesStep("vr.501-arm-poses-held", item)
+        );
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
         yield return HandStep("vr.286-quick-release", 25f, QuickReleaseStep());

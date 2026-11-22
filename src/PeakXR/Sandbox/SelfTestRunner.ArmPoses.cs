@@ -1,0 +1,800 @@
+using System.Collections;
+using System.Collections.Generic;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.VR;
+using UnityEngine;
+using Vector3 = UnityEngine.Vector3;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// <c>vr.500-arm-poses</c> and <c>vr.501-arm-poses-held</c>: the drawn arms across the poses players reach. vr.08
+/// judges the idle pose, two reaches and a roll of 120 degrees; nothing looked at the arms across the chest, behind
+/// the head or back, at the hips or feet, at a half turn of roll or with the wrist bent. Both scripted hands sweep
+/// slowly through <see cref="ArmPoses"/> (mirrored; a pose that crosses the body one hand at a time) and each pose is
+/// judged on the arm as drawn (the <see cref="DrawnHands"/> proxies, read at the end of the frame) by Core
+/// <see cref="ArmPoseJudge"/>, whose constants are the limits. Every clause writes a
+/// <c>[selftest] judge &lt;step&gt; &lt;pose&gt;.&lt;L|R&gt;.&lt;clause&gt;</c> line. Each pose logs
+/// <c>[selftest] arm-pose ready</c> and takes a <see cref="Witness"/> pair (side and front); chosen by name the step
+/// then holds the pose <see cref="ArmPoseLiveDwell"/> seconds for a shot from outside. The held variant gives a
+/// Compass and moves only the holding hand.
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>Seconds a hand takes from one pose to the next: slow enough that the elbow's honest swing stays
+    /// under <see cref="ArmPoseJudge.MaxFlipDegrees"/> a frame at the virtual headset's 13 fps.</summary>
+    const float ArmPoseSweep = 1.5f;
+
+    /// <summary>Seconds the arms settle on a pose before it is judged (vr.08 waits 1 s after a jump; here they
+    /// arrive eased).</summary>
+    const float ArmPoseSettle = 0.7f;
+
+    /// <summary>Rendered frames a pose is judged over; each clause takes its worst.</summary>
+    const int ArmPoseFrames = 8;
+
+    /// <summary>Seconds a pose is held after its judgment when the step was chosen by name, for a screenshot from
+    /// outside (the SteamVR MCP's, the desktop mirror).</summary>
+    const float ArmPoseLiveDwell = 4f;
+
+    /// <summary>Most the ragdoll shoulder may move against the torso it is locked to, metres (RigCreator.cs:182-184
+    /// locks the joint's position): more is a shoulder pulled out of its socket.</summary>
+    const float MaxShoulderPop = 0.05f;
+
+    /// <summary>The torso capsule's radius as a share of half the shoulder width, and the head sphere's as a share
+    /// of the head collider's smallest half extent: drawn in by about the arm's own half thickness, so
+    /// <see cref="ArmPoseJudge.MaxDepth"/> is the arm's centre line 5 cm under the skin.</summary>
+    const float TorsoRadiusShare = 0.7f;
+    const float HeadRadiusShare = 0.8f;
+
+    /// <summary>Least curl the fingers (index to pinky) of a hand holding an item are drawn with: an open hand on
+    /// a held item is the free hand's pose, not a grip (the loosest preset, FlatPalm, is 0.15).</summary>
+    const float MinHeldCurl = 0.15f;
+
+    readonly struct ArmPose
+    {
+        public readonly string Name;
+
+        /// <summary>The right hand's grip from the eye, metres: out to its own side, up, forward (head's level
+        /// frame). The left hand mirrors it.</summary>
+        public readonly Vector3 At;
+        public readonly Vector3 Fingers;
+        public readonly Vector3 Thumb;
+
+        /// <summary>Degrees rolled about the fingers, as vr.08 rolls (mirrored on the left).</summary>
+        public readonly float Roll;
+
+        /// <summary>One hand at a time, the other at its side: the pose crosses the body's middle.</summary>
+        public readonly bool Alone;
+
+        /// <summary>Also in the held variant.</summary>
+        public readonly bool Held;
+
+        /// <summary>Metres the head stoops (the character crouches).</summary>
+        public readonly float Stoop;
+
+        public ArmPose(
+            string name,
+            Vector3 at,
+            Vector3 fingers,
+            Vector3 thumb,
+            float roll = 0f,
+            bool alone = false,
+            bool held = false,
+            float stoop = 0f
+        )
+        {
+            Name = name;
+            At = at;
+            Fingers = fingers;
+            Thumb = thumb;
+            Roll = roll;
+            Alone = alone;
+            Held = held;
+            Stoop = stoop;
+        }
+    }
+
+    static readonly Vector3 PoseFront = new(0.2f, -0.3f, 0.4f);
+    static readonly ArmPose PoseSides = new(
+        "sides",
+        new(0.25f, -0.75f, 0f),
+        Vector3.down,
+        Vector3.forward,
+        held: true
+    );
+
+    /// <summary>In sweep order, so neighbours cross the zones where the elbow's pole lies along the arm (behind the
+    /// back, overhead). Forward full reach first: the reach map learns the player's reach there
+    /// (<see cref="ReachLearner"/>). Every grip is within <see cref="MaxHandFromEye"/>.</summary>
+    static readonly ArmPose[] ArmPoses =
+    {
+        new("forward", new(0.18f, -0.2f, 0.7f), Vector3.forward, Vector3.up, held: true),
+        PoseSides,
+        new("behind-back", new(0.2f, -0.6f, -0.25f), new(0f, -0.8f, -0.6f), new(-0.5f, 0f, 0.5f)),
+        new("hips", new(0.22f, -0.6f, 0.1f), new(0f, -0.5f, 0.85f), new(0f, 1f, 0.3f), held: true),
+        new("out-side", new(0.75f, -0.2f, 0.05f), Vector3.right, Vector3.forward),
+        new("overhead", new(0.2f, 0.6f, 0.15f), Vector3.up, Vector3.left, held: true),
+        new(
+            "behind-head",
+            new(0.18f, 0.1f, -0.25f),
+            new(-0.5f, -0.6f, -0.6f),
+            new(-0.6f, 0.6f, -0.2f)
+        ),
+        new("face", new(0.08f, -0.05f, 0.2f), new(-0.3f, 0.9f, 0f), Vector3.back, held: true),
+        new(
+            "cross-chest",
+            new(-0.2f, -0.22f, 0.15f),
+            new(-1f, 0f, 0.2f),
+            Vector3.up,
+            alone: true,
+            held: true
+        ),
+        new("front", PoseFront, Vector3.forward, Vector3.up, held: true),
+        new("roll+90", PoseFront, Vector3.forward, Vector3.up, roll: 90f, held: true),
+        new("roll+180", PoseFront, Vector3.forward, Vector3.up, roll: 180f),
+        new("roll-90", PoseFront, Vector3.forward, Vector3.up, roll: -90f, held: true),
+        new("roll-180", PoseFront, Vector3.forward, Vector3.up, roll: -180f),
+        // The wrist bent 70 degrees up and down and 40 in and out off a hand pointing ahead.
+        new("pitch-up", PoseFront, new(0f, 0.94f, 0.342f), new(0f, 0.342f, -0.94f)),
+        new("pitch-down", PoseFront, new(0f, -0.94f, 0.342f), new(0f, 0.342f, 0.94f)),
+        new("yaw-in", PoseFront, new(-0.643f, 0f, 0.766f), Vector3.up),
+        new("yaw-out", PoseFront, new(0.643f, 0f, 0.766f), Vector3.up),
+        new("feet", new(0.2f, -0.7f, 0.3f), new(0f, -1f, 0.2f), new(0f, 0.2f, 1f), stoop: 0.55f),
+    };
+
+    /// <summary>One arm as drawn in one frame, and what a pose's frames add up to.</summary>
+    struct ArmRead
+    {
+        public bool Ok;
+        public Vector3 Shoulder;
+        public Vector3 Elbow;
+        public Vector3 Hand;
+        public int Count;
+        public float Side;
+        public bool SideJudged;
+        public float ElbowTwist;
+        public float WristTwist;
+        public float WristSwing;
+        public float Gap;
+        public float OffLine;
+        public bool Reached;
+        public bool Clamped;
+        public float Torso;
+        public float Head;
+        public float HeadUpper;
+        public float Stretch;
+        public float Drawn;
+        public float Pop;
+        public Vector3 ElbowLocal;
+        public Vector3 HandLocal;
+    }
+
+    /// <summary>The worst flip seen on one arm since the last pose's judgment.</summary>
+    readonly float[] armFlip = new float[2];
+    readonly ArmRead[] armLast = new ArmRead[2];
+    readonly float[] shoulderRest = { -1f, -1f };
+
+    IEnumerator ArmPosesStep(string id, Item prefab)
+    {
+        var c = Character.localCharacter;
+        var driver = c != null ? AvatarPoseDriver.Of(c) : null;
+        if (!VRSession.Active || driver == null || c.refs.ragdoll == null)
+        {
+            stepSkip = "flat play, or no pose driver or ragdoll";
+            yield break;
+        }
+        var fails = new List<string>();
+        var notes = new List<string>();
+        if (!DrawnHands.Drawn)
+            fails.Add("hands not drawn in VR: the ragdoll arms are judged instead");
+        bool heldLeft = false;
+        Item item = null;
+        var info = new ItemHoldInfo();
+        if (prefab != null)
+        {
+            yield return GiveAndHold(prefab);
+            if (!stepOk)
+                yield break;
+            item = HeldItem();
+            heldLeft = LocalHold.ItemInLeftHand;
+            yield return GripTo(heldLeft, 1f, 0.1f);
+            if (item == null || !info.Bind(item))
+            {
+                Fail(
+                    "no hold info for the given item: the drawn hand on its grip cannot be judged"
+                );
+                yield break;
+            }
+        }
+        yield return WaitFor(() => driver.ArmWeight >= 1f, ArmTrackedWait);
+        HeadFrame(out var eye, out var forward, out var right);
+        bool live = filter != null && filter.Matches(id);
+        bool gestures = Emotes.EmotesFeature.Gestures.Value;
+        // Both open hands over the head cheer (GestureEmotes), and a full-body emote suspends the arms.
+        Emotes.EmotesFeature.Gestures.Value = false;
+        armFlip[0] = armFlip[1] = 0f;
+        armLast[0] = armLast[1] = default;
+        shoulderRest[0] = shoulderRest[1] = -1f;
+        var worstFingers = new FingerWorst();
+        int judged = 0;
+        try
+        {
+            foreach (var pose in ArmPoses)
+            {
+                if (prefab != null && !pose.Held)
+                    continue;
+                if (pose.At.magnitude > MaxHandFromEye)
+                {
+                    fails.Add(pose.Name + ": scripted past a player's reach, not judged");
+                    continue;
+                }
+                var alone = default(ArmRead);
+                // Held: the holding hand only. A pose across the body: the right hand, then the left.
+                for (int pass = 0; pass < (prefab == null && pose.Alone ? 2 : 1); pass++)
+                {
+                    bool moveLeft = prefab != null ? heldLeft : !pose.Alone || pass == 1;
+                    bool moveRight = prefab != null ? !heldLeft : !pose.Alone || pass == 0;
+                    string label =
+                        moveLeft && moveRight ? pose.Name : pose.Name + (moveLeft ? "-L" : "-R");
+                    yield return ArmSweepTo(
+                        c,
+                        eye,
+                        forward,
+                        right,
+                        moveLeft ? pose : PoseSides,
+                        moveRight ? pose : PoseSides,
+                        pose.Stoop
+                    );
+                    float settle = Now + ArmPoseSettle;
+                    var endOfFrame = new WaitForEndOfFrame();
+                    var hip = c.refs.hip != null ? c.refs.hip.Rig : null;
+                    // A stoop crouches the body: judged once it stands still, 2 s at most.
+                    while (
+                        Now < settle
+                        || (
+                            hip != null
+                            && hip.linearVelocity.sqrMagnitude > 0.09f
+                            && Now < settle + 2f
+                        )
+                    )
+                    {
+                        yield return endOfFrame;
+                        TrackFlip(c, true);
+                        TrackFlip(c, false);
+                    }
+                    var l = default(ArmRead);
+                    var r = default(ArmRead);
+                    for (int i = 0; i < ArmPoseFrames; i++)
+                    {
+                        yield return endOfFrame;
+                        TrackFlip(c, true);
+                        TrackFlip(c, false);
+                        if (moveLeft)
+                            ReadArmPose(c, driver, true, prefab != null ? item : null, info, ref l);
+                        if (moveRight)
+                            ReadArmPose(
+                                c,
+                                driver,
+                                false,
+                                prefab != null ? item : null,
+                                info,
+                                ref r
+                            );
+                    }
+                    bool tracked = driver.ArmWeight >= 1f && !driver.ArmsSuspended;
+                    if (!tracked)
+                        fails.Add(
+                            F(
+                                $"{label}: arms not tracked (weight {driver.ArmWeight:0.00}, suspended {driver.ArmsSuspended}), not judged"
+                            )
+                        );
+                    else
+                    {
+                        if (moveLeft)
+                            JudgeArmPose(id, label + ".L", l, armFlip[0], prefab != null, fails);
+                        if (moveRight)
+                            JudgeArmPose(id, label + ".R", r, armFlip[1], prefab != null, fails);
+                        if (moveLeft && moveRight)
+                            JudgeMirror(id, label, l, r, fails);
+                        else if (prefab == null && pass == 1)
+                            JudgeMirror(id, pose.Name, l, alone, fails);
+                        else
+                            alone = r;
+                        JudgeFingers(driver.HandRigOf(true), label + " L", fails, ref worstFingers);
+                        JudgeFingers(
+                            driver.HandRigOf(false),
+                            label + " R",
+                            fails,
+                            ref worstFingers
+                        );
+                        if (prefab != null)
+                            JudgeHeldCurl(id, label, driver, heldLeft, fails);
+                        judged++;
+                    }
+                    armFlip[0] = armFlip[1] = 0f;
+                    if (prefab != null && (HeldItem() == null || driver.HeldReleased))
+                    {
+                        fails.Add(label + ": the item left its hand weld");
+                        Conclude(fails, notes);
+                        yield break;
+                    }
+                    Plugin.Log.LogInfo(
+                        F(
+                            $"[selftest] arm-pose ready {id} {label} (shots {label}-side, {label}-front{(live ? F($", held {ArmPoseLiveDwell:0} s") : "")})"
+                        )
+                    );
+                    yield return Witness(label);
+                    if (live)
+                        yield return Wait(ArmPoseLiveDwell);
+                }
+            }
+            // Stand up and bring the hands down before the teardown's own rest pose.
+            yield return ArmSweepTo(c, eye, forward, right, PoseSides, PoseSides, 0f);
+        }
+        finally
+        {
+            Emotes.EmotesFeature.Gestures.Value = gestures;
+        }
+        notes.Add(
+            F(
+                $"{judged} poses judged{(prefab != null ? " holding " + prefab.name + (heldLeft ? " (left)" : " (right)") : "")}, {fails.Count} clauses failed; fingers' worst turn off a bend axis {worstFingers.Off:0.0} deg; every clause is a [selftest] judge {id} line, every pose a witness pair"
+            )
+        );
+        Conclude(fails, notes);
+    }
+
+    /// <summary>Both scripted hands eased from where they are onto their poses (left mirrored) and the head onto
+    /// <paramref name="stoop"/>, the elbows watched every frame (<see cref="TrackFlip"/>).</summary>
+    IEnumerator ArmSweepTo(
+        Character c,
+        Vector3 eye,
+        Vector3 forward,
+        Vector3 right,
+        ArmPose left,
+        ArmPose rightPose,
+        float stoop
+    )
+    {
+        var fromL = scriptLeft;
+        var fromR = scriptRight;
+        float fromStoop = headDrop;
+        if (stoop > 0f && headDrop <= 0f)
+            stoopFrom = VRInput.HeadPosition.y;
+        var endOfFrame = new WaitForEndOfFrame();
+        float start = Now;
+        while (true)
+        {
+            float t = Mathf.SmoothStep(0f, 1f, (Now - start) / ArmPoseSweep);
+            float drop = Mathf.Lerp(fromStoop, stoop, t);
+            headDrop = drop;
+            var at = eye + Vector3.down * drop;
+            PoseGrip(at, forward, right, left, true, out var lp, out var lr);
+            PoseGrip(at, forward, right, rightPose, false, out var rp, out var rr);
+            scriptLeft.Position = Vector3.Lerp(fromL.Position, lp, t);
+            scriptLeft.Rotation = Quaternion.Slerp(fromL.Rotation, lr, t);
+            scriptRight.Position = Vector3.Lerp(fromR.Position, rp, t);
+            scriptRight.Rotation = Quaternion.Slerp(fromR.Rotation, rr, t);
+            yield return endOfFrame;
+            TrackFlip(c, true);
+            TrackFlip(c, false);
+            if (t >= 1f)
+                yield break;
+        }
+    }
+
+    /// <summary>A pose's grip in tracking space for one hand: the left hand mirrors the right across the head's
+    /// middle, the roll turning the other way (as vr.08's wrist rolls).</summary>
+    static void PoseGrip(
+        Vector3 eye,
+        Vector3 forward,
+        Vector3 right,
+        ArmPose pose,
+        bool left,
+        out Vector3 position,
+        out Quaternion rotation
+    )
+    {
+        float side = left ? -1f : 1f;
+        Vector3 World(Vector3 v) => right * (side * v.x) + Vector3.up * v.y + forward * v.z;
+        position = eye + World(pose.At);
+        rotation =
+            HandLook(World(pose.Fingers), World(pose.Thumb))
+            * Quaternion.AngleAxis(side * pose.Roll, FingersLocal);
+    }
+
+    /// <summary>The <paramref name="left"/> arm as drawn now: the proxies of its shoulder, elbow and wrist.</summary>
+    static bool DrawnArm(
+        Character c,
+        bool left,
+        out Bodypart upper,
+        out Bodypart fore,
+        out Bodypart hand
+    )
+    {
+        var parts = c.refs.ragdoll.partDict;
+        fore = hand = null;
+        return parts.TryGetValue(left ? BodypartType.Arm_L : BodypartType.Arm_R, out upper)
+            && parts.TryGetValue(left ? BodypartType.Elbow_L : BodypartType.Elbow_R, out fore)
+            && parts.TryGetValue(left ? BodypartType.Hand_L : BodypartType.Hand_R, out hand);
+    }
+
+    /// <summary>One rendered frame of the elbow watch: the worst <see cref="ArmPoseJudge.FlipExcess"/> since the
+    /// last judgment. Call at the end of the frame, after <see cref="DrawnHands"/> posed the arm.</summary>
+    void TrackFlip(Character c, bool left)
+    {
+        int i = left ? 0 : 1;
+        var now = default(ArmRead);
+        if (DrawnArm(c, left, out var upper, out var fore, out var hand))
+        {
+            now.Ok = true;
+            now.Shoulder = DrawnHands.DrawnBone(upper.transform).position;
+            now.Elbow = DrawnHands.DrawnBone(fore.transform).position;
+            now.Hand = DrawnHands.DrawnBone(hand.transform).position;
+        }
+        var was = armLast[i];
+        if (was.Ok && now.Ok)
+            armFlip[i] = Mathf.Max(
+                armFlip[i],
+                ArmPoseJudge.FlipExcess(
+                    was.Shoulder.N(),
+                    was.Elbow.N(),
+                    was.Hand.N(),
+                    now.Shoulder.N(),
+                    now.Elbow.N(),
+                    now.Hand.N()
+                )
+            );
+        armLast[i] = now;
+    }
+
+    /// <summary>Adds one rendered frame of one arm to <paramref name="s"/>, each clause keeping its worst.</summary>
+    void ReadArmPose(
+        Character c,
+        AvatarPoseDriver driver,
+        bool left,
+        Item held,
+        ItemHoldInfo info,
+        ref ArmRead s
+    )
+    {
+        var rig = driver.HandRigOf(left);
+        var pose = driver.Pose;
+        var parts = c.refs.ragdoll.partDict;
+        if (
+            rig == null
+            || !(left ? pose.HasLeftHand : pose.HasRightHand)
+            || !DrawnArm(c, left, out var upper, out var fore, out var hand)
+            || !parts.TryGetValue(BodypartType.Arm_L, out var armL)
+            || !parts.TryGetValue(BodypartType.Arm_R, out var armR)
+        )
+            return;
+        var up = DrawnHands.DrawnBone(upper.transform);
+        var mid = DrawnHands.DrawnBone(fore.transform);
+        var tip = DrawnHands.DrawnBone(hand.transform);
+        Vector3 shoulder = up.position,
+            elbow = mid.position,
+            wrist = tip.position;
+        var frame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
+
+        float side = ArmPoseJudge.BendSide(
+            shoulder.N(),
+            elbow.N(),
+            wrist.N(),
+            ArmMath.ElbowHint(
+                shoulder.N(),
+                wrist.N(),
+                frame.right.N(),
+                frame.up.N(),
+                frame.forward.N(),
+                left
+            ),
+            out float bend,
+            out float poleSin
+        );
+        bool sideJudged = ArmPoseJudge.BendSideJudged(bend, poleSin);
+        s.SideJudged = s.Count == 0 ? sideJudged : s.SideJudged && sideJudged;
+        s.Side = s.Count == 0 ? side : Mathf.Min(s.Side, side);
+
+        if (driver.JointAngles(left, true, up, mid, out float elbowTwist, out _))
+            s.ElbowTwist = Mathf.Max(s.ElbowTwist, Mathf.Abs(elbowTwist));
+        if (driver.JointAngles(left, false, mid, tip, out float wristTwist, out float wristSwing))
+        {
+            s.WristTwist = Mathf.Max(s.WristTwist, Mathf.Abs(wristTwist));
+            s.WristSwing = Mathf.Max(s.WristSwing, wristSwing);
+        }
+
+        // The hand where the player sees it against where it belongs: an empty hand's grip on its controller (as
+        // vr.08's JudgeDrawnHand), a holding hand's bone on the item's grip (as vr.244 and vr.352).
+        float arm =
+            Vector3.Distance(upper.transform.position, fore.transform.position)
+            + Vector3.Distance(fore.transform.position, hand.transform.position);
+        float reach = ArmReach.DrawnReach(arm);
+        bool reached;
+        float gap,
+            offLine;
+        bool clamped = false;
+        if (held != null)
+        {
+            gap = Vector3.Distance(
+                DrawnHandBone(c, left),
+                held.transform.TransformPoint(
+                    info.HoldLocal(info.GripLocal, left, primaryGrip: true)
+                )
+            );
+            offLine = 0f;
+            reached = gap <= DrawnGripTolerance;
+        }
+        else
+        {
+            rig.ControllerToBone(out var lp, out var lr);
+            var grip =
+                tip.position - tip.rotation * (Quaternion.Inverse(lr) * lp) * DrawnHands.Factor;
+            reached = ArmPoseJudge.HandReached(
+                shoulder.N(),
+                grip.N(),
+                (left ? pose.LeftHandPosition : pose.RightHandPosition).N(),
+                reach,
+                out gap,
+                out offLine,
+                out clamped
+            );
+        }
+        s.Reached = s.Count == 0 ? reached : s.Reached && reached;
+        s.Clamped |= clamped;
+        s.Gap = Mathf.Max(s.Gap, gap);
+        s.OffLine = Mathf.Max(s.OffLine, offLine);
+
+        // The body's own shapes, from the ragdoll: the torso from the hip to between the shoulders, the head a sphere.
+        var between = 0.5f * (armL.transform.position + armR.transform.position);
+        float torsoRadius =
+            TorsoRadiusShare
+            * 0.5f
+            * Vector3.Distance(armL.transform.position, armR.transform.position);
+        var hip =
+            c.refs.hip != null ? c.refs.hip.transform.position : between + Vector3.down * 0.4f;
+        s.Torso = Mathf.Max(
+            s.Count == 0 ? float.NegativeInfinity : s.Torso,
+            Mathf.Max(
+                ArmPoseJudge.CapsuleDepth(
+                    shoulder.N(),
+                    elbow.N(),
+                    hip.N(),
+                    between.N(),
+                    torsoRadius
+                ),
+                ArmPoseJudge.CapsuleDepth(elbow.N(), wrist.N(), hip.N(), between.N(), torsoRadius)
+            )
+        );
+        float headFore = float.NegativeInfinity;
+        float headUpper = float.NegativeInfinity;
+        var headCollider = parts.TryGetValue(BodypartType.Head, out var headPart)
+            ? headPart.GetComponentInChildren<Collider>()
+            : null;
+        if (headCollider != null)
+        {
+            var b = headCollider.bounds;
+            float radius =
+                HeadRadiusShare * Mathf.Min(b.extents.x, Mathf.Min(b.extents.y, b.extents.z));
+            var centre = b.center.N();
+            headFore = ArmPoseJudge.CapsuleDepth(elbow.N(), wrist.N(), centre, centre, radius);
+            headUpper = ArmPoseJudge.CapsuleDepth(shoulder.N(), elbow.N(), centre, centre, radius);
+        }
+        s.Head = Mathf.Max(s.Count == 0 ? float.NegativeInfinity : s.Head, headFore);
+        s.HeadUpper = Mathf.Max(s.Count == 0 ? float.NegativeInfinity : s.HeadUpper, headUpper);
+
+        // The ragdoll under the drawing: bones torn longer than their rest length, a shoulder off its torso.
+        var rest = RestLengths(c, upper, fore, hand);
+        float stretch = Mathf.Max(
+            Vector3.Distance(fore.transform.position, hand.transform.position) / rest.x,
+            Vector3.Distance(upper.transform.position, fore.transform.position) / rest.y
+        );
+        if (!float.IsNaN(stretch))
+            s.Stretch = Mathf.Max(s.Stretch, stretch);
+        float ragdoll = Vector3.Distance(upper.transform.position, hand.transform.position);
+        if (ragdoll > 1e-4f)
+            s.Drawn = Mathf.Max(s.Drawn, Vector3.Distance(shoulder, wrist) / ragdoll);
+        if (parts.TryGetValue(BodypartType.Torso, out var torso))
+        {
+            float off = Vector3.Distance(upper.transform.position, torso.transform.position);
+            ref float was = ref shoulderRest[left ? 0 : 1];
+            if (was < 0f)
+                was = off;
+            s.Pop = Mathf.Max(s.Pop, Mathf.Abs(off - was));
+        }
+
+        // For the mirror: in the shoulders' own frame (x out to the right shoulder), so a body turned under the
+        // head does not read as an asymmetry.
+        var across = armR.transform.position - armL.transform.position;
+        across.y = 0f;
+        if (across.sqrMagnitude > 1e-6f)
+        {
+            var x = across.normalized;
+            var z = Vector3.Cross(x, Vector3.up);
+            Vector3 Local(Vector3 p) =>
+                new(Vector3.Dot(p - between, x), p.y - between.y, Vector3.Dot(p - between, z));
+            s.ElbowLocal = Local(elbow);
+            s.HandLocal = Local(wrist);
+        }
+        s.Count++;
+    }
+
+    static void ArmClause(
+        string id,
+        string key,
+        bool ok,
+        string value,
+        string limit,
+        List<string> fails
+    )
+    {
+        Plugin.Log.LogInfo(
+            $"[selftest] judge {id} {key} {(ok ? "PASS" : "FAIL")} {value} limit {limit}"
+        );
+        if (!ok)
+            fails.Add($"{key} {value} limit {limit}");
+    }
+
+    static void JudgeArmPose(
+        string id,
+        string name,
+        ArmRead s,
+        float flip,
+        bool held,
+        List<string> fails
+    )
+    {
+        if (s.Count == 0)
+        {
+            fails.Add(name + ": arm not read (no tracked hand, hand rig or arm bodyparts)");
+            return;
+        }
+        // The elbow on its pole's side; where the pole lies along the arm only the flip clause judges it.
+        if (s.SideJudged)
+            ArmClause(id, name + ".elbow-side", s.Side >= 0f, F($"{s.Side:0.00}"), ">= 0", fails);
+        else
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] judge {id} {name}.elbow-side SKIP {s.Side:0.00} straight arm or pole along the arm"
+                )
+            );
+        ArmClause(
+            id,
+            name + ".elbow-flip",
+            flip <= ArmPoseJudge.MaxFlipDegrees,
+            F($"{flip:0} deg"),
+            F($"{ArmPoseJudge.MaxFlipDegrees:0} deg a frame over the arm's own turn"),
+            fails
+        );
+        ArmClause(
+            id,
+            name + ".elbow-twist",
+            s.ElbowTwist <= ArmPoseJudge.MaxTwistDegrees,
+            F($"{s.ElbowTwist:0} deg"),
+            F($"{ArmPoseJudge.MaxTwistDegrees:0} deg"),
+            fails
+        );
+        ArmClause(
+            id,
+            name + ".wrist-twist",
+            s.WristTwist <= ArmPoseJudge.MaxTwistDegrees,
+            F($"{s.WristTwist:0} deg"),
+            F($"{ArmPoseJudge.MaxTwistDegrees:0} deg"),
+            fails
+        );
+        ArmClause(
+            id,
+            name + ".wrist-bend",
+            s.WristSwing <= ArmPoseJudge.MaxWristSwingDegrees,
+            F($"{s.WristSwing:0} deg"),
+            F($"{ArmPoseJudge.MaxWristSwingDegrees:0} deg"),
+            fails
+        );
+        ArmClause(
+            id,
+            name + ".hand",
+            s.Reached,
+            held
+                ? F($"{s.Gap:0.000} m off the item's grip")
+                : F(
+                    $"{s.Gap:0.000} m off its controller, {s.OffLine:0} deg off its line, past the drawn reach {s.Clamped}"
+                ),
+            held
+                ? F($"{DrawnGripTolerance:0.00} m")
+                : F(
+                    $"{ArmPoseJudge.MaxHandGap:0.00} m, or past the reach within {ArmPoseJudge.MaxOffLineDegrees:0} deg and {ArmPoseJudge.ClampShare:0.0} of it"
+                ),
+            fails
+        );
+        ArmClause(
+            id,
+            name + ".in-torso",
+            s.Torso <= ArmPoseJudge.MaxDepth,
+            F($"{s.Torso:0.00} m"),
+            F($"{ArmPoseJudge.MaxDepth:0.00} m"),
+            fails
+        );
+        // The forearm only: the upper arm passes the scout's oversized head by design (ArmsPastHead) and is logged.
+        ArmClause(
+            id,
+            name + ".in-head",
+            s.Head <= ArmPoseJudge.MaxDepth,
+            F($"forearm {s.Head:0.00} m (upper arm {s.HeadUpper:0.00} m, not judged)"),
+            F($"{ArmPoseJudge.MaxDepth:0.00} m"),
+            fails
+        );
+        ArmClause(
+            id,
+            name + ".stretch",
+            s.Stretch <= MaxArmStretch,
+            F($"ragdoll bones x{s.Stretch:0.00} (drawn arm x{s.Drawn:0.00})"),
+            F($"x{MaxArmStretch:0.00}"),
+            fails
+        );
+        ArmClause(
+            id,
+            name + ".shoulder",
+            s.Pop <= MaxShoulderPop,
+            F($"{s.Pop:0.000} m off its place on the torso"),
+            F($"{MaxShoulderPop:0.00} m"),
+            fails
+        );
+    }
+
+    /// <summary>The two arms of a mirrored pose against each other: the elbows once mirrored (over the hands' own
+    /// difference, which is the script's or the body's turn, not the arm's) and each joint's roll.</summary>
+    static void JudgeMirror(string id, string name, ArmRead l, ArmRead r, List<string> fails)
+    {
+        if (l.Count == 0 || r.Count == 0)
+            return;
+        var x = System.Numerics.Vector3.UnitX;
+        float hands = ArmPoseJudge.MirrorError(l.HandLocal.N(), r.HandLocal.N(), default, x);
+        float elbows = ArmPoseJudge.MirrorError(l.ElbowLocal.N(), r.ElbowLocal.N(), default, x);
+        ArmClause(
+            id,
+            name + ".mirror-elbow",
+            elbows <= ArmPoseJudge.MaxMirror + hands,
+            F($"{elbows:0.000} m (hands {hands:0.000} m)"),
+            F($"{ArmPoseJudge.MaxMirror:0.00} m over the hands'"),
+            fails
+        );
+        float twist = Mathf.Max(
+            Mathf.Abs(l.ElbowTwist - r.ElbowTwist),
+            Mathf.Abs(l.WristTwist - r.WristTwist)
+        );
+        ArmClause(
+            id,
+            name + ".mirror-twist",
+            twist <= ArmPoseJudge.MaxMirrorTwist,
+            F($"{twist:0} deg"),
+            F($"{ArmPoseJudge.MaxMirrorTwist:0} deg"),
+            fails
+        );
+    }
+
+    /// <summary>The holding hand's fingers are drawn closed on the item, not in the free hand's open pose.</summary>
+    static void JudgeHeldCurl(
+        string id,
+        string name,
+        AvatarPoseDriver driver,
+        bool left,
+        List<string> fails
+    )
+    {
+        var rig = driver.HandRigOf(left);
+        if (rig == null || !rig.HasFingers)
+            return;
+        var drawn = rig.Drawn;
+        float least = 1f;
+        for (int f = 1; f < FingerCurls.Count; f++)
+            least = Mathf.Min(least, drawn[f]);
+        ArmClause(
+            id,
+            name + (left ? ".L" : ".R") + ".held-curl",
+            least >= MinHeldCurl,
+            F($"{least:0.00}"),
+            F($">= {MinHeldCurl:0.00}"),
+            fails
+        );
+    }
+}

@@ -24,6 +24,10 @@ public partial class AvatarPoseDriver
     private Quaternion wristRestL = Quaternion.identity;
     private Quaternion wristRestR = Quaternion.identity;
 
+    /// <summary>The forearm's bind-pose rotation in its upper arm's frame: the unrolled elbow (self-test only).</summary>
+    private Quaternion elbowRestL = Quaternion.identity;
+    private Quaternion elbowRestR = Quaternion.identity;
+
     /// <summary>Last tick's unwrapped wrist twist (radians) per hand, so the roll keeps its side past a half turn.</summary>
     private float twistL;
     private float twistR;
@@ -41,6 +45,10 @@ public partial class AvatarPoseDriver
         forearmR = parts.TryGetValue(BodypartType.Elbow_R, out var er) ? er.transform : null;
         wristRestL = RestWrist(forearmL, handL, skin);
         wristRestR = RestWrist(forearmR, handR, skin);
+        if (parts.TryGetValue(BodypartType.Arm_L, out var al) && forearmL != null)
+            elbowRestL = RestWrist(al.transform, forearmL, skin);
+        if (parts.TryGetValue(BodypartType.Arm_R, out var ar) && forearmR != null)
+            elbowRestR = RestWrist(ar.transform, forearmR, skin);
     }
 
     /// <summary>The hand's rotation in the forearm's frame from the skin's bind pose, else as the prefab has it now.</summary>
@@ -103,6 +111,41 @@ public partial class AvatarPoseDriver
         var axis = (inv * (h.position - f.position)).normalized;
         var relative = inv * h.rotation * Quaternion.Inverse(left ? wristRestL : wristRestR);
         degrees = ArmTwist.TwistAngle(relative.N(), axis.N()) * Mathf.Rad2Deg;
+        return true;
+    }
+
+    /// <summary>
+    /// One arm joint as drawn: <paramref name="child"/>'s turn off its bind pose in <paramref name="parent"/>'s frame
+    /// (the elbow: upper arm and forearm; else the wrist: forearm and hand), split about the parent's long axis into
+    /// roll (<paramref name="twist"/>, degrees in [-180, 180]) and bend (<paramref name="swing"/>, degrees). Takes the
+    /// transforms so the self-test's arm pose sweep can read the drawn proxies (<see cref="DrawnHands.DrawnBone"/>);
+    /// false before the rig is set up.
+    /// </summary>
+    internal bool JointAngles(
+        bool left,
+        bool elbow,
+        Transform parent,
+        Transform child,
+        out float twist,
+        out float swing
+    )
+    {
+        twist = swing = 0f;
+        if (!rigReady || parent == null || child == null)
+            return false;
+        var inv = Quaternion.Inverse(parent.rotation);
+        var axis = inv * (child.position - parent.position);
+        if (axis.sqrMagnitude < 1e-8f)
+            return false;
+        var rest =
+            elbow ? (left ? elbowRestL : elbowRestR)
+            : left ? wristRestL
+            : wristRestR;
+        var relative = (inv * child.rotation * Quaternion.Inverse(rest)).N();
+        var a = axis.normalized.N();
+        ArmTwist.Decompose(relative, a, out _, out var roll);
+        twist = ArmTwist.TwistAngle(roll, a) * Mathf.Rad2Deg;
+        swing = ArmPoseJudge.SwingDegrees(relative, a);
         return true;
     }
 }
