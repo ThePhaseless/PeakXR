@@ -459,4 +459,22 @@ public class BodyClearanceTests
             1e-4f
         );
     }
+
+    /// <summary>Deflect turns a target crossing the middle of a shape from one side to the other within a tick (13
+    /// cm sweeping a hand from behind the back to the hips, #199): the applied deflection follows it at a bounded
+    /// rate and lands on it.</summary>
+    [Fact]
+    public void Follow_StepsAtMostMaxStepAndArrives()
+    {
+        var applied = new Vector3(0f, 0f, -0.07f);
+        var wanted = new Vector3(0f, 0f, 0.06f);
+        float step = BodyClearance.MaxDeflectRate / 50f;
+        for (int i = 0; i < 20; i++)
+        {
+            var next = BodyClearance.Follow(applied, wanted, step);
+            Assert.True(Vector3.Distance(applied, next) <= step + 1e-6f);
+            applied = next;
+        }
+        Assert.Equal(wanted, applied);
+    }
 }

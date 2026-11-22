@@ -109,6 +109,13 @@ internal sealed partial class SelfTestRunner
         public float Stretch;
         public float Drawn;
         public float Pop;
+
+        /// <summary>The drawn hand ahead of the torso's back surface along the body, m (worst frame); the last
+        /// frame's behind-the-back shift (m) and weight, and the straight-wrist line's angle off the grip's fingers.</summary>
+        public float BackAhead;
+        public float Back;
+        public float BackWeight;
+        public float LineOff;
         public Vector3 ElbowLocal;
         public Vector3 HandLocal;
     }
@@ -525,8 +532,9 @@ internal sealed partial class SelfTestRunner
         var between = 0.5f * (armL.transform.position + armR.transform.position);
         float upperLength = Vector3.Distance(shoulder, elbow);
         float foreLength = Vector3.Distance(elbow, wrist);
-        var fingers =
-            (left ? pose.LeftHandRotation : pose.RightHandRotation) * GripFrame.Fingers.U();
+        // The hand's straight-wrist line, what the wrist's bend is read off (the driver weighs the elbow on it too).
+        var gripRot = left ? pose.LeftHandRotation : pose.RightHandRotation;
+        var fingers = driver.WristLine(left, gripRot);
 
         // The body's own shapes this frame: the ragdoll's torso capsules, then its head sized to reach the eye.
         armShapeCount = armShapes.Collect(
@@ -639,8 +647,8 @@ internal sealed partial class SelfTestRunner
         }
         else
         {
-            // An empty hand the driver moved out of the body (BodyClearance.Deflect) belongs where that put it, not
-            // on the controller inside the head: the IK target's shift, as the drawn arm's stretch about the shoulder
+            // An empty hand the driver moved out of the body (BodyClearance.Deflect) or behind the back (BehindBack)
+            // belongs where that put it, not on the controller inside the head: the IK target's shift, as the drawn arm's stretch about the shoulder
             // scales it. in-torso and in-head judge where it ended.
             float ragdollReach = Vector3.Distance(
                 upper.transform.position,
@@ -653,7 +661,7 @@ internal sealed partial class SelfTestRunner
                 fist.N(),
                 (
                     (left ? pose.LeftHandPosition : pose.RightHandPosition)
-                    + drawnScale * driver.DeflectionShift(left)
+                    + drawnScale * (driver.DeflectionShift(left) + driver.BackShift(left))
                 ).N(),
                 reach,
                 out gap,
@@ -704,6 +712,24 @@ internal sealed partial class SelfTestRunner
             }
         }
         s.NoTorso |= torsoShapes == 0;
+        // The drawn hand against the torso shapes' back surface along the body: behind it (negative) for own-back.
+        var level = Vector3.ProjectOnPlane(frame.forward, Vector3.up).normalized;
+        float backPlane = float.PositiveInfinity;
+        for (int k = 0; k < armShapeCount; k++)
+        {
+            var shape = armShapeBuf[k];
+            if (!shape.ClearsLine)
+                backPlane = Mathf.Min(
+                    backPlane,
+                    Mathf.Min(Vector3.Dot(shape.A.U(), level), Vector3.Dot(shape.B.U(), level))
+                        - shape.Radius
+                );
+        }
+        float ahead = Vector3.Dot(wrist, level) - backPlane;
+        s.BackAhead = first ? ahead : Mathf.Max(s.BackAhead, ahead);
+        s.Back = driver.BackShift(left).magnitude;
+        s.BackWeight = driver.BackWeight(left);
+        s.LineOff = Vector3.Angle(fingers, gripRot * GripFrame.Fingers.U());
         s.NoHead |= !headShape;
         s.Torso = Mathf.Max(first ? float.NegativeInfinity : s.Torso, torsoDepth);
         s.Head = Mathf.Max(first ? float.NegativeInfinity : s.Head, headFore);
@@ -920,6 +946,18 @@ internal sealed partial class SelfTestRunner
                 F($"{ArmPoseJudge.MaxItemGap:0.00} m"),
                 fails
             );
+        // The player's hands behind their own back are drawn behind the scout's (BehindBack, #199).
+        if (name.StartsWith("own-back.", System.StringComparison.Ordinal))
+            ArmClause(
+                id,
+                name + ".behind-back",
+                s.BackAhead < 0f,
+                F(
+                    $"hand {s.BackAhead:0.000} m ahead of the torso's back (shifted back {s.Back:0.000} m, weight {s.BackWeight:0.00})"
+                ),
+                "< 0 m",
+                fails
+            );
         ArmClause(
             id,
             name + ".stretch",
@@ -995,7 +1033,7 @@ internal sealed partial class SelfTestRunner
         }
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] arm-geom {id} {name} shoulder {s.GeomShoulder:F3} elbow {s.GeomElbow:F3} hand {s.GeomHand:F3} (body frame, m) reach {(s.GeomHand - s.GeomShoulder).magnitude:0.000} m fold {180f - Vector3.Angle(s.GeomShoulder - s.GeomElbow, s.GeomHand - s.GeomElbow):0} deg stateless-dir {s.GeomStateless:F2} driver-dir {s.GeomSwivel:F2} angle {s.SwivelAngle:0} deg sideGap {s.SideGap:0.00} deflect {s.Deflect:0.000} m torso-radii {(radii.Length > 0 ? radii.ToString() : "none")} head-radius {head:0.000} shape-ends {(ends.Length > 0 ? ends.ToString() : "none")} parts hip={armShapes.Count(BodypartType.Hip)} mid={armShapes.Count(BodypartType.Mid)} torso={armShapes.Count(BodypartType.Torso)} head={armShapes.Count(BodypartType.Head)}"
+                $"[selftest] arm-geom {id} {name} shoulder {s.GeomShoulder:F3} elbow {s.GeomElbow:F3} hand {s.GeomHand:F3} (body frame, m) reach {(s.GeomHand - s.GeomShoulder).magnitude:0.000} m fold {180f - Vector3.Angle(s.GeomShoulder - s.GeomElbow, s.GeomHand - s.GeomElbow):0} deg stateless-dir {s.GeomStateless:F2} driver-dir {s.GeomSwivel:F2} angle {s.SwivelAngle:0} deg sideGap {s.SideGap:0.00} deflect {s.Deflect:0.000} m back {s.Back:0.000} m weight {s.BackWeight:0.00} wrist-line {s.LineOff:0} deg off the fingers torso-radii {(radii.Length > 0 ? radii.ToString() : "none")} head-radius {head:0.000} shape-ends {(ends.Length > 0 ? ends.ToString() : "none")} parts hip={armShapes.Count(BodypartType.Hip)} mid={armShapes.Count(BodypartType.Mid)} torso={armShapes.Count(BodypartType.Torso)} head={armShapes.Count(BodypartType.Head)}"
             )
         );
     }

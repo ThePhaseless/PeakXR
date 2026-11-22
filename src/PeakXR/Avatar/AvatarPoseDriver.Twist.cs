@@ -119,6 +119,28 @@ public partial class AvatarPoseDriver
         return true;
     }
 
+    /// <summary>The <paramref name="left"/> hand's straight-wrist line (Core <see cref="ArmSwivel.WristLine"/>) in the
+    /// world for a controller turned by <paramref name="grip"/>: what the wrist's bend is read off
+    /// (<see cref="JointAngles"/>), so what the elbow choice and vr.500 weigh it against. The grip's fingers before the
+    /// rig is set up.</summary>
+    internal Vector3 WristLine(bool left, Quaternion grip)
+    {
+        var forearm = left ? forearmL : forearmR;
+        var hand = left ? wristL : wristR;
+        var rig = left ? leftRig : rightRig;
+        var axis =
+            forearm != null && hand != null
+                ? Quaternion.Inverse(forearm.rotation) * (hand.position - forearm.position)
+                : Vector3.zero;
+        if (!rigReady || rig == null || axis.sqrMagnitude < 1e-8f)
+            return grip * GripFrame.Fingers.U();
+        rig.ControllerToBone(out _, out var boneInGrip);
+        return grip
+            * ArmSwivel
+                .WristLine(boneInGrip.N(), (left ? wristRestL : wristRestR).N(), axis.N())
+                .U();
+    }
+
     /// <summary>
     /// One arm joint as drawn: <paramref name="child"/>'s turn off its bind pose in <paramref name="parent"/>'s frame
     /// (the elbow: upper arm and forearm; else the wrist: forearm and hand), split about the parent's long axis into

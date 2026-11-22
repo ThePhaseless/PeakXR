@@ -49,21 +49,22 @@ public static class ArmPoseJudge
 
     /// <summary>
     /// The least wrist bend, degrees, any elbow swivel could give an arm of <paramref name="upper"/> and
-    /// <paramref name="fore"/> from <paramref name="shoulder"/> to <paramref name="hand"/> whose fingers point along
-    /// <paramref name="fingers"/>: the angle between the forearm and the fingers, at its smallest round the swivel
+    /// <paramref name="fore"/> from <paramref name="shoulder"/> to <paramref name="hand"/> whose hand's straight-wrist line
+    /// (<see cref="ArmSwivel.WristLine"/>, what the wrist bends off) is
+    /// <paramref name="wristLine"/>: the angle between the forearm and that line, at its smallest round the swivel
     /// circle in 1-degree steps. Over <see cref="MaxWristSwingDegrees"/> the scout's own proportions bend the wrist,
-    /// not the elbow choice. 0 for an arm or fingers with no length.
+    /// not the elbow choice. 0 for an arm or line with no length.
     /// </summary>
     public static float LeastWristSwing(
         Vector3 shoulder,
         Vector3 hand,
         float upper,
         float fore,
-        Vector3 fingers
+        Vector3 wristLine
     )
     {
         var axis = hand - shoulder;
-        if (axis.LengthSquared() < 1e-12f || fingers.LengthSquared() < 1e-12f)
+        if (axis.LengthSquared() < 1e-12f || wristLine.LengthSquared() < 1e-12f)
             return 0f;
         var u = Vector3.Normalize(axis);
         var e1 = Vector3.Normalize(
@@ -82,7 +83,7 @@ public static class ArmPoseJudge
                 MathF.Cos(a) * e1 + MathF.Sin(a) * e2,
                 out _
             );
-            least = MathF.Min(least, Angle(hand - elbow, fingers));
+            least = MathF.Min(least, Angle(hand - elbow, wristLine));
         }
         return least;
     }

@@ -575,6 +575,7 @@ public partial class AvatarPoseDriver
                 shapeBuf,
                 haveEyeInHead && head != null ? head.transform.TransformPoint(eyeInHead) : null
             );
+            MeasureEyeDepth();
             if (pose.HasLeftHand)
             {
                 leftRig.BoneFromController(
@@ -927,8 +928,8 @@ public partial class AvatarPoseDriver
     /// scout's <c>IK_Arm_Left/Right</c> constraints carry an <c>Elbow</c> hint at weight 0, so without this the solver
     /// keeps the idle animation's bend plane (<c>AnimationRuntimeUtils.SolveTwoBoneIK</c>) and raised hands get
     /// sideways elbows. The elbow follows <see cref="ArmSwivel"/>'s choice, rate-limited: the body's preference
-    /// (down, out and back), the wrist's strain against the controller's fingers (<paramref name="grip"/>, the
-    /// controller's rotation, the same in animated and physics space), clearance of <see cref="bodyShapes"/> and a
+    /// (down, out and back), the wrist's strain against the hand's straight-wrist line (<see cref="WristLine"/> of
+    /// <paramref name="grip"/>, the controller's rotation, the same in animated and physics space), clearance of <see cref="bodyShapes"/> and a
     /// hold on the last swivel, not a pole fixed in the body (#199).
     /// </summary>
     private void SetHint(bool left, bool on, Vector3 hand, Quaternion grip, float w)
@@ -959,7 +960,7 @@ public partial class AvatarPoseDriver
                 h,
                 upper,
                 fore,
-                (grip * GripFrame.Fingers.U()).N(),
+                WristLine(left, grip).N(),
                 bodyFrame.right.N(),
                 bodyFrame.up.N(),
                 bodyFrame.forward.N(),
@@ -1070,8 +1071,9 @@ public partial class AvatarPoseDriver
         // A welded item the world holds back holds its hand off a controller within reach: ghost that too (#17).
         if (left == heldBlockedLeft && Time.fixedTime - heldBlockedAt <= HeldBlockedFresh)
             gap = Mathf.Max(gap, heldBlockedLag);
-        // A hand moved out of the body shows its ghost.
-        gap = Mathf.Max(gap, Deflection(left));
+        // A hand moved out of the body shows its ghost, except while it is drawn behind the back on purpose
+        // (BehindBack): that remap's own way round the body is no shortfall of the arm.
+        gap = Mathf.Max(gap, Deflection(left) * (1f - (left ? backWeightL : backWeightR)));
         return true;
     }
 
@@ -1109,6 +1111,22 @@ public partial class AvatarPoseDriver
     private Vector3 deflectL;
     private Vector3 deflectR;
 
+    /// <summary>The deflection each empty hand follows (<see cref="BodyClearance.Follow"/>), kept across ticks.</summary>
+    private Vector3 followDeflectL;
+    private Vector3 followDeflectR;
+
+    /// <summary>Each hand's behind-the-back weight (<see cref="BehindBack"/>), kept across ticks, and this tick's
+    /// shift of its IK target (world).</summary>
+    private float backWeightL;
+    private float backWeightR;
+    private Vector3 backL;
+    private Vector3 backR;
+
+    /// <summary>The scout's eye ahead of its shoulders along the body (world m), low-passed over
+    /// <see cref="EyeDepthSeconds"/>; negative until measured.</summary>
+    private float eyeDepth = -1f;
+    private const float EyeDepthSeconds = 0.5f;
+
     /// <summary>Drops this tick's reach shifts, so <see cref="HandTarget"/> never adds one from a tick that skipped
     /// <see cref="Reach"/>.</summary>
     private void ClearReach()
@@ -1116,6 +1134,7 @@ public partial class AvatarPoseDriver
         haveReachL = haveReachR = false;
         reachShiftL = reachShiftR = Vector3.zero;
         deflectL = deflectR = Vector3.zero;
+        backL = backR = Vector3.zero;
     }
 
     /// <summary>Fades out the map of a hand <see cref="Reach"/> did not run for this tick.</summary>
@@ -1123,9 +1142,17 @@ public partial class AvatarPoseDriver
     {
         float dt = Time.fixedDeltaTime;
         if (!haveReachL)
+        {
             reachWeightL = ArmReach.StepWeight(reachWeightL, false, false, dt);
+            backWeightL = BehindBack.Step(backWeightL, 0f, dt);
+            followDeflectL = Vector3.zero;
+        }
         if (!haveReachR)
+        {
             reachWeightR = ArmReach.StepWeight(reachWeightR, false, false, dt);
+            backWeightR = BehindBack.Step(backWeightR, 0f, dt);
+            followDeflectR = Vector3.zero;
+        }
     }
 
     /// <summary>
@@ -1174,13 +1201,15 @@ public partial class AvatarPoseDriver
                 learn,
                 dt
             );
+            // Behind the player's back, behind the scout's (BehindBack); the reach map and the deflection act on it.
+            result = target + StepBehindBack(left, weight, dt);
             if (weight > 0f)
                 result = Vector3.Lerp(
-                    target,
+                    result,
                     ArmReach
                         .Target(
                             shoulder.N(),
-                            target.N(),
+                            result.N(),
                             arm,
                             Mathf.Max(reachL.Reach, reachR.Reach)
                         )
@@ -1188,7 +1217,9 @@ public partial class AvatarPoseDriver
                     weight
                 );
             // An empty hand turns out of the torso and past the head about the shoulder, at the same distance; out of a
-            // shape the shoulder itself sits in, straight out from its axis.
+            // shape the shoulder itself sits in, straight out from its axis. Followed at a bounded rate: a target that
+            // crosses a shape's middle turns to its other side within a tick.
+            ref var follow = ref left ? ref followDeflectL : ref followDeflectR;
             if (!holding && weight > 0f && shapeCount > 0)
             {
                 var deflected = BodyClearance
@@ -1203,10 +1234,18 @@ public partial class AvatarPoseDriver
                         out _
                     )
                     .U();
-                var shift = (deflected - result) * weight;
-                (left ? ref deflectL : ref deflectR) = shift;
-                result += shift;
+                follow = BodyClearance
+                    .Follow(
+                        follow.N(),
+                        ((deflected - result) * weight).N(),
+                        BodyClearance.MaxDeflectRate * dt
+                    )
+                    .U();
+                (left ? ref deflectL : ref deflectR) = follow;
+                result += follow;
             }
+            else
+                follow = Vector3.zero;
         }
         if (left)
         {
@@ -1220,6 +1259,75 @@ public partial class AvatarPoseDriver
         }
         return result;
     }
+
+    /// <summary>Low-passes how far the scout's eye sits ahead of its shoulders along the body (<see cref="eyeDepth"/>),
+    /// from the bones as posed this tick: the <see cref="BehindBack"/> shift is that less a person's.</summary>
+    private void MeasureEyeDepth()
+    {
+        if (!haveEyeInHead || head == null || shoulderL == null || shoulderR == null)
+            return;
+        var fwd = Vector3.ProjectOnPlane(bodyFrame.forward, Vector3.up);
+        if (fwd.sqrMagnitude < 1e-6f)
+            return;
+        float depth = Vector3.Dot(
+            head.transform.TransformPoint(eyeInHead)
+                - 0.5f * (shoulderL.transform.position + shoulderR.transform.position),
+            fwd.normalized
+        );
+        eyeDepth =
+            eyeDepth < 0f
+                ? depth
+                : Mathf.Lerp(
+                    eyeDepth,
+                    depth,
+                    1f - Mathf.Exp(-Time.fixedDeltaTime / EyeDepthSeconds)
+                );
+    }
+
+    /// <summary>
+    /// This tick's shift of the <paramref name="left"/> hand's IK target back along the body (<see cref="BehindBack"/>):
+    /// a controller behind the player's back and out of their view is drawn behind the scout's, which sits
+    /// <see cref="eyeDepth"/> behind its eyes, not a person's 0.10 m. Scaled by the reach map's
+    /// <paramref name="reachWeight"/>: none on a hand holding an item (the item sits on its controller, welded to the
+    /// hand) and none while climbing, hanging or gliding; none while the local hand grips a hold.
+    /// </summary>
+    private Vector3 StepBehindBack(bool left, float reachWeight, float dt)
+    {
+        var c = Owner;
+        var pose = Pose;
+        var fwd = Vector3.ProjectOnPlane(bodyFrame.forward, Vector3.up);
+        float target = 0f;
+        float amount = 0f;
+        if (pose.HasHead && eyeDepth >= 0f && fwd.sqrMagnitude > 1e-6f)
+        {
+            fwd.Normalize();
+            // shortcut: a peer's world scale is not sent, so its real metres are taken as world metres (scale 1, within
+            // about 20% for most players); send the scale if the shift reads wrong on peers.
+            float scale = c.IsLocal ? Rig.RealScale.Of : 1f;
+            var toHand =
+                (left ? pose.LeftHandPosition : pose.RightHandPosition) - pose.HeadPosition;
+            target = BehindBack.Target(
+                -Vector3.Dot(toHand, fwd) / scale,
+                toHand.sqrMagnitude > 1e-8f
+                    ? Vector3.Dot(toHand.normalized, pose.HeadRotation * Vector3.forward)
+                    : 1f,
+                c.IsLocal && Interact.PhysicalInteraction.WorldGripHolds(left)
+            );
+            amount = BehindBack.Amount(eyeDepth, scale);
+        }
+        ref float w = ref left ? ref backWeightL : ref backWeightR;
+        w = BehindBack.Step(w, target, dt);
+        var shift = -fwd * (w * reachWeight * amount);
+        (left ? ref backL : ref backR) = shift;
+        return shift;
+    }
+
+    /// <summary>How far this tick moved the <paramref name="left"/> hand's IK target back to draw it behind the
+    /// scout's back (<see cref="BehindBack"/>, world); zero in front of the player or for a held hand.</summary>
+    internal Vector3 BackShift(bool left) => left ? backL : backR;
+
+    /// <summary>The <paramref name="left"/> hand's behind-the-back weight now (0-1, before the reach map's).</summary>
+    internal float BackWeight(bool left) => left ? backWeightL : backWeightR;
 
     /// <summary>After <c>CharacterAnimations.HandleIK</c>: arms follow their own controllers, blended with vanilla's
     /// weights by <see cref="ArmWeight"/> so they go limp while the game ragdolls the body.</summary>

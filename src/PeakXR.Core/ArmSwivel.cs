@@ -7,7 +7,7 @@ namespace PeakXR.Core;
 /// Where the elbow goes, chosen afresh every tick: the swivel of the elbow about the shoulder-hand line. A pole fixed
 /// in the body (<see cref="ArmMath.ElbowHint"/>) is right in front and at the sides but lies along the arm behind the
 /// back and overhead, where it put the forearm through the belly and along the face (#199). Here 24 swivels are
-/// scored on the body's preference, the wrist's strain against the controller's fingers, clearance of the body's
+/// scored on the body's preference, the wrist's strain against the hand's straight-wrist line, clearance of the body's
 /// shapes and a small bonus for staying put; the best is refined and followed at <see cref="MaxSwivelRate"/>
 /// (<see cref="Step"/>), so a near-tie between two sides turns the elbow round instead of flipping it.
 /// </summary>
@@ -25,8 +25,10 @@ public static class ArmSwivel
     public const float BehindWeight = 1f;
 
     /// <summary>Wrist strain weight per square radian past <see cref="WristEase"/>: 30 degrees of extra bend costs
-    /// about half the body's whole preference.</summary>
-    public const float WWrist = 2f;
+    /// about the body's whole preference. It was half that while the strain was read off the grip's fingers, which
+    /// mostly read less than the wrist really bends (<see cref="WristLine"/>, #199); on the real line own-back, with
+    /// the hand behind the scout's back, needs it to stay within 5 degrees of the least bend.</summary>
+    public const float WWrist = 4f;
 
     /// <summary>Hand bend off the forearm (radians, 60 degrees) a wrist takes at no cost, so idle, sides and front keep
     /// the body's elbow.</summary>
@@ -78,8 +80,8 @@ public static class ArmSwivel
 
     /// <summary>
     /// The best elbow swivel for this tick: a unit direction square to the shoulder-hand line, zero for an arm with no
-    /// length (<paramref name="sideGap"/> 0). <paramref name="fingers"/> is the hand's finger direction in the same
-    /// space (the controller's rotation times <see cref="GripFrame.Fingers"/>; zero leaves the wrist out);
+    /// length (<paramref name="sideGap"/> 0). <paramref name="wristLine"/> is the hand's straight-wrist line in the same
+    /// space (the controller's rotation times <see cref="WristLine"/>; zero leaves the wrist out);
     /// <paramref name="right"/>, <paramref name="up"/> and <paramref name="forward"/> are the body's axes. The first
     /// <paramref name="count"/> <paramref name="shapes"/> are the body to clear. <paramref name="current"/> is the
     /// swivel being followed (zero for none). <paramref name="sideGap"/> is the cost margin by which the chosen side
@@ -90,7 +92,7 @@ public static class ArmSwivel
         Vector3 hand,
         float upper,
         float fore,
-        Vector3 fingers,
+        Vector3 wristLine,
         Vector3 right,
         Vector3 up,
         Vector3 forward,
@@ -124,7 +126,7 @@ public static class ArmSwivel
         var e2 = Vector3.Cross(u, e1);
 
         ElbowAt(shoulder, hand, upper, fore, Vector3.Zero, out float h);
-        bool wrist = fingers.LengthSquared() > 1e-8f;
+        bool wrist = wristLine.LengthSquared() > 1e-8f;
         bool hold = current.LengthSquared() > 1e-8f;
         Span<float> cost = stackalloc float[Candidates];
         int best = 0;
@@ -140,7 +142,7 @@ public static class ArmSwivel
                 var elbow = ElbowAt(shoulder, hand, upper, fore, dir, out _);
                 if (wrist)
                 {
-                    float strain = MathF.Max(0f, Angle(hand - elbow, fingers) - WristEase);
+                    float strain = MathF.Max(0f, Angle(hand - elbow, wristLine) - WristEase);
                     c += WWrist * strain * strain;
                 }
                 var from = shoulder + 0.3f * (elbow - shoulder);
@@ -208,6 +210,24 @@ public static class ArmSwivel
         float step = MathF.Sign(angle) * maxStep;
         return current = MathF.Cos(step) * c + MathF.Sin(step) * Vector3.Cross(a, c);
     }
+
+    /// <summary>
+    /// The hand's straight-wrist line in its controller's grip frame: the hand-fixed direction that lies along the
+    /// forearm when the hand sits at its rest pose on it (<paramref name="wristRest"/>, the hand in the forearm's
+    /// frame; <paramref name="foreAxis"/>, the forearm's own axis toward the hand in its frame), carried into the grip
+    /// by <paramref name="boneInGrip"/> (the hand bone in the controller's frame). The wrist's bend is read off that
+    /// rest pose, so <see cref="Target"/> weighs the forearm against this line, not the grip's fingers: on the scout
+    /// it lies 28 degrees off them toward the palm, and out-side read 97-99 while the fingers said 72 (#199).
+    /// </summary>
+    public static Vector3 WristLine(
+        Quaternion boneInGrip,
+        Quaternion wristRest,
+        Vector3 foreAxis
+    ) =>
+        Vector3.Transform(
+            Vector3.Normalize(foreAxis),
+            Quaternion.Multiply(boneInGrip, Quaternion.Inverse(wristRest))
+        );
 
     /// <summary>The part of <paramref name="v"/> square to unit <paramref name="u"/>.</summary>
     static Vector3 Square(Vector3 v, Vector3 u) => v - u * Vector3.Dot(v, u);

@@ -160,6 +160,21 @@ public static class BodyClearance
         return t;
     }
 
+    /// <summary>Fastest an applied deflection may change, m/s (2 cm a 50 Hz tick): <see cref="Deflect"/> turns a
+    /// target that crosses the middle of a shape from one side to the other within a tick, 13 cm when a hand sweeps
+    /// from behind the scout's back (<see cref="BehindBack"/>) past its hip to the front (#199). A hand moving
+    /// faster than this through the body slides out of it instead of popping.</summary>
+    public const float MaxDeflectRate = 1f;
+
+    /// <summary><paramref name="applied"/> moved toward <paramref name="wanted"/> by at most
+    /// <paramref name="maxStep"/>.</summary>
+    public static Vector3 Follow(Vector3 applied, Vector3 wanted, float maxStep)
+    {
+        var d = wanted - applied;
+        float l = d.Length();
+        return l <= maxStep ? wanted : applied + d * (maxStep / l);
+    }
+
     /// <summary><paramref name="t"/> turned about a <paramref name="shoulder"/> outside the shape grown to
     /// <paramref name="rr"/>, at the same distance, out of it (and off its line for a near-straight arm on a
     /// <see cref="BodyShape.ClearsLine"/> shape).</summary>

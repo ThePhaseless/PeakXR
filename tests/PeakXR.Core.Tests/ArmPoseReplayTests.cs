@@ -47,11 +47,23 @@ internal static class Scout
         new(Chest + new Vector3(-half, y, z), Chest + new Vector3(half, y, z), radius, false);
 
     public static Vector3 Mirror(Vector3 v, bool left) => left ? new Vector3(-v.X, v.Y, v.Z) : v;
+
+    /// <summary>The hand's straight-wrist line in the right grip's frame (x mirrored on the left): the hand-fixed
+    /// direction vr.500's wrist-bend judge measures the forearm against (its rest pose on the forearm), 28 degrees off
+    /// <see cref="GripFrame.Fingers"/> toward the palm. Fitted to every vr.500 wrist-bend reading of the arms-4 run
+    /// (rms 0.5 degrees; the arms-3 run, not fitted, 0.7).</summary>
+    public static readonly Vector3 WristLine = Vector3.Normalize(new(-0.468f, -0.883f, -0.033f));
+
+    /// <summary><see cref="WristLine"/> in the eye frame for a grip turned by <paramref name="grip"/>.</summary>
+    public static Vector3 WristLineOf(Quaternion grip, bool left) =>
+        Vector3.Transform(Mirror(WristLine, left), grip);
 }
 
 /// <summary>
 /// The arm sweep of vr.500/vr.501 (<see cref="ArmPoseCatalog"/>) replayed on the <see cref="Scout"/> model: each
-/// hand's target (the reach map, then <see cref="BodyClearance.Deflect"/> for an empty hand), the elbow from
+/// hand's target (for an empty hand the <see cref="BehindBack"/> shift with the player's head at the eye, the reach
+/// map, then <see cref="BodyClearance.Deflect"/> followed at <see cref="BodyClearance.MaxDeflectRate"/>), the wrist
+/// weighed on <see cref="Scout.WristLine"/>, the elbow from
 /// <see cref="ArmSwivel.Target"/> and <see cref="ArmSwivel.Step"/> at 50 Hz, as <c>AvatarPoseDriver.SetHint</c>
 /// does. The empty run must keep both bones out of the body and the wrist within 95 degrees; the held run (no
 /// deflection: a held item is welded to the hand at its controller) asserts the wrist and the continuity and records
@@ -61,11 +73,14 @@ internal static class Scout
 /// <para>Held run (<see cref="Held_RecordsTheClearanceWithoutDeflection"/>), recorded on the measured model: held
 /// overhead runs 0.09 m inside the head (vr.501 read the upper arm 0.088 m and the forearm 0.048 m in) and held
 /// cross-chest touches the torso (0.001 m); the other held poses clear. Held hands are not deflected yet (#199).</para>
-/// <para>Empty run, behind-head: the scripted hand is inside the head, is turned 0.24 m out of it and ends over the
-/// shoulder with its fingers pointing down and back, so no swivel brings the forearm within 95 degrees of the
-/// fingers. Its wrist is judged against that floor plus <see cref="ArmPoseJudge.WristFloorSlack"/> (#199).</para>
-/// <para>The model agrees with the game where both were read: the deflection is 0.041 m at cross-chest (0.040 and
-/// 0.046 in game), 0.20 m overhead (0.22) and 0.24 m behind the head (0.20 and 0.21).</para>
+/// <para>Empty run, own-back: the hand sits high on the scout's back (its shoulders are 0.45 m under the eye, a
+/// person's about 0.25), so no swivel brings the forearm within 95 degrees of the straight-wrist line, and the wrist
+/// is judged against that floor plus <see cref="ArmPoseJudge.WristFloorSlack"/> (#199). Behind-back and behind-head
+/// are behind the player's back too, so they are shifted as own-back is; behind the head the shifted hand is still
+/// turned 0.19 m out of the head.</para>
+/// <para>The model agrees with the game where both were read before the behind-the-back shift: the deflection is
+/// 0.041 m at cross-chest (0.040 and 0.046 in game), 0.20 m overhead (0.22) and was 0.24 m behind the head (0.20
+/// and 0.21).</para>
 /// </summary>
 public class ArmPoseReplayTests(ITestOutputHelper output)
 {
@@ -78,6 +93,10 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
     const int FrameTicks = 4;
 
     const float MaxPathSplit = 20f;
+
+    /// <summary>Most a hand may move in a 50 Hz tick past its controller's and the behind-the-back shift's own steps,
+    /// metres: no pop.</summary>
+    const float MaxHandStep = BodyClearance.MaxDeflectRate * Dt + 1e-3f;
     const float MaxFrontOff = 10f;
 
     static readonly Vector3 Right = Vector3.UnitX;
@@ -110,8 +129,16 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         public Vector3 Hand;
         public Vector3 Elbow;
         public Vector3 Fingers;
+        public Vector3 Line;
         public float Moved;
         public float SideGap;
+
+        /// <summary>The behind-the-back weight (<see cref="BehindBack"/>) and the shift it gave this tick.</summary>
+        public float BackWeight;
+        public Vector3 Back;
+
+        /// <summary>The deflection applied, following Deflect's at <see cref="BodyClearance.MaxDeflectRate"/>.</summary>
+        public Vector3 Deflection;
 
         public Vector3 Shoulder => Scout.Shoulder(Left);
 
@@ -120,24 +147,44 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             var s = Shoulder;
             var hand = Controller;
             Moved = 0f;
+            Back = Vector3.Zero;
             if (!held)
-                hand = BodyClearance.Deflect(
-                    s,
-                    ArmReach.Target(s, Controller, Scout.Arm, Scout.PlayerReach),
-                    Scout.Arm,
-                    Scout.Shapes,
-                    Scout.Shapes.Length,
-                    ArmSwivel.ClearMargin,
-                    Left ? -Right : Right,
-                    out Moved
+            {
+                // The player's head is the eye, level, at real scale: depth along the body's forward (+z).
+                BackWeight = BehindBack.Step(
+                    BackWeight,
+                    BehindBack.Target(-Controller.Z, Vector3.Normalize(Controller).Z, false),
+                    Dt
                 );
+                Back = -Forward * (BackWeight * BehindBack.Amount(-Scout.Chest.Z, 1f));
+                var mapped = ArmReach.Target(s, Controller + Back, Scout.Arm, Scout.PlayerReach);
+                var wanted =
+                    BodyClearance.Deflect(
+                        s,
+                        mapped,
+                        Scout.Arm,
+                        Scout.Shapes,
+                        Scout.Shapes.Length,
+                        ArmSwivel.ClearMargin,
+                        Left ? -Right : Right,
+                        out _
+                    ) - mapped;
+                Deflection = BodyClearance.Follow(
+                    Deflection,
+                    wanted,
+                    BodyClearance.MaxDeflectRate * Dt
+                );
+                Moved = Deflection.Length();
+                hand = mapped + Deflection;
+            }
             Fingers = Vector3.Transform(GripFrame.Fingers, Rotation);
+            Line = Scout.WristLineOf(Rotation, Left);
             var target = ArmSwivel.Target(
                 s,
                 hand,
                 Scout.Upper,
                 Scout.Fore,
-                Fingers,
+                Line,
                 Right,
                 Up,
                 Forward,
@@ -163,19 +210,22 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         Vector3 Hand,
         Vector3 Controller,
         Vector3 Fingers,
+        Vector3 Line,
         Vector3 Swivel,
         float Moved,
-        float SideGap
+        float SideGap,
+        Vector3 Back
     )
     {
         public Vector3 UpperFrom => Shoulder + 0.3f * (Elbow - Shoulder);
 
-        public float WristSwing => Deg(Hand - Elbow, Fingers);
+        /// <summary>The wrist's bend as vr.500 reads it: the forearm against the hand's straight-wrist line.</summary>
+        public float WristSwing => Deg(Hand - Elbow, Line);
 
         /// <summary>The least <see cref="WristSwing"/> any swivel could give this hand: over it, no elbow choice
         /// can keep the wrist in range.</summary>
         public float LeastWristSwing =>
-            ArmPoseJudge.LeastWristSwing(Shoulder, Hand, Scout.Upper, Scout.Fore, Fingers);
+            ArmPoseJudge.LeastWristSwing(Shoulder, Hand, Scout.Upper, Scout.Fore, Line);
 
         /// <summary>The deepest of the forearm and the outer upper arm in the torso (0), the head (1) or both (-1).</summary>
         public float Depth(int shape) => Depth(shape, 1f);
@@ -221,6 +271,11 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         public string WorstTickAt = "";
         public float WorstFlip = float.MinValue;
         public string WorstFlipAt = "";
+
+        /// <summary>The most the hand moved in a tick past what its controller and the behind-the-back shift's own
+        /// bounded step moved (m): a pop from the shift's interplay with the reach map and the deflection.</summary>
+        public float WorstHandStep = float.MinValue;
+        public string WorstHandStepAt = "";
     }
 
     /// <summary>The route one hand takes through the catalog, as the self-test moves it: a pose across the body
@@ -292,10 +347,22 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
             {
                 float t = MathF.Min(1f, (float)i / SweepTicks);
                 t = t * t * (3f - 2f * t);
+                var wasController = arm.Controller;
+                var wasHand = arm.Hand;
+                var wasBack = arm.Back;
                 arm.Controller = Vector3.Lerp(fromP, toP, t);
                 arm.Rotation = Quaternion.Slerp(fromR, toR, t);
                 arm.Tick();
                 tick++;
+                float handStep =
+                    Vector3.Distance(wasHand, arm.Hand)
+                    - Vector3.Distance(wasController, arm.Controller)
+                    - Vector3.Distance(wasBack, arm.Back);
+                if (handStep > run.WorstHandStep)
+                {
+                    run.WorstHandStep = handStep;
+                    run.WorstHandStepAt = $"{name ?? "sides"} tick {i}";
+                }
                 var line = arm.Hand - arm.Shoulder;
                 float excess =
                     Deg(lastSwivel, arm.Swivel)
@@ -334,9 +401,11 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     arm.Hand,
                     arm.Controller,
                     arm.Fingers,
+                    arm.Line,
                     arm.Swivel,
                     arm.Moved,
-                    arm.SideGap
+                    arm.SideGap,
+                    arm.Back
                 );
         }
         return run;
@@ -424,6 +493,28 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     Assert.True(a.Elbow.Z < s.Z, $"{arm}: elbow {a.Elbow} ahead of the shoulder");
                     Assert.True(side * (a.Elbow.X - s.X) > 0f, $"{arm}: elbow {a.Elbow} in");
                     break;
+                case "own-back":
+                    // The player's hands behind their own back: drawn behind the scout's, the elbow out and back,
+                    // and no ghost for the shift (#199).
+                    float backPlane = float.MaxValue;
+                    for (int i = 0; i < Scout.Head; i++)
+                        backPlane = MathF.Min(
+                            backPlane,
+                            MathF.Min(Scout.Shapes[i].A.Z, Scout.Shapes[i].B.Z)
+                                - Scout.Shapes[i].Radius
+                        );
+                    Assert.True(
+                        a.Hand.Z < backPlane,
+                        $"{arm}: hand z {a.Hand.Z:0.000} ahead of the back {backPlane:0.000}"
+                    );
+                    Assert.True(a.Elbow.Z < s.Z, $"{arm}: elbow {a.Elbow} ahead of the shoulder");
+                    Assert.True(side * (a.Elbow.X - s.X) > 0f, $"{arm}: elbow {a.Elbow} in");
+                    Assert.True(
+                        a.Moved < GhostFade.Enter,
+                        $"{arm}: deflected {a.Moved:0.000} m, the ghost shows"
+                    );
+                    TestUtil.Near(BehindBack.Amount(-Scout.Chest.Z, 1f), -a.Back.Z, 1e-4f);
+                    break;
                 case "overhead":
                 case "behind-head":
                     Assert.True(side * a.Swivel.X >= 0.5f, $"{arm}: elbow not out, dir {a.Swivel}");
@@ -442,6 +533,53 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     break;
             }
         }
+    }
+
+    /// <summary>vr.500 out-side in the arms-4 run: the drawn right arm as its arm-geom line measured it (from the
+    /// shoulder: elbow (0.380, 0.047, 0.282), hand (0.459, 0.263, 0.392)) read wrist-bend 97 and 99 against 95, with
+    /// the elbow where the choice wanted it. The choice weighed the forearm against the grip's fingers, 72 degrees
+    /// off and costing little, while the wrist bends off the hand's straight-wrist line, 28 degrees further round
+    /// (at the old <see cref="ArmSwivel.WWrist"/> of 2 that choice reads 97.9 here). Weighed on that line, it keeps
+    /// the wrist in range.</summary>
+    [Fact]
+    public void OutSide_Arms4_ElbowWeighsTheWristOnItsStraightLine()
+    {
+        var s = Scout.Shoulder(false);
+        var hand = s + new Vector3(0.459f, 0.263f, 0.392f);
+        float upper = new Vector3(0.380f, 0.047f, 0.282f).Length();
+        float fore = Vector3.Distance(new(0.380f, 0.047f, 0.282f), new(0.459f, 0.263f, 0.392f));
+        var spec = Array.Find(ArmPoseCatalog.All, p => p.Name == "out-side");
+        Grip(spec, false, out _, out var rotation);
+        var line = Scout.WristLineOf(rotation, false);
+        float Bend(Vector3 weighed)
+        {
+            var dir = ArmSwivel.Target(
+                s,
+                hand,
+                upper,
+                fore,
+                weighed,
+                Right,
+                Up,
+                Forward,
+                false,
+                Scout.Shapes,
+                Scout.Shapes.Length,
+                default,
+                out _
+            );
+            return Deg(hand - ArmSwivel.ElbowAt(s, hand, upper, fore, dir, out _), line);
+        }
+        float onFingers = Bend(Vector3.Transform(GripFrame.Fingers, rotation));
+        float onLine = Bend(line);
+        output.WriteLine(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"out-side arms-4: wrist {onFingers:F1} deg weighed on the fingers, {onLine:F1} on the straight-wrist line"
+            )
+        );
+        Assert.True(onLine <= ArmPoseJudge.MaxWristSwingDegrees, $"line {onLine:0.0}");
+        Assert.True(onLine < onFingers - 5f, $"line {onLine:0.0}, fingers {onFingers:0.0}");
     }
 
     [Theory]
@@ -492,6 +630,16 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
         Assert.True(
             run.WorstFlip <= ArmPoseJudge.MaxFlipDegrees,
             $"flip {run.WorstFlip} at {run.WorstFlipAt}"
+        );
+        output.WriteLine(
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"worst hand step past the controller's and the shift's {run.WorstHandStep:F4} m at {run.WorstHandStepAt}"
+            )
+        );
+        Assert.True(
+            run.WorstHandStep <= MaxHandStep,
+            $"hand step {run.WorstHandStep} at {run.WorstHandStepAt}"
         );
     }
 

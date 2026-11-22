@@ -270,6 +270,23 @@ public class ArmSwivelTests
         }
     }
 
+    /// <summary>The wrist's bend is read off the hand's rest pose on its forearm (the driver's <c>JointAngles</c>),
+    /// so a hand posed at rest reads its straight-wrist line along the forearm, whatever its grip (#199, arms-4).</summary>
+    [Fact]
+    public void WristLine_OfAHandAtRest_LiesAlongItsForearm()
+    {
+        var foreRot = Quaternion.Normalize(new Quaternion(0.2f, -0.5f, 0.3f, 0.8f));
+        var rest = Quaternion.Normalize(new Quaternion(0.1f, 0.4f, -0.2f, 0.9f));
+        var boneInGrip = Quaternion.Normalize(new Quaternion(-0.3f, 0.1f, 0.6f, 0.7f));
+        var axis = new Vector3(0.02f, 0.21f, -0.01f);
+        var hand = foreRot * rest;
+        var grip = hand * Quaternion.Inverse(boneInGrip);
+        TestUtil.Near(
+            Vector3.Normalize(Vector3.Transform(axis, foreRot)),
+            Vector3.Transform(ArmSwivel.WristLine(boneInGrip, rest, axis), grip)
+        );
+    }
+
     static float Deg(Vector3 a, Vector3 b)
     {
         float n = a.Length() * b.Length();

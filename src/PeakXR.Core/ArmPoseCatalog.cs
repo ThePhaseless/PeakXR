@@ -89,7 +89,7 @@ public static class ArmPoseCatalog
             new Vector3(-0.5f, 0f, 0.5f)
         ),
         // Where a player's hands meet behind their own back, 0.25 m behind the eye: on the scout that is in front
-        // of the chest and 0.19 m from the shoulder, an arm folded nearly shut (#199).
+        // of the chest, so the driver draws it behind the scout's back (BehindBack, #199).
         new(
             "own-back",
             new Vector3(0.2f, -0.6f, -0.25f),
