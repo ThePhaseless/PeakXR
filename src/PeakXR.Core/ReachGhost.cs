@@ -67,9 +67,10 @@ public sealed class GhostFade
 /// the grip stays in the palm at any hand size.</summary>
 public static class GhostHand
 {
-    /// <summary>Ghost opacity at full fade. The ghost wears the hand's own glove or skin colour, so at one half a dark
-    /// glove (luminance ~0.25) over bright beach sand (~0.75) blends to ~0.5, a third darker than the sand around it,
-    /// while the sand still shows plainly through; the old near-white tint at 0.32 all but vanished on sand.</summary>
+    /// <summary>Ghost opacity at full fade: the share of the hand's pixels the game's character shader draws
+    /// (<c>_Opacity</c>, a screen-door dither). The ghost wears the hand's own materials, so at one half every other
+    /// pixel is the glove or skin at full colour and the rest is the scene behind: a dark glove stays plain on bright
+    /// sand while the sand shows through.</summary>
     public const float Alpha = 0.5f;
 
     /// <summary>The hand bone the controller implies, moved <paramref name="scale"/> times about <paramref name="grip"/>.</summary>
