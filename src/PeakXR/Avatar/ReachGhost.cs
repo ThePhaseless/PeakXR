@@ -22,8 +22,9 @@ namespace PeakXR.Avatar;
 /// <see cref="GhostHand.HandBone"/>), its fingers copy the drawn hand's joints, and it rebuilds when the outfit swaps
 /// the mesh (CharacterCustomization.cs:288-289). A refused build warns once per character and mesh and stays hidden.
 /// It looks like the drawn hand, see-through (<see cref="GhostHand.Alpha"/>): each submesh wears its own material's
-/// colour (the skin colour, or the outfit's texture for gloves and sleeves), lit by URP/Lit, which the build ships
-/// with its transparent variant (globalgamemanagers.assets). A depth-only twin draws first, so only the nearest
+/// colour (the skin colour, or the outfit's texture and tint for gloves and sleeves), lit by URP/Lit as transparent.
+/// Only the always-loaded copy of URP/Lit (globalgamemanagers.assets) has the transparent variant; the scenes'
+/// copies lack it, so a ghost that draws opaque means Shader.Find returned one of those. A depth-only twin draws first, so only the nearest
 /// surface shows: no finger doubles up over the palm, and with culling off the mirrored left hand cannot draw
 /// inside out.
 /// Local only: a renderer on the rig side, never sent. LateUpdate allocates nothing and poses only what shows.
@@ -34,6 +35,7 @@ internal sealed class ReachGhost : MonoBehaviour
 
     private static readonly int SkinColorId = Shader.PropertyToID("_SkinColor");
     private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
     /// <summary>Where a source material may keep its colour texture: the game's W/ shaders, URP, built-in.</summary>
     private static readonly int[] TextureIds =
@@ -409,7 +411,7 @@ internal sealed class ReachGhost : MonoBehaviour
 
     /// <summary>Gives each submesh of <paramref name="h"/> the look of the character's own material in that slot: the
     /// skin colour on the skin slot (slot 0, the one the game tints with <c>_SkinColor</c>, CharacterCustomization.cs:280,
-    /// 291), the colour texture on the outfit's slots (gloves, sleeves; same mesh, so same UVs). Read again on every
+    /// 291), the colour texture and _BaseColor on the outfit's slots (gloves, sleeves; same mesh, so same UVs). Read again on every
     /// show, since the skin colour changes without a mesh swap. Allocates nothing unless <paramref name="log"/> is
     /// given.</summary>
     private void Dress(Hand h, System.Text.StringBuilder log)
@@ -427,6 +429,9 @@ internal sealed class ReachGhost : MonoBehaviour
                 tint = src.GetColor(SkinColorId);
             else if (src != null)
             {
+                // The game's W/ outfit materials tint their texture with _BaseColor (an aviator suit is brown).
+                if (src.HasColor(BaseColorId))
+                    tint = src.GetColor(BaseColorId);
                 foreach (int id in TextureIds)
                 {
                     if (src.HasTexture(id) && src.GetTexture(id) != null)

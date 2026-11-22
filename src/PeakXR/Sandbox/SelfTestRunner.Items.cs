@@ -771,6 +771,7 @@ internal sealed partial class SelfTestRunner
         yield return MoveTrack(left, reach, 0.5f);
         yield return Wait(settle);
         float reaching = ReachGhost.Alpha(left);
+        drv.ReachGap(left, out float gap, out _, out _, out _);
         var ghostFails = new List<string>();
         var ghostNotes = new List<string>();
         if (reaching >= 0.5f)
@@ -785,7 +786,7 @@ internal sealed partial class SelfTestRunner
         float back = ReachGhost.Alpha(left);
         notes.Add(
             F(
-                $"{side}: ghost alpha at rest {atRest:0.00}, controller {arm + 0.35f:0.00} m ahead of the shoulder {reaching:0.00}, back at rest {back:0.00} after {fadeOut:0.00} s"
+                $"{side}: ghost alpha at rest {atRest:0.00}, controller {arm + 0.35f:0.00} m ahead of the shoulder (short {gap:0.00} m) {reaching:0.00}, back at rest {back:0.00} after {fadeOut:0.00} s"
             )
         );
         if (atRest > 0f)
@@ -821,7 +822,8 @@ internal sealed partial class SelfTestRunner
             var v = cam.WorldToViewportPoint(p);
             if (v.z <= 0f || v.x < 0.05f || v.x > 0.95f || v.y < 0.05f || v.y > 0.95f)
                 outside++;
-            if (Terrain(p + Vector3.up * 2f, Vector3.down, 4f, out var hit))
+            // From just above, so a palm or rock overhead is not taken for the ground; deep burial fails the linecast.
+            if (Terrain(p + Vector3.up * 0.5f, Vector3.down, 2.5f, out var hit))
                 clear = Mathf.Min(clear, p.y - hit.point.y);
         }
         Point(hand.position);
