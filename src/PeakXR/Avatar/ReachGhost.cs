@@ -26,8 +26,8 @@ namespace PeakXR.Avatar;
 /// variants of the D3D11 bytecode) ends in alpha = lerp(F, 1, <c>_MaxTransparency</c>) * <c>_Opacity</c>, with
 /// F = saturate((1 - N.V)^<c>_FresnelPower</c> * <c>_FresnelScale</c>) and 1 - F on back faces: Max is the opacity
 /// of the middle, the edge always reaches 1, and Opacity scales both. <c>_MinTransparency</c> never reaches alpha;
-/// it floors how much of the base colour shows over the shader's tinted copy of the scene behind. Run ghost-5 set
-/// Max 0.9 for a rim and got an evenly filled hand.
+/// it only mixes into the colour, against a screen-space texture sample that is probably the scene behind (the
+/// slot is unnamed in the data). Run ghost-5 set Max 0.9 for a rim and got an evenly filled hand.
 /// The shader culls nothing, so a depth-only twin (URP/Unlit) draws first and leaves only the nearest surface: no
 /// back face fills the hand in, and no finger shows through the palm. The line is an inverted hull: a third
 /// renderer on a copy of the hand's triangles pushed <see cref="HullWidth"/> out along their normals
@@ -579,7 +579,7 @@ internal sealed class ReachGhost : MonoBehaviour
                 triangles = indices.ToArray(),
             };
             note = System.FormattableString.Invariant(
-                $"{vertices.Length} vertices, {indices.Count / 3} triangles, {HullWidth * 1000f:0.#} mm out ({HullWidth / meshToWorld:0.####} in the mesh), {hand.Count} hand bones, the rest on slot {rest}"
+                $"{vertices.Length} vertices, {indices.Count / 3} triangles, pushed {HullWidth / meshToWorld:0.####} in the mesh for {HullWidth * 1000f:0.#} mm at a mesh-to-world scale of {meshToWorld:0.####}, {hand.Count} hand bones, the rest on slot {rest}"
             );
             return hull;
         }
