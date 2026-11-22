@@ -48,8 +48,9 @@ internal sealed partial class SelfTestRunner
     const float HeadRadiusShare = 0.8f;
 
     /// <summary>Least curl the fingers (index to pinky) of a hand holding an item are drawn with: an open hand on
-    /// a held item is the free hand's pose, not a grip (the loosest preset, FlatPalm, is 0.15).</summary>
-    const float MinHeldCurl = 0.15f;
+    /// a held item is the free hand's pose, not a grip (the loosest preset, FlatPalm, is 0.15; under it for the
+    /// curl smoother and the wrap).</summary>
+    const float MinHeldCurl = 0.1f;
 
     readonly struct ArmPose
     {
@@ -172,6 +173,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The worst flip seen on one arm since the last pose's judgment.</summary>
     readonly float[] armFlip = new float[2];
+
+    /// <summary>The most either joint's roll changed in one rendered frame since the last judgment, degrees, and the
+    /// rolls last read (elbow, wrist per arm): a forearm roll moves no joint, so <see cref="armFlip"/> cannot see
+    /// the roll changing side (<see cref="ArmTwist.Unwrap"/>).</summary>
+    readonly float[] rollFlip = new float[2];
+    readonly float[] rollLast = new float[4];
+    readonly bool[] rollSeen = new bool[2];
     readonly ArmRead[] armLast = new ArmRead[2];
     readonly float[] shoulderRest = { -1f, -1f };
 
@@ -214,6 +222,8 @@ internal sealed partial class SelfTestRunner
         // Both open hands over the head cheer (GestureEmotes), and a full-body emote suspends the arms.
         Emotes.EmotesFeature.Gestures.Value = false;
         armFlip[0] = armFlip[1] = 0f;
+        rollFlip[0] = rollFlip[1] = 0f;
+        rollSeen[0] = rollSeen[1] = false;
         armLast[0] = armLast[1] = default;
         shoulderRest[0] = shoulderRest[1] = -1f;
         var worstFingers = new FingerWorst();
@@ -239,6 +249,7 @@ internal sealed partial class SelfTestRunner
                         moveLeft && moveRight ? pose.Name : pose.Name + (moveLeft ? "-L" : "-R");
                     yield return ArmSweepTo(
                         c,
+                        driver,
                         eye,
                         forward,
                         right,
@@ -260,16 +271,16 @@ internal sealed partial class SelfTestRunner
                     )
                     {
                         yield return endOfFrame;
-                        TrackFlip(c, true);
-                        TrackFlip(c, false);
+                        TrackFlip(c, driver, true);
+                        TrackFlip(c, driver, false);
                     }
                     var l = default(ArmRead);
                     var r = default(ArmRead);
                     for (int i = 0; i < ArmPoseFrames; i++)
                     {
                         yield return endOfFrame;
-                        TrackFlip(c, true);
-                        TrackFlip(c, false);
+                        TrackFlip(c, driver, true);
+                        TrackFlip(c, driver, false);
                         if (moveLeft)
                             ReadArmPose(c, driver, true, prefab != null ? item : null, info, ref l);
                         if (moveRight)
@@ -283,7 +294,15 @@ internal sealed partial class SelfTestRunner
                             );
                     }
                     bool tracked = driver.ArmWeight >= 1f && !driver.ArmsSuspended;
-                    if (!tracked)
+                    bool still =
+                        c.data.isGrounded
+                        && (hip == null || hip.linearVelocity.sqrMagnitude <= 0.09f);
+                    if (!still)
+                        fails.Add(
+                            label
+                                + ": body moving or off the ground after 2 s, not judged (its elbows would read as flips)"
+                        );
+                    else if (!tracked)
                         fails.Add(
                             F(
                                 $"{label}: arms not tracked (weight {driver.ArmWeight:0.00}, suspended {driver.ArmsSuspended}), not judged"
@@ -292,9 +311,25 @@ internal sealed partial class SelfTestRunner
                     else
                     {
                         if (moveLeft)
-                            JudgeArmPose(id, label + ".L", l, armFlip[0], prefab != null, fails);
+                            JudgeArmPose(
+                                id,
+                                label + ".L",
+                                l,
+                                armFlip[0],
+                                rollFlip[0],
+                                prefab != null,
+                                fails
+                            );
                         if (moveRight)
-                            JudgeArmPose(id, label + ".R", r, armFlip[1], prefab != null, fails);
+                            JudgeArmPose(
+                                id,
+                                label + ".R",
+                                r,
+                                armFlip[1],
+                                rollFlip[1],
+                                prefab != null,
+                                fails
+                            );
                         if (moveLeft && moveRight)
                             JudgeMirror(id, label, l, r, fails);
                         else if (prefab == null && pass == 1)
@@ -313,6 +348,7 @@ internal sealed partial class SelfTestRunner
                         judged++;
                     }
                     armFlip[0] = armFlip[1] = 0f;
+                    rollFlip[0] = rollFlip[1] = 0f;
                     if (prefab != null && (HeldItem() == null || driver.HeldReleased))
                     {
                         fails.Add(label + ": the item left its hand weld");
@@ -330,7 +366,7 @@ internal sealed partial class SelfTestRunner
                 }
             }
             // Stand up and bring the hands down before the teardown's own rest pose.
-            yield return ArmSweepTo(c, eye, forward, right, PoseSides, PoseSides, 0f);
+            yield return ArmSweepTo(c, driver, eye, forward, right, PoseSides, PoseSides, 0f);
         }
         finally
         {
@@ -348,6 +384,7 @@ internal sealed partial class SelfTestRunner
     /// <paramref name="stoop"/>, the elbows watched every frame (<see cref="TrackFlip"/>).</summary>
     IEnumerator ArmSweepTo(
         Character c,
+        AvatarPoseDriver driver,
         Vector3 eye,
         Vector3 forward,
         Vector3 right,
@@ -376,8 +413,8 @@ internal sealed partial class SelfTestRunner
             scriptRight.Position = Vector3.Lerp(fromR.Position, rp, t);
             scriptRight.Rotation = Quaternion.Slerp(fromR.Rotation, rr, t);
             yield return endOfFrame;
-            TrackFlip(c, true);
-            TrackFlip(c, false);
+            TrackFlip(c, driver, true);
+            TrackFlip(c, driver, false);
             if (t >= 1f)
                 yield break;
         }
@@ -421,16 +458,36 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>One rendered frame of the elbow watch: the worst <see cref="ArmPoseJudge.FlipExcess"/> since the
     /// last judgment. Call at the end of the frame, after <see cref="DrawnHands"/> posed the arm.</summary>
-    void TrackFlip(Character c, bool left)
+    void TrackFlip(Character c, AvatarPoseDriver driver, bool left)
     {
         int i = left ? 0 : 1;
         var now = default(ArmRead);
         if (DrawnArm(c, left, out var upper, out var fore, out var hand))
         {
+            var up = DrawnHands.DrawnBone(upper.transform);
+            var mid = DrawnHands.DrawnBone(fore.transform);
+            var tip = DrawnHands.DrawnBone(hand.transform);
             now.Ok = true;
-            now.Shoulder = DrawnHands.DrawnBone(upper.transform).position;
-            now.Elbow = DrawnHands.DrawnBone(fore.transform).position;
-            now.Hand = DrawnHands.DrawnBone(hand.transform).position;
+            now.Shoulder = up.position;
+            now.Elbow = mid.position;
+            now.Hand = tip.position;
+            if (
+                driver.JointAngles(left, true, up, mid, out float elbowRoll, out _)
+                && driver.JointAngles(left, false, mid, tip, out float wristRoll, out _)
+            )
+            {
+                if (rollSeen[i])
+                    rollFlip[i] = Mathf.Max(
+                        rollFlip[i],
+                        Mathf.Max(
+                            Mathf.Abs(Mathf.DeltaAngle(rollLast[2 * i], elbowRoll)),
+                            Mathf.Abs(Mathf.DeltaAngle(rollLast[2 * i + 1], wristRoll))
+                        )
+                    );
+                rollLast[2 * i] = elbowRoll;
+                rollLast[2 * i + 1] = wristRoll;
+                rollSeen[i] = true;
+            }
         }
         var was = armLast[i];
         if (was.Ok && now.Ok)
@@ -568,9 +625,18 @@ internal sealed partial class SelfTestRunner
         );
         float headFore = float.NegativeInfinity;
         float headUpper = float.NegativeInfinity;
-        var headCollider = parts.TryGetValue(BodypartType.Head, out var headPart)
-            ? headPart.GetComponentInChildren<Collider>()
-            : null;
+        // The largest solid collider on the head: it carries triggers too (ArmsPastHead skips them).
+        Collider headCollider = null;
+        if (parts.TryGetValue(BodypartType.Head, out var headPart))
+            foreach (var col in headPart.GetComponentsInChildren<Collider>())
+                if (
+                    !col.isTrigger
+                    && (
+                        headCollider == null
+                        || col.bounds.size.sqrMagnitude > headCollider.bounds.size.sqrMagnitude
+                    )
+                )
+                    headCollider = col;
         if (headCollider != null)
         {
             var b = headCollider.bounds;
@@ -640,6 +706,7 @@ internal sealed partial class SelfTestRunner
         string name,
         ArmRead s,
         float flip,
+        float roll,
         bool held,
         List<string> fails
     )
@@ -664,6 +731,15 @@ internal sealed partial class SelfTestRunner
             flip <= ArmPoseJudge.MaxFlipDegrees,
             F($"{flip:0} deg"),
             F($"{ArmPoseJudge.MaxFlipDegrees:0} deg a frame over the arm's own turn"),
+            fails
+        );
+        // A roll that changes side winds the arm round in one frame; the sweep's own roll is under 10 degrees a frame.
+        ArmClause(
+            id,
+            name + ".roll-flip",
+            roll <= ArmPoseJudge.MaxFlipDegrees,
+            F($"{roll:0} deg"),
+            F($"{ArmPoseJudge.MaxFlipDegrees:0} deg a frame"),
             fails
         );
         ArmClause(
