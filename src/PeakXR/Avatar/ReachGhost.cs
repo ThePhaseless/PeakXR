@@ -13,6 +13,10 @@ namespace PeakXR.Avatar;
 /// waits for <see cref="ArmReach.DrawnReach"/>) and is full by 15 cm (<see cref="GhostFade"/>; geometry, so a fast swing's lag
 /// never shows it), and its fingers follow the hand's curls. Local
 /// only: a renderer on the rig side, never sent. Built once; LateUpdate allocates nothing and poses only what shows.
+/// It shares the drawn hand's grip mapping (the open hand along the grip's -Y, <see cref="GripFrame.Fingers"/>), so a
+/// level controller at any yaw has its open fingers pointing down. A grip held with the trigger untouched is a point
+/// (index curl 0), and the thin line seen with it is the reach ray from the controller's aim pose
+/// (AffordanceRuntime.UpdateRay), not part of the ghost.
 /// </summary>
 internal sealed class ReachGhost : MonoBehaviour
 {
@@ -21,9 +25,8 @@ internal sealed class ReachGhost : MonoBehaviour
 
     private const int RenderQueue = 3100;
 
-    /// <summary>Knuckle line ahead of the grip pose's origin, the palm's centre behind it toward the back of the hand,
-    /// and the finger spacing across the knuckles, metres (hand frame: +Z the fingers, +Y the thumb side).</summary>
-    private const float Knuckles = 0.035f;
+    /// <summary>The palm's centre behind the grip pose's origin toward the back of the hand, and the finger spacing
+    /// across the knuckles, metres (hand frame: +Z the fingers, +Y the thumb side).</summary>
     private const float PalmBack = 0.025f;
     private const float Spread = 0.019f;
     private const float Proximal = 0.042f;
@@ -31,6 +34,15 @@ internal sealed class ReachGhost : MonoBehaviour
 
     /// <summary>The palm's width across the knuckles (its ellipsoid's Y), metres.</summary>
     private const float GhostPalm = 0.085f;
+
+    /// <summary>The palm ellipsoid's thickness (X) and length (Z), and its centre's Z, metres. Unity's sphere has
+    /// radius 0.5, so its half extents are these sizes over 2.</summary>
+    private const float PalmWidth = 0.032f;
+    private const float PalmDepth = 0.095f;
+    private const float PalmCentreZ = -0.01f;
+
+    /// <summary>How far inside the palm's surface a finger pivot sits, so its segment starts attached, metres.</summary>
+    private const float Inset = 0.004f;
 
     /// <summary>Thumb's rest angle up toward the thumb side, and how far a full curl folds each finger joint.</summary>
     private const float ThumbRaise = 40f;
@@ -179,20 +191,39 @@ internal sealed class ReachGhost : MonoBehaviour
             hand,
             mesh,
             h.Material,
-            new Vector3(back, 0f, -0.01f),
-            new Vector3(0.032f, GhostPalm, 0.095f)
+            new Vector3(back, 0f, PalmCentreZ),
+            new Vector3(PalmWidth, GhostPalm, PalmDepth)
         );
         for (int i = 1; i < FingerCurls.Count; i++)
         {
             // Index nearest the thumb (+Y), little finger farthest.
-            var pivot = Pivot(hand, new Vector3(back, Spread * (2.5f - i), Knuckles));
+            var pivot = Pivot(hand, OnPalm(back, back, Spread * (2.5f - i), front: true));
             h.Fingers[i] = pivot;
             h.Tips[i] = Segment(pivot, mesh, h.Material, Proximal, 0.02f);
         }
-        var thumb = Pivot(hand, new Vector3(back * 0.5f, 0.04f, -0.035f));
+        // Thumb side (+Y), at the palm's base.
+        var thumb = Pivot(hand, OnPalm(back, back, 0.75f * GhostPalm * 0.5f, front: false));
         h.Fingers[0] = thumb;
         h.Tips[0] = Segment(thumb, mesh, h.Material, 0.045f, 0.024f);
         root.gameObject.SetActive(false);
+    }
+
+    /// <summary>A point <see cref="Inset"/> inside the palm ellipsoid's surface at (<paramref name="x"/>,
+    /// <paramref name="y"/>), on its front (fingers) or base face, so a segment starting there is attached. Throws for a
+    /// pivot off the palm: a build-time self-check, run once per ghost build.</summary>
+    private static Vector3 OnPalm(float back, float x, float y, bool front)
+    {
+        float dx = (x - back) / (PalmWidth * 0.5f),
+            dy = y / (GhostPalm * 0.5f);
+        float k = 1f - (dx * dx) - (dy * dy);
+        if (k <= 0f)
+            throw new System.InvalidOperationException(
+                System.FormattableString.Invariant(
+                    $"Ghost hand pivot ({x}, {y}) lies outside the palm."
+                )
+            );
+        float z = (PalmDepth * 0.5f * Mathf.Sqrt(k)) - Inset;
+        return new Vector3(x, y, PalmCentreZ + (front ? z : -z));
     }
 
     private static Transform Pivot(Transform parent, Vector3 at)

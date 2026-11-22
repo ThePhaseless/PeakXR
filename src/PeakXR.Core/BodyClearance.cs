@@ -1,0 +1,254 @@
+using System;
+using System.Numerics;
+
+namespace PeakXR.Core;
+
+/// <summary>
+/// One part of the body an arm must stay out of: a capsule about <see cref="A"/>-<see cref="B"/> (a sphere when they
+/// coincide). <see cref="ClearsLine"/> marks the head, whose side a near-straight arm's whole line must pass, not just
+/// its hand.
+/// </summary>
+public readonly struct BodyShape
+{
+    public readonly Vector3 A;
+    public readonly Vector3 B;
+    public readonly float Radius;
+    public readonly bool ClearsLine;
+
+    public BodyShape(Vector3 a, Vector3 b, float radius, bool clearsLine)
+    {
+        A = a;
+        B = b;
+        Radius = radius;
+        ClearsLine = clearsLine;
+    }
+}
+
+/// <summary>
+/// Arm against body geometry, shared by the elbow choice (<see cref="ArmSwivel"/>), the driver's hand deflection and
+/// the self-test's in-torso/in-head judges. Nothing in the IK knows the body is there: a hand target inside the torso
+/// or behind the head pulls the forearm through it (#199).
+/// </summary>
+public static class BodyClearance
+{
+    /// <summary>Arm reach share at which a hand's line starts to be pushed off a <see cref="BodyShape.ClearsLine"/>
+    /// shape, and the share over which the push fades in: only a near-straight arm runs along its own line.</summary>
+    const float StraightFrom = 0.85f;
+
+    const float StraightOver = 0.10f;
+
+    /// <summary>How deep (m) the segment <paramref name="a"/>-<paramref name="b"/> runs inside the capsule about
+    /// <paramref name="c0"/>-<paramref name="c1"/> (a sphere when they coincide): the radius less the least
+    /// distance between the two lines. Negative: the gap between them.</summary>
+    public static float CapsuleDepth(Vector3 a, Vector3 b, Vector3 c0, Vector3 c1, float radius)
+    {
+        // Closest points of two segments (Ericson, Real-Time Collision Detection 5.1.9).
+        var d1 = b - a;
+        var d2 = c1 - c0;
+        var r = a - c0;
+        float aa = d1.LengthSquared();
+        float e = d2.LengthSquared();
+        float f = Vector3.Dot(d2, r);
+        float s,
+            t;
+        if (aa <= 1e-12f && e <= 1e-12f)
+            s = t = 0f;
+        else if (aa <= 1e-12f)
+        {
+            s = 0f;
+            t = Math.Clamp(f / e, 0f, 1f);
+        }
+        else
+        {
+            float c = Vector3.Dot(d1, r);
+            if (e <= 1e-12f)
+            {
+                t = 0f;
+                s = Math.Clamp(-c / aa, 0f, 1f);
+            }
+            else
+            {
+                float bb = Vector3.Dot(d1, d2);
+                float denom = aa * e - bb * bb;
+                s = denom > 1e-12f ? Math.Clamp((bb * f - c * e) / denom, 0f, 1f) : 0f;
+                t = (bb * s + f) / e;
+                if (t < 0f)
+                {
+                    t = 0f;
+                    s = Math.Clamp(-c / aa, 0f, 1f);
+                }
+                else if (t > 1f)
+                {
+                    t = 1f;
+                    s = Math.Clamp((bb - c) / aa, 0f, 1f);
+                }
+            }
+        }
+        return radius - Vector3.Distance(a + d1 * s, c0 + d2 * t);
+    }
+
+    /// <summary>The deepest <see cref="CapsuleDepth"/> of segment <paramref name="a"/>-<paramref name="b"/> over the
+    /// first <paramref name="count"/> <paramref name="shapes"/>; <see cref="float.MinValue"/> for none.</summary>
+    public static float SegmentDepth(Vector3 a, Vector3 b, BodyShape[] shapes, int count)
+    {
+        float worst = float.MinValue;
+        for (int i = 0; i < count; i++)
+        {
+            var s = shapes[i];
+            worst = MathF.Max(worst, CapsuleDepth(a, b, s.A, s.B, s.Radius));
+        }
+        return worst;
+    }
+
+    /// <summary>Shoulder depth (m) under a shape's surface over which <see cref="Deflect"/> fades from turning the
+    /// target about the shoulder to pushing it straight out from the shape's axis, so a shoulder on the surface does
+    /// not snap between the two.</summary>
+    const float InsideBlend = 0.01f;
+
+    /// <summary>
+    /// A hand <paramref name="target"/> moved out of the first <paramref name="count"/> <paramref name="shapes"/>
+    /// grown by <paramref name="margin"/>: turned about the <paramref name="shoulder"/>, at the same distance, a
+    /// target inside a shape onto its surface, and a near-straight arm (of <paramref name="reach"/>) whose line
+    /// crosses a <see cref="BodyShape.ClearsLine"/> shape out to its tangent. Keeping the distance keeps the drawn
+    /// arm's stretch (it scales about the shoulder). The side is the one the target already leans to, or
+    /// <paramref name="fallbackOut"/> (the body's outward side) when it lies on the shoulder-shape line. A shoulder
+    /// inside the grown shape shrinks the margin to stay out of it. The turn clears the sphere about the axis point
+    /// nearest the target, and a capsule's remainder is pushed out from its axis. A shoulder inside the shape itself, which no turn
+    /// about it can clear, pushes the target straight out from the shape's axis instead. <paramref name="moved"/> is
+    /// how far the target moved.
+    /// </summary>
+    public static Vector3 Deflect(
+        Vector3 shoulder,
+        Vector3 target,
+        float reach,
+        BodyShape[] shapes,
+        int count,
+        float margin,
+        Vector3 fallbackOut,
+        out float moved
+    )
+    {
+        // shortcut: shapes are cleared one after another, so a target wedged between two can end inside the first; iterate if the arm-geom log shows it.
+        var t = target;
+        for (int i = 0; i < count; i++)
+        {
+            var shape = shapes[i];
+            float rr = shape.Radius + margin;
+            float sDist = Vector3.Distance(ClosestOnSegment(shape.A, shape.B, shoulder), shoulder);
+            float turnShare = Math.Clamp((sDist - shape.Radius) / InsideBlend, 0f, 1f);
+            float rrTurn = MathF.Min(rr, sDist - 1e-3f);
+            // Pushed out before the blend, so the fade band's edge meets the full turn without a step.
+            var turned =
+                turnShare > 0f
+                    ? PushOut(
+                        shape,
+                        Turn(shoulder, t, reach, shape, rrTurn, fallbackOut),
+                        rrTurn,
+                        fallbackOut
+                    )
+                    : t;
+            if (turnShare >= 1f)
+                t = turned;
+            else
+            {
+                // The two can lie on opposite sides of the shape, so their blend still leaves the shape itself.
+                t = Vector3.Lerp(PushOut(shape, t, rr, fallbackOut), turned, turnShare);
+                t = PushOut(shape, t, shape.Radius + 1e-3f, fallbackOut);
+            }
+        }
+        moved = Vector3.Distance(t, target);
+        return t;
+    }
+
+    /// <summary>Fastest an applied deflection may change, m/s (2 cm a 50 Hz tick): <see cref="Deflect"/> turns a
+    /// target that crosses the middle of a shape from one side to the other within a tick, 13 cm when a hand sweeps
+    /// from behind the scout's back (<see cref="BehindBack"/>) past its hip to the front (#199). A hand moving
+    /// faster than this through the body slides out of it instead of popping.</summary>
+    public const float MaxDeflectRate = 1f;
+
+    /// <summary><paramref name="applied"/> moved toward <paramref name="wanted"/> by at most
+    /// <paramref name="maxStep"/>.</summary>
+    public static Vector3 Follow(Vector3 applied, Vector3 wanted, float maxStep)
+    {
+        var d = wanted - applied;
+        float l = d.Length();
+        return l <= maxStep ? wanted : applied + d * (maxStep / l);
+    }
+
+    /// <summary><paramref name="t"/> turned about a <paramref name="shoulder"/> outside the shape grown to
+    /// <paramref name="rr"/>, at the same distance, out of it (and off its line for a near-straight arm on a
+    /// <see cref="BodyShape.ClearsLine"/> shape).</summary>
+    static Vector3 Turn(
+        Vector3 shoulder,
+        Vector3 t,
+        float reach,
+        BodyShape shape,
+        float rr,
+        Vector3 fallbackOut
+    )
+    {
+        var q = ClosestOnSegment(shape.A, shape.B, t);
+        var sq = q - shoulder;
+        float dq = sq.Length();
+        var st = t - shoulder;
+        float d = st.Length();
+        if (dq <= rr || d < 1e-6f || rr <= 0f)
+            return t;
+        var u = sq / dq;
+        var perp = st - u * Vector3.Dot(st, u);
+        if (perp.Length() < 1e-4f)
+            perp = fallbackOut - u * Vector3.Dot(fallbackOut, u);
+        float pl = perp.Length();
+        if (pl < 1e-6f)
+            return t;
+        var v = perp / pl;
+        float phi = MathF.Atan2(Vector3.Dot(st, v), Vector3.Dot(st, u));
+        float was = phi;
+        // Leave the sphere about q along the arc (radius d about the shoulder): |p - q|^2 = d^2 + dq^2 - 2 d dq cos(phi).
+        // One sphere, not a walk along the capsule: the walk's first exit jumps where the arc grazes the capsule, so
+        // Deflect clears what this leaves with a push out from the axis.
+        float cos = (d * d + dq * dq - rr * rr) / (2f * d * dq);
+        if (cos < 1f)
+            phi = MathF.Max(phi, MathF.Acos(cos));
+        if (shape.ClearsLine)
+        {
+            float straight = Math.Clamp((d / reach - StraightFrom) / StraightOver, 0f, 1f);
+            float tangent = MathF.Asin(rr / dq);
+            if (d >= MathF.Sqrt(dq * dq - rr * rr) && phi < tangent)
+                phi += (tangent - phi) * straight;
+        }
+        return phi != was ? shoulder + d * (MathF.Cos(phi) * u + MathF.Sin(phi) * v) : t;
+    }
+
+    /// <summary><paramref name="t"/> pushed straight out from the shape's axis to <paramref name="rr"/>, where a turn
+    /// about the shoulder cannot clear the shape.</summary>
+    static Vector3 PushOut(BodyShape shape, Vector3 t, float rr, Vector3 fallbackOut)
+    {
+        var q = ClosestOnSegment(shape.A, shape.B, t);
+        var off = t - q;
+        float l = off.Length();
+        if (l >= rr)
+            return t;
+        // shortcut: a target crossing the axis itself jumps to the other side; fine while hands rarely reach the body's middle, revisit if the arm-geom log shows it.
+        if (l < 1e-4f)
+        {
+            var ab = shape.B - shape.A;
+            off =
+                ab.LengthSquared() > 1e-12f
+                    ? fallbackOut
+                        - Vector3.Normalize(ab) * Vector3.Dot(fallbackOut, Vector3.Normalize(ab))
+                    : fallbackOut;
+            l = off.Length();
+            if (l < 1e-6f)
+                return t;
+        }
+        return q + off * (rr / l);
+    }
+
+    static Vector3 ClosestOnSegment(Vector3 a, Vector3 b, Vector3 p)
+    {
+        var ab = b - a;
+        float len2 = ab.LengthSquared();
+        return len2 < 1e-12f ? a : a + ab * Math.Clamp(Vector3.Dot(p - a, ab) / len2, 0f, 1f);
+    }
+}

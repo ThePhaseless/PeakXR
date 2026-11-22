@@ -1,0 +1,156 @@
+using System.Collections.Generic;
+using PeakXR.Core;
+using UnityEngine;
+
+namespace PeakXR.Avatar;
+
+/// <summary>
+/// The body an arm must keep out of, read from the character's own ragdoll capsules on Hip, Mid, Torso and Head
+/// (#199). Every rig collider is a <c>RigCreatorCollider</c> with a <see cref="CapsuleCollider"/> on the same object
+/// (RigCreatorCollider.cs:69-73), sitting directly under its own bodypart (RigCreatorCollider.cs:49 registers with
+/// <c>transform.parent</c>'s <see cref="Bodypart"/>). Bodyparts nest (RigCreator.cs:157: the arms hang under Torso,
+/// the legs under Hip), so only a part's direct children are read: a recursive search would take the arm's own
+/// capsules as torso and put every arm inside it. <c>Bodypart.colliders</c> (Bodypart.cs:41) holds the same list but
+/// is internal. The colliders are found once; <see cref="Collect"/> allocates nothing.
+/// </summary>
+internal sealed class BodyShapes
+{
+    private static readonly BodypartType[] TorsoParts =
+    {
+        BodypartType.Hip,
+        BodypartType.Mid,
+        BodypartType.Torso,
+    };
+
+    private readonly Character owner;
+    private CapsuleCollider[] torso;
+    private CapsuleCollider head;
+    private int hipCount;
+    private int midCount;
+    private int torsoCount;
+    private int headCount;
+
+    internal BodyShapes(Character owner) => this.owner = owner;
+
+    /// <summary>Rig capsules found directly under <paramref name="part"/> (0 for any other part, or before the first
+    /// <see cref="Collect"/>): one or two each, many more means the rule took a nested limb.</summary>
+    internal int Count(BodypartType part) =>
+        part switch
+        {
+            BodypartType.Hip => hipCount,
+            BodypartType.Mid => midCount,
+            BodypartType.Torso => torsoCount,
+            BodypartType.Head => headCount,
+            _ => 0,
+        };
+
+    /// <summary>
+    /// Writes the body's shapes into <paramref name="into"/> (world space, the bodyparts' current pose) and returns
+    /// how many: the torso capsules first, then the head's largest with <see cref="BodyShape.ClearsLine"/> set. With
+    /// <paramref name="eye"/> the head's radius reaches at least the eye, since the scout's face sits well ahead of
+    /// its head capsule's axis.
+    /// </summary>
+    internal int Collect(BodyShape[] into, Vector3? eye)
+    {
+        if (torso == null && !Build())
+            return 0;
+        int n = 0;
+        for (int i = 0; i < torso.Length && n < into.Length; i++)
+        {
+            if (Usable(torso[i]))
+                into[n++] = Shape(torso[i], null, false);
+        }
+        if (Usable(head) && n < into.Length)
+            into[n++] = Shape(head, eye, true);
+        return n;
+    }
+
+    private static bool Usable(CapsuleCollider col) => col != null && col.enabled && !col.isTrigger;
+
+    private static BodyShape Shape(CapsuleCollider col, Vector3? eye, bool clearsLine)
+    {
+        var t = col.transform;
+        var s = t.lossyScale;
+        s = new Vector3(Mathf.Abs(s.x), Mathf.Abs(s.y), Mathf.Abs(s.z));
+        int dir = col.direction;
+        float along = s[dir];
+        float radial = Mathf.Max(s[(dir + 1) % 3], s[(dir + 2) % 3]);
+        float r = col.radius * radial;
+        float half = Mathf.Max(0f, col.height * along / 2f - r);
+        var c = t.TransformPoint(col.center);
+        var axis = Vector3.zero;
+        axis[dir] = 1f;
+        var ax = t.TransformDirection(axis).normalized;
+        var a = c - ax * half;
+        var b = c + ax * half;
+        if (eye is Vector3 e)
+        {
+            var ab = b - a;
+            float len2 = ab.sqrMagnitude;
+            var q = len2 < 1e-12f ? a : a + ab * Mathf.Clamp01(Vector3.Dot(e - a, ab) / len2);
+            r = Mathf.Max(r, Vector3.Distance(e, q));
+        }
+        return new BodyShape(a.N(), b.N(), r, clearsLine);
+    }
+
+    private bool Build()
+    {
+        if (owner == null || owner.refs?.ragdoll == null || owner.refs.ragdoll.partDict.Count == 0)
+            return false;
+        var parts = owner.refs.ragdoll.partDict;
+        var kept = new List<CapsuleCollider>();
+        foreach (var type in TorsoParts)
+        {
+            int before = kept.Count;
+            if (parts.TryGetValue(type, out var part) && part != null)
+                Own(part, kept);
+            int found = kept.Count - before;
+            if (type == BodypartType.Hip)
+                hipCount = found;
+            else if (type == BodypartType.Mid)
+                midCount = found;
+            else
+                torsoCount = found;
+        }
+        torso = kept.ToArray();
+        if (parts.TryGetValue(BodypartType.Head, out var headPart) && headPart != null)
+        {
+            kept.Clear();
+            Own(headPart, kept);
+            headCount = kept.Count;
+            float best = -1f;
+            foreach (var col in kept)
+            {
+                var s = col.transform.lossyScale;
+                float size =
+                    col.radius
+                    * Mathf.Max(Mathf.Abs(s.x), Mathf.Max(Mathf.Abs(s.y), Mathf.Abs(s.z)));
+                if (size > best)
+                {
+                    best = size;
+                    head = col;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// <summary>The enabled, solid rig capsules that are direct children of <paramref name="part"/>; a child that is
+    /// itself a bodypart (a nested limb) is skipped.</summary>
+    private static void Own(Bodypart part, List<CapsuleCollider> into)
+    {
+        var t = part.transform;
+        for (int i = 0; i < t.childCount; i++)
+        {
+            var child = t.GetChild(i);
+            if (
+                child.TryGetComponent<RigCreatorCollider>(out _)
+                && !child.TryGetComponent<Bodypart>(out _)
+                && child.TryGetComponent<CapsuleCollider>(out var col)
+                && col.enabled
+                && !col.isTrigger
+            )
+                into.Add(col);
+        }
+    }
+}
