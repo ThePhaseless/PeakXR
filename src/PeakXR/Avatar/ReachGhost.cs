@@ -20,32 +20,48 @@ namespace PeakXR.Avatar;
 /// hand (<see cref="HandRig.BoneFromController"/>, drawn <see cref="DrawnHands.Factor"/> times about the grip,
 /// <see cref="GhostHand.HandBone"/>), its fingers copy the drawn hand's joints, and it rebuilds when the outfit swaps
 /// the mesh (CharacterCustomization.cs:288-289). A refused build warns once per character and mesh and stays hidden.
-/// It looks like a hologram of the hand: a grey-blue rim around a clear middle. The game's own <c>W/Peak_Glass</c>
-/// draws it (visors, the lantern, the plane's windows; PEAK 3.1.0 data): its forward pass blends SrcAlpha /
-/// OneMinusSrcAlpha without writing depth, and its opacity runs from <c>_MinTransparency</c> face-on to
-/// <c>_MaxTransparency</c> at grazing angles by <c>_FresnelPower</c> and <c>_FresnelScale</c>. That reading comes from
-/// the property names and the shipped materials (Plane Glass 0.13 to 1 against Plane Glass Solid 1 to 1), not from
-/// the bytecode. Blended, so the rim keeps its colour on bright sand where an additive one (the game's
-/// <c>GhostHands</c>) would go white. The shader culls nothing, so a depth-only twin (URP/Unlit, one queue earlier)
-/// leaves only the nearest surface: no back face fills the hand in, and no finger shows through the palm. The body's
-/// own materials at a dithered half read as a solid glove (run ghost-4), URP/Lit washed out on sand (ghost-3), flat
-/// URP/Unlit was a featureless silhouette (#199).
+/// It looks like a hologram of the hand: grey-blue glass with a stronger grey-blue line around its silhouette.
+/// The glass is the game's own <c>W/Peak_Glass</c> (visors, the lantern, the plane's windows; PEAK 3.1.0 data): its
+/// forward pass blends SrcAlpha / OneMinusSrcAlpha without writing depth. Its pixel program (all 64 forward
+/// variants of the D3D11 bytecode) ends in alpha = lerp(F, 1, <c>_MaxTransparency</c>) * <c>_Opacity</c>, with
+/// F = saturate((1 - N.V)^<c>_FresnelPower</c> * <c>_FresnelScale</c>) and 1 - F on back faces: Max is the opacity
+/// of the middle, the edge always reaches 1, and Opacity scales both. <c>_MinTransparency</c> never reaches alpha;
+/// it floors how much of the base colour shows over the shader's tinted copy of the scene behind. Run ghost-5 set
+/// Max 0.9 for a rim and got an evenly filled hand.
+/// The shader culls nothing, so a depth-only twin (URP/Unlit) draws first and leaves only the nearest surface: no
+/// back face fills the hand in, and no finger shows through the palm. The line is an inverted hull: a third
+/// renderer on a copy of the hand's triangles pushed <see cref="HullWidth"/> out along their normals
+/// (<see cref="BuildHull"/>), back faces only, drawn between the twin and the glass. The shell's far side is behind
+/// the hand, so the twin's depth hides it everywhere but the ring outside the silhouette, where it peeks out; the
+/// glass covers only the silhouette's inside and cannot hide the ring. The body's own materials at a dithered half
+/// read as a solid glove (run ghost-4), URP/Lit washed out on sand (ghost-3), flat URP/Unlit was a featureless
+/// silhouette (#199).
 /// Local only: a renderer on the rig side, never sent. LateUpdate allocates nothing and poses only what shows.
 /// </summary>
 internal sealed class ReachGhost : MonoBehaviour
 {
-    // After every depth-tested transparent of the mod (3200 at most) and the game: the twin writes depth over the
-    // hand's clear middle, and anything behind it drawn later would get a hand-shaped hole.
-    private const int RenderQueue = 3990;
+    // The twin, then the hull one queue later, then the glass. After every depth-tested transparent of the mod (3200
+    // at most) and the game: the twin writes depth over the hand's clear middle, and anything behind it drawn later
+    // would get a hand-shaped hole.
+    private const int RenderQueue = 3989;
 
     /// <summary>Grey-blue; the glass shader lights it, so it brightens in the sun.</summary>
     private static readonly Color Tint = new(0.5f, 0.65f, 0.85f, 1f);
 
-    /// <summary>Opacity where the hand faces the eye: a trace, so the hand still reads as one thing.</summary>
-    private const float FaceAlpha = 0.05f;
+    /// <summary>The outline: a stronger grey-blue, unlit, so it reads the same in sun, shade and at night.</summary>
+    private static readonly Color HullTint = new(0.25f, 0.4f, 0.7f, 1f);
 
-    private static readonly int MinTransparencyId = Shader.PropertyToID("_MinTransparency");
-    private static readonly int MaxTransparencyId = Shader.PropertyToID("_MaxTransparency");
+    /// <summary>The glass's opacity where the hand faces the eye (<c>_MaxTransparency</c>); it rises to 1 at grazing
+    /// angles. Run ghost-5 had 0.9.</summary>
+    private const float MiddleAlpha = 0.35f;
+
+    /// <summary>How far the outline's shell stands off the hand, metres at a drawn hand factor of 1.</summary>
+    private const float HullWidth = 0.005f;
+
+    /// <summary>A vertex belongs to a hand from this much weight on the hand's bones.</summary>
+    private const float MinHandWeight = 0.01f;
+
+    private static readonly int OpacityId = Shader.PropertyToID("_Opacity");
 
     /// <summary>The self-test hides the ghosts to read what is behind them.</summary>
     internal static bool HiddenForTest { get; set; }
@@ -59,8 +75,12 @@ internal sealed class ReachGhost : MonoBehaviour
         public Material Material;
         public SkinnedMeshRenderer Skin;
 
-        /// <summary>Depth-only twin of <see cref="Skin"/>, drawn just before it.</summary>
+        /// <summary>Depth-only twin of <see cref="Skin"/>, drawn first.</summary>
         public SkinnedMeshRenderer Depth;
+
+        /// <summary>The outline's shell, drawn between the twin and <see cref="Skin"/>; off without a hull mesh.</summary>
+        public SkinnedMeshRenderer Hull;
+        public Material HullMaterial;
         public Transform RealHand;
 
         /// <summary>Every bone that is not the hand's lands here: scale zero at the wrist pivot.</summary>
@@ -89,6 +109,9 @@ internal sealed class ReachGhost : MonoBehaviour
     private Character failedFor;
     private Mesh failedMesh;
     private Material depthMaterial;
+
+    /// <summary>The outline's shell for <see cref="builtMesh"/>, shared by both hands; null when it was refused.</summary>
+    private Mesh hullMesh;
 
     /// <summary>The glass shader was found; without it the ghost is a flat see-through grey-blue.</summary>
     private bool rim;
@@ -209,12 +232,10 @@ internal sealed class ReachGhost : MonoBehaviour
         {
             h.ShownAlpha = alpha;
             if (rim)
-            {
-                h.Material.SetFloat(MinTransparencyId, FaceAlpha * alpha);
-                h.Material.SetFloat(MaxTransparencyId, GhostHand.Alpha * alpha);
-            }
+                h.Material.SetFloat(OpacityId, alpha);
             else
                 h.Material.color = new Color(Tint.r, Tint.g, Tint.b, FlatAlpha * alpha);
+            h.HullMaterial.color = new Color(HullTint.r, HullTint.g, HullTint.b, alpha);
         }
         // The real joints hold the drawn curls by now (the driver curls them in ConfigureIK and its LateUpdate).
         for (int i = 0; i < h.Real.Length; i++)
@@ -268,20 +289,35 @@ internal sealed class ReachGhost : MonoBehaviour
             builtMesh = null;
             Hide(left);
             Hide(right);
+            if (hullMesh != null)
+                Destroy(hullMesh);
+            hullMesh = null;
             Plugin.Log.LogWarning(
                 $"[avatar.local] ghost hands not built: {reason}, mesh {mesh.name}"
             );
             return false;
         }
+        if (depthMaterial == null)
+            depthMaterial = DepthMaterial();
+        var oldHull = hullMesh;
+        // Without the twin's depth the shell's far side would show through the middle of the hand.
+        string outline = "needs the depth twin";
+        hullMesh = depthMaterial != null ? BuildHull(mesh, bones, handL, handR, out outline) : null;
         int nl = BuildHand(left, true, handL, bones, mesh);
         int nr = BuildHand(right, false, handR, bones, mesh);
+        if (oldHull != null)
+            Destroy(oldHull);
+        if (hullMesh == null)
+            Plugin.Log.LogWarning(
+                $"[avatar.local] ghost hands have no outline: {outline}, mesh {mesh.name}"
+            );
         builtFor = c;
         builtMesh = mesh;
         failedFor = null;
         failedMesh = null;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar.local] ghost hands: mesh {mesh.name}, {nl} + {nr} bones under the hands of {bones.Length}, {mesh.subMeshCount} submeshes, shader {ShaderName}, {(rim ? "rim" : "no W/Peak_Glass: flat")}, depth twin {(depthMaterial != null ? depthMaterial.shader.name : "none")}"
+                $"[avatar.local] ghost hands: mesh {mesh.name}, {nl} + {nr} bones under the hands of {bones.Length}, {mesh.subMeshCount} submeshes, shader {ShaderName}, {(rim ? "rim" : "no W/Peak_Glass: flat")}, depth twin {(depthMaterial != null ? depthMaterial.shader.name : "none")}, outline {outline}"
             )
         );
         return true;
@@ -322,10 +358,13 @@ internal sealed class ReachGhost : MonoBehaviour
             var depth = new GameObject("Depth");
             depth.transform.SetParent(root, false);
             h.Depth = Renderer(depth, root);
+            var hull = new GameObject("Hull");
+            hull.transform.SetParent(root, false);
+            h.Hull = Renderer(hull, root);
             h.Material = GhostMaterial();
-            if (depthMaterial == null)
-                depthMaterial = DepthMaterial();
-            // Without a depth shader the rim draws alone.
+            h.HullMaterial = Unlit(RenderQueue + 1, depthOnly: false, CullMode.Front);
+            h.Hull.sharedMaterial = h.HullMaterial;
+            // Without a depth shader the glass draws alone.
             h.Depth.enabled = depthMaterial != null;
         }
         foreach (var m in h.Mirror)
@@ -371,9 +410,200 @@ internal sealed class ReachGhost : MonoBehaviour
         h.Depth.sharedMesh = mesh;
         h.Depth.bones = mapped;
         h.Depth.localBounds = bounds;
+        h.Hull.sharedMesh = hullMesh;
+        h.Hull.bones = mapped;
+        h.Hull.localBounds = bounds;
+        h.Hull.enabled = hullMesh != null;
         h.RealHand = realHand;
         h.ShownAlpha = -1f;
         return skinned;
+    }
+
+    /// <summary>The outline's shell for <paramref name="mesh"/>: the triangles that touch a hand, pushed
+    /// <see cref="HullWidth"/> out, skinned to the same bone slots as the ghost. The game's body meshes are not
+    /// readable (PEAK 3.1.0 data: every skinned mesh), so nothing is read from the mesh but its bind poses: a probe
+    /// renderer bakes it with every bone on its bind pose, which gives the vertices, normals and triangles, and
+    /// again with hand bones moved one metre, where a vertex moves by its weight on the moved bone. All weight off
+    /// the hands goes to one bone outside them, which the ghost collapses like the rest. Null with the reason in
+    /// <paramref name="note"/> when a step does not hold; otherwise the note is the shell's size.</summary>
+    private static Mesh BuildHull(
+        Mesh mesh,
+        Transform[] bones,
+        Transform handL,
+        Transform handR,
+        out string note
+    )
+    {
+        var bind = mesh.bindposes;
+        var probe = new GameObject("PeakXR.GhostHullProbe")
+        {
+            hideFlags = HideFlags.HideAndDontSave,
+        };
+        var baked = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+        try
+        {
+            var probes = new Transform[bind.Length];
+            var hand = new List<int>();
+            int rest = -1;
+            float meshToWorld = 0f;
+            for (int i = 0; i < bind.Length; i++)
+            {
+                var t = new GameObject("Bone").transform;
+                t.SetParent(probe.transform, false);
+                var pose = bind[i].inverse;
+                t.SetPositionAndRotation(pose.GetColumn(3), pose.rotation);
+                t.localScale = pose.lossyScale;
+                if (!NearIdentity(t.localToWorldMatrix * bind[i]))
+                {
+                    note = $"bind pose {i} is no position, rotation and scale";
+                    return null;
+                }
+                probes[i] = t;
+                var b = bones[i];
+                if (b != null && (b.IsChildOf(handL) || b.IsChildOf(handR)))
+                    hand.Add(i);
+                else if (rest < 0)
+                    rest = i;
+                if (b == handR)
+                    meshToWorld = Mathf.Abs(bind[i].lossyScale.x * handR.lossyScale.x);
+            }
+            if (rest < 0 || meshToWorld < 1e-6f)
+            {
+                note = "no bone off the hands, or no hand bone slot";
+                return null;
+            }
+            var skin = probe.AddComponent<SkinnedMeshRenderer>();
+            // Baked only: it lives until the end of this frame and must not draw the body in its bind pose.
+            skin.forceRenderingOff = true;
+            skin.sharedMesh = mesh;
+            skin.bones = probes;
+            skin.BakeMesh(baked, false);
+            var at = new List<Vector3>();
+            var normals = new List<Vector3>();
+            baked.GetVertices(at);
+            baked.GetNormals(normals);
+            var triangles = baked.triangles;
+            if (at.Count == 0 || normals.Count != at.Count || triangles.Length == 0)
+            {
+                note = System.FormattableString.Invariant(
+                    $"the bake gave {at.Count} vertices, {normals.Count} normals, {triangles.Length / 3} triangles"
+                );
+                return null;
+            }
+            // Three bones a bake, one along each axis.
+            var skins = new Skin4[at.Count];
+            var moved = new List<Vector3>(at.Count);
+            for (int k = 0; k < hand.Count; k += 3)
+            {
+                int n = Mathf.Min(3, hand.Count - k);
+                for (int a = 0; a < n; a++)
+                    probes[hand[k + a]].position += Axis(a);
+                skin.BakeMesh(baked, false);
+                baked.GetVertices(moved);
+                for (int a = 0; a < n; a++)
+                    probes[hand[k + a]].position -= Axis(a);
+                if (moved.Count != at.Count)
+                {
+                    note = "a bake changed the vertex count";
+                    return null;
+                }
+                for (int v = 0; v < moved.Count; v++)
+                {
+                    var d = moved[v] - at[v];
+                    for (int a = 0; a < n; a++)
+                    {
+                        if (d[a] >= MinHandWeight)
+                            skins[v].Add(hand[k + a], d[a]);
+                    }
+                }
+            }
+            var slot = new int[at.Count];
+            var points = new List<System.Numerics.Vector3>();
+            var outward = new List<System.Numerics.Vector3>();
+            var weights = new List<BoneWeight>();
+            var indices = new List<int>();
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                if (
+                    skins[triangles[t]].Total < MinHandWeight
+                    && skins[triangles[t + 1]].Total < MinHandWeight
+                    && skins[triangles[t + 2]].Total < MinHandWeight
+                )
+                    continue;
+                for (int c = 0; c < 3; c++)
+                {
+                    int v = triangles[t + c];
+                    // Slots are stored one up, so a fresh array reads "not taken".
+                    if (slot[v] == 0)
+                    {
+                        points.Add(at[v].N());
+                        outward.Add(normals[v].N());
+                        var s = skins[v];
+                        s.Close(rest);
+                        weights.Add(
+                            new BoneWeight
+                            {
+                                boneIndex0 = s.Bone0,
+                                boneIndex1 = s.Bone1,
+                                boneIndex2 = s.Bone2,
+                                boneIndex3 = s.Bone3,
+                                weight0 = s.Weight0,
+                                weight1 = s.Weight1,
+                                weight2 = s.Weight2,
+                                weight3 = s.Weight3,
+                            }
+                        );
+                        slot[v] = points.Count;
+                    }
+                    indices.Add(slot[v] - 1);
+                }
+            }
+            if (indices.Count == 0)
+            {
+                note = "no triangle is weighted to a hand";
+                return null;
+            }
+            // The ghost's root carries the hand's scale and the drawn factor, so the push is fixed in mesh units.
+            var pushed = new System.Numerics.Vector3[points.Count];
+            OutlineHull.Inflate(points, outward, HullWidth / meshToWorld, pushed);
+            var vertices = new Vector3[pushed.Length];
+            for (int i = 0; i < pushed.Length; i++)
+                vertices[i] = pushed[i].U();
+            var hull = new Mesh
+            {
+                name = "PeakXR.GhostHull",
+                hideFlags = HideFlags.HideAndDontSave,
+                vertices = vertices,
+                boneWeights = weights.ToArray(),
+                bindposes = bind,
+                triangles = indices.ToArray(),
+            };
+            note = System.FormattableString.Invariant(
+                $"{vertices.Length} vertices, {indices.Count / 3} triangles, {HullWidth * 1000f:0.#} mm out ({HullWidth / meshToWorld:0.####} in the mesh), {hand.Count} hand bones, the rest on slot {rest}"
+            );
+            return hull;
+        }
+        finally
+        {
+            Destroy(probe);
+            Destroy(baked);
+        }
+    }
+
+    private static Vector3 Axis(int a) =>
+        a == 0 ? Vector3.right
+        : a == 1 ? Vector3.up
+        : Vector3.forward;
+
+    private static bool NearIdentity(Matrix4x4 m)
+    {
+        var identity = Matrix4x4.identity;
+        for (int i = 0; i < 16; i++)
+        {
+            if (Mathf.Abs(m[i] - identity[i]) > 2e-3f)
+                return false;
+        }
+        return true;
     }
 
     /// <summary>The mirror of <paramref name="bone"/>, creating it and any missing ancestor up to the hand, parent
@@ -407,7 +637,7 @@ internal sealed class ReachGhost : MonoBehaviour
         return r;
     }
 
-    /// <summary>The rim material: W/Peak_Glass with every property that shapes the look set here (a new material
+    /// <summary>The glass material: W/Peak_Glass with every property that shapes the look set here (a new material
     /// starts from the shader's defaults, where <c>_BaseColor</c>'s alpha is 0), after the shipped visor and lantern
     /// glass: no keywords, specular, inner glow and distortion off. Sets <see cref="rim"/>. Without the shader, a
     /// flat blended grey-blue.</summary>
@@ -417,13 +647,13 @@ internal sealed class ReachGhost : MonoBehaviour
         rim = shader != null;
         if (!rim)
         {
-            var flat = Unlit(depthOnly: false);
+            var flat = Unlit(RenderQueue + 2, depthOnly: false, CullMode.Off);
             flat.color = new Color(Tint.r, Tint.g, Tint.b, FlatAlpha);
             return flat;
         }
         var m = new Material(shader)
         {
-            renderQueue = RenderQueue,
+            renderQueue = RenderQueue + 2,
             hideFlags = HideFlags.HideAndDontSave,
         };
         var layer = new Color(Tint.r, Tint.g, Tint.b, 0f);
@@ -433,12 +663,14 @@ internal sealed class ReachGhost : MonoBehaviour
         m.SetColor("_Color1", layer);
         m.SetColor("_Color21", layer);
         m.SetColor("_Color3", layer);
-        // Power 3 at scale 2: about 0.05 of the rim's opacity 45 degrees off the eye's line, half at 68, all by 78.
+        // Power 3 at scale 2: the middle's opacity holds until about 45 degrees off the eye's line, is halfway to
+        // solid at 68 and solid by 78.
         m.SetFloat("_FresnelPower", 3f);
         m.SetFloat("_FresnelScale", 2f);
         m.SetFloat("_SphereFrenel", 0f);
-        m.SetFloat(MinTransparencyId, FaceAlpha);
-        m.SetFloat(MaxTransparencyId, GhostHand.Alpha);
+        // Colour only (see the class comment); the value run ghost-5's look was judged with.
+        m.SetFloat("_MinTransparency", 0.05f);
+        m.SetFloat("_MaxTransparency", MiddleAlpha);
         m.SetFloat("_Opacity", 1f);
         m.SetFloat("_VertexGhost", 0f);
         m.SetFloat("_Interactable", 0f);
@@ -457,15 +689,16 @@ internal sealed class ReachGhost : MonoBehaviour
     /// <summary>The twin's material: writes depth and no colour. Null without URP/Unlit (the UI shaders have no
     /// depth write to switch on).</summary>
     private static Material DepthMaterial() =>
-        Shader.Find("Universal Render Pipeline/Unlit") != null ? Unlit(depthOnly: true) : null;
+        Shader.Find("Universal Render Pipeline/Unlit") != null
+            ? Unlit(RenderQueue, depthOnly: true, CullMode.Off)
+            : null;
 
-    /// <summary>URP/Unlit as transparent with culling off (its transparent variant ships in
-    /// globalgamemanagers.assets), else the UI material. <paramref name="depthOnly"/> blends Zero/One and writes
-    /// depth, one queue earlier.</summary>
-    private static Material Unlit(bool depthOnly)
+    /// <summary>URP/Unlit as transparent (its transparent variant ships in globalgamemanagers.assets, and every pass
+    /// takes its culling from <c>_Cull</c>), else the UI material. <paramref name="depthOnly"/> blends Zero/One and
+    /// writes depth.</summary>
+    private static Material Unlit(int queue, bool depthOnly, CullMode cull)
     {
         var shader = Shader.Find("Universal Render Pipeline/Unlit");
-        int queue = depthOnly ? RenderQueue - 1 : RenderQueue;
         var m =
             shader != null
                 ? new Material(shader) { renderQueue = queue }
@@ -482,7 +715,7 @@ internal sealed class ReachGhost : MonoBehaviour
             (float)(depthOnly ? BlendMode.One : BlendMode.OneMinusSrcAlpha)
         );
         m.SetFloat("_ZWrite", depthOnly ? 1f : 0f);
-        m.SetFloat("_Cull", (float)CullMode.Off);
+        m.SetFloat("_Cull", (float)cull);
         m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
         m.SetOverrideTag("RenderType", "Transparent");
         return m;

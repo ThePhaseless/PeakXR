@@ -67,10 +67,6 @@ public sealed class GhostFade
 /// the grip stays in the palm at any hand size.</summary>
 public static class GhostHand
 {
-    /// <summary>Opacity of the ghost's rim at full fade (the glass shader's <c>_MaxTransparency</c>): the outline is
-    /// nearly solid grey-blue, the middle of the hand stays clear.</summary>
-    public const float Alpha = 0.9f;
-
     /// <summary>The hand bone the controller implies, moved <paramref name="scale"/> times about <paramref name="grip"/>.</summary>
     public static System.Numerics.Vector3 HandBone(
         System.Numerics.Vector3 grip,
