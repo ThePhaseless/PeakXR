@@ -55,6 +55,11 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         handDevice;
     private bool anyFingerUsage;
     private ControllerLayout layout;
+
+    /// <summary>The actions the OpenVR backend's bindings feed on this hand (bit n is <see cref="OpenVRAction"/> n), as
+    /// <see cref="Usages"/> and <see cref="layout"/> last took them; the device's own usages are poses only there.</summary>
+    private uint openVRBound;
+    private string[] deviceUsages = Array.Empty<string>();
     private Vector3 lastPosition;
     private bool hadPosition;
 
@@ -131,6 +136,8 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         var n = XRInputSampler.UsageNames(d, scratch);
         XRInputSampler.LogDevice(left ? "left controller" : "right controller", d, n);
         Usages = n;
+        deviceUsages = n;
+        openVRBound = 0;
 
         trigger = XRInputSampler.Usage<float>.Find(n, "Trigger");
         grip = XRInputSampler.Usage<float>.Find(n, "Grip");
@@ -245,6 +252,12 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             Stick = XRInputSampler.N(Vec2(stick)),
             Pad = XRInputSampler.N(Vec2(pad)),
         };
+        if (
+            VRSession.Running == VRRuntime.OpenVR
+            && PeakXR.XR.OpenVRInput.Read(left, ref raw, out uint bound)
+            && bound != openVRBound
+        )
+            BindOpenVR(bound);
         var b = ControllerMap.Map(
             layout,
             raw,
@@ -269,6 +282,22 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
         s.SecondaryCancelled = s.WandPad && wandLatch.Cancelled;
 
         s.SkeletalCurls = ReadCurls() ? curls : null;
+    }
+
+    /// <summary>SteamVR Input bound other actions on this hand (bindings load after connect, or the player rebound):
+    /// the layout follows. Allocates, only on a change.</summary>
+    private void BindOpenVR(uint bound)
+    {
+        openVRBound = bound;
+        var actions = OpenVRActions.Usages(bound);
+        var all = new string[deviceUsages.Length + actions.Length];
+        deviceUsages.CopyTo(all, 0);
+        actions.CopyTo(all, deviceUsages.Length);
+        Usages = all;
+        layout = ControllerLayout.From(all);
+        Plugin.Log.LogInfo(
+            $"[xr.input] {Role} OpenVR actions bound: {(actions.Length > 0 ? string.Join(", ", actions) : "none")}"
+        );
     }
 
     public override void Stop()

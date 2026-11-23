@@ -20,6 +20,15 @@ sealed class OpenVRBackend : ManagedXRBackend
 {
     public override VRRuntime Runtime => VRRuntime.OpenVR;
 
+    /// <summary>SteamVR Input's manifest goes in right after VR_Init, before the first event poll (#226).</summary>
+    public override bool Initialize(XRStartOptions options)
+    {
+        bool up = base.Initialize(options);
+        if (up)
+            OpenVRInput.Load();
+        return up;
+    }
+
     protected override XRLoader CreateLoader(XRStartOptions options)
     {
         // Awake of a new OpenVRSettings registers it as OpenVRSettings.s_Settings in a player build.

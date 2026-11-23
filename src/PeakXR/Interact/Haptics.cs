@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Text;
 using PeakXR.Core;
+using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.XR;
 
@@ -89,7 +90,10 @@ internal static class Haptics
         {
             ref var device = ref left ? ref leftDevice : ref rightDevice;
             ref bool impulse = ref left ? ref leftImpulse : ref rightImpulse;
-            if (!device.isValid)
+            // On OpenVR the pulses go through SteamVR Input's haptic action: an app with an action manifest has no
+            // legacy pulses (#226).
+            bool openVR = VRSession.Running == VRRuntime.OpenVR && PeakXR.XR.OpenVRInput.Loaded;
+            if (!openVR && !device.isValid)
             {
                 device = InputDevices.GetDeviceAtXRNode(left ? XRNode.LeftHand : XRNode.RightHand);
                 impulse =
@@ -97,7 +101,7 @@ internal static class Haptics
                     && device.TryGetHapticCapabilities(out var caps)
                     && caps.supportsImpulse;
             }
-            if (!impulse)
+            if (!openVR && !impulse)
                 return false;
             float now = Time.unscaledTime;
             bool allowed = Channels[left ? 0 : 1].Allow(priority, now, seconds, duckTail);
@@ -113,7 +117,9 @@ internal static class Haptics
             // Under Unity OpenXR SendHapticImpulse returns false even when the runtime plays the impulse (VR run 30:
             // the runtime's own haptic events had the pulses), so a valid impulse-capable device that took the call counts
             // as delivered. The quirk is logged once.
-            if (!device.SendHapticImpulse(0, a, seconds) && !loggedFalse)
+            if (openVR)
+                PeakXR.XR.OpenVRInput.Pulse(left, a, seconds);
+            else if (!device.SendHapticImpulse(0, a, seconds) && !loggedFalse)
             {
                 loggedFalse = true;
                 Plugin.Log.LogInfo(
