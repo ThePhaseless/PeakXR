@@ -34,6 +34,9 @@ public sealed class AvatarFeature : Feature
         Patch(typeof(AvatarPatches.FloorLean));
         Patch(typeof(AvatarPatches.ShowBodyWhenDetached));
         Patch(typeof(AvatarPatches.CharacterStart));
+        Patch(typeof(AvatarPatches.FixedIdle));
+        VR.VRSession.Started -= AvatarPatches.FixedIdle.Send;
+        VR.VRSession.Started += AvatarPatches.FixedIdle.Send;
         ReachGhost.Create();
         HeldItemScale.Install();
         OwnHead.Install();

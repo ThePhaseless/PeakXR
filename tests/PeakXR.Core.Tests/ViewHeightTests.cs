@@ -101,4 +101,95 @@ public class ViewHeightTests
         );
         TestUtil.Near(1.7f, r.Last, 0.01f);
     }
+
+    /// <summary>Piecewise-linear height through <paramref name="pts"/> (time, height), flat past the last point.</summary>
+    static float Lerp((float T, float H)[] pts, float t)
+    {
+        for (int i = 1; i < pts.Length; i++)
+        {
+            if (t <= pts[i].T)
+                return pts[i - 1].H
+                    + (pts[i].H - pts[i - 1].H) * (t - pts[i - 1].T) / (pts[i].T - pts[i - 1].T);
+        }
+        return pts[^1].H;
+    }
+
+    [Fact]
+    public void Bounce_EngagesOnceSettled()
+    {
+        // r7b vr.54 (t1026.7-1031.8): a top-out's hip ran 4.45, 4.50, 4.077 (held a moment), 4.129, then settled near
+        // 4.113. The hold engaged on the trough and sat 0.035-0.049 m off the settled body (I1-height limit 0.03 m).
+        (float T, float H)[] pts =
+        [
+            (0f, 4.45f),
+            (0.2f, 4.50f),
+            (0.4f, 4.077f),
+            (0.6f, 4.077f),
+            (0.8f, 4.129f),
+            (1f, 4.113f),
+        ];
+        var h = new ViewHeight();
+        for (int k = 0; k <= 360; k++)
+        {
+            float t = k * Dt;
+            float body =
+                t < 1f ? Lerp(pts, t) : 4.113f + 0.012f * MathF.Sin(2f * MathF.PI * (t - 1f));
+            h.Update(body, 3.608f, true, Dt);
+            if (t < 0.8f)
+                Assert.False(h.Holding, $"held at t={t:0.000} while the body still bounced");
+            if (t >= 2.5f)
+            {
+                Assert.True(h.Holding, $"not held at t={t:0.000}");
+                Assert.True(
+                    MathF.Abs(h.Offset) <= 0.030f,
+                    $"held {h.Offset:0.000} m off at t={t:0.000}"
+                );
+            }
+        }
+    }
+
+    [Fact]
+    public void SettledHeight_EngagesAfterEngageSeconds()
+    {
+        var h = new ViewHeight();
+        int first = -1;
+        for (int k = 0; k <= 72 && first < 0; k++)
+        {
+            h.Update(1.7f, 0f, true, Dt);
+            if (h.Holding)
+                first = k;
+        }
+        Assert.InRange(
+            first * Dt,
+            ViewHeight.EngageSeconds - 1.5f * Dt,
+            ViewHeight.EngageSeconds + 2f * Dt
+        );
+    }
+
+    [Fact]
+    public void IdleSway_StillEngages()
+    {
+        // A settled hip jitters about 0.02 m (r7b t1027.5-1031.5); a per-frame speed gate would never let it hold.
+        var h = new ViewHeight();
+        for (int k = 0; k <= 108; k++)
+            h.Update(1.7f + 0.01f * MathF.Sin(2f * MathF.PI * 2f * k * Dt), 0f, true, Dt);
+        Assert.True(h.Holding);
+    }
+
+    [Theory]
+    [InlineData(72f, 0f)]
+    [InlineData(72f, 0.25f)]
+    [InlineData(144f, 0.25f)]
+    [InlineData(30f, 0.25f)]
+    [InlineData(72f, 0.6f)]
+    public void SwayPastTheBand_StillEngages(float fps, float phase)
+    {
+        // 0.03 m peak-to-peak at 2 Hz, past SettleBand. Judged from the window's raw first sample, a window opened near
+        // a peak restarted about every half cycle and never engaged.
+        var h = new ViewHeight();
+        float dt = 1f / fps;
+        for (float t = 0f; t < 1.5f; t += dt)
+            h.Update(1.7f + 0.015f * MathF.Sin(2f * MathF.PI * (2f * t + phase)), 0f, true, dt);
+        Assert.True(h.Holding);
+    }
 }

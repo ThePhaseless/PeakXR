@@ -112,3 +112,32 @@ public class ReachShortfallTests
         );
     }
 }
+
+public class GhostHandTests
+{
+    private static readonly System.Numerics.Vector3 Grip = new(1f, 2f, 3f);
+
+    [Fact]
+    public void HandBone_AtGameSizeIsTheControllersBone()
+    {
+        var bone = new System.Numerics.Vector3(1.1f, 1.95f, 3.2f);
+        Assert.Equal(bone, GhostHand.HandBone(Grip, bone, 1f));
+    }
+
+    [Fact]
+    public void HandBone_ScalesAboutTheGrip()
+    {
+        var got = GhostHand.HandBone(Grip, new System.Numerics.Vector3(1f, 2f, 3.2f), 0.5f);
+        Assert.True(
+            System.Numerics.Vector3.Distance(new System.Numerics.Vector3(1f, 2f, 3.1f), got)
+                < 1e-5f,
+            $"{got}"
+        );
+    }
+
+    [Theory]
+    [InlineData(0.4f)]
+    [InlineData(1f)]
+    public void HandBone_KeepsTheGripPut(float scale) =>
+        Assert.Equal(Grip, GhostHand.HandBone(Grip, Grip, scale));
+}

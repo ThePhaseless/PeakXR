@@ -48,7 +48,8 @@ internal static class LocomotionPatches
     /// Character.AddForce(Vector3, float, float) (Character.cs:1439, internal): the game's whole-body push, used by
     /// AOE blasts, waterfalls, tornadoes, move zones, launches, knockback collisions, Bing Bong and lava
     /// (AOE.cs:172, WaterfallPusher.cs:32, Tornado.cs:301, PlayerMoveZone.cs:44, CollisionModifier.cs:79). Marks an
-    /// outside force on the local body, which the stance walk never walks back. A force of no size moves nothing.
+    /// outside force on the local body, which the stance walk never walks back. A force of no size moves nothing, and
+    /// the climb's own forces are the player's (<see cref="Climbing"/>).
     /// </summary>
     [HarmonyPatch]
     internal static class Push
@@ -65,8 +66,9 @@ internal static class LocomotionPatches
             if (
                 __instance == Character.localCharacter
                 && UnityEngine.Vector3.SqrMagnitude(move) > 1e-6f
+                && !Climbing(__instance)
             )
-                LocomotionInput.OutsideForceAt = UnityEngine.Time.time;
+                LocomotionInput.MarkOutside(contact: false);
         }
     }
 
@@ -91,10 +93,21 @@ internal static class LocomotionPatches
             if (
                 __instance == Character.localCharacter
                 && UnityEngine.Vector3.SqrMagnitude(force) > 1e-6f
+                && !Climbing(__instance)
             )
-                LocomotionInput.OutsideForceAt = UnityEngine.Time.time;
+                LocomotionInput.MarkOutside(contact: false);
         }
     }
+
+    /// <summary>
+    /// The body climbs a wall, rope or vine (<c>CharacterData.isClimbingAnything</c>, CharacterData.cs:406) or hangs on
+    /// a handle (<c>currentClimbHandle</c>, :221). The climb pulls the body with the same <c>AddForce</c>
+    /// (CharacterClimbing.cs:236, :290, CharacterRopeHandling.cs:125, CharacterVineClimbing.cs:151): the player's own
+    /// climbing, not an outside force, so it marks nothing and a top-out walks from the first standing frame (#168).
+    /// Carrying and anti-gravity still mark.
+    /// </summary>
+    private static bool Climbing(Character c) =>
+        c.data.isClimbingAnything || c.data.currentClimbHandle != null;
 
     /// <summary>
     /// CharacterInput.HotbarKeyWasPressed(int) (CharacterInput.cs:186): reads the Hotbar actions directly, so the

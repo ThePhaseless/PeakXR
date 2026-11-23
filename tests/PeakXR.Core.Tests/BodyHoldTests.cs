@@ -157,14 +157,23 @@ public class BodyHoldTests
     }
 
     /// <summary>A body on <paramref name="h"/> under a steady contact push (m/s^2, x), 50 Hz; returns its x.</summary>
-    static List<float> Creep(BodyHold h, float push, float v0, float seconds)
+    static List<float> Creep(
+        BodyHold h,
+        float push,
+        float v0,
+        float seconds,
+        bool free = true,
+        bool hold = true
+    )
     {
         var x = new List<float>();
         float pos = 0f,
             vel = v0;
         for (float t = 0f; t < seconds; t += Dt)
         {
-            var a = h.Update(Start + new Vector2(pos, 0f), new Vector2(vel, 0f), true, true, Dt);
+            var a = hold
+                ? h.Update(Start + new Vector2(pos, 0f), new Vector2(vel, 0f), true, free, Dt)
+                : Vector2.Zero;
             vel += (push + a.X) * Dt;
             pos += vel * Dt;
             x.Add(pos);
@@ -238,7 +247,18 @@ public class BodyHoldTests
     [Fact]
     public void ASteadyOutsideForce_MovesTheBodyLikeAFlatPlayers()
     {
-        // Wind or a tornado pull (5 m/s^2) on a leaning player: the hold must not hold them back.
+        // Wind or a tornado pull (5 m/s^2) on a leaning player: HoldGate closes on the outside force, and the hold gives
+        // the body all of its travel back to the wind.
+        var held = Creep(new BodyHold(), 5f, 0f, 1.5f, free: false);
+        var loose = Creep(new BodyHold(), 5f, 0f, 1.5f, free: false, hold: false);
+        Assert.Equal(loose[^1], held[^1]);
+        Assert.True(held[^1] > 1f, $"moved {held[^1]:0.00} m");
+    }
+
+    [Fact]
+    public void ASteadyOutsideForce_TheGateMisses_StillMovesTheBody()
+    {
+        // The same pull with the gate open (HoldGate missed it): Budget and the clamp keep the hold from resisting it.
         var held = Creep(new BodyHold(), 5f, 0f, 1.5f);
         float free = 0.5f * 5f * 1.5f * 1.5f;
         Assert.True(held[^1] > 0.85f * free, $"moved {held[^1]:0.00} m of {free:0.00} m");
@@ -309,9 +329,10 @@ public class BodyHoldTests
         Assert.Equal("kick", h.Why);
     }
 
-    /// <summary>A glance with nothing bent (vr.302): the look turns for <paramref name="swing"/> s, the turn's contacts
-    /// creep the body at <paramref name="creep"/> m/s^2 and on after it. Returns the body's x per tick.</summary>
-    static List<float> Glance(BodyHold h, float swing, float seconds, float creep = 1.3f)
+    /// <summary>A body turn with nothing bent (the heading coming round to a rested head, a snap, a catch-up): the
+    /// heading turns for <paramref name="swing"/> s, the turn's contacts creep the body at <paramref name="creep"/>
+    /// m/s^2 and on after it. Returns the body's x per tick.</summary>
+    static List<float> Turn(BodyHold h, float swing, float seconds, float creep = 1.3f)
     {
         var x = new List<float>();
         float pos = 0f,
@@ -334,20 +355,21 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AGlance_HoldsTheBodyWithNothingBent()
+    public void ABodyTurn_HoldsTheBodyWithNothingBent()
     {
-        // A still head after a glance leaves the body where it stood (vr.302, #123): the game spins the ragdoll to the
-        // look, its contacts creep it, and no lean is there to arm the hold (0.067-0.164 m of slide over 3.4 s).
+        // A body turn leaves the body where it stood: the game spins the ragdoll to the new heading, its contacts creep
+        // it, and no lean is there to arm the hold (vr.302 while the heading kept to the look, #123: 0.067-0.164 m of
+        // slide over 3.4 s).
         var h = new BodyHold();
-        var x = Glance(h, 1f, 2.5f);
+        var x = Turn(h, 1f, 2.5f);
         Assert.True(h.Holding, h.Why);
-        Assert.True(MathF.Abs(x[^1]) < 0.012f, $"slid {x[^1]:0.000} m after the glance");
+        Assert.True(MathF.Abs(x[^1]) < 0.012f, $"slid {x[^1]:0.000} m after the turn");
     }
 
     [Theory]
     [InlineData(-200f)]
     [InlineData(40f)]
-    public void AGlance_Arms_EitherWayFromItsSpeed(float lookRate)
+    public void ABodyTurn_Arms_EitherWayFromItsSpeed(float lookRate)
     {
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: lookRate);
@@ -357,9 +379,9 @@ public class BodyHoldTests
     [Theory]
     [InlineData(7.5f, false)]
     [InlineData(8.5f, true)]
-    public void ASwingsJolt_IsAKickOnlyPastItsLimit(float jolt, bool kick)
+    public void ATurnsJolt_IsAKickOnlyPastItsLimit(float jolt, bool kick)
     {
-        // Head swings reach 5.1 m/s^2 standing, vr.304's knockback 15.6-16.7.
+        // Turns reach 5.1 m/s^2 standing, vr.304's knockback 15.6-16.7.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
         h.Update(Start, new Vector2(jolt * Dt, 0f), false, true, Dt, lookRate: 200f);
@@ -369,27 +391,35 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AJoltAfterTheSwingHasRungOut_IsAKick()
+    public void AJoltAfterTheTurnHasRungOut_IsAKick()
     {
-        // The swing's higher limit lasts BendSettleSeconds: half a second on, a swing's own jolt is a shove.
+        // The turn's higher limit lasts its episode, MaxAfterLean after the last swing: past it, held by a lean, a
+        // turn's own jolt is a shove.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
-        for (float t = 0f; t < 0.5f; t += Dt)
-            h.Update(Start, Vector2.Zero, false, true, Dt);
+        for (float t = 0f; t < h.MaxAfterLean + 0.1f; t += Dt)
+            h.Update(Start, Vector2.Zero, true, true, Dt);
         Assert.True(h.Holding, h.Why);
-        h.Update(Start, new Vector2(5f * Dt, 0f), false, true, Dt);
+        h.Update(Start, new Vector2(5f * Dt, 0f), true, true, Dt);
         Assert.False(h.Holding);
         Assert.Equal("kick", h.Why);
+
+        var inside = new BodyHold();
+        inside.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        for (int i = 0; i < 25; i++)
+            inside.Update(Start, Vector2.Zero, false, true, Dt);
+        inside.Update(Start, new Vector2(5f * Dt, 0f), false, true, Dt);
+        Assert.True(inside.Holding, inside.Why);
     }
 
     [Fact]
-    public void ASecondGlance_AfterLettingGo_HoldsAgainWithAFreshBudget()
+    public void ASecondBodyTurn_AfterLettingGo_HoldsAgainWithAFreshBudget()
     {
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
-        // Pushed past MaxOffset: this glance's budget is gone.
+        // Pushed past MaxOffset: this turn gives up.
         h.Update(Start + new Vector2(0.2f, 0f), Vector2.Zero, false, true, Dt);
-        Assert.Equal("budget", h.Why);
+        Assert.Equal("offset", h.Why);
         for (float t = 0f; t < h.MaxAfterLean + Dt; t += Dt)
             h.Update(Start, Vector2.Zero, false, true, Dt);
         Assert.Equal("no lean", h.Why);
@@ -399,9 +429,9 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AShoveDuringAGlance_IsAKick()
+    public void AShoveDuringABodyTurn_IsAKick()
     {
-        // vr.304's knockback reads 15.6-16.7 m/s^2 on the mass centre; a standing glance's own jolts reach 5.1.
+        // vr.304's knockback reads 15.6-16.7 m/s^2 on the mass centre; a standing turn's own jolts reach 5.1.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
         Assert.True(h.Holding, h.Why);
@@ -414,9 +444,9 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AGlancesOwnJolt_IsNotAKick()
+    public void ABodyTurnsOwnJolt_IsNotAKick()
     {
-        // T5-2 vr.302: the look's own swing jolts the mass centre past ExternalAccel, and the hold sat in cooldown through it.
+        // vr.302: the turn's own spin jolts the mass centre past ExternalAccel, and the hold sat in cooldown through it.
         var h = new BodyHold();
         h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
         var v = Vector2.Zero;
@@ -439,7 +469,7 @@ public class BodyHoldTests
     [InlineData(10f)]
     [InlineData(-25f)]
     [InlineData(float.NaN)]
-    public void IdleLookSway_ArmsNothing(float lookRate)
+    public void IdleHeadingSway_ArmsNothing(float lookRate)
     {
         var h = new BodyHold();
         for (float t = 0f; t < 1f; t += Dt)
@@ -452,32 +482,100 @@ public class BodyHoldTests
     }
 
     [Fact]
-    public void AGlanceOverAQuietBody_LetsGo()
+    public void ABodyTurnOverAQuietBody_LetsGo()
     {
-        // A player looking around once is not anchored against the world: nothing to hold, so the hold ends.
+        // A player turning once is not anchored against the world: nothing to hold, so the hold ends.
         var h = new BodyHold();
-        Glance(h, 0.5f, 0.5f + h.ReleaseSeconds + h.QuietSeconds + Dt * 2f, creep: 0f);
+        Turn(h, 0.5f, 0.5f + h.ReleaseSeconds + h.QuietSeconds + Dt * 2f, creep: 0f);
         Assert.False(h.Holding);
     }
 
     [Fact]
-    public void AGlanceThatCreepsOn_IsHeldForABoundedTime()
+    public void ABodyTurnThatCreepsOn_IsHeldForABoundedTime()
     {
         var h = new BodyHold();
-        Glance(h, 0.5f, 0.5f + h.MaxAfterLean * 0.9f);
+        Turn(h, 0.5f, 0.5f + h.MaxAfterLean * 0.9f);
         Assert.True(h.Holding, h.Why);
-        Glance(h, 0f, h.MaxAfterLean * 0.2f);
+        Turn(h, 0f, h.MaxAfterLean * 0.2f);
         Assert.False(h.Holding);
     }
 
     [Fact]
-    public void AGate_StopsAGlancesHold()
+    public void AGate_StopsABodyTurnsHold()
     {
-        // The stick, a slide, a carry: the hold stays off for a glance as for a lean.
+        // The stick, a slide, a carry: the hold stays off for a turn as for a lean.
         var h = new BodyHold();
         Assert.Equal(Vector2.Zero, h.Update(Start, Vector2.Zero, false, false, Dt, lookRate: 200f));
         Assert.False(h.Holding);
         Assert.Equal("gate", h.Why);
+    }
+
+    /// <summary>A free standing body on flat ground, with <paramref name="outside"/> for <see cref="HoldInputs.Outside"/>.</summary>
+    static bool Free(bool outside) =>
+        HoldGate.Free(
+            new HoldInputs
+            {
+                Grounded = true,
+                Upright = true,
+                WaterBlend = 1f,
+                SinceFallSlide = 10f,
+                SinceBounce = 10f,
+                SlopeDeg = 5f,
+                MaxSlopeDeg = 50f,
+                Outside = outside,
+            }
+        );
+
+    [Fact]
+    public void AShortFriendContact_IsOutsideForThreeSeconds()
+    {
+        // A friend brushing past marks once: an impulse, which keeps the hold off for 3 s, then a lean
+        // holds again.
+        var share = new OutsideShare();
+        var h = new BodyHold();
+        share.Mark(0f);
+        for (float t = 0f; t < share.ImpulseSeconds - Dt; t += Dt)
+        {
+            Assert.True(HoldGate.OutsideActs(share, t), $"not outside at {t:0.00} s");
+            h.Update(Start, Vector2.Zero, true, Free(HoldGate.OutsideActs(share, t)), Dt);
+            Assert.False(h.Holding, $"held at {t:0.00} s");
+        }
+        float end = share.ImpulseSeconds + Dt;
+        Assert.False(HoldGate.OutsideActs(share, end));
+        for (float t = end; t < end + h.Cooldown + 0.1f; t += Dt)
+            h.Update(Start, Vector2.Zero, true, Free(HoldGate.OutsideActs(share, t)), Dt);
+        Assert.True(h.Holding, h.Why);
+    }
+
+    [Fact]
+    public void ASteadyForce_KeepsTheHoldClosed()
+    {
+        // Wind marks every physics step (WindChillZone.cs:250): once steady with its baseline the walk runs again, but
+        // the hold stays off for all of it and 3 s after, or it would hold the body against the wind.
+        var share = new OutsideShare();
+        var h = new BodyHold();
+        float pos = 0f,
+            vel = 0f;
+        float t = 0f;
+        for (; t < 10f; t += Dt)
+        {
+            share.Mark(t);
+            share.Sample(Dt, new Vector2(vel * Dt, 0f), peakXRMoving: false, stickIdle: true);
+            var a = h.Update(
+                Start + new Vector2(pos, 0f),
+                new Vector2(vel, 0f),
+                true,
+                Free(HoldGate.OutsideActs(share, t)),
+                Dt
+            );
+            Assert.False(h.Holding, $"held at {t:0.00} s");
+            vel += (2f + a.X) * Dt;
+            vel *= 0.95f;
+            pos += vel * Dt;
+        }
+        Assert.False(share.ImpulseRule(t - Dt), "the wind never became steady");
+        Assert.Equal("gate", h.Why);
+        Assert.True(HoldGate.OutsideActs(share, t + 2.9f));
     }
 
     [Fact]
@@ -491,5 +589,589 @@ public class BodyHoldTests
         );
         var a = h.Update(Start, new Vector2(float.NaN, 0f), true, true, Dt);
         Assert.True(float.IsFinite(a.X) && float.IsFinite(a.Y));
+    }
+
+    [Fact]
+    public void Shift_MovesTheAnchor_SoTheHoldPullsNothingBack()
+    {
+        // A pivot piece moves the held body 0.05 m; the hold's anchor follows on the next step.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        var piece = new Vector2(0.03f, -0.04f);
+        h.Shift(piece);
+        var a = h.Update(Start + piece, Vector2.Zero, true, true, Dt);
+        Assert.True(a.Length() < 1e-4f, $"pulled back with {a}");
+        TestUtil.Near(0f, Vector2.Distance(Start + piece, h.Anchor), 1e-5f);
+
+        var unshifted = new BodyHold();
+        unshifted.Update(Start, Vector2.Zero, true, true, Dt);
+        unshifted.Update(Start, Vector2.Zero, true, true, Dt);
+        var back = unshifted.Update(Start + piece, Vector2.Zero, true, true, Dt);
+        Assert.True(Vector2.Dot(back, piece) < 0f, $"without the shift it pulls back: {back}");
+    }
+
+    [Fact]
+    public void HoldBody_TwiceInOneFixedTime_StepsTheSpringOnce()
+    {
+        // CharacterItems.Equip runs the ragdoll's FixedUpdate by hand in a tick that already ran: HoldBody's second call
+        // in that fixedTime is turned away, so the spring and its budget step once, as a hold called once does.
+        var twice = new BodyHold();
+        var once = new BodyHold();
+        float t = 10f;
+        var centre = Start;
+        for (int s = 0; s < 20; s++)
+        {
+            centre += new Vector2(0.002f, 0f);
+            var a = Vector2.Zero;
+            for (int call = 0; call < 2; call++)
+            {
+                if (twice.TryStep(t))
+                    a += twice.Update(centre, new Vector2(0.1f, 0f), true, true, Dt);
+            }
+            Assert.True(once.TryStep(t));
+            var b = once.Update(centre, new Vector2(0.1f, 0f), true, true, Dt);
+            TestUtil.Near(b.X, a.X, 1e-6f);
+            TestUtil.Near(b.Y, a.Y, 1e-6f);
+            t += Dt;
+        }
+        TestUtil.Near(once.Spent, twice.Spent, 1e-6f);
+        Assert.False(twice.TryStep(t - Dt));
+    }
+
+    /// <summary>A free standing body on <paramref name="h"/>, 50 Hz from rest and not leaning: tick i turns the heading
+    /// at look(i) deg/s and drives the mass centre at drive(i) m/s^2. <paramref name="check"/> runs after each update.
+    /// Returns x per tick.</summary>
+    static List<float> Driven(
+        BodyHold h,
+        int ticks,
+        Func<int, float> look,
+        Func<int, float> drive,
+        Action<int> check = null
+    )
+    {
+        var x = new List<float>();
+        float pos = 0f,
+            vel = 0f;
+        for (int i = 0; i < ticks; i++)
+        {
+            var a = h.Update(
+                Start + new Vector2(pos, 0f),
+                new Vector2(vel, 0f),
+                false,
+                true,
+                Dt,
+                lookRate: look(i)
+            );
+            check?.Invoke(i);
+            vel += (a.X + drive(i)) * Dt;
+            pos += vel * Dt;
+            x.Add(pos);
+        }
+        return x;
+    }
+
+    /// <summary>vr.308: the heading came round 0.6 s at 120 deg/s, and the spin's contacts drove
+    /// the body at about 2 m/s^2 for 2.6 s.</summary>
+    static List<float> TurnCreep(BodyHold h) =>
+        Driven(h, (int)MathF.Round(2.6f / Dt), i => i * Dt < 0.6f ? 120f : 0f, _ => 2f);
+
+    [Fact]
+    public void ABodyTurnsCreep_IsHeldWithTheSwingCap()
+    {
+        var x = TurnCreep(new BodyHold());
+        Assert.True(x.Max(MathF.Abs) <= 0.03f, $"slid {x.Max(MathF.Abs):0.000} m");
+    }
+
+    [Fact]
+    public void TheSameCreep_UnderTheOldCap_GetsAway()
+    {
+        // The root cause of vr.308's 0.15-0.22 m/s slide: a 2 m/s^2 cap cannot brake a 2 m/s^2 creep.
+        var x = TurnCreep(new BodyHold { SwingMaxAccel = 2f });
+        Assert.True(MathF.Abs(x[^1]) > 0.1f, $"ended {x[^1]:0.000} m off");
+    }
+
+    /// <summary>A body turn at rest, then 0.4 s held still (past <see cref="BodyHold.BendSettleSeconds"/>, inside the
+    /// turn's episode), then the body 0.03 m off its anchor, so the hold pushes about 4.5 m/s^2. Returns the x the body
+    /// is set to.</summary>
+    static float SetUpAPush(BodyHold h)
+    {
+        h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        for (int i = 0; i < 20; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt);
+        Assert.True(h.Holding, h.Why);
+        return 0.03f;
+    }
+
+    /// <summary>Integrates <paramref name="ticks"/> updates of <paramref name="h"/> from x, with
+    /// <paramref name="drive"/>(i) on top; <paramref name="check"/> runs after each update.</summary>
+    static void Integrate(BodyHold h, float x, int ticks, Func<int, float> drive, Action<int> check)
+    {
+        float v = 0f;
+        for (int i = 0; i < ticks; i++)
+        {
+            var a = h.Update(Start + new Vector2(x, 0f), new Vector2(v, 0f), false, true, Dt);
+            check(i);
+            v += (a.X + drive(i)) * Dt;
+            x += v * Dt;
+        }
+    }
+
+    [Fact]
+    public void TheHoldsOwnPush_IsNoKick()
+    {
+        // The push goes to every part, so the mass centre feels it in full: 4.5 m/s^2 is past ExternalAccel, and read
+        // as a jolt it would put the hold in cooldown.
+        var h = new BodyHold();
+        float x = SetUpAPush(h);
+        Integrate(
+            h,
+            x,
+            25,
+            _ => 0f,
+            i =>
+            {
+                Assert.NotEqual("kick", h.Why);
+                Assert.True(h.Holding, $"{h.Why} at {i}");
+            }
+        );
+    }
+
+    [Fact]
+    public void AnOutsideJolt_OnTopOfThePush_StillKicks()
+    {
+        var h = new BodyHold();
+        float x = SetUpAPush(h);
+        int kickedAt = -1;
+        Integrate(
+            h,
+            x,
+            25,
+            // Past SwingKickAccel: the turn's episode raises the limit, it does not switch it off.
+            i => i == 5 ? 9f : 0f,
+            i =>
+            {
+                if (kickedAt < 0 && h.Why == "kick")
+                    kickedAt = i;
+            }
+        );
+        Assert.InRange(kickedAt, 6, 7);
+        Assert.False(h.Holding);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASkippedTick_NeverReadsAsAKick(bool skip)
+    {
+        // A stale pose, no rig or no mass: the caller applied none of the last push, so the next update must not
+        // take its absence for a jolt. Inside the turn's episode the missing push (past ExternalAccel, under
+        // SwingKickAccel) is no kick either way, so the read jolt shows it.
+        var h = new BodyHold();
+        var at = Start + new Vector2(SetUpAPush(h), 0f);
+        var push = h.Update(at, Vector2.Zero, false, true, Dt);
+        Assert.True(push.Length() > h.ExternalAccel, $"push {push}");
+        h.TakeJolt();
+        if (skip)
+            h.Skip();
+        h.Update(at, Vector2.Zero, false, true, Dt);
+        float jolt = h.TakeJolt();
+        if (skip)
+            Assert.True(jolt < 0.01f, $"jolt {jolt}");
+        else
+            TestUtil.Near(push.Length(), jolt, 1e-3f);
+        Assert.True(h.Holding, h.Why);
+    }
+
+    [Fact]
+    public void SnapsASecondApart_EachGetAFreshBudget()
+    {
+        // vr.311: snaps a second apart keep one episode alive, and each turn's creep spends about 5 m/s of the budget.
+        var h = new BodyHold();
+        var x = Driven(
+            h,
+            7 * 50,
+            i => i % 50 == 0 && i < 6 * 50 ? 1800f : 0f,
+            i => i < 6 * 50 ? 2f : 0f,
+            _ =>
+            {
+                Assert.False(h.GaveUp);
+                Assert.NotEqual("budget", h.Why);
+            }
+        );
+        Assert.True(x.Max(MathF.Abs) <= 0.03f, $"slid {x.Max(MathF.Abs):0.000} m");
+    }
+
+    [Fact]
+    public void AGiveUp_HoldsThroughTheNextTurn()
+    {
+        // Past MaxOffset something real moves the body; a later turn in the same episode must not pull it back.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        var far = Start + new Vector2(0.15f, 0f);
+        h.Update(far, Vector2.Zero, true, true, Dt);
+        Assert.True(h.GaveUp);
+        for (int i = 0; i < 20; i++)
+            h.Update(far, Vector2.Zero, true, true, Dt);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(Vector2.Zero, h.Update(far, Vector2.Zero, true, true, Dt, lookRate: 200f));
+            Assert.True(h.GaveUp);
+        }
+    }
+
+    /// <summary>The swing of <see cref="TurnCreep"/> in ticks: 0.6 s at 120 deg/s.</summary>
+    const int SwingTicks = 30;
+
+    [Fact]
+    public void ATurnsCreepJolts_AreNoKick_ThroughItsEpisode()
+    {
+        // vr.311: past BendSettleSeconds the creep's own 2.6-3.6 m/s^2 jolts read as kicks, and
+        // each put the hold in a second's cooldown while the body slid. Read against the 2 m/s^2 drive the integral
+        // holds, each step to 3 is about 1, under ExternalAccel too (the raw 3 read past it).
+        var h = new BodyHold();
+        int[] jolts = [SwingTicks + 25, SwingTicks + 75, SwingTicks + 125];
+        Driven(
+            h,
+            160,
+            i => i < SwingTicks ? 120f : 0f,
+            i => jolts.Contains(i) ? 3f : 2f,
+            i =>
+            {
+                float jolt = h.TakeJolt();
+                if (jolts.Contains(i - 1))
+                    Assert.InRange(jolt, 0.5f, h.ExternalAccel);
+                Assert.True(h.Holding, $"{h.Why} at {i}");
+                Assert.Null(h.Why);
+            }
+        );
+
+        // A knockback is still one: 9 m/s^2 on top of the creep's drive.
+        var kicked = new BodyHold();
+        const int at = SwingTicks + 50;
+        Driven(
+            kicked,
+            at + 2,
+            i => i < SwingTicks ? 120f : 0f,
+            i => i == at ? 2f + 9f : 2f,
+            i => Assert.Equal(i == at + 1 ? "kick" : null, kicked.Why)
+        );
+    }
+
+    [Fact]
+    public void ALongSmoothTurn_IsHeldToItsEnd()
+    {
+        // vr.300: the 3 s smooth 180 spent the budget mid-turn, the hold faded and the mass centre
+        // went 0.388 m out. A turn's episode spends none.
+        var h = new BodyHold();
+        int swing = (int)MathF.Round(3f / Dt);
+        int after = (int)MathF.Round((h.MaxAfterLean + 0.1f) / Dt);
+        float peak = 0f;
+        Driven(
+            h,
+            swing + after,
+            i => i < swing ? 60f : 0f,
+            _ => 2f,
+            i =>
+            {
+                Assert.Equal(0f, h.Spent);
+                if (i < swing)
+                    Assert.True(h.Holding, $"{h.Why} at {i}");
+                if (!h.Holding)
+                    return;
+                peak = MathF.Max(peak, h.AnchorOffset);
+                if (i >= 50)
+                    Assert.True(h.AnchorOffset < 0.01f, $"{h.AnchorOffset:0.0000} m off at {i}");
+            }
+        );
+        Assert.True(peak < 0.015f, $"peak {peak:0.0000} m");
+        Assert.False(h.Holding);
+        Assert.Equal("no lean", h.Why);
+    }
+
+    [Fact]
+    public void ASteadyDrive_IsHeldOnTheAnchor()
+    {
+        // vr.300: the spring-damper alone sat drive / Stiffness (0.013 m) off under the turn's
+        // 2 m/s^2; the integral brings it back without rocking.
+        var x = TurnCreep(new BodyHold());
+        Assert.True(MathF.Abs(x[^1]) < 0.003f, $"ended {x[^1]:0.0000} m off");
+        Assert.True(x.Max(MathF.Abs) < 0.015f, $"peak {x.Max(MathF.Abs):0.0000} m");
+        Assert.True(x.Min() > -0.005f, $"overshot to {x.Min():0.0000} m");
+    }
+
+    /// <summary>A lean held a second under a 1.3 m/s^2 drive, so the integral holds the drive. Returns the centre.</summary>
+    static Vector2 BuildTheIntegral(BodyHold h)
+    {
+        float pos = 0f,
+            vel = 0f;
+        Vector2 centre = Start,
+            velocity = Vector2.Zero,
+            push = Vector2.Zero;
+        for (int i = 0; i < 50; i++)
+        {
+            centre = Start + new Vector2(pos, 0f);
+            velocity = new Vector2(vel, 0f);
+            push = h.Update(centre, velocity, true, true, Dt);
+            vel += (push.X + 1.3f) * Dt;
+            pos += vel * Dt;
+        }
+        var spring = -h.Stiffness * (centre - h.Anchor) - h.Damping * velocity;
+        Assert.True(Vector2.Distance(push, spring) > 0.05f, $"push {push}, spring-damper {spring}");
+        Assert.True(h.Holding, h.Why);
+        return centre;
+    }
+
+    /// <summary>The two updates after a new anchor at <paramref name="centre"/>: the first pushes the damper's term
+    /// alone, the next (3 mm on) the spring-damper's, so a leftover integral would show in either.</summary>
+    static void PushesFresh(BodyHold h, Vector2 centre, Vector2 v0, Vector2 v1, float bendRate = 0f)
+    {
+        var a = h.Update(centre, v0, true, true, Dt, bendRate: bendRate);
+        Assert.True(h.Holding, h.Why);
+        Assert.Null(h.Why);
+        Assert.True(Vector2.Distance(-h.Damping * v0, a) <= 1e-5f, $"push {a}");
+        var off = h.Anchor + new Vector2(0.003f, 0f);
+        var e = off - h.Anchor;
+        TestUtil.Near(0.003f, e.X, 1e-5f);
+        a = h.Update(off, v1, true, true, Dt, bendRate: bendRate);
+        Assert.True(h.Holding, h.Why);
+        Assert.Null(h.Why);
+        Assert.True(Vector2.Distance(-h.Stiffness * e - h.Damping * v1, a) <= 1e-5f, $"push {a}");
+    }
+
+    [Fact]
+    public void TheIntegral_StartsOverAtEachAnchor()
+    {
+        var v = new Vector2(0.02f, 0f);
+
+        // A closed gate, then its cooldown.
+        var gate = new BodyHold();
+        var c = BuildTheIntegral(gate);
+        gate.Update(c, Vector2.Zero, true, false, Dt);
+        Assert.Equal("gate", gate.Why);
+        for (float t = 0f; t < gate.Cooldown + Dt; t += Dt)
+            gate.Update(c, Vector2.Zero, false, true, Dt);
+        Assert.Equal("no lean", gate.Why);
+        PushesFresh(gate, c + new Vector2(0.04f, 0f), v, v);
+
+        // The lean let go.
+        var release = new BodyHold();
+        BuildTheIntegral(release);
+        for (int i = 0; i < 500 && release.Holding; i++)
+            release.Update(release.Anchor, Vector2.Zero, false, true, Dt);
+        Assert.Equal("no lean", release.Why);
+        PushesFresh(release, release.Anchor + new Vector2(0.04f, 0f), v, v);
+
+        // A coast re-anchors: uncapped, and the bend's rate keeps the 10 m/s^2 jump in speed out of the kick test.
+        var coast = new BodyHold { MaxAccel = 10f };
+        c = BuildTheIntegral(coast);
+        PushesFresh(coast, c, new Vector2(0.2f, 0f), new Vector2(0.05f, 0f), bendRate: 30f);
+    }
+
+    [Fact]
+    public void TheIntegral_NeverPushesPastTheCap()
+    {
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        for (float t = 0f; t < 2f; t += Dt)
+        {
+            var a = h.Update(Start + new Vector2(0.01f, 0f), Vector2.Zero, true, true, Dt);
+            Assert.True(a.Length() <= h.MaxAccel + 1e-5f, $"push {a}");
+        }
+        for (float t = 0f; t < 1f; t += Dt)
+        {
+            var a = h.Update(Start, Vector2.Zero, true, true, Dt);
+            Assert.True(a.Length() <= h.MaxAccel + 1e-5f, $"integral alone {a}");
+        }
+    }
+
+    [Fact]
+    public void AFadingHold_DoesNotGiveUpForTheOffset()
+    {
+        // vr.300: the faded push let the creep drift past MaxOffset, the hold gave up, and the
+        // view rode the creep as an outside force. A fading hold eases out on the budget instead.
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        for (int i = 0; i < 1000 && h.Spent <= h.Budget - h.FadeBudget + 0.5f; i++)
+            h.Update(Start + new Vector2(0.012f, 0f), Vector2.Zero, true, true, Dt);
+        Assert.True(h.Spent > h.Budget - h.FadeBudget + 0.5f, $"spent {h.Spent:0.00}");
+        Assert.True(h.Holding, h.Why);
+        for (float t = 0f; t < 15f && h.Holding; t += Dt)
+        {
+            h.Update(Start + new Vector2(0.15f, 0f), Vector2.Zero, true, true, Dt);
+            Assert.False(h.GaveUp);
+        }
+        Assert.False(h.Holding);
+        Assert.Equal("budget", h.Why);
+    }
+
+    [Fact]
+    public void AGiveUpPastMaxOffset_ReadsOffset()
+    {
+        var h = new BodyHold();
+        h.Update(Start, Vector2.Zero, true, true, Dt);
+        h.Update(Start + new Vector2(0.15f, 0f), Vector2.Zero, true, true, Dt);
+        Assert.True(h.GaveUp);
+        Assert.Equal("offset", h.Why);
+    }
+
+    [Fact]
+    public void ASteadyDrive_PastTheTurnsEpisode_IsNoKick()
+    {
+        // vr.300: the hold cancelled a 2.8 m/s^2 drive through a snap's
+        // episode; when the episode ran out the drive read as a kick, and the next turn started in the cooldown.
+        var h = new BodyHold();
+        int ticks = (int)MathF.Round((0.6f + h.MaxAfterLean + 0.6f) / Dt);
+        int ended = SwingTicks + (int)MathF.Round(h.MaxAfterLean / Dt) + 1;
+        var x = Driven(
+            h,
+            ticks,
+            i => i < SwingTicks ? 120f : 0f,
+            _ => 2.8f,
+            i =>
+            {
+                Assert.NotEqual("kick", h.Why);
+                Assert.NotEqual("cooldown", h.Why);
+                if (i >= ended)
+                    Assert.Equal("no lean", h.Why);
+            }
+        );
+        var velocity = new Vector2((x[^1] - x[^2]) / Dt, 0f);
+        h.Update(Start + new Vector2(x[^1], 0f), velocity, false, true, Dt, lookRate: 120f);
+        Assert.True(h.Holding, h.Why);
+    }
+
+    [Fact]
+    public void ADriveThatStops_IsNoKick()
+    {
+        // Held, the steady drive reads as the integral's own; stopped, the integral still pushes a while, and that is
+        // the drive's end, not a jolt. Neither reads as one, inside the turn's episode or after it.
+        var h = new BodyHold();
+        int stop = (int)MathF.Round(2.6f / Dt);
+        int settled = (int)MathF.Round(1.6f / Dt);
+        Driven(
+            h,
+            (int)MathF.Round(4.5f / Dt),
+            i => i < SwingTicks ? 120f : 0f,
+            i => i < stop ? 1.8f : 0f,
+            i =>
+            {
+                Assert.NotEqual("kick", h.Why);
+                float jolt = h.TakeJolt();
+                if (i >= settled)
+                    Assert.True(jolt < 0.5f, $"jolt {jolt:0.00} at {i}");
+            }
+        );
+
+        // After the hold has let go (the episode ends at 3.6 s) the drive acts alone: the integral's last push still
+        // explains it, and its stop then reads as no jolt either.
+        var late = new BodyHold();
+        int lateStop = (int)MathF.Round(4.2f / Dt);
+        Driven(
+            late,
+            lateStop + 25,
+            i => i < SwingTicks ? 120f : 0f,
+            i => i < lateStop ? 1.8f : 0f,
+            i =>
+            {
+                Assert.NotEqual("kick", late.Why);
+                float jolt = late.TakeJolt();
+                if (i >= lateStop)
+                    Assert.True(
+                        !late.Holding && jolt < 0.5f,
+                        $"{late.Why}, jolt {jolt:0.00} at {i}"
+                    );
+            }
+        );
+    }
+
+    [Fact]
+    public void AJoltOnASteadyDrive_StillKicks()
+    {
+        var h = new BodyHold();
+        int at = SwingTicks + (int)MathF.Round(1f / Dt);
+        Driven(
+            h,
+            at + 2,
+            i => i < SwingTicks ? 120f : 0f,
+            i => i == at ? 2.8f + 9f : 2.8f,
+            i => Assert.Equal(i == at + 1 ? "kick" : null, h.Why)
+        );
+    }
+
+    [Fact]
+    public void AWindOnsetOutsideATurn_StillKicks()
+    {
+        // A lean with nothing to hold: a wind the gate missed steps in past ExternalAccel.
+        var h = new BodyHold();
+        int onset = (int)MathF.Round(1f / Dt);
+        float pos = 0f,
+            vel = 0f;
+        int kickedAt = -1;
+        for (int i = 0; i < onset + 5 && kickedAt < 0; i++)
+        {
+            var a = h.Update(Start + new Vector2(pos, 0f), new Vector2(vel, 0f), true, true, Dt);
+            if (h.Why == "kick")
+                kickedAt = i;
+            else
+                Assert.True(h.Holding, $"{h.Why} at {i}");
+            vel += (a.X + (i >= onset ? 3f : 0f)) * Dt;
+            pos += vel * Dt;
+        }
+        Assert.InRange(kickedAt, onset + 1, onset + 2);
+    }
+
+    static readonly Vector2 Piece = new(0.05f, 0f);
+    static readonly Vector2 Jolt = new(10f * Dt, 0f);
+
+    [Fact]
+    public void ALandedPiecesJolt_IsNoKick()
+    {
+        // A run's pivot piece jolted past SwingKickAccel and switched the hold off as a kick.
+        var h = new BodyHold();
+        h.Shift(Piece);
+        for (int i = 0; i < 5; i++)
+            h.Update(Start + Piece, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        Assert.True(h.Holding, h.Why);
+        h.Update(Start + Piece, Jolt, false, true, Dt, lookRate: 200f);
+        Assert.True(h.Holding, h.Why);
+        Assert.Null(h.Why);
+    }
+
+    [Theory]
+    [InlineData(20, true)]
+    [InlineData(0, false)]
+    public void APiecesSettleWindow_RestartsMidHold_AndRunsOut(int after, bool kick)
+    {
+        var h = new BodyHold();
+        for (int i = 0; i < 5; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        h.Shift(Piece);
+        for (int i = 0; i < after; i++)
+        {
+            h.Shift(Vector2.Zero);
+            h.Update(Start + Piece, Vector2.Zero, false, true, Dt, lookRate: 200f);
+        }
+        h.Update(Start + Piece, Jolt, false, true, Dt, lookRate: 200f);
+        Assert.Equal(!kick, h.Holding);
+        if (kick)
+            Assert.Equal("kick", h.Why);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APieceWhileNotHolding_StillRestartsTheWindow(bool shifted)
+    {
+        var h = new BodyHold();
+        for (int i = 0; i < 5; i++)
+            h.Update(Start, Vector2.Zero, false, true, Dt);
+        Assert.False(h.Holding);
+        if (shifted)
+            h.Shift(Piece);
+        h.Update(Start + Piece, Jolt, false, true, Dt, lookRate: 200f);
+        Assert.Equal(shifted, h.Holding);
+        if (!shifted)
+            Assert.Equal("kick", h.Why);
     }
 }

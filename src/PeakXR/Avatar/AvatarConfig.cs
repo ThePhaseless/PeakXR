@@ -33,12 +33,10 @@ internal sealed class AvatarConfig
     public bool Fingers => fingers?.Value ?? true;
     public bool HeadLook => headLook?.Value ?? true;
     public bool BodyLean => bodyLean?.Value ?? true;
-    public ConfigEntry<bool> BodyLeanEntry => bodyLean;
     public bool RetargetItems => retargetItems?.Value ?? true;
     public bool ReachGhostHand => reachGhostHand?.Value ?? true;
     public bool AimHoldAlignment => aimHoldAlignment?.Value ?? true;
     public string OwnBody => ownBody?.Value ?? ShowArms;
-    public ConfigEntry<string> OwnBodyEntry => ownBody;
     public float WristBack => wristBack?.Value ?? 0.07f;
     public float WristSide => wristSide?.Value ?? 0f;
     public float WristUp => wristUp?.Value ?? 0f;
@@ -74,7 +72,8 @@ internal sealed class AvatarConfig
                 s,
                 "HeadLook",
                 true,
-                "Other modded players' heads follow their headset, including tilt."
+                "Other modded players' heads follow their headset, including tilt. Your own head turns on its neck "
+                    + "past your body's heading (seen in a mirror, a photo or your shadow)."
             ),
             bodyLean = file.Bind(
                 s,
@@ -166,9 +165,9 @@ internal sealed class AvatarConfig
                 Core.HandScale.Default,
                 new ConfigDescription(
                     "Draws your own hands smaller (your forearms and upper arms taper to match), about where you hold the "
-                        + "controller, so the game's chunky cartoon hands read like real hands in front of your eyes. The "
-                        + "default is a real hand's size. Only what you see: grabbing, reach, physics and what other players "
-                        + "see keep the game's size. 1 = game size.",
+                        + "controller, if the game's chunky cartoon hands look too big in front of your eyes; 0.5 is about a "
+                        + "real hand's size. Only what you see: grabbing, reach, physics and what other players see keep the "
+                        + "game's size. 1 = game size (the default).",
                     new AcceptableValueRange<float>(Core.HandScale.Min, Core.HandScale.Max)
                 )
             ),
@@ -192,7 +191,30 @@ internal sealed class AvatarConfig
             ),
         };
         Instance = c;
+        var neckBack = file.Bind(
+            s,
+            "NeckBack",
+            -Core.BodySlotLayout.NeckFromHead.Z,
+            new ConfigDescription(
+                "Metres from your eyes back to the point your head turns and nods about. Your character stands "
+                    + "under this point and your belt hangs from it, so a turn or a look down does not move them.",
+                new AcceptableValueRange<float>(0f, 0.2f)
+            )
+        );
+        var neckDrop = file.Bind(
+            s,
+            "NeckDrop",
+            -Core.BodySlotLayout.NeckFromHead.Y,
+            new ConfigDescription(
+                "Metres from your eyes down to the point your head turns and nods about (see Avatar.NeckBack). "
+                    + "A crouch is measured at this point, so looking at the floor does not crouch.",
+                new AcceptableValueRange<float>(0f, 0.25f)
+            )
+        );
+        LocalAvatar.BindNeck(neckBack, neckDrop);
         // 0.55 was derived through the old fixed 0.87 world scale; the world now follows the real eye height (~1).
         Framework.ConfigMigration.FromOldDefault(c.handScale, 0.55f);
+        // 0.5 (a real hand's size) gave way to the game's own hand (#200).
+        Framework.ConfigMigration.FromOldDefault(c.handScale, 0.5f);
     }
 }

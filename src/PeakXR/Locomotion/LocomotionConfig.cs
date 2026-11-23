@@ -11,6 +11,7 @@ internal static class LocomotionConfig
     private static ConfigEntry<float> deadzone;
     private static ConfigEntry<bool> roomScale;
     private static ConfigEntry<float> leanRadius;
+    private static ConfigEntry<bool> stepWarning;
 
     public static bool HandRelative => moveRelativeTo?.Value == "Hand";
     public static bool SprintToggle => (sprintMode?.Value ?? "Toggle") == "Toggle";
@@ -18,6 +19,7 @@ internal static class LocomotionConfig
     public static float Deadzone => deadzone?.Value ?? 0.15f;
     public static bool RoomScale => roomScale?.Value ?? true;
     public static float LeanRadius => leanRadius?.Value ?? 0.35f;
+    public static bool StepWarning => stepWarning?.Value ?? true;
 
     /// <summary>The room-scale setting, so the self-test can hold the body still for its blocked step.</summary>
     internal static ConfigEntry<bool> RoomScaleSetting => roomScale;
@@ -71,7 +73,7 @@ internal static class LocomotionConfig
             s,
             "RoomScaleWalking",
             true,
-            "Your character steps under your head when you walk around your play space, turn, lean or look down, "
+            "Your character steps under your head when you walk around your play space, lean or look down, "
                 + "without moving your view. Off: your character never walks by itself and your view can drift from "
                 + "it; past 1 m it fades and re-centres on the character."
         );
@@ -83,9 +85,17 @@ internal static class LocomotionConfig
             new ConfigDescription(
                 "How far (metres) your head can move from your character before it steps after you at once. "
                     + "Inside it the character's upper body leans with you, and it steps under your head only once "
-                    + "you hold still for a moment, so a glance or a quick lean does not move its feet.",
+                    + "you hold still for a moment, so a glance or a quick lean does not move its feet. Below about "
+                    + "0.2 m it only tightens the lean; the character still steps at once from about 0.2 m.",
                 new AcceptableValueRange<float>(0.15f, 0.6f)
             )
+        );
+        stepWarning = file.Bind(
+            s,
+            "StepWarning",
+            true,
+            "A faint vibration on your off-hand controller as your lean nears the point where your character steps "
+                + "after you. Off keeps every other vibration."
         );
     }
 }

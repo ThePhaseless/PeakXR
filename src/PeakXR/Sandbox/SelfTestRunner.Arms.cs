@@ -30,6 +30,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>Seconds a step waits for the arms to be tracked (the beach spawn ragdoll included).</summary>
     const float ArmTrackedWait = 12f;
 
+    // The first eye sample waits for a still stand and its own blink (EyeCalibration.FadeWaitSeconds 3 s).
+    const float EyeCalibratedWait = 8f;
+
     /// <summary>Elbow bend component along the body's back that fails an idle arm. The elbow hint itself points
     /// about 0.26 back (<see cref="ArmMath.ElbowHint"/>); an arm twisted behind the torso reads about 0.75.</summary>
     const float MaxElbowBack = 0.5f;
@@ -89,6 +92,16 @@ internal sealed partial class SelfTestRunner
             Conclude(fails, notes);
             yield break;
         }
+        // The eye clause needs the eye model learned: its first sample waits for the body to stand still.
+        float eyeStart = Now;
+        yield return WaitFor(() => Rig.RigDriver.EyeCalibrated, EyeCalibratedWait);
+        if (!Rig.RigDriver.EyeCalibrated)
+        {
+            fails.Add(F($"eye model not learned after {EyeCalibratedWait:0} s"));
+            Conclude(fails, notes);
+            yield break;
+        }
+        notes.Add(F($"eyes learned after {Now - eyeStart:0.0} s"));
         // Let the arms settle on the current hands before measuring.
         yield return Wait(1f);
 

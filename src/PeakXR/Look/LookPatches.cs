@@ -36,6 +36,19 @@ internal static class LookPatches
     private static float spawnYaw;
     private static int tickFrame = -10;
 
+    /// <summary>The rig yaw (degrees) the look was last written at. A rig turn after it (a coroutine's snap, a write in
+    /// LateUpdate) reaches the look only at the next <c>Tick</c> (Character.cs:1387-1394). NaN means the look does not
+    /// turn with the rig.</summary>
+    internal static float LookRigYaw { get; private set; } = float.NaN;
+
+    /// <summary>A recenter aims the headset at the look, so the next write repeats the same look, and the rig yaw it
+    /// wrote counts as the look's.</summary>
+    internal static void RebaseLook(float rigYaw)
+    {
+        if (!float.IsNaN(LookRigYaw))
+            LookRigYaw = rigYaw;
+    }
+
     /// <summary>Smooth turning speed (deg/s) from this or the previous frame, for the comfort vignette (its update
     /// order against CharacterMovement is not fixed). Snaps report 0, and so do frames without a look update.</summary>
     public static float SmoothTurnRate => Time.frameCount - tickFrame <= 1 ? Turn.SmoothRate : 0f;
@@ -112,7 +125,11 @@ internal static class LookPatches
         }
 
         if (!VRInput.HeadTracked)
+        {
+            // No look is written, so a stick turn does not turn it.
+            LookRigYaw = float.NaN;
             return;
+        }
         var current = c.data.lookValues;
         if (faceSpawnLook && !rig.OriginOverride)
         {
@@ -137,6 +154,7 @@ internal static class LookPatches
             LookMath.ContinueYaw(current.x, look.X, Unobserved(c)),
             look.Y
         );
+        LookRigYaw = rig.Origin.eulerAngles.y;
         Recalculate(c);
     }
 

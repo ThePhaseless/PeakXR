@@ -43,9 +43,6 @@ internal static class OwnHead
         "gpuResidentDrawerMode"
     );
 
-    /// <summary>The camera that drew the head in the last game-camera render, for the self-test.</summary>
-    internal static Camera LastShownTo { get; private set; }
-
     /// <summary>The head renderers the eyes skip right now (empty while the head is shown or in flat play).</summary>
     internal static IReadOnlyList<Renderer> Hidden => hidden;
 
@@ -153,8 +150,6 @@ internal static class OwnHead
             return;
         bool show = cam.cameraType == CameraType.Game && !IsEye(cam);
         Apply(eye: !show);
-        if (show)
-            LastShownTo = cam;
     }
 
     private static void End(ScriptableRenderContext context, Camera cam)

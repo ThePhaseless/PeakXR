@@ -62,6 +62,36 @@ internal sealed partial class SelfTestRunner
     /// <summary>Per segment: the flat, open ground spot hand steps start from, found by the first settle there.</summary>
     readonly Dictionary<Segment, (Vector3 Spot, Vector3 Facing)> settleHome = new();
 
+    /// <summary>The current segment's home spot and facing (<see cref="settleHome"/>): the same stand and facing for every
+    /// step of a run whatever ran before, where a step's own feet sit anywhere within <see cref="SettleRadius"/> of it.
+    /// False before a settle kept one or after one was dropped.</summary>
+    bool HomeStand(out Vector3 spot, out Vector3 facing)
+    {
+        var map = Singleton<MapHandler>.Instance;
+        var segment = map != null ? map.GetCurrentSegment() : Segment.Beach;
+        bool has = settleHome.TryGetValue(segment, out var home);
+        spot = home.Spot;
+        facing = home.Facing;
+        return has;
+    }
+
+    /// <summary>Turns the rig to the home <paramref name="facing"/> (level, unit) and lets the turn's pivot pieces land
+    /// before a warp moves the body, as <see cref="StanceSetup"/> waits after its own turn.</summary>
+    static IEnumerator FaceHome(VRRig rig, Vector3 facing)
+    {
+        float turn = Vector3.SignedAngle(Flat(rig.Head.forward), facing, Vector3.up);
+        if (Mathf.Abs(turn) <= 1f)
+            yield break;
+        rig.RotateYaw(turn);
+        yield return Wait(0.8f);
+    }
+
+    /// <summary>The home stand for a note, so runs can be compared on where a step stood.</summary>
+    static string HomeNote(Vector3 spot, Vector3 facing) =>
+        F(
+            $"the home spot ({spot.x:0.00}, {spot.z:0.00}) facing {Mathf.Atan2(facing.x, facing.z) * Mathf.Rad2Deg:0} deg"
+        );
+
     /// <summary>
     /// Releases grips, triggers, sticks and the scripted use; ends any wall, rope, vine or piton climb; warps back
     /// to the segment's home spot when the body strayed from it (the game's <c>WarpPlayerRPC</c>, Character.cs:1867,

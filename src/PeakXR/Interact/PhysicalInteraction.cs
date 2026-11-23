@@ -121,6 +121,14 @@ internal static class PhysicalInteraction
         public Hand(bool left) => Left = left;
     }
 
+    /// <summary>The trigger's and the mouth's last input to the held item's primary, and the primary they made
+    /// with the face hold (self-test vr.164's release trace, #198).</summary>
+    internal static bool PrimaryDown { get; private set; }
+
+    internal static bool PrimaryAtMouth { get; private set; }
+
+    internal static bool PrimaryEdgeHeld => PrimaryEdge.Held;
+
     /// <summary>What the last grip press decided and why (self-test failure notes, e.g. vr.15).</summary>
     internal static string LastGripNote = "";
 
@@ -3293,6 +3301,8 @@ internal static class PhysicalInteraction
             MouthUse.Reset();
         }
         // Arriving at the mouth makes a press here, which gets the one success tick (or the refusal) below.
+        PrimaryDown = primaryDown;
+        PrimaryAtMouth = atMouth;
         PrimaryEdge.Update(primaryDown || atMouth || Physical.GestureRequests.PrimaryHeld, dt);
         // An armed pack pick takes the free trigger's whole pull (#71); called every frame so its latch sees the release.
         secondaryDown &= !Inventory.PackStash.Instance.ClaimTrigger(

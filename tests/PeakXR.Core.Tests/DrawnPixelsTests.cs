@@ -36,6 +36,32 @@ public class DrawnPixelsTests
         Assert.Equal(0f, DrawnPixels.ChangedShare(Image(1, 0), Image(2, 0)));
     }
 
+    [Fact]
+    public void UncoveredAveragesThePixelsOnlyHidingMoved()
+    {
+        var before = Image(4, 200);
+        var shown = Image(4, 200);
+        var hidden = Image(4, 200);
+        // Pixel 0: a brown glove pixel over sand. Pixel 1: the ghost-3 pale ghost, 25 off the sand.
+        (shown[0], shown[1], shown[2]) = (90, 50, 30);
+        (shown[4], shown[5], shown[6]) = (175, 175, 175);
+        Array.Copy(shown, before, 8);
+        // Pixel 2: the scene moved by itself before the hide.
+        before[8] = 100;
+        hidden[8] = 100;
+        int count = DrawnPixels.Uncovered(before, shown, hidden, out int drawn, out int behind);
+        Assert.Equal(1, count);
+        Assert.Equal(0x5A321E, drawn);
+        Assert.Equal(0xC8C8C8, behind);
+    }
+
+    [Fact]
+    public void UncoveredOfMismatchedImagesIsNothing() =>
+        Assert.Equal(
+            0,
+            DrawnPixels.Uncovered(Image(1, 0), Image(1, 0), Image(2, 90), out _, out _)
+        );
+
     [Theory]
     [InlineData(0f, 0.067f, true)] // the title popup: about 7 % of an eye
     [InlineData(0.004f, 0.02f, true)]

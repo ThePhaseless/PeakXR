@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.Rig;
 using PeakXR.UI.Common;
 using PeakXR.UI.RunFlow;
 using PeakXR.UI.World;
@@ -36,8 +37,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Runs <paramref name="check"/> with the play space turned 90 degrees from the head and 2 m off it: the headset
-    /// scripted 2 m out along tracking +X and turned to tracking -X, level, with the room anchor under it so the body
-    /// stays where it stands. The view then looks 90 degrees off the origin's forward from 2 m beside it.
+    /// scripted 2 m out along tracking +X and turned to tracking -X, level, then a zero-debt placement there so the body
+    /// stays where it stands (the room anchor sits the eyes' forward offset behind the head, RigMath.ZeroDebtAnchor, not
+    /// on it). The view then looks 90 degrees off the origin's forward from 2 m beside it.
     /// </summary>
     IEnumerator PlaySpaceStep(System.Func<VRRig, IEnumerator> check)
     {
@@ -56,9 +58,13 @@ internal sealed partial class SelfTestRunner
         try
         {
             var spot = new Vector3(2f, home.y, 0f);
+            // The anchor moves with the head at once, so the 2 m jump never reads as a far-off head (the recenter fade);
+            // the placement once the head is there takes the eyes' forward offset off the debt.
             rig.RoomAnchor = new System.Numerics.Vector2(spot.x, spot.z);
             ScriptHead(spot, Quaternion.Euler(0f, -90f, 0f));
-            yield return Wait(0.5f);
+            yield return Wait(0.1f);
+            RigDriver.RequestPlacement(cut: false);
+            yield return Wait(0.4f);
             // The head's pose in the play space, in tracking metres at any world scale (Flat() normalises, so it
             // cannot measure the distance).
             var local = rig.Origin.InverseTransformPoint(rig.Head.position);

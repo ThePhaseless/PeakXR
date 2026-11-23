@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using PeakXR.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 namespace PeakXR.Sandbox;
@@ -11,7 +12,10 @@ namespace PeakXR.Sandbox;
 /// own 1280x720 texture and never into the headset: URP adds eye passes only for a camera with no target texture
 /// and <c>allowXRRendering</c> (HeadsetContext.cs:24-35), and EyeCulling's per-eye frustums (EyeCulling.cs:180-214)
 /// only touch XR passes, so a manual render here leaves the eyes alone. <see cref="Place"/> picks a view that sees the
-/// whole body and names what blocks it when none does. Shared as a source file by the observer.
+/// whole body and names what blocks it when none does. Head-locked overlays (comfort vignette, wall cue, hazes, fade)
+/// are hidden for its render only: the vignette is a black disc 1 m in front of the eyes, 57 m across with depth test
+/// off, so from the side its plane covered the image from the centre line out (C15/C18/C20-C22 in the #169 M0 run)
+/// while the physics rays saw nothing. Shared as a source file by the observer.
 /// </summary>
 internal sealed class WitnessCamera
 {
@@ -26,6 +30,7 @@ internal sealed class WitnessCamera
     readonly GameObject go;
     readonly RenderTexture rt;
     readonly UniversalAdditionalCameraData data;
+    Transform look;
 
     public Camera Camera { get; }
 
@@ -61,12 +66,15 @@ internal sealed class WitnessCamera
         data.volumeTrigger = go.transform;
         Camera = cam;
         Match(template, template);
+        RenderPipelineManager.beginCameraRendering += HideHeadLocked;
+        RenderPipelineManager.endCameraRendering += ShowHeadLocked;
     }
 
     /// <summary>What to draw from <paramref name="look"/> (culling mask, clear), the post-processing from
     /// <paramref name="post"/> (the game's main camera, which carries the volume setup).</summary>
     public void Match(Camera look, Camera post)
     {
+        this.look = look != null ? look.transform : null;
         if (look != null)
         {
             Camera.cullingMask = look.cullingMask;
@@ -262,6 +270,50 @@ internal sealed class WitnessCamera
         return item == null || item != subject.data.currentItem;
     }
 
+    /// <summary>The rig head, by name (RigDriver.Create): the observer never references PeakXR, and the headset camera
+    /// is the game's, placed at the head each frame, not its parent.</summary>
+    const string RigHead = "PeakXR.VRRig/Head";
+    static readonly List<Renderer> Found = new();
+    static readonly List<Renderer> Hidden = new();
+
+    /// <summary>Before the witness renders, turns off every drawn renderer under the rig head and the camera it
+    /// matched; before any other camera renders, gives back what a render that threw left hidden, so the headset never
+    /// loses its vignette or fade.</summary>
+    void HideHeadLocked(ScriptableRenderContext context, Camera cam)
+    {
+        if (Hidden.Count > 0)
+            ShowHeadLocked(context, Camera);
+        if (cam != Camera)
+            return;
+        Hide(look);
+        var head = GameObject.Find(RigHead);
+        if (head != null)
+            Hide(head.transform);
+    }
+
+    static void Hide(Transform root)
+    {
+        if (root == null)
+            return;
+        root.GetComponentsInChildren(false, Found);
+        foreach (var r in Found)
+            if (!r.forceRenderingOff)
+            {
+                r.forceRenderingOff = true;
+                Hidden.Add(r);
+            }
+    }
+
+    void ShowHeadLocked(ScriptableRenderContext context, Camera cam)
+    {
+        if (cam != Camera)
+            return;
+        foreach (var r in Hidden)
+            if (r != null)
+                r.forceRenderingOff = false;
+        Hidden.Clear();
+    }
+
     /// <summary>Renders now and hands the image to <paramref name="writer"/> as <paramref name="file"/>; returns the
     /// capture's error, or null.</summary>
     public string Shoot(ShotWriter writer, string file, int stepIndex, JsonLine meta)
@@ -278,6 +330,9 @@ internal sealed class WitnessCamera
     /// <summary>Destroys the camera and its texture. Not IDisposable, as above.</summary>
     public void Destroy()
     {
+        RenderPipelineManager.beginCameraRendering -= HideHeadLocked;
+        RenderPipelineManager.endCameraRendering -= ShowHeadLocked;
+        ShowHeadLocked(default, Camera);
         if (go != null)
             UnityEngine.Object.Destroy(go);
         if (rt != null)

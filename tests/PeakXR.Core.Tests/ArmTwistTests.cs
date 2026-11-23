@@ -10,6 +10,18 @@ public class ArmTwistTests
 
     static float Degrees(float radians) => radians / Deg;
 
+    /// <summary>The same rotation within 1e-3 on two rotated basis vectors (about 0.06 degrees); an angle from
+    /// acos cannot resolve that in single precision.</summary>
+    static void SameHand(Quaternion expected, Quaternion actual)
+    {
+        TestUtil.Near(
+            Vector3.Transform(Vector3.UnitX, expected),
+            Vector3.Transform(Vector3.UnitX, actual),
+            1e-3f
+        );
+        TestUtil.Near(Vector3.Transform(Axis, expected), Vector3.Transform(Axis, actual), 1e-3f);
+    }
+
     [Fact]
     public void TwistAngle_PureTwist_IsTheAngle()
     {
@@ -70,42 +82,45 @@ public class ArmTwistTests
         TestUtil.Near(wrist, Degrees(w), 0.01f);
     }
 
+    const float Tick = 1f / 50f;
+
     [Fact]
     public void Spread_WristRolled120_KeepsTheHandAndHalvesTheWristTwist()
     {
         var swing = About(new Vector3(1f, 0f, 0.4f), 35f);
         var relative = Quaternion.Multiply(swing, About(Axis, 120f));
-        float twist = 0f;
-        var wrist = ArmTwist.Spread(relative, Axis, ref twist, out var roll);
+        var state = default(ArmTwist.TwistState);
+        var wrist = ArmTwist.Spread(relative, Axis, ref state, 1f, out var roll);
         TestUtil.SameRotation(relative, Quaternion.Multiply(roll, wrist), 0.05f);
         TestUtil.Near(60f, Degrees(ArmTwist.TwistAngle(roll, Axis)), 0.05f);
         TestUtil.Near(60f, Degrees(ArmTwist.TwistAngle(wrist, Axis)), 0.05f);
-        TestUtil.Near(120f, Degrees(twist), 0.05f);
+        TestUtil.Near(120f, Degrees(state.Total), 0.05f);
     }
 
     [Fact]
-    public void Spread_PastTheRange_ClampsTheRollButKeepsThePointingDirection()
+    public void Spread_PastTheRange_CapsTheForearmAndKeepsTheHand()
     {
         var swing = About(Vector3.UnitZ, 40f);
         var relative = Quaternion.Multiply(swing, About(Axis, 200f));
-        float twist = 170f * Deg;
-        var wrist = ArmTwist.Spread(relative, Axis, ref twist, out var roll);
+        var state = new ArmTwist.TwistState { Total = 170f * Deg };
+        var wrist = ArmTwist.Spread(relative, Axis, ref state, 1f, out var roll);
         var hand = Quaternion.Multiply(roll, wrist);
         TestUtil.Near(Vector3.Transform(Axis, relative), Vector3.Transform(Axis, hand), 1e-3f);
         TestUtil.Near(90f, Degrees(ArmTwist.TwistAngle(roll, Axis)), 0.05f);
-        TestUtil.Near(90f, MathF.Abs(Degrees(ArmTwist.TwistAngle(wrist, Axis))), 0.05f);
+        TestUtil.Near(110f, Degrees(ArmTwist.TwistAngle(wrist, Axis)), 0.05f);
+        SameHand(relative, hand);
     }
 
     [Fact]
     public void Spread_RollSweptAcrossTheHalfTurn_NeverFlipsTheForearm()
     {
         var swing = About(Vector3.UnitX, 20f);
-        float twist = 0f;
+        var state = default(ArmTwist.TwistState);
         float lastRoll = 0f;
         for (float a = 0f; a <= 220f; a += 2f)
         {
             var relative = Quaternion.Multiply(swing, About(Axis, a));
-            ArmTwist.Spread(relative, Axis, ref twist, out var roll);
+            ArmTwist.Spread(relative, Axis, ref state, 1f, out var roll);
             float r = Degrees(ArmTwist.TwistAngle(roll, Axis));
             Assert.True(
                 MathF.Abs(r - lastRoll) <= 1.5f,
@@ -117,7 +132,7 @@ public class ArmTwistTests
         for (float a = 220f; a >= -40f; a -= 2f)
         {
             var relative = Quaternion.Multiply(swing, About(Axis, a));
-            ArmTwist.Spread(relative, Axis, ref twist, out var roll);
+            ArmTwist.Spread(relative, Axis, ref state, 1f, out var roll);
             float r = Degrees(ArmTwist.TwistAngle(roll, Axis));
             Assert.True(
                 MathF.Abs(r - lastRoll) <= 1.5f,
@@ -131,14 +146,14 @@ public class ArmTwistTests
     public void Spread_HeldStillAtTheHalfTurn_DoesNotAlternate()
     {
         // Jitter of a degree around 180: the old path flipped between +180 and -180 every tick.
-        float twist = 0f;
+        var state = default(ArmTwist.TwistState);
         var relative = About(Axis, 170f);
-        ArmTwist.Spread(relative, Axis, ref twist, out var first);
+        ArmTwist.Spread(relative, Axis, ref state, 1f, out var first);
         float start = ArmTwist.TwistAngle(first, Axis);
         for (int i = 0; i < 40; i++)
         {
             relative = About(Axis, i % 2 == 0 ? 179.5f : 180.5f);
-            ArmTwist.Spread(relative, Axis, ref twist, out var roll);
+            ArmTwist.Spread(relative, Axis, ref state, 1f, out var roll);
             Assert.True(
                 MathF.Abs(ArmTwist.TwistAngle(roll, Axis) - start) < 10f * Deg,
                 $"forearm roll flipped at tick {i}"
@@ -149,10 +164,147 @@ public class ArmTwistTests
     [Fact]
     public void Spread_NoTwist_IsIdentityRoll()
     {
-        float twist = 0f;
+        var state = default(ArmTwist.TwistState);
         var swing = About(Vector3.UnitX, 45f);
-        var wrist = ArmTwist.Spread(swing, Axis, ref twist, out var roll);
+        var wrist = ArmTwist.Spread(swing, Axis, ref state, 1f, out var roll);
         TestUtil.SameRotation(Quaternion.Identity, roll);
         TestUtil.SameRotation(swing, wrist);
+    }
+
+    /// <summary>The controller rolled from +180 to +270 (= -90) through the 225 degree wrap at 50 Hz: a 1.5 s
+    /// smoothstep under a 20 degree swing, then held for 1 s. Yields the relative rotation per tick.</summary>
+    static Quaternion WrapSweep(int tick)
+    {
+        const int SweepTicks = 75;
+        float t = MathF.Min(tick, SweepTicks) / SweepTicks;
+        float roll = 180f + 90f * t * t * (3f - 2f * t);
+        return Quaternion.Multiply(About(Vector3.UnitX, 20f), About(Axis, roll));
+    }
+
+    const int WrapTicks = 75 + 50;
+
+    /// <summary>Starts the sweep on the + side of the half turn, so it crosses the wrap at 225.</summary>
+    static ArmTwist.TwistState WrapStart => new() { Total = MathF.PI };
+
+    [Fact]
+    public void Spread_WrapSweep_KeepsTheHandExactAndRateLimitsTheForearm()
+    {
+        var state = WrapStart;
+        float step = ArmTwist.MaxRollRate * Tick + 1e-4f;
+        float last = 0f;
+        Quaternion wrist = Quaternion.Identity;
+        Quaternion roll = Quaternion.Identity;
+        for (int i = 0; i <= WrapTicks; i++)
+        {
+            var relative = WrapSweep(i);
+            wrist = ArmTwist.Spread(relative, Axis, ref state, Tick, out roll);
+            SameHand(relative, Quaternion.Multiply(roll, wrist));
+            if (i == 0)
+                TestUtil.Near(90f, Degrees(state.Forearm), 0.05f);
+            else
+                Assert.True(
+                    MathF.Abs(state.Forearm - last) <= step,
+                    $"forearm roll stepped {Degrees(state.Forearm - last)} at tick {i}"
+                );
+            last = state.Forearm;
+        }
+        ArmTwist.Split(-90f * Deg, out float f, out float w);
+        TestUtil.Near(Degrees(f), Degrees(ArmTwist.TwistAngle(roll, Axis)), 0.05f);
+        TestUtil.Near(Degrees(w), Degrees(ArmTwist.TwistAngle(wrist, Axis)), 0.05f);
+    }
+
+    [Fact]
+    public void Spread_WrapSweepAt13Fps_StepsEachJointUnder45Degrees()
+    {
+        // The self-test judge reads the pose every 4th tick (13 fps) and compares the wrist roll with
+        // Mathf.DeltaAngle. Worst seen: forearm 28.8 (the slew cap), wrist 35.9 (slew plus the controller's own roll).
+        var state = WrapStart;
+        float lastRoll = 0f,
+            lastWrist = 0f,
+            worstRoll = 0f,
+            worstWrist = 0f;
+        for (int i = 0; i <= WrapTicks; i++)
+        {
+            var wrist = ArmTwist.Spread(WrapSweep(i), Axis, ref state, Tick, out var roll);
+            if (i % 4 != 0)
+                continue;
+            float r = Degrees(ArmTwist.TwistAngle(roll, Axis));
+            float w = Degrees(ArmTwist.TwistAngle(wrist, Axis));
+            if (i > 0)
+            {
+                worstRoll = MathF.Max(worstRoll, MathF.Abs(r - lastRoll));
+                worstWrist = MathF.Max(worstWrist, MathF.Abs(DeltaAngle(lastWrist, w)));
+            }
+            lastRoll = r;
+            lastWrist = w;
+        }
+        Assert.True(worstRoll <= 45f, $"forearm roll stepped {worstRoll} in a frame");
+        Assert.True(worstWrist <= 45f, $"wrist twist stepped {worstWrist} in a frame");
+    }
+
+    [Fact]
+    public void Spread_WrapSweep_PassesTheWristThroughAHalfTurnOnlyBriefly()
+    {
+        // With the hand pinned, forearm + wrist is the total twist (mod a turn), so taking the forearm from +90 to
+        // the far side's share must carry one joint through a half turn: the wrist, for as short a time as the
+        // forearm's rate allows. Within 0.2 rad (11.5 degrees) of the half turn the wrist's drive cannot tell which
+        // way to go; at 7.2 degrees a tick the 23 degrees of forearm travel that keep it there take 3-4 ticks.
+        var state = WrapStart;
+        int near = 0,
+            first = -1,
+            last = -1;
+        float limit = Degrees(MathF.PI - 0.2f);
+        for (int i = 0; i <= WrapTicks; i++)
+        {
+            var wrist = ArmTwist.Spread(WrapSweep(i), Axis, ref state, Tick, out _);
+            if (MathF.Abs(Degrees(ArmTwist.TwistAngle(wrist, Axis))) <= limit)
+                continue;
+            near++;
+            first = first < 0 ? i : first;
+            last = i;
+        }
+        Assert.True(near > 0, "the sweep never wrapped");
+        Assert.True(near <= 4, $"wrist within 11.5 degrees of a half turn for {near} ticks");
+        Assert.Equal(near, last - first + 1);
+    }
+
+    /// <summary>Unity's Mathf.DeltaAngle: the shortest signed difference, degrees.</summary>
+    static float DeltaAngle(float from, float to)
+    {
+        float d = (to - from) % 360f;
+        if (d > 180f)
+            d -= 360f;
+        else if (d < -180f)
+            d += 360f;
+        return d;
+    }
+
+    [Fact]
+    public void Spread_HalfTurnSwingJumpsTheTwist_MovesTheForearmOneStep()
+    {
+        // Near a half-turn swing the twist is ill-defined and the raw value jumps; only the forearm is slowed.
+        var swing = About(Vector3.UnitX, 178f);
+        var state = default(ArmTwist.TwistState);
+        ArmTwist.Spread(Quaternion.Multiply(swing, About(Axis, 30f)), Axis, ref state, Tick, out _);
+        float before = state.Forearm;
+        var relative = Quaternion.Multiply(swing, About(Axis, 170f));
+        var wrist = ArmTwist.Spread(relative, Axis, ref state, Tick, out var roll);
+        Assert.True(
+            MathF.Abs(state.Forearm - before) <= ArmTwist.MaxRollRate * Tick + 1e-4f,
+            $"forearm roll jumped {Degrees(state.Forearm - before)}"
+        );
+        SameHand(relative, Quaternion.Multiply(roll, wrist));
+    }
+
+    [Fact]
+    public void Spread_AfterReset_SnapsTheForearm()
+    {
+        var state = default(ArmTwist.TwistState);
+        for (int i = 0; i < 10; i++)
+            ArmTwist.Spread(About(Axis, -100f), Axis, ref state, Tick, out _);
+        state = default;
+        ArmTwist.Spread(About(Axis, 120f), Axis, ref state, Tick, out var roll);
+        TestUtil.Near(60f, Degrees(ArmTwist.TwistAngle(roll, Axis)), 0.05f);
+        Assert.True(state.Ready);
     }
 }

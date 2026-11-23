@@ -214,6 +214,7 @@ public class CueCaptureTests
     [InlineData(CueFeel.Cancel)]
     [InlineData(CueFeel.EndStop)]
     [InlineData(CueFeel.Danger)]
+    [InlineData(CueFeel.StepWarn)]
     [InlineData(CueFeel.Slip)]
     public void Felt_NeedsThatFeelOnThatHand(CueFeel feel)
     {

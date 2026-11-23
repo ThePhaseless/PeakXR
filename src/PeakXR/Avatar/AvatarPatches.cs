@@ -3,6 +3,7 @@ using HarmonyLib;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
+using Photon.Pun;
 using UnityEngine;
 
 namespace PeakXR.Avatar;
@@ -21,9 +22,16 @@ internal static class AvatarPatches
     /// <summary><c>CharacterMovement.maxAngle</c> (CharacterMovement.cs:132, private): the walkable slope limit.</summary>
     internal static AccessTools.FieldRef<CharacterMovement, float> MaxAngle;
 
+    /// <summary><c>CharacterData.grabbedPlayer</c> and <c>grabbingPlayer</c> (CharacterData.cs:256, :258, internal), set
+    /// by <c>CharacterGrabbing.RPCA_GrabAttach</c> (CharacterGrabbing.cs:55-69): a grab either way closes the pivot.</summary>
+    private static AccessTools.FieldRef<CharacterData, Character> grabbedPlayer;
+    private static AccessTools.FieldRef<CharacterData, Character> grabbingPlayer;
+
     public static void Resolve()
     {
         MaxAngle = GameMember.Field<CharacterMovement, float>("maxAngle");
+        grabbedPlayer = GameMember.Field<CharacterData, Character>("grabbedPlayer");
+        grabbingPlayer = GameMember.Field<CharacterData, Character>("grabbingPlayer");
         AvatarPoseDriver.VanillaAttach = GameMember.Method(typeof(CharacterItems), "AttachItem");
         animationsCharacter = GameMember.Field<CharacterAnimations, Character>("character");
         ragdollCharacter = GameMember.Field<CharacterRagdoll, Character>("character");
@@ -344,8 +352,10 @@ internal static class AvatarPatches
     /// look pitch (:200-206), which bows the head and upper body down and forward when looking down. In VR the
     /// headset pitches the view itself: the bow only moved the local avatar's head and chest in front of and under the
     /// eyes (your own head and hat in view, the body ahead of you). The local VR body stays level on foot and leans
-    /// only with the real head (<see cref="AvatarPoseDriver"/>'s lean); climbing, ragdolled and other characters keep
-    /// the game's pose.
+    /// only with the real head (<see cref="AvatarPoseDriver"/>'s lean). A remote copy with a fresh pose stays level too,
+    /// on any receiver, in VR or flat (#169 F5), when its head will take the pose's whole pitch
+    /// (<see cref="AvatarPoseDriver.LookLevelled"/>): the receiver's <c>Avatar.HeadLook</c> is on and the pose carries
+    /// a head. Otherwise, and for climbing, ragdolled and vanilla characters, the game's bow keeps showing the pitch.
     /// </summary>
     [HarmonyPatch]
     internal static class LevelLook
@@ -357,33 +367,106 @@ internal static class AvatarPatches
 
         private static void Postfix(CharacterAnimations __instance)
         {
-            if (!VRSession.Active || !Rig.RigDriver.ViewOnBody)
-                return;
             var c = animationsCharacter(__instance);
-            if (c == null || !c.IsLocal || Driver(c) == null || !Rig.RigDriver.Upright(c))
+            var d = AvatarPoseDriver.Of(c);
+            if (d == null)
                 return;
+            // The local body levels in VR with the view on it; a copy levels wherever it is watched, but only when its
+            // head bone puts the pitch back (AvatarPoseDriver.OnConfigureIK), or it would never look up or down.
+            d.LookLevelled =
+                d.HasFreshPose
+                && Rig.RigDriver.Upright(c)
+                && (
+                    c.IsLocal
+                        ? VRSession.Active && Rig.RigDriver.ViewOnBody
+                        : AvatarConfig.Instance.HeadLook && d.Pose.HasHead && d.HeadReady
+                );
             var animator = c.refs.animator;
-            if (animator != null)
+            if (d.LookLevelled && animator != null)
                 animator.SetFloat(LookY, 0f);
         }
     }
 
     /// <summary>
-    /// Character.SetRotation (Character.cs:1526, from CharacterRagdoll.RotateCharacter, CharacterRagdoll.cs:201-205) stands
-    /// the whole animated pose on the look each physics step, which swings the feet across the ground on every glance. The
-    /// local VR body stands on <see cref="BodyTurn"/>'s heading instead, whatever turns the head. Only the look's branch
-    /// (Character.cs:1540-1543): a carrier, rope or wall keeps the game's. Peers turn this body to the synced look as
-    /// ever (their own CharacterRagdoll, on <c>lookValues</c>).
+    /// Character.SetRotation (Character.cs:1569, from CharacterRagdoll.RotateCharacter, CharacterRagdoll.cs:201-205)
+    /// stands the whole animated pose on the look each physics step, which swings the feet across the ground on every
+    /// glance. The local VR body stands on <see cref="BodyTurn"/>'s heading instead, whatever turns the head. Only the
+    /// look's branch is replaced (Character.cs:1583-1586): a carrier, rope or wall keeps the game's. Peers turn this
+    /// body to the synced look as vanilla does (their own CharacterRagdoll, on <c>lookValues</c>).
+    /// <para>The pivot keeps the body where each turn puts it. A rig turn carries the body round the head by its eye
+    /// term and the debt up to the band; a heading change turns it about its own neck under a still head. So no turn
+    /// makes a debt or swings the body on idle legs. The shift waits in <see cref="PivotQueue"/> and lands at most
+    /// <see cref="BodyPivot.MaxPiece"/> a step, sloped along the game's ground normal (<c>data.groundNormal</c>), through
+    /// <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272-285), with the held item moved as
+    /// <c>WarpPlayer</c> moves it (Character.cs:1959-1975), collisions on. The ledge guard and a sweep refuse a piece;
+    /// a closed gate refuses the whole shift.</para>
+    /// <para>On the step the heading changes, with the gate open, the ragdoll and the held item also turn rigidly by
+    /// that change about their level mass centre (<see cref="Pivot.Apply"/>). The parts' targets sit relative to the
+    /// physical hip (Character.cs:1403-1407), so without the turn their follow (Bodypart.cs:175-205) would swing the
+    /// legs and arms onto the turned pose after it, lifting the feet and carrying the root off its pieces (vr.300,
+    /// vr.311). The turn writes the rigidbodies' pose directly, so the same step's follow forces read it; with
+    /// <c>MovePosition</c> they would pull every part along the chord a second time. A stick walk keeps the gate open,
+    /// so a snap while walking still pivots (vr.309).</para>
+    /// <para>All of it runs once per <c>Time.fixedTime</c>: <c>CharacterItems.Equip</c> runs the ragdoll's
+    /// <c>FixedUpdate</c> by hand in a tick that already ran (CharacterItems.cs:606, :619), and that second call only
+    /// re-applies the heading.</para>
+    /// <para>A rig yaw written after the look (a coroutine's snap, a write in LateUpdate) reaches the look only at the
+    /// next look write, so the look is turned by it here (<see cref="BodyTurn.LookAt"/>); Character.SetRotation
+    /// (Character.cs:1569-1586) would otherwise stand the body on last frame's look. A rig-yaw write that is no player
+    /// turn goes through <see cref="Pivot.Rebase"/>, and a placement drops what is queued (<see cref="Pivot.DropQueued"/>).</para>
     /// </summary>
     [HarmonyPatch]
     internal static class BodyFacing
     {
-        private static readonly BodyTurn Turn = new();
+        private static BodyTurn Turn => Pivot.Turn;
+        private static float steppedAt = float.NaN;
+        private static System.Numerics.Vector2 appliedBefore;
+        private static System.Numerics.Vector2 turnBefore;
+        private static float headingChangedAt = float.NegativeInfinity;
 
         /// <summary>The local body's heading (degrees), NaN while it keeps to the look. A rig turn since the last physics
         /// step counts: the next step stands on it, and the eye the pose starts from has to turn with it now, or a 45
-        /// degree snap reads as a 17 degree lean (vr.300; <see cref="BodyLean.HeadBias"/>).</summary>
+        /// degree snap reads as a 17 degree lean (vr.300; <see cref="BodyLean.StepEye"/>).</summary>
         internal static float Heading => Turn.HeadingAt(RigYaw());
+
+        /// <summary>The rig yaw the last physics step counted (<see cref="BodyTurn.RigYaw"/>): the stance's provisional
+        /// pivot carries the turn since.</summary>
+        internal static float CountedRigYaw => Turn.RigYaw;
+
+        /// <summary>P queued, not yet applied (level world metres).</summary>
+        internal static Vector3 Pending => Pivot.Level(Pivot.Queue.Pending);
+
+        /// <summary>Every piece applied so far (level world metres, cumulative): the ledger books it.</summary>
+        internal static Vector3 Applied => Pivot.Level(Pivot.Queue.Applied);
+
+        /// <summary><see cref="Applied"/> plus the rigid turns' shift of the parts-only mass centre
+        /// (<see cref="Pivot.TurnShift"/>), less what this physics step applied, which lands only when the step
+        /// simulates: what <see cref="BodyHold.Shift"/> moves the hold's anchor by on the step after. A rigid turn
+        /// writes the pose directly, so on its step the turn and its piece count at once.</summary>
+        internal static System.Numerics.Vector2 Landed =>
+            steppedAt == Time.fixedTime
+                ? appliedBefore + turnBefore
+                : Pivot.Queue.Applied + Pivot.TurnShift;
+
+        /// <summary><c>Time.time</c> of the last applied piece or rigid turn: the feet moved (the shove's and the
+        /// vertical rate's "a piece within 0.1 s").</summary>
+        internal static float LastPieceAt { get; private set; } = float.NegativeInfinity;
+
+        /// <summary>The pivot's gate at the last physics step: with it closed, the stance's provisional pivot is not
+        /// queued, as the step will refuse it.</summary>
+        internal static bool GateOpen { get; private set; }
+
+        /// <summary>Seconds the heading has stood still (no rig or body turn), for the eye model's samples.</summary>
+        internal static float HeadingStillSeconds => Time.time - headingChangedAt;
+
+        /// <summary>No heading this step: the body keeps to the look, and the pivot refuses what it still owed.</summary>
+        private static void Halt()
+        {
+            Turn.Reset();
+            headingChangedAt = Time.time;
+            GateOpen = false;
+            Pivot.Stop(Time.fixedTime);
+        }
 
         private static float RigYaw()
         {
@@ -403,6 +486,20 @@ internal static class AvatarPatches
                 var c = __instance;
                 if (!c.IsLocal)
                     return;
+                float now = Time.fixedTime;
+                if (now == steppedAt)
+                {
+                    if (!float.IsNaN(Turn.Heading))
+                        c.refs.rigCreator.transform.rotation = Quaternion.Euler(
+                            0f,
+                            Turn.Heading,
+                            0f
+                        );
+                    return;
+                }
+                steppedAt = now;
+                appliedBefore = Pivot.Queue.Applied;
+                turnBefore = Pivot.TurnShift;
                 float rigTurn = Turn.TurnRig(RigYaw());
                 var d = c.data;
                 var flat = d.lookDirection_Flat;
@@ -416,27 +513,657 @@ internal static class AvatarPatches
                     || flat.sqrMagnitude < 1e-4f
                 )
                 {
-                    Turn.Reset();
+                    Halt();
                     return;
                 }
-                // An outside force moves the body, not its feet against it: a glance stays out of it as ever.
+                // An outside force or a shove moves the body, not its feet against it: a glance stays out of it as
+                // ever. A one-tick ground drop (CharacterMovement.cs:757) is GateInputs' ground grace (#169 F8).
                 var inputs = AvatarPoseDriver.GateInputs(c);
                 inputs.Outside = false;
-                // isGrounded can drop for one tick (CharacterMovement.cs:757), and a tick of catch-up is 14 degrees.
-                inputs.Grounded = d.sinceGrounded < 0.1f;
+                inputs.Shove = false;
+                float before = Turn.Heading;
                 Turn.Update(
-                    Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
+                    BodyTurn.LookAt(
+                        Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
+                        Look.LookPatches.LookRigYaw,
+                        RigYaw()
+                    ),
                     HoldGate.Free(inputs),
                     Time.fixedDeltaTime,
                     rigTurn
                 );
+                if (
+                    float.IsNaN(before)
+                    || Mathf.Abs(Mathf.DeltaAngle(before, Turn.Heading)) > 0.01f
+                )
+                    headingChangedAt = Time.time;
+                GateOpen = Pivot.Gate(c) == null;
+                // A snap during a stance push queues its pivot; its settle lets the pieces land (vr.300: a queue held
+                // through the settle landed 0.35 m at 2.5 m/s).
+                Pivot.Queue.Step(
+                    now,
+                    Pivot.Shift(rigTurn, before, Turn.Heading),
+                    GateOpen,
+                    Locomotion.LocomotionInput.StancePushing,
+                    out var piece
+                );
+                // The heading's change turns the ragdoll with it on this step (closed gate: the game's swing as ever).
+                // A slide, swim, bounce or steep slope is vanilla motion, so the game swings the body there too.
+                float degrees =
+                    GateOpen && !float.IsNaN(before) && !Pivot.VanillaMotion(inputs)
+                        ? Mathf.DeltaAngle(before, Turn.Heading)
+                        : 0f;
+                if (Mathf.Abs(degrees) < 0.01f)
+                    degrees = 0f;
+                bool turned = false;
+                if (
+                    (piece != System.Numerics.Vector2.Zero || degrees != 0f)
+                    && Pivot.Apply(c, piece, now, degrees, out turned)
+                )
+                    LastPieceAt = Time.time;
+                // A direct-written turn and its piece stand where they land at once, and HoldBody reads them later in
+                // this same CharacterRagdoll.FixedUpdate (ConfigureIK, CharacterRagdoll.cs:170). Left for the next
+                // step, they would hold the parts back by the piece.
+                if (turned)
+                {
+                    appliedBefore = Pivot.Queue.Applied;
+                    turnBefore = Pivot.TurnShift;
+                }
                 c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Heading, 0f);
             }
             catch (System.Exception e)
             {
-                Turn.Reset();
+                Halt();
                 PatchGuard.Fail<AvatarFeature>(e);
             }
+        }
+    }
+
+    /// <summary><see cref="BodyFacing"/>'s pivot: its queue, gate, ledge guard rays, sweep and the
+    /// pieces it lands. Out of the patch class, whose every method the Harmony analyzer reads as a patch.</summary>
+    internal static class Pivot
+    {
+        internal static readonly PivotQueue Queue = new();
+
+        /// <summary><see cref="BodyFacing"/>'s heading, here so a rig-yaw write outside the patch can rebase it.</summary>
+        internal static readonly BodyTurn Turn = new();
+        private static readonly RaycastHit[] SweepHits = new RaycastHit[32];
+
+        /// <summary>How far behind the body the piece's sweep starts: a torso already pressed into a wall starts inside
+        /// it, and start overlaps were not counted as in the way (vr.309-wall).</summary>
+        private const float SweepBackoff = 0.05f;
+        private static float pieceRefusalLoggedAt = float.NegativeInfinity;
+        private static int pieceRefusalsUnlogged;
+        private static float turnRefusalLoggedAt = float.NegativeInfinity;
+        private static int turnRefusalsUnlogged;
+        private static Character radiusOf;
+        private static float torsoRadius;
+
+        internal static Vector3 Level(System.Numerics.Vector2 v) => new(v.X, 0f, v.Y);
+
+        /// <summary>A rig-yaw write that is no player turn: the heading stays where it is in the world and nothing is
+        /// queued (<see cref="BodyTurn.RebaseRig"/>).</summary>
+        internal static void Rebase(float before, float after) => Turn.RebaseRig(before, after);
+
+        /// <summary>A placement puts the view on the body where it stands: a shift still queued would only make a debt.</summary>
+        internal static void DropQueued() => Queue.Clear();
+
+        /// <summary>No heading: the body keeps to the look, and whatever the pivot still owed goes to its refused total.</summary>
+        internal static void Stop(float now) =>
+            Queue.Step(now, System.Numerics.Vector2.Zero, false, false, out _);
+
+        /// <summary>This step's shift from the last stance's root, head and debt, the same ones its
+        /// provisional pivot read, so the queued shift equals that provisional one and the debt does not move.</summary>
+        internal static System.Numerics.Vector2 Shift(float rigTurn, float before, float heading)
+        {
+            var b = Rig.RigDriver.Pivot;
+            if (!b.Valid || float.IsNaN(before))
+                return System.Numerics.Vector2.Zero;
+            float turned = before + rigTurn;
+            return BodyPivot.RigShift(rigTurn, b.Root, b.Head, b.Debt, b.Start)
+                + BodyPivot.BodyShift(Mathf.DeltaAngle(turned, heading), turned, b.EyeLessNeck);
+        }
+
+        /// <summary>The pivot's gate, or null when it is open: a grab either way
+        /// (<c>data.grabJoint</c>, CharacterData.cs:164, and the grab pair), a stuck part (<c>Character.IsStuck</c>,
+        /// Character.cs:2205-2212), a warp (<c>timeLastWarped</c>, Character.cs:282, set at :1948) and a carry
+        /// (CharacterData.cs:240-266) among the rest. A stick walk keeps it open: a snap while walking lands as pieces the
+        /// ledger books, so the walk still brings the body under the head (vr.309).</summary>
+        internal static string Gate(Character c)
+        {
+            var d = c.data;
+            if (!Rig.RigDriver.EyeCalibrated)
+                return "no eye model";
+            if (
+                !Rig.RigDriver.Upright(c)
+                || d.isClimbingAnything
+                || Interact.PhysicalInteraction.Mantling
+            )
+                return "not upright";
+            if (!(d.isGrounded || d.sinceGrounded < 0.25f))
+                return "airborne";
+            if (!d.fullyConscious || d.currentRagdollControll < 0.9f)
+                return "control";
+            if (c.warping || Time.time - c.timeLastWarped < 1f)
+                return "warp";
+            if (Locomotion.LocomotionInput.PivotHeldOff)
+                return "outside";
+            if (d.grabJoint != null || grabbedPlayer(d) != null || grabbingPlayer(d) != null)
+                return "grab";
+            if (c.IsStuck())
+                return "stuck";
+            if (
+                d.isCarried
+                || d.carrier != null
+                || d.carrierCondor != null
+                || d.carriedPlayer != null
+            )
+                return "carry";
+            return null;
+        }
+
+        /// <summary>The rigid turns' cumulative level shift of the parts-only mass centre, which
+        /// <see cref="BodyHold"/> holds: the turn keeps the parts-plus-item centre, so the parts' own centre moves when
+        /// an item is welded.</summary>
+        internal static System.Numerics.Vector2 TurnShift { get; private set; }
+
+        /// <summary>The cumulative chord the ledge guard and the sweep refused (world level x, z): the stance walk
+        /// rests on it, as the body cannot stand where the turn would have put it.</summary>
+        internal static System.Numerics.Vector2 PlaceRefused { get; private set; }
+
+        /// <summary>The game moves the body itself (<see cref="HoldGate.Why"/>'s water, slide, bounce or slope, read
+        /// past move input and the gates <see cref="Gate"/> already covers, so its 0.25 s ground grace reads no
+        /// "airborne" first): the rigid turn stays out, as vanilla never turns momentum on a look.</summary>
+        internal static bool VanillaMotion(HoldInputs inputs)
+        {
+            inputs.MoveInput = false;
+            inputs.Grounded = true;
+            inputs.Upright = true;
+            inputs.Carried = false;
+            inputs.Warping = false;
+            return HoldGate.Why(inputs) is "water" or "slide" or "bounce" or "slope";
+        }
+
+        /// <summary>One step's piece and the heading's change <paramref name="degrees"/> in one write per body. While
+        /// grounded, the piece and the turn's per-part height follow the game's ground normal
+        /// (<c>data.groundNormal</c>), which the ledge guard also judges drops against. The ledge guard or the sweep
+        /// refuses the piece and leaves the turn. The turn rotates every part and the held item rigidly about their
+        /// level mass centre, so the root stays and the legs need not swing onto the turned pose (vr.300, vr.311). A
+        /// turn its hands' or item's sweep refuses also refuses the step's piece and the queue, which become rest:
+        /// landed through <c>MoveAllRigsInDirection</c>, the piece would go into the wall, and the ledger would then
+        /// drop what the body did not show (vr.309d: 0.166 m dropped, 0.149 m walked off by the stick share). A queue
+        /// held for a stance push lands no piece, so it is left as it is. While <c>RigDriver.TraceEveryStepUntil</c> is
+        /// live, each call logs a <c>pivot-ground</c> line with the game's normal, the guard's hits and the heights the
+        /// piece and the turn give the feet.</summary>
+        /// <param name="turned">The rigid turn wrote the pose on this step, the piece with it.</param>
+        /// <returns>Whether anything moved: the piece landed or the body turned.</returns>
+        internal static bool Apply(
+            Character c,
+            System.Numerics.Vector2 piece,
+            float now,
+            float degrees,
+            out bool turned
+        )
+        {
+            var d = c.data;
+            var game = d.groundNormal.N();
+            bool grounded = d.isGrounded || d.sinceGrounded < HoldGate.GroundGrace;
+            bool landed = piece != System.Numerics.Vector2.Zero;
+            bool trace = Time.unscaledTime < Rig.RigDriver.TraceEveryStepUntil;
+            var feet = FeetMid(c);
+            float maxAngle = MaxAngleOf(c);
+            var move = new Vector3(piece.X, grounded ? BodyPivot.SlopeY(piece, game) : 0f, piece.Y);
+            bool guarded = landed;
+            var hits = landed ? LedgeRays(feet, piece, maxAngle) : default;
+            string why = null;
+            if (landed && !LedgeGuard.CanStand(feet.N(), game, piece, hits, maxAngle, out why))
+                StanceCounters.CountLedgeRefusal();
+            else if (landed && Swept(c, move))
+            {
+                why = "the sweep hit something";
+                StanceCounters.CountSweepRefusal();
+            }
+            if (why != null)
+            {
+                var refused0 = Queue.Refused;
+                Queue.Refuse();
+                PlaceRefused += Queue.Refused - refused0;
+                LogRefusal(
+                    "piece",
+                    why,
+                    piece.Length(),
+                    "m",
+                    ref pieceRefusalsUnlogged,
+                    ref pieceRefusalLoggedAt
+                );
+                landed = false;
+            }
+            if (!landed)
+                move = Vector3.zero;
+            var item = d.currentItem != null ? d.currentItem.rig : null;
+            // TurnBody writes the turned pose straight to body.position, so the trace reads the feet before it.
+            var footL = new Vector3(float.NaN, float.NaN, float.NaN);
+            var footR = footL;
+            if (trace && degrees != 0f)
+            {
+                var partDict = c.refs.ragdoll.partDict;
+                if (partDict.TryGetValue(BodypartType.Foot_L, out var fl) && fl != null)
+                    footL = fl.Rig.position;
+                if (partDict.TryGetValue(BodypartType.Foot_R, out var fr) && fr != null)
+                    footR = fr.Rig.position;
+            }
+            bool sweepHit = false;
+            var turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
+            turned =
+                degrees != 0f
+                && TurnRigid(c, item, move, degrees, game, grounded, out sweepHit, out turnCentre);
+            if (sweepHit && landed)
+            {
+                var refused0 = Queue.Refused;
+                Queue.Refuse();
+                var refusedNow = Queue.Refused - refused0;
+                PlaceRefused += refusedNow;
+                // TurnRigid already counted this as a turn refusal.
+                LogRefusal(
+                    "piece",
+                    "the turn's hand or item sweep hit something",
+                    refusedNow.Length(),
+                    "m",
+                    ref pieceRefusalsUnlogged,
+                    ref pieceRefusalLoggedAt
+                );
+                landed = false;
+                move = Vector3.zero;
+            }
+            if (trace)
+            {
+                string guard = guarded
+                    ? System.FormattableString.Invariant(
+                        $"guard centre-y {HitY(hits.Centre):0.000} half-y {HitY(hits.Half):0.000}"
+                    )
+                    : "guard -";
+                string turnY = turned
+                    ? System.FormattableString.Invariant(
+                        $"turn-y game L {TurnY(footL, turnCentre, degrees, game, grounded):0.0000} R {TurnY(footR, turnCentre, degrees, game, grounded):0.0000}"
+                    )
+                    : "turn-y -";
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[avatar.local] pivot-ground t{Time.unscaledTime:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} piece ({piece.X:0.000},{piece.Y:0.000}) deg {degrees:0.00} grounded {grounded} landed {landed} turned {turned} game-normal ({game.X:0.000},{game.Y:0.000},{game.Z:0.000}) tilt {Tilt(game):0.0} feet-y {feet.y:0.000} {guard} piece-y game {BodyPivot.SlopeY(piece, game):0.0000} {turnY}"
+                    )
+                );
+            }
+            if (!turned)
+            {
+                if (!landed)
+                    return false;
+                c.refs.ragdoll.MoveAllRigsInDirection(move);
+                if (item != null)
+                {
+                    if (item.isKinematic)
+                        item.transform.position += move;
+                    else
+                        item.MovePosition(item.position + move);
+                }
+            }
+            if (landed)
+                StanceCounters.CountPiece(now);
+            return true;
+        }
+
+        /// <summary>The rigid turn plus <paramref name="move"/>, per body as <c>MoveAllRigsInDirection</c> moves it
+        /// (CharacterRagdoll.cs:272-285; <c>partList</c> holds its <c>rigidbodies</c>, CharacterRagdoll.cs:16, :115),
+        /// written straight to its pose (<see cref="TurnBody"/>), with its velocities turned about the mass centre's, so
+        /// the body keeps its momentum. The parts' targets sit relative to the physical hip (Character.cs:1403-1407),
+        /// which the parts' follow (Bodypart.cs:175-205) then finds already turned: the same step's follow forces read
+        /// the pose <c>ResetTransform</c> sets from <c>rig.position</c> (CharacterRagdoll.cs:155-182,
+        /// Bodypart.cs:125-141, :193-211, CharacterMovement.cs:293-324). With <c>MovePosition</c> the follow pulled
+        /// every part along the chord a second time (vr.300: I15 0.015 m at 30 degrees,
+        /// 0.03-0.08 m at 90-180, lifts of 0.017-0.119 m).</summary>
+        /// <param name="sweepHit">The hands' or the item's sweep refused the turn, so <see cref="Apply"/> refuses the
+        /// step's piece with it.</param>
+        /// <returns>False when nothing turned: no mass, or the hands or the item would sweep into something, which
+        /// leaves the game's swing for this step.</returns>
+        private static bool TurnRigid(
+            Character c,
+            Rigidbody item,
+            Vector3 move,
+            float degrees,
+            System.Numerics.Vector3 groundNormal,
+            bool grounded,
+            out bool sweepHit,
+            out System.Numerics.Vector2 turnCentre
+        )
+        {
+            sweepHit = false;
+            turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
+            var parts = c.refs.ragdoll.partList;
+            var own = Vector3.zero;
+            var momentum = Vector3.zero;
+            float ownMass = 0f;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var body = parts[i] != null ? parts[i].Rig : null;
+                if (body == null)
+                    continue;
+                own += body.worldCenterOfMass * body.mass;
+                momentum += body.linearVelocity * body.mass;
+                ownMass += body.mass;
+            }
+            var all = own;
+            float allMass = ownMass;
+            var welded = Rig.RigDriver.WeldedItem(c);
+            if (welded != null)
+            {
+                all += welded.worldCenterOfMass * welded.mass;
+                momentum += welded.linearVelocity * welded.mass;
+                allMass += welded.mass;
+            }
+            if (allMass <= 0f)
+                return false;
+            all /= allMass;
+            var vc = momentum / allMass;
+            var centre = new System.Numerics.Vector2(all.x, all.z);
+            turnCentre = centre;
+            var ragdoll = c.refs.ragdoll.partDict;
+            if (
+                TurnSwept(
+                    PartBody(ragdoll, BodypartType.Hand_L),
+                    item,
+                    centre,
+                    move,
+                    degrees,
+                    groundNormal,
+                    grounded
+                )
+                || TurnSwept(
+                    PartBody(ragdoll, BodypartType.Hand_R),
+                    item,
+                    centre,
+                    move,
+                    degrees,
+                    groundNormal,
+                    grounded
+                )
+                || TurnSwept(item, item, centre, move, degrees, groundNormal, grounded)
+            )
+            {
+                sweepHit = true;
+                StanceCounters.CountTurnRefusal();
+                LogRefusal(
+                    "turn",
+                    "the hands' or the item's sweep hit something",
+                    degrees,
+                    "deg",
+                    ref turnRefusalsUnlogged,
+                    ref turnRefusalLoggedAt
+                );
+                return false;
+            }
+            if (ownMass > 0f)
+            {
+                own /= ownMass;
+                TurnShift += BodyPivot.TurnAbout(
+                    new System.Numerics.Vector2(own.x, own.z),
+                    centre,
+                    degrees
+                );
+            }
+            var q = Quaternion.Euler(0f, degrees, 0f);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var body = parts[i] != null ? parts[i].Rig : null;
+                if (body != null)
+                    TurnBody(body, centre, q, vc, move, degrees, groundNormal, grounded);
+            }
+            if (item != null)
+                TurnBody(item, centre, q, vc, move, degrees, groundNormal, grounded);
+            return true;
+        }
+
+        private static Rigidbody PartBody(
+            System.Collections.Generic.Dictionary<BodypartType, Bodypart> parts,
+            BodypartType type
+        ) => parts.TryGetValue(type, out var part) && part != null ? part.Rig : null;
+
+        /// <summary>Whether <paramref name="body"/>'s turn chord would put it into something: a sphere cast from its
+        /// mass centre along the chord on <c>HelperFunctions.AllPhysicalExceptCharacter</c>, start overlaps and the
+        /// held item left out, as <see cref="Swept"/> does for the piece. A teleport into a wall would depenetrate
+        /// through the weld and the arm joints into the body (a jolt that reads as a shove). A hit leaves the body
+        /// unturned and refuses the step's piece and the queue into rest (<see cref="Apply"/>).</summary>
+        // shortcut: a 0.05 m sphere at the item's mass centre misses a long item's tip; sweep its colliders if a tip shows.
+        private static bool TurnSwept(
+            Rigidbody body,
+            Rigidbody item,
+            System.Numerics.Vector2 centre,
+            Vector3 move,
+            float degrees,
+            System.Numerics.Vector3 groundNormal,
+            bool grounded
+        )
+        {
+            if (body == null)
+                return false;
+            var from = body.worldCenterOfMass;
+            var chord =
+                BodyPivot.PartTurn(body.position.N(), centre, degrees, groundNormal, grounded).U()
+                + move;
+            float distance = chord.magnitude;
+            if (distance <= 0f)
+                return false;
+            int count = Physics.SphereCastNonAlloc(
+                from,
+                0.05f,
+                chord / distance,
+                SweepHits,
+                distance,
+                HelperFunctions.AllPhysicalExceptCharacter,
+                QueryTriggerInteraction.Ignore
+            );
+            return Blocks(count, item);
+        }
+
+        /// <summary>One body's rigid turn plus <paramref name="move"/>, written to <c>Rigidbody.position</c>/<c>rotation</c>
+        /// (and a kinematic body's transform too), not through <c>MovePosition</c>: the same step's follow forces then
+        /// read the turned pose, and do not pull the part along the chord again (see <see cref="TurnRigid"/>).</summary>
+        private static void TurnBody(
+            Rigidbody body,
+            System.Numerics.Vector2 centre,
+            Quaternion q,
+            Vector3 vc,
+            Vector3 move,
+            float degrees,
+            System.Numerics.Vector3 groundNormal,
+            bool grounded
+        )
+        {
+            if (body.isKinematic)
+            {
+                var t = body.transform;
+                var p = t.position;
+                var to =
+                    p
+                    + BodyPivot.PartTurn(p.N(), centre, degrees, groundNormal, grounded).U()
+                    + move;
+                var rot = q * t.rotation;
+                // The transform for same-step readers of the held item's transform, the rigidbody for physics reads
+                // before the next sync.
+                t.SetPositionAndRotation(to, rot);
+                body.position = to;
+                body.rotation = rot;
+                return;
+            }
+            // shortcut: a direct write skips the part's Interpolate (RigCreator.cs:100), so a smooth turn may render in
+            // physics-step jumps; the judder check is on the headset list. Kept for every turn step, not only a snap's:
+            // MovePosition on head and smooth turns (2.4 degrees a step) lifted the feet 0.049-0.089 m (I5, vr.45b and
+            // vr.300), against 0.033 m with the direct write.
+            var at = body.position;
+            body.position =
+                at + BodyPivot.PartTurn(at.N(), centre, degrees, groundNormal, grounded).U() + move;
+            body.rotation = q * body.rotation;
+            // Only the motion about the mass centre turns: the body's momentum keeps its way (no veer on a look).
+            body.linearVelocity = vc + q * (body.linearVelocity - vc);
+            body.angularVelocity = q * body.angularVelocity;
+        }
+
+        /// <summary>The midpoint of the feet's rigidbodies, or <c>c.Center</c> without them.</summary>
+        private static Vector3 FeetMid(Character c)
+        {
+            var parts = c.refs.ragdoll.partDict;
+            return
+                parts.TryGetValue(BodypartType.Foot_L, out var l)
+                && parts.TryGetValue(BodypartType.Foot_R, out var r)
+                && l != null
+                && r != null
+                ? (l.Rig.position + r.Rig.position) * 0.5f
+                : c.Center;
+        }
+
+        /// <summary>The walkable limit the game uses (<see cref="MaxAngle"/>, 50 degrees without it, as
+        /// <see cref="AvatarPoseDriver.GateInputs"/> reads it).</summary>
+        private static float MaxAngleOf(Character c)
+        {
+            var movement = c.refs.movement;
+            return movement != null && MaxAngle != null ? MaxAngle(movement) : 50f;
+        }
+
+        /// <summary>The ledge guard's rays at the shifted feet: the stand point, halfway to it and
+        /// the four corners around it.</summary>
+        private static LedgeHits LedgeRays(
+            Vector3 feet,
+            System.Numerics.Vector2 piece,
+            float maxAngle
+        )
+        {
+            var (above, length) = LedgeGuard.RayExtent(piece.Length(), maxAngle);
+            float top = feet.y + above;
+            var level = new System.Numerics.Vector2(feet.x, feet.z);
+            var stand = LedgeGuard.StandPoint(level, piece);
+            return new LedgeHits(
+                Down(stand, top, length),
+                Down(level + (stand - level) * 0.5f, top, length),
+                Down(LedgeGuard.CornerPoint(stand, 0), top, length),
+                Down(LedgeGuard.CornerPoint(stand, 1), top, length),
+                Down(LedgeGuard.CornerPoint(stand, 2), top, length),
+                Down(LedgeGuard.CornerPoint(stand, 3), top, length)
+            );
+        }
+
+        private static float HitY(in LedgeHit hit) => hit.Hit ? hit.Point.Y : float.NaN;
+
+        /// <summary>The slope of <paramref name="n"/> from level, in degrees, for the trace.</summary>
+        private static float Tilt(System.Numerics.Vector3 n) =>
+            Mathf.Acos(Mathf.Clamp(n.Y / n.Length(), -1f, 1f)) * Mathf.Rad2Deg;
+
+        /// <summary>A foot's <see cref="BodyPivot.PartTurn"/> height under <paramref name="n"/>, for the trace; NaN
+        /// without the foot or the turn's centre.</summary>
+        private static float TurnY(
+            Vector3 foot,
+            System.Numerics.Vector2 centre,
+            float degrees,
+            System.Numerics.Vector3 n,
+            bool grounded
+        ) =>
+            float.IsNaN(foot.x) || float.IsNaN(centre.X)
+                ? float.NaN
+                : BodyPivot.PartTurn(foot.N(), centre, degrees, n, grounded).Y;
+
+        private static LedgeHit Down(System.Numerics.Vector2 at, float top, float length) =>
+            Physics.Raycast(
+                new Vector3(at.X, top, at.Y),
+                Vector3.down,
+                out var hit,
+                length,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+                ? new LedgeHit(hit.point.N())
+                : default;
+
+        /// <summary>The sweep: a capsule from the hip to the torso with the torso's radius along the
+        /// piece, started <see cref="SweepBackoff"/> behind the body and cast 0.02 m past the piece, on
+        /// <c>HelperFunctions.AllPhysicalExceptCharacter</c> (HelperFunctions.cs:23), which leaves out the body's own
+        /// parts. Colliders it still starts inside and the held item are not in the way.</summary>
+        private static bool Swept(Character c, Vector3 move)
+        {
+            var hip = c.refs.hip;
+            if (
+                hip == null
+                || !c.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var torso)
+                || torso == null
+            )
+                return false;
+            float distance = move.magnitude;
+            if (distance <= 0f)
+                return false;
+            var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
+            var dir = move / distance;
+            int count = Physics.CapsuleCastNonAlloc(
+                hip.Rig.position - dir * SweepBackoff,
+                torso.Rig.position - dir * SweepBackoff,
+                TorsoRadius(c, torso),
+                dir,
+                SweepHits,
+                distance + SweepBackoff + 0.02f,
+                HelperFunctions.AllPhysicalExceptCharacter,
+                QueryTriggerInteraction.Ignore
+            );
+            return Blocks(count, item);
+        }
+
+        /// <summary>Whether the cast's <paramref name="count"/> hits in <see cref="SweepHits"/> hold something in the
+        /// way: a hit past the start that is not the held <paramref name="item"/>.</summary>
+        private static bool Blocks(int count, Rigidbody item)
+        {
+            // A full buffer may have dropped the real blocker behind start-overlaps: refuse rather than land blind.
+            if (count == SweepHits.Length)
+                return true;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = SweepHits[i];
+                if (hit.distance > 0f && (item == null || hit.rigidbody != item))
+                    return true;
+            }
+            return false;
+        }
+
+        // shortcut: the torso's capsule radius, 0.15 m when it has none; read a box or sphere if a rig ever lacks one.
+        private static float TorsoRadius(Character c, Bodypart torso)
+        {
+            if (radiusOf != c)
+            {
+                radiusOf = c;
+                var capsule = torso.GetComponentInChildren<CapsuleCollider>();
+                var s = capsule != null ? capsule.transform.lossyScale : Vector3.one;
+                torsoRadius =
+                    capsule != null
+                        ? capsule.radius * Mathf.Max(Mathf.Abs(s.x), Mathf.Abs(s.z))
+                        : 0.15f;
+            }
+            return torsoRadius;
+        }
+
+        /// <summary>A refused piece or turn keeps the body in place, logged at most twice a second per kind with how
+        /// many of that kind went since.</summary>
+        private static void LogRefusal(
+            string what,
+            string why,
+            float size,
+            string unit,
+            ref int refusalsUnlogged,
+            ref float refusalLoggedAt
+        )
+        {
+            refusalsUnlogged++;
+            if (Time.time - refusalLoggedAt < 0.5f)
+                return;
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] pivot {what} refused: {why} ({size:0.000} {unit}, {refusalsUnlogged} since the last line)"
+                )
+            );
+            refusalLoggedAt = Time.time;
+            refusalsUnlogged = 0;
         }
     }
 
@@ -494,6 +1221,51 @@ internal static class AvatarPatches
             if (!hideShowing(__instance))
                 hideToggle(__instance, true);
             return false;
+        }
+    }
+
+    /// <summary>CharacterCustomization.SetRandomIdle (CharacterCustomization.cs:565-571), run from its Start
+    /// (:106-110): while VR is requested the local character sends the game's buffered SetCharacterIdle_RPC
+    /// (:705-708) with one idle, so its eye model stands on the same pose every spawn and every client plays it.
+    /// Start often runs before VR is active, so <see cref="Send"/> also runs once on <see cref="VRSession.Started"/>.
+    /// Nothing is sent when VR stops: the idle stays until the next character.</summary>
+    [HarmonyPatch]
+    internal static class FixedIdle
+    {
+        /// <summary>vr.314's most upright idle: eyes (0.257, 0.985) of the mass centre in both runs. The item idle
+        /// (CharacterAnimations.holdingItemIdleIndex 2, CharacterAnimations.cs:29, :255) sat 0.105-0.111 m off it.</summary>
+        internal const int Index = 7;
+
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(CharacterCustomization), "SetRandomIdle");
+
+        private static bool Prefix(CharacterCustomization __instance)
+        {
+            var c = Character.localCharacter;
+            // Requested, not Active: Start usually runs before VR is up. A VR start that fails keeps idle 7 on
+            // purpose; the idle is cosmetic for a flat player.
+            if (
+                VRSession.Requested == VRRuntime.Disabled
+                || c == null
+                || c.refs.customization != __instance
+            )
+                return true;
+            Send();
+            return false;
+        }
+
+        internal static void Send()
+        {
+            try
+            {
+                var c = Character.localCharacter;
+                if (c != null && c.refs.view != null && c.refs.view.IsMine)
+                    c.refs.view.RPC("SetCharacterIdle_RPC", RpcTarget.AllBuffered, Index);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
         }
     }
 

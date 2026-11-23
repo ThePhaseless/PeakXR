@@ -14,11 +14,11 @@ using UnityEngine;
 namespace MpObserver;
 
 /// <summary>
-/// Client B of the two-client multiplayer test: a vanilla PEAK peer that hosts a lobby through the title menu and
-/// records what it sees of the PeakXR player. It sends nothing a vanilla player could not: it clicks the game's own
+/// Client B of the two-client multiplayer test: a vanilla PEAK peer that hosts a lobby through the title menu (or,
+/// with <c>-mprole a-host</c>, joins the lobby A hosts) and records what it sees of the PeakXR player. It sends nothing a vanilla player could not: it clicks the game's own
 /// menu and turns its own camera, and on the VR side's request (<see cref="MpRequest"/>) uses only the game's own
 /// methods on its own character: <c>Character.PassOut</c> (Starve, then the RPCA_PassOut RPC), AddStatus Injury or Web,
-/// ClearAllStatus, the RPCA_ReviveAtPosition and WarpPlayerRPC RPCs on its own view, and its own crouch input (the
+/// ClearAllStatus, the RPCA_ReviveAtPosition and WarpPlayerRPC RPCs on its own view (the
 /// full table is in docs/testing.md). No custom RPC, event or property, and nothing called on the VR player. B's profile is kept (<see cref="ProgressGuard"/>): it refuses to start unguarded. Idle unless
 /// the game starts with <c>-mpobs</c>. When B also runs PeakXR flat (the modded-B mode), it records PeakXR's side of
 /// the pose sync as well (Observer.PeakXR.cs), still without referencing PeakXR.
@@ -64,11 +64,15 @@ public sealed class ObserverPlugin : BaseUnityPlugin
         ProgressGuard.Arm(harmony, guarded);
         Harmony.CreateAndPatchAll(typeof(RpcProbe), MyPluginInfo.PLUGIN_GUID);
         Harmony.CreateAndPatchAll(typeof(SendProbe), MyPluginInfo.PLUGIN_GUID);
-        Harmony.CreateAndPatchAll(typeof(InputHold), MyPluginInfo.PLUGIN_GUID);
         var go = new GameObject("MpObserver") { hideFlags = HideFlags.HideAndDontSave };
         DontDestroyOnLoad(go);
-        go.AddComponent<Observer>().Dir = dir;
-        Log.LogInfo($"observing, files in {dir}");
+        var observer = go.AddComponent<Observer>();
+        observer.Dir = dir;
+        // -mprole a-host: A hosts and B joins A's lobby (docs/testing.md, Launch); without it B hosts as before.
+        observer.AHosts = MpRole.AHosts(args);
+        Log.LogInfo(
+            $"observing, files in {dir}; {(observer.AHosts ? "A hosts, B joins" : "B hosts")}"
+        );
     }
 }
 
@@ -119,23 +123,6 @@ static class RpcProbe
         {
             ObserverPlugin.Log.LogWarning($"probe {__originalMethod.Name}: {e.Message}");
         }
-    }
-}
-
-/// <summary>
-/// CharacterInput.Sample (CharacterInput.cs:212), postfix: our own crouch held while the VR side asks for it
-/// (<see cref="MpRequest.Crouch"/>), the same field the crouch key sets (:245). Our own character only.
-/// </summary>
-[HarmonyPatch(typeof(CharacterInput), "Sample")]
-static class InputHold
-{
-    internal static bool Crouch;
-
-    static void Postfix(CharacterInput __instance)
-    {
-        var c = Character.localCharacter;
-        if (Crouch && c != null && c.input == __instance)
-            __instance.crouchIsPressed = true;
     }
 }
 

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
+using PeakXR.UI.Controllers;
 using PeakXR.VR;
 using UnityEngine;
 
@@ -40,6 +41,9 @@ internal sealed class GhostDemo
         public readonly Renderer[] Dots = new Renderer[(int)GuideButton.Menu + 1];
         public readonly bool[] On = new bool[(int)GuideButton.Menu + 1];
         public Vector3 StickRest;
+
+        /// <summary>The player's hand this pad demonstrates, for the ghost model on the real controller.</summary>
+        public bool IsLeft;
     }
 
     private sealed class PropView
@@ -261,6 +265,11 @@ internal sealed class GhostDemo
         Light(pad, GuideButton.Upper, k.Button == GuideButton.Upper);
         Light(pad, GuideButton.Menu, k.Button == GuideButton.Menu);
         Light(pad, GuideButton.Stick, k.Button is GuideButton.Stick or GuideButton.StickClick);
+        // The player's own controller shows the same buttons lit (ui.controllers).
+        ControllerHints.Show(pad.IsLeft);
+        for (int i = 1; i <= (int)GuideButton.Menu; i++)
+            if (pad.On[i])
+                ControllerHints.Guide(pad.IsLeft, (GuideButton)i);
         var stick = pad.Dots[(int)GuideButton.Stick].transform;
         stick.localPosition =
             pad.StickRest
@@ -500,7 +509,7 @@ internal sealed class GhostDemo
 
     private Pad NewPad(string name, bool isLeft)
     {
-        var pad = new Pad();
+        var pad = new Pad { IsLeft = isLeft };
         // The pad's own scale undoes the stage scale, so the controller and its buttons stay readable.
         pad.Body = MeshChild(
             name,

@@ -40,6 +40,14 @@ internal sealed partial class SelfTestRunner
     /// <summary>The hand steps, after vr.07 on the beach.</summary>
     IEnumerator HandSteps()
     {
+        // First: a run filtered to them reaches them straight after the beach, with nothing held or worn yet.
+        yield return HandStep("vr.500-arm-poses", 300f, ArmPosesStep("vr.500-arm-poses", null));
+        yield return ItemStep(
+            "vr.501-arm-poses-held",
+            "Compass",
+            150f,
+            item => ArmPosesStep("vr.501-arm-poses-held", item)
+        );
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
         yield return HandStep("vr.286-quick-release", 25f, QuickReleaseStep());
@@ -1128,8 +1136,8 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         bool hand = VRInput.LeftHanded;
         float before = rig.Origin.eulerAngles.y;
-        // Turns pivot on the eye (RigDriver.UpdateTurnShift): the view must not slide sideways.
-        // Per-frame trace of eye, rig and body yaw, torso and turn shift, from a few frames before the turn.
+        // A turn rotates the view about the head and the view's anchor carries no turn term: it must not slide sideways.
+        // Per-frame trace of eye, rig and body yaw, torso and the eye model's offset, from a few frames before the turn.
         Rig.RigDriver.TraceTurnsUntil = Time.unscaledTime + 1f;
         yield return null;
         yield return null;
@@ -1920,7 +1928,7 @@ internal sealed partial class SelfTestRunner
     /// the head moves against the scripted, head-placed hands (issues #53-#56).</summary>
     static string StanceNote() =>
         F(
-            $"stance walking {Rig.RigDriver.FollowWalking}, debt {Rig.RigDriver.StanceDebt.magnitude:0.00} m"
+            $"stance walking {Rig.RigDriver.StanceWalking}, debt {Rig.RigDriver.StanceDebt.magnitude:0.00} m"
         );
 
     /// <summary>Rounding and float slack on <see cref="MaxHandFromEye"/>, so a pose built to the limit passes.</summary>

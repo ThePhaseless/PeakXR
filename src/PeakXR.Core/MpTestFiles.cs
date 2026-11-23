@@ -202,7 +202,7 @@ public sealed class JsonLine
 /// <summary>
 /// Requests from the VR side (A) to the observer (B) in the two-client test: A appends a line to
 /// <see cref="RequestFile"/>, B does it to its own character with the game's own commands, RPCs or input, and
-/// answers in <see cref="AckFile"/>. Lets A test what needs a friend in a state (passed out, webbed, crouching).
+/// answers in <see cref="AckFile"/>. Lets A test what needs a friend in a state (passed out, webbed).
 /// </summary>
 public static class MpRequest
 {
@@ -217,10 +217,6 @@ public static class MpRequest
 
     /// <summary>Clear statuses and wake or revive where B lies.</summary>
     public const string Wake = "wake";
-
-    /// <summary>Hold the crouch input; <see cref="Stand"/> lets go.</summary>
-    public const string Crouch = "crouch";
-    public const string Stand = "stand";
 
     /// <summary>Warp B onto A's head (the game's WarpPlayerRPC), to stand on A for a pal jump.</summary>
     public const string StandOn = "stand-on";
@@ -246,20 +242,40 @@ public static class MpRequest
     /// so a ping from another player reaches A (#130).</summary>
     public const string Ping = "ping";
 
+    /// <summary>B walks toward A at 0.3 of the stick for 2 s, writing its input and look the way the game's bots do
+    /// (decomp: BotToCharacterTranslator.cs:15-20): a friend walking into A (vr.316's walk-into window).</summary>
+    public const string WalkInto = "walk-into";
+
+    /// <summary>B samples A's copy every frame inside the named window (<see cref="WindowLine"/>) until the next window,
+    /// a close (no window name) or B's next checkpoint, plus a short tail for the pose delay (B's copy
+    /// sampler). Not waited on: A sends it as a window opens and keeps its own times.</summary>
+    public const string CopyWindow = "copy-window";
+
     public static bool Known(string what) =>
         what
             is PassOut
                 or Web
                 or Wake
-                or Crouch
-                or Stand
                 or StandOn
                 or HangBelow
                 or StartClimb
                 or WearPack
                 or SpawnItem
                 or Ping
+                or WalkInto
+                or CopyWindow
                 or Shot;
+
+    /// <summary>A <see cref="CopyWindow"/> request: the step and the window B tags its copy samples with; a null
+    /// <paramref name="window"/> closes the open one.</summary>
+    public static string WindowLine(int id, double t, string step, string window) =>
+        new JsonLine()
+            .Num("id", id)
+            .Str("do", CopyWindow)
+            .Num("t", t)
+            .Str("step", step)
+            .Str("tag", window)
+            .ToString();
 
     /// <summary>Shoot A as it is now, without turning B's look (<see cref="ShotLine"/>): a peer view of a moment A
     /// judges. B acks after the capture.</summary>
@@ -582,6 +598,47 @@ public static class MpDir
     /// <summary>Under Proton a Unix path is reached through Wine's <c>Z:</c> drive, which maps <c>/</c>.</summary>
     public static string ToNative(string path, bool windows) =>
         windows && path.StartsWith('/') ? "Z:" + path.Replace('/', '\\') : path;
+}
+
+/// <summary>
+/// Who hosts the two-client test. By default B (the observer) hosts and A joins. <c>-mprole a-host</c> on both
+/// clients makes A host and B join, so the run also covers a PeakXR host. The <c>lobby.json</c> hand-off then runs the
+/// other way: A deletes the old file and writes it, and B accepts only one written after its own start
+/// (<see cref="TryReadLobby"/>), which is why B starts first.
+/// </summary>
+public static class MpRole
+{
+    public const string Flag = "-mprole";
+    public const string AHost = "a-host";
+
+    /// <summary>True only for <c>-mprole a-host</c>; no flag or any other value keeps B hosting.</summary>
+    public static bool AHosts(IList<string> args)
+    {
+        int i = args.IndexOf(Flag);
+        return i >= 0
+            && i + 1 < args.Count
+            && string.Equals(args[i + 1], AHost, StringComparison.Ordinal);
+    }
+
+    /// <summary>A <c>lobby.json</c> written at or after <paramref name="notBefore"/> (Unix seconds): its lobby id and
+    /// the host's write time. An older file is the last run's and is refused.</summary>
+    public static bool TryReadLobby(
+        string text,
+        double notBefore,
+        out ulong lobbyId,
+        out double time
+    )
+    {
+        lobbyId = 0;
+        return JsonLine.TryReadNumber(text, "time", out time)
+            && time >= notBefore
+            && ulong.TryParse(
+                JsonLine.ReadString(text, "lobbyId"),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out lobbyId
+            );
+    }
 }
 
 /// <summary>

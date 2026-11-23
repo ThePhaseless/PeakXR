@@ -9,14 +9,26 @@ namespace PeakXR.Core;
 /// stance walk's new footing moved it 0.03-0.1 m (run 14: the view rose and fell 0.061 m in vr.45's slow leans,
 /// 0.088 m in vr.45b, 0.054 m in vr.273, while only the head moved). Held, the view follows the ground (a step up
 /// still lifts it) and the tracked head gives every real duck or rise. A closed gate (a jump, a fall, a crouch, stick
-/// walking, an outside force) releases it onto the body, and a body more than <see cref="Deadband"/> off the held
-/// height carries it along. Vertical only: <see cref="ViewHold"/> keeps the idle sway out of the level view.
+/// walking, an outside force) releases it onto the body. It engages after <see cref="EngageSeconds"/> with the
+/// height settled (a lean or head turn begun in that time waits for the hip to settle), and a body more than
+/// <see cref="Deadband"/> off the held height carries it along. Vertical only: <see cref="ViewHold"/> keeps the idle
+/// sway out of the level view.
 /// </summary>
 public sealed class ViewHeight
 {
-    /// <summary>Seconds the gate must stay open (on ground) before the height holds: a body still rising from a
-    /// crouch or settling from a landing is followed, not frozen part way.</summary>
+    /// <summary>Seconds the gate must stay open (on ground), with the body's smoothed height within
+    /// <see cref="SettleBand"/> of where it began, before the height holds: a body still rising from a crouch or
+    /// settling from a landing is followed, not frozen part way.</summary>
     public const float EngageSeconds = 0.5f;
+
+    /// <summary>Most the body's smoothed height may move from where the open window began before the window starts
+    /// again (m): 0.025 m over <see cref="EngageSeconds"/> is about 0.05 m/s. In r7b vr.54 the hold engaged on a
+    /// top-out's bounce (hip 4.50, 4.077, 4.129, about 4.115) and sat 0.035-0.049 m off.</summary>
+    public const float SettleBand = 0.025f;
+
+    /// <summary>Time constant (s) of the smoothed height the settle is judged on: a raw sample opened the window near a
+    /// sway's peak, so idle jitter past 0.025 m peak-to-peak never let it engage. A 2 Hz sway keeps about half.</summary>
+    public const float SettleSeconds = 0.12f;
 
     /// <summary>Most the held view may sit off the body's own height (m). Above the 0.131 m a stance push lifted the hip
     /// over the ground (run 20, vr.396 t346.46); a body further off stands on something the ground ray missed.</summary>
@@ -29,6 +41,10 @@ public sealed class ViewHeight
     private float above;
     private float off;
     private float openFor;
+
+    // The body's smoothed height, and where it was when the open window began.
+    private float smooth = float.NaN;
+    private float settleFrom = float.NaN;
     private bool have;
 
     /// <summary>The height is held this update.</summary>
@@ -45,7 +61,21 @@ public sealed class ViewHeight
     public float Update(float body, float ground, bool open, float dt)
     {
         bool grounded = !float.IsNaN(ground);
-        openFor = open && grounded ? openFor + dt : 0f;
+        smooth = float.IsNaN(smooth)
+            ? body
+            : smooth + (body - smooth) * (1f - MathF.Exp(-dt / SettleSeconds));
+        // Holding is still last update's: the band gates engagement only, so own motion never releases a hold (#107).
+        if (
+            !(open && grounded)
+            || float.IsNaN(settleFrom)
+            || (!Holding && MathF.Abs(smooth - settleFrom) > SettleBand)
+        )
+        {
+            openFor = 0f;
+            settleFrom = smooth;
+        }
+        else
+            openFor += dt;
         Holding = have && openFor >= EngageSeconds;
         if (Holding)
             off = Math.Clamp(ground + above - body, -Deadband, Deadband);
@@ -64,6 +94,8 @@ public sealed class ViewHeight
         have = false;
         Holding = false;
         openFor = 0f;
+        smooth = float.NaN;
+        settleFrom = float.NaN;
         off = 0f;
     }
 }

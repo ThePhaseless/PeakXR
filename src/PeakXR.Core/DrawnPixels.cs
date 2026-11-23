@@ -43,6 +43,58 @@ public static class DrawnPixels
         return changed / (a.Length / 4f);
     }
 
+    /// <summary>Fewest uncovered pixels for a hand-sized see-through thing to count as standing out in an eye; a
+    /// ghost hand 1.2 m off covers a few thousand.</summary>
+    public const int MinUncovered = 50;
+
+    /// <summary>What hiding a small thing uncovered (vr.173's ghost hand): how many pixels moved by
+    /// <see cref="ChannelStep"/> between <paramref name="shown"/> and <paramref name="hidden"/> without having moved
+    /// between <paramref name="before"/> and <paramref name="shown"/> (the scene's own motion), with their mean colour
+    /// (0xRRGGBB) shown and hidden. A thing as pale as what is behind it uncovers nothing: the first ghost hand moved
+    /// sand by 20 to 30 a channel.</summary>
+    public static int Uncovered(
+        byte[] before,
+        byte[] shown,
+        byte[] hidden,
+        out int drawn,
+        out int behind
+    )
+    {
+        drawn = behind = 0;
+        if (
+            before == null
+            || shown == null
+            || hidden == null
+            || before.Length != shown.Length
+            || hidden.Length != shown.Length
+        )
+            return 0;
+        int count = 0;
+        Span<long> sum = stackalloc long[6];
+        for (int i = 0; i + 3 < shown.Length; i += 4)
+        {
+            if (!Moved(shown, hidden, i) || Moved(before, shown, i))
+                continue;
+            count++;
+            for (int k = 0; k < 3; k++)
+            {
+                sum[k] += shown[i + k];
+                sum[k + 3] += hidden[i + k];
+            }
+        }
+        if (count > 0)
+        {
+            drawn = (int)((sum[0] / count << 16) | (sum[1] / count << 8) | (sum[2] / count));
+            behind = (int)((sum[3] / count << 16) | (sum[4] / count << 8) | (sum[5] / count));
+        }
+        return count;
+    }
+
+    private static bool Moved(byte[] a, byte[] b, int i) =>
+        Math.Abs(a[i] - b[i]) >= ChannelStep
+        || Math.Abs(a[i + 1] - b[i + 1]) >= ChannelStep
+        || Math.Abs(a[i + 2] - b[i + 2]) >= ChannelStep;
+
     /// <summary>Whether a panel is in the eye: <paramref name="signal"/> is the share changed by hiding it,
     /// <paramref name="noise"/> the share changed by one more frame with it shown.</summary>
     public static bool PanelDrawn(float noise, float signal) => signal - noise >= MinShare;

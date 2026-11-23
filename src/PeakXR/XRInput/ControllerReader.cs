@@ -89,6 +89,10 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     /// <summary>The controller's device name (it carries the interaction profile), for bug reports.</summary>
     public string Name => device.isValid ? device.name : "none";
 
+    /// <summary>The controller's device name, or null with no valid device. Read once when the device changes
+    /// (<c>InputDevice.name</c> allocates), so per-frame callers can compare it by reference.</summary>
+    public string DeviceName { get; private set; }
+
     public ControllerReader(bool left)
     {
         this.left = left;
@@ -111,6 +115,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             if (d.isValid)
                 Resolve(d);
             device = d;
+            DeviceName = d.isValid ? d.name : null;
         }
         // Its usages are looked up under the hand tracking's own guard (ReadHand).
         handFound = XRInputSampler.Pick(found, InputDeviceCharacteristics.HandTracking | side);

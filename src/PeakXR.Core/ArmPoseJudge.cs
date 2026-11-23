@@ -1,0 +1,259 @@
+using System;
+using System.Numerics;
+
+namespace PeakXR.Core;
+
+/// <summary>
+/// Pass rules for a drawn arm in one pose (the self-test's arm pose sweep): nobody watches the arms during that run,
+/// so "the elbow bends the right way, nothing is wrung or inside the body" has to be read off the joints. Each limit
+/// says why it has that value; the numbers the driver already works to (<see cref="ArmTwist.MaxWrist"/>) are
+/// reused so the judge and the arm agree.
+/// </summary>
+public static class ArmPoseJudge
+{
+    /// <summary>Elbow offset (m) off the shoulder-hand line below which the arm is straight and its bend direction
+    /// is noise (vr.08's <c>MinJudgedBend</c>).</summary>
+    public const float MinBend = 0.03f;
+
+    /// <summary>Most the bend direction may turn between two rendered frames, degrees, over what the arm's own
+    /// turn excuses (<see cref="FlipPerArmTurn"/>). A flipped elbow turns 90 to 180 degrees in one frame; the slow
+    /// sweep's largest honest swing (sides to overhead, 180 degrees over 1.5 s) is about 15 degrees a frame at the
+    /// virtual headset's 13 fps.</summary>
+    public const float MaxFlipDegrees = 45f;
+
+    /// <summary>Degrees of bend turn excused per degree the shoulder-hand line turned in the same frame: a hand
+    /// swinging about the shoulder carries the elbow's pole round with it.</summary>
+    public const float FlipPerArmTurn = 2f;
+
+    /// <summary>Most roll one joint (the elbow's skin under the forearm roll, or the wrist) may show, degrees. It
+    /// was 105: <see cref="ArmTwist.MaxWrist"/> (a quarter turn each) plus 15 of lag. At a half turn of roll the
+    /// elbow reads 109-110 with or without the forearm's rate limit, so that is not lag, and the wrist reads 115-116
+    /// since the hand stays on its controller (92 while it was held 24 degrees off it): the scripted half turn is
+    /// more than 180 about the forearm, and the joints read 8 and 21 with no roll at all. The pictures show the same
+    /// fists and cuffs as at a quarter turn, so the limit moved to clear those readings by 4 (#199). A wrist carrying
+    /// the 135 of a roll held just before the 225 degree wrap still fails.</summary>
+    public const float MaxTwistDegrees = 120f;
+
+    /// <summary>Most the hand may bend off the forearm's line, degrees: a wrist flexes about 80 and extends about
+    /// 70, plus the lag. <see cref="ArmTwist.Spread"/> limits the roll only; the elbow choice
+    /// (<see cref="ArmSwivel"/>) keeps it through the forearm's place. sides, out-side and pitch-down read 93-96 with
+    /// natural pictures and behind-head 107 broken (#199): kept, so the wrist term must bring them under. Where the
+    /// scout's own proportions put every swivel over it (behind-head, about 96), <see cref="WristLimit"/> judges
+    /// the floor plus <see cref="WristFloorSlack"/>.</summary>
+    public const float MaxWristSwingDegrees = 95f;
+
+    /// <summary>Degrees over <see cref="LeastWristSwing"/> the drawn wrist may bend where that least is itself over
+    /// <see cref="MaxWristSwingDegrees"/>: the elbow choice must come close to the best any swivel gives (the
+    /// offline replay's rule).</summary>
+    public const float WristFloorSlack = 5f;
+
+    /// <summary>
+    /// The least wrist bend, degrees, any elbow swivel could give an arm of <paramref name="upper"/> and
+    /// <paramref name="fore"/> from <paramref name="shoulder"/> to <paramref name="hand"/> whose hand's
+    /// straight-wrist line (<see cref="ArmSwivel.WristLine"/>, what the wrist bends off) is
+    /// <paramref name="wristLine"/>: the angle between the forearm and that line, at its smallest round the swivel
+    /// circle in 1-degree steps. Over <see cref="MaxWristSwingDegrees"/> the scout's own proportions bend the wrist,
+    /// not the elbow choice. 0 for an arm or line with no length.
+    /// </summary>
+    public static float LeastWristSwing(
+        Vector3 shoulder,
+        Vector3 hand,
+        float upper,
+        float fore,
+        Vector3 wristLine
+    )
+    {
+        var axis = hand - shoulder;
+        if (axis.LengthSquared() < 1e-12f || wristLine.LengthSquared() < 1e-12f)
+            return 0f;
+        var u = Vector3.Normalize(axis);
+        var e1 = Vector3.Normalize(
+            Vector3.Cross(u, MathF.Abs(u.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY)
+        );
+        var e2 = Vector3.Cross(u, e1);
+        float least = float.MaxValue;
+        for (int k = 0; k < 360; k++)
+        {
+            float a = k * (MathF.PI / 180f);
+            var elbow = ArmSwivel.ElbowAt(
+                shoulder,
+                hand,
+                upper,
+                fore,
+                MathF.Cos(a) * e1 + MathF.Sin(a) * e2,
+                out _
+            );
+            least = MathF.Min(least, Angle(hand - elbow, wristLine));
+        }
+        return least;
+    }
+
+    /// <summary>The wrist bend a pose is judged against: <see cref="MaxWristSwingDegrees"/>, or
+    /// <paramref name="leastSwing"/> (<see cref="LeastWristSwing"/>) plus <see cref="WristFloorSlack"/> where that
+    /// is higher.</summary>
+    public static float WristLimit(float leastSwing) =>
+        MathF.Max(MaxWristSwingDegrees, leastSwing + WristFloorSlack);
+
+    /// <summary>Most a drawn hand may sit off its controller's hand bone inside the drawn reach, metres (vr.08's
+    /// <c>MaxDrawnHandGap</c>: the ragdoll hand's own aim and lag after the stretch).</summary>
+    public const float MaxHandGap = 0.05f;
+
+    /// <summary>Past the reach a clean clamp keeps the hand this near the shoulder-controller line, degrees (vr.08's
+    /// <c>MaxFollowDegrees</c>)...</summary>
+    public const float MaxOffLineDegrees = 25f;
+
+    /// <summary>...and at least this share of the reach out: a hand left hanging halfway is not a clamp.</summary>
+    public const float ClampShare = 0.9f;
+
+    /// <summary>The reach's own slack (m): a controller this close to it may be judged either way.</summary>
+    public const float ReachSlack = 0.03f;
+
+    /// <summary>Deepest an arm bone's centre line may run inside the ragdoll's own torso or head capsule, metres
+    /// (<see cref="BodyClearance.CapsuleDepth"/>). The capsules are the body's collision surface, so a centre line
+    /// 2 cm inside them is already an arm half sunk into the body; less is ragdoll lag and skin brushing skin. (Before
+    /// #199 the shapes were guessed and drawn in by the limb's thickness, with 5 cm.)</summary>
+    public const float MaxDepth = 0.02f;
+
+    /// <summary>Most the fist point (where a drawn hand closes on its controller's grip) may sit off a held item's
+    /// colliders, metres: the fist closes on the handle, and 6 cm is about the scout fist's radius. A front item
+    /// (the Compass, 0.161 m) fails it until it turns about the fist instead of the wrist bone
+    /// (<c>ItemFront.Turn</c> about <c>Hand_R</c>, a #199 follow-up); do not raise it to hide that.</summary>
+    public const float MaxItemGap = 0.06f;
+
+    /// <summary>Most a mirrored pose's elbows may differ once mirrored, metres, over the hands' own difference: the
+    /// elbow swivels freely about the shoulder-hand line, so a quarter of the 0.3 m upper arm is two elbows visibly
+    /// apart.</summary>
+    public const float MaxMirror = 0.08f;
+
+    /// <summary>Most the two arms' roll at one joint may differ in size in a mirrored pose, degrees.</summary>
+    public const float MaxMirrorTwist = 25f;
+
+    /// <summary>The most the two arms' roll at one joint may differ in a mirrored pose, degrees:
+    /// <see cref="MaxMirrorTwist"/> plus the angle the hands' own mirror error (<paramref name="hands"/>, metres:
+    /// the body's sway or turn, not the arm's) spans at the shoulder of an arm <paramref name="reach"/> out. The
+    /// elbow clause excuses that error too (<see cref="MaxMirror"/>); a body crouched off its middle put the hands
+    /// 0.44 m off each other's mirror image and the rolls 32 degrees apart (#199).</summary>
+    public static float MirrorTwistLimit(float hands, float reach) =>
+        MaxMirrorTwist + MathF.Atan2(hands, reach) * (180f / MathF.PI);
+
+    /// <summary>
+    /// Which side of the shoulder-hand line the elbow is on against its <paramref name="hint"/> (the expected elbow
+    /// direction, such as the driver's swivel): the cosine between the elbow's offset and the hint's, both off that line.
+    /// 1 on the hint's side, -1 opposite (bent backwards). <paramref name="bend"/> is the elbow's offset (m) and
+    /// <paramref name="poleSin"/> the sine of the angle between the arm and the expected direction; see <see cref="BendSideJudged"/>.
+    /// </summary>
+    public static float BendSide(
+        Vector3 shoulder,
+        Vector3 elbow,
+        Vector3 hand,
+        Vector3 hint,
+        out float bend,
+        out float poleSin
+    )
+    {
+        var off = ArmMath.BendOffset(shoulder, elbow, hand);
+        var mid = (shoulder + hand) * 0.5f;
+        var pole = ArmMath.BendOffset(shoulder, shoulder + (hint - mid), hand);
+        bend = off.Length();
+        float reach = (hint - mid).Length();
+        poleSin = reach > 1e-6f ? pole.Length() / reach : 0f;
+        return bend > 1e-6f && pole.LengthSquared() > 1e-12f
+            ? Vector3.Dot(off, pole) / (bend * pole.Length())
+            : 0f;
+    }
+
+    /// <summary>Sine of the angle between the arm and the expected elbow direction below which
+    /// <see cref="BendSide"/> is not judged (30 degrees): nearer the arm's line the side is ill-defined, and only
+    /// <see cref="FlipExcess"/> judges the elbow.</summary>
+    public const float MinPoleSin = 0.5f;
+
+    /// <summary>Whether <see cref="BendSide"/> means anything: the arm is bent (<see cref="MinBend"/>) and the
+    /// expected direction is well off the arm's line (<see cref="MinPoleSin"/>).</summary>
+    public static bool BendSideJudged(float bend, float poleSin) =>
+        bend >= MinBend && poleSin >= MinPoleSin;
+
+    /// <summary>
+    /// Degrees the elbow's bend direction turned between two samples of one arm, less what the turn of the
+    /// shoulder-hand line excuses (<see cref="FlipPerArmTurn"/>); over <see cref="MaxFlipDegrees"/> is a flip. 0 when
+    /// the arm is straight in either sample.
+    /// </summary>
+    public static float FlipExcess(
+        Vector3 shoulder0,
+        Vector3 elbow0,
+        Vector3 hand0,
+        Vector3 shoulder1,
+        Vector3 elbow1,
+        Vector3 hand1
+    )
+    {
+        var b0 = ArmMath.BendOffset(shoulder0, elbow0, hand0);
+        var b1 = ArmMath.BendOffset(shoulder1, elbow1, hand1);
+        if (b0.Length() < MinBend || b1.Length() < MinBend)
+            return 0f;
+        return Angle(b0, b1) - FlipPerArmTurn * Angle(hand0 - shoulder0, hand1 - shoulder1);
+    }
+
+    /// <summary>Degrees of the swing part of <paramref name="relative"/> about unit <paramref name="axis"/>
+    /// (<see cref="ArmTwist.Decompose"/>): how far a joint bends its bone off the parent's line, the roll left out.</summary>
+    public static float SwingDegrees(Quaternion relative, Vector3 axis)
+    {
+        ArmTwist.Decompose(relative, axis, out var swing, out _);
+        return 2f * MathF.Acos(Math.Clamp(MathF.Abs(swing.W), 0f, 1f)) * (180f / MathF.PI);
+    }
+
+    /// <summary>
+    /// Degrees a bone spun about its own long axis between two samples: <paramref name="before"/> and
+    /// <paramref name="after"/> are its rotation in its parent's frame, <paramref name="axis"/> its unit long axis in
+    /// its own frame. This is the roll <see cref="ArmTwist.Spread"/> rate-limits on the forearm. The roll split off
+    /// about the parent's axis (<see cref="ArmTwist.Decompose"/>) multiplies any sideways tilt by the tangent of half
+    /// the bend, so on an elbow folded 160 degrees a 15 degree tilt read as 76 degrees of roll (#199).
+    /// </summary>
+    public static float SpinDegrees(Quaternion before, Quaternion after, Vector3 axis) =>
+        MathF.Abs(
+            ArmTwist.TwistAngle(Quaternion.Multiply(Quaternion.Conjugate(before), after), axis)
+        ) * (180f / MathF.PI);
+
+    /// <summary>
+    /// Whether the drawn <paramref name="hand"/> is where its <paramref name="target"/> asks: within
+    /// <see cref="MaxHandGap"/> of it while the target is inside <paramref name="reach"/> of the
+    /// <paramref name="shoulder"/>, else a clean clamp (<paramref name="clamped"/>): on the line to the target
+    /// (<paramref name="offLine"/> degrees, <see cref="MaxOffLineDegrees"/>) and <see cref="ClampShare"/> of the
+    /// reach out.
+    /// </summary>
+    public static bool HandReached(
+        Vector3 shoulder,
+        Vector3 hand,
+        Vector3 target,
+        float reach,
+        out float gap,
+        out float offLine,
+        out bool clamped
+    )
+    {
+        gap = Vector3.Distance(hand, target);
+        offLine = Angle(hand - shoulder, target - shoulder);
+        clamped = Vector3.Distance(shoulder, target) >= reach - ReachSlack;
+        if (gap <= MaxHandGap)
+            return true;
+        return clamped
+            && offLine <= MaxOffLineDegrees
+            && Vector3.Distance(shoulder, hand) >= ClampShare * reach;
+    }
+
+    /// <summary>Distance (m) between <paramref name="right"/> and <paramref name="left"/> mirrored across the plane
+    /// through <paramref name="origin"/> whose normal is unit <paramref name="rightAxis"/> (the body's middle).</summary>
+    public static float MirrorError(Vector3 left, Vector3 right, Vector3 origin, Vector3 rightAxis)
+    {
+        var l = left - origin;
+        var mirrored = l - 2f * Vector3.Dot(l, rightAxis) * rightAxis;
+        return Vector3.Distance(mirrored, right - origin);
+    }
+
+    static float Angle(Vector3 a, Vector3 b)
+    {
+        float n = a.Length() * b.Length();
+        return n < 1e-12f
+            ? 0f
+            : MathF.Acos(Math.Clamp(Vector3.Dot(a, b) / n, -1f, 1f)) * (180f / MathF.PI);
+    }
+}

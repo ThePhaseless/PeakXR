@@ -15,8 +15,9 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// Client A of the unattended two-client multiplayer test (feature id <c>sandbox.mptest</c>), only with the launch
-/// option <c>-peakxr-mptest</c>. It joins the lobby a vanilla peer running the MpObserver plugin hosts, then plays a
-/// scripted VR sequence with checkpoints both sides log under the same names (docs/testing.md). Unlike the self-test
+/// option <c>-peakxr-mptest</c>. It joins the lobby a vanilla peer running the MpObserver plugin hosts (or, with
+/// <c>-mprole a-host</c> on both clients, hosts one from the title for that peer to join), then plays a scripted VR
+/// sequence with checkpoints both sides log under the same names (docs/testing.md). Unlike the self-test
 /// it never turns the sandbox on: everything it does online is something a VR player can do with the controllers.
 /// </summary>
 public sealed class MpTestFeature : Feature
@@ -58,9 +59,14 @@ public sealed class MpTestFeature : Feature
             Path.DirectorySeparatorChar == '\\'
         );
         SelfTestRunner.MpDirectory = dir;
+        SelfTestRunner.MpAHosts = MpRole.AHosts(Environment.GetCommandLineArgs());
         var go = new GameObject("PeakXR.MpTest") { hideFlags = HideFlags.HideAndDontSave };
         go.AddComponent<SelfTestRunner>();
-        Plugin.Log.LogInfo(UserPath.Redact($"[mptest] files in {dir}"));
+        Plugin.Log.LogInfo(
+            UserPath.Redact(
+                $"[mptest] files in {dir}; {(SelfTestRunner.MpAHosts ? "A hosts, B joins" : "B hosts")}"
+            )
+        );
     }
 }
 

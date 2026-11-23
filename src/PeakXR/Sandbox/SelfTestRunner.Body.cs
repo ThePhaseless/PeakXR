@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using PeakXR.Avatar;
@@ -42,6 +43,15 @@ internal sealed partial class SelfTestRunner
     /// it bounded.</summary>
     static float Budget(float body) => SettleSeconds + body;
 
+    /// <summary>Stance debt per metre of scripted head offset: the debt is measured neck to neck, so a lean reads more
+    /// than the head moved (a 0.1 m scripted lean read 0.117-0.123 m of debt and vr.300's
+    /// 0.12 m read 0.154 m).</summary>
+    internal const float DebtPerHeadMetre = 1.2f;
+
+    /// <summary>The scripted head offset that holds about <paramref name="debt"/> of stance debt, so inside-band holds
+    /// are placed by the debt the step warning reads, not by the head.</summary>
+    static float HeadForDebt(float debt) => debt / DebtPerHeadMetre;
+
     /// <summary>
     /// WP3 steps that need the Tropics segment (breakable bridges hang in the jungle). Run once the run has jumped
     /// there, next to the vine steps (SelfTestRunner.cs, the Tropics branch).
@@ -69,7 +79,7 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return Restoring("vr.146-slope", Budget(10f), SlopeStep());
         yield return WarpBack();
-        yield return HandStep("vr.148-ragdoll-getup", Budget(10f), GetUpStep());
+        yield return HandStep("vr.148-ragdoll-getup", Budget(22f), GetUpStep());
         yield return HandStep("vr.149-knockback-side", Budget(16f), KnockbackSideStep());
         yield return HandStep("vr.150-pre-pass-out", Budget(16f), PrePassOutStep());
         yield return HandStep("vr.147-morale-glow", Budget(3f), MoraleGlowStep());
@@ -114,6 +124,55 @@ internal sealed partial class SelfTestRunner
             VRInput.HeadRotation = headTurn;
         };
         VRInput.TestOverride = headOverride;
+    }
+
+    /// <summary>Where the scripted neck sits under the eyes looking level (tracking space, m, head-local: up, back):
+    /// 0.15 m below and 0.08 m behind them. Against the product's neck that is 1 cm of yaw error, and at
+    /// -60 it moves the eyes 0.090 m forward where the model predicts 0.042 m, about a real neck.</summary>
+    static readonly Vector3 EyeOnNeck = new(0f, 0.15f, 0.08f);
+
+    /// <summary>The neck form of <see cref="ScriptHead(Vector3, Quaternion)"/>: the head on the neck under eyes at
+    /// <paramref name="eye"/> looking <paramref name="level"/>, turned and pitched to <paramref name="rotation"/> about
+    /// that neck. Glances, head turns and the look-down pitches use it; other steps pitch about the eye.</summary>
+    void ScriptHead(Vector3 eye, Quaternion level, Quaternion rotation) =>
+        ScriptHead(eye - level * EyeOnNeck + rotation * EyeOnNeck, rotation);
+
+    /// <summary>The level heading of the scripted head as it is held now.</summary>
+    Quaternion HeadLevel() => Quaternion.LookRotation(Flat(headTurn * Vector3.forward));
+
+    /// <summary>
+    /// <c>LookDownShot(tag)</c>: the scripted head pitches on its neck to -45 over 0.2 s, holds 0.2 s,
+    /// takes <see cref="ShotNow"/>, and comes back over 0.2 s. Its step back sits inside the band and it lasts under the
+    /// walk's delay, so nothing follows. Needs a scripted head (<see cref="ScriptHead(Vector3, Quaternion)"/>).
+    /// </summary>
+    IEnumerator LookDownShot(string tag)
+    {
+        if (!headScripted)
+        {
+            stepExtras.Add($"look-down shot {tag}: no scripted head");
+            yield break;
+        }
+        var at = headAt;
+        var turn = headTurn;
+        var level = HeadLevel();
+        var eye = at + level * EyeOnNeck - turn * EyeOnNeck;
+        var down = level * Quaternion.Euler(45f, 0f, 0f);
+        float t0 = Now;
+        while (Now - t0 < 0.2f)
+        {
+            ScriptHead(eye, level, Quaternion.Slerp(turn, down, (Now - t0) / 0.2f));
+            yield return null;
+        }
+        ScriptHead(eye, level, down);
+        yield return Wait(0.2f);
+        yield return ShotNow(tag);
+        t0 = Now;
+        while (Now - t0 < 0.2f)
+        {
+            ScriptHead(eye, level, Quaternion.Slerp(down, turn, (Now - t0) / 0.2f));
+            yield return null;
+        }
+        ScriptHead(at, turn);
     }
 
     void ReleaseHead()
@@ -220,11 +279,11 @@ internal sealed partial class SelfTestRunner
             stepNote =
                 "head 0.9 m from a body that cannot follow: "
                 + note
-                + "; stalled follow skipped, RoomScaleWalking off";
+                + "; stalled walk skipped, RoomScaleWalking off";
             yield break;
         }
         yield return Wait(1f);
-        yield return StalledFollow(wall => bodyRestore += () => UnityEngine.Object.Destroy(wall));
+        yield return StalledWalk(wall => bodyRestore += () => UnityEngine.Object.Destroy(wall));
         if (stepOk)
             stepNote = $"head 0.9 m from a body that cannot follow: {note}; {stalledNote}";
     }
@@ -237,7 +296,7 @@ internal sealed partial class SelfTestRunner
     /// one recenter fade (LocomotionInput.WarnFar, RecenterFade); the body stays on its side of the wall. The head
     /// passes over the wall, so the eye guard stays out of it. Releasing the head afterwards walks the body forward
     /// onto open ground, which the next settle warps home from.</summary>
-    IEnumerator StalledFollow(Action<GameObject> placed)
+    IEnumerator StalledWalk(Action<GameObject> placed)
     {
         var c = Character.localCharacter;
         HeadFrame(out var head, out var forward, out _);
@@ -265,13 +324,13 @@ internal sealed partial class SelfTestRunner
         float maxGap = 0f;
         bool everStalled = false;
         bool crouched = false;
-        int drops = LocomotionInput.FollowDrops;
+        int drops = LocomotionInput.HeadAwayFrames;
         while (Now - t0 < 1f)
         {
             ScriptHead(head - forward * Ease(0f, 0.7f, Now - t0), rot);
             faded = Mathf.Max(faded, VRFade.Target);
-            maxGap = Mathf.Max(maxGap, LocomotionInput.FollowGap);
-            everStalled |= LocomotionInput.FollowStalled;
+            maxGap = Mathf.Max(maxGap, LocomotionInput.HeadOffBody);
+            everStalled |= LocomotionInput.StanceBlocked;
             crouched |= c.data.isCrouching;
             yield return null;
         }
@@ -286,17 +345,17 @@ internal sealed partial class SelfTestRunner
         )
         {
             faded = Mathf.Max(faded, VRFade.Target);
-            maxGap = Mathf.Max(maxGap, LocomotionInput.FollowGap);
-            everStalled |= LocomotionInput.FollowStalled;
+            maxGap = Mathf.Max(maxGap, LocomotionInput.HeadOffBody);
+            everStalled |= LocomotionInput.StanceBlocked;
             crouched |= c.data.isCrouching;
             yield return null;
         }
         float back0 = Vector3.Dot(c.Center - start, back);
         yield return ExpectCue(DomLeft, DenyReason.NotNow, since, false, 0.1f, seen: false);
         string cue = cueNote;
-        // What the follow did, so a miss names its cause (run 52 failed with no numbers).
+        // What the walk did, so a miss names its cause (a run failed with no numbers).
         string trail = F(
-            $"head-body gap up to {maxGap:0.00} m, stalled {everStalled}, follow dropouts {LocomotionInput.FollowDrops - drops}, crouched {crouched}, NotNow on the right {CueLog.Capture.Fired(false, DenyReason.NotNow, since, false, out _)}, on the left {CueLog.Capture.Fired(true, DenyReason.NotNow, since, false, out _)}, fade {faded:0.00}"
+            $"head-body gap up to {maxGap:0.00} m, stalled {everStalled}, walk dropouts {LocomotionInput.HeadAwayFrames - drops}, crouched {crouched}, NotNow on the right {CueLog.Capture.Fired(false, DenyReason.NotNow, since, false, out _)}, on the left {CueLog.Capture.Fired(true, DenyReason.NotNow, since, false, out _)}, fade {faded:0.00}"
         );
         if (!stepOk)
             Note(trail);
@@ -306,7 +365,7 @@ internal sealed partial class SelfTestRunner
         ReleaseHead();
         yield return Wait(2f);
         stalledNote = F(
-            $"stalled follow: body {back0:0.00} m back toward the wall 0.45 m behind, cleared {cleared}, {trail}: {cue}"
+            $"stalled walk: body {back0:0.00} m back toward the wall 0.45 m behind, cleared {cleared}, {trail}: {cue}"
         );
         if (!stepOk)
             yield break;
@@ -1101,25 +1160,48 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1749): when control returns past 0.9 the off hand gets
-    /// the footing tick, and the stick walks again.</summary>
+    /// the footing tick, and the stick walks again. Its stance clause <c>vr.148-return</c>: no stance walk within 2 s of
+    /// the return and the drawn eyes on the view (I3) within 6 s; the return being a placement behind black is the
+    /// whole-step I2. The I4 baseline is taken standing before the fall; lying is never a rest.</summary>
     IEnumerator GetUpStep()
     {
         var c = Character.localCharacter;
+        yield return StanceJudges.Baseline();
         float since = CueMark();
         c.photonView.RPC("RPCA_Fall", RpcTarget.All, 2f, 0f);
         yield return WaitFor(() => c.data.currentRagdollControll < 0.5f, 1f);
         yield return WaitFor(() => c.data.currentRagdollControll > 0.9f, 6f);
+        var back = StanceSampler.Open();
+        float returned = Now;
         yield return ExpectFeelOff(CueFeel.Contact, since, 1f);
         if (!stepOk)
             yield break;
         string tick = cueNote;
+        yield return WaitFor(() => Now - returned >= 2f, 2f);
+        int walks = back.Pushes;
+        yield return WaitFor(() => StanceSampler.AtRest, Mathf.Max(0f, 6f - (Now - returned)));
+        StanceSampler.Close(back);
+        float eyes = StanceJudges.EyesOff(c, out float facing);
+        float most = StanceJudges.EyesLimit(false);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        StanceJudges.Judge(
+            "vr.148-return",
+            walks == 0 && eyes <= most,
+            F(
+                $"{walks} pushes in 2 s, drawn eyes {eyes:0.000} m off the view {Now - returned:0.0} s after the return ({(StanceSampler.AtRest ? "at rest" : "not at rest")}, facing {facing:0} deg off)"
+            ),
+            F($"0 pushes, {most:0.00} m"),
+            fails,
+            notes,
+            back
+        );
         float walked = 0f;
         yield return Walk(c, OffLeft, 0.8f, d => walked = d);
-        var note = $"walked {walked:0.00} m after getting up; {tick}";
+        notes.Insert(0, $"walked {walked:0.00} m after getting up; {tick}");
         if (walked < 0.3f)
-            Fail(note);
-        else
-            stepNote = note;
+            fails.Insert(0, $"walked {walked:0.00} m after getting up");
+        Conclude(fails, notes);
     }
 
     /// <summary>vr.149: knockbacks from the right (RPCA_AddForceAtPosition, Character.cs:458, applied locally) rumble
@@ -2241,9 +2323,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.219: passed out, the detached view follows the body without the player. The body is moved 3 m (the game's
     /// warp, as a fall or a throw would move it) and the view must ease after it: the comfort vignette closes while
-    /// the view moves (LocomotionDriver reads the rig origin while detached), its acceleration stays under the
-    /// chase limit (<see cref="ViewMotionLimit"/>) and its speed under the cap; jumps over 1.5 m in a frame (a
-    /// re-place behind a fade) are left out. With Camera.ThirdPersonFollow 0 the view stays still, which passes.
+    /// the view moves (LocomotionDriver reads the view's artificial step, RigDriver.ArtificialViewStep), its
+    /// acceleration stays under the chase limit (<see cref="ViewMotionLimit"/>) and its speed under the cap; jumps over
+    /// 1.5 m in a frame (a re-place behind a fade) are left out. With Camera.ThirdPersonFollow 0 the view stays still, which passes.
     /// </summary>
     IEnumerator SpectateComfortStep()
     {

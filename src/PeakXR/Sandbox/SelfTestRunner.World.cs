@@ -50,9 +50,10 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return HandStep("vr.84-book-of-bones", 30f, BookStep(usedUp: false));
         yield return HandStep("vr.84b-book-used-up", 30f, BookStep(usedUp: true));
-        yield return ItemStep("vr.87-fuse-lit", "Torch", 40f, FuseLitStep);
+        // 55 s: FlameToFuse's stand check can step down up to four times, about 3.1 s per warp (#193).
+        yield return ItemStep("vr.87-fuse-lit", "Torch", 55f, FuseLitStep);
         yield return WarpBack();
-        yield return ItemStep("vr.88-scout-cannon", "Torch", 40f, CannonStep);
+        yield return ItemStep("vr.88-scout-cannon", "Torch", 55f, CannonStep);
         yield return WarpBack();
         yield return HandStep("vr.92-checkpoint", 40f, CheckpointStep());
         yield return HandStep("vr.94-effigy-nobody-down", 20f, EffigyStep());
@@ -734,7 +735,10 @@ internal sealed partial class SelfTestRunner
     /// fuse, on the side away from a cannon's entry (it pulls in and launches whoever is within 1 m of it, dropping
     /// what they hold, ScoutCannon.cs:66-110); the head stoops until it is at most <see cref="StoopReach"/> over the
     /// hand's goal, as a player kneels at a fuse low on its prop (vr45 and vr46: a standing body's ragdoll arm stalled
-    /// the flame 0.96 m short and the hand never moved); then the hand carries the flame onto the fuse's collider
+    /// the flame 0.96 m short and the hand never moved). Before the stoop the stand is checked: a
+    /// run had the warp leave the body on the prop, the hip 1.1-1.3 m over the ground and the
+    /// fuse about 1 m below the feet (#193), so a stand too high over the fuse or out of stooped reach steps down to
+    /// the fuse's other sides first; then the hand carries the flame onto the fuse's collider
     /// (FireGestures: within 0.12 m of it; vr43 aimed at its transform) until <paramref name="done"/> or
     /// <paramref name="seconds"/>. Fails when the torch is lost or the hand ends past a player's reach.
     /// </summary>
@@ -785,10 +789,67 @@ internal sealed partial class SelfTestRunner
             outSide ? fuseOut
             : entry != null ? at - entry.position
             : default;
+        var fuseCol = fuse.GetComponentInChildren<Collider>();
+        Vector3 Touch() => fuseCol != null ? fuseCol.bounds.center : at;
+        // The side the first warp stands on, read before it moves the body (WarpFacing stands on the player's side).
+        var standSide = side == default ? Flat(c.Center - at) : side;
+        float standDist = 0.8f;
         if (side != default)
             yield return WarpBeside(at, 0.8f, side);
         else
             yield return WarpFacing(at, 0.8f);
+        // A warp that leaves the body up on the fuse's prop stoops at a fuse out of reach (#193): step down beside it.
+        bool High() => Feet(c).y > Touch().y + 0.3f || !InStoopReach(c, Touch());
+        string standNote = "";
+        if (HeldItem() != null && High())
+        {
+            float firstOver = Feet(c).y - Touch().y;
+            var tries = new (Vector3 Dir, float Dist, string Label)[]
+            {
+                (Quaternion.AngleAxis(90f, Vector3.up) * standSide, 0.8f, "+90 degrees"),
+                (Quaternion.AngleAxis(-90f, Vector3.up) * standSide, 0.8f, "-90 degrees"),
+                (-standSide, 0.8f, "the far side"),
+                (standSide, 1.2f, "the first side"),
+            };
+            var tried = new List<string>();
+            bool stood = false;
+            foreach (var (dir, dist, label) in tries)
+            {
+                if (
+                    entry != null
+                    && Vector3.Distance(at + Flat(dir) * dist, entry.position) <= 1.2f
+                )
+                    continue;
+                yield return WarpBeside(at, dist, dir);
+                standSide = dir;
+                standDist = dist;
+                tried.Add(F($"{dist:0.0} m at {label}: feet {Feet(c).y - Touch().y:0.00} m above"));
+                if (HeldItem() == null)
+                {
+                    Fail(
+                        "the lit torch left the hand on a step-down beside the fuse: "
+                            + string.Join(", ", tried)
+                            + "; "
+                            + Whereabouts(given, entry)
+                    );
+                    yield break;
+                }
+                if (!High())
+                {
+                    stood = true;
+                    standNote = F(
+                        $"stood {dist:0.0} m at {label} after {tried.Count} step-down(s); feet {firstOver:0.00} m above the fuse at first ({string.Join(", ", tried)})"
+                    );
+                    break;
+                }
+            }
+            if (!stood)
+                standNote = F(
+                    $"no stand beside the fuse off its prop after {tried.Count} tries; feet {firstOver:0.00} m above it at first ({string.Join(", ", tried)})"
+                );
+        }
+        if (standNote.Length > 0)
+            Note(standNote);
         var torch = HeldItem();
         if (torch == null)
         {
@@ -803,8 +864,6 @@ internal sealed partial class SelfTestRunner
         var flame = FireGestures.FlamePoint(torch);
         if (flame == null)
             flame = torch.transform;
-        var fuseCol = fuse.GetComponentInChildren<Collider>();
-        Vector3 Touch() => fuseCol != null ? fuseCol.bounds.center : at;
         var rig = VRRig.Instance;
         // The torch must ride the hand before the hand can carry it: run 48 carried a controller that ended 1.17 m
         // from the flame, so the flame never reached the fuse. Give the held copy up to 1.5 s to settle in the hand.
@@ -812,9 +871,14 @@ internal sealed partial class SelfTestRunner
         // which is the torch's length.
         var driver = AvatarPoseDriver.Of(c);
         float Gap() => driver != null ? driver.HeldItemGap : -1f;
+        // Issue #193's watch runs from here, as a torch can come in free of the hand from the warp.
+        var weld = new WeldWatch(driver);
+        weldTrace = "";
+        StartCoroutine(WatchWeld(driver, weld));
         yield return WaitFor(() => flame != null && Gap() >= 0f && Gap() <= ItemOnHand, 1.5f);
         if (flame == null)
         {
+            weld.Running = false;
             Fail("the torch left the hand after the warp to the fuse");
             yield break;
         }
@@ -845,6 +909,7 @@ internal sealed partial class SelfTestRunner
         yield return null;
         if (flame == null)
         {
+            weld.Running = false;
             Fail("the torch left the hand while tipping it toward the fuse");
             yield break;
         }
@@ -859,9 +924,11 @@ internal sealed partial class SelfTestRunner
         LookAtHand(torchLeft);
         carryMark = CueMark();
         yield return ReachDown(left, () => Touch() + lead, 0.6f);
+        float reachEnd = Now;
         if (flame == null)
         {
-            Fail("the torch left the hand while reaching for the fuse");
+            weld.Running = false;
+            Fail("the torch left the hand while reaching for the fuse: " + weld.Trace(reachEnd));
             yield break;
         }
         // A held item must stay on its stooped hand (avatar.local FollowHeld lets it leave a ragdoll arm that cannot
@@ -874,12 +941,14 @@ internal sealed partial class SelfTestRunner
             new WeldGate().ReleaseHold + 0.5f
         );
         float stoopedGap = Gap();
+        weld.Running = false;
+        weldTrace = weld.Trace(reachEnd);
         if (flame == null || stoopedGap < 0f || stoopedGap > ItemOnHand)
         {
             // A held item that does not follow its hand cannot be brought anywhere: say so instead of a fuse miss.
             Fail(
                 F(
-                    $"the held {torch.name} is {stoopedGap:0.00} m from its place in the {(left ? "left" : "right")} hand after the stoop ({inHandGap:0.00} m as the reach ended, stooped {headDrop:0.00} m, free of the ragdoll hand {driver != null && driver.HeldReleased}); the held item does not follow a stooped hand"
+                    $"the held {torch.name} is {stoopedGap:0.00} m from its place in the {(left ? "left" : "right")} hand after the stoop ({inHandGap:0.00} m as the reach ended, stooped {headDrop:0.00} m, free of the ragdoll hand {driver != null && driver.HeldReleased}); the held item does not follow a stooped hand; {weldTrace}"
                 )
             );
             yield break;
@@ -889,7 +958,7 @@ internal sealed partial class SelfTestRunner
         if (!InStoopReach(c, Touch()))
         {
             yield return StandUp(left);
-            yield return WarpBeside(at, 0.8f, side);
+            yield return WarpBeside(at, standDist, standSide);
             if (flame == null || HeldItem() != torch)
             {
                 Fail("the torch left the hand on the step back beside the fuse");
@@ -900,7 +969,7 @@ internal sealed partial class SelfTestRunner
             {
                 Fail(
                     F(
-                        $"the fuse stays past a stooped reach after stepping beside it again: body {FlatDistance(c.Center, Touch()):0.00} m from it, standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground"
+                        $"the fuse stays past a stooped reach after stepping beside it again: body {FlatDistance(c.Center, Touch()):0.00} m from it, standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground; {standNote}"
                     )
                 );
                 yield break;
@@ -969,10 +1038,101 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(fuseCol.ClosestPointOnBounds(flame.position), flame.position)
                 : Vector3.Distance(at, flame.position);
         flameNote = F(
-            $"flame {gap:0.00} m from {(fuseCol != null ? fuseCol.name : fuse.name)} ({Touch().y - Feet(c).y:0.00} m over the feet), hand {Vector3.Distance(rig.Head.position, rig.Hand(left).position):0.00} m from the eye and {Vector3.Distance(rig.Hand(left).position, flame.position):0.00} m from the flame, stooped {headDrop:0.00} m, body {FlatDistance(c.Center, Touch()):0.00} m from the fuse standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground, {CarryNote}; {fuseWay}"
+            $"flame {gap:0.00} m from {(fuseCol != null ? fuseCol.name : fuse.name)} ({Touch().y - Feet(c).y:0.00} m over the feet), hand {Vector3.Distance(rig.Head.position, rig.Hand(left).position):0.00} m from the eye and {Vector3.Distance(rig.Hand(left).position, flame.position):0.00} m from the flame, stooped {headDrop:0.00} m, body {FlatDistance(c.Center, Touch()):0.00} m from the fuse standing {TrackedFloorY() - Feet(c).y:0.00} m over the ground, {CarryNote}; {fuseWay}; {weldTrace}; {standNote}"
         );
         if (OverReach(left) is { } far)
             Fail($"{far}: {flameNote}");
+    }
+
+    /// <summary>The last <see cref="FlameToFuse"/>'s <see cref="WeldWatch.Trace"/>, for its notes.</summary>
+    string weldTrace = "";
+
+    /// <summary>
+    /// Issue #193's trace from <see cref="FlameToFuse"/>'s warp beside the fuse to its stooped wait: whether a rigid
+    /// turn or a pivot piece moved the body just before the held torch left the hand's weld (its first and last
+    /// break, the weld closing and breaking again counted). Pieces and refused turns are
+    /// <see cref="StanceCounters"/> deltas; applied rigid turns have no counter, so they are the frames where
+    /// <c>Pivot.TurnShift</c> moved (it moves on every turn of a body holding an item, whose centre the turn keeps).
+    /// </summary>
+    sealed class WeldWatch
+    {
+        public bool Running = true;
+        public readonly bool FreeAtStart;
+        public bool Released;
+        readonly int pieces0 = StanceCounters.Pieces;
+        readonly int refused0 = StanceCounters.TurnRefusals;
+        readonly float since = Time.time;
+        public int Turns;
+        public int Breaks;
+
+        /// <summary>At the first and the last break: <c>Now</c>, and the seconds since the last piece or rigid turn
+        /// (NaN with neither since the warp).</summary>
+        public float FirstBrokeAt = float.NaN;
+        public float FirstMoveGap = float.NaN;
+        public float BrokeAt = float.NaN;
+        public float LastMoveGap = float.NaN;
+
+        /// <summary>The gap since <paramref name="moveAt"/> (<c>Time.time</c> of the last piece or rigid turn), NaN
+        /// when it came before the warp.</summary>
+        public float Gap(float moveAt) => moveAt >= since ? Time.time - moveAt : float.NaN;
+
+        public WeldWatch(AvatarPoseDriver driver) =>
+            Released = FreeAtStart = driver != null && driver.HeldReleased;
+
+        public string Trace(float reachEnd)
+        {
+            string broke =
+                Breaks == 0
+                    ? FreeAtStart
+                        ? "the torch free of the hand's weld from the warp on"
+                        : "the weld held"
+                    : F(
+                        $"weld breaks {Breaks}{(FreeAtStart ? " (free at the warp)" : "")}, the first {Break(FirstBrokeAt, FirstMoveGap)}, the last {Break(BrokeAt, LastMoveGap)}"
+                    );
+            string Break(float at, float gap) =>
+                F($"{at - reachEnd:0.00} s from the reach end, ")
+                + (
+                    float.IsNaN(gap)
+                        ? "no turn or piece since the warp"
+                        : F($"{gap:0.00} s after the last rigid turn or piece")
+                );
+            return F(
+                $"weld trace: pieces +{StanceCounters.Pieces - pieces0}, rigid-turn frames {Turns}, turns refused +{StanceCounters.TurnRefusals - refused0}; {broke}"
+            );
+        }
+    }
+
+    /// <summary>Samples <paramref name="w"/> each frame while it runs (capped at 30 s): rigid turns, and each frame
+    /// the held item leaves the hand's weld.</summary>
+    static IEnumerator WatchWeld(AvatarPoseDriver driver, WeldWatch w)
+    {
+        var shift = AvatarPatches.Pivot.TurnShift;
+        float lastTurnAt = float.NegativeInfinity;
+        float t0 = Now;
+        while (w.Running && driver != null && Now - t0 < 30f)
+        {
+            yield return null;
+            var now = AvatarPatches.Pivot.TurnShift;
+            if (now != shift)
+            {
+                w.Turns++;
+                shift = now;
+                lastTurnAt = Time.time;
+            }
+            bool released = driver.HeldReleased;
+            if (released && !w.Released)
+            {
+                w.Breaks++;
+                w.BrokeAt = Now;
+                w.LastMoveGap = w.Gap(Mathf.Max(AvatarPatches.BodyFacing.LastPieceAt, lastTurnAt));
+                if (w.Breaks == 1)
+                {
+                    w.FirstBrokeAt = w.BrokeAt;
+                    w.FirstMoveGap = w.LastMoveGap;
+                }
+            }
+            w.Released = released;
+        }
     }
 
     /// <summary>A stooping head reaches <paramref name="target"/>: the body stands on the ground (not up on a prop)
@@ -2369,17 +2529,41 @@ internal sealed partial class SelfTestRunner
             Fail("TryCheckpoint did not use the flag");
             yield break;
         }
-        yield return Until(() => WorldHolds.Notices > before, 3f, "no notice after the checkpoint");
+        float checkpointAt = Now;
+        static bool FirstPerson() => Rig.RigDriver.ViewOnBody && !Rig.RigDriver.ViewDetached;
+        bool chased = !FirstPerson();
+        yield return Until(
+            () =>
+            {
+                chased |= !FirstPerson();
+                return WorldHolds.Notices > before;
+            },
+            3f,
+            "no notice after the checkpoint"
+        );
         if (!stepOk)
             yield break;
         yield return ExpectFeel(VRInput.OffHandLeft, CueFeel.Contact, mark, within: 0f);
         var sound = CueLog.Capture.LastSound(CueSound.Notice);
         if (stepOk && (sound.At < mark || Vector3.Distance(sound.Position.U(), at) > 0.5f))
             Fail("no notice note at the flag");
-        else if (stepOk)
-            stepNote = F(
+        if (!stepOk)
+            yield break;
+        // TryCheckpoint drops ragdoll control to 0 (Character.cs:661), so Camera.DetachOnRagdoll shows the chase
+        // view for a while: wait for first person so the end eye shot shows the head view (#180).
+        chased |= !FirstPerson();
+        yield return WaitFor(FirstPerson, 5f - (Now - checkpointAt));
+        string viewNote =
+            !FirstPerson() ? "; still in the chase view 5 s after TryCheckpoint"
+            : chased
+                ? F(
+                    $"; ragdoll chase view for {Now - checkpointAt:0.0} s after TryCheckpoint (control 0, Character.cs:661; Camera.DetachOnRagdoll)"
+                )
+            : "; no chase view after TryCheckpoint";
+        stepNote =
+            F(
                 $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; {cueNote}; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:597) is not staged"
-            );
+            ) + viewNote;
     }
 
     // ---------------------------------------------------------------- end of run
@@ -3502,17 +3686,33 @@ internal sealed partial class SelfTestRunner
     {
         var rig = VRRig.Instance;
         var rect = (RectTransform)button.transform;
-        var target = rect.TransformPoint(rect.rect.center);
-        HeadFrame(out var head, out var forward, out var right);
-        for (int i = 0; i < 2; i++)
+        // Re-aim until a ray hovers the button: a panel still moving after the first aim left all three of vr.86's
+        // presses 2-3 cm off Next on its backdrop in one full run.
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            bool left = i == 0;
-            var p = head + (left ? -right : right) * 0.15f + Vector3.down * 0.2f + forward * 0.2f;
-            var dir = rig.Origin.InverseTransformDirection(target - rig.Origin.TransformPoint(p));
-            Script(left).Position = p;
-            Script(left).Rotation = HandLook(dir, Vector3.up);
+            var target = rect.TransformPoint(rect.rect.center);
+            HeadFrame(out var head, out var forward, out var right);
+            for (int i = 0; i < 2; i++)
+            {
+                bool left = i == 0;
+                var p =
+                    head + (left ? -right : right) * 0.15f + Vector3.down * 0.2f + forward * 0.2f;
+                var dir = rig.Origin.InverseTransformDirection(
+                    target - rig.Origin.TransformPoint(p)
+                );
+                Script(left).Position = p;
+                Script(left).Rotation = HandLook(dir, Vector3.up);
+            }
+            yield return Wait(0.3f);
+            var over = UI.World.LaserPointer.Over;
+            if (over != null && over.transform.IsChildOf(button.transform))
+                break;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] laser aim on '{button.name}' hovers '{(over != null ? over.name : "nothing")}' (target {target}, attempt {attempt + 1})"
+                )
+            );
         }
-        yield return Wait(0.3f);
         Script(true).Trigger = Script(false).Trigger = 1f;
         yield return Wait(0.15f);
         Script(true).Trigger = Script(false).Trigger = 0f;

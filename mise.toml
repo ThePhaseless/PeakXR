@@ -21,6 +21,10 @@ PEAK_DIR = "{{ get_env(name='PEAK_DIR', default=env.HOME ~ '/.local/share/Steam/
 description = "Fetch, verify and build the XR runtime deps (OpenXR + OpenVR fallback) into deps/"
 run = "bash tools/fetch-xr-deps.sh"
 
+[tasks.models]
+description = "Re-download and trim the webxr-input-profiles controller models into assets/controllers/ (commit the result)"
+run = "bash tools/update-controller-models.sh"
+
 [tasks.build]
 description = "Build the solution (Release)"
 depends = ["deps"]

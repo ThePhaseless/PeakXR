@@ -80,43 +80,72 @@ namespace PeakXR.Core
         }
 
         /// <summary>
-        /// First-person eye point: <paramref name="offset"/> (see <see cref="EyeOffset"/>) in front of and above the
-        /// torso along the rig heading <paramref name="yawDeg"/>. The rig heading, not the head's, because the
-        /// tracked head already carries its own swing about the neck.
+        /// Eye point: <paramref name="offset"/> (see <see cref="EyeOffset"/>) in front of and above the torso along
+        /// <paramref name="yawDeg"/>: the body's own heading for the local stance (its neck, <see cref="BodyStance.BodyNeck"/>),
+        /// the rig heading for a watched player's eyes. The local first-person goal has no forward term: the room
+        /// anchor carries it (<see cref="ZeroDebtAnchor"/>), so a turn moves no goal.
         /// </summary>
         public static Vector3 EyeAnchor(Vector3 center, float yawDeg, Vector2 offset) =>
             center + RotateYaw(yawDeg, new Vector3(0f, offset.Y, offset.X));
 
         /// <summary>
-        /// The shift added to <see cref="EyeAnchor"/> after the rig turns from <paramref name="fromYawDeg"/> to
-        /// <paramref name="toYawDeg"/>: a turn pivots on the eye, so the eye stays put while the body (and the eye's
-        /// <paramref name="forward"/> offset) swings under it. Horizontal only; a full circle returns the shift.
+        /// The room anchor (tracking-space x, z) of a zero-debt placement: the origin placed on <paramref name="goal"/>
+        /// (<see cref="OriginPosition"/>) puts the player's neck (<paramref name="head"/> turned on
+        /// <paramref name="neckOffset"/> by <paramref name="headRot"/>, both in tracking space) level on
+        /// <paramref name="bodyNeck"/>, so D0 is zero at the body's own heading whatever way the headset faces.
         /// </summary>
-        public static Vector3 TurnShift(
-            Vector3 shift,
-            float fromYawDeg,
-            float toYawDeg,
-            float forward
+        /// <param name="yawDeg">The rig's yaw.</param>
+        /// <param name="bodyNeck">The body's neck point S (world).</param>
+        public static Vector2 ZeroDebtAnchor(
+            Vector3 head,
+            Quaternion headRot,
+            float yawDeg,
+            Vector3 goal,
+            Vector3 bodyNeck,
+            Vector3 neckOffset,
+            float scale
+        )
+        {
+            var neck = HeadNeck.Point(head, headRot, neckOffset, 1f);
+            var room = RotateYaw(-yawDeg, bodyNeck - goal) / scale;
+            return new Vector2(neck.X - room.X, neck.Z - room.Z);
+        }
+
+        /// <summary>
+        /// A level world vector as tracking-space (x, z) metres: what the room anchor moves by so a goal that moved by
+        /// <paramref name="world"/> leaves the view where it was (the own-travel absorb, a rigid shift).
+        /// </summary>
+        public static Vector2 RoomDelta(Vector3 world, float yawDeg, float scale)
+        {
+            var t = RotateYaw(-yawDeg, world) / scale;
+            return new Vector2(t.X, t.Z);
+        }
+
+        /// <summary>
+        /// The view's artificial step (I1): where this frame's origin puts the tracked <paramref name="head"/> less
+        /// where last frame's put the same head. The head's own motion cancels; a turn about the head and a walk the
+        /// room anchor absorbed are zero; anything else moving the origin shows whole.
+        /// </summary>
+        public static Vector3 ArtificialStep(
+            Vector3 head,
+            Vector3 origin,
+            float yawDeg,
+            float scale,
+            Vector3 lastOrigin,
+            float lastYawDeg,
+            float lastScale
         ) =>
-            shift
-            - RotateYaw(toYawDeg, new Vector3(0f, 0f, forward))
-            + RotateYaw(fromYawDeg, new Vector3(0f, 0f, forward));
+            origin
+            + scale * RotateYaw(yawDeg, head)
+            - (lastOrigin + lastScale * RotateYaw(lastYawDeg, head));
 
         /// <summary>
-        /// Rate (1/s) at which a <see cref="TurnShift"/> glides back onto the avatar's eyes: only while the player
-        /// moves (<paramref name="moveInput"/> 0..1, stick or room-scale walking), where their own motion masks it.
-        /// Standing still it is 0: a drift nobody asked for is vection.
+        /// Rate (1/s) at which a latched view offset glides away: only while the player moves (<paramref name="moveInput"/>
+        /// 0..1, stick or room-scale walking), where their own motion masks it. Standing still it is 0: a drift nobody
+        /// asked for is vection.
         /// </summary>
-        public static float TurnSettleRate(float moveInput, float rate) =>
+        public static float MaskedBleedRate(float moveInput, float rate) =>
             moveInput > 0.1f ? rate * MathF.Min(moveInput, 1f) : 0f;
-
-        /// <summary>
-        /// The shift that keeps the eye's level position while the body eye drifts from <paramref name="from"/> to
-        /// <paramref name="to"/>: after a turn the ragdoll torso swings onto its new heading over several frames, and
-        /// that swing must not move the view either. Height still follows the body.
-        /// </summary>
-        public static Vector3 HoldLevel(Vector3 shift, Vector3 from, Vector3 to) =>
-            new Vector3(shift.X + from.X - to.X, 0f, shift.Z + from.Z - to.Z);
 
         /// <summary>Clear space around a watched character's head and torso centres that the eye never enters.</summary>
         public const float HeadClearance = 0.35f;
@@ -207,8 +236,9 @@ namespace PeakXR.Core
 
         /// <summary>
         /// Frame-rate independent exponential follow with separate horizontal and vertical rates
-        /// (1/s; 0 = hold, negative = snap), then clamped so the result never lags more than
-        /// <paramref name="maxLag"/> metres behind the target.
+        /// (1/s; 0 = hold, negative = snap), then clamped so neither the level lag nor the vertical lag passes
+        /// <paramref name="maxLag"/> metres (negative: no clamp). Each on its own: a crouch's vertical lag pulled
+        /// the level view through a 3D clamp (vr.40).
         /// </summary>
         public static Vector3 Follow(
             Vector3 current,
@@ -226,10 +256,17 @@ namespace PeakXR.Core
                 current.Y + (target.Y - current.Y) * v,
                 current.Z + (target.Z - current.Z) * h
             );
-            Vector3 lag = p - target;
-            float d = lag.Length();
-            if (maxLag >= 0f && d > maxLag)
-                p = target + lag * (maxLag / d);
+            if (maxLag < 0f)
+                return p;
+            float lx = p.X - target.X;
+            float lz = p.Z - target.Z;
+            float d = MathF.Sqrt(lx * lx + lz * lz);
+            if (d > maxLag)
+            {
+                p.X = target.X + lx * (maxLag / d);
+                p.Z = target.Z + lz * (maxLag / d);
+            }
+            p.Y = target.Y + Math.Clamp(p.Y - target.Y, -maxLag, maxLag);
             return p;
         }
 
@@ -238,32 +275,101 @@ namespace PeakXR.Core
         /// keep the full rate.</summary>
         public const float GroundedVerticalRate = 5f;
 
-        /// <summary>While room-scale walks the body under a still head (a follow and its settle), the view's height
-        /// holds: the walk's stride bob is not the player's (run 39: 0.045 m within the far lean). Slow enough to
-        /// filter a 2 Hz bob, quick enough to reach a new ground height within a couple of seconds.</summary>
+        /// <summary>While PeakXR moves the feet under a still head (<see cref="MovesTheFeet"/>: the stance walk and its
+        /// settle, or the pivot), the view's height holds: the walk's stride bob is not the player's (0.045 m within
+        /// the far lean). Slow enough to filter a 2 Hz bob, quick enough to reach a new ground height within a couple of
+        /// seconds.</summary>
         public const float FollowVerticalRate = 0.5f;
 
-        /// <summary>Seconds after a walk over which the rate eases from <see cref="FollowVerticalRate"/> to
+        /// <summary>Seconds after a pivot piece during which the pivot still counts as moving the feet.</summary>
+        public const float PieceSeconds = 0.1f;
+
+        /// <summary>Seconds after PeakXR last moved the feet over which the rate eases from <see cref="FollowVerticalRate"/> to
         /// <see cref="GroundedVerticalRate"/>: the ground the walk reached is still owed, and switching at once rose the
         /// view 0.047 m in 0.3 s (run 20, vr.45 t183.74-184.05).</summary>
         public const float WalkEaseSeconds = 1f;
 
+        /// <summary>PeakXR moves the feet: the stance walk walks, or a pivot piece landed within
+        /// <see cref="PieceSeconds"/>.</summary>
+        /// <param name="sincePiece">Seconds since the last pivot piece.</param>
+        public static bool MovesTheFeet(bool walking, float sincePiece) =>
+            walking || sincePiece < PieceSeconds;
+
+        /// <summary>Share of the follow's lag clamp that the steady lag on a slope, <c>|rise| / rate</c>, may take while
+        /// PeakXR moves the feet: at <see cref="FollowVerticalRate"/> a 0.1 m/s climb lagged 0.2 m, past the 0.1 m clamp,
+        /// which then dragged the view (I1 rate clause, vr.396).</summary>
+        public const float SlopeLagShare = 0.5f;
+
+        /// <summary>The goal rise <see cref="ViewVerticalRate"/> reads. The 1 s average <paramref name="slow"/> keeps a
+        /// stride's bob out; the 0.1 s average <paramref name="fast"/> takes over, when it is larger, within
+        /// <see cref="PieceSeconds"/> of a pivot piece or while last frame's vertical lag is past
+        /// <see cref="SlopeLagShare"/> of the clamp: a snap's pieces or a stride down a bump move the goal 0.1-0.14 m in a
+        /// few frames (vr.273, vr.300, vr.396).</summary>
+        /// <param name="sincePiece">Seconds since the last pivot piece.</param>
+        /// <param name="lastLagY">Last frame's vertical lag (m); NaN when unknown, which fails the lag test.</param>
+        /// <param name="maxLag">The follow's lag clamp (m).</param>
+        public static float PivotGoalRise(
+            float slow,
+            float fast,
+            float sincePiece,
+            float lastLagY,
+            float maxLag
+        )
+        {
+            bool quick =
+                MovesTheFeet(false, sincePiece)
+                || maxLag > 0f && MathF.Abs(lastLagY) > SlopeLagShare * maxLag;
+            return quick && MathF.Abs(fast) > MathF.Abs(slow) ? fast : slow;
+        }
+
         /// <summary>The eye anchor's vertical follow rate for the view's own <paramref name="rate"/>.</summary>
-        /// <param name="sinceWalk">Seconds since the stance walk last walked.</param>
+        /// <param name="feetMoving"><see cref="MovesTheFeet"/> this frame.</param>
+        /// <param name="sinceWalk">Seconds since PeakXR last moved the feet.</param>
+        /// <param name="goalRise">The goal's vertical speed (m/s), averaged over about a second so a stride bob stays out.</param>
+        /// <param name="maxLag">The follow's lag clamp (m); 0 leaves the slow floor at <see cref="FollowVerticalRate"/>.</param>
+        /// <param name="lastLagY">Last frame's vertical lag (m); NaN when unknown. Past <see cref="SlopeLagShare"/> of
+        /// the clamp the rate ramps up linearly to <paramref name="rate"/> at the clamp, so a ledge step-down cannot drag
+        /// the view by the clamp: at 0.5/s one took the lag to -0.1199 m of 0.12 m (vr.307).</param>
         public static float ViewVerticalRate(
             float rate,
             bool grounded,
-            bool followWalking,
-            float sinceWalk = float.PositiveInfinity
-        ) =>
-            !grounded ? rate
-            : followWalking ? MathF.Min(rate, FollowVerticalRate)
-            : MathF.Min(
-                rate,
-                FollowVerticalRate
-                    + (GroundedVerticalRate - FollowVerticalRate)
-                        * MathF.Min(sinceWalk / WalkEaseSeconds, 1f)
+            bool feetMoving,
+            float sinceWalk = float.PositiveInfinity,
+            float goalRise = 0f,
+            float maxLag = 0f,
+            float lastLagY = float.NaN
+        )
+        {
+            if (!grounded)
+                return rate;
+            if (!float.IsFinite(goalRise))
+                goalRise = 0f;
+            if (!float.IsFinite(maxLag))
+                maxLag = 0f;
+            float floor = MathF.Max(
+                FollowVerticalRate,
+                maxLag > 0f ? MathF.Abs(goalRise) / (SlopeLagShare * maxLag) : 0f
             );
+            float computed = feetMoving
+                ? MathF.Min(rate, floor)
+                : MathF.Min(
+                    rate,
+                    floor
+                        + (GroundedVerticalRate - floor)
+                            * MathF.Min(sinceWalk / WalkEaseSeconds, 1f)
+                );
+            // A ramp, not a switch: the rate reads last frame's lag, and a switch at half the clamp pulsed the view.
+            float k =
+                maxLag > 0f && float.IsFinite(lastLagY)
+                    ? Math.Clamp(
+                        (MathF.Abs(lastLagY) - SlopeLagShare * maxLag)
+                            / ((1f - SlopeLagShare) * maxLag),
+                        0f,
+                        1f
+                    )
+                    : 0f;
+            return computed + (rate - computed) * k;
+        }
 
         // Follow's own rule: 0 holds an axis (a still vertical); negative snaps like ExpSmooth.
         static float Blend(float rate, float dt) => rate == 0f ? 0f : ExpSmooth.Factor(rate, dt);

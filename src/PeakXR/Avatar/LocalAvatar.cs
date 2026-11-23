@@ -7,15 +7,21 @@ namespace PeakXR.Avatar;
 
 /// <summary>
 /// Builds the local VR player's <see cref="AvatarPose"/> from <see cref="VRRig"/> and <see cref="VRInput"/> every
-/// frame and feeds the character's <see cref="AvatarPoseDriver"/>. Runs late so the rig has its pose for this
-/// frame; the driver applies it on the next physics tick like any other character's pose.
+/// frame and feeds the character's <see cref="AvatarPoseDriver"/>. It builds in <see cref="RigDriver.ViewPlaced"/>,
+/// so it reads this frame's rig and stance whatever Unity does with <c>DefaultExecutionOrder</c> on runtime-loaded
+/// types (#169 F13); the driver applies the pose on the next physics tick like any other character's pose.
 /// While the view is detached from the body (third person, spectate, cutscene) the controllers are near the view,
 /// metres from the body, so the head and hands hold their last tracked place on the body instead (for the local IK
 /// and for peers alike).
 /// </summary>
-[DefaultExecutionOrder(1000)]
 internal sealed class LocalAvatar : MonoBehaviour
 {
+    private static readonly System.Action BuildAction = BuildLocal;
+    private static bool hooked;
+    private static Character builtFor;
+    private static int loggedBuildErrors;
+    private static LocalAvatar builder;
+
     private Character character;
     private AvatarPoseDriver driver;
     private readonly FingerCurlSmoother leftSmoother = new();
@@ -35,6 +41,39 @@ internal sealed class LocalAvatar : MonoBehaviour
     private BodyPoint heldHead;
     private BodyPoint heldLeft;
     private BodyPoint heldRight;
+
+    /// <summary>Debug.Mode only: the neck pivot fitted from the tracked head while the body stands (a measured neck fit
+    /// decides the neck default from these logs, #169; nothing applies a fit).</summary>
+    private readonly NeckFit neckFit = new();
+    private float neckWindowEnd = float.NegativeInfinity;
+    private float nextNeckSample;
+
+    private const float NeckSampleSeconds = 1f / 30f;
+    private const float NeckWindowSeconds = 20f;
+
+    /// <summary>A yaw swing past this within <see cref="GlanceSeconds"/> is a glance; it is logged once its swing
+    /// stops growing for <see cref="GlancePeakSeconds"/>.</summary>
+    private const float GlanceDegrees = 30f;
+    private const float GlanceSeconds = 1f;
+    private const float GlancePeakSeconds = 0.2f;
+
+    /// <summary>The last second of neck samples (30 Hz), newest at <see cref="glanceHead"/> - 1.</summary>
+    private readonly NeckSample[] glanceRing = new NeckSample[32];
+    private int glanceHead;
+    private int glanceCount;
+    private bool glancing;
+    private NeckSample glanceFrom;
+    private NeckSample glancePeak;
+    private float glanceSwing;
+
+    private struct NeckSample
+    {
+        public float Time;
+        public float Yaw;
+
+        /// <summary>The neck point's level position in tracking space (x, z).</summary>
+        public Vector2 Neck;
+    }
 
     private struct BodyPoint
     {
@@ -81,22 +120,77 @@ internal sealed class LocalAvatar : MonoBehaviour
         );
     }
 
+    /// <summary>Sets <see cref="HeadNeck.Offset"/> (the stance, the belt and the crouch share it) from
+    /// <c>Avatar.NeckBack</c> and <c>Avatar.NeckDrop</c> now and on every change.</summary>
+    internal static void BindNeck(
+        BepInEx.Configuration.ConfigEntry<float> back,
+        BepInEx.Configuration.ConfigEntry<float> drop
+    )
+    {
+        void Apply() => HeadNeck.Offset = new System.Numerics.Vector3(0f, -drop.Value, -back.Value);
+        Apply();
+        back.SettingChanged += (_, _) => Apply();
+        drop.SettingChanged += (_, _) => Apply();
+    }
+
+    /// <summary>Subscribes the pose build to <see cref="RigDriver.ViewPlaced"/> once and for good, so every later
+    /// reader of the event (the self-test's stance sampler) runs after it and sees this frame's pose.</summary>
+    internal static void HookViewPlaced()
+    {
+        if (hooked)
+            return;
+        hooked = true;
+        RigDriver.ViewPlaced += BuildAction;
+    }
+
+    /// <summary>Builds the pose of the local character's builder; the lookup is cached per character, and retried
+    /// while it finds none (Character.Start adds the builder after the character is already the local one).</summary>
+    private static void BuildLocal()
+    {
+        var c = Character.localCharacter;
+        if (c != builtFor || builder == null)
+        {
+            builtFor = c;
+            builder = c != null ? c.GetComponent<LocalAvatar>() : null;
+        }
+        if (builder == null || !builder.isActiveAndEnabled)
+            return;
+        try
+        {
+            builder.BuildPose();
+        }
+        catch (System.Exception e)
+        {
+            // It runs inside RigDriver.LateUpdate: never let a build fault skip later ViewPlaced readers; log a few.
+            if (loggedBuildErrors++ < 5)
+                Plugin.Log.LogError($"[avatar.pose] {e}");
+        }
+    }
+
     private void Awake()
     {
         character = GetComponent<Character>();
+        HookViewPlaced();
     }
 
-    private void LateUpdate()
+    private void LateUpdate() =>
+        RefreshBodyVisibility(VRSession.Active && character == Character.localCharacter);
+
+    private void BuildPose()
     {
-        bool active = VRSession.Active && character == Character.localCharacter;
-        RefreshBodyVisibility(active);
         var rig = VRRig.Instance;
-        if (!active || rig == null || rig.Head == null)
+        if (
+            !VRSession.Active
+            || character != Character.localCharacter
+            || rig == null
+            || rig.Head == null
+        )
             return;
         // Created on the first VR frame, not in Awake: when XR fails to start this component stays inert and the
         // character keeps vanilla IK and held items (the driver takes over CharacterItems.HoldItem).
         if (driver == null)
             driver = AvatarPoseDriver.For(character);
+        FeedNeckFit();
 
         var pose = new AvatarPose
         {
@@ -106,31 +200,30 @@ internal sealed class LocalAvatar : MonoBehaviour
         if (VRInput.HeadTracked)
         {
             pose.HasHead = true;
-            // The head as it stands over the body: without the view's follow lag, turn shift, crouch lift and the
-            // look-down step back, which are not the player leaning (peers get the same lean).
-            pose.HeadPosition = rig.Head.position - RigDriver.ViewOffset;
-            // The lean aims the animated eyes, which sit apart from the physical eyes the view is calibrated on
-            // (run 28: 0.12 m, a 7.5 degree back bend standing on the spot). Send the head's offset from the
-            // calibrated eyes applied to the animated ones, so the calibrated spot is upright here and for peers.
-            // Both ends on this frame's pose: the animated eye is from the last physics step, so it rides the hip and
-            // turns with a snap since. This reaches only the avatar's pose: the view never reads it.
-            if (
-                RigDriver.LeanEye is { } calibrated
-                && driver.UnleanedEye is { } eyeFromHip
-                && character.refs.hip != null
-            )
-                pose.HeadPosition += BodyLean
-                    .HeadBias(
-                        eyeFromHip.N(),
-                        character.refs.hip.Rig.transform.position.N(),
-                        calibrated.N(),
-                        Mathf.DeltaAngle(
-                            driver.UnleanedYaw,
-                            RigDriver.BodyHeading(character, driver.UnleanedYaw)
-                        ),
-                        driver.SwingRate
-                    )
-                    .U();
+            // The head as it stands over the body: the step's unbent eye (BodyLean.StepEye, the animated eye
+            // the lean bends from, on this frame's hip and turned with the heading since that step) plus what the lean
+            // bends for (RigDriver.LeanOffset), at the head's height over the body's eyes (RigDriver.LeanRise). P stays
+            // out: LeanOffset is already net of it, and adding RigDriver.PivotOwed bent the lean toward pieces not yet
+            // landed (vr.315 level snap 90 with no debt: 17.4 degrees, and the
+            // ragdoll crept after the last piece, I15 0.030 / 0.042 m at 90 / 180). The view's follow lag, the crouch
+            // lift, the eyes' swing on the neck, the look-down step back and a walk's leftover are not the player
+            // leaning, and peers get the same lean. This reaches only the avatar's pose: the view never reads it.
+            pose.HeadPosition =
+                driver.UnleanedEye is { } eyeFromHip && character.refs.hip != null
+                    ? BodyLean
+                        .StepEye(
+                            eyeFromHip.N(),
+                            character.refs.hip.Rig.transform.position.N(),
+                            Mathf.DeltaAngle(
+                                driver.UnleanedYaw,
+                                RigDriver.BodyHeading(character, driver.UnleanedYaw)
+                            )
+                        )
+                        .U()
+                        + RigDriver.LeanOffset
+                        + Vector3.up * RigDriver.LeanRise
+                    // No step has read the eyes yet (the lean is off until it does): the head where it is.
+                    : rig.Head.position;
             pose.HeadRotation = rig.Head.rotation;
         }
 
@@ -178,15 +271,129 @@ internal sealed class LocalAvatar : MonoBehaviour
         if (!holding)
             pose.ItemInLeftHand = pose.TwoHandHold = false;
         HoldHandsOnBody(ref pose);
-        // On the body the pose is this frame's, built on the interpolated hip (the head bias above, the rig riding
-        // ViewRoot); detached it is rebuilt on the physical hip, as the IK pass reads it.
+        // On the body the pose is this frame's, built on the interpolated hip (the step's eye above, the rig riding
+        // ViewRoot); detached it is rebuilt on the physical hip, as the IK pass reads it. The look and heading it was
+        // built on frame it on the wire, so a snap before NetPoseSync sends it turns nothing on peers.
         var hip = character.refs.hip;
+        float look = character.data.lookValues.x;
         driver.SetPose(
             pose,
             RigDriver.ViewOnBody && hip != null && hip.Rig != null
                 ? hip.Rig.transform.position
-                : null
+                : null,
+            look,
+            RigDriver.BodyHeading(character, look)
         );
+    }
+
+    /// <summary>Debug.Mode: feeds <see cref="NeckFit"/> the tracked head at 30 Hz while the body stands with the stick
+    /// idle, logs the fit at the end of every 20 s window and each glance's neck travel. Allocation-free between
+    /// log lines.</summary>
+    private void FeedNeckFit()
+    {
+        float now = Time.unscaledTime;
+        if (!Diagnostics.DebugLog.Verbose)
+        {
+            // Drop what was gathered so turning Debug.Mode back on starts a fresh window and glance.
+            neckWindowEnd = float.NegativeInfinity;
+            neckFit.Reset();
+            glanceCount = 0;
+            glancing = false;
+            return;
+        }
+        if (now >= neckWindowEnd)
+        {
+            if (neckFit.Count >= NeckFit.MinSamples)
+                LogNeckFit();
+            neckFit.Reset();
+            neckWindowEnd = now + NeckWindowSeconds;
+        }
+        if (now < nextNeckSample)
+            return;
+        nextNeckSample = now + NeckSampleSeconds;
+        var d = character.data;
+        bool standing =
+            VRInput.HeadTracked
+            && Locomotion.LocomotionInput.StickIdle
+            && d.isGrounded
+            && d.fullyConscious
+            && d.carrier == null
+            && RigDriver.Upright(character);
+        if (!standing)
+        {
+            glanceCount = 0;
+            glancing = false;
+            return;
+        }
+        var head = VRInput.HeadPosition.N();
+        var rot = VRInput.HeadRotation.N();
+        neckFit.Add(head, rot);
+        var neck = HeadNeck.Point(head, rot, HeadNeck.Offset, 1f);
+        var f = VRInput.HeadRotation * Vector3.forward;
+        Glance(
+            new NeckSample
+            {
+                Time = now,
+                Yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg,
+                Neck = new Vector2(neck.X, neck.Z),
+            }
+        );
+    }
+
+    private void LogNeckFit()
+    {
+        bool valid = neckFit.TrySolve(out var offset, out _, out float residual);
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[avatar.local] neck fit: back {-offset.Z:0.000} down {-offset.Y:0.000} residual {residual:0.0000} yaw {neckFit.YawSpan:0} pitch {neckFit.PitchSpan:0} n {neckFit.Count} {(valid ? "valid" : "not valid")}"
+            )
+        );
+    }
+
+    /// <summary>Finds a yaw swing past <see cref="GlanceDegrees"/> within the last second, follows it to its peak,
+    /// and logs the swing and the neck point's level travel from its start to the peak.</summary>
+    private void Glance(NeckSample s)
+    {
+        if (glancing)
+        {
+            float swing = Mathf.Abs(Mathf.DeltaAngle(glanceFrom.Yaw, s.Yaw));
+            if (swing > glanceSwing)
+            {
+                glanceSwing = swing;
+                glancePeak = s;
+            }
+            else if (s.Time - glancePeak.Time >= GlancePeakSeconds)
+            {
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[avatar.local] neck glance: yaw {glanceSwing:0} travel {Vector2.Distance(glanceFrom.Neck, glancePeak.Neck):0.000}"
+                    )
+                );
+                glancing = false;
+                glanceCount = 0;
+            }
+        }
+        else
+        {
+            // The oldest sample in the last second that the head has swung past the glance threshold from.
+            for (int i = glanceCount - 1; i >= 0; i--)
+            {
+                ref var past = ref glanceRing[
+                    (glanceHead - 1 - i + glanceRing.Length) % glanceRing.Length
+                ];
+                float swing = Mathf.Abs(Mathf.DeltaAngle(past.Yaw, s.Yaw));
+                if (s.Time - past.Time > GlanceSeconds || swing <= GlanceDegrees)
+                    continue;
+                glancing = true;
+                glanceFrom = past;
+                glancePeak = s;
+                glanceSwing = swing;
+                break;
+            }
+        }
+        glanceRing[glanceHead] = s;
+        glanceHead = (glanceHead + 1) % glanceRing.Length;
+        glanceCount = Mathf.Min(glanceCount + 1, glanceRing.Length);
     }
 
     /// <summary>On the body: remember the head and hands in the body frame while the arms are fully tracked.

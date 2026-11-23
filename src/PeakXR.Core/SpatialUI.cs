@@ -362,6 +362,7 @@ public struct ControlTouch
 /// by <see cref="GripFrame.FromHandVector"/>), and which control each game prompt maps to in the PeakXR layout
 /// (docs/controls.md).
 /// Positions are approximate for common controllers and keep the label off the outer side, clear of the item.
+/// The spot table is the fallback: a loaded controller model's own spots win (<see cref="ControllerGhostModel"/>).
 /// </summary>
 public static class ControllerLabels
 {
@@ -440,6 +441,11 @@ public static class ControllerLabels
             v.X = -v.X;
         return GripFrame.FromHandVector(v);
     }
+
+    /// <summary>Where <paramref name="control"/> is on the player's controller model, or the table spot when no
+    /// model is loaded or it has no node for the control.</summary>
+    public static Vector3 Spot(VRControl control, bool left, ControllerGhostModel model) =>
+        model != null && model.TrySpot(control, out var grip) ? grip : Spot(control, left);
 
     /// <summary>Short button name shown beside a label, as printed on an Index controller.</summary>
     public static string Glyph(VRControl control) =>

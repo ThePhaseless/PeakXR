@@ -36,8 +36,8 @@ namespace PeakXR.Sandbox;
 /// shot between the start of a sampled window and its judgment: the step stops sampling while it waits.
 ///
 /// Manifest keys beyond the name: <c>faded</c>, <c>loadingRoom</c>, <c>renderScale</c> and <c>veil</c> (the
-/// GUIManager screen effects on at 0.05 or more, plus <c>blind</c>; in witness shots a veil also means the peripheral
-/// rim is drawn round the head) on every eye, screen and witness line. Witness lines add <c>distance</c>,
+/// GUIManager screen effects on at 0.05 or more, plus <c>blind</c>; the witness hides head-locked overlays, the
+/// status rim among them, from its render) on every eye, screen and witness line. Witness lines add <c>distance</c>,
 /// <c>heading</c>, <c>occluded</c>, <c>blocked</c> (what hides the body when occluded) and <c>headDrawn</c>: the
 /// head, face and hat renderers whose state reaches the witness render, of the active ones. That is a state signal;
 /// vr.247's pixel A/B is the proof that the face is drawn.

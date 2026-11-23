@@ -39,7 +39,6 @@ internal static class EnvironmentCues
 
     internal static int Stings { get; private set; }
     internal static int Tugs { get; private set; }
-    internal static int Crashes { get; private set; }
     internal static int Pops { get; private set; }
 
     /// <summary>The bridge the local body last stood on, while it trembles (self-test).</summary>
@@ -261,7 +260,6 @@ internal static class EnvironmentCues
         {
             if (!Affordance.Enabled)
                 return;
-            Crashes++;
             Affordance.Cancel(VRInput.OffHandLeft);
         }
     }

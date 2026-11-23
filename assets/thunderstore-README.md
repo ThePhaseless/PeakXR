@@ -78,6 +78,6 @@ Most of PeakXR's code was written with an AI coding assistant (Anthropic's Claud
 
 ## License
 
-MIT. PeakXR is written from scratch and contains no code from other PEAK or Unity VR mods. The XR runtime files come from Unity's packages (Unity Companion License) and Valve's unity-xr-plugin (BSD-3-Clause).
+MIT. PeakXR is written from scratch and contains no code from other PEAK or Unity VR mods. The XR runtime files come from Unity's packages (Unity Companion License) and Valve's unity-xr-plugin (BSD-3-Clause). The controller models come from the W3C Immersive Web webxr-input-profiles assets (MIT), with their notice in `BepInEx/plugins/PeakXR/licenses/`; controller names and shapes are trademarks of their makers.
 
 Source: https://github.com/ThePhaseless/PeakXR

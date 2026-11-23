@@ -74,9 +74,15 @@ public partial class AvatarPoseDriver
     private bool hintOnL;
     private bool hintOnR;
 
-    /// <summary>Last tick's elbow bend direction per arm (<see cref="ArmMath.StableHint"/>), zero when the hint is off.</summary>
-    private System.Numerics.Vector3 bendL;
-    private System.Numerics.Vector3 bendR;
+    /// <summary>The elbow swivel each arm follows (<see cref="ArmSwivel"/>), in <see cref="bodyFrame"/>'s local
+    /// axes so a snap turn does not swing the elbow; zero when the hint is off.</summary>
+    private System.Numerics.Vector3 swivelL;
+    private System.Numerics.Vector3 swivelR;
+
+    /// <summary>The rig capsules the arms keep out of (<see cref="BodyShapes"/>), and this tick's shapes.</summary>
+    private BodyShapes bodyShapes;
+    private readonly BodyShape[] shapeBuf = new BodyShape[16];
+    private int shapeCount;
     private HandRig leftRig;
     private HandRig rightRig;
     private readonly ItemHoldInfo hold = new();
@@ -187,6 +193,7 @@ public partial class AvatarPoseDriver
         if (c.IsLocal)
             ArmsPastHead(parts);
         bodyFrame = c.refs.rigCreator != null ? c.refs.rigCreator.transform : c.transform;
+        bodyShapes = new BodyShapes(c);
         if (c.refs.ikLeft != null)
             hintWeightL = c.refs.ikLeft.data.hintWeight;
         if (c.refs.ikRight != null)
@@ -332,12 +339,10 @@ public partial class AvatarPoseDriver
     /// <summary>The lean's <see cref="BodyHold"/> is holding the body this tick. Traced.</summary>
     internal bool BodyHeld => bodyHold.Holding;
 
-    /// <summary>
-    /// Local player only (a remote body follows the network): while the lean bends the avatar on the ground with
-    /// no move input, <see cref="BodyHold"/> pulls the ragdoll's mass centre back to where the lean started, with the
-    /// same acceleration on every part (<c>Bodypart.AddForce</c>, Bodypart.cs:262, applied in the movement loop,
-    /// Bodypart.cs:286), so the pose is untouched.
-    /// </summary>
+    /// <summary><see cref="BodyHold.GaveUp"/>: something pushed the held body past its <see cref="BodyHold.MaxOffset"/>
+    /// this lean, so its travel is not PeakXR's own (<see cref="OwnMotion"/>).</summary>
+    internal bool BodyGaveUp => bodyHold.GaveUp;
+
     /// <summary>The animator's water blend (<c>CharacterAnimations.AN_INWATER</c>, CharacterAnimations.cs:111).</summary>
     private static readonly int InWaterParam = Animator.StringToHash("InWater");
 
@@ -347,8 +352,12 @@ public partial class AvatarPoseDriver
     private float lastHoldYaw;
     private float peakLookRate;
 
-    /// <summary>The body heading's smoothed rate (deg/s) as <see cref="HoldBody"/> reads it: <see cref="BodyLean.HeadBias"/>'s
-    /// trail.</summary>
+    /// <summary>The pivot's landed pieces (<see cref="AvatarPatches.BodyFacing.Landed"/>) at the last hold step.</summary>
+    private System.Numerics.Vector2 holdLanded;
+    private bool haveHoldLanded;
+
+    /// <summary>The body heading's smoothed rate (deg/s) as <see cref="HoldBody"/> reads it (<see cref="BodyLean.SwingRate"/>):
+    /// a body turning past <see cref="BodyHold.SwingSpeed"/> arms the hold.</summary>
     internal float SwingRate { get; private set; }
 
     /// <summary>A tick the hold doesn't read still counts the heading: the next it reads would take the whole gap (from 0
@@ -360,7 +369,8 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>What the game says about <paramref name="c"/>'s body this tick, for <see cref="HoldGate"/> (the lean's
-    /// body hold here, rig.camera's view hold).</summary>
+    /// body hold here, rig.camera's view hold and view height, <see cref="AvatarPatches.BodyFacing"/>'s turn): one
+    /// grounded test for all of them, with <see cref="HoldGate.GroundGrace"/> over a one-step drop (#169 F8).</summary>
     internal static HoldInputs GateInputs(Character c)
     {
         var d = c.data;
@@ -369,6 +379,7 @@ public partial class AvatarPoseDriver
         return new HoldInputs
         {
             Grounded = d.isGrounded,
+            SinceGrounded = d.sinceGrounded,
             Upright = Rig.RigDriver.Upright(c),
             MoveInput = c.input == null || c.input.movementInput.sqrMagnitude >= 1e-4f,
             Carried = d.isCarried || d.carrier != null || d.carrierCondor != null,
@@ -384,11 +395,30 @@ public partial class AvatarPoseDriver
                     ? AvatarPatches.MaxAngle(movement)
                     : 50f,
             Outside = Locomotion.LocomotionInput.OutsideNow,
+            Shove = Locomotion.LocomotionInput.ShoveNow,
         };
     }
 
+    /// <summary>
+    /// Local player only (a remote body follows the network): while the lean bends the avatar, or the body's heading
+    /// turns past <see cref="BodyHold.SwingSpeed"/> (a body turn or a snap), on free ground (<see cref="HoldGate"/>),
+    /// <see cref="BodyHold"/> pulls the ragdoll's mass centre back to where the lean or turn started, with the same
+    /// acceleration on every part (<c>Bodypart.AddForce</c>, Bodypart.cs:262, applied in the movement loop,
+    /// Bodypart.cs:286), so the pose is untouched. Once per <c>Time.fixedTime</c>: the <c>ConfigureIK</c> postfix also
+    /// runs inside <c>CharacterItems.Equip</c>'s manual <c>CharacterRagdoll.FixedUpdate</c> (CharacterItems.cs:606, :619;
+    /// CharacterRagdoll.cs:170), which would step the spring twice in one tick. The anchor moves by the pivot pieces that
+    /// landed since the last step (<see cref="BodyHold.Shift"/>), so the hold pulls none back.
+    /// </summary>
     private void HoldBody()
     {
+        if (!bodyHold.TryStep(Time.fixedTime))
+            return;
+        StanceCounters.CountHoldStep(Time.fixedTime);
+        var landed = AvatarPatches.BodyFacing.Landed;
+        if (haveHoldLanded)
+            bodyHold.Shift(landed - holdLanded);
+        holdLanded = landed;
+        haveHoldLanded = true;
         var c = Owner;
         var parts = c.refs.ragdoll.partList;
         holdGateWhy = HoldGate.Why(GateInputs(c));
@@ -406,7 +436,11 @@ public partial class AvatarPoseDriver
             mass += body.mass;
         }
         if (mass <= 0f)
+        {
+            // The push did not act this step, so the next jolt must not subtract it.
+            bodyHold.Skip();
             return;
+        }
         var centre = sum / mass;
         var velocity = momentum / mass;
         float dt = Time.fixedDeltaTime;
@@ -447,6 +481,7 @@ public partial class AvatarPoseDriver
     private void LateUpdate()
     {
         var c = Owner;
+        HoldOwnIdle();
         if (headPairs.Count > 0 && armsPastHeadOn != PeakXR.VR.VRSession.Active)
             SetArmsPastHead(PeakXR.VR.VRSession.Active);
         if (HasFreshPose && c != null)
@@ -469,10 +504,18 @@ public partial class AvatarPoseDriver
             )
         )
         {
-            SetHint(true, false, default, 0f);
-            SetHint(false, false, default, 0f);
+            SetHint(true, false, default, Quaternion.identity, 0f);
+            SetHint(false, false, default, Quaternion.identity, 0f);
         }
     }
+
+    /// <summary>Whether <see cref="AvatarPatches.LevelLook"/> zeroed this character's <c>Look Y</c> in the last
+    /// <c>CharacterAnimations.Update</c>: its animated head is then level on the look.</summary>
+    internal bool LookLevelled { get; set; }
+
+    /// <summary>Whether <see cref="OnConfigureIK"/> can give a levelled look its pitch back through the head bone; a
+    /// copy whose rig never builds must keep the game's <c>Look Y</c>.</summary>
+    internal bool HeadReady => rigReady && head != null;
 
     /// <summary>After <c>CharacterAnimations.ConfigureIK</c>: bones are in the animated pose and IK targets were
     /// just written by vanilla. Blend the hand targets toward the tracked hands by <see cref="ArmWeight"/>, add head
@@ -494,12 +537,18 @@ public partial class AvatarPoseDriver
             SeedHoldLook();
             if (rigReady)
                 RestoreFingers();
+            // The push did not act this step, so the next jolt must not subtract it.
+            if (bodyHold.TryStep(Time.fixedTime))
+                bodyHold.Skip();
             return;
         }
         if (!EnsureRig())
         {
             FadeUnreached();
             SeedHoldLook();
+            // The push did not act this step, so the next jolt must not subtract it.
+            if (bodyHold.TryStep(Time.fixedTime))
+                bodyHold.Skip();
             return;
         }
         var refs = Owner.refs;
@@ -508,6 +557,10 @@ public partial class AvatarPoseDriver
         float w = armBlend.Weight;
         var tipL = TipRotation(refs.ikLeft);
         var tipR = TipRotation(refs.ikRight);
+        // Before the lean: the scout's own eye-to-shoulder depth, not the bend's; not while the arms are off (an
+        // emote's bow would linger in the low-pass).
+        if (cfg.ArmIK && !ArmsSuspended && w > 0f)
+            MeasureEyeDepth();
         bool leaned = ApplyLean(w);
         if (Owner.IsLocal)
             HoldBody();
@@ -521,6 +574,11 @@ public partial class AvatarPoseDriver
         {
             var offset = AnimatedOffset();
             var pose = Pose;
+            // After the lean: the shapes stand where the shoulders the arms reach from are.
+            shapeCount = bodyShapes.Collect(
+                shapeBuf,
+                haveEyeInHead && head != null ? head.transform.TransformPoint(eyeInHead) : null
+            );
             if (pose.HasLeftHand)
             {
                 leftRig.BoneFromController(
@@ -533,7 +591,13 @@ public partial class AvatarPoseDriver
                 p = HeldBackReach(true, p);
                 BlendTarget(refs.IKHandTargetLeft, Reach(true, refs.ikLeft, p + offset), r, w);
             }
-            SetHint(true, pose.HasLeftHand, refs.IKHandTargetLeft.position, w);
+            SetHint(
+                true,
+                pose.HasLeftHand,
+                refs.IKHandTargetLeft.position,
+                pose.LeftHandRotation,
+                w
+            );
             if (pose.HasRightHand)
             {
                 rightRig.BoneFromController(
@@ -546,7 +610,13 @@ public partial class AvatarPoseDriver
                 p = HeldBackReach(false, p);
                 BlendTarget(refs.IKHandTargetRight, Reach(false, refs.ikRight, p + offset), r, w);
             }
-            SetHint(false, pose.HasRightHand, refs.IKHandTargetRight.position, w);
+            SetHint(
+                false,
+                pose.HasRightHand,
+                refs.IKHandTargetRight.position,
+                pose.RightHandRotation,
+                w
+            );
             // The IK solved this tick's arms on the unleaned shoulders; reach again from where the lean put them.
             if (leaned && pose.HasLeftHand)
                 ReachAfterLean(refs.ikLeft, refs.IKHandTargetLeft, tipL, w);
@@ -579,8 +649,11 @@ public partial class AvatarPoseDriver
             }
             else
             {
+                // A copy LevelLook kept level has a level animated head, so it takes the pose's whole pitch (#169 F5);
+                // one that is not upright bows with the game and takes only what the synced pitch leaves.
                 var look = Owner.data.lookValues;
-                var delta = GripMath.HeadDelta(Pose.HeadRotation.N(), look.x, look.y, 70f).U();
+                float pitch = LookLevelled ? 0f : look.y;
+                var delta = GripMath.HeadDelta(Pose.HeadRotation.N(), look.x, pitch, 70f).U();
                 head.transform.rotation = delta * head.transform.rotation;
             }
         }
@@ -595,7 +668,8 @@ public partial class AvatarPoseDriver
     /// driven into the lean like any animation, for remote characters as well. Every gate fades the lean over
     /// <see cref="LeanFadeSeconds"/> (the last swing is held while it fades): climbing, a piton or rope hang
     /// (<c>currentClimbHandle</c>, set by <c>StartHang</c>), gliding, a full-body emote, the setting, the head below
-    /// the pivot, and for the local player an uncalibrated eye (rig.camera samples the unleaned eyes first).
+    /// the pivot, for the local player an uncalibrated eye (rig.camera samples the unleaned eyes first), and for a copy
+    /// its synced move input ("walking"; the local lean fades through rig.camera's walk fade instead).
     /// </summary>
     private bool ApplyLean(float w)
     {
@@ -604,6 +678,7 @@ public partial class AvatarPoseDriver
         LeanShoulderShift = Vector3.zero;
         ShiftLegs(Vector3.zero);
         UnleanedEye = null;
+        headOffBody = Vector3.zero;
         if (spine == null || torso == null || head == null || !haveEyeInHead)
         {
             LeanGate =
@@ -618,6 +693,7 @@ public partial class AvatarPoseDriver
         UnleanedEye = eye - hip.transform.position;
         UnleanedYaw = Rig.RigDriver.BodyHeading(c, 0f);
         var target = Pose.HeadPosition + AnimatedOffset();
+        headOffBody = target - eye;
         LeanGate = ClosedGate(c, w, forward);
         bool allowed = false;
         if (
@@ -688,15 +764,11 @@ public partial class AvatarPoseDriver
             return "not upright";
         if (c.IsLocal && !Rig.RigDriver.EyeCalibrated)
             return "eyes not calibrated";
-        // The stick walks the body away from the head: an upright walker, not a bend (run 15, vr.395: the head trailing
-        // the physics step read as a 0.12 m lean, 10.6 degrees). The stance walk's own input keeps its capped lean.
-        if (
-            c.IsLocal
-            && c.input != null
-            && c.input.movementInput.sqrMagnitude >= 1e-4f
-            && !Rig.RigDriver.FollowWalking
-        )
-            return "stick walk";
+        // A walker is upright, not bent (vr.395: the head trailing the physics step read as a 0.12 m lean, 10.6
+        // degrees). The local target already fades through rig.camera's walk fade (RigDriver.LeanOffset); a copy closes on
+        // its synced move input (CharacterSyncer.cs:38, :106), a guard for senders that predate the fade.
+        if (!c.IsLocal && c.input != null && c.input.movementInput.sqrMagnitude >= 1e-4f)
+            return "walking";
         return null;
     }
 
@@ -715,8 +787,8 @@ public partial class AvatarPoseDriver
     internal Vector3 LeanShoulderShift { get; private set; }
 
     /// <summary>This tick's animated eyes before the bend, relative to the animated hip: where the lean starts from.
-    /// avatar.local carries it onto the rendered frame's hip (<see cref="BodyLean.HeadBias"/>) and sends the head
-    /// relative to it, so the head on the calibrated eyes is upright.</summary>
+    /// avatar.local carries it onto the rendered frame's hip (<see cref="BodyLean.StepEye"/>) and sends the head as that
+    /// eye plus what the lean bends for, so a head over the body is upright.</summary>
     internal Vector3? UnleanedEye { get; private set; }
 
     /// <summary>The body's heading (degrees) on the step that read <see cref="UnleanedEye"/>.</summary>
@@ -727,7 +799,12 @@ public partial class AvatarPoseDriver
     /// <summary>Lean trace, avatar side (local player only): the gate, the eased weight, what the head asks of the
     /// animated eye (forward, right), the bend applied and how far it moved the animated eye and shoulders, and the
     /// physical torso and shoulders against the physical hip. Proves whether the bend is made and whether the
-    /// ragdoll follows it.</summary>
+    /// ragdoll follows it. The tail (physics time, queued pieces, L, the lean offset, the bend P would have asked, the
+    /// held item's gap and the feet's height) shows per step through a snap whether the bend follows the lean offset
+    /// alone, and tells a foot lift from the bend snapping back apart from one from the item's weld. The last fields
+    /// (the mass centre with a welded item, which the rigid turn keeps, the parts-only centre the hold holds, and the
+    /// pivot's cumulative applied pieces, turn shift and landed sum, all world level) read against lean-view's drawn
+    /// root locate where the root drifts from the centre through a turn.</summary>
     private void TraceLean(Vector3 want, Vector3 forward)
     {
         var c = Owner;
@@ -741,9 +818,47 @@ public partial class AvatarPoseDriver
             shoulderL != null && shoulderR != null
                 ? (shoulderL.Rig.position + shoulderR.Rig.position) * 0.5f - hipPos
                 : torsoPhys;
+        // L: the pivot's applied pieces the drawn body has not shown yet; old-want: what the bend would ask if the sent
+        // head still carried P. Read here only, so nothing runs unless tracing.
+        var drawnLag = AvatarPatches.BodyFacing.Applied - Rig.RigDriver.PivotDrawn;
+        var leanOffset = Rig.RigDriver.LeanOffset;
+        var oldWant = want + Rig.RigDriver.PivotOwed;
+        var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
+        float footLY =
+            parts != null && parts.TryGetValue(BodypartType.Foot_L, out var footL) && footL != null
+                ? footL.Rig.position.y
+                : float.NaN;
+        float footRY =
+            parts != null && parts.TryGetValue(BodypartType.Foot_R, out var footR) && footR != null
+                ? footR.Rig.position.y
+                : float.NaN;
+        // Mass centres as HoldBody sums them. RigDriver.ViewRoot is not read here: its cache is keyed on the frame,
+        // so a physics-step call would hand that frame's later readers a stale pose.
+        var centreSum = Vector3.zero;
+        float centreMass = 0f;
+        var partList = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;
+        for (int i = 0; partList != null && i < partList.Count; i++)
+        {
+            var body = partList[i] != null ? partList[i].Rig : null;
+            if (body == null)
+                continue;
+            centreSum += body.worldCenterOfMass * body.mass;
+            centreMass += body.mass;
+        }
+        var partsCentre = centreMass > 0f ? centreSum / centreMass : Vector3.zero;
+        var welded = Rig.RigDriver.WeldedItem(c);
+        if (welded != null)
+        {
+            centreSum += welded.worldCenterOfMass * welded.mass;
+            centreMass += welded.mass;
+        }
+        var allCentre = centreMass > 0f ? centreSum / centreMass : Vector3.zero;
+        var applied = AvatarPatches.BodyFacing.Applied;
+        var turnShift = AvatarPatches.Pivot.TurnShift;
+        var landed = AvatarPatches.BodyFacing.Landed;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar.local] lean t{Time.unscaledTime:0.00} gate {LeanGate ?? "open"} weight {leanWeight:0.00} spine {(spine != null ? spine.partType.ToString() : "none")} want f{Vector3.Dot(want, f):0.000} r{Vector3.Dot(want, r):0.000} u{want.y:0.000} bend {LeanDegrees:0.0} eye-shift f{Vector3.Dot(EyeLeanShift, f):0.000} shoulder-shift f{Vector3.Dot(LeanShoulderShift, f):0.000} r{Vector3.Dot(LeanShoulderShift, r):0.000} leg-shift f{Vector3.Dot(LegShiftNow, f):0.000} r{Vector3.Dot(LegShiftNow, r):0.000} hold {(bodyHold.Holding ? "1" : "0 (" + (holdGateWhy ?? bodyHold.Why) + ")")} hold-off {bodyHold.AnchorOffset:0.000} | phys torso-hip f{Vector3.Dot(torsoPhys, f):0.000} shoulders-hip f{Vector3.Dot(shoulderPhys, f):0.000} r{Vector3.Dot(shoulderPhys, r):0.000} hip ({hipPos.x:0.000},{hipPos.y:0.000},{hipPos.z:0.000}) head-height {c.data.currentHeadHeight:0.000} target {c.data.targetHeadHeight:0.000} anim-offset {AnimatedOffset().magnitude:0.000} frame {Time.frameCount} jolt {bodyHold.TakeJolt():0.0} look {peakLookRate:0} spent {bodyHold.Spent:0.00} facing-off {Mathf.DeltaAngle(Rig.RigDriver.BodyHeading(Owner, 0f), Rig.RigDriver.LookHeading(Owner, 0f)):0}"
+                $"[avatar.local] lean t{Time.unscaledTime:0.00} gate {LeanGate ?? "open"} weight {leanWeight:0.00} spine {(spine != null ? spine.partType.ToString() : "none")} want f{Vector3.Dot(want, f):0.000} r{Vector3.Dot(want, r):0.000} u{want.y:0.000} bend {LeanDegrees:0.0} eye-shift f{Vector3.Dot(EyeLeanShift, f):0.000} shoulder-shift f{Vector3.Dot(LeanShoulderShift, f):0.000} r{Vector3.Dot(LeanShoulderShift, r):0.000} leg-shift f{Vector3.Dot(LegShiftNow, f):0.000} r{Vector3.Dot(LegShiftNow, r):0.000} hold {(bodyHold.Holding ? "1" : "0 (" + (holdGateWhy ?? bodyHold.Why) + ")")} hold-off {bodyHold.AnchorOffset:0.000} | phys torso-hip f{Vector3.Dot(torsoPhys, f):0.000} shoulders-hip f{Vector3.Dot(shoulderPhys, f):0.000} r{Vector3.Dot(shoulderPhys, r):0.000} hip ({hipPos.x:0.000},{hipPos.y:0.000},{hipPos.z:0.000}) head-height {c.data.currentHeadHeight:0.000} target {c.data.targetHeadHeight:0.000} anim-offset {AnimatedOffset().magnitude:0.000} frame {Time.frameCount} jolt {bodyHold.TakeJolt():0.0} look {peakLookRate:0} spent {bodyHold.Spent:0.00} facing-off {Mathf.DeltaAngle(Rig.RigDriver.BodyHeading(Owner, 0f), Rig.RigDriver.LookHeading(Owner, 0f)):0} fixed {Time.fixedTime:0.000} pending {AvatarPatches.BodyFacing.Pending.magnitude:0.000} L f{Vector3.Dot(drawnLag, f):0.000} r{Vector3.Dot(drawnLag, r):0.000} lean-offset f{Vector3.Dot(leanOffset, f):0.000} r{Vector3.Dot(leanOffset, r):0.000} old-want f{Vector3.Dot(oldWant, f):0.000} r{Vector3.Dot(oldWant, r):0.000} item-gap {HeldItemGap:0.000} feet-y {footLY:0.000} {footRY:0.000} centre ({allCentre.x:0.000},{allCentre.z:0.000}) parts-centre ({partsCentre.x:0.000},{partsCentre.z:0.000}) applied ({applied.x:0.000},{applied.z:0.000}) turn-shift ({turnShift.X:0.000},{turnShift.Y:0.000}) landed ({landed.X:0.000},{landed.Y:0.000})"
             )
         );
         peakLookRate = 0f;
@@ -814,36 +929,65 @@ public partial class AvatarPoseDriver
         );
 
     /// <summary>
-    /// Turns one arm's elbow hint on (pointed down, out and back from the shoulder toward
-    /// <paramref name="hand"/>, all in animated space) or back to the prefab weight. The scout's
-    /// <c>IK_Arm_Left/Right</c> constraints carry an <c>Elbow</c> hint at weight 0, so without this the solver keeps the
-    /// idle animation's bend plane (<c>AnimationRuntimeUtils.SolveTwoBoneIK</c>) and raised hands get sideways elbows.
+    /// Turns one arm's elbow hint on toward <paramref name="hand"/> (animated space) or back to the prefab weight. The
+    /// scout's <c>IK_Arm_Left/Right</c> constraints carry an <c>Elbow</c> hint at weight 0, so without this the solver
+    /// keeps the idle animation's bend plane (<c>AnimationRuntimeUtils.SolveTwoBoneIK</c>) and raised hands get
+    /// sideways elbows. The elbow follows <see cref="ArmSwivel"/>'s choice, rate-limited: the body's preference
+    /// (down, out and back), the wrist's strain against the hand's straight-wrist line (<see cref="WristLine"/> of
+    /// <paramref name="grip"/>, the controller's rotation, the same in animated and physics space), clearance of
+    /// <see cref="bodyShapes"/> and a hold on the last swivel, not a pole fixed in the body (#199).
     /// </summary>
-    private void SetHint(bool left, bool on, Vector3 hand, float w)
+    private void SetHint(bool left, bool on, Vector3 hand, Quaternion grip, float w)
     {
         var ik = left ? Owner.refs.ikLeft : Owner.refs.ikRight;
         var shoulder = left ? shoulderL : shoulderR;
-        if (ik == null || shoulder == null || ik.data.hint == null)
+        if (
+            ik == null
+            || shoulder == null
+            || ik.data.hint == null
+            || ik.data.root == null
+            || ik.data.mid == null
+            || ik.data.tip == null
+        )
             return;
         ref var data = ref ik.data;
-        ref var bend = ref left ? ref bendL : ref bendR;
+        ref var swivel = ref left ? ref swivelL : ref swivelR;
         if (on)
         {
             var s = shoulder.transform.position.N();
-            var hint = ArmMath.ElbowHint(
+            var h = hand.N();
+            var mid = data.mid.position;
+            float upper = Vector3.Distance(data.root.position, mid);
+            float fore = Vector3.Distance(mid, data.tip.position);
+            var current = bodyFrame.TransformDirection(swivel.U()).N();
+            var target = ArmSwivel.Target(
                 s,
-                hand.N(),
+                h,
+                upper,
+                fore,
+                WristLine(left, grip).N(),
                 bodyFrame.right.N(),
                 bodyFrame.up.N(),
                 bodyFrame.forward.N(),
-                left
+                left,
+                shapeBuf,
+                shapeCount,
+                current,
+                out _
             );
-            data.hint.position = ArmMath.StableHint(s, hand.N(), hint, ref bend).U();
+            ArmSwivel.Step(
+                ref current,
+                target,
+                h - s,
+                ArmSwivel.MaxSwivelRate * Time.fixedDeltaTime
+            );
+            data.hint.position = ((s + h) * 0.5f + current * ArmMath.HintDistance).U();
+            swivel = bodyFrame.InverseTransformDirection(current.U()).N();
             data.hintWeight = Mathf.Lerp(left ? hintWeightL : hintWeightR, 1f, w);
         }
         else
         {
-            bend = default;
+            swivel = default;
             if (left ? hintOnL : hintOnR)
                 data.hintWeight = left ? hintWeightL : hintWeightR;
         }
@@ -851,6 +995,25 @@ public partial class AvatarPoseDriver
             hintOnL = on;
         else
             hintOnR = on;
+    }
+
+    /// <summary>How far this tick moved the <paramref name="left"/> empty hand's target out of the body (m, weighted
+    /// by the reach map), 0 for a held hand or a tick that skipped <see cref="Reach"/>.</summary>
+    internal float Deflection(bool left) => DeflectionShift(left).magnitude;
+
+    /// <summary><see cref="Deflection"/> as the world offset it moved the hand's IK target by.</summary>
+    internal Vector3 DeflectionShift(bool left) => left ? deflectL : deflectR;
+
+    /// <summary>The world direction the <paramref name="left"/> elbow's hint points off the shoulder-hand line (the
+    /// driver's swivel); false while the hint is off or not yet set.</summary>
+    internal bool SwivelDirection(bool left, out Vector3 dir)
+    {
+        var swivel = left ? swivelL : swivelR;
+        dir = default;
+        if (bodyFrame == null || swivel.LengthSquared() < 1e-8f)
+            return false;
+        dir = bodyFrame.TransformDirection(swivel.U());
+        return true;
     }
 
     /// <summary>The wrist bone pose a tracked hand asks for, in physics (world) space; false when the hand is not
@@ -913,6 +1076,9 @@ public partial class AvatarPoseDriver
         // A welded item the world holds back holds its hand off a controller within reach: ghost that too (#17).
         if (left == heldBlockedLeft && Time.fixedTime - heldBlockedAt <= HeldBlockedFresh)
             gap = Mathf.Max(gap, heldBlockedLag);
+        // A hand moved out of the body shows its ghost, except while it is drawn behind the back on purpose
+        // (BehindBack): that remap's own way round the body is no shortfall of the arm.
+        gap = Mathf.Max(gap, Deflection(left) * (1f - (left ? backWeightL : backWeightR)));
         return true;
     }
 
@@ -947,9 +1113,48 @@ public partial class AvatarPoseDriver
     private bool haveReachR;
     private Vector3 reachShiftL;
     private Vector3 reachShiftR;
+    private Vector3 deflectL;
+    private Vector3 deflectR;
 
-    /// <summary>How far the reach map holds this hand's target off its controller (m). Read by the self-test.</summary>
-    internal float ReachPull(bool left) => (left ? reachShiftL : reachShiftR).magnitude;
+    /// <summary>This tick's reach map input per hand (<see cref="ReachMapInput"/>): distance from the shoulder, arm.</summary>
+    private Vector2 mapInL;
+    private Vector2 mapInR;
+
+    /// <summary>The deflection each empty hand follows (<see cref="BodyClearance.Follow"/>), kept across ticks in
+    /// <see cref="bodyFrame"/>'s local axes so a snap turn carries it round with the body.</summary>
+    private Vector3 followDeflectL;
+    private Vector3 followDeflectR;
+
+    /// <summary>Each hand's behind-the-back weight (<see cref="BehindBack"/>), kept across ticks, and this tick's
+    /// shift of its IK target (world).</summary>
+    private float backWeightL;
+    private float backWeightR;
+    private Vector3 backL;
+    private Vector3 backR;
+
+    /// <summary>The scout's eye ahead of its shoulders along the body (world m), low-passed over
+    /// <see cref="EyeDepthSeconds"/>; negative until measured.</summary>
+    private float eyeDepth = -1f;
+    private const float EyeDepthSeconds = 0.5f;
+
+    /// <summary>The scout's eye above its shoulders (world m), measured and low-passed with
+    /// <see cref="eyeDepth"/>.</summary>
+    private float eyeRise;
+
+    /// <summary>The tracked head less the scout's unleaned eye this tick (animated space, from <see cref="ApplyLean"/>;
+    /// zero when it did not measure): the lean <see cref="BehindBack.Depth"/> takes out of a hand's depth.</summary>
+    private Vector3 headOffBody;
+
+    /// <summary>The last whole <see cref="BehindBack"/> shift back and down (world m) and its direction back, kept so
+    /// a tick that cannot measure them eases the weight out instead of dropping the shift at once.</summary>
+    private float backAmount;
+    private float dropAmount;
+    private Vector3 backDir;
+
+    /// <summary>Each hand's share of <see cref="dropAmount"/> (<see cref="BehindBack.DropFade"/>), kept from the last
+    /// tick that could measure it.</summary>
+    private float dropFadeL = 1f;
+    private float dropFadeR = 1f;
 
     /// <summary>Drops this tick's reach shifts, so <see cref="HandTarget"/> never adds one from a tick that skipped
     /// <see cref="Reach"/>.</summary>
@@ -957,6 +1162,8 @@ public partial class AvatarPoseDriver
     {
         haveReachL = haveReachR = false;
         reachShiftL = reachShiftR = Vector3.zero;
+        deflectL = deflectR = Vector3.zero;
+        backL = backR = Vector3.zero;
     }
 
     /// <summary>Fades out the map of a hand <see cref="Reach"/> did not run for this tick.</summary>
@@ -964,9 +1171,17 @@ public partial class AvatarPoseDriver
     {
         float dt = Time.fixedDeltaTime;
         if (!haveReachL)
+        {
             reachWeightL = ArmReach.StepWeight(reachWeightL, false, false, dt);
+            backWeightL = BehindBack.Step(backWeightL, 0f, dt);
+            followDeflectL = Vector3.zero;
+        }
         if (!haveReachR)
+        {
             reachWeightR = ArmReach.StepWeight(reachWeightR, false, false, dt);
+            backWeightR = BehindBack.Step(backWeightR, 0f, dt);
+            followDeflectR = Vector3.zero;
+        }
     }
 
     /// <summary>
@@ -1015,19 +1230,65 @@ public partial class AvatarPoseDriver
                 learn,
                 dt
             );
+            // Behind the player's back, behind the scout's (BehindBack); the reach map and the deflection act on it.
+            // shortcut: grabbing an item behind the back (the backpack over the shoulder, a back belt slot) ends the
+            // shift with the reach map's weight in one tick, a 0.34 m jump: the item is welded to the hand on its
+            // controller that tick, so a hand easing in from 0.34 m off it would tug the weld against the hold
+            // spring, and DrawnHands.Miss would ghost it. Fade it once held hands get their own remap (#199).
+            result = target + StepBehindBack(left, weight, dt);
+            (left ? ref mapInL : ref mapInR) = new Vector2(Vector3.Distance(shoulder, result), arm);
             if (weight > 0f)
                 result = Vector3.Lerp(
-                    target,
+                    result,
                     ArmReach
                         .Target(
                             shoulder.N(),
-                            target.N(),
+                            result.N(),
                             arm,
                             Mathf.Max(reachL.Reach, reachR.Reach)
                         )
                         .U(),
                     weight
                 );
+            // An empty hand turns out of the torso and past the head about the shoulder, at the same distance; out of a
+            // shape the shoulder itself sits in, straight out from its axis. Followed at a bounded rate: a target that
+            // crosses a shape's middle turns to its other side within a tick.
+            ref var follow = ref left ? ref followDeflectL : ref followDeflectR;
+            if (!holding && weight > 0f)
+            {
+                var side = (bodyFrame.right * (left ? -1f : 1f)).N();
+                // Then out to where the elbow still folds: nearer the shoulder the wrist bends a half turn and spins.
+                var deflected = BodyClearance
+                    .Unfold(
+                        shoulder.N(),
+                        BodyClearance.Deflect(
+                            shoulder.N(),
+                            result.N(),
+                            arm,
+                            shapeBuf,
+                            shapeCount,
+                            ArmSwivel.ClearMargin,
+                            side,
+                            out _
+                        ),
+                        Vector3.Distance(shoulder, mid),
+                        arm - Vector3.Distance(shoulder, mid),
+                        side
+                    )
+                    .U();
+                var applied = BodyClearance
+                    .Follow(
+                        bodyFrame.TransformDirection(follow).N(),
+                        ((deflected - result) * weight).N(),
+                        BodyClearance.MaxDeflectRate * dt
+                    )
+                    .U();
+                follow = bodyFrame.InverseTransformDirection(applied);
+                (left ? ref deflectL : ref deflectR) = applied;
+                result += applied;
+            }
+            else
+                follow = Vector3.zero;
         }
         if (left)
         {
@@ -1041,6 +1302,108 @@ public partial class AvatarPoseDriver
         }
         return result;
     }
+
+    /// <summary>Low-passes how far the scout's eye sits ahead of its shoulders along the body (<see cref="eyeDepth"/>)
+    /// and above them (<see cref="eyeRise"/>), from the bones as posed this tick: the <see cref="BehindBack"/> shift
+    /// is those less a person's.</summary>
+    private void MeasureEyeDepth()
+    {
+        if (!haveEyeInHead || head == null || shoulderL == null || shoulderR == null)
+            return;
+        var fwd = Vector3.ProjectOnPlane(bodyFrame.forward, Vector3.up);
+        if (fwd.sqrMagnitude < 1e-6f)
+            return;
+        var off =
+            head.transform.TransformPoint(eyeInHead)
+            - 0.5f * (shoulderL.transform.position + shoulderR.transform.position);
+        float depth = Vector3.Dot(off, fwd.normalized);
+        float t = eyeDepth < 0f ? 1f : 1f - Mathf.Exp(-Time.fixedDeltaTime / EyeDepthSeconds);
+        eyeDepth = Mathf.Lerp(eyeDepth, depth, t);
+        eyeRise = Mathf.Lerp(eyeRise, off.y, t);
+    }
+
+    /// <summary>
+    /// This tick's shift of the <paramref name="left"/> hand's IK target back along the body and down
+    /// (<see cref="BehindBack"/>): a controller behind the player's back, under their head and out of their view is
+    /// drawn behind the scout's back, whose shoulders sit <see cref="eyeDepth"/> behind its eyes and
+    /// <see cref="eyeRise"/> under them, not a person's 0.10 and 0.25 m. The depth and height are taken from the
+    /// body the head leans off (<see cref="headOffBody"/>), so a bow neither counts hands at the sides nor lifts hands
+    /// on the back to the chin; the drop fades out below the hips, so a hand reaching to the ground stays out of it. Scaled by the
+    /// reach map's <paramref name="reachWeight"/>: none on a hand holding an item (the item sits on its controller,
+    /// welded to the hand) and none while climbing, hanging or gliding; none while the local hand grips a hold or a
+    /// peer carries a friend. A tick that cannot measure keeps the last amount and direction and eases the weight
+    /// out.
+    /// </summary>
+    private Vector3 StepBehindBack(bool left, float reachWeight, float dt)
+    {
+        var c = Owner;
+        var pose = Pose;
+        var fwd = Vector3.ProjectOnPlane(bodyFrame.forward, Vector3.up);
+        // shortcut: a peer's world scale is not sent, so its real metres are taken as world metres (scale 1, within
+        // about 20% for most players); send the scale if the shift reads wrong on peers.
+        float scale = c.IsLocal ? Rig.RealScale.Of : 1f;
+        if (eyeDepth >= 0f)
+        {
+            backAmount = BehindBack.Amount(eyeDepth, scale);
+            dropAmount = BehindBack.Drop(eyeRise, scale);
+        }
+        float target = 0f;
+        // Kept from the last tick with a head, so a tick without one cannot pop the drop.
+        ref float dropFade = ref left ? ref dropFadeL : ref dropFadeR;
+        if (fwd.sqrMagnitude > 1e-6f)
+        {
+            fwd.Normalize();
+            backDir = -fwd;
+            if (pose.HasHead && eyeDepth >= 0f)
+            {
+                var toHand =
+                    (left ? pose.LeftHandPosition : pose.RightHandPosition) - pose.HeadPosition;
+                float rise = BehindBack.Rise(toHand.N(), headOffBody.N(), scale);
+                dropFade = BehindBack.DropFade(rise);
+                target = BehindBack.Target(
+                    BehindBack.Depth(toHand.N(), headOffBody.N(), fwd.N(), scale),
+                    toHand.sqrMagnitude > 1e-8f
+                        ? Vector3.Dot(toHand.normalized, pose.HeadRotation * Vector3.forward)
+                        : 1f,
+                    rise,
+                    // A peer's hand grip on a hold is not sent: carrying a friend, its hands hold them (erring toward
+                    // no shift); climbing, hanging and gliding fade the reach map on every client.
+                    c.IsLocal
+                        ? Interact.PhysicalInteraction.WorldGripHolds(left)
+                        : c.data.IsCarryingCharacter
+                );
+            }
+        }
+        ref float w = ref left ? ref backWeightL : ref backWeightR;
+        w = BehindBack.Step(w, target, dt);
+        var shift =
+            (backDir * backAmount + Vector3.down * (dropAmount * dropFade)) * (w * reachWeight);
+        (left ? ref backL : ref backR) = shift;
+        return shift;
+    }
+
+    /// <summary>How far this tick moved the <paramref name="left"/> hand's IK target back and down to draw it behind
+    /// the scout's back (<see cref="BehindBack"/>, world); zero in front of the player or for a held hand.</summary>
+    internal Vector3 BackShift(bool left) => left ? backL : backR;
+
+    /// <summary>How far the reach map alone (<see cref="ArmReach.Target"/>) moved the <paramref name="left"/> hand's
+    /// IK target this tick (world): the tick's whole shift less the behind-the-back shift and the deflection.</summary>
+    internal Vector3 ReachMapShift(bool left) =>
+        left ? reachShiftL - backL - deflectL : reachShiftR - backR - deflectR;
+
+    /// <summary>What the reach map was given this tick for the <paramref name="left"/> hand: the shifted target's
+    /// distance from the shoulder, the arm, and the player's reach. The self-test bounds
+    /// <see cref="ReachMapShift"/> by the pull-in <see cref="ArmReach.Map"/> gives these.</summary>
+    internal void ReachMapInput(bool left, out float distance, out float arm, out float playerReach)
+    {
+        var input = left ? mapInL : mapInR;
+        distance = input.x;
+        arm = input.y;
+        playerReach = Mathf.Max(reachL.Reach, reachR.Reach);
+    }
+
+    /// <summary>The <paramref name="left"/> hand's behind-the-back weight now (0-1, before the reach map's).</summary>
+    internal float BackWeight(bool left) => left ? backWeightL : backWeightR;
 
     /// <summary>After <c>CharacterAnimations.HandleIK</c>: arms follow their own controllers, blended with vanilla's
     /// weights by <see cref="ArmWeight"/> so they go limp while the game ragdolls the body.</summary>
@@ -1068,10 +1431,13 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>Tracked head minus the avatar's eyes (zero until the eyes are learned): how far the body lags the
-    /// head.</summary>
+    /// head. For the local player the pivot's pieces still to land (<c>RigDriver.PivotOwed</c>) count as lag too, so
+    /// the reach ghost excuses them as it did while the sent head carried them.</summary>
     internal Vector3 BodyToHead() =>
         haveEyeInHead && head != null
-            ? Pose.HeadPosition - head.transform.TransformPoint(eyeInHead)
+            ? Pose.HeadPosition
+                - head.transform.TransformPoint(eyeInHead)
+                + (Owner.IsLocal ? Rig.RigDriver.PivotOwed : Vector3.zero)
             : Vector3.zero;
 
     private void ApplyFingers()

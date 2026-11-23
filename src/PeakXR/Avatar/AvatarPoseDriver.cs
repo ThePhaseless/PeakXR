@@ -56,18 +56,83 @@ public partial class AvatarPoseDriver : MonoBehaviour
             ByCharacter.Remove(Character);
     }
 
+    /// <summary>The game's <c>holdingItemIdleIndex</c> while <see cref="HoldOwnIdle"/> overrides it, -1 otherwise.</summary>
+    private int itemIdleWas = -1;
+
+    private static bool idleMissingLogged;
+
+    /// <summary>
+    /// Keeps a VR player's character on its own idle while it holds an item. The game plays
+    /// <c>holdingItemIdleIndex</c> (2, decomp CharacterAnimations.cs:29) whenever an item is held (:255). In vr.314
+    /// own idle 7 had the eyes 0.257 m forward against 0.168 m with an item, and the
+    /// view stays on the calibrated eyes, so the drawn eyes sat 0.09 m behind it with the head still. The arms are on
+    /// IK, so the item idle adds nothing in VR. A copy with a fresh pose is a VR player (NetPoseSync sends only in
+    /// VR and the stream accepts only <c>VrActive</c> poses), and its sent head sits on its own idle's eyes: on idle 2
+    /// the copy would lean about 0.07 m (mp-check I14 on <c>snap-item</c>). Never for a flat player: a local flat
+    /// session, or a copy whose poses stop, gets the game's value back.
+    /// </summary>
+    private void HoldOwnIdle()
+    {
+        var c = Owner;
+        var anim = c != null ? c.refs.animations : null;
+        if (anim == null)
+            return;
+        bool vr = c.IsLocal ? PeakXR.VR.VRSession.Active : HasFreshPose;
+        var idle = Rig.CameraPatches.AnimIdle;
+        if (idle == null)
+        {
+            if (vr && !idleMissingLogged)
+            {
+                idleMissingLogged = true;
+                Plugin.Log.LogWarning(
+                    "[avatar] item idle hold has no CharacterAnimations._idle (renamed?); a held item plays the game's item idle"
+                );
+            }
+            return;
+        }
+        if (vr)
+        {
+            if (itemIdleWas < 0)
+                itemIdleWas = anim.holdingItemIdleIndex;
+            anim.holdingItemIdleIndex = idle(anim);
+        }
+        else if (itemIdleWas >= 0)
+        {
+            anim.holdingItemIdleIndex = itemIdleWas;
+            itemIdleWas = -1;
+        }
+    }
+
     /// <summary>The physical hip the world-space <see cref="Pose"/> was built against, if its writer gave one.</summary>
     internal Vector3? PoseHip { get; private set; }
+
+    /// <summary>The look yaw the writer built <see cref="Pose"/> on, NaN when it gave none. The wire frames the pose with
+    /// it (<see cref="Core.PoseFrame"/>): NetPoseSync sends one Update after the build, and a snap in between would turn
+    /// the copy by the snap.</summary>
+    internal float PoseLookYaw { get; private set; } = float.NaN;
+
+    /// <summary>The body heading the writer built <see cref="Pose"/> on, NaN when it gave none (see
+    /// <see cref="PoseLookYaw"/>).</summary>
+    internal float PoseHeading { get; private set; } = float.NaN;
 
     /// <param name="pose">The tracked pose, world space.</param>
     /// <param name="builtOnHip">The physical hip the writer built <paramref name="pose"/> against (its frame's), so
     /// the IK pass maps it onto the animated hip from the same point: a body moving between the writer's frame and
     /// the physics step otherwise reads as a lean (run 12, vr.395: 0.05-0.1 m at 2.5 m/s, the spine bent 7.8 degrees
     /// walking with the stick). Null uses the hip at the physics step.</param>
-    public void SetPose(in AvatarPose pose, Vector3? builtOnHip = null)
+    /// <param name="lookYaw">The look yaw <paramref name="pose"/> was built on (<see cref="PoseLookYaw"/>).</param>
+    /// <param name="heading">The body heading <paramref name="pose"/> was built on (<see cref="PoseHeading"/>).</param>
+    public void SetPose(
+        in AvatarPose pose,
+        Vector3? builtOnHip = null,
+        float lookYaw = float.NaN,
+        float heading = float.NaN
+    )
     {
         Pose = pose;
         PoseHip = builtOnHip;
+        PoseLookYaw = lookYaw;
+        PoseHeading = heading;
         LastPoseTime = Time.time;
     }
 }

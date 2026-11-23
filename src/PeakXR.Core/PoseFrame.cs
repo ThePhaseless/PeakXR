@@ -13,6 +13,10 @@ namespace PeakXR.Core;
 /// (<see cref="YawHistory"/>, sampled at the same now minus delay), not the current one: otherwise hands swing ahead
 /// on every head turn and jump on snap turns. The hip stays current on purpose, so hands keep up with a walking
 /// body.</para>
+/// <para>The sender frames each pose with the look yaw and heading it was built on, not the ones at send time, so a snap
+/// between the build and the send turns nothing. The head's position goes over the body's heading and comes back in the
+/// facing the copy has now (<see cref="ToWorld(in PosePacket, Vector3, float, float)"/>): the copy's eyes turn with its
+/// current facing, so a head rebuilt at the playback yaw would sit round them on every glance.</para>
 /// </summary>
 public static class PoseFrame
 {
@@ -42,11 +46,26 @@ public static class PoseFrame
         return p;
     }
 
-    public static PosePacket ToWorld(in PosePacket local, Vector3 root, float yawDeg)
+    public static PosePacket ToWorld(in PosePacket local, Vector3 root, float yawDeg) =>
+        ToWorld(local, root, yawDeg, yawDeg);
+
+    /// <param name="yawDeg">The playback moment's yaw: rotations and hands, which so keep still through head turns.</param>
+    /// <param name="facingYawDeg">The yaw the copy faces now: the head's position, which so stays on the copy's eyes.</param>
+    public static PosePacket ToWorld(
+        in PosePacket local,
+        Vector3 root,
+        float yawDeg,
+        float facingYawDeg
+    )
     {
         var yaw = Quaternion.CreateFromAxisAngle(Up, yawDeg * UnityQuat.Deg2Rad);
         var p = local;
-        p.HeadPosition = root + UnityQuat.Rotate(yaw, local.HeadPosition);
+        p.HeadPosition =
+            root
+            + UnityQuat.Rotate(
+                Quaternion.CreateFromAxisAngle(Up, facingYawDeg * UnityQuat.Deg2Rad),
+                local.HeadPosition
+            );
         p.HeadRotation = UnityQuat.Mul(yaw, local.HeadRotation);
         p.LeftHandPosition = root + UnityQuat.Rotate(yaw, local.LeftHandPosition);
         p.LeftHandRotation = UnityQuat.Mul(yaw, local.LeftHandRotation);

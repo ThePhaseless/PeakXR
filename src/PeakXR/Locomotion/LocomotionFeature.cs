@@ -47,5 +47,6 @@ public sealed class LocomotionFeature : Feature
         var host = new GameObject("PeakXR.Locomotion") { hideFlags = HideFlags.HideAndDontSave };
         Object.DontDestroyOnLoad(host);
         host.AddComponent<LocomotionDriver>();
+        host.AddComponent<FriendContact>();
     }
 }

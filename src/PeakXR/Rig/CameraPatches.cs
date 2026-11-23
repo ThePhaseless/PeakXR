@@ -26,8 +26,9 @@ internal static class CameraPatches
     /// <summary>Character.GetBodypart(BodypartType) (Character.cs:1298, internal).</summary>
     internal static Func<Character, BodypartType, Bodypart> GetBodypart;
 
-    /// <summary>CharacterAnimations._idle (CharacterAnimations.cs:27, private; set at :458), the idle pose, for the
-    /// eye sample's trace line (#123: the first eye sample reads 0.21 m or 0.113 m between runs).</summary>
+    /// <summary>CharacterAnimations._idle (CharacterAnimations.cs:27, private; set at :458), the idle pose. Read by the
+    /// eye sample's trace line (#123: the first eye sample reads 0.21 m or 0.113 m between runs) and by
+    /// <c>AvatarPoseDriver.HoldOwnIdle</c>, which sets <c>holdingItemIdleIndex</c> to it.</summary>
     internal static AccessTools.FieldRef<CharacterAnimations, int> AnimIdle;
 
     public static void Resolve()
@@ -36,7 +37,7 @@ internal static class CameraPatches
         Cam = GameMember.Field<MainCamera, Camera>("cam");
         IsRocketing = GameMember.Field<MainCameraMovement, bool>("isRocketing");
         VoiceListener = GameMember.Field<CharacterVoiceHandler, AudioListener>("_audioListener");
-        // Trace only: a rename must not roll the camera back for a log field.
+        // A rename must not roll the camera back: the trace drops its field, and the item-idle hold logs once and stays off.
         try
         {
             AnimIdle = GameMember.Field<CharacterAnimations, int>("_idle");

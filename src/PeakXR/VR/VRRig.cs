@@ -33,8 +33,10 @@ public class VRRig : MonoBehaviour
 
     /// <summary>
     /// Tracking-space (x, z) point the camera feature keeps over the character's body when it places
-    /// <see cref="Origin"/>. Room-scale walking (player.locomotion) slides it toward the head as the body catches
-    /// up, so the view stays world-fixed; leaning moves the view away from the body.
+    /// <see cref="Origin"/>. Its only writer is the camera feature (rig.camera's <c>RigDriver</c>: zero-debt placements,
+    /// rigid shifts and the own-travel absorb, which slides it toward the head as the body walks under it, so the view
+    /// stays world-fixed), <see cref="RotateYaw"/> excepted, which keeps the head still through a turn. Leaning moves
+    /// the view away from the body.
     /// </summary>
     public System.Numerics.Vector2 RoomAnchor;
 
@@ -82,7 +84,7 @@ public class VRRig : MonoBehaviour
             : Head != null ? Head.localPosition
             : Vector3.zero;
         Origin.RotateAround(Origin.TransformPoint(headLocal), Vector3.up, degrees);
-        RoomAnchor = RoomScaleFollow.AnchorAfterYaw(
+        RoomAnchor = RoomAnchorMath.AnchorAfterYaw(
             RoomAnchor,
             new System.Numerics.Vector2(headLocal.x, headLocal.z),
             degrees
@@ -90,9 +92,10 @@ public class VRRig : MonoBehaviour
     }
 
     /// <summary>
-    /// Re-centres the player: the current head spot becomes <see cref="RoomAnchor"/>, the headset's heading
-    /// turns to the body's heading and the eye height is recalibrated. Performed by the camera feature on its
-    /// next frame, behind a short fade.
+    /// Re-centres the player: the camera feature places the view on the body with nothing owed (in first person
+    /// <see cref="RoomAnchor"/> goes where the head's neck sits on the body's; in a detached view, on the head), turns
+    /// the headset's heading to the look (the body may stand off it by the head-on-neck angle, and turns to the rested
+    /// head after) and recalibrates the eye height, on its next frame behind a short fade.
     /// </summary>
     public void Recenter() => RecenterRequested = true;
 

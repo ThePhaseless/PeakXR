@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact.Climb;
@@ -28,28 +29,42 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator BodySteps()
     {
-        yield return Restoring("vr.40-physical-crouch", 15f, CrouchStep());
+        yield return Restoring("vr.40-physical-crouch", 30f, CrouchStep());
         yield return Restoring("vr.41-arm-swing-sprint", 20f, ArmSwingStep());
         yield return Restoring("vr.257-arm-swing-jump", 20f, ArmSwingJumpStep());
         yield return Restoring("vr.475-stick-sprint-jump", 20f, StickSprintJumpStep());
-        yield return Restoring("vr.45-lean", 60f, LeanStep());
-        yield return Restoring("vr.45b-head-turn", 60f, HeadTurnStep());
-        yield return Restoring("vr.273-look-down-step-back", 60f, LookDownStep());
-        yield return Restoring("vr.300-snap-turn-step", 55f, SnapTurnStepStep());
-        yield return Restoring("vr.301-room-step", 60f, RoomStepStep());
-        yield return Restoring("vr.302-glance-still", 25f, GlanceStillStep());
-        yield return Restoring("vr.303-belt-look-down", 40f, BeltLookDownStep());
-        yield return Restoring("vr.304-push-moves-view", 30f, PushMovesViewStep());
-        yield return Restoring("vr.305-wind-through-glance", 150f, WindThroughGlanceStep());
-        yield return Restoring("vr.395-walk-forward-stick", 35f, WalkForwardStep(room: false));
-        yield return Restoring("vr.396-walk-forward-room", 35f, WalkForwardStep(room: true));
+        yield return Restoring("vr.45-lean", 180f, LeanStep());
+        yield return Restoring("vr.45b-head-turn", 130f, HeadTurnStep());
+        yield return Restoring("vr.273-look-down-step-back", 100f, LookDownStep());
+        yield return Restoring("vr.300-snap-turn-step", 130f, SnapTurnStepStep());
+        yield return Restoring("vr.301-room-step", 120f, RoomStepStep());
+        yield return Restoring("vr.302-glance-still", 70f, GlanceStillStep());
+        yield return Restoring("vr.303-belt-look-down", 45f, BeltLookDownStep());
+        yield return Restoring("vr.304-push-moves-view", 40f, PushMovesViewStep());
+        yield return Restoring("vr.305-wind-through-glance", 200f, WindThroughGlanceStep());
+        // Budgets include the up-to-3 s baseline wait and a recenter per restore.
+        yield return Restoring("vr.307-ledge-lean", 220f, LedgeLeanStep());
+        yield return Restoring("vr.308-recenter-turned", 80f, RecenterTurnedStep());
+        yield return Restoring("vr.309-stick-snap", 45f, StickSnapStep());
+        yield return Restoring("vr.309b-stick-forward", 30f, StickHeldStep(right: false));
+        // 40 s: the no-debt control walk adds a recenter, its waits and a 1 s walk (about 4-5 s).
+        yield return Restoring("vr.309c-stick-right", 40f, StickHeldStep(right: true));
+        yield return Restoring("vr.309d-stick-wall", 30f, StickWallStep());
+        yield return Restoring("vr.310-roomscale-off", 70f, RoomScaleOffStep());
+        yield return Restoring("vr.311-item-snap", 70f, ItemSnapStep());
+        yield return Restoring("vr.312-glance-from-rest", 90f, GlanceFromRestStep());
+        yield return Restoring("vr.317-step-warning", 240f, StepWarningStep());
+        yield return Restoring("vr.314-idle-eyes", 100f, IdleEyesStep());
+        yield return Restoring("vr.315-pivot-probe", 180f, PivotProbeStep());
+        yield return Restoring("vr.395-walk-forward-stick", 55f, WalkForwardStep(room: false));
+        yield return Restoring("vr.396-walk-forward-room", 55f, WalkForwardStep(room: true));
         yield return HandStep("vr.42-rope-hand-over-hand", 40f, RopeStep());
         yield return WarpBack();
         yield return HandStep("vr.43d-rope-to-vine", 90f, RopeToVineStep());
         yield return WarpBack();
         yield return HandStep("vr.44-piton-hang", 30f, PitonStep());
         yield return HandStep("vr.44c-pickaxe-hang", 30f, PitonStep(pickaxe: true));
-        yield return Restoring("vr.46-lunge", 40f, LungeStep());
+        yield return Restoring("vr.46-lunge", 45f, LungeStep());
         yield return ClimbSteps();
     }
 
@@ -89,7 +104,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.255-climb-grip-no-pickup", 35f, ClimbGripNoPickupStep());
         yield return Restoring("vr.53-forced-detach", 30f, ForcedDetachStep());
         yield return Restoring("vr.237-grip-toggle-climb", 40f, GripToggleClimbStep());
-        yield return Restoring("vr.54-mantle", 45f, MantleStep());
+        yield return Restoring("vr.54-mantle", 60f, MantleStep());
         yield return Restoring("vr.44b-handle-rest", 30f, HandleRestStep());
         yield return Restoring("vr.44d-hammer-spike", 40f, HammerSpikeStep());
         yield return Restoring("vr.267-piton-close-wall", 40f, PitonCloseWallStep());
@@ -215,6 +230,8 @@ internal sealed partial class SelfTestRunner
         yield return Wait(1.5f);
         rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), -Flat(wall.normal), Vector3.up));
         yield return Wait(0.6f);
+        // I4's baseline standing before the climb (the hang is never a rest); I1 runs across the root switches.
+        yield return StanceJudges.Baseline();
         bool left = VRInput.LeftHanded;
         // A lunge starts from a hold up by the head: the arm then flings up and lets go above the shoulder
         // (LungeIntent). Run 58 held at the chest, and the 0.25 s of rising grip before the release pushed the body
@@ -397,7 +414,10 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.40: a 15 % bow (a look at the belt, a nod) must not crouch; the head held 40 % of standing height
     /// low sets <c>CharacterData.isCrouching</c> (CharacterMovement.cs:241); back up, it clears. The physical crouch
-    /// enters at 20 % (<see cref="PhysicalCrouch.EnterFraction"/>).</summary>
+    /// enters at 20 % (<see cref="PhysicalCrouch.EnterFraction"/>). Its stance clauses: at the 40 % crouch the view's
+    /// height over the step's own ray from the feet changes by the scripted head's drop times the rig scale, within
+    /// 0.03 m (<c>vr.40-crouch</c>); and with <c>Locomotion.CrouchDepth</c> at 0.1, a 15 % bow with the head pitched 70
+    /// degrees down on its neck does not crouch (<c>vr.40-pitched-bow</c>): most of that drop is the pitch.</summary>
     IEnumerator CrouchStep()
     {
         var c = Character.localCharacter;
@@ -413,10 +433,16 @@ internal sealed partial class SelfTestRunner
             : HeightCalibration.DefaultStandingEyeHeight;
         float low = eye - standing * 0.4f;
         float bow = eye - standing * 0.15f;
-        float headY = bow;
+        // Standing first: the drop the view must follow is the scripted head's own, from the calibrated eye height.
+        float headY = eye;
         var hands = applyHands;
+        Plugin.Settings.TryGetEntry<float>("Locomotion", "CrouchDepth", out var depth);
+        float depthWas = depth != null ? depth.Value : 0f;
         bodyRestore = () =>
         {
+            if (depth != null)
+                depth.Value = depthWas;
+            ReleaseHead();
             if (VRInput.TestOverride != hands && VRInput.TestOverride != IdleHands)
                 VRInput.TestOverride = finished ? null : IdleHands;
         };
@@ -427,6 +453,10 @@ internal sealed partial class SelfTestRunner
             p.y = headY;
             VRInput.HeadPosition = p;
         };
+        yield return Wait(0.5f);
+        yield return StanceJudges.Baseline();
+        float standView = ViewOverGround(c, rig);
+        headY = bow;
         yield return Wait(1f);
         bool bowCrouched = c.data.isCrouching;
         headY = low;
@@ -434,19 +464,66 @@ internal sealed partial class SelfTestRunner
         bool crouched = c.data.isCrouching;
         yield return Wait(0.6f);
         float lift = rig.CrouchLift;
-        yield return Shot("vr-40-crouch");
+        float crouchView = ViewOverGround(c, rig);
+        var fails = new List<string>();
+        var notes = new List<string>();
+        float want = (eye - low) * rig.Scale;
+        float drop = standView - crouchView;
+        StanceJudges.Judge(
+            "vr.40-crouch",
+            Mathf.Abs(drop - want) <= 0.03f,
+            F(
+                $"the view dropped {drop:0.000} m over the ground under the feet, the head {want:0.000} m"
+            ),
+            "0.03 m",
+            fails,
+            notes
+        );
+        yield return ShotNow("C21-crouch");
+        yield return Witness("C21-crouch");
         VRInput.TestOverride = hands;
         yield return WaitFor(() => !c.data.isCrouching, 2f);
-        var note =
-            $"bow to {bow:0.00} m crouched {bowCrouched}; head to {low:0.00} m (eye {eye:0.00}), crouched {crouched}, view lift {lift:0.00} m, "
-            + $"crouching after standing {c.data.isCrouching}";
+        bool stuck = c.data.isCrouching;
+
+        // The pitched bow: the eyes 15 % low with the head pitched 70 degrees down, under a 0.1 depth. The pitch
+        // carries the eyes down and forward of the neck, so the neck itself drops well under 10 %.
+        if (depth != null)
+            depth.Value = 0.1f;
+        var head = VRInput.HeadPosition;
+        var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
+        ScriptHead(new Vector3(head.x, bow, head.z), level * Quaternion.Euler(70f, 0f, 0f));
+        yield return Wait(1f);
+        bool pitchedCrouched = c.data.isCrouching;
+        ReleaseHead();
+        if (depth != null)
+            depth.Value = depthWas;
+        StanceJudges.Judge(
+            "vr.40-pitched-bow",
+            !pitchedCrouched,
+            F(
+                $"crouched {pitchedCrouched} with the eyes {eye - bow:0.00} m low, the head pitched 70 deg (depth {(depth != null ? "0.1" : "not found")})"
+            ),
+            "no crouch",
+            fails,
+            notes
+        );
+        yield return WaitFor(() => !c.data.isCrouching, 2f);
+        notes.Insert(
+            0,
+            F(
+                $"bow to {bow:0.00} m crouched {bowCrouched}; head to {low:0.00} m (eye {eye:0.00}), crouched {crouched}, view lift {lift:0.00} m, crouching after standing {stuck}"
+            )
+        );
         if (bowCrouched)
-            Fail("a 15 % bow crouched: " + note);
-        else if (!crouched || c.data.isCrouching)
-            Fail(note);
-        else
-            stepNote = note;
+            fails.Add("a 15 % bow crouched");
+        else if (!crouched || stuck)
+            fails.Add("the 40 % crouch did not crouch, or did not clear");
+        Conclude(fails, notes);
     }
+
+    /// <summary>The view's height over the ground on the step's own ray down from the feet (NaN without ground).</summary>
+    static float ViewOverGround(Character c, VRRig rig) =>
+        rig.Head.position.y - GroundY(Rig.RigDriver.FeetMid(c));
 
     /// <summary>vr.41: with <c>Locomotion.ArmSwingSprint</c> on and the stick forward, alternating swings set
     /// <c>CharacterData.isSprinting</c> (CharacterMovement.cs:263); still hands with the same stick do not.</summary>
@@ -693,20 +770,52 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         bool still2 = c.data.isRopeClimbing;
         float rise2 = still2 ? api.GetPosition(c.data.ropePercent).y - y1 : 0f;
-        // A regrip inside Interaction.ClimbRegripGrace: the only gripping hand opens for half the grace and closes
-        // again where it is, and the rope stays held.
+        // A regrip inside Interaction.ClimbRegripGrace: the only gripping hand opens for 0.4 of the grace and closes
+        // again where it is, and the rope stays held. The grip jumps with no ramp and the open time is measured,
+        // because ClimbHands counts the grace in real frames: at 50-98 ms frames the ramps alone pushed a half-grace
+        // open past the grace. An open at or past the grace is no posed regrip.
         float grace = Interact.InteractConfig.Instance.ClimbRegripGrace;
-        yield return GripTo(other, 0f, 0.02f);
-        yield return Wait(grace * 0.5f);
-        yield return GripTo(other, 1f, 0.02f);
-        yield return Wait(grace * 2f);
-        bool kept = c.data.isRopeClimbing;
+        bool kept = false;
+        bool posed = false;
+        string regrips = "";
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (attempt > 0)
+            {
+                // Dropped on a slow frame: the hand open and off the rope, take it again as the second hand did
+                // (a fresh press), and regrip once more.
+                Script(other).Grip = 0f;
+                yield return WaitFor(() => !c.data.isRopeClimbing, 1f);
+                yield return Wait(0.1f);
+                var again = RopeSegmentNear(other, out _, out _);
+                if (again == null)
+                    break;
+                yield return MoveTo(other, () => again.position, 0.5f);
+                yield return GripTo(other, 1f, 0.1f);
+                yield return WaitFor(() => c.data.isRopeClimbing, 2f);
+                if (!c.data.isRopeClimbing)
+                {
+                    regrips += "; the rope not taken again";
+                    break;
+                }
+                yield return Wait(0.5f);
+            }
+            yield return Regrip(c, other, grace * 0.4f);
+            yield return Wait(grace * 2f);
+            kept = !regripDropped && c.data.isRopeClimbing;
+            posed = regripOpen < grace;
+            regrips += F(
+                $"{(attempt > 0 ? "; " : "")}open {regripOpen:0.000} s at worst frame {regripWorst * 1000f:0} ms, kept {kept}"
+            );
+            if (kept || posed)
+                break;
+        }
         yield return GripTo(other, 0f, 0.1f);
         yield return WaitFor(() => !c.data.isRopeClimbing, 1.5f);
         var note =
             $"climb point rose {rise:0.00} m for a 0.40 m pull, on the rope after the pull {still}, "
             + $"then {rise2:0.00} m for the other hand's pull (on the rope {still2}), "
-            + F($"on the rope after a {grace * 0.5f:0.00} s regrip {kept}, ")
+            + F($"regrip (grace {grace:0.00} s): {regrips}, ")
             + $"after letting go {c.data.isRopeClimbing}";
         if (far != null)
             Fail(far + ": " + note);
@@ -714,13 +823,76 @@ internal sealed partial class SelfTestRunner
             Fail("arm pull did not climb the rope: " + note);
         else if (rise2 < MinPullRise)
             Fail("the second hand's pull did not climb on: " + note);
-        else if (!kept)
+        else if (!kept && posed)
             Fail("a regrip inside the grace dropped the rope: " + note);
+        else if (!kept)
+        {
+            if (c.data.isRopeClimbing)
+                Fail("letting go did not leave the rope: " + note);
+            else
+                stepNote = F(
+                    $"regrip not posed: open {regripOpen:0.000} s at worst frame {regripWorst * 1000f:0} ms (grace {grace:0.00} s); {note}"
+                );
+        }
         else if (c.data.isRopeClimbing)
             Fail("letting go did not leave the rope: " + note);
         else
             stepNote = note;
         yield return LetGoAll(c);
+    }
+
+    /// <summary>The last <see cref="Regrip"/>'s open time and its longest frame (s), and whether the rope dropped
+    /// while the hand was open.</summary>
+    float regripOpen;
+    float regripWorst;
+    bool regripDropped;
+
+    /// <summary>
+    /// Opens the <paramref name="hand"/>'s grip at once, holds it open <paramref name="hold"/> s of real time and
+    /// closes it at once. <see cref="regripOpen"/> is the time the hand stood unanchored as ClimbHands sees it, from
+    /// the frame before it let go (that frame's time counts toward the grace) to the frame it anchored again or the
+    /// rope dropped; <see cref="regripWorst"/> is the longest frame inside. After a drop the hand stays open: closed
+    /// beside the rope it would take it again as a fresh grab and read as kept.
+    /// </summary>
+    IEnumerator Regrip(Character c, bool hand, float hold)
+    {
+        regripOpen = regripWorst = 0f;
+        regripDropped = false;
+        float from = float.NaN;
+        Script(hand).Grip = 0f;
+        float close = Time.unscaledTime + hold;
+        bool closed = false;
+        for (float end = Time.unscaledTime + hold + 1f; Time.unscaledTime < end; )
+        {
+            yield return null;
+            bool anchored = ClimbHands.HandAnchored(hand);
+            if (float.IsNaN(from))
+            {
+                if (!anchored)
+                {
+                    from = Time.unscaledTime - Time.unscaledDeltaTime;
+                    regripWorst = Time.unscaledDeltaTime;
+                }
+            }
+            else
+            {
+                regripWorst = Mathf.Max(regripWorst, Time.unscaledDeltaTime);
+                regripOpen = Time.unscaledTime - from;
+                if (!c.data.isRopeClimbing)
+                {
+                    regripDropped = true;
+                    yield break;
+                }
+                if (anchored)
+                    break;
+            }
+            if (!closed && Time.unscaledTime >= close)
+            {
+                Script(hand).Grip = 1f;
+                closed = true;
+            }
+        }
+        Script(hand).Grip = 1f;
     }
 
     /// <summary>
@@ -4222,7 +4394,10 @@ internal sealed partial class SelfTestRunner
     /// vr.54: a 1.7 m ledge (a Map-layer block, its top walkable) climbed hand over hand. The pull that tops out ends
     /// the game's climb on the flat top (CharacterClimbing.cs:265-271) and starts the mantle (<c>TryStartMantle</c>):
     /// the body walks onto the ledge and one gripping hand (the off hand if it grips) feels the settle tick, the other
-    /// none.
+    /// none. Its stance clauses: the outside marker off within 0.1 s of the top-out and the body hold's gate never
+    /// "outside" after it (<c>vr.54-topout</c>); with the body standing on the ledge, the scripted head steps 0.3 m on
+    /// and that debt past the walk's start walks after its delay, not before and not 3 s later, and no such debt fails
+    /// (<c>vr.54-walk-after-delay</c>); I1 asserts across both root switches (whole step; the root latch holds the view still).
     /// </summary>
     IEnumerator MantleStep()
     {
@@ -4233,6 +4408,8 @@ internal sealed partial class SelfTestRunner
             stepSkip = "Interaction.GrabToClimb off";
             yield break;
         }
+        // I4's baseline standing before the climb (the hang is never a rest).
+        yield return StanceJudges.Baseline();
         var forward = Flat(rig.Head.forward);
         var feet = Feet(c);
         float top = feet.y + 1.7f;
@@ -4252,6 +4429,9 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
 
         float mark = CueMark();
+        var topOut = new TopOut { Ledge = forward, Pulling = true };
+        bool watching = true;
+        StartCoroutine(WatchTopOut(c, mark, topOut, () => watching));
         bool hand = VRInput.LeftHanded;
         bool started = false;
         string far = null;
@@ -4279,6 +4459,7 @@ internal sealed partial class SelfTestRunner
                 break;
             hand = !hand;
         }
+        topOut.Pulling = false;
         // The highest the feet got in that second: a body that went up and slid back off the lip reads differently
         // from one the mantle never lifted (run 54: feet 1.67 m under the top after a mantle that fired).
         float peakFeet = Feet(c).y;
@@ -4290,7 +4471,7 @@ internal sealed partial class SelfTestRunner
         float mantleAt = PeakXR.Interact.PhysicalInteraction.LastMantleAt;
         bool mantled = mantleAt >= mark;
         bool onTop = Feet(c).y >= top - 0.3f;
-        Note(F($"feet peaked {peakFeet - top:0.00} m from the top after the pulls"));
+        string peaked = F($"feet peaked {peakFeet - top:0.00} m from the top after the pulls");
         string settle = "no settle tick checked";
         if (mantled)
         {
@@ -4305,9 +4486,30 @@ internal sealed partial class SelfTestRunner
             )
                 Fail($"the settle tick reached both hands ({other}): {settle}");
         }
-        var note = F(
-            $"climb started {started}, mantle {mantled}, feet {Feet(c).y - top:0.00} m from the top; {settle}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+        // Issue #192's trace: how far and how fast the mantle carried the body toward the ledge, the frame time over
+        // the pulls (the failing run went at 66 ms against 38 ms) and the pivot's gate at the top-out.
+        var frames = topOut.Frames.Summarize(0f);
+        string trace = F(
+            $"{peaked}; mantle travel {topOut.MantleTravel:0.00} m toward the ledge in 1 s, slowest {topOut.MantleSlowest:0.00} m/s; frame p50 {frames.P50:0} ms over {frames.Count} pull frames; pivot gate at the top-out {topOut.PivotGate ?? "not seen"}"
         );
+        var note = F(
+            $"climb started {started}, mantle {mantled}, feet {Feet(c).y - top:0.00} m from the top; {settle}; {trace}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+        );
+        if (onTop)
+            yield return Witness("C22-on-ledge");
+        if (LocomotionConfig.RoomScaleSetting == null || !LocomotionConfig.RoomScale)
+            topOut.Skip = "RoomScaleWalking off: the body does not walk by itself";
+        else if (onTop && !float.IsNaN(topOut.ClimbEnd))
+            yield return StepOnLedge(c, rig, topOut);
+        // vr.54-topout reads the hold gate to 1.5 s after the top-out.
+        yield return WaitFor(
+            () => !float.IsNaN(topOut.ClimbEnd) && Now - topOut.ClimbEnd >= 1.5f,
+            StanceDelay + 4f
+        );
+        watching = false;
+        var fails = new List<string>();
+        var notes = new List<string>();
+        JudgeTopOut(topOut, fails, notes);
         if (far != null)
             Fail(far + ": " + note);
         else if (!started)
@@ -4317,8 +4519,241 @@ internal sealed partial class SelfTestRunner
         else if (!onTop)
             Fail("the mantle did not carry the body onto the ledge: " + note);
         else
-            Note(note);
+            notes.Insert(0, note);
+        Conclude(fails, notes);
+        // Back to the player's head before the warp, so its walk back runs through LetGoAll's waits.
+        ReleaseHead();
         yield return LetGoAll(c);
+    }
+
+    /// <summary>Where the scripted head's step on over the ledge for <c>vr.54-walk-after-delay</c> leaves the debt along
+    /// the head's forward (world m, like <c>Start</c> and <c>AtOnce</c>): past the walk's <c>Start</c> (0.15 m) and under
+    /// <c>AtOnce</c> (0.35 m at scale 1). The step itself is this less the debt the top-out left along it (a push that
+    /// overshot behind the head, #197, makes it longer; a leftover ahead of it never makes it shorter, so the debt moves
+    /// the full step off that rest point and past <c>Start</c>); the scripted head moves it in tracking metres, divided by
+    /// <c>rig.Scale</c>, in <see cref="LedgeStepSeconds"/> (linear), well inside the ledge's 1.5 m top.</summary>
+    const float LedgeStep = 0.2f;
+
+    const float LedgeStepSeconds = 0.4f;
+
+    static readonly float StanceStart = new StanceWalk().Start;
+
+    static readonly float StanceHoldBand = new StanceWalk().HoldBand;
+
+    /// <summary>vr.54's walk clause: with the body standing on the ledge after the top-out, the grips open (a hand left
+    /// on the lip could hold the body, and a held body owes no debt) and the scripted head steps on over it until the
+    /// debt stands <see cref="LedgeStep"/> along it, past the walk's start. Records when the head set off and came to
+    /// rest, and waits for the walk and its end.</summary>
+    IEnumerator StepOnLedge(Character c, VRRig rig, TopOut t)
+    {
+        Script(true).Grip = 0f;
+        Script(false).Grip = 0f;
+        OnRestore(ReleaseHead);
+        var home = VRInput.HeadPosition;
+        var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
+        ScriptHead(home, level);
+        yield return Wait(0.3f);
+        // Standing with the top-out's and the leveled head's debts walked off, so the step's walk is timed from its own
+        // rest. A debt an outside tail holds owes nothing (StanceOwed) and stays in: that walk is what the clause is after.
+        yield return WaitFor(
+            () => c.data.isGrounded && !c.data.isClimbing && StanceQuiet,
+            StanceWaitMax
+        );
+        if (!(c.data.isGrounded && !c.data.isClimbing && StanceQuiet))
+        {
+            t.Skip = F(
+                $"the stance never settled on the ledge (grounded {c.data.isGrounded}, walking {Rig.RigDriver.StanceWalking}, owed {LocomotionInput.StanceOwed}), so no step was timed"
+            );
+            yield break;
+        }
+        var ahead = Flat(rig.Origin.TransformDirection(level * Vector3.forward));
+        float along = Vector3.Dot(Rig.RigDriver.StanceDebt, ahead);
+        // A short follow-up push can overshoot and rest behind the head (-0.06..-0.10 m, #197): step what is left to
+        // LedgeStep, so the debt lands at LedgeStep. A leftover ahead of the head keeps the full step: the walk's Start
+        // counts from that rest point (BodyStance.cs:666), and a 0.152 m step off a 0.047 m rest ended 0.142 m from
+        // it, so the rest held and the walk waited for AtOnce (#197, run b).
+        t.Step = LedgeStep - Mathf.Min(0f, along);
+        t.Pushes0 = StanceCounters.Pushes;
+        t.MoveAt = Now;
+        yield return MoveHead(
+            home,
+            level,
+            HandsNow(),
+            Vector3.zero,
+            level * Vector3.forward * (t.Step / rig.Scale),
+            LedgeStepSeconds,
+            linear: true
+        );
+        t.HeldAt = Now;
+        var debt = Rig.RigDriver.StanceDebt;
+        t.HeldDebt = new Vector2(debt.x, debt.z).magnitude;
+        // The delay restarts each time the view moves HoldBand off its held spot, so the last restart can come up to the
+        // time the head took over its last HoldBand before it stopped, over the step actually taken; a frame more for the
+        // clock. Both in world metres.
+        t.Slack = LedgeStepSeconds * Mathf.Min(1f, StanceHoldBand / t.Step) + 0.1f;
+        yield return WaitFor(() => !float.IsNaN(t.WalkAt), StanceDelay + 3f);
+        yield return WaitFor(() => StanceQuiet, StanceWaitMax);
+    }
+
+    /// <summary>What vr.54's stance clauses saw from the top-out on (the runner's clock).</summary>
+    sealed class TopOut
+    {
+        public float ClimbEnd = float.NaN;
+        public float OutsideOff = float.NaN;
+        public float MoveAt = float.NaN;
+        public float HeldAt = float.NaN;
+        public float HeldDebt = float.NaN;
+        public float Slack;
+
+        /// <summary>The head step's length (world m), sized so the debt lands at least <see cref="LedgeStep"/> along.</summary>
+        public float Step = LedgeStep;
+        public int Pushes0;
+        public float DebtPast = float.NaN;
+        public float WalkAt = float.NaN;
+
+        /// <summary>The walk's start debt and the <c>AtOnce</c> it was judged against, read as it started (world m).</summary>
+        public float WalkDebt = float.NaN;
+        public float AtOnce = float.NaN;
+        public string Gate;
+        public string Skip;
+
+        /// <summary>vr.54's trace: the level direction onto the ledge; frame times (ms) while <see cref="Pulling"/>;
+        /// the body's travel along <see cref="Ledge"/> and its slowest level speed along it in the 1 s after the
+        /// mantle began (NaN until seen); the pivot's gate at the top-out ("open" when none closes it).</summary>
+        public Vector3 Ledge;
+        public bool Pulling;
+        public readonly FrameRing Frames = new();
+        public Vector3 MantleFrom;
+        public float MantleTravel = float.NaN;
+        public float MantleSlowest = float.NaN;
+        public string PivotGate;
+    }
+
+    /// <summary>The body hold's closed gate (<c>AvatarPoseDriver.holdGateWhy</c>, read by name: the self-test is its
+    /// only outside reader).</summary>
+    static AccessTools.FieldRef<AvatarPoseDriver, string> holdGateWhy;
+
+    /// <summary>Watches vr.54's top-out while <paramref name="running"/>: the first frame the climb is over after the
+    /// mantle, the first after it with no outside force marked, a "outside" hold gate from 0.1 s to 1.5 s after it,
+    /// and, from the head's step on the ledge (<see cref="StepOnLedge"/>), when the debt first passes the walk's start
+    /// and the first push.</summary>
+    static IEnumerator WatchTopOut(Character c, float mark, TopOut t, Func<bool> running)
+    {
+        holdGateWhy ??= Framework.GameMember.Field<AvatarPoseDriver, string>("holdGateWhy");
+        var driver = AvatarPoseDriver.Of(c);
+        float t0 = Now;
+        // Capped, so a vr.54 that timed out (its tail never clears running) does not leave it polling.
+        while (running() && c != null && Now - t0 < 60f)
+        {
+            yield return null;
+            if (t.Pulling)
+                t.Frames.Add(Time.unscaledDeltaTime * 1000f);
+            float mantleAt = PeakXR.Interact.PhysicalInteraction.LastMantleAt;
+            // LastMantleAt runs on the cue clock (Time.unscaledTime), not Now.
+            if (mantleAt >= mark && CueLog.Now - mantleAt <= 1f)
+            {
+                var at = c.Center;
+                float along = Vector3.Dot(c.data.avarageVelocity, t.Ledge);
+                if (float.IsNaN(t.MantleTravel))
+                {
+                    t.MantleFrom = at;
+                    t.MantleSlowest = along;
+                }
+                t.MantleTravel = Vector3.Dot(at - t.MantleFrom, t.Ledge);
+                t.MantleSlowest = Mathf.Min(t.MantleSlowest, along);
+            }
+            if (mantleAt < mark || c.data.isClimbing && float.IsNaN(t.ClimbEnd))
+                continue;
+            float now = Now;
+            if (float.IsNaN(t.ClimbEnd))
+            {
+                t.ClimbEnd = now;
+                t.PivotGate = AvatarPatches.Pivot.Gate(c) ?? "open";
+            }
+            if (float.IsNaN(t.OutsideOff) && !LocomotionInput.OutsideNow)
+                t.OutsideOff = now;
+            if (
+                now - t.ClimbEnd is > 0.1f and < 1.5f
+                && driver != null
+                && holdGateWhy(driver) == "outside"
+            )
+                t.Gate = "outside";
+            if (float.IsNaN(t.MoveAt))
+                continue;
+            var debt = Rig.RigDriver.StanceDebt;
+            // StanceDebt and the walk's Start are both world metres.
+            if (float.IsNaN(t.DebtPast) && new Vector2(debt.x, debt.z).magnitude > StanceStart)
+                t.DebtPast = now;
+            if (float.IsNaN(t.WalkAt) && StanceCounters.Pushes > t.Pushes0)
+            {
+                t.WalkAt = now;
+                t.WalkDebt = LocomotionInput.StancePushFrom;
+                t.AtOnce = LocomotionInput.StanceAtOnce;
+            }
+        }
+    }
+
+    static void JudgeTopOut(TopOut t, List<string> fails, List<string> notes)
+    {
+        if (float.IsNaN(t.ClimbEnd))
+            notes.Add("vr.54 stance clauses: no top-out seen");
+        else
+        {
+            float outside = t.OutsideOff - t.ClimbEnd;
+            StanceJudges.Judge(
+                "vr.54-topout",
+                outside <= 0.1f && t.Gate == null,
+                F(
+                    $"outside marker off {outside:0.00} s after the top-out, hold gate {t.Gate ?? "never outside"}"
+                ),
+                "0.1 s, gate not outside",
+                fails,
+                notes
+            );
+        }
+        if (t.Skip != null)
+        {
+            notes.Add("vr.54-walk-after-delay: " + t.Skip);
+            return;
+        }
+        float walk = t.WalkAt - t.HeldAt;
+        // A walk from past AtOnce starts at once, possibly before the head rests, so it has no delay to keep.
+        if (!float.IsNaN(t.WalkAt) && t.WalkDebt > t.AtOnce)
+        {
+            StanceJudges.Judge(
+                "vr.54-walk-after-delay",
+                !float.IsNaN(t.DebtPast) && walk <= 0.2f,
+                F(
+                    $"a {t.HeldDebt:0.000} m debt walked at once ({t.WalkDebt:0.000} m past AtOnce {t.AtOnce:0.000} m), {walk:0.00} s after the head came to rest"
+                ),
+                "0.2 s (at once)",
+                fails,
+                notes
+            );
+            return;
+        }
+        // From the head's rest: not before the delay (less the slack the step's own travel gives), not 3 s late.
+        float soonest = StanceDelay - t.Slack;
+        StanceJudges.Judge(
+            "vr.54-walk-after-delay",
+            !float.IsNaN(t.DebtPast) && walk >= soonest && walk <= StanceDelay + 0.5f,
+            float.IsNaN(t.MoveAt)
+                    ? "no head step on the ledge: the body never stood on it after a top-out"
+                : float.IsNaN(t.DebtPast)
+                    ? F(
+                        $"the head's {t.Step:0.00} m step on the ledge made no debt past the walk's start ({StanceStart:0.00} m): {t.HeldDebt:0.000} m at rest"
+                    )
+                : float.IsNaN(t.WalkAt)
+                    ? F(
+                        $"a {t.HeldDebt:0.000} m debt held from {t.HeldAt - t.ClimbEnd:0.00} s after the top-out, never walked"
+                    )
+                : F(
+                    $"a {t.HeldDebt:0.000} m debt held from {t.HeldAt - t.ClimbEnd:0.00} s after the top-out, walked {walk:0.00} s later, walk from {t.WalkDebt:0.000} m"
+                ),
+            F($"{soonest:0.00}-{StanceDelay + 0.5f:0.00} s"),
+            fails,
+            notes
+        );
     }
 
     /// <summary>

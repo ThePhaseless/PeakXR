@@ -3,6 +3,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Inventory;
+using PeakXR.Rig;
 using PeakXR.UI.Wheels;
 using PeakXR.VR;
 using UnityEngine;
@@ -28,6 +29,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>Level distance (m) from the eye of the near pack, within the 2 m reach from the eye, and the far one.</summary>
     const float PointNear = 1f;
     const float PointFar = 3f;
+    const float PointBeside = 1.6f;
 
     /// <summary>Seen on any frame since the last clear: the held item's secondary use, an open backpack wheel.</summary>
     bool pointSawSecondary,
@@ -267,6 +269,22 @@ internal sealed partial class SelfTestRunner
         return $"point hand {s.PointHand}, pack {(s.PointPack != null ? s.PointPack.name : "none")}, verdict {s.PointVerdict}, holding hand over a pack {s.Over}";
     }
 
+    /// <summary>The near pack's distance from the view, where the step placed it, and from the body's head, where the
+    /// pick measures its reach (PackStash.cs:314): inside the band the body stands up to 0.15 m off the view
+    /// (vr.430: OutOfReach on the near pack).</summary>
+    string NearPackReach()
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (pointPack == null || c == null || rig == null)
+            return "";
+        var near = pointPack.Center();
+        var off = RigDriver.HeadOffBody;
+        return F(
+            $"; near pack {Vector3.Distance(rig.Head.position, near):0.00} m from the view, {Vector3.Distance(c.Head, near):0.00} m from the body's head (reach {PackDrop.PointReach:0.00}), body {new Vector2(off.x, off.z).magnitude:0.000} m off the view"
+        );
+    }
+
     /// <summary>The hovered slice is a pocket, not Wear or jetpack fuel. A pocket's <c>isStashSlice</c> stays false:
     /// <c>stashSlice</c> belongs to <c>InitStashSlot</c>, which <c>BackpackWheel.InitWheel</c> never calls
     /// (BackpackWheel.cs:29-71); an empty pocket hovered with an item in hand is chosen through the item-slot path
@@ -351,16 +369,64 @@ internal sealed partial class SelfTestRunner
             Fail("the holding hand picked a pocket of the wheel");
     }
 
-    /// <summary>The laser rule (vr.430): a pack 14 degrees beside the near one, inside its 15 degree hold. With the near
-    /// pack picked, aimed straight at the beside one the ray hits it and it must take the pick. Sets
-    /// <see cref="stepNote"/>; the check is reported, not failed, when the rig cannot pose it (the ray hits something
-    /// else, or the near pack is not inside the hold angle).</summary>
+    /// <summary>Speed (m/s) of the pack <see cref="PackRest"/> last watched, on its last frame.</summary>
+    float packRestSpeed;
+
+    /// <summary>Waits until <paramref name="pack"/> has moved under 0.02 m/s for 0.3 s, at most
+    /// <paramref name="most"/> s; <see cref="packRestSpeed"/>. A spawn's 0.8 s wait does not test that it stopped.</summary>
+    IEnumerator PackRest(Item pack, float most)
+    {
+        float still = 0f;
+        for (float t0 = Now, last = Now; pack != null && pack.rig != null && Now - t0 < most; )
+        {
+            packRestSpeed = pack.rig.linearVelocity.magnitude;
+            still = packRestSpeed < 0.02f ? still + (Now - last) : 0f;
+            if (still >= 0.3f)
+                yield break;
+            last = Now;
+            yield return null;
+        }
+    }
+
+    /// <summary>The laser rule (vr.430): a pack beside and past the near one. With the near pack picked, aimed straight
+    /// at the beside one the ray hits it and it must take the pick. Sets <see cref="stepNote"/>; the check is reported,
+    /// not failed, when the rig cannot pose it (the ray hits something else, or the near pack is not inside the hold
+    /// angle). The beside pack spawns <see cref="PointBeside"/> out: at 1 m and 14 degrees it landed 0.24 m from the
+    /// near pack, inside its collider, and threw it, so the near pack never held still to be picked (#179). Both packs
+    /// are timed from rest (<see cref="PackRest"/>). A near pack that moved over 0.1 m fails the setup, with its speed
+    /// before the spawn (settling) and the beside pack's distance (a shove), unless it rests nearer the eye than the
+    /// beside pack: the check aims at its current centre, so the move goes at the front of the note.</summary>
     IEnumerator PointRayWins(bool free)
     {
-        yield return SpawnPointPack(PointNear, 14f);
+        string setupNote = "";
+        yield return PackRest(pointPack, 3f);
+        float nearSpeed = packRestSpeed;
+        var nearAt = pointPack.transform.position;
+        yield return SpawnPointPack(PointBeside, 10f);
         if (!stepOk)
             yield break;
         var beside = spawnedPack;
+        yield return PackRest(beside, 3f);
+        yield return PackRest(pointPack, 3f);
+        float shoved = Vector3.Distance(nearAt, pointPack.transform.position);
+        if (shoved > 0.1f)
+        {
+            var eye = VRRig.Instance.Head.position;
+            string why = F(
+                $"the near pack moved {shoved:0.00} m: {nearSpeed:0.00} m/s before the spawn (settling when over 0.02), the beside pack {Vector3.Distance(beside.transform.position, pointPack.transform.position):0.00} m from it (a shove when under 0.5)"
+            );
+            if (
+                packRestSpeed < 0.02f
+                && Vector3.Distance(eye, pointPack.transform.position)
+                    < Vector3.Distance(eye, beside.transform.position)
+            )
+                setupNote = why + "; ";
+            else
+            {
+                Fail("setup: " + why);
+                yield break;
+            }
+        }
         var s = PackStash.Instance;
         PointAt(free, pointPack.Center());
         yield return Until(
@@ -370,7 +436,7 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
         {
-            stepNote = PointState();
+            stepNote = setupNote + PointState() + NearPackReach();
             yield break;
         }
         PointAt(free, beside.Center());
@@ -394,7 +460,8 @@ internal sealed partial class SelfTestRunner
         if (!rayOn || held > PackDrop.PointHold)
         {
             stepNote =
-                $"laser rule not posed (ray on the beside pack {rayOn}, hit {(rayHit ? hit.collider.name : "nothing")}, near pack {held:0} deg off)";
+                setupNote
+                + $"laser rule not posed (ray on the beside pack {rayOn}, hit {(rayHit ? hit.collider.name : "nothing")}, near pack {held:0} deg off)";
             yield break;
         }
         yield return Until(
@@ -403,9 +470,9 @@ internal sealed partial class SelfTestRunner
             $"the pack the ray hits lost to the held pick {held:0} deg off"
         );
         if (stepOk)
-            stepNote = $"the ray-hit pack took the pick from one {held:0} deg off";
+            stepNote = setupNote + $"the ray-hit pack took the pick from one {held:0} deg off";
         else
-            stepNote = PointState();
+            stepNote = setupNote + PointState();
     }
 
     /// <summary>
@@ -449,7 +516,7 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
         {
-            stepNote = PointState();
+            stepNote = PointState() + NearPackReach();
             yield break;
         }
         yield return ShotAt("vr-430-point-pack", pointPack.Center(), 1f);

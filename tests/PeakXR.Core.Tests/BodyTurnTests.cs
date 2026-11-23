@@ -108,7 +108,8 @@ public class BodyTurnTests
                 look += 3f * 2f * Dt;
             turn.Update(look, true, Dt);
         }
-        Assert.NotEqual(0f, turn.Heading);
+        // The body followed the 12 degree drift from rest to rest and stands within the quiet band of its end.
+        Assert.InRange(look - turn.Heading, 0f, turn.QuietDegrees);
     }
 
     [Fact]
@@ -181,6 +182,69 @@ public class BodyTurnTests
         turn.Update(0f, true, Dt, 45f);
         turn.Update(45f, true, Dt);
         Assert.Equal(45f, Run(turn, 45f, turn.QuietSeconds + 1f));
+    }
+
+    [Theory]
+    [InlineData(60f)]
+    [InlineData(150f)]
+    public void ARigTurn_FromASettledBody_NeverTurnsItBack(float rate)
+    {
+        // The rest spot turns with the room: left behind, a settled body turned back 2-5 degrees at the start of every
+        // smooth turn (vr.300-heading).
+        var turn = new BodyTurn();
+        turn.Update(0f, true, Dt);
+        Run(turn, 0f, 3f);
+        float look = 0f;
+        for (float t = 0f; t < 2f; t += Dt)
+        {
+            look += rate * Dt;
+            turn.Update(look, true, Dt, rate * Dt);
+            Assert.InRange(BodySlotLayout.DeltaAngle(turn.Heading, look), -0.5f, 0.5f);
+        }
+    }
+
+    [Fact]
+    public void ASnapCountedBeforeTheLookCatchesUp_KeepsTheSnap()
+    {
+        // The step counts the rig's snap while the look still holds last frame's value: a rest spot left behind turned the
+        // body back 4.8 degrees in two steps (vr.300-heading).
+        var turn = new BodyTurn();
+        turn.Update(0f, true, Dt);
+        Run(turn, 0f, 3f);
+        turn.Update(0f, true, Dt, 30f);
+        turn.Update(0f, true, Dt);
+        turn.Update(30f, true, Dt);
+        Assert.Equal(30f, turn.Heading, 0.01f);
+        Assert.Equal(30f, Run(turn, 30f, 2f), 0.01f);
+    }
+
+    [Fact]
+    public void RebaseRig_CountsNoTurn_TheHeadingStays()
+    {
+        // A recenter, a takeover's restore or a static view writes the rig's yaw: no player turn.
+        var turn = new BodyTurn();
+        turn.Update(0f, true, Dt, turn.TurnRig(10f));
+        turn.RebaseRig(10f, 70f);
+        Assert.Equal(0f, turn.TurnRig(70f));
+        Assert.Equal(0f, turn.Heading);
+    }
+
+    [Fact]
+    public void RebaseRig_KeepsATurnNotYetCounted()
+    {
+        var turn = new BodyTurn();
+        turn.Update(0f, true, Dt, turn.TurnRig(10f));
+        turn.RebaseRig(40f, 70f);
+        Assert.Equal(30f, turn.Heading, 3);
+        Assert.Equal(0f, turn.TurnRig(70f));
+    }
+
+    [Fact]
+    public void LookAt_TurnsALookWrittenBeforeARigTurn()
+    {
+        Assert.Equal(40f, BodyTurn.LookAt(10f, 0f, 30f), 3);
+        Assert.Equal(10f, BodyTurn.LookAt(10f, float.NaN, 30f));
+        Assert.Equal(0f, BodySlotLayout.DeltaAngle(BodyTurn.LookAt(350f, 0f, 20f), 10f), 3);
     }
 
     [Fact]

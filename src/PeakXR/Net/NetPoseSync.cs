@@ -271,7 +271,12 @@ internal sealed class NetPoseSync
         var frame = localDriver.PoseHip is { } built ? built.N() : root;
         // A peer's copy faces the look (CharacterSyncer.cs:33-55 sends no rotation): the head goes in the body's frame, so a
         // body off a glance bends nothing there. The wire is the same to an older peer, which gets the straighter head too.
-        var local = PoseFrame.ToLocal(world, frame, yaw, Rig.RigDriver.BodyHeading(character, yaw));
+        // Framed with the look and heading the pose was built on (one Update ago), so a snap since turns nothing.
+        float look = float.IsNaN(localDriver.PoseLookYaw) ? yaw : localDriver.PoseLookYaw;
+        float heading = float.IsNaN(localDriver.PoseHeading)
+            ? Rig.RigDriver.BodyHeading(character, look)
+            : localDriver.PoseHeading;
+        var local = PoseFrame.ToLocal(world, frame, look, heading);
 
         gate.Rate = PoseRate.ForPeers(NetPoseFeature.SendRate.Value, peers.Count);
         if (!gate.ShouldSend(now, local))
@@ -316,8 +321,6 @@ internal sealed class NetPoseSync
             p.LeftFingers = pose.LeftFingers;
             p.RightFingers = pose.RightFingers;
         }
-        if (pose.Seated)
-            p.Flags |= PoseFlags.Seated;
         // Hold flags: which hand carries the item and whether the other hand supports it. Pure flag bits, so peers
         // on an older build decode the same packet and ignore them (see PoseCodec remarks).
         if (pose.ItemInLeftHand)
@@ -439,7 +442,8 @@ internal sealed class NetPoseSync
 
             // The game's synced yaw is current, the pose is played `delay` late: rebuild it with the yaw of the
             // playback moment so head turns do not swing the hands (PoseFrame remarks). That yaw is CharacterSyncer's
-            // lerped one, a serialization interval behind what it received (PoseRate.YawSampleTime).
+            // lerped one, a serialization interval behind what it received (PoseRate.YawSampleTime). The head's position
+            // goes in the facing the copy has now, so a glance keeps it on the copy's eyes.
             remote.Yaw.Push(now, yaw);
             remote.Stream.Buffer.Delay = delay;
             if (
@@ -453,7 +457,7 @@ internal sealed class NetPoseSync
 
             if (remote.Driver == null || remote.Driver.gameObject != character.gameObject)
                 remote.Driver = AvatarPoseDriver.For(character);
-            var world = PoseFrame.ToWorld(local, root, playbackYaw);
+            var world = PoseFrame.ToWorld(local, root, playbackYaw, yaw);
             remote.Driver.SetPose(ToAvatarPose(world), root.U());
         }
     }
@@ -472,7 +476,6 @@ internal sealed class NetPoseSync
             RightHandPosition = p.RightHandPosition.U(),
             RightHandRotation = p.RightHandRotation.U(),
             RightFingers = p.RightFingers,
-            Seated = p.Seated,
             ItemInLeftHand = p.ItemInLeftHand,
             TwoHandHold = p.TwoHandHold,
             HasAim = p.HasAim,

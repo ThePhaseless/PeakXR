@@ -117,6 +117,190 @@ internal sealed partial class Observer
             Write(new JsonLine().Str("type", "lean").Num("t", Unix).Num("deg", deg));
     }
 
+    /// <summary>How long (s) a closed copy window keeps sampling: A's copy lags A by the pose delay and the request poll.</summary>
+    const float CopyTail = 1f;
+
+    /// <summary>The longest (s) one copy window samples when A never closes it.</summary>
+    const float CopyCap = 30f;
+
+    /// <summary>A stick input over this counts as a gait episode on A's copy (a run of non-zero <c>movementInput</c>).</summary>
+    const float RunInput = 0.01f;
+
+    static AccessTools.FieldRef<CharacterAnimations, int> idleField;
+    static bool idleLooked;
+
+    string copyStep;
+    string copyWindow;
+    float copyUntil;
+    int copySamples;
+    int copyRuns;
+    Vector3 copyHip0;
+    Vector3 copyHipLast;
+    float copyMost;
+    float copyPeakInput;
+    float copyBendMax;
+    bool copyInRun;
+    double runFrom;
+    Vector3 runHip0;
+    float runPeak;
+
+    /// <summary>The idle index a character's animator plays with empty hands (CharacterAnimations.cs:27), resolved on
+    /// first use: a game update that drops <c>_idle</c> leaves the idle unread (-1), not the observer dead.</summary>
+    static int IdleIndex(CharacterAnimations a)
+    {
+        if (!idleLooked)
+        {
+            idleLooked = true;
+            if (AccessTools.Field(typeof(CharacterAnimations), "_idle")?.FieldType == typeof(int))
+                idleField = AccessTools.FieldRefAccess<CharacterAnimations, int>("_idle");
+        }
+        return a != null && idleField != null ? idleField(a) : -1;
+    }
+
+    /// <summary>A <see cref="MpRequest.CopyWindow"/> request: a named window opens (closing the one before), or with
+    /// no name the open one samples on for <see cref="CopyTail"/> and closes.</summary>
+    void CopyRequest(string step, string window)
+    {
+        if (window == null)
+        {
+            if (copyWindow != null)
+                copyUntil = Mathf.Min(copyUntil, Now + CopyTail);
+            return;
+        }
+        EndCopyWindow();
+        copyStep = step;
+        copyWindow = window;
+        copyUntil = Now + CopyCap;
+        copySamples = copyRuns = 0;
+        copyMost = copyPeakInput = copyBendMax = 0f;
+        copyHip0 = copyHipLast = Vector3.zero;
+        copyInRun = false;
+    }
+
+    /// <summary>
+    /// B's copy sampler (design 7.2), every frame inside one of A's named windows: A's copy's hip (rigidbody), its
+    /// synced <c>movementInput</c> (CharacterSyncer.cs:106) and look yaw, and on a modded B the target bend
+    /// (<c>AvatarPoseDriver.LeanDegrees</c>), the physical torso-hip offset and the chest's and head bone's pitch (degrees,
+    /// down positive). Runs of non-zero input are the copy's gait episodes, each a <c>copy-run</c> line with its hip
+    /// travel; the window's end writes a <c>copy-window</c> summary. mp-check judges I7, I8 and I14 from these.
+    /// </summary>
+    void SampleCopy(Character remote)
+    {
+        if (Now > copyUntil)
+        {
+            EndCopyWindow();
+            return;
+        }
+        if (remote == null || remote.refs.hip == null || remote.refs.hip.Rig == null)
+            return;
+        var hip = remote.refs.hip.Rig.position;
+        var input = remote.input.movementInput;
+        if (copySamples == 0)
+            copyHip0 = hip;
+        copySamples++;
+        copyHipLast = hip;
+        copyMost = Mathf.Max(copyMost, Level(hip - copyHip0));
+        copyPeakInput = Mathf.Max(copyPeakInput, input.magnitude);
+        if (input.magnitude > RunInput)
+        {
+            if (!copyInRun)
+            {
+                copyInRun = true;
+                runFrom = Unix;
+                runHip0 = hip;
+                runPeak = 0f;
+            }
+            runPeak = Mathf.Max(runPeak, input.magnitude);
+        }
+        else if (copyInRun)
+            EndRun(hip);
+        var j = new JsonLine()
+            .Str("type", "copy")
+            .Num("t", Unix)
+            .Str("step", copyStep)
+            .Str("w", copyWindow)
+            .Vec("hip", hip.x, hip.y, hip.z)
+            .Raw("in", "[" + F(input.x) + "," + F(input.y) + "]")
+            .Num("yaw", remote.data.lookValues.x);
+        if (modded)
+            CopyPeakXR(j, remote, hip);
+        Buffer(j);
+    }
+
+    void CopyPeakXR(JsonLine j, Character remote, Vector3 hip)
+    {
+        var driver = remote.GetComponent("AvatarPoseDriver");
+        if (driver != null)
+        {
+            driverLean ??= driver
+                .GetType()
+                .GetProperty("LeanDegrees", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (driverLean?.GetValue(driver) is float deg)
+            {
+                j.Num("bend", deg);
+                copyBendMax = Mathf.Max(copyBendMax, deg);
+            }
+        }
+        var parts = remote.refs.ragdoll != null ? remote.refs.ragdoll.partDict : null;
+        if (
+            parts != null
+            && parts.TryGetValue(BodypartType.Torso, out var torso)
+            && torso.Rig != null
+        )
+        {
+            var o = torso.Rig.position - hip;
+            j.Vec("torso", o.x, o.y, o.z).Num("chest", Pitch(torso.transform.forward));
+        }
+        if (remote.refs.head != null)
+            j.Num("headPitch", Pitch(remote.refs.head.transform.forward));
+    }
+
+    void EndRun(Vector3 hip)
+    {
+        copyInRun = false;
+        copyRuns++;
+        Write(
+            new JsonLine()
+                .Str("type", "copy-run")
+                .Num("t", Unix)
+                .Str("step", copyStep)
+                .Str("w", copyWindow)
+                .Num("t0", runFrom)
+                .Num("t1", Unix)
+                .Num("travel", Level(hip - runHip0))
+                .Num("peak", runPeak)
+        );
+    }
+
+    /// <summary>Closes the open copy window, if any: a run still going ends here, then the window's summary.</summary>
+    void EndCopyWindow()
+    {
+        if (copyWindow == null)
+            return;
+        if (copyInRun)
+            EndRun(copyHipLast);
+        var j = new JsonLine()
+            .Str("type", "copy-window")
+            .Num("t", Unix)
+            .Str("step", copyStep)
+            .Str("w", copyWindow)
+            .Num("samples", copySamples)
+            .Num("runs", copyRuns)
+            .Num("travel", Level(copyHipLast - copyHip0))
+            .Num("most", copyMost)
+            .Num("peakInput", copyPeakInput);
+        if (modded)
+            j.Num("bendMax", copyBendMax);
+        Write(j);
+        copyWindow = null;
+    }
+
+    static float Level(Vector3 v) => new Vector2(v.x, v.z).magnitude;
+
+    /// <summary>A direction's pitch below the horizon, degrees.</summary>
+    static float Pitch(Vector3 forward) =>
+        -Mathf.Asin(Mathf.Clamp(forward.y, -1f, 1f)) * Mathf.Rad2Deg;
+
     /// <summary>A's avatar on B: whether PeakXR drives it from A's poses, and its head and hand bones in A's frame
     /// (hip rigidbody, look yaw), the way A writes its own in a-checkpoints.jsonl.</summary>
     void PoseFields(JsonLine j, Character c)

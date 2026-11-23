@@ -111,6 +111,19 @@ public class GripMathTests
     }
 
     [Fact]
+    public void HeadDelta_AgainstALevelLook_GivesTheWholePitch()
+    {
+        // LevelLook zeroes a copy's Look Y, so its animated head stays level on the look: the delta has to carry the
+        // headset's whole 60 degrees down, where the synced pitch would leave the level head nothing.
+        var hmd = UnityQuat.Euler(60f, 30f, 0f);
+        var d = GripMath.HeadDelta(hmd, yawDeg: 30f, pitchDeg: 0f, maxDeg: 70f);
+        Assert.InRange(TestUtil.AngleDeg(Quaternion.Identity, d), 59.9f, 60.1f);
+        TestUtil.SameRotation(hmd, UnityQuat.Mul(d, UnityQuat.Euler(0f, 30f, 0f)), 0.05f);
+        var synced = GripMath.HeadDelta(hmd, yawDeg: 30f, pitchDeg: -60f, maxDeg: 70f);
+        TestUtil.SameRotation(Quaternion.Identity, synced, 0.05f);
+    }
+
+    [Fact]
     public void Slerp_HalfWay()
     {
         var q = GripMath.Slerp(Quaternion.Identity, UnityQuat.Euler(0, 90, 0), 0.5f);

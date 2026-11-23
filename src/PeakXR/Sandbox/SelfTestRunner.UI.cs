@@ -7,8 +7,10 @@ using PeakXR.Interact;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
+using PeakXR.UI.Controllers;
 using PeakXR.UI.Spatial;
 using PeakXR.VR;
+using PeakXR.XRInput;
 using TMPro;
 using UnityEngine;
 using Zorro.Core;
@@ -31,6 +33,13 @@ internal sealed partial class SelfTestRunner
             s?.TargetNames
         );
         yield return WithOn("ui.02-button-labels", 26f, ButtonLabelStep(), s?.ButtonLabels);
+        yield return WithOn(
+            "ui.02b-controller-model",
+            30f,
+            ControllerModelStep(),
+            s?.ButtonLabels,
+            ControllerGhostFeature.Enabled
+        );
         yield return WithOn("ui.03-world-banner", 25f, BannerStep(), s?.WorldBanners);
         yield return WithOn("ui.04-rope-gauge", 34f, RopeGaugeStep(), s?.HeldItemGauges);
         yield return Restoring("ui.05-wrist-hud", 21f, WristHudStep());
@@ -743,6 +752,129 @@ internal sealed partial class SelfTestRunner
             new List<string>
             {
                 $"'{prompt.text}' {d:0.000} m from the hand, on top {onTop}, name '{glyph}', leader to {toHand:0.000} m from the grip, untouched {idle:0.00}, touched {lit:0.00} vs throw {(throwShown ? dim.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : "hidden")}, {read}",
+            }
+        );
+    }
+
+    /// <summary>
+    /// ui.02b: while the button labels show on the item hand, its controller's ghost model (ui.controllers) shows on
+    /// that hand, on the hand's layer, with the trigger lit; the use label's leader ends on the model's own trigger
+    /// spot, not the Index table's; and the ghost fades once the labels go.
+    /// </summary>
+    IEnumerator ControllerModelStep()
+    {
+        if (ControllerGhosts.Instance == null)
+        {
+            stepSkip = "ui.controllers not active";
+            yield break;
+        }
+        // A fresh draw restarts the label reveal.
+        yield return DropHeld();
+        yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+        if (!stepOk)
+            yield break;
+        bool left = LocalHold.ItemInLeftHand;
+        // Scripted input brings no device, and the model loads from the device name.
+        if (XRInputSampler.ControllerName(left) == null)
+        {
+            stepSkip = "no controller device on the item hand";
+            yield break;
+        }
+        var hand = VRRig.Instance.Hand(left);
+        yield return Until(
+            () => ButtonLabels.TryShown(ItemPrompt.Main, out _, out _, out _, out _),
+            3f,
+            "no use label shown"
+        );
+        if (!stepOk)
+            yield break;
+        string profile = null;
+        float alpha = 0f;
+        Transform root = null;
+        yield return WaitFor(
+            () =>
+                ControllerGhosts.TryState(left, out profile, out alpha, out root) && alpha >= 0.9f,
+            1.5f
+        );
+        if (alpha < 0.9f)
+        {
+            Fail(
+                F(
+                    $"no controller model shown on the item hand (loaded {profile ?? "none"}, alpha {alpha:0.00})"
+                )
+            );
+            yield break;
+        }
+        var fails = new List<string>();
+        if (root == null || root.parent != hand)
+            fails.Add(
+                $"the model is under '{Name(root != null ? root.parent : null)}', not the item hand"
+            );
+        else if (Vector3.Distance(root.position, hand.position) > 0.001f)
+            fails.Add(
+                F(
+                    $"the model sits {Vector3.Distance(root.position, hand.position) * 1000f:0.0} mm off the hand"
+                )
+            );
+        if (root != null && root.gameObject.layer != hand.gameObject.layer)
+            fails.Add(
+                $"the model is on layer {root.gameObject.layer}, the hand on {hand.gameObject.layer}"
+            );
+        bool lit = ControllerGhosts.Lit(left, VRControl.Trigger);
+        if (!lit)
+            fails.Add("the trigger is not lit while the use label shows");
+        bool hasSpot = ControllerGhosts.TryModelSpot(left, VRControl.Trigger, out var spot);
+        float gap = -1f;
+        if (!hasSpot)
+            fails.Add($"the loaded model {profile} has no trigger spot");
+        else
+        {
+            var local = spot.ToUnity();
+            // The leader moves in ButtonLabels' LateUpdate: retry a moment for it to settle on this hand.
+            yield return WaitFor(
+                () =>
+                {
+                    gap = ButtonLabels.TryShown(ItemPrompt.Main, out _, out _, out _, out var to)
+                        ? Vector3.Distance(hand.InverseTransformPoint(to), local)
+                        : -1f;
+                    return gap >= 0f && gap <= 0.002f;
+                },
+                0.5f
+            );
+            if (gap < 0f || gap > 0.002f)
+                fails.Add(
+                    F(
+                        $"the label leader does not end on the model's trigger ({gap * 1000f:0.0} mm off)"
+                    )
+                );
+        }
+        // Model and table can agree by chance; then this run cannot tell which one the leader read.
+        float fromTable = hasSpot
+            ? System.Numerics.Vector3.Distance(spot, ControllerLabels.Spot(VRControl.Trigger, left))
+            : -1f;
+        string tableNote =
+            hasSpot && fromTable < 0.002f ? " (cannot tell model from table here)" : "";
+        yield return ShotAt("ui-02b-controller-model-eye", hand.position, 0.35f);
+        yield return Witness("ui-02b-controller-model");
+        float dropped = Now;
+        yield return DropHeld();
+        yield return WaitFor(
+            () =>
+                ControllerGhosts.TryState(left, out _, out alpha, out root)
+                && alpha <= 0.01f
+                && (root == null || !root.gameObject.activeSelf),
+            2f
+        );
+        float hidTook = Now - dropped;
+        if (alpha > 0.01f || (root != null && root.gameObject.activeSelf))
+            fails.Add(F($"the model stays after the labels hid (alpha {alpha:0.00})"));
+        Conclude(
+            fails,
+            new List<string>
+            {
+                F(
+                    $"model {profile}, alpha {alpha:0.00} after hiding, trigger lit {lit}, leader {gap * 1000f:0.0} mm from the model's trigger, model trigger {fromTable * 1000f:0.0} mm from the table's{tableNote}, hidden {hidTook:0.00} s after the drop"
+                ),
             }
         );
     }

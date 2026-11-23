@@ -79,6 +79,22 @@ public class PhysicalCrouchTests
         Assert.False(c.Update(true, -0.3f, 0f, 1.65f));
         Assert.True(c.Update(true, -0.6f, 0f, 1.65f));
     }
+
+    [Fact]
+    public void LookingStraightDown_AtTheShallowestDepth_DoesNotCrouch()
+    {
+        // Pitched 90 degrees down on the model neck the eyes drop 0.19 m (12 % of 1.6 m, past the 0.1 depth); the
+        // neck stays where it stood, and a real stoop of the same 0.19 m still crouches.
+        var neck = BodySlotLayout.NeckFromHead;
+        var pivot = new Vector3(0f, Eye + neck.Y, 0.3f);
+        var down = UnityQuat.Euler(90f, 0f, 0f);
+        var c = new PhysicalCrouch();
+        c.SetDepth(0.1f);
+        Assert.False(c.Update(true, pivot - UnityQuat.Rotate(down, neck), down, neck, Eye, Eye));
+        var level = Quaternion.Identity;
+        var stoop = pivot - neck - new Vector3(0f, 0.19f, 0f);
+        Assert.True(c.Update(true, stoop, level, neck, Eye, Eye));
+    }
 }
 
 public class ArmSwingTests

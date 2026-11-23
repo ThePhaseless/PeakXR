@@ -42,6 +42,26 @@ public sealed class PhysicalCrouch
         Crouched = Crouched ? drop > ExitFraction : drop > EnterFraction;
         return Crouched;
     }
+
+    /// <summary>The same on the neck's height (<see cref="HeadNeck.Point"/>) against the calibrated eye's neck, so a
+    /// pitch or a nod on the neck never counts toward a crouch.</summary>
+    /// <param name="head">Tracking-space head (eye) position.</param>
+    /// <param name="headRot">Tracking-space head rotation.</param>
+    /// <param name="neckOffset">Head-local eyes-to-neck offset, real metres.</param>
+    public bool Update(
+        bool enabled,
+        Vector3 head,
+        Quaternion headRot,
+        Vector3 neckOffset,
+        float calibratedEyeY,
+        float standingHeight
+    ) =>
+        Update(
+            enabled,
+            HeadNeck.Point(head, headRot, neckOffset, 1f).Y,
+            calibratedEyeY + neckOffset.Y,
+            standingHeight
+        );
 }
 
 /// <summary>

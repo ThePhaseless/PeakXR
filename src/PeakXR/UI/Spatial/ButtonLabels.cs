@@ -2,6 +2,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.UI.Common;
+using PeakXR.UI.Controllers;
 using PeakXR.VR;
 using TMPro;
 using UnityEngine;
@@ -20,6 +21,9 @@ namespace PeakXR.UI.Spatial;
 /// runs from that name to the button itself, and resting a finger on a button (capacitive touch) lights its label and
 /// dims the others on that hand. Labels and leaders draw on top of the hand (ui.spatial's <see cref="SpatialBox"/>,
 /// <see cref="DrawOrder.HandUi"/>). They show for a few seconds after a change and while you look at a hand.
+/// Each shown label marks its button for ui.controllers' ghost model (<see cref="ControllerHints"/>), and its leader
+/// ends on that model's button when one is loaded; the column order stays on the Index table, which keeps it stable
+/// across controllers.
 /// </summary>
 internal sealed class ButtonLabels
 {
@@ -225,6 +229,7 @@ internal sealed class ButtonLabels
 #pragma warning disable S4143
             rank[i] = ControllerLabels.Spot(control, left).Z;
 #pragma warning restore S4143
+            ControllerHints.Mark(left, control);
             if (ControllerLabels.Touched(control, left ? touchLeft : touchRight))
             {
                 if (left)
@@ -313,7 +318,7 @@ internal sealed class ButtonLabels
         line.SetPosition(0, rect.TransformPoint(new Vector3(x, 0f, 0f)));
         line.SetPosition(
             1,
-            hand.TransformPoint(ControllerLabels.Spot(controls[i], left).ToUnity())
+            hand.TransformPoint(ControllerGhosts.Spot(controls[i], left).ToUnity())
         );
         var color = GlyphColor;
         color.a = LeaderAlpha * emphasis[i];

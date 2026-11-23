@@ -13,6 +13,7 @@ using PeakXR.Locomotion;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
+using PeakXR.XR;
 using Photon.Pun;
 using UnityEngine;
 using STATUS = CharacterAfflictions.STATUSTYPE;
@@ -69,7 +70,7 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.170-throw-mid-cast", "Bandage", 25f, ThrowMidCastStep);
         yield return HandStep("vr.171-vine-no-path", 30f, VineNoPathStep());
         yield return HandStep("vr.172-warp-refund", 25f, WarpRefundStep());
-        yield return HandStep("vr.173-reach-ghost", 20f, ReachGhostStep());
+        yield return HandStep("vr.173-reach-ghost", 50f, ReachGhostStep());
         yield return HandStep("vr.243-grab-drawn-shape", 25f, DrawnShapeGrabStep());
         yield return HandStep("vr.244-left-hold", 180f, LeftHoldStep());
         yield return HandStep("vr.245-item-front", 90f, ItemFrontStep());
@@ -713,8 +714,15 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.173: the ghost hand (avatar.local <see cref="ReachGhost"/>) shows where the real hand is when the character's
-    /// arm cannot get there, and only then: none with the hand at rest; standing tall with the right controller on the
-    /// floor 0.6 m ahead (past the arm's reach from a standing shoulder) it fades in; back at rest it fades out.
+    /// arm cannot get there, and only then, for the right hand and then the left: none with the hand at rest; with the
+    /// controller held out ahead at shoulder height 0.35 m past the arm's reach, fingers up, it fades in; back at rest
+    /// it fades out. While it shows (<see cref="GhostShownChecks"/>): the ghost hand bone sits within 1 cm and 2 deg of
+    /// where the drawn hand would at the controller, every finger joint is on its real joint's pose and mapped to the
+    /// body mesh's bone slot, a fist of skeletal curls bends a ghost joint at least 30 deg (skipped with Avatar.Fingers
+    /// off), and the hand's joints are inside the eye camera's view, above the ground and not behind terrain; close
+    /// eye shot vr.173-ghost-hand and witness vr.173-ghost (with -left for the left hand). Run 1 held the controller 5
+    /// cm over the tracking floor: the ghost sat in the beach's sand, while the renderer's isVisible (any camera, no
+    /// depth) passed.
     /// </summary>
     IEnumerator ReachGhostStep()
     {
@@ -723,49 +731,364 @@ internal sealed partial class SelfTestRunner
             stepSkip = "Avatar.ReachGhostHand off";
             yield break;
         }
+        var fails = new List<string>();
+        var notes = new List<string>();
+        yield return GhostReach(false, fails, notes);
+        yield return GhostReach(true, fails, notes);
+        if (fails.Count > 0)
+            Fail(string.Join("; ", fails) + " | " + string.Join("; ", notes));
+        else
+            stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>vr.173 for one hand: rest, out past the arm's reach, back.</summary>
+    IEnumerator GhostReach(bool left, List<string> fails, List<string> notes)
+    {
+        string side = left ? "left" : "right";
         var rig = VRRig.Instance;
         // Fade time from the rule (GhostFade.Rate) plus the arm's settling.
         float settle = 1f / GhostFade.Rate + 0.6f;
-        var rest = Script(false).Position;
+        var rest = Script(left).Position;
         yield return Wait(settle);
-        float atRest = ReachGhost.Alpha(false);
-        float eye = RigMath.TrackedEyeHeight(rig.HeightOffset);
-        float floor = XR.XRRuntimeInfo.FloorTracking
-            ? 0f
-            : eye - HeightCalibration.DefaultStandingEyeHeight;
-        HeadFrame(out var head, out var forward, out var right);
-        var low = new Vector3(head.x, floor + 0.05f, head.z) + forward * 0.6f + right * 0.15f;
-        float start = Now;
-        while (Now - start < 0.5f)
+        float atRest = ReachGhost.Alpha(left);
+        var c = Character.localCharacter;
+        var drv = c != null ? AvatarPoseDriver.Of(c) : null;
+        if (
+            drv == null
+            || rig.Head == null
+            || !drv.ReachGap(left, out _, out var shoulder, out _, out var arm)
+        )
         {
-            SetHand(false, Vector3.Lerp(rest, low, (Now - start) / 0.5f));
-            yield return null;
+            fails.Add($"{side}: no reach to measure");
+            yield break;
         }
+        // Ahead of the shoulder at its height, 0.35 m past the reach (full fade by 0.15 m), in the eye's view and far
+        // from the ground; fingers up and the thumb inward, so the eye sees the hand broadside.
+        var ahead = Flat(rig.Head.forward);
+        var outWorld = shoulder + ahead * (arm + 0.35f);
+        var reach = rig.Origin.InverseTransformPoint(outWorld);
+        HeadFrame(out _, out _, out var trackRight);
+        HoldTurn(left, HandLook(Vector3.up, left ? trackRight : -trackRight));
+        yield return MoveTrack(left, reach, 0.5f);
         yield return Wait(settle);
-        float reaching = ReachGhost.Alpha(false);
-        start = Now;
-        while (Now - start < 0.5f)
-        {
-            SetHand(false, Vector3.Lerp(low, rest, (Now - start) / 0.5f));
-            yield return null;
-        }
+        float reaching = ReachGhost.Alpha(left);
+        drv.ReachGap(left, out float gap, out _, out _, out _);
+        var ghostFails = new List<string>();
+        var ghostNotes = new List<string>();
+        if (reaching >= 0.5f)
+            yield return GhostShownChecks(left, ghostFails, ghostNotes);
+        yield return MoveTrack(left, rest, 0.5f);
+        FreeTurn(left);
         // Poll the fade-out from the moment the hand is back (frames run ~28 ms in the VR runs).
-        start = Now;
-        while (Now - start < 1f && ReachGhost.Alpha(false) > 0f)
+        float start = Now;
+        while (Now - start < 1f && ReachGhost.Alpha(left) > 0f)
             yield return null;
         float fadeOut = Now - start;
-        float back = ReachGhost.Alpha(false);
-        var note = F(
-            $"ghost alpha at rest {atRest:0.00}, controller on the floor ahead {reaching:0.00}, back at rest {back:0.00} after {fadeOut:0.00} s"
+        float back = ReachGhost.Alpha(left);
+        notes.Add(
+            F(
+                $"{side}: ghost alpha at rest {atRest:0.00}, controller {arm + 0.35f:0.00} m ahead of the shoulder (short {gap:0.00} m) {reaching:0.00}, back at rest {back:0.00} after {fadeOut:0.00} s"
+            )
         );
         if (atRest > 0f)
-            Fail("ghost hand shown with the hand at rest: " + note);
+            fails.Add($"{side}: ghost hand shown with the hand at rest");
         else if (reaching < 0.5f)
-            Fail("no ghost hand at a controller the arm cannot reach: " + note);
+            fails.Add($"{side}: no ghost hand at a controller the arm cannot reach");
         else if (back > 0f)
-            Fail("ghost hand stayed after the hand came back: " + note);
-        else
-            stepNote = note;
+            fails.Add($"{side}: ghost hand stayed after the hand came back");
+        if (ghostNotes.Count > 0)
+            notes.Add($"{side}: " + string.Join(", ", ghostNotes));
+        foreach (var f in ghostFails)
+            fails.Add($"{side} ghost hand: {f}");
+    }
+
+    /// <summary>The ghost as the eye sees it: its hand bone and finger joints inside the eye camera's view, each above
+    /// the ground under it, and no terrain between the eye and the hand. The renderer's isVisible counts any camera
+    /// and no depth: run 1's ghost sat in the sand and passed it.</summary>
+    static void Seen(bool left, Transform hand, List<string> fails, List<string> notes)
+    {
+        var rig = VRRig.Instance;
+        var cam = rig != null ? rig.HeadCamera : null;
+        if (cam == null)
+        {
+            fails.Add("no eye camera");
+            return;
+        }
+        ReachGhost.Parts(left, out _, out _, out _, out var joints);
+        var centre = hand.position;
+        float clear = float.MaxValue;
+        int outside = 0;
+        void Point(Vector3 p)
+        {
+            var v = cam.WorldToViewportPoint(p);
+            if (v.z <= 0f || v.x < 0.05f || v.x > 0.95f || v.y < 0.05f || v.y > 0.95f)
+                outside++;
+            // From just above, so a palm or rock overhead is not taken for the ground; deep burial fails the linecast.
+            if (Terrain(p + Vector3.up * 0.5f, Vector3.down, 2.5f, out var hit))
+                clear = Mathf.Min(clear, p.y - hit.point.y);
+        }
+        Point(hand.position);
+        foreach (var j in joints)
+        {
+            if (j == null)
+                continue;
+            Point(j.position);
+            centre += j.position;
+        }
+        centre /= joints.Length + 1;
+        var view = cam.WorldToViewportPoint(centre);
+        bool hidden = Physics.Linecast(
+            cam.transform.position,
+            centre,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        notes.Add(
+            F(
+                $"seen at viewport ({view.x:0.00}, {view.y:0.00}) {view.z:0.00} m, {outside} of {joints.Length + 1} joints outside the view, lowest joint {(clear < float.MaxValue ? clear.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m over the ground" : "over no ground within 2 m")}{(hidden ? ", terrain between eye and hand" : "")}"
+            )
+        );
+        if (outside > 0)
+            fails.Add("ghost hand not inside the eye's view");
+        if (clear < 0.02f)
+            fails.Add("ghost hand in the ground");
+        if (hidden)
+            fails.Add("terrain between the eye and the ghost hand");
+    }
+
+    /// <summary>vr.173's colour read, from the eye's own pixels, logged and never failed (its noise is as large as
+    /// its signal): how many pixels hiding the shown ghost uncovers that
+    /// differ clearly from it (<see cref="DrawnPixels.Uncovered"/>). The first see-through hand was a pale tan 20 to 30
+    /// a channel off the sand behind it and all but invisible (run ghost-3); the placement checks passed it. Time
+    /// stands still for the reads (the ghost shows and hides without it), and what still moved in the frame before the
+    /// hide is taken off the count. It cannot tell a solid hand from a see-through one: the close shot shows that.</summary>
+    static IEnumerator GhostInEye(List<string> notes)
+    {
+        var rig = VRRig.Instance;
+        var display = XRRuntimeInfo.Display;
+        var cam = rig != null ? rig.HeadCamera : null;
+        if (cam == null || display == null || display.GetRenderPassCount() == 0)
+        {
+            notes.Add("ghost colour not read: no head camera or XR display");
+            yield break;
+        }
+        int passes = display.GetRenderPassCount();
+        var before = new EyeImages(passes);
+        var shown = new EyeImages(passes);
+        var hidden = new EyeImages(passes);
+        float timeScale = Time.timeScale;
+        // Guard's Unwind only disposes a cut-off step, so the restores must sit in finally.
+        try
+        {
+            // Smoke, fronds and water would count as uncovered; Wait and ReadEyes run on real time.
+            Time.timeScale = 0f;
+            yield return null;
+            yield return ReadEyes(cam, display, before);
+            // Hiding the ghost below spends one more frame; the same here, so both windows hold as much motion.
+            yield return null;
+            yield return ReadEyes(cam, display, shown);
+            ReachGhost.HiddenForTest = true;
+            yield return null;
+            yield return ReadEyes(cam, display, hidden);
+        }
+        finally
+        {
+            ReachGhost.HiddenForTest = false;
+            Time.timeScale = timeScale;
+        }
+        string problem = before.Problem ?? shown.Problem ?? hidden.Problem;
+        if (problem != null)
+        {
+            notes.Add($"ghost colour not read: {problem}");
+            yield break;
+        }
+        int count = DrawnPixels.Uncovered(
+            before.Pixels[0],
+            shown.Pixels[0],
+            hidden.Pixels[0],
+            out int drawn,
+            out int behind
+        );
+        // What moved in the frame before the hide, with time held: about as much again moved during the hide.
+        int noise = Mathf.RoundToInt(
+            DrawnPixels.ChangedShare(before.Pixels[0], shown.Pixels[0]) * shown.Width * shown.Height
+        );
+        // A note, never a fail: a frame's own motion is as large as the ghost (run ghost-4: 987 px uncovered, 1168
+        // moved anyway, with the ghost plain in the shots), and a rim covers fewer pixels still.
+        notes.Add(
+            F(
+                $"hiding the ghost uncovered {count} px of the left eye's {shown.Width}x{shown.Height} by {DrawnPixels.ChannelStep} a channel (a frame moved {noise}, {(count - noise < DrawnPixels.MinUncovered ? "under" : "over")} the {DrawnPixels.MinUncovered} px mark), mean colour {drawn:X6} over {behind:X6} behind"
+            )
+        );
+    }
+
+    static readonly float[] CurlsOpen = { 0f, 0f, 0f, 0f, 0f };
+    static readonly float[] CurlsFist = { 1f, 1f, 1f, 1f, 1f };
+
+    /// <summary>vr.173 while a ghost shows, with the scripted hand held still. The step runs between Update and
+    /// LateUpdate, so the ghost root and its joints hold the previous frame's LateUpdate pose; with the hand static
+    /// that equals this frame's.</summary>
+    IEnumerator GhostShownChecks(bool left, List<string> fails, List<string> notes)
+    {
+        var c = Character.localCharacter;
+        var drv = c != null ? AvatarPoseDriver.Of(c) : null;
+        var hr = drv != null ? drv.HandRigOf(left) : null;
+        var grip = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
+        bool rigged = hr != null && grip != null;
+        if (!rigged)
+            fails.Add("no hand rig");
+        if (!ReachGhost.Parts(left, out var hand, out _, out _, out _))
+        {
+            fails.Add("ghost hand not built");
+            yield break;
+        }
+        if (rigged)
+        {
+            hr.BoneFromController(grip.position, grip.rotation, out var wantBone, out var wantRot);
+            var want = GhostHand.HandBone(grip.position.N(), wantBone.N(), DrawnHands.Factor).U();
+            float off = Vector3.Distance(hand.position, want);
+            float turn = Quaternion.Angle(hand.rotation, wantRot);
+            notes.Add(
+                F($"ghost hand bone {off * 100f:0.00} cm, {turn:0.00} deg off the controller's")
+            );
+            if (off > 0.01f || turn > 2f)
+                fails.Add("ghost hand away from the controller");
+        }
+        Attached("held");
+        if (!AvatarConfig.Instance.Fingers)
+            notes.Add("curl skipped: Avatar.Fingers off");
+        else if (rigged && ReachGhost.Parts(left, out _, out _, out _, out var joints))
+        {
+            var open = new Quaternion[joints.Length];
+            float bend = 0f;
+            try
+            {
+                Script(left).SkeletalCurls = CurlsOpen;
+                yield return Wait(0.5f); // curls ease at 20/s
+                for (int i = 0; i < joints.Length; i++)
+                    open[i] = joints[i] != null ? joints[i].localRotation : Quaternion.identity;
+                Attached("open");
+                Script(left).SkeletalCurls = CurlsFist;
+                yield return Wait(0.5f);
+                for (int i = 0; i < joints.Length; i++)
+                    if (joints[i] != null)
+                        bend = Mathf.Max(bend, Quaternion.Angle(open[i], joints[i].localRotation));
+                Attached("fist");
+            }
+            finally
+            {
+                Script(left).SkeletalCurls = null;
+            }
+            notes.Add(F($"open to fist bends a ghost joint {bend:0.0} deg"));
+            if (bend < 30f)
+                fails.Add("ghost fingers do not follow the skeletal curls");
+            if (ReachGhost.Alpha(left) < 0.5f)
+                fails.Add(F($"ghost faded during the curls ({ReachGhost.Alpha(left):0.00})"));
+        }
+        if (!ReachGhost.Parts(left, out hand, out _, out _, out _))
+        {
+            fails.Add("ghost hand hidden before the shots");
+            yield break;
+        }
+        string suffix = left ? "-left" : "";
+        Seen(left, hand, fails, notes);
+        // Close up along the eye's line: from the eye a hand-sized ghost is ~30 px.
+        yield return ShotAt("vr.173-ghost-hand" + suffix, hand.position, 0.3f);
+        yield return Witness("vr.173-ghost" + suffix);
+        notes.Add(
+            F(
+                $"ghost alpha after the shots {ReachGhost.Alpha(left):0.00}, shader {ReachGhost.ShaderName}"
+            )
+        );
+        yield return GhostInEye(notes);
+
+        // Each finger joint copies its real joint's local pose, sits where its real joint does relative to the hand
+        // (a mirror under the wrong parent or a skipped ancestor moves it), and fills the body mesh's bone slot of that
+        // joint (one left on the collapse transform folds the finger onto the wrist); every other slot is collapsed.
+        void Attached(string when)
+        {
+            var realHand = ReachGhost.RealHand(left);
+            if (
+                !ReachGhost.Parts(
+                    left,
+                    out var root,
+                    out var ghostSkin,
+                    out var real,
+                    out var mirror
+                )
+                || realHand == null
+                || c == null
+                || c.refs.mainRenderer == null
+            )
+            {
+                fails.Add($"ghost hand gone ({when})");
+                return;
+            }
+            float worstPos = 0f,
+                worstRot = 0f,
+                worstRel = 0f;
+            for (int i = 0; i < real.Length; i++)
+            {
+                if (real[i] == null || mirror[i] == null)
+                {
+                    fails.Add($"a finger joint or its copy destroyed ({when})");
+                    return;
+                }
+                worstPos = Mathf.Max(
+                    worstPos,
+                    Vector3.Distance(mirror[i].localPosition, real[i].localPosition)
+                );
+                worstRot = Mathf.Max(
+                    worstRot,
+                    Quaternion.Angle(mirror[i].localRotation, real[i].localRotation)
+                );
+                // The ghost joint carried into the real hand's frame, in metres at the real hand's size.
+                var carried = realHand.TransformPoint(
+                    root.InverseTransformPoint(mirror[i].position)
+                );
+                worstRel = Mathf.Max(worstRel, Vector3.Distance(carried, real[i].position));
+            }
+            var bodyBones = DrawnHands.Bones(c.refs.mainRenderer);
+            var ghostBones = ghostSkin.bones;
+            int under = 0,
+                misplaced = 0;
+            for (int j = 0; j < bodyBones.Length; j++)
+            {
+                var b = bodyBones[j];
+                if (b == null || (b != realHand && !b.IsChildOf(realHand)))
+                {
+                    // Any other bone must sit on the collapse transform, or it draws body triangles at the hand.
+                    if (
+                        j < ghostBones.Length
+                        && (ghostBones[j] == root || Array.IndexOf(mirror, ghostBones[j]) >= 0)
+                    )
+                        misplaced++;
+                    continue;
+                }
+                int k = Array.IndexOf(real, b);
+                var expect =
+                    b == realHand ? root
+                    : k >= 0 ? mirror[k]
+                    : null;
+                if (b != realHand)
+                    under++;
+                if (j >= ghostBones.Length || expect == null || ghostBones[j] != expect)
+                    misplaced++;
+            }
+            notes.Add(
+                F(
+                    $"{when}: {real.Length} joints, {under} skinned under the hand, {misplaced} slots off, worst copy {worstPos * 1000f:0.0} mm {worstRot:0.0} deg, worst hand-relative {worstRel * 1000f:0.0} mm"
+                )
+            );
+            if (real.Length < 9)
+                fails.Add($"only {real.Length} finger joints copied ({when})");
+            if (misplaced > 0 || ghostBones.Length != bodyBones.Length)
+                fails.Add(
+                    $"{misplaced} bone slots off (hand joints not on their copy, or body bones on the hand) ({when})"
+                );
+            if (worstPos > 0.001f || worstRot > 1f || worstRel > 0.001f)
+                fails.Add($"a ghost finger joint off its real joint ({when})");
+        }
     }
 
     IEnumerator ItemStep(string id, string fragment, float timeout, Func<Item, IEnumerator> body)
@@ -1172,8 +1495,8 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.6f);
         // The turn leaves the body off the view until the stance walk steps under it after its delay (#52); a step
         // that measured the hold then, mid-walk, read a lead off by the turn's offset (#69: vr.83c, 0.26-0.40 m).
-        yield return WaitFor(() => !RigDriver.FollowWalking && !LocomotionInput.StanceOwed, 5f);
-        if (RigDriver.FollowWalking || LocomotionInput.StanceOwed)
+        yield return WaitFor(() => !RigDriver.StanceWalking && !LocomotionInput.StanceOwed, 5f);
+        if (RigDriver.StanceWalking || LocomotionInput.StanceOwed)
             LogStanceTimeout("warp facing");
     }
 
@@ -1790,12 +2113,20 @@ internal sealed partial class SelfTestRunner
         return fireTraceText;
     }
 
+    /// <summary>vr.27's away hand stands at least this far outside the flames (m): <c>FlameOnset</c> (0.3 m, no
+    /// rumble) plus 0.15 m of room for the ragdoll hand's sway.</summary>
+    const float WarmAwayGap = EnvironmentFeel.FlameOnset + 0.15f;
+
     static int Cooked(Item item) => item.GetData<IntItemData>(DataEntryKey.CookedAmount).Value;
 
     /// <summary>vr.27: a hand in a lit campfire's flames feels the fire rumble at full strength
     /// (<c>EnvironmentRumble.Level(Fire)</c>, fed by interact.items), while the other hand, held low at the body
     /// past <c>EnvironmentFeel.FlameOnset</c> from the flames, feels none; then the hands swap. Uses the campfire
-    /// vr.25 lit; skips when none is lit.</summary>
+    /// vr.25 lit; skips when none is lit. The away hand's place is set by its gap from the flames
+    /// (<see cref="WarmAwayGap"/>), not by where the body stands against the head: placed from the head alone it sat
+    /// 0.20-0.39 m out on the body-under-head branch against
+    /// master's 0.45-0.48 m, where a 0.26 m gap rumbles as designed. An away hand the reach cap keeps near the flames
+    /// is reported "not posed" and its quiet clause skipped.</summary>
     IEnumerator WarmStep()
     {
         var c = Character.localCharacter;
@@ -1811,39 +2142,56 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return ApproachFire(ItemGestures.FireBase(fire));
-        HeadFrame(out var head, out var forward, out var right);
-        var low = head - forward * 0.1f + Vector3.down * 0.6f;
+        var rig = VRRig.Instance;
+        float headOff = FlatDistance(rig.Head.position, c.Center);
         float inLeft = 0f,
             outRight = 0f,
             inRight = 0f,
             outLeft = 0f;
         string far = null;
         var gaps = new string[2];
+        // How far a world point is outside the measured flame surface (negative inside).
+        static float FlameGapAt(Vector3 world) =>
+            EnvironmentFeel.FlameGap(
+                world.N(),
+                FireGestures.FlameCentre.N(),
+                FireGestures.FlameExtents.N()
+            );
+        float Gap(bool l) => FlameGapAt(rig.Hand(l).position);
+        // Per away hand: placed clear of the flames, so its quiet clause applies.
+        bool rightPosed = true,
+            leftPosed = true;
         for (int pass = 0; pass < 2 && far == null; pass++)
         {
             bool left = pass == 0;
             // The flames as interact.items measures them (their particle bounds' centre), a world point: reached
             // stooping, as the flames sit low and ahead (a tracking-space move put the hand 362 m off).
             yield return ReachDown(left, () => FireGestures.FlameCentre, 0.5f);
-            yield return MoveTrack(!left, low + (left ? right : -right) * 0.2f, 0.5f);
+            // The away hand low at the body, from the head as it stoops now; then out along the level line from the
+            // flames until it is WarmAwayGap clear of them, within a player's reach. HeadFrame and MoveTrack are
+            // tracking space; the flames are world.
+            HeadFrame(out var head, out var forward, out var right);
+            var away = head - forward * 0.1f + Vector3.down * 0.6f + (left ? right : -right) * 0.2f;
+            var awayWorld = rig.Origin.TransformPoint(away);
+            for (int i = 0; i < 10 && FlameGapAt(awayWorld) < WarmAwayGap; i++)
+                awayWorld += Flat(awayWorld - FireGestures.FlameCentre) * 0.05f;
+            away = rig.Origin.InverseTransformPoint(awayWorld);
+            away = head + Vector3.ClampMagnitude(away - head, MaxHandFromEye);
+            yield return MoveTrack(!left, away, 0.5f);
             far = OverReach(left);
             yield return Wait(0.8f);
             float hot = EnvironmentRumble.Level(EnvSource.Fire, left);
             float cold = EnvironmentRumble.Level(EnvSource.Fire, !left);
-            // How far each hand is outside the measured flame surface (negative inside), for the note.
-            float Gap(bool l) =>
-                EnvironmentFeel.FlameGap(
-                    VRRig.Instance.Hand(l).position.N(),
-                    FireGestures.FlameCentre.N(),
-                    FireGestures.FlameExtents.N()
-                );
+            float awayGap = Gap(!left);
+            bool posed = awayGap >= EnvironmentFeel.FlameOnset + 0.05f;
             gaps[pass] = F(
-                $"{(left ? "left" : "right")} in at {Gap(left):0.00} m, other at {Gap(!left):0.00} m"
+                $"{(left ? "left" : "right")} in at {Gap(left):0.00} m, other at {awayGap:0.00} m{(posed ? "" : " (away hand not posed)")}"
             );
             if (left)
             {
                 inLeft = hot;
                 outRight = cold;
+                rightPosed = posed;
                 // On the flames with the hand in them: the stooped head looks level, over the fire.
                 yield return ShotAt("vr-27-warm-hands", FireGestures.FlameCentre);
             }
@@ -1851,17 +2199,20 @@ internal sealed partial class SelfTestRunner
             {
                 inRight = hot;
                 outLeft = cold;
+                leftPosed = posed;
             }
         }
         var size = FireGestures.FlameExtents * 2f;
         var note = F(
-            $"{fire.name}: fire rumble left in the flames {inLeft:0.00} (right away {outRight:0.00}), right in the flames {inRight:0.00} (left away {outLeft:0.00}); flames {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m; surface gaps {gaps[0]}; {gaps[1]}"
+            $"{fire.name}: fire rumble left in the flames {inLeft:0.00} (right away {outRight:0.00}), right in the flames {inRight:0.00} (left away {outLeft:0.00}); flames {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m; surface gaps {gaps[0]}; {gaps[1]}; head {headOff:0.00} m level from the body centre"
         );
+        if (!(leftPosed && rightPosed))
+            note = "away hand not posed (its quiet clause skipped): " + note;
         if (far != null)
             Fail(far);
         else if (inLeft < 0.85f || inRight < 0.85f)
             Fail("a hand in the flames is not at full rumble: " + note);
-        else if (outLeft > 0.02f || outRight > 0.02f)
+        else if ((leftPosed && outLeft > 0.02f) || (rightPosed && outRight > 0.02f))
             Fail("a hand away from the fire rumbles: " + note);
         else
             stepNote = note;
@@ -2783,18 +3134,45 @@ internal sealed partial class SelfTestRunner
     /// <summary>The danger warning (<see cref="CueFeel.Danger"/>) came as the face hold started.</summary>
     bool faceDanger;
 
+    /// <summary>What <see cref="FaceCastUntil"/>'s hold saw, so a missed cast names its cause (#198): the closest
+    /// <see cref="HeldGestures.FaceDistance"/>, whether <see cref="HeldGestures.FaceContact"/> came, the highest
+    /// <see cref="HeldGestures.FaceDwellFraction"/> and whether <see cref="HeldGestures.FacePutAway"/> came.</summary>
+    float faceClosest;
+
+    /// <inheritdoc cref="faceClosest"/>
+    bool faceContactSeen;
+
+    /// <inheritdoc cref="faceClosest"/>
+    float faceDwellPeak;
+
+    /// <inheritdoc cref="faceClosest"/>
+    bool facePutAwaySeen;
+
     /// <summary>Carries the held item to its face spot and holds it there until the cast (<c>Item.castProgress</c>,
     /// Item.cs:344) passes <paramref name="stopAt"/>, then pulls the hand away in that same frame, long before the
     /// cast could finish (a finished Cursed Skull kills, Action_Die.cs:7; a finished Book of Bones makes a skeleton,
     /// Action_BecomeSkeleton.cs:7). Sets <see cref="faceProgress"/> and <see cref="faceSeen"/>.</summary>
-    IEnumerator FaceCastUntil(Item item, bool left, bool read, float stopAt)
+    IEnumerator FaceCastUntil(Item item, bool left, bool read, float stopAt, bool trace = false)
     {
         var c = Character.localCharacter;
         faceProgress = 0f;
         faceSeen = false;
         faceDanger = false;
         float dangerMark = CueMark();
+        faceClosest = float.PositiveInfinity;
+        faceContactSeen = false;
+        faceDwellPeak = 0f;
+        facePutAwaySeen = false;
         float end = Now + GameTiming.Budget(GameTiming.UseSeconds(item) * stopAt, 2f);
+        // #198: the read's goal leads the hand by the book (hand.rotation times a game-sized offset), and SetHand
+        // re-aims the hand from the head each frame. At rig x0.91 that put the hand almost under the eyes, where the
+        // aim is near-degenerate, so the goal chased itself and the 0.05 m dwell never held. As the drink does: the
+        // head looks ahead and the hand keeps the turn it starts with.
+        if (read)
+        {
+            EndGlance();
+            HoldTurn(left, Script(left).Rotation);
+        }
         while (
             Now < end && item != null && c.data.currentItem == item && item.castProgress < stopAt
         )
@@ -2802,13 +3180,114 @@ internal sealed partial class SelfTestRunner
             ApproachHand(left, FaceGoal(item, left, read));
             faceSeen |= HeldGestures.AtFace;
             faceProgress = Mathf.Max(faceProgress, item.castProgress);
+            faceClosest = Mathf.Min(faceClosest, HeldGestures.FaceDistance);
+            faceContactSeen |= HeldGestures.FaceContact;
+            faceDwellPeak = Mathf.Max(faceDwellPeak, HeldGestures.FaceDwellFraction);
+            facePutAwaySeen |= HeldGestures.FacePutAway;
             yield return null;
         }
+        // The pull-away lowers the book as before, aimed from the head.
+        if (read)
+            FreeTurn(left);
         if (item != null)
             faceProgress = Mathf.Max(faceProgress, item.castProgress);
         faceDanger = CueLog.Capture.Felt(left, CueFeel.Danger, dangerMark, out _);
+        facePullMark = CueMark();
         PullAway(left, lower: read);
+        faceCastAfter = faceProgress;
+        if (trace)
+            StartCoroutine(TraceFaceRelease(item));
+        yield return PullClear(item, left, read);
     }
+
+    /// <summary>The cue clock at the pull-away: the Cancel is judged from here, not from the end of
+    /// <see cref="PullClear"/>.</summary>
+    float facePullMark;
+
+    /// <summary>The held item to face spot distance once <see cref="PullClear"/> ended, real metres.</summary>
+    float facePulledTo;
+
+    /// <summary>
+    /// #198: the hand back at the rest left a Cursed Skull 0.178 m from the face spot at rig x0.91 (contact ends past
+    /// 0.200) against 0.209 m at x1.03. The rest and the spot are real metres, the item is game-sized: as the world
+    /// scale grows it reaches farther toward the eyes in real metres. So the hand goes on, level and straight out from
+    /// the spot (never down into the hips, where a lowered book's read ends for other reasons), until
+    /// <see cref="HeldGestures.FaceDistance"/> is <see cref="PullMargin"/> past contact's end, or fails after
+    /// <see cref="PullSeconds"/>. Sets <see cref="facePulledTo"/>.
+    /// </summary>
+    IEnumerator PullClear(Item item, bool left, bool read)
+    {
+        var c = Character.localCharacter;
+        float end = Now + PullSeconds;
+        int moved = Time.frameCount;
+        facePulledTo = HeldGestures.FaceDistance;
+        while (item != null && c.data.currentItem == item)
+        {
+            // HeldGestures sees a scripted move two frames on (#198 trace: the rest showed at +2): judge and push on
+            // a reading taken after the last move only.
+            if (Time.frameCount - moved >= 2)
+            {
+                facePulledTo = HeldGestures.FaceDistance;
+                float want = HeldGestures.FaceReach + PullMargin;
+                if (facePulledTo > want)
+                    yield break;
+                if (Now >= end)
+                {
+                    Fail(
+                        F(
+                            $"the pull-away left {item.name} {facePulledTo:0.000} m from the face spot after {PullSeconds:0.0} s, short of {want:0.000} (contact ends past {HeldGestures.FaceReach:0.000})"
+                        )
+                    );
+                    yield break;
+                }
+                var rig = VRRig.Instance;
+                var spot = rig.Origin.InverseTransformPoint(FaceSpot(rig.Head, read));
+                var hand = Script(left).Position;
+                SetHand(left, hand + Flat(hand - spot) * (want - facePulledTo + 0.02f));
+                moved = Time.frameCount;
+            }
+            yield return null;
+        }
+    }
+
+    /// <summary>How far past the face contact's end <see cref="PullClear"/> takes the item, real metres.</summary>
+    const float PullMargin = 0.1f;
+
+    /// <summary>Longest <see cref="PullClear"/> pulls, well inside the Cancel's 1.0 s window.</summary>
+    const float PullSeconds = 0.5f;
+
+    /// <summary>Highest cast progress seen from the pull-away on (<see cref="TraceFaceRelease"/>).</summary>
+    float faceCastAfter;
+
+    /// <summary>#198: once the cast hand pulls away, one line per frame until the game's primary is let go (or
+    /// <see cref="FaceTraceSeconds"/>), naming every writer that could still hold it: the face hold and its dwell,
+    /// the trigger, the mouth, GestureRequests and the primary edge they feed.</summary>
+    IEnumerator TraceFaceRelease(Item item)
+    {
+        var c = Character.localCharacter;
+        float t0 = Now;
+        int f0 = Time.frameCount;
+        while (true)
+        {
+            float cast = item != null ? item.castProgress : -1f;
+            faceCastAfter = Mathf.Max(faceCastAfter, cast);
+            bool pressed = c.input.usePrimaryIsPressed;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] face release f{Time.frameCount} (+{Time.frameCount - f0}) t+{Now - t0:0.000} s: cast {cast:0.000}, item {HeldGestures.FaceDistance:0.000} m from the spot (contact ends past {HeldGestures.FaceReach:0.000}), contact {HeldGestures.FaceContact}, AtFace {HeldGestures.AtFace}, dwell {HeldGestures.FaceDwellFraction:0.00}, TakesHeld {HeldGestures.FacePutAway}, GestureRequests.PrimaryHeld {GestureRequests.PrimaryHeld}, PrimaryEdge.Held {PhysicalInteraction.PrimaryEdgeHeld}, primaryDown {PhysicalInteraction.PrimaryDown}, atMouth {PhysicalInteraction.PrimaryAtMouth}, usePrimaryIsPressed {pressed}"
+                )
+            );
+            if (
+                item == null
+                || (!pressed && !PhysicalInteraction.PrimaryEdgeHeld)
+                || Now - t0 >= FaceTraceSeconds
+            )
+                yield break;
+            yield return null;
+        }
+    }
+
+    const float FaceTraceSeconds = 1.5f;
 
     /// <summary>Skips a face step when a feature it needs is off. True when it can run.</summary>
     bool FaceReady(bool read)
@@ -3200,15 +3679,17 @@ internal sealed partial class SelfTestRunner
 
         // Eye to eye: the cast runs; pulled away at 0.4 it is called off.
         float faceMark = CueMark();
-        yield return FaceCastUntil(item, left, read: false, 0.4f);
-        float cancelMark = CueMark();
-        yield return ExpectFeel(left, CueFeel.Cancel, cancelMark, 1f);
+        yield return FaceCastUntil(item, left, read: false, 0.4f, trace: true);
+        yield return ExpectFeel(left, CueFeel.Cancel, facePullMark, 1f);
         yield return ExpectFeel(left, CueFeel.Progress, faceMark, 0f);
         yield return Wait(0.3f);
         bool kept = item != null && c.data.currentItem == item;
         var note =
-            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, pulled away: alive {!c.data.dead}, still held {kept}";
-        if (faceProgress < 0.4f)
+            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, {faceCastAfter:0.00} at most after the pull-away, pulled to {facePulledTo:0.000} m from the face spot (contact ends past {HeldGestures.FaceReach:0.000}): alive {!c.data.dead}, still held {kept}";
+        // A missed cancel feel failed the step already: its note carries the cast too (#198).
+        if (!stepOk)
+            Note(note);
+        else if (faceProgress < 0.4f)
             Fail("the cast did not run eye to eye: " + note);
         else if (Affordance.Enabled && !faceDanger)
             Fail("no danger warning as the face hold started: " + note);
@@ -3251,16 +3732,15 @@ internal sealed partial class SelfTestRunner
         bool canUse = item.CanUsePrimary();
         yield return GripTo(left, 1f, 0.1f);
         yield return FaceCastUntil(item, left, read: true, 0.3f);
-        float cancelMark = CueMark();
         // No cast, nothing to cancel: let the checks below name why (run 17 reported only the missing Cancel).
         if (faceSeen)
-            yield return ExpectFeel(left, CueFeel.Cancel, cancelMark, 1f);
+            yield return ExpectFeel(left, CueFeel.Cancel, facePullMark, 1f);
         yield return Wait(0.3f);
         bool kept = item != null && c.data.currentItem == item;
         // Run 18: the read went on after the hand came back to the rest, 1.3 s short of a skeleton.
         bool reading = item != null && item.isUsingPrimary;
         var note =
-            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, lowered: still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
+            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, hold closest {faceClosest:0.000} m, contact {faceContactSeen}, dwell peak {faceDwellPeak:0.00}, put away {facePutAwaySeen}, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}): still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
         if (reading)
             Fail("the read went on after the book was lowered: " + note);
         else if (faceProgress < 0.3f)

@@ -6,17 +6,19 @@ namespace PeakXR.Core;
 /// <summary>
 /// Holds the first-person view still against the standing body's idle sway. Since PEAK 3.0 the ragdoll sways about
 /// 0.07 m/s and bobs about 4 cm while standing (2 mm on 2.6.b); the view rides the body, so a still player saw the
-/// world move. While <see cref="ViewHoldGate"/> says the body is only idling (or holding a lean still), the view stays where it is unless the
-/// body wanders past <see cref="Deadband"/> (then it is carried along, never left behind) and glides back onto the
-/// body very slowly; the moment the body really moves, the held offset decays onto it in a fraction of a second.
-/// Local view only: nothing about the body changes.
+/// world move. While <see cref="ViewHoldGate"/> says the body is only idling (or holding a lean still), the level view
+/// stays where it is unless the body wanders past <see cref="Deadband"/> (then it is carried along, never left behind)
+/// and glides back onto the body very slowly; the moment the body really moves, the held offset decays onto it in a
+/// fraction of a second. Level only: the height belongs to <c>ViewHeight</c> and the follow's vertical rate
+/// (vr.40: a 3D offset took the crouch's drop, its 3D clamp shrank the level part from 0.050 to
+/// 0.020 m and slid the level view). Local view only: nothing about the body changes.
 /// </summary>
 public sealed class ViewHold
 {
     /// <summary>Seconds the gate must stay open before the hold takes over, so a pause in a walk is not held.</summary>
     public const float EngageSeconds = 0.3f;
 
-    /// <summary>How far (m) the body may sway from the held view before the view is carried along. Above the
+    /// <summary>How far (m, level) the body may sway from the held view before the view is carried along. Above the
     /// measured sway's 2.2 cm amplitude, both ways.</summary>
     public const float Deadband = 0.05f;
 
@@ -43,38 +45,26 @@ public sealed class ViewHold
     public float Offset { get; private set; }
 
     /// <summary>
-    /// Instead of <see cref="Update"/> on every frame the turn shift is being set (a snap or smooth turn, and the
-    /// torso swing after it). The turn shift alone keeps the eye still there, so the view rides the body with its
-    /// offset frozen: no hold (that would cancel the swing twice) and no release (the turn's swing closes the gate,
-    /// and decaying the offset then slid the eye up to 5 cm: run 47, vr.16, 3.8 cm). The engage timer is kept.
+    /// A rigid shift (rig.camera): the body and the view move by the same level <paramref name="shift"/> this frame,
+    /// so the held point moves with them. The hold neither holds nor releases for it, and the engage timer is kept.
     /// </summary>
-    public Vector3 Carry(Vector3 body)
+    public void Shift(Vector3 shift)
     {
-        if (!have)
-            return Update(body, false, 0f);
-        output = body + off;
-        return output;
+        if (have)
+            output += shift;
     }
-
-    /// <summary>Lean travel (m) per e-fold of the held offset while <see cref="Lean"/> carries it.</summary>
-    public const float LeanBleed = 0.1f;
 
     /// <summary>
     /// Instead of <see cref="Update"/> while a lean is in motion (<see cref="ViewHoldGate.CarriesThrough"/>): the view
-    /// rides the body with the held offset kept whole, as turns do (a release slid the view by the whole offset in
-    /// 0.15 s on top of the lean: run 49, vr.45, 3.3 cm). With <paramref name="bleed"/>, for a lean room-scale has
-    /// walked under, the offset instead bleeds out with the body's own travel (a 0.3 m return leaves 5 % of it): kept
-    /// whole it outlived the far lean, and the follow walked the body 5.5 cm back to close it (run 50). Bleeding every
-    /// lean added the offset's change to the view (run 54: 3.8 cm against 2.5 cm carried). The engage timer is kept,
-    /// so a lean held still again is held at once.
+    /// rides the body with the held offset kept whole (a release slid the view by the whole offset in 0.15 s on top of
+    /// the lean: vr.45, 3.3 cm; bleeding it added its change to the view: 3.8 cm against 2.5 cm carried).
+    /// A held offset never reaches the debt (rig.camera measures the head less it), so nothing walks it back. The engage
+    /// timer is kept, so a lean held still again is held at once.
     /// </summary>
-    public Vector3 Lean(Vector3 body, bool bleed)
+    public Vector3 Lean(Vector3 body)
     {
         if (!have || (body - output).LengthSquared() > SnapDistance * SnapDistance)
             return Update(body, false, 0f);
-        float moved = (body - (output - off)).Length();
-        if (bleed)
-            off *= MathF.Exp(-moved / LeanBleed);
         output = body + off;
         Offset = off.Length();
         return output;
@@ -105,8 +95,9 @@ public sealed class ViewHold
         stillFor = still ? stillFor + dt : 0f;
         if (Holding)
         {
-            // The held view stays where it was in the world while the body sways under it.
+            // The held view stays where it was in the world while the body sways under it; its height is the body's.
             off = output - body;
+            off.Y = 0f;
             float len = off.Length();
             if (len > Deadband)
                 off *= Deadband / len;
@@ -125,21 +116,25 @@ public sealed class ViewHold
 /// <summary>What the body is doing this frame, for <see cref="ViewHoldGate"/>.</summary>
 public struct ViewHoldInputs
 {
-    /// <summary><see cref="HoldGate.Free"/>: grounded, upright, no stick input, not carried, swimming, warping,
-    /// sliding, bouncing or on a slope it cannot stand on.</summary>
+    /// <summary><see cref="HoldGate.Free"/>: grounded (within <see cref="HoldGate.GroundGrace"/>), upright, no stick
+    /// input, not carried, swimming, warping, sliding, bouncing, shoved or on a slope it cannot stand on.</summary>
     public bool BodyFree;
 
     /// <summary>How fast the lean moves the eyes (m/s, <see cref="LeanMotion"/>).</summary>
     public float LeanSpeed;
 
-    /// <summary>The ragdoll's mean part speed (m/s, <c>CharacterData.avarageVelocity</c>).</summary>
+    /// <summary>The level speed (m/s) of the system the view rides (rig.camera's <c>ViewVelocity</c>: every part and
+    /// the welded item, mass-weighted), so waving the arms does not release the hold. Level, because a crouch's drop
+    /// is height.</summary>
     public float Speed;
     public bool Jumping;
 
     /// <summary>Room-scale is walking the body under the head.</summary>
     public bool RoomWalking;
 
-    /// <summary>An outside force (a push, wind, a knockback) acted within <see cref="ViewHoldGate.OutsideSeconds"/>.</summary>
+    /// <summary>An outside force (a push, wind, a knockback, a friend's contact) acted within
+    /// <see cref="ViewHoldGate.OutsideSeconds"/> (<see cref="HoldGate.OutsideActs"/>): a steady force keeps the view
+    /// released all through it.</summary>
     public bool Outside;
 }
 
@@ -164,11 +159,9 @@ public static class ViewHoldGate
     public const string LeanReason = "lean";
 
     /// <summary>
-    /// A closed gate whose motion the view rides with its held offset bleeding out into that motion
-    /// (<see cref="ViewHold.Lean"/>) instead of releasing: a lean in motion moves the body's eye anchor with the head,
-    /// so the view follows it at once either way, and releasing as well slid the view by the held offset on top of
-    /// the lean (run 49, vr.45: 3.3 cm over the slow leans, 2.2 cm over the fast one). Every other reason really
-    /// moves the body: release.
+    /// A closed gate whose motion the view rides with its held offset kept whole (<see cref="ViewHold.Lean"/>) instead
+    /// of releasing: releasing slid the view by the held offset on top of the lean (vr.45: 3.3 cm over the slow
+    /// leans, 2.2 cm over the fast one). Every other reason really moves the body: release.
     /// </summary>
     public static bool CarriesThrough(string why) => why == LeanReason;
 

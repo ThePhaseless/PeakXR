@@ -3,16 +3,23 @@ namespace PeakXR.Core.Tests;
 public class HandScaleTests
 {
     [Fact]
-    public void Default_ReadsAsARealHandAtOneToOne()
+    public void Default_IsTheGamesHand()
+    {
+        // The hand stays as close to vanilla as possible (#200).
+        Assert.Equal(1f, HandScale.Default);
+    }
+
+    [Fact]
+    public void RealHand_ReadsAsARealHandAtOneToOne()
     {
         // The world scale follows the player's real eye height (about 1), so the hand is derived at 1:1.
-        Assert.Equal(0.5f, HandScale.Default, 3);
+        Assert.Equal(0.5f, HandScale.RealHand, 3);
         // Drawn over real for width, palm thickness, finger thickness and length: their geometric mean is just
         // over 1 (rounded up toward the bigger hand), and none is off by more than 2x either way.
         float log = 0f;
         foreach (var (game, real) in HandScale.References)
         {
-            float r = game * HandScale.Default / real;
+            float r = game * HandScale.RealHand / real;
             Assert.InRange(r, 0.5f, 2f);
             log += MathF.Log(r);
         }
@@ -47,15 +54,6 @@ public class HandScaleTests
     {
         Assert.Equal(1f, HandScale.UpperArm(1f));
         TestUtil.Near(0.775f, HandScale.UpperArm(0.55f));
-    }
-
-    [Fact]
-    public void Ghost_MatchesTheDrawnHand()
-    {
-        // The ghost is modelled on a real 8.5 cm palm: at the default the drawn palm is about that wide too.
-        TestUtil.Near(1f, HandScale.Ghost(HandScale.Default, 0.085f), 0.06f);
-        // At game size it grows with the scout's chunky hand.
-        TestUtil.Near(0.178f / 0.085f, HandScale.Ghost(1f, 0.085f));
     }
 
     [Fact]
