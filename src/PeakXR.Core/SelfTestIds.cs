@@ -215,6 +215,7 @@ public static class SelfTestIds
         "vr.495-bandage-past-body",
         "vr.500-arm-poses",
         "vr.501-arm-poses-held",
+        "vr.502-arm-transitions",
         "vr.495b-kit-past-body",
         "vr.23-parasol",
         "vr.230-stoop-reach",

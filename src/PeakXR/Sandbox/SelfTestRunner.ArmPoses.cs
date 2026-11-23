@@ -295,6 +295,12 @@ internal sealed partial class SelfTestRunner
                         LogArmGeom(id, label + ".L", l);
                     if (moveRight)
                         LogArmGeom(id, label + ".R", r);
+                    if (moveLeft)
+                        LogArmChain(id, label + ".L", c, driver, true);
+                    if (moveRight)
+                        LogArmChain(id, label + ".R", c, driver, false);
+                    if (prefab != null)
+                        LogItemHold(id, label, c, driver, heldLeft, item, info);
                     bool tracked = driver.ArmWeight >= 1f && !driver.ArmsSuspended;
                     bool still =
                         c.data.isGrounded
