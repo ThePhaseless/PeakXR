@@ -194,7 +194,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return Run("01c-item-room-layout", 120f, RoomLayoutCheck());
         yield return EndRoomLayout();
         // Early, so a filtered run ends in the airport; the real controllers stand in for the scripted hands here.
-        yield return VRStep("vr.505-controller-sampling", 600f, ControllerSamplingCheck());
+        // Not in hold mode: a person holding the controllers would fail its rest check.
+        if (!hold)
+            yield return VRStep("vr.505-controller-sampling", 600f, ControllerSamplingCheck());
 
         if (!hold)
         {
