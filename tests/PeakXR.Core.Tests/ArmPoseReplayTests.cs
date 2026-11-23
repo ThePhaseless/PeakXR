@@ -224,18 +224,19 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                             * BehindBack.DropFade(BehindBack.Rise(toHand, HeadOff, scale))
                     );
                 var mapped = ArmReach.Target(s, bone + Back, Scout.Arm, Scout.PlayerReach);
+                float clear = BodyClearance.MarginBehind(margin, BackWeight);
                 var cleared = BodyClearance.Deflect(
                     s,
                     mapped,
                     Scout.Arm,
                     Scout.Shapes,
                     Scout.Shapes.Length,
-                    margin,
+                    clear,
                     Left ? -Right : Right,
                     out float moved
                 );
                 float baseMoved = moved;
-                if (margin > ArmSwivel.ClearMargin)
+                if (clear > ArmSwivel.ClearMargin)
                     BodyClearance.Deflect(
                         s,
                         mapped,
@@ -280,7 +281,9 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                 Left,
                 Scout.Shapes,
                 Scout.Shapes.Length,
-                margin,
+                // The driver's ArmMarginOf: the back weight times the shift applied, which a hand held past the
+                // grab's fade has taken to 0.
+                BodyClearance.MarginBehind(margin, held ? 0f : BackWeight),
                 Swivel,
                 out SideGap
             );
@@ -303,7 +306,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                 ),
                 Scout.WristRest(Left)
             );
-            var wrist = ArmTwist.Spread(relative, Vector3.UnitZ, ref twist, Dt, out _);
+            var wrist = ArmTwist.Spread(relative, Vector3.UnitZ, 0f, ref twist, Dt, out _);
             ArmTwist.Decompose(wrist, Vector3.UnitZ, out _, out var roll);
             WristTwist = ArmTwist.TwistAngle(roll, Vector3.UnitZ) * 180f / MathF.PI;
         }
@@ -1066,8 +1069,8 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
     }
 
     /// <summary>The arm collider's real thickness (#199): at the margin the driver clears, own-back's arm keeps that
-    /// far off the torso (the centre line within 5 mm of it; measured -0.040, -0.065 and -0.070), with the wrist
-    /// in range and both bones out of the body.</summary>
+    /// far off the torso (the centre line within 5 mm of it; measured -0.040, -0.065 and -0.090, each exactly at its
+    /// margin), with the wrist in range and both bones out of the body.</summary>
     [Theory]
     [InlineData(ArmSwivel.ClearMargin)]
     [InlineData(Scout.ArmMargin)]
@@ -1115,6 +1118,13 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     $"{pose}.{(left ? "L" : "R")}: deflect {b.Moved:F3} m at {ArmSwivel.ClearMargin}, {a.Moved:F3} at {margin} (extra {a.Extra:F3}); ghost term {ghost:F3}"
                 )
             );
+            // In front of the body the arm's thickness moves no hand: cross-chest and face sat 0.05 m further off
+            // their controllers with it, and the ghost showed by the cheek (#199).
+            if (a.BackWeight <= 0f && b.BackWeight <= 0f)
+                Assert.True(
+                    MathF.Abs(a.Moved - b.Moved) < 1e-4f,
+                    $"{pose}: deflected {a.Moved:0.000} m at {margin}, {b.Moved:0.000} at the base, in front of the body"
+                );
             if (BodyClearance.GhostDeflection(b.Moved, 0f, b.BackWeight) < GhostFade.Enter)
                 Assert.True(
                     ghost < GhostFade.Enter,

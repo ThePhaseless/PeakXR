@@ -273,7 +273,8 @@ internal sealed partial class SelfTestRunner
     /// used to take it all.</summary>
     static readonly float[] WristRolls = { 0f, 120f, -120f };
 
-    /// <summary>Most twist a ragdoll wrist may show: <see cref="ArmTwist.MaxWrist"/> plus the physics lag.</summary>
+    /// <summary>Most twist a ragdoll wrist may show: a quarter turn plus the physics lag (the forearm takes the roll
+    /// first, <see cref="ArmTwist.Split"/>).</summary>
     const float MaxWristTwistDegrees = 105f;
 
     /// <summary>Most a still arm's forearm or hand body may turn in one physics tick, or its wrist twist change: a

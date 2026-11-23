@@ -197,9 +197,12 @@ public static class BodyClearance
     /// faster than this through the body slides out of it instead of popping.</summary>
     public const float MaxDeflectRate = 1f;
 
-    /// <summary>Most an arm bone's centre line keeps off the body's shapes, metres (<see cref="ArmMargin"/>): at 0.08
-    /// the front pose and <c>ArmSwivelTests.FrontAndIdleHands_StayNearTheBodyPole</c> broke (#199).</summary>
-    public const float MaxArmMargin = 0.07f;
+    /// <summary>Most an arm bone's centre line keeps off the body's shapes, metres (<see cref="ArmMargin"/>). The
+    /// scout's arm capsule and both contact offsets come to 0.12; at 0.07 its upper arm still touched Mid behind the
+    /// back and the ragdoll arm sat 5-8 degrees off its pose; at 0.10 it stood 0.016-0.029 m clear and followed
+    /// within a degree, but the hand moved that far out bent own-back's wrist to its 95 degree limit. It applies
+    /// behind the back only (<see cref="MarginBehind"/>): in front, 0.08 already broke the front pose (#199).</summary>
+    public const float MaxArmMargin = 0.09f;
 
     /// <summary>How far an arm bone's centre line keeps off the body's shapes, metres: the arm collider's world
     /// <paramref name="radius"/> plus the arm's and the body's contact offsets, where physics starts pushing the arm
@@ -209,6 +212,14 @@ public static class BodyClearance
         radius > 0f
             ? MathF.Min(radius + armOffset + bodyOffset, MaxArmMargin)
             : ArmSwivel.ClearMargin;
+
+    /// <summary>The margin an arm clears the body by at a hand's behind-the-back weight
+    /// (<see cref="BehindBack"/>): the arm collider's (<paramref name="armMargin"/>) behind the back, where the ragdoll
+    /// arm rested on the torso and left its pose, and <see cref="ArmSwivel.ClearMargin"/> in front, where the larger
+    /// one moved cross-chest and face hands 0.05 m further off their controllers for nothing (#199).</summary>
+    public static float MarginBehind(float armMargin, float backWeight) =>
+        ArmSwivel.ClearMargin
+        + (armMargin - ArmSwivel.ClearMargin) * Math.Clamp(backWeight, 0f, 1f);
 
     /// <summary>The hand's <paramref name="deflection"/> (m) that counts as a shortfall for the ghost: the
     /// <paramref name="marginExtra"/> the arm collider's own thickness deflects over <see cref="ArmSwivel.ClearMargin"/>

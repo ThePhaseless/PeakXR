@@ -6,7 +6,7 @@ namespace PeakXR.Core;
 /// <summary>
 /// Pass rules for a drawn arm in one pose (the self-test's arm pose sweep): nobody watches the arms during that run,
 /// so "the elbow bends the right way, nothing is wrung or inside the body" has to be read off the joints. Each limit
-/// says why it has that value; the numbers the driver already works to (<see cref="ArmTwist.MaxWrist"/>) are
+/// says why it has that value; the numbers the driver already works to (<see cref="ArmTwist.MaxElbow"/>) are
 /// reused so the judge and the arm agree.
 /// </summary>
 public static class ArmPoseJudge
@@ -26,12 +26,12 @@ public static class ArmPoseJudge
     public const float FlipPerArmTurn = 2f;
 
     /// <summary>Most roll one joint (the elbow's skin under the forearm roll, or the wrist) may show, degrees. It
-    /// was 105: <see cref="ArmTwist.MaxWrist"/> (a quarter turn each) plus 15 of lag. At a half turn of roll the
+    /// was 105: a quarter turn each (the split before #207) plus 15 of lag. At a half turn of roll the
     /// elbow reads 109-110 with or without the forearm's rate limit, so that is not lag, and the wrist reads 115-116
     /// since the hand stays on its controller (92 while it was held 24 degrees off it): the scripted half turn is
     /// more than 180 about the forearm, and the joints read 8 and 21 with no roll at all. The pictures show the same
     /// fists and cuffs as at a quarter turn, so the limit moved to clear those readings by 4 (#199). A wrist carrying
-    /// the 135 of a roll held just before the 225 degree wrap still fails.</summary>
+    /// the 146 of a roll held just before the 225 degree wrap still fails.</summary>
     public const float MaxTwistDegrees = 120f;
 
     /// <summary>Most the hand may bend off the forearm's line, degrees: a wrist flexes about 80 and extends about
@@ -130,8 +130,11 @@ public static class ArmPoseJudge
     /// apart.</summary>
     public const float MaxMirror = 0.08f;
 
-    /// <summary>Most the two arms' roll at one joint may differ in size in a mirrored pose, degrees.</summary>
-    public const float MaxMirrorTwist = 25f;
+    /// <summary>Most the two arms' roll at one joint may differ in size in a mirrored pose, degrees. It was 25 while
+    /// the forearm and the wrist each took half of a hand's roll; the forearm takes all of it now (#207), so the elbow
+    /// alone shows the arms' whole difference: feet, crouched off its middle, read 59 and 62 against 60 and 61.
+    /// Hands that mirror read 0-6.</summary>
+    public const float MaxMirrorTwist = 40f;
 
     /// <summary>The most the two arms' roll at one joint may differ in a mirrored pose, degrees:
     /// <see cref="MaxMirrorTwist"/> plus the angle the hands' own mirror error (<paramref name="hands"/>, metres:
