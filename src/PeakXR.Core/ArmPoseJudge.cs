@@ -128,6 +128,14 @@ public static class ArmPoseJudge
     /// <summary>Most the two arms' roll at one joint may differ in size in a mirrored pose, degrees.</summary>
     public const float MaxMirrorTwist = 25f;
 
+    /// <summary>The most the two arms' roll at one joint may differ in a mirrored pose, degrees:
+    /// <see cref="MaxMirrorTwist"/> plus the angle the hands' own mirror error (<paramref name="hands"/>, metres:
+    /// the body's sway or turn, not the arm's) spans at the shoulder of an arm <paramref name="reach"/> out. The
+    /// elbow clause excuses that error too (<see cref="MaxMirror"/>); a body crouched off its middle put the hands
+    /// 0.44 m off each other's mirror image and the rolls 32 degrees apart (#199).</summary>
+    public static float MirrorTwistLimit(float hands, float reach) =>
+        MaxMirrorTwist + MathF.Atan2(hands, reach) * (180f / MathF.PI);
+
     /// <summary>
     /// Which side of the shoulder-hand line the elbow is on against its <paramref name="hint"/> (the expected elbow
     /// direction, such as the driver's swivel): the cosine between the elbow's offset and the hint's, both off that line.

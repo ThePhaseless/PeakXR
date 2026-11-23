@@ -278,4 +278,23 @@ public class ArmPoseJudgeTests
         float spin = ArmPoseJudge.SpinDegrees(folded, tilted, Vector3.UnitY);
         Assert.True(spin <= 15f, $"spin {spin} deg for a 15 degree tilt");
     }
+
+    /// <summary>The full run's own-back and feet (#199): the body swayed or crouched off its middle, so the two hands
+    /// sat 0.081 and 0.436 m off each other's mirror image on arms 0.246 and 0.598 m out, and the rolls differed 26 and
+    /// 32 degrees against a flat 25. The arms' own lines differ by the angle that error spans at the shoulder, which
+    /// the limit excuses; hands that mirror get none.</summary>
+    [Fact]
+    public void MirrorTwistLimit_ExcusesTheAngleTheHandsAreApartBy()
+    {
+        TestUtil.Near(ArmPoseJudge.MaxMirrorTwist, ArmPoseJudge.MirrorTwistLimit(0f, 0.4f), 1e-4f);
+        TestUtil.Near(
+            ArmPoseJudge.MaxMirrorTwist + 45f,
+            ArmPoseJudge.MirrorTwistLimit(0.3f, 0.3f),
+            1e-3f
+        );
+        Assert.True(26f <= ArmPoseJudge.MirrorTwistLimit(0.081f, 0.246f));
+        Assert.True(32f <= ArmPoseJudge.MirrorTwistLimit(0.436f, 0.598f));
+        // A hand 3 cm off on a bent arm: still about the flat limit.
+        Assert.True(ArmPoseJudge.MirrorTwistLimit(0.03f, 0.4f) < 30f);
+    }
 }

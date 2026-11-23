@@ -160,6 +160,37 @@ public static class BodyClearance
         return t;
     }
 
+    /// <summary>Cosine of the smallest angle between upper arm and forearm the target may ask for (40 degrees: a
+    /// person's elbow flexes to about 140). The scout's arm folds shut at 0.16 m from the shoulder (0.375 less
+    /// 0.215), and from there to about 0.2 m the forearm lies back along the upper arm, so no elbow swivel keeps the
+    /// wrist's bend off a half turn, where its roll has no defined value and spun 148 degrees in a frame (#199).</summary>
+    public const float MinElbowCos = 0.766f;
+
+    /// <summary>The nearest the hand comes to the shoulder with the elbow folded to <see cref="MinElbowCos"/>, for
+    /// bones of <paramref name="upper"/> and <paramref name="fore"/> (0.25 m on the scout).</summary>
+    public static float MinReach(float upper, float fore) =>
+        MathF.Sqrt(MathF.Max(0f, upper * upper + fore * fore - 2f * upper * fore * MinElbowCos));
+
+    /// <summary><paramref name="target"/> moved straight out from the <paramref name="shoulder"/> to
+    /// <see cref="MinReach"/> when it is nearer; on the shoulder itself, along <paramref name="fallbackOut"/> (unit,
+    /// the arm's own side). Run after <see cref="Deflect"/> and followed with it (<see cref="Follow"/>), so a target
+    /// crossing the shoulder does not pop.</summary>
+    public static Vector3 Unfold(
+        Vector3 shoulder,
+        Vector3 target,
+        float upper,
+        float fore,
+        Vector3 fallbackOut
+    )
+    {
+        float min = MinReach(upper, fore);
+        var off = target - shoulder;
+        float d = off.Length();
+        if (d >= min)
+            return target;
+        return d < 1e-4f ? shoulder + fallbackOut * min : shoulder + off * (min / d);
+    }
+
     /// <summary>Fastest an applied deflection may change, m/s (2 cm a 50 Hz tick): <see cref="Deflect"/> turns a
     /// target that crosses the middle of a shape from one side to the other within a tick, 13 cm when a hand sweeps
     /// from behind the scout's back (<see cref="BehindBack"/>) past its hip to the front (#199). A hand moving

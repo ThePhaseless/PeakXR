@@ -1175,12 +1175,22 @@ internal sealed partial class SelfTestRunner
             Mathf.Abs(l.ElbowTwist - r.ElbowTwist),
             Mathf.Abs(l.WristTwist - r.WristTwist)
         );
+        // On the shorter arm: the same error turns it further.
+        float twistLimit = ArmPoseJudge.MirrorTwistLimit(
+            hands,
+            Mathf.Min(
+                (l.GeomHand - l.GeomShoulder).magnitude,
+                (r.GeomHand - r.GeomShoulder).magnitude
+            )
+        );
         ArmClause(
             id,
             name + ".mirror-twist",
-            twist <= ArmPoseJudge.MaxMirrorTwist,
+            twist <= twistLimit,
             F($"{twist:0} deg"),
-            F($"{ArmPoseJudge.MaxMirrorTwist:0} deg"),
+            F(
+                $"{twistLimit:0} deg ({ArmPoseJudge.MaxMirrorTwist:0} over the angle the hands' {hands:0.000} m spans at the shoulder)"
+            ),
             fails
         );
     }

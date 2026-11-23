@@ -1254,18 +1254,26 @@ public partial class AvatarPoseDriver
             // shape the shoulder itself sits in, straight out from its axis. Followed at a bounded rate: a target that
             // crosses a shape's middle turns to its other side within a tick.
             ref var follow = ref left ? ref followDeflectL : ref followDeflectR;
-            if (!holding && weight > 0f && shapeCount > 0)
+            if (!holding && weight > 0f)
             {
+                var side = (bodyFrame.right * (left ? -1f : 1f)).N();
+                // Then out to where the elbow still folds: nearer the shoulder the wrist bends a half turn and spins.
                 var deflected = BodyClearance
-                    .Deflect(
+                    .Unfold(
                         shoulder.N(),
-                        result.N(),
-                        arm,
-                        shapeBuf,
-                        shapeCount,
-                        ArmSwivel.ClearMargin,
-                        (bodyFrame.right * (left ? -1f : 1f)).N(),
-                        out _
+                        BodyClearance.Deflect(
+                            shoulder.N(),
+                            result.N(),
+                            arm,
+                            shapeBuf,
+                            shapeCount,
+                            ArmSwivel.ClearMargin,
+                            side,
+                            out _
+                        ),
+                        Vector3.Distance(shoulder, mid),
+                        arm - Vector3.Distance(shoulder, mid),
+                        side
                     )
                     .U();
                 var applied = BodyClearance
