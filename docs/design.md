@@ -131,7 +131,7 @@ UI at the player's own hands, wrists and held items (wheels, wrist display, item
 | Unknown overlay canvases (`CanvasKind.Info`) | body follow panel, logged by name | `ui.world` | |
 | Binocular overlay | the binoculars' lens render texture | `interact.binoculars` | |
 | Screen transitions (`Transitions`) | head-locked VR fade | `ui.world` | |
-| Full-screen status flashes (cold, poison, injury, dying darkness, spores) | the one head exception: peripheral edge glow | `ui.status` | `UI.StatusOverlays` |
+| Full-screen status flashes (cold, poison, injury, dying darkness, spores) | the one head exception: peripheral edge glow, drawn by the eye camera only (mirrors and the photobooth never show it) | `ui.status` | `UI.StatusOverlays` |
 | Letterbox, version string, map debug | not shown in the headset (desktop mirror only) | `ui.world` | |
 | Hero title camera canvas (`Canvas_Hero`) | renders into a texture; the texture is on the sign | game | |
 
