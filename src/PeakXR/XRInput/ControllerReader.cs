@@ -93,6 +93,10 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     /// (<c>InputDevice.name</c> allocates), so per-frame callers can compare it by reference.</summary>
     public string DeviceName { get; private set; }
 
+    /// <summary>The usage names the device reported when it connected, empty with none (vr.505 checks no usage it
+    /// needs is missing, so nothing reads as a default).</summary>
+    public string[] Usages { get; private set; } = Array.Empty<string>();
+
     public ControllerReader(bool left)
     {
         this.left = left;
@@ -112,6 +116,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             // Cleared first and set once resolved: a lookup that threw leaves no device, so the retry resolves again.
             device = default;
             hadPosition = false;
+            Usages = Array.Empty<string>();
             if (d.isValid)
                 Resolve(d);
             device = d;
@@ -125,6 +130,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     {
         var n = XRInputSampler.UsageNames(d, scratch);
         XRInputSampler.LogDevice(left ? "left controller" : "right controller", d, n);
+        Usages = n;
 
         trigger = XRInputSampler.Usage<float>.Find(n, "Trigger");
         grip = XRInputSampler.Usage<float>.Find(n, "Grip");

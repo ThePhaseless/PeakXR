@@ -1,0 +1,310 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using PeakXR.VR;
+using PeakXR.XRInput;
+using UnityEngine;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// <c>vr.505-controller-sampling</c>: the controllers read through the real sampler, with the scripted hands
+/// (<see cref="VRInput.TestOverride"/>) off for the step, so the runtime's bindings reach a judge (#213). Every run
+/// checks both controllers at rest: connected, tracked, nothing pressed, the usages the sampler needs all present, and
+/// the device names (the interaction profile) logged. Chosen by name it also waits for a driver outside (SteamVrMcp,
+/// or a person): it logs <c>drive k/N &lt;what&gt;</c> for each input in turn, waits for the sampler to read it
+/// steady, and judges its value, that everything else stays at rest, and the controller pose moves as told.
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    const string SamplingId = "vr.505-controller-sampling";
+
+    enum Drive
+    {
+        Trigger,
+        Grip,
+        Stick,
+        Primary,
+        Secondary,
+        StickClick,
+        Menu,
+        Start,
+        Move,
+        Turn,
+        Release,
+    }
+
+    /// <summary>One input for the driver: what to set (the SteamVrMcp call, release the last one first), and what the
+    /// sampler must read. Poses are SteamVR playspace targets for the right controller (the start pose sets the left
+    /// one at <c>-x</c>); values are distinct per hand, so swapped hands show.</summary>
+    static readonly (bool Left, Drive What, Vector3 Value, string Say)[] SamplingDrives =
+    {
+        (false, Drive.Trigger, new(0.37f, 0f), "right set_trigger 0.37"),
+        (true, Drive.Trigger, new(0.62f, 0f), "left set_trigger 0.62"),
+        (false, Drive.Grip, new(0.81f, 0f), "right set_grip 0.81"),
+        (true, Drive.Grip, new(0.46f, 0f), "left set_grip 0.46"),
+        (false, Drive.Stick, new(0.3f, -0.7f), "right set_thumbstick 0.30 -0.70"),
+        (true, Drive.Stick, new(-0.55f, 0.4f), "left set_thumbstick -0.55 0.40"),
+        (false, Drive.Primary, default, "right press_button a"),
+        (true, Drive.Secondary, default, "left press_button b"),
+        (false, Drive.StickClick, default, "right set_thumbstick 0 0 click"),
+        (
+            false,
+            Drive.Start,
+            new(0.3f, 1.45f, -0.3f),
+            "set_controller_pose right [0.30,1.45,-0.30] and left [-0.30,1.45,-0.30], yaw 0"
+        ),
+        (
+            false,
+            Drive.Move,
+            new(0.3f, 1.65f, -0.3f),
+            "right set_controller_pose [0.30,1.65,-0.30] yaw 0"
+        ),
+        (
+            false,
+            Drive.Move,
+            new(0.15f, 1.65f, -0.45f),
+            "right set_controller_pose [0.15,1.65,-0.45] yaw 0"
+        ),
+        (false, Drive.Turn, new(90f, 0f), "right set_controller_pose [0.15,1.65,-0.45] yaw 90"),
+        (false, Drive.Menu, default, "right press_button trackpad"),
+        (false, Drive.Release, default, "release everything"),
+    };
+
+    /// <summary>The usages a controller must report, or the sampler reads a default for them.</summary>
+    static readonly string[] SampledUsages =
+    {
+        "Trigger",
+        "Grip",
+        "Primary2DAxis",
+        "Primary2DAxisClick",
+        "PrimaryButton",
+        "SecondaryButton",
+        "DevicePosition",
+        "DeviceRotation",
+        "IsTracked",
+    };
+
+    // Tolerances: an analog value as set, a pose moved as told (the virtual controller has no jitter), a turn.
+    const float SampledValueSlack = 0.05f;
+    const float SampledMoveSlack = 0.02f;
+    const float SampledTurnSlack = 5f;
+
+    IEnumerator ControllerSamplingCheck()
+    {
+        var saved = VRInput.TestOverride;
+        var fails = new List<string>();
+        var notes = new List<string>();
+        bool live = filter != null && filter.Matches(SamplingId);
+        VRInput.TestOverride = null;
+        try
+        {
+            notes.Add($"{VRSession.Running}: {XRInputSampler.DeviceNames()}");
+            foreach (bool left in new[] { true, false })
+            {
+                var missing = new List<string>();
+                var have = XRInputSampler.ControllerUsages(left);
+                foreach (var usage in SampledUsages)
+                    if (Array.IndexOf(have, usage) < 0)
+                        missing.Add(usage);
+                // OpenXR has an aim pose; OpenVR has none, and the sampler turns the grip by GripFrame.AimFromGrip.
+                if (VRSession.Running == VRRuntime.OpenXR)
+                    foreach (var usage in new[] { "PointerPosition", "PointerRotation" })
+                        if (Array.IndexOf(have, usage) < 0)
+                            missing.Add(usage);
+                if (missing.Count > 0)
+                    fails.Add($"{Side(left)} lacks {string.Join(", ", missing)}");
+            }
+            int steady = 0;
+            yield return WaitFor(
+                () =>
+                {
+                    steady = HandAtRest(VRInput.Left) && HandAtRest(VRInput.Right) ? steady + 1 : 0;
+                    return steady >= 10;
+                },
+                live ? 30f : 3f
+            );
+            if (steady < 10)
+                fails.Add($"not at rest: {Sampled(true)}; {Sampled(false)}");
+            else
+                notes.Add($"rest {Sampled(true)}; {Sampled(false)}");
+            if (!live)
+            {
+                notes.Add("drive not run (choose the step by name, with a driver)");
+                yield break;
+            }
+            yield return DriveSampling(fails, notes);
+        }
+        finally
+        {
+            VRInput.TestOverride = saved;
+            ClosePause();
+            Conclude(fails, notes);
+        }
+    }
+
+    IEnumerator DriveSampling(List<string> fails, List<string> notes)
+    {
+        int n = SamplingDrives.Length;
+        Vector3 startL = default,
+            refR = default,
+            target = default;
+        Quaternion refRot = Quaternion.identity,
+            refAim = Quaternion.identity;
+        for (int i = 0; i < n; i++)
+        {
+            var (left, what, value, say) = SamplingDrives[i];
+            var label = $"{i + 1}/{n} {say}";
+            HandState lastL = VRInput.Left,
+                lastR = VRInput.Right;
+            var fromR = VRInput.Right;
+            int steady = 0;
+            Plugin.Log.LogInfo($"[selftest] {SamplingId}: drive {label} (release the last first)");
+            bool Seen()
+            {
+                ref var hand = ref VRInput.Hand(left);
+                bool on = what switch
+                {
+                    Drive.Trigger => hand.Trigger > 0.1f,
+                    Drive.Grip => hand.Grip > 0.1f,
+                    Drive.Stick => hand.Stick.magnitude > 0.2f,
+                    Drive.Primary => hand.Primary,
+                    Drive.Secondary => hand.Secondary,
+                    Drive.StickClick => hand.StickClick,
+                    Drive.Menu => hand.Menu,
+                    Drive.Start or Drive.Move => Vector3.Distance(hand.Position, fromR.Position)
+                        > 0.05f,
+                    Drive.Turn => Quaternion.Angle(hand.Rotation, fromR.Rotation) > 30f,
+                    _ => HandAtRest(VRInput.Left) && HandAtRest(VRInput.Right),
+                };
+                bool still = Still(lastL, VRInput.Left) && Still(lastR, VRInput.Right);
+                lastL = VRInput.Left;
+                lastR = VRInput.Right;
+                steady = on && still ? steady + 1 : 0;
+                return steady >= 10;
+            }
+            yield return WaitFor(Seen, 30f);
+            if (steady < 10)
+            {
+                fails.Add($"{label}: never read ({Sampled(left)})");
+                continue;
+            }
+            var h = left ? VRInput.Left : VRInput.Right;
+            var other = left ? VRInput.Right : VRInput.Left;
+            string read;
+            string bad = null;
+            switch (what)
+            {
+                case Drive.Trigger:
+                case Drive.Grip:
+                {
+                    float v = what == Drive.Trigger ? h.Trigger : h.Grip;
+                    read = $"{v:0.000}";
+                    if (Mathf.Abs(v - value.x) > SampledValueSlack)
+                        bad = $"read {v:0.000}, set {value.x:0.00}";
+                    break;
+                }
+                case Drive.Stick:
+                    read = $"({h.Stick.x:0.000},{h.Stick.y:0.000}) touch {h.StickTouch}";
+                    if (Vector2.Distance(h.Stick, value) > SampledValueSlack)
+                        bad = $"read {h.Stick}, set ({value.x:0.00},{value.y:0.00})";
+                    break;
+                case Drive.Start:
+                    startL = VRInput.Left.Position;
+                    read = $"L {startL} R {VRInput.Right.Position}";
+                    break;
+                case Drive.Move:
+                {
+                    // SteamVR's playspace is right-handed (-Z forward), tracking space Unity's (+Z forward).
+                    var told = value - target;
+                    var want = new Vector3(told.x, told.y, -told.z);
+                    var moved = h.Position - refR;
+                    float leftMoved = Vector3.Distance(VRInput.Left.Position, startL);
+                    read =
+                        $"moved {moved.ToString("F3", CultureInfo.InvariantCulture)} (told {want.ToString("F3", CultureInfo.InvariantCulture)}), left moved {leftMoved:0.000} m";
+                    if (Vector3.Distance(moved, want) > SampledMoveSlack)
+                        bad =
+                            $"moved {moved.ToString("F3", CultureInfo.InvariantCulture)}, told {want.ToString("F3", CultureInfo.InvariantCulture)}";
+                    else if (leftMoved > SampledMoveSlack)
+                        bad = $"the left controller moved {leftMoved:0.000} m with the right";
+                    break;
+                }
+                case Drive.Turn:
+                {
+                    // A yaw to the left in SteamVR is a negative turn about Unity's up.
+                    var want = Quaternion.AngleAxis(-value.x, Vector3.up);
+                    float off = Quaternion.Angle(h.Rotation * Quaternion.Inverse(refRot), want);
+                    float aimOff = Quaternion.Angle(
+                        h.AimRotation * Quaternion.Inverse(refAim),
+                        want
+                    );
+                    read =
+                        $"turned {Quaternion.Angle(h.Rotation, refRot):0.0} deg, {off:0.0} deg off the yaw; aim {aimOff:0.0} deg off";
+                    if (off > SampledTurnSlack || aimOff > SampledTurnSlack)
+                        bad = read;
+                    break;
+                }
+                case Drive.Release:
+                    read = $"{Sampled(true)}; {Sampled(false)}";
+                    break;
+                default:
+                    read = "pressed";
+                    break;
+            }
+            // Everything else stays put: the other hand at rest, and this hand's other inputs too.
+            if (
+                bad == null
+                && what is not (Drive.Start or Drive.Move or Drive.Turn or Drive.Release)
+            )
+            {
+                if (!HandAtRest(other))
+                    bad = $"the other hand reads {Sampled(!left)}";
+                else if (!HandAtRest(h, what))
+                    bad = $"other inputs read {Sampled(left)}";
+            }
+            Plugin.Log.LogInfo(
+                $"[selftest] {SamplingId}: read {label}: {read}{(bad == null ? "" : " BAD " + bad)}"
+            );
+            if (bad != null)
+                fails.Add($"{label}: {bad}");
+            else
+                notes.Add($"{i + 1} {read}");
+            if (what is Drive.Start or Drive.Move)
+                target = value;
+            refR = VRInput.Right.Position;
+            refRot = VRInput.Right.Rotation;
+            refAim = VRInput.Right.AimRotation;
+        }
+    }
+
+    static string Side(bool left) => left ? "left" : "right";
+
+    /// <summary>Tracked, connected and nothing pressed but <paramref name="driven"/>; touches and poses are free.</summary>
+    static bool HandAtRest(in HandState h, Drive? driven = null) =>
+        h.Tracked
+        && !h.Disconnected
+        && (driven == Drive.Trigger || h.Trigger < SampledValueSlack)
+        && (driven == Drive.Grip || h.Grip < SampledValueSlack)
+        && (driven == Drive.Stick || h.Stick.magnitude < 0.1f)
+        && (driven == Drive.Primary || !h.Primary)
+        && (driven == Drive.Secondary || !h.Secondary)
+        && (driven == Drive.StickClick || !h.StickClick)
+        && (driven == Drive.Menu || !h.Menu);
+
+    /// <summary>Unchanged since the last frame: analog values within 0.005, the pose within 1 mm and 0.5 deg.</summary>
+    static bool Still(in HandState a, in HandState b) =>
+        Mathf.Abs(a.Trigger - b.Trigger) < 0.005f
+        && Mathf.Abs(a.Grip - b.Grip) < 0.005f
+        && Vector2.Distance(a.Stick, b.Stick) < 0.005f
+        && Vector3.Distance(a.Position, b.Position) < 0.001f
+        && Quaternion.Angle(a.Rotation, b.Rotation) < 0.5f;
+
+    static string Sampled(bool left)
+    {
+        var h = left ? VRInput.Left : VRInput.Right;
+        return $"{Side(left)} tracked {h.Tracked}, disconnected {h.Disconnected}, trigger {h.Trigger:0.00}, grip {h.Grip:0.00}, "
+            + $"stick ({h.Stick.x:0.00},{h.Stick.y:0.00}), A {h.Primary}, B {h.Secondary}, click {h.StickClick}, "
+            + $"menu {h.Menu}, at {h.Position.ToString("F2", CultureInfo.InvariantCulture)}";
+    }
+}
