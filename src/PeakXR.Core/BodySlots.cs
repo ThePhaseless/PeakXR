@@ -49,7 +49,9 @@ public static class BodySlotLayout
     /// <summary>Widest angle between neighbours, so a large slot radius does not wrap the belt behind the hips.</summary>
     const float MaxStepDeg = 70f;
 
-    /// <summary>Head-local offset from the eyes to the neck pivot the head turns about (down and back).</summary>
+    /// <summary>Default head-local offset from the eyes to the neck pivot (down and back): <see cref="HeadNeck.Offset"/>
+    /// and the <c>Avatar.NeckBack</c>/<c>NeckDrop</c> defaults start here. Pose code reads
+    /// <see cref="HeadNeck.Offset"/>, the player's set neck, not this.</summary>
     public static readonly Vector3 NeckFromHead = new Vector3(0f, -0.1f, -0.09f);
 
     /// <summary>Back anchors are larger than the hotbar slots: the hand reaches there blind.</summary>
@@ -105,10 +107,6 @@ public static class BodySlotLayout
         slots[n + 1] = new BodySlot(MaxHotbar, BackRight, BackRadius);
         return slots;
     }
-
-    /// <summary>Neck pivot from the head pose: the same point whatever the head pitch or roll.</summary>
-    public static Vector3 Neck(Vector3 headPosition, Quaternion headRotation) =>
-        headPosition + UnityQuat.Rotate(headRotation, NeckFromHead);
 
     /// <summary>World position of a slot for a neck pivot and a body yaw (degrees, Unity heading).</summary>
     public static Vector3 Anchor(Vector3 neck, float bodyYawDeg, in BodySlot slot)

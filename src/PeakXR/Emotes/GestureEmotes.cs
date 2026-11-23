@@ -311,7 +311,7 @@ internal sealed class GestureEmotes : MonoBehaviour
         var headRotation = VRInput.HeadRotation.N();
         return ReachOut.Stretch(
             ReachOut.Shoulder(
-                BodySlotLayout.Neck(VRInput.HeadPosition.N(), headRotation),
+                HeadNeck.Point(VRInput.HeadPosition.N(), headRotation, HeadNeck.Offset, 1f),
                 BodySlotLayout.HeadYawDeg(headRotation),
                 left
             ),
