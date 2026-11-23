@@ -281,6 +281,8 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                 Left,
                 Scout.Shapes,
                 Scout.Shapes.Length,
+                // The driver's ArmMarginOf: the back weight times the shift applied, which a hand held past the
+                // grab's fade has taken to 0.
                 BodyClearance.MarginBehind(margin, held ? 0f : BackWeight),
                 Swivel,
                 out SideGap
@@ -1067,8 +1069,8 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
     }
 
     /// <summary>The arm collider's real thickness (#199): at the margin the driver clears, own-back's arm keeps that
-    /// far off the torso (the centre line within 8 mm of it; measured -0.040, -0.065 and -0.093 at 0.10), with the
-    /// wrist in range and both bones out of the body.</summary>
+    /// far off the torso (the centre line within 5 mm of it; measured -0.040, -0.065 and -0.090, each exactly at its
+    /// margin), with the wrist in range and both bones out of the body.</summary>
     [Theory]
     [InlineData(ArmSwivel.ClearMargin)]
     [InlineData(Scout.ArmMargin)]
@@ -1085,7 +1087,7 @@ public class ArmPoseReplayTests(ITestOutputHelper output)
                     $"{arm}: torso {a.Depth(0):F3} m, wrist {a.WristSwing:F0} deg, deflect {a.Moved:F3} m"
                 )
             );
-            Assert.True(a.Depth(0) <= -margin + 0.008f, $"{arm}: torso {a.Depth(0):0.000} m");
+            Assert.True(a.Depth(0) <= -margin + 0.005f, $"{arm}: torso {a.Depth(0):0.000} m");
             float wristLimit = ArmPoseJudge.WristLimit(a.LeastWristSwing);
             Assert.True(a.WristSwing <= wristLimit, $"{arm}: wrist bent {a.WristSwing:0} deg");
             Assert.True(a.Depth(-1) <= 0f, $"{arm}: arm {a.Depth(-1):0.000} m inside the body");

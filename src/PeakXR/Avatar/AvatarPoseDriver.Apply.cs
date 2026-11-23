@@ -516,7 +516,7 @@ public partial class AvatarPoseDriver
     /// <summary>The time this run of <see cref="OnConfigureIK"/> eases its rates over: the physics step, or 0 for a
     /// second run in the same step.</summary>
     private float tickDt;
-    private float tickAt = float.NaN;
+    private double tickAt = double.NaN;
 
     /// <summary>Whether <see cref="OnConfigureIK"/> can give a levelled look its pitch back through the head bone; a
     /// copy whose rig never builds must keep the game's <c>Look Y</c>.</summary>
@@ -530,8 +530,8 @@ public partial class AvatarPoseDriver
         // CharacterItems.Equip runs CharacterRagdoll.FixedUpdate by hand, twice on the grab's tick and once on each of
         // the next two (CharacterItems.cs:606, :619): only a tick's first run moves what eases over time, or a grab
         // behind the back took 0.087 m of its shift and deflection in one tick (#199).
-        tickDt = Time.fixedTime != tickAt ? Time.fixedDeltaTime : 0f;
-        tickAt = Time.fixedTime;
+        tickDt = Time.fixedTimeAsDouble != tickAt ? Time.fixedDeltaTime : 0f;
+        tickAt = Time.fixedTimeAsDouble;
         ClearReach();
         if (!HasFreshPose)
         {
@@ -1189,10 +1189,14 @@ public partial class AvatarPoseDriver
     private float dropFadeR = 1f;
 
     /// <summary>How far the <paramref name="left"/> arm's centre line keeps off the body's shapes this tick
-    /// (<see cref="BodyClearance.MarginBehind"/>): the arm collider's thickness by the hand's behind-the-back
-    /// weight.</summary>
+    /// (<see cref="BodyClearance.MarginBehind"/>): the arm collider's thickness by the share of the behind-the-back
+    /// shift actually applied (its weight times <see cref="ShiftWeight"/>), so a held hand drawn at its controller
+    /// plans its elbow at the base margin, as the replay does (#199).</summary>
     internal float ArmMarginOf(bool left) =>
-        BodyClearance.MarginBehind(bodyShapes.ArmMargin, left ? backWeightL : backWeightR);
+        BodyClearance.MarginBehind(
+            bodyShapes.ArmMargin,
+            left ? backWeightL * shiftWeightL : backWeightR * shiftWeightR
+        );
 
     /// <summary>Drops this tick's reach shifts, so <see cref="HandTarget"/> never adds one from a tick that skipped
     /// <see cref="Reach"/>.</summary>

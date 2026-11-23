@@ -392,6 +392,14 @@ internal sealed partial class SelfTestRunner
                                 JudgeFrontMargin(id, label + ".L", l, fails);
                             if (moveRight)
                                 JudgeFrontMargin(id, label + ".R", r, fails);
+                            // Cross-chest stays logged only: whether its ghost may show is a feel call (#199).
+                            if (pose.Name == "face")
+                            {
+                                if (moveLeft)
+                                    JudgeFaceGhost(id, label + ".L", l, fails);
+                                if (moveRight)
+                                    JudgeFaceGhost(id, label + ".R", r, fails);
+                            }
                         }
                         if (moveLeft && moveRight)
                             JudgeMirror(id, label, l, r, fails);
@@ -1227,9 +1235,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>An empty hand at a chest or face pose gets no ghost from the arm's own thickness: the driver clears
     /// the body there by <see cref="ArmSwivel.ClearMargin"/> alone (<see cref="BodyClearance.MarginBehind"/>), as
     /// before the arm collider's margin moved cross-chest and face hands 0.05 m further out (#199). The value gives
-    /// the reach gap the ghost fades on, unjudged: a hand the base margin itself moves <see cref="GhostFade.Enter"/>
-    /// off its controller shows its ghost by design, and cross-chest read 0.04-0.08 m run to run before that
-    /// margin.</summary>
+    /// the reach gap the ghost fades on, judged for face alone (<see cref="JudgeFaceGhost"/>): a hand the base margin
+    /// itself moves <see cref="GhostFade.Enter"/> off its controller shows its ghost by design, and cross-chest read
+    /// 0.04-0.08 m run to run before that margin.</summary>
     static void JudgeFrontMargin(string id, string name, ArmRead s, List<string> fails) =>
         ArmClause(
             id,
@@ -1241,6 +1249,26 @@ internal sealed partial class SelfTestRunner
                     $"arm margin {s.Margin:0.000} m; reach gap {s.Ghost:0.000} m (deflected {s.Deflect:0.000} m), the ghost {(s.Ghost < GhostFade.Enter ? "hidden" : "shows the hand off its controller")}"
                 ),
             F($"the base margin, {ArmSwivel.ClearMargin:0.00} m"),
+            fails
+        );
+
+    /// <summary>vr.500: most an empty face hand's reach gap may peak at, metres. The base margin should never deflect
+    /// it into a ghost, but its peak read 0.031-0.050 m against <see cref="GhostFade.Enter"/>'s 0.05, so the limit
+    /// adds about half that 0.019 m spread: a peak just past Enter is tolerated (the ghost also needs the
+    /// gap to last), the 0.08-0.13 m deflection of the arm collider's margin in front is not (#199).</summary>
+    const float MaxFaceReachGap = GhostFade.Enter + 0.01f;
+
+    /// <summary>An empty hand at <c>face</c> shows no ghost: its peak <see cref="AvatarPoseDriver.ReachGap(bool,
+    /// out float)"/> over the judged frames stays within <see cref="MaxFaceReachGap"/> (#199).</summary>
+    static void JudgeFaceGhost(string id, string name, ArmRead s, List<string> fails) =>
+        ArmClause(
+            id,
+            name + ".no-ghost",
+            !s.NoReachGap && s.Count > 0 && s.Ghost <= MaxFaceReachGap,
+            s.NoReachGap || s.Count == 0
+                ? "no reach gap"
+                : F($"reach gap {s.Ghost:0.000} m (deflected {s.Deflect:0.000} m)"),
+            F($"{MaxFaceReachGap:0.00} m (the ghost's {GhostFade.Enter:0.00} m and 0.01 m)"),
             fails
         );
 

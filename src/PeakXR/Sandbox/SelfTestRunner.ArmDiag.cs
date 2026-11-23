@@ -20,9 +20,14 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>Most a hand's IK target may move in one physics tick while its controller stands still, metres:
-    /// <see cref="BehindBack"/>'s own bound is 1.1 m/s and the deflection's 1 m/s, 0.031 m together at the game's
+    /// <see cref="BehindBack"/>'s own bound is 1.1 m/s and the deflection's 1 m/s, 0.035 m together at the game's
     /// 60 Hz.</summary>
     const float MaxTargetStep = 0.05f;
+
+    /// <summary>vr.502: most the own-back grab's drawn fist may move in one rendered frame, metres. The grab read
+    /// 0.10-0.20 m over six runs once its target eased (the game snaps the ragdoll at an equip); the one-tick shift
+    /// drop it replaced read 0.32-0.35 m (#199).</summary>
+    const float MaxOwnBackFistStep = 0.25f;
 
     /// <summary>
     /// One <c>[selftest] item-hold</c> line: the held item against the fist (the controller's origin) as the hold
@@ -662,7 +667,8 @@ internal sealed partial class SelfTestRunner
     /// roll and elbow watch of vr.500, traced a frame and a tick, with a witness pair held at the frame the wrist
     /// rolled most. An item given to a hand resting behind the back ends that hand's behind-the-back shift: the IK
     /// target's largest step in one tick is judged against <see cref="MaxTargetStep"/>, with the same grab in front
-    /// of the chest as the control; the drawn fist's largest frame step and swing are logged beside that control's.
+    /// of the chest as the control. The own-back grab's drawn fist is judged on its largest frame step against
+    /// <see cref="MaxOwnBackFistStep"/>; that step and its swing are logged beside the control's.
     /// </summary>
     IEnumerator ArmTransitionsStep(Item prefab)
     {
@@ -804,8 +810,9 @@ internal sealed partial class SelfTestRunner
                 }
             }
 
-            // The grab: behind the back, then in front of the chest as the control. The own-back grab's drawn fist is
-            // judged against the control's: its largest frame step and its swing (path less net move), #199.
+            // The grab: behind the back, then in front of the chest as the control. The own-back grab's drawn fist's
+            // largest frame step is judged on its own; it and the swing (path less net move) are logged beside the
+            // control's, #199.
             float ownStep = 0f,
                 ownSwing = 0f,
                 ownNet = 0f,
@@ -881,11 +888,20 @@ internal sealed partial class SelfTestRunner
                     ownNet = net;
                     ownPath = fistPath;
                     ownSwing = fistPath - net;
+                    ArmClause(
+                        id,
+                        grabTag + ownTag + ".fist-step",
+                        fistStep <= MaxOwnBackFistStep,
+                        F($"{fistStep:0.000} m in the drawn fist's largest frame after the grab"),
+                        F($"{MaxOwnBackFistStep:0.00} m"),
+                        fails
+                    );
                 }
                 else
                 {
-                    // Logged, not judged: over six runs the control's own largest frame read 0.033-0.271 m and its
-                    // swing 0.038-0.810 m, so a limit set off it passed or failed on the control's noise. The grab
+                    // Logged, not judged against the control: over six runs the control's own largest frame read
+                    // 0.033-0.271 m and its swing 0.038-0.810 m, so a limit set off it passed or failed on the
+                    // control's noise (the own-back step has its absolute limit above, the swing none). The grab
                     // behind the back read 0.10-0.20 m and 0.50-0.72 m in all of them, before and after its target
                     // stopped stepping: the game snaps the ragdoll onto the animated pose at an equip
                     // (CharacterItems.cs:606-620), and the held hand ends nearer the shoulder than the arm folds (#199).
