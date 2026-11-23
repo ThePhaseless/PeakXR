@@ -69,10 +69,13 @@ public class HoldSweepTests
     }
 
     [Fact]
-    public void Judge_NoPoseTarget_Fails()
+    public void Judge_NoPoseTarget_IsJudgedByTheOtherClauses()
     {
+        // The game's own weld carries the item (BingBong): there is no controller pose to be off.
         var r = Clean();
         r.PoseError = float.NaN;
+        Assert.Equal(HoldClass.Ok, HoldSweep.Judge(r).Class);
+        r.HandOff = HoldSweep.MaxHandOff + 0.01f;
         Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
     }
 

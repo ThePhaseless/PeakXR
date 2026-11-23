@@ -122,8 +122,9 @@ public static class HoldSweep
             else
                 Add(game, $"the game's own hold puts the item {game0:0.000} m into the forearm");
         }
-        // NaN too: no pose target to hold the item to.
-        if (!(r.PoseError <= MaxPoseError))
+        // NaN: the game's own weld carries the item (BingBong), so there is no controller pose to be off and the
+        // other clauses judge the hold.
+        if (r.PoseError > MaxPoseError)
             Add(fails, $"item {r.PoseError:0.000} m off its controller pose > {MaxPoseError:0.00}");
         if (r.Axis > MaxAxisDegrees)
         {

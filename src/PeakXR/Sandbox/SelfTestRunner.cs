@@ -99,6 +99,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         SelfTestEndGamePatch.Hold = false;
         SelfTestCampfirePatch.Hold = false;
         SelfTestInputPatch.HoldPrimary = false;
+        SelfTestInputPatch.BlockUse = false;
         SelfTestInputPatch.DropOnce = false;
         Interact.Binoculars.BinocularsConfig.ForceHold = false;
         RestoreScriptedInput();
@@ -652,6 +653,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 UseItem(item)
             );
             SelfTestInputPatch.HoldPrimary = false;
+            SelfTestInputPatch.BlockUse = false;
             // SpoolUse scripts the hands; a failed or timed-out step leaves them scripted.
             if (VRRun)
             {
@@ -763,6 +765,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 }
                 yield return Run("mob." + entry.Name, 30f, Isolated(body));
                 SelfTestInputPatch.HoldPrimary = false;
+                SelfTestInputPatch.BlockUse = false;
             }
             else
                 yield return Run("mob." + entry.Name, 20f, Isolated(Mob(entry)));
@@ -1137,6 +1140,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         float pulseFrom = Time.unscaledTime;
         int pulseMark = Interact.PulseTrace.Mark;
         yield return Guard(body, Now + timeout, OnStepFailure);
+        // vr.504 blocks every use while it runs; a sweep that failed or ran out of time must not leave it on.
+        SelfTestInputPatch.BlockUse = false;
         // Before the verdict, so a step that timed out or threw still gets its whole-step verdicts and stops the
         // sampler; a skipped step writes none.
         if (stance)
@@ -1554,6 +1559,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Interact.PulseTrace.On = false;
         RestoreScriptedInput();
         SelfTestInputPatch.HoldPrimary = false;
+        SelfTestInputPatch.BlockUse = false;
         // Hold mode keeps the offline sandbox for live-input tests; SandboxActions drops it once online.
         if (!SelfTestFeature.Hold)
             SandboxActions.Forced = false;

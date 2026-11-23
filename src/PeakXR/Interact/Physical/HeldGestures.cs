@@ -133,8 +133,14 @@ internal static class HeldGestures
         );
 
     /// <summary>An item arrived in this hand (drawn from a slot, picked up at the body): it did not come here to be used,
-    /// so the hand has to move once first.</summary>
-    internal static void Arrive(bool left) => BodyUse.Arrive(RestPoint(left));
+    /// so the hand has to move once first. The face too: the game's props are big, and a Cursed Skull that arrived in
+    /// a hand resting 0.53 m from the eyes already stood in the commune spot and killed its holder (#221).</summary>
+    internal static void Arrive(bool left)
+    {
+        var rest = RestPoint(left);
+        BodyUse.Arrive(rest);
+        FaceUse.Arrive(rest);
+    }
 
     public static void Tick(VRRig rig, ItemGesturesConfig cfg, float dt)
     {
@@ -143,10 +149,10 @@ internal static class HeldGestures
         {
             Mouth.Reset();
             ResetBody();
+            ResetFace();
             // Back from a menu with the item still in hand. A new item's hand is not known yet: TrackHeldItem runs later
             // this frame and calls this again for the right hand.
             Arrive(ItemGestures.HoldLeft);
-            ResetFace();
             tooting = false;
         }
         if (hand == null || rig.Head == null || !VRInput.HeadTracked)
