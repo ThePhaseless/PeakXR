@@ -119,6 +119,10 @@ internal static class XRInputSampler
     internal static string ControllerName(bool left) =>
         (left ? LeftReader : RightReader).DeviceName;
 
+    /// <summary>The usage names the <paramref name="left"/> controller reported, empty with none.</summary>
+    internal static string[] ControllerUsages(bool left) =>
+        (left ? LeftReader : RightReader).Usages;
+
     private static void Sample()
     {
         if (Time.frameCount == lastFrame)
