@@ -207,12 +207,7 @@ internal sealed partial class SelfTestRunner
             if (item != null)
                 drawnOff = Mathf.Max(
                     drawnOff,
-                    Vector3.Distance(
-                        DrawnHandBone(c, left),
-                        item.transform.TransformPoint(
-                            info.HoldLocal(info.GripLocal, left, primaryGrip: true)
-                        )
-                    )
+                    Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left))
                 );
             ghost = Mathf.Max(ghost, ReachGhost.Alpha(left));
             released |= driver.HeldReleased;

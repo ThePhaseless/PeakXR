@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Common;
 using PeakXR.UI.World;
@@ -122,9 +123,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     public void Show(Camera sceneCamera = null)
     {
         // Face the panel the way the player is looking now, so nobody has to turn around.
-        var yaw = VRInput.HeadTracked
-            ? (VRInput.HeadRotation * Vector3.forward).HeadingDegrees()
-            : 0f;
+        var yaw = VRInput.HeadTracked ? BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N()) : 0f;
         facing = Quaternion.Euler(0f, yaw, 0f);
         var head = VRInput.HeadTracked ? VRInput.HeadPosition : Vector3.zero;
         anchor = new Vector3(head.x, 0f, head.z);
@@ -456,7 +455,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             && UniversalRenderPipeline.asset.rendererDataList.Length > 1
         )
             data.SetRenderer(1);
-        FadeSphere.Attach(camGo.transform);
+        FadeSphere.Attach(camGo.transform, cam);
 
         BuildFloor();
         BuildWalls();

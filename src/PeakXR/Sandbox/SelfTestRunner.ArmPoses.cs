@@ -41,6 +41,19 @@ internal sealed partial class SelfTestRunner
     /// float noise only, since both come from the same tick.</summary>
     const float MaxMapExcess = 0.002f;
 
+    /// <summary>Most the turn of a held item's front to the eyes (<see cref="ItemFront.Turn"/>) may move the item's
+    /// colliders away from the fist, metres: the hold turns about the fist (AvatarPoseDriver.ItemInController), which
+    /// moves them none.</summary>
+    const float MaxTurnGap = 0.02f;
+
+    /// <summary>The launch flag that lets the arms through Mid and Hip for vr.500 (<see cref="SetArmBodyIgnore"/>):
+    /// the #199 confirmation run.</summary>
+    const string ArmsIgnoreBodyFlag = "-peakxr-arms-ignore-body";
+
+    /// <summary>Most the own-back upper arm and forearm may turn off their animated rotation, degrees: past it the
+    /// ragdoll arm does not follow its pose (#199).</summary>
+    const float MaxRagdollOff = 3f;
+
     /// <summary>Rendered frames a pose is judged over; each clause takes its worst.</summary>
     const int ArmPoseFrames = 8;
 
@@ -95,9 +108,11 @@ internal sealed partial class SelfTestRunner
         /// <summary>The least wrist bend any swivel could give (<see cref="ArmPoseJudge.LeastWristSwing"/>).</summary>
         public float WristFloor;
 
-        /// <summary>Held: the fist point off the item's solid colliders, whether it had any, whether the item has a
-        /// front, the drawn hand's controller against the item's (degrees) and the item's centre off the fist.</summary>
+        /// <summary>Held: the fist point off the item's solid colliders, whether it had any, how far it may be
+        /// (<see cref="ArmPoseJudge.ItemGapLimit"/>, 0 until read), whether the item has a front, the drawn hand's
+        /// controller against the item's (degrees) and the item's centre off the fist.</summary>
         public float ItemGap;
+        public float ItemGapLimit;
         public bool NoItemSolid;
         public bool HasFront;
         public float ItemAngle;
@@ -115,6 +130,15 @@ internal sealed partial class SelfTestRunner
         public Quaternion GeomInverse;
         public Vector3 GeomOrigin;
         public float Deflect;
+
+        /// <summary>The worst <see cref="AvatarPoseDriver.ReachGap(bool, out float)"/> over the frames, what the ghost
+        /// fades on, and whether a frame had none.</summary>
+        public float Ghost;
+        public bool NoReachGap;
+
+        /// <summary>The most the driver cleared the body by over the frames
+        /// (<see cref="AvatarPoseDriver.ArmMarginOf"/>).</summary>
+        public float Margin;
         public float Stretch;
         public float Drawn;
         public float Pop;
@@ -225,8 +249,13 @@ internal sealed partial class SelfTestRunner
         shoulderRest[0] = shoulderRest[1] = -1f;
         var worstFingers = new FingerWorst();
         int judged = 0;
+        // The confirmation run (#199): the arms let through Mid and Hip, to tell whether the body holds them off.
+        bool ignoreBody =
+            System.Array.IndexOf(System.Environment.GetCommandLineArgs(), ArmsIgnoreBodyFlag) >= 0;
         try
         {
+            if (ignoreBody)
+                SetArmBodyIgnore(c, true);
             foreach (var pose in ArmPoseCatalog.All)
             {
                 if (prefab != null && !pose.Held)
@@ -295,6 +324,17 @@ internal sealed partial class SelfTestRunner
                         LogArmGeom(id, label + ".L", l);
                     if (moveRight)
                         LogArmGeom(id, label + ".R", r);
+                    var contactL = moveLeft
+                        ? LogArmChain(id, label + ".L", c, driver, true)
+                        : default;
+                    var contactR = moveRight
+                        ? LogArmChain(id, label + ".R", c, driver, false)
+                        : default;
+                    // Turning a front item to the eyes must not carry it off the fist (#199): judged with the pose below.
+                    float turnGap =
+                        prefab != null
+                            ? LogItemHold(id, label, c, driver, heldLeft, item, info)
+                            : 0f;
                     bool tracked = driver.ArmWeight >= 1f && !driver.ArmsSuspended;
                     bool still =
                         c.data.isGrounded
@@ -336,6 +376,31 @@ internal sealed partial class SelfTestRunner
                                 fails,
                                 notes
                             );
+                        if (prefab == null && pose.Name == "own-back")
+                        {
+                            JudgeArmContact(id, label + ".L", contactL, fails);
+                            JudgeArmContact(id, label + ".R", contactR, fails);
+                        }
+                        // Overhead and behind-head deflect past the head and ghost at the base margin already
+                        // (#199), so they are left out.
+                        if (
+                            prefab == null
+                            && pose.Name is "face" or "cross-chest" or "front" or "hips"
+                        )
+                        {
+                            if (moveLeft)
+                                JudgeFrontMargin(id, label + ".L", l, fails);
+                            if (moveRight)
+                                JudgeFrontMargin(id, label + ".R", r, fails);
+                            // Cross-chest stays logged only: whether its ghost may show is a feel call (#199).
+                            if (pose.Name == "face")
+                            {
+                                if (moveLeft)
+                                    JudgeFaceGhost(id, label + ".L", l, fails);
+                                if (moveRight)
+                                    JudgeFaceGhost(id, label + ".R", r, fails);
+                            }
+                        }
                         if (moveLeft && moveRight)
                             JudgeMirror(id, label, l, r, fails);
                         else if (prefab == null && pass == 1)
@@ -350,7 +415,24 @@ internal sealed partial class SelfTestRunner
                             ref worstFingers
                         );
                         if (prefab != null)
+                        {
                             JudgeHeldCurl(id, label, driver, heldLeft, fails);
+                            if (float.IsNaN(turnGap))
+                                Plugin.Log.LogInfo(
+                                    $"[selftest] judge {id} {label}.item-turn SKIP the hold could not be read (a left hold, or no rig)"
+                                );
+                            else
+                                ArmClause(
+                                    id,
+                                    label + ".item-turn",
+                                    turnGap <= MaxTurnGap,
+                                    F(
+                                        $"{turnGap:+0.000;-0.000} m farther from the fist than the hold before the front's turn"
+                                    ),
+                                    F($"{MaxTurnGap:0.00} m"),
+                                    fails
+                                );
+                        }
                         judged++;
                     }
                     armFlip[0] = armFlip[1] = 0f;
@@ -393,6 +475,8 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
+            if (ignoreBody)
+                SetArmBodyIgnore(c, false);
             Emotes.EmotesFeature.Gestures.Value = gestures;
             if (leanLimit != null)
                 leanLimit.Value = savedLeanLimit;
@@ -623,6 +707,7 @@ internal sealed partial class SelfTestRunner
                 left,
                 armShapeBuf,
                 armShapeCount,
+                driver.ArmMarginOf(left),
                 default,
                 out float sideGap
             )
@@ -687,18 +772,22 @@ internal sealed partial class SelfTestRunner
         bool clamped = false;
         if (held != null)
         {
-            gap = Vector3.Distance(
-                DrawnHandBone(c, left),
-                held.transform.TransformPoint(
-                    info.HoldLocal(info.GripLocal, left, primaryGrip: true)
-                )
-            );
+            gap = Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, held, info, left));
             offLine = 0f;
             reached = gap <= DrawnGripTolerance;
             float itemGap = ItemSolidGap(held, fist, out int solid);
             s.NoItemSolid |= solid == 0;
             if (solid > 0)
+            {
                 s.ItemGap = Mathf.Max(s.ItemGap, itemGap);
+                // The game's own hold, its hand on Hand_R, off the same colliders: the fist may sit that far.
+                float gameGap = ItemSolidGap(
+                    held,
+                    held.transform.TransformPoint(info.HoldPivot(left)),
+                    out _
+                );
+                s.ItemGapLimit = Mathf.Max(s.ItemGapLimit, ArmPoseJudge.ItemGapLimit(gameGap));
+            }
             s.HasFront = info.HasFront;
             if (driver.HeldItemInController(left, out _, out var itemInController))
                 s.ItemAngle = Mathf.Max(
@@ -845,6 +934,11 @@ internal sealed partial class SelfTestRunner
         s.GeomInverse = Quaternion.Inverse(frame.rotation);
         s.GeomOrigin = between;
         s.Deflect = driver.Deflection(left);
+        s.Margin = Mathf.Max(s.Margin, driver.ArmMarginOf(left));
+        if (driver.ReachGap(left, out float ghost))
+            s.Ghost = Mathf.Max(s.Ghost, ghost);
+        else
+            s.NoReachGap = true;
 
         // The ragdoll under the drawing: bones torn longer than their rest length, a shoulder off its torso.
         var rest = RestLengths(c, upper, fore, hand);
@@ -1031,20 +1125,20 @@ internal sealed partial class SelfTestRunner
             F($"{ArmPoseJudge.MaxDepth:0.00} m"),
             fails
         );
-        // The item in the fist, not the bone DrawnHands aims at the grip: a front item turned about the wrist bone
-        // swings off the palm (ItemFront.Turn), which the hand clause cannot see. A front item fails this until it
-        // turns about the fist (a #199 follow-up): the red is the signal.
+        // The item in the fist, not the bone DrawnHands aims at the grip: an item that swung off the palm (a front
+        // turned about the wrist bone did, #199) leaves the hand clause green. Judged against the game's own hold, so
+        // an item whose Hand_R sits off its body (the Compass, 0.139 m) is not held to a tighter fist than the game's.
         if (held)
             ArmClause(
                 id,
                 name + ".item-gap",
-                !s.NoItemSolid && s.ItemGap <= ArmPoseJudge.MaxItemGap,
+                !s.NoItemSolid && s.ItemGap <= s.ItemGapLimit,
                 s.NoItemSolid
                     ? "no enabled solid collider on the held item"
                     : F(
-                        $"{s.ItemGap:0.000} m fist to the item's colliders (drawn bone {s.Gap:0.000} m off Hand_R, front {s.HasFront}, hand and item {s.ItemAngle:0} deg apart in their controller, item centre {s.ItemCentre:0.000} m off the fist)"
+                        $"{s.ItemGap:0.000} m fist to the item's colliders (drawn bone {s.Gap:0.000} m off its grip (HeldGripBone), front {s.HasFront}, hand and item {s.ItemAngle:0} deg apart in their controller, item centre {s.ItemCentre:0.000} m off the fist)"
                     ),
-                F($"{ArmPoseJudge.MaxItemGap:0.00} m"),
+                F($"{s.ItemGapLimit:0.000} m, the game's own hold"),
                 fails
             );
         // Leaning forward with the hands at the sides: 0.3 m behind the head and out of view, yet not behind the
@@ -1107,6 +1201,77 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>The own-back arm against the body (#199): the forearm's colliders off Mid and Hip with no overlap, and
+    /// both bones on their animated rotation. The contact distance and the design clearance are printed, not judged:
+    /// a resting arm that only touches shows in the log, and <c>ragdoll-follow</c> proves the arm follows.</summary>
+    void JudgeArmContact(string id, string name, ArmContact a, List<string> fails)
+    {
+        ArmClause(
+            id,
+            name + ".forearm-gap",
+            a.Colliders > 0 && !a.Overlap && a.ForearmGap > 0f,
+            a.Colliders == 0
+                ? "no collider pair between the forearm and Mid or Hip, or the arm was not read"
+                : F(
+                    $"{a.ForearmGap:0.000} m off Mid/Hip, overlap {a.Overlap} ({a.OverlapDepth:0.000} m), contact distance {a.ContactDistance:0.000} m, design clearance {armShapes.ArmMargin - armShapes.ArmRadius:0.000} m"
+                ),
+            "no overlap, gap > 0 m",
+            fails
+        );
+        ArmClause(
+            id,
+            name + ".ragdoll-follow",
+            a.Animated && a.UpperOff <= MaxRagdollOff && a.ForeOff <= MaxRagdollOff,
+            a.Animated
+                ? F(
+                    $"upper arm {a.UpperOff:0.0} deg, forearm {a.ForeOff:0.0} deg off their animated rotation"
+                )
+                : "no animated rotation read (arm unread, or Bodypart.targetForward/targetUp missing)",
+            F($"{MaxRagdollOff:0} deg"),
+            fails
+        );
+    }
+
+    /// <summary>An empty hand at a chest or face pose gets no ghost from the arm's own thickness: the driver clears
+    /// the body there by <see cref="ArmSwivel.ClearMargin"/> alone (<see cref="BodyClearance.MarginBehind"/>), as
+    /// before the arm collider's margin moved cross-chest and face hands 0.05 m further out (#199). The value gives
+    /// the reach gap the ghost fades on, judged for face alone (<see cref="JudgeFaceGhost"/>): a hand the base margin
+    /// itself moves <see cref="GhostFade.Enter"/> off its controller shows its ghost by design, and cross-chest read
+    /// 0.04-0.08 m run to run before that margin.</summary>
+    static void JudgeFrontMargin(string id, string name, ArmRead s, List<string> fails) =>
+        ArmClause(
+            id,
+            name + ".front-margin",
+            !s.NoReachGap && s.Count > 0 && s.Margin <= ArmSwivel.ClearMargin + 1e-4f,
+            s.NoReachGap || s.Count == 0
+                ? "no reach gap"
+                : F(
+                    $"arm margin {s.Margin:0.000} m; reach gap {s.Ghost:0.000} m (deflected {s.Deflect:0.000} m), the ghost {(s.Ghost < GhostFade.Enter ? "hidden" : "shows the hand off its controller")}"
+                ),
+            F($"the base margin, {ArmSwivel.ClearMargin:0.00} m"),
+            fails
+        );
+
+    /// <summary>vr.500: most an empty face hand's reach gap may peak at, metres. The base margin should never deflect
+    /// it into a ghost, but its peak read 0.031-0.050 m against <see cref="GhostFade.Enter"/>'s 0.05, so the limit
+    /// adds about half that 0.019 m spread: a peak just past Enter is tolerated (the ghost also needs the
+    /// gap to last), the 0.08-0.13 m deflection of the arm collider's margin in front is not (#199).</summary>
+    const float MaxFaceReachGap = GhostFade.Enter + 0.01f;
+
+    /// <summary>An empty hand at <c>face</c> shows no ghost: its peak <see cref="AvatarPoseDriver.ReachGap(bool,
+    /// out float)"/> over the judged frames stays within <see cref="MaxFaceReachGap"/> (#199).</summary>
+    static void JudgeFaceGhost(string id, string name, ArmRead s, List<string> fails) =>
+        ArmClause(
+            id,
+            name + ".no-ghost",
+            !s.NoReachGap && s.Count > 0 && s.Ghost <= MaxFaceReachGap,
+            s.NoReachGap || s.Count == 0
+                ? "no reach gap"
+                : F($"reach gap {s.Ghost:0.000} m (deflected {s.Deflect:0.000} m)"),
+            F($"{MaxFaceReachGap:0.00} m (the ghost's {GhostFade.Enter:0.00} m and 0.01 m)"),
+            fails
+        );
+
     /// <summary>Least distance (m) from <paramref name="p"/> to the item's enabled solid colliders (0 inside one), and
     /// how many there were: none reads as a failure, not as a gap of 0. A held item keeps its colliders enabled and
     /// solid (Item.cs:780, <c>SetColliders(enabled: true, isTrigger: false, excludeLayer: true)</c>).</summary>
@@ -1164,7 +1329,7 @@ internal sealed partial class SelfTestRunner
         }
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] arm-geom {id} {name} shoulder {s.GeomShoulder:F3} elbow {s.GeomElbow:F3} hand {s.GeomHand:F3} (body frame, m) reach {(s.GeomHand - s.GeomShoulder).magnitude:0.000} m fold {180f - Vector3.Angle(s.GeomShoulder - s.GeomElbow, s.GeomHand - s.GeomElbow):0} deg stateless-dir {s.GeomStateless:F2} driver-dir {s.GeomSwivel:F2} angle {s.SwivelAngle:0} deg sideGap {s.SideGap:0.00} deflect {s.Deflect:0.000} m back {s.Back:0.000} m weight {s.BackWeight:0.00} wrist-line {s.LineOff:0} deg off the fingers torso-radii {(radii.Length > 0 ? radii.ToString() : "none")} head-radius {head:0.000} shape-ends {(ends.Length > 0 ? ends.ToString() : "none")} parts hip={armShapes.Count(BodypartType.Hip)} mid={armShapes.Count(BodypartType.Mid)} torso={armShapes.Count(BodypartType.Torso)} head={armShapes.Count(BodypartType.Head)}"
+                $"[selftest] arm-geom {id} {name} shoulder {s.GeomShoulder:F3} elbow {s.GeomElbow:F3} hand {s.GeomHand:F3} (body frame, m) reach {(s.GeomHand - s.GeomShoulder).magnitude:0.000} m fold {180f - Vector3.Angle(s.GeomShoulder - s.GeomElbow, s.GeomHand - s.GeomElbow):0} deg stateless-dir {s.GeomStateless:F2} driver-dir {s.GeomSwivel:F2} angle {s.SwivelAngle:0} deg sideGap {s.SideGap:0.00} deflect {s.Deflect:0.000} m back {s.Back:0.000} m weight {s.BackWeight:0.00} wrist-line {s.LineOff:0} deg off the fingers torso-radii {(radii.Length > 0 ? radii.ToString() : "none")} head-radius {head:0.000} shape-ends {(ends.Length > 0 ? ends.ToString() : "none")} parts hip={armShapes.Count(BodypartType.Hip)} mid={armShapes.Count(BodypartType.Mid)} torso={armShapes.Count(BodypartType.Torso)} head={armShapes.Count(BodypartType.Head)} arm-radius {armShapes.ArmRadius:0.000} arm-offset {armShapes.ArmOffset:0.000} body-offset {armShapes.BodyOffset:0.000} arm-margin-raw {armShapes.ArmRadius + armShapes.ArmOffset + armShapes.BodyOffset:0.000} arm-margin {armShapes.ArmMargin:0.000} arm-margin-here {s.Margin:0.000}"
             )
         );
     }

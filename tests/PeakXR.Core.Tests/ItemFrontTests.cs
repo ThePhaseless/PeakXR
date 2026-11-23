@@ -83,6 +83,7 @@ public class ItemFrontTests
             pos,
             rot,
             Pivot,
+            Pivot,
             Centre,
             0.75f,
             Face,
@@ -96,11 +97,54 @@ public class ItemFrontTests
 
     [Theory]
     [MemberData(nameof(Rotations))]
+    public void Turn_AboutTheFist_KeepsTheFistAndAimsFromTheDrawnMiddle(float x, float y, float z)
+    {
+        // The Compass from run 3's item-hold readout: the controller origin (the fist) and Hand_R in the item frame.
+        var fist = new Vector3(0.23f, -0.01f, -0.07f);
+        var handR = new Vector3(0.225f, -0.057f, -0.120f);
+        var centre = new Vector3(0f, 0.23f, 0.015f);
+        var front = Vector3.Normalize(new Vector3(0.01f, 0.33f, -0.95f));
+        var eye = ItemFront.EyePoint(false);
+        var rot = UnityQuat.Euler(x, y, z);
+        var pos = -UnityQuat.Rotate(rot, fist);
+        ItemFront.Turn(
+            pos,
+            rot,
+            fist,
+            handR,
+            centre,
+            0.75f,
+            front,
+            eye,
+            180f,
+            out var p2,
+            out var r2
+        );
+        TestUtil.Near(Vector3.Zero, At(p2, r2, fist), 1e-4f);
+        var mid = At(p2, r2, handR + 0.75f * (centre - handR));
+        float facing = Vector3.Dot(UnityQuat.Rotate(r2, front), Vector3.Normalize(eye - mid));
+        Assert.True(facing >= 0.999f, $"facing {facing}");
+    }
+
+    [Theory]
+    [MemberData(nameof(Rotations))]
     public void Turn_WithoutTilt_OnlySpins_LeavingTheMiddleWhereItWas(float x, float y, float z)
     {
         var rot = UnityQuat.Euler(x, y, z);
         var eye = ItemFront.EyePoint(true);
-        ItemFront.Turn(Vector3.Zero, rot, Pivot, Centre, 1f, Face, eye, 0f, out var p2, out var r2);
+        ItemFront.Turn(
+            Vector3.Zero,
+            rot,
+            Pivot,
+            Pivot,
+            Centre,
+            1f,
+            Face,
+            eye,
+            0f,
+            out var p2,
+            out var r2
+        );
         TestUtil.Near(At(Vector3.Zero, rot, Centre), At(p2, r2, Centre), 1e-4f);
         Assert.True(Facing(p2, r2, eye) >= Facing(Vector3.Zero, rot, eye) - 1e-4f);
     }
@@ -115,6 +159,7 @@ public class ItemFrontTests
             Vector3.Zero,
             rot,
             Pivot,
+            Pivot,
             Centre,
             1f,
             Face,
@@ -124,7 +169,19 @@ public class ItemFrontTests
             out var r2
         );
         Assert.True(ArmTurnDeg(rot, r2) <= 30.01f, $"{ArmTurnDeg(rot, r2)} degrees");
-        ItemFront.Turn(Vector3.Zero, rot, Pivot, Centre, 1f, Face, eye, 0f, out var p0, out var r0);
+        ItemFront.Turn(
+            Vector3.Zero,
+            rot,
+            Pivot,
+            Pivot,
+            Centre,
+            1f,
+            Face,
+            eye,
+            0f,
+            out var p0,
+            out var r0
+        );
         Assert.True(Facing(p2, r2, eye) >= Facing(p0, r0, eye) - 1e-3f);
     }
 
@@ -135,10 +192,23 @@ public class ItemFrontTests
         var eye = ItemFront.EyePoint(false);
         var arm = Vector3.Normalize(Centre - Pivot);
         var rot = GripMath.FromTo(arm, Vector3.Normalize(new Vector3(0f, -1f, 0.6f)));
-        ItemFront.Turn(Vector3.Zero, rot, Pivot, Centre, 1f, arm, eye, 0f, out var ps, out var rs);
         ItemFront.Turn(
             Vector3.Zero,
             rot,
+            Pivot,
+            Pivot,
+            Centre,
+            1f,
+            arm,
+            eye,
+            0f,
+            out var ps,
+            out var rs
+        );
+        ItemFront.Turn(
+            Vector3.Zero,
+            rot,
+            Pivot,
             Pivot,
             Centre,
             1f,
@@ -173,6 +243,7 @@ public class ItemFrontTests
             Vector3.Zero,
             rot,
             Vector3.Zero,
+            Vector3.Zero,
             centre,
             1f,
             Face,
@@ -193,6 +264,7 @@ public class ItemFrontTests
         ItemFront.Turn(
             Vector3.Zero,
             rot,
+            Pivot,
             Pivot,
             Pivot,
             1f,
@@ -221,6 +293,7 @@ public class ItemFrontTests
             Vector3.One,
             rot,
             Pivot,
+            Pivot,
             Centre,
             0.75f,
             Face,
@@ -232,6 +305,7 @@ public class ItemFrontTests
         ItemFront.Turn(
             Vector3.One,
             rot,
+            Pivot,
             Pivot,
             Centre,
             0.75f,

@@ -1531,10 +1531,14 @@ internal sealed class RigDriver : MonoBehaviour
     private Vector3 shareDebt;
 
     /// <summary>The stick walk's level travel velocity (m/s, world) averaged over <see cref="ShareHeadingSeconds"/>: the
-    /// heading the stick share absorbs along (<see cref="RoomAnchorMath.StickShareAlong"/>), so stride sway across the
-    /// walk is never taken. Zero while the share is closed.</summary>
+    /// heading the stick share absorbs along (<see cref="RoomAnchorMath.StickShareAlong"/>, held to the walk's travel
+    /// past its furthest point toward the debt (<see cref="StickShareNet"/>)), so stride sway across the walk is never
+    /// taken. Zero while the share is closed.</summary>
     private System.Numerics.Vector2 shareHeading;
     private const float ShareHeadingSeconds = 0.3f;
+
+    /// <summary>The stick share's cap at the walk's furthest point toward the debt (#196).</summary>
+    private readonly StickShareNet shareNet = new();
 
     /// <summary>This frame's rigid shifts (<see cref="RigidShift"/>), which the absorb leaves out of the travel.</summary>
     private Vector3 shiftedThisFrame;
@@ -1664,6 +1668,7 @@ internal sealed class RigDriver : MonoBehaviour
         lastAbsorbAnchor = anchor;
         haveAbsorbAnchor = true;
         shareDebt = Vector3.zero;
+        shareNet.Reset();
         shiftedThisFrame = Vector3.zero;
     }
 
@@ -1740,7 +1745,8 @@ internal sealed class RigDriver : MonoBehaviour
     /// (<see cref="RoomAnchorMath.Absorb"/>), so the origin placed right after carries no frame of it (0.02-0.04 m
     /// as a coast outlived the walk's settle). An impulse keeps it all in the view; under a steady force only the own
     /// share along the push is taken. While the stick walks the body on its feet instead, the stick share
-    /// (<see cref="RoomAnchorMath.StickShareAlong"/>) takes the part of the travel less w·dt that carries the
+    /// (<see cref="RoomAnchorMath.StickShareAlong"/>, held to the walk's travel past its furthest point toward the debt
+    /// (<see cref="StickShareNet"/>)) takes the part of the travel less w·dt that carries the
     /// body along the walk's own heading (<see cref="shareHeading"/>) into <see cref="StanceDebt"/>, so the walk itself
     /// closes the offset with no glide and sway across the walk stays in the view; never through a shove, an
     /// impulse (<see cref="Locomotion.LocomotionInput.PivotHeldOff"/>), a slide or steep or moving ground
@@ -1758,6 +1764,7 @@ internal sealed class RigDriver : MonoBehaviour
         if (!had || !headTracked)
         {
             shareHeading = System.Numerics.Vector2.Zero;
+            shareNet.Reset();
             return;
         }
         var level = new System.Numerics.Vector2(travel.x, travel.z);
@@ -1766,7 +1773,10 @@ internal sealed class RigDriver : MonoBehaviour
         bool stick = why == null;
         float alpha = 0f;
         if (!stick)
+        {
             shareHeading = System.Numerics.Vector2.Zero;
+            shareNet.Reset();
+        }
         else
         {
             float dt = Time.deltaTime;
@@ -1777,7 +1787,8 @@ internal sealed class RigDriver : MonoBehaviour
                     t / dt,
                     ExpSmooth.Factor(1f / ShareHeadingSeconds, dt)
                 );
-            own = RoomAnchorMath.StickShareAlong(
+            // shortcut: the cap lives as long as the share heading, so a gate that flickers (ground near the slope limit) restarts it; track the walk edge instead if the vr.309 family shows the share past net travel again.
+            own = shareNet.Take(
                 new System.Numerics.Vector2(shareDebt.x, shareDebt.z),
                 t,
                 shareHeading

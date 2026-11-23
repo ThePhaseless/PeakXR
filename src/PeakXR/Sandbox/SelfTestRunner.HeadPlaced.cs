@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Rig;
 using PeakXR.UI.Common;
@@ -264,11 +265,7 @@ internal sealed partial class SelfTestRunner
         var was = cfg.StaminaView.Value;
         cfg.StaminaView.Value = StaminaView.TopOfView;
         var home = VRInput.HeadPosition;
-        var level = Quaternion.Euler(
-            0f,
-            (VRInput.HeadRotation * Vector3.forward).HeadingDegrees(),
-            0f
-        );
+        var level = Quaternion.Euler(0f, BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N()), 0f);
         var notes = new List<string>();
         string fault = null;
         try

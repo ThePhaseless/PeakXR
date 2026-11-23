@@ -120,7 +120,8 @@ internal static class HeldGestures
         HandStill.OnBody(
             VRInput.Hand(left).Position.N(),
             VRInput.HeadPosition.N(),
-            VRInput.HeadRotation.N()
+            VRInput.HeadRotation.N(),
+            HeadNeck.Offset
         );
 
     /// <summary>An item arrived in this hand (drawn from a slot, picked up at the body): it did not come here to be used,

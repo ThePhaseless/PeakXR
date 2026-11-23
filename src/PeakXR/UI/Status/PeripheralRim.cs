@@ -1,4 +1,5 @@
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.UI.Common;
 using UnityEngine;
 
@@ -9,6 +10,8 @@ namespace PeakXR.UI.Status;
 /// that is transparent within 35 degrees of the view centre, drawn over the world and UI but under the fade.
 /// One tint at a time; the vertex alpha shapes it, the material colour sets hue and strength. Parented to the rig
 /// head, which is never deactivated (the game's camera is switched off by cutscenes and dies with its scene).
+/// Drawn by the eye camera (<c>rig.HeadCamera</c>) only (<see cref="EyeOnly"/>, #174): mirrors, the airport
+/// photobooth, the self-test witness and probe never show it.
 /// </summary>
 internal sealed class PeripheralRim
 {
@@ -29,10 +32,14 @@ internal sealed class PeripheralRim
         meshRenderer = go.GetComponent<MeshRenderer>();
         meshRenderer.sortingOrder = DrawOrder.Rim;
         meshRenderer.enabled = false;
+        EyeOnly.Add(go);
         go.transform.localScale = Vector3.one * Mathf.Max(0.5f, nearClip * 8f);
     }
 
     public bool Alive => go != null;
+
+    /// <summary>The rim's renderer, for self-test vr.247.</summary>
+    internal Renderer Renderer => meshRenderer;
 
     public void Show(Color color)
     {

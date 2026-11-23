@@ -1,6 +1,6 @@
 namespace PeakXR.Core.Tests;
 
-public class BodyClearanceTests
+public class BodyClearanceTests(ITestOutputHelper output)
 {
     const float Margin = 0.02f;
 
@@ -501,4 +501,174 @@ public class BodyClearanceTests
         var on = BodyClearance.Unfold(shoulder, shoulder, 0.375f, 0.215f, Vector3.UnitX);
         Assert.Equal(shoulder + Vector3.UnitX * min, on);
     }
+
+    const float Upper = 0.375f;
+    const float Fore = 0.215f;
+
+    /// <summary>A target the follow already keeps where the elbow folds is the plain <see cref="BodyClearance.Follow"/>;
+    /// so is any target at weight 0.</summary>
+    [Fact]
+    public void FollowUnfolded_OutsideTheFoldOrAtWeightZero_IsFollow()
+    {
+        var shoulder = new Vector3(0.26f, -0.45f, -0.37f);
+        float step = BodyClearance.MaxDeflectRate / 50f;
+        var applied = new Vector3(0.01f, 0f, 0f);
+        var wanted = new Vector3(0.05f, 0.02f, 0f);
+        var far = shoulder + new Vector3(0f, -0.4f, 0.1f);
+        Assert.Equal(
+            BodyClearance.Follow(applied, wanted, step),
+            BodyClearance.FollowUnfolded(
+                applied,
+                wanted,
+                step,
+                shoulder,
+                far,
+                Upper,
+                Fore,
+                Vector3.UnitX,
+                1f
+            )
+        );
+        var near = shoulder + new Vector3(0f, -0.05f, 0.02f);
+        Assert.Equal(
+            BodyClearance.Follow(applied, wanted, step),
+            BodyClearance.FollowUnfolded(
+                applied,
+                wanted,
+                step,
+                shoulder,
+                near,
+                Upper,
+                Fore,
+                Vector3.UnitX,
+                0f
+            )
+        );
+    }
+
+    /// <summary>A target the follow would leave nearer the shoulder than the elbow folds lands on that sphere.</summary>
+    [Fact]
+    public void FollowUnfolded_InsideTheFold_LandsOnMinReach()
+    {
+        var shoulder = new Vector3(0.26f, -0.45f, -0.37f);
+        float min = BodyClearance.MinReach(Upper, Fore);
+        var target = shoulder + new Vector3(0.03f, -0.06f, -0.02f);
+        var result = BodyClearance.FollowUnfolded(
+            Vector3.Zero,
+            BodyClearance.Unfold(shoulder, target, Upper, Fore, Vector3.UnitX) - target,
+            BodyClearance.MaxDeflectRate / 50f,
+            shoulder,
+            target,
+            Upper,
+            Fore,
+            Vector3.UnitX,
+            1f
+        );
+        Assert.Equal(min, Vector3.Distance(shoulder, target + result), 1e-4f);
+    }
+
+    /// <summary>A raw target driven along a line through the shoulder (dead on, and 2 and 5 cm off it) at 0.5-2 m/s,
+    /// with the result fed back each 50 Hz tick as the driver does: it never comes nearer than the elbow folds, never
+    /// moves more than a follow step past the raw target's own move, and once the raw target stops it reaches the
+    /// unfolded target within the time a half turn round the fold sphere takes. A radial floor fed back stuck on the
+    /// far side for good (#199).</summary>
+    [Fact]
+    public void FollowUnfolded_LineThroughTheShoulder_SlidesRoundAndConverges()
+    {
+        const float dt = 1f / 50f;
+        var shoulder = new Vector3(0.26f, -0.45f, -0.37f);
+        var along = Vector3.UnitZ;
+        var off = Vector3.UnitY;
+        var outSide = Vector3.UnitX;
+        float min = BodyClearance.MinReach(Upper, Fore);
+        float step = BodyClearance.MaxDeflectRate * dt;
+        float limit = MathF.PI * min / BodyClearance.MaxDeflectRate + 0.2f;
+        float worst = 0f;
+        foreach (float offset in new[] { 0f, 0.02f, 0.05f })
+        foreach (float speed in new[] { 0.5f, 1.1f, 2f })
+        foreach (float stop in new[] { 0.45f, 0.1f })
+        {
+            string at = $"offset {offset} speed {speed} stop {stop}";
+            var applied = Vector3.Zero;
+            float x = -0.45f;
+            var raw = shoulder + along * x + off * offset;
+            var was = raw;
+            Vector3 Tick()
+            {
+                var wanted = BodyClearance.Unfold(shoulder, raw, Upper, Fore, outSide) - raw;
+                var next = BodyClearance.FollowUnfolded(
+                    applied,
+                    wanted,
+                    step,
+                    shoulder,
+                    raw,
+                    Upper,
+                    Fore,
+                    outSide,
+                    1f
+                );
+                Assert.True(
+                    Vector3.Distance(shoulder, raw + next) >= min - 1e-4f,
+                    $"{at}: {Vector3.Distance(shoulder, raw + next)} from the shoulder"
+                );
+                float excess =
+                    Vector3.Distance(was + applied, raw + next) - Vector3.Distance(was, raw);
+                Assert.True(excess <= step + 1e-3f, $"{at}: stepped {excess} past the raw move");
+                applied = next;
+                was = raw;
+                return wanted;
+            }
+            while (x < stop)
+            {
+                x = MathF.Min(stop, x + speed * dt);
+                raw = shoulder + along * x + off * offset;
+                Tick();
+            }
+            float t = dt;
+            while (Vector3.Distance(applied, Tick()) > 1e-3f)
+            {
+                t += dt;
+                Assert.True(t <= limit, $"{at}: not settled after {t} s");
+            }
+            worst = MathF.Max(worst, t);
+            output.WriteLine($"{at}: settled {t:F2} s after the stop");
+        }
+        output.WriteLine($"slowest {worst:F2} s against {limit:F2}");
+    }
+
+    [Theory]
+    [InlineData(0f, 0.01f, 0.01f, ArmSwivel.ClearMargin)] // no arm capsule: the fallback
+    [InlineData(0.045f, 0.01f, 0.01f, 0.065f)]
+    [InlineData(0.1f, 0.01f, 0.01f, BodyClearance.MaxArmMargin)] // the scout's own arm: capped
+    public void ArmMargin_IsTheArmRadiusPlusBothContactOffsets_Capped(
+        float radius,
+        float armOffset,
+        float bodyOffset,
+        float expected
+    ) => TestUtil.Near(expected, BodyClearance.ArmMargin(radius, armOffset, bodyOffset));
+
+    [Theory]
+    [InlineData(0.1f, 0f, ArmSwivel.ClearMargin)] // in front: the bone's centre line, as before #199
+    [InlineData(0.1f, 1f, 0.1f)] // behind the back: the arm collider's thickness
+    [InlineData(0.1f, 0.5f, 0.07f)]
+    [InlineData(0.1f, 2f, 0.1f)]
+    [InlineData(ArmSwivel.ClearMargin, 1f, ArmSwivel.ClearMargin)] // no arm capsule
+    public void MarginBehind_GrowsToTheArmColliderOnlyBehindTheBack(
+        float armMargin,
+        float backWeight,
+        float expected
+    ) => TestUtil.Near(expected, BodyClearance.MarginBehind(armMargin, backWeight));
+
+    [Theory]
+    [InlineData(0.082f, 0.046f, 0f, 0.036f)] // cross-chest at 0.065: the margin's own extra is no shortfall
+    [InlineData(0.03f, 0.05f, 0f, 0f)] // never negative
+    [InlineData(0.069f, 0.028f, 1f, 0f)] // own-back: the back shift's way round the body
+    [InlineData(0.06f, 0f, 0.5f, 0.03f)]
+    public void GhostDeflection_CountsOnlyWhatTheBaseMarginDeflects(
+        float deflection,
+        float marginExtra,
+        float backWeight,
+        float expected
+    ) =>
+        TestUtil.Near(expected, BodyClearance.GhostDeflection(deflection, marginExtra, backWeight));
 }

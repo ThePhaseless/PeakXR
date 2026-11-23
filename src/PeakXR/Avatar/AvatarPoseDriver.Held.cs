@@ -194,14 +194,7 @@ public partial class AvatarPoseDriver
         if (dist < 1e-3f)
             return false;
         var centre = item.Center();
-        var size = item.mainRenderer != null ? item.mainRenderer.bounds.extents : Vector3.zero;
-        // Just inside the item's narrowest half-width: a wall it only touches is met by the sweep, not skipped as an
-        // overlap at its start.
-        float radius = Mathf.Clamp(
-            0.9f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)),
-            ItemProbeMin,
-            ItemProbeMax
-        );
+        float radius = ItemProbeRadius(item);
         heldBackBy = null;
         heldBackBody = null;
         // The body first: a prop behind a friend must not hide them, or an item pressed on them past the limit could
@@ -234,6 +227,91 @@ public partial class AvatarPoseDriver
             return true;
         }
         return false;
+    }
+
+    /// <summary>Just inside the item's narrowest half-width: a wall it only touches is met by
+    /// <see cref="ItemHeldBack"/>'s sweep, not skipped as an overlap at its start.</summary>
+    private static float ItemProbeRadius(Item item)
+    {
+        var size = item.mainRenderer != null ? item.mainRenderer.bounds.extents : Vector3.zero;
+        return Mathf.Clamp(
+            0.9f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)),
+            ItemProbeMin,
+            ItemProbeMax
+        );
+    }
+
+    /// <summary>This tick's weld gate inputs, kept for <see cref="WeldWhy"/> (#193).</summary>
+    private bool weldItemBlocked;
+    private bool weldArmBlocked;
+    private bool weldPlaceBlocked;
+    private bool weldLeft;
+    private float weldLag;
+    private Vector3 weldCtrlBone;
+    private Vector3 weldTarget;
+    private Quaternion weldTargetRot = Quaternion.identity;
+
+    private static readonly Collider[] WhyOverlaps = new Collider[8];
+
+    /// <summary>Why the weld keeps or lets go of the held item now, naming what each probe meets (#193). Logs and the
+    /// self-test only: it casts again and allocates.</summary>
+    internal string WeldWhy()
+    {
+        var item = followItem;
+        if (item == null || item.rig == null)
+            return "no hand-carried item";
+        var body = item.rig;
+        var place =
+            weldTarget
+            + weldTargetRot * Quaternion.Inverse(body.rotation) * (item.Center() - body.position);
+        int n = Physics.OverlapSphereNonAlloc(
+            item.Center(),
+            0.5f * ItemProbeRadius(item),
+            WhyOverlaps,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        var centre = new System.Text.StringBuilder();
+        for (int i = 0; i < n; i++)
+            centre.Append(i > 0 ? ", " : "").Append(ColliderPath(WhyOverlaps[i]));
+        return System.FormattableString.Invariant(
+            $"gate: item held back {weldItemBlocked} (sweep {ColliderPath(heldBackBy)}, body {heldByBody}, centre in [{centre}]), arm path blocked {weldArmBlocked} ({LineHit(weldLeft, weldCtrlBone)}), place blocked {weldPlaceBlocked} ({LineHit(weldLeft, place)}), lag {weldLag:0.00} m past the arm's shortfall (keep limit {weldGate.KeepLag:0.00}), released {weldGate.Released}, item centre {item.Center()}, place {place}"
+        );
+    }
+
+    /// <summary>What a line from the <paramref name="left"/> shoulder to <paramref name="to"/> meets, for
+    /// <see cref="WeldWhy"/>.</summary>
+    private string LineHit(bool left, Vector3 to)
+    {
+        if (!PhysicsShoulder(left, out var shoulder, out _))
+            return "no shoulder";
+        float dist = Vector3.Distance(shoulder, to);
+        return Physics.Linecast(
+            shoulder,
+            to,
+            out var hit,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        )
+            ? System.FormattableString.Invariant(
+                $"{ColliderPath(hit.collider)} {hit.distance:0.00} of {dist:0.00} m from shoulder {shoulder} at {hit.point}"
+            )
+            : System.FormattableString.Invariant($"clear {dist:0.00} m from shoulder {shoulder}");
+    }
+
+    /// <summary>A collider's place in the scene for the log: its object, two parents and its root.</summary>
+    private static string ColliderPath(Collider c)
+    {
+        if (c == null)
+            return "none";
+        var t = c.transform;
+        string path = t.name;
+        for (int i = 0; i < 2 && t.parent != null; i++)
+        {
+            t = t.parent;
+            path = t.name + "/" + path;
+        }
+        return $"{path} (root {c.transform.root.name}, layer {LayerMask.LayerToName(c.gameObject.layer)})";
     }
 
     /// <summary>What the last <see cref="ItemHeldBack"/> sweep met, for the log; null when the item's centre sits in
@@ -282,7 +360,7 @@ public partial class AvatarPoseDriver
                 : "no longer held back";
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar.local] {item.name} {state}: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), {toItem:0.00} m from the item's grip, item {HeldItemGap:0.00} m from its place, {Owner.data.sinceItemAttach:0.00} s after its attach"
+                    $"[avatar.local] {item.name} {state}: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), {toItem:0.00} m from the item's grip, item {HeldItemGap:0.00} m from its place, {Owner.data.sinceItemAttach:0.00} s after its attach; {WeldWhy()}"
                 )
             );
         }
@@ -295,7 +373,7 @@ public partial class AvatarPoseDriver
                 keptPastWhy = Mathf.Max(keptPastWhy, 0) | why;
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] {item.name} kept past the limit: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), arm path blocked {armBlocked}, place blocked {placeBlocked}, by a body {heldByBody}"
+                        $"[avatar.local] {item.name} kept past the limit: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), arm path blocked {armBlocked}, place blocked {placeBlocked}, by a body {heldByBody}; {WeldWhy()}"
                     )
                 );
             }
@@ -430,6 +508,9 @@ public partial class AvatarPoseDriver
         );
         // Both hands on it: the arm reaches for the hand's grip on the item between them.
         TwoHandGrip(left, ref ctrlBone, ref ctrlBoneRot);
+        // The item rides the hand's shift while it eases out, so vanilla's spring and the weld pull the same way.
+        if (!Pose.TwoHandHold)
+            ctrlBone += HeldEaseShift(left);
         float toItem = HandBoneOnItem(item, left, out var itemBone, out _)
             ? Vector3.Distance(hand, itemBone)
             : float.PositiveInfinity;
@@ -469,6 +550,14 @@ public partial class AvatarPoseDriver
                             * (item.Center() - body.position)
                 )
             );
+        weldItemBlocked = itemBlocked;
+        weldArmBlocked = armBlocked;
+        weldPlaceBlocked = placeBlocked;
+        weldLeft = left;
+        weldLag = toController - shortfall;
+        weldCtrlBone = ctrlBone;
+        weldTarget = target;
+        weldTargetRot = targetRot;
         bool free =
             !Owner.IsLocal
             || (
@@ -507,7 +596,7 @@ public partial class AvatarPoseDriver
             // Rare edges, kept in the log: why a held item left or rejoined the hand.
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar.local] {item.name} {(free ? "left" : "rejoined")} the hand weld: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), {toItem:0.00} m from the item's grip, crouching {Owner.data.isCrouching}, held back by the world or a body {itemBlocked}"
+                    $"[avatar.local] {item.name} {(free ? "left" : "rejoined")} the hand weld: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), {toItem:0.00} m from the item's grip, crouching {Owner.data.isCrouching}, held back by the world or a body {itemBlocked}; {WeldWhy()}"
                 )
             );
         }
@@ -848,11 +937,25 @@ public partial class AvatarPoseDriver
         }
         else
             TwoHand(item, pose, left, rig, ctrlPos, ctrlRot, ref pos, ref rot);
+        // The item rides the hand's shift while it eases out, so vanilla's spring and the weld pull the same way.
+        if (!pose.TwoHandHold)
+            pos += HeldEaseShift(left);
         haveItemTarget = true;
         itemTargetPos = pos;
         itemTargetRot = rot;
         return true;
     }
+
+    /// <summary>
+    /// The held hand's back shift and deflection while they ease out after a grab (Reach), for its item to ride.
+    /// Zero unless this tick's Reach ran with the hand holding: OnConfigureIK (Reach) runs in CharacterRagdoll's
+    /// FixedUpdate (order -99) before OnSaveAdditional (CharacterRagdoll.cs:170-176) and CharacterItems.HoldItem
+    /// (CharacterItems.cs:162-170); an empty-hand Reach also carries the reach map's 0.4 m pull-in.
+    /// </summary>
+    private Vector3 HeldEaseShift(bool left) =>
+        (left ? haveReachL && reachHeldL : haveReachR && reachHeldR)
+            ? (left ? backL + deflectL : backR + deflectR)
+            : Vector3.zero;
 
     /// <summary>How far the item hand's grip on the world has eased the weld's shift out (<see cref="HeldShift"/>).</summary>
     private float anchoredWeight;
@@ -861,6 +964,10 @@ public partial class AvatarPoseDriver
     private bool twoHandOn;
     private float twoHandAt = -10f;
     private float twoWeight;
+
+    /// <summary>The main hand bone's place in the item frame at the join: off <c>Hand_R</c> for a front item, which
+    /// turns about the fist (<see cref="ItemFront"/>), so the item stays where the one-hand hold had it (#199).</summary>
+    private Vector3 twoGrip1;
 
     /// <summary>The second hand's grip in the item frame, as drawn (HeldItemScale about the main grip).</summary>
     private Vector3 twoGrip2;
@@ -922,10 +1029,20 @@ public partial class AvatarPoseDriver
             out var b2,
             out var b2Rot
         );
-        var grip1 = hold.HoldPivot(left);
         if (
             !twoHandOn
-            && !JoinTwoHand(item, left, grip1, b1, b2, b2Rot, ctrlRot, otherRot, pos, rot)
+            && !JoinTwoHand(
+                item,
+                left,
+                hold.HoldPivot(left),
+                b1,
+                b2,
+                b2Rot,
+                ctrlRot,
+                otherRot,
+                pos,
+                rot
+            )
         )
             return;
         var axis = twoAxis.N();
@@ -935,7 +1052,7 @@ public partial class AvatarPoseDriver
             b2.N(),
             (ctrlRot * twoUp1).N(),
             (otherRot * twoUp2).N(),
-            grip1.N(),
+            twoGrip1.N(),
             twoGrip2.N(),
             twoUpLocal.N(),
             ref axis,
@@ -954,7 +1071,8 @@ public partial class AvatarPoseDriver
     /// <summary>The second hand has just closed on the item held in one hand at <paramref name="pos"/>/
     /// <paramref name="rot"/>: where it holds it, the up each hand carries (an item's front stays where the one-hand
     /// hold showed it, toward the eyes) and the hand's turn on the item. False when it closed on the main grip itself,
-    /// which gives no axis: the hold stays in one hand.</summary>
+    /// which gives no axis: the hold stays in one hand. <paramref name="grip1"/> (<c>Hand_R</c>) is only the pivot
+    /// the second grip shrinks about, as the drawn item does.</summary>
     private bool JoinTwoHand(
         Item item,
         bool left,
@@ -968,7 +1086,9 @@ public partial class AvatarPoseDriver
         Quaternion rot
     )
     {
-        var handLocal = Quaternion.Inverse(rot) * (b2 - pos);
+        var inv = Quaternion.Inverse(rot);
+        var handLocal = inv * (b2 - pos);
+        var main = inv * (b1 - pos);
         bool hasGrip = hold.GripLeft != null;
         var gripL = hasGrip
             ? grip1
@@ -978,9 +1098,10 @@ public partial class AvatarPoseDriver
         twoGrip2 = TwoHandPose
             .SecondGrip(handLocal.N(), hasGrip, gripL.N(), TwoHandPose.SecondGripReach)
             .U();
-        var a = twoGrip2 - grip1;
+        var a = twoGrip2 - main;
         if (a.magnitude < TwoHandPose.MinSpacing)
             return false;
+        twoGrip1 = main;
         twoUpLocal = TwoHandPose
             .UpLocal(a.normalized.N(), (hold.HasFront ? hold.Front : Vector3.up).N())
             .U();
@@ -1007,7 +1128,7 @@ public partial class AvatarPoseDriver
             b2.N(),
             (ctrlRot * twoUp1).N(),
             (otherRot * twoUp2).N(),
-            grip1.N(),
+            twoGrip1.N(),
             twoGrip2.N(),
             twoUpLocal.N(),
             ref axis,
@@ -1077,7 +1198,7 @@ public partial class AvatarPoseDriver
     /// <summary>
     /// Item pose in a controller's frame: the right hand puts the item's <c>Hand_R</c> grip on its hand bone;
     /// the left hand holds the mirror image of that about the item's left-hold plane (vanilla clients keep showing it
-    /// in the right hand).
+    /// in the right hand). An item with a front then turns about the controller origin (ItemFront.Turn).
     /// </summary>
     private bool ItemInController(HandRig rig, out Vector3 pos, out Quaternion rot)
     {
@@ -1122,9 +1243,13 @@ public partial class AvatarPoseDriver
             // grip-to-middle line, then a bounded tilt about the grip, the hand staying on the grip (Core ItemFront).
             // Fixed per item and hand: no swimming as the wrist turns. Aimed from where the middle is drawn
             // (HeldItemScale shrinks only the local player's own item), so peers' holds differ by a few degrees at most.
+            // It turns about the controller origin, the fist: an 85 degree turn about Hand_R, the wrist bone's place
+            // 0.07 m from the fist, carried the Compass 0.09 m off the fist (#199). The shrink stays about Hand_R.
+            var fist = Quaternion.Inverse(rot) * -pos;
             ItemFront.Turn(
                 pos.N(),
                 rot.N(),
+                fist.N(),
                 hold.HoldPivot(rig.IsLeft).N(),
                 ((hold.BoundsMin + hold.BoundsMax) * 0.5f).N(),
                 HeldItemScale.Factor(item),

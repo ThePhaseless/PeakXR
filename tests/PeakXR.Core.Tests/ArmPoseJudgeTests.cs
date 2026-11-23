@@ -295,6 +295,16 @@ public class ArmPoseJudgeTests
         Assert.True(26f <= ArmPoseJudge.MirrorTwistLimit(0.081f, 0.246f));
         Assert.True(32f <= ArmPoseJudge.MirrorTwistLimit(0.436f, 0.598f));
         // A hand 3 cm off on a bent arm: still about the flat limit.
-        Assert.True(ArmPoseJudge.MirrorTwistLimit(0.03f, 0.4f) < 30f);
+        Assert.True(ArmPoseJudge.MirrorTwistLimit(0.03f, 0.4f) < ArmPoseJudge.MaxMirrorTwist + 5f);
+        // The forearm takes the whole roll (#207), so the elbow alone shows the difference the two joints shared:
+        // feet read 59 and 62 degrees with the hands 0.449 and 0.420 m off each other's mirror image.
+        Assert.True(62f + 5f <= ArmPoseJudge.MirrorTwistLimit(0.42f, 0.598f));
     }
+
+    [Theory]
+    [InlineData(0f, 0.06f)]
+    [InlineData(0.139f, 0.139f)]
+    [InlineData(0.03f, 0.06f)]
+    public void ItemGapLimit_IsTheGamesOwnHold_NeverUnderTheFist(float gameHoldGap, float limit) =>
+        Assert.Equal(limit, ArmPoseJudge.ItemGapLimit(gameHoldGap), 1e-6f);
 }

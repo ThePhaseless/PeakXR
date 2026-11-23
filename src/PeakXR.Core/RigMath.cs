@@ -11,7 +11,8 @@ namespace PeakXR.Core
     {
         const float Deg2Rad = MathF.PI / 180f;
 
-        /// <summary>Rotates <paramref name="v"/> about +Y by <paramref name="yawDeg"/> degrees.</summary>
+        /// <summary>Rotates <paramref name="v"/> about +Y by <paramref name="yawDeg"/> degrees. A pure rotation, so a
+        /// non-finite angle passes NaN through, as in <see cref="YawMath.Rotate"/>.</summary>
         public static Vector3 RotateYaw(float yawDeg, Vector3 v)
         {
             float r = yawDeg * Deg2Rad;

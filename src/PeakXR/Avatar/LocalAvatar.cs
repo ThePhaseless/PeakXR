@@ -329,12 +329,11 @@ internal sealed class LocalAvatar : MonoBehaviour
         var rot = VRInput.HeadRotation.N();
         neckFit.Add(head, rot);
         var neck = HeadNeck.Point(head, rot, HeadNeck.Offset, 1f);
-        var f = VRInput.HeadRotation * Vector3.forward;
         Glance(
             new NeckSample
             {
                 Time = now,
-                Yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg,
+                Yaw = BodySlotLayout.HeadYawDeg(rot),
                 Neck = new Vector2(neck.X, neck.Z),
             }
         );

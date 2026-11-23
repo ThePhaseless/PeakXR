@@ -228,7 +228,12 @@ public class EmoteGesturesTests
     {
         // A fist from the eye, a little to its own side and 0.2 m down, for a player who has not stretched yet.
         var head = new System.Numerics.Vector3(0f, 1.6f, 0f);
-        var neck = BodySlotLayout.Neck(head, System.Numerics.Quaternion.Identity);
+        var neck = HeadNeck.Point(
+            head,
+            System.Numerics.Quaternion.Identity,
+            BodySlotLayout.NeckFromHead,
+            1f
+        );
         var shoulder = ReachOut.Shoulder(neck, 0f, false);
         var hand = head + new System.Numerics.Vector3(0.1f, -0.2f, ahead);
         float stretch = ReachOut.Stretch(shoulder, hand, ReachOut.NominalArm);

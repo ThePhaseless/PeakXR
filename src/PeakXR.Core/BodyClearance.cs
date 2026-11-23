@@ -173,8 +173,8 @@ public static class BodyClearance
 
     /// <summary><paramref name="target"/> moved straight out from the <paramref name="shoulder"/> to
     /// <see cref="MinReach"/> when it is nearer; on the shoulder itself, along <paramref name="fallbackOut"/> (unit,
-    /// the arm's own side). Run after <see cref="Deflect"/> and followed with it (<see cref="Follow"/>), so a target
-    /// crossing the shoulder does not pop.</summary>
+    /// the arm's own side). Run after <see cref="Deflect"/> and followed with it (<see cref="FollowUnfolded"/>), so a
+    /// target crossing the shoulder does not pop.</summary>
     public static Vector3 Unfold(
         Vector3 shoulder,
         Vector3 target,
@@ -197,6 +197,38 @@ public static class BodyClearance
     /// faster than this through the body slides out of it instead of popping.</summary>
     public const float MaxDeflectRate = 1f;
 
+    /// <summary>Most an arm bone's centre line keeps off the body's shapes, metres (<see cref="ArmMargin"/>). The
+    /// scout's arm capsule and both contact offsets come to 0.12; at 0.07 its upper arm still touched Mid behind the
+    /// back and the ragdoll arm sat 5-8 degrees off its pose; at 0.10 it stood 0.016-0.029 m clear and followed
+    /// within a degree, but the hand moved that far out bent own-back's wrist to its 95 degree limit. It applies
+    /// behind the back only (<see cref="MarginBehind"/>): in front, 0.08 already broke the front pose (#199).</summary>
+    public const float MaxArmMargin = 0.09f;
+
+    /// <summary>How far an arm bone's centre line keeps off the body's shapes, metres: the arm collider's world
+    /// <paramref name="radius"/> plus the arm's and the body's contact offsets, where physics starts pushing the arm
+    /// off its pose (#199), at most <see cref="MaxArmMargin"/>. With no arm collider (radius 0),
+    /// <see cref="ArmSwivel.ClearMargin"/>.</summary>
+    public static float ArmMargin(float radius, float armOffset, float bodyOffset) =>
+        radius > 0f
+            ? MathF.Min(radius + armOffset + bodyOffset, MaxArmMargin)
+            : ArmSwivel.ClearMargin;
+
+    /// <summary>The margin an arm clears the body by at a hand's behind-the-back weight
+    /// (<see cref="BehindBack"/>): the arm collider's (<paramref name="armMargin"/>) behind the back, where the ragdoll
+    /// arm rested on the torso and left its pose, and <see cref="ArmSwivel.ClearMargin"/> in front, where the larger
+    /// one moved cross-chest and face hands 0.05 m further off their controllers for nothing (#199).</summary>
+    public static float MarginBehind(float armMargin, float backWeight) =>
+        ArmSwivel.ClearMargin
+        + (armMargin - ArmSwivel.ClearMargin) * Math.Clamp(backWeight, 0f, 1f);
+
+    /// <summary>The hand's <paramref name="deflection"/> (m) that counts as a shortfall for the ghost: the
+    /// <paramref name="marginExtra"/> the arm collider's own thickness deflects over <see cref="ArmSwivel.ClearMargin"/>
+    /// is none, and neither is the behind-the-back shift's way round the body (<paramref name="backWeight"/>).
+    /// Subtracting the margins' difference instead left cross-chest at 0.057 m, over <see cref="GhostFade.Enter"/>
+    /// (#199).</summary>
+    public static float GhostDeflection(float deflection, float marginExtra, float backWeight) =>
+        MathF.Max(0f, deflection - marginExtra) * (1f - backWeight);
+
     /// <summary><paramref name="applied"/> moved toward <paramref name="wanted"/> by at most
     /// <paramref name="maxStep"/>.</summary>
     public static Vector3 Follow(Vector3 applied, Vector3 wanted, float maxStep)
@@ -204,6 +236,59 @@ public static class BodyClearance
         var d = wanted - applied;
         float l = d.Length();
         return l <= maxStep ? wanted : applied + d * (maxStep / l);
+    }
+
+    /// <summary>
+    /// <see cref="Follow"/> for a hand <paramref name="target"/> whose wanted shift ends <see cref="Unfold"/>ed,
+    /// kept at <see cref="MinReach"/> from the <paramref name="shoulder"/> while the follow lags inside it, by
+    /// <paramref name="weight"/>. The result is this tick's applied shift and the next tick's follow state: fed back,
+    /// the floor keeps the target on the fold sphere while it slides past the shoulder, turning toward the wanted
+    /// side by at most <paramref name="maxStep"/> a tick (then <paramref name="fallbackOut"/>, the arm's own side,
+    /// when the wanted side is straight across). A floor applied once popped 0.06 m, a faster follow left the target
+    /// 0.18-0.23 m out, and a radial floor fed back stuck on the far side (#199).
+    /// </summary>
+    public static Vector3 FollowUnfolded(
+        Vector3 applied,
+        Vector3 wanted,
+        float maxStep,
+        Vector3 shoulder,
+        Vector3 target,
+        float upper,
+        float fore,
+        Vector3 fallbackOut,
+        float weight
+    )
+    {
+        var a = Follow(applied, wanted, maxStep);
+        float min = MinReach(upper, fore);
+        var at = target + a;
+        if (weight <= 0f || Vector3.Distance(at, shoulder) >= min)
+            return a;
+        // From last tick's direction, turned toward the wanted side by at most maxStep along the fold sphere: a radial
+        // floor stuck a target crossing the shoulder on its far side for good (#199). The tie-break order (wanted's
+        // side, then fallbackOut, then any perpendicular) is load-bearing.
+        var was = target + applied - shoulder;
+        var u =
+            was.Length() > 1e-4f ? Vector3.Normalize(was)
+            : (at - shoulder).Length() > 1e-4f ? Vector3.Normalize(at - shoulder)
+            : fallbackOut;
+        var goal = target + wanted - shoulder;
+        var g = goal.Length() > 1e-4f ? Vector3.Normalize(goal) : u;
+        float c = Math.Clamp(Vector3.Dot(u, g), -1f, 1f);
+        float angle = MathF.Acos(c);
+        var dir = u;
+        if (angle > 1e-4f)
+        {
+            var t = g - u * c;
+            if (t.Length() < 1e-3f)
+                t = fallbackOut - u * Vector3.Dot(fallbackOut, u);
+            if (t.Length() < 1e-3f)
+                t = Vector3.Cross(u, MathF.Abs(u.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX);
+            t = Vector3.Normalize(t);
+            float turn = MathF.Min(angle, maxStep / min);
+            dir = u * MathF.Cos(turn) + t * MathF.Sin(turn);
+        }
+        return a + (shoulder + dir * min - at) * weight;
     }
 
     /// <summary><paramref name="t"/> turned about a <paramref name="shoulder"/> outside the shape grown to

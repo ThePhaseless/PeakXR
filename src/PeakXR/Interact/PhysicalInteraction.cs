@@ -163,9 +163,6 @@ internal static class PhysicalInteraction
     /// <summary>Seconds a lunge keeps the climb alive with no hand on the wall, so hands can catch it.</summary>
     private const float LungeGrace = 0.6f;
 
-    /// <summary>Seconds a top-out keeps walking toward the ledge while a grip stays closed.</summary>
-    private const float MantleSeconds = 0.6f;
-
     private static Item lastItem;
     private static bool pendingLeft;
     private static float pendingTime = -10f;
@@ -181,9 +178,22 @@ internal static class PhysicalInteraction
     private static Vector2 lungeInput;
     private static float mantleUntil = -10f;
 
-    /// <summary>The top-out walk is carrying the body onto a ledge (room-scale follow stays out of it).</summary>
+    /// <summary>
+    /// The top-out walk is carrying the body onto a ledge, until the body is on the ledge, the hip drops
+    /// <see cref="MantleWalk.Drop"/> under its highest or the deadline (room-scale follow stays out of it).
+    /// </summary>
     internal static bool Mantling => Time.time < mantleUntil;
     private static Vector3 mantleDir;
+
+    /// <summary>The last accepted climb point on the face at let-go, and the ledge top's height (#192).</summary>
+    private static Vector3 mantleLip;
+    private static float mantleTop;
+
+    /// <summary>The hip's highest height over the top so far in this walk (m).</summary>
+    private static float mantleMaxAbove;
+
+    /// <summary>How and where the last top-out walk ended, for the self-test (vr.54).</summary>
+    internal static string LastMantleEnd { get; private set; }
 
     /// <summary>Last grip press's hold probe (<see cref="ProbeHold"/>): a surface was found, and the game would refuse it.</summary>
     private static bool probeHit,
@@ -2618,6 +2628,8 @@ internal static class PhysicalInteraction
             StaminaBeat.Reset();
         }
         physicalClimb = true;
+        if (mantleUntil >= 0f)
+            LastMantleEnd = "climbing again (re-grab)";
         mantleUntil = -10f;
     }
 
@@ -2911,7 +2923,9 @@ internal static class PhysicalInteraction
     /// <summary>
     /// The game has no mantle: a climber pushing up lets go of the wall when it samples the flat top
     /// (CharacterClimbing.cs:485, then :284) and walks over the lip with the same held stick. An arm pull that
-    /// tops out onto a walkable ledge keeps walking toward it for a moment while a grip stays closed.
+    /// tops out onto a walkable ledge keeps walking toward it while a grip stays closed, until the hip is
+    /// <see cref="MantleWalk.PastLip"/> past the last face point and over the top on the ground, the hip drops
+    /// <see cref="MantleWalk.Drop"/> under its highest, or for <see cref="MantleWalk.Deadline"/>.
     /// </summary>
     private static bool TryStartMantle(Character c, float now)
     {
@@ -2932,7 +2946,13 @@ internal static class PhysicalInteraction
         )
             return false;
         mantleDir = into;
-        mantleUntil = now + MantleSeconds;
+        // The game writes climbPos only for an accepted wall sample (CharacterClimbing.cs:495), so a refused flat
+        // top leaves it on the face: the lip the walk measures from.
+        mantleLip = c.data.climbPos;
+        mantleTop = hit.point.y;
+        mantleMaxAbove = float.NegativeInfinity;
+        mantleUntil = now + MantleWalk.Deadline;
+        LastMantleEnd = "still walking";
         LastMantleAt = UI.Affordances.CueLog.Now;
         // Stepped up: a settle tick on one hand still on the lip, so a push-down on the ledge is learnt as the move.
         if (LeftHand.Grip.Held || RightHand.Grip.Held)
@@ -2945,6 +2965,62 @@ internal static class PhysicalInteraction
             Affordance.Contact(LastMantleLeft);
         }
         return true;
+    }
+
+    /// <summary>
+    /// One frame of the top-out walk: add the walk stick, or end the walk on a let-go grip, a new climb, the
+    /// ledge, a fall or the deadline (<see cref="MantleWalk.End"/>), logging how it ended once.
+    /// </summary>
+    private static void StepMantle(Character c, CharacterInput input, float now)
+    {
+        var hip = c.refs.hip != null ? c.refs.hip.Rig.position : c.Center;
+        float past = Vector3.Dot(hip - mantleLip, mantleDir);
+        float above = hip.y - mantleTop;
+        mantleMaxAbove = Mathf.Max(mantleMaxAbove, above);
+        string ended =
+            c.data.isClimbing ? "climbing again"
+            : !(LeftHand.Grip.Held || RightHand.Grip.Held) ? "grips opened"
+            : null;
+        if (ended == null)
+        {
+            switch (
+                MantleWalk.End(
+                    mantleUntil - now,
+                    past,
+                    above,
+                    c.data.isGrounded,
+                    c.data.sinceGrounded,
+                    mantleMaxAbove
+                )
+            )
+            {
+                case MantleEnd.OnLedge:
+                    ended = "on the ledge";
+                    break;
+                case MantleEnd.Deadline:
+                    ended = "deadline";
+                    break;
+                case MantleEnd.Fell:
+                    ended = "fell back";
+                    break;
+                default:
+                    var walk = ClimbInput.WalkStick(
+                        mantleDir.N(),
+                        c.data.lookDirection.N(),
+                        c.data.lookDirection_Right.N()
+                    );
+                    input.movementInput = Vector2.ClampMagnitude(
+                        input.movementInput + new Vector2(walk.X, walk.Y),
+                        1f
+                    );
+                    return;
+            }
+        }
+        LastMantleEnd = System.FormattableString.Invariant(
+            $"{ended} after {now - (mantleUntil - MantleWalk.Deadline):0.00} s, hip {past:0.00} m past the lip, {above:0.00} m above the top, grounded {c.data.isGrounded} ({c.data.sinceGrounded:0.00} s)"
+        );
+        Plugin.Log.LogInfo("[interact.climb] top-out walk ended: " + LastMantleEnd);
+        mantleUntil = -10f;
     }
 
     /// <summary>
@@ -3408,23 +3484,13 @@ internal static class PhysicalInteraction
             1f
         );
 
-        // Top-out: walk toward the ledge while a grip stays closed, as a held stick would.
-        if (now < mantleUntil && !c.data.isClimbing && (LeftHand.Grip.Held || RightHand.Grip.Held))
-        {
-            var walk = ClimbInput.WalkStick(
-                mantleDir.N(),
-                c.data.lookDirection.N(),
-                c.data.lookDirection_Right.N()
-            );
-            input.movementInput = Vector2.ClampMagnitude(
-                input.movementInput + new Vector2(walk.X, walk.Y),
-                1f
-            );
-        }
-        else
-        {
-            mantleUntil = -10f;
-        }
+        // Top-out: walk toward the ledge while a grip stays closed, as a held stick would, until the hip is past
+        // the lip, over the top and on the ground, drops MantleWalk.Drop under its highest, or the deadline
+        // (MantleWalk.End; isGrounded from CharacterMovement.cs:722). The game lifts the body only while a part
+        // touches the top (CharacterMovement.cs:711 Stand, :942 OnCollision), so stopping sooner stalls on the
+        // lip and walking on overshoots (#192).
+        if (mantleUntil >= 0f)
+            StepMantle(c, input, now);
 
         // Lunge: one frame of the game's sprint press with the throw direction, read by its climb jump
         // (CharacterClimbing.cs:124-130, RPCA_ClimbJump at :248).
