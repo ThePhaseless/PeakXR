@@ -4,6 +4,7 @@ using UnityEngine;
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using Unity.XR.OpenVR;
 using Valve.VR;
 #endif
 
@@ -53,6 +54,21 @@ internal static class OpenVRInput
                 );
             string manifest = Path.GetFullPath(Path.Combine(dir, OpenVRActions.ManifestFile));
             Check(input.SetActionManifestPath(manifest), "SetActionManifestPath " + manifest);
+            // SteamVR parses the manifest and bindings later; a bad file only shows as these events.
+            OpenVREvents.AddListener(
+                EVREventType.VREvent_Input_ActionManifestLoadFailed,
+                _ =>
+                    Plugin.Log.LogWarning(
+                        "[xr.input] SteamVR could not load PeakXR's action manifest: no buttons on OpenVR"
+                    )
+            );
+            OpenVREvents.AddListener(
+                EVREventType.VREvent_Input_BindingLoadFailed,
+                e =>
+                    Plugin.Log.LogWarning(
+                        $"[xr.input] SteamVR could not load PeakXR's bindings for device {e.trackedDeviceIndex}"
+                    )
+            );
             ulong set = 0;
             Check(input.GetActionSetHandle(OpenVRActions.Set, ref set), OpenVRActions.Set);
             for (int i = 0; i < Actions.Length; i++)

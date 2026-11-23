@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Text;
 using PeakXR.Core;
+using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.XR;
 
@@ -91,7 +92,7 @@ internal static class Haptics
             ref bool impulse = ref left ? ref leftImpulse : ref rightImpulse;
             // On OpenVR the pulses go through SteamVR Input's haptic action: an app with an action manifest has no
             // legacy pulses (#226).
-            bool openVR = PeakXR.XR.OpenVRInput.Loaded;
+            bool openVR = VRSession.Running == VRRuntime.OpenVR && PeakXR.XR.OpenVRInput.Loaded;
             if (!openVR && !device.isValid)
             {
                 device = InputDevices.GetDeviceAtXRNode(left ? XRNode.LeftHand : XRNode.RightHand);
