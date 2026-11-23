@@ -375,6 +375,15 @@ internal static class PhysicalInteraction
         }
     }
 
+    /// <summary>The held item arrived in the <paramref name="left"/> hand (given, picked up, drawn from a slot): it did not come there to be used, so no body, face or mouth use starts until that hand
+    /// has moved once (<see cref="SelfUseDwell.Arrive"/>). The mouth as the body and the face: the game's food is big,
+    /// and food that arrived in a hand resting 0.53 m from the eyes had its box at the mouth and was eaten (#221).</summary>
+    internal static void ItemArrived(bool left)
+    {
+        Physical.HeldGestures.Arrive(left);
+        MouthUse.Arrive(Physical.HeldGestures.RestPoint(left));
+    }
+
     private static void TrackHeldItem(Character c, float now)
     {
         // By reference: a held item PhotonNetwork.Destroy'd (eaten, used up) is Unity-equal to null, so `==` never
@@ -402,7 +411,7 @@ internal static class PhysicalInteraction
             LocalHold.ItemInLeftHand =
                 now - pendingTime < PendingSeconds ? pendingLeft : VRInput.LeftHanded;
             // Here, not in HeldGestures.Tick: that ran earlier this frame, with the hand the last item was in (#147).
-            Physical.HeldGestures.Arrive(LocalHold.ItemInLeftHand);
+            ItemArrived(LocalHold.ItemInLeftHand);
             var into = LocalHold.ItemInLeftHand ? LeftHand : RightHand;
             bool grabbed = into.Target is Item wanted && SameInstance(wanted, item);
             into.Armed = ReleaseArming.OnArrive(into.Grip.Held, into.Action, grabbed);

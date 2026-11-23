@@ -302,6 +302,11 @@ static class SelfTestInputPatch
     internal static bool HoldPrimary;
     internal static bool DropOnce;
 
+    /// <summary>vr.504: no use reaches the game, whatever asked for it (a face, mouth or body gesture from the sweep's
+    /// resting hold would eat, inflate or cast the item: the Cursed Skull killed the holder in the first run, #221).
+    /// The sweep reads what asked first (<see cref="SelfTestRunner.SweepGestureSample"/>) and reports it.</summary>
+    internal static bool BlockUse;
+
     /// <summary>Until this <c>Time.realtimeSinceStartup</c>, the move stick is full forward with sprint held (a
     /// deadline, so a dropped step cannot leave the player running). vr.274.</summary>
     internal static float SprintUntil;
@@ -351,6 +356,15 @@ static class SelfTestInputPatch
             __instance.dropWasPressed = true;
             __instance.dropWasReleased = true;
             __instance.dropIsPressed = false;
+        }
+
+        if (BlockUse)
+        {
+            SelfTestRunner.SweepGestureSample(__instance);
+            __instance.usePrimaryWasPressed = __instance.usePrimaryIsPressed = false;
+            __instance.usePrimaryWasReleased = false;
+            __instance.useSecondaryWasPressed = __instance.useSecondaryIsPressed = false;
+            __instance.useSecondaryWasReleased = false;
         }
     }
 }

@@ -4,6 +4,9 @@ using System.Collections.Generic;
 using System.Text;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Interact;
+using PeakXR.Interact.Physical;
+using PeakXR.Rig;
 using PeakXR.VR;
 using Photon.Pun;
 using UnityEngine;
@@ -43,11 +46,161 @@ internal sealed partial class SelfTestRunner
     /// <summary>The forearm's radius where the ragdoll gives no capsule: the scout's drawn forearm (hold-points.md).</summary>
     const float SweepForearmFallback = 0.1f;
 
+    /// <summary>Hold only these items: the next argument is a comma-separated list of item names as the shots spell
+    /// them (<see cref="SweepFileName"/>: <c>Cursed-Skull,Airplane-Food</c>). For a quick run on a few items.</summary>
+    const string SweepItemsFlag = "-peakxr-sweep-items";
+
     struct SweepHold
     {
         public HoldReading R;
         public HoldSweepVerdict V;
         public string Brief;
+    }
+
+    /// <summary>What asked for the held item's use during one hold, read every input frame while
+    /// <see cref="SelfTestInputPatch.BlockUse"/> keeps it from the game.</summary>
+    struct SweepGesture
+    {
+        public bool Mouth;
+        public bool Face;
+        public bool Other;
+        public bool Trigger;
+        public bool FaceZone;
+        public bool BodyZone;
+        public float MouthGap;
+        public float FaceGap;
+        public float EyeHand;
+        public float EyeItem;
+
+        public readonly bool Any => Mouth || Face || Other || Trigger;
+
+        /// <summary>The item stood inside a use zone, whether or not a use was asked for.</summary>
+        public readonly bool InZone => MouthGap <= SweepMouthRadius || FaceZone || BodyZone;
+
+        public readonly string Zones =>
+            F(
+                    $"{(MouthGap <= SweepMouthRadius ? $"mouth (gap {MouthGap:0.000} m of {SweepMouthRadius:0.00})" : "")}{(FaceZone ? $" face ({FaceGap:0.000} m from the spot)" : "")}{(BodyZone ? " body" : "")}"
+                )
+                .Trim();
+
+        public readonly string Text =>
+            F(
+                $"{(Mouth ? "mouth " : "")}{(Face ? "face " : "")}{(Other ? "body or bugle " : "")}{(Trigger ? "trigger " : "")}(least mouth gap {MouthGap:0.000} m, face spot {FaceGap:0.000} m; eye to hand {EyeHand:0.000} m, eye to item {EyeItem:0.000} m)"
+            );
+    }
+
+    /// <summary>The eat zone's radius (interact.physical's <c>Mouth</c>, <see cref="MouthGesture.Radius"/>'s default).</summary>
+    const float SweepMouthRadius = 0.12f;
+
+    /// <summary>Most the body may stand off the head before an item is given, metres: past it the rig is recentred,
+    /// as a body pushed off its head (a pack given onto the ground before the hips did it by 0.08 m in run 2) leaves
+    /// the next items 0.04-0.09 m off their controller pose.</summary>
+    const float SweepHeadOffBody = 0.03f;
+
+    /// <summary>How far the body may move during an item before its hold is void, and how far it may stand from
+    /// where the sweep started before it is warped back, metres.</summary>
+    const float SweepHomeRadius = 0.5f;
+
+    /// <summary>
+    /// Takes the held item out of the game while it is still in the hand, never through a drop: a dropped item can act
+    /// (in run 3 a MagicBeanVine stood before the hands and held the next items back, probably from the dropped
+    /// MagicBean) and lies where it pushes the body.
+    /// <see cref="ReleaseHeld"/> when that leaves it in hand.
+    /// </summary>
+    IEnumerator SweepRelease(Character c)
+    {
+        var held = HeldItem();
+        heldReleaseNote = "";
+        if (held != null)
+        {
+            var view = held.GetComponent<PhotonView>();
+            if (view != null && (view.IsMine || PhotonNetwork.IsMasterClient))
+                PhotonNetwork.Destroy(held.gameObject);
+            yield return WaitFor(() => HeldItem() == null, 2f);
+        }
+        if (HeldItem() != null)
+        {
+            yield return ReleaseHeld();
+            yield break;
+        }
+        heldReleased = true;
+        EmptyHotbar(c);
+    }
+
+    static SweepGesture sweepGesture;
+    static int sweepGestureKey = -1;
+    static int sweepGestureLogged;
+
+    static void SweepGestureReset()
+    {
+        sweepGesture = new SweepGesture
+        {
+            MouthGap = float.PositiveInfinity,
+            FaceGap = float.PositiveInfinity,
+            EyeHand = float.PositiveInfinity,
+            EyeItem = float.PositiveInfinity,
+        };
+        sweepGestureKey = -1;
+    }
+
+    /// <summary>
+    /// One input frame of the sweep, after every gesture wrote its request and before the block clears it: which route
+    /// asks for the held item's use and from how far, in real metres. One <c>[selftest] vr.504 trace</c> line when
+    /// that changes and every 30th frame, so a use that starts from the resting hold shows its distances (#221).
+    /// </summary>
+    internal static void SweepGestureSample(CharacterInput input)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        var item = c != null ? c.data.currentItem : null;
+        if (item == null || rig == null || rig.Head == null)
+            return;
+        bool left = LocalHold.ItemInLeftHand;
+        var hand = rig.Hand(left);
+        if (hand == null)
+            return;
+        var eye = rig.Head.position;
+        float eyeHand = RealScale.Real(Vector3.Distance(hand.position, eye));
+        float eyeItem = RealScale.Real(
+            Vector3.Distance(HeldItemPoints.Nearest(item, hand, left, eye), eye)
+        );
+        float eyeBody = RealScale.Real(Vector3.Distance(item.Center(), eye));
+        float mouthGap = ItemGestures.AtMouth(item)
+            ? HeldGestures.OwnMouthGap(hand, left, HeldGestures.OwnMouth(rig.Head))
+            : float.PositiveInfinity;
+        bool mouth = PhysicalInteraction.PrimaryAtMouth;
+        bool face = HeldGestures.AtFace;
+        bool other = GestureRequests.PrimaryHeld && !face;
+        bool trigger = PhysicalInteraction.PrimaryDown;
+        sweepGesture.Mouth |= mouth;
+        sweepGesture.Face |= face;
+        sweepGesture.Other |= other;
+        sweepGesture.Trigger |= trigger;
+        sweepGesture.FaceZone |= HeldGestures.FaceContact;
+        sweepGesture.BodyZone |= HeldGestures.AtBody;
+        sweepGesture.MouthGap = Mathf.Min(sweepGesture.MouthGap, mouthGap);
+        sweepGesture.FaceGap = Mathf.Min(sweepGesture.FaceGap, HeldGestures.FaceDistance);
+        sweepGesture.EyeHand = Mathf.Min(sweepGesture.EyeHand, eyeHand);
+        sweepGesture.EyeItem = Mathf.Min(sweepGesture.EyeItem, eyeItem);
+        int key =
+            (mouth ? 1 : 0)
+            | (face ? 2 : 0)
+            | (other ? 4 : 0)
+            | (trigger ? 8 : 0)
+            | (HeldGestures.FaceContact ? 16 : 0)
+            | (HeldGestures.AtBody ? 32 : 0)
+            | (input.usePrimaryIsPressed ? 64 : 0)
+            | (left ? 128 : 0)
+            | (item.GetInstanceID() << 8);
+        if (key == sweepGestureKey && Time.frameCount - sweepGestureLogged < 30)
+            return;
+        sweepGestureKey = key;
+        sweepGestureLogged = Time.frameCount;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.504 trace f{Time.frameCount} {item.name} {(left ? "left" : "right")} {ItemGestures.Use}: eye to hand {eyeHand:0.000} m, to the drawn item {eyeItem:0.000}, to the physics item {eyeBody:0.000}; mouth gap {mouthGap:0.000} (at mouth {mouth}); face spot {HeldGestures.FaceDistance:0.000} of reach {HeldGestures.FaceReach:0.000} (contact {HeldGestures.FaceContact}, dwell {HeldGestures.FaceDwellFraction:0.00}, on {face}); body gap {HeldGestures.BodyGap:0.000} (contact {HeldGestures.AtBody}, other request {other}); trigger {trigger}; use pressed {input.usePrimaryIsPressed} (blocked), cast {item.castProgress:0.00}; rig x{RealScale.Of:0.000}"
+            )
+        );
     }
 
     struct SweepRow
@@ -95,11 +248,21 @@ internal sealed partial class SelfTestRunner
         var rows = new List<SweepRow>();
         var lost = new List<string>();
         var skipped = new List<string>();
+        var atRest = new List<string>();
+        var inZone = new List<string>();
+        string died = null;
+        var home = c.Center;
+        bool recentreHelps = true;
+        var only = SweepOnly();
+        // Nothing the resting hold asks for reaches the game; what asked is read and listed (atRest).
+        SelfTestInputPatch.BlockUse = true;
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
         foreach (var prefab in all)
         {
+            if (prefab != null && only != null && !only.Contains(SweepFileName(prefab.name)))
+                continue;
             string why = SweepSkip(prefab, components);
             if (why != null)
             {
@@ -107,14 +270,47 @@ internal sealed partial class SelfTestRunner
                 continue;
             }
             string itemName = prefab.name;
+            // Once a recentre has not brought the body back, no more are tried: each costs four seconds.
+            if (recentreHelps && Locomotion.LocomotionInput.HeadOffBody > SweepHeadOffBody)
+            {
+                float was = Locomotion.LocomotionInput.HeadOffBody;
+                yield return SettleRecenter(VRRig.Instance);
+                recentreHelps = Locomotion.LocomotionInput.HeadOffBody <= SweepHeadOffBody;
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.504 recentred before {itemName}: head off body {was:0.000} -> {Locomotion.LocomotionInput.HeadOffBody:0.000} m"
+                    )
+                );
+            }
             yield return Guard(
-                SweepItem(c, driver, prefab, info, rows, lost),
+                SweepItem(c, driver, prefab, info, rows, lost, skipped, atRest, inZone),
                 Now + SweepItemBudget,
                 e => lost.Add($"{itemName}: {(e == null ? "over its time" : e.Message)}")
             );
             if (HeldItem() != null)
-                yield return Guard(ReleaseHeld(), Now + 5f, _ => { });
+                yield return Guard(SweepRelease(c), Now + 5f, _ => { });
+            // Thrown or pushed away (the holder flew 55 m during the EggRaven's left hold in run 3, cause not found;
+            // the Checkpoint Flag's left hold throws it 2 m): back to where the sweep stands, so the next items are
+            // read on a still body.
+            if (c != null && Vector3.Distance(c.Center, home) > SweepHomeRadius)
+            {
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.504 body {Vector3.Distance(c.Center, home):0.0} m from its place after {itemName}: warped back"
+                    )
+                );
+                yield return SettleWarp(c, home);
+                yield return SettleRecenter(VRRig.Instance);
+                recentreHelps = true;
+            }
+            // A dead or downed holder holds nothing: every later reading would be of an item lying far away.
+            if (c == null || c.data.dead || c.data.passedOut || c.data.fullyPassedOut)
+            {
+                died = itemName;
+                break;
+            }
         }
+        SelfTestInputPatch.BlockUse = false;
         FreeTurn(true);
         FreeTurn(false);
 
@@ -138,14 +334,30 @@ internal sealed partial class SelfTestRunner
             "[selftest] vr.504 not held: "
                 + (skipped.Count > 0 ? string.Join("; ", skipped) : "none")
         );
-        string tally = F(
-            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost"
+        Plugin.Log.LogInfo(
+            "[selftest] vr.504 use asked for at rest: "
+                + (atRest.Count > 0 ? string.Join("; ", atRest) : "none")
         );
-        if (fail > 0 || lost.Count > 0)
+        // Not a failure: the resting hold has the item's drawn box in a use zone, so a hand that moves once and
+        // rests here again starts the use.
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 in a use zone at rest ({inZone.Count}): ")
+                + (inZone.Count > 0 ? string.Join("; ", inZone) : "none")
+        );
+        string tally = F(
+            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line)"
+        );
+        if (fail > 0 || lost.Count > 0 || atRest.Count > 0 || died != null)
             Fail(
-                tally
+                (
+                    died != null
+                        ? $"the holder died or passed out at {died}, the sweep stopped; "
+                        : ""
+                )
+                    + tally
                     + (worst.Count > 0 ? "; worst: " + string.Join("; ", worst) : "")
                     + (lost.Count > 0 ? "; lost: " + string.Join("; ", lost) : "")
+                    + (atRest.Count > 0 ? "; use at rest: " + string.Join("; ", atRest) : "")
             );
         else
             stepNote = tally;
@@ -160,6 +372,10 @@ internal sealed partial class SelfTestRunner
             return "missing";
         if (!prefab.TryGetComponent<PhotonView>(out _))
             return "no PhotonView, cannot be spawned";
+        // Player.AddItem puts a pack in the backpack slot (Player.cs:118-124) and Backpack.Interact opens its wheel
+        // (Backpack.cs:32-35): a give leaves it on the ground before the hips, where it pushes the body.
+        if (prefab is Backpack)
+            return "a pack: worn on the back, a give never puts it in the hand";
         components.Clear();
         foreach (var component in prefab.GetComponentsInChildren<Component>(true))
             if (component != null)
@@ -181,9 +397,13 @@ internal sealed partial class SelfTestRunner
         Item prefab,
         ItemHoldInfo info,
         List<SweepRow> rows,
-        List<string> lost
+        List<string> lost,
+        List<string> skipped,
+        List<string> atRest,
+        List<string> inZone
     )
     {
+        var givenAt = c.Center;
         if (!SandboxActions.GiveItem(prefab))
         {
             lost.Add($"{prefab.name}: {SandboxActions.LastMessage}");
@@ -193,9 +413,18 @@ internal sealed partial class SelfTestRunner
         // As in GiveAndHold: one Update for PhysicalInteraction.TrackHeldItem to pick the holding hand.
         yield return null;
         var item = HeldItem();
-        if (item == null || item.itemID != prefab.itemID)
+        if (item != null && item.itemID != prefab.itemID)
+        {
+            // Mandrake_Hidden is a Mandrake once pulled up, which the sweep holds under its own name.
+            skipped.Add($"{prefab.name} (in the hand it is {item.name.Replace("(Clone)", "")})");
+            yield return SweepRelease(c);
+            yield break;
+        }
+        if (item == null)
         {
             lost.Add($"{prefab.name}: not in hand 5 s after the give");
+            // What was given lies before the hips and would push the body off its head.
+            ClearAround(c);
             yield break;
         }
         spawned.Add(item.gameObject);
@@ -206,7 +435,23 @@ internal sealed partial class SelfTestRunner
             bool left = h == 1;
             LocalHold.ItemInLeftHand = left;
             LocalHold.TwoHand = false;
+            // The sweep's pass to the left hand moves no hand: an arrival there, like the give.
+            if (left)
+                PhysicalInteraction.ItemArrived(true);
+            SweepGestureReset();
             yield return Wait(SweepSettle);
+            // Nothing solid to measure the fist against (EarlyWorm: its drawn body has no collider, in the game's own
+            // hold too): no levitation or forearm clause can be read, so it is listed, not ranked. Read once the
+            // equip has settled: a just-given item's colliders are not solid yet.
+            if (!left && item != null && HeldItem() == item)
+            {
+                ItemSolidGap(item, item.transform.position, out int solids);
+                if (solids == 0)
+                {
+                    skipped.Add($"{prefab.name} (no solid collider to measure the hand against)");
+                    break;
+                }
+            }
             if (item == null || HeldItem() != item || !info.Bind(item))
             {
                 lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");
@@ -221,6 +466,17 @@ internal sealed partial class SelfTestRunner
             if (item == null)
             {
                 lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");
+                break;
+            }
+            // A body thrown from where it stood at the give holds nothing where the hands are: no reading, the item is
+            // lost. From the give, not from the sweep's start: a warp back lands a few decimetres off.
+            if (Vector3.Distance(c.Center, givenAt) > SweepHomeRadius)
+            {
+                lost.Add(
+                    F(
+                        $"{prefab.name}: the body was thrown {Vector3.Distance(c.Center, givenAt):0.0} m during the {(left ? "left" : "right")} hold"
+                    )
+                );
                 break;
             }
             var hold = SweepRead(
@@ -240,6 +496,10 @@ internal sealed partial class SelfTestRunner
             Plugin.Log.LogInfo(
                 F($"[selftest] vr.504 {prefab.name} {(left ? "left" : "right")}: {hold.Brief}")
             );
+            if (sweepGesture.Any)
+                atRest.Add($"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Text}");
+            if (sweepGesture.InZone)
+                inZone.Add($"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Zones}");
             if (left)
             {
                 row.Left = hold;
@@ -258,7 +518,7 @@ internal sealed partial class SelfTestRunner
         // A hold read before the item was lost still ranks.
         if (row.Right.Brief != null)
             rows.Add(row);
-        yield return ReleaseHeld();
+        yield return SweepRelease(c);
         if (!heldReleased)
             lost.Add($"{prefab.name} stayed in hand: {heldReleaseNote}");
     }
@@ -272,8 +532,11 @@ internal sealed partial class SelfTestRunner
     ) =>
         Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left))
             <= HoldSweep.MaxHandOff
-        && driver.HeldTarget(out var pos, out _)
-        && Vector3.Distance(item.transform.position, pos) <= HoldSweep.MaxPoseError;
+        // No pose target (the game's own weld carries it): the hand on its grip is all there is to wait for.
+        && (
+            !driver.HeldTarget(out var pos, out _)
+            || Vector3.Distance(item.transform.position, pos) <= HoldSweep.MaxPoseError
+        );
 
     /// <summary>
     /// Reads one hold as drawn. The fist is where the drawn hand closes on its controller's grip (DrawnHands.Pose at
@@ -432,7 +695,7 @@ internal sealed partial class SelfTestRunner
         return Judged(
             r,
             F(
-                $"box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), Hand_R ({info.GripLocal.x:0.000}, {info.GripLocal.y:0.000}, {info.GripLocal.z:0.000})"
+                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), Hand_R ({info.GripLocal.x:0.000}, {info.GripLocal.y:0.000}, {info.GripLocal.z:0.000})"
             )
         );
     }
@@ -486,6 +749,16 @@ internal sealed partial class SelfTestRunner
             best = Mathf.Max(best, col.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z)));
         }
         return best > 0f ? best : SweepForearmFallback;
+    }
+
+    /// <summary>The <see cref="SweepItemsFlag"/> names, or null for every item.</summary>
+    static HashSet<string> SweepOnly()
+    {
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(args, SweepItemsFlag);
+        return i >= 0 && i + 1 < args.Length
+            ? new HashSet<string>(args[i + 1].Split(','), StringComparer.OrdinalIgnoreCase)
+            : null;
     }
 
     /// <summary>An item name as a shot file name: letters and digits, the rest as dashes.</summary>
