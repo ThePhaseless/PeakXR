@@ -57,6 +57,8 @@ internal sealed partial class SelfTestRunner
 
     static float LevelOf(Vector3 v) => new Vector2(v.x, v.z).magnitude;
 
+    static System.Numerics.Vector2 Level2(Vector3 v) => new(v.x, v.z);
+
     /// <summary>The level part of <paramref name="v"/>, its length kept (<see cref="Flat"/> normalises).</summary>
     static Vector3 Flat0(Vector3 v) => new(v.x, 0f, v.z);
 
@@ -800,12 +802,20 @@ internal sealed partial class SelfTestRunner
     /// it, a 90 degree snap, and the stick still into the wall for 1.7 s. <c>vr.309-wall</c>: the ledger drops at most
     /// 0.005 m; the drawn pieces go at most 0.005 m into the wall (a direction, since a piece along the wall is allowed);
     /// the view's level travel is within 0.01 m of the body's less the drawn pieces and the stick share's travel; and
-    /// the share takes at most the debt it closed (the per-frame peak less the end) + 0.01 m. By design the snap
+    /// the share taken after the debt's peak since the snap takes at most the debt that closed along the share's own
+    /// direction (<see cref="StickShareNet.ClosedAlong"/>: (peak vector - end vector) · share direction) + 0.01 m. The
+    /// share runs along the walk, and the snap leaves the debt 45 degrees off it, so the debt's length falls by less
+    /// than the share takes with no fault (#196: 0.073 m shared on (-0.113, 0.113) left (-0.015, 0.112), 0.047 m of
+    /// length); a share before the peak would count in the sum and not in what closed. Known gap: a debt that keeps
+    /// rising while the share takes moves the peak to the end and the clause reads nothing, so the note gives the peak's
+    /// time after the snap and the share between them. By design the snap
     /// pivots about the head, so its pieces move the body and not the view. A turn whose hands' or item's sweep hits
     /// refuses its piece into the rest offset, and the stick share then brings the body back under the head
     /// (<c>avatar.local</c>), so a share on that debt is the product's rule, not a fault (a share of 0.140 m on a
     /// refused chord). A scalar share well above the share vector's length would be the body bouncing on the wall;
-    /// the note records both, and the travel since the snap tells a slide from a bounce. No step warning tick.
+    /// the note records both after the peak, the body's travel along the share's direction since the peak (a bounce
+    /// along a fixed heading keeps the sum on the vector, but not on that travel), and the travel since the snap, which
+    /// tells a slide from a bounce. No step warning tick.
     /// </summary>
     IEnumerator StickWallStep()
     {
@@ -836,23 +846,39 @@ internal sealed partial class SelfTestRunner
         var into = StanceSampler.Open();
         var view0 = rig.Head.position;
         var body0 = StanceSampler.Root;
-        // The level debt's peak, sampled every frame the window is open: the share is judged against what it closed.
-        float debtPeak = LevelOf(RigDriver.StanceDebt);
         Script(hand).Stick = new Vector2(0f, 1f);
-        for (float until = Time.unscaledTime + 0.3f; Time.unscaledTime < until; )
-        {
-            yield return null;
-            debtPeak = Mathf.Max(debtPeak, LevelOf(RigDriver.StanceDebt));
-        }
+        yield return Wait(0.3f);
         rig.RotateYaw(90f);
         var rootAtSnap = StanceSampler.Root;
         var drawnAtSnap = StanceSampler.Drawn;
+        float sumAtSnap = into.StickAbsorbed;
+        float snapTime = Time.unscaledTime;
+        // The share is judged from the level debt's peak after the snap, with the share counters, the debt vector and
+        // the body read on that same frame: the snap's pieces raise the debt over the next frames, and a share taken
+        // before the peak (or before the snap) would count in the sum but not in what closed.
+        float debtPeak = -1f;
+        Vector3 debtAtPeak = default,
+            shareAtPeak = default,
+            rootAtPeak = default,
+            drawnAtPeak = default;
+        float sumAtPeak = 0f,
+            peakTime = snapTime;
         // The wall is on the left after a right snap.
         Script(hand).Stick = new Vector2(-1f, 0f);
         for (float until = Time.unscaledTime + 1.7f; Time.unscaledTime < until; )
         {
             yield return null;
-            debtPeak = Mathf.Max(debtPeak, LevelOf(RigDriver.StanceDebt));
+            var debtNow = RigDriver.StanceDebt;
+            if (LevelOf(debtNow) > debtPeak)
+            {
+                debtPeak = LevelOf(debtNow);
+                debtAtPeak = debtNow;
+                sumAtPeak = into.StickAbsorbed;
+                shareAtPeak = into.StickShare;
+                rootAtPeak = StanceSampler.Root;
+                drawnAtPeak = StanceSampler.Drawn;
+                peakTime = Time.unscaledTime;
+            }
         }
         Script(hand).Stick = Vector2.zero;
         StanceSampler.Close(into);
@@ -863,8 +889,22 @@ internal sealed partial class SelfTestRunner
         int pieces = into.Pieces;
         int turns = into.TurnRefusals;
         int sweeps = into.SweepRefusals;
-        float debtEnd = LevelOf(RigDriver.StanceDebt);
-        float closed = Mathf.Max(0f, debtPeak - debtEnd);
+        var debtEnd = RigDriver.StanceDebt;
+        var shareAfter = share - shareAtPeak;
+        float sumAfter = shareSum - sumAtPeak;
+        float vecAfter = LevelOf(shareAfter);
+        // What the share can close: the debt's fall from its peak along the share's own direction. The share runs
+        // along the walk, so a debt left 45 degrees off it by the snap loses less length than the share takes.
+        float closed = StickShareNet.ClosedAlong(
+            Level2(debtAtPeak),
+            Level2(debtEnd),
+            Level2(shareAfter)
+        );
+        var dir = vecAfter > 1e-6f ? shareAfter / vecAfter : Vector3.zero;
+        float bodyAlong = Vector3.Dot(
+            StanceSampler.Root - rootAtPeak - (StanceSampler.Drawn - drawnAtPeak),
+            dir
+        );
         float intoWallPieces = Vector3.Dot(drawn, ahead);
         float apart = LevelOf(
             rig.Head.position - view0 - (StanceSampler.Root - body0 - drawn - share)
@@ -876,11 +916,11 @@ internal sealed partial class SelfTestRunner
             dropped <= 0.005f
                 && intoWallPieces <= 0.005f
                 && apart <= 0.01f
-                && shareSum <= closed + 0.01f,
+                && sumAfter <= closed + 0.01f,
             F(
-                $"into the wall: the ledger dropped {dropped:0.000} m; {pieces} pieces drawn {LevelOf(drawn):0.000} m, {intoWallPieces:0.000} m into the wall; the view and the body {apart:0.000} m apart in level travel less the drawn pieces and the share (body {LevelOf(StanceSampler.Root - body0):0.000} m); the stick share took {shareSum:0.000} m, its vector {LevelOf(share):0.000} m, on a debt that peaked {debtPeak:0.000} m and ended {debtEnd:0.000} m, so {closed:0.000} m closed; since the snap, less its drawn pieces, the body moved {LevelOf(since):0.000} m, {intoWall:0.000} m toward the wall; {turns} turn and {sweeps} sweep refusals"
+                $"into the wall: the ledger dropped {dropped:0.000} m; {pieces} pieces drawn {LevelOf(drawn):0.000} m, {intoWallPieces:0.000} m into the wall; the view and the body {apart:0.000} m apart in level travel less the drawn pieces and the share (body {LevelOf(StanceSampler.Root - body0):0.000} m); the stick share took {shareSum:0.000} m over the step, {sumAfter:0.000} m after the debt's post-snap peak (its vector {vecAfter:0.000} m, so {sumAfter - vecAfter:0.000} m of sum over vector, the bounce sign); the peak came {peakTime - snapTime:0.00} s after the snap, with {sumAtPeak - sumAtSnap:0.000} m shared between them (a debt still rising while the share takes moves the peak late and leaves it there); the debt went from ({debtAtPeak.x:0.000}, {debtAtPeak.z:0.000}) at the peak ({debtPeak:0.000} m) to ({debtEnd.x:0.000}, {debtEnd.z:0.000}) ({LevelOf(debtEnd):0.000} m), so {closed:0.000} m closed along the share's direction ({closed - vecAfter:0.000} m more than the share vector: positive when something besides the share closed it, negative when it grew back) and {debtPeak - LevelOf(debtEnd):0.000} m of length; the body moved {bodyAlong:0.000} m along the share's direction since the peak, less its drawn pieces; since the snap, less its drawn pieces, the body moved {LevelOf(since):0.000} m, {intoWall:0.000} m toward the wall; {turns} turn and {sweeps} sweep refusals"
             ),
-            "0.005 m dropped, 0.005 m of pieces into the wall, 0.01 m apart less the drawn pieces and the share, share within the closed debt + 0.01 m",
+            "0.005 m dropped, 0.005 m of pieces into the wall, 0.01 m apart less the drawn pieces and the share, share after the debt's post-snap peak within the debt it closed along the share's direction + 0.01 m",
             fails,
             notes,
             into
