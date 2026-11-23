@@ -28,6 +28,8 @@ public enum VRAntialiasing
 /// The <c>CameraQuad</c> status overlays, sized from the mono frustum, are placed head-locked by ui.world and moved ahead
 /// of each eye by <see cref="EyeMatrixFeature"/> (<c>Render.EyeLockedOverlays</c>). Big sheets of hazard smoke fade near
 /// the eyes, with a haze in their place (<see cref="SmokeNearFade"/>, <c>Render.NearSmokeFade</c>).
+/// Foveated rendering is opt-in (<c>Render.Foveation</c>, off by default until seen in a headset): see
+/// <see cref="FoveationDriver"/>.
 /// </summary>
 public sealed class RenderFixesFeature : Feature
 {
@@ -50,6 +52,8 @@ public sealed class RenderFixesFeature : Feature
     internal static ConfigEntry<bool> EyeLockedOverlays;
     internal static ConfigEntry<bool> NearSmokeFade;
     internal static ConfigEntry<float> PerfLogSeconds;
+    internal static ConfigEntry<float> Foveation;
+    internal static ConfigEntry<bool> FoveationEyeTracked;
 
     public override string Id => "render.fixes";
 
@@ -248,6 +252,29 @@ public sealed class RenderFixesFeature : Feature
                 new AcceptableValueRange<float>(0f, 60f)
             )
         );
+        Foveation = Plugin.Settings.Bind(
+            section,
+            "Foveation",
+            0f,
+            new ConfigDescription(
+                "Foveated rendering in VR: draws the edges of each eye at a lower shading rate to save GPU time. 0 is "
+                    + "off, the default until it has been seen working in a headset; 1 is the strongest. Needs "
+                    + "Direct3D12 or Vulkan (not Direct3D11), an RTX 20 / RX 6000 or newer GPU and the OpenXR runtime. "
+                    + "Turning it on from 0 takes effect after a game restart; other changes apply at once. The log line "
+                    + "'[render.fixes] foveation' says whether it runs and why not.",
+                new AcceptableValueRange<float>(0f, 1f)
+            )
+        );
+        FoveationEyeTracked = Plugin.Settings.Bind(
+            section,
+            "FoveationEyeTracked",
+            true,
+            new ConfigDescription(
+                "On headsets with eye tracking (Steam Frame), keep the sharp area where you look. Only acts when "
+                    + "Foveation is above 0, the game runs on Vulkan (-force-vulkan) and the runtime offers eye-tracked "
+                    + "foveation; otherwise the sharp area stays in the middle."
+            )
+        );
 
         RenderPatches.Resolve();
         EyeCulling.Resolve();
@@ -269,5 +296,6 @@ public sealed class RenderFixesFeature : Feature
         Object.DontDestroyOnLoad(go);
         go.AddComponent<RenderDriver>();
         go.AddComponent<SmokeNearFade>();
+        go.AddComponent<FoveationDriver>();
     }
 }
