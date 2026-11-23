@@ -61,11 +61,15 @@ public readonly struct HoldSweepVerdict
     public readonly string Reason;
     public readonly float Score;
 
-    public HoldSweepVerdict(HoldClass cls, string reason, float score)
+    /// <summary>The clause that gave <see cref="Score"/>: gap, hand, forearm, pose, axis or second.</summary>
+    public readonly string Lead;
+
+    public HoldSweepVerdict(HoldClass cls, string reason, float score, string lead)
     {
         Class = cls;
         Reason = reason;
         Score = score;
+        Lead = lead;
     }
 }
 
@@ -90,6 +94,11 @@ public static class HoldSweep
     /// degrees, before it is PeakXR's fault (a left mirror or a front turn).</summary>
     public const float AxisSlack = 15f;
 
+    /// <summary>How much farther than the game's own fist a fist may sit off the item where the game holds it off the
+    /// hand, metres: a right hold reads the game's gap itself, so only the arm's lag and the left hold's mirror add to
+    /// it (vr.244's <c>LeftHoldSlack</c>).</summary>
+    public const float GapSlack = 0.02f;
+
     /// <summary>Longest side over the next for an item to count as a stick whose axis the fist should follow.</summary>
     public const float StickRatio = 2f;
 
@@ -113,7 +122,8 @@ public static class HoldSweep
             else
                 Add(game, $"the game's own hold puts the item {game0:0.000} m into the forearm");
         }
-        if (r.PoseError > MaxPoseError)
+        // NaN too: no pose target to hold the item to.
+        if (!(r.PoseError <= MaxPoseError))
             Add(fails, $"item {r.PoseError:0.000} m off its controller pose > {MaxPoseError:0.00}");
         if (r.Axis > MaxAxisDegrees)
         {
@@ -126,22 +136,36 @@ public static class HoldSweep
         if (!float.IsNaN(r.SecondGap))
             Off(r.SecondGap, r.GameSecondGap, "second grip off the item", "the second fist");
 
-        float score = Ratio(r.Gap, ArmPoseJudge.MaxItemGap);
-        score = MathF.Max(score, Ratio(r.HandOff, MaxHandOff));
-        score = MathF.Max(score, Ratio(r.ForearmDepth, ArmPoseJudge.MaxDepth));
-        score = MathF.Max(score, Ratio(r.PoseError, MaxPoseError));
-        score = MathF.Max(score, Ratio(r.Axis, MaxAxisDegrees));
-        score = MathF.Max(score, Ratio(r.SecondGap, ArmPoseJudge.MaxItemGap));
+        float score = 0f;
+        string lead = "gap";
+        Lead(r.Gap, ArmPoseJudge.MaxItemGap, "gap");
+        Lead(r.HandOff, MaxHandOff, "hand");
+        Lead(r.ForearmDepth, ArmPoseJudge.MaxDepth, "forearm");
+        Lead(r.PoseError, MaxPoseError, "pose");
+        Lead(r.Axis, MaxAxisDegrees, "axis");
+        Lead(r.SecondGap, ArmPoseJudge.MaxItemGap, "second");
 
         if (fails.Length > 0)
-            return new HoldSweepVerdict(HoldClass.Fail, fails.ToString(), score);
+            return new HoldSweepVerdict(HoldClass.Fail, fails.ToString(), score, lead);
         return game.Length > 0
-            ? new HoldSweepVerdict(HoldClass.Game, game.ToString(), score)
-            : new HoldSweepVerdict(HoldClass.Ok, "", score);
+            ? new HoldSweepVerdict(HoldClass.Game, game.ToString(), score, lead)
+            : new HoldSweepVerdict(HoldClass.Ok, "", score, lead);
+
+        void Lead(float value, float limit, string name)
+        {
+            float ratio = Ratio(value, limit);
+            if (ratio > score)
+            {
+                score = ratio;
+                lead = name;
+            }
+        }
 
         void Off(float gap, float gameGap, string fail, string what)
         {
-            float limit = ArmPoseJudge.ItemGapLimit(float.IsNaN(gameGap) ? 0f : gameGap);
+            float limit = ArmPoseJudge.ItemGapLimit(
+                (float.IsNaN(gameGap) ? 0f : gameGap) + GapSlack
+            );
             if (!(gap <= limit))
                 Add(fails, $"{fail}: {what} {gap:0.000} m off the item > {limit:0.000}");
             else if (gap > ArmPoseJudge.MaxItemGap)

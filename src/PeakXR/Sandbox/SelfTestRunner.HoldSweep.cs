@@ -57,6 +57,7 @@ internal sealed partial class SelfTestRunner
         public SweepHold Left;
         public bool HasLeft;
         public float Score => HasLeft ? Mathf.Max(Right.V.Score, Left.V.Score) : Right.V.Score;
+        public string Lead => HasLeft && Left.V.Score > Right.V.Score ? Left.V.Lead : Right.V.Lead;
         public HoldClass Class =>
             HasLeft && Left.V.Class > Right.V.Class ? Left.V.Class : Right.V.Class;
     }
@@ -127,7 +128,7 @@ internal sealed partial class SelfTestRunner
             fail += row.Class == HoldClass.Fail ? 1 : 0;
             game += row.Class == HoldClass.Game ? 1 : 0;
             string line = F(
-                $"{row.Item} {row.Class} score {row.Score:0.0}: R {row.Right.Brief}{(row.HasLeft ? " | L " + row.Left.Brief : "")}"
+                $"{row.Item} {row.Class} score {row.Score:0.0} ({row.Lead}): R {row.Right.Brief}{(row.HasLeft ? " | L " + row.Left.Brief : "")}"
             );
             Plugin.Log.LogInfo(F($"[selftest] vr.504 rank {i + 1}: {line}"));
             if (row.Class == HoldClass.Fail && worst.Count < SweepWorst)
@@ -444,7 +445,7 @@ internal sealed partial class SelfTestRunner
             R = r,
             V = v,
             Brief = F(
-                $"{v.Class} score {v.Score:0.0} gap {r.Gap:0.000} m (game {r.GameGap:0.000}), hand off grip {r.HandOff:0.000}, forearm depth {r.ForearmDepth:0.000} (game {r.GameForearmDepth:0.000}), axis {r.Axis:0} deg (game {r.GameAxis:0}), off pose {r.PoseError:0.000} m, second {r.SecondGap:0.000} (game {r.GameSecondGap:0.000}){(v.Reason.Length > 0 ? ": " + v.Reason : "")}; {extra}"
+                $"{v.Class} score {v.Score:0.0} ({v.Lead}) gap {r.Gap:0.000} m (game {r.GameGap:0.000}), hand off grip {r.HandOff:0.000}, forearm depth {r.ForearmDepth:0.000} (game {r.GameForearmDepth:0.000}), axis {r.Axis:0} deg (game {r.GameAxis:0}), off pose {r.PoseError:0.000} m, second {r.SecondGap:0.000} (game {r.GameSecondGap:0.000}){(v.Reason.Length > 0 ? ": " + v.Reason : "")}; {extra}"
             ),
         };
     }

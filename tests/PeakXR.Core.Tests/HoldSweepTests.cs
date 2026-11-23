@@ -57,6 +57,38 @@ public class HoldSweepTests
     }
 
     [Fact]
+    public void Judge_JustPastAnOffHandGameHold_IsGameWithinTheSlack()
+    {
+        // A right hold reads the game's own gap; a millimetre of arm lag must not turn it red.
+        var r = Clean();
+        r.GameGap = 0.1f;
+        r.Gap = 0.1f + HoldSweep.GapSlack - 0.001f;
+        Assert.Equal(HoldClass.Game, HoldSweep.Judge(r).Class);
+        r.Gap = 0.1f + HoldSweep.GapSlack + 0.001f;
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_NoPoseTarget_Fails()
+    {
+        var r = Clean();
+        r.PoseError = float.NaN;
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_Lead_NamesTheClauseThatScored()
+    {
+        var r = Clean();
+        r.Gap = 0.12f;
+        r.GameGap = 0.13f;
+        Assert.Equal("gap", HoldSweep.Judge(r).Lead);
+        r.ForearmDepth = 0.1f;
+        r.GameForearmDepth = 0.1f;
+        Assert.Equal("forearm", HoldSweep.Judge(r).Lead);
+    }
+
+    [Fact]
     public void Judge_NoGameBaseline_UsesTheFistRadius()
     {
         var r = Clean();
