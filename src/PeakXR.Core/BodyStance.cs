@@ -1150,11 +1150,7 @@ public sealed class OwnMotion
         float facing = heading ?? look.X;
         if (_haveLook && dt > 0f)
         {
-            float yaw = (look.X - _look.X) % 360f;
-            yaw =
-                yaw > 180f ? yaw - 360f
-                : yaw < -180f ? yaw + 360f
-                : yaw;
+            float yaw = LookMath.WrapDegrees(look.X - _look.X);
             float moved = new Vector2(yaw, look.Y - _look.Y).Length();
             float bodyTurned = MathF.Abs(BodySlotLayout.DeltaAngle(_facing, facing));
             if (leaning || MathF.Max(moved, bodyTurned) / dt > LookRate)
