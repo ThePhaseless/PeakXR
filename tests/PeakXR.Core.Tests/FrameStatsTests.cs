@@ -598,49 +598,22 @@ public class GraphicsAdviceTests
         Assert.DoesNotContain("add -force-vulkan", advice);
     }
 
-    [Fact]
-    public void FoveationVulkanUnderProtonOnNvidia_PointsToDirect3D12()
-    {
-        var advice = GraphicsAdvice.For("Vulkan", underWine: true, nvidia: true, foveation: true);
-        Assert.NotNull(advice);
-        Assert.Contains("remove -force-vulkan", advice);
-        Assert.Contains("Direct3D12", advice);
-        Assert.Contains("PROTON_ENABLE_WAYLAND=0", advice);
-        Assert.Contains("untested", advice);
-        Assert.Contains("-force-d3d11", advice);
-        Assert.DoesNotContain("add -force-vulkan", advice);
-    }
-
-    [Fact]
-    public void FoveationDirect3D11UnderProtonOnNvidia_PointsToDirect3D12()
-    {
-        var advice = GraphicsAdvice.For(
-            "Direct3D11",
-            underWine: true,
-            nvidia: true,
-            foveation: true
+    [Theory]
+    [InlineData("Direct3D11", false)]
+    [InlineData("Direct3D12", false)]
+    [InlineData("Vulkan", false)]
+    [InlineData("Direct3D11", true)]
+    public void FoveationNeverSteersNvidiaUnderProton(string api, bool wayland) =>
+        Assert.Equal(
+            GraphicsAdvice.For(api, underWine: true, nvidia: true, waylandDriver: wayland),
+            GraphicsAdvice.For(
+                api,
+                underWine: true,
+                nvidia: true,
+                waylandDriver: wayland,
+                foveation: true
+            )
         );
-        Assert.NotNull(advice);
-        Assert.Contains("cannot foveate", advice);
-        Assert.Contains("remove -force-d3d11", advice);
-        Assert.Contains("untested", advice);
-        Assert.Contains("put -force-d3d11 back", advice);
-        Assert.DoesNotContain("add -force-vulkan", advice);
-    }
-
-    [Fact]
-    public void FoveationDirect3D12UnderProtonOnNvidia_KeepsTheWayBack()
-    {
-        var advice = GraphicsAdvice.For(
-            "Direct3D12",
-            underWine: true,
-            nvidia: true,
-            foveation: true
-        );
-        Assert.NotNull(advice);
-        Assert.Contains("untested", advice);
-        Assert.Contains("add -force-d3d11", advice);
-    }
 
     [Fact]
     public void FoveationDirect3D11OnWindows_PointsAwayFromDirect3D11()

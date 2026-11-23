@@ -88,8 +88,8 @@ Most testing so far ran on Linux. On Windows, PEAK starts on Direct3D12, which u
 For a higher frame rate add `-force-d3d11` to PEAK's launch options in Steam (Properties, General,
 Launch options), or pick "PEAK using DX11" when Steam asks. If you launch from a mod manager, put it in
 the manager's launch arguments setting instead. The log line `[xr.bootstrap] Graphics API` says which
-one is running; see [Check that it works](#check-that-it-works). Foveated rendering (`Render.Foveation`)
-needs Direct3D12 or Vulkan, so leave out `-force-d3d11` if you turn it on; on a Steam Frame, eye-tracked
+one is running; see [Check that it works](#check-that-it-works). Foveated rendering (`Render.Foveation`, on by
+default) needs Direct3D12 or Vulkan, so it is off under `-force-d3d11`; on a Steam Frame, eye-tracked
 foveation needs `-force-vulkan`.
 
 ### Linux (Steam with Proton)

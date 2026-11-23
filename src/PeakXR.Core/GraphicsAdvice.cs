@@ -67,7 +67,8 @@ public static class GraphicsAdvice
     /// <param name="underWine">The game runs under Wine or Proton.</param>
     /// <param name="nvidia">The GPU is an NVIDIA one; null when unknown (<see cref="Nvidia"/>).</param>
     /// <param name="waylandDriver">Proton runs its Wayland driver (<c>PROTON_ENABLE_WAYLAND</c> set and not 0).</param>
-    /// <param name="foveation">Render.Foveation is on, which Direct3D11 cannot do.</param>
+    /// <param name="foveation">Render.Foveation is on, which Direct3D11 cannot do. Ignored for NVIDIA under Proton,
+    /// where Direct3D11 is the API known to start VR.</param>
     /// <returns>The advice, or null when the API is fine as it is.</returns>
     public static string For(
         string api,
@@ -83,25 +84,13 @@ public static class GraphicsAdvice
                 + $"Launch options {Where}.";
         if (underWine && nvidia == true)
         {
-            if (api == "Vulkan" && foveation)
-                return "Vulkan VR crashes on NVIDIA under Proton: remove -force-vulkan from PEAK's Launch options "
-                    + $"{Where}, with PROTON_ENABLE_WAYLAND=0 before %command%, so it starts on Direct3D12, which keeps "
-                    + "fixed foveation (Render.Foveation). Direct3D12 VR under Proton is untested: if VR fails to start, "
-                    + "add -force-d3d11, which works but cannot foveate.";
             if (api == "Vulkan")
                 return "Vulkan VR crashes on NVIDIA under Proton: remove -force-vulkan and add -force-d3d11 to PEAK's "
                     + $"Launch options {Where}, with PROTON_ENABLE_WAYLAND=0 before %command%.";
             if (waylandDriver)
                 return $"{api} cannot start VR on Proton's Wayland driver: put PROTON_ENABLE_WAYLAND=0 before %command% "
                     + $"in PEAK's Launch options {Where}.";
-            if (foveation)
-                return api == "Direct3D11"
-                    ? "Direct3D11 cannot foveate (Render.Foveation is on): remove -force-d3d11 from PEAK's Launch "
-                        + $"options {Where} so it starts on Direct3D12 for fixed foveation. Direct3D12 VR under Proton "
-                        + "is untested: if VR fails to start, put -force-d3d11 back (no foveation). Eye-tracked "
-                        + "foveation needs Vulkan, which crashes VR on NVIDIA under Proton."
-                    : $"{api} VR under Proton is untested: if VR fails to start, add -force-d3d11 to PEAK's Launch "
-                        + $"options {Where} (no foveation).";
+            // Foveation never steers NVIDIA under Proton: Direct3D11 is the API known to start VR there.
             return api == "Direct3D11"
                 ? null
                 : $"{api} under Proton is less tested than Direct3D11 on NVIDIA: add -force-d3d11 to PEAK's Launch options {Where}.";

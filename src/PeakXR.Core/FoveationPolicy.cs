@@ -85,6 +85,12 @@ public static class FoveationPolicy
             return FoveationMode.Unsupported;
         }
         var vulkan = f.Api == "Vulkan";
+        if (vulkan && !f.FbFoveation)
+        {
+            why =
+                "Vulkan without XR_FB_foveation leaves Unity's compute path, which UUM-96799 saw inverted (blurry centre); use Direct3D12 for fixed foveation";
+            return FoveationMode.Unsupported;
+        }
         if (f.EyeTracked && vulkan && f.GazeExtension)
         {
             why = "eye-tracked: XR_META_foveation_eye_tracked enabled on Vulkan";
@@ -97,9 +103,6 @@ public static class FoveationPolicy
                 : !vulkan ? "eye tracking needs Vulkan (-force-vulkan)"
                 : "the runtime offers no XR_META_foveation_eye_tracked"
             );
-        if (vulkan && !f.FbFoveation)
-            why +=
-                "; without XR_FB_foveation Unity uses its compute path, which UUM-96799 saw inverted on Vulkan (blurry centre): if so use Direct3D12";
         return FoveationMode.Fixed;
     }
 
