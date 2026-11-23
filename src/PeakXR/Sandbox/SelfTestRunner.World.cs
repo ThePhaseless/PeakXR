@@ -745,7 +745,11 @@ internal sealed partial class SelfTestRunner
     IEnumerator FlameToFuse(Item torchPrefab, Component fuse, Func<bool> done, float seconds)
     {
         var c = Character.localCharacter;
-        var at = fuse.transform.position;
+        // Where the fuse is, by its collider: a scout cannon's fuse transform sits at the cannon's pivot, 0.6 m inside
+        // its body, so the stand 0.8 m from it left the body 0.4 m from the fuse and the held torch pressed on the
+        // cannon, where the weld kept it, 0.3-0.9 m off its place through the reach (#193).
+        var fuseCol = fuse.GetComponentInChildren<Collider>();
+        var at = fuseCol != null ? fuseCol.bounds.center : fuse.transform.position;
         var cannon = fuse.GetComponentInParent<ScoutCannon>();
         var entry =
             cannon != null ? GameMember.Field<ScoutCannon, Transform>("entry")(cannon) : null;
@@ -789,7 +793,6 @@ internal sealed partial class SelfTestRunner
             outSide ? fuseOut
             : entry != null ? at - entry.position
             : default;
-        var fuseCol = fuse.GetComponentInChildren<Collider>();
         Vector3 Touch() => fuseCol != null ? fuseCol.bounds.center : at;
         // The side the first warp stands on, read before it moves the body (WarpFacing stands on the player's side).
         var standSide = side == default ? Flat(c.Center - at) : side;
