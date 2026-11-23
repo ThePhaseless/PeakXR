@@ -133,6 +133,13 @@ internal sealed partial class SelfTestRunner
         public float MapPullIn;
         public float MapExcess;
         public float LineOff;
+
+        /// <summary>Empty hand: the drawn wrist bone off the driver's own IK target
+        /// (<see cref="AvatarPoseDriver.HandTarget(bool, out Vector3, out Quaternion)"/>), m, and its rotation off
+        /// the target's, degrees (worst frame): a hand gap with a small wrist gap is the fist turned about the wrist,
+        /// a large one the IK or the ragdoll not reaching its target.</summary>
+        public float WristTargetGap;
+        public float WristTargetAngle;
         public Vector3 ElbowLocal;
         public Vector3 HandLocal;
     }
@@ -753,6 +760,14 @@ internal sealed partial class SelfTestRunner
                 out offLine,
                 out clamped
             );
+            if (driver.HandTarget(left, out var aimed, out var aimedRot))
+            {
+                s.WristTargetGap = Mathf.Max(s.WristTargetGap, Vector3.Distance(wrist, aimed));
+                s.WristTargetAngle = Mathf.Max(
+                    s.WristTargetAngle,
+                    Quaternion.Angle(tip.rotation, aimedRot)
+                );
+            }
         }
         s.Reached = first ? reached : s.Reached && reached;
         s.Clamped |= clamped;
@@ -986,7 +1001,7 @@ internal sealed partial class SelfTestRunner
             held
                 ? F($"{s.Gap:0.000} m off the item's grip")
                 : F(
-                    $"{s.Gap:0.000} m off its controller as moved out of the body (deflected {s.Deflect:0.000} m, drawn arm x{s.Drawn:0.00}), {s.OffLine:0} deg off its line, past the drawn reach {s.Clamped}"
+                    $"{s.Gap:0.000} m off its controller as moved out of the body (deflected {s.Deflect:0.000} m, drawn arm x{s.Drawn:0.00}), {s.OffLine:0} deg off its line, past the drawn reach {s.Clamped}; wrist bone {s.WristTargetGap:0.000} m and {s.WristTargetAngle:0} deg off the driver's IK target"
                 ),
             held
                 ? F($"{DrawnGripTolerance:0.00} m")
