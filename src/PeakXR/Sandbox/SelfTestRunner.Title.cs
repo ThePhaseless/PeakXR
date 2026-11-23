@@ -19,9 +19,8 @@ namespace PeakXR.Sandbox;
 /// The title's clicks as a player makes them. Offline, PEAK covers the title with its connection popup until it is
 /// answered (MainMenuPageHandler.cs:89-107), so every title step answers it first, the way a player would, and then
 /// judges the real title buttons (#170). A pull also reaches the real controller's Input System trigger, as a
-/// player's does. With only the state isolation lost the game's module still found no title button (the raycast guard
-/// of #132 held, 2026-11-23 run without the listener), so vr.489 is what catches that; a second click here needs both
-/// lost (#133, #134).
+/// player's does. A 2026-11-23 run without the state listener still saw one click per pull here (likely the raycast
+/// guard of #132 keeping the game's module off the panel), so vr.489 is what catches a lost listener (#133, #134).
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
