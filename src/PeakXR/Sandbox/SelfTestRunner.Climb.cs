@@ -4393,11 +4393,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.54: a 1.7 m ledge (a Map-layer block, its top walkable) climbed hand over hand. The pull that tops out ends
     /// the game's climb on the flat top (CharacterClimbing.cs:265-271) and starts the mantle (<c>TryStartMantle</c>):
-    /// the body walks onto the ledge and one gripping hand (the off hand if it grips) feels the settle tick, the other
-    /// none. Its stance clauses: the outside marker off within 0.1 s of the top-out and the body hold's gate never
-    /// "outside" after it (<c>vr.54-topout</c>); with the body standing on the ledge, the scripted head steps 0.3 m on
-    /// and that debt past the walk's start walks after its delay, not before and not 3 s later, and no such debt fails
-    /// (<c>vr.54-walk-after-delay</c>); I1 asserts across both root switches (whole step; the root latch holds the view still).
+    /// the body walks onto the ledge until its hip is past the lip, read against the block's near face, and one gripping
+    /// hand (the off hand if it grips) feels the settle tick, the other none. Its stance clauses: the outside marker off
+    /// within 0.1 s of the top-out and the body hold's gate never "outside" after it (<c>vr.54-topout</c>); with the
+    /// body standing on the ledge, the scripted head steps 0.3 m on and that debt past the walk's start walks after its
+    /// delay, not before and not 3 s later, and no such debt fails (<c>vr.54-walk-after-delay</c>); I1 asserts across both root switches (whole step; the root latch holds the view still).
     /// </summary>
     IEnumerator MantleStep()
     {
@@ -4460,17 +4460,33 @@ internal sealed partial class SelfTestRunner
             hand = !hand;
         }
         topOut.Pulling = false;
-        // The highest the feet got in that second: a body that went up and slid back off the lip reads differently
-        // from one the mantle never lifted (run 54: feet 1.67 m under the top after a mantle that fired).
+        // The highest the feet got over the top-out walk and its settle: a body that went up and slid back off the lip
+        // reads differently from one the mantle never lifted (run 54: feet 1.67 m under the top after a mantle that fired).
         float peakFeet = Feet(c).y;
-        for (float end = Now + 1f; Now < end; )
+        // The pulls can end a few frames before the game's top-out starts the walk.
+        yield return WaitFor(() => PeakXR.Interact.PhysicalInteraction.LastMantleAt >= mark, 0.5f);
+        float walkEnd = Now + MantleWalk.Deadline + 0.5f;
+        while (Now < walkEnd && PeakXR.Interact.PhysicalInteraction.Mantling)
+        {
+            peakFeet = Mathf.Max(peakFeet, Feet(c).y);
+            yield return null;
+        }
+        // The body coasts on after the walk stops; the #192 traces settle about 0.5 s later.
+        for (float end = Now + 0.6f; Now < end; )
         {
             peakFeet = Mathf.Max(peakFeet, Feet(c).y);
             yield return null;
         }
         float mantleAt = PeakXR.Interact.PhysicalInteraction.LastMantleAt;
         bool mantled = mantleAt >= mark;
-        bool onTop = Feet(c).y >= top - 0.3f;
+        // The hip against the block's near face (centre 0.55 + 0.75 m along, 1.5 m deep): the feet ray misread a body
+        // bent over the lip, and the product's walk stops at MantleWalk.PastLip, so the hip can only coast on from there.
+        var lip = feet + forward * 0.55f;
+        var hipAt = c.refs.hip != null ? c.refs.hip.Rig.position : c.Center;
+        float past = Vector3.Dot(hipAt - lip, forward);
+        float above = hipAt.y - top;
+        bool onTop = past >= LedgeHipMin && above >= LedgeHipAbove;
+        bool overshot = past > LedgeHipMax;
         string peaked = F($"feet peaked {peakFeet - top:0.00} m from the top after the pulls");
         string settle = "no settle tick checked";
         if (mantled)
@@ -4490,10 +4506,10 @@ internal sealed partial class SelfTestRunner
         // the pulls (the failing run went at 66 ms against 38 ms) and the pivot's gate at the top-out.
         var frames = topOut.Frames.Summarize(0f);
         string trace = F(
-            $"{peaked}; mantle travel {topOut.MantleTravel:0.00} m toward the ledge in 1 s, slowest {topOut.MantleSlowest:0.00} m/s; frame p50 {frames.P50:0} ms over {frames.Count} pull frames; pivot gate at the top-out {topOut.PivotGate ?? "not seen"}"
+            $"{peaked}; mantle travel {topOut.MantleTravel:0.00} m toward the ledge in {MantleWalk.Deadline:0.#} s, slowest {topOut.MantleSlowest:0.00} m/s; frame p50 {frames.P50:0} ms over {frames.Count} pull frames; pivot gate at the top-out {topOut.PivotGate ?? "not seen"}"
         );
         var note = F(
-            $"climb started {started}, mantle {mantled}, feet {Feet(c).y - top:0.00} m from the top; {settle}; {trace}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+            $"climb started {started}, mantle {mantled}, hip {past:0.00} m past the lip, {above:0.00} m above the top; top-out walk {(mantled ? PeakXR.Interact.PhysicalInteraction.LastMantleEnd : "no walk")}; {settle}; {trace}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
         );
         if (onTop)
             yield return Witness("C22-on-ledge");
@@ -4518,6 +4534,12 @@ internal sealed partial class SelfTestRunner
             Fail("topping out did not start the mantle: " + note);
         else if (!onTop)
             Fail("the mantle did not carry the body onto the ledge: " + note);
+        else if (overshot)
+            Fail(
+                F(
+                    $"the mantle walked the body {past:0.00} m past the lip, over {LedgeHipMax} m on a 1.5 m ledge: "
+                ) + note
+            );
         else
             notes.Insert(0, note);
         Conclude(fails, notes);
@@ -4535,6 +4557,15 @@ internal sealed partial class SelfTestRunner
     const float LedgeStep = 0.2f;
 
     const float LedgeStepSeconds = 0.4f;
+
+    /// <summary>vr.54's ledge window for the hip (m): at least the product's stop distance past the block's near face
+    /// (<see cref="MantleWalk.PastLip"/>) less 0.1 m for a hip that settles back when the walk stops, at most 0.9 m
+    /// (beyond, it walked too far), and 0.2 m over the top, which parts standing (about 0.5 m) from falling off (#192).</summary>
+    const float LedgeHipMin = MantleWalk.PastLip - 0.1f;
+
+    const float LedgeHipMax = 0.9f;
+
+    const float LedgeHipAbove = 0.2f;
 
     static readonly float StanceStart = new StanceWalk().Start;
 
@@ -4618,8 +4649,9 @@ internal sealed partial class SelfTestRunner
         public string Skip;
 
         /// <summary>vr.54's trace: the level direction onto the ledge; frame times (ms) while <see cref="Pulling"/>;
-        /// the body's travel along <see cref="Ledge"/> and its slowest level speed along it in the 1 s after the
-        /// mantle began (NaN until seen); the pivot's gate at the top-out ("open" when none closes it).</summary>
+        /// the body's travel along <see cref="Ledge"/> and its slowest level speed along it in the
+        /// <see cref="MantleWalk.Deadline"/> after the mantle began (NaN until seen); the pivot's gate at the top-out
+        /// ("open" when none closes it).</summary>
         public Vector3 Ledge;
         public bool Pulling;
         public readonly FrameRing Frames = new();
@@ -4650,7 +4682,7 @@ internal sealed partial class SelfTestRunner
                 t.Frames.Add(Time.unscaledDeltaTime * 1000f);
             float mantleAt = PeakXR.Interact.PhysicalInteraction.LastMantleAt;
             // LastMantleAt runs on the cue clock (Time.unscaledTime), not Now.
-            if (mantleAt >= mark && CueLog.Now - mantleAt <= 1f)
+            if (mantleAt >= mark && CueLog.Now - mantleAt <= MantleWalk.Deadline)
             {
                 var at = c.Center;
                 float along = Vector3.Dot(c.data.avarageVelocity, t.Ledge);
