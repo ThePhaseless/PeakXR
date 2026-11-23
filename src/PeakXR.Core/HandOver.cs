@@ -132,6 +132,7 @@ public sealed class HandOverVisit
 /// their chest (a bandage) for <see cref="Dwell"/>, or the trigger is squeezed there. A trigger already held when the item arrives (eating on the way,
 /// another use) does not count until it is let go and pressed again in the zone. While armed in the zone the
 /// trigger belongs to the hand-over, so it must not also start the item's own use (<see cref="SuppressPrimary"/>).
+/// An item that kills the friend (<see cref="SqueezeOnly"/>) waits for the squeeze.
 /// </summary>
 public sealed class HandOver
 {
@@ -148,6 +149,10 @@ public sealed class HandOver
     /// <summary>Seconds the item must stay in the zone to apply with no trigger (food at a friend's mouth, as at your
     /// own); 0 needs the trigger.</summary>
     public float Dwell;
+
+    /// <summary>The item kills whoever it is used on (the ritual dagger): the dwell never applies it, only a trigger
+    /// pressed in the zone does. It still rings, and a friend who cannot take it is still refused on the dwell.</summary>
+    public bool SqueezeOnly;
 
     /// <summary>Food rests this long at a friend's mouth before it feeds (issue #14: the squeeze it needed was the
     /// hard part).</summary>
@@ -294,6 +299,8 @@ public sealed class HandOver
             return !usable && nearRefused ? HandOverState.Refused : state;
         if (usable)
         {
+            if (SqueezeOnly)
+                return state;
             dwelt = true;
             SuppressPrimary = true;
             return HandOverState.Apply;

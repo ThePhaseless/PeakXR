@@ -2975,7 +2975,16 @@ internal sealed partial class SelfTestRunner
         (new[] { "Cursed Skull" }, UseGesture.Commune),
         (new[] { "Checkpoint Flag" }, UseGesture.Build),
         (new[] { "RopeShooter" }, UseGesture.Aim),
+        // 3.1.0 gives it no main interact: the button route, the game refuses its primary.
+        (new[] { "RitualDagger" }, UseGesture.Button),
     };
+
+    /// <summary>Route items whose use kills whoever holds them: each must read as Lethal, independent of the classifier.</summary>
+    static readonly string[] LethalRouteItems = { "Cursed Skull", "RitualDagger" };
+
+    /// <summary>Lethal route items the game lets you use on a friend: each must be squeeze-only, so the hand-over proof
+    /// below always runs for them.</summary>
+    static readonly string[] LethalFeedItems = { "RitualDagger" };
 
     /// <summary>A cast shorter than this cannot be stopped part way with margin: the cancel steps skip it rather
     /// than risk finishing a lethal or skeleton cast.</summary>
@@ -2984,7 +2993,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.160: each route's item, given to the hand, gets that route from <see cref="ItemGestures.UseOf"/>,
     /// which reads the game's own data (<c>UIData.hasMainInteract</c>/<c>mainInteractPrompt</c>, Item.cs:39-75;
     /// <c>ItemUseFeedback.useAnimation</c>, ItemUseFeedback.cs:5; the item's actions and components). Items missing
-    /// from this game version are listed, not failed.</summary>
+    /// from this game version are listed, not failed. The lethal checks (<see cref="LethalBreach"/>): the
+    /// <see cref="LethalRouteItems"/> read Lethal (<see cref="ItemGestures.Lethal"/>), a lethal item with a main use
+    /// (<c>Item.CanUsePrimary</c>, Item.cs:797-817, the game's own gate at CharacterItems.cs:197-212) routes to Commune,
+    /// only the <see cref="LethalFeedItems"/> are squeeze-only on a friend (<see cref="Social.SocialHands.KillsWhenFed"/>,
+    /// run through a real <see cref="HandOver"/>), and no holder-killing action fires on the holder's own secondary.
+    /// Offline there is no friend, so the cast on a friend is not run (a two-client step is a follow-up).</summary>
     IEnumerator UseRoutesStep()
     {
         var all = new List<Item>(SandboxActions.Items);
@@ -3016,11 +3030,28 @@ internal sealed partial class SelfTestRunner
                     route is not (UseGesture.Eat or UseGesture.Drink)
                     || InteractConfig.Instance.EatAtMouth
                 );
-            if (got == route && refused == expectRefused)
-                right.Add($"{held.name} {got}{(refused ? " (trigger refused)" : "")}");
+            bool lethal = ItemGestures.Lethal(held);
+            bool mainUse = held.CanUsePrimary();
+            bool squeezeOnly = Social.SocialHands.KillsWhenFed(held);
+            string bad = LethalBreach(held, names[0], got, lethal, mainUse, squeezeOnly);
+            if (got == route && refused == expectRefused && bad == null)
+                right.Add(
+                    $"{held.name} {got}{(refused ? " (trigger refused)" : "")}"
+                        + (
+                            lethal
+                                ? (
+                                    mainUse
+                                        ? ", lethal: face gesture only"
+                                        : ", lethal: no primary use, the game refuses it"
+                                )
+                                : ""
+                        )
+                        + (squeezeOnly ? "; a friend only on a squeeze" : "")
+                );
             else
                 wrong.Add(
                     $"{held.name} {got}, trigger refused {refused} (expected {route}, trigger refused {expectRefused})"
+                        + (bad != null ? ", " + bad : "")
                 );
             yield return DropHeld();
             if (!stepOk)
@@ -3034,6 +3065,58 @@ internal sealed partial class SelfTestRunner
             stepSkip = "none of the route items exist: " + note;
         else
             stepNote = note;
+    }
+
+    /// <summary>vr.160's lethal checks on <paramref name="held"/> (route item <paramref name="name"/>): the first breach,
+    /// or null. Each canUseOnFriend item runs through the hand-over decision <c>SocialHands.UpdateFeed</c> takes, offline
+    /// with this item's classification: the cast itself needs a friend, and a squeeze on one would kill them.</summary>
+    static string LethalBreach(
+        Item held,
+        string name,
+        UseGesture got,
+        bool lethal,
+        bool mainUse,
+        bool squeezeOnly
+    )
+    {
+        bool named = Array.IndexOf(LethalRouteItems, name) >= 0;
+        bool feedNamed = Array.IndexOf(LethalFeedItems, name) >= 0;
+        bool dwellApplies = false;
+        bool squeezeApplies = false;
+        if (held.canUseOnFriend)
+        {
+            var over = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = squeezeOnly };
+            // 2 s resting in the zone with the trigger up, then a squeeze.
+            for (int i = 0; i < 20; i++)
+                dwellApplies |= over.Update(true, false, true, false, 0.1f) == HandOverState.Apply;
+            squeezeApplies = over.Update(true, true, true, false, 0.1f) == HandOverState.Apply;
+        }
+        if (named && !lethal)
+            return "not classified lethal";
+        if (lethal && mainUse && got != UseGesture.Commune)
+            return "a lethal use off the face gesture";
+        // Not gated on canUseOnFriend: a dagger that stops reading as usable on a friend fails, not skips the proof.
+        if (feedNamed && !squeezeOnly)
+            return $"a lethal friend item is not squeeze-only (canUseOnFriend {held.canUseOnFriend})";
+        // The expectation comes from the named list, not the classifier; the food and healing items are the controls.
+        if (held.canUseOnFriend && dwellApplies == named)
+            return named
+                ? "a lethal item starts on a friend from the hand-over dwell"
+                : "a harmless item waits for a squeeze on a friend";
+        if (held.canUseOnFriend && !squeezeApplies)
+            return "a squeeze does not use it on a friend";
+        foreach (var a in held.GetComponents<ItemAction>())
+            if (
+                ItemGestures.KillsHolder(a)
+                && (
+                    a.OnSecondaryPressed
+                    || a.OnSecondaryHeld
+                    || a.OnSecondaryCastFinished
+                    || a.OnSecondaryCancelled
+                )
+            )
+                return "kills on the holder's own secondary use";
+        return null;
     }
 
     /// <summary>What <see cref="TriggerAwayFromMouth"/> found, for the step's note.</summary>
