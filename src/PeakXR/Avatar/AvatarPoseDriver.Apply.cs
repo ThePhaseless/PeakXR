@@ -972,6 +972,7 @@ public partial class AvatarPoseDriver
                 left,
                 shapeBuf,
                 shapeCount,
+                bodyShapes.ArmMargin,
                 current,
                 out _
             );
@@ -997,8 +998,9 @@ public partial class AvatarPoseDriver
             hintOnR = on;
     }
 
-    /// <summary>How far this tick moved the <paramref name="left"/> empty hand's target out of the body (m, weighted
-    /// by the reach map), 0 for a held hand or a tick that skipped <see cref="Reach"/>.</summary>
+    /// <summary>How far this tick moved the <paramref name="left"/> hand's target out of the body (m, weighted by the
+    /// reach map), 0 for a tick that skipped <see cref="Reach"/>. A held hand's deflection eases out after the grab at
+    /// <see cref="BodyClearance.MaxDeflectRate"/>, its item riding it (<see cref="HeldEaseShift"/>).</summary>
     internal float Deflection(bool left) => DeflectionShift(left).magnitude;
 
     /// <summary><see cref="Deflection"/> as the world offset it moved the hand's IK target by.</summary>
@@ -1076,9 +1078,17 @@ public partial class AvatarPoseDriver
         // A welded item the world holds back holds its hand off a controller within reach: ghost that too (#17).
         if (left == heldBlockedLeft && Time.fixedTime - heldBlockedAt <= HeldBlockedFresh)
             gap = Mathf.Max(gap, heldBlockedLag);
-        // A hand moved out of the body shows its ghost, except while it is drawn behind the back on purpose
-        // (BehindBack): that remap's own way round the body is no shortfall of the arm.
-        gap = Mathf.Max(gap, Deflection(left) * (1f - (left ? backWeightL : backWeightR)));
+        // A hand moved out of the body shows its ghost, past what its own thickness and the back shift's route take
+        // (ArmSwivel.ClearMargin, BehindBack); a held hand's easing deflection rides its item and is no miss (#199).
+        if (Owner.data.currentItem == null || (!pose.TwoHandHold && pose.ItemInLeftHand != left))
+            gap = Mathf.Max(
+                gap,
+                BodyClearance.GhostDeflection(
+                    Deflection(left),
+                    left ? marginExtraL : marginExtraR,
+                    left ? backWeightL : backWeightR
+                )
+            );
         return true;
     }
 
@@ -1120,10 +1130,16 @@ public partial class AvatarPoseDriver
     private Vector2 mapInL;
     private Vector2 mapInR;
 
-    /// <summary>The deflection each empty hand follows (<see cref="BodyClearance.Follow"/>), kept across ticks in
-    /// <see cref="bodyFrame"/>'s local axes so a snap turn carries it round with the body.</summary>
+    /// <summary>The deflection each empty hand follows (<see cref="BodyClearance.FollowUnfolded"/>), kept across
+    /// ticks in <see cref="bodyFrame"/>'s local axes so a snap turn carries it round with the body.</summary>
     private Vector3 followDeflectL;
     private Vector3 followDeflectR;
+
+    /// <summary>How much further this tick's <see cref="BodyClearance.Deflect"/> moved each empty hand at
+    /// <see cref="BodyShapes.ArmMargin"/> than at <see cref="ArmSwivel.ClearMargin"/> (m, weighted by the reach map):
+    /// the arm clearing its own thickness, which <see cref="ReachGap(bool, out float)"/> does not ghost (#199).</summary>
+    private float marginExtraL;
+    private float marginExtraR;
 
     /// <summary>Each hand's behind-the-back weight (<see cref="BehindBack"/>), kept across ticks, and this tick's
     /// shift of its IK target (world).</summary>
@@ -1131,6 +1147,15 @@ public partial class AvatarPoseDriver
     private float backWeightR;
     private Vector3 backL;
     private Vector3 backR;
+
+    /// <summary>Each hand's share of the behind-the-back shift (<see cref="ArmReach.StepShiftWeight"/>), kept across
+    /// ticks: unlike the reach map's weight it eases out over a grab, the held item riding the hand.</summary>
+    private float shiftWeightL;
+    private float shiftWeightR;
+
+    /// <summary>This tick's <see cref="Reach"/> ran with that hand holding (<see cref="HeldEaseShift"/>).</summary>
+    private bool reachHeldL;
+    private bool reachHeldR;
 
     /// <summary>The scout's eye ahead of its shoulders along the body (world m), low-passed over
     /// <see cref="EyeDepthSeconds"/>; negative until measured.</summary>
@@ -1161,8 +1186,10 @@ public partial class AvatarPoseDriver
     private void ClearReach()
     {
         haveReachL = haveReachR = false;
+        reachHeldL = reachHeldR = false;
         reachShiftL = reachShiftR = Vector3.zero;
         deflectL = deflectR = Vector3.zero;
+        marginExtraL = marginExtraR = 0f;
         backL = backR = Vector3.zero;
     }
 
@@ -1174,23 +1201,26 @@ public partial class AvatarPoseDriver
         {
             reachWeightL = ArmReach.StepWeight(reachWeightL, false, false, dt);
             backWeightL = BehindBack.Step(backWeightL, 0f, dt);
+            shiftWeightL = ArmReach.StepShiftWeight(shiftWeightL, false, false, dt);
             followDeflectL = Vector3.zero;
         }
         if (!haveReachR)
         {
             reachWeightR = ArmReach.StepWeight(reachWeightR, false, false, dt);
             backWeightR = BehindBack.Step(backWeightR, 0f, dt);
+            shiftWeightR = ArmReach.StepShiftWeight(shiftWeightR, false, false, dt);
             followDeflectR = Vector3.zero;
         }
     }
 
     /// <summary>
     /// <paramref name="target"/> (the controller's hand bone, animated space) mapped onto the avatar's reach from the
-    /// arm's shoulder (<see cref="ArmReach"/>), while standing with that hand empty. A hand holding an item is on the
-    /// controller from the grab's first tick (<see cref="ArmReach.StepWeight"/>): the item follows the controller pose
-    /// and is welded to the hand. Climbing, hanging and gliding fade back to the raw controller. Also learns the
-    /// player's reach while the body is at rest and, for the local player, the view is not settling after a warp,
-    /// spawn or takeover.
+    /// arm's shoulder (<see cref="ArmReach"/>), while standing with that hand empty. A hand holding an item leaves the
+    /// map on the grab's first tick (<see cref="ArmReach.StepWeight"/>), while its behind-the-back shift and deflection
+    /// ease out over <see cref="ArmReach.FadeSeconds"/> (<see cref="ArmReach.StepShiftWeight"/>) with the item riding
+    /// the hand (<see cref="HeldEaseShift"/>); a two-hand hold drops both at once. Climbing, hanging and gliding fade
+    /// back to the raw controller. Also learns the player's reach while the body is at rest and, for the local player,
+    /// the view is not settling after a warp, spawn or takeover.
     /// </summary>
     private Vector3 Reach(bool left, TwoBoneIKConstraint ik, Vector3 target)
     {
@@ -1206,6 +1236,8 @@ public partial class AvatarPoseDriver
         }
         var item = c.data.currentItem;
         bool holding = item != null && (Pose.TwoHandHold || Pose.ItemInLeftHand == left);
+        // A two-hand hold drops the shift and deflection at once, as its item does (HeldEaseShift skips it).
+        bool dropNow = holding && Pose.TwoHandHold;
         bool upright = Rig.RigDriver.Upright(c);
         float dt = Time.fixedDeltaTime;
         ref float weight = ref left ? ref reachWeightL : ref reachWeightR;
@@ -1231,11 +1263,14 @@ public partial class AvatarPoseDriver
                 dt
             );
             // Behind the player's back, behind the scout's (BehindBack); the reach map and the deflection act on it.
-            // shortcut: grabbing an item behind the back (the backpack over the shoulder, a back belt slot) ends the
-            // shift with the reach map's weight in one tick, a 0.34 m jump: the item is welded to the hand on its
-            // controller that tick, so a hand easing in from 0.34 m off it would tug the weld against the hold
-            // spring, and DrawnHands.Miss would ghost it. Fade it once held hands get their own remap (#199).
-            result = target + StepBehindBack(left, weight, dt);
+            // A grab behind the back (the backpack over the shoulder, a back belt slot) eases the shift out over
+            // FadeSeconds instead of dropping it 0.34 m in one tick; the held item rides the hand meanwhile
+            // (HeldEaseShift), so the weld and the hold spring pull the same way (#199).
+            // shortcut: a held hand gets no Unfold, so its wrist still folds 73-93 degrees behind the back; give held
+            // hands their own remap if that shows (#199).
+            ref float shift = ref left ? ref shiftWeightL : ref shiftWeightR;
+            shift = dropNow ? 0f : ArmReach.StepShiftWeight(shift, holding, upright, dt);
+            result = target + StepBehindBack(left, shift, dt);
             (left ? ref mapInL : ref mapInR) = new Vector2(Vector3.Distance(shoulder, result), arm);
             if (weight > 0f)
                 result = Vector3.Lerp(
@@ -1257,30 +1292,52 @@ public partial class AvatarPoseDriver
             if (!holding && weight > 0f)
             {
                 var side = (bodyFrame.right * (left ? -1f : 1f)).N();
+                float upperLen = Vector3.Distance(shoulder, mid);
+                // Clear of the body by the arm collider's own radius, not the bone's centre line (#199).
+                float margin = bodyShapes.ArmMargin;
+                var cleared = BodyClearance.Deflect(
+                    shoulder.N(),
+                    result.N(),
+                    arm,
+                    shapeBuf,
+                    shapeCount,
+                    margin,
+                    side,
+                    out float moved
+                );
+                float baseMoved = moved;
+                if (margin > ArmSwivel.ClearMargin)
+                    BodyClearance.Deflect(
+                        shoulder.N(),
+                        result.N(),
+                        arm,
+                        shapeBuf,
+                        shapeCount,
+                        ArmSwivel.ClearMargin,
+                        side,
+                        out baseMoved
+                    );
+                // The arm clearing its own thickness is no shortfall: ReachGap ghosts only what ClearMargin would
+                // deflect (#199).
+                (left ? ref marginExtraL : ref marginExtraR) =
+                    Mathf.Max(0f, moved - baseMoved) * weight;
                 // Then out to where the elbow still folds: nearer the shoulder the wrist bends a half turn and spins.
                 var deflected = BodyClearance
-                    .Unfold(
-                        shoulder.N(),
-                        BodyClearance.Deflect(
-                            shoulder.N(),
-                            result.N(),
-                            arm,
-                            shapeBuf,
-                            shapeCount,
-                            ArmSwivel.ClearMargin,
-                            side,
-                            out _
-                        ),
-                        Vector3.Distance(shoulder, mid),
-                        arm - Vector3.Distance(shoulder, mid),
-                        side
-                    )
+                    .Unfold(shoulder.N(), cleared, upperLen, arm - upperLen, side)
                     .U();
+                // Kept on the fold sphere while the follow lags: the shift ramping in on the way down from behind
+                // the head ran the target through the shoulder, where the wrist rolled 178 degrees in a frame (#199).
                 var applied = BodyClearance
-                    .Follow(
+                    .FollowUnfolded(
                         bodyFrame.TransformDirection(follow).N(),
                         ((deflected - result) * weight).N(),
-                        BodyClearance.MaxDeflectRate * dt
+                        BodyClearance.MaxDeflectRate * dt,
+                        shoulder.N(),
+                        result.N(),
+                        upperLen,
+                        arm - upperLen,
+                        side,
+                        weight
                     )
                     .U();
                 follow = bodyFrame.InverseTransformDirection(applied);
@@ -1288,16 +1345,34 @@ public partial class AvatarPoseDriver
                 result += applied;
             }
             else
-                follow = Vector3.zero;
+            {
+                (left ? ref marginExtraL : ref marginExtraR) = 0f;
+                // A grab eases the deflection out at the follower's own rate instead of dropping 0.02-0.08 m in a
+                // tick (#199).
+                var eased = dropNow
+                    ? Vector3.zero
+                    : BodyClearance
+                        .Follow(
+                            bodyFrame.TransformDirection(follow).N(),
+                            System.Numerics.Vector3.Zero,
+                            BodyClearance.MaxDeflectRate * dt
+                        )
+                        .U();
+                follow = bodyFrame.InverseTransformDirection(eased);
+                (left ? ref deflectL : ref deflectR) = eased;
+                result += eased;
+            }
         }
         if (left)
         {
             haveReachL = true;
+            reachHeldL = holding;
             reachShiftL = result - target;
         }
         else
         {
             haveReachR = true;
+            reachHeldR = holding;
             reachShiftR = result - target;
         }
         return result;
@@ -1329,12 +1404,13 @@ public partial class AvatarPoseDriver
     /// <see cref="eyeRise"/> under them, not a person's 0.10 and 0.25 m. The depth and height are taken from the
     /// body the head leans off (<see cref="headOffBody"/>), so a bow neither counts hands at the sides nor lifts hands
     /// on the back to the chin; the drop fades out below the hips, so a hand reaching to the ground stays out of it. Scaled by the
-    /// reach map's <paramref name="reachWeight"/>: none on a hand holding an item (the item sits on its controller,
-    /// welded to the hand) and none while climbing, hanging or gliding; none while the local hand grips a hold or a
+    /// hand's share of the shift, <paramref name="shiftWeight"/> (<see cref="ArmReach.StepShiftWeight"/>): it eases out
+    /// over a grab with the held item riding the hand (<see cref="HeldEaseShift"/>), then none on a hand holding an
+    /// item, and none while climbing, hanging or gliding; none while the local hand grips a hold or a
     /// peer carries a friend. A tick that cannot measure keeps the last amount and direction and eases the weight
     /// out.
     /// </summary>
-    private Vector3 StepBehindBack(bool left, float reachWeight, float dt)
+    private Vector3 StepBehindBack(bool left, float shiftWeight, float dt)
     {
         var c = Owner;
         var pose = Pose;
@@ -1377,13 +1453,14 @@ public partial class AvatarPoseDriver
         ref float w = ref left ? ref backWeightL : ref backWeightR;
         w = BehindBack.Step(w, target, dt);
         var shift =
-            (backDir * backAmount + Vector3.down * (dropAmount * dropFade)) * (w * reachWeight);
+            (backDir * backAmount + Vector3.down * (dropAmount * dropFade)) * (w * shiftWeight);
         (left ? ref backL : ref backR) = shift;
         return shift;
     }
 
     /// <summary>How far this tick moved the <paramref name="left"/> hand's IK target back and down to draw it behind
-    /// the scout's back (<see cref="BehindBack"/>, world); zero in front of the player or for a held hand.</summary>
+    /// the scout's back (<see cref="BehindBack"/>, world); zero in front of the player, easing out over a grab
+    /// (<see cref="ArmReach.StepShiftWeight"/>) and zero for a hand held longer.</summary>
     internal Vector3 BackShift(bool left) => left ? backL : backR;
 
     /// <summary>How far the reach map alone (<see cref="ArmReach.Target"/>) moved the <paramref name="left"/> hand's

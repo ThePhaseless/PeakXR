@@ -22,6 +22,14 @@ internal sealed class BodyShapes
         BodypartType.Torso,
     };
 
+    private static readonly BodypartType[] ArmParts =
+    {
+        BodypartType.Arm_L,
+        BodypartType.Elbow_L,
+        BodypartType.Arm_R,
+        BodypartType.Elbow_R,
+    };
+
     private readonly Character owner;
     private CapsuleCollider[] torso;
     private CapsuleCollider head;
@@ -31,6 +39,22 @@ internal sealed class BodyShapes
     private int headCount;
 
     internal BodyShapes(Character owner) => this.owner = owner;
+
+    /// <summary>The largest world radius of the arms' own rig capsules (<c>Arm_*</c>, <c>Elbow_*</c>), 0 when none
+    /// was found or before the first <see cref="Collect"/>, and that capsule's <see cref="Collider.contactOffset"/>.
+    /// The arm stays out of the torso by this much, not the bone's centre line by <see cref="ArmSwivel.ClearMargin"/>
+    /// (#199).</summary>
+    internal float ArmRadius { get; private set; }
+
+    /// <inheritdoc cref="ArmRadius"/>
+    internal float ArmOffset { get; private set; }
+
+    /// <summary>The largest <see cref="Collider.contactOffset"/> of the torso capsules: physics keeps the arm off
+    /// the body by both offsets past the radii.</summary>
+    internal float BodyOffset { get; private set; }
+
+    /// <summary>How far an arm bone's centre line keeps from the body's shapes, metres.</summary>
+    internal float ArmMargin => BodyClearance.ArmMargin(ArmRadius, ArmOffset, BodyOffset);
 
     /// <summary>Rig capsules found directly under <paramref name="part"/> (0 for any other part, or before the first
     /// <see cref="Collect"/>): one or two each, many more means the rule took a nested limb.</summary>
@@ -113,6 +137,26 @@ internal sealed class BodyShapes
                 torsoCount = found;
         }
         torso = kept.ToArray();
+        foreach (var col in torso)
+            BodyOffset = Mathf.Max(BodyOffset, col.contactOffset);
+        kept.Clear();
+        foreach (var type in ArmParts)
+        {
+            if (parts.TryGetValue(type, out var part) && part != null)
+                Own(part, kept);
+        }
+        foreach (var col in kept)
+        {
+            var s = col.transform.lossyScale;
+            int dir = col.direction;
+            float r =
+                col.radius * Mathf.Max(Mathf.Abs(s[(dir + 1) % 3]), Mathf.Abs(s[(dir + 2) % 3]));
+            if (r > ArmRadius)
+            {
+                ArmRadius = r;
+                ArmOffset = col.contactOffset;
+            }
+        }
         if (parts.TryGetValue(BodypartType.Head, out var headPart) && headPart != null)
         {
             kept.Clear();

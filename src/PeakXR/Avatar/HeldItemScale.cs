@@ -67,8 +67,9 @@ internal static class HeldItemScale
         return grip + (world - grip) / f;
     }
 
-    /// <summary>The grip the hand bone is put on (AvatarPoseDriver.ItemInController), which stays put: <c>Hand_R</c>,
-    /// or where the left hold puts it (ItemHoldInfo.HoldPivot).</summary>
+    /// <summary>The point the drawn shrink pivots on, which stays put: <c>Hand_R</c>, or where the left hold puts it
+    /// (ItemHoldInfo.HoldPivot). The hand bone sits there except on a front item, which turns about the controller
+    /// origin, the fist (AvatarPoseDriver.ItemInController), and leaves the hand up to about 0.09 m off it.</summary>
     private static Vector3 Pivot(Item item) =>
         hold.Bind(item) ? hold.HoldPivot(LocalHold.ItemInLeftHand) : Vector3.zero;
 

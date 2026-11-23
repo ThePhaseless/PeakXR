@@ -166,14 +166,16 @@ public static class ItemFront
     /// <paramref name="front"/> faces <paramref name="eyePoint"/> (hand frame) as seen from the item's middle: first a
     /// spin about the line from the grip (<paramref name="pivot"/>, item frame) through the middle
     /// (<paramref name="centre"/>), which leaves the item's body where the hand has it, then a tilt about the grip of
-    /// at most <paramref name="maxTilt"/> degrees in all for what the spin cannot reach. The grip stays on the hand.
-    /// The middle is where it is drawn: <paramref name="drawnScale"/> of the way out from the grip (HeldItemScale).
-    /// An item centred on its grip turns straight to the eyes.
+    /// at most <paramref name="maxTilt"/> degrees in all for what the spin cannot reach. The grip (the fist) stays on
+    /// the hand. The front is aimed from the middle where it is drawn: shrunk to <paramref name="drawnScale"/> about
+    /// <paramref name="drawnPivot"/> (HeldItemScale, about <c>Hand_R</c>), which is <paramref name="pivot"/> when
+    /// the shrink and the turn share a pivot. An item centred on its grip turns straight to the eyes.
     /// </summary>
     public static void Turn(
         Vector3 pos,
         Quaternion rot,
         Vector3 pivot,
+        Vector3 drawnPivot,
         Vector3 centre,
         float drawnScale,
         Vector3 front,
@@ -185,6 +187,7 @@ public static class ItemFront
     {
         var grip = pos + UnityQuat.Rotate(rot, pivot);
         var armLocal = centre - pivot;
+        var drawnArm = drawnPivot - pivot + drawnScale * (centre - drawnPivot);
         bool centred = armLocal.Length() < CentredGrip;
         float budget = centred ? MathF.PI : maxTilt * UnityQuat.Deg2Rad;
         for (int pass = 0; pass < Passes; pass++)
@@ -225,6 +228,6 @@ public static class ItemFront
         turnedPos = grip - UnityQuat.Rotate(turnedRot, pivot);
 
         Vector3 ToEyes(Quaternion r) =>
-            Vector3.Normalize(eyePoint - (grip + drawnScale * UnityQuat.Rotate(r, armLocal)));
+            Vector3.Normalize(eyePoint - (grip + UnityQuat.Rotate(r, drawnArm)));
     }
 }

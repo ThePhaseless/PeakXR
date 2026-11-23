@@ -207,6 +207,14 @@ public static class ArmReach
         float step = dt / FadeSeconds;
         return MathF.Abs(to - weight) <= step ? to : weight + MathF.Sign(to - weight) * step;
     }
+
+    /// <summary>
+    /// One tick of a hand's share of the behind-the-back shift. Unlike <see cref="StepWeight"/>, a grab fades it
+    /// out over <see cref="FadeSeconds"/> with the held item riding the hand, instead of the 0.32-0.35 m one-tick
+    /// jump (#199); releasing and standing up fade it back in.
+    /// </summary>
+    public static float StepShiftWeight(float weight, bool holding, bool upright, float dt) =>
+        StepWeight(weight, false, upright && !holding, dt);
 }
 
 /// <summary>

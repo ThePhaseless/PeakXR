@@ -220,6 +220,19 @@ internal sealed partial class SelfTestRunner
         return bone;
     }
 
+    /// <summary>Where the held item puts the <paramref name="left"/> hand bone, world space: the driver's own grip
+    /// (AvatarPoseDriver.HeldGripBone), which a front item turns about the fist and so off <c>Hand_R</c>, else the
+    /// hold's grip on the item (<paramref name="info"/> bound to <paramref name="item"/>).</summary>
+    internal static Vector3 HeldGripPoint(Character c, Item item, ItemHoldInfo info, bool left)
+    {
+        var driver = AvatarPoseDriver.Of(c);
+        if (driver != null && driver.HeldGripBone(left, out var bone))
+            return bone;
+        return item.transform.TransformPoint(
+            info.HoldLocal(info.GripLocal, left, primaryGrip: true)
+        );
+    }
+
     /// <summary>
     /// vr.244: each item in the left hand, then the right (ItemHoldInfo.HoldLocal, Core LeftHold). The holding palm and
     /// the second hand's palm (the game's preview-hand centres under its grips) are as near the item's colliders on the
@@ -275,12 +288,8 @@ internal sealed partial class SelfTestRunner
                 while (
                     item != null
                     && Now - landFrom < LeftHoldLand
-                    && Vector3.Distance(
-                        DrawnHandBone(c, left),
-                        item.transform.TransformPoint(
-                            info.HoldLocal(info.GripLocal, left, primaryGrip: true)
-                        )
-                    ) > LeftHoldOnGrip
+                    && Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left))
+                        > LeftHoldOnGrip
                 );
                 float landed = Now - landFrom;
                 if (item == null)
@@ -307,9 +316,7 @@ internal sealed partial class SelfTestRunner
                 // Toward the body's midline from this hand, along the face's right.
                 float inward = left ? 1f : -1f;
                 var driver = AvatarPoseDriver.Of(c);
-                var grip = item.transform.TransformPoint(
-                    info.HoldLocal(info.GripLocal, left, primaryGrip: true)
-                );
+                var grip = HeldGripPoint(c, item, info, left);
                 // The game's own grip, read from the item itself (not ItemHoldInfo), for the right hand only.
                 var gameGrip = left ? null : item.transform.Find("Hand_R");
                 bool welded = driver != null && !driver.HeldReleased;
@@ -332,6 +339,7 @@ internal sealed partial class SelfTestRunner
                     Plane = info.LeftPlaneUsed,
                     EvenEnds = info.LeftTurnsEnd,
                     Front = info.LeftHasFront,
+                    TurnsToEyes = info.HasFront,
                     Facing = Vector3.Dot(
                         (ahead - mid).normalized,
                         (head.position - mid).normalized
@@ -388,8 +396,9 @@ internal sealed partial class SelfTestRunner
                     ? "the left hold's second grip is off the item"
                 : l.HandOff > LeftHoldOnGrip || r.HandOff > LeftHoldOnGrip
                     ? "the welded hand is off its grip"
-                // NaN too: an item without Hand_R, or one the weld let go, is not the game's own hold.
-                : !(r.GameGripOff <= GameGripTolerance)
+                // NaN too: an item without Hand_R, or one the weld let go, is not the game's own hold. A front item
+                // turns about the fist, so its hand leaves Hand_R by design; the log line still shows how far.
+                : !r.TurnsToEyes && !(r.GameGripOff <= GameGripTolerance)
                     ? F(
                         $"the right hold is not the game's own: the welded right hand is {r.GameGripOff:0.000} m off the item's Hand_R"
                     )
@@ -634,6 +643,10 @@ internal sealed partial class SelfTestRunner
 
         /// <summary>Right hand only: the welded hand body to the item's own <c>Hand_R</c>, metres.</summary>
         public float GameGripOff;
+
+        /// <summary>The item turns its front to the eyes about the fist (ItemHoldInfo.HasFront), its hand off
+        /// <c>Hand_R</c> by design.</summary>
+        public bool TurnsToEyes;
         public float MidIn;
         public float EndIn;
         public float EndUp;

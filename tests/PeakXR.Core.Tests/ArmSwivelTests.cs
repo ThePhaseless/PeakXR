@@ -10,13 +10,17 @@ public class ArmSwivelTests
     static Vector3 Hand(bool left, Vector3 at) =>
         ArmReach.Target(Scout.Shoulder(left), Scout.Mirror(at, left), Scout.Arm, Scout.PlayerReach);
 
+    /// <summary>The margins the driver can run at: the fallback with no arm collider, and the cap (#199).</summary>
+    static readonly float[] Margins = [ArmSwivel.ClearMargin, BodyClearance.MaxArmMargin];
+
     static Vector3 Choose(
         bool left,
         Vector3 hand,
         Vector3 fingers,
         BodyShape[] shapes,
         out float sideGap,
-        Vector3 current = default
+        Vector3 current = default,
+        float margin = ArmSwivel.ClearMargin
     ) =>
         ArmSwivel.Target(
             Scout.Shoulder(left),
@@ -30,6 +34,7 @@ public class ArmSwivelTests
             left,
             shapes,
             shapes?.Length ?? 0,
+            margin,
             current,
             out sideGap
         );
@@ -85,6 +90,7 @@ public class ArmSwivelTests
         float fz
     )
     {
+        foreach (float margin in Margins)
         foreach (bool left in new[] { false, true })
         {
             var hand = Hand(left, new Vector3(x, y, z));
@@ -93,10 +99,14 @@ public class ArmSwivelTests
                 hand,
                 Scout.Mirror(new Vector3(fx, fy, fz), left),
                 Scout.Shapes,
-                out _
+                out _,
+                margin: margin
             );
             float off = Deg(dir, HintDir(left, hand));
-            Assert.True(off <= 10f, $"{(left ? "L" : "R")} {off:0.0} deg off the pole");
+            Assert.True(
+                off <= 10f,
+                $"{(left ? "L" : "R")} at margin {margin}: {off:0.0} deg off the pole"
+            );
         }
     }
 
@@ -104,25 +114,32 @@ public class ArmSwivelTests
     public void Overhead_ElbowGoesOut()
     {
         var hand = Hand(false, new Vector3(0.2f, 0.6f, 0.15f));
-        var dir = Choose(false, hand, Up, Scout.Shapes, out _);
-        Assert.True(Vector3.Dot(dir, Right) > 0.5f, $"dir {dir}");
+        foreach (float margin in Margins)
+        {
+            var dir = Choose(false, hand, Up, Scout.Shapes, out _, margin: margin);
+            Assert.True(Vector3.Dot(dir, Right) > 0.5f, $"margin {margin}: dir {dir}");
+        }
     }
 
     [Fact]
     public void BehindTheBack_ElbowGoesBackAndOut()
     {
         var hand = Hand(false, new Vector3(0.2f, -0.77f, -0.55f));
-        var dir = Choose(
-            false,
-            hand,
-            Vector3.Normalize(new Vector3(0f, -0.8f, -0.6f)),
-            Scout.Shapes,
-            out _
-        );
-        var e = Elbow(false, hand, dir);
         var s = Scout.Shoulder(false);
-        Assert.True(e.Z < s.Z, $"elbow {e} ahead of the shoulder {s}");
-        Assert.True(e.X > s.X, $"elbow {e} inside the shoulder {s}");
+        foreach (float margin in Margins)
+        {
+            var dir = Choose(
+                false,
+                hand,
+                Vector3.Normalize(new Vector3(0f, -0.8f, -0.6f)),
+                Scout.Shapes,
+                out _,
+                margin: margin
+            );
+            var e = Elbow(false, hand, dir);
+            Assert.True(e.Z < s.Z, $"margin {margin}: elbow {e} ahead of the shoulder {s}");
+            Assert.True(e.X > s.X, $"margin {margin}: elbow {e} inside the shoulder {s}");
+        }
     }
 
     [Fact]
@@ -130,12 +147,23 @@ public class ArmSwivelTests
     {
         var hand = Hand(false, new Vector3(0.2f, -0.3f, 0.4f));
         var fingers = Vector3.Normalize(new Vector3(0f, -0.94f, 0.342f));
-        var bodyOnly = Elbow(false, hand, Choose(false, hand, Vector3.Zero, Scout.Shapes, out _));
-        var withWrist = Elbow(false, hand, Choose(false, hand, fingers, Scout.Shapes, out _));
-        Assert.True(
-            withWrist.Y > bodyOnly.Y + 0.01f,
-            $"elbow {withWrist} not above the body's choice {bodyOnly}"
-        );
+        foreach (float margin in Margins)
+        {
+            var bodyOnly = Elbow(
+                false,
+                hand,
+                Choose(false, hand, Vector3.Zero, Scout.Shapes, out _, margin: margin)
+            );
+            var withWrist = Elbow(
+                false,
+                hand,
+                Choose(false, hand, fingers, Scout.Shapes, out _, margin: margin)
+            );
+            Assert.True(
+                withWrist.Y > bodyOnly.Y + 0.01f,
+                $"margin {margin}: elbow {withWrist} not above the body's choice {bodyOnly}"
+            );
+        }
     }
 
     [Fact]
@@ -171,24 +199,38 @@ public class ArmSwivelTests
     {
         var fingers = Vector3.Normalize(new Vector3(fx, fy, fz));
         var at = new Vector3(x, y, z);
-        var right = Choose(false, Hand(false, at), fingers, Scout.Shapes, out float gapR);
-        var left = Choose(
-            true,
-            Hand(true, at),
-            Scout.Mirror(fingers, true),
-            Scout.Shapes,
-            out float gapL
-        );
-        TestUtil.Near(Scout.Mirror(right, true), left, 1e-4f);
-        TestUtil.Near(gapR, gapL, 1e-4f);
+        foreach (float margin in Margins)
+        {
+            var right = Choose(
+                false,
+                Hand(false, at),
+                fingers,
+                Scout.Shapes,
+                out float gapR,
+                margin: margin
+            );
+            var left = Choose(
+                true,
+                Hand(true, at),
+                Scout.Mirror(fingers, true),
+                Scout.Shapes,
+                out float gapL,
+                margin: margin
+            );
+            TestUtil.Near(Scout.Mirror(right, true), left, 1e-4f);
+            TestUtil.Near(gapR, gapL, 1e-4f);
+        }
     }
 
     [Fact]
     public void SideGap_LargeInFront_NoneForAnArmAlongThePole()
     {
         var hand = Hand(false, new Vector3(0.2f, -0.3f, 0.4f));
-        Choose(false, hand, Forward, Scout.Shapes, out float front);
-        Assert.True(front > 0.1f, $"front gap {front}");
+        foreach (float margin in Margins)
+        {
+            Choose(false, hand, Forward, Scout.Shapes, out float front, margin: margin);
+            Assert.True(front > 0.1f, $"margin {margin}: front gap {front}");
+        }
 
         var s = Scout.Shoulder(false);
         var pole = BodyPole();
