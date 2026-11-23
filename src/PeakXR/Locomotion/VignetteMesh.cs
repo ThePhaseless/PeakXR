@@ -1,4 +1,5 @@
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.UI.Common;
 using UnityEngine;
 
@@ -9,7 +10,8 @@ namespace PeakXR.Locomotion;
 /// 89 degrees. Angles are from the view centre, so the ring covers the same part of the view on any headset FOV
 /// (a screen-space overlay would not). At 1 m the left/right eye parallax is under 2 degrees. Drawn last with depth
 /// test off and below the VR fade (queue 5000), so it covers fog, glass and particles. Only vertex positions change,
-/// in a preallocated array.
+/// in a preallocated array. Drawn by the eye camera only (<see cref="EyeOnly"/>): mirrors and the photobooth
+/// never show it.
 /// </summary>
 internal sealed class VignetteMesh
 {
@@ -82,6 +84,7 @@ internal sealed class VignetteMesh
         // URP sorts by sorting order before render queue: above world-space labels (SpatialBox, 29000) and the
         // keyboard, below the recenter cue, the peripheral rim and the fade sphere (DrawOrder).
         go.GetComponent<MeshRenderer>().sortingOrder = DrawOrder.Vignette;
+        EyeOnly.Add(go);
         go.layer = head.gameObject.layer;
     }
 

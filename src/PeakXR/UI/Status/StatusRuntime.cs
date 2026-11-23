@@ -26,6 +26,12 @@ internal sealed class StatusRuntime : MonoBehaviour
     private PeripheralRim rim;
     private VRRig rimRig;
 
+    /// <summary>Self-test vr.247 forces this tint; null leaves the status effects in charge.</summary>
+    internal static Color? TestTint { get; set; }
+
+    /// <summary>The live rim's renderer, for vr.247; null before the first.</summary>
+    internal static Renderer RimRenderer { get; private set; }
+
     public static void Create()
     {
         var go = new GameObject("PeakXR_StatusHUD");
@@ -58,6 +64,7 @@ internal sealed class StatusRuntime : MonoBehaviour
                 rig.HeadCamera != null ? rig.HeadCamera.nearClipPlane : 0.05f
             );
             rimRig = rig;
+            RimRenderer = rim.Renderer;
         }
 
         cue.Reset();
@@ -79,7 +86,10 @@ internal sealed class StatusRuntime : MonoBehaviour
         );
 
         var tint = cue.Color;
-        rim.Show(new Color(tint.X, tint.Y, tint.Z, cue.Alpha(UIStatusFeature.Intensity.Value)));
+        rim.Show(
+            TestTint
+                ?? new Color(tint.X, tint.Y, tint.Z, cue.Alpha(UIStatusFeature.Intensity.Value))
+        );
     }
 
     /// <summary>Passed out and waiting for help: the dying bar's colour (A/GUIManager.cs:578) at the edge of the view.</summary>

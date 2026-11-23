@@ -14,16 +14,18 @@ namespace PeakXR.UI.World;
 /// apart between the eyes (measured 1.05 in vr.480, issue #5), so
 /// <see cref="EyeMatrixFeature"/> then moves them ahead of each eye before that eye's cull (Core
 /// <see cref="EyeOverlayFit"/>). The size stays, so density and strength do; with no XR pass or
-/// <c>Render.EyeLockedOverlays</c> off, the head-centred pose is the picture.
+/// <c>Render.EyeLockedOverlays</c> off, the head-centred pose is the picture. Drawn by the eye camera only
+/// (<see cref="EyeOnly"/>): mirrors and the photobooth would otherwise draw them round the player's head (#204).
 /// </summary>
 internal static class StatusOverlays
 {
     private const float Cover = 6f;
     private static readonly List<Transform> placed = new();
 
-    /// <summary>Quads seen while the setting is on, with their renderers, so a frame needs no <c>GetComponent</c>. A null
-    /// renderer stays in here and is skipped.</summary>
-    private static readonly Dictionary<Transform, Renderer> optedOut = new();
+    /// <summary>Quads that carry an <see cref="EyeOnly"/> gate, so a frame needs no <c>GetComponent</c>. The gate also
+    /// keeps the quad out of the GPU Resident Drawer, which takes a transform once a frame (GPUResidentDrawer.cs:458,
+    /// :583-586) and so would hold one pose for both eyes. Quads that died with their scene stay in here, a few a load.</summary>
+    private static readonly HashSet<Transform> gated = new();
 
     private static int placedFrame = -1;
 
@@ -39,7 +41,8 @@ internal static class StatusOverlays
             placed.Clear();
             placedFrame = Time.frameCount;
         }
-        OptOutOfResidentDrawer(quad);
+        if (gated.Add(quad))
+            EyeOnly.Add(quad.gameObject);
         Pose(quad, rig);
         placed.Add(quad);
     }
@@ -78,33 +81,5 @@ internal static class StatusOverlays
         var distance = near + 0.03f;
         quad.SetPositionAndRotation(head.position + head.forward * distance, head.rotation);
         quad.localScale = new Vector3(distance * Cover, distance * Cover, 1f);
-    }
-
-    /// <summary>The GPU Resident Drawer takes a renderer's transform once a frame (GPUResidentDrawer.cs:458, :583-586), so
-    /// a quad it holds would keep one pose for both eyes. URP opts renderers out the same way
-    /// (DisallowGPUDrivenRendering.cs:57). With the setting off they go back, so off is today's picture.</summary>
-    private static void OptOutOfResidentDrawer(Transform quad)
-    {
-        // ?.: render.fixes can roll back alone, and a throw here would take ui.world with it through PatchGuard.
-        if (RenderFixesFeature.EyeLockedOverlays?.Value != true)
-        {
-            if (optedOut.Count > 0)
-                OptBackIn();
-            return;
-        }
-        if (optedOut.ContainsKey(quad))
-            return;
-        var renderer = quad.GetComponent<Renderer>();
-        optedOut[quad] = renderer;
-        if (renderer != null)
-            ResidentDrawer.Allow(renderer, false);
-    }
-
-    private static void OptBackIn()
-    {
-        foreach (var renderer in optedOut.Values)
-            if (renderer != null)
-                ResidentDrawer.Allow(renderer, true);
-        optedOut.Clear();
     }
 }

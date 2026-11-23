@@ -4,7 +4,11 @@ using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Locomotion;
 using PeakXR.Render;
+using PeakXR.UI.Common;
+using PeakXR.UI.Status;
+using PeakXR.UI.World;
 using PeakXR.VR;
 using Photon.Pun;
 using UnityEngine;
@@ -18,7 +22,12 @@ namespace PeakXR.Sandbox;
 /// AirportPhotoboothKiosk.cs:111), must draw every active hidden head renderer whose state reaches its render
 /// (<see cref="DrawnHeadsFor"/>), the eye camera must draw none of them, and none may be drawn once the probe's render
 /// ends. That count read 54 of 54 while the witness showed only the head ball, so the probe also proves it in pixels:
-/// hiding the face cards and hats for one frame must visibly change its image, however the face reaches the camera.
+/// once the body settles, with time held still and the ghost hands hidden, hiding the face cards and hats for one frame
+/// must change the head mesh's padded rect by more than the frame before changed it, however the face reaches the
+/// camera. With a strong tint forced on the status rim (#174), the comfort vignette forced closed and the fade forced to
+/// half (#204), the probe must never draw any of them, the eye must draw each in every frame, and clearing them must not
+/// change the probe image beyond what the frame before changed. Every drawn renderer under the rig head must carry
+/// <see cref="EyeOnly"/>.
 /// <c>vr.274-own-head-hidden</c>: no own head, face or hat renderer drawn by the eye camera in any frame of a sprint,
 /// jumps, a wall climb and a ragdoll fall; in VR and in flat play.
 /// </summary>
@@ -28,6 +37,16 @@ internal sealed partial class SelfTestRunner
     {
         var fails = new List<string>();
         var notes = new List<string>();
+        // vr.33's ragdoll leaves the body falling and the arms raised: let it settle with time running first, before
+        // the hidden heads and the rig are read (#184).
+        var me = Character.localCharacter;
+        if (me != null)
+        {
+            yield return WaitFor(() => me.data.fullyConscious && me.data.isGrounded, 2f);
+            if (!(me.data.fullyConscious && me.data.isGrounded))
+                notes.Add("body not settled in 2 s");
+            yield return Wait(0.5f);
+        }
         var rig = VRRig.Instance;
         if (OwnHead.Hidden.Count == 0)
         {
@@ -75,18 +94,101 @@ internal sealed partial class SelfTestRunner
             if (r != null && r.enabled && r.gameObject.activeInHierarchy && r != headMesh)
                 parts.Add(r);
 
+        // #174: a status tint on the rim while the probe reads; only the eye may draw it. StatusRuntime's own guard.
+        string noRim =
+            !UIWorldRuntime.Ready ? "UIWorldRuntime.Ready is false"
+            : UIStatusFeature.Intensity == null ? "ui.status is not running"
+            : UIWorldFeature.Settings?.StatusOverlays.Value != StatusOverlayMode.Peripheral
+                ? "UI.StatusOverlays is not Peripheral"
+            : StatusRuntime.RimRenderer == null ? "no rim built yet"
+            : null;
+        var rimRenderer = noRim == null ? StatusRuntime.RimRenderer : null;
+        // #204: the rim, the closed vignette and the half fade, each counted per camera while forced on.
+        var overlays = new List<ForcedOverlay>(3);
+        ForcedOverlay fade = null;
+        float veilSignal = -1f;
+        float veilNoise = -1f;
+
         Action<ScriptableRenderContext, Camera> record = (_, cam) =>
         {
-            if (cam == probe && probeDrawn < 0)
-                probeDrawn = DrawnHeadsFor(probe, out probeTotal);
+            if (cam == probe)
+            {
+                if (probeDrawn < 0)
+                    probeDrawn = DrawnHeadsFor(probe, out probeTotal);
+                for (int i = 0; i < overlays.Count; i++)
+                {
+                    var o = overlays[i];
+                    if (!o.On)
+                        continue;
+                    o.ProbeRenders++;
+                    o.ProbeHits += OverlayDrawnFor(o.R, cam);
+                }
+            }
             else if (cam == rig.HeadCamera)
+            {
                 eyeDrawn = DrawnHeads();
+                for (int i = 0; i < overlays.Count; i++)
+                {
+                    var o = overlays[i];
+                    if (!o.On)
+                        continue;
+                    o.EyeFrames++;
+                    o.EyeHits += OverlayDrawnFor(o.R, cam);
+                }
+            }
         };
-        // Added after OwnHead's handler, so it sees the state OwnHead set for that camera.
-        RenderPipelineManager.beginCameraRendering += record;
         int count = OwnHead.Hidden.Count;
+        float timeScale = Time.timeScale;
         try
         {
+            if (rimRenderer != null)
+                StatusRuntime.TestTint = RimTestTint;
+            LocomotionDriver.TestIntensity = 1f;
+            // Update and LateUpdate have shown both once this yield returns, whichever frame phase the step resumes in.
+            yield return null;
+            if (rimRenderer != null)
+                overlays.Add(
+                    new ForcedOverlay
+                    {
+                        Label = "status rim",
+                        R = rimRenderer,
+                        On = true,
+                    }
+                );
+            var vignette = Vignette();
+            var vignetteRenderer = vignette != null ? vignette.GetComponent<Renderer>() : null;
+            if (vignetteRenderer != null)
+                overlays.Add(
+                    new ForcedOverlay
+                    {
+                        Label = "comfort vignette",
+                        R = vignetteRenderer,
+                        On = true,
+                    }
+                );
+            else
+                fails.Add(
+                    "comfort vignette forced on but no PeakXR.ComfortVignette under the rig head"
+                );
+            if (UIWorldRuntime.Ready)
+            {
+                var sphere = rig.Head.Find(FadeName);
+                var sphereRenderer = sphere != null ? sphere.GetComponent<Renderer>() : null;
+                if (sphereRenderer != null)
+                {
+                    // Turned on in the pixel phase: the veil shots wait for a clear view.
+                    fade = new ForcedOverlay { Label = "fade sphere", R = sphereRenderer };
+                    overlays.Add(fade);
+                }
+                else
+                    fails.Add("fade sphere: no PeakXR_Fade under the rig head");
+            }
+            else
+                notes.Add("no fade sphere to judge (UIWorldRuntime.Ready is false)");
+            // After the forcing frame: every gate is hooked by now, so this reads the state EyeOnly set for each camera.
+            RenderPipelineManager.beginCameraRendering += record;
+            JudgeRigHead(rig, fails, notes);
+
             probe.Render();
             int after = DrawnHeads();
             notes.Add(
@@ -107,63 +209,252 @@ internal sealed partial class SelfTestRunner
                     F($"{after} head renderers left drawn after the probe render, want none")
                 );
 
-            var rect = PartsRect(probe, parts);
+            // The head ball's bounds: the hats' skinned AABBs spread the parts' rect over the whole image
+            // (256x256 in every logged run).
+            var rect = PartsRect(probe, new List<Renderer> { headMesh != null ? headMesh : head });
             if (parts.Count == 0)
                 fails.Add("no active face or hat renderer for the probe to prove");
             else if (rect.width * rect.height < 64)
                 fails.Add(
-                    F(
-                        $"the face and hats project to only {rect.width * rect.height} px in the probe"
-                    )
+                    F($"the head projects to only {rect.width * rect.height} px in the probe")
                 );
             else
             {
-                // Each switch is seen by the resident drawer at the next frame's start, hence the frame between.
+                // Time held still (vr.173's pattern) and the ghost hands hidden: in full runs a frame changed
+                // 11-33 % of the image (vr.33 leaves the body settling, ghost hands over the face), filtered runs
+                // 2-3 % (#184).
+                Time.timeScale = 0f;
+                ReachGhost.HiddenForTest = true;
+                yield return null;
+                probe.Render();
+                var before = ReadRect(texture, rect);
+                // The drawer sees each switch at the next frame's start, so a frame passes before each read;
+                // the noise spans one frame like the signal.
+                yield return null;
+                probe.Render();
                 var shown = ReadRect(texture, rect);
                 SetEnabled(parts, false);
                 yield return null;
                 probe.Render();
                 var off = ReadRect(texture, rect);
                 SetEnabled(parts, true);
-                yield return null;
-                probe.Render();
-                var again = ReadRect(texture, rect);
+                float noise = DrawnPixels.ChangedShare(before, shown);
                 float signal = DrawnPixels.ChangedShare(shown, off);
-                float noise = DrawnPixels.ChangedShare(shown, again);
                 notes.Add(
                     F(
-                        $"hiding the face and hats changed {signal:P1} of their {rect.width}x{rect.height} px area, one more frame {noise:P1}"
+                        $"hiding the face and hats changed {signal:P1} of the head's {rect.width}x{rect.height} px area, the frame before {noise:P1} (time held)"
                     )
                 );
                 if (signal - noise < HeadPixelShare)
                     fails.Add(
                         F(
-                            $"the mirror-like camera does not draw the face or hat: hiding them changed {signal:P1} of their area against {noise:P1} for one more frame"
+                            $"the mirror-like camera does not draw the face or hat: hiding them changed {signal:P1} of the head's area against {noise:P1} in the frame before"
                         )
                     );
             }
+
+            // Held here too, for when the face check stopped short of its reads.
+            Time.timeScale = 0f;
+            if (overlays.Count > 0)
+            {
+                yield return null;
+                probe.Render();
+                ProbeShot(texture, probe, "veil");
+                yield return ShotNow("veil");
+                yield return Witness("veil");
+                if (fade != null)
+                {
+                    VRFade.Set(this, OverlayFade);
+                    FadeView.Snap(OverlayFade);
+                    // The sphere's LateUpdate turns its renderer on for this alpha.
+                    yield return null;
+                    fade.On = true;
+                }
+                var whole = new RectInt(0, 0, ProbeSize, ProbeSize);
+                yield return null;
+                probe.Render();
+                var onA = ReadRect(texture, whole);
+                yield return null;
+                probe.Render();
+                var onB = ReadRect(texture, whole);
+                StatusRuntime.TestTint = Color.clear;
+                LocomotionDriver.TestIntensity = 0f;
+                VRFade.Clear(this);
+                FadeView.Snap(VRFade.Target);
+                foreach (var o in overlays)
+                    o.On = false;
+                yield return null;
+                probe.Render();
+                var cleared = ReadRect(texture, whole);
+                veilNoise = DrawnPixels.ChangedShare(onA, onB);
+                veilSignal = DrawnPixels.ChangedShare(onB, cleared);
+            }
+            yield return WaitFor(() => eyeDrawn >= 0, 2f);
         }
         finally
         {
+            // In the finally so a cut-off step stops counting too.
+            RenderPipelineManager.beginCameraRendering -= record;
             // The game never touches enabled on these (HideTheBody.Toggle sets the ghost and shadow casters only).
             SetEnabled(parts, true);
+            Time.timeScale = timeScale;
+            ReachGhost.HiddenForTest = false;
+            StatusRuntime.TestTint = null;
+            LocomotionDriver.TestIntensity = null;
+            VRFade.Clear(this);
             UnityEngine.Object.Destroy(go);
             texture.Release();
             UnityEngine.Object.Destroy(texture);
         }
-        yield return WaitFor(() => eyeDrawn >= 0, 2f);
-        RenderPipelineManager.beginCameraRendering -= record;
         notes.Add(F($"eye drew {eyeDrawn} of {count} head renderers ({head.name} first)"));
         if (eyeDrawn != 0)
             fails.Add(F($"the eye camera drew {eyeDrawn} head renderers, want none"));
+        if (rimRenderer == null)
+            notes.Add($"no status rim to judge ({noRim})");
+        foreach (var o in overlays)
+        {
+            notes.Add(
+                F(
+                    $"{o.Label} forced on: probe drew it in {o.ProbeHits} of {o.ProbeRenders} renders, eye in {o.EyeHits} of {o.EyeFrames} frames"
+                )
+            );
+            if (o.ProbeHits != 0)
+                fails.Add(
+                    F(
+                        $"a mirror-like camera drew the {o.Label} in {o.ProbeHits} of {o.ProbeRenders} renders, want none"
+                    )
+                );
+            if (o.EyeFrames == 0 || o.EyeHits != o.EyeFrames)
+                fails.Add(
+                    F(
+                        $"the eye camera drew the {o.Label} in {o.EyeHits} of {o.EyeFrames} frames while forced on, want all"
+                    )
+                );
+        }
+        if (veilSignal >= 0f)
+        {
+            notes.Add(
+                F(
+                    $"clearing the forced overlays changed {veilSignal:P1} of the probe image, the frame before {veilNoise:P1}"
+                )
+            );
+            if (veilSignal - veilNoise >= HeadPixelShare)
+                fails.Add(
+                    F(
+                        $"clearing the forced overlays changed {veilSignal:P1} of the probe image against {veilNoise:P1} in the frame before: a mirror-like camera draws one"
+                    )
+                );
+        }
         Conclude(fails, notes);
     }
+
+    /// <summary>Every drawn renderer under the rig head must carry a live <see cref="EyeOnly"/> gate, or a mirror draws
+    /// it round the player's head (#204). The head camera's own children, when it is not under the rig head, are only
+    /// noted: they may be the game's.</summary>
+    static void JudgeRigHead(VRRig rig, List<string> fails, List<string> notes)
+    {
+        // Read a frame after the step's null check: the rig may have lost its head or camera since.
+        if (rig.Head == null)
+        {
+            notes.Add("no rig head to check its renderers");
+            return;
+        }
+        var renderers = new List<Renderer>();
+        rig.Head.GetComponentsInChildren(false, renderers);
+        var open = Ungated(renderers, out int on);
+        if (open.Count == 0)
+            notes.Add(F($"rig head renderers on: {on}, all eye-only"));
+        else
+            fails.Add("rig head renderers drawn for every camera: " + string.Join(", ", open));
+        var hc = rig.HeadCamera;
+        if (hc == null)
+        {
+            notes.Add("no head camera to check its children");
+            return;
+        }
+        var cam = hc.transform;
+        if (cam.IsChildOf(rig.Head))
+            return;
+        cam.GetComponentsInChildren(false, renderers);
+        open = Ungated(renderers, out _);
+        if (open.Count > 0)
+            notes.Add("head camera children not eye-only: " + string.Join(", ", open));
+    }
+
+    /// <summary>Names of the enabled renderers in <paramref name="renderers"/> without a live gate; <paramref name="on"/>
+    /// counts the enabled ones.</summary>
+    static List<string> Ungated(List<Renderer> renderers, out int on)
+    {
+        var open = new List<string>();
+        on = 0;
+        foreach (var r in renderers)
+        {
+            if (!r.enabled)
+                continue;
+            on++;
+            if (!(r.TryGetComponent<EyeOnly>(out var g) && g.isActiveAndEnabled))
+                open.Add(r.name);
+        }
+        return open;
+    }
+
+    /// <summary>vr.247's forced head-locked overlay, counted per camera while <see cref="On"/>.</summary>
+    sealed class ForcedOverlay
+    {
+        public string Label;
+        public Renderer R;
+        public bool On;
+        public int ProbeRenders;
+        public int ProbeHits;
+        public int EyeFrames;
+        public int EyeHits;
+    }
+
+    /// <summary>The rig-head fade sphere's name (<see cref="FadeSphere.Attach"/>).</summary>
+    const string FadeName = "PeakXR_Fade";
+
+    // Half black: full black would land what waits for black (adaptive quality's resize), as vr.480 does
+    const float OverlayFade = 0.5f;
 
     /// <summary>vr.247's probe texture side in pixels: the face and hats span about 40-60 px at 1.5 m.</summary>
     const int ProbeSize = 256;
 
-    /// <summary>The face cards and hats fill most of their padded rect, so hiding them changes far more than 2 %
-    /// beyond one more frame.</summary>
+    /// <summary>vr.247's forced rim tint: a strong red, far off sand, sea and sky.</summary>
+    static readonly Color RimTestTint = new(1f, 0.1f, 0.1f, 0.8f);
+
+    /// <summary>1 when a forced overlay reaches <paramref name="cam"/>'s render: on, active, on a layer it renders and not
+    /// switched off for it. A renderer the resident drawer may hold counts as reaching every camera, since the drawer
+    /// keeps one state a frame. Allocation-free; runs inside beginCameraRendering.</summary>
+    static int OverlayDrawnFor(Renderer r, Camera cam) =>
+        r != null
+        && r.enabled
+        && r.gameObject.activeInHierarchy
+        && (cam.cullingMask & (1 << r.gameObject.layer)) != 0
+        && (!r.forceRenderingOff || ResidentDrawer.Allowed(r) != false)
+            ? 1
+            : 0;
+
+    /// <summary>The probe's last render as shot <paramref name="tag"/>, view <c>probe</c>: what a mirror sees.</summary>
+    void ProbeShot(RenderTexture rt, Camera cam, string tag)
+    {
+        if (!EnsureShots())
+            return;
+        var (index, step) = ShotStep();
+        var meta = ShotWriter.Meta(index, step, tag, "probe");
+        AddFrameState(meta);
+        var error = shots.FromTexture(
+            rt,
+            false,
+            ShotFile(index, step, tag, "probe"),
+            index,
+            meta.Raw("cam", ShotWriter.Cam(cam))
+        );
+        if (error != null)
+            ShotProblem(true, $"probe {tag}: {error}");
+    }
+
+    /// <summary>The face cards and hats fill much of the head ball's padded rect, so hiding them changes far more than
+    /// 2 % beyond what a frame of held time changes.</summary>
     const float HeadPixelShare = 0.02f;
 
     static void SetEnabled(List<Renderer> renderers, bool on)
@@ -210,7 +501,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The RGBA8 pixels of <paramref name="r"/> in <paramref name="rt"/>; its source rect is read
-    /// bottom-left first, like viewport coordinates. Three times per vr.247, never per frame.</summary>
+    /// bottom-left first, like viewport coordinates. Six times per vr.247, never per frame.</summary>
     static byte[] ReadRect(RenderTexture rt, RectInt r)
     {
         var was = RenderTexture.active;

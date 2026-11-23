@@ -130,8 +130,8 @@ UI at the player's own hands, wrists and held items (wheels, wrist display, item
 | Reticle | `Hand` (default; a saved Hidden moves to it once, layout 3): the game's own reticle, in the shape and tint it picks (spike, rope, vine, ladder, reach, grasp, boost, kick, climb jump, shoot), where the aiming hand's ray meets the world (the held item's aim, else the primary use hand's), drawn on top at the HUD's angular size and facing the eye; hidden while the menu laser, an aim line, a throw arc or the ping preview shows. `Head` pins it to the view, `Hidden` turns it off | `ui.world` | `UI.HUD.Reticle` |
 | Unknown overlay canvases (`CanvasKind.Info`) | body follow panel, logged by name | `ui.world` | |
 | Binocular overlay | the binoculars' lens render texture | `interact.binoculars` | |
-| Screen transitions (`Transitions`) | head-locked VR fade | `ui.world` | |
-| Full-screen status flashes (cold, poison, injury, dying darkness, spores) | the one head exception: peripheral edge glow | `ui.status` | `UI.StatusOverlays` |
+| Screen transitions (`Transitions`) | head-locked VR fade, drawn by the eye camera only | `ui.world` | |
+| Full-screen status flashes (cold, poison, injury, dying darkness, spores) | the one head exception: peripheral edge glow, drawn by the eye camera only (as every head-locked overlay: mirrors and the photobooth never show them) | `ui.status` | `UI.StatusOverlays` |
 | Letterbox, version string, map debug | not shown in the headset (desktop mirror only) | `ui.world` | |
 | Hero title camera canvas (`Canvas_Hero`) | renders into a texture; the texture is on the sign | game | |
 
