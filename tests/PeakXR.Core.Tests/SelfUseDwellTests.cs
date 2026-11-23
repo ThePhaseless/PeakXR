@@ -24,7 +24,8 @@ public class SelfUseDwellTests
         0f
     );
 
-    private static Vector3 Neck => BodySlotLayout.Neck(Eyes, Quaternion.Identity);
+    private static Vector3 Neck =>
+        HeadNeck.Point(Eyes, Quaternion.Identity, BodySlotLayout.NeckFromHead, 1f);
 
     private static Vector3[] Anchors()
     {
@@ -353,7 +354,14 @@ public class SelfUseDwellTests
             var walked = Vector3.UnitZ * (speed * t);
             var hand = from + walked;
             started |= use.Update(
-                onBody ? HandStill.OnBody(hand, Eyes + walked, Quaternion.Identity) : hand,
+                onBody
+                    ? HandStill.OnBody(
+                        hand,
+                        Eyes + walked,
+                        Quaternion.Identity,
+                        BodySlotLayout.NeckFromHead
+                    )
+                    : hand,
                 true,
                 false,
                 Dt
@@ -378,8 +386,13 @@ public class SelfUseDwellTests
         Assert.Equal(
             0.3f,
             Vector3.Distance(
-                HandStill.OnBody(hand, Eyes, Quaternion.Identity),
-                HandStill.OnBody(hand + Vector3.UnitX * 0.3f, Eyes, Quaternion.Identity)
+                HandStill.OnBody(hand, Eyes, Quaternion.Identity, BodySlotLayout.NeckFromHead),
+                HandStill.OnBody(
+                    hand + Vector3.UnitX * 0.3f,
+                    Eyes,
+                    Quaternion.Identity,
+                    BodySlotLayout.NeckFromHead
+                )
             ),
             3
         );
@@ -389,15 +402,33 @@ public class SelfUseDwellTests
     public void AHeadTurnDoesNotMoveARestingHandOnTheBody()
     {
         // The neck pivot stays where it is when the head turns about it, which is the point of measuring from there.
-        var neck = BodySlotLayout.Neck(Eyes, Quaternion.Identity);
+        var neck = HeadNeck.Point(Eyes, Quaternion.Identity, BodySlotLayout.NeckFromHead, 1f);
         var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.6f);
         var turned = neck - Vector3.Transform(neck - Eyes, turn);
         var hand = new Vector3(0.1f, 1.1f, 0.2f);
         Assert.True(
             Vector3.Distance(
-                HandStill.OnBody(hand, Eyes, Quaternion.Identity),
-                HandStill.OnBody(hand, turned, turn)
+                HandStill.OnBody(hand, Eyes, Quaternion.Identity, BodySlotLayout.NeckFromHead),
+                HandStill.OnBody(hand, turned, turn, BodySlotLayout.NeckFromHead)
             ) <= HandStill.Radius
+        );
+    }
+
+    [Fact]
+    public void TheRestPointFollowsTheSetNeck()
+    {
+        // A player's own NeckBack/NeckDrop moves the pivot the rest point is measured from (#187).
+        var offset = new Vector3(0f, -0.15f, -0.15f);
+        var neck = HeadNeck.Point(Eyes, Quaternion.Identity, offset, 1f);
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.6f);
+        var turned = neck - Vector3.Transform(neck - Eyes, turn);
+        var hand = new Vector3(0.1f, 1.1f, 0.2f);
+        var rest = HandStill.OnBody(hand, Eyes, Quaternion.Identity, offset);
+        TestUtil.Near(rest, HandStill.OnBody(hand, turned, turn, offset), 1e-4f);
+        TestUtil.Near(
+            BodySlotLayout.NeckFromHead - offset,
+            rest - HandStill.OnBody(hand, Eyes, Quaternion.Identity, BodySlotLayout.NeckFromHead),
+            1e-5f
         );
     }
 

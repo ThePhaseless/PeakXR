@@ -31,9 +31,14 @@ public sealed class HandStill
     public void Reset() => anchored = false;
 
     /// <summary>The hand as a stop is measured: tracking space, so stick walking and turning do not count, from the neck
-    /// pivot, so neither does a physical step or lean that carries the hand along with the body.</summary>
-    public static Vector3 OnBody(Vector3 hand, Vector3 head, Quaternion headRotation) =>
-        hand - BodySlotLayout.Neck(head, headRotation);
+    /// pivot, so neither does a physical step or lean that carries the hand along with the body. The neck is the shared
+    /// <see cref="HeadNeck"/> pivot: pass <see cref="HeadNeck.Offset"/>.</summary>
+    public static Vector3 OnBody(
+        Vector3 hand,
+        Vector3 head,
+        Quaternion headRotation,
+        Vector3 neckOffset
+    ) => hand - HeadNeck.Point(head, headRotation, neckOffset, 1f);
 }
 
 /// <summary>

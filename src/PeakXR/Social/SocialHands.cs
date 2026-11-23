@@ -733,7 +733,7 @@ internal sealed class SocialHands : IGripExtension
             BodySlotLayout.HeadPitchDeg(headRot),
             dt
         );
-        var neck = BodySlotLayout.Neck(VRInput.HeadPosition.N(), headRot);
+        var neck = HeadNeck.Point(VRInput.HeadPosition.N(), headRot, HeadNeck.Offset, 1f);
         float arm = ReachOutArm;
         float now = Time.unscaledTime; // the reach's dwells are the player's, in real seconds
         var item = d.currentItem;

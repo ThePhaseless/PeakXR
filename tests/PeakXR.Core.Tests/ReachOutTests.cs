@@ -23,10 +23,17 @@ public class ReachOutTests
     {
         // A real head pitches about the neck, so the tracked head moves with it.
         var pitched = UnityQuat.Euler(60f, 0f, 0f);
-        var level = BodySlotLayout.Neck(Neck - BodySlotLayout.NeckFromHead, Quaternion.Identity);
-        var down = BodySlotLayout.Neck(
+        var level = HeadNeck.Point(
+            Neck - BodySlotLayout.NeckFromHead,
+            Quaternion.Identity,
+            BodySlotLayout.NeckFromHead,
+            1f
+        );
+        var down = HeadNeck.Point(
             Neck - UnityQuat.Rotate(pitched, BodySlotLayout.NeckFromHead),
-            pitched
+            pitched,
+            BodySlotLayout.NeckFromHead,
+            1f
         );
         float gap = Vector3.Distance(
             ReachOut.Shoulder(level, 0f, false),
@@ -93,7 +100,11 @@ public class ReachOutTests
     {
         var head = new Vector3(0f, 1.7f, 0f);
         var rot = UnityQuat.Euler(60f, 0f, 0f);
-        var shoulder = ReachOut.Shoulder(BodySlotLayout.Neck(head, rot), 0f, false);
+        var shoulder = ReachOut.Shoulder(
+            HeadNeck.Point(head, rot, BodySlotLayout.NeckFromHead, 1f),
+            0f,
+            false
+        );
         var friend = head + new Vector3(0f, -2.5f, 0.8f);
         float arm = ReachOut.Arm(0.75f);
         var hand = shoulder + Vector3.Normalize(friend - shoulder) * (0.75f * arm);

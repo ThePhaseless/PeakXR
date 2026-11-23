@@ -121,7 +121,11 @@ public class BodySlotsTests
     public void Neck_IgnoresHeadPitch(float pitch)
     {
         var rot = UnityQuat.Euler(pitch, 30f, 0f);
-        TestUtil.Near(NeckPos, BodySlotLayout.Neck(HeadFromNeck(rot), rot), 1e-4f);
+        TestUtil.Near(
+            NeckPos,
+            HeadNeck.Point(HeadFromNeck(rot), rot, BodySlotLayout.NeckFromHead, 1f),
+            1e-4f
+        );
     }
 
     [Fact]
