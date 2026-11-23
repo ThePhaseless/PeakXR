@@ -108,6 +108,24 @@ public class ControllerProfileTests
         "Secondary2DAxisTouch",
     };
 
+    // Mirrors the non-pose actions of PeakXR's own SteamFrameControllerProfile.cs (the package ships none).
+    static readonly string[] SteamFrame =
+    {
+        "Primary2DAxis",
+        "Grip",
+        "GripButton",
+        "MenuButton",
+        "PrimaryButton",
+        "PrimaryTouch",
+        "SecondaryButton",
+        "SecondaryTouch",
+        "Trigger",
+        "TriggerButton",
+        "TriggerTouch",
+        "Primary2DAxisClick",
+        "Primary2DAxisTouch",
+    };
+
     // The Khronos simple profile's select click arrives as PrimaryButton.
     static readonly string[] Simple = { "PrimaryButton", "MenuButton" };
 
@@ -253,6 +271,32 @@ public class ControllerProfileTests
         // TriggerCurl is a trigger value, not a finger curl.
         foreach (var name in Concat(TouchPlusExtra, TouchProExtra))
             Assert.Equal(-1, XRUsageNames.FingerIndex(name));
+    }
+
+    [Fact]
+    public void SteamFrame_MapsLikeTouch()
+    {
+        // The Frame profile binds Touch's usages, as SteamVR's own Touch emulation does, so ControllerMap needs
+        // no Frame case.
+        var layout = ControllerLayout.From(SteamFrame);
+        Assert.True(layout.HasTrigger);
+        Assert.True(layout.HasGrip);
+        Assert.False(layout.EmulateFaceButtons);
+        Assert.True(layout.PadIsStick);
+        Assert.False(layout.PadMenuClick);
+        Assert.False(layout.PadMenuForce);
+        Assert.False(layout.SelectIsGrip);
+        Assert.True(layout.HasTriggerTouch);
+        Assert.Equal(ControllerLayout.From(Touch), layout);
+
+        var b = Map(SteamFrame, new ControllerSample { Primary = true, Menu = true });
+        Assert.True(b.Primary);
+        Assert.False(b.Secondary);
+        Assert.True(b.Menu);
+        b = Map(SteamFrame, new ControllerSample { Secondary = true });
+        Assert.True(b.Secondary);
+        Assert.False(b.Primary);
+        Assert.False(b.Menu);
     }
 
     [Fact]
