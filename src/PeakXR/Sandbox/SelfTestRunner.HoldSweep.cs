@@ -138,7 +138,7 @@ internal sealed partial class SelfTestRunner
                 + (skipped.Count > 0 ? string.Join("; ", skipped) : "none")
         );
         string tally = F(
-            $"{rows.Count} items held: {fail} fail, {game} held as the game holds them off the hand or across the fist, {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost"
+            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost"
         );
         if (fail > 0 || lost.Count > 0)
             Fail(

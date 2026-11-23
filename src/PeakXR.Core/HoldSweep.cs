@@ -10,7 +10,8 @@ public enum HoldClass
     /// <summary>On the hand, as the game holds it or better.</summary>
     Ok,
 
-    /// <summary>Off the hand or across the fist, but no worse than the game's own hold: the game authored it so.</summary>
+    /// <summary>Off the hand, across the fist or into the forearm, but no worse than the game's own hold: the game
+    /// authored it so.</summary>
     Game,
 
     /// <summary>Worse than the game's own hold: PeakXR's placement is at fault.</summary>
