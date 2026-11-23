@@ -179,7 +179,7 @@ A VR run also traces every vibration the mod sends. After a step that sent any, 
 4. `set_controller_pose` right [0.30, 1.45, -0.30] and left [-0.30, 1.45, -0.30], then right to [0.30, 1.65, -0.30], to [0.15, 1.65, -0.45], and the same with yaw 90. Each move must read as told in tracking space (SteamVR's -Z is Unity's +Z), so ALVR's controller offset and the runtime's grip offset cancel out.
 5. `press_button` right `trackpad` (the Index menu, a pad squeeze with the hand open), then release everything.
 
-With `-peakxr-openvr` the same drive checks the OpenVR backend; it fails there for now, because OpenVR reports only poses to the sampler (#226). Only the Index profile can be driven on the SteamVrMcp rig: its `vr_start` sets ALVR's controller emulation to `ValveIndex`, and after a switch with `set_alvr_settings` (for example to `Quest2Touch`) the game saw no controllers (#213).
+With `-peakxr-openvr` the same drive checks the OpenVR backend, where the buttons and axes come through SteamVR Input (#226); the log names the actions bound on each hand (`[xr.input] left controller OpenVR actions bound: ...`). Only the Index profile can be driven on the SteamVrMcp rig: its `vr_start` sets ALVR's controller emulation to `ValveIndex`, and after a switch with `set_alvr_settings` (for example to `Quest2Touch`) the game saw no controllers (#213).
 
 ### Per-eye smoke through the compositor
 
