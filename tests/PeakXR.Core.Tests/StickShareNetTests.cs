@@ -36,6 +36,31 @@ public class StickShareNetTests
         Assert.True(capped <= 0.012f + 1e-5f, $"capped took {capped:0.0000} m");
     }
 
+    // vr.309d after a 90 degree snap: the turn's chord lies 45 degrees off the walk, so the share closes the debt's
+    // component along the heading and the debt's length falls by less. A judge of share against that length reads the
+    // angle too (0.073 m shared on a 0.160 m debt closed 0.047 m of its length in the game, with no step against it).
+    [Fact]
+    public void ADebtAcrossTheWalk_LosesLessLengthThanTheShareTakes()
+    {
+        var heading = new Vector2(-1f, 0f);
+        var debt = new Vector2(-0.113f, 0.113f);
+        float length = debt.Length();
+        var net = new StickShareNet();
+        float shared = 0f;
+        for (int i = 0; i < 40; i++)
+        {
+            var n = net.Take(debt, new Vector2(-0.002f, 0f), heading);
+            debt -= n;
+            shared += n.Length();
+        }
+        Assert.Equal(0.08f, shared, 4);
+        Assert.Equal(0.113f, debt.Y, 6);
+        Assert.True(
+            length - debt.Length() < shared - 0.03f,
+            $"length fell {length - debt.Length():0.000} m"
+        );
+    }
+
     [Fact]
     public void AnApproachWithTheDebtClosed_LeavesNoRoomForABounce()
     {
