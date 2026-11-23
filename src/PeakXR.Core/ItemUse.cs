@@ -88,7 +88,8 @@ public enum ItemParts : uint
     /// <summary>Guidebook or passport, which have their own book in VR.</summary>
     Book = 1 << 11,
 
-    /// <summary><c>Action_Die</c>.</summary>
+    /// <summary>An action that kills whoever holds the item when it runs, a fed friend included: <c>Action_Die</c>,
+    /// <c>Action_SacrificeFriend</c>.</summary>
     Lethal = 1 << 12,
     Warp = 1 << 13,
 

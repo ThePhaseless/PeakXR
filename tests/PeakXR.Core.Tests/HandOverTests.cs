@@ -257,6 +257,25 @@ public class HandOverTests
     }
 
     [Fact]
+    public void AnItemThatKillsTheFriend_RingsOnTheDwell_AppliesOnlyOnASqueeze()
+    {
+        // The ritual dagger: 2 s resting at the mouth, far past the dwell, must not sacrifice them.
+        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
+        for (int i = 0; i < 20; i++)
+            Assert.Equal(HandOverState.Hint, h.Update(true, false, true, false, 0.1f));
+        Assert.Equal(HandOverState.Apply, h.Update(true, true, true, false, 0.1f));
+    }
+
+    [Fact]
+    public void AnItemThatKillsTheFriend_IsStillRefusedOnTheDwell_WhenTheyCannotTakeIt()
+    {
+        var h = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = true };
+        Assert.Equal(HandOverState.None, h.Update(true, false, false, false, 0.2f));
+        Assert.Equal(HandOverState.Refuse, h.Update(true, false, false, false, 0.2f));
+        Assert.Equal(HandOverState.Refused, h.Update(true, false, false, false, 0.2f));
+    }
+
+    [Fact]
     public void AHealingItemHeldOnTheChest_AppliesAfterTheDwell_NoTrigger()
     {
         // Issue #45: a bandage on a friend's chest works as pressing it to your own body does.
