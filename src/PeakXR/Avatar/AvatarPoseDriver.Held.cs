@@ -194,14 +194,7 @@ public partial class AvatarPoseDriver
         if (dist < 1e-3f)
             return false;
         var centre = item.Center();
-        var size = item.mainRenderer != null ? item.mainRenderer.bounds.extents : Vector3.zero;
-        // Just inside the item's narrowest half-width: a wall it only touches is met by the sweep, not skipped as an
-        // overlap at its start.
-        float radius = Mathf.Clamp(
-            0.9f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)),
-            ItemProbeMin,
-            ItemProbeMax
-        );
+        float radius = ItemProbeRadius(item);
         heldBackBy = null;
         heldBackBody = null;
         // The body first: a prop behind a friend must not hide them, or an item pressed on them past the limit could
@@ -234,6 +227,91 @@ public partial class AvatarPoseDriver
             return true;
         }
         return false;
+    }
+
+    /// <summary>Just inside the item's narrowest half-width: a wall it only touches is met by
+    /// <see cref="ItemHeldBack"/>'s sweep, not skipped as an overlap at its start.</summary>
+    private static float ItemProbeRadius(Item item)
+    {
+        var size = item.mainRenderer != null ? item.mainRenderer.bounds.extents : Vector3.zero;
+        return Mathf.Clamp(
+            0.9f * Mathf.Min(size.x, Mathf.Min(size.y, size.z)),
+            ItemProbeMin,
+            ItemProbeMax
+        );
+    }
+
+    /// <summary>This tick's weld gate inputs, kept for <see cref="WeldWhy"/> (#193).</summary>
+    private bool weldItemBlocked;
+    private bool weldArmBlocked;
+    private bool weldPlaceBlocked;
+    private bool weldLeft;
+    private float weldLag;
+    private Vector3 weldCtrlBone;
+    private Vector3 weldTarget;
+    private Quaternion weldTargetRot = Quaternion.identity;
+
+    private static readonly Collider[] WhyOverlaps = new Collider[8];
+
+    /// <summary>Why the weld keeps or lets go of the held item now, naming what each probe meets (#193). Logs and the
+    /// self-test only: it casts again and allocates.</summary>
+    internal string WeldWhy()
+    {
+        var item = followItem;
+        if (item == null || item.rig == null)
+            return "no hand-carried item";
+        var body = item.rig;
+        var place =
+            weldTarget
+            + weldTargetRot * Quaternion.Inverse(body.rotation) * (item.Center() - body.position);
+        int n = Physics.OverlapSphereNonAlloc(
+            item.Center(),
+            0.5f * ItemProbeRadius(item),
+            WhyOverlaps,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        );
+        var centre = new System.Text.StringBuilder();
+        for (int i = 0; i < n; i++)
+            centre.Append(i > 0 ? ", " : "").Append(ColliderPath(WhyOverlaps[i]));
+        return System.FormattableString.Invariant(
+            $"gate: item held back {weldItemBlocked} (sweep {ColliderPath(heldBackBy)}, body {heldByBody}, centre in [{centre}]), arm path blocked {weldArmBlocked} ({LineHit(weldLeft, weldCtrlBone)}), place blocked {weldPlaceBlocked} ({LineHit(weldLeft, place)}), lag {weldLag:0.00} m past the arm's shortfall (keep limit {weldGate.KeepLag:0.00}), released {weldGate.Released}, item centre {item.Center()}, place {place}"
+        );
+    }
+
+    /// <summary>What a line from the <paramref name="left"/> shoulder to <paramref name="to"/> meets, for
+    /// <see cref="WeldWhy"/>.</summary>
+    private string LineHit(bool left, Vector3 to)
+    {
+        if (!PhysicsShoulder(left, out var shoulder, out _))
+            return "no shoulder";
+        float dist = Vector3.Distance(shoulder, to);
+        return Physics.Linecast(
+            shoulder,
+            to,
+            out var hit,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        )
+            ? System.FormattableString.Invariant(
+                $"{ColliderPath(hit.collider)} {hit.distance:0.00} of {dist:0.00} m from shoulder {shoulder} at {hit.point}"
+            )
+            : System.FormattableString.Invariant($"clear {dist:0.00} m from shoulder {shoulder}");
+    }
+
+    /// <summary>A collider's place in the scene for the log: its object, two parents and its root.</summary>
+    private static string ColliderPath(Collider c)
+    {
+        if (c == null)
+            return "none";
+        var t = c.transform;
+        string path = t.name;
+        for (int i = 0; i < 2 && t.parent != null; i++)
+        {
+            t = t.parent;
+            path = t.name + "/" + path;
+        }
+        return $"{path} (root {c.transform.root.name}, layer {LayerMask.LayerToName(c.gameObject.layer)})";
     }
 
     /// <summary>What the last <see cref="ItemHeldBack"/> sweep met, for the log; null when the item's centre sits in
@@ -282,7 +360,7 @@ public partial class AvatarPoseDriver
                 : "no longer held back";
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar.local] {item.name} {state}: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), {toItem:0.00} m from the item's grip, item {HeldItemGap:0.00} m from its place, {Owner.data.sinceItemAttach:0.00} s after its attach"
+                    $"[avatar.local] {item.name} {state}: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), {toItem:0.00} m from the item's grip, item {HeldItemGap:0.00} m from its place, {Owner.data.sinceItemAttach:0.00} s after its attach; {WeldWhy()}"
                 )
             );
         }
@@ -295,7 +373,7 @@ public partial class AvatarPoseDriver
                 keptPastWhy = Mathf.Max(keptPastWhy, 0) | why;
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] {item.name} kept past the limit: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), arm path blocked {armBlocked}, place blocked {placeBlocked}, by a body {heldByBody}"
+                        $"[avatar.local] {item.name} kept past the limit: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), arm path blocked {armBlocked}, place blocked {placeBlocked}, by a body {heldByBody}; {WeldWhy()}"
                     )
                 );
             }
@@ -469,6 +547,14 @@ public partial class AvatarPoseDriver
                             * (item.Center() - body.position)
                 )
             );
+        weldItemBlocked = itemBlocked;
+        weldArmBlocked = armBlocked;
+        weldPlaceBlocked = placeBlocked;
+        weldLeft = left;
+        weldLag = toController - shortfall;
+        weldCtrlBone = ctrlBone;
+        weldTarget = target;
+        weldTargetRot = targetRot;
         bool free =
             !Owner.IsLocal
             || (
@@ -507,7 +593,7 @@ public partial class AvatarPoseDriver
             // Rare edges, kept in the log: why a held item left or rejoined the hand.
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar.local] {item.name} {(free ? "left" : "rejoined")} the hand weld: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), {toItem:0.00} m from the item's grip, crouching {Owner.data.isCrouching}, held back by the world or a body {itemBlocked}"
+                    $"[avatar.local] {item.name} {(free ? "left" : "rejoined")} the hand weld: hand {toController:0.00} m from its controller (arm {shortfall:0.00} m short), {toItem:0.00} m from the item's grip, crouching {Owner.data.isCrouching}, held back by the world or a body {itemBlocked}; {WeldWhy()}"
                 )
             );
         }
