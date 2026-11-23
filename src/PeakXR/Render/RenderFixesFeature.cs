@@ -28,7 +28,7 @@ public enum VRAntialiasing
 /// The <c>CameraQuad</c> status overlays, sized from the mono frustum, are placed head-locked by ui.world and moved ahead
 /// of each eye by <see cref="EyeMatrixFeature"/> (<c>Render.EyeLockedOverlays</c>). Big sheets of hazard smoke fade near
 /// the eyes, with a haze in their place (<see cref="SmokeNearFade"/>, <c>Render.NearSmokeFade</c>).
-/// Foveated rendering is opt-in (<c>Render.Foveation</c>, off by default until seen in a headset): see
+/// Foveated rendering is on by default (<c>Render.Foveation</c> 0.5) where the graphics API and runtime allow it: see
 /// <see cref="FoveationDriver"/>.
 /// </summary>
 public sealed class RenderFixesFeature : Feature
@@ -255,10 +255,10 @@ public sealed class RenderFixesFeature : Feature
         Foveation = Plugin.Settings.Bind(
             section,
             "Foveation",
-            0f,
+            0.5f,
             new ConfigDescription(
                 "Foveated rendering in VR: draws the edges of each eye at a lower shading rate to save GPU time. 0 is "
-                    + "off, the default until it has been seen working in a headset; 1 is the strongest. Needs "
+                    + "off, 0.5 the default, 1 the strongest. Needs "
                     + "Direct3D12 or Vulkan (not Direct3D11), an RTX 20 / RX 6000 or newer GPU and the OpenXR runtime. "
                     + "Turning it on from 0 takes effect after a game restart; other changes apply at once. The log line "
                     + "'[render.fixes] foveation' says whether it runs and why not.",

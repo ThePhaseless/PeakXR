@@ -245,7 +245,12 @@ sealed class XRBootstrapDriver : MonoBehaviour
         {
             DepthSubmission = (int)BootstrapFeature.DepthSubmissionEntry.Value,
             UseRuntimePredictedTime = BootstrapFeature.PredictedTime.Value,
-            Foveation = FoveationWanted,
+            // Load the foveation feature only where Unity can foveate, so Direct3D11 sessions keep the plain loader.
+            Foveation =
+                FoveationWanted
+                && FoveationPolicy.ApiCanFoveate(
+                    UnityEngine.SystemInfo.graphicsDeviceType.ToString()
+                ),
         };
         try
         {

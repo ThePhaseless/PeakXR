@@ -110,15 +110,14 @@ public class FoveationPolicyTests
     }
 
     [Fact]
-    public void VulkanWithoutFbFoveation_WarnsOfTheComputePath()
+    public void VulkanWithoutFbFoveation_StaysOff()
     {
         Assert.Equal(
-            FoveationMode.Fixed,
+            FoveationMode.Unsupported,
             FoveationPolicy.Decide(Facts(gaze: false, fb: false), out var why)
         );
-        Assert.StartsWith("fixed: the runtime offers no XR_META_foveation_eye_tracked; ", why);
         Assert.Contains("UUM-96799", why);
-        Assert.EndsWith("if so use Direct3D12", why);
+        Assert.EndsWith("use Direct3D12 for fixed foveation", why);
     }
 
     [Theory]
