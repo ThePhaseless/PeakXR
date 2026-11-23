@@ -174,14 +174,24 @@ internal sealed partial class SelfTestRunner
     /// (<c>vr.300-heading</c>), I3 2 s after it and I5 over it all; then a rest for I4. Then the head held forward to
     /// about 0.12 m of debt (<see cref="HeadForDebt"/>), inside the band but in the step warning's stretch, through two
     /// 90 degree snaps and a 180 (<c>vr.300-inside-band</c>: no push, the root's travel per snap within I15's bound, the
-    /// warning ticking on the off hand only, I19). C8, C9.
+    /// warning ticking on the off hand only, I19). C8, C9. On a level stand (<see cref="LevelStand"/>), so a filtered
+    /// run and a full run judge the same ground.
     /// </summary>
     IEnumerator SnapTurnStepStep()
     {
+        var notes = new List<string>();
+        // Before the setup, as vr.311: a filtered run starts on the spawn's 14 degree face, where the snaps read slope
+        // effects (I15 0.010-0.017 m off the pieces, a foot lifted 0.024 m) that a full run's stand does not show.
+        var c0 = Character.localCharacter;
+        var rig0 = VRRig.Instance;
+        if (c0 != null && rig0 != null)
+            yield return LevelStand(c0, rig0, "vr.300", notes);
         Character c = null;
         yield return StanceSetup(x => c = x);
         if (c == null)
             yield break;
+        // The setup's restore replaces the level slab's.
+        OnRestore(RemoveTestSlab);
         var rig = VRRig.Instance;
         var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
@@ -189,7 +199,6 @@ internal sealed partial class SelfTestRunner
         ScriptHead(home, level);
         yield return null;
         var fails = new List<string>();
-        var notes = new List<string>();
         var turns = new (string Name, float Degrees, float Rate)[]
         {
             ("snap 30 right 1", 30f, 0f),
