@@ -1275,10 +1275,15 @@ internal sealed partial class SelfTestRunner
     /// <summary>Least distance (m) from <paramref name="p"/> to the item's enabled solid colliders (0 inside one), and
     /// how many there were: none reads as a failure, not as a gap of 0. A held item keeps its colliders enabled and
     /// solid (Item.cs:780, <c>SetColliders(enabled: true, isTrigger: false, excludeLayer: true)</c>).</summary>
-    static float ItemSolidGap(Item item, Vector3 p, out int solid)
+    static float ItemSolidGap(Item item, Vector3 p, out int solid) =>
+        ItemSolidGap(item, p, out solid, out _);
+
+    /// <summary>As above, with the nearest point of those colliders (<paramref name="p"/> when there are none).</summary>
+    static float ItemSolidGap(Item item, Vector3 p, out int solid, out Vector3 nearest)
     {
         float best = float.PositiveInfinity;
         solid = 0;
+        nearest = p;
         if (item.colliders == null)
             return best;
         foreach (var col in item.colliders)
@@ -1291,7 +1296,12 @@ internal sealed partial class SelfTestRunner
             var q = col is MeshCollider { convex: false }
                 ? col.bounds.ClosestPoint(p)
                 : col.ClosestPoint(p);
-            best = Mathf.Min(best, Vector3.Distance(q, p));
+            float d = Vector3.Distance(q, p);
+            if (d < best)
+            {
+                best = d;
+                nearest = q;
+            }
         }
         return best;
     }

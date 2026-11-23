@@ -50,6 +50,11 @@ internal sealed partial class SelfTestRunner
         );
         yield return ItemStep("vr.502-arm-transitions", "Compass", 120f, ArmTransitionsStep);
         yield return HandStep("vr.503-wrist-skin", 90f, WristSkinStep());
+        yield return HandStep(
+            "vr.504-hold-sweep",
+            60f + SweepPerItem * SandboxActions.Items.Count,
+            HoldSweepStep()
+        );
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
         yield return HandStep("vr.286-quick-release", 25f, QuickReleaseStep());
