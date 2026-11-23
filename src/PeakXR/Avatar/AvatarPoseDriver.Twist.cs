@@ -11,11 +11,13 @@ namespace PeakXR.Avatar;
 /// Bodypart.cs:175-181, joint limits RigCreator.cs:171-185) and its axis-alignment torque (Bodypart.cs:183-191, whose
 /// cross product has no direction at 180 degrees) wound the arm one way and back around the hand. Here the roll is
 /// shared with the forearm in the animated pose, before <c>SaveAnimationData</c> (CharacterRagdoll.cs:170-174)
-/// hands it to the ragdoll. The hand keeps the controller's rotation; the forearm takes up to a quarter turn, moved at
-/// a capped rate, and the wrist the rest.
+/// hands it to the ragdoll. The hand keeps the controller's rotation; the forearm takes the roll until the elbow's skin
+/// is full (<see cref="ArmTwist.MaxElbow"/>), moved at a capped rate, and the wrist the rest.
 /// </summary>
 public partial class AvatarPoseDriver
 {
+    private Transform upperL;
+    private Transform upperR;
     private Transform forearmL;
     private Transform forearmR;
     private Transform wristL;
@@ -25,7 +27,7 @@ public partial class AvatarPoseDriver
     private Quaternion wristRestL = Quaternion.identity;
     private Quaternion wristRestR = Quaternion.identity;
 
-    /// <summary>The forearm's bind-pose rotation in its upper arm's frame: the unrolled elbow (self-test only).</summary>
+    /// <summary>The forearm's bind-pose rotation in its upper arm's frame: the unrolled elbow.</summary>
     private Quaternion elbowRestL = Quaternion.identity;
     private Quaternion elbowRestR = Quaternion.identity;
 
@@ -47,10 +49,12 @@ public partial class AvatarPoseDriver
         forearmR = parts.TryGetValue(BodypartType.Elbow_R, out var er) ? er.transform : null;
         wristRestL = RestWrist(forearmL, handL, skin);
         wristRestR = RestWrist(forearmR, handR, skin);
-        if (parts.TryGetValue(BodypartType.Arm_L, out var al) && forearmL != null)
-            elbowRestL = RestWrist(al.transform, forearmL, skin);
-        if (parts.TryGetValue(BodypartType.Arm_R, out var ar) && forearmR != null)
-            elbowRestR = RestWrist(ar.transform, forearmR, skin);
+        upperL = parts.TryGetValue(BodypartType.Arm_L, out var al) ? al.transform : null;
+        upperR = parts.TryGetValue(BodypartType.Arm_R, out var ar) ? ar.transform : null;
+        if (upperL != null && forearmL != null)
+            elbowRestL = RestWrist(upperL, forearmL, skin);
+        if (upperR != null && forearmR != null)
+            elbowRestR = RestWrist(upperR, forearmR, skin);
     }
 
     /// <summary>The hand's rotation in the forearm's frame from the skin's bind pose, else as the prefab has it now.</summary>
@@ -71,7 +75,7 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>Shares one tracked hand's roll with its forearm in the animated pose: the forearm turns about its own
-    /// axis (elbow and hand stay put), capped at <see cref="ArmTwist.MaxWrist"/> and rate-limited to
+    /// axis (elbow and hand stay put), until the elbow is <see cref="ArmTwist.MaxElbow"/> off its bind pose, rate-limited to
     /// <see cref="ArmTwist.MaxRollRate"/>; the hand keeps its full rotation. Runs in the fixed step (from
     /// <c>OnConfigureIK</c>). <paramref name="on"/> false forgets the twist history.</summary>
     private void SpreadTwist(bool left, bool on)
@@ -91,13 +95,27 @@ public partial class AvatarPoseDriver
             return;
         var rest = left ? wristRestL : wristRestR;
         var relative = inv * hand.rotation * Quaternion.Inverse(rest);
+        // The elbow as the IK left it this tick, before the forearm's roll: the scout's animation keeps it 31 degrees
+        // off its bind pose, so the forearm has more room one way than the other.
+        JointAngles(left, true, left ? upperL : upperR, forearm, out float elbow, out _);
         var wrist = ArmTwist
-            .Spread(relative.N(), axis.normalized.N(), ref twist, Time.fixedDeltaTime, out var roll)
+            .Spread(
+                relative.N(),
+                axis.normalized.N(),
+                elbow * Mathf.Deg2Rad,
+                ref twist,
+                tickDt,
+                out var roll
+            )
             .U();
         turn *= roll.U();
         forearm.rotation = turn;
         hand.rotation = turn * wrist * rest;
     }
+
+    /// <summary>The <paramref name="left"/> hand's roll state: its whole twist off the forearm's animated roll and
+    /// the share the forearm took. Read by the self-test (vr.503).</summary>
+    internal ArmTwist.TwistState TwistOf(bool left) => left ? twistL : twistR;
 
     /// <summary>The ragdoll wrist's twist off its rest pose about the forearm (physics bodies), degrees in
     /// [-180, 180]; false before the rig is set up. Read by the self-test (vr.08).</summary>

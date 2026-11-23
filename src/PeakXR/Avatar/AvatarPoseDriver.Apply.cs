@@ -513,6 +513,11 @@ public partial class AvatarPoseDriver
     /// <c>CharacterAnimations.Update</c>: its animated head is then level on the look.</summary>
     internal bool LookLevelled { get; set; }
 
+    /// <summary>The time this run of <see cref="OnConfigureIK"/> eases its rates over: the physics step, or 0 for a
+    /// second run in the same step.</summary>
+    private float tickDt;
+    private float tickAt = float.NaN;
+
     /// <summary>Whether <see cref="OnConfigureIK"/> can give a levelled look its pitch back through the head bone; a
     /// copy whose rig never builds must keep the game's <c>Look Y</c>.</summary>
     internal bool HeadReady => rigReady && head != null;
@@ -522,6 +527,11 @@ public partial class AvatarPoseDriver
     /// look, curl fingers.</summary>
     internal void OnConfigureIK()
     {
+        // CharacterItems.Equip runs CharacterRagdoll.FixedUpdate by hand, twice on the grab's tick and once on each of
+        // the next two (CharacterItems.cs:606, :619): only a tick's first run moves what eases over time, or a grab
+        // behind the back took 0.087 m of its shift and deflection in one tick (#199).
+        tickDt = Time.fixedTime != tickAt ? Time.fixedDeltaTime : 0f;
+        tickAt = Time.fixedTime;
         ClearReach();
         if (!HasFreshPose)
         {
@@ -716,11 +726,7 @@ public partial class AvatarPoseDriver
         }
         else
             LeanGate ??= "eye or head not above the spine";
-        leanWeight = Mathf.MoveTowards(
-            leanWeight,
-            allowed ? 1f : 0f,
-            Time.fixedDeltaTime / LeanFadeSeconds
-        );
+        leanWeight = Mathf.MoveTowards(leanWeight, allowed ? 1f : 0f, tickDt / LeanFadeSeconds);
         float amount = leanWeight * w;
         if (amount <= 0f)
         {
@@ -972,16 +978,11 @@ public partial class AvatarPoseDriver
                 left,
                 shapeBuf,
                 shapeCount,
-                bodyShapes.ArmMargin,
+                ArmMarginOf(left),
                 current,
                 out _
             );
-            ArmSwivel.Step(
-                ref current,
-                target,
-                h - s,
-                ArmSwivel.MaxSwivelRate * Time.fixedDeltaTime
-            );
+            ArmSwivel.Step(ref current, target, h - s, ArmSwivel.MaxSwivelRate * tickDt);
             data.hint.position = ((s + h) * 0.5f + current * ArmMath.HintDistance).U();
             swivel = bodyFrame.InverseTransformDirection(current.U()).N();
             data.hintWeight = Mathf.Lerp(left ? hintWeightL : hintWeightR, 1f, w);
@@ -1153,6 +1154,12 @@ public partial class AvatarPoseDriver
     private float shiftWeightL;
     private float shiftWeightR;
 
+    /// <summary>Times <see cref="Reach"/> ran, both hands (self-test trace).</summary>
+    internal int ReachCalls;
+
+    /// <summary>The <paramref name="left"/> hand's share of the behind-the-back shift (self-test trace).</summary>
+    internal float ShiftWeight(bool left) => left ? shiftWeightL : shiftWeightR;
+
     /// <summary>This tick's <see cref="Reach"/> ran with that hand holding (<see cref="HeldEaseShift"/>).</summary>
     private bool reachHeldL;
     private bool reachHeldR;
@@ -1181,6 +1188,12 @@ public partial class AvatarPoseDriver
     private float dropFadeL = 1f;
     private float dropFadeR = 1f;
 
+    /// <summary>How far the <paramref name="left"/> arm's centre line keeps off the body's shapes this tick
+    /// (<see cref="BodyClearance.MarginBehind"/>): the arm collider's thickness by the hand's behind-the-back
+    /// weight.</summary>
+    internal float ArmMarginOf(bool left) =>
+        BodyClearance.MarginBehind(bodyShapes.ArmMargin, left ? backWeightL : backWeightR);
+
     /// <summary>Drops this tick's reach shifts, so <see cref="HandTarget"/> never adds one from a tick that skipped
     /// <see cref="Reach"/>.</summary>
     private void ClearReach()
@@ -1196,7 +1209,7 @@ public partial class AvatarPoseDriver
     /// <summary>Fades out the map of a hand <see cref="Reach"/> did not run for this tick.</summary>
     private void FadeUnreached()
     {
-        float dt = Time.fixedDeltaTime;
+        float dt = tickDt;
         if (!haveReachL)
         {
             reachWeightL = ArmReach.StepWeight(reachWeightL, false, false, dt);
@@ -1224,6 +1237,7 @@ public partial class AvatarPoseDriver
     /// </summary>
     private Vector3 Reach(bool left, TwoBoneIKConstraint ik, Vector3 target)
     {
+        ReachCalls++;
         var c = Owner;
         // The reach is learned in world units: a world-scale change (Manual, or Auto's recenter, seated or standing
         // eye measure) carries it into the new units instead of starting over at every small Auto rescale.
@@ -1239,7 +1253,7 @@ public partial class AvatarPoseDriver
         // A two-hand hold drops the shift and deflection at once, as its item does (HeldEaseShift skips it).
         bool dropNow = holding && Pose.TwoHandHold;
         bool upright = Rig.RigDriver.Upright(c);
-        float dt = Time.fixedDeltaTime;
+        float dt = tickDt;
         ref float weight = ref left ? ref reachWeightL : ref reachWeightR;
         weight = ArmReach.StepWeight(weight, holding, upright, dt);
         var result = target;
@@ -1293,8 +1307,8 @@ public partial class AvatarPoseDriver
             {
                 var side = (bodyFrame.right * (left ? -1f : 1f)).N();
                 float upperLen = Vector3.Distance(shoulder, mid);
-                // Clear of the body by the arm collider's own radius, not the bone's centre line (#199).
-                float margin = bodyShapes.ArmMargin;
+                // Behind the back, clear of the body by the arm collider's own radius, not the bone's centre line (#199).
+                float margin = ArmMarginOf(left);
                 var cleared = BodyClearance.Deflect(
                     shoulder.N(),
                     result.N(),
@@ -1392,7 +1406,7 @@ public partial class AvatarPoseDriver
             head.transform.TransformPoint(eyeInHead)
             - 0.5f * (shoulderL.transform.position + shoulderR.transform.position);
         float depth = Vector3.Dot(off, fwd.normalized);
-        float t = eyeDepth < 0f ? 1f : 1f - Mathf.Exp(-Time.fixedDeltaTime / EyeDepthSeconds);
+        float t = eyeDepth < 0f ? 1f : 1f - Mathf.Exp(-tickDt / EyeDepthSeconds);
         eyeDepth = Mathf.Lerp(eyeDepth, depth, t);
         eyeRise = Mathf.Lerp(eyeRise, off.y, t);
     }

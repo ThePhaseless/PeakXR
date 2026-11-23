@@ -90,7 +90,8 @@ public class ArmSwivelTests
         float fz
     )
     {
-        foreach (float margin in Margins)
+        // In front of the body the driver clears by the base margin alone (BodyClearance.MarginBehind, #199).
+        float margin = ArmSwivel.ClearMargin;
         foreach (bool left in new[] { false, true })
         {
             var hand = Hand(left, new Vector3(x, y, z));

@@ -639,13 +639,25 @@ public class BodyClearanceTests(ITestOutputHelper output)
     [Theory]
     [InlineData(0f, 0.01f, 0.01f, ArmSwivel.ClearMargin)] // no arm capsule: the fallback
     [InlineData(0.045f, 0.01f, 0.01f, 0.065f)]
-    [InlineData(0.07f, 0.01f, 0.01f, BodyClearance.MaxArmMargin)] // capped
+    [InlineData(0.1f, 0.01f, 0.01f, BodyClearance.MaxArmMargin)] // the scout's own arm: capped
     public void ArmMargin_IsTheArmRadiusPlusBothContactOffsets_Capped(
         float radius,
         float armOffset,
         float bodyOffset,
         float expected
     ) => TestUtil.Near(expected, BodyClearance.ArmMargin(radius, armOffset, bodyOffset));
+
+    [Theory]
+    [InlineData(0.1f, 0f, ArmSwivel.ClearMargin)] // in front: the bone's centre line, as before #199
+    [InlineData(0.1f, 1f, 0.1f)] // behind the back: the arm collider's thickness
+    [InlineData(0.1f, 0.5f, 0.07f)]
+    [InlineData(0.1f, 2f, 0.1f)]
+    [InlineData(ArmSwivel.ClearMargin, 1f, ArmSwivel.ClearMargin)] // no arm capsule
+    public void MarginBehind_GrowsToTheArmColliderOnlyBehindTheBack(
+        float armMargin,
+        float backWeight,
+        float expected
+    ) => TestUtil.Near(expected, BodyClearance.MarginBehind(armMargin, backWeight));
 
     [Theory]
     [InlineData(0.082f, 0.046f, 0f, 0.036f)] // cross-chest at 0.065: the margin's own extra is no shortfall

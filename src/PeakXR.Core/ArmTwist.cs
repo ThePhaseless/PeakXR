@@ -6,25 +6,27 @@ namespace PeakXR.Core;
 /// <summary>
 /// Wrist roll for tracked hands. The arm IK puts the controller's whole rotation on the hand bone and leaves the
 /// forearm at the animation's roll, and the scout rig has no forearm twist bone, so every degree of roll lands on
-/// the one wrist joint: the skin wraps around the wrist, and near a half turn the ragdoll's wrist drive and
-/// alignment torque (Bodypart.cs:175-191) cannot tell which way round to go and wind the arm back and forth.
-/// Here the roll is split into swing and twist about the forearm, the twist is kept continuous across the half
-/// turn, and the forearm (rolling about its own axis, which moves neither the elbow nor the hand) takes its share,
-/// capped at <see cref="MaxWrist"/> and rate-limited to <see cref="MaxRollRate"/>. The hand always keeps the
-/// controller's rotation and the wrist takes the rest: up to 135 degrees just before the 225 degree wrap, and more
-/// while the forearm trails a flick faster than <see cref="MaxRollRate"/> or unwinds after the wrap (about 0.44 s,
-/// with no hand movement). Forearm plus wrist is the hand's twist, so that unwinding carries the wrist through a half
-/// turn; with the hand still or rolling on, the forearm's rate keeps it within 11.5 degrees of one for at most 4
-/// ticks (0.08 s), longer while the hand rolls back. A faster crossing would step the joint past the self-test's 45
-/// degrees a frame at 13 fps, and unwinding the other way would turn the forearm through a half turn instead.
+/// the one wrist joint: the glove's cuff is skinned to that joint and wrings like a sweet wrapper from about 60
+/// degrees, and near a half turn the ragdoll's wrist drive and alignment torque (Bodypart.cs:175-191) cannot tell
+/// which way round to go and wind the arm back and forth. Here the roll is split into swing and twist about the
+/// forearm, the twist is kept continuous across the half turn, and the forearm (rolling about its own axis, which
+/// moves neither the elbow nor the hand) takes all of it, as a person's does, until the elbow's skin is
+/// <see cref="MaxElbow"/> off its bind pose, rate-limited to <see cref="MaxRollRate"/>. Hands hanging at the sides
+/// sit 150 degrees off the forearm's animated roll; shared half and half that left 75 on the wrist, in view, where
+/// the elbow hides its share in the sleeve (#207). The hand always keeps the controller's rotation and the wrist takes
+/// the rest: nothing in the poses hands rest in, up to 115 just before the 225 degree wrap, and more while the
+/// forearm trails a flick faster than <see cref="MaxRollRate"/> or unwinds after the wrap (about 0.6 s, with no hand
+/// movement). Forearm plus wrist is the hand's twist, so that unwinding carries the wrist through a half turn; with
+/// the hand still or rolling on, the forearm's rate keeps it within 11.5 degrees of one for at most 4 ticks (0.08 s),
+/// longer while the hand rolls back. A faster crossing would step the joint past the self-test's 45 degrees a frame
+/// at 13 fps, and unwinding the other way would turn the forearm through a half turn instead.
 /// </summary>
 public static class ArmTwist
 {
-    /// <summary>Most twist (radians) either joint takes: a forearm pronates or supinates about this far.</summary>
-    public const float MaxWrist = MathF.PI / 2f;
-
-    /// <summary>Share of the twist the forearm takes; the wrist takes the rest.</summary>
-    public const float ForearmShare = 0.5f;
+    /// <summary>Most the elbow's skin is rolled off its bind pose (radians): the forearm's own roll on top of the
+    /// roll the animation leaves there. A half turn of hand roll read 110 degrees at the elbow with natural pictures
+    /// (#199), and the self-test allows 120.</summary>
+    public const float MaxElbow = 110f * MathF.PI / 180f;
 
     /// <summary>How far (radians) past a half turn the twist keeps its side before it wraps to the other. A hand
     /// held at the half turn would otherwise alternate between rolling the arm one way and the other.</summary>
@@ -35,7 +37,7 @@ public static class ArmTwist
     public const float MaxRollRate = 2f * MathF.PI;
 
     /// <summary>Roll carried between ticks of <see cref="Spread"/> (radians). <c>default</c> is a reset: the next
-    /// tick snaps the forearm to its share instead of ramping it from rest.</summary>
+    /// tick snaps the forearm to its roll instead of ramping it from rest.</summary>
     public struct TwistState
     {
         /// <summary>Last unwrapped twist of the hand, so it keeps its side past a half turn.</summary>
@@ -91,18 +93,23 @@ public static class ArmTwist
         return a;
     }
 
-    /// <summary>Splits a <paramref name="total"/> twist (radians) into the forearm's roll and the wrist's twist,
-    /// each within <see cref="MaxWrist"/>. <see cref="Spread"/> uses only the forearm's share.</summary>
-    public static void Split(float total, out float forearm, out float wrist)
+    /// <summary>Splits a <paramref name="total"/> twist (radians) into the forearm's roll and what is left on the
+    /// wrist. <paramref name="elbow"/> is the roll the elbow already carries off its bind pose before the forearm's
+    /// (the scout's animation leaves 31 degrees there); the forearm takes the twist until the two reach
+    /// <see cref="MaxElbow"/>. A folded elbow's roll has no steady reading, so it counts for at most half the cap and
+    /// the forearm always has that much room either way.</summary>
+    public static void Split(float total, float elbow, out float forearm, out float wrist)
     {
-        forearm = Math.Clamp(total * ForearmShare, -MaxWrist, MaxWrist);
-        wrist = Math.Clamp(total - forearm, -MaxWrist, MaxWrist);
+        elbow = Math.Clamp(elbow, -0.5f * MaxElbow, 0.5f * MaxElbow);
+        forearm = Math.Clamp(total, -MaxElbow - elbow, MaxElbow - elbow);
+        wrist = total - forearm;
     }
 
     /// <summary>
     /// Shares the wrist roll with the forearm. <paramref name="relative"/> is the hand's rotation off its rest
     /// pose in the forearm's frame (forearm^-1 * hand * rest^-1) and <paramref name="axis"/> the forearm's unit
-    /// long axis in that frame. Returns the hand's new relative rotation for a forearm turned by
+    /// long axis in that frame, <paramref name="elbow"/> the elbow's roll off its bind pose before this
+    /// (<see cref="Split"/>). Returns the hand's new relative rotation for a forearm turned by
     /// <paramref name="forearm"/> (forearm' = forearm * <paramref name="forearm"/>): forearm' * result is always the
     /// original hand. Only the forearm's roll is capped and moved at most <see cref="MaxRollRate"/> *
     /// <paramref name="dt"/> per tick; the wrist takes the rest. <paramref name="state"/> carries the roll from tick
@@ -111,6 +118,7 @@ public static class ArmTwist
     public static Quaternion Spread(
         Quaternion relative,
         Vector3 axis,
+        float elbow,
         ref TwistState state,
         float dt,
         out Quaternion forearm
@@ -118,7 +126,7 @@ public static class ArmTwist
     {
         Decompose(relative, axis, out var swing, out var raw);
         float total = Unwrap(TwistAngle(raw, axis), state.Total);
-        Split(total, out float f, out _);
+        Split(total, elbow, out float f, out _);
         if (!state.Ready)
         {
             state.Forearm = f;
