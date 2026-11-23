@@ -9,6 +9,7 @@ public class HoldSweepTests
             GameGap = 0.02f,
             HandOff = 0.005f,
             ForearmDepth = -0.03f,
+            GameForearmDepth = -0.03f,
             Axis = float.NaN,
             GameAxis = float.NaN,
             PoseError = 0.01f,
@@ -92,6 +93,27 @@ public class HoldSweepTests
         var v = HoldSweep.Judge(r);
         Assert.Equal(HoldClass.Fail, v.Class);
         Assert.Contains("forearm", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_ForearmAsDeepAsTheGamesOwnHold_IsGame()
+    {
+        // The game's props are big and the scout's forearm 0.1 m thick: an apple held at the fist overlaps it.
+        var r = Clean();
+        r.GameForearmDepth = 0.05f;
+        r.ForearmDepth = 0.055f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Game, v.Class);
+        Assert.Contains("forearm", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_ForearmDeeperThanTheGamesOwnHold_Fails()
+    {
+        var r = Clean();
+        r.GameForearmDepth = 0.03f;
+        r.ForearmDepth = 0.03f + ArmPoseJudge.MaxDepth + 0.01f;
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
     }
 
     [Fact]

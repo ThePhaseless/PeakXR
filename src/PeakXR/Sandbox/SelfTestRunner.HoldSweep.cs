@@ -40,8 +40,8 @@ internal sealed partial class SelfTestRunner
     /// palm closes and a handle already passes the wrist.</summary>
     const float SweepForearmShare = 0.8f;
 
-    /// <summary>The forearm's radius where the ragdoll gives no capsule (the scout's is about this).</summary>
-    const float SweepForearmFallback = 0.04f;
+    /// <summary>The forearm's radius where the ragdoll gives no capsule: the scout's drawn forearm (hold-points.md).</summary>
+    const float SweepForearmFallback = 0.1f;
 
     struct SweepHold
     {
@@ -229,6 +229,10 @@ internal sealed partial class SelfTestRunner
                 info,
                 left,
                 Now - from,
+                // The left hold's forearm baseline is the right hold's: the game's own hold is a right one.
+                left && row.Right.Brief != null
+                    ? row.Right.R.GameForearmDepth
+                    : float.NaN,
                 out var mid,
                 out var fist
             );
@@ -283,6 +287,7 @@ internal sealed partial class SelfTestRunner
         ItemHoldInfo info,
         bool left,
         float landed,
+        float gameForearm,
         out Vector3 middle,
         out Vector3 fist
     )
@@ -332,9 +337,15 @@ internal sealed partial class SelfTestRunner
         r.GameGap = DrawnGap(item, gameFist, pivotR, s);
         r.HandOff = Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left));
 
-        // The forearm's centre line, elbow toward the wrist, against the item.
+        // The forearm's centre line, elbow toward the wrist, against the item; for the right hand also with that arm,
+        // as it lies against its hand bone now, in the game's own hold (the bone on Hand_R, unturned).
         float radius = ForearmRadius(fore);
-        float clear = float.PositiveInfinity;
+        var gripR = info.GripRight;
+        var gripRot =
+            gripR != null ? Quaternion.Inverse(t.rotation) * gripR.rotation : Quaternion.identity;
+        var boneInv = Quaternion.Inverse(tip.rotation);
+        float clear = float.PositiveInfinity,
+            gameClear = float.PositiveInfinity;
         for (int i = 0; i <= 8; i++)
         {
             var p = Vector3.Lerp(elbow.position, tip.position, SweepForearmShare * i / 8f);
@@ -342,9 +353,23 @@ internal sealed partial class SelfTestRunner
                 clear,
                 ItemSolidGap(item, HeldItemScale.FromVisual(item, p), out _) * s
             );
+            if (!left && gripR != null)
+                gameClear = Mathf.Min(
+                    gameClear,
+                    DrawnGap(
+                        item,
+                        gripR.localPosition + gripRot * (boneInv * (p - tip.position)),
+                        pivotR,
+                        s
+                    )
+                );
         }
         if (!float.IsInfinity(clear))
             r.ForearmDepth = radius - clear;
+        r.GameForearmDepth =
+            left ? gameForearm
+            : float.IsInfinity(gameClear) ? float.NaN
+            : radius - gameClear;
         float wrist = ItemSolidGap(item, HeldItemScale.FromVisual(item, tip.position), out _) * s;
 
         // A stick's long axis against the fist's tube (the grip's +Z), and in the game's own right hold: Hand_R on the
@@ -379,12 +404,14 @@ internal sealed partial class SelfTestRunner
         var leftRig = driver.HandRigOf(true);
         if (info.GripLeft != null && leftRig != null)
         {
+            // The second bone sits on Hand_L as drawn (AvatarPoseDriver.JoinTwoHand), so the grip itself is the pivot.
             var second = FistOnGrip(t, info.GripLeft, leftRig);
-            r.GameSecondGap = DrawnGap(item, second, pivotR, s);
+            var gripL = info.GripLeft.localPosition;
+            r.GameSecondGap = DrawnGap(item, second, gripL, s);
             r.SecondGap = DrawnGap(
                 item,
                 info.HoldLocal(second, left, primaryGrip: false),
-                info.HoldPivot(left),
+                info.HoldLocal(gripL, left, primaryGrip: false),
                 s
             );
         }
@@ -417,7 +444,7 @@ internal sealed partial class SelfTestRunner
             R = r,
             V = v,
             Brief = F(
-                $"{v.Class} score {v.Score:0.0} gap {r.Gap:0.000} m (game {r.GameGap:0.000}), hand off grip {r.HandOff:0.000}, forearm depth {r.ForearmDepth:0.000}, axis {r.Axis:0} deg (game {r.GameAxis:0}), off pose {r.PoseError:0.000} m, second {r.SecondGap:0.000} (game {r.GameSecondGap:0.000}){(v.Reason.Length > 0 ? ": " + v.Reason : "")}; {extra}"
+                $"{v.Class} score {v.Score:0.0} gap {r.Gap:0.000} m (game {r.GameGap:0.000}), hand off grip {r.HandOff:0.000}, forearm depth {r.ForearmDepth:0.000} (game {r.GameForearmDepth:0.000}), axis {r.Axis:0} deg (game {r.GameAxis:0}), off pose {r.PoseError:0.000} m, second {r.SecondGap:0.000} (game {r.GameSecondGap:0.000}){(v.Reason.Length > 0 ? ": " + v.Reason : "")}; {extra}"
             ),
         };
     }
@@ -445,7 +472,8 @@ internal sealed partial class SelfTestRunner
     static float DrawnGap(Item item, Vector3 local, Vector3 pivot, float s) =>
         ItemSolidGap(item, item.transform.TransformPoint(pivot + (local - pivot) / s), out _) * s;
 
-    /// <summary>The ragdoll forearm's capsule radius, metres, at its scale.</summary>
+    /// <summary>The ragdoll forearm's capsule radius, metres, at its scale: 0.100, as thick as the drawn forearm's skin
+    /// (0.101 median off the bone line in the scout's bind pose, hold-points.md).</summary>
     static float ForearmRadius(Bodypart fore)
     {
         float best = 0f;

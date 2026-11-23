@@ -34,6 +34,10 @@ public struct HoldReading
     /// <summary>How far the item reaches into the drawn forearm's skin: its radius less the centre line's clearance.</summary>
     public float ForearmDepth;
 
+    /// <summary>The same with the arm as drawn now in the game's own right hold (the item turned back off any front
+    /// or barrel turn): the game's props are big and the scout's forearm 0.1 m thick, so many reach it there too.</summary>
+    public float GameForearmDepth;
+
     /// <summary>A stick-like item's long axis against the fist's tube (the grip's +Z), and the same in the game's own
     /// right hold.</summary>
     public float Axis;
@@ -98,10 +102,16 @@ public static class HoldSweep
         if (r.HandOff > MaxHandOff)
             Add(fails, $"hand off its grip {r.HandOff:0.000} m > {MaxHandOff:0.00}");
         if (r.ForearmDepth > ArmPoseJudge.MaxDepth)
-            Add(
-                fails,
-                $"item {r.ForearmDepth:0.000} m into the forearm > {ArmPoseJudge.MaxDepth:0.00}"
-            );
+        {
+            float game0 = float.IsNaN(r.GameForearmDepth) ? 0f : r.GameForearmDepth;
+            if (r.ForearmDepth > game0 + ArmPoseJudge.MaxDepth)
+                Add(
+                    fails,
+                    $"item {r.ForearmDepth:0.000} m into the forearm, {ArmPoseJudge.MaxDepth:0.00} past the game's {game0:0.000}"
+                );
+            else
+                Add(game, $"the game's own hold puts the item {game0:0.000} m into the forearm");
+        }
         if (r.PoseError > MaxPoseError)
             Add(fails, $"item {r.PoseError:0.000} m off its controller pose > {MaxPoseError:0.00}");
         if (r.Axis > MaxAxisDegrees)
