@@ -2968,6 +2968,90 @@ public class StanceWalkTests
         Assert.Equal(StanceWalkPhase.Idle, w.State);
         Assert.False(w.Rested);
     }
+
+    /// <summary>Replays a follow-up push on a <paramref name="leftover"/> debt at <paramref name="hz"/>, through a stiff
+    /// body (2 m/s top, 0.04 s drag, input slew 20/s, the request a frame late). The in-game logs it stands for:
+    /// follow-ups on 0.06-0.09 m, push-len 0.11-0.12 s, ending at v-along 0.75-0.91 m/s (#197). Returns the furthest the
+    /// body went past the view (m), the follow-up's push length (NaN unless it settled) and the pushes made.</summary>
+    static (float Past, float FollowUpSeconds, int Pushes) FollowUpPast(float hz, float leftover)
+    {
+        var w = new StanceWalk();
+        float dt = 1f / hz;
+        var debt = new Vector2(0.3f, 0f);
+        var req = Vector2.Zero;
+        Hold(w, debt, w.Delay + 3f * dt, dt);
+        // A scripted first push at 0.5 m/s until it settles.
+        while (w.State == StanceWalkPhase.Push)
+        {
+            w.Update(debt, new Vector2(0.5f, 0f), 0f, canWalk: true, dt);
+            debt.X -= 0.5f * dt;
+        }
+        // The spring-back pins the leftover over about 0.3 s; the follow-up can start on its last update.
+        int n = Math.Max(1, (int)MathF.Round(0.3f / dt));
+        float need = leftover - debt.X;
+        for (int i = 0; i < n && w.State == StanceWalkPhase.Settle; i++)
+        {
+            req = w.Update(debt, new Vector2(-need / (n * dt), 0f), 0f, canWalk: true, dt);
+            debt.X += need / n;
+        }
+        while (w.State == StanceWalkPhase.Settle)
+            req = w.Update(debt, Vector2.Zero, 0f, canWalk: true, dt);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.Equal(2, w.Pushes);
+        var late = req;
+        var eased = Vector2.Zero;
+        var v = Vector2.Zero;
+        float past = 0f;
+        float followUp = float.NaN;
+        float h = dt / 10f;
+        for (float t = 0f; t < 4f; t += dt)
+        {
+            var debtBefore = debt;
+            for (int s = 0; s < 10; s++)
+            {
+                var toward = late - eased;
+                float len = toward.Length();
+                eased = len <= 20f * h ? late : eased + toward * (20f * h / len);
+                v += (eased * 2f - v) * (1f - MathF.Exp(-h / 0.04f));
+                debt -= v * h;
+            }
+            // The frame's mean velocity keeps the walk's travel bookkeeping exact at low rates.
+            var vAvg = (debtBefore - debt) / dt;
+            past = MathF.Max(past, -debt.X);
+            bool wasPush = w.State == StanceWalkPhase.Push;
+            late = w.Update(debt, vAvg, eased.Length(), canWalk: true, dt);
+            // Only the Push->Settle edge sets PushSeconds; a stall (Push->Idle) leaves NaN.
+            if (
+                wasPush
+                && w.State == StanceWalkPhase.Settle
+                && w.Pushes == 2
+                && float.IsNaN(followUp)
+            )
+                followUp = w.PushSeconds;
+        }
+        return (past, followUp, w.Pushes);
+    }
+
+    [Theory]
+    [InlineData(16.7f, 0.065f)]
+    [InlineData(18f, 0.065f)]
+    public void AShortFollowUpPush_UnderTwentyFps_OvershootsByTheMinPushRounding(
+        float hz,
+        float leftover
+    )
+    {
+        // #197: pins today's behaviour, not a decision. MinPush rounds up to whole frames under 20 fps; a one-frame-ahead exit does not change it.
+        var r = FollowUpPast(hz, leftover);
+        Assert.True(r.Past > 0.02f, $"past {r.Past}");
+        Assert.True(r.FollowUpSeconds > new StanceWalk().MinPush, $"follow-up {r.FollowUpSeconds}");
+    }
+
+    [Fact]
+    public void AShortFollowUpPush_AtHeadsetRate_EndsUnderTheView()
+    {
+        var r = FollowUpPast(90f, 0.065f);
+        Assert.True(r.Past <= 0.01f, $"past {r.Past}");
+    }
 }
 
 public class OwnMotionTests
