@@ -28,7 +28,7 @@ internal sealed partial class SelfTestRunner
     /// places it, and as it would lie with the front's turn (<see cref="ItemFront.Turn"/>) left out. The turn pivots
     /// on <c>Hand_R</c>, the wrist bone's place, so a gap that only the turned pose has is the turn's; one both have
     /// is the grip's own. The right hold only: the left one is its mirror. Returns how much farther from the item's
-    /// colliders the turn leaves the fist, metres.
+    /// colliders the turn leaves the fist, metres; NaN when the hold could not be read (a left hold, no rig).
     /// </summary>
     static float LogItemHold(
         string id,
@@ -49,7 +49,7 @@ internal sealed partial class SelfTestRunner
             || !driver.HeldItemInController(false, out var postPos, out var postRot)
             || !c.refs.ragdoll.partDict.TryGetValue(BodypartType.Hand_R, out var hand)
         )
-            return 0f;
+            return float.NaN;
         var t = held.transform;
         rig.ControllerToBone(out var lp, out var lr);
         // The hold before the turn, as AvatarPoseDriver.ItemInController builds it.
@@ -276,17 +276,34 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    static readonly HarmonyLib.AccessTools.FieldRef<Bodypart, Vector3> animForward =
-        GameMember.Field<Bodypart, Vector3>("targetForward");
-    static readonly HarmonyLib.AccessTools.FieldRef<Bodypart, Vector3> animUp = GameMember.Field<
-        Bodypart,
-        Vector3
-    >("targetUp");
+    static HarmonyLib.AccessTools.FieldRef<Bodypart, Vector3> animForward;
+    static HarmonyLib.AccessTools.FieldRef<Bodypart, Vector3> animUp;
+    static bool animResolved;
 
     /// <summary>The world rotation the animation (with the IK) last gave a ragdoll part (Bodypart.cs:133-135); the
-    /// part's own before any was saved.</summary>
+    /// part's own before any was saved, or when a game update renamed the fields (resolved on first use, so that
+    /// costs this readout only).</summary>
     static Quaternion AnimatedRotation(Bodypart part)
     {
+        if (!animResolved)
+        {
+            animResolved = true;
+            try
+            {
+                animForward = GameMember.Field<Bodypart, Vector3>("targetForward");
+                animUp = GameMember.Field<Bodypart, Vector3>("targetUp");
+            }
+            catch (System.Exception e)
+            {
+                animForward = animUp = null;
+                Plugin.Log.LogWarning(
+                    "[selftest] arm-chain: Bodypart.targetForward/targetUp not found, the animated arm reads as the ragdoll's: "
+                        + e.Message
+                );
+            }
+        }
+        if (animForward == null || animUp == null)
+            return part.transform.rotation;
         var f = animForward(part);
         var u = animUp(part);
         return f != Vector3.zero && u != Vector3.zero
@@ -688,16 +705,24 @@ internal sealed partial class SelfTestRunner
                 var controller = heldLeft
                     ? driver.Pose.LeftHandPosition
                     : driver.Pose.RightHandPosition;
-                ArmClause(
-                    id,
-                    grabTag + (heldLeft ? ".L" : ".R") + ".target-step",
-                    armTicks[h].TargetStep <= MaxTargetStep,
-                    F(
-                        $"IK target {armTicks[h].TargetStep:0.000} m in one tick (at rest before the grab {(heldLeft ? restL : restR):0.000}), ragdoll hand {armTicks[h].RagdollStep:0.000} m in one tick, drawn fist moved {Vector3.Distance(before[h], after):0.000} m in all ({fistStep:0.000} m in its largest frame, {fistPath:0.000} m of path in the second after) and ends {Vector3.Distance(after, controller):0.000} m off its controller; wrist roll stepped {armTicks[h].RollStep:0} deg in one tick"
-                    ),
-                    F($"{MaxTargetStep:0.00} m a tick with the controller still"),
-                    fails
+                string grabValue = F(
+                    $"IK target {armTicks[h].TargetStep:0.000} m in one tick (at rest before the grab {(heldLeft ? restL : restR):0.000}), ragdoll hand {armTicks[h].RagdollStep:0.000} m in one tick, drawn fist moved {Vector3.Distance(before[h], after):0.000} m in all ({fistStep:0.000} m in its largest frame, {fistPath:0.000} m of path in the second after) and ends {Vector3.Distance(after, controller):0.000} m off its controller; wrist roll stepped {armTicks[h].RollStep:0} deg in one tick"
                 );
+                // The grab in front is the control: its target moves as far (the reach map's weight drops, #199 item 7),
+                // and the drawn stretch covers it, so only its numbers are logged.
+                if (round == 0)
+                    ArmClause(
+                        id,
+                        grabTag + (heldLeft ? ".L" : ".R") + ".target-step",
+                        armTicks[h].TargetStep <= MaxTargetStep,
+                        grabValue,
+                        F($"{MaxTargetStep:0.00} m a tick with the controller still"),
+                        fails
+                    );
+                else
+                    Plugin.Log.LogInfo(
+                        $"[selftest] judge {id} {grabTag}{(heldLeft ? ".L" : ".R")}.target-step CONTROL {grabValue}"
+                    );
                 yield return Witness(grabTag + "-after");
                 yield return DropHeld();
                 yield return Wait(0.5f);

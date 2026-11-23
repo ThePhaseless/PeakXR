@@ -365,16 +365,21 @@ internal sealed partial class SelfTestRunner
                         if (prefab != null)
                         {
                             JudgeHeldCurl(id, label, driver, heldLeft, fails);
-                            ArmClause(
-                                id,
-                                label + ".item-turn",
-                                turnGap <= MaxTurnGap,
-                                F(
-                                    $"{turnGap:+0.000;-0.000} m farther from the fist than the hold before the front's turn"
-                                ),
-                                F($"{MaxTurnGap:0.00} m"),
-                                fails
-                            );
+                            if (float.IsNaN(turnGap))
+                                Plugin.Log.LogInfo(
+                                    $"[selftest] judge {id} {label}.item-turn SKIP the hold could not be read (a left hold, or no rig)"
+                                );
+                            else
+                                ArmClause(
+                                    id,
+                                    label + ".item-turn",
+                                    turnGap <= MaxTurnGap,
+                                    F(
+                                        $"{turnGap:+0.000;-0.000} m farther from the fist than the hold before the front's turn"
+                                    ),
+                                    F($"{MaxTurnGap:0.00} m"),
+                                    fails
+                                );
                         }
                         judged++;
                     }
