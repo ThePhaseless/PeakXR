@@ -872,6 +872,11 @@ internal sealed partial class SelfTestRunner
         var driver = AvatarPoseDriver.Of(c);
         float Gap() => driver != null ? driver.HeldItemGap : -1f;
         // Issue #193's watch runs from here, as a torch can come in free of the hand from the warp.
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] torch stand: {FlatDistance(c.Center, Touch()):0.00} m from the fuse at {Touch()} (its transform {fuse.transform.position}), side {standSide} at {standDist:0.0} m, feet {Feet(c)}, eye {VRRig.Instance.Head.position}, torch {Gap():0.00} m off its place"
+            )
+        );
         var weld = new WeldWatch(driver);
         weldTrace = "";
         StartCoroutine(WatchWeld(driver, weld));
@@ -917,6 +922,11 @@ internal sealed partial class SelfTestRunner
         // Where the hand puts the flame on the fuse, stooping on the way; the carry then closes what is left. A
         // flame not yet at the hand leads by nothing, so the goal stays at the fuse.
         var lead = inHand < TorchInHand ? rig.Hand(left).position - flame.position : Vector3.zero;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] torch before the reach: {Gap():0.00} m from its place, flame {inHand:0.00} m from the hand, lead {lead}, fuse touch {Touch()}, hand {rig.Hand(left).position}"
+            )
+        );
         // The cue window opens before the reach: the reach can already put the flame on the fuse, and FireGestures
         // refuses a touch once, as it begins, so a refusal during the reach would land before a later mark (vr57: flame
         // 0.00 m from the fuse, no UsedUp after the mark).
@@ -936,11 +946,13 @@ internal sealed partial class SelfTestRunner
         // arm only after WeldGate.ReleaseHold (0.9 s since d2dc744; this wait was 0.5 s from when it was 0.2 s): runs
         // 20 and 21 came in already free of the hand from the warp, run 22 re-welded and was judged 0.5 s in.
         float inHandGap = Gap();
+        LogWeld("at the reach end", driver, inHandGap);
         yield return WaitFor(
             () => flame == null || (Gap() >= 0f && Gap() <= ItemOnHand),
             new WeldGate().ReleaseHold + 0.5f
         );
         float stoopedGap = Gap();
+        LogWeld(F($"judged {Now - reachEnd:0.00} s after the reach end"), driver, stoopedGap);
         weld.Running = false;
         weldTrace = weld.Trace(reachEnd);
         if (flame == null || stoopedGap < 0f || stoopedGap > ItemOnHand)
@@ -1043,6 +1055,14 @@ internal sealed partial class SelfTestRunner
         if (OverReach(left) is { } far)
             Fail($"{far}: {flameNote}");
     }
+
+    /// <summary>The held item's weld state and what its probes meet (#193), into the log.</summary>
+    static void LogWeld(string when, AvatarPoseDriver driver, float gap) =>
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] weld {when}: item {gap:0.00} m from its place, {(driver != null ? driver.WeldWhy() : "no driver")}"
+            )
+        );
 
     /// <summary>The last <see cref="FlameToFuse"/>'s <see cref="WeldWatch.Trace"/>, for its notes.</summary>
     string weldTrace = "";
