@@ -26,6 +26,9 @@ internal sealed class LocomotionDriver : MonoBehaviour
     /// <summary>The artificial view speed it read this frame, m/s (self-test).</summary>
     internal static float ViewSpeed { get; private set; }
 
+    /// <summary>Self-test vr.247 forces the vignette's closing, 0..1; null leaves motion in charge.</summary>
+    internal static float? TestIntensity { get; set; }
+
     private void Update()
     {
         LocomotionInput.Watchdog();
@@ -67,6 +70,8 @@ internal sealed class LocomotionDriver : MonoBehaviour
         // comfort.events pulses (knockbacks, wind, launches) close the same ring, whatever the speed.
         if (VRSession.Active && rig != null)
             intensity = Mathf.Max(intensity, ComfortEventsRuntime.VignetteBoost);
+        if (TestIntensity is float forced)
+            intensity = forced;
         Intensity = intensity;
         mesh.Show(rig != null ? rig.Head : null, intensity);
     }
