@@ -175,9 +175,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (VRRun)
             yield return Run("vr.00-session", 60f, Session());
         yield return VRStep("vr.01-rig", 20f, RigCheck());
-        // Past their own wait for the title's buttons (TitleButtonsSeconds).
-        yield return VRStep("vr.02-title-stage", 40f, TitleStageCheck());
-        yield return VRStep("vr.02c-title-drawn", 45f, TitleDrawnCheck());
+        // Past their own wait for the title's buttons (TitleButtonsSeconds), twice when they answer the popup first.
+        yield return VRStep("vr.02-title-stage", 60f, TitleStageCheck());
+        yield return VRStep("vr.02c-title-drawn", 65f, TitleDrawnCheck());
+        yield return VRStep("vr.134-title-credits", 45f, TitleCreditsCheck());
         yield return VRStep("vr.137-beam-on-panel", 15f, BeamOnPanelCheck());
         if (!hold)
             yield return TutorialSteps();
