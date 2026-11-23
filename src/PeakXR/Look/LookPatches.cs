@@ -4,7 +4,6 @@ using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Locomotion;
-using PeakXR.UI.Common;
 using PeakXR.VR;
 using Photon.Pun;
 using UnityEngine;
@@ -138,7 +137,7 @@ internal static class LookPatches
             // whatever yaw the tracking space kept from the title stage or loading room, and rig.camera's
             // recenter then keeps that yaw (it reads the look this write produced).
             faceSpawnLook = false;
-            var hmdYaw = (VRInput.HeadRotation * Vector3.forward).HeadingDegrees();
+            var hmdYaw = BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N());
             rig.Origin.rotation = Quaternion.Euler(
                 0f,
                 RigMath.RecenterYaw(OpenSpawnYaw(c, spawnYaw), hmdYaw),

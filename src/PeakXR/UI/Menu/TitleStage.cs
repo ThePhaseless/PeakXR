@@ -1,3 +1,4 @@
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Common;
 using PeakXR.UI.World;
@@ -122,7 +123,7 @@ internal sealed class TitleStage : ICanvasPlacement
         {
             var head = VRInput.HeadTracked ? VRInput.HeadPosition : Vector3.zero;
             var headYaw = VRInput.HeadTracked
-                ? (VRInput.HeadRotation * Vector3.forward).HeadingDegrees()
+                ? BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N())
                 : 0f;
             originRotation = Quaternion.Euler(0f, yaw - headYaw, 0f);
             originPosition = feet - originRotation * new Vector3(head.x, 0f, head.z);
