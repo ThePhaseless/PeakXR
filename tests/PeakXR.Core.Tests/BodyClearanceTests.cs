@@ -477,4 +477,28 @@ public class BodyClearanceTests
         }
         Assert.Equal(wanted, applied);
     }
+
+    /// <summary>The scout's arm (0.375 and 0.215 m) cannot bring its hand nearer the shoulder than 0.16 m, and near
+    /// that the wrist bends a half turn whatever the elbow does (#199): a target nearer than the reach a person's
+    /// elbow folds to goes straight out from the shoulder onto it; one further out stays.</summary>
+    [Fact]
+    public void Unfold_KeepsTheTargetWhereAPersonsElbowStillFolds()
+    {
+        var shoulder = new Vector3(0.26f, -0.45f, -0.37f);
+        float min = BodyClearance.MinReach(0.375f, 0.215f);
+        Assert.InRange(min, 0.24f, 0.26f);
+        var near = shoulder + new Vector3(-0.08f, -0.1f, 0.05f);
+        var moved = BodyClearance.Unfold(shoulder, near, 0.375f, 0.215f, Vector3.UnitX);
+        Assert.Equal(min, Vector3.Distance(shoulder, moved), 1e-5f);
+        Assert.Equal(
+            1f,
+            Vector3.Dot(Vector3.Normalize(moved - shoulder), Vector3.Normalize(near - shoulder)),
+            1e-5f
+        );
+        var far = shoulder + new Vector3(0f, -0.3f, 0.1f);
+        Assert.Equal(far, BodyClearance.Unfold(shoulder, far, 0.375f, 0.215f, Vector3.UnitX));
+        // On the shoulder itself there is no line out: the arm's own side.
+        var on = BodyClearance.Unfold(shoulder, shoulder, 0.375f, 0.215f, Vector3.UnitX);
+        Assert.Equal(shoulder + Vector3.UnitX * min, on);
+    }
 }
