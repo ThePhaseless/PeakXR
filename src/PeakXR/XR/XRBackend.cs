@@ -11,6 +11,9 @@ sealed class XRStartOptions
     /// <summary>0 = none, 1 = 16-bit, 2 = 24-bit (OpenXRSettings.DepthSubmissionMode order).</summary>
     public int DepthSubmission;
     public bool UseRuntimePredictedTime;
+
+    /// <summary>Enable the OpenXR foveation feature (Render.Foveation above 0 at start).</summary>
+    public bool Foveation;
 }
 
 /// <summary>

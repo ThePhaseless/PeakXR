@@ -245,6 +245,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 yield return VRStep("vr.483-eye-state", 10f, EyeStateStep());
             }
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
+            yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());
             yield return VRStep("vr.279-perf-line", 65f, PerfProbeCheck());
             yield return Run("04b-bug-report", 30f, BugReportCheck());
             yield return VRStep("vr.08-arm-reach", 15f, ArmReachCheck());

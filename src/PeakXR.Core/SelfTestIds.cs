@@ -288,6 +288,7 @@ public static class SelfTestIds
         "vr.278-eye-dither",
         "vr.470-eye-shadow-cascades",
         "vr.471-fallback-exclusive",
+        "vr.530-foveation-state",
         "vr.480-eye-overlays",
         "vr.481-eye-mono-diff",
         "vr.482-eye-effects",

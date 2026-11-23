@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -31,6 +32,15 @@ static class XRRuntimeInfo
 
     /// <summary>The running runtime's name and version (<c>XRBackend.Describe</c>), for bug reports.</summary>
     public static string Description = "none";
+
+    /// <summary>The OpenXR foveation feature was loaded and initialized at VR start (Render.Foveation above 0).</summary>
+    public static bool FoveationFeature;
+
+    /// <summary>The runtime enabled XR_FB_foveation (the swapchain foveation path, not Unity's compute fallback).</summary>
+    public static bool FbFoveation;
+
+    /// <summary>The runtime enabled XR_META_foveation_eye_tracked (gaze-driven foveation on Vulkan).</summary>
+    public static bool GazeExtension;
 }
 
 /// <summary>
@@ -235,6 +245,7 @@ sealed class XRBootstrapDriver : MonoBehaviour
         {
             DepthSubmission = (int)BootstrapFeature.DepthSubmissionEntry.Value,
             UseRuntimePredictedTime = BootstrapFeature.PredictedTime.Value,
+            Foveation = FoveationWanted,
         };
         try
         {
@@ -290,6 +301,9 @@ sealed class XRBootstrapDriver : MonoBehaviour
             XRRuntimeInfo.Display = null;
             XRRuntimeInfo.Input = null;
             XRRuntimeInfo.Description = "none";
+            XRRuntimeInfo.FoveationFeature = false;
+            XRRuntimeInfo.FbFoveation = false;
+            XRRuntimeInfo.GazeExtension = false;
             VRSession.Running = VRRuntime.Disabled;
             VRSession.SetActive(false);
             SafeShutdown(running);
@@ -305,6 +319,9 @@ sealed class XRBootstrapDriver : MonoBehaviour
         XRRuntimeInfo.Input = FindInput();
         ConfigureTrackingOrigin();
         ConfigureStereo();
+        XRRuntimeInfo.FoveationFeature = false;
+        XRRuntimeInfo.FbFoveation = false;
+        XRRuntimeInfo.GazeExtension = false;
         backend.OnRunning();
 
         VRSession.Running = backend.Runtime;
@@ -386,8 +403,12 @@ sealed class XRBootstrapDriver : MonoBehaviour
         gpu =
             $"GPU vendor 0x{vendor:X4} \"{device}\"; NVIDIA {verdict} ({how}); "
             + $"Proton Wayland driver {(wayland ? "on" : "off")}";
-        return GraphicsAdvice.For(api.ToString(), wine, nvidia, wayland);
+        return GraphicsAdvice.For(api.ToString(), wine, nvidia, wayland, FoveationWanted);
     }
+
+    /// <summary>Render.Foveation asks for foveation; false when render.fixes did not install.</summary>
+    static bool FoveationWanted =>
+        FoveationPolicy.Wanted(RenderFixesFeature.Foveation?.Value ?? 0f);
 
     /// <summary>Wine sets these in every process it runs, Proton included.</summary>
     internal static bool UnderWine =>
