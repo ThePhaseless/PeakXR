@@ -41,6 +41,10 @@ internal sealed partial class SelfTestRunner
     /// float noise only, since both come from the same tick.</summary>
     const float MaxMapExcess = 0.002f;
 
+    /// <summary>Most the turn of a held item's front to the eyes (<see cref="ItemFront.Turn"/>) may move the item's
+    /// colliders away from the fist, metres: a turn about the fist moves them none.</summary>
+    const float MaxTurnGap = 0.02f;
+
     /// <summary>Rendered frames a pose is judged over; each clause takes its worst.</summary>
     const int ArmPoseFrames = 8;
 
@@ -299,8 +303,11 @@ internal sealed partial class SelfTestRunner
                         LogArmChain(id, label + ".L", c, driver, true);
                     if (moveRight)
                         LogArmChain(id, label + ".R", c, driver, false);
-                    if (prefab != null)
-                        LogItemHold(id, label, c, driver, heldLeft, item, info);
+                    // Turning a front item to the eyes must not carry it off the fist (#199): judged with the pose below.
+                    float turnGap =
+                        prefab != null
+                            ? LogItemHold(id, label, c, driver, heldLeft, item, info)
+                            : 0f;
                     bool tracked = driver.ArmWeight >= 1f && !driver.ArmsSuspended;
                     bool still =
                         c.data.isGrounded
@@ -356,7 +363,19 @@ internal sealed partial class SelfTestRunner
                             ref worstFingers
                         );
                         if (prefab != null)
+                        {
                             JudgeHeldCurl(id, label, driver, heldLeft, fails);
+                            ArmClause(
+                                id,
+                                label + ".item-turn",
+                                turnGap <= MaxTurnGap,
+                                F(
+                                    $"{turnGap:+0.000;-0.000} m farther from the fist than the hold before the front's turn"
+                                ),
+                                F($"{MaxTurnGap:0.00} m"),
+                                fails
+                            );
+                        }
                         judged++;
                     }
                     armFlip[0] = armFlip[1] = 0f;

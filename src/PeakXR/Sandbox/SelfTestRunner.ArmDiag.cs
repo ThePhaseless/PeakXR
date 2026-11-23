@@ -27,9 +27,10 @@ internal sealed partial class SelfTestRunner
     /// One <c>[selftest] item-hold</c> line: the held item against the fist (the controller's origin) as the hold
     /// places it, and as it would lie with the front's turn (<see cref="ItemFront.Turn"/>) left out. The turn pivots
     /// on <c>Hand_R</c>, the wrist bone's place, so a gap that only the turned pose has is the turn's; one both have
-    /// is the grip's own. The right hold only: the left one is its mirror.
+    /// is the grip's own. The right hold only: the left one is its mirror. Returns how much farther from the item's
+    /// colliders the turn leaves the fist, metres.
     /// </summary>
-    static void LogItemHold(
+    static float LogItemHold(
         string id,
         string label,
         Character c,
@@ -48,7 +49,7 @@ internal sealed partial class SelfTestRunner
             || !driver.HeldItemInController(false, out var postPos, out var postRot)
             || !c.refs.ragdoll.partDict.TryGetValue(BodypartType.Hand_R, out var hand)
         )
-            return;
+            return 0f;
         var t = held.transform;
         rig.ControllerToBone(out var lp, out var lr);
         // The hold before the turn, as AvatarPoseDriver.ItemInController builds it.
@@ -90,6 +91,7 @@ internal sealed partial class SelfTestRunner
                 $"[selftest] item-hold {id} {label} {held.name}: front {info.HasFront} turn {Quaternion.Angle(preRot, postRot):0.0} deg; gap to colliders: fist {ItemSolidGap(held, fist, out _):0.000} m, controller origin turned {ItemSolidGap(held, worldPost, out _):0.000} m, origin unturned (the turn about the fist) {ItemSolidGap(held, worldPre, out _):0.000} m, Hand_R {ItemSolidGap(held, grip.position, out _):0.000} m, game palm {info.HoldGap(false, true):0.000} m; drawn x{scale:0.00}: fist to the drawn item {ItemSolidGap(held, HeldItemScale.FromVisual(held, fist), out _) * scale:0.000} m, unturned {ItemSolidGap(held, HeldItemScale.FromVisual(held, worldPre), out _) * scale:0.000} m; fist {Vector3.Distance(fist, worldPost):0.000} m off the item's controller origin, {Vector3.Distance(fist, pose.RightHandPosition):0.000} m off the tracked controller, {Vector3.Distance(fist, grip.position):0.000} m off Hand_R; Hand_R {Vector3.Distance(grip.position, worldPre):0.000} m from the unturned origin; origin in item unturned {originPre} turned {originPost}; Hand_R local {grip.localPosition} bounds {info.BoundsMin}..{info.BoundsMax} front {info.Front}; item scale {t.lossyScale}; Center() {(main != null ? main.name : "no mainRenderer")} bounds {(main != null ? main.bounds.size : Vector3.zero)} {Vector3.Distance(held.Center(), fist):0.000} m off the fist, item origin {Vector3.Distance(t.position, fist):0.000} m off; colliders {colliders}"
             )
         );
+        return ItemSolidGap(held, worldPost, out _) - ItemSolidGap(held, worldPre, out _);
     }
 
     /// <summary>
@@ -221,9 +223,55 @@ internal sealed partial class SelfTestRunner
                     inside = Mathf.Max(inside, i / 20f);
             }
         }
+        // What the arm's colliders rest on: the ragdoll follows rotations only, so a body part in the way holds the
+        // arm off its animated pose.
+        var touching = new System.Text.StringBuilder();
+        foreach (var part in new[] { upper, fore, hand })
+        foreach (var own in part.GetComponentsInChildren<Collider>())
+        {
+            if (!own.enabled || own.isTrigger || own.attachedRigidbody != part.Rig)
+                continue;
+            foreach (var other in refs.ragdoll.partList)
+            {
+                if (other == upper || other == fore || other == hand)
+                    continue;
+                foreach (var col in other.GetComponentsInChildren<Collider>())
+                {
+                    if (!col.enabled || col.isTrigger || col.attachedRigidbody != other.Rig)
+                        continue;
+                    bool overlap = Physics.ComputePenetration(
+                        own,
+                        own.transform.position,
+                        own.transform.rotation,
+                        col,
+                        col.transform.position,
+                        col.transform.rotation,
+                        out _,
+                        out float depth
+                    );
+                    var near = own.ClosestPoint(col.bounds.center);
+                    float gap = Vector3.Distance(col.ClosestPoint(near), near);
+                    if (!overlap && gap > 0.03f)
+                        continue;
+                    bool ignored =
+                        Physics.GetIgnoreCollision(own, col)
+                        || Physics.GetIgnoreLayerCollision(
+                            own.gameObject.layer,
+                            col.gameObject.layer
+                        );
+                    touching
+                        .Append(touching.Length > 0 ? ", " : "")
+                        .Append(
+                            F(
+                                $"{part.partType} on {other.partType} {(overlap ? F($"overlapping {depth:0.000} m") : F($"{gap:0.000} m apart"))} ({(ignored ? "collision ignored" : "colliding")})"
+                            )
+                        );
+                }
+            }
+        }
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] arm-chain {id} {label} {chain}; head: drawn forearm deepest {deepest:0.000} m, over the limit up to {inside:0.00} of its length from the elbow, ragdoll forearm {ragdoll:0.000} m, drawn wrist {BodyClearanceWrist(drawn.position):0.000} m"
+                $"[selftest] arm-chain {id} {label} {chain}; touching: {(touching.Length > 0 ? touching.ToString() : "nothing within 0.03 m")}; head: drawn forearm deepest {deepest:0.000} m, over the limit up to {inside:0.00} of its length from the elbow, ragdoll forearm {ragdoll:0.000} m, drawn wrist {BodyClearanceWrist(drawn.position):0.000} m"
             )
         );
     }
@@ -379,6 +427,7 @@ internal sealed partial class SelfTestRunner
         var lastRoll = new float[2];
         bool seen = false;
         sweepWorstAt = stopAt;
+        sweepLeast[0] = sweepLeast[1] = float.PositiveInfinity;
         while (true)
         {
             float t = Mathf.Min(Mathf.SmoothStep(0f, 1f, (Now - start) / ArmPoseSweep), stopAt);
@@ -410,6 +459,8 @@ internal sealed partial class SelfTestRunner
                 float toTarget = driver.HandTarget(left, out var aimed, out _)
                     ? Vector3.Distance(upper.transform.position, aimed)
                     : -1f;
+                if (toTarget >= 0f)
+                    sweepLeast[i] = Mathf.Min(sweepLeast[i], toTarget);
                 line.Append(
                     F(
                         $" {(left ? "L" : "R")} wrist roll {roll:0} (step {step:0}) bend {bend:0}, elbow roll {elbowRoll:0}, elbow angle {Vector3.Angle(up.position - mid.position, tip.position - mid.position):0} deg, shoulder-target {toTarget:0.000} m, back w {driver.BackWeight(left):0.00} {driver.BackShift(left).magnitude:0.000} m, deflect {driver.Deflection(left):0.000} m;"
@@ -427,6 +478,14 @@ internal sealed partial class SelfTestRunner
     }
 
     float sweepWorstAt;
+
+    /// <summary>The nearest each hand's IK target came to its shoulder in the last traced sweep, metres.</summary>
+    readonly float[] sweepLeast = new float[2];
+
+    /// <summary>Nearest an empty hand's IK target may come to its shoulder, metres: <see cref="BodyClearance.Unfold"/>
+    /// keeps it 0.25 m out on the scout, and under about 0.18 m (the upper arm less the forearm) the arm cannot fold
+    /// to it at all, so the wrist bends a half turn and its roll spins.</summary>
+    const float MinSweepReach = 0.2f;
 
     static ArmPoseSpec ArmPoseNamed(string name)
     {
@@ -516,6 +575,14 @@ internal sealed partial class SelfTestRunner
                             $"{rollFlip[i]:0} deg a frame ({(rollFlipWrist[i] ? "wrist" : "elbow")}); the ragdoll wrist's roll stepped {armTicks[i].RollStep:0} deg in one tick at {armTicks[i].RollStepAt:0.00} s, the frame's worst at {worstAt:0.00} of the way"
                         ),
                         F($"{ArmPoseJudge.MaxFlipDegrees:0} deg a frame"),
+                        fails
+                    );
+                    ArmClause(
+                        id,
+                        clause + ".fold-reach",
+                        sweepLeast[i] >= MinSweepReach,
+                        F($"IK target {sweepLeast[i]:0.000} m from the shoulder at its nearest"),
+                        F($">= {MinSweepReach:0.00} m"),
                         fails
                     );
                     ArmClause(
