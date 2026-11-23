@@ -24,7 +24,8 @@ public struct HoldReading
     /// <summary>The drawn fist off the drawn item's solid colliders.</summary>
     public float Gap;
 
-    /// <summary>The game's own palm (its preview hand under the grip) off the same colliders, at the drawn size.</summary>
+    /// <summary>The game's own fist (the controller origin with the hand bone on the grip, unturned) off the same
+    /// colliders, at the drawn size.</summary>
     public float GameGap;
 
     /// <summary>The drawn hand bone off the grip the hold puts it on.</summary>
@@ -41,7 +42,8 @@ public struct HoldReading
     /// <summary>The physics item off the pose the hold gave it (vr.352's measure).</summary>
     public float PoseError;
 
-    /// <summary>The second hand's palm off the item in this hold, and in the game's own right hold, at the drawn size.</summary>
+    /// <summary>The second hand's fist on its grip off the item in this hold, and in the game's own right hold, at the
+    /// drawn size.</summary>
     public float SecondGap;
     public float GameSecondGap;
 }
@@ -111,7 +113,7 @@ public static class HoldSweep
                 Add(game, $"the game's own hold lies across the fist {game0:0} deg");
         }
         if (!float.IsNaN(r.SecondGap))
-            Off(r.SecondGap, r.GameSecondGap, "second grip off the item", "the second palm");
+            Off(r.SecondGap, r.GameSecondGap, "second grip off the item", "the second fist");
 
         float score = Ratio(r.Gap, ArmPoseJudge.MaxItemGap);
         score = MathF.Max(score, Ratio(r.HandOff, MaxHandOff));

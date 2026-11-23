@@ -319,20 +319,17 @@ internal sealed partial class SelfTestRunner
         rig.ControllerToBone(out var lp, out var lr);
         fist = tip.position - tip.rotation * (Quaternion.Inverse(lr) * lp) * DrawnHands.Factor;
 
-        // Levitation: the drawn fist off the drawn item, against the game's own palm (its preview hand under Hand_R)
-        // off the same colliders; Hand_R itself where it has no preview hand.
+        // Levitation: the drawn fist off the drawn item, against the game's own fist: where the controller's origin
+        // sits in the game's right hold, Hand_R on the hand bone, before any front or barrel turn. The game's preview
+        // hand is no baseline: its bounds centre lies on the forearm, 0.14 m behind the wrist (hold-points.md).
         r.Gap =
             ItemSolidGap(item, HeldItemScale.FromVisual(item, fist), out int solid, out var near)
             * s;
         if (solid == 0)
             r.Gap = float.PositiveInfinity;
-        float gamePalm = info.HoldGap(false, true);
-        r.GameGap =
-            (
-                float.IsNaN(gamePalm)
-                    ? ItemSolidGap(item, t.TransformPoint(info.GripLocal), out _)
-                    : gamePalm
-            ) * s;
+        var pivotR = info.HoldPivot(false);
+        var gameFist = info.GripRight != null ? FistOnGrip(t, info.GripRight, rightRig) : pivotR;
+        r.GameGap = DrawnGap(item, gameFist, pivotR, s);
         r.HandOff = Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left));
 
         // The forearm's centre line, elbow toward the wrist, against the item.
@@ -377,11 +374,19 @@ internal sealed partial class SelfTestRunner
             r.PoseError = Vector3.Distance(t.position, pos);
         float poseAngle = Quaternion.Angle(t.rotation, rot);
 
-        // The second hand's palm (the game's preview hand under Hand_L) where this hold puts it, and in the game's own.
-        if (info.GripLeft != null)
+        // The second hand's fist on Hand_L (the left hand bone there, as the game's left IK puts it), where this hold
+        // has it and where the game's own right hold does.
+        var leftRig = driver.HandRigOf(true);
+        if (info.GripLeft != null && leftRig != null)
         {
-            r.SecondGap = info.HoldGap(left, false) * s;
-            r.GameSecondGap = info.HoldGap(false, false) * s;
+            var second = FistOnGrip(t, info.GripLeft, leftRig);
+            r.GameSecondGap = DrawnGap(item, second, pivotR, s);
+            r.SecondGap = DrawnGap(
+                item,
+                info.HoldLocal(second, left, primaryGrip: false),
+                info.HoldPivot(left),
+                s
+            );
         }
         float spacing =
             info.GripLeft != null && info.GripRight != null
@@ -416,6 +421,29 @@ internal sealed partial class SelfTestRunner
             ),
         };
     }
+
+    /// <summary>Where a hand closes on <paramref name="grip"/> (item frame): the controller origin of
+    /// <paramref name="rig"/> with its hand bone on the grip, as AvatarPoseDriver.ItemInController puts it before any
+    /// turn.</summary>
+    static Vector3 FistOnGrip(Transform item, Transform grip, HandRig rig)
+    {
+        rig.ControllerToBone(out var lp, out var lr);
+        GripMath.ItemInHand(
+            grip.localPosition.N(),
+            (Quaternion.Inverse(item.rotation) * grip.rotation).N(),
+            lp.N(),
+            lr.N(),
+            out var pos,
+            out var rot
+        );
+        return Quaternion.Inverse(rot.U()) * -pos.U();
+    }
+
+    /// <summary>A point of the item frame (game size) off the item's colliders as drawn: the item shrinks by
+    /// <paramref name="s"/> about <paramref name="pivot"/> and the hand does not, so the point maps out from the pivot
+    /// and the gap scales back.</summary>
+    static float DrawnGap(Item item, Vector3 local, Vector3 pivot, float s) =>
+        ItemSolidGap(item, item.transform.TransformPoint(pivot + (local - pivot) / s), out _) * s;
 
     /// <summary>The ragdoll forearm's capsule radius, metres, at its scale.</summary>
     static float ForearmRadius(Bodypart fore)
