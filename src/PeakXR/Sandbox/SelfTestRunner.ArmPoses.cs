@@ -389,9 +389,9 @@ internal sealed partial class SelfTestRunner
                         )
                         {
                             if (moveLeft)
-                                JudgeNoGhost(id, label + ".L", l, fails);
+                                JudgeFrontMargin(id, label + ".L", l, fails);
                             if (moveRight)
-                                JudgeNoGhost(id, label + ".R", r, fails);
+                                JudgeFrontMargin(id, label + ".R", r, fails);
                         }
                         if (moveLeft && moveRight)
                             JudgeMirror(id, label, l, r, fails);
@@ -1230,10 +1230,10 @@ internal sealed partial class SelfTestRunner
     /// the reach gap the ghost fades on, unjudged: a hand the base margin itself moves <see cref="GhostFade.Enter"/>
     /// off its controller shows its ghost by design, and cross-chest read 0.04-0.08 m run to run before that
     /// margin.</summary>
-    static void JudgeNoGhost(string id, string name, ArmRead s, List<string> fails) =>
+    static void JudgeFrontMargin(string id, string name, ArmRead s, List<string> fails) =>
         ArmClause(
             id,
-            name + ".no-ghost",
+            name + ".front-margin",
             !s.NoReachGap && s.Count > 0 && s.Margin <= ArmSwivel.ClearMargin + 1e-4f,
             s.NoReachGap || s.Count == 0
                 ? "no reach gap"

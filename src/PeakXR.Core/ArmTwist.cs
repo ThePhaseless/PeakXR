@@ -14,7 +14,8 @@ namespace PeakXR.Core;
 /// <see cref="MaxElbow"/> off its bind pose, rate-limited to <see cref="MaxRollRate"/>. Hands hanging at the sides
 /// sit 150 degrees off the forearm's animated roll; shared half and half that left 75 on the wrist, in view, where
 /// the elbow hides its share in the sleeve (#207). The hand always keeps the controller's rotation and the wrist takes
-/// the rest: nothing in the poses hands rest in, up to 115 just before the 225 degree wrap, and more while the
+/// the rest: next to nothing in the poses hands rest in, up to 115 just before the 225 degree wrap (84 one way and
+/// 146 the other on the scout, whose elbow starts 31 off), and more while the
 /// forearm trails a flick faster than <see cref="MaxRollRate"/> or unwinds after the wrap (about 0.6 s, with no hand
 /// movement). Forearm plus wrist is the hand's twist, so that unwinding carries the wrist through a half turn; with
 /// the hand still or rolling on, the forearm's rate keeps it within 11.5 degrees of one for at most 4 ticks (0.08 s),

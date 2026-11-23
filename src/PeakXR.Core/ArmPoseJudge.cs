@@ -31,7 +31,7 @@ public static class ArmPoseJudge
     /// since the hand stays on its controller (92 while it was held 24 degrees off it): the scripted half turn is
     /// more than 180 about the forearm, and the joints read 8 and 21 with no roll at all. The pictures show the same
     /// fists and cuffs as at a quarter turn, so the limit moved to clear those readings by 4 (#199). A wrist carrying
-    /// the 135 of a roll held just before the 225 degree wrap still fails.</summary>
+    /// the 146 of a roll held just before the 225 degree wrap still fails.</summary>
     public const float MaxTwistDegrees = 120f;
 
     /// <summary>Most the hand may bend off the forearm's line, degrees: a wrist flexes about 80 and extends about
