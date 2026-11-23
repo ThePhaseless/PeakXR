@@ -406,6 +406,8 @@ internal sealed class SmokeNearFade : MonoBehaviour
             );
             haze.transform.localScale = Vector3.one * HazeDiameter;
             hazeRenderer = haze.GetComponent<MeshRenderer>();
+            // Eye only, but the binocular lens raised inside it stays smoked in too.
+            EyeOnly.Add(haze, lens: true);
         }
         else if (haze.transform.parent != head)
             haze.transform.SetParent(head, false);

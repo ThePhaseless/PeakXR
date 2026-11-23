@@ -1,4 +1,5 @@
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.UI.Affordances;
 using PeakXR.UI.Common;
 using UnityEngine;
@@ -13,6 +14,7 @@ namespace PeakXR.Rig;
 /// Head-locked only while the world is hidden, so it carries no motion against the scene: it appears once the drawn
 /// fade is fully black (<see cref="BlackEnough"/>), not while the scene still shows through, and it rides the eye the
 /// view renders from (the held eye outside the rock, not the head inside it), so it sits centred and still.
+/// Drawn by the eye camera only (<see cref="EyeOnly"/>): mirrors and the photobooth never show it.
 /// </summary>
 internal sealed class WallCue
 {
@@ -94,6 +96,7 @@ internal sealed class WallCue
         ring.transform.localPosition = new Vector3(0f, 0f, Distance);
         ring.layer = layer;
         ring.GetComponent<MeshRenderer>().sortingOrder = DrawOrder.WallCue;
+        EyeOnly.Add(ring);
         chevron = UIMaterials.MeshObject(
             "PeakXR.WallCueArrow",
             chevronMesh,
@@ -102,6 +105,7 @@ internal sealed class WallCue
         );
         chevron.layer = layer;
         chevron.GetComponent<MeshRenderer>().sortingOrder = DrawOrder.WallCue;
+        EyeOnly.Add(chevron);
     }
 
     private static Mesh RingMesh()

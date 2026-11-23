@@ -1,6 +1,7 @@
 using PeakXR.Core;
 using PeakXR.Interact;
 using PeakXR.Look;
+using PeakXR.Render;
 using PeakXR.Rig;
 using PeakXR.UI.Common;
 using PeakXR.UI.RunFlow;
@@ -476,6 +477,8 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
             );
             haze.transform.localScale = Vector3.one * (HazeRadius * 2f);
             hazeRenderer = haze.GetComponent<MeshRenderer>();
+            // Eye only, but the binocular lens raised inside it stays blind too, as the game's wash on the zoom was.
+            EyeOnly.Add(haze, lens: true);
         }
         else if (haze.transform.parent != head)
             haze.transform.SetParent(head, false);

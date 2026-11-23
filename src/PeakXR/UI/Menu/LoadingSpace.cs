@@ -456,7 +456,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             && UniversalRenderPipeline.asset.rendererDataList.Length > 1
         )
             data.SetRenderer(1);
-        FadeSphere.Attach(camGo.transform);
+        FadeSphere.Attach(camGo.transform, cam);
 
         BuildFloor();
         BuildWalls();

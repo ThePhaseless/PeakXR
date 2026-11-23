@@ -2,6 +2,7 @@ using System;
 using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
+using PeakXR.Render;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -91,6 +92,7 @@ internal sealed class BinocularLens : MonoBehaviour
     private GameObject quad;
     private Transform quadTransform;
     private Renderer quadRenderer;
+    private EyeOnly quadGate;
     private Placement placement;
 
     private Vector3 panelDir;
@@ -413,6 +415,7 @@ internal sealed class BinocularLens : MonoBehaviour
                 );
                 quadTransform.localScale = new Vector3(NearEyeSize, NearEyeSize, 1f);
                 SetOnTop(true);
+                quadGate.enabled = true;
                 placement = Placement.NearEye;
             }
             return;
@@ -423,6 +426,8 @@ internal sealed class BinocularLens : MonoBehaviour
             quadTransform.SetParent(transform, false);
             quadTransform.localScale = new Vector3(EyepieceSize, EyepieceSize, 1f);
             SetOnTop(false);
+            // A depth-tested image on the binoculars, fine to see from outside.
+            quadGate.enabled = false;
             placement = Placement.Eyepiece;
         }
         if (distance > 1e-3f)
@@ -451,6 +456,7 @@ internal sealed class BinocularLens : MonoBehaviour
             quadTransform.SetParent(transform, false);
             quadTransform.localScale = new Vector3(PanelSize, PanelSize, 1f);
             SetOnTop(true);
+            quadGate.enabled = true;
             panelDir = forward;
             panelFollowing = false;
             placement = Placement.Panel;
@@ -564,6 +570,8 @@ internal sealed class BinocularLens : MonoBehaviour
         lensCam.enabled = false;
         lensCam.stereoTargetEye = StereoTargetEyeMask.None;
         lensCam.targetTexture = texture;
+        // The hazes it stands inside when raised still cover the zoom, as the game's blind wash did.
+        EyeOnly.Lens = lensCam;
         if (main != null)
         {
             lensCam.cullingMask = main.cullingMask;
@@ -609,6 +617,8 @@ internal sealed class BinocularLens : MonoBehaviour
         quadRenderer.sharedMaterial = material;
         quadRenderer.shadowCastingMode = ShadowCastingMode.Off;
         quadRenderer.receiveShadows = false;
+        // Near-eye and panel views are drawn on top in front of the face: mirrors and the photobooth skip them (#204).
+        quadGate = EyeOnly.Add(quad);
         placement = Placement.None;
 
         RenderPipelineManager.beginCameraRendering -= BeginRender;
@@ -622,6 +632,8 @@ internal sealed class BinocularLens : MonoBehaviour
     {
         RenderPipelineManager.beginCameraRendering -= BeginRender;
         RenderPipelineManager.endCameraRendering -= EndRender;
+        if (EyeOnly.Lens == lensCam)
+            EyeOnly.Lens = null;
         if (lensCam != null)
         {
             lensCam.targetTexture = null;
@@ -648,6 +660,7 @@ internal sealed class BinocularLens : MonoBehaviour
         quad = null;
         quadTransform = null;
         quadRenderer = null;
+        quadGate = null;
         placement = Placement.None;
     }
 
