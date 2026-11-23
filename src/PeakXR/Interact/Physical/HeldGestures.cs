@@ -46,19 +46,27 @@ internal static class HeldGestures
     /// <summary>Forearm press distance, metres.</summary>
     private const float ForearmRadius = 0.12f;
 
-    private static readonly ContactDwell Face = new()
-    {
-        Enter = 0f,
-        Exit = 0.06f,
-        Dwell = 0f,
-    };
+    // Exit is set per use each check: ReadExit or CommuneExit.
+    private static readonly ContactDwell Face = new() { Enter = 0f, Dwell = 0f };
+
+    /// <summary>How far past <see cref="ReadZone.Radius"/> the read's contact holds, metres.</summary>
+    private const float ReadExit = 0.06f;
 
     // Deliberate: both uses are dangerous, so a hand passing the face never starts one.
     private static readonly SelfUseDwell FaceUse = new() { Dwell = SelfUseDwell.FaceDwell };
 
     /// <summary>Eye to eye: the holding hand within this of a point just in front of the eyes, metres.</summary>
     private const float CommuneAhead = 0.12f;
-    private const float CommuneRadius = 0.14f;
+
+    /// <summary>The commune contact enters within this and ends <see cref="CommuneExit"/> past it, 0.12 m, so a relaxed
+    /// pull-back cancels the cast at every Auto world scale: the hand's rest read 0.178-0.194 m at rig x0.91 and
+    /// 0.209-0.226 m at x1.031, 0.14-0.16 m extrapolated to rig x0.8 (Auto's end), against 0.001-0.047 m for a
+    /// deliberate hold (vr.164, #198). The skull is measured as drawn, so at a lower rig scale (a taller player) it
+    /// reaches farther in real metres.</summary>
+    private const float CommuneRadius = 0.09f;
+
+    /// <summary>The commune contact's hysteresis, metres: a held skull's tremor stays well inside it.</summary>
+    private const float CommuneExit = 0.03f;
 
     private static bool tooting;
     private static bool facing;
@@ -179,6 +187,7 @@ internal static class HeldGestures
             : HeldItemPoints.Nearest(item, hand, left, spot);
         float radius = read ? ReadZone.Radius : CommuneRadius;
         FaceDistance = RealScale.Real(Vector3.Distance(at, spot));
+        Face.Exit = read ? ReadExit : CommuneExit;
         FaceReach = radius + Face.Exit;
         float distance = Mathf.Max(FaceDistance - radius, 0f);
         // The book over bones revives (interact.world); it must never read there.
