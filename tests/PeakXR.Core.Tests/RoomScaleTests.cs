@@ -13,6 +13,13 @@ public class RoomScaleTests
     }
 
     [Fact]
+    public void Rotate_NaNAnglePassesNaNThrough()
+    {
+        var r = YawMath.Rotate(new Vector2(1f, 0.5f), float.NaN);
+        Assert.True(float.IsNaN(r.X) && float.IsNaN(r.Y));
+    }
+
+    [Fact]
     public void WorldToInput_FacingEastMakesEastForward()
     {
         var input = YawMath.Rotate(new Vector2(1f, 0f), -90f);

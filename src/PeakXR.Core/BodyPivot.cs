@@ -54,7 +54,8 @@ public static class BodyPivot
     /// <summary>
     /// The level displacement <c>(R(deg) - I)·(point - centre)</c> of <paramref name="point"/> turned rigidly about
     /// <paramref name="centre"/>, with <see cref="RigShift"/>'s sign. Turning every part about their mass centre keeps
-    /// that centre, so a snap moves no root. A non-finite angle gives zero.
+    /// that centre, so a snap moves no root. A non-finite angle gives zero, because a NaN shift would teleport the
+    /// body; the pure rotation <see cref="YawMath.Rotate"/> passes NaN through instead.
     /// </summary>
     public static Vector2 TurnAbout(Vector2 point, Vector2 centre, float degrees)
     {
@@ -67,7 +68,7 @@ public static class BodyPivot
     /// <summary>
     /// A body part's move for the rigid turn: its level part from <see cref="TurnAbout"/> and, while
     /// <paramref name="grounded"/>, the <see cref="SlopeY"/> height that keeps it on the ground's plane, as pieces
-    /// do; in the air the turn stays level.
+    /// do; in the air the turn stays level. A non-finite angle gives zero, as in <see cref="TurnAbout"/>.
     /// </summary>
     public static Vector3 PartTurn(
         Vector3 p,

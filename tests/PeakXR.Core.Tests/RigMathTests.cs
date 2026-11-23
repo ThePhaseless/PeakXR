@@ -24,6 +24,14 @@ public class RigMathTests
     }
 
     [Fact]
+    public void RotateYaw_NaNAnglePassesNaNThrough()
+    {
+        var r = RigMath.RotateYaw(float.NaN, new Vector3(1f, 2f, 0.5f));
+        Assert.True(float.IsNaN(r.X) && float.IsNaN(r.Z));
+        Assert.Equal(2f, r.Y);
+    }
+
+    [Fact]
     public void OriginPosition_PutsCalibratedHeadOnTheAnchor()
     {
         var anchor = new Vector3(10f, 5f, -3f);
