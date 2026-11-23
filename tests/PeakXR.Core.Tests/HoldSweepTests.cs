@@ -1,0 +1,200 @@
+namespace PeakXR.Core.Tests;
+
+public class HoldSweepTests
+{
+    static HoldReading Clean() =>
+        new()
+        {
+            Gap = 0.01f,
+            GameGap = 0.02f,
+            HandOff = 0.005f,
+            ForearmDepth = -0.03f,
+            Axis = float.NaN,
+            GameAxis = float.NaN,
+            PoseError = 0.01f,
+            SecondGap = float.NaN,
+            GameSecondGap = float.NaN,
+        };
+
+    [Fact]
+    public void Judge_HandOnTheItem_IsOk()
+    {
+        var v = HoldSweep.Judge(Clean());
+        Assert.Equal(HoldClass.Ok, v.Class);
+        Assert.Equal("", v.Reason);
+    }
+
+    [Fact]
+    public void Judge_FistFarFromAnItemTheGameHoldsInHand_Fails()
+    {
+        var r = Clean();
+        r.Gap = 0.15f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Fail, v.Class);
+        Assert.Contains("levitates", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_GameHoldsItOffTheHandToo_IsGameNotFail()
+    {
+        // The Compass: the game's own hand sits 0.139 m off its body.
+        var r = Clean();
+        r.Gap = 0.12f;
+        r.GameGap = 0.139f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Game, v.Class);
+        Assert.Contains("the game's own hold", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_FartherThanTheGamesOwnOffHandHold_Fails()
+    {
+        var r = Clean();
+        r.Gap = 0.25f;
+        r.GameGap = 0.139f;
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_NoGameBaseline_UsesTheFistRadius()
+    {
+        var r = Clean();
+        r.GameGap = float.NaN;
+        r.Gap = ArmPoseJudge.MaxItemGap - 0.001f;
+        Assert.Equal(HoldClass.Ok, HoldSweep.Judge(r).Class);
+        r.Gap = ArmPoseJudge.MaxItemGap + 0.001f;
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_NoColliderToMeasure_Fails()
+    {
+        var r = Clean();
+        r.Gap = float.PositiveInfinity;
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_HandOffItsGrip_Fails()
+    {
+        var r = Clean();
+        r.HandOff = HoldSweep.MaxHandOff + 0.01f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Fail, v.Class);
+        Assert.Contains("hand off its grip", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_ItemSunkIntoTheForearm_Fails()
+    {
+        var r = Clean();
+        r.ForearmDepth = ArmPoseJudge.MaxDepth + 0.01f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Fail, v.Class);
+        Assert.Contains("forearm", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_ItemOffItsControllerPose_Fails()
+    {
+        var r = Clean();
+        r.PoseError = HoldSweep.MaxPoseError + 0.01f;
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_AxisTurnedAcrossTheFistPastTheGames_Fails()
+    {
+        var r = Clean();
+        r.GameAxis = 10f;
+        r.Axis = 60f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Fail, v.Class);
+        Assert.Contains("across the fist", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_AxisAcrossTheFistAsTheGameAuthoredIt_IsGame()
+    {
+        var r = Clean();
+        r.GameAxis = 70f;
+        r.Axis = 72f;
+        Assert.Equal(HoldClass.Game, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_AxisWithinTheGripsSlack_IsOk()
+    {
+        var r = Clean();
+        r.GameAxis = 5f;
+        r.Axis = HoldSweep.MaxAxisDegrees - 1f;
+        Assert.Equal(HoldClass.Ok, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_SecondGripOffTheItem_Fails()
+    {
+        var r = Clean();
+        r.SecondGap = 0.2f;
+        r.GameSecondGap = 0.01f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Fail, v.Class);
+        Assert.Contains("second grip", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_SecondGripTheGameAlsoHoldsOff_IsGame()
+    {
+        // RitualDagger: the game's own Hand_L is 0.35 m off the dagger.
+        var r = Clean();
+        r.SecondGap = 0.3f;
+        r.GameSecondGap = 0.35f;
+        Assert.Equal(HoldClass.Game, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_TwoFailures_NamesBoth()
+    {
+        var r = Clean();
+        r.Gap = 0.3f;
+        r.HandOff = 0.2f;
+        var v = HoldSweep.Judge(r);
+        Assert.Contains("levitates", v.Reason, StringComparison.Ordinal);
+        Assert.Contains("hand off its grip", v.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Judge_Score_RanksAGameExceptionByItsAbsoluteGap()
+    {
+        var near = Clean();
+        var far = Clean();
+        far.Gap = 0.3f;
+        far.GameGap = 0.35f;
+        var vFar = HoldSweep.Judge(far);
+        Assert.Equal(HoldClass.Game, vFar.Class);
+        Assert.True(vFar.Score > HoldSweep.Judge(near).Score);
+        TestUtil.Near(0.3f / ArmPoseJudge.MaxItemGap, vFar.Score, 1e-4f);
+    }
+
+    [Fact]
+    public void StickAxis_LongItem_ReturnsItsLongestSide()
+    {
+        var axis = HoldSweep.StickAxis(new Vector3(0.05f, 0.9f, 0.08f));
+        TestUtil.Near(1f, MathF.Abs(axis.Y), 1e-5f);
+        TestUtil.Near(0f, axis.X, 1e-5f);
+    }
+
+    [Fact]
+    public void StickAxis_RoundItem_HasNone()
+    {
+        Assert.Equal(Vector3.Zero, HoldSweep.StickAxis(new Vector3(0.3f, 0.4f, 0.35f)));
+    }
+
+    [Fact]
+    public void LineAngle_IgnoresDirection()
+    {
+        TestUtil.Near(0f, HoldSweep.LineAngle(Vector3.UnitZ, -Vector3.UnitZ), 1e-3f);
+        TestUtil.Near(90f, HoldSweep.LineAngle(Vector3.UnitZ, Vector3.UnitX), 1e-3f);
+        TestUtil.Near(45f, HoldSweep.LineAngle(Vector3.UnitZ, new Vector3(1f, 0f, -1f)), 1e-3f);
+    }
+}
