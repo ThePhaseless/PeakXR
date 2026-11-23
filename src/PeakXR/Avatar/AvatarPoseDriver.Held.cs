@@ -430,6 +430,9 @@ public partial class AvatarPoseDriver
         );
         // Both hands on it: the arm reaches for the hand's grip on the item between them.
         TwoHandGrip(left, ref ctrlBone, ref ctrlBoneRot);
+        // The item rides the hand's shift while it eases out, so vanilla's spring and the weld pull the same way.
+        if (!Pose.TwoHandHold)
+            ctrlBone += HeldEaseShift(left);
         float toItem = HandBoneOnItem(item, left, out var itemBone, out _)
             ? Vector3.Distance(hand, itemBone)
             : float.PositiveInfinity;
@@ -848,11 +851,25 @@ public partial class AvatarPoseDriver
         }
         else
             TwoHand(item, pose, left, rig, ctrlPos, ctrlRot, ref pos, ref rot);
+        // The item rides the hand's shift while it eases out, so vanilla's spring and the weld pull the same way.
+        if (!pose.TwoHandHold)
+            pos += HeldEaseShift(left);
         haveItemTarget = true;
         itemTargetPos = pos;
         itemTargetRot = rot;
         return true;
     }
+
+    /// <summary>
+    /// The held hand's back shift and deflection while they ease out after a grab (Reach), for its item to ride.
+    /// Zero unless this tick's Reach ran with the hand holding: OnConfigureIK (Reach) runs in CharacterRagdoll's
+    /// FixedUpdate (order -99) before OnSaveAdditional (CharacterRagdoll.cs:170-176) and CharacterItems.HoldItem
+    /// (CharacterItems.cs:162-170); an empty-hand Reach also carries the reach map's 0.4 m pull-in.
+    /// </summary>
+    private Vector3 HeldEaseShift(bool left) =>
+        (left ? haveReachL && reachHeldL : haveReachR && reachHeldR)
+            ? (left ? backL + deflectL : backR + deflectR)
+            : Vector3.zero;
 
     /// <summary>How far the item hand's grip on the world has eased the weld's shift out (<see cref="HeldShift"/>).</summary>
     private float anchoredWeight;
@@ -861,6 +878,10 @@ public partial class AvatarPoseDriver
     private bool twoHandOn;
     private float twoHandAt = -10f;
     private float twoWeight;
+
+    /// <summary>The main hand bone's place in the item frame at the join: off <c>Hand_R</c> for a front item, which
+    /// turns about the fist (<see cref="ItemFront"/>), so the item stays where the one-hand hold had it (#199).</summary>
+    private Vector3 twoGrip1;
 
     /// <summary>The second hand's grip in the item frame, as drawn (HeldItemScale about the main grip).</summary>
     private Vector3 twoGrip2;
@@ -922,10 +943,20 @@ public partial class AvatarPoseDriver
             out var b2,
             out var b2Rot
         );
-        var grip1 = hold.HoldPivot(left);
         if (
             !twoHandOn
-            && !JoinTwoHand(item, left, grip1, b1, b2, b2Rot, ctrlRot, otherRot, pos, rot)
+            && !JoinTwoHand(
+                item,
+                left,
+                hold.HoldPivot(left),
+                b1,
+                b2,
+                b2Rot,
+                ctrlRot,
+                otherRot,
+                pos,
+                rot
+            )
         )
             return;
         var axis = twoAxis.N();
@@ -935,7 +966,7 @@ public partial class AvatarPoseDriver
             b2.N(),
             (ctrlRot * twoUp1).N(),
             (otherRot * twoUp2).N(),
-            grip1.N(),
+            twoGrip1.N(),
             twoGrip2.N(),
             twoUpLocal.N(),
             ref axis,
@@ -954,7 +985,8 @@ public partial class AvatarPoseDriver
     /// <summary>The second hand has just closed on the item held in one hand at <paramref name="pos"/>/
     /// <paramref name="rot"/>: where it holds it, the up each hand carries (an item's front stays where the one-hand
     /// hold showed it, toward the eyes) and the hand's turn on the item. False when it closed on the main grip itself,
-    /// which gives no axis: the hold stays in one hand.</summary>
+    /// which gives no axis: the hold stays in one hand. <paramref name="grip1"/> (<c>Hand_R</c>) is only the pivot
+    /// the second grip shrinks about, as the drawn item does.</summary>
     private bool JoinTwoHand(
         Item item,
         bool left,
@@ -968,7 +1000,9 @@ public partial class AvatarPoseDriver
         Quaternion rot
     )
     {
-        var handLocal = Quaternion.Inverse(rot) * (b2 - pos);
+        var inv = Quaternion.Inverse(rot);
+        var handLocal = inv * (b2 - pos);
+        var main = inv * (b1 - pos);
         bool hasGrip = hold.GripLeft != null;
         var gripL = hasGrip
             ? grip1
@@ -978,9 +1012,10 @@ public partial class AvatarPoseDriver
         twoGrip2 = TwoHandPose
             .SecondGrip(handLocal.N(), hasGrip, gripL.N(), TwoHandPose.SecondGripReach)
             .U();
-        var a = twoGrip2 - grip1;
+        var a = twoGrip2 - main;
         if (a.magnitude < TwoHandPose.MinSpacing)
             return false;
+        twoGrip1 = main;
         twoUpLocal = TwoHandPose
             .UpLocal(a.normalized.N(), (hold.HasFront ? hold.Front : Vector3.up).N())
             .U();
@@ -1007,7 +1042,7 @@ public partial class AvatarPoseDriver
             b2.N(),
             (ctrlRot * twoUp1).N(),
             (otherRot * twoUp2).N(),
-            grip1.N(),
+            twoGrip1.N(),
             twoGrip2.N(),
             twoUpLocal.N(),
             ref axis,
@@ -1077,7 +1112,7 @@ public partial class AvatarPoseDriver
     /// <summary>
     /// Item pose in a controller's frame: the right hand puts the item's <c>Hand_R</c> grip on its hand bone;
     /// the left hand holds the mirror image of that about the item's left-hold plane (vanilla clients keep showing it
-    /// in the right hand).
+    /// in the right hand). An item with a front then turns about the controller origin (ItemFront.Turn).
     /// </summary>
     private bool ItemInController(HandRig rig, out Vector3 pos, out Quaternion rot)
     {
@@ -1122,9 +1157,13 @@ public partial class AvatarPoseDriver
             // grip-to-middle line, then a bounded tilt about the grip, the hand staying on the grip (Core ItemFront).
             // Fixed per item and hand: no swimming as the wrist turns. Aimed from where the middle is drawn
             // (HeldItemScale shrinks only the local player's own item), so peers' holds differ by a few degrees at most.
+            // It turns about the controller origin, the fist: an 85 degree turn about Hand_R, the wrist bone's place
+            // 0.07 m from the fist, carried the Compass 0.09 m off the fist (#199). The shrink stays about Hand_R.
+            var fist = Quaternion.Inverse(rot) * -pos;
             ItemFront.Turn(
                 pos.N(),
                 rot.N(),
+                fist.N(),
                 hold.HoldPivot(rig.IsLeft).N(),
                 ((hold.BoundsMin + hold.BoundsMax) * 0.5f).N(),
                 HeldItemScale.Factor(item),

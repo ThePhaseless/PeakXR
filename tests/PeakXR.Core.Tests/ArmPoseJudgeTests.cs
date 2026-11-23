@@ -297,4 +297,11 @@ public class ArmPoseJudgeTests
         // A hand 3 cm off on a bent arm: still about the flat limit.
         Assert.True(ArmPoseJudge.MirrorTwistLimit(0.03f, 0.4f) < 30f);
     }
+
+    [Theory]
+    [InlineData(0f, 0.06f)]
+    [InlineData(0.139f, 0.139f)]
+    [InlineData(0.03f, 0.06f)]
+    public void ItemGapLimit_IsTheGamesOwnHold_NeverUnderTheFist(float gameHoldGap, float limit) =>
+        Assert.Equal(limit, ArmPoseJudge.ItemGapLimit(gameHoldGap), 1e-6f);
 }

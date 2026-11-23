@@ -222,6 +222,34 @@ public class ArmReachTests
     }
 
     [Fact]
+    public void ShiftWeight_FadesOutOverAGrab()
+    {
+        // #199: a grab behind the back dropped the shift 0.32-0.35 m in one tick; it fades with the item riding the hand.
+        TestUtil.Near(
+            1f - Tick / ArmReach.FadeSeconds,
+            ArmReach.StepShiftWeight(1f, holding: true, upright: true, Tick)
+        );
+        float w = 1f;
+        int ticks = 0;
+        while (w > 0f && ticks < 100)
+        {
+            w = ArmReach.StepShiftWeight(w, true, true, Tick);
+            ticks++;
+        }
+        Assert.InRange(ticks, ArmReach.FadeSeconds / Tick - 1f, ArmReach.FadeSeconds / Tick + 1f);
+    }
+
+    [Fact]
+    public void ShiftWeight_FadesBackInOnRelease_AndOutWhenNotUpright()
+    {
+        TestUtil.Near(Tick / ArmReach.FadeSeconds, ArmReach.StepShiftWeight(0f, false, true, Tick));
+        TestUtil.Near(
+            1f - Tick / ArmReach.FadeSeconds,
+            ArmReach.StepShiftWeight(1f, false, false, Tick)
+        );
+    }
+
+    [Fact]
     public void Learner_ResetForgetsTheReach()
     {
         // A world-scale change: the reach was learned in the old world units.

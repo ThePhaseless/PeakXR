@@ -39,7 +39,9 @@ public static class ArmSwivel
     public const float WClear = 400f;
 
     /// <summary>Distance (m) an arm bone's centre line keeps from a shape's surface: about the scout arm's half
-    /// thickness, so the skin, not the bone, meets the body.</summary>
+    /// thickness, so the skin, not the bone, meets the body. The driver clears the arm collider's own radius instead
+    /// (<see cref="BodyClearance.ArmMargin"/>); this is the fallback without one, and the base the ghost measures a
+    /// deflection from (<see cref="BodyClearance.GhostDeflection"/>, #199).</summary>
     public const float ClearMargin = 0.04f;
 
     /// <summary>Bonus for the last tick's swivel (cost for turning it a half turn away is twice this): a near-tie
@@ -83,7 +85,8 @@ public static class ArmSwivel
     /// length (<paramref name="sideGap"/> 0). <paramref name="wristLine"/> is the hand's straight-wrist line in the
     /// same space (the controller's rotation times <see cref="WristLine"/>; zero leaves the wrist out);
     /// <paramref name="right"/>, <paramref name="up"/> and <paramref name="forward"/> are the body's axes. The first
-    /// <paramref name="count"/> <paramref name="shapes"/> are the body to clear. <paramref name="current"/> is the
+    /// <paramref name="count"/> <paramref name="shapes"/> are the body to clear, by <paramref name="margin"/> (m, the arm
+    /// bones' centre line off their surface, <see cref="BodyClearance.ArmMargin"/>). <paramref name="current"/> is the
     /// swivel being followed (zero for none). <paramref name="sideGap"/> is the cost margin by which the chosen side
     /// beats the best swivel on the other side: near 0, the two sides tie.
     /// </summary>
@@ -99,6 +102,7 @@ public static class ArmSwivel
         bool left,
         BodyShape[] shapes,
         int count,
+        float margin,
         Vector3 current,
         out float sideGap
     )
@@ -151,11 +155,11 @@ public static class ArmSwivel
                     var s = shapes[i];
                     float fd = MathF.Max(
                         0f,
-                        BodyClearance.CapsuleDepth(elbow, hand, s.A, s.B, s.Radius) + ClearMargin
+                        BodyClearance.CapsuleDepth(elbow, hand, s.A, s.B, s.Radius) + margin
                     );
                     float ud = MathF.Max(
                         0f,
-                        BodyClearance.CapsuleDepth(from, elbow, s.A, s.B, s.Radius) + ClearMargin
+                        BodyClearance.CapsuleDepth(from, elbow, s.A, s.B, s.Radius) + margin
                     );
                     c += WClear * (fd * fd + ud * ud);
                 }

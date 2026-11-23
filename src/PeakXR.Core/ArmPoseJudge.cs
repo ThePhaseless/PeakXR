@@ -115,10 +115,15 @@ public static class ArmPoseJudge
     public const float MaxDepth = 0.02f;
 
     /// <summary>Most the fist point (where a drawn hand closes on its controller's grip) may sit off a held item's
-    /// colliders, metres: the fist closes on the handle, and 6 cm is about the scout fist's radius. A front item
-    /// (the Compass, 0.161 m) fails it until it turns about the fist instead of the wrist bone
-    /// (<c>ItemFront.Turn</c> about <c>Hand_R</c>, a #199 follow-up); do not raise it to hide that.</summary>
+    /// colliders, metres, wherever the game's own hold keeps its hand nearer (<see cref="ItemGapLimit"/>): the fist
+    /// closes on the handle, and 6 cm is about the scout fist's radius. A front item turns about the fist
+    /// (<c>ItemFront.Turn</c>), so the turn itself adds no gap; do not raise it to hide one.</summary>
     public const float MaxItemGap = 0.06f;
+
+    /// <summary>Most the fist point may sit off a held item's colliders, metres: as far as the game's own hold puts
+    /// its hand (<paramref name="gameHoldGap"/>, <c>Hand_R</c> off the same colliders; the Compass's is 0.139 m off
+    /// its body), never nearer than <see cref="MaxItemGap"/> (the fist's radius) where that hold sits nearer.</summary>
+    public static float ItemGapLimit(float gameHoldGap) => MathF.Max(MaxItemGap, gameHoldGap);
 
     /// <summary>Most a mirrored pose's elbows may differ once mirrored, metres, over the hands' own difference: the
     /// elbow swivels freely about the shoulder-hand line, so a quarter of the 0.3 m upper arm is two elbows visibly

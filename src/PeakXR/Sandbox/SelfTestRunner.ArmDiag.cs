@@ -23,12 +23,19 @@ internal sealed partial class SelfTestRunner
     /// <see cref="BehindBack"/>'s own bound is 1.1 m/s (2.2 cm a tick) and the deflection's 1 m/s.</summary>
     const float MaxTargetStep = 0.05f;
 
+    /// <summary>vr.502: most the own-back grab's largest drawn-fist frame step may exceed the front grab's (m).</summary>
+    const float MaxFistStepOverControl = 0.02f;
+
+    /// <summary>vr.502: most the own-back grab's fist swing (path less net move) may exceed the front grab's (m).</summary>
+    const float MaxFistSwingOverControl = 0.05f;
+
     /// <summary>
     /// One <c>[selftest] item-hold</c> line: the held item against the fist (the controller's origin) as the hold
     /// places it, and as it would lie with the front's turn (<see cref="ItemFront.Turn"/>) left out. The turn pivots
-    /// on <c>Hand_R</c>, the wrist bone's place, so a gap that only the turned pose has is the turn's; one both have
-    /// is the grip's own. The right hold only: the left one is its mirror. Returns how much farther from the item's
-    /// colliders the turn leaves the fist, metres; NaN when the hold could not be read (a left hold, no rig).
+    /// on the controller origin, the fist (it pivoted on <c>Hand_R</c>, the wrist bone's place, before #199), so a gap
+    /// that only the turned pose has is the turn's; one both have is the grip's own. The right hold only: the left one
+    /// is its mirror. Returns how much farther from the item's colliders the turn leaves the fist, metres; NaN when
+    /// the hold could not be read (a left hold, no rig).
     /// </summary>
     static float LogItemHold(
         string id,
@@ -98,14 +105,22 @@ internal sealed partial class SelfTestRunner
     /// One <c>[selftest] arm-chain</c> line for an empty hand: the fist (the grip point) at each stage, as the miss
     /// each stage adds in the body's axes (right, up, forward): the judge's expected place against the driver's
     /// target, the IK-solved animated wrist against the target, the ragdoll hand against the animated one, and the
-    /// drawn hand against the ragdoll's. Also how much of the drawn forearm lies inside the head shape.
+    /// drawn hand against the ragdoll's. Also how much of the drawn forearm lies inside the head shape. Returns the
+    /// forearm's contact with Mid and Hip and the arm's angles off its animated pose (<see cref="ArmContact"/>),
+    /// unread when the arm could not be read.
     /// </summary>
-    void LogArmChain(string id, string label, Character c, AvatarPoseDriver driver, bool left)
+    ArmContact LogArmChain(string id, string label, Character c, AvatarPoseDriver driver, bool left)
     {
+        var contact = new ArmContact { ForearmGap = float.PositiveInfinity };
         var rig = driver.HandRigOf(left);
         var refs = c.refs;
         if (rig == null || !DrawnArm(c, left, out var upper, out var fore, out var hand))
-            return;
+            return contact;
+        bool upperAnimated = AnimatedRotation(upper, out var upperAnim);
+        contact.Animated = AnimatedRotation(fore, out var foreAnim) && upperAnimated;
+        contact.UpperOff = Quaternion.Angle(upper.transform.rotation, upperAnim);
+        contact.ForeOff = Quaternion.Angle(fore.transform.rotation, foreAnim);
+        ForearmContact(refs.ragdoll.partDict, fore, ref contact);
         var frame = refs.rigCreator != null ? refs.rigCreator.transform : c.transform;
         string B(Vector3 v)
         {
@@ -274,6 +289,130 @@ internal sealed partial class SelfTestRunner
                 $"[selftest] arm-chain {id} {label} {chain}; touching: {(touching.Length > 0 ? touching.ToString() : "nothing within 0.03 m")}; head: drawn forearm deepest {deepest:0.000} m, over the limit up to {inside:0.00} of its length from the elbow, ragdoll forearm {ragdoll:0.000} m, drawn wrist {BodyClearanceWrist(drawn.position):0.000} m"
             )
         );
+        return contact;
+    }
+
+    /// <summary>An arm's contact with the body as <see cref="LogArmChain"/> read it: the forearm's least collider gap
+    /// to Mid and Hip (m, 0 overlapping), whether physics finds them overlapping and how deep, that pair's contact
+    /// distance (both <see cref="Collider.contactOffset"/>s), and the upper arm's and forearm's angles off their
+    /// animated rotation (degrees). Unread (no collider, not animated) by default, so a clause on it fails.</summary>
+    internal struct ArmContact
+    {
+        public int Colliders;
+        public float ForearmGap;
+        public bool Overlap;
+        public float OverlapDepth;
+        public float ContactDistance;
+        public bool Animated;
+        public float UpperOff;
+        public float ForeOff;
+    }
+
+    static readonly BodypartType[] ArmBodyParts =
+    {
+        BodypartType.Arm_L,
+        BodypartType.Elbow_L,
+        BodypartType.Arm_R,
+        BodypartType.Elbow_R,
+    };
+
+    static readonly BodypartType[] ArmRestParts = { BodypartType.Mid, BodypartType.Hip };
+
+    /// <summary>A part's own enabled, solid colliders (not a nested part's).</summary>
+    static IEnumerable<Collider> OwnSolid(Bodypart part)
+    {
+        foreach (var col in part.GetComponentsInChildren<Collider>())
+            if (col.enabled && !col.isTrigger && col.attachedRigidbody == part.Rig)
+                yield return col;
+    }
+
+    /// <summary>The <paramref name="fore"/>arm's colliders against Mid's and Hip's into <paramref name="contact"/>.</summary>
+    static void ForearmContact(
+        Dictionary<BodypartType, Bodypart> parts,
+        Bodypart fore,
+        ref ArmContact contact
+    )
+    {
+        foreach (var type in ArmRestParts)
+        {
+            if (!parts.TryGetValue(type, out var body) || body == null)
+                continue;
+            foreach (var own in OwnSolid(fore))
+            foreach (var col in OwnSolid(body))
+            {
+                contact.Colliders++;
+                bool overlap = Physics.ComputePenetration(
+                    own,
+                    own.transform.position,
+                    own.transform.rotation,
+                    col,
+                    col.transform.position,
+                    col.transform.rotation,
+                    out _,
+                    out float depth
+                );
+                // The least gap between two convex shapes: alternate projections from the body's centre, so a
+                // forearm lying along Mid or Hip does not read the clearance along one line only.
+                var p = own.ClosestPoint(col.bounds.center);
+                var q = col.ClosestPoint(p);
+                for (int i = 0; i < 4; i++)
+                {
+                    p = own.ClosestPoint(q);
+                    q = col.ClosestPoint(p);
+                }
+                float gap = overlap ? 0f : Vector3.Distance(p, q);
+                if (overlap)
+                {
+                    contact.Overlap = true;
+                    contact.OverlapDepth = Mathf.Max(contact.OverlapDepth, depth);
+                }
+                if (gap < contact.ForearmGap)
+                {
+                    contact.ForearmGap = gap;
+                    contact.ContactDistance = own.contactOffset + col.contactOffset;
+                }
+            }
+        }
+    }
+
+    /// <summary>Arm-to-Mid/Hip collider pairs <see cref="SetArmBodyIgnore"/> turned off, to turn back on.</summary>
+    readonly List<(Collider Arm, Collider Body)> armBodyIgnored = new();
+
+    /// <summary>The confirmation run's switch (<c>-peakxr-arms-ignore-body</c>, #199): with <paramref name="on"/> the
+    /// arms' colliders stop colliding with Mid's and Hip's, so an arm that then follows its animation proves the body
+    /// held it off. Only pairs that were colliding are turned off, and exactly those are restored.</summary>
+    void SetArmBodyIgnore(Character c, bool on)
+    {
+        if (!on)
+        {
+            foreach (var (a, b) in armBodyIgnored)
+                if (a != null && b != null)
+                    Physics.IgnoreCollision(a, b, false);
+            armBodyIgnored.Clear();
+            return;
+        }
+        var parts = c.refs.ragdoll.partDict;
+        foreach (var armType in ArmBodyParts)
+        {
+            if (!parts.TryGetValue(armType, out var arm) || arm == null)
+                continue;
+            foreach (var bodyType in ArmRestParts)
+            {
+                if (!parts.TryGetValue(bodyType, out var body) || body == null)
+                    continue;
+                foreach (var a in OwnSolid(arm))
+                foreach (var b in OwnSolid(body))
+                {
+                    if (Physics.GetIgnoreCollision(a, b))
+                        continue;
+                    Physics.IgnoreCollision(a, b, true);
+                    armBodyIgnored.Add((a, b));
+                }
+            }
+        }
+        Plugin.Log.LogInfo(
+            $"[selftest] arm-collide ignoring Mid,Hip for {armBodyIgnored.Count} pairs (confirmation run)"
+        );
     }
 
     static HarmonyLib.AccessTools.FieldRef<Bodypart, Vector3> animForward;
@@ -284,6 +423,14 @@ internal sealed partial class SelfTestRunner
     /// part's own before any was saved, or when a game update renamed the fields (resolved on first use, so that
     /// costs this readout only).</summary>
     static Quaternion AnimatedRotation(Bodypart part)
+    {
+        _ = AnimatedRotation(part, out var rot);
+        return rot;
+    }
+
+    /// <inheritdoc cref="AnimatedRotation(Bodypart)"/>
+    /// <returns>False when it is the part's own rotation, not an animated one.</returns>
+    static bool AnimatedRotation(Bodypart part, out Quaternion rotation)
     {
         if (!animResolved)
         {
@@ -302,13 +449,15 @@ internal sealed partial class SelfTestRunner
                 );
             }
         }
+        rotation = part.transform.rotation;
         if (animForward == null || animUp == null)
-            return part.transform.rotation;
+            return false;
         var f = animForward(part);
         var u = animUp(part);
-        return f != Vector3.zero && u != Vector3.zero
-            ? Quaternion.LookRotation(f, u)
-            : part.transform.rotation;
+        if (f == Vector3.zero || u == Vector3.zero)
+            return false;
+        rotation = Quaternion.LookRotation(f, u);
+        return true;
     }
 
     /// <summary>How deep a point sits in the head shape collected this frame (negative: clear).</summary>
@@ -518,7 +667,7 @@ internal sealed partial class SelfTestRunner
     /// roll and elbow watch of vr.500, traced a frame and a tick, with a witness pair held at the frame the wrist
     /// rolled most. An item given to a hand resting behind the back ends that hand's behind-the-back shift: the IK
     /// target's largest step in one tick is judged against <see cref="MaxTargetStep"/>, with the same grab in front
-    /// of the chest as the control.
+    /// of the chest as the control; the drawn fist's largest frame step and swing are judged against that control's.
     /// </summary>
     IEnumerator ArmTransitionsStep(Item prefab)
     {
@@ -660,7 +809,13 @@ internal sealed partial class SelfTestRunner
                 }
             }
 
-            // The grab: behind the back, then in front of the chest as the control.
+            // The grab: behind the back, then in front of the chest as the control. The own-back grab's drawn fist is
+            // judged against the control's: its largest frame step and its swing (path less net move), #199.
+            float ownStep = 0f,
+                ownSwing = 0f,
+                ownNet = 0f,
+                ownPath = 0f;
+            string ownTag = "";
             for (int round = 0; round < 2; round++)
             {
                 var at = round == 0 ? ownBack : front;
@@ -678,7 +833,14 @@ internal sealed partial class SelfTestRunner
                     restR = armTicks[1].TargetStep;
                 yield return GiveAndHold(prefab);
                 if (!stepOk)
+                {
+                    if (round == 1)
+                        foreach (string suffix in new[] { ".fist-step", ".fist-swing" })
+                            Plugin.Log.LogInfo(
+                                $"[selftest] judge {id} grab-own-back{ownTag}{suffix} SKIP the control grab did not run"
+                            );
                     yield break;
+                }
                 bool heldLeft = LocalHold.ItemInLeftHand;
                 Script(heldLeft).Grip = 1f;
                 int h = heldLeft ? 0 : 1;
@@ -723,6 +885,40 @@ internal sealed partial class SelfTestRunner
                     Plugin.Log.LogInfo(
                         $"[selftest] judge {id} {grabTag}{(heldLeft ? ".L" : ".R")}.target-step CONTROL {grabValue}"
                     );
+                float net = Vector3.Distance(before[h], after);
+                if (round == 0)
+                {
+                    ownTag = heldLeft ? ".L" : ".R";
+                    ownStep = fistStep;
+                    ownNet = net;
+                    ownPath = fistPath;
+                    ownSwing = fistPath - net;
+                }
+                else
+                {
+                    // Not "no worse than the control": a held hand's frames are never that alike. The ease after the
+                    // grab may add a little to the largest frame and the path, never the 0.32-0.35 m snap (#199).
+                    ArmClause(
+                        id,
+                        "grab-own-back" + ownTag + ".fist-step",
+                        ownStep <= fistStep + MaxFistStepOverControl,
+                        F(
+                            $"{ownStep:0.000} m in the largest frame, control (grab-forward) {fistStep:0.000} m"
+                        ),
+                        F($"the control's + {MaxFistStepOverControl:0.00} m"),
+                        fails
+                    );
+                    ArmClause(
+                        id,
+                        "grab-own-back" + ownTag + ".fist-swing",
+                        ownSwing <= fistPath - net + MaxFistSwingOverControl,
+                        F(
+                            $"path {ownPath:0.000} m less net move {ownNet:0.000} m = {ownSwing:0.000} m, control (grab-forward) {fistPath:0.000} - {net:0.000} = {fistPath - net:0.000} m"
+                        ),
+                        F($"the control's + {MaxFistSwingOverControl:0.00} m"),
+                        fails
+                    );
+                }
                 yield return Witness(grabTag + "-after");
                 yield return DropHeld();
                 yield return Wait(0.5f);
