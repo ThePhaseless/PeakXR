@@ -59,7 +59,45 @@ public class StickShareNetTests
             length - debt.Length() < shared - 0.03f,
             $"length fell {length - debt.Length():0.000} m"
         );
+        // Along the share's own direction the debt fell by exactly what it took.
+        Assert.Equal(
+            shared,
+            StickShareNet.ClosedAlong(new Vector2(-0.113f, 0.113f), debt, new Vector2(-shared, 0f)),
+            5
+        );
     }
+
+    // vr.309d run 4: 0.071 m of share vector took the debt from (-0.113, 0.113) to (-0.015, 0.112).
+    [Fact]
+    public void ClosedAlong_ReadsTheDebtsFallOnTheShareDirection()
+    {
+        float closed = StickShareNet.ClosedAlong(
+            new Vector2(-0.113f, 0.113f),
+            new Vector2(-0.015f, 0.112f),
+            new Vector2(-0.071f, 0f)
+        );
+        Assert.Equal(0.098f, closed, 5);
+    }
+
+    [Fact]
+    public void ClosedAlong_IsZeroForADebtThatHeldAndNegativeForOneThatGrew()
+    {
+        var debt = new Vector2(-0.1f, 0.05f);
+        var share = new Vector2(-0.05f, 0f);
+        Assert.Equal(0f, StickShareNet.ClosedAlong(debt, debt, share), 6);
+        Assert.Equal(
+            -0.05f,
+            StickShareNet.ClosedAlong(debt, debt + new Vector2(-0.05f, 0f), share),
+            5
+        );
+    }
+
+    [Fact]
+    public void ClosedAlong_IsZeroWithNoShare() =>
+        Assert.Equal(
+            0f,
+            StickShareNet.ClosedAlong(new Vector2(0.2f, 0f), Vector2.Zero, Vector2.Zero)
+        );
 
     [Fact]
     public void AnApproachWithTheDebtClosed_LeavesNoRoomForABounce()

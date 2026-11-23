@@ -38,6 +38,16 @@ public sealed class StickShareNet
         return ahead > 0f ? share * (ahead / s) : Vector2.Zero;
     }
 
+    /// <summary>How far the debt fell (m) from <paramref name="debtFrom"/> to <paramref name="debtTo"/> along the
+    /// direction of <paramref name="share"/> (summed share vector), negative when it grew; 0 with no share. The share
+    /// closes only the debt's component along the walk, so a debt across the walk loses less length than the share
+    /// takes (vr.309d): this is the part the share can close.</summary>
+    public static float ClosedAlong(Vector2 debtFrom, Vector2 debtTo, Vector2 share)
+    {
+        float s = share.Length();
+        return s > 1e-6f ? Vector2.Dot(debtFrom - debtTo, share / s) : 0f;
+    }
+
     /// <summary>A new walk: nothing behind.</summary>
     public void Reset() => _behind = 0f;
 }
