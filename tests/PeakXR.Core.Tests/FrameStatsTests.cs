@@ -597,4 +597,109 @@ public class GraphicsAdviceTests
         Assert.Contains("AMD or Intel", advice);
         Assert.DoesNotContain("add -force-vulkan", advice);
     }
+
+    [Fact]
+    public void FoveationVulkanUnderProtonOnNvidia_PointsToDirect3D12()
+    {
+        var advice = GraphicsAdvice.For("Vulkan", underWine: true, nvidia: true, foveation: true);
+        Assert.NotNull(advice);
+        Assert.Contains("remove -force-vulkan", advice);
+        Assert.Contains("Direct3D12", advice);
+        Assert.Contains("PROTON_ENABLE_WAYLAND=0", advice);
+        Assert.Contains("untested", advice);
+        Assert.Contains("-force-d3d11", advice);
+        Assert.DoesNotContain("add -force-vulkan", advice);
+    }
+
+    [Fact]
+    public void FoveationDirect3D11UnderProtonOnNvidia_PointsToDirect3D12()
+    {
+        var advice = GraphicsAdvice.For(
+            "Direct3D11",
+            underWine: true,
+            nvidia: true,
+            foveation: true
+        );
+        Assert.NotNull(advice);
+        Assert.Contains("cannot foveate", advice);
+        Assert.Contains("remove -force-d3d11", advice);
+        Assert.Contains("untested", advice);
+        Assert.Contains("put -force-d3d11 back", advice);
+        Assert.DoesNotContain("add -force-vulkan", advice);
+    }
+
+    [Fact]
+    public void FoveationDirect3D12UnderProtonOnNvidia_KeepsTheWayBack()
+    {
+        var advice = GraphicsAdvice.For(
+            "Direct3D12",
+            underWine: true,
+            nvidia: true,
+            foveation: true
+        );
+        Assert.NotNull(advice);
+        Assert.Contains("untested", advice);
+        Assert.Contains("add -force-d3d11", advice);
+    }
+
+    [Fact]
+    public void FoveationDirect3D11OnWindows_PointsAwayFromDirect3D11()
+    {
+        var advice = GraphicsAdvice.For("Direct3D11", underWine: false, foveation: true);
+        Assert.NotNull(advice);
+        Assert.Contains("cannot foveate", advice);
+        Assert.Contains("remove -force-d3d11", advice);
+        Assert.Contains("add -force-vulkan", advice);
+        Assert.Contains("Launch options", advice);
+    }
+
+    [Theory]
+    [InlineData("Direct3D12", false)]
+    [InlineData("Vulkan", false)]
+    [InlineData("Vulkan", true)]
+    public void FoveationOnD3D12OrVulkan_NeedsNoAdvice(string api, bool wine) =>
+        Assert.Null(GraphicsAdvice.For(api, underWine: wine, foveation: true));
+
+    [Theory]
+    [InlineData("Direct3D11", false, true)]
+    [InlineData("Direct3D12", false, true)]
+    [InlineData("Direct3D11", null, false)]
+    [InlineData("Direct3D12", null, false)]
+    [InlineData("Direct3D11", true, true)]
+    [InlineData("Direct3D12", true, true)]
+    public void FoveationLeavesOtherProtonAdviceUnchanged(string api, bool? nvidia, bool wayland) =>
+        Assert.Equal(
+            GraphicsAdvice.For(api, underWine: true, nvidia: nvidia, waylandDriver: wayland),
+            GraphicsAdvice.For(
+                api,
+                underWine: true,
+                nvidia: nvidia,
+                waylandDriver: wayland,
+                foveation: true
+            )
+        );
+
+    public static TheoryData<string, bool, bool?, bool> AllCombinations()
+    {
+        var data = new TheoryData<string, bool, bool?, bool>();
+        foreach (var api in new[] { "Direct3D11", "Direct3D12", "Vulkan" })
+        foreach (var wine in new[] { false, true })
+        foreach (var nvidia in new bool?[] { false, true, null })
+        foreach (var wayland in new[] { false, true })
+            data.Add(api, wine, nvidia, wayland);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(AllCombinations))]
+    public void FoveationFalse_MatchesTheDefault(
+        string api,
+        bool wine,
+        bool? nvidia,
+        bool wayland
+    ) =>
+        Assert.Equal(
+            GraphicsAdvice.For(api, wine, nvidia, wayland),
+            GraphicsAdvice.For(api, wine, nvidia, wayland, foveation: false)
+        );
 }
