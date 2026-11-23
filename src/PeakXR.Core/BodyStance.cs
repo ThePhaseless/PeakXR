@@ -299,12 +299,12 @@ public sealed class StanceHoldBody
 /// least <see cref="MinPush"/> so the game's gait steps the feet, and ends once the body would come to rest under the
 /// view (or <see cref="HoldBand"/> past it, sooner). Then the walk settles until the body has been still for
 /// <see cref="StillSeconds"/> (at most <see cref="SettleMax"/>) and judges the debt: within <see cref="HoldBand"/> the
-/// walk is done and the leftover is the rest (<see cref="Rested"/> until the debt moves <see cref="Start"/> from it);
-/// past it the same walk pushes again without another delay (I3), and after <see cref="MaxPushes"/> pushes a leftover
-/// inside Start rests too. A head that moves on during the settle ends the walk (past <see cref="AtOnce"/> it pushes at
-/// once). A push with no headway stalls (<see cref="StanceBlock.Stalled"/>); <see cref="MaxPushes"/> pushes that leave
-/// the body past Start exhaust the walk (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The
-/// ground is never asked (#167).
+/// walk is done and the leftover is the rest (<see cref="Rested"/> until the debt moves <see cref="Start"/> from it or
+/// a push begins); past it the same walk pushes again without another delay (I3), and after <see cref="MaxPushes"/>
+/// pushes a leftover inside Start rests too. A head that moves on during the settle ends the walk (past
+/// <see cref="AtOnce"/> it pushes at once). A push with no headway stalls (<see cref="StanceBlock.Stalled"/>);
+/// <see cref="MaxPushes"/> pushes that leave the body past Start exhaust the walk
+/// (<see cref="StanceBlock.Exhausted"/>); either waits until the debt moves. The ground is never asked (#167).
 /// </summary>
 public sealed class StanceWalk
 {
@@ -469,7 +469,7 @@ public sealed class StanceWalk
     /// <see cref="MaxPushes"/> pushes, with its leftover as the rest, or the walk rests on a refused chord
     /// (<see cref="Refused"/>); the next waits for the debt to move. The rest point outlives its re-arm until a push: a
     /// debt that comes back within <see cref="HoldBand"/> of it rests again, unless a frame the body could not be walked
-    /// came between.</summary>
+    /// came between. A push clears it, so a stalled or exhausted push is only <see cref="Blocked"/> (#191).</summary>
     public bool Rested { get; private set; }
 
     /// <summary>The last walk rested within <see cref="HoldBand"/> (I3): a rest after <see cref="MaxPushes"/>
@@ -809,6 +809,8 @@ public sealed class StanceWalk
         _noLead = Pushes > 0 && SpringBack < NoLeadSpringBack;
         Pushes++;
         _rest.Closed = false;
+        // A push leaves the rest: a stall or exhaustion is then only blocked, and the re-arm keeps no point (#191).
+        Rested = false;
         PushFrom = Closest = _best = dist;
         _stallFor = 0f;
         _heading = debt / dist;

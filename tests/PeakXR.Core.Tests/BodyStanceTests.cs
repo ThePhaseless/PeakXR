@@ -2932,9 +2932,9 @@ public class StanceWalkTests
     }
 
     [Fact]
-    public void APushAtOnceFromARest_KeepsRested_AndAStallLeavesBothRestedAndBlocked()
+    public void APushAtOnceFromARest_ClearsRested_SoAStallIsOnlyBlocked()
     {
-        // #191: pins today's behaviour, not a decision.
+        // #191: a push leaves its rest, so a stall is only blocked.
         var w = new StanceWalk();
         w.AtOnce = w.AtOnceFor(0.15f);
         var rest = new Vector2(0.1f, 0f);
@@ -2949,16 +2949,24 @@ public class StanceWalkTests
         Assert.True(w.Rested);
         Assert.False(w.Blocked);
         Assert.Equal(w.MaxPushes, w.Pushes);
-        // 0.11 m off the rest point does not re-arm it, but 0.21 m is past AtOnce: it pushes at once, still rested.
+        // 0.11 m off the rest does not re-arm it, but 0.21 m is past AtOnce: it pushes at once and leaves the rest.
         var debt = new Vector2(0.21f, 0f);
         w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt);
         Assert.Equal(StanceWalkPhase.Push, w.State);
-        Assert.True(w.Rested);
-        // The push makes no headway and stalls, with the rest still set.
+        Assert.False(w.Rested);
+        // The push makes no headway and stalls: blocked, not rested.
         Hold(w, debt, w.StallSeconds + 4f * Dt);
         Assert.True(w.Blocked);
-        Assert.True(w.Rested);
+        Assert.False(w.Rested);
         Assert.Equal(StanceBlock.Stalled, w.Reason);
+        // 0.16 m off the stalled point re-arms, and inside Start it does not push.
+        w.Update(new Vector2(0.05f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.False(w.Blocked);
+        Assert.False(w.Rested);
+        // Back within HoldBand of the stalled point, past Start: the re-arm kept no point, so it waits, not rests.
+        w.Update(new Vector2(0.17f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(StanceWalkPhase.Idle, w.State);
+        Assert.False(w.Rested);
     }
 }
 
