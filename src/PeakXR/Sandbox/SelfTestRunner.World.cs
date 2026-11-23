@@ -3686,17 +3686,33 @@ internal sealed partial class SelfTestRunner
     {
         var rig = VRRig.Instance;
         var rect = (RectTransform)button.transform;
-        var target = rect.TransformPoint(rect.rect.center);
-        HeadFrame(out var head, out var forward, out var right);
-        for (int i = 0; i < 2; i++)
+        // Re-aim until a ray hovers the button: a panel still moving after the first aim left all three of vr.86's
+        // presses 2-3 cm off Next on its backdrop in one full run.
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            bool left = i == 0;
-            var p = head + (left ? -right : right) * 0.15f + Vector3.down * 0.2f + forward * 0.2f;
-            var dir = rig.Origin.InverseTransformDirection(target - rig.Origin.TransformPoint(p));
-            Script(left).Position = p;
-            Script(left).Rotation = HandLook(dir, Vector3.up);
+            var target = rect.TransformPoint(rect.rect.center);
+            HeadFrame(out var head, out var forward, out var right);
+            for (int i = 0; i < 2; i++)
+            {
+                bool left = i == 0;
+                var p =
+                    head + (left ? -right : right) * 0.15f + Vector3.down * 0.2f + forward * 0.2f;
+                var dir = rig.Origin.InverseTransformDirection(
+                    target - rig.Origin.TransformPoint(p)
+                );
+                Script(left).Position = p;
+                Script(left).Rotation = HandLook(dir, Vector3.up);
+            }
+            yield return Wait(0.3f);
+            var over = UI.World.LaserPointer.Over;
+            if (over != null && over.transform.IsChildOf(button.transform))
+                break;
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] laser aim on '{button.name}' hovers '{(over != null ? over.name : "nothing")}' (target {target}, attempt {attempt + 1})"
+                )
+            );
         }
-        yield return Wait(0.3f);
         Script(true).Trigger = Script(false).Trigger = 1f;
         yield return Wait(0.15f);
         Script(true).Trigger = Script(false).Trigger = 0f;
