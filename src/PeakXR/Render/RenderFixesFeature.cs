@@ -113,8 +113,9 @@ public sealed class RenderFixesFeature : Feature
                     + "game's own timing."
             )
         );
-        // Auto took over from 0 as the default (#6): a saved 0 was that default, written by every earlier run.
-        if (GcBudgetMb.Value.Trim() == "0" && ConfigMigration.Once("Render.GCBudgetMB.0toAuto"))
+        // Auto took over from 0 as the default (#6): a saved 0 was that default, written by every earlier run. Once
+        // comes first, so a 0 chosen later is kept.
+        if (ConfigMigration.Once("Render.GCBudgetMB.0toAuto") && GcBudgetMb.Value.Trim() == "0")
             GcBudgetMb.Value = "Auto";
         Antialiasing = Plugin.Settings.Bind(
             section,
