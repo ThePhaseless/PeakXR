@@ -47,7 +47,7 @@ public static class DrawOrder
     public static short WorldCanvas(int original) =>
         (short)(WorldUi + System.Math.Clamp(original, -1000, 1500));
 
-    /// <summary>The loading space's floor and walls: world-space UI sorts by order before distance, and the floor's
-    /// centre is nearer the eye than the progress bar and skip ring on it.</summary>
+    /// <summary>The loading space's floor (it has no walls): world-space UI sorts by order before distance, and the
+    /// floor's centre is nearer the eye than the progress bar and skip ring on it.</summary>
     public const short LoadingRoom = -100;
 }
