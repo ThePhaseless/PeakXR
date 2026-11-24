@@ -1320,6 +1320,12 @@ internal sealed class SocialHands : IGripExtension
         return best;
     }
 
+    /// <summary>A use on a friend kills them (<see cref="Interact.Physical.ItemGestures.Lethal"/> on a canUseOnFriend
+    /// item; <c>GetFedItemRPC</c> runs its cast-finished actions on them, Character.cs:1686-1713): the hand-over waits
+    /// for a squeeze (<see cref="HandOver.SqueezeOnly"/>).</summary>
+    internal static bool KillsWhenFed(Item item) =>
+        item.canUseOnFriend && Interact.Physical.ItemGestures.Lethal(item);
+
     /// <summary>
     /// Feed or heal as a hand-over (<see cref="HandOver"/>): a canUseOnFriend item held at another player's mouth, or a
     /// healing item on their torso, for the zone's dwell (<see cref="HandOver.DwellAt"/>), or the holding hand's
@@ -1336,7 +1342,8 @@ internal sealed class SocialHands : IGripExtension
     /// Rested just short of the zone (<see cref="NearFriendRadius"/>), the ring comes too, or the refusal with the view on
     /// them (#112), and a refused item resting there or at the mouth keeps a silent red ring at the item, so it is never
     /// left with nothing, while a squeeze at the mouth refuses again in full. A
-    /// friend's body holding the item off the spot its controller has reached counts as there.
+    /// friend's body holding the item off the spot its controller has reached counts as there. An item that kills the
+    /// friend (the ritual dagger) never goes on the dwell: it rings and waits for the squeeze (<see cref="KillsWhenFed"/>).
     /// </summary>
     private bool UpdateFeed(Character c)
     {
@@ -1404,6 +1411,7 @@ internal sealed class SocialHands : IGripExtension
         atFriendMouth = inZone && !usable;
         // Food held at their mouth feeds as at your own, a bandage on their chest as on your own body.
         handOver.Dwell = HandOver.DwellAt(chest: part == BodypartType.Torso);
+        handOver.SqueezeOnly = KillsWhenFed(item);
         var spot = PartPosition(who, part, point);
         float feederSpeed = LevelSpeed(c);
         float friendSpeed = LevelSpeed(who);
@@ -1455,6 +1463,19 @@ internal sealed class SocialHands : IGripExtension
         switch (state)
         {
             case HandOverState.Hint:
+                // A squeeze-only item outside its feed window (the dagger from the front) warns before the squeeze:
+                // without the dwell it never reaches FeedReady, where the Raycasts postfix would say so.
+                if (
+                    handOver.SqueezeOnly
+                    && item.overrideFeedAngle
+                    && FeedTarget != null
+                    && !FeedTarget.IsInteractible(c)
+                )
+                {
+                    ParityFeedback.Denied(left, spot, ParityFeedback.WrongAngle);
+                    Affordance.Hover(left, spot, DenyReason.WrongAngle);
+                    return false;
+                }
                 Affordance.Mark(left, spot, DenyReason.NeedsFriend, DenyHint.At(spot));
                 return false;
             case HandOverState.Refuse:

@@ -437,6 +437,8 @@ public class ControllerGhostTests
     [InlineData("VIVE Focus 3", "generic-trigger-squeeze-thumbstick")]
     [InlineData("Windows MR", "generic-trigger-squeeze-thumbstick")]
     [InlineData("quest touch pro", "meta-quest-touch-pro")]
+    [InlineData("Steam Frame Controller OpenXR", "generic-trigger-squeeze-thumbstick")]
+    [InlineData("frame_controller", "generic-trigger-squeeze-thumbstick")]
     public void Profiles_ForDeviceName(string name, string id)
     {
         Assert.Equal(id, ControllerProfiles.For(name).Id);

@@ -11,7 +11,7 @@ Clean-room: nothing here comes from PeakVR, PEAK_VR, LCVR, CWVR or RepoXR source
 1. **Stay on BepInEx 5.4.23.x** (ships as 5.4.23.3 inside BepInExPack_PEAK 5.4.75301). BepInEx 6 plugins are a different ABI; PEAK's whole mod ecosystem is v5.
 2. **Move to .NET 10 SDK (10.0.402, LTS) now.** .NET 9 reaches end of support 2026-11-10. C# 14 with `netstandard2.1` plugin works (tested). Add PolySharp 1.16.0.
 3. **XR packages: keep OpenXR 1.16.1 + Management 4.5.4 until the first Proton run passes, then A/B 1.18.0 + 4.6.1** (both compile clean with `tools/fetch-xr-deps.sh`, verified). Skip 1.17.x.
-4. **MultiPass is the only option, and the game's own data proves it**: 0 of 20,326 compiled shader variants contain a stereo keyword. SRP foveation is also impossible (its keyword is stripped too). URP stripped the XR mirror and occlusion-mesh shaders: custom mirror shader needed.
+4. **MultiPass is the only option, and the game's own data proves it**: 0 of 20,326 compiled shader variants contain a stereo keyword. Foveation is still possible: its `_FOVEATED_RENDERING_NON_UNIFORM_RASTER` keyword is stripped, but the PC path (VRS on Direct3D12 or Vulkan) needs no shader variant. It is on by default through `Render.Foveation` (section 4). URP stripped the XR mirror and occlusion-mesh shaders: custom mirror shader needed.
 5. **Input: keep `UnityEngine.XR.InputDevices` as the primary source.** The OpenXR plugin builds its actions from interaction-profile configs, not from our `InputAction`s, so both paths see the same controls. InputDevices does not depend on the game's Input System configuration.
 6. **Proton: Proton Experimental first, Proton-CachyOS `-slr` second, Proton 11.0-2e as the stable reference.** OpenXR via wineopenxr is Valve's stated direction; keep OpenVR as the fallback.
 7. **Tooling:** xunit.v3.mtp-v2 4.0.2, coverlet.MTP 10.1.0, CSharpier 1.3.0, Meziantou + BepInEx + BUTR Harmony + Microsoft.Unity analyzers, tcli 0.2.4 via `dotnet:tcli` (works with roll-forward).
@@ -163,11 +163,18 @@ Consequences:
 4. XR motion vectors (SpaceWarp) are impossible. Irrelevant on desktop.
 5. CPU cost doubles on draw submission. Mitigations to measure: depth prepass off/on, LOD bias, shadow distance cap.
 
-### Foveated rendering: not usable
+### Foveated rendering: on by default (`Render.Foveation`)
 
-- Unity's OpenXR foveation feature (doc, 1.18.0 `foveatedrendering.md`) needs the runtime's FDM/VRS support and, for the SRP path, URP shader variants with `_FOVEATED_RENDERING_NON_UNIFORM_RASTER`. Those variants are 0 in this build.
-- SteamVR advertises `XR_FB_foveation`, `XR_FB_foveation_configuration`, `XR_FB_foveation_vulkan`, `XR_META_foveation_eye_tracked` for **Steam Frame** only (Valve Steamworks docs, https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom). Eye gaze there uses `XR_EXT_eye_gaze_interaction`. Not offered to desktop Index / Quest Link / Virtual Desktop sessions (community list). `XR_HTC_foveation` is blocked by wineopenxr.
-- Decision: no foveation in v1. Revisit only for DX12 + VRS (URP has `Hidden/Core/VrsVisualization` in the build), and only if performance forces it.
+The build has 0 variants with `_FOVEATED_RENDERING_NON_UNIFORM_RASTER` (section above), and this section used to conclude from that that foveation was unusable. On PC it is not.
+
+- The keyword only matters on one path (verified, URP 17.3 decompiled from the game's `Unity.RenderPipelines.Universal.Runtime.dll`, `ScriptableRenderer.BeginRenderGraphXRRendering`). URP calls `ConfigureFoveatedRendering(xr.foveatedRenderingInfo)` whenever the pass supports foveation (Core `XRPass`: `foveatedRenderingInfo != IntPtr.Zero` and `XRSystem.foveatedRenderingCaps != None`), and it sets `_FOVEATED_RENDERING_NON_UNIFORM_RASTER` only when the caps include `NonUniformRaster`, which is Metal and Qualcomm variable-rate rasterization. PC GPUs report `FoveationImage` (VRS on Direct3D12 and Vulkan), which needs no shader variant. `canFoveateIntermediatePasses` is true on desktop.
+- Unity's requirements (doc, https://docs.unity.com/en-us/engine/6000.5/manual/xr/graphics/foveated-rendering/support): on Windows standalone XR the game must run on Direct3D12 or Vulkan, on an RTX 20 / RX 6000 or newer GPU. Direct3D11 cannot foveate.
+- Unity issue UUM-96799: SRP foveation on Direct3D12 did not work through SteamVR (reproduced on Quest Link). It was fixed in 6000.2.0a4, and PEAK runs 6000.3.15. A note in the same report says foveation on Vulkan comes out inverted (pixelated centre), with no fix recorded.
+- SteamVR offers `XR_FB_foveation`, `XR_FB_foveation_configuration`, `XR_FB_foveation_vulkan`, `XR_FB_swapchain_update_state`, `XR_META_foveation_eye_tracked` and `XR_META_vulkan_swapchain_create_info` for the **Steam Frame** (Valve Steamworks docs, https://partner.steamgames.com/doc/steamhardware/steamframe/engines/custom). Eye gaze there uses `XR_EXT_eye_gaze_interaction`. Valve's Unity page lists foveation under "URP, Vulkan" and does not say whether a PC app streamed to the Frame gets these extensions; the `[xr.bootstrap] OpenXR extensions available` log line shows it. Desktop Index, Quest Link and Virtual Desktop sessions do not get them (community list). `XR_HTC_foveation` is blocked by wineopenxr.
+- What each API gives: Direct3D11 none, Direct3D12 fixed foveation, Vulkan fixed or eye-tracked (eye tracking needs `XR_META_foveation_eye_tracked`, which is Vulkan-only). Without `XR_FB_foveation` Unity falls back to its compute path, the one UUM-96799 saw inverted on Vulkan.
+- Load rule: Unity's `FoveatedRenderingFeature` and `foveatedRenderingApi = SRPFoveation` are added only when `Render.Foveation` is above 0 (default 0.5, the user's call on 2026-11-23) and the game runs on Direct3D12 or Vulkan as VR starts. Otherwise the loader is set up as before (Legacy API, no feature), so Direct3D11 sessions never load the feature's `xrGetInstanceProcAddr` hook or request the extra swapchain extensions. Turning it on from 0 needs a game restart; after that the level applies live (`FoveationDriver`, Core `FoveationPolicy`). Vulkan without `XR_FB_foveation` stays unfoveated, because Unity's compute path was seen inverted there (UUM-96799). Foveation never changes the graphics advice for NVIDIA under Proton, where Direct3D11 is the API known to start VR.
+- Legacy-mode trap: the feature's `OnInstanceCreate` turns on Unity's legacy foveation mode when `GraphicsSettings.defaultRenderPipeline` is null, and legacy mode stops SRP foveation. PEAK should set a default pipeline, but this is not verified; the `[xr.bootstrap] OpenXR foveation: legacy mode ...` line settles it, and a feature subclass that resets the mode is the follow-up if it reads True.
+- Proton: wineopenxr exposes only the extensions in its generated registry, so an older Proton can hide the FB/META foveation extensions (and `XR_VALVE_frame_controller_interaction`) even when SteamVR offers them. Vulkan VR crashes on NVIDIA under Proton, which leaves Direct3D12, and nobody has tested Direct3D12 VR under Proton yet (docs/test-report.md records one setup where it failed to create a device). The graphics advice says so and names `-force-d3d11` as the way back.
 
 ### Render scale and upscaling (URP 17.3, doc https://docs.unity.com/en-us/engine/6000.3/manual/xr/graphics/resolution-scaling)
 
@@ -201,7 +208,7 @@ Decision: **keep `UnityEngine.XR.InputDevices` as the primary `VRInput` source**
 
 Implementation rules:
 1. Cache `InputDevice` per `XRNode` (`InputDevices.deviceConnected/Disconnected` events), reuse a `List<InputDevice>`, never call `GetDevices` per frame.
-2. Enable these profiles together: Valve Index, Oculus Touch, Meta Quest Touch Plus, Touch Pro, HTC Vive, HP Reverb G2, Microsoft Motion, KHR Simple (fallback). WiVRn/Quest runtimes report Oculus/Touch Plus.
+2. Enable these profiles together: Steam Frame (`/interaction_profiles/valve/frame_controller_valve`, `XR_VALVE_frame_controller_interaction`; PeakXR's own `SteamFrameControllerProfile`, since the package has none; otherwise SteamVR emulates Touch), Valve Index, Oculus Touch, Meta Quest Touch Plus, Touch Pro, HTC Vive, HP Reverb G2, Microsoft Motion, KHR Simple (fallback). WiVRn/Quest runtimes report Oculus/Touch Plus.
 3. A camera with `stereoTargetEye = Both` already receives the head pose from the XR display subsystem each frame; a `TrackedPoseDriver` is only needed if we parent it oddly (verify in game).
 4. Add a debug dump (`device.TryGetFeatureUsages`) in the compat report to confirm the touch/force usages exist on the user's runtime.
 5. Optional second source: `InputSystem.GetDevice<XRController>`/OpenXR layouts for `triggerTouched` etc. if the dump shows missing usages. Keep it behind the same `VRInput` interface.
@@ -353,7 +360,7 @@ Decision:
 | Polyfills | PolySharp | 1.16.0 | https://github.com/Sergio0694/PolySharp | init/required/CallerArgumentExpression for ns2.1, internal source only | new |
 | XR native + managed | com.unity.xr.openxr / com.unity.xr.management | 1.16.1 / 4.5.4 now; 1.18.0 / 4.6.1 after A/B | https://packages.unity.com/ | proven natives now; 1.18.0 fixes 1.17 input regressions and unlocks XR Hands data source; both compile clean | no urgent change; plan an A/B |
 | Stereo | OpenXR render mode MultiPass (set explicitly) | n/a | URP stripper source + game data scan | 0/20,326 variants carry stereo keywords; default would be SinglePassInstanced | document it; add custom mirror shader, visibility mesh off |
-| Foveation | none | n/a | Steam Frame docs; game scan | SteamVR offers FB/META foveation on Steam Frame only; URP variant stripped | none |
+| Foveation | on by default at 0.5 (`Render.Foveation`, `Render.FoveationEyeTracked`): Unity `FoveatedRenderingFeature` + SRPFoveation when above 0 on Direct3D12/Vulkan at VR start | OpenXR 1.16.1 | Steam Frame docs; URP decompile; Unity foveation support page; UUM-96799 | VRS on Direct3D12/Vulkan needs no shader variant; SteamVR offers FB/META foveation on Steam Frame only; Direct3D11 cannot foveate | was "none"; see section 4 |
 | Render scale | URP `renderScale` at start, `XRSettings.renderViewportScale` dynamic, MSAA 2-4x, Linear upscale, no STP/TAA | URP 17.3 | https://docs.unity.com/en-us/engine/6000.3/manual/xr/graphics/resolution-scaling | URP dynamic-res path conflicts with TAA; STP needs TAA | confirms "STP to linear" |
 | Hands pkg (optional) | com.unity.xr.hands + core-utils | 1.9.0 + 2.6.0 | https://packages.unity.com/ | only for the Index per-finger upgrade; core-utils needed only here | new, optional |
 | Input | `UnityEngine.XR.InputDevices`; Input System layouts as secondary | game Input System 1.19.0 | OpenXR docs + decompile | independent of the game's Input System config; same controls via profiles | none; enable all profiles |
@@ -391,6 +398,7 @@ Decision:
 5. SteamVR joints `isActive` for Index through wineopenxr (only if section 9 option B is pursued).
 6. Event-code collision with Photon Voice (grep the code range at runtime).
 7. `RaiseEvent` buffer reuse safety.
+8. Steam Frame (#225): does SteamVR offer the FB/META foveation extensions and `XR_VALVE_frame_controller_interaction` to a streamed PC app, and does wineopenxr pass them through under Proton (`OpenXR extensions available` line); legacy foveation mode False; fixed foveation visible on Direct3D12, eye-tracked on Vulkan, no inverted centre; the Frame controllers bind their native profile; Direct3D12 VR under Proton starts at all.
 
 ## Appendix: shader variant scan (reproduce)
 

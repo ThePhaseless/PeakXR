@@ -252,6 +252,7 @@ internal static class ItemGestures
 
     private static Item classifiedItem;
     private static UseGesture classifiedUse;
+    private static bool classifiedLethal;
 
     /// <summary>The use gesture of <paramref name="item"/> (Button for null), cached for the last item asked, so
     /// interact.physical can route the mouth with it every frame even when this feature does not tick.</summary>
@@ -262,10 +263,29 @@ internal static class ItemGestures
         if (!ReferenceEquals(item, classifiedItem))
         {
             classifiedItem = item;
-            classifiedUse = ItemUse.Classify(Facts(item));
+            var facts = Facts(item);
+            classifiedLethal = (facts.Parts & ItemParts.Lethal) != 0;
+            classifiedUse = ItemUse.Classify(facts);
         }
         return classifiedUse;
     }
+
+    /// <summary>Using <paramref name="item"/> kills whoever it is used on (<see cref="ItemParts.Lethal"/>), cached with
+    /// <see cref="UseOf"/> so a per-frame caller allocates nothing. <see cref="UseOf"/> can't say it: the ritual dagger
+    /// has no main use, so it is Button.</summary>
+    public static bool Lethal(Item item)
+    {
+        if (item == null)
+            return false;
+        _ = UseOf(item);
+        return classifiedLethal;
+    }
+
+    /// <summary><paramref name="action"/> kills whoever holds the item when it runs, a fed friend included
+    /// (<c>GetFedItemRPC</c> makes them the override holder, Character.cs:1686-1713): <c>Action_Die</c> (Action_Die.cs:7)
+    /// and <c>Action_SacrificeFriend</c> (Peak/Action_SacrificeFriend.cs:7 → CharacterAfflictions.cs:1365-1378).</summary>
+    internal static bool KillsHolder(ItemAction action) =>
+        action is Action_Die or global::Peak.Action_SacrificeFriend;
 
     /// <summary>Set by <see cref="ItemGesturesFeature"/>: the face gesture exists, so the trigger may be refused.</summary>
     public static bool Installed;
@@ -330,7 +350,7 @@ internal static class ItemGestures
                 Action_ModifyStatus m when m.changeAmount < 0f => ItemParts.SelfCare,
                 Action_ClearAllStatus or Action_ApplyAffliction or Action_AddOrRemoveThorns =>
                     ItemParts.SelfCare,
-                Action_Die => ItemParts.Lethal,
+                ItemAction a when KillsHolder(a) => ItemParts.Lethal,
                 Action_LightLantern or Action_LightCandle or Action_Flare => ItemParts.Light,
                 Action_Balloon => ItemParts.Balloon,
                 Action_WarpToBiome

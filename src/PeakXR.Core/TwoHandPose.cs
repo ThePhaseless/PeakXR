@@ -97,6 +97,81 @@ public static class TwoHandPose
     public static Vector3 SecondGrip(Vector3 hand, bool hasGrip, Vector3 grip, float reach) =>
         hasGrip && Vector3.DistanceSquared(hand, grip) <= reach * reach ? grip : hand;
 
+    /// <summary>Spacing (metres) of the walk along a second-grip line (<see cref="LineExtent"/>).</summary>
+    public const float LineStep = 0.02f;
+
+    /// <summary>How far (metres) the walk goes each way from <c>Hand_L</c> at most.</summary>
+    public const float LineMaxRun = 0.6f;
+
+    /// <summary>How much farther off the item (metres) a fist on the line may sit than the game grip's own fist.</summary>
+    public const float LineGapSlack = 0.01f;
+
+    /// <summary>How near (metres) along the line the second fist may come to the main one, unless the game grips are
+    /// closer still.</summary>
+    public const float LineMainClear = 0.10f;
+
+    /// <summary>A walked line shorter than this (metres) is no line: the single <c>Hand_L</c> grip stays.</summary>
+    public const float LineMinLength = 0.06f;
+
+    /// <summary>A game grip whose own fist is farther off the item than this (metres) gets no line: with nothing
+    /// under the fist every step reads as near as the grip (the Glider's, 0.270 m off its collider, walked the whole
+    /// 1.2 m).</summary>
+    public const float LineMaxGap = 0.10f;
+
+    /// <summary>
+    /// A fist slid along the line still holds the item: no farther off than the game grip's fist
+    /// (<paramref name="gap0"/>, itself within <see cref="LineMaxGap"/>) plus <see cref="LineGapSlack"/>, and not
+    /// inside it (a gap of 0) unless the game grip already is, since a collider's closest point reads 0 anywhere
+    /// inside.
+    /// </summary>
+    public static bool LineFistOk(float gap, float gap0) =>
+        gap0 <= LineMaxGap && gap <= gap0 + LineGapSlack && (gap > 0f || gap0 <= 0.001f);
+
+    /// <summary>
+    /// A fist slid along the line stays on its side of the main fist, at least as far along the line as the game grip
+    /// sits (<paramref name="along0"/>) or <see cref="LineMainClear"/>, whichever is less. With the game grips level
+    /// along the line there is no side to keep: false.
+    /// </summary>
+    public static bool LineClearOfMain(float along, float along0) =>
+        MathF.Abs(along0) >= 0.001f
+        && along * MathF.Sign(along0) >= MathF.Min(MathF.Abs(along0), LineMainClear);
+
+    /// <summary>
+    /// The run of a second-grip line (<paramref name="lo"/> &lt;= 0 &lt;= <paramref name="hi"/>, metres from
+    /// <c>Hand_L</c>): from 0 out each way in <see cref="LineStep"/> steps up to <see cref="LineMaxRun"/>, ending at
+    /// the last step before the first one <paramref name="ok"/> refuses. Both 0 when the grip itself is refused.
+    /// </summary>
+    public static void LineExtent(Func<float, bool> ok, out float lo, out float hi)
+    {
+        lo = 0f;
+        hi = 0f;
+        if (!ok(0f))
+            return;
+        var steps = (int)MathF.Round(LineMaxRun / LineStep);
+        for (var i = 1; i <= steps && ok(i * LineStep); i++)
+            hi = i * LineStep;
+        for (var i = 1; i <= steps && ok(-i * LineStep); i++)
+            lo = -i * LineStep;
+    }
+
+    /// <summary>Where the second hand holds the item (item frame) when its grip is the segment
+    /// [<paramref name="a"/>, <paramref name="b"/>]: the nearest point of it when the hand closed within
+    /// <paramref name="reach"/> of that point, else where the hand closed. With a == b this is
+    /// <see cref="SecondGrip"/>.</summary>
+    public static Vector3 SecondGripOnLine(
+        Vector3 hand,
+        bool hasGrip,
+        Vector3 a,
+        Vector3 b,
+        float reach
+    )
+    {
+        var ab = b - a;
+        var len2 = ab.LengthSquared();
+        var t = len2 > 1e-12f ? Math.Clamp(Vector3.Dot(hand - a, ab) / len2, 0f, 1f) : 0f;
+        return SecondGrip(hand, hasGrip, a + t * ab, reach);
+    }
+
     /// <summary>How near (metres) the free hand comes to a held item's second grip before the grip shows its
     /// "would work here" ring: a short reach past where the grip takes it (<see cref="SecondGripReach"/>).</summary>
     public const float CueReach = 0.45f;

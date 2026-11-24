@@ -184,16 +184,21 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.244 screenshots one hold per hand of these, the hand raised in front of the face.</summary>
     static readonly string[] LeftHoldShots = { "Shell Big", "Glizzy", "BingBong" };
 
-    /// <summary>How much farther than the right hold's a left hold may put a palm from the item, metres. A relative
-    /// bound: no fixed palm distance works, as the game's preview-hand centre sits 0.16-0.26 m off the colliders of the
-    /// Flag, BingBong, Sports Drink, Warpsketball and Bandages in its own right hold (runs 20 and 21). The absolute
-    /// anchor is <see cref="GameGripTolerance"/>: the right hold must be the game's own.</summary>
+    /// <summary>How much farther than the right hold's a left hold may put a fist from the item, metres (the fist: the
+    /// controller origin with the hand bone on the hold's grip, ItemHoldInfo.HoldGap). A relative bound: the game's own
+    /// grips stand off some items' colliders in its right hold, so no fixed distance works. The absolute anchor is
+    /// <see cref="GameGripTolerance"/>: the right hold must be the game's own.</summary>
     const float LeftHoldSlack = 0.02f;
 
     /// <summary>Most the welded right hand may sit off the item's own <c>Hand_R</c> (where vanilla puts the hand,
-    /// CharacterItems.cs:861), metres: a break that moved both hands' holds alike passes the left-against-right
-    /// checks, never this one.</summary>
+    /// CharacterItems.cs:861) plus its close-in shift (ItemHoldInfo.RightShift), metres: a break that moved both hands'
+    /// holds alike passes the left-against-right checks, never this one. The shift is checked on its own, against the
+    /// item's colliders: only a <see cref="GripFit"/> item has one, and it brings the fist nearer the item by no more
+    /// than the game fist's gap less <see cref="GripFit.CloseInGap"/>.</summary>
     const float GameGripTolerance = 0.04f;
+
+    /// <summary>vr.244: measuring slack on the close-in shift's bound, metres.</summary>
+    const float CloseInSlack = 0.005f;
 
     /// <summary>vr.244: the drawn hand this near its grip (m) is on it.</summary>
     const float LeftHoldOnGrip = 0.04f;
@@ -234,10 +239,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.244: each item in the left hand, then the right (ItemHoldInfo.HoldLocal, Core LeftHold). The holding palm and
-    /// the second hand's palm (the game's preview-hand centres under its grips) are as near the item's colliders on the
-    /// left as on the right, within <see cref="LeftHoldSlack"/>; the welded hand sits on the hold's grip; and the
-    /// item's middle and far end lie on the same side of the hand toward the face, inward and up, in both.
+    /// vr.244: each item in the left hand, then the right (ItemHoldInfo.HoldLocal, Core LeftHold). The holding fist and
+    /// the second hand's fist (each the controller origin with its hand bone on the hold's grip) are as near the item's
+    /// colliders on the left as on the right, within <see cref="LeftHoldSlack"/>; the welded hand sits on the hold's
+    /// grip; and the item's middle and far end lie on the same side of the hand toward the face, inward and up, in
+    /// both.
     /// </summary>
     IEnumerator LeftHoldStep()
     {
@@ -323,6 +329,22 @@ internal sealed partial class SelfTestRunner
                 // The hand as the player sees it, which reaches past an arm too short for the hold's controller onto
                 // the item the weld carries out there (HeldShift, #66).
                 var drawnBone = DrawnHandBone(c, left);
+                // The game fist's gap, from the item's own Hand_R and the right rig only (not ItemHoldInfo): the
+                // close-in shift is judged against it.
+                var rightRig = HandRig.Built(false);
+                float gameFistGap = float.NaN;
+                if (gameGrip != null && rightRig != null)
+                {
+                    rightRig.ControllerToBone(out var glp, out var glr);
+                    var gameRot = Quaternion.Inverse(item.transform.rotation) * gameGrip.rotation;
+                    gameFistGap = ItemSolidGap(
+                        item,
+                        item.transform.TransformPoint(
+                            gameGrip.localPosition + gameRot * (Quaternion.Inverse(glr) * -glp)
+                        ),
+                        out _
+                    );
+                }
                 side[h] = new Hold
                 {
                     Palm = info.HoldGap(left, true),
@@ -333,6 +355,8 @@ internal sealed partial class SelfTestRunner
                         welded && gameGrip != null
                             ? Vector3.Distance(drawnBone, gameGrip.position)
                             : float.NaN,
+                    Shift = left ? 0f : info.RightShift.magnitude,
+                    GameFistGap = gameFistGap,
                     MidIn = Vector3.Dot(mid - hand.position, head.right) * inward,
                     EndIn = Vector3.Dot(end - hand.position, head.right) * inward,
                     EndUp = Vector3.Dot(end - hand.position, head.up),
@@ -349,7 +373,7 @@ internal sealed partial class SelfTestRunner
                 // Every hold's numbers, passing or not.
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vr.244 {itemName} {(left ? "left" : "right")}: plane {held.Plane}{(held.EvenEnds ? " (even ends)" : "")}, palm {held.Palm:0.000} m, second {held.Second:0.000} m, hand on grip {held.HandOff:0.000} m ({landed:0.00} s past the settle), middle in {held.MidIn:0.00}, far end in {held.EndIn:0.00} up {held.EndUp:0.00}, +Z to the eyes {held.Facing:0.00}{(held.Front ? " (has a front)" : "")}"
+                        $"[selftest] vr.244 {itemName} {(left ? "left" : "right")}: plane {held.Plane}{(held.EvenEnds ? " (even ends)" : "")}, fist gap {held.Palm:0.000} m, second {held.Second:0.000} m, hand on grip {held.HandOff:0.000} m ({landed:0.00} s past the settle), middle in {held.MidIn:0.00}, far end in {held.EndIn:0.00} up {held.EndUp:0.00}, +Z to the eyes {held.Facing:0.00}{(held.Front ? " (has a front)" : "")}"
                     )
                 );
                 if (Array.IndexOf(LeftHoldShots, itemName) >= 0)
@@ -378,30 +402,38 @@ internal sealed partial class SelfTestRunner
             var l = side[0];
             var r = side[1];
             string note = F(
-                $"{itemName} ({l.Plane}{(l.EvenEnds ? ", even ends" : "")}): palm L {l.Palm:0.000} R {r.Palm:0.000}, second L {l.Second:0.000} R {r.Second:0.000}, hand on grip L {l.HandOff:0.000} R {r.HandOff:0.000} (R on the game's Hand_R {r.GameGripOff:0.000}), middle in L {l.MidIn:0.00} R {r.MidIn:0.00}, end in L {l.EndIn:0.00} R {r.EndIn:0.00} up L {l.EndUp:0.00} R {r.EndUp:0.00}, +Z to the eyes L {l.Facing:0.00} R {r.Facing:0.00}{(l.Front ? " (has a front)" : "")}"
+                $"{itemName} ({l.Plane}{(l.EvenEnds ? ", even ends" : "")}): fist gap L {l.Palm:0.000} R {r.Palm:0.000}, second L {l.Second:0.000} R {r.Second:0.000}, hand on grip L {l.HandOff:0.000} R {r.HandOff:0.000} (R on the game's Hand_R {r.GameGripOff:0.000}, close-in shift {r.Shift:0.000} from a game fist gap of {r.GameFistGap:0.000}), middle in L {l.MidIn:0.00} R {r.MidIn:0.00}, end in L {l.EndIn:0.00} R {r.EndIn:0.00} up L {l.EndUp:0.00} R {r.EndUp:0.00}, +Z to the eyes L {l.Facing:0.00} R {r.Facing:0.00}{(l.Front ? " (has a front)" : "")}"
             );
             notes.Add(note);
             string verdict =
                 float.IsNaN(l.Palm) || float.IsNaN(r.Palm)
-                    ? "no collider to measure the palm against"
+                    ? "no collider to measure the fist against"
                 : float.IsNaN(l.HandOff) || float.IsNaN(r.HandOff)
                     ? "the hand on the grip was not measured (the weld let the item go)"
                 : l.Palm > r.Palm + LeftHoldSlack
                     ? F(
-                        $"the left palm is off the item: {l.Palm:0.000} m against the game's right hold's {r.Palm:0.000} m"
+                        $"the left fist is off the item: {l.Palm:0.000} m against the game's right hold's {r.Palm:0.000} m"
                     )
-                // Collider.ClosestPoint reads 0 inside: a palm sunk into the item (the CactusBall's plain mirror).
-                : l.Palm < r.Palm - LeftHold.DeepTolerance ? "the left palm sinks into the item"
+                // Collider.ClosestPoint reads 0 inside: a fist sunk into the item (the CactusBall's plain mirror).
+                : l.Palm < r.Palm - LeftHold.DeepTolerance ? "the left fist sinks into the item"
                 : !float.IsNaN(l.Second) && l.Second > r.Second + LeftHoldSlack
                     ? "the left hold's second grip is off the item"
                 : l.HandOff > LeftHoldOnGrip || r.HandOff > LeftHoldOnGrip
                     ? "the welded hand is off its grip"
                 // NaN too: an item without Hand_R, or one the weld let go, is not the game's own hold. A front item
                 // turns about the fist, so its hand leaves Hand_R by design; the log line still shows how far.
-                : !r.TurnsToEyes && !(r.GameGripOff <= GameGripTolerance)
+                : !r.TurnsToEyes && !(r.GameGripOff <= GameGripTolerance + r.Shift)
                     ? F(
-                        $"the right hold is not the game's own: the welded right hand is {r.GameGripOff:0.000} m off the item's Hand_R"
+                        $"the right hold is not the game's own: the welded right hand is {r.GameGripOff:0.000} m off the item's Hand_R, its close-in shift {r.Shift:0.000} m"
                     )
+                // The close-in shift, judged without ItemHoldInfo: only on a table item, toward the item, and no
+                // closer than GripFit.CloseInGap.
+                : r.Shift > 0f && !GripFit.CloseIn(itemName)
+                    ? "the right grip moved on an item outside the close-in table"
+                : r.Shift > 0f && !(r.Shift <= r.GameFistGap - GripFit.CloseInGap + CloseInSlack)
+                    ? "the close-in shift runs past the game fist's gap"
+                : r.Shift > 0f && !(r.Palm < r.GameFistGap)
+                    ? "the close-in shift moved the fist away from the item"
                 : Flipped(l.MidIn, r.MidIn)
                 || (!l.EvenEnds && (Flipped(l.EndIn, r.EndIn) || Flipped(l.EndUp, r.EndUp)))
                     ? "the item turns the other way in the left hand"
@@ -637,12 +669,21 @@ internal sealed partial class SelfTestRunner
 
     struct Hold
     {
+        /// <summary>The holding hand's fist gap to the item (ItemHoldInfo.HoldGap); named Palm for log
+        /// compatibility.</summary>
         public float Palm;
         public float Second;
         public float HandOff;
 
         /// <summary>Right hand only: the welded hand body to the item's own <c>Hand_R</c>, metres.</summary>
         public float GameGripOff;
+
+        /// <summary>Right hand only: the length of the close-in shift (ItemHoldInfo.RightShift), metres.</summary>
+        public float Shift;
+
+        /// <summary>Right hand only: the game fist's gap to the item's colliders (the controller origin with the right
+        /// hand bone on the item's own <c>Hand_R</c>), metres.</summary>
+        public float GameFistGap;
 
         /// <summary>The item turns its front to the eyes about the fist (ItemHoldInfo.HasFront), its hand off
         /// <c>Hand_R</c> by design.</summary>
@@ -2594,10 +2635,16 @@ internal sealed partial class SelfTestRunner
             );
         }
         else
-            ApproachHand(
-                left,
-                FaceGoal(ItemGestures.Held, left, ItemGestures.Use == UseGesture.Read)
-            );
+        {
+            bool read = ItemGestures.Use == UseGesture.Read;
+            // The raised read (#229): the head looks ahead and the hand takes the read's turn once, as in FaceCastUntil.
+            if (read && heldTurn[left ? 0 : 1] == null)
+            {
+                EndGlance();
+                HoldTurn(left, ReadTurn(ItemGestures.Held, left));
+            }
+            ApproachHand(left, FaceGoal(ItemGestures.Held, left, read));
+        }
     }
 
     /// <summary>Stops giving the use: button up, trigger released, or the hand back from the mouth or face.</summary>
@@ -2607,7 +2654,12 @@ internal sealed partial class SelfTestRunner
         if (way == UseWay.Trigger)
             Script(left).Trigger = 0f;
         else if (way != UseWay.Button)
+        {
+            // Only the read holds a turn here; freed on every face use, as a cast may have changed the item.
+            if (way == UseWay.Face)
+                FreeTurn(left);
             PullAway(left, lower: way == UseWay.Face && ItemGestures.Use == UseGesture.Read);
+        }
     }
 
     /// <summary>A lantern's fuel entry (<c>DataEntryKey.Fuel</c>, Lantern.cs:171); -1 when it has none.</summary>
@@ -2975,7 +3027,16 @@ internal sealed partial class SelfTestRunner
         (new[] { "Cursed Skull" }, UseGesture.Commune),
         (new[] { "Checkpoint Flag" }, UseGesture.Build),
         (new[] { "RopeShooter" }, UseGesture.Aim),
+        // 3.1.0 gives it no main interact: the button route, the game refuses its primary.
+        (new[] { "RitualDagger" }, UseGesture.Button),
     };
+
+    /// <summary>Route items whose use kills whoever holds them: each must read as Lethal, independent of the classifier.</summary>
+    static readonly string[] LethalRouteItems = { "Cursed Skull", "RitualDagger" };
+
+    /// <summary>Lethal route items the game lets you use on a friend: each must be squeeze-only, so the hand-over proof
+    /// below always runs for them.</summary>
+    static readonly string[] LethalFeedItems = { "RitualDagger" };
 
     /// <summary>A cast shorter than this cannot be stopped part way with margin: the cancel steps skip it rather
     /// than risk finishing a lethal or skeleton cast.</summary>
@@ -2984,7 +3045,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.160: each route's item, given to the hand, gets that route from <see cref="ItemGestures.UseOf"/>,
     /// which reads the game's own data (<c>UIData.hasMainInteract</c>/<c>mainInteractPrompt</c>, Item.cs:39-75;
     /// <c>ItemUseFeedback.useAnimation</c>, ItemUseFeedback.cs:5; the item's actions and components). Items missing
-    /// from this game version are listed, not failed.</summary>
+    /// from this game version are listed, not failed. The lethal checks (<see cref="LethalBreach"/>): the
+    /// <see cref="LethalRouteItems"/> read Lethal (<see cref="ItemGestures.Lethal"/>), a lethal item with a main use
+    /// (<c>Item.CanUsePrimary</c>, Item.cs:797-817, the game's own gate at CharacterItems.cs:197-212) routes to Commune,
+    /// only the <see cref="LethalFeedItems"/> are squeeze-only on a friend (<see cref="Social.SocialHands.KillsWhenFed"/>,
+    /// run through a real <see cref="HandOver"/>), and no holder-killing action fires on the holder's own secondary.
+    /// Offline there is no friend, so the cast on a friend is not run (a two-client step is a follow-up).</summary>
     IEnumerator UseRoutesStep()
     {
         var all = new List<Item>(SandboxActions.Items);
@@ -3016,11 +3082,28 @@ internal sealed partial class SelfTestRunner
                     route is not (UseGesture.Eat or UseGesture.Drink)
                     || InteractConfig.Instance.EatAtMouth
                 );
-            if (got == route && refused == expectRefused)
-                right.Add($"{held.name} {got}{(refused ? " (trigger refused)" : "")}");
+            bool lethal = ItemGestures.Lethal(held);
+            bool mainUse = held.CanUsePrimary();
+            bool squeezeOnly = Social.SocialHands.KillsWhenFed(held);
+            string bad = LethalBreach(held, names[0], got, lethal, mainUse, squeezeOnly);
+            if (got == route && refused == expectRefused && bad == null)
+                right.Add(
+                    $"{held.name} {got}{(refused ? " (trigger refused)" : "")}"
+                        + (
+                            lethal
+                                ? (
+                                    mainUse
+                                        ? ", lethal: face gesture only"
+                                        : ", lethal: no primary use, the game refuses it"
+                                )
+                                : ""
+                        )
+                        + (squeezeOnly ? "; a friend only on a squeeze" : "")
+                );
             else
                 wrong.Add(
                     $"{held.name} {got}, trigger refused {refused} (expected {route}, trigger refused {expectRefused})"
+                        + (bad != null ? ", " + bad : "")
                 );
             yield return DropHeld();
             if (!stepOk)
@@ -3034,6 +3117,58 @@ internal sealed partial class SelfTestRunner
             stepSkip = "none of the route items exist: " + note;
         else
             stepNote = note;
+    }
+
+    /// <summary>vr.160's lethal checks on <paramref name="held"/> (route item <paramref name="name"/>): the first breach,
+    /// or null. Each canUseOnFriend item runs through the hand-over decision <c>SocialHands.UpdateFeed</c> takes, offline
+    /// with this item's classification: the cast itself needs a friend, and a squeeze on one would kill them.</summary>
+    static string LethalBreach(
+        Item held,
+        string name,
+        UseGesture got,
+        bool lethal,
+        bool mainUse,
+        bool squeezeOnly
+    )
+    {
+        bool named = Array.IndexOf(LethalRouteItems, name) >= 0;
+        bool feedNamed = Array.IndexOf(LethalFeedItems, name) >= 0;
+        bool dwellApplies = false;
+        bool squeezeApplies = false;
+        if (held.canUseOnFriend)
+        {
+            var over = new HandOver { Dwell = HandOver.MouthDwell, SqueezeOnly = squeezeOnly };
+            // 2 s resting in the zone with the trigger up, then a squeeze.
+            for (int i = 0; i < 20; i++)
+                dwellApplies |= over.Update(true, false, true, false, 0.1f) == HandOverState.Apply;
+            squeezeApplies = over.Update(true, true, true, false, 0.1f) == HandOverState.Apply;
+        }
+        if (named && !lethal)
+            return "not classified lethal";
+        if (lethal && mainUse && got != UseGesture.Commune)
+            return "a lethal use off the face gesture";
+        // Not gated on canUseOnFriend: a dagger that stops reading as usable on a friend fails, not skips the proof.
+        if (feedNamed && !squeezeOnly)
+            return $"a lethal friend item is not squeeze-only (canUseOnFriend {held.canUseOnFriend})";
+        // The expectation comes from the named list, not the classifier; the food and healing items are the controls.
+        if (held.canUseOnFriend && dwellApplies == named)
+            return named
+                ? "a lethal item starts on a friend from the hand-over dwell"
+                : "a harmless item waits for a squeeze on a friend";
+        if (held.canUseOnFriend && !squeezeApplies)
+            return "a squeeze does not use it on a friend";
+        foreach (var a in held.GetComponents<ItemAction>())
+            if (
+                ItemGestures.KillsHolder(a)
+                && (
+                    a.OnSecondaryPressed
+                    || a.OnSecondaryHeld
+                    || a.OnSecondaryCastFinished
+                    || a.OnSecondaryCancelled
+                )
+            )
+                return "kills on the holder's own secondary use";
+        return null;
     }
 
     /// <summary>What <see cref="TriggerAwayFromMouth"/> found, for the step's note.</summary>
@@ -3125,17 +3260,43 @@ internal sealed partial class SelfTestRunner
     static Vector3 FaceSpot(Transform head, bool read) => HeldGestures.FaceSpot(head, read);
 
     /// <summary>Tracking-space hand goal that puts the held item where HeldGestures measures it: a read by the book's
-    /// middle (<see cref="HeldGestures.ItemMiddle"/>, a hand-to-middle lead of about 0.4 m on the Book of Bones), so
-    /// the hand goes to the spot minus that lead, re-read each frame; a commune item by its nearest point, so the
-    /// hand goes to the spot itself.</summary>
+    /// middle (<see cref="HeldGestures.ItemMiddle"/>, a hand-to-middle lead of about 0.4 m on the Book of Bones),
+    /// aimed at <see cref="RaisedRead.Aim"/> (inside the read radius, above and beyond the spot), so the hand lands one
+    /// lead short of it, re-read each frame: out to its side under the chin, within <see cref="HeadUseReach.Enter"/>
+    /// (#229). A commune item by its nearest point, so the hand goes to the spot itself.</summary>
     static Vector3 FaceGoal(Item item, bool left, bool read)
     {
         var rig = VRRig.Instance;
-        var spot = FaceSpot(rig.Head, read);
         var hand = rig.Hand(left);
         if (read && item != null && hand != null)
-            spot -= HeldGestures.ItemMiddle(item, hand, left) - hand.position;
-        return rig.Origin.InverseTransformPoint(spot);
+        {
+            // Placed as HeldGestures.FaceSpot places the read spot, so the aim is measured as the gesture measures it.
+            var head = rig.Head.position;
+            var aim = RealScale.World(RaisedRead.Aim(head.N(), rig.Head.forward.N()).U(), head);
+            return rig.Origin.InverseTransformPoint(
+                aim - (HeldGestures.ItemMiddle(item, hand, left) - hand.position)
+            );
+        }
+        return rig.Origin.InverseTransformPoint(FaceSpot(rig.Head, read));
+    }
+
+    /// <summary>The scripted hand's turn that lays the drawn book's middle along <see cref="RaisedRead.Lead"/>: tilted
+    /// up and across the body, away from the holding hand's side (#229). The hand has been still since it closed on
+    /// the book, so the drawn lead belongs to the present turn.</summary>
+    Quaternion ReadTurn(Item item, bool left)
+    {
+        var rig = VRRig.Instance;
+        var hand = rig.Hand(left);
+        if (item == null || hand == null)
+            return Script(left).Rotation;
+        var lead = rig.Origin.InverseTransformVector(
+            HeldGestures.ItemMiddle(item, hand, left) - hand.position
+        );
+        HeadFrame(out _, out var forward, out var right);
+        var want = RaisedRead.Lead(forward.N(), (left ? -right : right).N()).U();
+        return lead.sqrMagnitude > 1e-6f
+            ? Quaternion.FromToRotation(lead, want) * Script(left).Rotation
+            : Script(left).Rotation;
     }
 
     /// <summary>Highest cast progress <see cref="FaceCastUntil"/> saw.</summary>
@@ -3161,6 +3322,19 @@ internal sealed partial class SelfTestRunner
     /// <inheritdoc cref="faceClosest"/>
     bool facePutAwaySeen;
 
+    /// <summary>Holding hand to eyes during <see cref="FaceCastUntil"/>, tracking metres (<see cref="HeadUseReach"/>,
+    /// #229): the closest, and the farthest while <see cref="HeldGestures.AtFace"/> was on (0 if never).</summary>
+    float faceHandClosest;
+
+    /// <inheritdoc cref="faceHandClosest"/>
+    float faceHandOn;
+
+    /// <summary>The hand-to-eyes part of the vr.164 and vr.165 notes.</summary>
+    string FaceHandNote =>
+        F(
+            $"hand {faceHandOn:0.000} m from the eyes while on, closest {faceHandClosest:0.000} (reach {HeadUseReach.Enter:0.00}/{HeadUseReach.Exit:0.00})"
+        );
+
     /// <summary>Carries the held item to its face spot and holds it there until the cast (<c>Item.castProgress</c>,
     /// Item.cs:344) passes <paramref name="stopAt"/>, then pulls the hand away in that same frame, long before the
     /// cast could finish (a finished Cursed Skull kills, Action_Die.cs:7; a finished Book of Bones makes a skeleton,
@@ -3171,6 +3345,8 @@ internal sealed partial class SelfTestRunner
         faceProgress = 0f;
         faceSeen = false;
         faceDanger = false;
+        faceHandClosest = float.PositiveInfinity;
+        faceHandOn = 0f;
         float dangerMark = CueMark();
         faceClosest = float.PositiveInfinity;
         faceContactSeen = false;
@@ -3181,10 +3357,11 @@ internal sealed partial class SelfTestRunner
         // re-aims the hand from the head each frame. At rig x0.91 that put the hand almost under the eyes, where the
         // aim is near-degenerate, so the goal chased itself and the 0.05 m dwell never held. As the drink does: the
         // head looks ahead and the hand keeps the turn it starts with.
+        // #229: that turn lays the lead along RaisedRead.Lead, so the hand sits out to its side within reach.
         if (read)
         {
             EndGlance();
-            HoldTurn(left, Script(left).Rotation);
+            HoldTurn(left, ReadTurn(item, left));
         }
         while (
             Now < end && item != null && c.data.currentItem == item && item.castProgress < stopAt
@@ -3197,6 +3374,10 @@ internal sealed partial class SelfTestRunner
             faceContactSeen |= HeldGestures.FaceContact;
             faceDwellPeak = Mathf.Max(faceDwellPeak, HeldGestures.FaceDwellFraction);
             facePutAwaySeen |= HeldGestures.FacePutAway;
+            float handEyes = HeldGestures.HandToEyes(left);
+            faceHandClosest = Mathf.Min(faceHandClosest, handEyes);
+            if (HeldGestures.AtFace)
+                faceHandOn = Mathf.Max(faceHandOn, handEyes);
             yield return null;
         }
         // The pull-away lowers the book as before, aimed from the head.
@@ -3445,6 +3626,7 @@ internal sealed partial class SelfTestRunner
         float progress = 0f;
         bool drunk = false;
         float consumedBefore = c.data.lastConsumedItem;
+        float drinkHand = float.PositiveInfinity;
         // The opening at the lips as a player drinks: the bottle tipped so its opening points back and up at the
         // mouth, the hand ahead of and under it, head level. Re-aimed from the head every frame, the opening swung
         // about the mouth and never rested there (issue #16: cast False).
@@ -3467,6 +3649,7 @@ internal sealed partial class SelfTestRunner
                 break;
             ApproachHand(left, MouthGoal(left, HeldItemPoints.Opening(item, rig.Hand(left), left)));
             progress = Mathf.Max(progress, item.castProgress);
+            drinkHand = Mathf.Min(drinkHand, HeldGestures.HandToEyes(left));
             yield return null;
         }
         FreeTurn(left);
@@ -3475,7 +3658,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         float after = afflictions.GetCurrentStatus(status);
         var note =
-            $"{prefab.name}: {triggerNote}; {baseNote}; by the opening drunk {drunk}, cast progress {progress:0.00} of {useTime:0.0} s, {status} {before:0.00} -> {after:0.00} (item changes it by {change:+0.00;-0.00})";
+            $"{prefab.name}: {triggerNote}; {baseNote}; by the opening drunk {drunk}, cast progress {progress:0.00} of {useTime:0.0} s, {status} {before:0.00} -> {after:0.00} (item changes it by {change:+0.00;-0.00}), hand {drinkHand:0.000} m from the eyes (a drink has no hand rule)";
         if (!drunk)
             Fail(
                 (
@@ -3698,7 +3881,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         bool kept = item != null && c.data.currentItem == item;
         var note =
-            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, {faceCastAfter:0.00} at most after the pull-away, pulled to {facePulledTo:0.000} m from the face spot (contact ends past {HeldGestures.FaceReach:0.000}): alive {!c.data.dead}, still held {kept}";
+            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, {faceCastAfter:0.00} at most after the pull-away, pulled to {facePulledTo:0.000} m from the face spot (contact ends past {HeldGestures.FaceReach:0.000}), {FaceHandNote}: alive {!c.data.dead}, still held {kept}";
         // A missed cancel feel failed the step already: its note carries the cast too (#198).
         if (!stepOk)
             Note(note);
@@ -3753,7 +3936,7 @@ internal sealed partial class SelfTestRunner
         // Run 18: the read went on after the hand came back to the rest, 1.3 s short of a skeleton.
         bool reading = item != null && item.isUsingPrimary;
         var note =
-            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, hold closest {faceClosest:0.000} m, contact {faceContactSeen}, dwell peak {faceDwellPeak:0.00}, put away {facePutAwaySeen}, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}): still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
+            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, hold closest {faceClosest:0.000} m, contact {faceContactSeen}, dwell peak {faceDwellPeak:0.00}, put away {facePutAwaySeen}, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}), {FaceHandNote}: still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
         if (reading)
             Fail("the read went on after the book was lowered: " + note);
         else if (faceProgress < 0.3f)

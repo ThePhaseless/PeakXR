@@ -1089,14 +1089,20 @@ public partial class AvatarPoseDriver
         var inv = Quaternion.Inverse(rot);
         var handLocal = inv * (b2 - pos);
         var main = inv * (b1 - pos);
-        bool hasGrip = hold.GripLeft != null;
-        var gripL = hasGrip
-            ? grip1
-                + (hold.HoldLocal(hold.GripLeft.localPosition, left, primaryGrip: false) - grip1)
-                    * HeldItemScale.Factor(item)
-            : Vector3.zero;
+        // The second grip is a segment on a stick or pole (ItemHoldInfo.SecondLine), a point elsewhere; both ends map
+        // through the hold and the drawn shrink, which are linear, so it stays a segment.
+        bool hasGrip = hold.SecondLine(out var lineA, out var lineB);
+        float f = HeldItemScale.Factor(item);
+        lineA = grip1 + (hold.HoldLocal(lineA, left, primaryGrip: false) - grip1) * f;
+        lineB = grip1 + (hold.HoldLocal(lineB, left, primaryGrip: false) - grip1) * f;
         twoGrip2 = TwoHandPose
-            .SecondGrip(handLocal.N(), hasGrip, gripL.N(), TwoHandPose.SecondGripReach)
+            .SecondGripOnLine(
+                handLocal.N(),
+                hasGrip,
+                lineA.N(),
+                lineB.N(),
+                TwoHandPose.SecondGripReach
+            )
             .U();
         var a = twoGrip2 - main;
         if (a.magnitude < TwoHandPose.MinSpacing)
@@ -1205,23 +1211,13 @@ public partial class AvatarPoseDriver
         pos = default;
         rot = Quaternion.identity;
         var item = Owner.data.currentItem;
-        var grip = hold.GripRight != null ? hold.GripRight : hold.GripLeft;
         if (item == null)
             return false;
 
-        Vector3 gripPos;
-        Quaternion gripRot;
-        if (grip != null)
-        {
-            // Same convention as CharacterItems.GetItemPosRight/GetItemRotRight (CharacterItems.cs:879-894).
-            gripPos = grip.localPosition;
-            gripRot = Quaternion.Inverse(item.transform.rotation) * grip.rotation;
-        }
-        else
-        {
-            gripPos = Vector3.zero;
-            gripRot = Quaternion.identity;
-        }
+        // Same convention as CharacterItems.GetItemPosRight/GetItemRotRight (CharacterItems.cs:879-894), on the
+        // effective grip: the game's Hand_R plus its close-in shift on the few items whose grip is off (Core GripFit).
+        var gripPos = hold.GripLocal;
+        var gripRot = hold.GripRotLocal;
 
         rightRig.ControllerToBone(out var tPos, out var tRot);
         GripMath.ItemInHand(gripPos.N(), gripRot.N(), tPos.N(), tRot.N(), out var xp, out var xr);
@@ -1229,7 +1225,7 @@ public partial class AvatarPoseDriver
         rot = xr.U();
         if (rig.IsLeft)
         {
-            // The mirror image of the right hold about the item's own left-hold plane, its palm kept on the item
+            // The mirror image of the right hold about the item's own left-hold plane, its fist kept on the item
             // (ItemHoldInfo.LeftCorrection): a rigid item mirrored at x = 0 left the hand up to 14 cm off a lopsided
             // model (Shell Big, the checkpoint flag).
             GripMath.MirrorX(ref xp, ref xr);
@@ -1245,6 +1241,8 @@ public partial class AvatarPoseDriver
             // (HeldItemScale shrinks only the local player's own item), so peers' holds differ by a few degrees at most.
             // It turns about the controller origin, the fist: an 85 degree turn about Hand_R, the wrist bone's place
             // 0.07 m from the fist, carried the Compass 0.09 m off the fist (#199). The shrink stays about Hand_R.
+            var pos0 = pos;
+            var rot0 = rot;
             var fist = Quaternion.Inverse(rot) * -pos;
             ItemFront.Turn(
                 pos.N(),
@@ -1261,6 +1259,8 @@ public partial class AvatarPoseDriver
             );
             pos = tp.U();
             rot = tr.U();
+            // Only as much of the turn as keeps the item out of the drawn forearm (Core HoldGuard, #221).
+            hold.LimitFrontTurn(rig, HeldItemScale.Factor(item), pos0, rot0, ref pos, ref rot);
         }
         lastAimTilt = 0f;
         if (hold.Barrel && AvatarConfig.Instance.AimHoldAlignment)
@@ -1271,10 +1271,13 @@ public partial class AvatarPoseDriver
             // the item held the other way round when that is less (the blowgun's barrel leaves the bottom of the fist).
             var p = pos.N();
             var r = rot.N();
-            var turn = GripMath.AlongAim(AimInGrip(rig.IsLeft).N(), ref p, ref r);
+            var aim = AimInGrip(rig.IsLeft);
+            var turn = GripMath.AlongAim(aim.N(), ref p, ref r);
             pos = p.U();
             rot = r.U();
             lastAimTilt = GripMath.FistTilt(turn);
+            // Then forward along the aim, the fist kept on the item, as far as clears the drawn forearm (#221).
+            hold.SlideBarrel(rig, HeldItemScale.Factor(item), aim, ref pos, ref rot);
         }
         return true;
     }
@@ -1298,6 +1301,12 @@ public partial class AvatarPoseDriver
             ? (left ? pose.LeftAimInGrip : pose.RightAimInGrip) * Vector3.forward
             : PeerAimInGrip;
     }
+
+    /// <summary>Self-test (vr.504): the <paramref name="left"/> hand's forearm guard results on the held item: the
+    /// share of the front turn kept, the barrel slide and the guard's model forearm depth. False when no guard has
+    /// measured it.</summary>
+    internal bool HeldGuard(bool left, out float share, out float slide, out float modelDepth) =>
+        hold.Guard(left, out share, out slide, out modelDepth);
 
     /// <summary>Self-test: the held barrel item's one-hand rotation in the <paramref name="left"/> controller's frame
     /// (its barrel or blade along +Z) and how far that hold turns its grip out of the fist, degrees (0 with

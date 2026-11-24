@@ -99,6 +99,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         SelfTestEndGamePatch.Hold = false;
         SelfTestCampfirePatch.Hold = false;
         SelfTestInputPatch.HoldPrimary = false;
+        SelfTestInputPatch.BlockUse = false;
         SelfTestInputPatch.DropOnce = false;
         Interact.Binoculars.BinocularsConfig.ForceHold = false;
         RestoreScriptedInput();
@@ -175,10 +176,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (VRRun)
             yield return Run("vr.00-session", 60f, Session());
         yield return VRStep("vr.01-rig", 20f, RigCheck());
-        // Past their own wait for the title's buttons (TitleButtonsSeconds).
-        yield return VRStep("vr.02-title-stage", 40f, TitleStageCheck());
-        yield return VRStep("vr.02c-title-drawn", 45f, TitleDrawnCheck());
-        yield return VRStep("vr.137-beam-on-panel", 15f, BeamOnPanelCheck());
+        // Past their own wait for the title's buttons (TitleButtonsSeconds), twice when they answer the popup first.
+        yield return VRStep("vr.02-title-stage", 60f, TitleStageCheck());
+        yield return VRStep("vr.02c-title-drawn", 65f, TitleDrawnCheck());
+        yield return VRStep("vr.134-title-credits", 45f, TitleCreditsCheck());
+        yield return VRStep("vr.137-beam-on-panel", 45f, BeamOnPanelCheck());
         if (!hold)
             yield return TutorialSteps();
         yield return Run("01-airport", 180f, Airport());
@@ -193,6 +195,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         EndRoomProps();
         yield return Run("01c-item-room-layout", 120f, RoomLayoutCheck());
         yield return EndRoomLayout();
+        // Early, so a filtered run ends in the airport; the real controllers stand in for the scripted hands here.
+        // Not in hold mode: a person holding the controllers would fail its rest check.
+        if (!hold)
+            yield return VRStep("vr.505-controller-sampling", 600f, ControllerSamplingCheck());
 
         if (!hold)
         {
@@ -240,6 +246,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 yield return VRStep("vr.483-eye-state", 10f, EyeStateStep());
             }
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
+            yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());
             yield return VRStep("vr.279-perf-line", 65f, PerfProbeCheck());
             yield return Run("04b-bug-report", 30f, BugReportCheck());
             yield return VRStep("vr.08-arm-reach", 15f, ArmReachCheck());
@@ -646,6 +653,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 UseItem(item)
             );
             SelfTestInputPatch.HoldPrimary = false;
+            SelfTestInputPatch.BlockUse = false;
             // SpoolUse scripts the hands; a failed or timed-out step leaves them scripted.
             if (VRRun)
             {
@@ -757,6 +765,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 }
                 yield return Run("mob." + entry.Name, 30f, Isolated(body));
                 SelfTestInputPatch.HoldPrimary = false;
+                SelfTestInputPatch.BlockUse = false;
             }
             else
                 yield return Run("mob." + entry.Name, 20f, Isolated(Mob(entry)));
@@ -1131,6 +1140,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         float pulseFrom = Time.unscaledTime;
         int pulseMark = Interact.PulseTrace.Mark;
         yield return Guard(body, Now + timeout, OnStepFailure);
+        // vr.504 blocks every use while it runs; a sweep that failed or ran out of time must not leave it on.
+        SelfTestInputPatch.BlockUse = false;
         // Before the verdict, so a step that timed out or threw still gets its whole-step verdicts and stops the
         // sampler; a skipped step writes none.
         if (stance)
@@ -1548,6 +1559,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Interact.PulseTrace.On = false;
         RestoreScriptedInput();
         SelfTestInputPatch.HoldPrimary = false;
+        SelfTestInputPatch.BlockUse = false;
         // Hold mode keeps the offline sandbox for live-input tests; SandboxActions drops it once online.
         if (!SelfTestFeature.Hold)
             SandboxActions.Forced = false;

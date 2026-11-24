@@ -172,6 +172,281 @@ public class LeftHoldTests
     }
 
     [Fact]
+    public void Choose_KeepsThePlainMirror_WhileItsForearmIsWithinTheGuardsLimit()
+    {
+        // The Torch: right forearm -0.043 deep, guard limit 0.01, left plain mirror -0.018.
+        var plane = LeftHold.Choose(
+            0.05f,
+            0.055f,
+            0.4f,
+            0.1f,
+            0f,
+            false,
+            false,
+            false,
+            false,
+            0.01f,
+            -0.018f,
+            0f,
+            0f,
+            out bool planesOut
+        );
+        Assert.Equal(LeftPlane.Origin, plane);
+        Assert.False(planesOut);
+    }
+
+    [Fact]
+    public void Choose_LeavesThePlainMirror_WhenItsForearmIsPastTheGuardsLimit()
+    {
+        // A Berrynana: the fist stays on, but the left forearm sits 0.033 into the body against a 0.01 limit.
+        var plane = LeftHold.Choose(
+            0.05f,
+            0.055f,
+            0.4f,
+            0.1f,
+            0.2f,
+            false,
+            false,
+            false,
+            false,
+            0.01f,
+            0.033f,
+            0f,
+            0f,
+            out bool planesOut
+        );
+        Assert.Equal(LeftPlane.CentreX, plane);
+        Assert.False(planesOut);
+        // The symmetry pick skips a deep plane too: CentreZ is most even but deep, so CentreX.
+        Assert.Equal(
+            LeftPlane.CentreX,
+            LeftHold.Choose(
+                0.05f,
+                0.25f,
+                0.3f,
+                0.2f,
+                0.01f,
+                false,
+                false,
+                false,
+                false,
+                0.01f,
+                0f,
+                0f,
+                0.02f,
+                out planesOut
+            )
+        );
+        Assert.False(planesOut);
+    }
+
+    [Fact]
+    public void Choose_KeepsTheLeastDeepAllowedPlane_AndFlagsIt_WhenEveryPlaneIsPastTheLimit()
+    {
+        Assert.Equal(
+            LeftPlane.Origin,
+            LeftHold.Choose(
+                0.05f,
+                0.055f,
+                0.4f,
+                0.1f,
+                0f,
+                false,
+                false,
+                false,
+                false,
+                0.01f,
+                0.03f,
+                0.04f,
+                0.05f,
+                out bool planesOut
+            )
+        );
+        Assert.True(planesOut);
+        // The symmetry pick (CentreZ here) no longer stands: the least deep plane does (a Berrynana kept CentreZ at
+        // 0.035 m deep with Origin 0.011 against a 0.010 limit, vr.504).
+        Assert.Equal(
+            LeftPlane.Origin,
+            LeftHold.Choose(
+                0.05f,
+                0.25f,
+                0.3f,
+                0.2f,
+                0.01f,
+                false,
+                false,
+                false,
+                false,
+                0.01f,
+                0.03f,
+                0.04f,
+                0.05f,
+                out planesOut
+            )
+        );
+        Assert.True(planesOut);
+        Assert.Equal(
+            LeftPlane.CentreX,
+            LeftHold.Choose(
+                0.05f,
+                0.055f,
+                0.4f,
+                0.1f,
+                0f,
+                false,
+                false,
+                false,
+                false,
+                0.01f,
+                0.05f,
+                0.02f,
+                0.03f,
+                out planesOut
+            )
+        );
+        Assert.True(planesOut);
+        // A plane the old rules already ruled out does not count: the launcher's z plane is shallow but barred.
+        Assert.Equal(
+            LeftPlane.CentreX,
+            LeftHold.Choose(
+                0.05f,
+                0.25f,
+                0.3f,
+                0.2f,
+                0.01f,
+                true,
+                false,
+                false,
+                false,
+                0.01f,
+                0.05f,
+                0.04f,
+                0f,
+                out planesOut
+            )
+        );
+        Assert.True(planesOut);
+        // No plane allowed at all: the plain-mirror fallback stands, flagged only while it is deep itself.
+        Assert.Equal(
+            LeftPlane.Origin,
+            LeftHold.Choose(
+                0.05f,
+                0.25f,
+                0.3f,
+                0.2f,
+                0.1f,
+                false,
+                true,
+                true,
+                true,
+                0.01f,
+                0.03f,
+                0f,
+                0f,
+                out planesOut
+            )
+        );
+        Assert.True(planesOut);
+        Assert.Equal(
+            LeftPlane.Origin,
+            LeftHold.Choose(
+                0.05f,
+                0.25f,
+                0.3f,
+                0.2f,
+                0.1f,
+                false,
+                true,
+                true,
+                true,
+                0.01f,
+                0f,
+                0.03f,
+                0.03f,
+                out planesOut
+            )
+        );
+        Assert.False(planesOut);
+    }
+
+    [Theory]
+    [InlineData(0.05f, 0.055f, 0.4f, 0.1f, 0f, false, false, false, false)]
+    [InlineData(0.05f, 0.25f, 0.3f, 0.2f, 0.01f, false, false, false, false)]
+    [InlineData(0.05f, 0.25f, 0.3f, 0.02f, 0.03f, false, false, false, false)]
+    [InlineData(0.05f, 0.25f, 0.025f, 0.02f, 0.01f, false, false, false, false)]
+    [InlineData(0.12f, 0f, 0.3f, 0.01f, 0.2f, false, false, false, false)]
+    [InlineData(0.12f, 0.08f, 0.3f, 0.01f, 0.2f, false, false, false, false)]
+    [InlineData(0.05f, 0.25f, 0.3f, 0.2f, 0.01f, true, false, false, false)]
+    [InlineData(0.05f, 0.25f, 0.3f, 0.2f, 0.1f, false, true, true, true)]
+    [InlineData(0.05f, 0.05f, 0.3f, 0.2f, 0.01f, false, true, true, false)]
+    [InlineData(0.05f, 0.05f, 0.01f, 0.2f, 0.3f, false, true, false, false)]
+    public void Choose_WithNaNDepths_MatchesTheGapRules(
+        float rightGap,
+        float plainGap,
+        float asymOrigin,
+        float asymX,
+        float asymZ,
+        bool keepForward,
+        bool originTurns,
+        bool xTurns,
+        bool zTurns
+    )
+    {
+        var old = LeftHold.Choose(
+            rightGap,
+            plainGap,
+            asymOrigin,
+            asymX,
+            asymZ,
+            keepForward,
+            originTurns,
+            xTurns,
+            zTurns
+        );
+        // A NaN limit, or NaN plane depths under a real one, rules no plane out.
+        Assert.Equal(
+            old,
+            LeftHold.Choose(
+                rightGap,
+                plainGap,
+                asymOrigin,
+                asymX,
+                asymZ,
+                keepForward,
+                originTurns,
+                xTurns,
+                zTurns,
+                float.NaN,
+                1f,
+                1f,
+                1f,
+                out bool outA
+            )
+        );
+        Assert.Equal(
+            old,
+            LeftHold.Choose(
+                rightGap,
+                plainGap,
+                asymOrigin,
+                asymX,
+                asymZ,
+                keepForward,
+                originTurns,
+                xTurns,
+                zTurns,
+                0.01f,
+                float.NaN,
+                float.NaN,
+                float.NaN,
+                out bool outB
+            )
+        );
+        Assert.False(outA);
+        Assert.False(outB);
+    }
+
+    [Fact]
     public void TurnsEnd_WhenTheReflectedFarEndCrossesTheGrip()
     {
         // The flag: pole along x, grip near one end, far end at the other.

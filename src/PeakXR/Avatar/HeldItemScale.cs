@@ -45,6 +45,10 @@ internal static class HeldItemScale
         return Bind(item) && eligible ? AvatarConfig.Instance.HeldItemScale : 1f;
     }
 
+    /// <summary>True while <paramref name="item"/>'s parts are drawn smaller (between the headset render's begin and
+    /// end): its colliders are scaled then, so nothing should measure it.</summary>
+    internal static bool Scaled(Item item) => applied && ReferenceEquals(item, bound);
+
     /// <summary>Where a world point on <paramref name="item"/> is drawn: pulled toward its grip by
     /// <see cref="Factor"/>.</summary>
     public static Vector3 ToVisual(Item item, Vector3 world)

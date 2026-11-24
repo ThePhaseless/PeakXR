@@ -91,6 +91,8 @@ public static class ControllerProfiles
             return Vive;
         if (Has(deviceName, "Reverb"))
             return Reverb;
+        // Steam Frame (OpenXR "Steam Frame Controller OpenXR", OpenVR "frame_controller") lands here: no
+        // webxr-input-profiles model yet (immersive-web/webxr-input-profiles#283).
         return Generic;
     }
 

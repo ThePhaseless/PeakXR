@@ -50,6 +50,11 @@ internal sealed partial class SelfTestRunner
         );
         yield return ItemStep("vr.502-arm-transitions", "Compass", 120f, ArmTransitionsStep);
         yield return HandStep("vr.503-wrist-skin", 90f, WristSkinStep());
+        yield return HandStep(
+            "vr.504-hold-sweep",
+            60f + SweepPerItem * SandboxActions.Items.Count,
+            HoldSweepStep()
+        );
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
         yield return HandStep("vr.286-quick-release", 25f, QuickReleaseStep());
@@ -59,7 +64,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.440-fist-food-quiet", 20f, FistFoodQuietStep());
         yield return Restoring("vr.445-regrip-fist-tick", 20f, RegripFistTickStep());
         yield return HandStep("vr.451-slot-yields-to-item", 25f, SlotYieldsToItemStep());
-        yield return HandStep("vr.12-eat", 30f, EatStep());
+        yield return HandStep("vr.12-eat", 30f + EatReachBudget, EatStep());
         yield return HandStep("vr.13-throw", 25f, ThrowCheck());
         yield return HandStep("vr.249-button-throw-aim", 25f, ButtonThrowAimStep());
         yield return HandStep("vr.463-throw-pack", 25f, ThrowPackStep());
@@ -387,6 +392,236 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         yield return EatHeld();
+        yield return EatReach();
+    }
+
+    /// <summary>Foods vr.12's natural approach tries: the Apple and the big ones whose box reached the mouth from the
+    /// chest-high hold (#229's sweep, gap 0.000).</summary>
+    static readonly string[] EatReachFoods =
+    {
+        AppleFragment,
+        "ScoutCookies",
+        "Item_Coconut_half",
+        "Item_Honeycomb",
+        "Mandrake",
+        "EggTurkey",
+        "MedicinalRoot",
+        "Clusterberry_UNUSED",
+    };
+
+    /// <summary>Seconds one food may take in <see cref="EatReach"/>, give to release.</summary>
+    const float EatReachItemBudget = 9f;
+
+    /// <summary>Seconds <see cref="EatReach"/> may take: every food at two item scales.</summary>
+    const float EatReachBudget = 2f * 8 * EatReachItemBudget;
+
+    /// <summary>
+    /// vr.12's second half (#229 review): each food brought up the natural way, by the food itself, from the vr.504
+    /// chest-high hold: its drawn middle goes to the mouth, the use kept from the game as in vr.504
+    /// (<see cref="SelfTestInputPatch.BlockUse"/>). At the set <c>Interaction.HeldItemScale</c> and at game size, logs the
+    /// hand's distance from the eyes with the food's near edge at the lips (the natural hold) and with its middle at the
+    /// mouth (the closest hold, where the hand rests), and how far the middle and far end are from the mouth when the hand
+    /// first comes inside <see cref="HeadUseReach.FoodEnter"/>. Fails a food whose eat did not start with its middle at the
+    /// mouth; flags one whose near-edge hold leaves the hand outside the rule.
+    /// </summary>
+    IEnumerator EatReach()
+    {
+        if (!stepOk || !InteractConfig.Instance.EatAtMouth || !VRInput.HeadTracked)
+            yield break;
+        var c = Character.localCharacter;
+        if (HeldItem() != null)
+            yield return Guard(SweepRelease(c), Now + 5f, _ => { });
+        Plugin.Settings.TryGetEntry<float>("Interaction", "HeldItemScale", out var scale);
+        float set = scale != null ? scale.Value : AvatarConfig.DefaultHeldItemScale;
+        var fails = new List<string>();
+        var nearShort = new List<string>();
+        int tried = 0;
+        SelfTestInputPatch.BlockUse = true;
+        // A vr.504 cut off by its time leaves this on: no vr.504 traces from these holds.
+        sweepSampling = false;
+        try
+        {
+            foreach (float s in set < 1f && scale != null ? new[] { set, 1f } : new[] { set })
+            {
+                if (scale != null)
+                    scale.Value = s;
+                foreach (var food in EatReachFoods)
+                {
+                    var prefab = FindItem(SandboxActions.Items, food);
+                    if (prefab == null)
+                    {
+                        Plugin.Log.LogInfo($"[selftest] vr.12 reach {food}: not in the database");
+                        continue;
+                    }
+                    tried++;
+                    yield return Guard(
+                        EatReachItem(prefab, s, fails, nearShort),
+                        Now + EatReachItemBudget,
+                        e =>
+                            fails.Add(
+                                F(
+                                    $"{prefab.name} x{s:0.00}: {(e == null ? "over its time" : e.Message)}"
+                                )
+                            )
+                    );
+                    FreeTurn(true);
+                    FreeTurn(false);
+                    if (HeldItem() != null)
+                        yield return Guard(SweepRelease(c), Now + 5f, _ => { });
+                }
+            }
+        }
+        finally
+        {
+            SelfTestInputPatch.BlockUse = false;
+            if (scale != null)
+                scale.Value = set;
+        }
+        string tally = F(
+            $"reach: {tried - fails.Count} of {tried} food holds ate with the middle at the mouth (hand rule {HeadUseReach.FoodEnter:0.00} m; per food on the 'vr.12 reach' lines)"
+        );
+        // Flagged, not failed: the pass pose is the upper bound, the near-edge hold the open question (#229).
+        if (nearShort.Count > 0)
+            tally += F($"; near edge at the lips refused for {string.Join(", ", nearShort)}");
+        if (fails.Count > 0)
+            Fail(tally + ": " + string.Join("; ", fails));
+        else
+            stepNote = (stepNote != null ? stepNote + "; " : "") + tally;
+    }
+
+    /// <summary>How far from the eyes <see cref="EatReachItem"/> backs the hand off at most, real metres: about a
+    /// straight arm's reach from the eyes.</summary>
+    const float EatReachArm = 0.7f;
+
+    /// <summary>One food of <see cref="EatReach"/> at item scale <paramref name="scale"/>.</summary>
+    IEnumerator EatReachItem(Item prefab, float scale, List<string> fails, List<string> nearShort)
+    {
+        string label = F($"{prefab.name} x{scale:0.00}");
+        if (!SandboxActions.GiveItem(prefab))
+        {
+            fails.Add($"{label}: not given ({SandboxActions.LastMessage})");
+            yield break;
+        }
+        yield return WaitFor(() => Holding(prefab), 5f);
+        // LocalHold.ItemInLeftHand is current one Update after the give (GiveAndHold).
+        yield return null;
+        var item = HeldItem();
+        var rig = VRRig.Instance;
+        if (item == null || !Holding(prefab) || rig == null || rig.Head == null)
+        {
+            fails.Add($"{label}: not in hand");
+            yield break;
+        }
+        spawned.Add(item.gameObject);
+        bool left = LocalHold.ItemInLeftHand;
+        yield return GripTo(left, 1f, 0.1f);
+        // vr.504's chest-high hold: fingers ahead, thumb up.
+        HeadFrame(out var head, out var forward, out var right);
+        HoldTurn(left, HandLook(forward, Vector3.up));
+        yield return MoveTrack(
+            left,
+            head + forward * 0.35f + Vector3.down * 0.35f + right * (left ? -0.18f : 0.18f),
+            0.4f
+        );
+        yield return Wait(0.3f);
+        // The big foods' boxes are at the lips already from the chest (14 of 16 holds latched the start pose's
+        // 0.527 m): back the hand off along the line from the mouth until the near edge leaves them, at most to
+        // arm's length, so the approach crosses the natural hold.
+        float backEnd = Now + 1.5f;
+        bool nearClear = false;
+        while (Now < backEnd && HeldItem() == item)
+        {
+            var hand = rig.Hand(left);
+            var mouth = Interact.Physical.HeldGestures.OwnMouth(rig.Head);
+            nearClear = !NearEdgeAtMouth(
+                item,
+                hand,
+                left,
+                Interact.Physical.HeldGestures.ItemMiddle(item, hand, left),
+                mouth
+            );
+            if (nearClear || Interact.Physical.HeldGestures.HandToEyes(left) >= EatReachArm)
+                break;
+            ApproachHand(
+                left,
+                rig.Origin.InverseTransformPoint(
+                    hand.position + (hand.position - mouth).normalized * 0.3f
+                )
+            );
+            yield return null;
+        }
+        float startAt = Interact.Physical.HeldGestures.HandToEyes(left);
+        float nearAt = -1f;
+        float enterMid = -1f;
+        float enterFar = -1f;
+        bool ate = false;
+        float end = Now + 4f;
+        while (Now < end && HeldItem() == item)
+        {
+            var hand = rig.Hand(left);
+            var middle = Interact.Physical.HeldGestures.ItemMiddle(item, hand, left);
+            // Read before this frame's step, so hand, middle and mouth are of the same pose.
+            float d = Interact.Physical.HeldGestures.HandToEyes(left);
+            var mouth = Interact.Physical.HeldGestures.OwnMouth(rig.Head);
+            ApproachHand(left, MouthGoal(left, middle));
+            // Only a crossing counts: a box at the lips from the start says nothing of where it got there.
+            if (nearClear && nearAt < 0f && NearEdgeAtMouth(item, hand, left, middle, mouth))
+                nearAt = d;
+            if (enterMid < 0f && d <= HeadUseReach.FoodEnter)
+            {
+                enterMid = Rig.RealScale.Real(Vector3.Distance(middle, mouth));
+                enterFar = Interact.Physical.HeldGestures.OwnMouthGap(hand, left, mouth);
+            }
+            if (PhysicalInteraction.PrimaryAtMouth)
+            {
+                ate = true;
+                break;
+            }
+            yield return null;
+        }
+        float rest = Interact.Physical.HeldGestures.HandToEyes(left);
+        // Never clear of the lips: the natural hold is farther out than the start, itself past the hand rule.
+        bool nearRefused = nearClear
+            ? nearAt > HeadUseReach.FoodEnter
+            : startAt > HeadUseReach.FoodEnter;
+        string near = nearClear
+            ? F($"with the hand at {nearAt:0.000} m")
+            : F(
+                $"already with the hand at {startAt:0.000} m, as far as the arm backed off (the drawn box is that big)"
+            );
+        string line = F(
+            $"{label}: eat {(ate ? "started" : "did not start")}, hand from the eyes {rest:0.000} m with the middle at the mouth; near edge at the lips {near}{(nearRefused ? " (refused there)" : "")}; with the hand at {HeadUseReach.FoodEnter:0.00} m the middle is {enterMid:0.000} m and the far end {enterFar:0.000} m from the mouth (-1: never)"
+        );
+        Plugin.Log.LogInfo("[selftest] vr.12 reach " + line);
+        if (!ate)
+            fails.Add(line);
+        else if (nearRefused)
+            nearShort.Add(label);
+    }
+
+    /// <summary>
+    /// The natural hold of <see cref="EatReachItem"/>: the food's drawn box reaches the mouth along the line from its
+    /// middle, so its near edge is at the lips with the rest of it between hand and mouth (#229 review).
+    /// </summary>
+    static bool NearEdgeAtMouth(Item item, Transform hand, bool left, Vector3 middle, Vector3 mouth)
+    {
+        var info = HeldItemPoints.Info(item);
+        if (info == null)
+            return false;
+        var mid = (info.BoundsMin + info.BoundsMax) * 0.5f;
+        var half = (info.BoundsMax - info.BoundsMin) * 0.5f;
+        var toMouth = mouth - middle;
+        var dir = toMouth.normalized;
+        // The box's reach towards the mouth: each half axis as the hand carries it, projected on the line.
+        float reach = 0f;
+        for (int i = 0; i < 3; i++)
+        {
+            var axis = Vector3.zero;
+            axis[i] = half[i];
+            if (HeldItemPoints.World(item, hand, left, mid + axis, out var p))
+                reach += Mathf.Abs(Vector3.Dot(p - middle, dir));
+        }
+        return toMouth.magnitude <= reach;
     }
 
     /// <summary>The body of vr.12 for the item already in hand (also the mp test's <c>eat</c>).</summary>
@@ -420,6 +655,7 @@ internal sealed partial class SelfTestRunner
         float end = Now + GameTiming.Budget(useTime, 3f);
         float best = float.MaxValue;
         float bestItem = float.MaxValue;
+        float handEyes = float.MaxValue;
         float progress = 0f;
         bool shot = false;
         var goal = MouthGesture
@@ -442,6 +678,7 @@ internal sealed partial class SelfTestRunner
                 .U();
             best = Mathf.Min(best, Vector3.Distance(mouth, rig.Hand(left).position));
             bestItem = Mathf.Min(bestItem, Vector3.Distance(mouth, item.Center()));
+            handEyes = Mathf.Min(handEyes, Interact.Physical.HeldGestures.HandToEyes(left));
             var at = Script(left).Position;
             SetHand(left, HandScript.Approach(at.N(), goal.N(), 1.5f, Time.unscaledDeltaTime).U());
             progress = Mathf.Max(progress, item.castProgress);
@@ -462,7 +699,7 @@ internal sealed partial class SelfTestRunner
         // Room the status has in the change's direction (statuses stay within 0..1).
         float room = change < 0f ? before : 1f - before;
         var note =
-            $"grip closest {best:0.00} m to the mouth (item {bestItem:0.00} m), use progress {progress:0.00} of {useTime:0.0} s, "
+            $"grip closest {best:0.00} m to the mouth (item {bestItem:0.00} m), hand {handEyes:0.00} m from the eyes, use progress {progress:0.00} of {useTime:0.0} s, "
             + $"{status} {before:0.00} -> {after:0.00} (item changes it by {change:+0.00;-0.00})"
             + (usesBefore > 0 ? $", uses {usesBefore} -> {UsesLeft(item)}" : "");
         if (!Bitten(c, item, consumedBefore, usesBefore))

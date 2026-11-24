@@ -1,0 +1,829 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Interact;
+using PeakXR.Interact.Physical;
+using PeakXR.Rig;
+using PeakXR.VR;
+using Photon.Pun;
+using UnityEngine;
+using Vector3 = UnityEngine.Vector3;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// <c>vr.504-hold-sweep</c>: every holdable item of the game's <c>ItemDatabase</c>, held in the right hand and then the
+/// left at one neutral controller pose, judged on how it sits in the drawn hand (Core <see cref="HoldSweep"/>):
+/// levitation, the forearm inside it, a stick across the fist, the item off its controller and the second grip. The
+/// game's own hold is the baseline, so an item the game itself holds off its hand is listed as such, not failed.
+/// docs/research/hold-points.md predicts what it finds.
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>The weld moves to a new hand once the equip's attach settles (AvatarPoseDriver.AttachSettle).</summary>
+    const float SweepSettle = 0.5f;
+
+    /// <summary>Seconds past the settle a hand gets to land on its grip with the item on its pose before it is read
+    /// anyway (vr.244's hands landed within 0.03 s in run 21).</summary>
+    const float SweepLand = 2f;
+
+    /// <summary>Seconds one item may take, give to release, before the sweep records it and moves on.</summary>
+    const float SweepItemBudget = 15f;
+
+    /// <summary>Seconds the step may take per item in the database, shots and releases included.</summary>
+    internal const float SweepPerItem = 9f;
+
+    /// <summary>How many of the worst items the step's verdict names.</summary>
+    const int SweepWorst = 12;
+
+    /// <summary>Of the forearm from the elbow, the share judged for the item inside it: the last fifth is where the
+    /// palm closes and a handle already passes the wrist.</summary>
+    const float SweepForearmShare = 0.8f;
+
+    /// <summary>The forearm's radius where the ragdoll gives no capsule: the scout's drawn forearm (hold-points.md).</summary>
+    const float SweepForearmFallback = 0.1f;
+
+    /// <summary>Hold only these items: the next argument is a comma-separated list of item names as the shots spell
+    /// them (<see cref="SweepFileName"/>: <c>Cursed-Skull,Airplane-Food</c>). For a quick run on a few items.</summary>
+    const string SweepItemsFlag = "-peakxr-sweep-items";
+
+    struct SweepHold
+    {
+        public HoldReading R;
+        public HoldSweepVerdict V;
+        public string Brief;
+    }
+
+    /// <summary>What asked for the held item's use during one hold, read every input frame while
+    /// <see cref="SelfTestInputPatch.BlockUse"/> keeps it from the game.</summary>
+    struct SweepGesture
+    {
+        public bool Mouth;
+        public bool Face;
+        public bool Other;
+        public bool Trigger;
+        public bool MouthZone;
+        public bool FaceZone;
+        public bool BodyZone;
+        public bool FaceBox;
+        public bool BodyBox;
+        public float MouthGap;
+        public float FaceGap;
+        public float EyeHand;
+        public float EyeItem;
+
+        public readonly bool Any => Mouth || Face || Other || Trigger;
+
+        /// <summary>A rest here would start the use: the item in its zone and the hand where the route needs it
+        /// (<see cref="HeadUseReach"/> at the mouth and face, <see cref="HeldGestures.HandAtBody"/> for the press).</summary>
+        public readonly bool InZone => MouthZone || FaceZone || BodyZone;
+
+        /// <summary>The item's drawn box stood in a use zone, wherever the hand was (#229).</summary>
+        public readonly bool BoxZone => MouthGap <= SweepMouthRadius || FaceBox || BodyBox;
+
+        /// <summary>The zones a rest would start from, or with <paramref name="box"/> those the drawn box reached.</summary>
+        public readonly string Zones(bool box) =>
+            F(
+                    $"{((box ? MouthGap <= SweepMouthRadius : MouthZone) ? $"mouth (gap {MouthGap:0.000} m of {SweepMouthRadius:0.00})" : "")}{((box ? FaceBox : FaceZone) ? $" face ({FaceGap:0.000} m from the spot)" : "")}{((box ? BodyBox : BodyZone) ? " body" : "")}, hand {EyeHand:0.000} m from the eyes"
+                )
+                .Trim();
+
+        public readonly string Text =>
+            F(
+                $"{(Mouth ? "mouth " : "")}{(Face ? "face " : "")}{(Other ? "body or bugle " : "")}{(Trigger ? "trigger " : "")}(least mouth gap {MouthGap:0.000} m, face spot {FaceGap:0.000} m; eye to hand {EyeHand:0.000} m, eye to item {EyeItem:0.000} m)"
+            );
+    }
+
+    /// <summary>The eat zone's radius (interact.physical's <c>Mouth</c>, <see cref="MouthGesture.Radius"/>'s default).</summary>
+    const float SweepMouthRadius = 0.12f;
+
+    /// <summary>Most the body may stand off the head before an item is given, metres: past it the rig is recentred,
+    /// as a body pushed off its head (a pack given onto the ground before the hips did it by 0.08 m in run 2) leaves
+    /// the next items 0.04-0.09 m off their controller pose.</summary>
+    const float SweepHeadOffBody = 0.03f;
+
+    /// <summary>How far the body may move during an item before its hold is void, and how far it may stand from
+    /// where the sweep started before it is warped back, metres.</summary>
+    const float SweepHomeRadius = 0.5f;
+
+    /// <summary>
+    /// Takes the held item out of the game while it is still in the hand, never through a drop: a dropped item can act
+    /// (in run 3 a MagicBeanVine stood before the hands and held the next items back, probably from the dropped
+    /// MagicBean) and lies where it pushes the body.
+    /// <see cref="ReleaseHeld"/> when that leaves it in hand.
+    /// </summary>
+    IEnumerator SweepRelease(Character c)
+    {
+        var held = HeldItem();
+        heldReleaseNote = "";
+        if (held != null)
+        {
+            var view = held.GetComponent<PhotonView>();
+            if (view != null && (view.IsMine || PhotonNetwork.IsMasterClient))
+                PhotonNetwork.Destroy(held.gameObject);
+            yield return WaitFor(() => HeldItem() == null, 2f);
+        }
+        if (HeldItem() != null)
+        {
+            yield return ReleaseHeld();
+            yield break;
+        }
+        heldReleased = true;
+        EmptyHotbar(c);
+    }
+
+    static SweepGesture sweepGesture;
+
+    /// <summary>The sweep is reading holds: other steps that keep the use from the game (vr.12's food reach) write no
+    /// vr.504 traces.</summary>
+    static bool sweepSampling;
+    static int sweepGestureKey = -1;
+    static int sweepGestureLogged;
+
+    static void SweepGestureReset()
+    {
+        sweepGesture = new SweepGesture
+        {
+            MouthGap = float.PositiveInfinity,
+            FaceGap = float.PositiveInfinity,
+            EyeHand = float.PositiveInfinity,
+            EyeItem = float.PositiveInfinity,
+        };
+        sweepGestureKey = -1;
+    }
+
+    /// <summary>
+    /// One input frame of the sweep, after every gesture wrote its request and before the block clears it: which route
+    /// asks for the held item's use and from how far, in real metres. One <c>[selftest] vr.504 trace</c> line when
+    /// that changes and every 30th frame, so a use that starts from the resting hold shows its distances (#221).
+    /// </summary>
+    internal static void SweepGestureSample(CharacterInput input)
+    {
+        if (!sweepSampling)
+            return;
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        var item = c != null ? c.data.currentItem : null;
+        if (item == null || rig == null || rig.Head == null)
+            return;
+        bool left = LocalHold.ItemInLeftHand;
+        var hand = rig.Hand(left);
+        if (hand == null)
+            return;
+        var eye = rig.Head.position;
+        float eyeHand = RealScale.Real(Vector3.Distance(hand.position, eye));
+        float eyeItem = RealScale.Real(
+            Vector3.Distance(HeldItemPoints.Nearest(item, hand, left, eye), eye)
+        );
+        float eyeBody = RealScale.Real(Vector3.Distance(item.Center(), eye));
+        float mouthGap = ItemGestures.AtMouth(item)
+            ? HeldGestures.OwnMouthGap(hand, left, HeldGestures.OwnMouth(rig.Head))
+            : float.PositiveInfinity;
+        bool mouth = PhysicalInteraction.PrimaryAtMouth;
+        bool face = HeldGestures.AtFace;
+        bool other = GestureRequests.PrimaryHeld && !face;
+        bool trigger = PhysicalInteraction.PrimaryDown;
+        float handEyes = HeldGestures.HandToEyes(left);
+        bool reach = HeadUseReach.HandReaches(ItemGestures.UseOf(item), handEyes, false);
+        sweepGesture.Mouth |= mouth;
+        sweepGesture.Face |= face;
+        sweepGesture.Other |= other;
+        sweepGesture.Trigger |= trigger;
+        sweepGesture.MouthZone |= mouthGap <= SweepMouthRadius && reach;
+        sweepGesture.FaceZone |= HeldGestures.FaceContact && reach;
+        sweepGesture.BodyZone |= HeldGestures.AtBody && HeldGestures.HandAtBody;
+        sweepGesture.FaceBox |= HeldGestures.FaceContact;
+        sweepGesture.BodyBox |= HeldGestures.AtBody;
+        sweepGesture.MouthGap = Mathf.Min(sweepGesture.MouthGap, mouthGap);
+        sweepGesture.FaceGap = Mathf.Min(sweepGesture.FaceGap, HeldGestures.FaceDistance);
+        sweepGesture.EyeHand = Mathf.Min(sweepGesture.EyeHand, eyeHand);
+        sweepGesture.EyeItem = Mathf.Min(sweepGesture.EyeItem, eyeItem);
+        int key =
+            (mouth ? 1 : 0)
+            | (face ? 2 : 0)
+            | (other ? 4 : 0)
+            | (trigger ? 8 : 0)
+            | (HeldGestures.FaceContact ? 16 : 0)
+            | (HeldGestures.AtBody ? 32 : 0)
+            | (input.usePrimaryIsPressed ? 64 : 0)
+            | (left ? 128 : 0)
+            | (item.GetInstanceID() << 8);
+        if (key == sweepGestureKey && Time.frameCount - sweepGestureLogged < 30)
+            return;
+        sweepGestureKey = key;
+        sweepGestureLogged = Time.frameCount;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.504 trace f{Time.frameCount} {item.name} {(left ? "left" : "right")} {ItemGestures.Use}: eye to hand {eyeHand:0.000} m, to the drawn item {eyeItem:0.000}, to the physics item {eyeBody:0.000}; mouth gap {mouthGap:0.000} (at mouth {mouth}); face spot {HeldGestures.FaceDistance:0.000} of reach {HeldGestures.FaceReach:0.000} (contact {HeldGestures.FaceContact}, dwell {HeldGestures.FaceDwellFraction:0.00}, on {face}); body gap {HeldGestures.BodyGap:0.000} (contact {HeldGestures.AtBody}, other request {other}); hand {handEyes:0.000} m (reaches {reach}); trigger {trigger}; use pressed {input.usePrimaryIsPressed} (blocked), cast {item.castProgress:0.00}; rig x{RealScale.Of:0.000}"
+            )
+        );
+    }
+
+    struct SweepRow
+    {
+        public string Item;
+        public SweepHold Right;
+        public SweepHold Left;
+        public bool HasLeft;
+        public float Score => HasLeft ? Mathf.Max(Right.V.Score, Left.V.Score) : Right.V.Score;
+        public string Lead => HasLeft && Left.V.Score > Right.V.Score ? Left.V.Lead : Right.V.Lead;
+        public HoldClass Class =>
+            HasLeft && Left.V.Class > Right.V.Class ? Left.V.Class : Right.V.Class;
+    }
+
+    IEnumerator HoldSweepStep()
+    {
+        var c = Character.localCharacter;
+        var driver = AvatarPoseDriver.Of(c);
+        if (!VRSession.Active || driver == null)
+        {
+            stepSkip = "flat play or no pose driver";
+            yield break;
+        }
+        if (!AvatarConfig.Instance.RetargetItems)
+        {
+            stepSkip = "Avatar.RetargetItems off: the game's own hold, not PeakXR's";
+            yield break;
+        }
+        // One neutral pose for every item: each fist low before the chest on its own side, the fingers ahead and the
+        // thumb up, so the grip's tube stands upright, within the arm's reach (no weld shift, vr.352).
+        HeadFrame(out var head, out var forward, out var right);
+        var turn = HandLook(forward, Vector3.up);
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 0;
+            HoldTurn(left, turn);
+            yield return MoveTrack(
+                left,
+                head + forward * 0.35f + Vector3.down * 0.35f + right * (left ? -0.18f : 0.18f),
+                0.4f
+            );
+        }
+        yield return Wait(0.5f);
+
+        var rows = new List<SweepRow>();
+        var lost = new List<string>();
+        var skipped = new List<string>();
+        var atRest = new List<string>();
+        var inZone = new List<string>();
+        var outOfReach = new List<string>();
+        string died = null;
+        var home = c.Center;
+        bool recentreHelps = true;
+        var only = SweepOnly();
+        // Nothing the resting hold asks for reaches the game; what asked is read and listed (atRest).
+        SelfTestInputPatch.BlockUse = true;
+        sweepSampling = true;
+        var info = new ItemHoldInfo();
+        var components = new HashSet<string>(StringComparer.Ordinal);
+        var all = new List<Item>(SandboxActions.Items);
+        foreach (var prefab in all)
+        {
+            if (prefab != null && only != null && !only.Contains(SweepFileName(prefab.name)))
+                continue;
+            string why = SweepSkip(prefab, components);
+            if (why != null)
+            {
+                skipped.Add($"{prefab.name} ({why})");
+                continue;
+            }
+            string itemName = prefab.name;
+            // Once a recentre has not brought the body back, no more are tried: each costs four seconds.
+            if (recentreHelps && Locomotion.LocomotionInput.HeadOffBody > SweepHeadOffBody)
+            {
+                float was = Locomotion.LocomotionInput.HeadOffBody;
+                yield return SettleRecenter(VRRig.Instance);
+                recentreHelps = Locomotion.LocomotionInput.HeadOffBody <= SweepHeadOffBody;
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.504 recentred before {itemName}: head off body {was:0.000} -> {Locomotion.LocomotionInput.HeadOffBody:0.000} m"
+                    )
+                );
+            }
+            yield return Guard(
+                SweepItem(c, driver, prefab, info, rows, lost, skipped, atRest, inZone, outOfReach),
+                Now + SweepItemBudget,
+                e => lost.Add($"{itemName}: {(e == null ? "over its time" : e.Message)}")
+            );
+            if (HeldItem() != null)
+                yield return Guard(SweepRelease(c), Now + 5f, _ => { });
+            // Thrown or pushed away (the holder flew 55 m during the EggRaven's left hold in run 3, cause not found;
+            // the Checkpoint Flag's left hold throws it 2 m): back to where the sweep stands, so the next items are
+            // read on a still body.
+            if (c != null && Vector3.Distance(c.Center, home) > SweepHomeRadius)
+            {
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.504 body {Vector3.Distance(c.Center, home):0.0} m from its place after {itemName}: warped back"
+                    )
+                );
+                yield return SettleWarp(c, home);
+                yield return SettleRecenter(VRRig.Instance);
+                recentreHelps = true;
+            }
+            // A dead or downed holder holds nothing: every later reading would be of an item lying far away.
+            if (c == null || c.data.dead || c.data.passedOut || c.data.fullyPassedOut)
+            {
+                died = itemName;
+                break;
+            }
+        }
+        SelfTestInputPatch.BlockUse = false;
+        sweepSampling = false;
+        FreeTurn(true);
+        FreeTurn(false);
+
+        rows.Sort((a, b) => b.Score.CompareTo(a.Score));
+        int fail = 0,
+            game = 0;
+        var worst = new List<string>();
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            fail += row.Class == HoldClass.Fail ? 1 : 0;
+            game += row.Class == HoldClass.Game ? 1 : 0;
+            string line = F(
+                $"{row.Item} {row.Class} score {row.Score:0.0} ({row.Lead}): R {row.Right.Brief}{(row.HasLeft ? " | L " + row.Left.Brief : "")}"
+            );
+            Plugin.Log.LogInfo(F($"[selftest] vr.504 rank {i + 1}: {line}"));
+            if (row.Class == HoldClass.Fail && worst.Count < SweepWorst)
+                worst.Add(line);
+        }
+        Plugin.Log.LogInfo(
+            "[selftest] vr.504 not held: "
+                + (skipped.Count > 0 ? string.Join("; ", skipped) : "none")
+        );
+        Plugin.Log.LogInfo(
+            "[selftest] vr.504 use asked for at rest: "
+                + (atRest.Count > 0 ? string.Join("; ", atRest) : "none")
+        );
+        // Not a failure: a rest here would start the use, so a hand that moves once and rests here again starts it.
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 in a use zone at rest ({inZone.Count}): ")
+                + (inZone.Count > 0 ? string.Join("; ", inZone) : "none")
+        );
+        // Listed, not failed: the #229 holds, the drawn box in a zone from a hand the hand rule stops.
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 box in a use zone, hand out of reach ({outOfReach.Count}): ")
+                + (outOfReach.Count > 0 ? string.Join("; ", outOfReach) : "none")
+        );
+        string tally = F(
+            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line)"
+        );
+        if (fail > 0 || lost.Count > 0 || atRest.Count > 0 || died != null)
+            Fail(
+                (
+                    died != null
+                        ? $"the holder died or passed out at {died}, the sweep stopped; "
+                        : ""
+                )
+                    + tally
+                    + (worst.Count > 0 ? "; worst: " + string.Join("; ", worst) : "")
+                    + (lost.Count > 0 ? "; lost: " + string.Join("; ", lost) : "")
+                    + (atRest.Count > 0 ? "; use at rest: " + string.Join("; ", atRest) : "")
+            );
+        else
+            stepNote = tally;
+    }
+
+    /// <summary>Why <paramref name="prefab"/> is not held, or null: what the item room leaves off its tables
+    /// (<see cref="ItemShelf.SkipReason"/>: previews, props, creatures), what acts on its own once spawned (the
+    /// beehive's swarm, <see cref="ItemShelf.GoesOff"/>), and an item with no grip of the game's to judge against.</summary>
+    static string SweepSkip(Item prefab, HashSet<string> components)
+    {
+        if (prefab == null)
+            return "missing";
+        if (!prefab.TryGetComponent<PhotonView>(out _))
+            return "no PhotonView, cannot be spawned";
+        // Player.AddItem puts a pack in the backpack slot (Player.cs:118-124) and Backpack.Interact opens its wheel
+        // (Backpack.cs:32-35): a give leaves it on the ground before the hips, where it pushes the body.
+        if (prefab is Backpack)
+            return "a pack: worn on the back, a give never puts it in the hand";
+        components.Clear();
+        foreach (var component in prefab.GetComponentsInChildren<Component>(true))
+            if (component != null)
+                components.Add(component.GetType().Name);
+        return ItemShelf.SkipReason(prefab.name, components)
+            ?? ItemShelf.GoesOff(components)
+            ?? (
+                prefab.transform.Find("Hand_R") == null && prefab.transform.Find("Hand_L") == null
+                    ? "no Hand_R or Hand_L: the game authors no hold"
+                    : null
+            );
+    }
+
+    /// <summary>One item: given, judged in the right hand, moved to the left and judged again, let go. Records a lost
+    /// item instead of failing the step, so one cannot stop the sweep.</summary>
+    IEnumerator SweepItem(
+        Character c,
+        AvatarPoseDriver driver,
+        Item prefab,
+        ItemHoldInfo info,
+        List<SweepRow> rows,
+        List<string> lost,
+        List<string> skipped,
+        List<string> atRest,
+        List<string> inZone,
+        List<string> outOfReach
+    )
+    {
+        var givenAt = c.Center;
+        if (!SandboxActions.GiveItem(prefab))
+        {
+            lost.Add($"{prefab.name}: {SandboxActions.LastMessage}");
+            yield break;
+        }
+        yield return WaitFor(() => Holding(prefab), 5f);
+        // As in GiveAndHold: one Update for PhysicalInteraction.TrackHeldItem to pick the holding hand.
+        yield return null;
+        var item = HeldItem();
+        if (item != null && item.itemID != prefab.itemID)
+        {
+            // Mandrake_Hidden is a Mandrake once pulled up, which the sweep holds under its own name.
+            skipped.Add($"{prefab.name} (in the hand it is {item.name.Replace("(Clone)", "")})");
+            yield return SweepRelease(c);
+            yield break;
+        }
+        if (item == null)
+        {
+            lost.Add($"{prefab.name}: not in hand 5 s after the give");
+            // What was given lies before the hips and would push the body off its head.
+            ClearAround(c);
+            yield break;
+        }
+        spawned.Add(item.gameObject);
+        var row = new SweepRow { Item = prefab.name };
+        var endOfFrame = new WaitForEndOfFrame();
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 1;
+            LocalHold.ItemInLeftHand = left;
+            LocalHold.TwoHand = false;
+            // The sweep's pass to the left hand moves no hand: an arrival there, like the give.
+            if (left)
+                PhysicalInteraction.ItemArrived(true);
+            SweepGestureReset();
+            yield return Wait(SweepSettle);
+            // Nothing solid to measure the fist against (EarlyWorm: its drawn body has no collider, in the game's own
+            // hold too): no levitation or forearm clause can be read, so it is listed, not ranked. Read once the
+            // equip has settled: a just-given item's colliders are not solid yet.
+            if (!left && item != null && HeldItem() == item)
+            {
+                ItemSolidGap(item, item.transform.position, out int solids);
+                if (solids == 0)
+                {
+                    skipped.Add($"{prefab.name} (no solid collider to measure the hand against)");
+                    break;
+                }
+            }
+            if (item == null || HeldItem() != item || !info.Bind(item))
+            {
+                lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");
+                break;
+            }
+            // Read at the end of a frame, once the drawn hand is on its grip and the item on its pose (#121).
+            float from = Now;
+            do yield return endOfFrame;
+            while (
+                item != null && Now - from < SweepLand && !SweepLanded(c, driver, item, info, left)
+            );
+            if (item == null)
+            {
+                lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");
+                break;
+            }
+            // A body thrown from where it stood at the give holds nothing where the hands are: no reading, the item is
+            // lost. From the give, not from the sweep's start: a warp back lands a few decimetres off.
+            if (Vector3.Distance(c.Center, givenAt) > SweepHomeRadius)
+            {
+                lost.Add(
+                    F(
+                        $"{prefab.name}: the body was thrown {Vector3.Distance(c.Center, givenAt):0.0} m during the {(left ? "left" : "right")} hold"
+                    )
+                );
+                break;
+            }
+            var hold = SweepRead(
+                c,
+                driver,
+                item,
+                info,
+                left,
+                Now - from,
+                // The left hold's game baselines are the right hold's: the game's own hold is a right one.
+                left && row.Right.Brief != null
+                    ? row.Right.R
+                    : null,
+                out var mid,
+                out var fist
+            );
+            Plugin.Log.LogInfo(
+                F($"[selftest] vr.504 {prefab.name} {(left ? "left" : "right")}: {hold.Brief}")
+            );
+            if (sweepGesture.Any)
+                atRest.Add($"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Text}");
+            if (sweepGesture.InZone)
+                inZone.Add(
+                    $"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Zones(false)}"
+                );
+            else if (sweepGesture.BoxZone)
+                outOfReach.Add(
+                    $"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Zones(true)}"
+                );
+            if (left)
+            {
+                row.Left = hold;
+                row.HasLeft = true;
+            }
+            else
+                row.Right = hold;
+            // One close shot a hand: the right always, the left where it is no plain mirror or did not pass.
+            if (!left || info.LeftPlaneUsed != LeftPlane.Origin || hold.V.Class != HoldClass.Ok)
+                yield return ShotAt(
+                    $"vr-504-{SweepFileName(prefab.name)}-{(left ? "left" : "right")}",
+                    Vector3.Lerp(fist, mid, 0.5f),
+                    FrameDistance(item, info)
+                );
+        }
+        // A hold read before the item was lost still ranks.
+        if (row.Right.Brief != null)
+            rows.Add(row);
+        yield return SweepRelease(c);
+        if (!heldReleased)
+            lost.Add($"{prefab.name} stayed in hand: {heldReleaseNote}");
+    }
+
+    static bool SweepLanded(
+        Character c,
+        AvatarPoseDriver driver,
+        Item item,
+        ItemHoldInfo info,
+        bool left
+    ) =>
+        Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left))
+            <= HoldSweep.MaxHandOff
+        // No pose target (the game's own weld carries it): the hand on its grip is all there is to wait for.
+        && (
+            !driver.HeldTarget(out var pos, out _)
+            || Vector3.Distance(item.transform.position, pos) <= HoldSweep.MaxPoseError
+        );
+
+    /// <summary>
+    /// Reads one hold as drawn. The fist is where the drawn hand closes on its controller's grip (DrawnHands.Pose at
+    /// <see cref="DrawnHands.Factor"/>), taken from the drawn bone, never from the hold's own grip, which would read 0 by
+    /// construction. Points on the drawn item map back to game size (<see cref="HeldItemScale.FromVisual"/>) for the
+    /// colliders, and their gaps scale back to the drawn size.
+    /// </summary>
+    static SweepHold SweepRead(
+        Character c,
+        AvatarPoseDriver driver,
+        Item item,
+        ItemHoldInfo info,
+        bool left,
+        float landed,
+        HoldReading? right,
+        out Vector3 middle,
+        out Vector3 fist
+    )
+    {
+        var t = item.transform;
+        float s = HeldItemScale.Factor(item);
+        var rig = driver.HandRigOf(left);
+        var rightRig = driver.HandRigOf(false);
+        var vr = VRRig.Instance;
+        var r = new HoldReading
+        {
+            Gap = float.PositiveInfinity,
+            GameGap = float.NaN,
+            ForearmDepth = float.NaN,
+            Axis = float.NaN,
+            GameAxis = float.NaN,
+            PoseError = float.NaN,
+            SecondGap = float.NaN,
+            GameSecondGap = float.NaN,
+        };
+        var mid = (info.BoundsMin + info.BoundsMax) * 0.5f;
+        middle = t.TransformPoint(mid);
+        if (vr != null)
+            HeldItemPoints.World(item, vr.Hand(left), left, mid, out middle);
+        fist = middle;
+        if (
+            rig == null
+            || rightRig == null
+            || !DrawnArm(c, left, out _, out var fore, out var hand)
+        )
+            return Judged(r, "no drawn arm or hand rig");
+        var tip = DrawnHands.DrawnBone(hand.transform);
+        var elbow = DrawnHands.DrawnBone(fore.transform);
+        rig.ControllerToBone(out var lp, out var lr);
+        fist = tip.position - tip.rotation * (Quaternion.Inverse(lr) * lp) * DrawnHands.Factor;
+
+        // Levitation: the drawn fist off the drawn item, against the game's own fist: where the controller's origin
+        // sits in the game's right hold, Hand_R on the hand bone, before any front or barrel turn. The game's preview
+        // hand is no baseline: its bounds centre lies on the forearm, 0.14 m behind the wrist (hold-points.md).
+        r.Gap =
+            ItemSolidGap(item, HeldItemScale.FromVisual(item, fist), out int solid, out var near)
+            * s;
+        if (solid == 0)
+            r.Gap = float.PositiveInfinity;
+        // The game baselines are drawn about the game's own Hand_R, so a close-in shift (GripFit) cannot move them.
+        var pivotR = info.GripRight != null ? info.GripRight.localPosition : info.HoldPivot(false);
+        var gameFist = info.GripRight != null ? FistOnGrip(t, info.GripRight, rightRig) : pivotR;
+        r.GameGap = DrawnGap(item, gameFist, pivotR, s);
+        r.HandOff = Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left));
+
+        // The forearm's centre line, elbow toward the wrist, against the item; for the right hand also with that arm,
+        // as it lies against its hand bone now, in the game's own hold (the bone on Hand_R, unturned).
+        float radius = ForearmRadius(fore);
+        var gripR = info.GripRight;
+        var gripRot =
+            gripR != null ? Quaternion.Inverse(t.rotation) * gripR.rotation : Quaternion.identity;
+        var boneInv = Quaternion.Inverse(tip.rotation);
+        float clear = float.PositiveInfinity,
+            gameClear = float.PositiveInfinity;
+        for (int i = 0; i <= 8; i++)
+        {
+            var p = Vector3.Lerp(elbow.position, tip.position, SweepForearmShare * i / 8f);
+            clear = Mathf.Min(
+                clear,
+                ItemSolidGap(item, HeldItemScale.FromVisual(item, p), out _) * s
+            );
+            if (!left && gripR != null)
+                gameClear = Mathf.Min(
+                    gameClear,
+                    DrawnGap(
+                        item,
+                        gripR.localPosition + gripRot * (boneInv * (p - tip.position)),
+                        pivotR,
+                        s
+                    )
+                );
+        }
+        if (!float.IsInfinity(clear))
+            r.ForearmDepth = radius - clear;
+        r.GameForearmDepth =
+            left ? right?.GameForearmDepth ?? float.NaN
+            : float.IsInfinity(gameClear) ? float.NaN
+            : radius - gameClear;
+        float wrist = ItemSolidGap(item, HeldItemScale.FromVisual(item, tip.position), out _) * s;
+
+        // A stick's long axis against the fist's tube (the grip's +Z), and in the game's own right hold: Hand_R on the
+        // hand bone, unturned (AvatarPoseDriver.ItemInController before the front and barrel turns, ArmDiag's preRot).
+        var grip = info.GripRight != null ? info.GripRight : info.GripLeft;
+        var stick = HoldSweep.StickAxis((info.BoundsMax - info.BoundsMin).N()).U();
+        if (stick != Vector3.zero && !info.Barrel && grip != null)
+        {
+            var tube = tip.rotation * Quaternion.Inverse(lr) * Vector3.forward;
+            r.Axis = HoldSweep.LineAngle((t.rotation * stick).N(), tube.N());
+            rightRig.ControllerToBone(out var rp, out var rr);
+            GripMath.ItemInHand(
+                grip.localPosition.N(),
+                (Quaternion.Inverse(t.rotation) * grip.rotation).N(),
+                rp.N(),
+                rr.N(),
+                out _,
+                out var preRot
+            );
+            r.GameAxis = HoldSweep.LineAngle(
+                (preRot.U() * stick).N(),
+                System.Numerics.Vector3.UnitZ
+            );
+        }
+
+        if (driver.HeldTarget(out var pos, out var rot))
+            r.PoseError = Vector3.Distance(t.position, pos);
+        float poseAngle = Quaternion.Angle(t.rotation, rot);
+
+        // The second hand's fist on its grip (the left hand bone there, as the game's left IK puts it): on the hold's
+        // effective second grip, and on the game's own Hand_L in its right hold. A rightHandOnly item offers no second
+        // grip (vanilla never joins a left hand to it), so both stay NaN.
+        var leftRig = driver.HandRigOf(true);
+        if (info.GripLeft != null && leftRig != null && !item.rightHandOnly)
+        {
+            // The second bone sits on its grip as drawn (AvatarPoseDriver.JoinTwoHand), so the grip itself is the pivot.
+            var gripL = info.GripLeft.localPosition;
+            r.GameSecondGap = DrawnGap(item, FistOnGrip(t, info.GripLeft, leftRig), gripL, s);
+            var effL = info.SecondGripLocal;
+            var second = FistOnGrip(
+                effL,
+                Quaternion.Inverse(t.rotation) * info.GripLeft.rotation,
+                leftRig
+            );
+            r.SecondGap = DrawnGap(
+                item,
+                info.HoldLocal(second, left, primaryGrip: false),
+                info.HoldLocal(effL, left, primaryGrip: false),
+                s
+            );
+        }
+        // The game's fists as the right hold read them: the passport shrinks about the hand that holds it
+        // (HeldPassport), so in the left hand the game's right-hold points lie off its shrunk colliders (its left hold
+        // read game gap 0.261 and game second 0.020 against the right hold's 0.033 and 0.250). The same numbers for
+        // every other item, whose colliders do not move.
+        if (left && right.HasValue)
+        {
+            r.GameGap = right.Value.GameGap;
+            r.GameSecondGap = right.Value.GameSecondGap;
+        }
+        float spacing =
+            info.GripLeft != null && info.GripRight != null
+                ? Vector3.Distance(info.GripLeft.localPosition, info.GripRight.localPosition)
+                : float.NaN;
+
+        // The drawn box too: a collider can stand off what is drawn (item-grab-shapes.csv), a box gap of 0 is
+        // inconclusive and the shot decides.
+        float box =
+            vr != null
+                ? Vector3.Distance(fist, HeldItemPoints.Nearest(item, vr.Hand(left), left, fist))
+                : float.NaN;
+        var fistLocal = t.InverseTransformPoint(HeldItemScale.FromVisual(item, fist));
+        var nearLocal = t.InverseTransformPoint(near);
+        var eff = info.GripLocal;
+        var gameR = info.GripRight != null ? info.GripRight.localPosition : Vector3.zero;
+        float shiftL = info.HasSecondGrip
+            ? Vector3.Distance(info.SecondGripLocal, info.GripLeft.localPosition)
+            : float.NaN;
+        if (!driver.HeldGuard(left, out float share, out float slide, out float modelDepth))
+            share = slide = modelDepth = float.NaN;
+        float line = info.SecondLine(out var lineA, out var lineB)
+            ? Vector3.Distance(lineA, lineB)
+            : float.NaN;
+        return Judged(
+            r,
+            F(
+                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {line:0.000} m, rho {item.rightHandOnly}, planes out {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}"
+            )
+        );
+    }
+
+    static SweepHold Judged(HoldReading r, string extra)
+    {
+        var v = HoldSweep.Judge(r);
+        return new SweepHold
+        {
+            R = r,
+            V = v,
+            Brief = F(
+                $"{v.Class} score {v.Score:0.0} ({v.Lead}) gap {r.Gap:0.000} m (game {r.GameGap:0.000}), hand off grip {r.HandOff:0.000}, forearm depth {r.ForearmDepth:0.000} (game {r.GameForearmDepth:0.000}), axis {r.Axis:0} deg (game {r.GameAxis:0}), off pose {r.PoseError:0.000} m, second {r.SecondGap:0.000} (game {r.GameSecondGap:0.000}){(v.Reason.Length > 0 ? ": " + v.Reason : "")}; {extra}"
+            ),
+        };
+    }
+
+    /// <summary>Where a hand closes on <paramref name="grip"/> (item frame): the controller origin of
+    /// <paramref name="rig"/> with its hand bone on the grip, as AvatarPoseDriver.ItemInController puts it before any
+    /// turn.</summary>
+    static Vector3 FistOnGrip(Transform item, Transform grip, HandRig rig) =>
+        FistOnGrip(grip.localPosition, Quaternion.Inverse(item.rotation) * grip.rotation, rig);
+
+    /// <summary>Where a hand closes on a grip at <paramref name="gripPos"/> with <paramref name="gripRot"/> (item
+    /// frame): the effective grips keep the game's rotation and move only their position.</summary>
+    static Vector3 FistOnGrip(Vector3 gripPos, Quaternion gripRot, HandRig rig)
+    {
+        rig.ControllerToBone(out var lp, out var lr);
+        GripMath.ItemInHand(gripPos.N(), gripRot.N(), lp.N(), lr.N(), out var pos, out var rot);
+        return Quaternion.Inverse(rot.U()) * -pos.U();
+    }
+
+    /// <summary>A point of the item frame (game size) off the item's colliders as drawn: the item shrinks by
+    /// <paramref name="s"/> about <paramref name="pivot"/> and the hand does not, so the point maps out from the pivot
+    /// and the gap scales back.</summary>
+    static float DrawnGap(Item item, Vector3 local, Vector3 pivot, float s) =>
+        ItemSolidGap(item, item.transform.TransformPoint(pivot + (local - pivot) / s), out _) * s;
+
+    /// <summary>The ragdoll forearm's capsule radius, metres, at its scale: 0.100, as thick as the drawn forearm's skin
+    /// (0.101 median off the bone line in the scout's bind pose, hold-points.md).</summary>
+    static float ForearmRadius(Bodypart fore)
+    {
+        float best = 0f;
+        foreach (var col in fore.GetComponentsInChildren<CapsuleCollider>())
+        {
+            if (col.attachedRigidbody != fore.Rig)
+                continue;
+            var scale = col.transform.lossyScale;
+            best = Mathf.Max(best, col.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z)));
+        }
+        return best > 0f ? best : SweepForearmFallback;
+    }
+
+    /// <summary>The <see cref="SweepItemsFlag"/> names, or null for every item.</summary>
+    static HashSet<string> SweepOnly()
+    {
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(args, SweepItemsFlag);
+        return i >= 0 && i + 1 < args.Length
+            ? new HashSet<string>(args[i + 1].Split(','), StringComparer.OrdinalIgnoreCase)
+            : null;
+    }
+
+    /// <summary>An item name as a shot file name: letters and digits, the rest as dashes.</summary>
+    static string SweepFileName(string name)
+    {
+        var sb = new StringBuilder(name.Length);
+        foreach (char ch in name)
+            sb.Append(char.IsLetterOrDigit(ch) ? ch : '-');
+        return sb.ToString();
+    }
+}

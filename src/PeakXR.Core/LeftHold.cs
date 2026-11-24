@@ -20,18 +20,18 @@ public enum LeftPlane
 /// <summary>
 /// The left-primary hold of an item the game only authored for the right hand. A rigid item cannot be mirrored, so
 /// the left hand holds the mirror image of the right hold about one of the item's own planes: the plain x = 0 mirror
-/// while that keeps the palm on the item, else the plane the item is most nearly symmetric about, and then a shift
-/// that puts the palm back as near the item's surface as the right hold has it. On the game's 193 items with grips
+/// while that keeps the fist on the item, else the plane the item is most nearly symmetric about, and then a shift
+/// that puts the fist back as near the item's surface as the right hold has it. On the game's 193 items with grips
 /// the plain mirror left the hand 2-14 cm off the model on 11 of them (docs/research/item-grab-shapes.md).
 /// </summary>
 public static class LeftHold
 {
-    /// <summary>A left palm this much farther from the item than the right one is still on it, metres.</summary>
+    /// <summary>A left fist this much farther from the item than the right one is still on it, metres.</summary>
     public const float Tolerance = 0.01f;
 
-    /// <summary>A left palm this much nearer the item than the right one (the palm reference sunk into it, where
+    /// <summary>A left fist this much nearer the item than the right one (the fist reference sunk into it, where
     /// <c>Collider.ClosestPoint</c> reads 0) is a different hold, metres: the CactusBall, drawn 0.1 m off its pivot,
-    /// put the plain mirror's palm inside the ball (vr.244: 0.000 m left, 0.121 m right).</summary>
+    /// put the plain mirror's hand inside the ball (vr.244, measured at the palm: 0.000 m left, 0.121 m right).</summary>
     public const float DeepTolerance = 0.06f;
 
     /// <summary>A plane earlier in the order wins while its asymmetry is within this of the best (share of the
@@ -83,12 +83,12 @@ public static class LeftHold
         pos = t - UnityQuat.Rotate(rot, shift);
     }
 
-    /// <summary>The shift that brings a left palm off the item back to the right palm's gap
+    /// <summary>The shift that brings a left fist off the item back to the right fist's gap
     /// <paramref name="rightGap"/>: toward <paramref name="closest"/>, the item's surface point nearest it.
     /// Zero while it is within <see cref="Tolerance"/> of that gap.</summary>
-    public static Vector3 Shift(float rightGap, Vector3 leftPalm, Vector3 closest)
+    public static Vector3 Shift(float rightGap, Vector3 leftFist, Vector3 closest)
     {
-        var toward = closest - leftPalm;
+        var toward = closest - leftFist;
         float gap = toward.Length();
         if (gap <= rightGap + Tolerance || gap < 1e-6f)
             return Vector3.Zero;
@@ -96,7 +96,7 @@ public static class LeftHold
     }
 
     /// <summary>
-    /// The plane for an item: the plain mirror while its palm stays on the item (<paramref name="plainGap"/>
+    /// The plane for an item: the plain mirror while its fist stays on the item (<paramref name="plainGap"/>
     /// within <see cref="Tolerance"/> above and <see cref="DeepTolerance"/> below <paramref name="rightGap"/>) and it
     /// keeps the far end's side, else the plane it is most symmetric about
     /// (asymmetries from <see cref="Asymmetry"/>), in the order Origin, CentreX, CentreZ within
@@ -114,13 +114,75 @@ public static class LeftHold
         bool originTurns = false,
         bool xTurns = false,
         bool zTurns = false
+    ) =>
+        Choose(
+            rightGap,
+            plainGap,
+            asymOrigin,
+            asymX,
+            asymZ,
+            keepForward,
+            originTurns,
+            xTurns,
+            zTurns,
+            float.NaN,
+            float.NaN,
+            float.NaN,
+            float.NaN,
+            out _
+        );
+
+    /// <summary>
+    /// The plane as <see cref="Choose(float, float, float, float, float, bool, bool, bool, bool)"/> picks it, with
+    /// each plane's left forearm depth (<paramref name="depthOrigin"/>, <paramref name="depthX"/>,
+    /// <paramref name="depthZ"/>) held to the hold guard's limit <paramref name="depthLimit"/> (the caller passes
+    /// HoldGuard.Limit of the right hold's depth, the limit the right hand's front turn keeps): a plane deeper than it
+    /// puts the left forearm into the body and is out, the plain mirror's early return included. A NaN limit or
+    /// depth (unmeasured) rules nothing out. When every plane the gap rules allow is out by depth, the least deep of
+    /// them is kept (vr.504: a Berrynana kept the symmetry pick 0.035 m deep with another plane 0.001 over the limit),
+    /// and when they allow none and their plain-mirror fallback is out, that fallback stands;
+    /// <paramref name="planesOut"/> says so either way: with it false the returned plane is within the limit.
+    /// </summary>
+    public static LeftPlane Choose(
+        float rightGap,
+        float plainGap,
+        float asymOrigin,
+        float asymX,
+        float asymZ,
+        bool keepForward,
+        bool originTurns,
+        bool xTurns,
+        bool zTurns,
+        float depthLimit,
+        float depthOrigin,
+        float depthX,
+        float depthZ,
+        out bool planesOut
     )
     {
         bool origin = !originTurns || asymOrigin <= Margin;
-        if (origin && plainGap <= rightGap + Tolerance && plainGap >= rightGap - DeepTolerance)
-            return LeftPlane.Origin;
         bool x = !xTurns || asymX <= Margin;
         bool z = !keepForward && (!zTurns || asymZ <= Margin);
+        // NaN compares false, so an unmeasured depth or limit never rules a plane out.
+        bool originIn = origin && !(depthOrigin > depthLimit);
+        bool xIn = x && !(depthX > depthLimit);
+        bool zIn = z && !(depthZ > depthLimit);
+        planesOut = !(originIn || xIn || zIn) && (origin || x || z || depthOrigin > depthLimit);
+        if (planesOut)
+        {
+            var plane = LeftPlane.Origin;
+            float least = origin ? depthOrigin : float.PositiveInfinity;
+            if (x && depthX < least)
+                (plane, least) = (LeftPlane.CentreX, depthX);
+            if (z && depthZ < least)
+                plane = LeftPlane.CentreZ;
+            return plane;
+        }
+        origin = originIn;
+        x = xIn;
+        z = zIn;
+        if (origin && plainGap <= rightGap + Tolerance && plainGap >= rightGap - DeepTolerance)
+            return LeftPlane.Origin;
         float best = float.PositiveInfinity;
         if (origin)
             best = asymOrigin;

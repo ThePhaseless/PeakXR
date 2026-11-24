@@ -8,7 +8,8 @@ namespace PeakXR.Core;
 /// first swapchain, while Direct3D11 works; Proton's Wayland driver (<c>PROTON_ENABLE_WAYLAND=1</c>) never advertises
 /// the OpenXR device extensions, so every Direct3D path then fails to start VR. Under Proton, DXVK's DXGI reports an
 /// NVIDIA GPU as AMD (vendor 0x1002) unless NVAPI is on, but keeps the real device name (dxvk
-/// src/dxgi/dxgi_adapter.cpp, <c>GetAdapterDesc</c>), so the name decides.
+/// src/dxgi/dxgi_adapter.cpp, <c>GetAdapterDesc</c>), so the name decides. Foveated rendering needs Direct3D12 or
+/// Vulkan, and eye-tracked foveation needs Vulkan, so with it on the advice stops steering to Direct3D11.
 /// </summary>
 public static class GraphicsAdvice
 {
@@ -66,12 +67,15 @@ public static class GraphicsAdvice
     /// <param name="underWine">The game runs under Wine or Proton.</param>
     /// <param name="nvidia">The GPU is an NVIDIA one; null when unknown (<see cref="Nvidia"/>).</param>
     /// <param name="waylandDriver">Proton runs its Wayland driver (<c>PROTON_ENABLE_WAYLAND</c> set and not 0).</param>
+    /// <param name="foveation">Render.Foveation is on, which Direct3D11 cannot do. Ignored for NVIDIA under Proton,
+    /// where Direct3D11 is the API known to start VR.</param>
     /// <returns>The advice, or null when the API is fine as it is.</returns>
     public static string For(
         string api,
         bool underWine,
         bool? nvidia = false,
-        bool waylandDriver = false
+        bool waylandDriver = false,
+        bool foveation = false
     )
     {
         if (underWine && nvidia == null && api != "Vulkan")
@@ -86,6 +90,7 @@ public static class GraphicsAdvice
             if (waylandDriver)
                 return $"{api} cannot start VR on Proton's Wayland driver: put PROTON_ENABLE_WAYLAND=0 before %command% "
                     + $"in PEAK's Launch options {Where}.";
+            // Foveation never steers NVIDIA under Proton: Direct3D11 is the API known to start VR there.
             return api == "Direct3D11"
                 ? null
                 : $"{api} under Proton is less tested than Direct3D11 on NVIDIA: add -force-d3d11 to PEAK's Launch options {Where}.";
@@ -94,6 +99,12 @@ public static class GraphicsAdvice
             return null;
         if (underWine)
             return $"{api} under Proton is untested in VR: add -force-vulkan to PEAK's Launch options {Where}.";
+        if (foveation)
+            return api == "Direct3D11"
+                ? "Direct3D11 cannot foveate (Render.Foveation is on): remove -force-d3d11 (and don't pick \"PEAK using "
+                    + "DX11\") so PEAK starts on Direct3D12 for fixed foveation, or add -force-vulkan for eye-tracked "
+                    + $"foveation on a Steam Frame, in PEAK's Launch options {Where}."
+                : null;
         if (api == "Direct3D11")
             return null;
         return $"{api} usually runs VR slower than Direct3D11 and is less tested: for a higher frame rate add -force-d3d11 "

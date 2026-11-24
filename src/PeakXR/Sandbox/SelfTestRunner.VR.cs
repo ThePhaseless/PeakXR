@@ -204,14 +204,11 @@ internal sealed partial class SelfTestRunner
             10f
         );
         // PEAK's own connection-failed popup (MainMenuPageHandler.cs:93, a Zorro modal headed FAILEDTOCONNECT with
-        // Try again and Play offline) covers the title page when Photon does not connect at start (runs 70-71): no
-        // title button can be read then, and that is the network, not the mod.
-        if (ConnectFailedPopup() is { } popup)
-        {
-            stepSkip =
-                $"Photon connect failed at start (game popup), title buttons hidden; up: '{popup}'";
+        // Try again and Play offline) covers the title page when Photon does not connect at start (every offline
+        // run): answered as a player would, so the title's buttons come up to be read.
+        yield return AnswerConnectPopup();
+        if (!stepOk || stepSkip != null)
             yield break;
-        }
         var fails = new List<string>();
         var notes = new List<string>();
         if (root == null)
@@ -235,12 +232,8 @@ internal sealed partial class SelfTestRunner
             float reach = TitleReachSetting;
             yield return WaitFor(() => stage.Depth.NearGroups > 0, 5f);
             yield return TitleButtonsUp(stage.Eye, reach + 0.25f);
-            if (ConnectFailedPopup() is { } late)
-            {
-                stepSkip =
-                    $"Photon connect failed while the title came up (game popup), title buttons hidden; up: '{late}'";
+            if (stepSkip != null)
                 yield break;
-            }
             if (!stepOk)
             {
                 yield return Shot("vr-02-title");
@@ -280,15 +273,26 @@ internal sealed partial class SelfTestRunner
             : TitleLayout.TouchReach;
 
     /// <summary>Waits for what vr.02 and vr.02c read: a labelled, interactable button within reach of the stage eye,
-    /// which the game's intro holds back until Photon connects (#136). A connection popup opening meanwhile ends the
-    /// wait too, for the caller to handle; running out fails the step by name.</summary>
+    /// which the game's intro holds back until Photon connects or plays offline (#136). A connection popup opening
+    /// meanwhile is answered (<see cref="AnswerConnectPopup"/>) and the wait starts again; running out fails the step
+    /// by name.</summary>
     IEnumerator TitleButtonsUp(Vector3 stageEye, float within)
     {
         yield return WaitFor(
             () => ConnectFailedPopup() != null || LabelledTitleButtons(stageEye, within).Count > 0,
             TitleButtonsSeconds
         );
-        if (ConnectFailedPopup() == null && LabelledTitleButtons(stageEye, within).Count == 0)
+        if (ConnectFailedPopup() != null)
+        {
+            yield return AnswerConnectPopup();
+            if (!stepOk || stepSkip != null)
+                yield break;
+            yield return WaitFor(
+                () => LabelledTitleButtons(stageEye, within).Count > 0,
+                TitleButtonsSeconds
+            );
+        }
+        if (LabelledTitleButtons(stageEye, within).Count == 0)
             Fail(
                 $"the title's buttons never came up: no labelled, interactable button within {within:0.00} m of the stage eye after {TitleButtonsSeconds:0} s (Photon {Photon.Pun.PhotonNetwork.NetworkClientState})"
             );

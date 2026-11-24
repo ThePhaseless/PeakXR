@@ -73,6 +73,16 @@ public class ItemUseTests
             // S3 dangerous: commune eye to eye, never on a bare trigger.
             { "Cursed Skull", F("commune", "", P.Lethal | P.Acts), UseGesture.Commune },
             { "ScoutsHonor", F("commune", "", P.Warp | P.Gem | P.Acts), UseGesture.Commune },
+            {
+                "lethal item with a main use",
+                F("sacrifice", "", P.Lethal | P.Acts),
+                UseGesture.Commune
+            },
+            {
+                "lethal food",
+                F("eat", "Eat", P.Lethal | P.Consume | P.Hunger | P.Acts),
+                UseGesture.Commune
+            },
             // P1 Construct: they carry Action_Consume, but are never eaten.
             {
                 "Checkpoint Flag",
@@ -114,7 +124,8 @@ public class ItemUseTests
             { "Megaphone", F("use", "", P.None), UseGesture.Button },
             { "Conch", F("eat", "", P.None, main: false), UseGesture.Button },
             { "Piton", F("", "", P.None, main: false), UseGesture.Button },
-            { "Ritual Dagger", F("", "", P.Acts, main: false), UseGesture.Button },
+            // 3.1.0: no main interact, so no primary use at all; the sacrifice runs only on the fed friend.
+            { "Ritual Dagger", F("", "", P.Lethal | P.Acts, main: false), UseGesture.Button },
             { "Compass", F("use", "", P.None, main: false), UseGesture.Button },
             { "Dynamite", F("light", "", P.None), UseGesture.Button },
             { "Stick", F("", "", P.None, main: false), UseGesture.Button },
@@ -181,6 +192,23 @@ public class ItemUseTests
         // Reading the Book of Bones turns the reader into a skeleton (Action_BecomeSkeleton.cs:7).
         for (var g = UseGesture.Button; g < UseGesture.Count; g++)
             Assert.Equal(g is UseGesture.Commune or UseGesture.Read, ItemUse.NeedsGesture(g));
+    }
+
+    [Fact]
+    public void LethalNeverOnTheBareTrigger()
+    {
+        // Lethal beats every prompt, animation and food rule, even with TriggerEats on.
+        foreach (
+            var f in new[]
+            {
+                F("sacrifice", "", P.Lethal | P.Acts),
+                F("eat", "Eat", P.Lethal | P.Consume | P.Hunger | P.Acts),
+            }
+        )
+            Assert.Equal(
+                TriggerUse.Gesture,
+                ItemUse.Trigger(ItemUse.Classify(f), triggerEats: true)
+            );
     }
 
     [Fact]
