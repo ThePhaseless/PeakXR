@@ -107,7 +107,7 @@ internal sealed class HudSplit
     private readonly HudBox wristBox = new("PeakXR_Wrist");
     private readonly HudBox topBox = new("PeakXR_TopStamina");
     private static readonly HudPlate wristPanel = new();
-    private readonly HudPlate topPanel = new();
+    private readonly HudPlate topPanel = new(polled: true);
     private readonly HudMirror mirror = new();
     private readonly List<Transform> barGroups = new();
 
@@ -499,20 +499,24 @@ internal sealed class HudSplit
     /// (<see cref="PanelMath.RaisedView"/>), pulled in front of rock at the same angular size and drawn on top. Called
     /// once per frame after the canvases are placed.
     /// </summary>
-    public void PoseTop(Transform head, UIWorldSettings cfg, float dt)
+    public void PoseTop(Transform head, UIWorldSettings cfg, float dt, bool refit = true)
     {
         TopRoot = null;
         var box = topBox.Rect;
         if (!applied || box == null || !box.gameObject.activeSelf || head == null)
             return;
-        mirror.Sync();
-        if (topPanel.Stale(box))
+        // The before-render repose only moves the meter: its parts were read and its plate fitted in LateUpdate.
+        if (refit)
         {
-            topPanel.Measure(box, TopFrame(), FrameRestWidth());
-            OnTop.Set(box, true);
+            mirror.Sync();
+            if (topPanel.Stale(box))
+            {
+                topPanel.Measure(box, TopFrame(), FrameRestWidth());
+                OnTop.Set(box, true);
+            }
+            else
+                topPanel.Fit(box);
         }
-        else
-            topPanel.Fit(box);
 
         var forward = head.forward;
         float yaw = PanelMath.YawOf(forward.ToNumerics(), head.up.ToNumerics());

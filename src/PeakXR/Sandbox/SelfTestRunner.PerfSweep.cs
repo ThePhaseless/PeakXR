@@ -51,9 +51,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>Costs on the GPU: measured only at the configured render scale.</summary>
     const string PerfGpuVariants =
         "scale-0.7:Render.RenderScale=0.7;scale-0.6:Render.RenderScale=0.6;scale-0.5:Render.RenderScale=0.5;"
-        + "msaa-1:Render.MSAA=1;msaa-2:Render.MSAA=2;msaa-8:Render.MSAA=8;"
+        + "msaa-1:Render.MSAA=1;msaa-4:Render.MSAA=4;"
         + "aa-none:Render.Antialiasing=None;aa-smaa:Render.Antialiasing=SMAA;"
-        + "msaa2-aa-none:Render.MSAA=2,Render.Antialiasing=None;msaa2-aa-smaa:Render.MSAA=2,Render.Antialiasing=SMAA;"
+        + "msaa4-aa-none:Render.MSAA=4,Render.Antialiasing=None;msaa4-aa-smaa:Render.MSAA=4,Render.Antialiasing=SMAA;"
         + "msaa1-aa-none:Render.MSAA=1,Render.Antialiasing=None;msaa1-aa-smaa:Render.MSAA=1,Render.Antialiasing=SMAA;"
         + "shadow-0:Render.ShadowDistance=0;shadow-30:Render.ShadowDistance=30;shadow-200:Render.ShadowDistance=200;"
         + "edge-on:Render.EdgeDetection=true;lens-flare-on:Render.LensFlare=true;"
@@ -64,6 +64,7 @@ internal sealed partial class SelfTestRunner
         "shared-cull-off:Render.SharedEyeCulling=false;eye-overlays-off:Render.EyeLockedOverlays=false;"
         + "near-smoke-off:Render.NearSmokeFade=false;desktop-mirror-off:Camera.DesktopMirror=Off;"
         + "game-mirrors-off:ComfortEvents.Mirrors=false;"
+        + "face-mirror:Head.Face=mirror;face-away:Head.Face=away;"
         + "perf-line-off:Render.PerfLogSeconds=0;frame-log-off:Render.FrameTimingLogSeconds=0;"
         + "debug-on:Debug.Mode=true;debug-stats-on:Debug.Mode=true,Debug.ShowFrameStats=true;"
         + "ghost-hand-off:Avatar.ReachGhostHand=false;own-body-vanilla:Avatar.OwnBody=Vanilla;"
@@ -78,9 +79,13 @@ internal sealed partial class SelfTestRunner
     {
         "scale-0.7",
         "msaa-1",
+        "msaa-4",
         "shadow-0",
+        "shadow-30",
         "shared-cull-off",
         "game-mirrors-off",
+        "face-mirror",
+        "face-away",
         "desktop-mirror-off",
         "debug-stats-on",
         PerfVanillaName,
@@ -235,9 +240,17 @@ internal sealed partial class SelfTestRunner
             var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
             PerfLog(
                 FormattableString.Invariant(
-                    $"perf-ab {place} start: {gpuList.Length} + {cpuList.Length} variants, {PerfSampleSeconds:0} s each after {PerfSettleSeconds:0} s, baseline every {PerfBaselineEvery}; head at {(head != null ? head.position : Vector3.zero)} looking {(head != null ? head.forward : Vector3.zero)}; {AdaptiveNote()} ({RenderDriver.AdaptiveState}); clock held at {PerfHour:0} h: {DayNightManager.instance != null}; alloc counter {(PerfThreadBytesWork() ? "thread bytes" : "heap growth")}"
+                    $"perf-ab {place} start: {gpuList.Length} + {cpuList.Length} variants, {PerfSampleSeconds:0} s each after {PerfSettleSeconds:0} s, baseline every {PerfBaselineEvery}; head at {(head != null ? head.position : Vector3.zero)} looking {(head != null ? head.forward : Vector3.zero)}; {AdaptiveNote()} ({RenderDriver.AdaptiveState}); clock held at {PerfHour:0} h: {DayNightManager.instance != null}; alloc counter {PerfAllocSource()}"
                 )
             );
+            PerfLog(
+                FormattableString.Invariant(
+                    $"perf-ab {place} gc: incremental {UnityEngine.Scripting.GarbageCollector.isIncremental}, slice {UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds} ns, mode {UnityEngine.Scripting.GarbageCollector.GCMode}, heap {GC.GetTotalMemory(false) / 1048576.0:0.0} MB, mono heap {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() / 1048576.0:0.0} MB"
+                )
+            );
+            foreach (var m in PerfMirrors())
+                PerfLog(PerfMirrorLine(place, m, head));
+            yield return PerfStillness(place);
             yield return PerfRegime(
                 place,
                 "gpu",
@@ -247,6 +260,16 @@ internal sealed partial class SelfTestRunner
                 n => invalid += n
             );
             yield return PerfOwnCost(place, harmony);
+            // The arm and gesture code does more with an item in hand. Not in the airport: the passport in hand
+            // there cannot be dropped for the apple.
+            var apple = airport ? null : FindItem(SandboxActions.Items, AppleFragment);
+            if (apple != null)
+            {
+                yield return HoldGiven(apple);
+                if (stepOk)
+                    yield return PerfOwnCost(place + " holding an apple", harmony);
+                yield return DropHeld();
+            }
             if (flag < 0)
             {
                 // The backplate's backdrop probe only runs with a menu open.
@@ -461,12 +484,19 @@ internal sealed partial class SelfTestRunner
         };
         var undo = new List<(ConfigEntryBase Entry, string Was)>();
         var applied = new StringBuilder();
+        float turned = 0f;
         string missing = null;
         try
         {
             if (variant != null)
                 foreach (var set in variant.Sets)
                 {
+                    if (set.Section == PerfHeadSection)
+                    {
+                        turned += PerfFace(set.Value);
+                        applied.Append(' ').Append(set.Key).Append('=').Append(set.Value);
+                        continue;
+                    }
                     var now = PerfApply(set, undo);
                     if (now == null)
                         missing = $"{set.Section}.{set.Key}";
@@ -492,7 +522,9 @@ internal sealed partial class SelfTestRunner
             int gcStart = GC.CollectionCount(0);
             int gcSeen = gcStart;
             bool threadBytes = PerfThreadBytesWork();
+            bool frameBytes = !threadBytes && PerfFrameBytesWork();
             long bytes0 = threadBytes ? GC.GetAllocatedBytesForCurrentThread() : 0;
+            double frameUp = 0.0;
             long heapSeen = GC.GetTotalMemory(false);
             double heapUp = 0.0;
             double appGpu = 0.0;
@@ -514,6 +546,8 @@ internal sealed partial class SelfTestRunner
                 if (heap > heapSeen)
                     heapUp += heap - heapSeen;
                 heapSeen = heap;
+                if (frameBytes)
+                    frameUp += perfAlloc.LastValue;
                 if (
                     display != null
                     && UnityEngine.XR.Provider.XRStats.TryGetStat(
@@ -558,8 +592,9 @@ internal sealed partial class SelfTestRunner
             }
             if (appGpuFrames > 0)
                 window.AppGpu = (float)(appGpu / appGpuFrames);
-            double allocated = threadBytes
-                ? GC.GetAllocatedBytesForCurrentThread() - bytes0
+            double allocated =
+                threadBytes ? GC.GetAllocatedBytesForCurrentThread() - bytes0
+                : frameBytes ? frameUp
                 : heapUp;
             if (n > 0)
                 window.AllocKb = (float)(allocated / 1024.0 / n);
@@ -576,7 +611,7 @@ internal sealed partial class SelfTestRunner
             float xrMs = frames > 0 ? (float)((t1.Xr - t0.Xr) / frames) : float.NaN;
             PerfLog(
                 FormattableString.Invariant(
-                    $"perf-ab {place} {regime} {done.Count} {window.Name}{(why != null ? " INVALID (" + why + ")" : "")}:{applied} | {n / seconds:0.0} fps, frame p50/p95/p99/max {window.Frame.P50:0.00}/{window.Frame.P95:0.00}/{window.Frame.P99:0.00}/{window.Frame.Max:0.0} ms, mean {window.Frame.Mean:0.00}, over 1.5x budget {(budget > 0f ? window.Frame.Over : -1)}/{n}, spikes over {window.Frame.SpikeMs:0.0} ms {window.Frame.Spikes} ({gcSpikes} with a GC) | main busy {window.Busy:0.00} (submit {window.Submit:0.00}, XR {xrMs:0.00}), compositor wait {waitMs:0.00}, present {presentMs:0.00} | GPU p50/p95 {window.Gpu.P50:0.00}/{window.Gpu.P95:0.00}, app GPU {window.AppGpu:0.00}, render thread {(FrameClock.LastRenderThreadMs > 0f ? FrameClock.LastRenderThreadMs : float.NaN):0.00} | GC {window.Gcs:0}, alloc {window.AllocKb:0.0} kB/frame ({allocated / 1048576.0 / seconds:0.00} MB/s), heap up {heapUp / 1048576.0 / seconds:0.00} MB/s | draws {(n > 0 ? draws / n : -1):0}, batches {PerfProbe.Batches}, set-pass {PerfProbe.SetPass} | scale {scale1:0.00}, eye {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, MSAA {(urp != null ? urp.msaaSampleCount : 0)}, shadows {(urp != null ? urp.shadowDistance : 0f):0} m, cull {(EyeCulling.Active ? "shared" : "apart")}"
+                    $"perf-ab {place} {regime} {done.Count} {window.Name}{(why != null ? " INVALID (" + why + ")" : "")}:{applied} | {n / seconds:0.0} fps, frame p50/p95/p99/max {window.Frame.P50:0.00}/{window.Frame.P95:0.00}/{window.Frame.P99:0.00}/{window.Frame.Max:0.0} ms, mean {window.Frame.Mean:0.00}, over 1.5x budget {(budget > 0f ? window.Frame.Over : -1)}/{n}, spikes over {window.Frame.SpikeMs:0.0} ms {window.Frame.Spikes} ({gcSpikes} with a GC) | main busy {window.Busy:0.00} (submit {window.Submit:0.00}, XR {xrMs:0.00}), compositor wait {waitMs:0.00}, present {presentMs:0.00} | GPU p50/p95 {window.Gpu.P50:0.00}/{window.Gpu.P95:0.00}, app GPU {window.AppGpu:0.00}, render thread {(FrameClock.LastRenderThreadMs > 0f ? FrameClock.LastRenderThreadMs : float.NaN):0.00} | GC {window.Gcs:0}, alloc {window.AllocKb:0.0} kB/frame ({allocated / 1048576.0 / seconds:0.00} MB/s), heap up {heapUp / 1048576.0 / seconds:0.00} MB/s | draws {(n > 0 ? draws / n : -1):0}, batches {PerfProbe.Batches}, set-pass {PerfProbe.SetPass} | scale {scale1:0.00}, eye {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, MSAA {(urp != null ? urp.msaaSampleCount : 0)}, shadows {(urp != null ? urp.shadowDistance : 0f):0} m, cull {(EyeCulling.Active ? "shared" : "apart")}, mirrors {PerfMirrorState()}"
                 )
             );
             done.Add(window);
@@ -585,10 +620,207 @@ internal sealed partial class SelfTestRunner
         {
             for (int i = undo.Count - 1; i >= 0; i--)
                 undo[i].Entry.SetSerializedValue(undo[i].Was);
+            if (turned != 0f && VRRig.Instance != null)
+                VRRig.Instance.RotateYaw(-turned);
         }
     }
 
+    const int PerfStillReads = 16;
+
+    /// <summary>
+    /// Whether the picture holds still when nothing changes: the eyes read <see cref="PerfStillReads"/> times in a row
+    /// with the head, the hands and every setting as they are, each read compared with the one before it (luma RMS of
+    /// 255 and the share of pixels that moved, per eye). Then one read 8 s on and one right after the clock reset each window
+    /// starts with: that jump is the sweep's own doing. A flicker shows as reads that jump between two levels; the pair that differs
+    /// most is saved as <c>perf-still-&lt;place&gt;-a</c> and <c>-b</c>, both eyes.
+    /// </summary>
+    IEnumerator PerfStillness(string place)
+    {
+        var display = XRRuntimeInfo.Display;
+        var rig = VRRig.Instance;
+        var cam = rig != null ? rig.HeadCamera : null;
+        if (display == null || cam == null || display.GetRenderPassCount() != 2)
+        {
+            PerfLog($"perf-ab {place} still: not read (no head camera or not MultiPass)");
+            yield break;
+        }
+        if (DayNightManager.instance != null)
+            DayNightManager.instance.setTimeOfDay(PerfHour);
+        yield return Wait(PerfSettleSeconds);
+        EyeImages last = null;
+        EyeImages before = null;
+        EyeImages worstA = null;
+        EyeImages worstB = null;
+        float worst = -1f;
+        var line = new StringBuilder();
+        for (int i = 0; i <= PerfStillReads + 2; i++)
+        {
+            // The last two reads straddle the clock reset a window starts with, a window's length after the last one.
+            bool reset = i == PerfStillReads + 2;
+            if (i == PerfStillReads + 1)
+                yield return Wait(PerfSampleSeconds);
+            if (reset && DayNightManager.instance != null)
+                DayNightManager.instance.setTimeOfDay(PerfHour);
+            var read = new EyeImages(2);
+            int frame = Time.frameCount;
+            yield return ReadEyes(cam, display, read);
+            if (read.Problem != null)
+            {
+                PerfLog($"perf-ab {place} still: read {i} failed: {read.Problem}");
+                yield break;
+            }
+            if (last != null)
+            {
+                float l = EyeImageMatch.Rms(EyeLuma(last, 0), EyeLuma(read, 0));
+                float r = EyeImageMatch.Rms(EyeLuma(last, 1), EyeLuma(read, 1));
+                float share = Mathf.Max(
+                    DrawnPixels.ChangedShare(last.Pixels[0], read.Pixels[0]),
+                    DrawnPixels.ChangedShare(last.Pixels[1], read.Pixels[1])
+                );
+                line.Append(
+                    FormattableString.Invariant(
+                        $"{(reset ? " | across the clock reset" : i == PerfStillReads + 1 ? " | 8 s on" : "")} f{frame} L {l:0.00} R {r:0.00} share {share:0.0000};"
+                    )
+                );
+                if (i <= PerfStillReads && Mathf.Max(l, r) > worst)
+                {
+                    worst = Mathf.Max(l, r);
+                    worstA = last;
+                    worstB = read;
+                }
+            }
+            before = last;
+            last = read;
+        }
+        PerfLog(
+            FormattableString.Invariant(
+                $"perf-ab {place} still ({last.Width}x{last.Height}, each read against the one before, luma RMS of 255 per eye and the larger eye's share of moved pixels):{line} worst unchanged pair {worst:0.00}"
+            )
+        );
+        if (last != null && before != null)
+        {
+            SaveEye(before, $"perf-still-{place}-before-reset-left", 0);
+            SaveEye(last, $"perf-still-{place}-after-reset-left", 0);
+        }
+        if (worstA != null)
+        {
+            SaveEye(worstA, $"perf-still-{place}-a-left", 0);
+            SaveEye(worstA, $"perf-still-{place}-a-right", 1);
+            SaveEye(worstB, $"perf-still-{place}-b-left", 0);
+            SaveEye(worstB, $"perf-still-{place}-b-right", 1);
+        }
+    }
+
+    /// <summary><c>Head.Face=mirror</c> or <c>Head.Face=away</c> in a variant is no setting: the rig turns so the head
+    /// faces the nearest game mirror, or has it right behind, for that window.</summary>
+    const string PerfHeadSection = "Head";
+
+    static Mirror[] perfMirrors;
+
+    static Mirror[] PerfMirrors()
+    {
+        if (perfMirrors == null || (perfMirrors.Length > 0 && perfMirrors[0] == null))
+            perfMirrors = FindObjectsByType<Mirror>(FindObjectsSortMode.None);
+        return perfMirrors;
+    }
+
+    static float PerfFace(string what)
+    {
+        var rig = VRRig.Instance;
+        var head = rig != null ? rig.Head : null;
+        Mirror nearest = null;
+        if (head != null)
+            foreach (var m in PerfMirrors())
+                if (
+                    m != null
+                    && m.mirrorTransform != null
+                    && (
+                        nearest == null
+                        || (m.mirrorTransform.position - head.position).sqrMagnitude
+                            < (nearest.mirrorTransform.position - head.position).sqrMagnitude
+                    )
+                )
+                    nearest = m;
+        if (nearest == null)
+            return 0f;
+        var to = nearest.mirrorTransform.position - head.position;
+        float yaw = Vector3.SignedAngle(Flat(head.forward), Flat(to), Vector3.up);
+        if (what == "away")
+            yaw += 180f;
+        rig.RotateYaw(yaw);
+        return yaw;
+    }
+
+    static string PerfMirrorLine(string place, Mirror m, Transform head)
+    {
+        var r = m.mirrorTransform != null ? m.mirrorTransform.GetComponent<Renderer>() : null;
+        var cam = m.mirrorCamera;
+        var rt = m.renderTexture;
+        var centre = r != null ? r.bounds.center : Vector3.zero;
+        var half = r != null ? r.bounds.extents : Vector3.zero;
+        return FormattableString.Invariant(
+            $"perf-ab {place} mirror {m.name}: at {(m.mirrorTransform != null ? m.mirrorTransform.position : Vector3.zero)}, normal {(m.mirrorTransform != null ? m.mirrorTransform.up : Vector3.zero)}, glass centre {centre} half size {half}, {(head != null && r != null ? Mathf.Sqrt(r.bounds.SqrDistance(head.position)) : -1f):0.0} m from the head, camera {(cam != null ? (cam.enabled ? "on" : "off") : "none")} far {(cam != null ? cam.farClipPlane : 0f):0}, texture {(rt != null ? rt.width + "x" + rt.height + " aa " + rt.antiAliasing : "none")}"
+        );
+    }
+
+    static string PerfMirrorState()
+    {
+        int on = 0;
+        int all = 0;
+        foreach (var m in PerfMirrors())
+            if (m != null && m.mirrorCamera != null)
+            {
+                all++;
+                if (m.mirrorCamera.enabled)
+                    on++;
+            }
+        return all == 0 ? "none" : $"{on}/{all} drawn";
+    }
+
     static bool? perfThreadBytes;
+    static bool? perfFrameBytes;
+    static Unity.Profiling.ProfilerRecorder perfAlloc;
+
+    /// <summary>Whether Unity's "GC Allocated In Frame" counter exists in this player and already holds an
+    /// allocation made a moment ago in the same frame: then it counts every managed byte, where the heap's growth
+    /// only moves in whole blocks and can read nothing for a small allocation.</summary>
+    static bool PerfFrameBytesWork()
+    {
+        if (perfFrameBytes is { } known)
+            return known;
+        perfAlloc = Unity.Profiling.ProfilerRecorder.StartNew(
+            Unity.Profiling.ProfilerCategory.Memory,
+            "GC Allocated In Frame"
+        );
+        long before = perfAlloc.Valid ? perfAlloc.CurrentValue : 0;
+        var probe = new byte[64][];
+        for (int i = 0; i < probe.Length; i++)
+            probe[i] = new byte[1000];
+        long read = perfAlloc.Valid ? perfAlloc.CurrentValue - before : 0;
+        GC.KeepAlive(probe);
+        perfFrameBytesRead = read;
+        bool works = read >= 64000 && read < 128000;
+        perfFrameBytes = works;
+        if (!works)
+            perfAlloc.Dispose();
+        return works;
+    }
+
+    static long perfFrameBytesRead;
+
+    /// <summary>The managed bytes allocated so far, by the best counter this player has; only differences mean
+    /// anything, and only within one frame for the frame counter.</summary>
+    static long PerfAllocNow() =>
+        PerfThreadBytesWork() ? GC.GetAllocatedBytesForCurrentThread()
+        : PerfFrameBytesWork() ? perfAlloc.CurrentValue
+        : GC.GetTotalMemory(false);
+
+    static string PerfAllocSource() =>
+        PerfThreadBytesWork() ? "thread bytes"
+        : PerfFrameBytesWork() ? "Unity's GC Allocated In Frame"
+        : FormattableString.Invariant(
+            $"heap growth (whole blocks; the frame counter read 64 kB as {perfFrameBytesRead} B)"
+        );
 
     /// <summary>Whether this Mono counts the thread's allocated bytes (the exact allocation rate); the heap's
     /// growth between collections stands in when it does not.</summary>
@@ -640,23 +872,27 @@ internal sealed partial class SelfTestRunner
     static long[] perfTicks = Array.Empty<long>();
     static long[] perfBytes = Array.Empty<long>();
     static int[] perfCalls = Array.Empty<int>();
+    static long[] perfMax = Array.Empty<long>();
 
     static readonly string[] PerfMessages = { "Update", "LateUpdate", "FixedUpdate", "OnGUI" };
     static readonly string[] PerfPatchNames = { "Prefix", "Postfix", "Finalizer" };
+    static readonly string[] PerfLateNames = { "OnBeforeRender", "TrackHead", "Pose" };
 
     static void PerfPre(out PerfMark __state) =>
-        __state = new PerfMark
-        {
-            Ticks = Stopwatch.GetTimestamp(),
-            Bytes = GC.GetAllocatedBytesForCurrentThread(),
-        };
+        __state = new PerfMark { Ticks = Stopwatch.GetTimestamp(), Bytes = PerfAllocNow() };
 
     static void PerfPost(MethodBase __originalMethod, PerfMark __state)
     {
         if (!perfIndex.TryGetValue(__originalMethod, out int i))
             return;
-        perfTicks[i] += Stopwatch.GetTimestamp() - __state.Ticks;
-        perfBytes[i] += GC.GetAllocatedBytesForCurrentThread() - __state.Bytes;
+        long took = Stopwatch.GetTimestamp() - __state.Ticks;
+        perfTicks[i] += took;
+        if (took > perfMax[i])
+            perfMax[i] = took;
+        // Heap growth, the last resort, reads negative for a call that spans a collection: left out.
+        long grown = PerfAllocNow() - __state.Bytes;
+        if (grown > 0)
+            perfBytes[i] += grown;
         perfCalls[i]++;
     }
 
@@ -695,15 +931,26 @@ internal sealed partial class SelfTestRunner
                 continue;
             bool component = typeof(MonoBehaviour).IsAssignableFrom(type);
             bool patch = type.GetCustomAttributes(typeof(HarmonyPatch), false).Length > 0;
-            if (!component && !patch)
-                continue;
             foreach (var m in type.GetMethods(All))
             {
-                if (m.IsAbstract || m.IsGenericMethodDefinition)
+                if (m.IsAbstract || m.IsGenericMethodDefinition || type == typeof(PerfProbe))
                     continue;
+                var ps = m.GetParameters();
                 if (
                     (component && !m.IsStatic && Array.IndexOf(PerfMessages, m.Name) >= 0)
                     || (patch && m.IsStatic && Array.IndexOf(PerfPatchNames, m.Name) >= 0)
+                    // The render pipeline's camera and context callbacks.
+                    || (ps.Length == 2 && ps[0].ParameterType == typeof(ScriptableRenderContext))
+                    // Before-render pose subscribers (LatePose.Posed, the rig's own) and the input sampler's
+                    // PlayerLoop step.
+                    || (
+                        ps.Length == 0
+                        && m.ReturnType == typeof(void)
+                        && (
+                            Array.IndexOf(PerfLateNames, m.Name) >= 0
+                            || (type == typeof(XRInput.XRInputSampler) && m.Name == "Sample")
+                        )
+                    )
                 )
                     targets.Add(m);
             }
@@ -712,6 +959,7 @@ internal sealed partial class SelfTestRunner
         perfTicks = new long[targets.Count];
         perfBytes = new long[targets.Count];
         perfCalls = new int[targets.Count];
+        perfMax = new long[targets.Count];
         var pre = new HarmonyMethod(
             typeof(SelfTestRunner).GetMethod(
                 nameof(PerfPre),
@@ -745,15 +993,36 @@ internal sealed partial class SelfTestRunner
         Array.Clear(perfTicks, 0, perfTicks.Length);
         Array.Clear(perfBytes, 0, perfBytes.Length);
         Array.Clear(perfCalls, 0, perfCalls.Length);
+        Array.Clear(perfMax, 0, perfMax.Length);
+        int fixed0 = Mathf.RoundToInt(Time.fixedTime / Time.fixedDeltaTime);
         int frame0 = Time.frameCount;
         var t0 = PerfProbe.Total;
         yield return Wait(PerfSampleSeconds);
         int frames = Mathf.Max(1, Time.frameCount - frame0);
         var t1 = PerfProbe.Total;
         harmony.UnpatchSelf();
+        var bodies = new StringBuilder();
+        foreach (var a in FindObjectsByType<CharacterAnimations>(FindObjectsSortMode.None))
+        {
+            var owner = a.GetComponentInParent<Character>();
+            bodies
+                .Append(bodies.Length > 0 ? ", " : "")
+                .Append(owner != null ? owner.name : a.name)
+                .Append(
+                    owner == null ? " (no Character)"
+                    : owner.IsLocal ? " (local)"
+                    : Avatar.AvatarPoseDriver.Of(owner) != null ? " (pose driver)"
+                    : " (no pose driver)"
+                );
+        }
+        // The physics-tick patches (ConfigureIK and its neighbours) run once a tick for every animated body.
+        PerfLog(
+            FormattableString.Invariant(
+                $"perf-own {place} physics: {(Mathf.RoundToInt(Time.fixedTime / Time.fixedDeltaTime) - fixed0) / (float)frames:0.00} ticks a frame at {Time.fixedDeltaTime * 1000f:0.0} ms; animated bodies: {bodies}"
+            )
+        );
 
         double tickMs = 1000.0 / Stopwatch.Frequency;
-        bool bytes = PerfThreadBytesWork();
         var order = new int[targets.Count];
         for (int i = 0; i < order.Length; i++)
             order[i] = i;
@@ -783,7 +1052,7 @@ internal sealed partial class SelfTestRunner
             if (shown++ < 30)
                 PerfLog(
                     FormattableString.Invariant(
-                        $"perf-own {place} {type.FullName.Replace("PeakXR.", "", StringComparison.Ordinal)}.{targets[i].Name}: {ms:0.0000} ms/frame, {(double)perfCalls[i] / frames:0.0} calls/frame, {(bytes ? (double)perfBytes[i] / frames : double.NaN):0} B/frame"
+                        $"perf-own {place} {type.FullName.Replace("PeakXR.", "", StringComparison.Ordinal)}.{targets[i].Name}: {ms:0.0000} ms/frame, {(double)perfCalls[i] / frames:0.0} calls/frame, longest call {perfMax[i] * tickMs:0.00} ms, {(double)perfBytes[i] / frames:0} B/frame"
                     )
                 );
         }
@@ -793,14 +1062,14 @@ internal sealed partial class SelfTestRunner
         foreach (var a in byArea)
             sb.Append(
                 FormattableString.Invariant(
-                    $"{(sb.Length > 0 ? ", " : "")}{a.Key} {a.Value.Ms:0.000} ms {(bytes ? (double)a.Value.Bytes / frames : double.NaN):0} B"
+                    $"{(sb.Length > 0 ? ", " : "")}{a.Key} {a.Value.Ms:0.000} ms {(double)a.Value.Bytes / frames:0} B"
                 )
             );
         PerfLog($"perf-own {place} by area (ms and bytes a frame): {sb}");
         int probed = Mathf.Max(1, t1.Frames - t0.Frames);
         PerfLog(
             FormattableString.Invariant(
-                $"perf-own {place} total: {total:0.000} ms/frame and {(bytes ? (double)totalBytes / frames : double.NaN):0} B/frame in {ran} methods that ran, of {targets.Count - refused} timed ({refused} could not be patched), over {frames} frames; main busy with the stopwatches on {(t1.Busy - t0.Busy) / probed:0.00} ms; a lower bound (no PlayerLoop, render or input callbacks, no inlined patches)"
+                $"perf-own {place} total: {total:0.000} ms/frame and {(double)totalBytes / frames:0} B/frame (by {PerfAllocSource()}) in {ran} methods that ran, of {targets.Count - refused} timed ({refused} could not be patched), over {frames} frames; main busy with the stopwatches on {(t1.Busy - t0.Busy) / probed:0.00} ms; a lower bound (no PlayerLoop, render or input callbacks, no inlined patches)"
             )
         );
     }
