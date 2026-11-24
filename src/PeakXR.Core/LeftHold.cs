@@ -138,9 +138,10 @@ public static class LeftHold
     /// <paramref name="depthZ"/>) held to the hold guard's limit <paramref name="depthLimit"/> (the caller passes
     /// HoldGuard.Limit of the right hold's depth, the limit the right hand's front turn keeps): a plane deeper than it
     /// puts the left forearm into the body and is out, the plain mirror's early return included. A NaN limit or
-    /// depth (unmeasured) rules nothing out. When every plane the gap rules allow is out by depth, or they allow none
-    /// and their plain-mirror fallback is out, the gap rules' choice stands and <paramref name="planesOut"/> says so:
-    /// with it false the returned plane is within the limit.
+    /// depth (unmeasured) rules nothing out. When every plane the gap rules allow is out by depth, the least deep of
+    /// them is kept (vr.504: a Berrynana kept the symmetry pick 0.035 m deep with another plane 0.001 over the limit),
+    /// and when they allow none and their plain-mirror fallback is out, that fallback stands;
+    /// <paramref name="planesOut"/> says so either way: with it false the returned plane is within the limit.
     /// </summary>
     public static LeftPlane Choose(
         float rightGap,
@@ -167,12 +168,19 @@ public static class LeftHold
         bool xIn = x && !(depthX > depthLimit);
         bool zIn = z && !(depthZ > depthLimit);
         planesOut = !(originIn || xIn || zIn) && (origin || x || z || depthOrigin > depthLimit);
-        if (!planesOut)
+        if (planesOut)
         {
-            origin = originIn;
-            x = xIn;
-            z = zIn;
+            var plane = LeftPlane.Origin;
+            float least = origin ? depthOrigin : float.PositiveInfinity;
+            if (x && depthX < least)
+                (plane, least) = (LeftPlane.CentreX, depthX);
+            if (z && depthZ < least)
+                plane = LeftPlane.CentreZ;
+            return plane;
         }
+        origin = originIn;
+        x = xIn;
+        z = zIn;
         if (origin && plainGap <= rightGap + Tolerance && plainGap >= rightGap - DeepTolerance)
             return LeftPlane.Origin;
         float best = float.PositiveInfinity;

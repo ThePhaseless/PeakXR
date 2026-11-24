@@ -241,7 +241,7 @@ public class LeftHoldTests
     }
 
     [Fact]
-    public void Choose_KeepsTheGapChoice_AndFlagsIt_WhenEveryPlaneIsPastTheLimit()
+    public void Choose_KeepsTheLeastDeepAllowedPlane_AndFlagsIt_WhenEveryPlaneIsPastTheLimit()
     {
         Assert.Equal(
             LeftPlane.Origin,
@@ -263,8 +263,10 @@ public class LeftHoldTests
             )
         );
         Assert.True(planesOut);
+        // The symmetry pick (CentreZ here) no longer stands: the least deep plane does (a Berrynana kept CentreZ at
+        // 0.035 m deep with Origin 0.011 against a 0.010 limit, vr.504).
         Assert.Equal(
-            LeftPlane.CentreZ,
+            LeftPlane.Origin,
             LeftHold.Choose(
                 0.05f,
                 0.25f,
@@ -283,6 +285,26 @@ public class LeftHoldTests
             )
         );
         Assert.True(planesOut);
+        Assert.Equal(
+            LeftPlane.CentreX,
+            LeftHold.Choose(
+                0.05f,
+                0.055f,
+                0.4f,
+                0.1f,
+                0f,
+                false,
+                false,
+                false,
+                false,
+                0.01f,
+                0.05f,
+                0.02f,
+                0.03f,
+                out planesOut
+            )
+        );
+        Assert.True(planesOut);
         // A plane the old rules already ruled out does not count: the launcher's z plane is shallow but barred.
         Assert.Equal(
             LeftPlane.CentreX,
@@ -297,7 +319,7 @@ public class LeftHoldTests
                 false,
                 false,
                 0.01f,
-                0.03f,
+                0.05f,
                 0.04f,
                 0f,
                 out planesOut

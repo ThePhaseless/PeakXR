@@ -20,6 +20,13 @@ public static class GripFit
     /// <summary>How much deeper than the game's hold the right forearm may sit after a shift, metres.</summary>
     public const float ForearmGrace = 0.005f;
 
+    /// <summary>The forearm depth a close-in shift may reach, metres: the game hold's own (<paramref name="gameDepth"/>)
+    /// plus <see cref="ForearmGrace"/>, and at least the item's surface (0). A forearm the game holds clear may come up
+    /// to the item: capped at its own depth plus the grace, ScoutsHonor's (0.062 m clear) stopped the shift at 0.005 m
+    /// (vr.504). NaN (unmeasured) refuses nothing.</summary>
+    public static float ForearmCap(float gameDepth) =>
+        float.IsNaN(gameDepth) ? float.NaN : Math.Max(gameDepth + ForearmGrace, 0f);
+
     /// <summary>A fist this little past <see cref="CloseInGap"/> is left where the game put it, metres.</summary>
     private const float MinExcess = 0.02f;
 

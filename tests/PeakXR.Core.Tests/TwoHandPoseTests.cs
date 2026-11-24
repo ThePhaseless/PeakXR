@@ -332,6 +332,9 @@ public class TwoHandPoseTests
     [InlineData(0f, 0f, true)]
     [InlineData(0.04f, 0.037f, true)]
     [InlineData(0.048f, 0.037f, false)]
+    // The game grip's own fist is off the item (the Glider's, 0.270 m off its collider): nothing to slide along.
+    [InlineData(0.27f, 0.27f, false)]
+    [InlineData(0.10f, 0.10f, true)]
     public void LineFistOk_KeepsTheFistOnTheItemNoFartherOff(float gap, float gap0, bool ok) =>
         Assert.Equal(ok, TwoHandPose.LineFistOk(gap, gap0));
 
