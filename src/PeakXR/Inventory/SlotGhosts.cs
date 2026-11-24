@@ -173,7 +173,9 @@ internal sealed class SlotGhosts : MonoBehaviour
             _ => EmptyColor,
         };
         color.a = Mathf.Min(1f, alpha);
-        ringMats[i].color = color;
+        // A material colour write dirties its properties every frame; most frames nothing changed.
+        if (ringMats[i].color != color)
+            ringMats[i].color = color;
 
         // GetIcon reads GUIManager settings (Item.cs:83); without a HUD, retry next frame.
         if (shown[i] != item && (item == null || GUIManager.instance != null))
@@ -186,7 +188,11 @@ internal sealed class SlotGhosts : MonoBehaviour
             icons[i].enabled = hasIcon;
         // The item that is out in a hand leaves a faded icon behind: its slot is still taken.
         if (hasIcon)
-            iconMats[i].color = new Color(1f, 1f, 1f, look == SlotLook.Selected ? 0.35f : 0.95f);
+        {
+            var tint = new Color(1f, 1f, 1f, look == SlotLook.Selected ? 0.35f : 0.95f);
+            if (iconMats[i].color != tint)
+                iconMats[i].color = tint;
+        }
 
         float size = slot.Radius * 2f * (hovered ? HoverScale : 1f);
         roots[i]
