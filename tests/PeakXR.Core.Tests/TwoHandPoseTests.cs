@@ -290,4 +290,138 @@ public class TwoHandPoseTests
         Assert.True(Vector3.Distance(aPos, pf) < 0.01f);
         Assert.True(TwoHandPose.Weight(-1f) == 0f && TwoHandPose.Weight(10f) == 1f);
     }
+
+    [Theory]
+    // a == b is today's single grip.
+    [InlineData(0.1f, true, true)]
+    [InlineData(0.4f, true, false)]
+    [InlineData(0.1f, false, false)]
+    public void SecondGripOnLine_WithOnePointMatchesSecondGrip(float off, bool hasGrip, bool snaps)
+    {
+        var grip = new Vector3(-0.3f, 0f, 0f);
+        var hand = grip + new Vector3(0f, off, 0f);
+        var got = TwoHandPose.SecondGripOnLine(hand, hasGrip, grip, grip, 0.25f);
+        TestUtil.Near(TwoHandPose.SecondGrip(hand, hasGrip, grip, 0.25f), got);
+        TestUtil.Near(snaps ? grip : hand, got);
+    }
+
+    [Fact]
+    public void SecondGripOnLine_ProjectsOntoTheSegmentAndClampsAtItsEnds()
+    {
+        var a = new Vector3(0f, -0.2f, 0f);
+        var b = new Vector3(0f, 0.2f, 0f);
+        // Beside the middle: its projection.
+        TestUtil.Near(
+            new Vector3(0f, 0.05f, 0f),
+            TwoHandPose.SecondGripOnLine(new Vector3(0.1f, 0.05f, 0f), true, a, b, 0.25f)
+        );
+        // Past an end: that end.
+        TestUtil.Near(
+            b,
+            TwoHandPose.SecondGripOnLine(new Vector3(0.05f, 0.3f, 0f), true, a, b, 0.25f)
+        );
+        // Out of reach of the whole segment: where the hand closed.
+        var far = new Vector3(0.4f, 0f, 0f);
+        TestUtil.Near(far, TwoHandPose.SecondGripOnLine(far, true, a, b, 0.25f));
+    }
+
+    [Theory]
+    // Torch: the game grip sits 0.037 off, so a fist sliding into the item (gap 0) is refused.
+    [InlineData(0f, 0.037f, false)]
+    // Parasol: the game grip is already inside, so inside stays allowed.
+    [InlineData(0f, 0f, true)]
+    [InlineData(0.04f, 0.037f, true)]
+    [InlineData(0.048f, 0.037f, false)]
+    public void LineFistOk_KeepsTheFistOnTheItemNoFartherOff(float gap, float gap0, bool ok) =>
+        Assert.Equal(ok, TwoHandPose.LineFistOk(gap, gap0));
+
+    [Theory]
+    [InlineData(-0.09f, -0.086f, true)]
+    [InlineData(-0.08f, -0.086f, false)]
+    // Past LineMainClear the fist only has to stay 0.10 from the main one.
+    [InlineData(0.10f, 0.3f, true)]
+    [InlineData(0.09f, 0.3f, false)]
+    // No side of the main hand to stay on.
+    [InlineData(0.2f, 0f, false)]
+    [InlineData(-0.2f, 0f, false)]
+    [InlineData(0f, 0f, false)]
+    public void LineClearOfMain_KeepsTheFistOnItsSideOfTheMainHand(
+        float along,
+        float along0,
+        bool ok
+    ) => Assert.Equal(ok, TwoHandPose.LineClearOfMain(along, along0));
+
+    [Fact]
+    public void LineExtent_WalksBothWaysToTheFirstFailingStep()
+    {
+        TwoHandPose.LineExtent(s => s >= -0.13f && s <= 0.01f, out var lo, out var hi);
+        TestUtil.Near(-0.12f, lo);
+        TestUtil.Near(0f, hi);
+
+        // A gap in the run stops the walk there, even if later steps pass again.
+        TwoHandPose.LineExtent(s => s < 0.05f || s > 0.07f, out _, out hi);
+        TestUtil.Near(0.04f, hi);
+
+        // Nothing passes at the grip itself: no line.
+        TwoHandPose.LineExtent(s => MathF.Abs(s) > 0.001f, out lo, out hi);
+        Assert.Equal(0f, lo);
+        Assert.Equal(0f, hi);
+    }
+
+    [Fact]
+    public void LineExtent_StopsAtLineMaxRun()
+    {
+        var calls = 0;
+        TwoHandPose.LineExtent(
+            _ =>
+            {
+                calls++;
+                return true;
+            },
+            out var lo,
+            out var hi
+        );
+        TestUtil.Near(-TwoHandPose.LineMaxRun, lo);
+        TestUtil.Near(TwoHandPose.LineMaxRun, hi);
+        Assert.Equal(61, calls);
+    }
+
+    [Fact]
+    public void LineExtent_TorchRowWalksDownTheShaftOnly()
+    {
+        // Torch from hold-points.csv: a stick along item y, the main hand above Hand_L.
+        var min = new Vector3(-0.067f, -0.126f, -0.059f);
+        var max = new Vector3(0.060f, 0.522f, 0.077f);
+        var handR = new Vector3(0.077f, 0.113f, -0.113f);
+        var handL = new Vector3(-0.118f, 0.018f, -0.108f);
+        var u = Vector3.UnitY;
+        var fistR = handR + new Vector3(-0.07f, 0.003f, 0.06f);
+        Vector3 FistL(float s) => handL + s * u + new Vector3(0.07f, 0f, 0.06f);
+        // The shaft as a cylinder of radius 0.06 on the bounds' centre line, flat-ended.
+        var cx = (min.X + max.X) * 0.5f;
+        var cz = (min.Z + max.Z) * 0.5f;
+        float Gap(Vector3 p)
+        {
+            var radial = MathF.Max(
+                0f,
+                MathF.Sqrt((p.X - cx) * (p.X - cx) + (p.Z - cz) * (p.Z - cz)) - 0.06f
+            );
+            var axial = MathF.Max(0f, MathF.Max(min.Y - p.Y, p.Y - max.Y));
+            return MathF.Sqrt(radial * radial + axial * axial);
+        }
+        var gap0 = Gap(FistL(0f));
+        var along0 = Vector3.Dot(FistL(0f) - fistR, u);
+        TwoHandPose.LineExtent(
+            s =>
+                TwoHandPose.LineFistOk(Gap(FistL(s)), gap0)
+                && TwoHandPose.LineClearOfMain(Vector3.Dot(FistL(s) - fistR, u), along0),
+            out var lo,
+            out var hi
+        );
+        Assert.Equal(0f, hi);
+        Assert.True(lo < 0f);
+        Assert.True(hi - lo >= TwoHandPose.LineMinLength);
+        // It stops near the shaft's foot, not out in the air below it.
+        Assert.True(handL.Y + lo > min.Y - 0.03f);
+    }
 }

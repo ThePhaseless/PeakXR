@@ -38,6 +38,17 @@ internal sealed class HandRig
     private readonly Quaternion handFromController;
     private bool curled;
 
+    /// <summary>Unit direction from the hand bone toward the elbow, in the bone's frame: the straight forearm the
+    /// hold guards measure (Core HoldGuard).</summary>
+    public readonly Vector3 ForearmInBone;
+
+    private static HandRig builtRight;
+    private static HandRig builtLeft;
+
+    /// <summary>The last rig built for that hand. Every character shares the scout bind pose, so item data with no
+    /// rig of its own (ItemHoldInfo's grip fit) reads the hand from it; null before any avatar is built.</summary>
+    internal static HandRig Built(bool left) => left ? builtLeft : builtRight;
+
     /// <summary>The curls last drawn (<see cref="Curl"/>), for the self-test.</summary>
     public FingerCurls Drawn { get; private set; }
 
@@ -85,6 +96,7 @@ internal sealed class HandRig
 
         var look = Quaternion.LookRotation(forward, up);
         handFromController = Quaternion.Inverse(look);
+        ForearmInBone = -forward.normalized;
 
         // Where the fingers point past the knuckles at rest (the middle finger's outer bone).
         var fingers = forward;
@@ -109,6 +121,10 @@ internal sealed class HandRig
                     .U();
             }
         }
+        if (IsLeft)
+            builtLeft = this;
+        else
+            builtRight = this;
     }
 
     private Transform Joint(int finger, int joint) => joints[finger * Joints + joint];

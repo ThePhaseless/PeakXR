@@ -1,14 +1,17 @@
 using System.Collections.Generic;
 using PeakXR.Core;
+using PeakXR.UI.Passport;
 using UnityEngine;
+using NVector3 = System.Numerics.Vector3;
 
 namespace PeakXR.Avatar;
 
 /// <summary>
 /// Hold profile (handedness, grip preset), shape and grip points of a held item. The profile comes from
 /// <see cref="ItemHoldTable"/>: known names first, else traits read from the item's components and size, so new
-/// items from future game versions still get a sensible profile. Profiles and shapes are cached per item id; grip
-/// transforms per instance.
+/// items from future game versions still get a sensible profile. Profiles and shapes are cached per item id; the grip
+/// fit (close-in shifts, left hold, second-grip line) per item id and drawn scale; grip transforms and the forearm
+/// guards' results per instance, so each driver keeps its own.
 /// </summary>
 internal sealed class ItemHoldInfo
 {
@@ -35,25 +38,58 @@ internal sealed class ItemHoldInfo
     public Vector3 BoundsMax;
 
     /// <summary>Item children named <c>Hand_R</c>/<c>Hand_L</c>: where vanilla puts the hands
-    /// (<c>CharacterItems.GetItemPosRight</c>, CharacterItems.cs:879).</summary>
+    /// (<c>CharacterItems.GetItemPosRight</c>, CharacterItems.cs:879). The game's own grips, for the game baselines;
+    /// the hold uses the effective ones (<see cref="GripLocal"/>, <see cref="SecondGripLocal"/>). The transforms are
+    /// never moved: vanilla peers read them (CharacterItems.cs:859-907).</summary>
     public Transform GripRight;
     public Transform GripLeft;
 
     /// <summary>
-    /// World position of the secondary hand's grip on the bound item: <c>Hand_L</c> for a right-primary hold, where
-    /// the left hold puts it for a left-primary one (<see cref="HoldLocal"/>), where it is drawn
-    /// (<see cref="HeldItemScale.ToVisual"/>). False when the item has no <c>Hand_L</c>.
+    /// World position of the secondary hand's grip on the bound item: the effective <c>Hand_L</c> for a right-primary
+    /// hold, where the left hold puts it for a left-primary one (<see cref="HoldLocal"/>), where it is drawn
+    /// (<see cref="HeldItemScale.ToVisual"/>). False without a second grip (<see cref="HasSecondGrip"/>).
     /// </summary>
     public bool SecondGrip(bool primaryLeft, out Vector3 world)
     {
         world = default;
-        if (item == null || GripLeft == null)
+        if (!HasSecondGrip)
             return false;
-        var local = item.transform.InverseTransformPoint(GripLeft.position);
         world = HeldItemScale.ToVisual(
             item,
-            item.transform.TransformPoint(HoldLocal(local, primaryLeft, primaryGrip: false))
+            item.transform.TransformPoint(
+                HoldLocal(SecondGripLocal, primaryLeft, primaryGrip: false)
+            )
         );
+        return true;
+    }
+
+    /// <summary>The item offers its <c>Hand_L</c> as a second grip: vanilla never joins a left hand to a
+    /// <c>rightHandOnly</c> item (CharacterItems.cs:641-651), and the dagger's <c>Hand_L</c> sits 0.5 m off it.</summary>
+    internal bool HasSecondGrip => item != null && GripLeft != null && !item.rightHandOnly;
+
+    /// <summary>The second grip in the item frame for a right-primary hold at game size: <c>Hand_L</c> plus its
+    /// close-in shift, else the effective primary grip.</summary>
+    internal Vector3 SecondGripLocal =>
+        HasSecondGrip ? GripLeft.localPosition + LeftGripShift : GripLocal;
+
+    /// <summary>
+    /// The segment of the item frame (right-primary hold, game size) the second hand may close on: the walked
+    /// second-grip line on a stick or pole, else both ends at <see cref="SecondGripLocal"/>. False without a second
+    /// grip.
+    /// </summary>
+    internal bool SecondLine(out Vector3 a, out Vector3 b)
+    {
+        a = b = default;
+        if (!HasSecondGrip)
+            return false;
+        ref readonly var f = ref Left();
+        if (f.HasLine)
+        {
+            a = f.LineA;
+            b = f.LineB;
+        }
+        else
+            a = b = GripLeft.localPosition + f.LeftGripShift;
         return true;
     }
 
@@ -71,17 +107,39 @@ internal sealed class ItemHoldInfo
             + (primaryGrip ? left.Shift : left.SecondShift);
     }
 
-    /// <summary>How far this hold's palm (the holding hand's with <paramref name="primaryGrip"/>, else the second
-    /// hand's) is from the item's colliders, metres; NaN without that grip or an enabled collider. Self-test vr.244.
-    /// </summary>
+    /// <summary>How far this hold's fist (the holding hand's with <paramref name="primaryGrip"/>, else the second
+    /// hand's: the controller origin with that hand's bone on the effective grip) is from the item's colliders,
+    /// metres; NaN without that grip, an enabled collider or the fit. Self-test vr.244.</summary>
     internal float HoldGap(bool primaryLeft, bool primaryGrip)
     {
         var grip = primaryGrip ? GripRight : GripLeft;
-        if (item == null || grip == null)
+        var rig = HandRig.Built(!primaryGrip);
+        if (item == null || grip == null || rig == null || (!primaryGrip && !HasSecondGrip))
             return float.NaN;
-        float gap = Gap(HoldLocal(Palm(grip), primaryLeft, primaryGrip), out _);
+        if (!FitReady || HeldItemScale.Scaled(item))
+            return float.NaN;
+        var fist = Fist(
+            rig,
+            primaryGrip ? GripLocal : SecondGripLocal,
+            Quaternion.Inverse(item.transform.rotation) * grip.rotation
+        );
+        float gap = Gap(HoldLocal(fist, primaryLeft, primaryGrip), out _);
         return float.IsInfinity(gap) ? float.NaN : gap;
     }
+
+    /// <summary>The bound item's grip fit is measured (or needs none) for its current drawn scale; until then the
+    /// hold uses the game grips and the plain mirror.</summary>
+    internal bool FitReady => item != null && Left().Ready;
+
+    /// <summary>Every left-hold plane put the left forearm deeper than the guard limit, so the gap rules' choice
+    /// stands (self-test vr.504).</summary>
+    internal bool LeftPlanesOut => item != null && Left().PlanesOut;
+
+    /// <summary>The close-in shift of <c>Hand_R</c> in the item frame (<see cref="GripFit"/>); zero for most
+    /// items.</summary>
+    internal Vector3 RightShift => item != null ? Left().RightShift : Vector3.zero;
+
+    private Vector3 LeftGripShift => item != null ? Left().LeftGripShift : Vector3.zero;
 
     /// <summary>The bound item's front and back differ, so its left hold keeps the side facing the player (self-test
     /// notes).</summary>
@@ -102,7 +160,7 @@ internal sealed class ItemHoldInfo
             if (!Left().LongAxis)
                 return true;
             ref readonly var left = ref Left();
-            var grip = GripRight.localPosition.N();
+            var grip = GripLocal.N();
             return LeftHold.TurnsEnd(
                 left.Plane,
                 left.Centre.N(),
@@ -127,12 +185,26 @@ internal sealed class ItemHoldInfo
         rot = r.U();
     }
 
-    /// <summary>The grip the holding hand takes (<c>Hand_R</c>, else <c>Hand_L</c>; mirrored for the left hand),
-    /// in the item frame: the pivot the item is drawn smaller about.</summary>
+    /// <summary>The grip the holding hand takes (the effective <c>Hand_R</c>: the game's plus its close-in shift,
+    /// else <c>Hand_L</c>; mirrored for the left hand), in the item frame: the pivot the item is drawn smaller
+    /// about.</summary>
     public Vector3 GripLocal =>
-        GripRight != null ? GripRight.localPosition
-        : GripLeft != null ? GripLeft.localPosition
+        GripRight != null ? GripRight.localPosition + RightShift
+        : GripLeft != null ? GripLeft.localPosition + LeftGripShift
         : Vector3.zero;
+
+    /// <summary>The holding grip's rotation in the item frame, as CharacterItems.GetItemRotRight reads it
+    /// (CharacterItems.cs:879-894); identity without a grip. Shifts never turn it.</summary>
+    internal Quaternion GripRotLocal
+    {
+        get
+        {
+            var grip = GripRight != null ? GripRight : GripLeft;
+            return item != null && grip != null
+                ? Quaternion.Inverse(item.transform.rotation) * grip.rotation
+                : Quaternion.identity;
+        }
+    }
 
     /// <summary>The item's thinnest side, metres: what the fingers close round.</summary>
     public float Thickness
@@ -154,13 +226,25 @@ internal sealed class ItemHoldInfo
         public Vector3 Front;
         public Vector3 Min;
         public Vector3 Max;
-        public LeftFit Left;
     }
 
-    /// <summary>The left-primary hold of an item id, measured once its colliders are on.</summary>
-    private struct LeftFit
+    /// <summary>The grips of an item id at one drawn scale, measured once its colliders are on.</summary>
+    private struct Fit
     {
         public bool Ready;
+
+        /// <summary>Close-in shifts of <c>Hand_R</c> and <c>Hand_L</c> (<see cref="GripFit"/>), item frame.</summary>
+        public Vector3 RightShift;
+        public Vector3 LeftGripShift;
+
+        /// <summary>The second-grip line (right-primary item frame, game size), when the walk found one.</summary>
+        public bool HasLine;
+        public Vector3 LineA;
+        public Vector3 LineB;
+
+        /// <summary>Every left-hold plane was deeper than the guard limit.</summary>
+        public bool PlanesOut;
+
         public LeftPlane Plane;
         public Vector3 Centre;
         public Vector3 Shift;
@@ -173,134 +257,580 @@ internal sealed class ItemHoldInfo
         public bool Front;
     }
 
-    private static readonly LeftFit PlainMirror;
+    private static readonly Fit Unmeasured;
 
     private static readonly Dictionary<ushort, Entry> byId = new();
+
+    /// <summary>Fits keyed by item id and drawn scale (<see cref="FitKey"/>): the local player's own item is drawn at
+    /// <c>Interaction.HeldItemScale</c>, a peer's view of it at game size.</summary>
+    private static readonly Dictionary<int, Fit> fits = new();
+    private static readonly HashSet<int> slideLogged = new();
     private static readonly List<MeshFilter> filters = new();
     private static readonly List<SkinnedMeshRenderer> skins = new();
 
     private Item item;
 
-    private static readonly System.Numerics.Vector3[] probes = new System.Numerics.Vector3[
-        LeftHold.ProbeCount
-    ];
+    private static readonly NVector3[] probes = new NVector3[LeftHold.ProbeCount];
     private static readonly float[] probeGaps = new float[LeftHold.ProbeCount];
     private static readonly float[] reflectedGaps = new float[LeftHold.ProbeCount];
+    private static readonly NVector3[] armRight = new NVector3[HoldGuard.ForearmSamples];
+    private static readonly NVector3[] armScratch = new NVector3[HoldGuard.ForearmSamples];
+    private static readonly NVector3[] armControl = new NVector3[HoldGuard.ForearmSamples];
 
-    /// <summary>The bound item's left hold: measured on the first call its colliders allow (Item.SetState makes them
-    /// solid while held, Item.cs:779), cached per item id; the plain mirror until then.</summary>
-    private ref readonly LeftFit Left()
+    // shortcut: a peer's game-size view of an item uses the plane chosen for game size, not the holder's drawn one;
+    // upgrade only if a two-player check shows a visible mismatch.
+    private static int FitKey(Item item, out float s)
     {
-        if (!byId.TryGetValue(item.itemID, out var entry))
-            return ref PlainMirror;
-        if (!entry.Left.Ready && MeasureLeft(ref entry.Left))
-        {
-            byId[item.itemID] = entry;
-            Plugin.Log.LogDebug(
-                $"[avatar] left hold {item.name}: mirror {entry.Left.Plane}, shift {entry.Left.Shift.magnitude:0.000} m, second {entry.Left.SecondShift.magnitude:0.000} m"
-            );
-        }
-        leftFit = entry.Left;
-        return ref leftFit;
+        s = HeldItemScale.Factor(item);
+        return item.itemID * 64 + Mathf.Clamp(Mathf.RoundToInt(s / 0.05f), 1, 63);
+    }
+
+    /// <summary>The bound item's fit at its current drawn scale: measured on the first call that may (Item.SetState
+    /// makes the colliders solid while held, Item.cs:779; never on a scaled or shrunk copy), then cached; the game
+    /// grips and the plain mirror until then.</summary>
+    // shortcut: the fit uses the wrist offsets of the moment it is measured, so a later Avatar wrist tweak reaches only
+    // items measured after it; add the offsets to the key if testers tweak wrists mid-session.
+    private ref readonly Fit Left()
+    {
+        int key = FitKey(item, out float s);
+        if (fits.TryGetValue(key, out fit))
+            return ref fit;
+        if (!CanFit())
+            return ref Unmeasured;
+        fit = MeasureFit(s);
+        fits[key] = fit;
+        Plugin.Log.LogDebug(
+            $"[avatar] left hold {item.name} x{s:0.00}: mirror {fit.Plane}, shift {fit.Shift.magnitude:0.000} m, second {fit.SecondShift.magnitude:0.000} m; grip shift R {fit.RightShift.magnitude:0.000} m L {fit.LeftGripShift.magnitude:0.000} m; line {Vector3.Distance(fit.LineA, fit.LineB):0.000} m"
+        );
+        return ref fit;
     }
 
     // A field, not a local: the method above returns it by ref.
 #pragma warning disable S1450
-    private LeftFit leftFit;
+    private Fit fit;
 #pragma warning restore S1450
 
-    /// <summary>
-    /// Fits the left hold to the item's colliders (the drawn meshes are not readable at runtime; the colliders of
-    /// most items are their own convex meshes): the plane by <see cref="LeftHold.Choose"/>, then the shifts that put
-    /// the left palm and the second hand's palm back as near the item as in the right hold. Palms are the centres of
-    /// the game's preview hands under each grip (HandVisual.cs:9 only hides them). False while no collider is on.
-    /// </summary>
-    private bool MeasureLeft(ref LeftFit fit)
+    /// <summary>Both rigs exist and the item stands at game size with a solid collider on.</summary>
+    private bool CanFit() =>
+        HandRig.Built(false) != null
+        && HandRig.Built(true) != null
+        && !HeldPassport.Shrunk(item)
+        && Measurable();
+
+    /// <summary>The item's colliders are at game size (<see cref="HeldItemScale.Scaled"/>) and one is solid.</summary>
+    private bool Measurable()
     {
-        var cols = item.colliders;
-        bool any = false;
-        if (cols != null)
-        {
-            foreach (var col in cols)
-                any |= col != null && col.enabled && col.gameObject.activeInHierarchy;
-        }
-        if (!any || GripRight == null)
+        if (HeldItemScale.Scaled(item) || item.colliders == null)
             return false;
+        foreach (var col in item.colliders)
+        {
+            if (Solid(col))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>A collider the self-test judge measures against (SelfTestRunner.ItemSolidGap): on, active, not a
+    /// trigger.</summary>
+    private static bool Solid(Collider col) =>
+        col != null && col.enabled && !col.isTrigger && col.gameObject.activeInHierarchy;
+
+    /// <summary>
+    /// Fits the hold to the item's colliders (the drawn meshes are not readable at runtime; the colliders of most
+    /// items are their own convex meshes), at game size, from local values only (the accessors read this fit):
+    /// 1. on the few items whose game grip is clearly wrong (<see cref="GripFit"/>), each grip moved toward the item;
+    /// 2. the left hold on those effective grips, fitted to the real fists: the plane by <see cref="LeftHold.Choose"/>
+    ///    with each plane's left forearm depth at the drawn factor held to the guard's limit, then the shifts that
+    ///    put the left fist and the second hand's fist back as near the item as in the right hold;
+    /// 3. a second-grip line on a stick or pole: <c>Hand_L</c> slid along it while the fist stays on the item.
+    /// </summary>
+    private Fit MeasureFit(float s)
+    {
+        var result = new Fit { Ready = true };
+        if (GripRight == null)
+            return result;
+        var rightRig = HandRig.Built(false);
+        var leftRig = HandRig.Built(true);
+        var itemInv = Quaternion.Inverse(item.transform.rotation);
+        var gameR = GripRight.localPosition;
+        var rotR = itemInv * GripRight.rotation;
+        bool second = HasSecondGrip;
+        var gameL = second ? GripLeft.localPosition : gameR;
+        var rotL = second ? itemInv * GripLeft.rotation : rotR;
+
+        if (GripFit.CloseIn(item.name))
+        {
+            result.RightShift = CloseIn(rightRig, gameR, rotR, GameDepth(gameR, rotR, 1f));
+            if (second)
+                result.LeftGripShift = CloseIn(leftRig, gameL, rotL, float.NaN);
+        }
+        var gripR = gameR + result.RightShift;
+        var gripL = gameL + result.LeftGripShift;
+
         var size = BoundsMax - BoundsMin;
         float longest = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
         var centre = ((BoundsMin + BoundsMax) * 0.5f).N();
-
-        var palm = Palm(GripRight);
-        float rightGap = Gap(palm, out _);
-        float plainGap = Gap(LeftHold.Reflect(palm.N(), LeftPlane.Origin, centre).U(), out _);
+        var fistR = Fist(rightRig, gripR, rotR);
+        float rightGap = Gap(fistR, out _);
+        float plainGap = Gap(LeftHold.Reflect(fistR.N(), LeftPlane.Origin, centre).U(), out _);
 
         LeftHold.Probes(BoundsMin.N(), BoundsMax.N(), probes);
         for (int i = 0; i < probes.Length; i++)
             probeGaps[i] = Gap(probes[i].U(), out _);
+        // The far end along the longest side, away from the grip: a plane that turns it round is out (vr.244: the
+        // colliders read the checkpoint flag nearly as even across x as across z, and the x plane put its pole's far
+        // end behind the fist).
+        // Only an item with a long axis has a far end to keep: a ball or a plush as wide as it is tall has none (vr.244:
+        // the CactusBall's "far end" swung round across x and nothing a player sees changed).
+        var grip = gripR.N();
+        var end = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip);
+        result.LongAxis = LeftHold.HasLongAxis(size.N());
+        float asymZ = Asym(LeftPlane.CentreZ);
+        // An item whose front and back differ keeps the side the right hold shows the player: no half turn (vr.244:
+        // BingBong showed the back of its head in the left hand). The front table knows the ones whose front is only
+        // in the texture (docs/research/item-fronts.csv).
+        result.Front = LeftHold.HasFront(asymZ) || HasFront;
+
+        // Each plane's left forearm, drawn: the right one (its bone on the effective Hand_R) reflected and shifted as
+        // the left hold moves the item (LeftHold.Correction), shrunk about that plane's pivot. The limit is the one the
+        // right hand's own front turn keeps, from the game's right hold at the same size.
+        HoldGuard.ForearmPoints(grip, (rotR * rightRig.ForearmInBone).N(), armRight);
+        float limit = HoldGuard.Limit(GameDepth(gameR, rotR, s));
+        var shiftO = ShiftFor(fistR, rightGap, LeftPlane.Origin);
+        var shiftX = ShiftFor(fistR, rightGap, LeftPlane.CentreX);
+        var shiftZ = ShiftFor(fistR, rightGap, LeftPlane.CentreZ);
+        float depthO = PlaneDepth(LeftPlane.Origin, shiftO);
+        float depthX = PlaneDepth(LeftPlane.CentreX, shiftX);
+        float depthZ = PlaneDepth(LeftPlane.CentreZ, shiftZ);
+        result.Plane = LeftHold.Choose(
+            rightGap,
+            plainGap,
+            Asym(LeftPlane.Origin),
+            Asym(LeftPlane.CentreX),
+            asymZ,
+            Aimed || result.Front,
+            result.LongAxis && LeftHold.TurnsEnd(LeftPlane.Origin, centre, grip, end),
+            result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreX, centre, grip, end),
+            result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreZ, centre, grip, end),
+            limit,
+            depthO,
+            depthX,
+            depthZ,
+            out result.PlanesOut
+        );
+        result.Centre = centre.U();
+        result.Shift =
+            result.Plane == LeftPlane.CentreX ? shiftX
+            : result.Plane == LeftPlane.CentreZ ? shiftZ
+            : shiftO;
+        if (result.PlanesOut)
+        {
+            var best = LeftPlane.Origin;
+            float least = depthO;
+            if (float.IsNaN(least) || depthX < least)
+                (best, least) = (LeftPlane.CentreX, depthX);
+            if (float.IsNaN(least) || depthZ < least)
+                (best, least) = (LeftPlane.CentreZ, depthZ);
+            Plugin.Log.LogInfo(
+                $"[avatar] left hold {item.name}: every plane deeper than the limit (best {best} {least:0.000} vs limit {limit:0.000}); kept {result.Plane}"
+            );
+        }
+        var fistL = second ? Fist(leftRig, gripL, rotL) : fistR;
+        if (second)
+            result.SecondShift = ShiftFor(fistL, Gap(fistL, out _), result.Plane);
+
+        if (
+            !Aimed
+            && second
+            && ItemHoldTable.AcceptsSecondHand(Profile.Handedness, !item.rightHandOnly)
+        )
+            WalkLine(ref result, size, gripR, gripL, fistR, fistL);
+        return result;
+
         float Asym(LeftPlane plane)
         {
             for (int i = 0; i < probes.Length; i++)
                 reflectedGaps[i] = Gap(LeftHold.Reflect(probes[i], plane, centre).U(), out _);
             return LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
         }
-        // The far end along the longest side, away from the grip: a plane that turns it round is out (vr.244: the
-        // colliders read the checkpoint flag nearly as even across x as across z, and the x plane put its pole's far
-        // end behind the fist).
-        // Only an item with a long axis has a far end to keep: a ball or a plush as wide as it is tall has none (vr.244:
-        // the CactusBall's "far end" swung round across x and nothing a player sees changed).
-        var grip = GripRight.localPosition.N();
-        var end = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip);
-        fit.LongAxis = LeftHold.HasLongAxis(size.N());
-        float asymZ = Asym(LeftPlane.CentreZ);
-        // An item whose front and back differ keeps the side the right hold shows the player: no half turn (vr.244:
-        // BingBong showed the back of its head in the left hand). The front table knows the ones whose front is only
-        // in the texture (docs/research/item-fronts.csv).
-        fit.Front = LeftHold.HasFront(asymZ) || HasFront;
-        fit.Plane = LeftHold.Choose(
-            rightGap,
-            plainGap,
-            Asym(LeftPlane.Origin),
-            Asym(LeftPlane.CentreX),
-            asymZ,
-            Aimed || fit.Front,
-            fit.LongAxis && LeftHold.TurnsEnd(LeftPlane.Origin, centre, grip, end),
-            fit.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreX, centre, grip, end),
-            fit.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreZ, centre, grip, end)
-        );
-        fit.Centre = centre.U();
-        fit.Shift = ShiftFor(palm, rightGap, fit.Plane, centre);
-        if (GripLeft != null)
-        {
-            var second = Palm(GripLeft);
-            fit.SecondShift = ShiftFor(second, Gap(second, out _), fit.Plane, centre);
-        }
-        fit.Ready = true;
-        return true;
 
-        Vector3 ShiftFor(Vector3 rightPalm, float gap, LeftPlane plane, System.Numerics.Vector3 c)
+        Vector3 ShiftFor(Vector3 rightFist, float gap, LeftPlane plane)
         {
-            var leftPalm = LeftHold.Reflect(rightPalm.N(), plane, c).U();
-            Gap(leftPalm, out var closest);
-            return LeftHold.Shift(gap, leftPalm.N(), closest.N()).U();
+            var leftFist = LeftHold.Reflect(rightFist.N(), plane, centre).U();
+            Gap(leftFist, out var closest);
+            return LeftHold.Shift(gap, leftFist.N(), closest.N()).U();
+        }
+
+        float PlaneDepth(LeftPlane plane, Vector3 shift)
+        {
+            var sh = shift.N();
+            for (int i = 0; i < armRight.Length; i++)
+                armScratch[i] = LeftHold.Reflect(armRight[i], plane, centre) + sh;
+            return DepthAt(armScratch, LeftHold.Reflect(grip, plane, centre).U() + shift, s);
         }
     }
 
-    /// <summary>Centre of the game's preview hand under <paramref name="grip"/> in the item frame, else the grip.</summary>
-    private Vector3 Palm(Transform grip)
+    /// <summary>
+    /// The second-grip line (Core <see cref="TwoHandPose.LineExtent"/>): <c>Hand_L</c> slid along the stick's long
+    /// axis, or on a two-hand pole along the line through both grips, while the left fist stays as near the item as
+    /// the game grip's and on its own side of the main fist. The longer walk wins when it reaches
+    /// <see cref="TwoHandPose.LineMinLength"/>.
+    /// </summary>
+    private void WalkLine(
+        ref Fit result,
+        Vector3 size,
+        Vector3 gripR,
+        Vector3 gripL,
+        Vector3 fistR,
+        Vector3 fistL
+    )
     {
-        var t = item.transform;
-        if (
-            grip.childCount > 0
-            && grip.GetChild(0).TryGetComponent(out MeshFilter preview)
-            && preview.sharedMesh != null
-        )
-            return t.InverseTransformPoint(
-                preview.transform.TransformPoint(preview.sharedMesh.bounds.center)
+        float gap0 = Gap(fistL, out _);
+        // No measurable collider (only concave meshes): every step would read as on the item.
+        if (float.IsInfinity(gap0))
+            return;
+        float bestLength = 0f,
+            bestLo = 0f,
+            bestHi = 0f;
+        var bestDir = Vector3.zero;
+        var stick = HoldSweep.StickAxis(size.N()).U();
+        if (stick != Vector3.zero)
+            Walk(stick);
+        var span = gripL - gripR;
+        if (Profile.Grip == GripPreset.TwoHandPole && span.magnitude >= TwoHandPose.MinSpacing)
+            Walk(span.normalized);
+        if (bestLength < TwoHandPose.LineMinLength)
+            return;
+        result.HasLine = true;
+        result.LineA = gripL + bestLo * bestDir;
+        result.LineB = gripL + bestHi * bestDir;
+
+        void Walk(Vector3 u)
+        {
+            float along0 = Vector3.Dot(fistL - fistR, u);
+            // The fist moves with the bone: the rotation stays the game's.
+            TwoHandPose.LineExtent(
+                t =>
+                {
+                    var f = fistL + t * u;
+                    return TwoHandPose.LineFistOk(Gap(f, out _), gap0)
+                        && TwoHandPose.LineClearOfMain(Vector3.Dot(f - fistR, u), along0);
+                },
+                out float lo,
+                out float hi
             );
-        return t.InverseTransformPoint(grip.position);
+            if (hi - lo > bestLength)
+            {
+                bestLength = hi - lo;
+                bestLo = lo;
+                bestHi = hi;
+                bestDir = u;
+            }
+        }
     }
 
-    /// <summary>Distance from an item-frame point to the item's enabled colliders, and the nearest point on them
+    /// <summary>The close-in move of one grip (<see cref="GripFit.CloseInShift"/>): along the fist-to-nearest-collider
+    /// direction, as far as the wrist keeps its clearance and, with a <paramref name="gameDepth"/>, the game-size
+    /// forearm stays within <see cref="GripFit.ForearmGrace"/> of it.</summary>
+    private Vector3 CloseIn(HandRig rig, Vector3 grip, Quaternion rot, float gameDepth)
+    {
+        var fist = Fist(rig, grip, rot);
+        float fistGap = Gap(fist, out var closest);
+        var dir = closest - fist;
+        if (float.IsInfinity(fistGap) || dir.sqrMagnitude < 1e-10f)
+            return Vector3.zero;
+        dir.Normalize();
+        float wristMin = Mathf.Min(Gap(grip, out _), GripFit.WristClear);
+        var towardElbow = (rot * rig.ForearmInBone).N();
+        float move = GripFit.CloseInShift(
+            fistGap,
+            m =>
+            {
+                var g = grip + m * dir;
+                if (!(Gap(g, out _) >= wristMin))
+                    return false;
+                if (float.IsNaN(gameDepth))
+                    return true;
+                HoldGuard.ForearmPoints(g.N(), towardElbow, armScratch);
+                return !(DepthAt(armScratch, g, 1f) > gameDepth + GripFit.ForearmGrace);
+            }
+        );
+        return move * dir;
+    }
+
+    /// <summary>The game's own right hold's forearm depth drawn at <paramref name="s"/>: the right bone on the game
+    /// <c>Hand_R</c> (<paramref name="grip"/>, <paramref name="rot"/>), shrunk about it, as vr.504's baseline.</summary>
+    private float GameDepth(Vector3 grip, Quaternion rot, float s)
+    {
+        HoldGuard.ForearmPoints(
+            grip.N(),
+            (rot * HandRig.Built(false).ForearmInBone).N(),
+            armScratch
+        );
+        return DepthAt(armScratch, grip, s);
+    }
+
+    /// <summary>The game's right hold's drawn forearm depth (<see cref="GameDepth"/>) on the bound item; NaN without
+    /// <c>Hand_R</c> or a rig.</summary>
+    private float GameDrawnDepth(float s) =>
+        GripRight != null && HandRig.Built(false) != null
+            ? GameDepth(
+                GripRight.localPosition,
+                Quaternion.Inverse(item.transform.rotation) * GripRight.rotation,
+                s
+            )
+            : float.NaN;
+
+    /// <summary>The controller origin (the fist) in the item frame with <paramref name="rig"/>'s hand bone on a grip
+    /// at <paramref name="grip"/>, <paramref name="rot"/>, as ItemInController puts it before any turn.</summary>
+    private static Vector3 Fist(HandRig rig, Vector3 grip, Quaternion rot)
+    {
+        rig.ControllerToBone(out var lp, out var lr);
+        return grip + rot * (Quaternion.Inverse(lr) * -lp);
+    }
+
+    /// <summary>How deep the forearm <paramref name="points"/> (item frame, game size) reach into the item drawn
+    /// <paramref name="s"/> times smaller about <paramref name="pivot"/>: the forearm radius less the least drawn gap;
+    /// NaN with no collider to measure.</summary>
+    private float DepthAt(NVector3[] points, Vector3 pivot, float s)
+    {
+        float least = float.PositiveInfinity;
+        for (int i = 0; i < points.Length; i++)
+            least = Mathf.Min(least, DrawnGap(points[i].U(), pivot, s));
+        return float.IsInfinity(least) ? float.NaN : HoldGuard.ForearmRadius - least;
+    }
+
+    /// <summary>An item-frame point (game size) off the item drawn <paramref name="s"/> times smaller about
+    /// <paramref name="pivot"/>: the item shrinks and the hand does not, so the point maps out from the pivot and the
+    /// gap scales back (as vr.504's DrawnGap).</summary>
+    private float DrawnGap(Vector3 local, Vector3 pivot, float s) =>
+        Gap(pivot + (local - pivot) / s, out _) * s;
+
+    /// <summary>
+    /// How deep a forearm reaches into the item posed at <paramref name="itemPos"/>, <paramref name="itemRot"/> in
+    /// the controller frame and drawn <paramref name="s"/> times smaller about <paramref name="pivot"/>: the forearm
+    /// <paramref name="ctrlPoints"/> are in the controller frame (Core <see cref="HoldGuard.ForearmPoints"/>). NaN with
+    /// no collider.
+    /// </summary>
+    internal float DrawnDepth(
+        Vector3 itemPos,
+        Quaternion itemRot,
+        NVector3[] ctrlPoints,
+        Vector3 pivot,
+        float s
+    )
+    {
+        var inv = Quaternion.Inverse(itemRot);
+        float least = float.PositiveInfinity;
+        for (int i = 0; i < ctrlPoints.Length; i++)
+            least = Mathf.Min(least, DrawnGap(inv * (ctrlPoints[i].U() - itemPos), pivot, s));
+        return float.IsInfinity(least) ? float.NaN : HoldGuard.ForearmRadius - least;
+    }
+
+    /// <summary>One hand's forearm guard results (Core <see cref="HoldGuard"/>) with the inputs they were measured
+    /// for; recomputed when the item, its drawn scale, the passport shrink or the wrist offsets change.</summary>
+    private struct GuardSlot
+    {
+        public bool Keyed;
+        public ushort Id;
+        public int Scale;
+        public bool Shrunk;
+        public Vector3 Lp;
+        public Quaternion Lr;
+        public float Limit;
+        public bool HasShare;
+        public float Share;
+        public float ShareDepth;
+        public bool HasSlide;
+        public Vector3 Aim;
+        public float Slide;
+        public float SlideDepth;
+    }
+
+    private GuardSlot rightGuard;
+    private GuardSlot leftGuard;
+
+    private ref GuardSlot Slot(bool left) => ref left ? ref leftGuard : ref rightGuard;
+
+    /// <summary>The guards may measure: the fit is in and the item stands at game size with a solid collider.</summary>
+    private bool GuardMeasurable() => Measurable() && Left().Ready;
+
+    /// <summary>True when <paramref name="slot"/> was measured for these inputs; otherwise starts it afresh for them
+    /// and returns false.</summary>
+    private bool Keep(ref GuardSlot slot, float s, Vector3 lp, Quaternion lr)
+    {
+        int scale = Mathf.RoundToInt(s * 100f);
+        bool shrunk = HeldPassport.Shrunk(item);
+        if (
+            slot.Keyed
+            && slot.Id == item.itemID
+            && slot.Scale == scale
+            && slot.Shrunk == shrunk
+            && (lp - slot.Lp).sqrMagnitude <= 1e-6f
+            && Quaternion.Angle(lr, slot.Lr) <= 0.5f
+        )
+            return true;
+        slot = new GuardSlot
+        {
+            Keyed = true,
+            Id = item.itemID,
+            Scale = scale,
+            Shrunk = shrunk,
+            Lp = lp,
+            Lr = lr,
+            Limit = HoldGuard.Limit(GameDrawnDepth(s)),
+        };
+        return false;
+    }
+
+    /// <summary>
+    /// Keeps the largest share of the front turn (from <paramref name="pos0"/>, <paramref name="rot0"/> to the turned
+    /// <paramref name="pos"/>, <paramref name="rot"/>, about the fist) whose drawn forearm depth stays within the
+    /// guard limit (Core <see cref="HoldGuard.LargestShare"/>). Measured once per item, hand, scale and wrist offsets;
+    /// while the item cannot be measured the last share of the same item stands, else the full turn.
+    /// </summary>
+    internal void LimitFrontTurn(
+        HandRig rig,
+        float s,
+        Vector3 pos0,
+        Quaternion rot0,
+        ref Vector3 pos,
+        ref Quaternion rot
+    )
+    {
+        if (item == null || rig == null)
+            return;
+        ref var slot = ref Slot(rig.IsLeft);
+        if (GuardMeasurable())
+        {
+            rig.ControllerToBone(out var lp, out var lr);
+            if (!Keep(ref slot, s, lp, lr) || !slot.HasShare)
+            {
+                slot.Share = MeasureShare(rig, s, pos0, rot0, rot, slot.Limit, out slot.ShareDepth);
+                slot.HasShare = true;
+                // The slide was measured on the turned pose.
+                slot.HasSlide = false;
+            }
+        }
+        else if (!(slot.Keyed && slot.Id == item.itemID && slot.HasShare))
+            return;
+        if (slot.Share >= 1f)
+            return;
+        HoldGuard.TurnPart(pos0.N(), rot0.N(), rot.N(), slot.Share, out var p, out var r);
+        pos = p.U();
+        rot = r.U();
+    }
+
+    private float MeasureShare(
+        HandRig rig,
+        float s,
+        Vector3 pos0,
+        Quaternion rot0,
+        Quaternion rot1,
+        float limit,
+        out float depth
+    )
+    {
+        rig.ControllerToBone(out var lp, out var lr);
+        HoldGuard.ForearmPoints(lp.N(), (lr * rig.ForearmInBone).N(), armControl);
+        var pivot = HoldPivot(rig.IsLeft);
+        var p0 = pos0.N();
+        var r0 = rot0.N();
+        var r1 = rot1.N();
+        float share = HoldGuard.LargestShare(DepthOf, limit);
+        depth = DepthOf(share);
+        return share;
+
+        float DepthOf(float t)
+        {
+            HoldGuard.TurnPart(p0, r0, r1, t, out var p, out var r);
+            return DrawnDepth(p.U(), r.U(), armControl, pivot, s);
+        }
+    }
+
+    /// <summary>
+    /// Slides a barrel item forward along its own +Z (the aim) by the least distance that brings the drawn forearm
+    /// within the guard limit while the fist stays on the item (Core <see cref="HoldGuard.SmallestSlide"/>). Measured
+    /// once per item, hand, scale, wrist offsets and aim (2 degrees); while the item cannot be measured the last slide
+    /// of the same item stands, else none.
+    /// </summary>
+    internal void SlideBarrel(
+        HandRig rig,
+        float s,
+        Vector3 aim,
+        ref Vector3 pos,
+        ref Quaternion rot
+    )
+    {
+        if (item == null || rig == null)
+            return;
+        ref var slot = ref Slot(rig.IsLeft);
+        if (GuardMeasurable())
+        {
+            rig.ControllerToBone(out var lp, out var lr);
+            if (!Keep(ref slot, s, lp, lr) || !slot.HasSlide || Vector3.Angle(aim, slot.Aim) > 2f)
+            {
+                slot.Slide = MeasureSlide(rig, s, pos, rot, slot.Limit, out slot.SlideDepth);
+                slot.Aim = aim;
+                slot.HasSlide = true;
+            }
+        }
+        else if (!(slot.Keyed && slot.Id == item.itemID && slot.HasSlide))
+            return;
+        if (slot.Slide > 0f)
+            pos += rot * new Vector3(0f, 0f, slot.Slide);
+    }
+
+    private float MeasureSlide(
+        HandRig rig,
+        float s,
+        Vector3 pos,
+        Quaternion rot,
+        float limit,
+        out float depth
+    )
+    {
+        rig.ControllerToBone(out var lp, out var lr);
+        HoldGuard.ForearmPoints(lp.N(), (lr * rig.ForearmInBone).N(), armControl);
+        var pivot = HoldPivot(rig.IsLeft);
+        var fist = Quaternion.Inverse(rot) * -pos;
+        var forward = rot * Vector3.forward;
+        // The fist slides back along the item as the item slides forward: it stays 0.04 m inside the near end.
+        float dMax = Mathf.Max(0f, fist.z - BoundsMin.z - 0.04f);
+        float slide = HoldGuard.SmallestSlide(DepthOf, GapOf, GapOf(0f), limit, dMax, out bool met);
+        depth = DepthOf(slide);
+        if (!met && slideLogged.Add(item.itemID * 2 + (rig.IsLeft ? 1 : 0)))
+            Plugin.Log.LogInfo(
+                $"[avatar] barrel slide {item.name} {(rig.IsLeft ? "left" : "right")}: no slide up to {dMax:0.000} m keeps the forearm within {limit:0.000} m; kept {slide:0.000} m at depth {depth:0.000}"
+            );
+        return slide;
+
+        float DepthOf(float d) => DrawnDepth(pos + forward * d, rot, armControl, pivot, s);
+
+        float GapOf(float d) => DrawnGap(fist - new Vector3(0f, 0f, d), pivot, s);
+    }
+
+    /// <summary>The <paramref name="left"/> hand's guard results on the bound item (self-test vr.504): the share of
+    /// the front turn kept, the barrel slide and the model's forearm depth at the guarded pose. False when neither
+    /// guard has measured this item.</summary>
+    internal bool Guard(bool left, out float share, out float slide, out float modelDepth)
+    {
+        ref var slot = ref Slot(left);
+        bool any =
+            item != null
+            && slot.Keyed
+            && slot.Id == item.itemID
+            && (slot.HasShare || slot.HasSlide);
+        share = any && slot.HasShare ? slot.Share : 1f;
+        slide = any && slot.HasSlide ? slot.Slide : 0f;
+        modelDepth =
+            !any ? float.NaN
+            : slot.HasSlide ? slot.SlideDepth
+            : slot.ShareDepth;
+        return any;
+    }
+
+    /// <summary>Distance from an item-frame point to the item's solid colliders, and the nearest point on them
     /// (Collider.ClosestPoint: the point itself inside one).</summary>
     private float Gap(Vector3 local, out Vector3 closest)
     {
@@ -311,12 +841,7 @@ internal sealed class ItemHoldInfo
         foreach (var col in item.colliders)
         {
             // ClosestPoint takes no concave mesh; no item has one (docs/research/item-grab-shapes.md).
-            if (
-                col == null
-                || !col.enabled
-                || !col.gameObject.activeInHierarchy
-                || col is MeshCollider { convex: false }
-            )
+            if (!Solid(col) || col is MeshCollider { convex: false })
                 continue;
             var q = col.ClosestPoint(world);
             float d = (q - world).sqrMagnitude;
@@ -329,7 +854,9 @@ internal sealed class ItemHoldInfo
         return Mathf.Sqrt(best);
     }
 
-    /// <summary>Refreshes this cache entry for <paramref name="target"/>; cheap when the item is unchanged.</summary>
+    /// <summary>Refreshes this cache entry for <paramref name="target"/>; cheap when the item is unchanged. A new item
+    /// tries its grip fit at once (AttachToHoldingHand runs right after the game turns its colliders on,
+    /// CharacterItems.cs:625-636).</summary>
     public bool Bind(Item target)
     {
         if (target == null)
@@ -359,6 +886,10 @@ internal sealed class ItemHoldInfo
             Plugin.Log.LogDebug(
                 $"[avatar] hold profile {target.name}: {entry.Profile} ({traits}), size {entry.Max - entry.Min}, front {(entry.HasFront ? "" : "none ")}{entry.Front}"
             );
+            if (target.rightHandOnly && GripLeft != null)
+                Plugin.Log.LogInfo(
+                    $"[avatar] grip {target.name}: rightHandOnly, Hand_L is not a grip"
+                );
         }
         Profile = entry.Profile;
         Edible = entry.Edible;
@@ -368,6 +899,7 @@ internal sealed class ItemHoldInfo
         Front = entry.Front;
         BoundsMin = entry.Min;
         BoundsMax = entry.Max;
+        _ = FitReady;
         return true;
     }
 

@@ -27,6 +27,8 @@ No item has a concave mesh collider, a trigger-only collider set or no collider 
 
 `item-left-holds.csv` covers the 193 items with a `Hand_R` grip. It measures how the left hand holds each item when the hold starts in the left hand. The game only authors a right-hand hold: `Hand_R` for the holding hand and `Hand_L` for the second. The left hold was the right hold mirrored across the item's own x = 0 (`GripMath.MirrorX`), with the second grip at `Hand_L` with x negated. A rigid item can't be mirrored, so on an item that isn't symmetric about its x = 0 plane, the left hand lands where the item has nothing.
 
+`item-left-holds.csv` and the palm rules below date from the old `Palm` reference, the preview hand's bounds centre, which lies on the forearm 0.14 m behind the wrist. The runtime now fits the left hold to the fist instead (`hold-points.md`), and the CSV was not regenerated.
+
 The data comes from the drawn meshes, triangles included, read with UnityPy (read-only) like the table above. The hands are the game's own preview hands under each grip, carried into the left hold. All distances are in metres.
 
 | Column | Meaning |
