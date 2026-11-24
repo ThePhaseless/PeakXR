@@ -14,6 +14,8 @@ namespace PeakXR.UI.RunFlow;
 /// owned here and shown on a screen placed once in front of the player. Its target texture and eye
 /// mask are restored when it changes or the cutscene ends. Rock nearer than 3 m pulls the screen in at the same
 /// angular size, drawn on top at the comfort floor (<see cref="PanelMath.FitBeforeWall"/>). No per-frame allocation.
+/// The per-camera render hook is subscribed only while a cutscene camera feeds the screen, so it costs nothing
+/// during play.
 /// </summary>
 internal sealed class CinemaScreen
 {
@@ -35,6 +37,7 @@ internal sealed class CinemaScreen
     private StereoTargetEyeMask savedEye;
     private float lastScan = float.NegativeInfinity;
     private bool placed;
+    private bool hooked;
 
     public CinemaScreen(RunFlowSettings cfg) => this.cfg = cfg;
 
@@ -42,13 +45,7 @@ internal sealed class CinemaScreen
     /// camera cuts until <see cref="Stop"/>.</summary>
     public bool Showing { get; private set; }
 
-    public void Enable() => RenderPipelineManager.beginCameraRendering += OnBeginCamera;
-
-    public void Disable()
-    {
-        RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
-        Stop();
-    }
+    public void Disable() => Stop();
 
     /// <summary>Call every frame while a cutscene or the credits run in VR.</summary>
     public void Tick(VRRig rig)
@@ -71,6 +68,11 @@ internal sealed class CinemaScreen
     /// <summary>Hand the camera back, hide the screen and free the texture.</summary>
     public void Stop()
     {
+        if (hooked)
+        {
+            RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
+            hooked = false;
+        }
         Restore();
         Showing = false;
         placed = false;
@@ -132,6 +134,11 @@ internal sealed class CinemaScreen
         // A camera with a target texture and no eye mask renders mono, never to the headset.
         cam.stereoTargetEye = StereoTargetEyeMask.None;
         cam.targetTexture = texture;
+        if (!hooked)
+        {
+            RenderPipelineManager.beginCameraRendering += OnBeginCamera;
+            hooked = true;
+        }
         Showing = true;
         Plugin.Log.LogInfo($"[ui.runflow] cutscene camera '{cam.name}' shown on the cinema screen");
     }
