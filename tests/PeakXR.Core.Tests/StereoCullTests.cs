@@ -183,4 +183,49 @@ public class StereoCullTests
         Assert.Equal(1.05f, top, 4);
         Assert.Throws<ArgumentException>(() => StereoCull.Tangents(0f, 0f, 1f, 0f));
     }
+
+    [Fact]
+    public void Hold_keeps_one_shape_while_the_head_turns_far_from_the_origin()
+    {
+        // 374 m out a float keeps about 30 micrometres: the eyes' distance reads a little different at every yaw.
+        var at = new Vector3(16f, 3.4f, -373f);
+        CullView kept = default;
+        CullView first = default;
+        bool wobbled = false;
+        float lastLeft = 0f;
+        for (int i = 0; i < 200; i++)
+        {
+            var head = Quaternion.CreateFromYawPitchRoll(i * 0.0052f, 0.1f, 0f);
+            Assert.True(StereoCull.TryUnion(Left(head, at), Right(head, at), Near, Far, out var u));
+            if (i > 0 && u.Left != lastLeft)
+                wobbled = true;
+            lastLeft = u.Left;
+            kept = StereoCull.Hold(kept, u);
+            if (i == 0)
+                first = kept;
+            Assert.Equal(
+                (first.Left, first.Right, first.Bottom, first.Top, first.Near, first.Far),
+                (kept.Left, kept.Right, kept.Bottom, kept.Top, kept.Near, kept.Far)
+            );
+            Assert.Equal(u.Position, kept.Position);
+            Assert.Equal(u.Rotation, kept.Rotation);
+            AssertHoldsEye(kept, Left(head, at));
+            AssertHoldsEye(kept, Right(head, at));
+        }
+        Assert.True(wobbled, "the raw union never changed: the test shows nothing");
+    }
+
+    [Fact]
+    public void Hold_refits_when_the_eyes_really_change()
+    {
+        var l = Left(Quaternion.Identity, Vector3.Zero);
+        var r = Right(Quaternion.Identity, Vector3.Zero);
+        Assert.True(StereoCull.TryUnion(l, r, Near, Far, out var u));
+        var kept = StereoCull.Hold(default, u);
+        var wider = new EyeView(r.Position, r.Rotation, r.Left, 1.4f, r.Bottom, r.Top);
+        Assert.True(StereoCull.TryUnion(l, wider, Near, Far, out var u2));
+        var refit = StereoCull.Hold(kept, u2);
+        Assert.True(refit.Right > kept.Right + 0.1f);
+        AssertHoldsEye(refit, wider);
+    }
 }

@@ -44,6 +44,7 @@ internal static class EyeCulling
     private static int cameraId;
     private static bool ready;
     private static ScriptableCullingParameters shared;
+    private static CullView held;
 
     /// <summary>Eyes (bit per multipassId) that URP reset to their own culling pass this frame and the hook shared
     /// again before their cull.</summary>
@@ -54,6 +55,9 @@ internal static class EyeCulling
 
     /// <summary>Finished frames that had two eye passes to share culling between.</summary>
     internal static int MultiPassFrames { get; private set; }
+
+    /// <summary>False only while self-test vr.508 measures what an unheld union shape does to the shadows.</summary>
+    internal static bool HoldShape { get; set; } = true;
 
     /// <summary>Why culling stays per eye, or null.</summary>
     internal static string Problem { get; private set; }
@@ -230,6 +234,9 @@ internal static class EyeCulling
             Problem = "no union frustum for these eye views";
             return false;
         }
+        // One shape from frame to frame, or the sun's shadow cascades are fitted anew every frame (StereoCull.Hold).
+        if (HoldShape)
+            u = held = StereoCull.Hold(held, u);
         var cull = CullCamera();
         cull.cullingMask = camera.cullingMask;
         cull.transform.SetPositionAndRotation(u.Position.U(), u.Rotation.U());
