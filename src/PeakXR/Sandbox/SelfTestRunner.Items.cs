@@ -2594,10 +2594,16 @@ internal sealed partial class SelfTestRunner
             );
         }
         else
-            ApproachHand(
-                left,
-                FaceGoal(ItemGestures.Held, left, ItemGestures.Use == UseGesture.Read)
-            );
+        {
+            bool read = ItemGestures.Use == UseGesture.Read;
+            // The raised read (#229): the head looks ahead and the hand takes the read's turn once, as in FaceCastUntil.
+            if (read && heldTurn[left ? 0 : 1] == null)
+            {
+                EndGlance();
+                HoldTurn(left, ReadTurn(ItemGestures.Held, left));
+            }
+            ApproachHand(left, FaceGoal(ItemGestures.Held, left, read));
+        }
     }
 
     /// <summary>Stops giving the use: button up, trigger released, or the hand back from the mouth or face.</summary>
@@ -2607,7 +2613,12 @@ internal sealed partial class SelfTestRunner
         if (way == UseWay.Trigger)
             Script(left).Trigger = 0f;
         else if (way != UseWay.Button)
+        {
+            // Only the read holds a turn here; freed on every face use, as a cast may have changed the item.
+            if (way == UseWay.Face)
+                FreeTurn(left);
             PullAway(left, lower: way == UseWay.Face && ItemGestures.Use == UseGesture.Read);
+        }
     }
 
     /// <summary>A lantern's fuel entry (<c>DataEntryKey.Fuel</c>, Lantern.cs:171); -1 when it has none.</summary>
@@ -3208,17 +3219,43 @@ internal sealed partial class SelfTestRunner
     static Vector3 FaceSpot(Transform head, bool read) => HeldGestures.FaceSpot(head, read);
 
     /// <summary>Tracking-space hand goal that puts the held item where HeldGestures measures it: a read by the book's
-    /// middle (<see cref="HeldGestures.ItemMiddle"/>, a hand-to-middle lead of about 0.4 m on the Book of Bones), so
-    /// the hand goes to the spot minus that lead, re-read each frame; a commune item by its nearest point, so the
-    /// hand goes to the spot itself.</summary>
+    /// middle (<see cref="HeldGestures.ItemMiddle"/>, a hand-to-middle lead of about 0.4 m on the Book of Bones),
+    /// aimed at <see cref="RaisedRead.Aim"/> (inside the read radius, above and beyond the spot), so the hand lands one
+    /// lead short of it, re-read each frame: out to its side under the chin, within <see cref="HeadUseReach.Enter"/>
+    /// (#229). A commune item by its nearest point, so the hand goes to the spot itself.</summary>
     static Vector3 FaceGoal(Item item, bool left, bool read)
     {
         var rig = VRRig.Instance;
-        var spot = FaceSpot(rig.Head, read);
         var hand = rig.Hand(left);
         if (read && item != null && hand != null)
-            spot -= HeldGestures.ItemMiddle(item, hand, left) - hand.position;
-        return rig.Origin.InverseTransformPoint(spot);
+        {
+            // Placed as HeldGestures.FaceSpot places the read spot, so the aim is measured as the gesture measures it.
+            var head = rig.Head.position;
+            var aim = RealScale.World(RaisedRead.Aim(head.N(), rig.Head.forward.N()).U(), head);
+            return rig.Origin.InverseTransformPoint(
+                aim - (HeldGestures.ItemMiddle(item, hand, left) - hand.position)
+            );
+        }
+        return rig.Origin.InverseTransformPoint(FaceSpot(rig.Head, read));
+    }
+
+    /// <summary>The scripted hand's turn that lays the drawn book's middle along <see cref="RaisedRead.Lead"/>: tilted
+    /// up and across the body, away from the holding hand's side (#229). The hand has been still since it closed on
+    /// the book, so the drawn lead belongs to the present turn.</summary>
+    Quaternion ReadTurn(Item item, bool left)
+    {
+        var rig = VRRig.Instance;
+        var hand = rig.Hand(left);
+        if (item == null || hand == null)
+            return Script(left).Rotation;
+        var lead = rig.Origin.InverseTransformVector(
+            HeldGestures.ItemMiddle(item, hand, left) - hand.position
+        );
+        HeadFrame(out _, out var forward, out var right);
+        var want = RaisedRead.Lead(forward.N(), (left ? -right : right).N()).U();
+        return lead.sqrMagnitude > 1e-6f
+            ? Quaternion.FromToRotation(lead, want) * Script(left).Rotation
+            : Script(left).Rotation;
     }
 
     /// <summary>Highest cast progress <see cref="FaceCastUntil"/> saw.</summary>
@@ -3244,6 +3281,19 @@ internal sealed partial class SelfTestRunner
     /// <inheritdoc cref="faceClosest"/>
     bool facePutAwaySeen;
 
+    /// <summary>Holding hand to eyes during <see cref="FaceCastUntil"/>, tracking metres (<see cref="HeadUseReach"/>,
+    /// #229): the closest, and the farthest while <see cref="HeldGestures.AtFace"/> was on (0 if never).</summary>
+    float faceHandClosest;
+
+    /// <inheritdoc cref="faceHandClosest"/>
+    float faceHandOn;
+
+    /// <summary>The hand-to-eyes part of the vr.164 and vr.165 notes.</summary>
+    string FaceHandNote =>
+        F(
+            $"hand {faceHandOn:0.000} m from the eyes while on, closest {faceHandClosest:0.000} (reach {HeadUseReach.Enter:0.00}/{HeadUseReach.Exit:0.00})"
+        );
+
     /// <summary>Carries the held item to its face spot and holds it there until the cast (<c>Item.castProgress</c>,
     /// Item.cs:344) passes <paramref name="stopAt"/>, then pulls the hand away in that same frame, long before the
     /// cast could finish (a finished Cursed Skull kills, Action_Die.cs:7; a finished Book of Bones makes a skeleton,
@@ -3254,6 +3304,8 @@ internal sealed partial class SelfTestRunner
         faceProgress = 0f;
         faceSeen = false;
         faceDanger = false;
+        faceHandClosest = float.PositiveInfinity;
+        faceHandOn = 0f;
         float dangerMark = CueMark();
         faceClosest = float.PositiveInfinity;
         faceContactSeen = false;
@@ -3264,10 +3316,11 @@ internal sealed partial class SelfTestRunner
         // re-aims the hand from the head each frame. At rig x0.91 that put the hand almost under the eyes, where the
         // aim is near-degenerate, so the goal chased itself and the 0.05 m dwell never held. As the drink does: the
         // head looks ahead and the hand keeps the turn it starts with.
+        // #229: that turn lays the lead along RaisedRead.Lead, so the hand sits out to its side within reach.
         if (read)
         {
             EndGlance();
-            HoldTurn(left, Script(left).Rotation);
+            HoldTurn(left, ReadTurn(item, left));
         }
         while (
             Now < end && item != null && c.data.currentItem == item && item.castProgress < stopAt
@@ -3280,6 +3333,10 @@ internal sealed partial class SelfTestRunner
             faceContactSeen |= HeldGestures.FaceContact;
             faceDwellPeak = Mathf.Max(faceDwellPeak, HeldGestures.FaceDwellFraction);
             facePutAwaySeen |= HeldGestures.FacePutAway;
+            float handEyes = HeldGestures.HandToEyes(left);
+            faceHandClosest = Mathf.Min(faceHandClosest, handEyes);
+            if (HeldGestures.AtFace)
+                faceHandOn = Mathf.Max(faceHandOn, handEyes);
             yield return null;
         }
         // The pull-away lowers the book as before, aimed from the head.
@@ -3528,6 +3585,7 @@ internal sealed partial class SelfTestRunner
         float progress = 0f;
         bool drunk = false;
         float consumedBefore = c.data.lastConsumedItem;
+        float drinkHand = float.PositiveInfinity;
         // The opening at the lips as a player drinks: the bottle tipped so its opening points back and up at the
         // mouth, the hand ahead of and under it, head level. Re-aimed from the head every frame, the opening swung
         // about the mouth and never rested there (issue #16: cast False).
@@ -3550,6 +3608,7 @@ internal sealed partial class SelfTestRunner
                 break;
             ApproachHand(left, MouthGoal(left, HeldItemPoints.Opening(item, rig.Hand(left), left)));
             progress = Mathf.Max(progress, item.castProgress);
+            drinkHand = Mathf.Min(drinkHand, HeldGestures.HandToEyes(left));
             yield return null;
         }
         FreeTurn(left);
@@ -3558,7 +3617,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         float after = afflictions.GetCurrentStatus(status);
         var note =
-            $"{prefab.name}: {triggerNote}; {baseNote}; by the opening drunk {drunk}, cast progress {progress:0.00} of {useTime:0.0} s, {status} {before:0.00} -> {after:0.00} (item changes it by {change:+0.00;-0.00})";
+            $"{prefab.name}: {triggerNote}; {baseNote}; by the opening drunk {drunk}, cast progress {progress:0.00} of {useTime:0.0} s, {status} {before:0.00} -> {after:0.00} (item changes it by {change:+0.00;-0.00}), hand {drinkHand:0.000} m from the eyes (a drink has no hand rule)";
         if (!drunk)
             Fail(
                 (
@@ -3781,7 +3840,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         bool kept = item != null && c.data.currentItem == item;
         var note =
-            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, {faceCastAfter:0.00} at most after the pull-away, pulled to {facePulledTo:0.000} m from the face spot (contact ends past {HeldGestures.FaceReach:0.000}): alive {!c.data.dead}, still held {kept}";
+            $"{prefab.name}: trigger refused ({triggerCue}); eye to eye AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, {faceCastAfter:0.00} at most after the pull-away, pulled to {facePulledTo:0.000} m from the face spot (contact ends past {HeldGestures.FaceReach:0.000}), {FaceHandNote}: alive {!c.data.dead}, still held {kept}";
         // A missed cancel feel failed the step already: its note carries the cast too (#198).
         if (!stepOk)
             Note(note);
@@ -3836,7 +3895,7 @@ internal sealed partial class SelfTestRunner
         // Run 18: the read went on after the hand came back to the rest, 1.3 s short of a skeleton.
         bool reading = item != null && item.isUsingPrimary;
         var note =
-            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, hold closest {faceClosest:0.000} m, contact {faceContactSeen}, dwell peak {faceDwellPeak:0.00}, put away {facePutAwaySeen}, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}): still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
+            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, hold closest {faceClosest:0.000} m, contact {faceContactSeen}, dwell peak {faceDwellPeak:0.00}, put away {facePutAwaySeen}, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}), {FaceHandNote}: still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
         if (reading)
             Fail("the read went on after the book was lowered: " + note);
         else if (faceProgress < 0.3f)
