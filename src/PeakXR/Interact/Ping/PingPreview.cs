@@ -41,6 +41,7 @@ internal sealed class PingPreview : MonoBehaviour
     private readonly MeshRenderer[] rayDots = new MeshRenderer[RayDotCount];
     private int rayShown;
     private bool fromLeft;
+    private bool hidden;
     private MeshRenderer dot;
     private LineRenderer signRing,
         signSlash;
@@ -174,6 +175,7 @@ internal sealed class PingPreview : MonoBehaviour
 
     private void Draw(bool withLine, Vector3 origin, Vector3 end, bool sky)
     {
+        hidden = false;
         var rig = VRRig.Instance;
         var eye = rig != null && rig.Head != null ? rig.Head.position : origin;
         DrawRay(withLine, origin, end, eye);
@@ -232,8 +234,12 @@ internal sealed class PingPreview : MonoBehaviour
 
     private void Hide()
     {
+        // Already hidden: skip the per-dot walk (every flat or idle frame).
+        if (hidden)
+            return;
         DrawRay(false, default, default, default);
         dot.enabled = false;
         ShowSign(false, default, default, 0f);
+        hidden = true;
     }
 }

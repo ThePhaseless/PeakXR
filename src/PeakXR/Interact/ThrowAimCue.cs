@@ -33,6 +33,7 @@ internal sealed class ThrowAimCue : MonoBehaviour
     private readonly MeshRenderer[] dots = new MeshRenderer[DotCount];
     private MeshRenderer land;
     private int shown;
+    private bool allHidden;
 
     /// <summary>Dots drawn along the arc this frame, for the self-test.</summary>
     public static int Dots => instance != null ? instance.shown : 0;
@@ -186,6 +187,14 @@ internal sealed class ThrowAimCue : MonoBehaviour
     private void Show(int count, bool landing)
     {
         shown = count;
+        // Nothing to show and nothing left on: skip the per-dot walk (every flat or idle frame).
+        if (count == 0 && !landing)
+        {
+            if (allHidden)
+                return;
+        }
+        else
+            allHidden = false;
         for (int i = 0; i < DotCount; i++)
         {
             bool on = i < count;
@@ -194,5 +203,6 @@ internal sealed class ThrowAimCue : MonoBehaviour
         }
         if (land.enabled != landing)
             land.enabled = landing;
+        allHidden = count == 0 && !landing;
     }
 }
