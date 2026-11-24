@@ -122,6 +122,17 @@ internal static class ItemGesturesPatches
             ItemGestures.WarpRefunded(__instance.GetComponent<Item>());
     }
 
+    /// <summary>Luggage.Awake (Luggage.cs:57, private; RespawnChest : Luggage, RespawnChest.cs:6, has no Awake of its
+    /// own): runs once when the object first becomes active, the same place the game lists it in ALL_LUGGAGE
+    /// (Luggage.cs:63, which drops opened ones again at :92 and :112, so it cannot stand in).</summary>
+    [HarmonyPatch]
+    internal static class StatueWoke
+    {
+        private static MethodBase TargetMethod() => GameMember.Method(typeof(Luggage), "Awake");
+
+        private static void Postfix(Luggage __instance) => RespawnStatue.Woke(__instance);
+    }
+
     /// <summary>Skelleton.Update (Skelleton.cs:31, private): each skeleton, every frame. Reports its hips
     /// (Skelleton.Center, :80) so the book's read zone stays off where the book revives instead.</summary>
     [HarmonyPatch]

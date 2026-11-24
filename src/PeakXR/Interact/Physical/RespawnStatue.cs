@@ -1,9 +1,9 @@
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace PeakXR.Interact.Physical;
 
@@ -23,9 +23,6 @@ internal static class RespawnStatue
     private const float LookSeconds = 1f;
     private const float Near = 5f;
 
-    /// <summary>How often the scene's statues are listed again within one scene.</summary>
-    private const float ScanSeconds = 30f;
-
     /// <summary>A grip that took the statue stays on it this far past the grab reach.</summary>
     private const float GripGive = 0.05f;
 
@@ -39,9 +36,7 @@ internal static class RespawnStatue
     private static RespawnChest statue;
     private static Collider[] colliders = System.Array.Empty<Collider>();
     private static float nextLook;
-    private static RespawnChest[] all = System.Array.Empty<RespawnChest>();
-    private static int allScene = -1;
-    private static float nextScan;
+    private static readonly List<RespawnChest> all = new();
     private static int touchFrame = -10;
     private static bool touchLeft;
     private static bool casting;
@@ -107,26 +102,25 @@ internal static class RespawnStatue
         }
     }
 
+    /// <summary>Patched after Luggage.Awake: a statue lists itself the moment its map segment switches on. Listing
+    /// them by a scene-wide find every 30 s instead, inactive segments included, stalled a frame by 19 ms on the
+    /// beach (#6).</summary>
+    public static void Woke(Luggage luggage)
+    {
+        if (luggage is RespawnChest chest)
+            all.Add(chest);
+    }
+
     /// <summary>The nearest active statue within <see cref="Near"/> of the body, picked once a second from the
-    /// scene's statues; those are listed per scene and every <see cref="ScanSeconds"/>, inactive ones included, since
-    /// map segments switch on by SetActive with no event (MapHandler.cs:465-797). Its colliders are read once per
-    /// statue.</summary>
+    /// statues that have woken (<see cref="Woke"/>). Its colliders are read once per statue.</summary>
     private static void Look(Character c)
     {
         float now = Time.unscaledTime;
         if (now < nextLook)
             return;
         nextLook = now + LookSeconds;
-        int scene = SceneManager.GetActiveScene().handle;
-        if (scene != allScene || now >= nextScan)
-        {
-            all = Object.FindObjectsByType<RespawnChest>(
-                FindObjectsInactive.Include,
-                FindObjectsSortMode.None
-            );
-            allScene = scene;
-            nextScan = now + ScanSeconds;
-        }
+        // Statues of scenes left behind.
+        all.RemoveAll(static s => s == null);
         RespawnChest best = null;
         float bestSq = Near * Near;
         foreach (var s in all)
