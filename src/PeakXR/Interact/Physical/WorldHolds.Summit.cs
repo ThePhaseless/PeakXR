@@ -7,6 +7,7 @@ using PeakXR.Framework;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Zorro.Core;
 
 namespace PeakXR.Interact.Physical;
@@ -82,7 +83,8 @@ internal static partial class WorldHolds
     };
 
     private static ScoutStatue statue;
-    private static float nextStatueLook;
+    private static ScoutStatue[] statues = System.Array.Empty<ScoutStatue>();
+    private static int statuesScene = -1;
     private static PeakGatePortal portal;
     private static int portalFrame = -10;
     private static PeakGatePortal portalColliderOf;
@@ -104,18 +106,36 @@ internal static partial class WorldHolds
             && WorldHoldsFeature.AmuletInSocket.Value
             && item != null
             && (item.itemTags & Item.ItemTags.ScoutAmulet) != 0;
-        // Looked up only while an amulet is held, at most every 2 s, so finding it does not depend on the altar's
-        // own Update running (vr33 found no socket through an Update postfix).
-        if (amuletHeld && statue == null && Time.unscaledTime >= nextStatueLook)
+        // Listed once per scene, inactive segments included (they switch on by SetActive, MapHandler.cs:465-797), and
+        // the active one picked while an amulet is held, so finding it does not depend on the altar's own Update
+        // running (vr33 found no socket through an Update postfix).
+        if (amuletHeld && (statue == null || !statue.isActiveAndEnabled))
         {
-            nextStatueLook = Time.unscaledTime + PillarLookSeconds;
-            statue = Object.FindFirstObjectByType<ScoutStatue>();
+            int scene = SceneManager.GetActiveScene().handle;
+            if (scene != statuesScene)
+            {
+                statuesScene = scene;
+                statues = Object.FindObjectsByType<ScoutStatue>(
+                    FindObjectsInactive.Include,
+                    FindObjectsSortMode.None
+                );
+            }
+            statue = null;
+            foreach (var s in statues)
+            {
+                if (s != null && s.isActiveAndEnabled)
+                {
+                    statue = s;
+                    break;
+                }
+            }
         }
         AmuletBase amulet;
         int[] slots = null;
         if (
             !amuletHeld
             || statue == null
+            || !statue.isActiveAndEnabled
             || !item.TryGetComponent(out amulet)
             || (slots = HasAmulets(statue)) == null
             || statue.amuletObjects == null

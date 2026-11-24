@@ -2643,7 +2643,9 @@ internal sealed class RigDriver : MonoBehaviour
         fallbackCam.depth = src.depth;
         var s = src.GetUniversalAdditionalCameraData();
         var d = fallbackCam.GetUniversalAdditionalCameraData();
-        d.renderPostProcessing = s.renderPostProcessing;
+        // Same for post: the loading space turns it off with the mask.
+        if (src.cullingMask != 0)
+            d.renderPostProcessing = s.renderPostProcessing;
         d.volumeLayerMask = s.volumeLayerMask;
         d.antialiasing = s.antialiasing;
         d.renderShadows = s.renderShadows;

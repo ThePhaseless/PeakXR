@@ -461,4 +461,55 @@ internal static class AimPatches
                 __instance.interactPromptSecondary.SetActive(false);
         }
     }
+
+    /// <summary>
+    /// GUIManager.LateUpdate (GUIManager.cs:383): while piton-climbing, vanilla refreshes the prompt every frame
+    /// (:393-396, gated on the private <c>wasPitonClimbing</c>, :258, written at :398), toggling the secondary prompt
+    /// off and on (:1078/:1103/:1108). With the hand-piton path on, <see cref="PitonPrompt"/> hides it anyway, so
+    /// this keeps the flag false and refreshes once when that climbing starts and once when it ends.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class PitonPromptRefresh
+    {
+        /// <summary><c>GUIManager.wasPitonClimbing</c> (GUIManager.cs:258, private), resolved in Install.</summary>
+        internal static AccessTools.FieldRef<GUIManager, bool> WasPitonClimbing;
+
+        private static bool held;
+
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(GUIManager), "LateUpdate");
+
+        private static void Postfix(GUIManager __instance)
+        {
+            try
+            {
+                var c = Character.localCharacter;
+                bool hold =
+                    c != null
+                    && Tools.HandPiton.On(c)
+                    && c.data.isClimbing
+                    && c.data.climbingSpikeCount > 0;
+                if (hold)
+                {
+                    WasPitonClimbing(__instance) = false;
+                    if (!held)
+                    {
+                        held = true;
+                        __instance.RefreshInteractablePrompt();
+                    }
+                }
+                else if (held)
+                {
+                    held = false;
+                    // Vanilla only refreshes with a local character (:387).
+                    if (c != null)
+                        __instance.RefreshInteractablePrompt();
+                }
+            }
+            catch (Exception e)
+            {
+                PatchGuard.Fail<AimFeature>(e);
+            }
+        }
+    }
 }

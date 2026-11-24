@@ -95,6 +95,15 @@ internal static class FireGestures
     internal static Vector3 FlameExtents => flameExtents;
     private static Vector3 flameExtents;
 
+    /// <summary>The last measured flames, which <see cref="flameCentre"/> and <see cref="flameExtents"/> ease toward.</summary>
+    private static Vector3 flameTargetCentre;
+    private static Vector3 flameTargetExtents;
+    private static float nextFlameSample;
+
+    /// <summary>The particles are read at most this often, and only with a tracked hand this near the fire's base.</summary>
+    private const float FlameSampleSeconds = 0.1f;
+    private const float FlameHandNear = 1.5f;
+
     private static Item flameItem;
     private static HeldLightKind flameKind;
     private static Transform flamePoint;
@@ -593,7 +602,7 @@ internal static class FireGestures
             flameFire = null;
             return;
         }
-        FlameBounds(fire, dt);
+        FlameBounds(fire, rig, dt);
         for (int h = 0; h < 2; h++)
         {
             bool left = h == 0;
@@ -615,12 +624,46 @@ internal static class FireGestures
     /// widened by part of its current size (<see cref="FlameVolume"/>), else a 0.6 m wide, 0.7 m tall flame on
     /// <see cref="ItemGestures.FireBase"/>. The renderer's bounds were 2.96 x 3.46 x 2.92 m on the beach campfire
     /// (VR run 5): every billboard at full size, so the whole body felt in the flames. Eased over
-    /// <see cref="FlameEaseSeconds"/>; a new fire snaps.
+    /// <see cref="FlameEaseSeconds"/>; a new fire snaps. Measured when the fire is new, then at most every
+    /// <see cref="FlameSampleSeconds"/> while a tracked hand is within <see cref="FlameHandNear"/> of it: away from the
+    /// hands nobody feels the flames.
     /// </summary>
-    private static void FlameBounds(Campfire fire, float dt)
+    private static void FlameBounds(Campfire fire, VRRig rig, float dt)
     {
         bool fresh = !ReferenceEquals(fire, flameFire);
         flameFire = fire;
+        float now = Time.unscaledTime;
+        if (fresh || (now >= nextFlameSample && HandNear(rig, ItemGestures.FireBase(fire))))
+        {
+            nextFlameSample = now + FlameSampleSeconds;
+            if (Measure(fire, fresh))
+                return;
+        }
+        float k = 1f - Mathf.Exp(-dt / FlameEaseSeconds);
+        flameCentre += (flameTargetCentre - flameCentre) * k;
+        flameExtents += (flameTargetExtents - flameExtents) * k;
+    }
+
+    private static bool HandNear(VRRig rig, Vector3 at)
+    {
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 0;
+            var t = rig.Hand(left);
+            if (
+                VRInput.Hand(left).Tracked
+                && t != null
+                && (t.position - at).sqrMagnitude <= FlameHandNear * FlameHandNear
+            )
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Reads the flames into the target; a <paramref name="fresh"/> fire snaps to it and is logged once
+    /// (returns true, no easing this frame).</summary>
+    private static bool Measure(Campfire fire, bool fresh)
+    {
         var ps = fire.fireParticles;
         Volume.Reset();
         if (ps != null)
@@ -637,6 +680,8 @@ internal static class FireGestures
         bool any = Volume.Count > 0;
         var centre = any ? Volume.Centre.U() : ItemGestures.FireBase(fire) + Vector3.up * 0.35f;
         var extents = any ? Volume.Extents.U() : new Vector3(0.3f, 0.35f, 0.3f);
+        flameTargetCentre = centre;
+        flameTargetExtents = extents;
         if (fresh)
         {
             flameCentre = centre;
@@ -650,10 +695,8 @@ internal static class FireGestures
                     )
                 );
             }
-            return;
+            return true;
         }
-        float k = 1f - Mathf.Exp(-dt / FlameEaseSeconds);
-        flameCentre += (centre - flameCentre) * k;
-        flameExtents += (extents - flameExtents) * k;
+        return false;
     }
 }

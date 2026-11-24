@@ -22,8 +22,9 @@ internal sealed class FriendContact : MonoBehaviour
 
     private void Update()
     {
-        var c = Character.localCharacter;
-        if (c == subscribed && parts.Count > 0)
+        // Subscribed only while VR runs: leaving VR unsubscribes, starting it subscribes.
+        var c = VRSession.Active ? Character.localCharacter : null;
+        if (c == subscribed && (c == null || parts.Count > 0))
             return;
         Unsubscribe();
         // The part list is empty only before CharacterRagdoll.Awake registers every part at once

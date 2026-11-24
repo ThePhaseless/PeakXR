@@ -1831,6 +1831,20 @@ internal static class PhysicalInteraction
         return target is Object o && o != null ? target : null;
     }
 
+    /// <summary>Items near the hand that last rebuilt it, so the drawn-shape pass skips a scan of every item in the
+    /// scene each frame (NearCache).</summary>
+    private static readonly System.Collections.Generic.List<Item> NearItems = new(64);
+    private static float nearBuiltAt = float.NegativeInfinity;
+    private static Vector3 nearCentre;
+    private static float nearCull;
+
+    /// <summary>How long (seconds) the near-items list stands before a rebuild.</summary>
+    private const float NearSeconds = 0.2f;
+
+    /// <summary>How far (metres) past the cull distance the near-items list reaches, and how far a hand can move from
+    /// where it was built before a rebuild. Covers the other hand too while the hands are within this of each other.</summary>
+    private const float NearMargin = 2f;
+
     private static GrabCandidate FindCandidate(
         Character c,
         Vector3 eye,
@@ -1882,7 +1896,26 @@ internal static class PhysicalInteraction
         // Items measured to their drawn parts (ItemGrabShape): a hand on a rescue hook's claw, 0.6 m past its
         // collider, is out of the overlap's reach; one over a glow mushroom's tall collider is not on the mushroom.
         float cull = radius + ItemGrabShape.MaxReach;
-        foreach (var item in Item.ALL_ITEMS)
+        // shortcut: a shape-corrected item (rescue hook, glow mushroom...) that spawns or moves more than 2 m into
+        // reach can be ungrabbable for up to 0.2 s; rebuild on Item spawn if a grab test flakes.
+        float now = Time.unscaledTime;
+        if (
+            cull > nearCull
+            || !NearCache.Fresh(now, nearBuiltAt, NearSeconds, nearCentre.N(), pos.N(), NearMargin)
+        )
+        {
+            NearItems.Clear();
+            float near = cull + NearMargin;
+            foreach (var item in Item.ALL_ITEMS)
+            {
+                if (item != null && (item.transform.position - pos).sqrMagnitude <= near * near)
+                    NearItems.Add(item);
+            }
+            nearCentre = pos;
+            nearCull = cull;
+            nearBuiltAt = now;
+        }
+        foreach (var item in NearItems)
         {
             if (count >= Candidates.Length)
                 break;

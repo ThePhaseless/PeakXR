@@ -26,11 +26,14 @@ internal sealed class SmokeNearFade : MonoBehaviour
 {
     private const string Tag = "[render.fixes]";
     private const string SmokeShaderPrefix = "SmokeParticle";
-    private const float ScanSeconds = 2f;
+    private const float RangeSeconds = 2f;
+    private const float FullScanSeconds = 30f;
     private const float ScanRadius = 25f;
     private const float MinSheetSize = 2f;
     private const int MaxSystems = 32;
-    private const int MaxRememberedSystems = 2048;
+
+    // The Include find sees every segment's systems, and clearing known re-describes them all.
+    private const int MaxRememberedSystems = 16384;
     private const float HazeEaseSeconds = 0.3f;
     private const float HazeDiameter = 1.2f;
     private const float HazeHidden = 0.002f;
@@ -47,13 +50,18 @@ internal sealed class SmokeNearFade : MonoBehaviour
     /// <summary>A verdict per system, so a scan only looks at each one once. Null: not a big sheet of hazard smoke.</summary>
     private readonly Dictionary<ParticleSystem, Sheet> known = new();
     private readonly HashSet<string> loggedSkips = new(System.StringComparer.Ordinal);
+
+    /// <summary>Every sheet <see cref="known"/> holds, active or not: the 2 s range pass walks this, not a Find.</summary>
+    private readonly List<Sheet> candidates = new(64);
     private List<Sheet> kept = new(MaxSystems);
     private List<Sheet> previous = new(MaxSystems);
     private ParticleSystem.Particle[] buffer = new ParticleSystem.Particle[1000];
     private float nextScan;
+    private float nextFullScan;
     private int scanStamp;
     private bool running;
     private static bool scanWanted;
+    private static bool fullWanted = true;
 
     private GameObject haze;
     private Material hazeMaterial;
@@ -88,7 +96,8 @@ internal sealed class SmokeNearFade : MonoBehaviour
         public int Stamp;
     }
 
-    /// <summary>A hazard effect wakes a scan for its first frame instead of waiting for the next slow one.</summary>
+    /// <summary>A hazard effect (AOE, StatusEmitter, TrickLuggage start) wakes a find for its first frame. New systems are otherwise found at scene load, every
+    /// 30 s, and every 2 s while sheets are in range.</summary>
     internal static void RequestScan() => scanWanted = true;
 
     /// <summary>Whether this system's sheets fade: <see cref="IsSheet"/>, on an effect that warns of a hazard.</summary>
@@ -150,8 +159,14 @@ internal sealed class SmokeNearFade : MonoBehaviour
 
     private void OnDisable() => SceneManager.sceneLoaded -= OnSceneLoaded;
 
-    /// <summary>The last scene's systems are gone, and would sit here as destroyed keys.</summary>
-    private void OnSceneLoaded(Scene scene, LoadSceneMode mode) => known.Clear();
+    /// <summary>The last scene's systems are gone, and would sit here as destroyed keys. The new scene's are found
+    /// on the first VR frame.</summary>
+    private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        known.Clear();
+        candidates.Clear();
+        fullWanted = true;
+    }
 
     private void LateUpdate()
     {
@@ -165,11 +180,25 @@ internal sealed class SmokeNearFade : MonoBehaviour
         running = true;
         var position = head.position;
         var forward = head.forward;
-        if (scanWanted || Time.unscaledTime >= nextScan)
+        float now = Time.unscaledTime;
+        bool found = false;
+        if (fullWanted || now >= nextFullScan)
         {
-            scanWanted = false;
-            nextScan = Time.unscaledTime + ScanSeconds;
-            Scan(position);
+            fullWanted = false;
+            nextFullScan = now + FullScanSeconds;
+            Find(true);
+            found = true;
+        }
+        else if (scanWanted || (kept.Count > 0 && now >= nextScan))
+        {
+            Find(false);
+            found = true;
+        }
+        scanWanted = false;
+        if (found || now >= nextScan)
+        {
+            nextScan = now + RangeSeconds;
+            FilterRange(position);
         }
 
         float lost = 0f;
@@ -287,33 +316,61 @@ internal sealed class SmokeNearFade : MonoBehaviour
         return system.GetParticles(buffer);
     }
 
-    private void Scan(Vector3 head)
+    /// <summary>Describes each system not yet <see cref="known"/> and adds its sheet to <see cref="candidates"/>.
+    /// <paramref name="all"/> takes inactive ones too, so segments that switch on later are already listed.</summary>
+    private void Find(bool all)
+    {
+        if (known.Count > MaxRememberedSystems)
+        {
+            known.Clear();
+            candidates.Clear();
+            // An Exclude find would leave the inactive segments' sheets out until the next Include one.
+            if (!all)
+                fullWanted = true;
+        }
+        long started = Stopwatch.GetTimestamp();
+        var systems = FindObjectsByType<ParticleSystem>(
+            all ? FindObjectsInactive.Include : FindObjectsInactive.Exclude,
+            FindObjectsSortMode.None
+        );
+        LastFindMilliseconds = (Stopwatch.GetTimestamp() - started) * 1000f / Stopwatch.Frequency;
+        foreach (var system in systems)
+        {
+            if (known.ContainsKey(system))
+                continue;
+            var sheet = Describe(system);
+            known[system] = sheet;
+            // Every non-null sheet in known is already a candidate, so a known hit adds no duplicate.
+            if (sheet != null)
+                candidates.Add(sheet);
+        }
+    }
+
+    /// <summary>The candidates in range of the head, restoring those that left it.</summary>
+    private void FilterRange(Vector3 head)
     {
         scanStamp++;
         (kept, previous) = (previous, kept);
         kept.Clear();
-        if (known.Count > MaxRememberedSystems)
-            known.Clear();
         SkyLevel = Shader.GetGlobalColor(SkyMidColorId).maxColorComponent;
         // A flat unlit colour would glow at night and in caves.
         float light = Mathf.Clamp(SkyLevel, MinSkyLight, 1f);
         float radiusSquared = ScanRadius * ScanRadius;
-        long started = Stopwatch.GetTimestamp();
-        var systems = FindObjectsByType<ParticleSystem>(
-            FindObjectsInactive.Exclude,
-            FindObjectsSortMode.None
-        );
-        LastFindMilliseconds = (Stopwatch.GetTimestamp() - started) * 1000f / Stopwatch.Frequency;
         // shortcut: the first 32 in range, not the nearest; a level with more big sheets than that in 25 m is not known.
-        foreach (var system in systems)
+        for (int i = candidates.Count - 1; i >= 0 && kept.Count < MaxSystems; i--)
         {
-            if (kept.Count >= MaxSystems)
-                break;
-            if (!known.TryGetValue(system, out var sheet))
-                known[system] = sheet = Describe(system);
+            var sheet = candidates[i];
+            var system = sheet.System;
+            // A burst's system is destroyed once it ends: drop it, or long scenes walk ever more dead entries.
+            if (system == null)
+            {
+                candidates[i] = candidates[^1];
+                candidates.RemoveAt(candidates.Count - 1);
+                continue;
+            }
             // The emitter as well: a system this scan catches on its first frame has no simulated bounds yet.
             if (
-                sheet == null
+                !system.gameObject.activeInHierarchy
                 || (
                     SquaredDistance(sheet, head) > radiusSquared
                     && (system.transform.position - head).sqrMagnitude > radiusSquared

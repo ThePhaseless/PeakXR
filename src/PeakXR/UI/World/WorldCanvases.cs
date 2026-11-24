@@ -555,6 +555,10 @@ internal static class WorldCanvases
             // Placed custom menus (title, boarding pass) are not measured by PlaceMenu.
             if (t.Strip && t.IsOpen)
                 MeasureIfDue(t);
+            // A closed menu's plate hides, so the backdrop probe skips it; on reopen the first measure (PlaceMenu or
+            // the line above, same frame) shows it again through BackplateView.Apply.
+            else if (t.Strip && t.Plate != null && t.Plate.gameObject.activeSelf)
+                t.Plate.gameObject.SetActive(false);
         }
         return interactive;
     }

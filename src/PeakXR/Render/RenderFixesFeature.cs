@@ -24,7 +24,8 @@ public enum VRAntialiasing
 /// eye's matrices, so HBAO, edge detection, the fog pass and the full-screen passes see a normal mono view.
 /// What MultiPass would still do per eye is made the same for both: culling, and with it the shadow cascades
 /// (<see cref="EyeCulling"/>, checked by <see cref="RenderPatches.EyeShadowCascades"/>), and the post dither
-/// noise (<see cref="RenderPatches.DitherSameInBothEyes"/>).
+/// noise (<see cref="RenderPatches.DitherSameInBothEyes"/>). The record-only patches behind self-tests vr.278 and vr.470
+/// run every frame, so they are installed only under <c>-peakxr-selftest</c>.
 /// The <c>CameraQuad</c> status overlays, sized from the mono frustum, are placed head-locked by ui.world and moved ahead
 /// of each eye by <see cref="EyeMatrixFeature"/> (<c>Render.EyeLockedOverlays</c>). Big sheets of hazard smoke fade near
 /// the eyes, with a haze in their place (<see cref="SmokeNearFade"/>, <c>Render.NearSmokeFade</c>).
@@ -287,8 +288,18 @@ public sealed class RenderFixesFeature : Feature
         Patch(typeof(RenderPatches.PostHandlerLateUpdate));
         Patch(typeof(RenderPatches.DisableIfPhotosensitiveStart));
         Patch(typeof(RenderPatches.DitherSameInBothEyes));
-        Patch(typeof(RenderPatches.XRShadowCull));
-        Patch(typeof(RenderPatches.EyeShadowCascades));
+        // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
+        if (
+            System.Array.IndexOf(
+                System.Environment.GetCommandLineArgs(),
+                Sandbox.SelfTestFeature.LaunchFlag
+            ) >= 0
+        )
+        {
+            Patch(typeof(RenderPatches.DitherRecord));
+            Patch(typeof(RenderPatches.XRShadowCull));
+            Patch(typeof(RenderPatches.EyeShadowCascades));
+        }
         Patch(typeof(RenderPatches.ScoutmasterGrain));
         Patch(typeof(RenderPatches.HazardSmokeStarts));
 

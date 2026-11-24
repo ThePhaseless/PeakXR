@@ -188,14 +188,11 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         );
         channels = new[] { warp, segment, runEnd, credits, beach };
         cinema = new CinemaScreen(cfg);
-        // OnEnable already ran inside AddComponent, before this object had a screen.
-        cinema.Enable();
     }
 
     private void OnEnable()
     {
         SceneManager.sceneLoaded += OnSceneLoaded;
-        cinema?.Enable();
         LoadingScreenHandler.OnLoadingStart += OnLoadingStart;
     }
 

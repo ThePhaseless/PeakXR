@@ -160,6 +160,12 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     private Material fontClone;
     private bool built;
 
+    /// <summary>HideAll has run and nothing was shown since: flat play skips the per-frame hide.</summary>
+    private bool allHidden;
+
+    /// <summary>Every cue was idle at the last full pose, which hid them all: later idle frames skip posing.</summary>
+    private bool idlePosed;
+
     // What the label shows now: the denial (-1) or a hover (hand index), its reason and distance step.
     private int labelOwner = -1;
     private DenyReason labelReason;
@@ -553,6 +559,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             HideAll();
             return;
         }
+        allHidden = false;
         if (!built)
             Build();
         // Text is optional (UI.ActionHintText, or a reason's first firing): the label is built only when asked for.
@@ -673,8 +680,23 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         var rig = VRRig.Instance;
         if (!built || rig == null || rig.Head == null || !Affordance.Enabled)
             return;
-        var eye = rig.Head.position;
         var now = Time.unscaledTime;
+        // Nothing showing (no refusal, hover or tint): one full pose hides it all, later idle frames skip.
+        bool idle =
+            !DenyTint.Active
+            && Idle(denials[0], now)
+            && Idle(denials[1], now)
+            && HoverAlpha(hovers[0], now) <= 0f
+            && HoverAlpha(hovers[1], now) <= 0f;
+        if (idle)
+        {
+            if (idlePosed)
+                return;
+            idlePosed = true;
+        }
+        else
+            idlePosed = false;
+        var eye = rig.Head.position;
 
         for (int i = 0; i < 2; i++)
         {
@@ -818,6 +840,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             now
         );
     }
+
+    /// <summary>A refusal draws nothing now: not held, faded out (the same alpha <see cref="Pose"/> computes).</summary>
+    private static bool Idle(Cue d, float now) =>
+        !d.Holding && DenyFade.Alpha(now - d.At, d.HeldUntil - d.At) <= 0f;
 
     private static float HoverAlpha(Cue h, float now)
     {
@@ -1135,8 +1161,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     private void HideAll()
     {
-        if (!built)
+        // A tint or ghost made while hidden (rig briefly gone in VR) still needs disposing.
+        if (!built || (allHidden && !DenyTint.Active))
             return;
+        allHidden = true;
         // VR stopped or hints off: the tint goes and the ghost is destroyed, not just hidden.
         DenyTint.Dispose();
         Hide(denials[0]);
@@ -1196,6 +1224,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         ray = Line("PointRay", 2, false, RayColor, drawOnTop: false);
         ray.useWorldSpace = true;
         ray.widthMultiplier = RayWidth;
+        // The clips and SFX instances are made now, not on the first refusal mid-climb.
+        CueAudio.Warm();
     }
 
     /// <summary>One cue's lines: the refused ring with its glyph and rims, the would-work double ring, link and

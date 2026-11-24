@@ -111,8 +111,9 @@ internal static class RenderPatches
     }
 
     /// <summary>
-    /// AOE.Start (AOE.cs:72) and Peak.TrickLuggage.OnEnable (Peak/TrickLuggage.cs:17) mean a hazard's smoke has just
-    /// appeared: <see cref="SmokeNearFade"/> scans only every 2 s, and a burst beside the player must fade from its first frame.
+    /// AOE.Start (AOE.cs:72), StatusEmitter.Start (StatusEmitter.cs:68) and Peak.TrickLuggage.OnEnable
+    /// (Peak/TrickLuggage.cs:17) mean a hazard's smoke has just appeared, and a burst beside the player must fade from its first frame: otherwise <see cref="SmokeNearFade"/> finds
+    /// new systems only at scene load, every 30 s, and every 2 s while sheets are in range.
     /// </summary>
     [HarmonyPatch]
     internal static class HazardSmokeStarts
@@ -121,6 +122,7 @@ internal static class RenderPatches
             new MethodBase[]
             {
                 GameMember.Method(typeof(AOE), "Start"),
+                GameMember.Method(typeof(StatusEmitter), "Start"),
                 GameMember.Method(typeof(Peak.TrickLuggage), "OnEnable"),
             };
 
@@ -167,7 +169,8 @@ internal static class RenderPatches
     /// (:35), and MultiPass records the post passes once per eye (PostProcessPassRenderGraph.cs:1828 final pass, :2234
     /// uber pass, both keeping the index in the pass object), so each eye dithered with a different noise texture. In VR
     /// the index follows the frame instead, so both eyes pick the same texture; the offsets already follow the frame
-    /// (Random.InitState(Time.frameCount), :40). The postfix records each frame's picks for self-test vr.278.
+    /// (Random.InitState(Time.frameCount), :40). This prefix is the fix and is always installed; <see cref="DitherRecord"/>
+    /// records each frame's picks for self-test vr.278.
     /// </summary>
     [HarmonyPatch]
     internal static class DitherSameInBothEyes
@@ -182,7 +185,7 @@ internal static class RenderPatches
         internal static int StereoFrames;
         internal static int MatchedFrames;
 
-        private static MethodBase TargetMethod() =>
+        internal static MethodBase TargetMethod() =>
             GameMember.Method(
                 typeof(PostProcessUtils),
                 nameof(PostProcessUtils.ConfigureDithering),
@@ -198,27 +201,37 @@ internal static class RenderPatches
             if (noise != null && noise.Length > 0)
                 index = Time.frameCount % noise.Length - 1;
         }
+    }
+
+    /// <summary>
+    /// The same ConfigureDithering call as <see cref="DitherSameInBothEyes"/>: records each frame's picks into its
+    /// counters for self-test vr.278. Record-only and run on every post pass, so it is installed only for self-tests.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class DitherRecord
+    {
+        private static MethodBase TargetMethod() => DitherSameInBothEyes.TargetMethod();
 
         private static void Postfix(int __result)
         {
             if (!VRSession.Active)
                 return;
-            if (Time.frameCount != Frame)
+            if (Time.frameCount != DitherSameInBothEyes.Frame)
             {
-                if (Calls >= 2)
+                if (DitherSameInBothEyes.Calls >= 2)
                 {
-                    StereoFrames++;
-                    if (Mismatches == 0)
-                        MatchedFrames++;
+                    DitherSameInBothEyes.StereoFrames++;
+                    if (DitherSameInBothEyes.Mismatches == 0)
+                        DitherSameInBothEyes.MatchedFrames++;
                 }
-                Frame = Time.frameCount;
-                First = __result;
-                Calls = 0;
-                Mismatches = 0;
+                DitherSameInBothEyes.Frame = Time.frameCount;
+                DitherSameInBothEyes.First = __result;
+                DitherSameInBothEyes.Calls = 0;
+                DitherSameInBothEyes.Mismatches = 0;
             }
-            Calls++;
-            if (__result != First)
-                Mismatches++;
+            DitherSameInBothEyes.Calls++;
+            if (__result != DitherSameInBothEyes.First)
+                DitherSameInBothEyes.Mismatches++;
         }
     }
 
@@ -226,7 +239,8 @@ internal static class RenderPatches
     /// UniversalRenderPipeline.CreateShadowAtlasAndCullShadowCasters (URP UniversalRenderPipeline.cs:720, private) runs
     /// once per cull, called at :705 after the cull at :680, and is the only caller of ShadowCulling.CullShadowCasters (:732), which fits
     /// the main light's cascades (ShadowCulling.cs:50). It marks the cascades that follow as an XR eye's, for
-    /// <see cref="EyeShadowCascades"/>: other cameras (binocular lens, backdrop probe) fit their own.
+    /// <see cref="EyeShadowCascades"/>: other cameras (binocular lens, backdrop probe) fit their own. Record-only, so
+    /// installed only for self-tests.
     /// </summary>
     [HarmonyPatch]
     internal static class XRShadowCull
@@ -253,7 +267,7 @@ internal static class RenderPatches
     /// ShadowUtils.ExtractDirectionalLightMatrix (URP ShadowUtils.cs:35, the UniversalShadowData overload, the one
     /// ShadowCulling.cs:50 calls) fits one main-light cascade from the cull results. The postfix records each XR eye's
     /// culling sphere and world-to-shadow matrix so self-test vr.470 can check both MultiPass eyes got the same shadows
-    /// (issue #5). Records only; changes nothing.
+    /// (issue #5). Records only and changes nothing, so it is installed only for self-tests.
     /// </summary>
     [HarmonyPatch]
     internal static class EyeShadowCascades
