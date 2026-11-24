@@ -262,6 +262,9 @@ internal sealed class NetPoseSync
             || !TryGetFrame(character, out var root, out float yaw)
         )
             return;
+        // Between sends nothing below is needed: skip building the packet (ShouldSend checks the same time gate).
+        if (!gate.Due(now))
+            return;
 
         var world = FromAvatarPose(localDriver.Pose);
         // The aim offsets only matter to a held barrel: sent while something is in hand.

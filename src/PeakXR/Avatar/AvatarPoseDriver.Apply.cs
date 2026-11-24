@@ -1324,7 +1324,8 @@ public partial class AvatarPoseDriver
                     out float moved
                 );
                 float baseMoved = moved;
-                if (margin > ArmSwivel.ClearMargin)
+                // Only the local ReachGhost reads marginExtra: a remote arm skips the second deflect.
+                if (margin > ArmSwivel.ClearMargin && c.IsLocal)
                     BodyClearance.Deflect(
                         shoulder.N(),
                         result.N(),

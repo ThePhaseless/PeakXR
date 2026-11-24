@@ -48,6 +48,11 @@ internal sealed class LocalAvatar : MonoBehaviour
     private float neckWindowEnd = float.NegativeInfinity;
     private float nextNeckSample;
 
+    /// <summary>The re-ghost check walks every body and costume material: 4 Hz is enough to catch the game's
+    /// HideTheBody.SetShowing.</summary>
+    private const float GhostPollSeconds = 0.25f;
+    private float nextGhostPoll;
+
     private const float NeckSampleSeconds = 1f / 30f;
     private const float NeckWindowSeconds = 20f;
 
@@ -457,7 +462,12 @@ internal sealed class LocalAvatar : MonoBehaviour
     {
         var mode = AvatarConfig.Instance.OwnBody;
         var hide = character.refs.hideTheBody;
-        bool reghosted = active && hide != null && OutfitGhosted(hide, mode);
+        bool reghosted = false;
+        if (active && hide != null && Time.unscaledTime >= nextGhostPoll)
+        {
+            nextGhostPoll = Time.unscaledTime + GhostPollSeconds;
+            reghosted = OutfitGhosted(hide, mode);
+        }
         if (active == lastActive && ReferenceEquals(mode, lastBodyMode) && !reghosted)
             return;
         if (reghosted && !loggedReghost)
