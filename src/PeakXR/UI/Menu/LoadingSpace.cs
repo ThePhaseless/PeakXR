@@ -74,6 +74,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private MainCamera hiddenMain;
     private Camera hiddenCam;
     private int hiddenMask;
+    private UniversalAdditionalCameraData hiddenData;
+    private bool hiddenPost;
     private Camera splashCam;
     private int splashMask;
 
@@ -188,7 +190,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <summary>The game's camera (old scene, then the new one) keeps rendering under the room until the load
     /// ends, extra wait included (A/LoadingScreenHandler.cs:132). Cull everything so it costs almost nothing.
     /// Not <c>enabled = false</c>: game code reads <c>Camera.main</c> every frame without a null check
-    /// (Zorro DistanceDisablerHandler.Update, SmallShadowHandler.Update).</summary>
+    /// (Zorro DistanceDisablerHandler.Update, SmallShadowHandler.Update). Its post pass goes too: the room's
+    /// own camera draws over it (depth 100, solid clear), so that pass is wasted work.</summary>
     private void HideGameCamera()
     {
         var main = MainCamera.instance;
@@ -201,14 +204,22 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             return;
         hiddenMask = hiddenCam.cullingMask;
         hiddenCam.cullingMask = 0;
+        if (hiddenCam.TryGetComponent(out hiddenData))
+        {
+            hiddenPost = hiddenData.renderPostProcessing;
+            hiddenData.renderPostProcessing = false;
+        }
     }
 
     private void RestoreGameCamera()
     {
         if (hiddenCam != null)
             hiddenCam.cullingMask = hiddenMask;
+        if (hiddenData != null)
+            hiddenData.renderPostProcessing = hiddenPost;
         hiddenMain = null;
         hiddenCam = null;
+        hiddenData = null;
     }
 
     /// <summary>The splash camera draws screen-sized particle bursts sized for a 60 degree flat view
