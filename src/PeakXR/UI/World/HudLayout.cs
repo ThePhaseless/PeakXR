@@ -26,8 +26,8 @@ internal sealed class HudLayout
     private const float WallTestInterval = 0.1f;
 
     /// <summary>Seconds between re-marks of the HUD while it is drawn on top: graphics the game adds meanwhile (a new
-    /// hotbar slot, a status icon) get the on-top material too.</summary>
-    private const float RemarkInterval = 0.5f;
+    /// hotbar slot, a status icon) get the on-top material too, within 2 s. Each re-mark walks every HUD graphic.</summary>
+    private const float RemarkInterval = 2f;
 
     private readonly LazyYawFollow follow = new();
     private readonly WallOnTopHold onTop = new();

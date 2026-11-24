@@ -111,7 +111,13 @@ internal sealed class BackdropProbe
             next = (next + 1) % total;
             bool framed =
                 next < list.Count
-                    ? Frame(list[next], list[next].Plate, list[next].Canvas.gameObject.layer, rig)
+                    ? list[next].IsOpen
+                        && Frame(
+                            list[next],
+                            list[next].Plate,
+                            list[next].Canvas.gameObject.layer,
+                            rig
+                        )
                     : Frame(panels[next - list.Count], panels[next - list.Count].Image, -1, rig);
             if (framed)
             {
@@ -177,12 +183,15 @@ internal sealed class BackdropProbe
         float distance = to.magnitude;
         if (distance < 0.2f || width < 1e-3f || height < 1e-3f)
             return false;
-        if (cam == null && !Create())
-            return false;
-
         Camera main = null;
         if (MainCamera.instance != null)
             MainCamera.instance.TryGetComponent(out main);
+        // The loading room hides the game camera: a probe would measure nothing, and Create would copy its post flag.
+        if (main != null && main.cullingMask == 0)
+            return false;
+        if (cam == null && !Create())
+            return false;
+
         int mask = main != null ? main.cullingMask : ~0;
         cam.cullingMask = mask & ~(1 << UiLayer) & ~(1 << layer);
         if (main != null)
