@@ -139,6 +139,8 @@ internal static class GcPacing
         double ms = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
         heapAfter = GC.GetTotalMemory(false);
         collections = GC.CollectionCount(0);
+        // The held-again line counts the game's collections only.
+        releaseCount += collections - count;
         Plugin.Log.LogInfo(
             FormattableString.Invariant(
                 $"[render.fixes] GC: collected {(step == GcStep.CollectHidden ? $"at a hidden moment ({hidden})" : $"at the {plan.CeilingMb} MB ceiling, in view")} in {ms:0} ms, heap {heap / Mb:0} -> {heapAfter / Mb:0} MB"
