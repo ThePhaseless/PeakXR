@@ -73,6 +73,29 @@ internal static class PerfProbe
 
     internal static bool Installed => installed;
 
+    /// <summary>Main-thread times summed since VR started (ms), for a reader that measures its own windows (the
+    /// self-test's A/B sweep takes the difference over each one).</summary>
+    internal struct Totals
+    {
+        public int Frames;
+        public double Busy;
+        public double Render;
+        public double Wait;
+        public double Present;
+        public double Xr;
+    }
+
+    internal static Totals Total;
+
+    /// <summary>Keeps the markers measuring into <see cref="Total"/> while <c>Render.PerfLogSeconds</c> is 0, so the
+    /// sweep can time the frame with the perf line itself off. No line is written then.</summary>
+    internal static bool Hold;
+
+    /// <summary>The last frame's draw counters, -1 when the build has none.</summary>
+    internal static long Draws => draws.Valid ? draws.LastValue : -1;
+    internal static long Batches => batches.Valid ? batches.LastValue : -1;
+    internal static long SetPass => setPass.Valid ? setPass.LastValue : -1;
+
     /// <summary>Puts the markers into the PlayerLoop, once, at the first VR start. They return at once in flat play.</summary>
     internal static void Install()
     {
@@ -177,7 +200,8 @@ internal static class PerfProbe
     private static void AfterWait()
     {
         long now = Now;
-        bool on = VRSession.Active && RenderFixesFeature.PerfLogSeconds.Value > 0f;
+        bool line = RenderFixesFeature.PerfLogSeconds.Value > 0f;
+        bool on = VRSession.Active && (line || Hold);
         if (on && frameStart != 0)
         {
             double frame = (now - frameStart) * TickMs;
@@ -191,11 +215,23 @@ internal static class PerfProbe
             sumPresent += present;
             sumXr += xr;
             sumRender += renderTicks * TickMs;
-            sumBusy += Math.Max(0.0, frame - wait - present - xr);
+            double busy = Math.Max(0.0, frame - wait - present - xr);
+            sumBusy += busy;
+            Total.Frames++;
+            Total.Busy += busy;
+            Total.Render += renderTicks * TickMs;
+            Total.Wait += wait;
+            Total.Present += present;
+            Total.Xr += xr;
             AddRuntimeTimes();
             if (windowStart == 0)
                 windowStart = frameStart;
-            if ((now - windowStart) * TickMs >= RenderFixesFeature.PerfLogSeconds.Value * 1000.0)
+            if (!line)
+                ResetWindow();
+            else if (
+                (now - windowStart) * TickMs
+                >= RenderFixesFeature.PerfLogSeconds.Value * 1000.0
+            )
                 Emit((now - windowStart) * TickMs);
         }
         else if (!on)
