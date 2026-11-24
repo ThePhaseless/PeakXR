@@ -44,6 +44,8 @@ public static class Preload
         {
             mode = ResolveMode(out var openVRFallback);
             var dataDir = FindDataDir();
+            // Before the runtime files: a restart from here leaves nothing half done.
+            IncrementalGcSetup.Apply(dataDir, mode != RuntimeMode.Disabled, Log);
             var patcherDir =
                 Path.GetDirectoryName(typeof(Preload).Assembly.Location) ?? Paths.PatcherPluginPath;
             installer = new RuntimeInstaller(

@@ -161,6 +161,10 @@ To remove them, start the game once with `-peakxr-novr` (or `Mode = Disabled`) b
 preloader then deletes every file in its list whose bytes are still its own, and the list itself. Or delete
 them by hand.
 
+PeakXR also adds one line, `gc-max-time-slice=3`, to `PEAK_Data/boot.config` (see Settings). To take it out,
+set `[Render] IncrementalGC = Off` and start the game once, delete the line by hand, or let Steam verify the
+game files. Left in, it keeps Unity's incremental collector on in the unmodded game and does nothing else.
+
 Then delete `BepInEx/plugins/PeakXR`, `BepInEx/patchers/PeakXR`, `BepInEx/config/PeakXR.Preloader.cfg`,
 `BepInEx/config/com.thephaseless.peakxr.cfg` and, if present, `BepInEx/config/PeakXR-xr-start.txt`,
 `BepInEx/PeakXR-reports` (saved bug reports) and `BepInEx/PeakXR-trace.log`. To remove BepInEx as well,
@@ -183,6 +187,25 @@ deletes the file anyway and logs a warning that no frame was reported shown. The
 runtime) and the OpenVR fallback, so a kill in that time counts too, such as Steam's Stop or ending the game
 from a task manager. Once SteamVR or the headset is fixed, press Try VR again on the VR settings tab (or
 delete the file) and restart. Test launches (`-peakxr-selftest`, `-peakxr-mptest`, `-peakxr-compat`) skip this guard.
+
+PEAK ships with Unity's incremental garbage collector off, so about once a minute one frame stalls while the
+game frees memory. Unity can only switch that collector on before the game starts. On a VR launch where
+`PEAK_Data/boot.config` has no `gc-max-time-slice` line, PeakXR adds `gc-max-time-slice=3` to it and starts
+the game again at once with the launch option `-gc-max-time-slice 3`. This happens in the first second of
+the launch, before Steam and VR start, and the log of the restarted game says so. Later launches read the
+line and start as usual. A game update or Steam's "Verify integrity of game files" puts the original file
+back; the next VR launch then adds the line and restarts once more. `[Render] IncrementalGC` in
+`com.thephaseless.peakxr.cfg` changes this:
+
+- `Auto` (default): add the line and restart that one time.
+- `NoRestart`: add the line only. It applies from the next launch.
+- `Off`: remove the line again, if it is exactly the one PeakXR writes, and leave the file alone.
+
+To get the same collector with no file changed, set `IncrementalGC = Off` (add the key under `[Render]` if
+the file does not have it yet) and add `-gc-max-time-slice 3` to the launch options in Steam or in the mod
+manager, with a space and no `=`. Flat launches (`-peakxr-novr`, `Mode = Disabled`) and test launches
+change nothing, except that `Off` still removes the line. If the file cannot be written, the log has one
+warning and `Render.GCBudgetMB` keeps moving the stalls to hidden moments as before.
 
 When SteamVR quits during play, OpenXR leaves the game running flat. Valve's OpenVR plugin quits the game
 instead, as SteamVR expects of its apps.
