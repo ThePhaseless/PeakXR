@@ -201,8 +201,8 @@ back; the next VR launch then adds the line and restarts once more. `[Render] In
 - `NoRestart`: add the line only. It applies from the next launch.
 - `Off`: remove the line again, if it is exactly the one PeakXR writes, and leave the file alone.
 
-To get the same collector with no file changed, set `IncrementalGC = Off` (add the key under `[Render]` if
-the file does not have it yet) and add `-gc-max-time-slice 3` to the launch options in Steam or in the mod
+To get the same collector with no file changed, set `IncrementalGC = Off` (spelled exactly so; add the key
+under `[Render]` if the file does not have it yet) and add `-gc-max-time-slice 3` to the launch options in Steam or in the mod
 manager, with a space and no `=`. Flat launches (`-peakxr-novr`, `Mode = Disabled`) and test launches
 change nothing, except that `Off` still removes the line. If the file cannot be written, the log has one
 warning and `Render.GCBudgetMB` keeps moving the stalls to hidden moments as before.

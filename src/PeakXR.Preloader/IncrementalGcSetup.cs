@@ -15,8 +15,8 @@ namespace PeakXR.Preloader;
 /// <summary>
 /// Switches the game to Unity's incremental collector, which spreads a collection over frames instead of stalling one
 /// (#6). The mode is fixed when Mono starts, so this adds <c>gc-max-time-slice=3</c> to boot.config and starts the game
-/// again once with the launch argument. It runs here because nothing of the game exists yet: no window, no Steam
-/// session, no XR. The first process is gone before the player sees it.
+/// again once with the launch argument. It runs here because the game has started neither Steam nor XR yet, so
+/// the first process leaves nothing behind.
 /// </summary>
 internal static class IncrementalGcSetup
 {
@@ -143,6 +143,14 @@ internal static class IncrementalGcSetup
         if (started == null)
             throw new InvalidOperationException("the restarted game did not start");
         // Nothing of this process is worth a clean shutdown yet, and Unity is not up to give one.
-        Process.GetCurrentProcess().Kill();
+        try
+        {
+            Process.GetCurrentProcess().Kill();
+        }
+        catch (Exception)
+        {
+            // Two games side by side would be worse than an unclean exit.
+            Environment.Exit(0);
+        }
     }
 }

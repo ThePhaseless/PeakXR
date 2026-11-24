@@ -138,8 +138,9 @@ public static class IncrementalGc
         return quoted.Append('\\', slashes * 2).Append('"').ToString();
     }
 
+    // Exact case, as the plugin's value list reads it: "off" is not a choice there and comes back as Auto.
     private static bool Is(string setting, string value) =>
-        string.Equals(setting?.Trim(), value, StringComparison.OrdinalIgnoreCase);
+        string.Equals(setting?.Trim(), value, StringComparison.Ordinal);
 
     private static bool Has(string[] args, string flag)
     {

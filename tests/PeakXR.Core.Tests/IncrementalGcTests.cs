@@ -47,7 +47,9 @@ public class IncrementalGcTests
     [Theory]
     // Off removes, whatever else holds.
     [InlineData("Off", true, true, "", IncrementalGcStep.Remove)]
-    [InlineData("off", false, false, "-peakxr-selftest", IncrementalGcStep.Remove)]
+    [InlineData("Off", false, false, "-peakxr-selftest", IncrementalGcStep.Remove)]
+    // Not a choice in the plugin's list, which resets it to Auto: read the same way here.
+    [InlineData("off", true, true, "", IncrementalGcStep.None)]
     // Already incremental: nothing to do.
     [InlineData("Auto", true, true, "", IncrementalGcStep.None)]
     [InlineData("Auto", true, true, "-peakxr-relaunched", IncrementalGcStep.None)]
