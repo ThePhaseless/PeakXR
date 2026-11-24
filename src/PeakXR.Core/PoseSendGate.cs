@@ -20,12 +20,16 @@ public sealed class PoseSendGate
         nextSend;
     PosePacket last;
 
+    /// <summary>Whether the rate allows a send now: the time half of <see cref="ShouldSend"/>, checked before
+    /// the packet is built so frames between sends skip building it.</summary>
+    public bool Due(double now) => !hasSent || now >= nextSend - 1e-6;
+
     public bool ShouldSend(double now, in PosePacket pose)
     {
+        if (!Due(now))
+            return false;
         if (!hasSent)
             return true;
-        if (now < nextSend - 1e-6)
-            return false;
         if (now - lastSent >= KeepAlive)
             return true;
         return PoseBlend.Differs(last, pose, PositionEpsilon, RotationEpsilon, FingerEpsilon);

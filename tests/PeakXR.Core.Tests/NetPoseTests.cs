@@ -479,6 +479,33 @@ public class PoseSendGateTests
         gate.Reset();
         Assert.True(gate.ShouldSend(0.001, Hand(0)));
     }
+
+    [Fact]
+    public void Due_BeforeAnySend() => Assert.True(new PoseSendGate().Due(0.0));
+
+    [Fact]
+    public void Due_FollowsRate()
+    {
+        var gate = new PoseSendGate { Rate = 25f };
+        gate.MarkSent(0.0, Hand(0));
+        Assert.False(gate.Due(0.01));
+        Assert.True(gate.Due(0.04));
+    }
+
+    [Fact]
+    public void NotDue_NeverSends()
+    {
+        var gate = new PoseSendGate { Rate = 25f };
+        for (int frame = 0; frame < 900; frame++)
+        {
+            double t = frame / 90.0;
+            var p = Hand(frame);
+            if (!gate.Due(t))
+                Assert.False(gate.ShouldSend(t, p));
+            else if (gate.ShouldSend(t, p))
+                gate.MarkSent(t, p);
+        }
+    }
 }
 
 public class HandshakeTests
