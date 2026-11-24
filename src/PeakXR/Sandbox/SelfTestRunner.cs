@@ -199,6 +199,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         // Not in hold mode: a person holding the controllers would fail its rest check.
         if (!hold)
             yield return VRStep("vr.505-controller-sampling", 600f, ControllerSamplingCheck());
+        yield return VRStep(
+            "vr.506-perf-ab-airport",
+            900f,
+            PerfSweepStep(PerfAirportId, "airport", true)
+        );
 
         if (!hold)
         {
@@ -248,6 +253,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
             yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());
             yield return VRStep("vr.279-perf-line", 65f, PerfProbeCheck());
+            yield return VRStep(
+                "vr.507-perf-ab-beach",
+                2400f,
+                PerfSweepStep(PerfBeachId, "beach", false)
+            );
             yield return Run("04b-bug-report", 30f, BugReportCheck());
             yield return VRStep("vr.08-arm-reach", 15f, ArmReachCheck());
             yield return VRStep("vr.08b-hand-scale", 15f, HandScaleCheck());

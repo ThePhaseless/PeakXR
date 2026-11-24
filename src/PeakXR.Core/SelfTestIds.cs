@@ -252,6 +252,8 @@ public static class SelfTestIds
         "vr.360-headset-off-flat-view",
         "vr.489-xr-state-isolated",
         "vr.505-controller-sampling",
+        "vr.506-perf-ab-airport",
+        "vr.507-perf-ab-beach",
         "vr.490-rebind-prompt-exit",
         "vr.261-vr-restart-mid-hang",
         "vr.25-cook-over-fire",
