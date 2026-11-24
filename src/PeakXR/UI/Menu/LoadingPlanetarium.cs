@@ -7,11 +7,14 @@ namespace PeakXR.UI.Menu;
 
 /// <summary>
 /// The flight screen (prefab LoadingScreen) as a planetarium: its polar grid becomes a sky far ahead with its stars
-/// on a dome, the globe floats larger in depth, and the plane flies a tilted orbit round it, fading over the back
-/// half so it passes behind the globe. The orbit is the game's own: <c>LoadingScreenAnimation.planeRotation</c>
-/// (A/LoadingScreenAnimation.cs:10) gets its z angle from the load progress every Update (:50); only a tilt is
-/// added after it. Nothing is renamed or reparented, since the Animator binds by path. Offsets are written once at
-/// adoption; the tilt and the fade every frame, because the game rewrites that rotation every frame.
+/// on a dome, the globe floats larger in depth, and the plane flies a tilted orbit round it. The orbit is the game's
+/// own: <c>LoadingScreenAnimation.planeRotation</c> (A/LoadingScreenAnimation.cs:10) gets its z angle from the load
+/// progress every Update (:50, between <c>planeRotationMinMax</c> 30 and -30, the top of the globe); only a tilt is
+/// added after it, top toward the viewer, so that arc flies in front of the globe. Anything on the far half fades, so
+/// it never shows through the globe. The plane grows to <see cref="LoadingLooks.PlaneShare"/> of the globe: drawn at
+/// its own size it is a speck once the screen is fitted. Nothing is renamed or reparented, since the Animator binds
+/// by path. Offsets are written once at adoption; the tilt, the fade and the plane's size every frame, because the
+/// game rewrites that rotation every frame and the Animator may write the scale.
 /// </summary>
 internal sealed class LoadingPlanetarium
 {
@@ -21,8 +24,8 @@ internal sealed class LoadingPlanetarium
     // Half the view the sky disc spans each side.
     private const float SkyHalfAngle = 55f;
 
-    // Tilt of the orbit plane: its top goes away from the viewer.
-    internal const float OrbitTilt = 35f;
+    // Tilt of the orbit plane: its top comes toward the viewer.
+    internal const float OrbitTilt = LoadingLooks.OrbitTilt;
 
     // How far the question marks come toward the viewer, in metres.
     private const float QuestionLift = 0.35f;
@@ -40,6 +43,10 @@ internal sealed class LoadingPlanetarium
     private readonly List<Vector3> orbitLocal = new();
     private readonly List<float> orbitAlpha = new();
     private float orbitRadius;
+    private RectTransform plane;
+    private float planeK = 1f;
+    private Vector3 planeScale;
+    private Vector3 planeScaleSet;
     private LoadingScreenAnimation animation;
 
     /// <summary>How far ahead the grid sky hangs (self-test): 0 until it is hung.</summary>
@@ -50,6 +57,15 @@ internal sealed class LoadingPlanetarium
 
     /// <summary>The plane's orbit pivot (self-test), null outside the flight screen.</summary>
     internal Transform Pivot { get; private set; }
+
+    /// <summary>The plane's graphic (self-test), null without one.</summary>
+    internal Graphic PlaneGraphic { get; private set; }
+
+    /// <summary>The plane's width over the globe's (the orbit's diameter) as drawn now (self-test), 0 without one.</summary>
+    internal float PlaneShareNow =>
+        plane != null && orbitRadius > 1e-3f
+            ? plane.rect.width * Mathf.Abs(plane.localScale.x) / (2f * orbitRadius)
+            : 0f;
 
     /// <summary>Finds the grid, the plane pivot and the question marks, and takes the grid's graphics out of
     /// <paramref name="kept"/> so the screen fits, grows and spreads without them. A missing part is logged and
@@ -123,8 +139,19 @@ internal sealed class LoadingPlanetarium
                 questionMarks.localPosition =
                     questionPosition - new Vector3(0f, 0f, QuestionLift / mpu / scale);
         }
-        var plane = Pivot.Find("Plane");
+        plane = Pivot.Find("Plane") as RectTransform;
         orbitRadius = plane != null ? plane.localPosition.magnitude : 0f;
+        if (plane != null)
+        {
+            PlaneGraphic = plane.GetComponent<Graphic>();
+            // The plane flies on the globe's rim, so the orbit's diameter is the globe's.
+            planeK = LoadingLooks.PlaneScale(
+                plane.rect.width * Mathf.Abs(plane.localScale.x),
+                2f * orbitRadius
+            );
+            planeScale = plane.localScale;
+            plane.localScale = planeScaleSet = planeScale * planeK;
+        }
         Pivot.GetComponentsInChildren(true, orbiting);
         foreach (var g in orbiting)
         {
@@ -154,7 +181,7 @@ internal sealed class LoadingPlanetarium
         Plugin.Log.LogInfo(
             $"[ui.menu] planetarium: sky {SkyMeters:0} m, {stars.Count} star(s) domed, plane orbit radius "
                 + $"{orbitRadius:0} units, angles {range.x:0}..{range.y:0}, plane alpha {At(0f):0.00}/{At(0.5f):0.00}/{At(1f):0.00} "
-                + "at fill 0/0.5/1"
+                + $"at fill 0/0.5/1, plane grown x{planeK:0.00}"
         );
     }
 
@@ -166,6 +193,12 @@ internal sealed class LoadingPlanetarium
         // Unity's ZXY order with y = 0 is Rx * Rz, so the game's z angle reads back unchanged on a frame it skips.
         var rotation = Quaternion.Euler(OrbitTilt, 0f, Pivot.localEulerAngles.z);
         Pivot.localRotation = rotation;
+        if (plane != null && plane.localScale != planeScaleSet)
+        {
+            // The Animator wrote the scale: grow what it wrote.
+            planeScale = plane.localScale;
+            plane.localScale = planeScaleSet = planeScale * planeK;
+        }
         if (orbitRadius < 1e-3f)
             return;
         for (int i = 0; i < orbiting.Count; i++)
@@ -209,6 +242,11 @@ internal sealed class LoadingPlanetarium
             if (g != null && Mathf.Abs(g.canvasRenderer.GetAlpha() - orbitAlpha[i]) < 1e-3f)
                 g.canvasRenderer.SetAlpha(1f);
         }
+        if (plane != null && plane.localScale == planeScaleSet)
+            plane.localScale = planeScale;
+        plane = null;
+        PlaneGraphic = null;
+        planeK = 1f;
         stars.Clear();
         starZ.Clear();
         orbiting.Clear();

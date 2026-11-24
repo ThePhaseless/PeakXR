@@ -37,6 +37,20 @@ public static class LoadingLooks
     /// <summary>Above this void luma the splash's black logos read without ink.</summary>
     public const float InkReleaseLuma = 0.3f;
 
+    /// <summary>Tilt of the flight screen's orbit about its horizontal axis, in degrees: the top comes toward the
+    /// viewer, because the game flies the plane over the top of the globe only.</summary>
+    public const float OrbitTilt = -35f;
+
+    /// <summary>The plane's width as a share of the globe's: the game draws it at about 7%, a speck once the screen
+    /// is fitted to a comfortable view.</summary>
+    public const float PlaneShare = 0.25f;
+
+    /// <summary>Least contrast text needs to read (WCAG AA for body text).</summary>
+    public const float MinTextContrast = 4.5f;
+
+    /// <summary>The white void's ink as a share of the void: about 9:1 contrast on the plain void.</summary>
+    private const float WhiteInkShare = 0.25f;
+
     private const string CloneSuffix = "(Clone)";
     private const float WhiteTint = 0.2f;
     private const float OrbitFadeDepth = 0.35f;
@@ -94,6 +108,36 @@ public static class LoadingLooks
         }
         c = CapBrightness(c, VoidCap);
         return new Rgba(c.R, c.G, c.B, 1f);
+    }
+
+    /// <summary>The ink for art on the white void: the void's own hue, dark enough to read (WCAG 4.5:1 or more).</summary>
+    public static Rgba WhiteInk(Rgba whiteVoid)
+    {
+        var c = whiteVoid.Scaled(WhiteInkShare);
+        return new Rgba(c.R, c.G, c.B, 1f);
+    }
+
+    /// <summary>WCAG contrast ratio of two gamma-space colours, 1 to 21.</summary>
+    public static float Contrast(Rgba a, Rgba b)
+    {
+        var la = Luminance(a);
+        var lb = Luminance(b);
+        return (MathF.Max(la, lb) + 0.05f) / (MathF.Min(la, lb) + 0.05f);
+    }
+
+    private static float Luminance(Rgba c) =>
+        0.2126f * Linear(c.R) + 0.7152f * Linear(c.G) + 0.0722f * Linear(c.B);
+
+    private static float Linear(float v) =>
+        v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
+
+    /// <summary>Scale that makes a plane <paramref name="planeWidth"/> wide <see cref="PlaneShare"/> of a globe
+    /// <paramref name="globeWidth"/> wide; never shrinks it, 1 for bad input.</summary>
+    public static float PlaneScale(float planeWidth, float globeWidth)
+    {
+        if (!(planeWidth > 0f) || !(globeWidth > 0f) || float.IsInfinity(globeWidth))
+            return 1f;
+        return MathF.Max(1f, PlaneShare * globeWidth / planeWidth);
     }
 
     /// <summary>Width that fills a camera's view at <paramref name="distance"/>; 0 for bad input.</summary>

@@ -166,6 +166,10 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <summary>Frame the leaving void last came up, -1 before (self-test).</summary>
     internal static int LeavingFrame { get; private set; } = -1;
 
+    /// <summary>Raised in the frame the leaving void comes up, the only frame it renders before the load blocks
+    /// (self-test: its shot must be queued in that frame).</summary>
+    internal static event System.Action LeavingShown;
+
     public static LoadingSpace Create()
     {
         var go = new GameObject("PeakXR_LoadingSpace");
@@ -244,6 +248,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         ApplyLook();
         LeavingFrame = Time.frameCount;
         Plugin.Log.LogInfo($"[ui.menu] leaving void up at frame {LeavingFrame}");
+        LeavingShown?.Invoke();
     }
 
     public void Hide()
@@ -444,8 +449,11 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private void AdoptScreen(Canvas canvas, RectTransform root)
     {
         var target = LoadingPalette.For(fills, destination);
-        // The white void is light: dark art reads on it as drawn.
-        if (look != LoadingLook.White)
+        whiteVoid = ToColor(LoadingLooks.WhiteVoid(destination));
+        // The white void is light: dark art reads on it as drawn, light art (the cream LOADING text) takes its ink.
+        if (look == LoadingLook.White)
+            InkLightArt();
+        else
             InkDarkArt(target);
         if (look == LoadingLook.Plane)
             planetarium.Find(canvas, kept);
@@ -461,7 +469,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         }
         else
             Spread(canvas, LayerStep, MaxLayerSpread);
-        whiteVoid = ToColor(LoadingLooks.WhiteVoid(destination));
         Plugin.Log.LogInfo(
             $"[ui.menu] loading palette horizon {target.Horizon} accent {target.Accent}"
                 + (look == LoadingLook.White ? $", white void {whiteVoid}" : "")
@@ -551,6 +558,28 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         }
     }
 
+    /// <summary>The white void's counterpart of <see cref="InkDarkArt"/>: art too light to read on the void (under
+    /// <see cref="LoadingLooks.MinTextContrast"/>) takes the void's dark ink, keeping its live alpha.</summary>
+    private void InkLightArt()
+    {
+        if (backing.HiddenCount == 0)
+            return;
+        var bright = new Rgba(whiteVoid.r, whiteVoid.g, whiteVoid.b);
+        var ink = WhiteInk();
+        foreach (var g in kept)
+        {
+            var c = g.color;
+            if (
+                LoadingLooks.Contrast(new Rgba(c.r, c.g, c.b), bright)
+                >= LoadingLooks.MinTextContrast
+            )
+                continue;
+            inked.Add(g);
+            inkedColors.Add(c);
+            g.color = new Color(ink.r, ink.g, ink.b, c.a);
+        }
+    }
+
     /// <summary>Pushes the screen's top-level layers apart, earlier siblings further back, so the background
     /// animation sits behind the globe and the plane in stereo. Draw order is unchanged (hierarchy order). Layers
     /// whose graphics are not kept (backings, the planetarium's grid) stay put.</summary>
@@ -608,7 +637,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             for (int i = 0; i < moteImages.Length; i++)
                 moteImages[i].color = mote;
         }
-        var ink = ToColor(p.Ink);
+        var ink = look == LoadingLook.White ? WhiteInk() : ToColor(p.Ink);
         for (int i = 0; i < inked.Count; i++)
         {
             var g = inked[i];
@@ -628,6 +657,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             LoadingLook.Splash => cam.backgroundColor,
             _ => ToColor(palette.Void),
         };
+
+    private Color WhiteInk() =>
+        ToColor(LoadingLooks.WhiteInk(new Rgba(whiteVoid.r, whiteVoid.g, whiteVoid.b)));
 
     private Color LightTint() =>
         new(whiteVoid.r * MoteTint, whiteVoid.g * MoteTint, whiteVoid.b * MoteTint, 1f);
