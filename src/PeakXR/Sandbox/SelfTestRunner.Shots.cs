@@ -61,6 +61,10 @@ internal sealed partial class SelfTestRunner
         public bool Taken;
         public string Fallback;
         public string Error;
+
+        /// <summary>The view and frame it was taken from (set once taken).</summary>
+        public string View;
+        public int Frame = -1;
     }
 
     readonly List<ShotRequest> shotQueue = new();
@@ -426,6 +430,11 @@ internal sealed partial class SelfTestRunner
         {
             shotQueue.Remove(r);
             Take(r);
+            r.View =
+                (r.Fallback ?? fallback) == null
+                    ? view
+                    : view + " (" + (r.Fallback ?? fallback) + ")";
+            r.Frame = Time.frameCount;
         }
         try
         {

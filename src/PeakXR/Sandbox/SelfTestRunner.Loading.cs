@@ -7,6 +7,7 @@ using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
 using PeakXR.VR;
 using Photon.Pun;
+using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -345,6 +346,25 @@ internal sealed partial class SelfTestRunner
             fails.Add(F($"{type}: clear luma {luma:0.00}"));
         if (space.FloorShown != LoadingLooks.HasFloor(want))
             fails.Add($"{type}: floor {(space.FloorShown ? "shown" : "hidden")}");
+        if (want == LoadingLook.White)
+        {
+            // The game's text is cream; on the white void it must carry the void's dark ink.
+            var screen = FindAnyObjectByType<LoadingScreen>();
+            var text = screen != null ? screen.GetComponentInChildren<TMP_Text>() : null;
+            if (text == null)
+                fails.Add($"{type}: no loading text");
+            else
+            {
+                var tc = text.color;
+                float contrast = LoadingLooks.Contrast(
+                    new Rgba(tc.r, tc.g, tc.b),
+                    new Rgba(c.r, c.g, c.b)
+                );
+                line.Append(F($", text contrast {contrast:0.0}:1"));
+                if (contrast < LoadingLooks.MinTextContrast)
+                    fails.Add(F($"{type}: text contrast {contrast:0.0}:1"));
+            }
+        }
         if (want == LoadingLook.White && !space.MotesShown)
         {
             if (moteSprite)
@@ -366,6 +386,27 @@ internal sealed partial class SelfTestRunner
                 fails.Add($"{type}: no plane pivot");
             else if (Mathf.Abs(tilt - LoadingPlanetarium.OrbitTilt) > 3f)
                 fails.Add(F($"{type}: orbit tilt {tilt:0.0}"));
+            // The plane must show on its arc: the old tilt faded it out over the whole flight.
+            var plane = sky != null ? sky.PlaneGraphic : null;
+            if (plane == null)
+                fails.Add($"{type}: no plane");
+            else
+            {
+                // The orbit fade is ours (canvas renderer); the colour's alpha is the game's Animator, which hides the
+                // plane later in the flight and shows the question marks. Judge ours, and the size while it shows.
+                float fade = plane.canvasRenderer.GetAlpha();
+                float game = plane.color.a;
+                float share = sky.PlaneShareNow;
+                line.Append(
+                    F(
+                        $", plane fade {fade:0.00}, game alpha {game:0.00}, {share:0.00} of the globe wide"
+                    )
+                );
+                if (fade < 0.5f)
+                    fails.Add(F($"{type}: plane faded to {fade:0.00}"));
+                if (game >= 0.5f && share < LoadingLooks.PlaneShare * 0.9f)
+                    fails.Add(F($"{type}: plane {share:0.00} of the globe wide"));
+            }
         }
         notes.Add(line.ToString());
     }
@@ -414,7 +455,15 @@ internal sealed partial class SelfTestRunner
                 titleAt = Now;
             }
         };
+        // The void renders for one frame offline: queue its eye shot in that frame, from the hook.
+        ShotRequest voidShot = null;
+        System.Action onLeaving = () =>
+        {
+            var (index, step) = ShotStep();
+            voidShot ??= Enqueue(index, step, "vr-541-leaving", 0f, noteToStep: false);
+        };
         SceneManager.sceneLoaded += loaded;
+        LoadingSpace.LeavingShown += onLeaving;
         try
         {
             if (PhotonNetwork.InRoom)
@@ -434,6 +483,7 @@ internal sealed partial class SelfTestRunner
         finally
         {
             SceneManager.sceneLoaded -= loaded;
+            LoadingSpace.LeavingShown -= onLeaving;
         }
         int cut = UIMenuRuntime.CutFrame;
         var leaving =
@@ -441,7 +491,13 @@ internal sealed partial class SelfTestRunner
         var note =
             $"cut at frame +{cut - start}, title loaded +{titleFrame - start}, "
             + F($"cut fade {UIMenuRuntime.CutFade:0.00}, ")
-            + $"void {UIMenuRuntime.CutVoid} (setting {(voidOn ? "on" : "off")}), leaving void frame {leaving}";
+            + $"void {UIMenuRuntime.CutVoid} (setting {(voidOn ? "on" : "off")}), leaving void frame {leaving}, "
+            + "void shot "
+            + (
+                voidShot == null ? "not queued"
+                : !voidShot.Taken ? "not taken yet"
+                : $"{voidShot.View} at frame +{voidShot.Frame - start}"
+            );
         if (titleFrame < 0)
         {
             Fail("the title did not load in 30 s; " + note);

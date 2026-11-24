@@ -128,6 +128,68 @@ public class LoadingLooksTests
         Assert.InRange(mid, 0.4f, 0.6f);
     }
 
+    [Theory]
+    [InlineData(-30f)]
+    [InlineData(0f)]
+    [InlineData(30f)]
+    public void OrbitTilt_KeepsTheGamesTopArcInFront(float angle)
+    {
+        // The game flies the plane over the top of the globe only (planeRotationMinMax 30..-30). Rx(tilt) * Rz(angle)
+        // puts the top point at depth sin(tilt) cos(angle) over the radius; +z is away from the viewer.
+        var depth =
+            MathF.Sin(LoadingLooks.OrbitTilt * MathF.PI / 180f)
+            * MathF.Cos(angle * MathF.PI / 180f);
+        Assert.Equal(1f, LoadingLooks.OrbitAlpha(depth));
+        Assert.InRange(MathF.Abs(LoadingLooks.OrbitTilt), 20f, 50f);
+    }
+
+    [Fact]
+    public void Contrast_IsTheWcagRatio()
+    {
+        var black = new Rgba(0f, 0f, 0f);
+        var white = new Rgba(1f, 1f, 1f);
+        Assert.Equal(21f, LoadingLooks.Contrast(black, white), 1e-3f);
+        Assert.Equal(21f, LoadingLooks.Contrast(white, black), 1e-3f);
+        Assert.Equal(1f, LoadingLooks.Contrast(white, white), Eps);
+        // Mid grey (sRGB 0.5, linear 0.214) on white: 1.05 / 0.264.
+        Assert.Equal(3.98f, LoadingLooks.Contrast(new Rgba(0.5f, 0.5f, 0.5f), white), 0.01f);
+    }
+
+    [Fact]
+    public void Contrast_LastRunsWhiteTextWasUnreadable()
+    {
+        // The white screen's LOADING text kept its cream (0.89, 0.86, 0.82) on the 0.8 void.
+        var text = new Rgba(0.89f, 0.86f, 0.82f);
+        Assert.True(LoadingLooks.Contrast(text, LoadingLooks.WhiteVoid(null)) < 1.5f);
+    }
+
+    [Theory]
+    [InlineData(0f, 0f, 0f, 0f)]
+    [InlineData(0.1f, 0.2f, 0.9f, 1f)]
+    [InlineData(0.9f, 0.1f, 0.1f, 1f)]
+    [InlineData(0.1f, 0.9f, 0.1f, 1f)]
+    [InlineData(0.9f, 0.9f, 0.1f, 1f)]
+    public void WhiteInk_ReadsOnEveryWhiteVoid(float r, float g, float b, float a)
+    {
+        var bright = LoadingLooks.WhiteVoid(a > 0f ? new Rgba(r, g, b, a) : null);
+        var ink = LoadingLooks.WhiteInk(bright);
+        Assert.True(LoadingLooks.Contrast(ink, bright) >= 4.5f);
+        Assert.Equal(1f, ink.A);
+        // Still the void's hue, darker: not a black hole in the room.
+        Assert.True(ink.Max > 0.05f);
+    }
+
+    [Fact]
+    public void PlaneScale_GrowsThePlaneToItsShareOfTheGlobe()
+    {
+        // The game's sprite: 149 units wide on a 2000-unit globe.
+        var k = LoadingLooks.PlaneScale(149f, 2000f);
+        Assert.Equal(LoadingLooks.PlaneShare, 149f * k / 2000f, Eps);
+        Assert.Equal(1f, LoadingLooks.PlaneScale(900f, 2000f));
+        Assert.Equal(1f, LoadingLooks.PlaneScale(0f, 2000f));
+        Assert.Equal(1f, LoadingLooks.PlaneScale(149f, float.NaN));
+    }
+
     [Fact]
     public void MotePoint_StaysInTheBand()
     {
