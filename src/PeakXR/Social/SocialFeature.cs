@@ -20,6 +20,20 @@ public sealed class SocialFeature : Feature
     protected internal override void Install()
     {
         SocialConfig.Bind(Plugin.Settings);
+        // Optional: a renamed overload must not roll back the feature, KickMode then reads the public one.
+        try
+        {
+            SocialHands.RunSettingValue = GameMember.Delegate<System.Func<string, bool, int>>(
+                typeof(RunSettings),
+                "GetValue",
+                [typeof(string), typeof(bool)]
+            );
+        }
+        catch (System.Exception e)
+            when (e is System.MissingMethodException or System.ArgumentException)
+        {
+            SocialHands.RunSettingValue = null;
+        }
         Patch(typeof(SocialPatches.SampleFirst));
         Patch(typeof(SocialPatches.SampleTick));
         Patch(typeof(SocialPatches.SampleLast));
