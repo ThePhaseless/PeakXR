@@ -135,6 +135,10 @@ internal sealed class ItemHoldInfo
     /// stands (self-test vr.504).</summary>
     internal bool LeftPlanesOut => item != null && Left().PlanesOut;
 
+    /// <summary>The left hold's forearm depth on its plane as the fit's straight forearm reads it (self-test vr.504,
+    /// beside the drawn arm's); NaN unmeasured.</summary>
+    internal float LeftPlaneDepth => item != null && Left().Ready ? Left().PlaneDepth : float.NaN;
+
     /// <summary>The close-in shift of <c>Hand_R</c> in the item frame (<see cref="GripFit"/>); zero for most
     /// items.</summary>
     internal Vector3 RightShift => item != null ? Left().RightShift : Vector3.zero;
@@ -245,6 +249,9 @@ internal sealed class ItemHoldInfo
         /// <summary>Every left-hold plane was deeper than the guard limit.</summary>
         public bool PlanesOut;
 
+        /// <summary>The kept plane's left forearm depth as the fit's straight forearm reads it, metres.</summary>
+        public float PlaneDepth;
+
         public LeftPlane Plane;
         public Vector3 Centre;
         public Vector3 Shift;
@@ -346,7 +353,7 @@ internal sealed class ItemHoldInfo
     /// </summary>
     private Fit MeasureFit(float s)
     {
-        var result = new Fit { Ready = true };
+        var result = new Fit { Ready = true, PlaneDepth = float.NaN };
         if (GripRight == null)
             return result;
         var rightRig = HandRig.Built(false);
@@ -360,9 +367,18 @@ internal sealed class ItemHoldInfo
 
         if (GripFit.CloseIn(item.name))
         {
-            result.RightShift = CloseIn(rightRig, gameR, rotR, GameDepth(gameR, rotR, 1f));
+            result.RightShift = CloseIn(
+                rightRig,
+                gameR,
+                rotR,
+                s,
+                GripFit.ForearmCap(GameDepth(rightRig, gameR, rotR, s))
+            );
+            // No forearm cap on the second grip: held to its own game depth it gave back most of the move
+            // (ClimbingChalk's second fist 0.036 -> 0.109 m off, ScoutsHonor's 0.022 -> 0.075, vr.504), and the
+            // left-primary hold never uses this grip (it mirrors Hand_R).
             if (second)
-                result.LeftGripShift = CloseIn(leftRig, gameL, rotL, float.NaN);
+                result.LeftGripShift = CloseIn(leftRig, gameL, rotL, s, float.NaN);
         }
         var gripR = gameR + result.RightShift;
         var gripL = gameL + result.LeftGripShift;
@@ -395,7 +411,7 @@ internal sealed class ItemHoldInfo
         // the left hold moves the item (LeftHold.Correction), shrunk about that plane's pivot. The limit is the one the
         // right hand's own front turn keeps, from the game's right hold at the same size.
         HoldGuard.ForearmPoints(grip, (rotR * rightRig.ForearmInBone).N(), armRight);
-        float limit = HoldGuard.Limit(GameDepth(gameR, rotR, s));
+        float limit = HoldGuard.Limit(GameDepth(rightRig, gameR, rotR, s));
         var shiftO = ShiftFor(fistR, rightGap, LeftPlane.Origin);
         var shiftX = ShiftFor(fistR, rightGap, LeftPlane.CentreX);
         var shiftZ = ShiftFor(fistR, rightGap, LeftPlane.CentreZ);
@@ -419,22 +435,15 @@ internal sealed class ItemHoldInfo
             out result.PlanesOut
         );
         result.Centre = centre.U();
-        result.Shift =
-            result.Plane == LeftPlane.CentreX ? shiftX
-            : result.Plane == LeftPlane.CentreZ ? shiftZ
-            : shiftO;
+        (result.Shift, result.PlaneDepth) =
+            result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
+            : result.Plane == LeftPlane.CentreZ ? (shiftZ, depthZ)
+            : (shiftO, depthO);
+        // A plane shallower than the kept one was barred by the gap rules (a far end turned round, a front, a barrel).
         if (result.PlanesOut)
-        {
-            var best = LeftPlane.Origin;
-            float least = depthO;
-            if (float.IsNaN(least) || depthX < least)
-                (best, least) = (LeftPlane.CentreX, depthX);
-            if (float.IsNaN(least) || depthZ < least)
-                (best, least) = (LeftPlane.CentreZ, depthZ);
             Plugin.Log.LogInfo(
-                $"[avatar] left hold {item.name}: every plane deeper than the limit (best {best} {least:0.000} vs limit {limit:0.000}); kept {result.Plane}"
+                $"[avatar] left hold {item.name} x{s:0.00}: every allowed plane deeper than the limit {limit:0.000} (Origin {depthO:0.000}, CentreX {depthX:0.000}, CentreZ {depthZ:0.000}); kept {result.Plane}, the least deep allowed"
             );
-        }
         var fistL = second ? Fist(leftRig, gripL, rotL) : fistR;
         if (second)
             result.SecondShift = ShiftFor(fistL, Gap(fistL, out _), result.Plane);
@@ -530,9 +539,9 @@ internal sealed class ItemHoldInfo
     }
 
     /// <summary>The close-in move of one grip (<see cref="GripFit.CloseInShift"/>): along the fist-to-nearest-collider
-    /// direction, as far as the wrist keeps its clearance and, with a <paramref name="gameDepth"/>, the game-size
-    /// forearm stays within <see cref="GripFit.ForearmGrace"/> of it.</summary>
-    private Vector3 CloseIn(HandRig rig, Vector3 grip, Quaternion rot, float gameDepth)
+    /// direction, as far as the wrist keeps its clearance and that hand's forearm, drawn at <paramref name="s"/>,
+    /// is no deeper than <paramref name="cap"/> (<see cref="GripFit.ForearmCap"/>; NaN for no cap).</summary>
+    private Vector3 CloseIn(HandRig rig, Vector3 grip, Quaternion rot, float s, float cap)
     {
         var fist = Fist(rig, grip, rot);
         float fistGap = Gap(fist, out var closest);
@@ -549,24 +558,20 @@ internal sealed class ItemHoldInfo
                 var g = grip + m * dir;
                 if (!(Gap(g, out _) >= wristMin))
                     return false;
-                if (float.IsNaN(gameDepth))
-                    return true;
                 HoldGuard.ForearmPoints(g.N(), towardElbow, armScratch);
-                return !(DepthAt(armScratch, g, 1f) > gameDepth + GripFit.ForearmGrace);
+                // Negated: a NaN cap or depth (nothing to measure) refuses nothing.
+                return !(DepthAt(armScratch, g, s) > cap);
             }
         );
         return move * dir;
     }
 
-    /// <summary>The game's own right hold's forearm depth drawn at <paramref name="s"/>: the right bone on the game
-    /// <c>Hand_R</c> (<paramref name="grip"/>, <paramref name="rot"/>), shrunk about it, as vr.504's baseline.</summary>
-    private float GameDepth(Vector3 grip, Quaternion rot, float s)
+    /// <summary>The forearm depth of the game's own hold drawn at <paramref name="s"/>: <paramref name="rig"/>'s bone
+    /// on its game grip (<paramref name="grip"/>, <paramref name="rot"/>), shrunk about it; for the right hand
+    /// vr.504's baseline.</summary>
+    private float GameDepth(HandRig rig, Vector3 grip, Quaternion rot, float s)
     {
-        HoldGuard.ForearmPoints(
-            grip.N(),
-            (rot * HandRig.Built(false).ForearmInBone).N(),
-            armScratch
-        );
+        HoldGuard.ForearmPoints(grip.N(), (rot * rig.ForearmInBone).N(), armScratch);
         return DepthAt(armScratch, grip, s);
     }
 
@@ -575,6 +580,7 @@ internal sealed class ItemHoldInfo
     private float GameDrawnDepth(float s) =>
         GripRight != null && HandRig.Built(false) != null
             ? GameDepth(
+                HandRig.Built(false),
                 GripRight.localPosition,
                 Quaternion.Inverse(item.transform.rotation) * GripRight.rotation,
                 s
