@@ -24,6 +24,10 @@ internal sealed class HudPlate
     /// bar. Stencil-only masks are left out (<see cref="PointerHitRule.MaskOnly"/>).</summary>
     private readonly List<Graphic> graphics = new();
     private int signature;
+
+    /// <summary>How often <see cref="Fit"/> reads the graphics again.</summary>
+    private const float PollSeconds = 0.05f;
+    private float pollAt;
     private int measuredMask;
 
     /// <summary>Children of the box when <see cref="graphics"/> was filled: a part added later refills it.</summary>
@@ -124,6 +128,7 @@ internal sealed class HudPlate
         graphics.RemoveAll(PointerHitRule.MaskOnly);
         measuredChildren = box.childCount;
         signature = 0;
+        pollAt = 0f;
         Fit(box);
     }
 
@@ -136,6 +141,12 @@ internal sealed class HudPlate
     {
         if (Plate == null)
             return;
+        // Reading 81 graphics' state took 0.2 ms a frame on the top meter (#6): a plate 50 ms behind a bar that
+        // grows is not seen, and a part that shows or hides is measured at once (Stale).
+        float now = Time.unscaledTime;
+        if (now < pollAt)
+            return;
+        pollAt = now + PollSeconds;
         int sig = MenuBackplate.FoldStart;
         for (int i = 0; i < graphics.Count; i++)
         {

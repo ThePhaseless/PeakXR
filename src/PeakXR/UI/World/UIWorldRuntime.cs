@@ -150,7 +150,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
             return;
         split.PoseReticle(rig.Head, hud, UIWorldFeature.Settings);
         // The top meter faces the eye on the head's final pose for the frame (no follow step: dt 0).
-        split.PoseTop(rig.Head, UIWorldFeature.Settings, 0f);
+        split.PoseTop(rig.Head, UIWorldFeature.Settings, 0f, refit: false);
         StatusOverlays.Repose(rig);
     }
 
