@@ -48,6 +48,9 @@ internal sealed partial class SelfTestRunner
     const float PerfHour = 12f;
     const int PerfMaxFrames = 4096;
 
+    /// <summary>Frames a second the sample arrays allow for in a window made longer with <c>Head.Seconds</c>.</summary>
+    const int PerfMaxFps = 150;
+
     /// <summary>Costs on the GPU: measured only at the configured render scale.</summary>
     const string PerfGpuVariants =
         "scale-0.7:Render.RenderScale=0.7;scale-0.6:Render.RenderScale=0.6;scale-0.5:Render.RenderScale=0.5;"
@@ -109,9 +112,9 @@ internal sealed partial class SelfTestRunner
         "Voice",
     };
 
-    static readonly float[] perfMs = new float[PerfMaxFrames];
-    static readonly float[] perfGpu = new float[PerfMaxFrames];
-    static readonly bool[] perfGc = new bool[PerfMaxFrames];
+    static float[] perfMs = new float[PerfMaxFrames];
+    static float[] perfGpu = new float[PerfMaxFrames];
+    static bool[] perfGc = new bool[PerfMaxFrames];
 
     /// <summary>One measured window.</summary>
     sealed class PerfWindow
@@ -485,12 +488,28 @@ internal sealed partial class SelfTestRunner
         var undo = new List<(ConfigEntryBase Entry, string Was)>();
         var applied = new StringBuilder();
         float turned = 0f;
+        float sampleSeconds = PerfSampleSeconds;
         string missing = null;
         try
         {
             if (variant != null)
                 foreach (var set in variant.Sets)
                 {
+                    if (set.Section == PerfHeadSection && set.Key == PerfSecondsKey)
+                    {
+                        if (
+                            float.TryParse(
+                                set.Value,
+                                NumberStyles.Float,
+                                CultureInfo.InvariantCulture,
+                                out float s
+                            )
+                            && s > 0f
+                        )
+                            sampleSeconds = s;
+                        applied.Append(' ').Append(set.Key).Append('=').Append(sampleSeconds);
+                        continue;
+                    }
                     if (set.Section == PerfHeadSection)
                     {
                         turned += PerfFace(set.Value);
@@ -514,6 +533,31 @@ internal sealed partial class SelfTestRunner
             }
             if (DayNightManager.instance != null)
                 DayNightManager.instance.setTimeOfDay(PerfHour);
+            int room = (int)(sampleSeconds * PerfMaxFps);
+            if (room > perfMs.Length)
+            {
+                perfMs = new float[room];
+                perfGpu = new float[room];
+                perfGc = new bool[room];
+            }
+            long heapStart = 0;
+            if (sampleSeconds > PerfSampleSeconds)
+            {
+                // A long window counts collections: each starts from a heap just collected, whatever the window
+                // before it left behind.
+                // GC.Collect does nothing while GcPacing holds the collector off.
+                var mode = UnityEngine.Scripting.GarbageCollector.GCMode;
+                UnityEngine.Scripting.GarbageCollector.GCMode = UnityEngine
+                    .Scripting
+                    .GarbageCollector
+                    .Mode
+                    .Enabled;
+#pragma warning disable S1215
+                GC.Collect();
+#pragma warning restore S1215
+                UnityEngine.Scripting.GarbageCollector.GCMode = mode;
+                heapStart = GC.GetTotalMemory(false);
+            }
             yield return Wait(PerfSettleSeconds);
 
             var display = XRRuntimeInfo.Display;
@@ -537,7 +581,7 @@ internal sealed partial class SelfTestRunner
             float start = Now;
             // The first interval read belongs to the frame that starts now.
             yield return null;
-            while (Now - start < PerfSampleSeconds && n < PerfMaxFrames)
+            while (Now - start < sampleSeconds && n < perfMs.Length)
             {
                 perfMs[n] = Time.unscaledDeltaTime * 1000f;
                 perfGpu[n] = FrameClock.LastGpuMs;
@@ -589,6 +633,25 @@ internal sealed partial class SelfTestRunner
                     gcSpikes++;
             window.GcSpikes = gcSpikes;
             window.Gcs = gcSeen - gcStart;
+            // Stalls: frames over twice the window's median, each with its length (the longest 16 are named).
+            float stallMs = window.Frame.P50 * 2f;
+            int stalls = 0;
+            int gcStalls = 0;
+            var stallList = new List<float>();
+            for (int i = 0; i < n; i++)
+                if (perfMs[i] > stallMs)
+                {
+                    stalls++;
+                    if (perfGc[i] || (i > 0 && perfGc[i - 1]))
+                        gcStalls++;
+                    stallList.Add(perfMs[i]);
+                }
+            stallList.Sort((a, b) => b.CompareTo(a));
+            var stallText = new StringBuilder();
+            for (int i = 0; i < stallList.Count && i < 16; i++)
+                stallText
+                    .Append(i > 0 ? " " : ": ")
+                    .Append(stallList[i].ToString("0", CultureInfo.InvariantCulture));
             if (frames > 0)
             {
                 window.Busy = (float)((t1.Busy - t0.Busy) / frames);
@@ -615,7 +678,7 @@ internal sealed partial class SelfTestRunner
             float xrMs = frames > 0 ? (float)((t1.Xr - t0.Xr) / frames) : float.NaN;
             PerfLog(
                 FormattableString.Invariant(
-                    $"perf-ab {place} {regime} {done.Count} {window.Name}{(why != null ? " INVALID (" + why + ")" : "")}:{applied} | {n / seconds:0.0} fps, frame p50/p95/p99/max {window.Frame.P50:0.00}/{window.Frame.P95:0.00}/{window.Frame.P99:0.00}/{window.Frame.Max:0.0} ms, mean {window.Frame.Mean:0.00}, over 1.5x budget {(budget > 0f ? window.Frame.Over : -1)}/{n}, spikes over {window.Frame.SpikeMs:0.0} ms {window.Frame.Spikes} ({gcSpikes} with a GC) | main busy {window.Busy:0.00} (submit {window.Submit:0.00}, XR {xrMs:0.00}), compositor wait {waitMs:0.00}, present {presentMs:0.00} | GPU p50/p95 {window.Gpu.P50:0.00}/{window.Gpu.P95:0.00}, app GPU {window.AppGpu:0.00}, render thread {(FrameClock.LastRenderThreadMs > 0f ? FrameClock.LastRenderThreadMs : float.NaN):0.00} | GC {window.Gcs:0}, alloc {window.AllocKb:0.0} kB/frame ({allocated / 1048576.0 / seconds:0.00} MB/s), heap up {heapUp / 1048576.0 / seconds:0.00} MB/s | draws {(n > 0 ? draws / n : -1):0}, batches {PerfProbe.Batches}, set-pass {PerfProbe.SetPass} | scale {scale1:0.00}, eye {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, MSAA {(urp != null ? urp.msaaSampleCount : 0)}, shadows {(urp != null ? urp.shadowDistance : 0f):0} m, cull {(EyeCulling.Active ? "shared" : "apart")}, mirrors {PerfMirrorState()}, window unfocused {unfocused}/{n}"
+                    $"perf-ab {place} {regime} {done.Count} {window.Name}{(why != null ? " INVALID (" + why + ")" : "")}:{applied} | {n / seconds:0.0} fps, frame p50/p95/p99/max {window.Frame.P50:0.00}/{window.Frame.P95:0.00}/{window.Frame.P99:0.00}/{window.Frame.Max:0.0} ms, mean {window.Frame.Mean:0.00}, over 1.5x budget {(budget > 0f ? window.Frame.Over : -1)}/{n}, spikes over {window.Frame.SpikeMs:0.0} ms {window.Frame.Spikes} ({gcSpikes} with a GC) | main busy {window.Busy:0.00} (submit {window.Submit:0.00}, XR {xrMs:0.00}), compositor wait {waitMs:0.00}, present {presentMs:0.00} | GPU p50/p95 {window.Gpu.P50:0.00}/{window.Gpu.P95:0.00}, app GPU {window.AppGpu:0.00}, render thread {(FrameClock.LastRenderThreadMs > 0f ? FrameClock.LastRenderThreadMs : float.NaN):0.00} | GC {window.Gcs:0}, alloc {window.AllocKb:0.0} kB/frame ({allocated / 1048576.0 / seconds:0.00} MB/s), heap up {heapUp / 1048576.0 / seconds:0.00} MB/s | draws {(n > 0 ? draws / n : -1):0}, batches {PerfProbe.Batches}, set-pass {PerfProbe.SetPass} | scale {scale1:0.00}, eye {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, MSAA {(urp != null ? urp.msaaSampleCount : 0)}, shadows {(urp != null ? urp.shadowDistance : 0f):0} m, cull {(EyeCulling.Active ? "shared" : "apart")}, mirrors {PerfMirrorState()}, window unfocused {unfocused}/{n} | stalls over {stallMs:0.0} ms {stalls} ({gcStalls} with a GC) in {seconds:0} s{stallText} ms | heap {heapStart / 1048576.0:0} -> {heapSeen / 1048576.0:0} MB in use, Mono heap {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() / 1048576.0:0} MB, Unity reserved {UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / 1048576.0:0} MB"
                 )
             );
             done.Add(window);
@@ -718,6 +781,39 @@ internal sealed partial class SelfTestRunner
     /// <summary><c>Head.Face=mirror</c> or <c>Head.Face=away</c> in a variant is no setting: the rig turns so the head
     /// faces the nearest game mirror, or has it right behind, for that window.</summary>
     const string PerfHeadSection = "Head";
+
+    /// <summary><c>Head.Seconds=300</c> in a variant is no setting either: that window samples for so long instead of
+    /// <see cref="PerfSampleSeconds"/>, and starts from a collected heap. For what happens once a minute (#6).</summary>
+    const string PerfSecondsKey = "Seconds";
+
+    /// <summary>What the <c>Head.Seconds</c> windows of a custom list add to the step's time limit.</summary>
+    static float PerfLongSeconds()
+    {
+        var args = Environment.GetCommandLineArgs();
+        int flag = Array.IndexOf(args, PerfVariantsFlag);
+        if (
+            flag < 0
+            || flag + 1 >= args.Length
+            || !PerfSweep.TryParse(args[flag + 1], out var list, out _)
+        )
+            return 0f;
+        float total = 0f;
+        foreach (var variant in list)
+        foreach (var set in variant.Sets)
+            if (
+                set.Section == PerfHeadSection
+                && set.Key == PerfSecondsKey
+                && float.TryParse(
+                    set.Value,
+                    NumberStyles.Float,
+                    CultureInfo.InvariantCulture,
+                    out float s
+                )
+                && s > 0f
+            )
+                total += s;
+        return total;
+    }
 
     static Mirror[] perfMirrors;
 

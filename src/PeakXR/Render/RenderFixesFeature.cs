@@ -36,7 +36,7 @@ public sealed class RenderFixesFeature : Feature
 {
     internal static ConfigEntry<float> RenderScale;
     internal static ConfigEntry<int> Msaa;
-    internal static ConfigEntry<int> GcBudgetMb;
+    internal static ConfigEntry<string> GcBudgetMb;
     internal static ConfigEntry<VRAntialiasing> Antialiasing;
     internal static ConfigEntry<bool> DynamicResolution;
     internal static ConfigEntry<float> DynamicResolutionMin;
@@ -102,17 +102,20 @@ public sealed class RenderFixesFeature : Feature
         GcBudgetMb = Plugin.Settings.Bind(
             section,
             "GCBudgetMB",
-            0,
+            "Auto",
             new ConfigDescription(
-                "Experimental. The game frees unused memory in one go, and each time one frame stalls (about once "
-                    + "a minute). With a budget set, in VR that only happens once this many megabytes have been "
-                    + "allocated since the last time, or earlier while the screen is black anyway (a fade, a "
-                    + "loading screen): fewer stalls, and the game uses about that much more memory. It only helps at "
-                    + "large values: the game already frees memory about every 100 MB, so anything below 128 counts "
-                    + "as 128. 0 leaves the game's own timing.",
-                new AcceptableValueRange<int>(0, 1024)
+                "The game frees unused memory in one go, and each time one frame stalls (about once a minute). "
+                    + "Auto holds that back in VR until nobody can see the stall (a black or loading screen, a "
+                    + "menu, a cutscene), and otherwise until a ceiling set by the machine's memory: 512 MB from "
+                    + "24 GB, 256 MB around 16 GB. With less memory, or when the game runs with incremental "
+                    + "collection, Auto leaves the game's own timing. The game uses up to the ceiling more memory. A "
+                    + "number is a fixed ceiling in megabytes (128 to 1024; less counts as 128). 0 leaves the "
+                    + "game's own timing."
             )
         );
+        // Auto took over from 0 as the default (#6): a saved 0 was that default, written by every earlier run.
+        if (GcBudgetMb.Value.Trim() == "0" && ConfigMigration.Once("Render.GCBudgetMB.0toAuto"))
+            GcBudgetMb.Value = "Auto";
         Antialiasing = Plugin.Settings.Bind(
             section,
             "Antialiasing",

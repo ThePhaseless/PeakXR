@@ -205,7 +205,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.505-controller-sampling", 600f, ControllerSamplingCheck());
         yield return VRStep(
             "vr.506-perf-ab-airport",
-            900f,
+            900f + PerfLongSeconds(),
             PerfSweepStep(PerfAirportId, "airport", true)
         );
 
@@ -261,7 +261,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.279-perf-line", 65f, PerfProbeCheck());
             yield return VRStep(
                 "vr.507-perf-ab-beach",
-                2400f,
+                2400f + PerfLongSeconds(),
                 PerfSweepStep(PerfBeachId, "beach", false)
             );
             yield return EyeStep("vr.508-shadow-shimmer", 240f, ShadowShimmerStep());
