@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
@@ -240,8 +241,8 @@ internal static class RenderPatches
     /// UniversalRenderPipeline.CreateShadowAtlasAndCullShadowCasters (URP UniversalRenderPipeline.cs:720, private) runs
     /// once per cull, called at :705 after the cull at :680, and is the only caller of ShadowCulling.CullShadowCasters (:732), which fits
     /// the main light's cascades (ShadowCulling.cs:50). It marks the cascades that follow as an XR eye's, for
-    /// <see cref="EyeShadowCascades"/>: other cameras (binocular lens, backdrop probe) fit their own. Record-only, so
-    /// installed only for self-tests.
+    /// <see cref="EyeShadowCascades"/> and <see cref="SunShadowAnchor"/>: other cameras (binocular lens, backdrop
+    /// probe) fit their own.
     /// </summary>
     [HarmonyPatch]
     internal static class XRShadowCull
@@ -347,27 +348,37 @@ internal static class RenderPatches
     /// ShadowUtils.ExtractDirectionalLightMatrix (URP ShadowUtils.cs:35; its slice is what MainLightShadowCasterPass
     /// renders with, :273, and shades with, :290). The engine lines each cascade up with whole shadow-map texels counted
     /// from the world's origin. That holds a shadow still under a moving head, but the sun turns all day (a game day
-    /// lasts 10 minutes, DayNightManager.cs:53), and hundreds of metres from the origin that turn slides the texel grid
-    /// over the ground: about half a metre a second where the game starts, 373 m out (self-test vr.508). Lit
+    /// lasts 10 minutes, DayNightManager.cs:53), and the turn slides the texel grid over ground d metres from where it is
+    /// counted by about d x 1.34e-3 m/s: half a metre a second where the game starts, 373 m out (self-test vr.508). Lit
     /// ground then shows a crawling pattern, which flat play smooths with TAA and VR, without it, shows. The postfix
-    /// moves the cascade by under one texel so the grid is counted from a point near the head; there the same turn
-    /// moves it by a centimetre a second at most and the pattern is gone. The point is kept until the head is
-    /// <see cref="ReanchorMetres"/> away, and both eyes read the same one.
+    /// moves each cascade by under one texel so its grid is counted from a point that follows the head in whole texels
+    /// of that cascade (Core <see cref="ShadowTexelAnchor"/>): walking, sprinting or falling never re-cuts a shadow edge,
+    /// and both eyes read the same point.
     /// </summary>
+    /// <remarks>
+    /// #232: the pattern is gone near the head. Ground d metres away still crawls with the sun at about d x 1.34e-3 m/s,
+    /// far slower than vanilla's crawl but not zero. The culling sphere is not shifted with the slice, so casters in a
+    /// one-texel band at a cascade's edge can be culled; the soft-shadow filter hides it.
+    /// </remarks>
     [HarmonyPatch]
     internal static class SunShadowAnchor
     {
-        // shortcut: a new point re-cuts the shadows once, so once a metre walked; a point that follows the head in
-        // whole texels per cascade would never, upgrade if that step shows in the headset.
-        private const float ReanchorMetres = 1f;
-        private static Vector3 anchor;
-        private static bool anchored;
+        // URP fits at most 4 cascades; one point each, since a whole texel of one is a part of a texel of another.
+        private static readonly ShadowTexelAnchor[] anchors =
+        [
+            new ShadowTexelAnchor(),
+            new ShadowTexelAnchor(),
+            new ShadowTexelAnchor(),
+            new ShadowTexelAnchor(),
+        ];
 
-        /// <summary>Self-test vr.508 puts the point at the far end of its range.</summary>
+        /// <summary>Counts every cascade's grid from <paramref name="point"/> (self-test vr.508).</summary>
         internal static void AnchorAt(Vector3 point)
         {
-            anchor = point;
-            anchored = true;
+            foreach (var a in anchors)
+#pragma warning disable Harmony003 // not a patch method; the analyzer takes every method of a patch class for one
+                a.Reset(point.N());
+#pragma warning restore Harmony003
         }
 
         private static MethodBase TargetMethod() => EyeShadowCascades.Target();
@@ -375,35 +386,47 @@ internal static class RenderPatches
         [HarmonyPriority(Priority.First)] // before the self-test's recorder
         private static void Postfix(
             bool __result,
+            int cascadeIndex,
             int shadowmapWidth,
             int shadowmapHeight,
             ref ShadowSliceData shadowSliceData
         )
         {
-            if (!__result || !VRSession.Active || !RenderFixesFeature.SteadyShadows.Value)
+            if (
+                !__result
+                || (uint)cascadeIndex >= (uint)anchors.Length
+                || !VRSession.Active
+                || !RenderFixesFeature.SteadyShadows.Value
+            )
                 return;
-            var rig = VRRig.Instance;
-            if (rig == null || rig.Head == null)
-                return;
-            var head = rig.Head.position;
-            if (!anchored || (head - anchor).sqrMagnitude > ReanchorMetres * ReanchorMetres)
-            {
-                anchor = head;
-                anchored = true;
-            }
+            var anchor = anchors[cascadeIndex];
             var toAtlas = shadowSliceData.shadowTransform;
-            var uv = toAtlas.MultiplyPoint3x4(anchor);
-            float x = uv.x * shadowmapWidth;
-            float y = uv.y * shadowmapHeight;
-            float dx = Mathf.Round(x) - x;
-            float dy = Mathf.Round(y) - y;
-            toAtlas.m03 += dx / shadowmapWidth;
-            toAtlas.m13 += dy / shadowmapHeight;
+            var r0 = toAtlas.GetRow(0);
+            var r1 = toAtlas.GetRow(1);
+            var row0 = new System.Numerics.Vector4(r0.x, r0.y, r0.z, r0.w);
+            var row1 = new System.Numerics.Vector4(r1.x, r1.y, r1.z, r1.w);
+            // Only an eye's cull moves the point: the binocular lens and the backdrop probe fit cascades of their own
+            // texel size, whose whole texels are parts of the eye's.
+            var rig = VRRig.Instance;
+            if (XRShadowCull.Eye && rig != null && rig.Head != null)
+                anchor.Follow(rig.Head.position.N(), row0, row1, shadowmapWidth, shadowmapHeight);
+            if (
+                !anchor.TryShift(
+                    row0,
+                    row1,
+                    shadowmapWidth,
+                    shadowmapHeight,
+                    out float dx,
+                    out float dy
+                )
+            )
+                return;
+            toAtlas.m03 += ShadowTexelAnchor.UvOffset(dx, shadowmapWidth);
+            toAtlas.m13 += ShadowTexelAnchor.UvOffset(dy, shadowmapHeight);
             shadowSliceData.shadowTransform = toAtlas;
-            // The same shift in the slice's clip space, which spans 2 over its resolution.
             var proj = shadowSliceData.projectionMatrix;
-            proj.m03 += 2f * dx / shadowSliceData.resolution;
-            proj.m13 += 2f * dy / shadowSliceData.resolution;
+            proj.m03 += ShadowTexelAnchor.ClipOffset(dx, shadowSliceData.resolution);
+            proj.m13 += ShadowTexelAnchor.ClipOffset(dy, shadowSliceData.resolution);
             shadowSliceData.projectionMatrix = proj;
         }
     }
