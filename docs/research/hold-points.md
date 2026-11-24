@@ -178,7 +178,7 @@ Holds within about 0.02 m of the forearm margin change class between runs, and t
 
 ## Rules that landed
 
-These rules have not run in the game yet; the expected effects below wait on the filtered and full vr.504 runs listed on #221.
+The expected effects below were written before the rules ran in the game; "Follow-up sweep" has what they did there.
 
 All the forearm rules share one measure, Core `HoldGuard`. It samples the forearm the way vr.504's judge does: 9 points from the elbow to 0.8 of the way toward the wrist, on a straight line 0.211 m long and 0.100 m in radius. The forearm runs back from the hand bone along its wrist-to-knuckle axis. Unity measures each point's gap to the item's solid colliders at the drawn size, and the depth is the radius less the least gap. The limit is `HoldGuard.Limit(game) = max(0.02, game + 0.02) - 0.01`, where `game` is the forearm depth of the game's own unturned right hold. A NaN game depth counts as 0. The judge fails past `max(0.02, game + 0.02)`, so the limit sits 0.01 inside it. The straight line has been up to 0.022 off the run (BookOfBones: 0.097 forecast, 0.075 measured), so vr.504 now prints the guard's `model depth` beside the judged depth.
 
@@ -192,15 +192,15 @@ After `AlongAim`, the item slides forward along its own aim by the smallest dist
 
 ### Left fit on the fist, at the drawn size
 
-The left plane and its shifts are fitted to the right rig's fist on the right grip and the left rig's fist on `Hand_L`. A plane is out when its left forearm, measured at the drawn size about that plane's mirrored pivot, is deeper than the same guard limit. If every plane is out, the old choice stands and `[avatar] left hold <item>: every plane deeper than the limit ...` is logged at Info. The fit is cached per item and drawn scale (0.75 for the local player's own item, 1 for a peer's view of it). Expected: the Mushroom Clusters, the Berrynanas, C_Bishop_f, Mushroom Glow, the knights' left gap and the Torch's second grip. The Torch should keep a plane, since its left forearm is -0.018 against a limit of 0.01.
+The left plane and its shifts are fitted to the right rig's fist on the right grip and the left rig's fist on `Hand_L`. A plane is out when its left forearm, measured at the drawn size about that plane's mirrored pivot, is deeper than the same guard limit. If every plane the gap rules allow is out, the least deep of them is kept and `[avatar] left hold <item> x<scale>: every allowed plane deeper than the limit ...` is logged at Info with all three depths. Before the 2026-11-24 follow-up the gap rules' own choice stood, which kept the Berrynanas on `CentreZ` at 0.035 deep while `Origin` read 0.011 against a limit of 0.010. The fit is cached per item and drawn scale (0.75 for the local player's own item, 1 for a peer's view of it). Expected: the Mushroom Clusters, the Berrynanas, C_Bishop_f, Mushroom Glow, the knights' left gap and the Torch's second grip. The Torch should keep a plane, since its left forearm is -0.018 against a limit of 0.01.
 
 ### Grip table (close-in)
 
-Core `GripFit.CloseInItems` names the nine items whose game fist floats off: ScoutsHonor, ScoutmasterSoul, Stone, ClimbingChalk, C_Pawn B, C_Pawn W, C_Pawn_m Variant, C_Knight, ScoutCookies_Vanilla (the `rule` column). The table holds names only, and the move is measured at runtime. For each grip whose game fist gap is over 0.05, the grip slides toward the nearest collider by the most that keeps the wrist clear (at least the smaller of its game gap and 0.005) and, for `Hand_R`, the game-size forearm depth within 0.005 of the game's. The final gap is never under 0.03, and the rotation stays the game's. Stone may move only part of the way, or not at all, because its fingers point away.
+Core `GripFit.CloseInItems` names the nine items whose game fist floats off: ScoutsHonor, ScoutmasterSoul, Stone, ClimbingChalk, C_Pawn B, C_Pawn W, C_Pawn_m Variant, C_Knight, ScoutCookies_Vanilla (the `rule` column). The table holds names only, and the move is measured at runtime. For each grip whose game fist gap is over 0.05, the grip slides toward the nearest collider by the most that keeps the wrist clear (at least the smaller of its game gap and 0.005) and, for `Hand_R`, the drawn forearm no deeper than `GripFit.ForearmCap`: the game's own depth plus 0.005, and at least the item's surface (0). A forearm the game holds clear of the item may come up to it. Capped at its own depth plus 0.005, ScoutsHonor's forearm, 0.062 clear, stopped the shift at 0.005. `Hand_L` has no forearm cap: with one its close-in gave back most of the move (ClimbingChalk's second fist 0.036 to 0.109), and the left-primary hold mirrors `Hand_R`, never `Hand_L`. The final gap is never under 0.03, and the rotation stays the game's. Stone may move only part of the way, or not at all, because its fingers point away.
 
 ### Second-grip line
 
-The free hand can close anywhere along a segment of grips, which is `Hand_L` slid along one direction. There are two candidate directions. The first is the stick's long axis (vr.504's `StickAxis`), used for the torch and the parasol. The second is the `Hand_R`-to-`Hand_L` direction, tried only on `TwoHandPole` items whose grips are at least `MinSpacing` apart (the checkpoint flag, whose bounds give no stick axis). The walk steps 0.02 m out from `Hand_L` both ways, up to 0.6 m, and stops at the first step where the left fist is farther off than at `Hand_L` plus 0.01, slides into the item (unless the game's grip is already inside), or comes nearer the main fist along the line than `Hand_L` already is (nearer than 0.10 m when `Hand_L` is farther out than that). The longer segment is kept if it reaches 0.06 m. Aimed items and items that refuse a second hand get no line. The cue and vr.504's second clause stay at `Hand_L`. Expected: lines on the Torch, the parasol and the flag. vr.504 prints `line` for every item, and any other item with a line gets a reason on #221 or a tighter gate.
+The free hand can close anywhere along a segment of grips, which is `Hand_L` slid along one direction. There are two candidate directions. The first is the stick's long axis (vr.504's `StickAxis`), used for the torch and the parasol. The second is the `Hand_R`-to-`Hand_L` direction, tried only on `TwoHandPole` items whose grips are at least `MinSpacing` apart (the checkpoint flag, whose bounds give no stick axis). The walk steps 0.02 m out from `Hand_L` both ways, up to 0.6 m, and stops at the first step where the left fist is farther off than at `Hand_L` plus 0.01, slides into the item (unless the game's grip is already inside), or comes nearer the main fist along the line than `Hand_L` already is (nearer than 0.10 m when `Hand_L` is farther out than that). The longer segment is kept if it reaches 0.06 m. Aimed items and items that refuse a second hand get no line, and neither does a game grip whose own fist is more than 0.10 off the item (`TwoHandPose.LineMaxGap`): the Glider's, 0.270 off its collider, walked the whole 1.2 m. The cue and vr.504's second clause stay at `Hand_L`. Expected: lines on the Torch, the parasol and the flag. vr.504 prints `line` for every item, and any other item with a line gets a reason on #221 or a tighter gate.
 
 ### `rightHandOnly` items have no second grip
 
@@ -212,11 +212,35 @@ The free hand can close anywhere along a segment of grips, which is `Hand_L` sli
 
 ### Judge baselines
 
-vr.504's game baselines are measured about the game `Hand_R`, so a grip change cannot move its own baseline. The line gains `grip eff`, `game Hand_R`, `shift R/L`, `turn share`, `slide`, `model depth`, `line`, `rho` (`rightHandOnly`) and `planes out`.
+vr.504's game baselines are measured about the game `Hand_R`, so a grip change cannot move its own baseline. The line gains `grip eff`, `game Hand_R`, `shift R/L`, `turn share`, `slide`, `model depth`, `line`, `rho` (`rightHandOnly`), `planes out` and `plane depth` (the fit's straight-forearm depth on the kept left plane). A left hold takes all its game baselines (fist gap, forearm, second fist) from the right hold's read: the passport shrinks about the hand that holds it, so in the left hand the game's right-hold points lay off its shrunk colliders and read 0.261 and 0.020 against the right hold's 0.033 and 0.250.
 
 ### Multiplayer
 
 Held items are not network-synced (`ItemPhysicsSyncer.ShouldSendData` sends only on the ground, ItemPhysicsSyncer.cs:89-104), and the `Hand_R`/`Hand_L` transforms are never moved. Vanilla peers keep seeing the game's hold. A modded peer computes the same rules from the same item data at its own drawn scale, so turn shares, slides and left planes can differ slightly between viewers. The pose packet is unchanged.
+
+## Follow-up sweep (2026-11-24)
+
+The rules above ran in the game, and five follow-ups landed after the first run. The full vr.504 run on that build held 176 items. The right hand read 101 OK, 75 GAME and 0 FAIL. The left read 101 OK, 72 GAME and 2 FAIL, and the Glider's left hold was lost.
+
+| Change | Before | After |
+| --- | --- | --- |
+| Left plane when every allowed plane is past the limit | the gap rules' plane: 11 left holds FAIL (four Berrynanas, both Mushroom Clusters, Mushroom Glow, three knights, Amulet_InfiniteStamina) | the least deep allowed plane: the Berrynanas OK on `Origin` (forearm 0.035 to 0.003), Amulet_InfiniteStamina OK on `CentreX` (0.027 to 0.012), Mushroom Glow GAME on `CentreZ` (0.085 to 0.042), the knights GAME on `CentreZ` (0.055 to 0.030-0.037), the Clusters on `CentreZ` (0.036 to 0.013-0.020) |
+| Main fist close-in (fist gap; shift of `Hand_R`) | ScoutsHonor 0.129, C_Pawn 0.085, C_Knight 0.055, ScoutCookies_Vanilla 0.096, ScoutmasterSoul 0.096, ClimbingChalk 0.111, Stone 0.052; shifts of 0.005-0.006 except Stone | 0.078, 0.046, 0.054, 0.092, 0.094, 0.109, 0.052; shifts 0.074, 0.057, 0.007, 0.013, 0.009, 0.007, 0.044 |
+| Second-grip line | Glider 1.200 | none |
+| Passport left hold | FAIL, second 0.250 against a baseline of 0.020 | GAME, 0.250 against 0.250 |
+
+The close-in stops where the straight forearm reaches the item's surface, or 0.005 past the game's own depth where the game already puts the forearm into the item. That is why ClimbingChalk, ScoutmasterSoul, C_Knight and ScoutCookies_Vanilla barely move: their fingers point away, so the fist can only close by pushing the forearm in.
+
+The two FAILs:
+
+- ClimbingChalk, left: forearm 0.064 against the game's 0.030. The close-in is not the cause. The hold failed the same way the day before the close-in existed (0.056 against 0.026), and the left hold is the exact mirror of the right, which never uses `Hand_L`. What moves is the baseline: the right arm's drawn elbow put the game's own hold at 0.021, 0.026, 0.030, 0.038, 0.039, 0.040, 0.043 and 0.054 in eight runs, while the left read 0.052 to 0.064 in seven of them (0.020 in the other). The hold passes only when the baseline happens to read about 0.043 or more.
+- Mushroom Cluster, left: 0.020 against the game's 0.000, on the margin itself. Its Poison twin read 0.013 against 0.003 in the same run.
+
+The Glider's lost hold is not the line's doing. It was lost before the line existed and is still lost without it. The give, or the pass to the left hand, lifts the body: the hip rises 0.4-0.5 m within 0.3 s. At the give that is before the held item starts passing the body (0.5 s after the attach). Once the holder is off the ground the game's own glide force takes over (`Glider.FixedUpdate`, Glider.cs:57-71), and the body ends 0.6-2.9 m away. In two of six runs the right hold was lost too.
+
+Hand changes are fragile for a second reason. The weld to the new hand is made when the 0.25 s ease ends, wherever the item has got to, and it puts the hand body on the item. With the item still on its way the hand is thrown off its arm: a half-turned (`CentreZ`) hold left the hand 0.8 m off its controller three times in three runs, of about 60 such holds. A trial that held the weld back until the hand was within 0.15 m and 25 degrees of its grip landed all 22 holds of a filtered run, the Glider's left one included, but in the full run 25 holds took longer than 0.5 s to land with it (none do without it), so it was dropped. Both problems are on #230.
+
+The AntiZooka's `slide 0.890 m` is real: its fist sits at z -1.119 in the item frame against 0.068 before the slide, at the tube's rear end. That is the first point where the fist is on the tube and the forearm is clear.
 
 ## Deferred
 
