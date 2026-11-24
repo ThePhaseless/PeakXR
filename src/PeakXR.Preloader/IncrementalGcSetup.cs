@@ -108,7 +108,10 @@ internal static class IncrementalGcSetup
         string text = edit(File.ReadAllText(path));
         if (text == null)
             return false;
-        string temp = path + ".peakxr-tmp";
+        // One name per process: a second game started at the same moment must not share or delete it.
+        string temp;
+        using (var self = Process.GetCurrentProcess())
+            temp = $"{path}.peakxr-{self.Id}.tmp";
         try
         {
             File.WriteAllText(temp, text, new UTF8Encoding(false));

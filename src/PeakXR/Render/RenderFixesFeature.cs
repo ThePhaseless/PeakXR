@@ -117,8 +117,10 @@ public sealed class RenderFixesFeature : Feature
             )
         );
         MigrateGcBudget(savedGc);
-        // Bound here for the settings tab and the file; PeakXR.Preloader reads it before the game starts.
-        Plugin.Settings.Bind(
+        // Bound here for the settings tab and the file; PeakXR.Preloader reads it before the game starts. Read
+        // before Bind, which would reset a hand-typed "off" to Auto, the list's first entry.
+        string savedIncGc = ConfigMigration.SavedText(Plugin.Settings, section, "IncrementalGC");
+        var incrementalGc = Plugin.Settings.Bind(
             section,
             "IncrementalGC",
             "Auto",
@@ -134,6 +136,7 @@ public sealed class RenderFixesFeature : Feature
                 new AcceptableValueList<string>("Auto", "NoRestart", "Off")
             )
         );
+        MigrateIncrementalGc(incrementalGc, savedIncGc);
         Antialiasing = Plugin.Settings.Bind(
             section,
             "Antialiasing",
@@ -388,6 +391,26 @@ public sealed class RenderFixesFeature : Feature
         go.AddComponent<RenderDriver>();
         go.AddComponent<SmokeNearFade>();
         go.AddComponent<FoveationDriver>();
+    }
+
+    /// <summary>A hand-typed value read as the preloader reads it (<see cref="IncrementalGc.Choice"/>): case and off
+    /// words fixed, and an unknown value saved as Off, the choice that never adds the line or restarts.</summary>
+    private static void MigrateIncrementalGc(ConfigEntry<string> entry, string saved)
+    {
+        if (saved == null)
+            return;
+        string choice = IncrementalGc.Choice(saved);
+        if (choice == null)
+        {
+            choice = "Off";
+            Plugin.Log.LogWarning(
+                $"[config] Render.IncrementalGC: saved value '{saved}' is not Auto, NoRestart or Off; set to Off"
+            );
+        }
+        else if (choice != saved.Trim())
+            Plugin.Log.LogInfo($"[config] Render.IncrementalGC: saved {saved} read as {choice}");
+        if (entry.Value != choice)
+            entry.Value = choice;
     }
 
     /// <summary>The setting was free text until it became a list: a saved value moves to its nearest choice.</summary>

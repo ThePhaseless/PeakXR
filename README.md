@@ -192,7 +192,9 @@ PEAK ships with Unity's incremental garbage collector off, so about once a minut
 game frees memory. Unity can only switch that collector on before the game starts. On a VR launch where
 `PEAK_Data/boot.config` has no `gc-max-time-slice` line, PeakXR adds `gc-max-time-slice=3` to it and starts
 the game again at once with the launch option `-gc-max-time-slice 3`. This happens in the first second of
-the launch, before Steam and VR start, and the log of the restarted game says so. Later launches read the
+the launch, before Steam and VR start, and the log of the restarted game says so. Unity keeps only one
+earlier `Player.log`, as `Player-prev.log`, so after the restart that file holds the first second of the
+same launch, not the session before it. Later launches read the
 line and start as usual. A game update or Steam's "Verify integrity of game files" puts the original file
 back; the next VR launch then adds the line and restarts once more. `[Render] IncrementalGC` in
 `com.thephaseless.peakxr.cfg` changes this:
@@ -201,8 +203,11 @@ back; the next VR launch then adds the line and restarts once more. `[Render] In
 - `NoRestart`: add the line only. It applies from the next launch.
 - `Off`: remove the line again, if it is exactly the one PeakXR writes, and leave the file alone.
 
-To get the same collector with no file changed, set `IncrementalGC = Off` (spelled exactly so; add the key
-under `[Render]` if the file does not have it yet) and add `-gc-max-time-slice 3` to the launch options in Steam or in the mod
+Case does not matter, and `off`, `false`, `no`, `none` and `disabled` all mean `Off`. A value PeakXR cannot
+read changes nothing on that launch and is saved as `Off`, with a warning in the log.
+
+To get the same collector with no file changed, set `IncrementalGC = Off` (add the key under `[Render]` if
+the file does not have it yet) and add `-gc-max-time-slice 3` to the launch options in Steam or in the mod
 manager, with a space and no `=`. Flat launches (`-peakxr-novr`, `Mode = Disabled`) and test launches
 change nothing, except that `Off` still removes the line. If the file cannot be written, the log has one
 warning and `Render.GCBudgetMB` keeps moving the stalls to hidden moments as before.

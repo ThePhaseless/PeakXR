@@ -48,17 +48,23 @@ public class IncrementalGcTests
     // Off removes, whatever else holds.
     [InlineData("Off", true, true, "", IncrementalGcStep.Remove)]
     [InlineData("Off", false, false, "-peakxr-selftest", IncrementalGcStep.Remove)]
-    // Not a choice in the plugin's list, which resets it to Auto: read the same way here.
-    [InlineData("off", true, true, "", IncrementalGcStep.None)]
+    // Any case, and the usual off words.
+    [InlineData("off", false, true, "", IncrementalGcStep.Remove)]
+    [InlineData(" FALSE ", true, true, "", IncrementalGcStep.Remove)]
+    [InlineData("disabled", false, true, "", IncrementalGcStep.Remove)]
+    // Unknown or empty: never edit the file or restart against what the player may have meant.
+    [InlineData("nonsense", false, true, "", IncrementalGcStep.None)]
+    [InlineData("", false, true, "", IncrementalGcStep.None)]
+    [InlineData("Offf", false, true, "-peakxr-incgc-test", IncrementalGcStep.None)]
     // Already incremental: nothing to do.
     [InlineData("Auto", true, true, "", IncrementalGcStep.None)]
     [InlineData("Auto", true, true, "-peakxr-relaunched", IncrementalGcStep.None)]
     // The player's first VR launch.
     [InlineData("Auto", false, true, "", IncrementalGcStep.AddAndRestart)]
-    [InlineData("", false, true, "", IncrementalGcStep.AddAndRestart)]
-    [InlineData("nonsense", false, true, "", IncrementalGcStep.AddAndRestart)]
+    [InlineData("auto", false, true, "", IncrementalGcStep.AddAndRestart)]
     [InlineData("Auto", false, true, "+connect_lobby 123", IncrementalGcStep.AddAndRestart)]
     [InlineData("NoRestart", false, true, "", IncrementalGcStep.Add)]
+    [InlineData("no restart", false, true, "", IncrementalGcStep.Add)]
     // Never twice.
     [InlineData(
         "Auto",
@@ -72,6 +78,7 @@ public class IncrementalGcTests
     [InlineData("Auto", false, false, "", IncrementalGcStep.None)]
     [InlineData("Auto", false, true, "-peakxr-selftest", IncrementalGcStep.None)]
     [InlineData("Auto", false, true, "-peakxr-mptest", IncrementalGcStep.None)]
+    [InlineData("Auto", false, true, "-peakxr-compat", IncrementalGcStep.None)]
     [InlineData(
         "Auto",
         false,
@@ -91,6 +98,26 @@ public class IncrementalGcTests
             expected,
             IncrementalGc.Decide(setting, incremental, vr, $"PEAK.exe {args}".Split(' '))
         );
+
+    [Theory]
+    [InlineData(null, "Auto")]
+    [InlineData("Auto", "Auto")]
+    [InlineData(" AUTO ", "Auto")]
+    [InlineData("NoRestart", "NoRestart")]
+    [InlineData("norestart", "NoRestart")]
+    [InlineData("No Restart", "NoRestart")]
+    [InlineData("Off", "Off")]
+    [InlineData("off", "Off")]
+    [InlineData("False", "Off")]
+    [InlineData("no", "Off")]
+    [InlineData("NONE", "Off")]
+    [InlineData("Disabled", "Off")]
+    [InlineData("", null)]
+    [InlineData("Offf", null)]
+    [InlineData("no restartx", null)]
+    [InlineData("nonsense", null)]
+    public void Choice_ReadsTheSettingInAnyCase_AndUnknownAsNull(string saved, string expected) =>
+        Assert.Equal(expected, IncrementalGc.Choice(saved));
 
     [Theory]
     [InlineData("plain", "plain")]

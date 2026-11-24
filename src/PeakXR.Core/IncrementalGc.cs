@@ -42,24 +42,52 @@ public static class IncrementalGc
     /// <summary>Test launches leave boot.config alone unless this asks for the player's path.</summary>
     public const string TestArg = "-peakxr-incgc-test";
 
-    /// <param name="setting">Auto, NoRestart or Off; anything else reads as Auto.</param>
+    /// <param name="setting">The setting as written (<see cref="Choice"/>); a value it cannot read changes nothing.</param>
     /// <param name="vr">False when PeakXR starts the game flat: a flat game is left as it is.</param>
     public static IncrementalGcStep Decide(string setting, bool incremental, bool vr, string[] args)
     {
-        if (Is(setting, "Off"))
+        string choice = Choice(setting);
+        if (choice == null)
+            return IncrementalGcStep.None;
+        if (choice == "Off")
             return IncrementalGcStep.Remove;
         if (incremental)
             return IncrementalGcStep.None;
         if (Has(args, RelaunchedArg))
             return IncrementalGcStep.StillOff;
-        bool test = Has(args, "-peakxr-selftest") || Has(args, "-peakxr-mptest");
+        bool test =
+            Has(args, "-peakxr-selftest")
+            || Has(args, "-peakxr-mptest")
+            || Has(args, "-peakxr-compat");
         if ((!vr || test) && !Has(args, TestArg))
             return IncrementalGcStep.None;
         // The argument is there and the collector still is not incremental: a restart would add nothing.
-        return Is(setting, "NoRestart") || Has(args, LaunchArg)
+        return choice == "NoRestart" || Has(args, LaunchArg)
             ? IncrementalGcStep.Add
             : IncrementalGcStep.AddAndRestart;
     }
+
+    /// <summary>
+    /// <c>Render.IncrementalGC</c> as one of the plugin's choices, read in any case: <c>Auto</c> for no saved value,
+    /// <c>NoRestart</c> (also <c>no restart</c>), <c>Off</c> for an off word (off, false, no, none, disabled), and null
+    /// for anything else. Null changes nothing: a mistyped opt-out must not edit boot.config or restart the game.
+    /// </summary>
+    public static string Choice(string saved)
+    {
+        if (saved == null)
+            return "Auto";
+        string value = saved.Trim();
+        if (Is(value, "Auto"))
+            return "Auto";
+        if (Is(value, "NoRestart") || Is(value, "no restart"))
+            return "NoRestart";
+        foreach (string off in OffWords)
+            if (Is(value, off))
+                return "Off";
+        return null;
+    }
+
+    private static readonly string[] OffWords = ["Off", "false", "no", "none", "disabled"];
 
     /// <summary>boot.config with the line added in the file's own line ending, or null when any
     /// <c>gc-max-time-slice</c> key is already there.</summary>
@@ -138,9 +166,8 @@ public static class IncrementalGc
         return quoted.Append('\\', slashes * 2).Append('"').ToString();
     }
 
-    // Exact case, as the plugin's value list reads it: "off" is not a choice there and comes back as Auto.
     private static bool Is(string setting, string value) =>
-        string.Equals(setting?.Trim(), value, StringComparison.Ordinal);
+        string.Equals(setting, value, StringComparison.OrdinalIgnoreCase);
 
     private static bool Has(string[] args, string flag)
     {
