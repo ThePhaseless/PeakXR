@@ -56,6 +56,22 @@ internal static class ConfigMigration
         );
     }
 
+    /// <summary>A whole-number setting whose default changed.</summary>
+    public static void FromOldDefault(ConfigEntry<int> entry, int oldDefault)
+    {
+        var def = entry.Definition;
+        var marker = Marker(def, oldDefault);
+        var newDefault = (int)entry.DefaultValue;
+        var move = SettingMigration.ShouldMove(entry.Value, oldDefault, newDefault, marker.Value);
+        marker.Value = true;
+        if (!move)
+            return;
+        entry.Value = newDefault;
+        Plugin.Log.LogInfo(
+            $"[config] {def.Section}.{def.Key}: old default {oldDefault} moved to {newDefault}"
+        );
+    }
+
     private static ConfigEntry<bool> Marker(ConfigDefinition def, float oldDefault) =>
         Plugin.Settings.Bind(
             Section,

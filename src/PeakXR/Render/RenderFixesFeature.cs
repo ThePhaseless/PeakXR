@@ -73,17 +73,30 @@ public sealed class RenderFixesFeature : Feature
                 new AcceptableValueRange<float>(0.5f, 2f)
             )
         );
+        // Read before Bind: a value that left the list comes back from BepInEx as the list's first entry.
+        string savedMsaa = ConfigMigration.SavedText(Plugin.Settings, section, "MSAA");
         Msaa = Plugin.Settings.Bind(
             section,
             "MSAA",
-            4,
+            2,
             new ConfigDescription(
-                "Hardware anti-aliasing samples on the eye buffers in VR. Has no effect while the game's renderer is "
-                    + "in Deferred mode (URP cannot use MSAA there, so it is forced to 1); then Antialiasing below is "
-                    + "what smooths edges. The log line '[render.fixes] Applied' shows the effective count.",
-                new AcceptableValueList<int>(1, 2, 4, 8)
+                "Hardware anti-aliasing samples on the eye buffers in VR. 2 with the FXAA below is the default: 4 "
+                    + "smooths edges a little more for about a tenth of the GPU's frame, 1 is the cheapest. Has no "
+                    + "effect while the game's renderer is in Deferred mode (URP cannot use MSAA there, so it is "
+                    + "forced to 1); then Antialiasing below is what smooths edges. The log line "
+                    + "'[render.fixes] Applied' shows the effective count.",
+                new AcceptableValueList<int>(1, 2, 4)
             )
         );
+        // 4 was the default until 0.3.x: it cost 3 to 4 ms of a 42 ms frame over 2 where it was measured (#6).
+        ConfigMigration.FromOldDefault(Msaa, 4);
+        // 8 left the list (a quarter more GPU time than 4, #6): a saved 8 was a choice of the most, so it gets 4.
+        if (
+            savedMsaa != null
+            && savedMsaa.Trim() == "8"
+            && ConfigMigration.Once("Render.MSAA.8to4")
+        )
+            Msaa.Value = 4;
         Antialiasing = Plugin.Settings.Bind(
             section,
             "Antialiasing",
