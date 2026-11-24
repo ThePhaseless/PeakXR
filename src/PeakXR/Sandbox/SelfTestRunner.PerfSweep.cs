@@ -250,6 +250,7 @@ internal sealed partial class SelfTestRunner
             );
             foreach (var m in PerfMirrors())
                 PerfLog(PerfMirrorLine(place, m, head));
+            yield return PerfStillness(place);
             yield return PerfRegime(
                 place,
                 "gpu",
@@ -259,8 +260,9 @@ internal sealed partial class SelfTestRunner
                 n => invalid += n
             );
             yield return PerfOwnCost(place, harmony);
-            // The arm and gesture code does more with an item in hand.
-            var apple = FindItem(SandboxActions.Items, AppleFragment);
+            // The arm and gesture code does more with an item in hand. Not in the airport: the passport in hand
+            // there cannot be dropped for the apple.
+            var apple = airport ? null : FindItem(SandboxActions.Items, AppleFragment);
             if (apple != null)
             {
                 yield return HoldGiven(apple);
@@ -620,6 +622,92 @@ internal sealed partial class SelfTestRunner
                 undo[i].Entry.SetSerializedValue(undo[i].Was);
             if (turned != 0f && VRRig.Instance != null)
                 VRRig.Instance.RotateYaw(-turned);
+        }
+    }
+
+    const int PerfStillReads = 16;
+
+    /// <summary>
+    /// Whether the picture holds still when nothing changes: the eyes read <see cref="PerfStillReads"/> times in a row
+    /// with the head, the hands and every setting as they are, each read compared with the one before it (luma RMS of
+    /// 255 and the share of pixels that moved, per eye). Then one read 8 s on and one right after the clock reset each window
+    /// starts with: that jump is the sweep's own doing. A flicker shows as reads that jump between two levels; the pair that differs
+    /// most is saved as <c>perf-still-&lt;place&gt;-a</c> and <c>-b</c>, both eyes.
+    /// </summary>
+    IEnumerator PerfStillness(string place)
+    {
+        var display = XRRuntimeInfo.Display;
+        var rig = VRRig.Instance;
+        var cam = rig != null ? rig.HeadCamera : null;
+        if (display == null || cam == null || display.GetRenderPassCount() != 2)
+        {
+            PerfLog($"perf-ab {place} still: not read (no head camera or not MultiPass)");
+            yield break;
+        }
+        if (DayNightManager.instance != null)
+            DayNightManager.instance.setTimeOfDay(PerfHour);
+        yield return Wait(PerfSettleSeconds);
+        EyeImages last = null;
+        EyeImages before = null;
+        EyeImages worstA = null;
+        EyeImages worstB = null;
+        float worst = -1f;
+        var line = new StringBuilder();
+        for (int i = 0; i <= PerfStillReads + 2; i++)
+        {
+            // The last two reads straddle the clock reset a window starts with, a window's length after the last one.
+            bool reset = i == PerfStillReads + 2;
+            if (i == PerfStillReads + 1)
+                yield return Wait(PerfSampleSeconds);
+            if (reset && DayNightManager.instance != null)
+                DayNightManager.instance.setTimeOfDay(PerfHour);
+            var read = new EyeImages(2);
+            int frame = Time.frameCount;
+            yield return ReadEyes(cam, display, read);
+            if (read.Problem != null)
+            {
+                PerfLog($"perf-ab {place} still: read {i} failed: {read.Problem}");
+                yield break;
+            }
+            if (last != null)
+            {
+                float l = EyeImageMatch.Rms(EyeLuma(last, 0), EyeLuma(read, 0));
+                float r = EyeImageMatch.Rms(EyeLuma(last, 1), EyeLuma(read, 1));
+                float share = Mathf.Max(
+                    DrawnPixels.ChangedShare(last.Pixels[0], read.Pixels[0]),
+                    DrawnPixels.ChangedShare(last.Pixels[1], read.Pixels[1])
+                );
+                line.Append(
+                    FormattableString.Invariant(
+                        $"{(reset ? " | across the clock reset" : i == PerfStillReads + 1 ? " | 8 s on" : "")} f{frame} L {l:0.00} R {r:0.00} share {share:0.0000};"
+                    )
+                );
+                if (i <= PerfStillReads && Mathf.Max(l, r) > worst)
+                {
+                    worst = Mathf.Max(l, r);
+                    worstA = last;
+                    worstB = read;
+                }
+            }
+            before = last;
+            last = read;
+        }
+        PerfLog(
+            FormattableString.Invariant(
+                $"perf-ab {place} still ({last.Width}x{last.Height}, each read against the one before, luma RMS of 255 per eye and the larger eye's share of moved pixels):{line} worst unchanged pair {worst:0.00}"
+            )
+        );
+        if (last != null && before != null)
+        {
+            SaveEye(before, $"perf-still-{place}-before-reset-left", 0);
+            SaveEye(last, $"perf-still-{place}-after-reset-left", 0);
+        }
+        if (worstA != null)
+        {
+            SaveEye(worstA, $"perf-still-{place}-a-left", 0);
+            SaveEye(worstA, $"perf-still-{place}-a-right", 1);
+            SaveEye(worstB, $"perf-still-{place}-b-left", 0);
+            SaveEye(worstB, $"perf-still-{place}-b-right", 1);
         }
     }
 
