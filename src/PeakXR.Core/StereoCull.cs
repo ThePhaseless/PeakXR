@@ -193,7 +193,7 @@ public static class StereoCull
     /// </summary>
     public static CullView Hold(in CullView kept, in CullView fresh)
     {
-        const float Tangent = 2e-3f;
+        const float Tangent = 4e-3f;
         float near = fresh.Near * 0.02f;
         float far = fresh.Far * 1e-3f;
         var shape =

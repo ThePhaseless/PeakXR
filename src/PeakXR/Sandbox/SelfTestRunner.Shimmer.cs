@@ -112,6 +112,14 @@ internal sealed partial class SelfTestRunner
                 true
             ),
             (
+                "sun stopped, head sliding 7 mm a frame, shape unheld",
+                false,
+                0f,
+                0.007f,
+                false,
+                true
+            ),
+            (
                 "sun stopped, head turning 0.3 deg a frame, own culling",
                 false,
                 0.3f,
@@ -125,6 +133,8 @@ internal sealed partial class SelfTestRunner
             ("sun running, head still", true, 0f, 0f, false, true),
             ("sun stopped, head turning 0.3 deg a frame, steady", false, 0.3f, 0f, true, true),
             ("sun running, head still, steady", true, 0f, 0f, true, true),
+            // 1.5 m in all: past the 1 m at which SunShadowAnchor takes a new point, which costs one step.
+            ("sun stopped, head sliding 25 mm a frame, steady", false, 0f, 0.025f, true, true),
         };
         foreach (var t in traces)
         {
@@ -194,6 +204,27 @@ internal sealed partial class SelfTestRunner
             ("still-sun-running-steady", true, true, false, null),
             ("still-sun-running-again", true, false, false, null),
             ("still-sun-running-steady-again", true, true, false, null),
+            // The point as far from the head as SunShadowAnchor lets it get.
+            (
+                "still-sun-running-steady-point-0.9m",
+                true,
+                true,
+                false,
+                () =>
+                    RenderPatches.SunShadowAnchor.AnchorAt(
+                        rig.Head.position + rig.Head.right * 0.9f
+                    )
+            ),
+            (
+                "still-sun-running-steady-point-0.9m-again",
+                true,
+                true,
+                false,
+                () =>
+                    RenderPatches.SunShadowAnchor.AnchorAt(
+                        rig.Head.position - rig.Head.forward * 0.9f
+                    )
+            ),
             (
                 "still-sun-running-steady-4-cascades",
                 true,
@@ -212,6 +243,7 @@ internal sealed partial class SelfTestRunner
         foreach (var v in variants)
         {
             Reset(v.SunRuns, v.Steady);
+            RenderPatches.SunShadowAnchor.AnchorAt(rig.Head.position);
             v.Apply?.Invoke();
             yield return Wait(1f);
             var frames = new List<float[]>(ShimmerReads);
@@ -321,6 +353,7 @@ internal sealed partial class SelfTestRunner
         var samples = RenderPatches.EyeShadowCascades.Samples;
         samples.Clear();
         var start = rig.Head.position;
+        bool overridden = rig.OriginOverride;
         RenderPatches.EyeShadowCascades.Recording = true;
         float turned = 0f;
         for (int i = 0; i < ShimmerTraceFrames; i++)
@@ -331,7 +364,11 @@ internal sealed partial class SelfTestRunner
                 turned += yawPerFrame;
             }
             if (slidePerFrame != 0f)
+            {
+                // The camera feature re-places the origin every frame unless told to leave it.
+                rig.OriginOverride = true;
                 rig.Origin.position += rig.Origin.right * slidePerFrame;
+            }
             yield return null;
         }
         RenderPatches.EyeShadowCascades.Recording = false;
@@ -339,7 +376,16 @@ internal sealed partial class SelfTestRunner
         if (turned != 0f)
             rig.RotateYaw(-turned);
         if (slidePerFrame != 0f)
+        {
             rig.Origin.position -= rig.Origin.right * (slidePerFrame * ShimmerTraceFrames);
+            rig.OriginOverride = overridden;
+            if (moved < 0.5f * slidePerFrame * ShimmerTraceFrames)
+                Fail(
+                    F(
+                        $"{name}: the head moved {moved:0.000} m of {slidePerFrame * ShimmerTraceFrames:0.000}"
+                    )
+                );
+        }
         var line = new StringBuilder();
         shimmerTraceStep = 0f;
         for (int c = 0; c < EyeCascadeMatch.MaxCascades; c++)

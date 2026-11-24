@@ -184,11 +184,19 @@ public class StereoCullTests
         Assert.Throws<ArgumentException>(() => StereoCull.Tangents(0f, 0f, 1f, 0f));
     }
 
-    [Fact]
-    public void Hold_keeps_one_shape_while_the_head_turns_far_from_the_origin()
+    // 374 m out (the beach) a float keeps about 30 micrometres, 3 km out a quarter of a millimetre: the eyes' distance
+    // reads a little different at every yaw.
+    [Theory]
+    [InlineData(16f, 3.4f, -373f)]
+    [InlineData(-900f, 700f, 1800f)]
+    [InlineData(2500f, 1500f, -3000f)]
+    public void Hold_keeps_one_shape_while_the_head_turns_far_from_the_origin(
+        float x,
+        float y,
+        float z
+    )
     {
-        // 374 m out a float keeps about 30 micrometres: the eyes' distance reads a little different at every yaw.
-        var at = new Vector3(16f, 3.4f, -373f);
+        var at = new Vector3(x, y, z);
         CullView kept = default;
         CullView first = default;
         bool wobbled = false;

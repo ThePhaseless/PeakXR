@@ -348,18 +348,27 @@ internal static class RenderPatches
     /// renders with, :273, and shades with, :290). The engine lines each cascade up with whole shadow-map texels counted
     /// from the world's origin. That holds a shadow still under a moving head, but the sun turns all day (a game day
     /// lasts 10 minutes, DayNightManager.cs:53), and hundreds of metres from the origin that turn slides the texel grid
-    /// over the ground: 4 to 5 texels a second where the game starts, 373 m out, measured by self-test vr.508. Lit
+    /// over the ground: about half a metre a second where the game starts, 373 m out (self-test vr.508). Lit
     /// ground then shows a crawling pattern, which flat play smooths with TAA and VR, without it, shows. The postfix
     /// moves the cascade by under one texel so the grid is counted from a point near the head; there the same turn
-    /// moves it a tenth as fast and the pattern is gone. The point is kept until the head is
+    /// moves it by a centimetre a second at most and the pattern is gone. The point is kept until the head is
     /// <see cref="ReanchorMetres"/> away, and both eyes read the same one.
     /// </summary>
     [HarmonyPatch]
     internal static class SunShadowAnchor
     {
-        private const float ReanchorMetres = 8f;
+        // shortcut: a new point re-cuts the shadows once, so once a metre walked; a point that follows the head in
+        // whole texels per cascade would never, upgrade if that step shows in the headset.
+        private const float ReanchorMetres = 1f;
         private static Vector3 anchor;
         private static bool anchored;
+
+        /// <summary>Self-test vr.508 puts the point at the far end of its range.</summary>
+        internal static void AnchorAt(Vector3 point)
+        {
+            anchor = point;
+            anchored = true;
+        }
 
         private static MethodBase TargetMethod() => EyeShadowCascades.Target();
 
