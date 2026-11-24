@@ -32,5 +32,6 @@
   <!-- Log lines hide the account name in paths the same way as the plugin's (#155). -->
   <ItemGroup>
     <Compile Include="../PeakXR.Core/UserPath.cs" Link="Core/UserPath.cs" />
+    <Compile Include="../PeakXR.Core/IncrementalGc.cs" Link="Core/IncrementalGc.cs" />
   </ItemGroup>
 </Project>

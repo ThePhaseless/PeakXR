@@ -138,6 +138,8 @@ Flat: add `-peakxr-novr -peakxr-selftest` to the launch options (after the usual
 
 VR: start SteamVR with a headset first (a virtual one such as ALVR works, nobody has to wear it), then launch with `-force-vulkan -peakxr-selftest` and without `-peakxr-novr` (on Windows, `-force-d3d11` in place of `-force-vulkan`; see the README). The run adds the `vr.*` steps below. If VR does not start, `vr.00-session` fails with the last `[xr.bootstrap]` line, the other `vr.*` steps are `SKIP` ("VR not active") and the rest of the script runs flat. The `[xr.bootstrap]` errors of the start fail only that step: when one runtime fails and a later one starts, `vr.00-session` passes, and its note counts those errors and quotes the first.
 
+Test launches (`-peakxr-selftest`, `-peakxr-mptest`, `-peakxr-compat`) and flat launches leave `PEAK_Data/boot.config` alone and never restart the game, so a run measures the collector the rig's file gives it: with no `gc-max-time-slice` line there, the run keeps the stock collector unless `-gc-max-time-slice 3` is added. Add `-peakxr-incgc-test` to take the player's path (`Render.IncrementalGC`: the line is added and the game restarts once with `-gc-max-time-slice 3 -peakxr-relaunched`); put the rig's `boot.config` back afterwards.
+
 ### Running only some steps
 
 A full VR run takes about an hour. To re-check a few steps, add `-peakxr-selftest-only` and a comma-separated list of step ids. An id ending in `*` matches every id that starts with it:

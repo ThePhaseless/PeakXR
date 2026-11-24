@@ -117,6 +117,26 @@ public sealed class RenderFixesFeature : Feature
             )
         );
         MigrateGcBudget(savedGc);
+        // Bound here for the settings tab and the file; PeakXR.Preloader reads it before the game starts. Read
+        // before Bind, which would reset a hand-typed "off" to Auto, the list's first entry.
+        string savedIncGc = ConfigMigration.SavedText(Plugin.Settings, section, "IncrementalGC");
+        var incrementalGc = Plugin.Settings.Bind(
+            section,
+            "IncrementalGC",
+            "Auto",
+            new ConfigDescription(
+                "Unity's incremental collector frees memory a little every frame, so no frame stalls for it. The "
+                    + "game ships with it off, and it can only be switched on before the game starts. Auto adds the "
+                    + "line gc-max-time-slice=3 to PEAK_Data/boot.config and, the one time it does, starts the "
+                    + "game again right away so it applies at once (also after a game update or a Steam file "
+                    + "check removed the line). NoRestart adds the line only; it applies from the next launch. Off "
+                    + "removes that line again and changes nothing else; the launch option -gc-max-time-slice 3 "
+                    + "then gives the same without a file change. Read when the game starts, in VR launches only "
+                    + "(Off also in flat ones).",
+                new AcceptableValueList<string>("Auto", "NoRestart", "Off")
+            )
+        );
+        MigrateIncrementalGc(incrementalGc, savedIncGc);
         Antialiasing = Plugin.Settings.Bind(
             section,
             "Antialiasing",
@@ -371,6 +391,26 @@ public sealed class RenderFixesFeature : Feature
         go.AddComponent<RenderDriver>();
         go.AddComponent<SmokeNearFade>();
         go.AddComponent<FoveationDriver>();
+    }
+
+    /// <summary>A hand-typed value read as the preloader reads it (<see cref="IncrementalGc.Choice"/>): case and off
+    /// words fixed, and an unknown value saved as Off, the choice that never adds the line or restarts.</summary>
+    private static void MigrateIncrementalGc(ConfigEntry<string> entry, string saved)
+    {
+        if (saved == null)
+            return;
+        string choice = IncrementalGc.Choice(saved);
+        if (choice == null)
+        {
+            choice = "Off";
+            Plugin.Log.LogWarning(
+                $"[config] Render.IncrementalGC: saved value '{saved}' is not Auto, NoRestart or Off; set to Off"
+            );
+        }
+        else if (choice != saved.Trim())
+            Plugin.Log.LogInfo($"[config] Render.IncrementalGC: saved {saved} read as {choice}");
+        if (entry.Value != choice)
+            entry.Value = choice;
     }
 
     /// <summary>The setting was free text until it became a list: a saved value moves to its nearest choice.</summary>
