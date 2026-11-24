@@ -95,6 +95,13 @@ internal static class CueAudio
         return true;
     }
 
+    /// <summary>Builds every clip and SFX instance up front (VR start), so the first cue never stalls a frame.</summary>
+    internal static void Warm()
+    {
+        for (int i = 0; i < Count; i++)
+            Instance((CueSound)i);
+    }
+
     private static AudioClip Clip(CueSound sound)
     {
         ref var clip = ref Clips[(int)sound];
