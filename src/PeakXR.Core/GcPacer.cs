@@ -1,3 +1,5 @@
+using System;
+
 namespace PeakXR.Core;
 
 /// <summary>What <see cref="GcPacer"/> wants done this frame.</summary>
@@ -25,8 +27,17 @@ public static class GcPacer
     /// <summary>Share of the budget that must be garbage before a dark screen is used for a collection.</summary>
     public const int DarkShare = 8;
 
+    /// <summary>Smallest budget used: the game's collector already runs about every 100 MB, so a smaller budget would
+    /// collect more often than without the mod, not less.</summary>
+    public const int MinBudgetMb = 128;
+
+    /// <summary>The budget in effect for a <c>Render.GCBudgetMB</c> setting: 0 (off), or at least
+    /// <see cref="MinBudgetMb"/>.</summary>
+    public static int Budget(int budgetMb) => budgetMb <= 0 ? 0 : Math.Max(budgetMb, MinBudgetMb);
+
     /// <param name="vrActive">VR is rendering: flat play keeps the game's collector.</param>
-    /// <param name="budgetMb">Megabytes allocated between collections; 0 or less turns the pacing off.</param>
+    /// <param name="budgetMb">Megabytes allocated between collections; 0 or less turns the pacing off, and less than
+    /// <see cref="MinBudgetMb"/> counts as that.</param>
     /// <param name="heapBytes">The managed heap in use now.</param>
     /// <param name="heapAfterCollect">The managed heap in use right after the last paced collection.</param>
     /// <param name="dark">Nothing is visible this frame.</param>
@@ -40,7 +51,7 @@ public static class GcPacer
     {
         if (!vrActive || budgetMb <= 0)
             return GcStep.Auto;
-        long budget = budgetMb * 1024L * 1024L;
+        long budget = Budget(budgetMb) * 1024L * 1024L;
         long grown = heapBytes - heapAfterCollect;
         return grown >= (dark ? budget / DarkShare : budget) ? GcStep.Collect : GcStep.Hold;
     }

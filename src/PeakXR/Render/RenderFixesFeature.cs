@@ -106,8 +106,9 @@ public sealed class RenderFixesFeature : Feature
                 "Experimental. The game frees unused memory in one go, and each time one frame stalls (about once "
                     + "a minute). With a budget set, in VR that only happens once this many megabytes have been "
                     + "allocated since the last time, or earlier while the screen is black anyway (a fade, a "
-                    + "loading screen): fewer stalls, and the game uses about that much more memory. 0 leaves the "
-                    + "game's own timing.",
+                    + "loading screen): fewer stalls, and the game uses about that much more memory. It only helps at "
+                    + "large values: the game already frees memory about every 100 MB, so anything below 128 counts "
+                    + "as 128. 0 leaves the game's own timing.",
                 new AcceptableValueRange<int>(0, 1024)
             )
         );

@@ -31,7 +31,23 @@ public class GcPacerTests
         Assert.Equal(GcStep.Hold, Step(grownMb: 15, dark: true));
 
     [Fact]
-    public void HeapShrunkByTheGamesOwnCollect_Holds() =>
-        // The game calls GC.Collect itself now and then: the heap reads below the last mark.
+    public void HeapShrunkByAnOutsideCollection_Holds() =>
+        // Unity collects by itself now and then (Resources.UnloadUnusedAssets on a scene load): the heap reads below
+        // the last mark.
         Assert.Equal(GcStep.Hold, Step(grownMb: -50));
+
+    [Fact]
+    public void SmallBudget_IsRaisedToTheMinimum() =>
+        // Below the game's own ~100 MB between collections a budget would collect more often, not less.
+        Assert.Equal(GcStep.Hold, Step(budgetMb: 16, grownMb: 100));
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(-5, 0)]
+    [InlineData(1, GcPacer.MinBudgetMb)]
+    [InlineData(127, GcPacer.MinBudgetMb)]
+    [InlineData(128, 128)]
+    [InlineData(1024, 1024)]
+    public void Budget_IsOffOrAtLeastTheMinimum(int setting, int expected) =>
+        Assert.Equal(expected, GcPacer.Budget(setting));
 }

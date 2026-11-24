@@ -599,6 +599,8 @@ internal static class ComfortEventsPatches
             if (cam != null && cam.enabled)
             {
                 cam.enabled = false;
+                // Cameras of scenes left behind are destroyed: drop them before adding.
+                stopped.RemoveWhere(c => c == null);
                 stopped.Add(cam);
             }
             return false;

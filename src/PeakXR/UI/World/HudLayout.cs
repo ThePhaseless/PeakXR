@@ -107,7 +107,7 @@ internal sealed class HudSplit
     private readonly HudBox wristBox = new("PeakXR_Wrist");
     private readonly HudBox topBox = new("PeakXR_TopStamina");
     private static readonly HudPlate wristPanel = new();
-    private readonly HudPlate topPanel = new();
+    private readonly HudPlate topPanel = new(polled: true);
     private readonly HudMirror mirror = new();
     private readonly List<Transform> barGroups = new();
 

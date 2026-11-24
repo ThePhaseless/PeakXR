@@ -16,6 +16,9 @@ internal static class GcPacing
     private static bool holding;
     private static long heapAfter;
 
+    /// <summary>The collector's mode before pacing took it over, put back by <see cref="Restore"/>.</summary>
+    private static GarbageCollector.Mode before;
+
     public static void Tick()
     {
         int budget = RenderFixesFeature.GcBudgetMb.Value;
@@ -32,13 +35,21 @@ internal static class GcPacing
         {
             holding = true;
             heapAfter = heap;
+            before = GarbageCollector.GCMode;
             GarbageCollector.GCMode = GarbageCollector.Mode.Manual;
+            int used = GcPacer.Budget(budget);
             Plugin.Log.LogInfo(
-                $"[render.fixes] GC paced: collections held until {budget} MB are allocated or the screen is black"
+                $"[render.fixes] GC paced: collections held until {used} MB are allocated or the screen is black"
+                    + (
+                        used != budget
+                            ? $" (Render.GCBudgetMB {budget} raised to the {used} MB minimum)"
+                            : ""
+                    )
             );
             return;
         }
-        // The game's own GC.Collect calls still run in manual mode: count from the lower heap.
+        // Unity still collects by itself in manual mode (Resources.UnloadUnusedAssets on a scene load; the game never
+        // calls GC.Collect): count from the lower heap.
         if (heap < heapAfter)
             heapAfter = heap;
         if (step == GcStep.Collect)
@@ -50,13 +61,13 @@ internal static class GcPacing
         }
     }
 
-    /// <summary>The game's collector runs by itself again.</summary>
+    /// <summary>The collector gets back the mode pacing found.</summary>
     public static void Restore()
     {
         if (!holding)
             return;
         holding = false;
-        GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
+        GarbageCollector.GCMode = before;
         Plugin.Log.LogInfo("[render.fixes] GC pacing off: the game's collector runs by itself");
     }
 }

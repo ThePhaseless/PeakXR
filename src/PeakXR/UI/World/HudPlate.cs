@@ -25,13 +25,18 @@ internal sealed class HudPlate
     private readonly List<Graphic> graphics = new();
     private int signature;
 
-    /// <summary>How often <see cref="Fit"/> reads the graphics again.</summary>
+    /// <summary>How often <see cref="Fit"/> reads the graphics again on a polled plate.</summary>
     private const float PollSeconds = 0.05f;
+    private readonly bool polled;
     private float pollAt;
     private int measuredMask;
 
     /// <summary>Children of the box when <see cref="graphics"/> was filled: a part added later refills it.</summary>
     private int measuredChildren;
+
+    /// <param name="polled">Read the graphics every <see cref="PollSeconds"/> instead of every frame: the top meter,
+    /// whose 81 graphics cost 0.2 ms a frame (#6). The wrist plate reads them every frame.</param>
+    public HudPlate(bool polled = false) => this.polled = polled;
 
     public Image Plate { get; private set; }
 
@@ -143,10 +148,13 @@ internal sealed class HudPlate
             return;
         // Reading 81 graphics' state took 0.2 ms a frame on the top meter (#6): a plate 50 ms behind a bar that
         // grows is not seen, and a part that shows or hides is measured at once (Stale).
-        float now = Time.unscaledTime;
-        if (now < pollAt)
-            return;
-        pollAt = now + PollSeconds;
+        if (polled)
+        {
+            float now = Time.unscaledTime;
+            if (now < pollAt)
+                return;
+            pollAt = now + PollSeconds;
+        }
         int sig = MenuBackplate.FoldStart;
         for (int i = 0; i < graphics.Count; i++)
         {
