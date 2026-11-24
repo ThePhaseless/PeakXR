@@ -249,6 +249,9 @@ internal static class RenderPatches
     {
         internal static bool Eye;
 
+        /// <summary>The culling eye's multipassId (0 or 1), while <see cref="Eye"/>.</summary>
+        internal static int EyeIndex;
+
         private static MethodBase TargetMethod() =>
             GameMember.Method(
                 typeof(UniversalRenderPipeline),
@@ -258,8 +261,10 @@ internal static class RenderPatches
         private static void Prefix(UniversalCameraData cameraData)
         {
             Eye = VRSession.Active && cameraData != null && cameraData.xr.enabled;
-            if (Eye)
-                EyeShadowCascades.Match.BeginCull(Time.frameCount);
+            if (!Eye)
+                return;
+            EyeIndex = cameraData.xr.multipassId & 1;
+            EyeShadowCascades.Match.BeginCull(Time.frameCount);
         }
 
         private static void Postfix() => Eye = false;
@@ -363,14 +368,20 @@ internal static class RenderPatches
     [HarmonyPatch]
     internal static class SunShadowAnchor
     {
-        // URP fits at most 4 cascades; one point each, since a whole texel of one is a part of a texel of another.
-        private static readonly ShadowTexelAnchor[] anchors =
-        [
-            new ShadowTexelAnchor(),
-            new ShadowTexelAnchor(),
-            new ShadowTexelAnchor(),
-            new ShadowTexelAnchor(),
-        ];
+        private const int Cascades = 4; // URP fits at most 4
+
+        // One point per eye and cascade, since a whole texel of one cascade is a part of a texel of another. With
+        // Render.SharedEyeCulling the eyes fit the same cascades and their points move alike; with each eye culling on
+        // its own their cascades differ, and one shared point would re-cut the other eye at every step.
+        private static readonly ShadowTexelAnchor[] anchors = NewAnchors();
+
+        private static ShadowTexelAnchor[] NewAnchors()
+        {
+            var a = new ShadowTexelAnchor[2 * Cascades];
+            for (int i = 0; i < a.Length; i++)
+                a[i] = new ShadowTexelAnchor();
+            return a;
+        }
 
         /// <summary>Counts every cascade's grid from <paramref name="point"/> (self-test vr.508).</summary>
         internal static void AnchorAt(Vector3 point)
@@ -394,12 +405,15 @@ internal static class RenderPatches
         {
             if (
                 !__result
-                || (uint)cascadeIndex >= (uint)anchors.Length
+                || (uint)cascadeIndex >= Cascades
                 || !VRSession.Active
                 || !RenderFixesFeature.SteadyShadows.Value
             )
                 return;
-            var anchor = anchors[cascadeIndex];
+            // Other cameras (binocular lens, backdrop probe) read the left eye's points.
+            var anchor = anchors[
+                (XRShadowCull.Eye ? XRShadowCull.EyeIndex : 0) * Cascades + cascadeIndex
+            ];
             var toAtlas = shadowSliceData.shadowTransform;
             var r0 = toAtlas.GetRow(0);
             var r1 = toAtlas.GetRow(1);
