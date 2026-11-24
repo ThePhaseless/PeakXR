@@ -65,8 +65,11 @@ internal sealed partial class SelfTestRunner
         public bool Face;
         public bool Other;
         public bool Trigger;
+        public bool MouthZone;
         public bool FaceZone;
         public bool BodyZone;
+        public bool FaceBox;
+        public bool BodyBox;
         public float MouthGap;
         public float FaceGap;
         public float EyeHand;
@@ -74,12 +77,17 @@ internal sealed partial class SelfTestRunner
 
         public readonly bool Any => Mouth || Face || Other || Trigger;
 
-        /// <summary>The item stood inside a use zone, whether or not a use was asked for.</summary>
-        public readonly bool InZone => MouthGap <= SweepMouthRadius || FaceZone || BodyZone;
+        /// <summary>A rest here would start the use: the item in its zone and the hand where the route needs it
+        /// (<see cref="HeadUseReach"/> at the mouth and face, <see cref="HeldGestures.HandAtBody"/> for the press).</summary>
+        public readonly bool InZone => MouthZone || FaceZone || BodyZone;
 
-        public readonly string Zones =>
+        /// <summary>The item's drawn box stood in a use zone, wherever the hand was (#229).</summary>
+        public readonly bool BoxZone => MouthGap <= SweepMouthRadius || FaceBox || BodyBox;
+
+        /// <summary>The zones a rest would start from, or with <paramref name="box"/> those the drawn box reached.</summary>
+        public readonly string Zones(bool box) =>
             F(
-                    $"{(MouthGap <= SweepMouthRadius ? $"mouth (gap {MouthGap:0.000} m of {SweepMouthRadius:0.00})" : "")}{(FaceZone ? $" face ({FaceGap:0.000} m from the spot)" : "")}{(BodyZone ? " body" : "")}"
+                    $"{((box ? MouthGap <= SweepMouthRadius : MouthZone) ? $"mouth (gap {MouthGap:0.000} m of {SweepMouthRadius:0.00})" : "")}{((box ? FaceBox : FaceZone) ? $" face ({FaceGap:0.000} m from the spot)" : "")}{((box ? BodyBox : BodyZone) ? " body" : "")}, hand {EyeHand:0.000} m from the eyes"
                 )
                 .Trim();
 
@@ -128,6 +136,10 @@ internal sealed partial class SelfTestRunner
     }
 
     static SweepGesture sweepGesture;
+
+    /// <summary>The sweep is reading holds: other steps that keep the use from the game (vr.12's food reach) write no
+    /// vr.504 traces.</summary>
+    static bool sweepSampling;
     static int sweepGestureKey = -1;
     static int sweepGestureLogged;
 
@@ -150,6 +162,8 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     internal static void SweepGestureSample(CharacterInput input)
     {
+        if (!sweepSampling)
+            return;
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
         var item = c != null ? c.data.currentItem : null;
@@ -172,12 +186,17 @@ internal sealed partial class SelfTestRunner
         bool face = HeldGestures.AtFace;
         bool other = GestureRequests.PrimaryHeld && !face;
         bool trigger = PhysicalInteraction.PrimaryDown;
+        float handEyes = HeldGestures.HandToEyes(left);
+        bool reach = HeadUseReach.HandReaches(ItemGestures.UseOf(item), handEyes, false);
         sweepGesture.Mouth |= mouth;
         sweepGesture.Face |= face;
         sweepGesture.Other |= other;
         sweepGesture.Trigger |= trigger;
-        sweepGesture.FaceZone |= HeldGestures.FaceContact;
-        sweepGesture.BodyZone |= HeldGestures.AtBody;
+        sweepGesture.MouthZone |= mouthGap <= SweepMouthRadius && reach;
+        sweepGesture.FaceZone |= HeldGestures.FaceContact && reach;
+        sweepGesture.BodyZone |= HeldGestures.AtBody && HeldGestures.HandAtBody;
+        sweepGesture.FaceBox |= HeldGestures.FaceContact;
+        sweepGesture.BodyBox |= HeldGestures.AtBody;
         sweepGesture.MouthGap = Mathf.Min(sweepGesture.MouthGap, mouthGap);
         sweepGesture.FaceGap = Mathf.Min(sweepGesture.FaceGap, HeldGestures.FaceDistance);
         sweepGesture.EyeHand = Mathf.Min(sweepGesture.EyeHand, eyeHand);
@@ -198,7 +217,7 @@ internal sealed partial class SelfTestRunner
         sweepGestureLogged = Time.frameCount;
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.504 trace f{Time.frameCount} {item.name} {(left ? "left" : "right")} {ItemGestures.Use}: eye to hand {eyeHand:0.000} m, to the drawn item {eyeItem:0.000}, to the physics item {eyeBody:0.000}; mouth gap {mouthGap:0.000} (at mouth {mouth}); face spot {HeldGestures.FaceDistance:0.000} of reach {HeldGestures.FaceReach:0.000} (contact {HeldGestures.FaceContact}, dwell {HeldGestures.FaceDwellFraction:0.00}, on {face}); body gap {HeldGestures.BodyGap:0.000} (contact {HeldGestures.AtBody}, other request {other}); trigger {trigger}; use pressed {input.usePrimaryIsPressed} (blocked), cast {item.castProgress:0.00}; rig x{RealScale.Of:0.000}"
+                $"[selftest] vr.504 trace f{Time.frameCount} {item.name} {(left ? "left" : "right")} {ItemGestures.Use}: eye to hand {eyeHand:0.000} m, to the drawn item {eyeItem:0.000}, to the physics item {eyeBody:0.000}; mouth gap {mouthGap:0.000} (at mouth {mouth}); face spot {HeldGestures.FaceDistance:0.000} of reach {HeldGestures.FaceReach:0.000} (contact {HeldGestures.FaceContact}, dwell {HeldGestures.FaceDwellFraction:0.00}, on {face}); body gap {HeldGestures.BodyGap:0.000} (contact {HeldGestures.AtBody}, other request {other}); hand {handEyes:0.000} m (reaches {reach}); trigger {trigger}; use pressed {input.usePrimaryIsPressed} (blocked), cast {item.castProgress:0.00}; rig x{RealScale.Of:0.000}"
             )
         );
     }
@@ -250,12 +269,14 @@ internal sealed partial class SelfTestRunner
         var skipped = new List<string>();
         var atRest = new List<string>();
         var inZone = new List<string>();
+        var outOfReach = new List<string>();
         string died = null;
         var home = c.Center;
         bool recentreHelps = true;
         var only = SweepOnly();
         // Nothing the resting hold asks for reaches the game; what asked is read and listed (atRest).
         SelfTestInputPatch.BlockUse = true;
+        sweepSampling = true;
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
@@ -283,7 +304,7 @@ internal sealed partial class SelfTestRunner
                 );
             }
             yield return Guard(
-                SweepItem(c, driver, prefab, info, rows, lost, skipped, atRest, inZone),
+                SweepItem(c, driver, prefab, info, rows, lost, skipped, atRest, inZone, outOfReach),
                 Now + SweepItemBudget,
                 e => lost.Add($"{itemName}: {(e == null ? "over its time" : e.Message)}")
             );
@@ -311,6 +332,7 @@ internal sealed partial class SelfTestRunner
             }
         }
         SelfTestInputPatch.BlockUse = false;
+        sweepSampling = false;
         FreeTurn(true);
         FreeTurn(false);
 
@@ -338,11 +360,15 @@ internal sealed partial class SelfTestRunner
             "[selftest] vr.504 use asked for at rest: "
                 + (atRest.Count > 0 ? string.Join("; ", atRest) : "none")
         );
-        // Not a failure: the resting hold has the item's drawn box in a use zone, so a hand that moves once and
-        // rests here again starts the use.
+        // Not a failure: a rest here would start the use, so a hand that moves once and rests here again starts it.
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 in a use zone at rest ({inZone.Count}): ")
                 + (inZone.Count > 0 ? string.Join("; ", inZone) : "none")
+        );
+        // Listed, not failed: the #229 holds, the drawn box in a zone from a hand the hand rule stops.
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 box in a use zone, hand out of reach ({outOfReach.Count}): ")
+                + (outOfReach.Count > 0 ? string.Join("; ", outOfReach) : "none")
         );
         string tally = F(
             $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line)"
@@ -400,7 +426,8 @@ internal sealed partial class SelfTestRunner
         List<string> lost,
         List<string> skipped,
         List<string> atRest,
-        List<string> inZone
+        List<string> inZone,
+        List<string> outOfReach
     )
     {
         var givenAt = c.Center;
@@ -499,7 +526,13 @@ internal sealed partial class SelfTestRunner
             if (sweepGesture.Any)
                 atRest.Add($"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Text}");
             if (sweepGesture.InZone)
-                inZone.Add($"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Zones}");
+                inZone.Add(
+                    $"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Zones(false)}"
+                );
+            else if (sweepGesture.BoxZone)
+                outOfReach.Add(
+                    $"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Zones(true)}"
+                );
             if (left)
             {
                 row.Left = hold;
