@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Core;
@@ -275,7 +276,9 @@ internal static class RenderPatches
         internal static readonly EyeCascadeMatch Match = new();
         private static readonly float[] values = new float[EyeCascadeMatch.Values];
 
-        private static MethodBase TargetMethod() =>
+        private static MethodBase TargetMethod() => Target();
+
+        internal static MethodBase Target() =>
             GameMember.Method(
                 typeof(ShadowUtils),
                 nameof(ShadowUtils.ExtractDirectionalLightMatrix),
@@ -293,15 +296,42 @@ internal static class RenderPatches
                 ]
             );
 
+        /// <summary>vr.508 reads these while <see cref="Recording"/>: per XR cull and cascade, the frame, the cascade,
+        /// its sphere's radius and where <see cref="ProbePoint"/> falls in the shadow atlas, in texels.</summary>
+        internal static readonly List<(
+            int Frame,
+            int Cascade,
+            float Radius,
+            float X,
+            float Y
+        )> Samples = new(4096);
+        internal static bool Recording;
+        internal static Vector3 ProbePoint;
+
         private static void Postfix(
             bool __result,
             int cascadeIndex,
+            int shadowmapWidth,
+            int shadowmapHeight,
             ref ShadowSliceData shadowSliceData
         )
         {
             if (!XRShadowCull.Eye || !__result)
                 return;
             var s = shadowSliceData.splitData.cullingSphere;
+            if (Recording && Samples.Count < Samples.Capacity)
+            {
+                var uv = shadowSliceData.shadowTransform.MultiplyPoint3x4(ProbePoint);
+                Samples.Add(
+                    (
+                        Time.frameCount,
+                        cascadeIndex,
+                        s.w,
+                        uv.x * shadowmapWidth,
+                        uv.y * shadowmapHeight
+                    )
+                );
+            }
             values[0] = s.x;
             values[1] = s.y;
             values[2] = s.z;
@@ -310,6 +340,71 @@ internal static class RenderPatches
             for (int i = 0; i < 16; i++)
                 values[4 + i] = m[i];
             Match.Cascade(cascadeIndex, values);
+        }
+    }
+
+    /// <summary>
+    /// ShadowUtils.ExtractDirectionalLightMatrix (URP ShadowUtils.cs:35; its slice is what MainLightShadowCasterPass
+    /// renders with, :273, and shades with, :290). The engine lines each cascade up with whole shadow-map texels counted
+    /// from the world's origin. That holds a shadow still under a moving head, but the sun turns all day (a game day
+    /// lasts 10 minutes, DayNightManager.cs:53), and hundreds of metres from the origin that turn slides the texel grid
+    /// over the ground: about half a metre a second where the game starts, 373 m out (self-test vr.508). Lit
+    /// ground then shows a crawling pattern, which flat play smooths with TAA and VR, without it, shows. The postfix
+    /// moves the cascade by under one texel so the grid is counted from a point near the head; there the same turn
+    /// moves it by a centimetre a second at most and the pattern is gone. The point is kept until the head is
+    /// <see cref="ReanchorMetres"/> away, and both eyes read the same one.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class SunShadowAnchor
+    {
+        // shortcut: a new point re-cuts the shadows once, so once a metre walked; a point that follows the head in
+        // whole texels per cascade would never, upgrade if that step shows in the headset.
+        private const float ReanchorMetres = 1f;
+        private static Vector3 anchor;
+        private static bool anchored;
+
+        /// <summary>Self-test vr.508 puts the point at the far end of its range.</summary>
+        internal static void AnchorAt(Vector3 point)
+        {
+            anchor = point;
+            anchored = true;
+        }
+
+        private static MethodBase TargetMethod() => EyeShadowCascades.Target();
+
+        [HarmonyPriority(Priority.First)] // before the self-test's recorder
+        private static void Postfix(
+            bool __result,
+            int shadowmapWidth,
+            int shadowmapHeight,
+            ref ShadowSliceData shadowSliceData
+        )
+        {
+            if (!__result || !VRSession.Active || !RenderFixesFeature.SteadyShadows.Value)
+                return;
+            var rig = VRRig.Instance;
+            if (rig == null || rig.Head == null)
+                return;
+            var head = rig.Head.position;
+            if (!anchored || (head - anchor).sqrMagnitude > ReanchorMetres * ReanchorMetres)
+            {
+                anchor = head;
+                anchored = true;
+            }
+            var toAtlas = shadowSliceData.shadowTransform;
+            var uv = toAtlas.MultiplyPoint3x4(anchor);
+            float x = uv.x * shadowmapWidth;
+            float y = uv.y * shadowmapHeight;
+            float dx = Mathf.Round(x) - x;
+            float dy = Mathf.Round(y) - y;
+            toAtlas.m03 += dx / shadowmapWidth;
+            toAtlas.m13 += dy / shadowmapHeight;
+            shadowSliceData.shadowTransform = toAtlas;
+            // The same shift in the slice's clip space, which spans 2 over its resolution.
+            var proj = shadowSliceData.projectionMatrix;
+            proj.m03 += 2f * dx / shadowSliceData.resolution;
+            proj.m13 += 2f * dy / shadowSliceData.resolution;
+            shadowSliceData.projectionMatrix = proj;
         }
     }
 

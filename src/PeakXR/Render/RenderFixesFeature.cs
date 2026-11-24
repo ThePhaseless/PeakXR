@@ -48,6 +48,7 @@ public sealed class RenderFixesFeature : Feature
     internal static ConfigEntry<bool> AmbientOcclusion;
     internal static ConfigEntry<bool> EdgeDetection;
     internal static ConfigEntry<float> ShadowDistance;
+    internal static ConfigEntry<bool> SteadyShadows;
     internal static ConfigEntry<bool> ComfortSettings;
     internal static ConfigEntry<bool> LensFlare;
     internal static ConfigEntry<bool> SharedEyeCulling;
@@ -251,6 +252,15 @@ public sealed class RenderFixesFeature : Feature
                     + "only to compare."
             )
         );
+        SteadyShadows = Plugin.Settings.Bind(
+            section,
+            "SteadyShadows",
+            true,
+            new ConfigDescription(
+                "Line the sun's shadow map up with a point near your head instead of the world's origin, so the "
+                    + "turning sun does not drag a crawling pattern over lit ground. Turn off only to compare."
+            )
+        );
         EyeLockedOverlays = Plugin.Settings.Bind(
             section,
             "EyeLockedOverlays",
@@ -316,6 +326,7 @@ public sealed class RenderFixesFeature : Feature
         Patch(typeof(RenderPatches.PostHandlerLateUpdate));
         Patch(typeof(RenderPatches.DisableIfPhotosensitiveStart));
         Patch(typeof(RenderPatches.DitherSameInBothEyes));
+        Patch(typeof(RenderPatches.SunShadowAnchor));
         // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
         if (
             System.Array.IndexOf(

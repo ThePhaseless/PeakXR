@@ -182,6 +182,53 @@ public static class StereoCull
         return true;
     }
 
+    /// <summary>
+    /// <paramref name="fresh"/> at its own place, in the shape of <paramref name="kept"/> while that still holds it
+    /// with little to spare, else in a new shape a little wider than itself. The eyes sit still against each other, but
+    /// their world positions are floats: hundreds of metres from the origin their distance reads some micrometres
+    /// different at every head angle, and the union's tangents and planes with it. The engine fits the sun's shadow
+    /// cascades to that shape and lines them up with whole shadow-map texels by its size, so a shape that changes
+    /// every frame cuts every shadow edge along new texels every frame. Pass the result back in as
+    /// <paramref name="kept"/>; <c>default</c> starts.
+    /// </summary>
+    public static CullView Hold(in CullView kept, in CullView fresh)
+    {
+        const float Tangent = 4e-3f;
+        float near = fresh.Near * 0.02f;
+        float far = fresh.Far * 1e-3f;
+        var shape =
+            Within(fresh.Left - kept.Left, Tangent)
+            && Within(kept.Right - fresh.Right, Tangent)
+            && Within(fresh.Bottom - kept.Bottom, Tangent)
+            && Within(kept.Top - fresh.Top, Tangent)
+            && Within(fresh.Near - kept.Near, near)
+            && Within(kept.Far - fresh.Far, far)
+                ? kept
+                : new CullView(
+                    fresh.Position,
+                    fresh.Rotation,
+                    fresh.Left - Tangent,
+                    fresh.Right + Tangent,
+                    fresh.Bottom - Tangent,
+                    fresh.Top + Tangent,
+                    fresh.Near - near,
+                    fresh.Far + far
+                );
+        return new CullView(
+            fresh.Position,
+            fresh.Rotation,
+            shape.Left,
+            shape.Right,
+            shape.Bottom,
+            shape.Top,
+            shape.Near,
+            shape.Far
+        );
+    }
+
+    /// <summary>Whether a side has between nothing and twice its slack to spare.</summary>
+    static bool Within(float spare, float slack) => spare >= 0f && spare <= 2f * slack;
+
     /// <summary>The eye's near and far corners in the head frame (<paramref name="inv"/> about <paramref name="mid"/>).</summary>
     static void Corners(
         in EyeView e,
