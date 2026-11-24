@@ -32,6 +32,10 @@ internal sealed class ScreenBacking
 
     public int HiddenCount => hidden.Count;
 
+    /// <summary>The fills hidden by the last scan, in hierarchy (draw) order: the splash composites its void from
+    /// them. Index it; enumerating the interface allocates.</summary>
+    public IReadOnlyList<Graphic> Hidden => hidden;
+
     /// <summary>
     /// Hides the backing fills of <paramref name="canvas"/> and adds their colours to <paramref name="fills"/>.
     /// A fill another system already hid (renderer alpha 0) is left to it. Logs every graphic once per screen

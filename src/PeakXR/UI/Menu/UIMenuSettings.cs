@@ -48,7 +48,7 @@ internal sealed class UIMenuSettings
                 "UI.Loading",
                 "LoadingSpace",
                 true,
-                "Show a dark room with a floor grid and the loading panel while levels load. Off: stay black."
+                "Show loading screens as a 3D space around you: the boot logos and their particles in depth, the flight to the island as a planetarium, a dark or white void for the others, and a black screen while leaving. Off: stay black."
             ),
         };
 }

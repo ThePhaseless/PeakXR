@@ -31,6 +31,15 @@ internal sealed class UIMenuRuntime : MonoBehaviour
     private readonly HoldToConfirm skipHold = new();
     private readonly LoadDestination destination = new();
     private readonly DashboardPause dashboardPause = new();
+    private bool cutPending;
+
+    /// <summary>Self-test diagnostics for the last synchronous scene load (<see cref="OnSceneCut"/>): its frame,
+    /// whether the leaving void covered it, and the fade alpha it left.</summary>
+    internal static int CutFrame { get; private set; } = -1;
+
+    internal static bool CutVoid { get; private set; }
+
+    internal static float CutFade { get; private set; }
 
     public static UIMenuRuntime Create(
         TitleStage stage,
@@ -80,6 +89,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
         VRFade.Clear(loadOwner);
         VRFade.Clear(cutOwner);
         splash = false;
+        cutPending = false;
         space.Hide();
         space.Release();
         space.ClearDestination();
@@ -88,6 +98,11 @@ internal sealed class UIMenuRuntime : MonoBehaviour
 
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
+        var cut = cutPending;
+        cutPending = false;
+        // FadeInAfterCut below snaps to black in this same call, so dropping the void is never seen.
+        if (space.Leaving)
+            space.Hide();
         stage.OnSceneLoaded();
         if (splash)
         {
@@ -97,8 +112,54 @@ internal sealed class UIMenuRuntime : MonoBehaviour
         }
         EnterSplash();
         // Kick/disconnect paths load scenes directly, without a loading screen: go black, then fade in.
-        if (VRSession.Active && !LoadingScreenHandler.loading && loadRoutine == null && !splash)
+        // A cut always releases here, even with a load stuck as running (KillCurrentLoadingScreen mid-load).
+        if (
+            VRSession.Active
+            && (cut || (!LoadingScreenHandler.loading && loadRoutine == null && !splash))
+        )
             StartCoroutine(FadeInAfterCut());
+    }
+
+    /// <summary>A synchronous scene load is about to freeze the game (<see cref="SceneCutPatch"/>): cover the
+    /// headset in this frame, the last one rendered before the freeze, with the leaving void or black.</summary>
+    public void OnSceneCut()
+    {
+        if (!VRSession.Active || splash)
+            return;
+        CutFrame = Time.frameCount;
+        CutVoid = false;
+        if (LoadingScreenHandler.loading && space.Shown && !space.Leaving)
+        {
+            // The loading space already covers a cut in the middle of a load; a fade-in would blink it black.
+            CutFade = FadeView.Alpha;
+            Plugin.Log.LogInfo("[ui.menu] scene cut during a load: the loading space covers it");
+            return;
+        }
+        cutPending = true;
+        if (loadRoutine != null)
+        {
+            StopCoroutine(loadRoutine);
+            loadRoutine = null;
+        }
+        VRFade.Clear(loadOwner);
+        if (cfg.LoadingSpace.Value)
+        {
+            space.ShowLeaving();
+            CutVoid = space.Leaving;
+        }
+        if (!CutVoid)
+        {
+            // Setting off (or no void): black in the cut frame. ComfortEvents does not fade the modal OKs or
+            // PeakXR's own offline returns.
+            FadeView.Snap(1f);
+            VRFade.Set(cutOwner, 1f);
+        }
+        CutFade = FadeView.Alpha;
+        Plugin.Log.LogInfo(
+            CutVoid
+                ? "[ui.menu] scene cut: leaving void up"
+                : "[ui.menu] scene cut: black until the next scene"
+        );
     }
 
     /// <summary>The boot splash (Pretitle scene, LandCrab logos) plays in the loading room: its camera draws

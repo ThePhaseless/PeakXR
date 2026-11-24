@@ -154,6 +154,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 $"[selftest] only {string.Join(", ", parsed.Patterns)}, setup still runs"
             );
         }
+        // The boot splash is over before the script's first step: vr.05c watches it from here.
+        if (VRRun && !Filtered("vr.05c-splash"))
+            StartSplashWatch();
         StartCoroutine(
             Guard(
                 Script(),
@@ -176,6 +179,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (VRRun)
             yield return Run("vr.00-session", 60f, Session());
         yield return VRStep("vr.01-rig", 20f, RigCheck());
+        yield return VRStep("vr.05c-splash", 2f, SplashCheck());
         // Past their own wait for the title's buttons (TitleButtonsSeconds), twice when they answer the popup first.
         yield return VRStep("vr.02-title-stage", 60f, TitleStageCheck());
         yield return VRStep("vr.02c-title-drawn", 65f, TitleDrawnCheck());
@@ -231,6 +235,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         StartLoadWatch();
         yield return Run("04-beach", 300f, Level());
         yield return VRStep("vr.05-loading-space", 5f, LoadingCheck());
+        if (Ready)
+            yield return VRStep("vr.05b-loading-looks", 120f, LoadingLooksCheck());
         if (Ready && Singleton<MapHandler>.Instance != null)
         {
             if (VRSession.Active && VRRig.Instance != null && VRRig.Instance.Head != null)
@@ -320,6 +326,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             // End-of-run slot (WP5): steps that advance the segment or end the run, ending at the airport.
             yield return EndOfRunSteps();
         }
+        // A real leave to the title, last: only the save check and the summary follow, and neither needs the level.
+        if (!hold)
+            yield return VRStep("vr.541-leave-void", 40f, LeaveVoidCheck());
         yield return Run("99-save-untouched", 5f, SaveUntouched());
         Finish();
     }
