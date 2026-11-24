@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Framework;
+using UnityEngine.SceneManagement;
 
 namespace PeakXR.UI.Menu;
 
@@ -80,5 +81,40 @@ internal static class LoadRejectedPatch
     {
         if (Runtime != null && LoadingScreenHandler.loading)
             Runtime.OnLoadRejected();
+    }
+}
+
+/// <summary>Covers the headset before every synchronous scene load: the leaving void, or black with
+/// <c>UI.Loading.LoadingSpace</c> off. UnityEngine.CoreModule <c>SceneManager.LoadScene(string, LoadSceneParameters)</c>
+/// loads with <c>mustCompleteNextFrame: true</c>, so the calling frame still renders and what is set up here is
+/// the frame the compositor holds while the load blocks. <c>LoadScene(string)</c> calls this overload. Callers:
+/// NetworkConnector.cs:222 (OnLeftRoom, the pause menu's Quit), :262 and :288 (the disconnect and join-failed modal
+/// OKs), KickedState.cs:27, and PeakXR's offline returns. PUN <c>LoadLevel</c> and Pretitle.cs:24 use
+/// <c>LoadSceneAsync</c>, untouched.</summary>
+[HarmonyPatch]
+internal static class SceneCutPatch
+{
+    internal static UIMenuRuntime Runtime;
+
+    private static MethodBase TargetMethod() =>
+        GameMember.Method(
+            typeof(SceneManager),
+            nameof(SceneManager.LoadScene),
+            new[] { typeof(string), typeof(LoadSceneParameters) }
+        );
+
+    private static void Prefix(LoadSceneParameters parameters)
+    {
+        try
+        {
+#pragma warning disable Harmony003 // a property read, not an assignment
+            if (Runtime != null && parameters.loadSceneMode == LoadSceneMode.Single)
+#pragma warning restore Harmony003
+                Runtime.OnSceneCut();
+        }
+        catch (Exception e)
+        {
+            PatchGuard.Fail<UIMenuFeature>(e);
+        }
     }
 }
