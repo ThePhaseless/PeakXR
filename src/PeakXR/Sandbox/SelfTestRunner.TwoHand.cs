@@ -10,7 +10,10 @@ namespace PeakXR.Sandbox;
 /// <summary>vr.14b: the two-hand pose (<see cref="Core.TwoHandPose"/>) on the real item, in each hand.</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Items vr.14b tries, in order: BingBong first (a front the game holds in both hands).</summary>
+    /// <summary>Items vr.14b tries, in order: BingBong first (a front the game holds in both hands). An item with a
+    /// second-grip line (ItemHoldInfo.SecondLine: torch, parasol, checkpoint flag) needs <c>Measure</c> to read the
+    /// grip the free hand joined at (AvatarPoseDriver's <c>twoGrip2</c>), not <c>info.SecondGrip</c>, before it joins
+    /// this list.</summary>
     static readonly string[] BetweenItems = { "BingBong", "RopeSpool" };
 
     /// <summary>How far (m) the middle of the item's grips may be from the middle of the hands.</summary>

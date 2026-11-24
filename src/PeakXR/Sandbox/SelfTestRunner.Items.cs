@@ -184,16 +184,21 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.244 screenshots one hold per hand of these, the hand raised in front of the face.</summary>
     static readonly string[] LeftHoldShots = { "Shell Big", "Glizzy", "BingBong" };
 
-    /// <summary>How much farther than the right hold's a left hold may put a palm from the item, metres. A relative
-    /// bound: no fixed palm distance works, as the game's preview-hand centre sits 0.16-0.26 m off the colliders of the
-    /// Flag, BingBong, Sports Drink, Warpsketball and Bandages in its own right hold (runs 20 and 21). The absolute
-    /// anchor is <see cref="GameGripTolerance"/>: the right hold must be the game's own.</summary>
+    /// <summary>How much farther than the right hold's a left hold may put a fist from the item, metres (the fist: the
+    /// controller origin with the hand bone on the hold's grip, ItemHoldInfo.HoldGap). A relative bound: the game's own
+    /// grips stand off some items' colliders in its right hold, so no fixed distance works. The absolute anchor is
+    /// <see cref="GameGripTolerance"/>: the right hold must be the game's own.</summary>
     const float LeftHoldSlack = 0.02f;
 
     /// <summary>Most the welded right hand may sit off the item's own <c>Hand_R</c> (where vanilla puts the hand,
-    /// CharacterItems.cs:861), metres: a break that moved both hands' holds alike passes the left-against-right
-    /// checks, never this one.</summary>
+    /// CharacterItems.cs:861) plus its close-in shift (ItemHoldInfo.RightShift), metres: a break that moved both hands'
+    /// holds alike passes the left-against-right checks, never this one. The shift is checked on its own, against the
+    /// item's colliders: only a <see cref="GripFit"/> item has one, and it brings the fist nearer the item by no more
+    /// than the game fist's gap less <see cref="GripFit.CloseInGap"/>.</summary>
     const float GameGripTolerance = 0.04f;
+
+    /// <summary>vr.244: measuring slack on the close-in shift's bound, metres.</summary>
+    const float CloseInSlack = 0.005f;
 
     /// <summary>vr.244: the drawn hand this near its grip (m) is on it.</summary>
     const float LeftHoldOnGrip = 0.04f;
@@ -234,10 +239,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.244: each item in the left hand, then the right (ItemHoldInfo.HoldLocal, Core LeftHold). The holding palm and
-    /// the second hand's palm (the game's preview-hand centres under its grips) are as near the item's colliders on the
-    /// left as on the right, within <see cref="LeftHoldSlack"/>; the welded hand sits on the hold's grip; and the
-    /// item's middle and far end lie on the same side of the hand toward the face, inward and up, in both.
+    /// vr.244: each item in the left hand, then the right (ItemHoldInfo.HoldLocal, Core LeftHold). The holding fist and
+    /// the second hand's fist (each the controller origin with its hand bone on the hold's grip) are as near the item's
+    /// colliders on the left as on the right, within <see cref="LeftHoldSlack"/>; the welded hand sits on the hold's
+    /// grip; and the item's middle and far end lie on the same side of the hand toward the face, inward and up, in
+    /// both.
     /// </summary>
     IEnumerator LeftHoldStep()
     {
@@ -323,6 +329,22 @@ internal sealed partial class SelfTestRunner
                 // The hand as the player sees it, which reaches past an arm too short for the hold's controller onto
                 // the item the weld carries out there (HeldShift, #66).
                 var drawnBone = DrawnHandBone(c, left);
+                // The game fist's gap, from the item's own Hand_R and the right rig only (not ItemHoldInfo): the
+                // close-in shift is judged against it.
+                var rightRig = HandRig.Built(false);
+                float gameFistGap = float.NaN;
+                if (gameGrip != null && rightRig != null)
+                {
+                    rightRig.ControllerToBone(out var glp, out var glr);
+                    var gameRot = Quaternion.Inverse(item.transform.rotation) * gameGrip.rotation;
+                    gameFistGap = ItemSolidGap(
+                        item,
+                        item.transform.TransformPoint(
+                            gameGrip.localPosition + gameRot * (Quaternion.Inverse(glr) * -glp)
+                        ),
+                        out _
+                    );
+                }
                 side[h] = new Hold
                 {
                     Palm = info.HoldGap(left, true),
@@ -333,6 +355,8 @@ internal sealed partial class SelfTestRunner
                         welded && gameGrip != null
                             ? Vector3.Distance(drawnBone, gameGrip.position)
                             : float.NaN,
+                    Shift = left ? 0f : info.RightShift.magnitude,
+                    GameFistGap = gameFistGap,
                     MidIn = Vector3.Dot(mid - hand.position, head.right) * inward,
                     EndIn = Vector3.Dot(end - hand.position, head.right) * inward,
                     EndUp = Vector3.Dot(end - hand.position, head.up),
@@ -349,7 +373,7 @@ internal sealed partial class SelfTestRunner
                 // Every hold's numbers, passing or not.
                 Plugin.Log.LogInfo(
                     F(
-                        $"[selftest] vr.244 {itemName} {(left ? "left" : "right")}: plane {held.Plane}{(held.EvenEnds ? " (even ends)" : "")}, palm {held.Palm:0.000} m, second {held.Second:0.000} m, hand on grip {held.HandOff:0.000} m ({landed:0.00} s past the settle), middle in {held.MidIn:0.00}, far end in {held.EndIn:0.00} up {held.EndUp:0.00}, +Z to the eyes {held.Facing:0.00}{(held.Front ? " (has a front)" : "")}"
+                        $"[selftest] vr.244 {itemName} {(left ? "left" : "right")}: plane {held.Plane}{(held.EvenEnds ? " (even ends)" : "")}, fist gap {held.Palm:0.000} m, second {held.Second:0.000} m, hand on grip {held.HandOff:0.000} m ({landed:0.00} s past the settle), middle in {held.MidIn:0.00}, far end in {held.EndIn:0.00} up {held.EndUp:0.00}, +Z to the eyes {held.Facing:0.00}{(held.Front ? " (has a front)" : "")}"
                     )
                 );
                 if (Array.IndexOf(LeftHoldShots, itemName) >= 0)
@@ -378,30 +402,38 @@ internal sealed partial class SelfTestRunner
             var l = side[0];
             var r = side[1];
             string note = F(
-                $"{itemName} ({l.Plane}{(l.EvenEnds ? ", even ends" : "")}): palm L {l.Palm:0.000} R {r.Palm:0.000}, second L {l.Second:0.000} R {r.Second:0.000}, hand on grip L {l.HandOff:0.000} R {r.HandOff:0.000} (R on the game's Hand_R {r.GameGripOff:0.000}), middle in L {l.MidIn:0.00} R {r.MidIn:0.00}, end in L {l.EndIn:0.00} R {r.EndIn:0.00} up L {l.EndUp:0.00} R {r.EndUp:0.00}, +Z to the eyes L {l.Facing:0.00} R {r.Facing:0.00}{(l.Front ? " (has a front)" : "")}"
+                $"{itemName} ({l.Plane}{(l.EvenEnds ? ", even ends" : "")}): fist gap L {l.Palm:0.000} R {r.Palm:0.000}, second L {l.Second:0.000} R {r.Second:0.000}, hand on grip L {l.HandOff:0.000} R {r.HandOff:0.000} (R on the game's Hand_R {r.GameGripOff:0.000}, close-in shift {r.Shift:0.000} from a game fist gap of {r.GameFistGap:0.000}), middle in L {l.MidIn:0.00} R {r.MidIn:0.00}, end in L {l.EndIn:0.00} R {r.EndIn:0.00} up L {l.EndUp:0.00} R {r.EndUp:0.00}, +Z to the eyes L {l.Facing:0.00} R {r.Facing:0.00}{(l.Front ? " (has a front)" : "")}"
             );
             notes.Add(note);
             string verdict =
                 float.IsNaN(l.Palm) || float.IsNaN(r.Palm)
-                    ? "no collider to measure the palm against"
+                    ? "no collider to measure the fist against"
                 : float.IsNaN(l.HandOff) || float.IsNaN(r.HandOff)
                     ? "the hand on the grip was not measured (the weld let the item go)"
                 : l.Palm > r.Palm + LeftHoldSlack
                     ? F(
-                        $"the left palm is off the item: {l.Palm:0.000} m against the game's right hold's {r.Palm:0.000} m"
+                        $"the left fist is off the item: {l.Palm:0.000} m against the game's right hold's {r.Palm:0.000} m"
                     )
-                // Collider.ClosestPoint reads 0 inside: a palm sunk into the item (the CactusBall's plain mirror).
-                : l.Palm < r.Palm - LeftHold.DeepTolerance ? "the left palm sinks into the item"
+                // Collider.ClosestPoint reads 0 inside: a fist sunk into the item (the CactusBall's plain mirror).
+                : l.Palm < r.Palm - LeftHold.DeepTolerance ? "the left fist sinks into the item"
                 : !float.IsNaN(l.Second) && l.Second > r.Second + LeftHoldSlack
                     ? "the left hold's second grip is off the item"
                 : l.HandOff > LeftHoldOnGrip || r.HandOff > LeftHoldOnGrip
                     ? "the welded hand is off its grip"
                 // NaN too: an item without Hand_R, or one the weld let go, is not the game's own hold. A front item
                 // turns about the fist, so its hand leaves Hand_R by design; the log line still shows how far.
-                : !r.TurnsToEyes && !(r.GameGripOff <= GameGripTolerance)
+                : !r.TurnsToEyes && !(r.GameGripOff <= GameGripTolerance + r.Shift)
                     ? F(
-                        $"the right hold is not the game's own: the welded right hand is {r.GameGripOff:0.000} m off the item's Hand_R"
+                        $"the right hold is not the game's own: the welded right hand is {r.GameGripOff:0.000} m off the item's Hand_R, its close-in shift {r.Shift:0.000} m"
                     )
+                // The close-in shift, judged without ItemHoldInfo: only on a table item, toward the item, and no
+                // closer than GripFit.CloseInGap.
+                : r.Shift > 0f && !GripFit.CloseIn(itemName)
+                    ? "the right grip moved on an item outside the close-in table"
+                : r.Shift > 0f && !(r.Shift <= r.GameFistGap - GripFit.CloseInGap + CloseInSlack)
+                    ? "the close-in shift runs past the game fist's gap"
+                : r.Shift > 0f && !(r.Palm < r.GameFistGap)
+                    ? "the close-in shift moved the fist away from the item"
                 : Flipped(l.MidIn, r.MidIn)
                 || (!l.EvenEnds && (Flipped(l.EndIn, r.EndIn) || Flipped(l.EndUp, r.EndUp)))
                     ? "the item turns the other way in the left hand"
@@ -637,12 +669,21 @@ internal sealed partial class SelfTestRunner
 
     struct Hold
     {
+        /// <summary>The holding hand's fist gap to the item (ItemHoldInfo.HoldGap); named Palm for log
+        /// compatibility.</summary>
         public float Palm;
         public float Second;
         public float HandOff;
 
         /// <summary>Right hand only: the welded hand body to the item's own <c>Hand_R</c>, metres.</summary>
         public float GameGripOff;
+
+        /// <summary>Right hand only: the length of the close-in shift (ItemHoldInfo.RightShift), metres.</summary>
+        public float Shift;
+
+        /// <summary>Right hand only: the game fist's gap to the item's colliders (the controller origin with the right
+        /// hand bone on the item's own <c>Hand_R</c>), metres.</summary>
+        public float GameFistGap;
 
         /// <summary>The item turns its front to the eyes about the fist (ItemHoldInfo.HasFront), its hand off
         /// <c>Hand_R</c> by design.</summary>
