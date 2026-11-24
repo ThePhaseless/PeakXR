@@ -43,7 +43,7 @@ internal static class GoToSegmentPatch
     }
 }
 
-/// <summary>The segment swap's wait for the fog (MapHandler.cs:594, the only caller): its enumerator is wrapped so
+/// <summary>The segment swap's wait for the fog (MapHandler.cs:705, the only caller): its enumerator is wrapped so
 /// run flow learns the moment it ends, 1 s before the swap, however long the fog takes.
 /// A/OrbFogHandler.cs:145 <c>public IEnumerator WaitForFogCatchUp()</c>.</summary>
 [HarmonyPatch]
@@ -64,8 +64,8 @@ internal static class FogCatchUpPatch
 }
 
 /// <summary>The segment swap itself: the coroutine shows the new segment here right after hiding the old one
-/// (MapHandler.cs:596-598); its only other caller is the same coroutine's re-activation (:631), by then disarmed.
-/// A/MapHandler.cs:573 <c>private void ActivateCurrentSegment()</c>.</summary>
+/// (MapHandler.cs:712-714); its only other caller is the same coroutine's re-activation (:747), by then disarmed.
+/// A/MapHandler.cs:675 <c>private void ActivateCurrentSegment()</c>.</summary>
 [HarmonyPatch]
 internal static class SegmentSwapPatch
 {

@@ -12,8 +12,9 @@ namespace PeakXR.UI.World;
 [DefaultExecutionOrder(31000)]
 internal sealed class UIWorldRuntime : MonoBehaviour
 {
-    // Safety net only: the CanvasScaler/MenuWindow hooks and the scene-load scan catch new canvases.
-    private const float RescanSeconds = 10f;
+    // Safety net only: CanvasScaler.OnEnable (WorldPatches.cs:16) and the scene-load scans (Awake, OnSceneLoaded)
+    // catch new canvases, so a full scan once a minute is enough.
+    private const float RescanSeconds = 60f;
 
     public static bool Ready { get; private set; }
 
@@ -149,7 +150,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
             return;
         split.PoseReticle(rig.Head, hud, UIWorldFeature.Settings);
         // The top meter faces the eye on the head's final pose for the frame (no follow step: dt 0).
-        split.PoseTop(rig.Head, UIWorldFeature.Settings, 0f);
+        split.PoseTop(rig.Head, UIWorldFeature.Settings, 0f, refit: false);
         StatusOverlays.Repose(rig);
     }
 

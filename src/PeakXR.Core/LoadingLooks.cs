@@ -1,0 +1,182 @@
+using System;
+using System.Numerics;
+
+namespace PeakXR.Core;
+
+/// <summary>How the VR loading space presents one loading screen, so each kind keeps its own look.</summary>
+public enum LoadingLook
+{
+    /// <summary>The plain LOADING screens: a dark void with a floor.</summary>
+    Simple,
+
+    /// <summary>The airport flight screen: a planetarium (grid and stars on a dome, globe in depth).</summary>
+    Plane,
+
+    /// <summary>The white warp screens: a capped light void.</summary>
+    White,
+
+    /// <summary>The boot splash: its logos and particles around the player.</summary>
+    Splash,
+
+    /// <summary>The frame before a synchronous scene load: a void and a "Leaving..." label.</summary>
+    Leaving,
+}
+
+/// <summary>
+/// Pure maths behind the VR loading looks, kept free of Unity so the classification and the
+/// brightness caps (a comfort rule) are unit tested.
+/// </summary>
+public static class LoadingLooks
+{
+    /// <summary>Brightest channel of a light void (white warp, splash cream): never full white in the headset.</summary>
+    public const float VoidCap = 0.8f;
+
+    /// <summary>Brightest channel of the splash particles' start colour, so the white flash stays soft.</summary>
+    public const float ParticleCap = 0.6f;
+
+    /// <summary>Above this void luma the splash's black logos read without ink.</summary>
+    public const float InkReleaseLuma = 0.3f;
+
+    /// <summary>Tilt of the flight screen's orbit about its horizontal axis, in degrees: the top comes toward the
+    /// viewer, because the game flies the plane over the top of the globe only.</summary>
+    public const float OrbitTilt = -35f;
+
+    /// <summary>The plane's width as a share of the globe's: the game draws it at about 7%, a speck once the screen
+    /// is fitted to a comfortable view.</summary>
+    public const float PlaneShare = 0.25f;
+
+    /// <summary>Least contrast text needs to read (WCAG AA for body text).</summary>
+    public const float MinTextContrast = 4.5f;
+
+    /// <summary>The white void's ink as a share of the void: about 9:1 contrast on the plain void.</summary>
+    private const float WhiteInkShare = 0.25f;
+
+    private const string CloneSuffix = "(Clone)";
+    private const float WhiteTint = 0.2f;
+    private const float OrbitFadeDepth = 0.35f;
+    private const float DegToRad = MathF.PI / 180f;
+
+    /// <summary>The look for a loading canvas root name. The splash look needs the splash camera, so a name never picks it.</summary>
+    public static LoadingLook ForScreen(string rootName)
+    {
+        if (string.IsNullOrEmpty(rootName))
+            return LoadingLook.Simple;
+        var name = rootName.EndsWith(CloneSuffix, StringComparison.Ordinal)
+            ? rootName[..^CloneSuffix.Length]
+            : rootName;
+        if (string.Equals(name, "LoadingScreen", StringComparison.Ordinal))
+            return LoadingLook.Plane;
+        return name.StartsWith("LoadingScreenSimpleWhite", StringComparison.Ordinal)
+            ? LoadingLook.White
+            : LoadingLook.Simple;
+    }
+
+    /// <summary>Only the simple screens stand on a floor; the others float in their void or sky.</summary>
+    public static bool HasFloor(LoadingLook look) => look == LoadingLook.Simple;
+
+    /// <summary>Rec. 709 luma of a gamma-space colour.</summary>
+    public static float Luma(Rgba c) => 0.2126f * c.R + 0.7152f * c.G + 0.0722f * c.B;
+
+    /// <summary>Scales RGB down so no channel exceeds <paramref name="cap"/>, keeping hue and alpha.</summary>
+    public static Rgba CapBrightness(Rgba c, float cap)
+    {
+        var max = c.Max;
+        return max > cap ? c.Scaled(cap / max) : c;
+    }
+
+    /// <summary>One fill drawn over <paramref name="under"/> at <paramref name="alpha"/>; the result is opaque.</summary>
+    public static Rgba Over(Rgba under, Rgba fill, float alpha)
+    {
+        var t = Math.Clamp(alpha, 0f, 1f);
+        var c = Rgba.Lerp(under, fill, t);
+        return new Rgba(c.R, c.G, c.B, 1f);
+    }
+
+    /// <summary>The white warp's void: white tinted toward a colourful destination, then capped.</summary>
+    public static Rgba WhiteVoid(Rgba? destination)
+    {
+        var white = new Rgba(1f, 1f, 1f);
+        var c = white;
+        if (
+            destination is { } d
+            && d.A >= LoadingPalette.MinKeyAlpha
+            && d.Chroma >= LoadingPalette.MinKeyChroma
+        )
+        {
+            var hue = d.Scaled(1f / d.Max);
+            c = Rgba.Lerp(white, new Rgba(hue.R, hue.G, hue.B), WhiteTint);
+        }
+        c = CapBrightness(c, VoidCap);
+        return new Rgba(c.R, c.G, c.B, 1f);
+    }
+
+    /// <summary>The ink for art on the white void: the void's own hue, dark enough to read (WCAG 4.5:1 or more).</summary>
+    public static Rgba WhiteInk(Rgba whiteVoid)
+    {
+        var c = whiteVoid.Scaled(WhiteInkShare);
+        return new Rgba(c.R, c.G, c.B, 1f);
+    }
+
+    /// <summary>WCAG contrast ratio of two gamma-space colours, 1 to 21.</summary>
+    public static float Contrast(Rgba a, Rgba b)
+    {
+        var la = Luminance(a);
+        var lb = Luminance(b);
+        return (MathF.Max(la, lb) + 0.05f) / (MathF.Min(la, lb) + 0.05f);
+    }
+
+    private static float Luminance(Rgba c) =>
+        0.2126f * Linear(c.R) + 0.7152f * Linear(c.G) + 0.0722f * Linear(c.B);
+
+    private static float Linear(float v) =>
+        v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
+
+    /// <summary>Scale that makes a plane <paramref name="planeWidth"/> wide <see cref="PlaneShare"/> of a globe
+    /// <paramref name="globeWidth"/> wide; never shrinks it, 1 for bad input.</summary>
+    public static float PlaneScale(float planeWidth, float globeWidth)
+    {
+        if (!(planeWidth > 0f) || !(globeWidth > 0f) || float.IsInfinity(globeWidth))
+            return 1f;
+        return MathF.Max(1f, PlaneShare * globeWidth / planeWidth);
+    }
+
+    /// <summary>Width that fills a camera's view at <paramref name="distance"/>; 0 for bad input.</summary>
+    public static float ScreenWidth(float distance, float verticalFovDeg, float aspect)
+    {
+        if (!(distance > 0f) || !(verticalFovDeg > 0f && verticalFovDeg < 180f) || !(aspect > 0f))
+            return 0f;
+        return 2f * distance * MathF.Tan(verticalFovDeg * 0.5f * DegToRad) * aspect;
+    }
+
+    /// <summary>Scale that makes art <paramref name="drawnUnits"/> wide span <paramref name="halfAngleDeg"/>
+    /// each side at <paramref name="distance"/>; 1 when the size is unknown.</summary>
+    public static float SkyScale(
+        float drawnUnits,
+        float metersPerUnit,
+        float distance,
+        float halfAngleDeg
+    )
+    {
+        if (!(drawnUnits > 0f) || !(metersPerUnit > 0f))
+            return 1f;
+        return 2f * distance * MathF.Tan(halfAngleDeg * DegToRad) / (drawnUnits * metersPerUnit);
+    }
+
+    /// <summary>The orbiting plane fades out over the back of its orbit so it never shows through the globe.</summary>
+    public static float OrbitAlpha(float depthOverRadius)
+    {
+        var t = Math.Clamp(depthOverRadius / OrbitFadeDepth, 0f, 1f);
+        return 1f - t * t * (3f - 2f * t);
+    }
+
+    /// <summary>Golden-angle spread of the white void's motes around the player (metres, y up).</summary>
+    public static Vector3 MotePoint(int i, int count)
+    {
+        var n = Math.Max(count, 1);
+        var f = i * 0.618034f;
+        var radius = 2.5f + 3.5f * (f - MathF.Floor(f));
+        var yaw = i * 137.508f * DegToRad;
+        var height = 0.4f + 2.2f * ((i + 0.5f) / n);
+        return new Vector3(radius * MathF.Sin(yaw), height, radius * MathF.Cos(yaw));
+    }
+}

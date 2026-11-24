@@ -29,6 +29,7 @@ public sealed class UIMenuFeature : Feature
         Patch(typeof(EnteringRoomWaitPatch));
         Patch(typeof(LoadingWaitPatch));
         Patch(typeof(ModalBellPatch));
+        Patch(typeof(SceneCutPatch));
         // The splash's own skip flag, set by its skip keys (A/Pretitle.cs:12, set at :61).
         var skipSplash = GameMember.Field<Pretitle, bool>("allowedToSwitch");
         var stage = new TitleStage(cfg);
@@ -41,6 +42,7 @@ public sealed class UIMenuFeature : Feature
         KillLoadingScreenPatch.Runtime = runtime;
         LoadSceneProcessPatch.Runtime = runtime;
         LoadRejectedPatch.Runtime = runtime;
+        SceneCutPatch.Runtime = runtime;
 
         // Title menu canvas (MainMenu root holds MainMenuPageHandler) and every LoadingScreen prefab's canvas.
         CanvasRules.AddCustomMenu("MainMenuPageHandler", stage);

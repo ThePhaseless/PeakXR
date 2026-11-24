@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
+using System.Text;
+using System.Threading;
 using BepInEx;
 using BepInEx.Logging;
 using PeakXR.Core;
@@ -12,7 +15,8 @@ namespace PeakXR.Diagnostics;
 /// last refusals, markers and grip decisions. Every write stores a reference or a few value fields in a preallocated
 /// <see cref="Ring{T}"/> (the logged string already exists), so normal play pays almost nothing. Attached from
 /// <c>Plugin.Awake</c>, before any feature logs. Under <c>Debug.Mode</c> it also writes <c>PeakXR-trace.log</c> the way
-/// the self-test does, one flushed line at a time, and keeps Debug-level lines. Uncaught exceptions from PeakXR code
+/// the self-test does, formatted, redacted and flushed on a background thread so logging calls never wait on the disk,
+/// and keeps Debug-level lines. Uncaught exceptions from PeakXR code
 /// are copied to the BepInEx log (<see cref="ExceptionDigest"/>), since on some setups only Player.log has them.
 /// </summary>
 internal static class DebugLog
@@ -47,7 +51,15 @@ internal static class DebugLog
     };
 
     private static bool attached;
-    private static StreamWriter trace;
+
+    // The trace sink. All three are read and written only under Gate; the writer belongs to traceThread.
+    private static BlockingCollection<TraceLine> traceQueue;
+    private static Thread traceThread;
+
+    /// <summary>Set at quit or after a write failure, so the file is never reopened (and truncated) later.</summary>
+    private static bool traceClosed;
+
+    private readonly record struct TraceLine(long Wall, string Level, string Data);
 
     /// <summary>The bug report's names (<see cref="BugReport.Names"/>) for the trace file's privacy pass, swapped
     /// whole from the main thread by <see cref="DebugDriver"/>, since log lines arrive on any thread.</summary>
@@ -78,20 +90,34 @@ internal static class DebugLog
     }
 
     /// <summary>Turns the verbose traces and the trace file on or off. The file opens once per session (truncated),
-    /// so switching debug mode off and on again appends.</summary>
+    /// so switching debug mode off and on again appends; after quit it stays closed.</summary>
     public static void SetVerbose(bool on)
     {
         lock (Gate)
         {
             Verbose = on;
-            if (on && trace == null && !SelfTestTrace)
+            if (on && traceQueue == null && !traceClosed && !SelfTestTrace)
             {
                 try
                 {
-                    // Open for the whole session on purpose; AutoFlush keeps it complete if the game dies.
-#pragma warning disable S2930
-                    trace = new StreamWriter(TracePath, append: false) { AutoFlush = true };
-#pragma warning restore S2930
+                    // Open for the whole session on purpose; written and flushed on a background thread whenever its
+                    // queue drains, so a crash loses at most the lines still queued.
+#pragma warning disable S2930, CA2000 // the trace thread owns and disposes the writer
+                    var writer = new StreamWriter(TracePath, append: false, Encoding.UTF8, 65536)
+                    {
+                        AutoFlush = false,
+                    };
+#pragma warning restore S2930, CA2000
+                    var queue = new BlockingCollection<TraceLine>();
+                    traceQueue = queue;
+                    traceThread = new Thread(() => WriteTrace(writer, queue))
+                    {
+                        IsBackground = true,
+                        Name = "PeakXR trace",
+                    };
+                    traceThread.Start();
+                    // Opens at most once per session (traceClosed blocks a reopen), so this registers once.
+                    Application.quitting += CloseTrace;
                 }
                 catch (IOException e)
                 {
@@ -100,6 +126,68 @@ internal static class DebugLog
                     );
                 }
             }
+        }
+    }
+
+    /// <summary>Ends the trace file: no more lines are queued, the thread drains and disposes the writer. Idempotent,
+    /// called at quit and from the listener's dispose; whichever runs second returns at once.</summary>
+    private static void CloseTrace()
+    {
+        BlockingCollection<TraceLine> q;
+        Thread t;
+        lock (Gate)
+        {
+            traceClosed = true;
+            q = traceQueue;
+            t = traceThread;
+            // Nulled under the same lock producers Add under, so no Add can follow CompleteAdding.
+            traceQueue = null;
+            traceThread = null;
+        }
+        if (q == null)
+            return;
+        q.CompleteAdding();
+        // On a Join timeout the queue is left for the process to drop.
+        if (t == null || t.Join(1000))
+            q.Dispose();
+    }
+
+    /// <summary>The trace thread: formats, redacts and writes queued lines, flushing whenever the queue drains.</summary>
+    private static void WriteTrace(StreamWriter w, BlockingCollection<TraceLine> q)
+    {
+        try
+        {
+            foreach (var l in q.GetConsumingEnumerable())
+            {
+                // TraceNames is swapped whole (volatile reference to an array never mutated), so one read is safe.
+                w.WriteLine(
+                    $"{new DateTime(l.Wall):HH:mm:ss.fff} [{l.Level}] {BugReportText.Redact(l.Data, TraceNames)}"
+                );
+                if (q.Count == 0)
+                    w.Flush();
+            }
+        }
+        catch (Exception ex)
+        {
+            // Any failure (a full disk, a lost file, a bad line) drops the file sink; producers stop adding so the
+            // queue cannot grow, and an exception never escapes the thread.
+            lock (Gate)
+            {
+                if (traceQueue == q)
+                {
+                    traceQueue = null;
+                    traceThread = null;
+                    traceClosed = true;
+                }
+            }
+            // Outside the lock: OnUnityLog takes Gate on this thread.
+            UnityEngine.Debug.LogWarning(
+                $"[PeakXR] {TracePath} stopped (write failed: {ex.Message})"
+            );
+        }
+        finally
+        {
+            w.Dispose();
         }
     }
 
@@ -219,26 +307,12 @@ internal static class DebugLog
             lock (Gate)
             {
                 Lines.Add(e);
-                if (Verbose && trace != null)
-                {
-                    try
-                    {
-                        trace.WriteLine(
-                            $"{new DateTime(e.Wall):HH:mm:ss.fff} [{e.Level}] {BugReportText.Redact(eventArgs.Data?.ToString(), TraceNames)}"
-                        );
-                    }
-                    catch (Exception ex) when (ex is IOException or ObjectDisposedException)
-                    {
-                        // A full disk or a lost file must not throw into every Plugin.Log call: drop the file sink.
-                        trace = null;
-                        UnityEngine.Debug.LogWarning(
-                            $"[PeakXR] {TracePath} stopped (write failed: {ex.Message})"
-                        );
-                    }
-                }
+                // ToString stays here; formatting, redaction and I/O run on the trace thread.
+                if (Verbose && traceQueue != null)
+                    traceQueue.Add(new TraceLine(e.Wall, e.Level, eventArgs.Data?.ToString()));
             }
         }
 
-        public void Dispose() { }
+        public void Dispose() => CloseTrace();
     }
 }

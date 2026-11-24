@@ -116,6 +116,8 @@ internal sealed class TraversalGrips : IGripExtension
         // segment as TooFlat (#115).
         RopeSegment nearestSegment = null;
         float nearestSq = float.PositiveInfinity;
+        // A vine's many capsules come in a row: the vine is judged once, not once per capsule.
+        JungleVine judged = null;
         for (int i = 0; i < n && !found; i++)
         {
             var col = hits[i];
@@ -140,7 +142,9 @@ internal sealed class TraversalGrips : IGripExtension
             else if (col.GetComponentInParent<JungleVine>() is { } vine)
             {
                 vines++;
-                found = Vine(c, vine, pos, outOfStamina);
+                if (!ReferenceEquals(vine, judged))
+                    found = Vine(c, vine, pos, outOfStamina);
+                judged = vine;
             }
         }
         if (!found && nearestSegment != null)

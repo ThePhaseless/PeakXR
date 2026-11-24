@@ -129,38 +129,81 @@ public static class ArmSwivel
         e1 = Vector3.Normalize(e1);
         var e2 = Vector3.Cross(u, e1);
 
-        ElbowAt(shoulder, hand, upper, fore, Vector3.Zero, out float h);
+        // Everything below is the same arithmetic in the same order as the plain Vector3 form it replaced (the tests
+        // hold it to the same bits), spelled out in floats with what does not change per candidate taken out of the
+        // loop: on the game's Mono every Vector3 operator is a call, and this ran 192 capsule tests a hand a physics
+        // tick, a third of the mod's main-thread time (#6).
+        var onLine = ElbowAt(shoulder, hand, upper, fore, Vector3.Zero, out float h);
         bool wrist = wristLine.LengthSquared() > 1e-8f;
+        float wristLen = wristLine.Length();
         bool hold = current.LengthSquared() > 1e-8f;
+        bool circle = h >= MinCircle;
+        Span<float> shape = circle ? stackalloc float[count * ShapeFloats] : default;
+        if (circle)
+            for (int i = 0; i < count; i++)
+            {
+                var s = shapes[i];
+                var d2 = s.B - s.A;
+                int o = i * ShapeFloats;
+                shape[o] = s.A.X;
+                shape[o + 1] = s.A.Y;
+                shape[o + 2] = s.A.Z;
+                shape[o + 3] = d2.X;
+                shape[o + 4] = d2.Y;
+                shape[o + 5] = d2.Z;
+                shape[o + 6] = d2.LengthSquared();
+                shape[o + 7] = s.Radius;
+            }
         Span<float> cost = stackalloc float[Candidates];
+        Span<float> dirs = stackalloc float[Candidates * 3];
         int best = 0;
         for (int k = 0; k < Candidates; k++)
         {
-            float theta = k * (2f * MathF.PI / Candidates);
-            var dir = MathF.Cos(theta) * e1 + MathF.Sin(theta) * e2;
-            float c = WBody * pl * (1f - Vector3.Dot(dir, pHat));
+            float cos = Cos[k];
+            float sin = Sin[k];
+            float dx = cos * e1.X + sin * e2.X;
+            float dy = cos * e1.Y + sin * e2.Y;
+            float dz = cos * e1.Z + sin * e2.Z;
+            dirs[k * 3] = dx;
+            dirs[k * 3 + 1] = dy;
+            dirs[k * 3 + 2] = dz;
+            float c = WBody * pl * (1f - (dx * pHat.X + dy * pHat.Y + dz * pHat.Z));
             if (hold)
-                c += WHold * (1f - Vector3.Dot(dir, current));
-            if (h >= MinCircle)
+                c += WHold * (1f - (dx * current.X + dy * current.Y + dz * current.Z));
+            if (circle)
             {
-                var elbow = ElbowAt(shoulder, hand, upper, fore, dir, out _);
+                float ex = onLine.X + dx * h;
+                float ey = onLine.Y + dy * h;
+                float ez = onLine.Z + dz * h;
                 if (wrist)
                 {
-                    float strain = MathF.Max(0f, Angle(hand - elbow, wristLine) - WristEase);
+                    float fx = hand.X - ex;
+                    float fy = hand.Y - ey;
+                    float fz = hand.Z - ez;
+                    float n = MathF.Sqrt(fx * fx + fy * fy + fz * fz) * wristLen;
+                    float angle =
+                        n < 1e-12f
+                            ? 0f
+                            : MathF.Acos(
+                                Math.Clamp(
+                                    (fx * wristLine.X + fy * wristLine.Y + fz * wristLine.Z) / n,
+                                    -1f,
+                                    1f
+                                )
+                            );
+                    float strain = MathF.Max(0f, angle - WristEase);
                     c += WWrist * strain * strain;
                 }
-                var from = shoulder + 0.3f * (elbow - shoulder);
-                for (int i = 0; i < count; i++)
+                float ux = shoulder.X + 0.3f * (ex - shoulder.X);
+                float uy = shoulder.Y + 0.3f * (ey - shoulder.Y);
+                float uz = shoulder.Z + 0.3f * (ez - shoulder.Z);
+                for (int o = 0; o < shape.Length; o += ShapeFloats)
                 {
-                    var s = shapes[i];
                     float fd = MathF.Max(
                         0f,
-                        BodyClearance.CapsuleDepth(elbow, hand, s.A, s.B, s.Radius) + margin
+                        Depth(ex, ey, ez, hand.X, hand.Y, hand.Z, shape, o) + margin
                     );
-                    float ud = MathF.Max(
-                        0f,
-                        BodyClearance.CapsuleDepth(from, elbow, s.A, s.B, s.Radius) + margin
-                    );
+                    float ud = MathF.Max(0f, Depth(ux, uy, uz, ex, ey, ez, shape, o) + margin);
                     c += WClear * (fd * fd + ud * ud);
                 }
             }
@@ -179,14 +222,94 @@ public static class ArmSwivel
 
         float other = float.MaxValue;
         for (int k = 0; k < Candidates; k++)
-        {
-            float theta = k * (2f * MathF.PI / Candidates);
             // Past a quarter turn by a margin: the swivel exactly square to the choice belongs to neither side.
-            if (Vector3.Dot(MathF.Cos(theta) * e1 + MathF.Sin(theta) * e2, chosen) < -1e-3f)
+            if (
+                dirs[k * 3] * chosen.X + dirs[k * 3 + 1] * chosen.Y + dirs[k * 3 + 2] * chosen.Z
+                < -1e-3f
+            )
                 other = MathF.Min(other, cost[k]);
-        }
         sideGap = MathF.Max(0f, other - cost[best]);
         return chosen;
+    }
+
+    /// <summary>Floats a shape takes in <see cref="Target"/>'s table: A, B - A, its squared length, the radius.</summary>
+    const int ShapeFloats = 8;
+
+    static readonly float[] Cos = Circle(MathF.Cos);
+    static readonly float[] Sin = Circle(MathF.Sin);
+
+    static float[] Circle(Func<float, float> f)
+    {
+        var table = new float[Candidates];
+        for (int k = 0; k < Candidates; k++)
+            table[k] = f(k * (2f * MathF.PI / Candidates));
+        return table;
+    }
+
+    /// <summary><see cref="BodyClearance.CapsuleDepth"/> of segment a-b against the shape at <paramref name="o"/> in
+    /// <see cref="Target"/>'s table, in floats.</summary>
+    static float Depth(
+        float ax,
+        float ay,
+        float az,
+        float bx,
+        float by,
+        float bz,
+        Span<float> shape,
+        int o
+    )
+    {
+        float d1x = bx - ax;
+        float d1y = by - ay;
+        float d1z = bz - az;
+        float d2x = shape[o + 3];
+        float d2y = shape[o + 4];
+        float d2z = shape[o + 5];
+        float rx = ax - shape[o];
+        float ry = ay - shape[o + 1];
+        float rz = az - shape[o + 2];
+        float aa = d1x * d1x + d1y * d1y + d1z * d1z;
+        float e = shape[o + 6];
+        float f = d2x * rx + d2y * ry + d2z * rz;
+        float s,
+            t;
+        if (aa <= 1e-12f && e <= 1e-12f)
+            s = t = 0f;
+        else if (aa <= 1e-12f)
+        {
+            s = 0f;
+            t = Math.Clamp(f / e, 0f, 1f);
+        }
+        else
+        {
+            float c = d1x * rx + d1y * ry + d1z * rz;
+            if (e <= 1e-12f)
+            {
+                t = 0f;
+                s = Math.Clamp(-c / aa, 0f, 1f);
+            }
+            else
+            {
+                float bb = d1x * d2x + d1y * d2y + d1z * d2z;
+                float denom = aa * e - bb * bb;
+                s = denom > 1e-12f ? Math.Clamp((bb * f - c * e) / denom, 0f, 1f) : 0f;
+                t = (bb * s + f) / e;
+                if (t < 0f)
+                {
+                    t = 0f;
+                    s = Math.Clamp(-c / aa, 0f, 1f);
+                }
+                else if (t > 1f)
+                {
+                    t = 1f;
+                    s = Math.Clamp((bb - c) / aa, 0f, 1f);
+                }
+            }
+        }
+        float gx = ax + d1x * s - (shape[o] + d2x * t);
+        float gy = ay + d1y * s - (shape[o + 1] + d2y * t);
+        float gz = az + d1z * s - (shape[o + 2] + d2z * t);
+        return shape[o + 7] - MathF.Sqrt(gx * gx + gy * gy + gz * gz);
     }
 
     /// <summary>

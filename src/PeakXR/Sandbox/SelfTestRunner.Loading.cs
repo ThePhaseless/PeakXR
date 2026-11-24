@@ -1,0 +1,529 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using Peak.Network;
+using PeakXR.Core;
+using PeakXR.UI.Common;
+using PeakXR.UI.Menu;
+using PeakXR.VR;
+using Photon.Pun;
+using TMPro;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+using Zorro.Core;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// The loading space's looks in the headset: the boot splash with its particles (<c>vr.05c</c>, watched from the
+/// runner's start because the splash is over before any step runs), every loading screen kind opened on the beach
+/// (<c>vr.05b</c>) and the leaving void before a synchronous scene load (<c>vr.541</c>).
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    // Clip times of the splash shots: before, during and after Logo Combine's burst.
+    static readonly float[] SplashShotTimes = { 3f, 4f, 6f };
+    static readonly float[] ShortHoldShots = { 2.5f };
+    static readonly float[] PlaneHoldShots = { 2f, 5f, 6.5f };
+    static readonly string[] SplashShotTags =
+    {
+        "vr-05c-splash-before",
+        "vr-05c-splash-burst",
+        "vr-05c-splash-after",
+    };
+
+    bool splashFound;
+    bool splashWatching;
+    string splashError;
+    string splashClock;
+    int splashVrFrames;
+    int splashShownFrames;
+    int splashShots;
+    int splashCamMask = -1;
+    float splashLuma = -1f;
+    bool splashInkReleased;
+    ParticleSystemRenderer[] splashRenderers;
+    int[] splashVisible;
+
+    /// <summary>Watches the boot splash for vr.05c in its own coroutine; started before the script, after the
+    /// filter is parsed.</summary>
+    void StartSplashWatch()
+    {
+        splashWatching = true;
+        StartCoroutine(
+            Guard(
+                WatchSplash(),
+                Now + 30f,
+                e =>
+                {
+                    splashError = e == null ? "timeout" : $"{e.GetType().Name}: {e.Message}";
+                    splashWatching = false;
+                }
+            )
+        );
+    }
+
+    /// <summary>While the Pretitle scene plays (Pretitle.cs:16): which splash particle renderers draw through the
+    /// loading camera, three shots at fixed clip times, and the void's luma once the cream is up.</summary>
+    IEnumerator WatchSplash()
+    {
+        Pretitle pretitle;
+        // Pretitle is scene 0: a later active scene means the splash is over.
+        while ((pretitle = FindAnyObjectByType<Pretitle>()) == null)
+        {
+            if (SceneManager.GetActiveScene().buildIndex > 0)
+            {
+                splashWatching = false;
+                yield break;
+            }
+            yield return null;
+        }
+        splashFound = true;
+        var renderers = new List<ParticleSystemRenderer>();
+        foreach (var root in pretitle.gameObject.scene.GetRootGameObjects())
+            renderers.AddRange(root.GetComponentsInChildren<ParticleSystemRenderer>(true));
+        splashRenderers = renderers.ToArray();
+        splashVisible = new int[splashRenderers.Length];
+        var systems = new ParticleSystem[splashRenderers.Length];
+        for (int i = 0; i < systems.Length; i++)
+            systems[i] = splashRenderers[i].GetComponent<ParticleSystem>();
+        var splashCam = pretitle.GetComponentInChildren<Camera>(true);
+        var sequence = FindAnyObjectByType<LogoCombineSequence>();
+        var anim = sequence != null ? sequence.GetComponentInParent<Animator>() : null;
+        if (anim == null && sequence != null)
+            anim = sequence.GetComponentInChildren<Animator>();
+        splashClock = anim != null ? $"Animator '{anim.name}'" : "seconds since Pretitle was seen";
+        float seen = Now;
+        int nextShot = 0;
+        LoadingSpace space = null;
+        while (pretitle != null && splashWatching)
+        {
+            float clip = Now - seen;
+            if (anim != null && anim.isActiveAndEnabled)
+            {
+                var state = anim.GetCurrentAnimatorStateInfo(0);
+                clip = state.normalizedTime * state.length;
+            }
+            if (space == null)
+                space = FindAnyObjectByType<LoadingSpace>();
+            bool vr = VRSession.Active;
+            if (vr)
+                splashVrFrames++;
+            if (vr && space != null && space.Shown && space.Look == LoadingLook.Splash)
+            {
+                splashShownFrames++;
+                if (splashCam != null)
+                    splashCamMask = splashCam.cullingMask;
+                int mask = space.Camera.cullingMask;
+                for (int i = 0; i < splashRenderers.Length; i++)
+                {
+                    var r = splashRenderers[i];
+                    var ps = systems[i];
+                    if (
+                        r != null
+                        && ps != null
+                        && ps.particleCount > 0
+                        && r.enabled
+                        && r.isVisible
+                        && (mask & (1 << r.gameObject.layer)) != 0
+                    )
+                        splashVisible[i]++;
+                }
+                if (splashLuma < 0f && clip >= SplashShotTimes[2])
+                {
+                    var c = space.Camera.backgroundColor;
+                    splashLuma = LoadingLooks.Luma(new Rgba(c.r, c.g, c.b, c.a));
+                    splashInkReleased = space.Splash != null && space.Splash.InkReleased;
+                }
+            }
+            while (nextShot < SplashShotTimes.Length && clip >= SplashShotTimes[nextShot])
+            {
+                if (vr)
+                {
+                    EnqueueShot(SplashShotTags[nextShot]);
+                    splashShots++;
+                }
+                nextShot++;
+            }
+            // Past the last shot time with no splash look yet: it is not coming, so stop before the guard times out.
+            if (nextShot == SplashShotTimes.Length && (splashLuma >= 0f || splashShownFrames == 0))
+                break;
+            yield return null;
+        }
+        splashWatching = false;
+    }
+
+    /// <summary>vr.05c: what <see cref="WatchSplash"/> saw. The splash particles must draw through the headset's
+    /// loading camera, which stands in for the culled splash camera (LoadingSpace.CullSplash).</summary>
+    IEnumerator SplashCheck()
+    {
+        yield return WaitFor(() => !splashWatching, 1.5f);
+        splashWatching = false;
+        int total = 0;
+        var per = new StringBuilder();
+        for (int i = 0; splashRenderers != null && i < splashRenderers.Length; i++)
+        {
+            total += splashVisible[i];
+            per.Append(per.Length > 0 ? ", " : "")
+                .Append(splashRenderers[i] != null ? splashRenderers[i].name : "gone")
+                .Append(' ')
+                .Append(splashVisible[i]);
+        }
+        var note =
+            $"splash look shown {splashShownFrames} frames; particle frames through the loading camera: "
+            + $"{(per.Length > 0 ? per.ToString() : "no particle systems")}; splash camera mask {splashCamMask}; "
+            + $"shots {splashShots} (filed under the step running then); clock {splashClock ?? "none"}; "
+            + $"void luma at 6 s {(splashLuma >= 0f ? F($"{splashLuma:0.00}") : "n/a")}, "
+            + $"ink released {splashInkReleased}";
+        if (!splashFound)
+            stepSkip = "the boot splash was over before the watch started";
+        else if (!Setting("UI.Loading", "LoadingSpace", true))
+            stepSkip = "UI.Loading.LoadingSpace is off; " + note;
+        else if (splashVrFrames == 0)
+            stepSkip = "VR came up after the boot splash; " + note;
+        else if (splashError != null)
+            Fail($"watch {splashError}; {note}");
+        else if (splashShownFrames == 0)
+            Fail("the loading space never showed the splash look: " + note);
+        else if (total == 0)
+            Fail("no splash particle rendered through the loading camera: " + note);
+        else
+            stepNote = note;
+    }
+
+    /// <summary>
+    /// vr.05b: every loading screen kind opened on the beach through
+    /// <c>LoadingScreenHandler.LoadWithoutDisablingQueue</c> (LoadingScreenHandler.cs:100: no scene change, Photon's
+    /// queue keeps running; a null <c>runAfter</c> is guarded, LoadingScreen.cs:83), with a process that only
+    /// waits. Each must show its look: Simple dark with a floor, White light with motes, Plane dark with the sky
+    /// grid far off and the plane's orbit tilted.
+    /// </summary>
+    IEnumerator LoadingLooksCheck()
+    {
+        if (!Setting("UI.Loading", "LoadingSpace", true))
+        {
+            stepSkip = "UI.Loading.LoadingSpace is off";
+            yield break;
+        }
+        var space = FindAnyObjectByType<LoadingSpace>();
+        var handler = RetrievableResourceSingleton<LoadingScreenHandler>.Instance;
+        if (space == null || handler == null)
+        {
+            Fail($"no {(space == null ? "LoadingSpace" : "LoadingScreenHandler")}");
+            yield break;
+        }
+        var fails = new List<string>();
+        var notes = new List<string>();
+        bool moteSprite = PlaneHasBlurCircle(handler);
+        yield return LoadingKind(
+            space,
+            handler,
+            LoadingScreen.LoadingScreenType.Basic,
+            LoadingLook.Simple,
+            3f,
+            ShortHoldShots,
+            "vr-05b-simple",
+            moteSprite,
+            fails,
+            notes
+        );
+        yield return LoadingKind(
+            space,
+            handler,
+            LoadingScreen.LoadingScreenType.White,
+            LoadingLook.White,
+            3f,
+            ShortHoldShots,
+            "vr-05b-white",
+            moteSprite,
+            fails,
+            notes
+        );
+        yield return LoadingKind(
+            space,
+            handler,
+            LoadingScreen.LoadingScreenType.WhiteInstant,
+            LoadingLook.White,
+            3f,
+            ShortHoldShots,
+            "vr-05b-white-instant",
+            moteSprite,
+            fails,
+            notes
+        );
+        yield return LoadingKind(
+            space,
+            handler,
+            LoadingScreen.LoadingScreenType.Plane,
+            LoadingLook.Plane,
+            7f,
+            PlaneHoldShots,
+            "vr-05b-plane",
+            moteSprite,
+            fails,
+            notes
+        );
+        Conclude(fails, notes);
+    }
+
+    IEnumerator LoadingKind(
+        LoadingSpace space,
+        LoadingScreenHandler handler,
+        LoadingScreen.LoadingScreenType type,
+        LoadingLook want,
+        float hold,
+        float[] at,
+        string tag,
+        bool moteSprite,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        // A load already running would make the handler refuse with an error, and a live screen would be adopted
+        // instead of the new one.
+        yield return WaitFor(
+            () => !LoadingScreenHandler.loading && FindAnyObjectByType<LoadingScreen>() == null,
+            8f
+        );
+        if (LoadingScreenHandler.loading)
+        {
+            fails.Add($"{type}: a load was still running");
+            yield break;
+        }
+        if (FindAnyObjectByType<LoadingScreen>() != null)
+            notes.Add($"{type}: an old loading screen was still alive");
+        float t0 = Now;
+        handler.LoadWithoutDisablingQueue(type, null, HoldFor(hold));
+        yield return WaitFor(() => space.Shown, 5f);
+        if (!space.Shown)
+        {
+            fails.Add($"{type}: loading space not shown in 5 s");
+        }
+        else
+        {
+            for (int i = 0; i < at.Length; i++)
+            {
+                yield return WaitFor(() => Now - t0 >= at[i] || !space.Shown, at[i] + 1f);
+                // After LateUpdate: the planetarium writes the orbit tilt over the game's Update every frame.
+                yield return new WaitForEndOfFrame();
+                if (!space.Shown)
+                {
+                    fails.Add(F($"{type}: loading space gone at {at[i]:0.0} s"));
+                    break;
+                }
+                var shotName = at.Length > 1 ? F($"{tag}-{at[i]:0.#}s") : tag;
+                JudgeLook(space, type, want, moteSprite, at[i], fails, notes);
+                yield return Shot(shotName);
+            }
+        }
+        yield return WaitFor(() => !LoadingScreenHandler.loading && !space.Shown, 15f);
+        if (LoadingScreenHandler.loading || space.Shown)
+            fails.Add($"{type}: load or loading space still up 15 s after the hold");
+    }
+
+    static void JudgeLook(
+        LoadingSpace space,
+        LoadingScreen.LoadingScreenType type,
+        LoadingLook want,
+        bool moteSprite,
+        float at,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        var c = space.Camera.backgroundColor;
+        float luma = LoadingLooks.Luma(new Rgba(c.r, c.g, c.b, c.a));
+        var line = new StringBuilder();
+        line.Append(
+            F(
+                $"{type} {at:0.0} s: {space.Look}, clear luma {luma:0.00}, floor {space.FloorShown}, motes {space.MotesShown}"
+            )
+        );
+        if (space.Look != want)
+            fails.Add($"{type}: look {space.Look}, expected {want}");
+        if (want == LoadingLook.White ? luma <= 0.6f : luma >= 0.15f)
+            fails.Add(F($"{type}: clear luma {luma:0.00}"));
+        if (space.FloorShown != LoadingLooks.HasFloor(want))
+            fails.Add($"{type}: floor {(space.FloorShown ? "shown" : "hidden")}");
+        if (want == LoadingLook.White)
+        {
+            // The game's text is cream; on the white void it must carry the void's dark ink.
+            var screen = FindAnyObjectByType<LoadingScreen>();
+            var text = screen != null ? screen.GetComponentInChildren<TMP_Text>() : null;
+            if (text == null)
+                fails.Add($"{type}: no loading text");
+            else
+            {
+                var tc = text.color;
+                float contrast = LoadingLooks.Contrast(
+                    new Rgba(tc.r, tc.g, tc.b),
+                    new Rgba(c.r, c.g, c.b)
+                );
+                line.Append(F($", text contrast {contrast:0.0}:1"));
+                if (contrast < LoadingLooks.MinTextContrast)
+                    fails.Add(F($"{type}: text contrast {contrast:0.0}:1"));
+            }
+        }
+        if (want == LoadingLook.White && !space.MotesShown)
+        {
+            if (moteSprite)
+                fails.Add($"{type}: no motes in the white void");
+            else
+                line.Append(" (no UI_BlurCircle on the plane prefab, so no motes)");
+        }
+        if (want == LoadingLook.Plane)
+        {
+            var sky = space.Planetarium;
+            var pivot = sky?.Pivot;
+            float tilt = pivot != null ? Mathf.DeltaAngle(0f, pivot.localEulerAngles.x) : float.NaN;
+            line.Append(
+                F($", sky {(sky != null ? sky.SkyDistance : 0f):0.0} m, orbit tilt {tilt:0.0}")
+            );
+            if (sky == null || sky.SkyDistance < 6f)
+                fails.Add($"{type}: sky grid not set far off");
+            if (pivot == null)
+                fails.Add($"{type}: no plane pivot");
+            else if (Mathf.Abs(tilt - LoadingPlanetarium.OrbitTilt) > 3f)
+                fails.Add(F($"{type}: orbit tilt {tilt:0.0}"));
+            // The plane must show on its arc: the old tilt faded it out over the whole flight.
+            var plane = sky != null ? sky.PlaneGraphic : null;
+            if (plane == null)
+                fails.Add($"{type}: no plane");
+            else
+            {
+                // The orbit fade is ours (canvas renderer); the colour's alpha is the game's Animator, which hides the
+                // plane later in the flight and shows the question marks. Judge ours, and the size while it shows.
+                float fade = plane.canvasRenderer.GetAlpha();
+                float game = plane.color.a;
+                float share = sky.PlaneShareNow;
+                line.Append(
+                    F(
+                        $", plane fade {fade:0.00}, game alpha {game:0.00}, {share:0.00} of the globe wide"
+                    )
+                );
+                if (fade < 0.5f)
+                    fails.Add(F($"{type}: plane faded to {fade:0.00}"));
+                if (game >= 0.5f && share < LoadingLooks.PlaneShare * 0.9f)
+                    fails.Add(F($"{type}: plane {share:0.00} of the globe wide"));
+            }
+        }
+        notes.Add(line.ToString());
+    }
+
+    /// <summary>Whether the white void can have motes: the sprite LoadingSpace takes from the plane prefab.</summary>
+    static bool PlaneHasBlurCircle(LoadingScreenHandler handler)
+    {
+        var prefab = handler.loadingScreenPrefabPlane;
+        if (prefab == null)
+            return false;
+        foreach (var image in prefab.GetComponentsInChildren<Image>(true))
+        {
+            if (image.sprite != null && image.sprite.name == "UI_BlurCircle")
+                return true;
+        }
+        return false;
+    }
+
+    static IEnumerator HoldFor(float seconds)
+    {
+        yield return new WaitForSecondsRealtime(seconds);
+    }
+
+    /// <summary>
+    /// vr.541: a real leave to the title, the way the pause menu's quit does (ItemRoom.Leave, PauseMenuMainPage.cs:206
+    /// → NetworkConnector.LeaveRoom :406 → OnLeftRoom :222 → <c>SceneManager.LoadScene</c>). ui.menu's scene-cut
+    /// hook must cover the headset in a frame before the Title scene loads (the leaving void, or black with the
+    /// setting off), and the view must fade in after it.
+    /// </summary>
+    IEnumerator LeaveVoidCheck()
+    {
+        if (!Ready)
+        {
+            stepSkip = "not in an offline level";
+            yield break;
+        }
+        bool voidOn = Setting("UI.Loading", "LoadingSpace", true);
+        int start = Time.frameCount;
+        int titleFrame = -1;
+        float titleAt = 0f;
+        UnityEngine.Events.UnityAction<Scene, LoadSceneMode> loaded = (scene, _) =>
+        {
+            if (titleFrame < 0 && scene.name == MainMenu.SceneName)
+            {
+                titleFrame = Time.frameCount;
+                titleAt = Now;
+            }
+        };
+        // The void renders for one frame offline: queue its eye shot in that frame, from the hook.
+        ShotRequest voidShot = null;
+        System.Action onLeaving = () =>
+        {
+            var (index, step) = ShotStep();
+            voidShot ??= Enqueue(index, step, "vr-541-leaving", 0f, noteToStep: false);
+        };
+        SceneManager.sceneLoaded += loaded;
+        LoadingSpace.LeavingShown += onLeaving;
+        try
+        {
+            if (PhotonNetwork.InRoom)
+            {
+                GameHandler
+                    .GetService<ConnectionService>()
+                    .StateMachine.SwitchState<DisconnectingState>();
+                NetworkConnector.LeaveRoom();
+            }
+            else
+            {
+                NetworkingUtilities.EnteringRoom = false;
+                SceneManager.LoadScene(MainMenu.SceneName);
+            }
+            yield return WaitFor(() => titleFrame >= 0, 30f);
+        }
+        finally
+        {
+            SceneManager.sceneLoaded -= loaded;
+            LoadingSpace.LeavingShown -= onLeaving;
+        }
+        int cut = UIMenuRuntime.CutFrame;
+        var leaving =
+            LoadingSpace.LeavingFrame >= start ? $"+{LoadingSpace.LeavingFrame - start}" : "none";
+        var note =
+            $"cut at frame +{cut - start}, title loaded +{titleFrame - start}, "
+            + F($"cut fade {UIMenuRuntime.CutFade:0.00}, ")
+            + $"void {UIMenuRuntime.CutVoid} (setting {(voidOn ? "on" : "off")}), leaving void frame {leaving}, "
+            + "void shot "
+            + (
+                voidShot == null ? "not queued"
+                : !voidShot.Taken ? "not taken yet"
+                : $"{voidShot.View} at frame +{voidShot.Frame - start}"
+            );
+        if (titleFrame < 0)
+        {
+            Fail("the title did not load in 30 s; " + note);
+            yield break;
+        }
+        // The offline leave may load in the frame it starts, so the cut can share the start frame.
+        if (cut < start || cut >= titleFrame)
+        {
+            Fail("no scene cut before the title load; " + note);
+            yield break;
+        }
+        if (voidOn ? !UIMenuRuntime.CutVoid : UIMenuRuntime.CutFade < 0.99f)
+        {
+            Fail((voidOn ? "the leaving void did not come up; " : "not black at the cut; ") + note);
+            yield break;
+        }
+        var space = FindAnyObjectByType<LoadingSpace>();
+        yield return WaitFor(
+            () => (space == null || !space.Leaving) && FadeView.Alpha < 0.01f,
+            Mathf.Max(0f, titleAt + 3f - Now)
+        );
+        if (space != null && space.Leaving)
+            Fail("the leaving void stayed up 3 s after the title loaded; " + note);
+        else if (FadeView.Alpha >= 0.01f)
+            Fail(F($"the view did not fade in within 3 s (fade {FadeView.Alpha:0.00}); ") + note);
+        else
+            stepNote = note;
+    }
+}

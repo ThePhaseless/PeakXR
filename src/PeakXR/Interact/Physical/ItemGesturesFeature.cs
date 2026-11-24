@@ -35,6 +35,7 @@ public sealed class ItemGesturesFeature : Feature
         Patch(typeof(ItemGesturesPatches.DoUsing));
         Patch(typeof(ItemGesturesPatches.PickupCooldown));
         Patch(typeof(ItemGesturesPatches.SkeletonNear));
+        Patch(typeof(ItemGesturesPatches.StatueWoke));
         Patch(typeof(ItemGesturesPatches.WarpRefund));
         GripHooks.Register(ParasolRunner.Instance);
         ItemGestures.Installed = true;

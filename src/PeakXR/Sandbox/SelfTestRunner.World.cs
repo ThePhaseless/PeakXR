@@ -2878,7 +2878,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         // The segment index moves at the start of the game's swap coroutine, but the view swaps only after the fog
-        // catches up plus 1 s (MapHandler.cs:578-597), and run flow fades for that moment: watch the fade through
+        // catches up plus 1 s (MapHandler.cs:705-714), and run flow fades for that moment: watch the fade through
         // its whole arm-and-hold (vr41 stopped looking when the index moved and saw no fade). The drawn fade
         // (FadeView.Alpha), not the requested target, and only once the swap armed, so a leftover warp fade from
         // the approach cannot pass for it.

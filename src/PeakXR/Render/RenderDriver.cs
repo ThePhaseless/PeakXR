@@ -120,6 +120,7 @@ internal sealed class RenderDriver : MonoBehaviour
         RenderFixesFeature.ComfortSettings.SettingChanged -= OnComfortSettingsChanged;
         RenderFixesFeature.LensFlare.SettingChanged -= OnLensFlareChanged;
         RenderFixesFeature.SharedEyeCulling.SettingChanged -= OnSharedEyeCullingChanged;
+        GcPacing.Restore();
         Revert();
     }
 
@@ -539,6 +540,7 @@ internal sealed class RenderDriver : MonoBehaviour
             if (applied)
                 ApplyQuality();
         }
+        GcPacing.Tick();
         if (!applied || !VRSession.Active)
             return;
         // Here, not in Apply: rig.camera's StereoWidth sets its layout override on VRSession.Started too, and the shared

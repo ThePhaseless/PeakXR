@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using Peak;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
@@ -569,23 +570,28 @@ internal static class ComfortEventsPatches
 
     /// <summary>
     /// Mirror.LateUpdate (Mirror.cs:55, [DefaultExecutionOrder(99999)]) renders one reflection from Camera.main's
-    /// pose (Mirror.cs:77-91), the point between the eyes in VR (IT-30). With ComfortEvents.Mirrors off the mirror
-    /// camera stops and the glass keeps no reflection.
+    /// pose (Mirror.cs:77-91), the point between the eyes in VR (IT-30), every frame wherever the player looks: a
+    /// second render of the scene, a quarter of the airport's frame (#6). In VR the mirror camera runs only while the
+    /// glass (the renderer Mirror.getQuadSize reads, Mirror.cs:46-53) can be in the headset's view
+    /// (<see cref="MirrorView"/>); out of it the glass keeps its last reflection, and back in view the camera renders
+    /// in the same frame, before the eyes (its depth is one below the main camera's, Mirror.cs:69). With
+    /// ComfortEvents.Mirrors off it never runs and the glass keeps no reflection.
     /// </summary>
     [HarmonyPatch]
     internal static class MirrorRender
     {
         // Only cameras this patch stopped are turned back on; one that ships disabled stays off.
         private static readonly HashSet<Camera> stopped = new();
+        private static readonly Dictionary<Mirror, Renderer> glass = new();
 
         private static MethodBase TargetMethod() => GameMember.Method(typeof(Mirror), "LateUpdate");
 
         private static bool Prefix(Mirror __instance)
         {
             var cam = __instance.mirrorCamera;
-            if (!VRSession.Active || ComfortEventsConfig.Mirrors)
+            if (!VRSession.Active || (ComfortEventsConfig.Mirrors && InView(__instance)))
             {
-                // Mirrors switched back on: the camera this patch stopped renders again.
+                // Mirrors switched back on, or the glass back in view: the camera this patch stopped renders again.
                 if (stopped.Count > 0 && cam != null && stopped.Remove(cam))
                     cam.enabled = true;
                 return true;
@@ -593,9 +599,35 @@ internal static class ComfortEventsPatches
             if (cam != null && cam.enabled)
             {
                 cam.enabled = false;
+                // Cameras of scenes left behind are destroyed: drop them before adding.
+                stopped.RemoveWhere(c => c == null);
                 stopped.Add(cam);
             }
             return false;
+        }
+
+        private static bool InView(Mirror mirror)
+        {
+            var rig = VRRig.Instance;
+            var head = rig != null ? rig.Head : null;
+            if (head == null || mirror.mirrorTransform == null)
+                return true;
+            if (!glass.TryGetValue(mirror, out var renderer))
+            {
+                // Mirrors of scenes left behind go once a few have piled up.
+                if (glass.Count >= 8)
+                    glass.Clear();
+                glass[mirror] = renderer = mirror.mirrorTransform.GetComponent<Renderer>();
+            }
+            if (renderer == null)
+                return true;
+            var bounds = renderer.bounds;
+            return MirrorView.InView(
+                head.position.N(),
+                head.forward.N(),
+                bounds.center.N(),
+                bounds.extents.N()
+            );
         }
     }
 

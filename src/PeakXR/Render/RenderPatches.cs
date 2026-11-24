@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
@@ -111,8 +113,9 @@ internal static class RenderPatches
     }
 
     /// <summary>
-    /// AOE.Start (AOE.cs:72) and Peak.TrickLuggage.OnEnable (Peak/TrickLuggage.cs:17) mean a hazard's smoke has just
-    /// appeared: <see cref="SmokeNearFade"/> scans only every 2 s, and a burst beside the player must fade from its first frame.
+    /// AOE.Start (AOE.cs:72), StatusEmitter.Start (StatusEmitter.cs:68) and Peak.TrickLuggage.OnEnable
+    /// (Peak/TrickLuggage.cs:17) mean a hazard's smoke has just appeared, and a burst beside the player must fade from its first frame: otherwise <see cref="SmokeNearFade"/> finds
+    /// new systems only at scene load, every 30 s, and every 2 s while sheets are in range.
     /// </summary>
     [HarmonyPatch]
     internal static class HazardSmokeStarts
@@ -121,6 +124,7 @@ internal static class RenderPatches
             new MethodBase[]
             {
                 GameMember.Method(typeof(AOE), "Start"),
+                GameMember.Method(typeof(StatusEmitter), "Start"),
                 GameMember.Method(typeof(Peak.TrickLuggage), "OnEnable"),
             };
 
@@ -167,7 +171,8 @@ internal static class RenderPatches
     /// (:35), and MultiPass records the post passes once per eye (PostProcessPassRenderGraph.cs:1828 final pass, :2234
     /// uber pass, both keeping the index in the pass object), so each eye dithered with a different noise texture. In VR
     /// the index follows the frame instead, so both eyes pick the same texture; the offsets already follow the frame
-    /// (Random.InitState(Time.frameCount), :40). The postfix records each frame's picks for self-test vr.278.
+    /// (Random.InitState(Time.frameCount), :40). This prefix is the fix and is always installed; <see cref="DitherRecord"/>
+    /// records each frame's picks for self-test vr.278.
     /// </summary>
     [HarmonyPatch]
     internal static class DitherSameInBothEyes
@@ -182,7 +187,7 @@ internal static class RenderPatches
         internal static int StereoFrames;
         internal static int MatchedFrames;
 
-        private static MethodBase TargetMethod() =>
+        internal static MethodBase TargetMethod() =>
             GameMember.Method(
                 typeof(PostProcessUtils),
                 nameof(PostProcessUtils.ConfigureDithering),
@@ -198,27 +203,37 @@ internal static class RenderPatches
             if (noise != null && noise.Length > 0)
                 index = Time.frameCount % noise.Length - 1;
         }
+    }
+
+    /// <summary>
+    /// The same ConfigureDithering call as <see cref="DitherSameInBothEyes"/>: records each frame's picks into its
+    /// counters for self-test vr.278. Record-only and run on every post pass, so it is installed only for self-tests.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class DitherRecord
+    {
+        private static MethodBase TargetMethod() => DitherSameInBothEyes.TargetMethod();
 
         private static void Postfix(int __result)
         {
             if (!VRSession.Active)
                 return;
-            if (Time.frameCount != Frame)
+            if (Time.frameCount != DitherSameInBothEyes.Frame)
             {
-                if (Calls >= 2)
+                if (DitherSameInBothEyes.Calls >= 2)
                 {
-                    StereoFrames++;
-                    if (Mismatches == 0)
-                        MatchedFrames++;
+                    DitherSameInBothEyes.StereoFrames++;
+                    if (DitherSameInBothEyes.Mismatches == 0)
+                        DitherSameInBothEyes.MatchedFrames++;
                 }
-                Frame = Time.frameCount;
-                First = __result;
-                Calls = 0;
-                Mismatches = 0;
+                DitherSameInBothEyes.Frame = Time.frameCount;
+                DitherSameInBothEyes.First = __result;
+                DitherSameInBothEyes.Calls = 0;
+                DitherSameInBothEyes.Mismatches = 0;
             }
-            Calls++;
-            if (__result != First)
-                Mismatches++;
+            DitherSameInBothEyes.Calls++;
+            if (__result != DitherSameInBothEyes.First)
+                DitherSameInBothEyes.Mismatches++;
         }
     }
 
@@ -226,12 +241,16 @@ internal static class RenderPatches
     /// UniversalRenderPipeline.CreateShadowAtlasAndCullShadowCasters (URP UniversalRenderPipeline.cs:720, private) runs
     /// once per cull, called at :705 after the cull at :680, and is the only caller of ShadowCulling.CullShadowCasters (:732), which fits
     /// the main light's cascades (ShadowCulling.cs:50). It marks the cascades that follow as an XR eye's, for
-    /// <see cref="EyeShadowCascades"/>: other cameras (binocular lens, backdrop probe) fit their own.
+    /// <see cref="EyeShadowCascades"/> and <see cref="SunShadowAnchor"/>: other cameras (binocular lens, backdrop
+    /// probe) fit their own.
     /// </summary>
     [HarmonyPatch]
     internal static class XRShadowCull
     {
         internal static bool Eye;
+
+        /// <summary>The culling eye's multipassId (0 or 1), while <see cref="Eye"/>.</summary>
+        internal static int EyeIndex;
 
         private static MethodBase TargetMethod() =>
             GameMember.Method(
@@ -242,8 +261,10 @@ internal static class RenderPatches
         private static void Prefix(UniversalCameraData cameraData)
         {
             Eye = VRSession.Active && cameraData != null && cameraData.xr.enabled;
-            if (Eye)
-                EyeShadowCascades.Match.BeginCull(Time.frameCount);
+            if (!Eye)
+                return;
+            EyeIndex = cameraData.xr.multipassId & 1;
+            EyeShadowCascades.Match.BeginCull(Time.frameCount);
         }
 
         private static void Postfix() => Eye = false;
@@ -253,7 +274,7 @@ internal static class RenderPatches
     /// ShadowUtils.ExtractDirectionalLightMatrix (URP ShadowUtils.cs:35, the UniversalShadowData overload, the one
     /// ShadowCulling.cs:50 calls) fits one main-light cascade from the cull results. The postfix records each XR eye's
     /// culling sphere and world-to-shadow matrix so self-test vr.470 can check both MultiPass eyes got the same shadows
-    /// (issue #5). Records only; changes nothing.
+    /// (issue #5). Records only and changes nothing, so it is installed only for self-tests.
     /// </summary>
     [HarmonyPatch]
     internal static class EyeShadowCascades
@@ -261,7 +282,9 @@ internal static class RenderPatches
         internal static readonly EyeCascadeMatch Match = new();
         private static readonly float[] values = new float[EyeCascadeMatch.Values];
 
-        private static MethodBase TargetMethod() =>
+        private static MethodBase TargetMethod() => Target();
+
+        internal static MethodBase Target() =>
             GameMember.Method(
                 typeof(ShadowUtils),
                 nameof(ShadowUtils.ExtractDirectionalLightMatrix),
@@ -279,15 +302,42 @@ internal static class RenderPatches
                 ]
             );
 
+        /// <summary>vr.508 reads these while <see cref="Recording"/>: per XR cull and cascade, the frame, the cascade,
+        /// its sphere's radius and where <see cref="ProbePoint"/> falls in the shadow atlas, in texels.</summary>
+        internal static readonly List<(
+            int Frame,
+            int Cascade,
+            float Radius,
+            float X,
+            float Y
+        )> Samples = new(4096);
+        internal static bool Recording;
+        internal static Vector3 ProbePoint;
+
         private static void Postfix(
             bool __result,
             int cascadeIndex,
+            int shadowmapWidth,
+            int shadowmapHeight,
             ref ShadowSliceData shadowSliceData
         )
         {
             if (!XRShadowCull.Eye || !__result)
                 return;
             var s = shadowSliceData.splitData.cullingSphere;
+            if (Recording && Samples.Count < Samples.Capacity)
+            {
+                var uv = shadowSliceData.shadowTransform.MultiplyPoint3x4(ProbePoint);
+                Samples.Add(
+                    (
+                        Time.frameCount,
+                        cascadeIndex,
+                        s.w,
+                        uv.x * shadowmapWidth,
+                        uv.y * shadowmapHeight
+                    )
+                );
+            }
             values[0] = s.x;
             values[1] = s.y;
             values[2] = s.z;
@@ -296,6 +346,102 @@ internal static class RenderPatches
             for (int i = 0; i < 16; i++)
                 values[4 + i] = m[i];
             Match.Cascade(cascadeIndex, values);
+        }
+    }
+
+    /// <summary>
+    /// ShadowUtils.ExtractDirectionalLightMatrix (URP ShadowUtils.cs:35; its slice is what MainLightShadowCasterPass
+    /// renders with, :273, and shades with, :290). The engine lines each cascade up with whole shadow-map texels counted
+    /// from the world's origin. That holds a shadow still under a moving head, but the sun turns all day (a game day
+    /// lasts 10 minutes, DayNightManager.cs:53), and the turn slides the texel grid over ground d metres from where it is
+    /// counted by about d x 1.34e-3 m/s: half a metre a second where the game starts, 373 m out (self-test vr.508). Lit
+    /// ground then shows a crawling pattern, which flat play smooths with TAA and VR, without it, shows. The postfix
+    /// moves each cascade by under one texel so its grid is counted from a point that follows the head in whole texels
+    /// of that cascade (Core <see cref="ShadowTexelAnchor"/>): walking, sprinting or falling never re-cuts a shadow edge,
+    /// and both eyes read the same point.
+    /// </summary>
+    /// <remarks>
+    /// #232: the pattern is gone near the head. Ground d metres away still crawls with the sun at about d x 1.34e-3 m/s,
+    /// far slower than vanilla's crawl but not zero. The culling sphere is not shifted with the slice, so casters in a
+    /// one-texel band at a cascade's edge can be culled; the soft-shadow filter hides it.
+    /// </remarks>
+    [HarmonyPatch]
+    internal static class SunShadowAnchor
+    {
+        private const int Cascades = 4; // URP fits at most 4
+
+        // One point per eye and cascade, since a whole texel of one cascade is a part of a texel of another. With
+        // Render.SharedEyeCulling the eyes fit the same cascades and their points move alike; with each eye culling on
+        // its own their cascades differ, and one shared point would re-cut the other eye at every step.
+        private static readonly ShadowTexelAnchor[] anchors = NewAnchors();
+
+        private static ShadowTexelAnchor[] NewAnchors()
+        {
+            var a = new ShadowTexelAnchor[2 * Cascades];
+            for (int i = 0; i < a.Length; i++)
+                a[i] = new ShadowTexelAnchor();
+            return a;
+        }
+
+        /// <summary>Counts every cascade's grid from <paramref name="point"/> (self-test vr.508).</summary>
+        internal static void AnchorAt(Vector3 point)
+        {
+            foreach (var a in anchors)
+#pragma warning disable Harmony003 // not a patch method; the analyzer takes every method of a patch class for one
+                a.Reset(point.N());
+#pragma warning restore Harmony003
+        }
+
+        private static MethodBase TargetMethod() => EyeShadowCascades.Target();
+
+        [HarmonyPriority(Priority.First)] // before the self-test's recorder
+        private static void Postfix(
+            bool __result,
+            int cascadeIndex,
+            int shadowmapWidth,
+            int shadowmapHeight,
+            ref ShadowSliceData shadowSliceData
+        )
+        {
+            if (
+                !__result
+                || (uint)cascadeIndex >= Cascades
+                || !VRSession.Active
+                || !RenderFixesFeature.SteadyShadows.Value
+            )
+                return;
+            // Other cameras (binocular lens, backdrop probe) read the left eye's points.
+            var anchor = anchors[
+                (XRShadowCull.Eye ? XRShadowCull.EyeIndex : 0) * Cascades + cascadeIndex
+            ];
+            var toAtlas = shadowSliceData.shadowTransform;
+            var r0 = toAtlas.GetRow(0);
+            var r1 = toAtlas.GetRow(1);
+            var row0 = new System.Numerics.Vector4(r0.x, r0.y, r0.z, r0.w);
+            var row1 = new System.Numerics.Vector4(r1.x, r1.y, r1.z, r1.w);
+            // Only an eye's cull moves the point: the binocular lens and the backdrop probe fit cascades of their own
+            // texel size, whose whole texels are parts of the eye's.
+            var rig = VRRig.Instance;
+            if (XRShadowCull.Eye && rig != null && rig.Head != null)
+                anchor.Follow(rig.Head.position.N(), row0, row1, shadowmapWidth, shadowmapHeight);
+            if (
+                !anchor.TryShift(
+                    row0,
+                    row1,
+                    shadowmapWidth,
+                    shadowmapHeight,
+                    out float dx,
+                    out float dy
+                )
+            )
+                return;
+            toAtlas.m03 += ShadowTexelAnchor.UvOffset(dx, shadowmapWidth);
+            toAtlas.m13 += ShadowTexelAnchor.UvOffset(dy, shadowmapHeight);
+            shadowSliceData.shadowTransform = toAtlas;
+            var proj = shadowSliceData.projectionMatrix;
+            proj.m03 += ShadowTexelAnchor.ClipOffset(dx, shadowSliceData.resolution);
+            proj.m13 += ShadowTexelAnchor.ClipOffset(dy, shadowSliceData.resolution);
+            shadowSliceData.projectionMatrix = proj;
         }
     }
 

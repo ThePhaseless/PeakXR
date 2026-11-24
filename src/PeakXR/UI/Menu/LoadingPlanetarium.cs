@@ -1,0 +1,280 @@
+using System.Collections.Generic;
+using PeakXR.Core;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace PeakXR.UI.Menu;
+
+/// <summary>
+/// The flight screen (prefab LoadingScreen) as a planetarium: its polar grid becomes a sky far ahead with its stars
+/// on a dome, the globe floats larger in depth, and the plane flies a tilted orbit round it. The orbit is the game's
+/// own: <c>LoadingScreenAnimation.planeRotation</c> (A/LoadingScreenAnimation.cs:10) gets its z angle from the load
+/// progress every Update (:50, between <c>planeRotationMinMax</c> 30 and -30, the top of the globe); only a tilt is
+/// added after it, top toward the viewer, so that arc flies in front of the globe. Anything on the far half fades, so
+/// it never shows through the globe. The plane grows to <see cref="LoadingLooks.PlaneShare"/> of the globe: drawn at
+/// its own size it is a speck once the screen is fitted. Nothing is renamed or reparented, since the Animator binds
+/// by path. Offsets are written once at adoption; the tilt, the fade and the plane's size every frame, because the
+/// game rewrites that rotation every frame and the Animator may write the scale.
+/// </summary>
+internal sealed class LoadingPlanetarium
+{
+    // How far ahead the grid sky hangs, in metres.
+    private const float SkyMeters = 12f;
+
+    // Half the view the sky disc spans each side.
+    private const float SkyHalfAngle = 55f;
+
+    // Tilt of the orbit plane: its top comes toward the viewer.
+    internal const float OrbitTilt = LoadingLooks.OrbitTilt;
+
+    // How far the question marks come toward the viewer, in metres.
+    private const float QuestionLift = 0.35f;
+
+    private Transform grid;
+    private Vector3 gridScale;
+    private Vector3 gridPosition;
+    private Vector3 gridScaleSet;
+    private bool skySet;
+    private readonly List<Transform> stars = new();
+    private readonly List<float> starZ = new();
+    private Transform questionMarks;
+    private Vector3 questionPosition;
+    private readonly List<Graphic> orbiting = new();
+    private readonly List<Vector3> orbitLocal = new();
+    private readonly List<float> orbitAlpha = new();
+    private float orbitRadius;
+    private RectTransform plane;
+    private float planeK = 1f;
+    private Vector3 planeScale;
+    private Vector3 planeScaleSet;
+    private LoadingScreenAnimation animation;
+
+    /// <summary>How far ahead the grid sky hangs (self-test): 0 until it is hung.</summary>
+    internal float SkyDistance => skySet ? SkyMeters : 0f;
+
+    /// <summary>The grid sky (self-test), null outside the flight screen.</summary>
+    internal Transform Grid => grid;
+
+    /// <summary>The plane's orbit pivot (self-test), null outside the flight screen.</summary>
+    internal Transform Pivot { get; private set; }
+
+    /// <summary>The plane's graphic (self-test), null without one.</summary>
+    internal Graphic PlaneGraphic { get; private set; }
+
+    /// <summary>The plane's width over the globe's (the orbit's diameter) as drawn now (self-test), 0 without one.</summary>
+    internal float PlaneShareNow =>
+        plane != null && orbitRadius > 1e-3f
+            ? plane.rect.width * Mathf.Abs(plane.localScale.x) / (2f * orbitRadius)
+            : 0f;
+
+    /// <summary>Finds the grid, the plane pivot and the question marks, and takes the grid's graphics out of
+    /// <paramref name="kept"/> so the screen fits, grows and spreads without them. A missing part is logged and
+    /// skipped.</summary>
+    public void Find(Canvas canvas, List<Graphic> kept)
+    {
+        var root = canvas.transform;
+        grid = root.Find("Grid");
+        animation = canvas.GetComponentInChildren<LoadingScreenAnimation>(true);
+        Pivot = animation != null ? animation.planeRotation : null;
+        questionMarks = Pivot != null ? Pivot.Find("QuestionMarks") : null;
+        if (grid == null || Pivot == null || questionMarks == null)
+            Plugin.Log.LogInfo(
+                $"[ui.menu] planetarium: grid {grid != null}, plane pivot {Pivot != null}, question marks "
+                    + $"{questionMarks != null}; the missing parts stay flat"
+            );
+        if (grid != null)
+            kept.RemoveAll(g => g == null || g.transform.IsChildOf(grid));
+    }
+
+    /// <summary>Hangs the grid as the sky, domes its stars, lifts the question marks and caches the orbiting
+    /// graphics. Runs once, after the globe is fitted (<paramref name="layout"/>).</summary>
+    public void Adopt(Transform root, LoadingLayout layout, float panelDistance, float eyeHeight)
+    {
+        var mpu = layout.MetersPerUnit;
+        if (mpu <= 0f)
+            return;
+        if (grid is RectTransform rt && rt.TryGetComponent<Image>(out var image))
+        {
+            var drawn = LoadingSpace.Drawn(image, rt.rect, rt.pivot);
+            var k = LoadingLooks.SkyScale(
+                drawn.width * ScaleIn(rt, root),
+                mpu,
+                SkyMeters,
+                SkyHalfAngle
+            );
+            gridScale = rt.localScale;
+            gridPosition = rt.localPosition;
+            rt.localScale = gridScale * k;
+            gridScaleSet = rt.localScale;
+            skySet = true;
+            // The drawn disc's centre (not the pivot) straight ahead at eye height, SkyMeters away.
+            var centre = rt.localRotation * Vector3.Scale(rt.localScale, drawn.center);
+            rt.localPosition = new Vector3(
+                -layout.CenterX / mpu - centre.x,
+                (eyeHeight - layout.CenterHeight) / mpu - centre.y,
+                gridPosition.z + (SkyMeters - panelDistance) / mpu
+            );
+            // Stars nearer the rim come toward the viewer: a dome, not a flat disc.
+            var radius = drawn.width * 0.5f;
+            for (int i = 0; i < rt.childCount && radius > 0f; i++)
+            {
+                var star = rt.GetChild(i);
+                var p = star.localPosition;
+                var r = Mathf.Min(
+                    new Vector2(p.x - drawn.center.x, p.y - drawn.center.y).magnitude / radius,
+                    1f
+                );
+                stars.Add(star);
+                starZ.Add(p.z);
+                star.localPosition = new Vector3(p.x, p.y, p.z - 0.5f * radius * r * r);
+            }
+        }
+        if (Pivot == null)
+            return;
+        if (questionMarks != null)
+        {
+            questionPosition = questionMarks.localPosition;
+            var scale = ScaleIn(Pivot, root);
+            if (scale > 1e-6f)
+                questionMarks.localPosition =
+                    questionPosition - new Vector3(0f, 0f, QuestionLift / mpu / scale);
+        }
+        plane = Pivot.Find("Plane") as RectTransform;
+        orbitRadius = plane != null ? plane.localPosition.magnitude : 0f;
+        if (plane != null)
+        {
+            PlaneGraphic = plane.GetComponent<Graphic>();
+            // The plane flies on the globe's rim, so the orbit's diameter is the globe's. Its own scale is left out:
+            // the game's Animator pops it in from 0.
+            planeK = LoadingLooks.PlaneScale(plane.rect.width, 2f * orbitRadius);
+            planeScale = plane.localScale;
+            plane.localScale = planeScaleSet = planeScale * planeK;
+        }
+        Pivot.GetComponentsInChildren(true, orbiting);
+        foreach (var g in orbiting)
+        {
+            orbitLocal.Add(PointIn(g.transform, Pivot));
+            orbitAlpha.Add(-1f);
+        }
+        if (plane == null)
+            Plugin.Log.LogInfo(
+                "[ui.menu] planetarium: no Plane under the pivot; nothing fades on the orbit"
+            );
+        else
+            LogOrbit(plane.localPosition);
+    }
+
+    /// <summary>The plane's alpha at the start, middle and end of the load: if the game's arc is the top of the
+    /// globe, most of the flight is on the far side.</summary>
+    private void LogOrbit(Vector3 plane)
+    {
+        if (animation == null || orbitRadius < 1e-3f)
+            return;
+        var range = animation.planeRotationMinMax;
+        float At(float fill) =>
+            LoadingLooks.OrbitAlpha(
+                (Quaternion.Euler(OrbitTilt, 0f, Mathf.Lerp(range.x, range.y, fill)) * plane).z
+                    / orbitRadius
+            );
+        Plugin.Log.LogInfo(
+            $"[ui.menu] planetarium: sky {SkyMeters:0} m, {stars.Count} star(s) domed, plane orbit radius "
+                + $"{orbitRadius:0} units, angles {range.x:0}..{range.y:0}, plane alpha {At(0f):0.00}/{At(0.5f):0.00}/{At(1f):0.00} "
+                + $"at fill 0/0.5/1, plane grown x{planeK:0.00}"
+        );
+    }
+
+    /// <summary>Each frame: tilt the game's orbit and fade what is on its far side. Allocation-free.</summary>
+    public void Tick()
+    {
+        if (Pivot == null)
+            return;
+        // Unity's ZXY order with y = 0 is Rx * Rz, so the game's z angle reads back unchanged on a frame it skips.
+        var rotation = Quaternion.Euler(OrbitTilt, 0f, Pivot.localEulerAngles.z);
+        Pivot.localRotation = rotation;
+        if (plane != null && plane.localScale != planeScaleSet)
+        {
+            // The Animator wrote the scale: grow what it wrote.
+            planeScale = plane.localScale;
+            plane.localScale = planeScaleSet = planeScale * planeK;
+        }
+        if (orbitRadius < 1e-3f)
+            return;
+        for (int i = 0; i < orbiting.Count; i++)
+        {
+            var g = orbiting[i];
+            if (g == null)
+                continue;
+            var a = LoadingLooks.OrbitAlpha((rotation * orbitLocal[i]).z / orbitRadius);
+            if (Mathf.Abs(a - orbitAlpha[i]) < 0.002f)
+                continue;
+            orbitAlpha[i] = a;
+            g.canvasRenderer.SetAlpha(a);
+        }
+    }
+
+    /// <summary>Whether the grid still has the scale written at adoption (an Animator may undo it).</summary>
+    public bool SkyHolds => grid == null || !skySet || grid.localScale == gridScaleSet;
+
+    /// <summary>Puts the screen back as the game made it; only values still holding ours are restored.</summary>
+    public void Undo()
+    {
+        if (grid != null && skySet)
+        {
+            if (grid.localScale == gridScaleSet)
+                grid.localScale = gridScale;
+            grid.localPosition = gridPosition;
+        }
+        for (int i = 0; i < stars.Count; i++)
+            if (stars[i] != null)
+            {
+                var p = stars[i].localPosition;
+                stars[i].localPosition = new Vector3(p.x, p.y, starZ[i]);
+            }
+        if (questionMarks != null && orbiting.Count > 0)
+            questionMarks.localPosition = questionPosition;
+        if (Pivot != null && orbiting.Count > 0)
+            Pivot.localEulerAngles = new Vector3(0f, 0f, Pivot.localEulerAngles.z);
+        for (int i = 0; i < orbiting.Count; i++)
+        {
+            var g = orbiting[i];
+            if (g != null && Mathf.Abs(g.canvasRenderer.GetAlpha() - orbitAlpha[i]) < 1e-3f)
+                g.canvasRenderer.SetAlpha(1f);
+        }
+        if (plane != null && plane.localScale == planeScaleSet)
+            plane.localScale = planeScale;
+        plane = null;
+        PlaneGraphic = null;
+        planeK = 1f;
+        stars.Clear();
+        starZ.Clear();
+        orbiting.Clear();
+        orbitLocal.Clear();
+        orbitAlpha.Clear();
+        skySet = false;
+        orbitRadius = 0f;
+        grid = null;
+        animation = null;
+        questionMarks = null;
+        Pivot = null;
+    }
+
+    /// <summary>Scale of <paramref name="t"/>'s local units in <paramref name="ancestor"/>'s, from local scales only
+    /// (a hidden canvas has world scale 0).</summary>
+    private static float ScaleIn(Transform t, Transform ancestor)
+    {
+        var s = 1f;
+        for (var p = t; p != null && p != ancestor; p = p.parent)
+            s *= Mathf.Abs(p.localScale.x);
+        return s;
+    }
+
+    /// <summary><paramref name="t"/>'s position in <paramref name="ancestor"/>'s local space, from local
+    /// transforms only.</summary>
+    private static Vector3 PointIn(Transform t, Transform ancestor)
+    {
+        var p = Vector3.zero;
+        for (var c = t; c != null && c != ancestor; c = c.parent)
+            p = c.localPosition + c.localRotation * Vector3.Scale(c.localScale, p);
+        return p;
+    }
+}

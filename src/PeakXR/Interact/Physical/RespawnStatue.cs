@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Affordances;
@@ -35,6 +36,7 @@ internal static class RespawnStatue
     private static RespawnChest statue;
     private static Collider[] colliders = System.Array.Empty<Collider>();
     private static float nextLook;
+    private static readonly List<RespawnChest> all = new();
     private static int touchFrame = -10;
     private static bool touchLeft;
     private static bool casting;
@@ -100,18 +102,32 @@ internal static class RespawnStatue
         }
     }
 
-    /// <summary>The nearest statue within <see cref="Near"/> of the body, looked up once a second (a scene search,
-    /// never per frame); its colliders are read once per statue.</summary>
+    /// <summary>Patched after Luggage.Awake: a statue lists itself the moment its map segment switches on. Listing
+    /// them by a scene-wide find every 30 s instead, inactive segments included, stalled a frame by 19 ms on the
+    /// beach (#6).</summary>
+    public static void Woke(Luggage luggage)
+    {
+        if (luggage is RespawnChest chest)
+            all.Add(chest);
+    }
+
+    /// <summary>The nearest active statue within <see cref="Near"/> of the body, picked once a second from the
+    /// statues that have woken (<see cref="Woke"/>). Its colliders are read once per statue.</summary>
     private static void Look(Character c)
     {
         float now = Time.unscaledTime;
         if (now < nextLook)
             return;
         nextLook = now + LookSeconds;
+        // Statues of scenes left behind.
+        all.RemoveAll(static s => s == null);
         RespawnChest best = null;
         float bestSq = Near * Near;
-        foreach (var s in Object.FindObjectsByType<RespawnChest>(FindObjectsSortMode.None))
+        foreach (var s in all)
         {
+            // Spent statues stay listed and active, so the UsedUp refusal still finds them.
+            if (s == null || !s.isActiveAndEnabled)
+                continue;
             float sq = (s.Center() - c.Center).sqrMagnitude;
             if (sq < bestSq)
             {

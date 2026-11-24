@@ -49,9 +49,10 @@ public readonly struct Rgba : IEquatable<Rgba>
 }
 
 /// <summary>
-/// Colours of the VR loading room, derived from the loading screen being shown so each load gets a
-/// fitting room without a per-screen table. The room keeps the screen's hue but a fixed, dark
-/// brightness, so a cream or white screen never flashes bright in the headset.
+/// Colours of the dark VR loading looks (Simple, Plane), derived from the loading screen being shown
+/// so each load gets a fitting space without a per-screen table. They keep the screen's hue at a
+/// fixed, dark brightness; the light looks (white warp, splash cream) are capped by
+/// <see cref="LoadingLooks.VoidCap"/> instead.
 /// </summary>
 public readonly struct LoadingPalette : IEquatable<LoadingPalette>
 {

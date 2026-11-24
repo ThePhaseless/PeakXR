@@ -236,20 +236,15 @@ internal sealed class SocialHands : IGripExtension
         for (int i = 0; i < stuck.Count; i++)
         {
             var s = stuck[i];
-            if (
-                s == null
-                || s.item == null
-                || s.stuckToCharacter == null
-                || !s.item.IsInteractible(c)
-            )
+            if (s == null || s.item == null || s.stuckToCharacter == null)
                 continue;
+            // Distance first: IsInteractible is the costlier test and only the nearest candidate needs it.
             float d = (s.item.Center() - pos).sqrMagnitude;
-            if (d < bestSq)
-            {
-                bestSq = d;
-                target = s.item;
-                who = s.stuckToCharacter;
-            }
+            if (d >= bestSq || !s.item.IsInteractible(c))
+                continue;
+            bestSq = d;
+            target = s.item;
+            who = s.stuckToCharacter;
         }
         if (target != null)
         {
@@ -371,8 +366,20 @@ internal sealed class SocialHands : IGripExtension
         return false;
     }
 
+    /// <summary>
+    /// The private <c>RunSettings.GetValue(string, bool)</c> (RunSettings.cs:346), which the public enum overload
+    /// calls with <c>setting.ToString()</c> (RunSettings.cs:377-380). Calling it with a constant name skips that
+    /// per-call enum string; null falls back to the public overload.
+    /// </summary>
+    internal static System.Func<string, bool, int> RunSettingValue;
+
     /// <summary>Run setting HelpingHand = 1 (CharacterGrabbing.isKickMode, CharacterGrabbing.cs:33).</summary>
-    private static bool KickMode => RunSettings.GetValue(RunSettings.SETTINGTYPE.HelpingHand) == 1;
+    private static bool KickMode =>
+        (
+            RunSettingValue != null
+                ? RunSettingValue(nameof(RunSettings.SETTINGTYPE.HelpingHand), false)
+                : RunSettings.GetValue(RunSettings.SETTINGTYPE.HelpingHand)
+        ) == 1;
 
     /// <summary>
     /// A pack shows on their back: one in the backpack slot, not in hand (CharacterBackpackHandler.LateUpdate,

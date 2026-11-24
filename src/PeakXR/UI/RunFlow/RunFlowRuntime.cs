@@ -188,14 +188,11 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         );
         channels = new[] { warp, segment, runEnd, credits, beach };
         cinema = new CinemaScreen(cfg);
-        // OnEnable already ran inside AddComponent, before this object had a screen.
-        cinema.Enable();
     }
 
     private void OnEnable()
     {
         SceneManager.sceneLoaded += OnSceneLoaded;
-        cinema?.Enable();
         LoadingScreenHandler.OnLoadingStart += OnLoadingStart;
     }
 
@@ -257,14 +254,14 @@ internal sealed class RunFlowRuntime : MonoBehaviour
     }
 
     /// <summary>OrbFogHandler.WaitForFogCatchUp ended (OrbFogHandler.cs:145): the segment swap waits on it and
-    /// follows 1 s later (MapHandler.cs:594-596), so the fade starts now, however long the fog took.</summary>
+    /// follows 1 s later (MapHandler.cs:705-714), so the fade starts now, however long the fog took.</summary>
     public static void OnFogCaughtUp()
     {
         if (instance != null && instance.segmentGate.FogCaughtUp())
             instance.StartSegmentHold(snap: false);
     }
 
-    /// <summary>MapHandler.ActivateCurrentSegment, the segment swap itself (MapHandler.cs:596-598): an armed swap
+    /// <summary>MapHandler.ActivateCurrentSegment, the segment swap itself (MapHandler.cs:712-714): an armed swap
     /// whose fade has not started goes black at once, so it never shows.</summary>
     public static void OnSegmentSwap()
     {

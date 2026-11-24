@@ -154,6 +154,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 $"[selftest] only {string.Join(", ", parsed.Patterns)}, setup still runs"
             );
         }
+        // The boot splash is over before the script's first step: vr.05c watches it from here.
+        if (VRRun && !Filtered("vr.05c-splash"))
+            StartSplashWatch();
         StartCoroutine(
             Guard(
                 Script(),
@@ -176,6 +179,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (VRRun)
             yield return Run("vr.00-session", 60f, Session());
         yield return VRStep("vr.01-rig", 20f, RigCheck());
+        yield return VRStep("vr.05c-splash", 2f, SplashCheck());
         // Past their own wait for the title's buttons (TitleButtonsSeconds), twice when they answer the popup first.
         yield return VRStep("vr.02-title-stage", 60f, TitleStageCheck());
         yield return VRStep("vr.02c-title-drawn", 65f, TitleDrawnCheck());
@@ -199,6 +203,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         // Not in hold mode: a person holding the controllers would fail its rest check.
         if (!hold)
             yield return VRStep("vr.505-controller-sampling", 600f, ControllerSamplingCheck());
+        yield return VRStep(
+            "vr.506-perf-ab-airport",
+            900f,
+            PerfSweepStep(PerfAirportId, "airport", true)
+        );
 
         if (!hold)
         {
@@ -226,6 +235,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         StartLoadWatch();
         yield return Run("04-beach", 300f, Level());
         yield return VRStep("vr.05-loading-space", 5f, LoadingCheck());
+        if (Ready)
+            yield return VRStep("vr.05b-loading-looks", 120f, LoadingLooksCheck());
         if (Ready && Singleton<MapHandler>.Instance != null)
         {
             if (VRSession.Active && VRRig.Instance != null && VRRig.Instance.Head != null)
@@ -248,6 +259,12 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
             yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());
             yield return VRStep("vr.279-perf-line", 65f, PerfProbeCheck());
+            yield return VRStep(
+                "vr.507-perf-ab-beach",
+                2400f,
+                PerfSweepStep(PerfBeachId, "beach", false)
+            );
+            yield return EyeStep("vr.508-shadow-shimmer", 240f, ShadowShimmerStep());
             yield return Run("04b-bug-report", 30f, BugReportCheck());
             yield return VRStep("vr.08-arm-reach", 15f, ArmReachCheck());
             yield return VRStep("vr.08b-hand-scale", 15f, HandScaleCheck());
@@ -310,6 +327,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             // End-of-run slot (WP5): steps that advance the segment or end the run, ending at the airport.
             yield return EndOfRunSteps();
         }
+        // A real leave to the title, last: only the save check and the summary follow, and neither needs the level.
+        if (!hold)
+            yield return VRStep("vr.541-leave-void", 40f, LeaveVoidCheck());
         yield return Run("99-save-untouched", 5f, SaveUntouched());
         Finish();
     }

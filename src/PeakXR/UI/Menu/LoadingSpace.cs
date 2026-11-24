@@ -5,6 +5,7 @@ using PeakXR.UI.Common;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using Photon.Pun;
+using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
@@ -13,13 +14,16 @@ using Zorro.Core;
 namespace PeakXR.UI.Menu;
 
 /// <summary>
-/// A small 3D room shown while a level loads and during the boot splash: void, gradient walls, a fading
-/// floor grid, the game's screen floating in it and a progress bar. The screen's flat backing card is hidden
-/// (<see cref="ScreenBacking"/>) so its art floats in layers at slightly different depths, and the room takes
-/// its colours from that backing (<see cref="LoadingPalette"/>), so every loading screen gets a fitting room.
-/// It has its own head-tracked camera, far below the world and on top of every other camera, so tracking
-/// stays alive even while the old scene is torn down and the new one has no camera yet. Everything is built at
-/// runtime from UI graphics (no game assets, no URP shaders that might be stripped).
+/// A void holding the game's own loading screen, shown while a level loads, during the boot splash and on the
+/// frame before a leave freezes on its scene load. The screen's flat backing card is hidden
+/// (<see cref="ScreenBacking"/>) so its art floats in layers at different depths, and each screen gets its own
+/// look (<see cref="LoadingLook"/>): the plain screens over a floor that fades into a void coloured from their
+/// backing (<see cref="LoadingPalette"/>), the white warp in a capped white void with motes, the flight as a
+/// planetarium (<see cref="LoadingPlanetarium"/>), the splash in place of its camera with its particles live
+/// (<see cref="LoadingSplash"/>), and a black void reading "Leaving...". It has its own head-tracked camera, on
+/// top of every other camera, so tracking stays alive even while the old scene is torn down and the new one has
+/// no camera yet. Only the game's own visuals and runtime-built UI graphics are used (no new assets, no URP
+/// shaders that might be stripped).
 /// </summary>
 [DefaultExecutionOrder(30500)]
 internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
@@ -29,25 +33,36 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private const float PanelWidth = 2.4f;
     private const float EyeHeight = 1.6f;
 
-    // Wall top = horizon x this; matches LoadingPalette's void so walls melt into the clear colour.
-    private const float WallTop = 0.2f;
-
     // Floor cells relative to the line colour (cells come out at about the horizon colour).
     private const float GridCell = 0.23f;
 
     private const float BlendSeconds = 1.2f;
 
-    // Floor half size, past the walls (25 m out): a smaller floor leaves a gap under the walls where the dark
-    // void shows as a black band just below the horizon.
+    // Floor half size: the radial fade melts its rim into the void long before the edge.
     private const float FloorHalf = 30f;
 
     // World-space UI sorts by order, then by distance: the floor's centre is nearer the eye than anything on it,
     // so without a lower order it is drawn over the progress bar and skip ring.
     private const int RoomOrder = DrawOrder.LoadingRoom;
 
-    // Gap between the screen's top-level layers, back to front, and the most any screen spreads.
+    // Gap between the screen's top-level layers, back to front, and the most a screen spreads, per look.
     private const float LayerStep = 0.06f;
     private const float MaxLayerSpread = 0.36f;
+    private const float PlaneLayerStep = 0.12f;
+    private const float PlaneLayerSpread = 0.6f;
+    private const float SplashLayerStep = 0.15f;
+    private const float SplashLayerSpread = 0.9f;
+
+    // The splash's skip ring sits this far under the eye.
+    private const float SplashRingDrop = 0.35f;
+
+    // White void motes: count, size range (m), colour (share of the void) and alpha.
+    private const int MoteCount = 24;
+    private const float MoteTint = 0.6f;
+    private const float MoteAlpha = 0.5f;
+
+    // The leaving label: canvas pixels and metres per pixel.
+    private const float LabelScale = 0.002f;
 
     // Skip ring: faint while the splash can be skipped, filling while a button is held.
     private const float SkipRingSize = 0.12f;
@@ -64,7 +79,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private Transform skipRing;
     private Image skipBack;
     private Image skipFill;
-    private readonly RawImage[] walls = new RawImage[4];
+    private GameObject floor;
     private RawImage grid;
     private RawImage horizonFade;
     private Quaternion facing = Quaternion.identity;
@@ -74,8 +89,29 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private MainCamera hiddenMain;
     private Camera hiddenCam;
     private int hiddenMask;
+    private UniversalAdditionalCameraData hiddenData;
+    private bool hiddenPost;
     private Camera splashCam;
     private int splashMask;
+    private FadeSphere fadeSphere;
+    private GameObject leaving;
+    private TextMeshProUGUI leavingText;
+    private bool leavingFont;
+    private GameObject motes;
+    private readonly Image[] moteImages = new Image[MoteCount];
+    private readonly Vector3[] moteBase = new Vector3[MoteCount];
+    private bool moteSprite;
+    private bool moteSpriteTried;
+    private static bool lookNamesLogged;
+
+    private LoadingLook look = LoadingLook.Simple;
+    private LoadingSplash splash;
+    private readonly LoadingPlanetarium planetarium = new();
+    private Color whiteVoid = Color.white;
+
+    // A moment after adoption, one line on whether the offsets written then still hold (an Animator may undo them).
+    private float adoptTime;
+    private bool holdLogged;
 
     // The current screen: hidden backing, inked dark art, lifted layers. Undone in Release.
     private readonly ScreenBacking backing = new();
@@ -85,6 +121,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private readonly List<Color> inkedColors = new();
     private readonly List<Transform> layers = new();
     private readonly List<float> layerZ = new();
+    private readonly List<float> layerSet = new();
     private readonly List<Transform> grown = new();
     private readonly List<Vector3> grownScale = new();
     private readonly HashSet<int> seen = new();
@@ -109,6 +146,30 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <summary>A loading room is up: ui.runflow holds its beach wake-up fade until it is gone.</summary>
     public static bool RoomUp { get; private set; }
 
+    /// <summary>The look in use (self-test).</summary>
+    internal LoadingLook Look => look;
+
+    /// <summary>The head-tracked loading camera (self-test).</summary>
+    internal Camera Camera => cam;
+
+    internal bool FloorShown => floor.activeInHierarchy;
+
+    internal bool MotesShown => motes.activeInHierarchy;
+
+    /// <summary>The leaving void is up (scene cut).</summary>
+    internal bool Leaving => look == LoadingLook.Leaving && Shown;
+
+    internal LoadingPlanetarium Planetarium => planetarium;
+
+    internal LoadingSplash Splash => splash;
+
+    /// <summary>Frame the leaving void last came up, -1 before (self-test).</summary>
+    internal static int LeavingFrame { get; private set; } = -1;
+
+    /// <summary>Raised in the frame the leaving void comes up, the only frame it renders before the load blocks
+    /// (self-test: its shot must be queued in that frame).</summary>
+    internal static event System.Action LeavingShown;
+
     public static LoadingSpace Create()
     {
         var go = new GameObject("PeakXR_LoadingSpace");
@@ -122,14 +183,30 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <see cref="MainCamera"/> (the splash camera) to cull while the room covers it.</summary>
     public void Show(Camera sceneCamera = null)
     {
-        // Face the panel the way the player is looking now, so nobody has to turn around.
-        var yaw = VRInput.HeadTracked ? BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N()) : 0f;
-        facing = Quaternion.Euler(0f, yaw, 0f);
-        var head = VRInput.HeadTracked ? VRInput.HeadPosition : Vector3.zero;
-        anchor = new Vector3(head.x, 0f, head.z);
+        if (look == LoadingLook.Leaving)
+            look = LoadingLook.Simple;
+        if (sceneCamera != splashCam)
+        {
+            CullSplash(sceneCamera);
+            // Adopt the screen again now that the splash camera is known.
+            Release();
+        }
+        FaceHead();
+        if (splashCam != null)
+        {
+            // The eye stands where the splash camera stood; the splash is drawn by this camera from there.
+            var head = VRInput.HeadTracked ? VRInput.HeadPosition : cam.transform.localPosition;
+            LoadingSplash.Align(splashCam, origin, head, HeadYaw());
+            look = LoadingLook.Splash;
+            toPalette = LoadingPalette.Default;
+            cam.backgroundColor = Color.black;
+        }
+        else
+        {
+            origin.SetPositionAndRotation(Center, Quaternion.identity);
+            cam.cullingMask = ~0;
+        }
         PlaceProgress();
-        progressBar.gameObject.SetActive(sceneCamera == null);
-        skipRing.gameObject.SetActive(sceneCamera != null);
         SetSkipProgress(0f);
         TrackHead();
         // Shown from black: take the screen's colours at once, no visible blend.
@@ -138,12 +215,40 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         space.SetActive(true);
         Shown = RoomUp = true;
         HideGameCamera();
-        if (sceneCamera != splashCam)
-        {
-            CullSplash(sceneCamera);
-            // Adopt the screen again now that the splash camera's clear colour is known.
-            Release();
-        }
+        ApplyLook();
+    }
+
+    /// <summary>The frame before a synchronous scene load freezes the headset on its last image: a black void with a
+    /// still "Leaving..." label, drawn over everything (this camera's fade sphere is off, and it covers the rig
+    /// camera and its fade). Fully synchronous, no easing: the frame this runs in is the one kept. A loading canvas
+    /// still alive is never adopted again while it shows (<see cref="Place"/>).</summary>
+    public void ShowLeaving()
+    {
+        Undo();
+        seen.Clear();
+        look = LoadingLook.Leaving;
+        blending = false;
+        CullSplash(null);
+        FaceHead();
+        origin.SetPositionAndRotation(Center, Quaternion.identity);
+        cam.cullingMask = ~0;
+        cam.backgroundColor = Color.black;
+        PrepareLabel();
+        var head = VRInput.HeadTracked ? VRInput.HeadPosition.y : EyeHeight;
+        leaving.transform.SetPositionAndRotation(
+            origin.TransformPoint(
+                anchor + Vector3.up * head + facing * new Vector3(0f, 0f, PanelDistance)
+            ),
+            origin.rotation * facing
+        );
+        space.SetActive(true);
+        Shown = RoomUp = true;
+        HideGameCamera();
+        TrackHead();
+        ApplyLook();
+        LeavingFrame = Time.frameCount;
+        Plugin.Log.LogInfo($"[ui.menu] leaving void up at frame {LeavingFrame}");
+        LeavingShown?.Invoke();
     }
 
     public void Hide()
@@ -152,6 +257,39 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         Shown = RoomUp = false;
         RestoreGameCamera();
         CullSplash(null);
+        cam.cullingMask = ~0;
+        look = LoadingLook.Simple;
+        origin.SetPositionAndRotation(Center, Quaternion.identity);
+        fadeSphere.gameObject.SetActive(true);
+    }
+
+    /// <summary>Faces the space the way the player is looking now, so nobody has to turn around, centred on where
+    /// they stand.</summary>
+    private void FaceHead()
+    {
+        facing = Quaternion.Euler(0f, HeadYaw(), 0f);
+        var head = VRInput.HeadTracked ? VRInput.HeadPosition : Vector3.zero;
+        anchor = new Vector3(head.x, 0f, head.z);
+    }
+
+    private static float HeadYaw() =>
+        VRInput.HeadTracked ? BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N()) : 0f;
+
+    /// <summary>What shows for the current look: the floor only under the plain screens, the progress bar for
+    /// loads, the skip ring for the splash, motes in the white void, the label while leaving.</summary>
+    private void ApplyLook()
+    {
+        floor.SetActive(LoadingLooks.HasFloor(look));
+        progressBar.gameObject.SetActive(
+            look is LoadingLook.Simple or LoadingLook.Plane or LoadingLook.White
+        );
+        skipRing.gameObject.SetActive(look == LoadingLook.Splash);
+        leaving.SetActive(look == LoadingLook.Leaving);
+        fadeSphere.gameObject.SetActive(look != LoadingLook.Leaving);
+        var showMotes = look == LoadingLook.White && MoteSprite();
+        if (showMotes)
+            PlaceMotes();
+        motes.SetActive(showMotes);
     }
 
     /// <summary>Puts the current screen back as the game made it (VR stopped); screens are adopted again on
@@ -165,11 +303,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private void Undo()
     {
         backing.Restore();
-        for (int i = 0; i < inked.Count; i++)
-            if (inked[i] != null)
-                inked[i].color = inkedColors[i];
-        inked.Clear();
-        inkedColors.Clear();
+        RestoreInk();
+        splash.Undo();
+        planetarium.Undo();
         for (int i = 0; i < layers.Count; i++)
             if (layers[i] != null)
             {
@@ -178,6 +314,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             }
         layers.Clear();
         layerZ.Clear();
+        layerSet.Clear();
         for (int i = 0; i < grown.Count; i++)
             if (grown[i] != null)
                 grown[i].localScale = grownScale[i];
@@ -185,10 +322,25 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         grownScale.Clear();
     }
 
+    /// <summary>Gives inked art its own colour back, keeping the live alpha (the game's Animator owns it). The
+    /// splash calls this once its void turns light.</summary>
+    private void RestoreInk()
+    {
+        for (int i = 0; i < inked.Count; i++)
+            if (inked[i] != null)
+            {
+                var c = inkedColors[i];
+                inked[i].color = new Color(c.r, c.g, c.b, inked[i].color.a);
+            }
+        inked.Clear();
+        inkedColors.Clear();
+    }
+
     /// <summary>The game's camera (old scene, then the new one) keeps rendering under the room until the load
     /// ends, extra wait included (A/LoadingScreenHandler.cs:132). Cull everything so it costs almost nothing.
     /// Not <c>enabled = false</c>: game code reads <c>Camera.main</c> every frame without a null check
-    /// (Zorro DistanceDisablerHandler.Update, SmallShadowHandler.Update).</summary>
+    /// (Zorro DistanceDisablerHandler.Update, SmallShadowHandler.Update). Its post pass goes too: the room's
+    /// own camera draws over it (depth 100, solid clear), so that pass is wasted work.</summary>
     private void HideGameCamera()
     {
         var main = MainCamera.instance;
@@ -201,18 +353,29 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             return;
         hiddenMask = hiddenCam.cullingMask;
         hiddenCam.cullingMask = 0;
+        if (hiddenCam.TryGetComponent(out hiddenData))
+        {
+            hiddenPost = hiddenData.renderPostProcessing;
+            hiddenData.renderPostProcessing = false;
+        }
     }
 
     private void RestoreGameCamera()
     {
         if (hiddenCam != null)
             hiddenCam.cullingMask = hiddenMask;
+        if (hiddenData != null)
+            hiddenData.renderPostProcessing = hiddenPost;
         hiddenMain = null;
         hiddenCam = null;
+        hiddenData = null;
     }
 
-    /// <summary>The splash camera draws screen-sized particle bursts sized for a 60 degree flat view
-    /// (Pretitle Hole/BG/Sharps, 5-10 m ahead); in the headset their round edges show. The room covers it.</summary>
+    /// <summary>The loading camera stands in for the splash camera: the splash camera is culled to nothing (its
+    /// flat render, post effects and streak are replaced, not drawn twice), and the loading camera draws what it
+    /// drew (the splash canvas and its particles) plus the space's own objects. Post-processing stays off on the
+    /// loading camera, so the lens distortion, chromatic aberration and bloom of LogoCombineSequence.cs:46 stay
+    /// off too.</summary>
     private void CullSplash(Camera sceneCamera)
     {
         if (splashCam == sceneCamera)
@@ -221,9 +384,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             splashCam.cullingMask = splashMask;
         splashCam = sceneCamera;
         if (splashCam == null)
+        {
+            cam.cullingMask = ~0;
             return;
+        }
         splashMask = splashCam.cullingMask;
         splashCam.cullingMask = 0;
+        cam.cullingMask = splashMask | (1 << space.layer);
     }
 
     public PlacementResult Place(
@@ -233,43 +400,121 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         out float widthMeters
     )
     {
+        // A loading canvas outlives the load by seconds (destroyed 6 s after Finish): never over the leaving void.
+        if (look == LoadingLook.Leaving)
+        {
+            PanelPose(out position, out rotation);
+            widthMeters = 0f;
+            return PlacementResult.Hidden;
+        }
         if (seen.Add(canvas.GetInstanceID()))
             Adopt(canvas);
-        PanelPose(out position, out rotation);
+        if (
+            look != LoadingLook.Splash
+            || splashCam == null
+            || !splash.Place(splashCam, canvas, out position, out rotation, out _)
+        )
+            PanelPose(out position, out rotation);
         widthMeters = canvasWidth * layout.MetersPerUnit;
         return Shown ? PlacementResult.Placed : PlacementResult.Hidden;
     }
 
-    /// <summary>A new screen: hide its backing, ink art drawn for a light backing, spread its layers in depth
-    /// and blend the room towards its colours. Once per canvas, never per frame.</summary>
+    /// <summary>A new screen: pick its look, hide its backing, ink art drawn for a light backing, spread its layers
+    /// in depth and blend the space towards its colours. Once per canvas, never per frame.</summary>
     private void Adopt(Canvas canvas)
     {
         Undo();
         fills.Clear();
         kept.Clear();
-        // The splash shows its camera's clear colour wherever its art is transparent.
-        if (splashCam != null && splashCam.clearFlags == CameraClearFlags.SolidColor)
-        {
-            var bg = splashCam.backgroundColor;
-            fills.Add(new Rgba(bg.r, bg.g, bg.b));
-        }
+        var rootName = canvas.transform.root.name;
+        look = splashCam != null ? LoadingLook.Splash : LookFor(rootName);
         backing.Scan(canvas, fills, kept);
+        var root = (RectTransform)canvas.transform;
+        adoptTime = Time.unscaledTime;
+        holdLogged = false;
+        if (look == LoadingLook.Splash)
+            AdoptSplash(canvas, root);
+        else
+            AdoptScreen(canvas, root);
+        PlaceProgress();
+        ApplyLook();
+        Plugin.Log.LogInfo(
+            $"[ui.menu] loading space for '{rootName}': look {look}, hid {backing.HiddenCount} fill(s), "
+                + $"inked {inked.Count}, {layers.Count} layer(s), {canvasWidth * layout.MetersPerUnit:0.00} m wide, "
+                + $"art {layout.ContentBottom:0.00} m above the floor"
+        );
+    }
+
+    /// <summary>The plain, white and flight screens: fitted to a comfortable view in front of the player.</summary>
+    private void AdoptScreen(Canvas canvas, RectTransform root)
+    {
         var target = LoadingPalette.For(fills, destination);
-        InkDarkArt(target);
+        whiteVoid = ToColor(LoadingLooks.WhiteVoid(destination));
+        // The white void is light: dark art reads on it as drawn, light art (the cream LOADING text) takes its ink.
+        if (look == LoadingLook.White)
+            InkLightArt();
+        else
+            InkDarkArt(target);
+        if (look == LoadingLook.Plane)
+            planetarium.Find(canvas, kept);
         // Fit once to know the scale, grow the text against it, then fit again so the grown text is inside the
         // bounds (the second fit may shrink a little: the text then lands just under the minimum, never over the art).
-        Fit((RectTransform)canvas.transform);
+        Fit(root);
         if (GrowText(canvas.transform))
-            Fit((RectTransform)canvas.transform);
-        Spread(canvas);
-        PlaceProgress();
+            Fit(root);
+        if (look == LoadingLook.Plane)
+        {
+            planetarium.Adopt(root, layout, PanelDistance, EyeHeight);
+            Spread(canvas, PlaneLayerStep, PlaneLayerSpread);
+        }
+        else
+            Spread(canvas, LayerStep, MaxLayerSpread);
         Plugin.Log.LogInfo(
-            $"[ui.menu] loading room for '{canvas.transform.root.name}': hid {backing.HiddenCount} fill(s), "
-                + $"inked {inked.Count}, {layers.Count} layer(s), {canvasWidth * layout.MetersPerUnit:0.00} m wide, "
-                + $"art {layout.ContentBottom:0.00} m above the floor, palette horizon {target.Horizon} accent {target.Accent}"
+            $"[ui.menu] loading palette horizon {target.Horizon} accent {target.Accent}"
+                + (look == LoadingLook.White ? $", white void {whiteVoid}" : "")
         );
         BlendTo(target);
     }
+
+    /// <summary>The splash: its canvas where its camera saw it, logos in depth, black logos inked for the dark
+    /// start, the void composited from its fills (<see cref="LoadingSplash"/>).</summary>
+    private void AdoptSplash(Canvas canvas, RectTransform root)
+    {
+        blending = false;
+        toPalette = LoadingPalette.Default;
+        InkDarkArt(LoadingPalette.Default);
+        canvasWidth = root.rect.width > 0f ? root.rect.width : 1920f;
+        splash.Place(splashCam, canvas, out _, out _, out var width);
+        var eye = cam.transform.localPosition.y;
+        layout = new LoadingLayout(
+            width > 0f ? width / canvasWidth : PanelWidth / canvasWidth,
+            eye,
+            eye - SplashRingDrop
+        );
+        splash.Adopt(splashCam);
+        Spread(canvas, SplashLayerStep, SplashLayerSpread);
+        cam.backgroundColor = Color.black;
+        ApplyPalette(LoadingPalette.Default);
+    }
+
+    /// <summary>The look for a loading screen by its root name (<see cref="LoadingLooks.ForScreen"/>). The handler's
+    /// prefab names (A/LoadingScreenHandler.cs:18-24) are logged once, so a renamed prefab shows in the log.</summary>
+    private static LoadingLook LookFor(string rootName)
+    {
+        var handler = RetrievableResourceSingleton<LoadingScreenHandler>.Instance;
+        if (handler != null && !lookNamesLogged)
+        {
+            lookNamesLogged = true;
+            Plugin.Log.LogInfo(
+                $"[ui.menu] loading prefabs: basic '{Name(handler.loadingScreenPrefabBasic)}', plane "
+                    + $"'{Name(handler.loadingScreenPrefabPlane)}', white '{Name(handler.loadingScreenPrefabWhite)}', "
+                    + $"white instant '{Name(handler.loadingScreenPrefabWhiteInstant)}'"
+            );
+        }
+        return LoadingLooks.ForScreen(rootName);
+    }
+
+    private static string Name(LoadingScreen prefab) => prefab != null ? prefab.name : null;
 
     /// <summary>The fit shrinks the whole screen to a comfortable view, which leaves its text too small to read
     /// (the plane screen's ring spells LOADING... five times round the globe by design, LoadingScreenAnimation.cs:29,
@@ -313,9 +558,32 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         }
     }
 
+    /// <summary>The white void's counterpart of <see cref="InkDarkArt"/>: art too light to read on the void (under
+    /// <see cref="LoadingLooks.MinTextContrast"/>) takes the void's dark ink, keeping its live alpha.</summary>
+    private void InkLightArt()
+    {
+        if (backing.HiddenCount == 0)
+            return;
+        var bright = new Rgba(whiteVoid.r, whiteVoid.g, whiteVoid.b);
+        var ink = WhiteInk();
+        foreach (var g in kept)
+        {
+            var c = g.color;
+            if (
+                LoadingLooks.Contrast(new Rgba(c.r, c.g, c.b), bright)
+                >= LoadingLooks.MinTextContrast
+            )
+                continue;
+            inked.Add(g);
+            inkedColors.Add(c);
+            g.color = new Color(ink.r, ink.g, ink.b, c.a);
+        }
+    }
+
     /// <summary>Pushes the screen's top-level layers apart, earlier siblings further back, so the background
-    /// animation sits behind the globe and the plane in stereo. Draw order is unchanged (hierarchy order).</summary>
-    private void Spread(Canvas canvas)
+    /// animation sits behind the globe and the plane in stereo. Draw order is unchanged (hierarchy order). Layers
+    /// whose graphics are not kept (backings, the planetarium's grid) stay put.</summary>
+    private void Spread(Canvas canvas, float layerStep, float maxSpread)
     {
         if (backing.HiddenCount == 0)
             return;
@@ -330,13 +598,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             layers.Add(child);
             layerZ.Add(child.localPosition.z);
         }
-        var step =
-            layers.Count > 1 ? Mathf.Min(LayerStep, MaxLayerSpread / (layers.Count - 1)) : 0f;
+        var step = layers.Count > 1 ? Mathf.Min(layerStep, maxSpread / (layers.Count - 1)) : 0f;
         for (int i = 0; i < layers.Count; i++)
         {
             var p = layers[i].localPosition;
             var back = (layers.Count - 1 - i) * step * unitsPerMeter;
             layers[i].localPosition = new Vector3(p.x, p.y, layerZ[i] + back);
+            layerSet.Add(layers[i].localPosition.z);
         }
     }
 
@@ -353,15 +621,23 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private void ApplyPalette(LoadingPalette p)
     {
         palette = p;
-        cam.backgroundColor = ToColor(p.Void);
-        var horizon = ToColor(p.Horizon);
-        for (int i = 0; i < walls.Length; i++)
-            walls[i].color = horizon;
-        horizonFade.color = horizon;
+        // The splash writes its own composited void (LoadingSplash.Tick).
+        if (look != LoadingLook.Splash)
+            cam.backgroundColor = ClearTarget();
+        // The floor melts into the void.
+        horizonFade.color = ToColor(p.Void);
         grid.color = ToColor(p.GridLine);
-        progressImage.color = ToColor(p.Accent);
+        // On the white void the light accent would not show: a darker shade of the void instead.
+        var accent = look == LoadingLook.White ? LightTint() : ToColor(p.Accent);
+        progressImage.color = accent;
         skipFill.color = ToColor(p.Accent);
-        var ink = ToColor(p.Ink);
+        if (look == LoadingLook.White)
+        {
+            var mote = new Color(accent.r, accent.g, accent.b, MoteAlpha);
+            for (int i = 0; i < moteImages.Length; i++)
+                moteImages[i].color = mote;
+        }
+        var ink = look == LoadingLook.White ? WhiteInk() : ToColor(p.Ink);
         for (int i = 0; i < inked.Count; i++)
         {
             var g = inked[i];
@@ -372,14 +648,30 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     private static Color ToColor(Rgba c) => new(c.R, c.G, c.B, 1f);
 
+    /// <summary>The clear colour each look wants (the splash eases its own).</summary>
+    private Color ClearTarget() =>
+        look switch
+        {
+            LoadingLook.White => whiteVoid,
+            LoadingLook.Leaving => Color.black,
+            LoadingLook.Splash => cam.backgroundColor,
+            _ => ToColor(palette.Void),
+        };
+
+    private Color WhiteInk() =>
+        ToColor(LoadingLooks.WhiteInk(new Rgba(whiteVoid.r, whiteVoid.g, whiteVoid.b)));
+
+    private Color LightTint() =>
+        new(whiteVoid.r * MoteTint, whiteVoid.g * MoteTint, whiteVoid.b * MoteTint, 1f);
+
     private void PanelPose(out Vector3 position, out Quaternion rotation)
     {
-        position =
-            origin.position
-            + anchor
-            + Vector3.up * layout.CenterHeight
-            + facing * new Vector3(layout.CenterX, 0f, PanelDistance);
-        rotation = facing;
+        position = origin.TransformPoint(
+            anchor
+                + Vector3.up * layout.CenterHeight
+                + facing * new Vector3(layout.CenterX, 0f, PanelDistance)
+        );
+        rotation = origin.rotation * facing;
     }
 
     private void OnEnable() => LatePose.Posed += TrackHead;
@@ -401,8 +693,41 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             blending = t < 1f;
             ApplyPalette(LoadingPalette.Lerp(fromPalette, toPalette, Mathf.SmoothStep(0f, 1f, t)));
         }
+        switch (look)
+        {
+            case LoadingLook.Splash:
+                splash.Tick(splashCam, cam, Time.unscaledDeltaTime);
+                break;
+            case LoadingLook.Plane:
+                planetarium.Tick();
+                break;
+            case LoadingLook.White:
+                BobMotes();
+                break;
+        }
+        if (!holdLogged && Time.unscaledTime - adoptTime > 1f && look != LoadingLook.Leaving)
+            LogHold();
         // Runs after RigDriver (order 600) has bound and copied a new scene's camera.
         HideGameCamera();
+    }
+
+    /// <summary>Once, a second after adoption: whether the layer depths and the grid sky still hold, or an Animator
+    /// wrote over them (then they need a per-frame rewrite).</summary>
+    private void LogHold()
+    {
+        holdLogged = true;
+        var lost = 0;
+        for (int i = 0; i < layers.Count; i++)
+            if (layers[i] != null && !Mathf.Approximately(layers[i].localPosition.z, layerSet[i]))
+                lost++;
+        Plugin.Log.LogInfo(
+            $"[ui.menu] loading space offsets after 1 s: {layers.Count - lost}/{layers.Count} layer depth(s) hold"
+                + (
+                    look == LoadingLook.Plane
+                        ? $", grid sky {(planetarium.SkyHolds ? "holds" : "undone")}"
+                        : ""
+                )
+        );
     }
 
     private void TrackHead()
@@ -455,22 +780,25 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             && UniversalRenderPipeline.asset.rendererDataList.Length > 1
         )
             data.SetRenderer(1);
-        FadeSphere.Attach(camGo.transform, cam);
+        fadeSphere = FadeSphere.Attach(camGo.transform, cam);
+        splash = new LoadingSplash(backing, RestoreInk);
 
         BuildFloor();
-        BuildWalls();
         BuildProgress();
         BuildSkipRing();
+        BuildLabel();
+        BuildMotes();
         ApplyPalette(LoadingPalette.Default);
         space.SetActive(false);
     }
 
     private void BuildFloor()
     {
-        var floor = WorldCanvas("Floor", new Vector2(FloorHalf * 200f, FloorHalf * 200f), 0.01f);
-        floor.sortingOrder = RoomOrder;
-        floor.transform.localPosition = Vector3.zero;
-        floor.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        var canvas = WorldCanvas("Floor", new Vector2(FloorHalf * 200f, FloorHalf * 200f), 0.01f);
+        canvas.sortingOrder = RoomOrder;
+        canvas.transform.localPosition = Vector3.zero;
+        canvas.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        floor = canvas.gameObject;
 
         grid = UIBuild.Child<RawImage>(floor.transform, "Grid");
         grid.texture = GridTexture();
@@ -481,24 +809,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         horizonFade = UIBuild.Child<RawImage>(floor.transform, "HorizonFade");
         horizonFade.texture = RadialFadeTexture();
         UIBuild.Stretch(horizonFade.rectTransform);
-    }
-
-    private void BuildWalls()
-    {
-        var gradient = VerticalGradientTexture();
-        for (int i = 0; i < 4; i++)
-        {
-            var rotation = Quaternion.Euler(0f, 90f * i, 0f);
-            var wall = WorldCanvas("Wall" + i, new Vector2(5000f, 3000f), 0.01f);
-            wall.sortingOrder = RoomOrder;
-            wall.transform.SetLocalPositionAndRotation(
-                rotation * new Vector3(0f, 15f, 25f),
-                rotation
-            );
-            walls[i] = UIBuild.Child<RawImage>(wall.transform, "Sky");
-            walls[i].texture = gradient;
-            UIBuild.Stretch(walls[i].rectTransform);
-        }
     }
 
     private void BuildProgress()
@@ -517,14 +827,127 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private void PlaceProgress()
     {
         var height = Mathf.Max(layout.ContentBottom - 0.1f, 0.15f);
-        var position =
-            origin.position
-            + anchor
-            + Vector3.up * height
-            + facing * new Vector3(0f, 0f, PanelDistance - 0.05f);
-        progressBar.SetPositionAndRotation(position, facing);
-        skipRing.SetPositionAndRotation(position, facing);
+        var position = origin.TransformPoint(
+            anchor + Vector3.up * height + facing * new Vector3(0f, 0f, PanelDistance - 0.05f)
+        );
+        var rotation = origin.rotation * facing;
+        progressBar.SetPositionAndRotation(position, rotation);
+        skipRing.SetPositionAndRotation(position, rotation);
     }
+
+    private void BuildLabel()
+    {
+        var canvas = WorldCanvas("Leaving", new Vector2(1200f, 200f), LabelScale);
+        leaving = canvas.gameObject;
+        leavingText = UIBuild.Child<TextMeshProUGUI>(canvas.transform, "Text");
+        UIBuild.Stretch(leavingText.rectTransform);
+        leavingText.alignment = TextAlignmentOptions.Center;
+        leavingText.fontSize = 72f;
+        leavingText.textWrappingMode = TextWrappingModes.NoWrap;
+        leaving.SetActive(false);
+    }
+
+    /// <summary>The label in the game's own loading font and colour (the basic screen's LOADING text), first use
+    /// only. The game has no "Leaving..." string (LEAVINGAFK reads "Leaving / AFK"), so it is plain English.</summary>
+    private void PrepareLabel()
+    {
+        leavingText.text = "Leaving...";
+        if (leavingFont)
+            return;
+        leavingFont = true;
+        var handler = RetrievableResourceSingleton<LoadingScreenHandler>.Instance;
+        var prefab = handler != null ? handler.loadingScreenPrefabBasic : null;
+        var source = prefab != null ? prefab.GetComponentInChildren<TMP_Text>(true) : null;
+        if (source != null && source.font != null)
+        {
+            leavingText.font = source.font;
+            leavingText.fontSharedMaterial = source.fontSharedMaterial;
+            leavingText.color = source.color;
+        }
+        else
+        {
+            leavingText.font = TMP_Settings.defaultFontAsset;
+            leavingText.color = new Color(0.89f, 0.86f, 0.82f, 1f);
+        }
+    }
+
+    private void BuildMotes()
+    {
+        var canvas = WorldCanvas("Motes", new Vector2(100f, 100f), 0.01f);
+        motes = canvas.gameObject;
+        for (int i = 0; i < MoteCount; i++)
+        {
+            var image = UIBuild.Child<Image>(canvas.transform, "Mote");
+            // 6-12 cm across.
+            var size = 6f + 6f * Frac(i * 0.381966f);
+            image.rectTransform.sizeDelta = new Vector2(size, size);
+            moteImages[i] = image;
+        }
+        motes.SetActive(false);
+    }
+
+    /// <summary>The soft dot the flight screen draws its glow and bar ends with (sprite UI_BlurCircle), read from
+    /// the prefab (A/LoadingScreenHandler.cs:20) without instantiating it. False if it is gone.</summary>
+    private bool MoteSprite()
+    {
+        if (moteSpriteTried)
+            return moteSprite;
+        moteSpriteTried = true;
+        var handler = RetrievableResourceSingleton<LoadingScreenHandler>.Instance;
+        var prefab = handler != null ? handler.loadingScreenPrefabPlane : null;
+        if (prefab != null)
+            foreach (var image in prefab.GetComponentsInChildren<Image>(true))
+                if (image.sprite != null && image.sprite.name == "UI_BlurCircle")
+                {
+                    foreach (var mote in moteImages)
+                        mote.sprite = image.sprite;
+                    moteSprite = true;
+                    break;
+                }
+        if (!moteSprite)
+            Plugin.Log.LogInfo(
+                "[ui.menu] UI_BlurCircle not found on the plane prefab: no motes in the white void"
+            );
+        return moteSprite;
+    }
+
+    /// <summary>Motes scattered round the player (Core <see cref="LoadingLooks.MotePoint"/>), each facing the eye.</summary>
+    private void PlaceMotes()
+    {
+        var eye = origin.TransformPoint(anchor + Vector3.up * cam.transform.localPosition.y);
+        for (int i = 0; i < MoteCount; i++)
+        {
+            var p = LoadingLooks.MotePoint(i, MoteCount);
+            var position = origin.TransformPoint(anchor + new Vector3(p.X, p.Y, p.Z));
+            moteBase[i] = position;
+            moteImages[i]
+                .transform.SetPositionAndRotation(
+                    position,
+                    Quaternion.LookRotation(position - eye)
+                );
+        }
+    }
+
+    /// <summary>Each mote bobs on its own (6-9 s, its own phase): no shared drift, so no sense of moving.
+    /// Transforms only.</summary>
+    private void BobMotes()
+    {
+        if (!motes.activeSelf)
+            return;
+        var t = Time.unscaledTime * 2f * Mathf.PI;
+        for (int i = 0; i < MoteCount; i++)
+        {
+            var period = 6f + 3f * Frac(i * 0.618034f);
+            var phase = i * 2.399f;
+            var mote = moteImages[i].transform;
+            mote.position =
+                moteBase[i]
+                + Vector3.up * (0.05f * Mathf.Sin(t / period + phase))
+                + mote.right * (0.03f * Mathf.Sin(t / (period * 1.3f) + phase));
+        }
+    }
+
+    private static float Frac(float x) => x - Mathf.Floor(x);
 
     /// <summary>Hold progress of the splash skip, 0..1.</summary>
     public void SetSkipProgress(float progress)
@@ -544,7 +967,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     public void SetDestination(string scene)
     {
         destination = DestinationKey(scene);
-        if (backing.Canvas != null)
+        whiteVoid = ToColor(LoadingLooks.WhiteVoid(destination));
+        if (backing.Canvas != null && look != LoadingLook.Splash && look != LoadingLook.Leaving)
             BlendTo(LoadingPalette.For(fills, destination));
     }
 
@@ -627,7 +1051,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     /// <summary>The part of the rect an aspect-preserving image really draws (the plane screen's grid rect is
     /// 3439x8188 but draws a 3439 disc).</summary>
-    private static Rect Drawn(Graphic g, Rect r, Vector2 pivot)
+    internal static Rect Drawn(Graphic g, Rect r, Vector2 pivot)
     {
         if (
             g is not Image { preserveAspect: true, sprite: { } sprite }
@@ -725,7 +1149,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         return tex;
     }
 
-    /// <summary>Clear in the middle, the horizon colour at the rim: the floor melts into the horizon.</summary>
+    /// <summary>Clear in the middle, the void colour at the rim: the floor melts into the void.</summary>
     private static Texture2D RadialFadeTexture()
     {
         const int size = 128;
@@ -747,23 +1171,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             pixels[y * size + x] = new Color(1f, 1f, 1f, t);
         }
         tex.SetPixels(pixels);
-        tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
-        return tex;
-    }
-
-    /// <summary>Horizon brightness at the bottom, the void's at the top.</summary>
-    private static Texture2D VerticalGradientTexture()
-    {
-        const int height = 64;
-        var tex = new Texture2D(1, height, TextureFormat.RGBA32, mipChain: false)
-        {
-            wrapMode = TextureWrapMode.Clamp,
-        };
-        for (int y = 0; y < height; y++)
-        {
-            var v = Mathf.Lerp(1f, WallTop, Mathf.Pow(y / (height - 1f), 0.6f));
-            tex.SetPixel(0, y, new Color(v, v, v, 1f));
-        }
         tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
         return tex;
     }

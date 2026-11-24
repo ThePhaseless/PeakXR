@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
@@ -68,6 +69,17 @@ internal sealed class PackStash : IGripExtension
     private int walkRayId;
     private Collider rayCollider;
     private IInteractible rayTarget;
+
+    /// <summary>This walk has cast its aim ray: only once a pack is in range, so a walk with none nearby skips it.</summary>
+    private bool rayCast;
+
+    /// <summary>Every non-rocket pack in <c>Item.ALL_ITEMS</c>, any state, rebuilt every <see cref="PacksEvery"/>:
+    /// the stash and point walks read it each frame instead of every item. Readers keep their live state checks.</summary>
+    private readonly List<Backpack> packs = new(16);
+    private float packsAt = float.NegativeInfinity;
+
+    // shortcut: a newly dropped or spawned pack joins up to 0.25 s late; rebuild on Item spawn if a stash test flakes.
+    private const float PacksEvery = 0.25f;
 
     private static ReachOutTracker NewPoint() =>
         new(PackDrop.PointAcquire, PackDrop.PointHold, PackDrop.PointDwell, ReachOut.Grace);
@@ -287,43 +299,16 @@ internal sealed class PackStash : IGripExtension
         walkBest = walkHeld = NoPick;
         walkBestAngle = float.MaxValue;
         walkRayId = -1;
-        // shortcut: one ray against solid colliders; a worn pack with only trigger colliders falls back to its angle.
-        // Past the player's own arm, which the ray starts in; a friend's worn pack still counts and your own is no target.
-        if (
-            HandAim.FirstHit(
-                c,
-                from,
-                dir,
-                PackDrop.PointSearch + 1f,
-                out var hit,
-                QueryTriggerInteraction.Ignore
-            )
-        )
-        {
-            if (!ReferenceEquals(hit.collider, rayCollider))
-            {
-                rayCollider = hit.collider;
-                rayTarget = hit.collider.GetComponentInParent<IInteractible>();
-            }
-        }
-        else
-        {
-            rayCollider = null;
-            rayTarget = null;
-        }
+        rayCast = false;
         var eye = c.Head;
-        var items = Item.ALL_ITEMS;
+        var items = Packs();
         for (int i = 0; i < items.Count; i++)
         {
-            if (
-                items[i] is not Backpack pack
-                || pack == null
-                || pack.itemState != ItemState.Ground
-                || pack.backpackType == BackpackSlot.BackpackType.Rocketpack
-                || !pack.IsInteractible(c)
-            )
+            var pack = items[i];
+            if (pack == null || pack.itemState != ItemState.Ground || !pack.IsInteractible(c))
                 continue;
             Offer(
+                c,
                 t,
                 from,
                 dir,
@@ -353,6 +338,7 @@ internal sealed class PackStash : IGripExtension
             if (visuals == null || !visuals.isActiveAndEnabled)
                 continue;
             Offer(
+                c,
                 t,
                 from,
                 dir,
@@ -366,9 +352,66 @@ internal sealed class PackStash : IGripExtension
                 }
             );
         }
+        if (!rayCast)
+        {
+            rayCollider = null;
+            rayTarget = null;
+        }
+    }
+
+    /// <summary>The aim ray, once per walk: past the player's own arm, which the ray starts in; a friend's worn pack
+    /// still counts and your own is no target.</summary>
+    private void CastRay(Character c, Vector3 from, Vector3 dir)
+    {
+        rayCast = true;
+        // shortcut: one ray against solid colliders; a worn pack with only trigger colliders falls back to its angle.
+        if (
+            HandAim.FirstHit(
+                c,
+                from,
+                dir,
+                PackDrop.PointSearch + 1f,
+                out var hit,
+                QueryTriggerInteraction.Ignore
+            )
+        )
+        {
+            if (!ReferenceEquals(hit.collider, rayCollider))
+            {
+                rayCollider = hit.collider;
+                rayTarget = hit.collider.GetComponentInParent<IInteractible>();
+            }
+        }
+        else
+        {
+            rayCollider = null;
+            rayTarget = null;
+        }
+    }
+
+    /// <summary>The cached pack list (<see cref="packs"/>), rebuilt when it is <see cref="PacksEvery"/> old. Same
+    /// filter the walks used on <c>Item.ALL_ITEMS</c>: a backpack, alive, not a rocket pack.</summary>
+    private List<Backpack> Packs()
+    {
+        if (Time.unscaledTime - packsAt < PacksEvery)
+            return packs;
+        packsAt = Time.unscaledTime;
+        packs.Clear();
+        var items = Item.ALL_ITEMS;
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (
+                items[i] is Backpack pack
+                && pack != null
+                && pack.backpackType != BackpackSlot.BackpackType.Rocketpack
+            )
+                packs.Add(pack);
+        }
+        return packs;
     }
 
     private void Offer(
+        Character c,
         ReachOutTracker t,
         Vector3 from,
         Vector3 dir,
@@ -379,6 +422,8 @@ internal sealed class PackStash : IGripExtension
     {
         if ((pick.At - eye).sqrMagnitude > PackDrop.PointSearch * PackDrop.PointSearch)
             return;
+        if (!rayCast)
+            CastRay(c, from, dir);
         // The pack the ray hits is the pick whatever its centre's angle (a big pack seen close).
         bool onRay = ReferenceEquals(rayTarget, target);
         float angle = onRay ? 0f : ReachOut.AimDegrees(from.N(), (from + dir).N(), pick.At.N());
@@ -526,15 +571,11 @@ internal sealed class PackStash : IGripExtension
         )
             return false;
         float best = Reach * Reach;
-        var items = Item.ALL_ITEMS;
+        var items = Packs();
         for (int i = 0; i < items.Count; i++)
         {
-            if (
-                items[i] is not Backpack pack
-                || pack == null
-                || pack.itemState != ItemState.Ground
-                || pack.backpackType == BackpackSlot.BackpackType.Rocketpack
-            )
+            var pack = items[i];
+            if (pack == null || pack.itemState != ItemState.Ground)
                 continue;
             var at = pack.Center();
             float sq = (at - hand).sqrMagnitude;
@@ -598,7 +639,10 @@ internal sealed class PackStash : IGripExtension
         {
             var worn = wearer.refs.backpackHandler.activeBackpackVisuals;
             visuals = worn;
-            data = BackpackReference.GetFromEquippedBackpack(wearer).GetData();
+            // BackpackReference.GetData's equipped path (BackpackReference.cs:77-81), without its GetComponent calls.
+            var slot = wearer.player.backpackSlot.data;
+            if (!slot.TryGetDataEntry(DataEntryKey.BackpackData, out data))
+                data = slot.RegisterNewEntry<BackpackData>(DataEntryKey.BackpackData);
             slotCount = worn != null ? worn.slotCount : 0;
         }
         // The pocket shown last frame on this same pack is kept (the release too), so it goes where the pin showed.

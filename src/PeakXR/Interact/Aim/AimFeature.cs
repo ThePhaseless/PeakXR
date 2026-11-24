@@ -41,6 +41,10 @@ public sealed class AimFeature : Feature
         Patch(typeof(AimPatches.CloneFire));
         Patch(typeof(AimPatches.ClimbingSpike));
         Patch(typeof(AimPatches.PitonPrompt));
+        AimPatches.PitonPromptRefresh.WasPitonClimbing = GameMember.Field<GUIManager, bool>(
+            "wasPitonClimbing"
+        );
+        Patch(typeof(AimPatches.PitonPromptRefresh));
 
         var host = new GameObject("PeakXR.Aim") { hideFlags = HideFlags.HideAndDontSave };
         UnityEngine.Object.DontDestroyOnLoad(host);
