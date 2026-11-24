@@ -392,12 +392,19 @@ internal sealed partial class SelfTestRunner
                 fails.Add($"{type}: no plane");
             else
             {
-                float alpha = plane.canvasRenderer.GetAlpha() * plane.color.a;
+                // The orbit fade is ours (canvas renderer); the colour's alpha is the game's Animator, which hides the
+                // plane later in the flight and shows the question marks. Judge ours, and the size while it shows.
+                float fade = plane.canvasRenderer.GetAlpha();
+                float game = plane.color.a;
                 float share = sky.PlaneShareNow;
-                line.Append(F($", plane alpha {alpha:0.00}, {share:0.00} of the globe wide"));
-                if (alpha < 0.5f)
-                    fails.Add(F($"{type}: plane alpha {alpha:0.00}"));
-                if (share < LoadingLooks.PlaneShare * 0.9f)
+                line.Append(
+                    F(
+                        $", plane fade {fade:0.00}, game alpha {game:0.00}, {share:0.00} of the globe wide"
+                    )
+                );
+                if (fade < 0.5f)
+                    fails.Add(F($"{type}: plane faded to {fade:0.00}"));
+                if (game >= 0.5f && share < LoadingLooks.PlaneShare * 0.9f)
                     fails.Add(F($"{type}: plane {share:0.00} of the globe wide"));
             }
         }

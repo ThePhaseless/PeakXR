@@ -531,6 +531,8 @@ internal sealed partial class SelfTestRunner
             int appGpuFrames = 0;
             double draws = 0.0;
             bool disturbed = false;
+            // The desktop window losing focus (alt-tab) can throttle the game: counted, not judged.
+            int unfocused = 0;
             int n = 0;
             float start = Now;
             // The first interval read belongs to the frame that starts now.
@@ -563,6 +565,8 @@ internal sealed partial class SelfTestRunner
                 draws += PerfProbe.Draws;
                 // A fade, a blink or a lost focus is no steady frame.
                 disturbed |= FadeView.Alpha > 0.01f || !VRSession.HasFocus;
+                if (!Application.isFocused)
+                    unfocused++;
                 n++;
                 yield return null;
             }
@@ -611,7 +615,7 @@ internal sealed partial class SelfTestRunner
             float xrMs = frames > 0 ? (float)((t1.Xr - t0.Xr) / frames) : float.NaN;
             PerfLog(
                 FormattableString.Invariant(
-                    $"perf-ab {place} {regime} {done.Count} {window.Name}{(why != null ? " INVALID (" + why + ")" : "")}:{applied} | {n / seconds:0.0} fps, frame p50/p95/p99/max {window.Frame.P50:0.00}/{window.Frame.P95:0.00}/{window.Frame.P99:0.00}/{window.Frame.Max:0.0} ms, mean {window.Frame.Mean:0.00}, over 1.5x budget {(budget > 0f ? window.Frame.Over : -1)}/{n}, spikes over {window.Frame.SpikeMs:0.0} ms {window.Frame.Spikes} ({gcSpikes} with a GC) | main busy {window.Busy:0.00} (submit {window.Submit:0.00}, XR {xrMs:0.00}), compositor wait {waitMs:0.00}, present {presentMs:0.00} | GPU p50/p95 {window.Gpu.P50:0.00}/{window.Gpu.P95:0.00}, app GPU {window.AppGpu:0.00}, render thread {(FrameClock.LastRenderThreadMs > 0f ? FrameClock.LastRenderThreadMs : float.NaN):0.00} | GC {window.Gcs:0}, alloc {window.AllocKb:0.0} kB/frame ({allocated / 1048576.0 / seconds:0.00} MB/s), heap up {heapUp / 1048576.0 / seconds:0.00} MB/s | draws {(n > 0 ? draws / n : -1):0}, batches {PerfProbe.Batches}, set-pass {PerfProbe.SetPass} | scale {scale1:0.00}, eye {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, MSAA {(urp != null ? urp.msaaSampleCount : 0)}, shadows {(urp != null ? urp.shadowDistance : 0f):0} m, cull {(EyeCulling.Active ? "shared" : "apart")}, mirrors {PerfMirrorState()}"
+                    $"perf-ab {place} {regime} {done.Count} {window.Name}{(why != null ? " INVALID (" + why + ")" : "")}:{applied} | {n / seconds:0.0} fps, frame p50/p95/p99/max {window.Frame.P50:0.00}/{window.Frame.P95:0.00}/{window.Frame.P99:0.00}/{window.Frame.Max:0.0} ms, mean {window.Frame.Mean:0.00}, over 1.5x budget {(budget > 0f ? window.Frame.Over : -1)}/{n}, spikes over {window.Frame.SpikeMs:0.0} ms {window.Frame.Spikes} ({gcSpikes} with a GC) | main busy {window.Busy:0.00} (submit {window.Submit:0.00}, XR {xrMs:0.00}), compositor wait {waitMs:0.00}, present {presentMs:0.00} | GPU p50/p95 {window.Gpu.P50:0.00}/{window.Gpu.P95:0.00}, app GPU {window.AppGpu:0.00}, render thread {(FrameClock.LastRenderThreadMs > 0f ? FrameClock.LastRenderThreadMs : float.NaN):0.00} | GC {window.Gcs:0}, alloc {window.AllocKb:0.0} kB/frame ({allocated / 1048576.0 / seconds:0.00} MB/s), heap up {heapUp / 1048576.0 / seconds:0.00} MB/s | draws {(n > 0 ? draws / n : -1):0}, batches {PerfProbe.Batches}, set-pass {PerfProbe.SetPass} | scale {scale1:0.00}, eye {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, MSAA {(urp != null ? urp.msaaSampleCount : 0)}, shadows {(urp != null ? urp.shadowDistance : 0f):0} m, cull {(EyeCulling.Active ? "shared" : "apart")}, mirrors {PerfMirrorState()}, window unfocused {unfocused}/{n}"
                 )
             );
             done.Add(window);

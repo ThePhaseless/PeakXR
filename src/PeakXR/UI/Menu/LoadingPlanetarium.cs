@@ -144,11 +144,9 @@ internal sealed class LoadingPlanetarium
         if (plane != null)
         {
             PlaneGraphic = plane.GetComponent<Graphic>();
-            // The plane flies on the globe's rim, so the orbit's diameter is the globe's.
-            planeK = LoadingLooks.PlaneScale(
-                plane.rect.width * Mathf.Abs(plane.localScale.x),
-                2f * orbitRadius
-            );
+            // The plane flies on the globe's rim, so the orbit's diameter is the globe's. Its own scale is left out:
+            // the game's Animator pops it in from 0.
+            planeK = LoadingLooks.PlaneScale(plane.rect.width, 2f * orbitRadius);
             planeScale = plane.localScale;
             plane.localScale = planeScaleSet = planeScale * planeK;
         }
