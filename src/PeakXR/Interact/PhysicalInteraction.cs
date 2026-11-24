@@ -142,6 +142,7 @@ internal static class PhysicalInteraction
     private static readonly ButtonEdge DropEdge = new();
     private static readonly MouthGesture Mouth = new() { DwellTime = 0f };
     private static readonly SelfUseDwell MouthUse = new() { Dwell = SelfUseDwell.MouthDwell };
+    private static readonly ReachNudge MouthNudge = new() { Dwell = SelfUseDwell.MouthDwell };
     private static readonly ArmLocomotion Arms = new();
     private static readonly ClimbDebt Debt = new();
 
@@ -405,6 +406,7 @@ internal static class PhysicalInteraction
         EndAction(RightHand, GripPressAction.SecondHand);
         Mouth.Reset();
         MouthUse.Reset();
+        MouthNudge.Reset();
         dropPending = false;
         if (item != null)
         {
@@ -3356,34 +3358,44 @@ internal static class PhysicalInteraction
             );
             // Food carried past the mouth does not eat: the hand has to stop there, and a slot or pack that would take
             // it wins (an apple is big enough to reach the mouth from the shoulder slot), #147. Dwells are the
-            // player's, in real seconds.
+            // player's, in real seconds. The hand has to be at the mouth too: big food reached it from the chest (#229).
             float realDt = Time.unscaledDeltaTime;
-            atMouth = MouthUse.Update(
-                Physical.HeldGestures.RestPoint(primaryHand.Left),
-                Mouth.Update(
-                    head.N(),
-                    rig.Head.rotation.N(),
-                    RealScale
-                        .Real(
-                            Physical.ItemGestures.MouthContact(
-                                c.data.currentItem,
-                                mouthHand,
-                                primaryHand.Left,
-                                mouth
-                            ),
-                            head
-                        )
-                        .N(),
-                    realDt
-                ),
-                Inventory.BodyInventory.Instance.TakesHeld(c, primaryHand.Left),
+            var use = Physical.ItemGestures.UseOf(c.data.currentItem);
+            var rest = Physical.HeldGestures.RestPoint(primaryHand.Left);
+            float handEyes = Physical.HeldGestures.HandToEyes(primaryHand.Left);
+            bool putAway = Inventory.BodyInventory.Instance.TakesHeld(c, primaryHand.Left);
+            bool contact = Mouth.Update(
+                head.N(),
+                rig.Head.rotation.N(),
+                RealScale
+                    .Real(
+                        Physical.ItemGestures.MouthContact(
+                            c.data.currentItem,
+                            mouthHand,
+                            primaryHand.Left,
+                            mouth
+                        ),
+                        head
+                    )
+                    .N(),
                 realDt
             );
+            bool underWay = MouthUse.Active;
+            atMouth = MouthUse.Update(
+                rest,
+                contact && HeadUseReach.HandReaches(use, handEyes, underWay),
+                putAway,
+                realDt
+            );
+            // At the mouth from a resting hand just out of reach: nothing starts, so say the hand has to come up.
+            if (MouthNudge.Update(rest, contact && !putAway, use, handEyes, underWay, realDt))
+                Physical.HeldGestures.NudgeHand(rig, mouthHand, primaryHand.Left);
         }
         else
         {
             Mouth.Reset();
             MouthUse.Reset();
+            MouthNudge.Reset();
         }
         // Arriving at the mouth makes a press here, which gets the one success tick (or the refusal) below.
         PrimaryDown = primaryDown;

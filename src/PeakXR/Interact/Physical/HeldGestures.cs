@@ -54,6 +54,7 @@ internal static class HeldGestures
 
     // Deliberate: both uses are dangerous, so a hand passing the face never starts one.
     private static readonly SelfUseDwell FaceUse = new() { Dwell = SelfUseDwell.FaceDwell };
+    private static readonly ReachNudge FaceNudge = new() { Dwell = SelfUseDwell.FaceDwell };
 
     /// <summary>Eye to eye: the holding hand within this of a point just in front of the eyes, metres.</summary>
     private const float CommuneAhead = 0.12f;
@@ -91,6 +92,7 @@ internal static class HeldGestures
     {
         Face.Reset();
         FaceUse.Reset();
+        FaceNudge.Reset();
         facing = false;
         FaceDistance = float.PositiveInfinity;
         FacePutAway = false;
@@ -130,6 +132,33 @@ internal static class HeldGestures
             VRInput.HeadPosition.N(),
             VRInput.HeadRotation.N(),
             HeadNeck.Offset
+        );
+
+    /// <summary>Holding hand to eyes in tracking space, real metres at every world scale (<see cref="HeadUseReach"/>, #229).</summary>
+    internal static float HandToEyes(bool left) =>
+        System.Numerics.Vector3.Distance(VRInput.Hand(left).Position.N(), VRInput.HeadPosition.N());
+
+    /// <summary>Real metres from the eyes for the hand ring: inside <see cref="HeadUseReach.Enter"/>, where the
+    /// raised read's hand sits (0.32-0.39 m, <see cref="RaisedRead"/>).</summary>
+    private const float HandRing = 0.35f;
+
+    /// <summary>The would-work ring for an item already at the mouth or face from a low hand: on the line from the eyes
+    /// to the hand, where the hand has to come up to (#229).</summary>
+    internal static Vector3 HandSpot(Transform head, Transform hand) =>
+        RealScale.World(
+            head.position + (hand.position - head.position).normalized * HandRing,
+            head.position
+        );
+
+    /// <summary>A rest with the item at the mouth or read spot from a hand just out of reach (<see cref="ReachNudge"/>):
+    /// a teal ring where the hand goes, no haptic.</summary>
+    internal static void NudgeHand(VRRig rig, Transform hand, bool left) =>
+        Affordance.Mark(
+            left,
+            hand.position,
+            DenyReason.HappenedHere,
+            DenyHint.At(HandSpot(rig.Head, hand)),
+            "Raise your hand"
         );
 
     /// <summary>An item arrived in this hand (drawn from a slot, picked up at the body): it did not come here to be used,
@@ -186,7 +215,8 @@ internal static class HeldGestures
         }
         var spot = FaceSpot(rig.Head, read);
         // The item, not the controller: the open book's middle at the read spot, the item itself eye to eye (the game's
-        // props are big; a cursed skull held at the eyes by the hand sat beside the head).
+        // props are big; a cursed skull held at the eyes by the hand sat beside the head). The item decides whether it
+        // is at the face, the hand whether it is meant: a box that reaches the face from the chest does not count (#229).
         var item = ItemGestures.Held;
         var at = read
             ? ItemMiddle(item, hand, left)
@@ -200,7 +230,23 @@ internal static class HeldGestures
         if (read && !ReadZone.Allowed(hand.position.N(), ItemGestures.NearHips))
             distance = float.PositiveInfinity;
         FacePutAway = Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left);
-        bool on = FaceUse.Update(RestPoint(left), Face.Update(distance, dt), FacePutAway, dt);
+        bool contact = Face.Update(distance, dt);
+        float handEyes = HandToEyes(left);
+        bool reach = HeadUseReach.HandReaches(use, handEyes, FaceUse.Active);
+        bool on = FaceUse.Update(RestPoint(left), contact && reach, FacePutAway, dt);
+        // A read only: a cursed item is never invited closer.
+        if (
+            read
+            && FaceNudge.Update(
+                RestPoint(left),
+                contact && !FacePutAway,
+                use,
+                handEyes,
+                FaceUse.Active,
+                dt
+            )
+        )
+            NudgeHand(rig, hand, left);
         if (on && !facing)
         {
             // It starts: warn once that this harms (the warning's tick is the start tick), then the cast's progress.
@@ -215,11 +261,12 @@ internal static class HeldGestures
         }
         else if (TriggerPressed(left))
         {
-            // The trigger is refused for it: warn, and ring the face where it has to go.
+            // The trigger is refused for it: warn, and ring the face where it has to go. An item already there from a
+            // low hand: it is the hand that has to come up (#229).
             Affordance.DenyAtHand(
                 left,
                 DenyReason.DangerSoon,
-                DenyHint.At(spot),
+                DenyHint.At(contact && !reach ? HandSpot(rig.Head, hand) : spot),
                 ItemGestures.Held
             );
         }
@@ -240,7 +287,8 @@ internal static class HeldGestures
     /// (CharacterInput.Sample runs this first), so it is last frame's press.</summary>
     private static bool TriggerPressed(bool left) => PhysicalInteraction.UsePressed(left);
 
-    /// <summary>Clear of the mouth zone (interact.physical eats within its 0.12 m radius), metres.</summary>
+    /// <summary>Clear of the mouth zone (interact.physical eats within its 0.12 m radius), metres: under it, with the
+    /// hand in reach (<see cref="HeadUseReach"/>), a trigger on food is an eat try, never refused.</summary>
     internal const float AwayFromMouth = 0.2f;
 
     /// <summary>Your own mouth, in world space (the eat zone's point, placed in real metres around the eyes).</summary>
@@ -253,7 +301,8 @@ internal static class HeldGestures
         );
 
     /// <summary>Real metres from the held item, as the tracked hand carries it, to <paramref name="mouth"/>: under
-    /// <see cref="AwayFromMouth"/> a trigger on food is an eat try at your own mouth, never refused.</summary>
+    /// <see cref="AwayFromMouth"/> a trigger on food is an eat try at your own mouth when the hand reaches too
+    /// (<see cref="HeadUseReach"/>), never refused.</summary>
     internal static float OwnMouthGap(Transform hand, bool left, Vector3 mouth) =>
         RealScale.Real(
             Vector3.Distance(ItemGestures.MouthContact(ItemGestures.Held, hand, left, mouth), mouth)
@@ -261,7 +310,8 @@ internal static class HeldGestures
 
     /// <summary>
     /// The trigger on food or drink held away from the mouth (Interaction.TriggerEats off): it is not eaten, so say
-    /// where it goes instead of doing nothing. A soft refusal at the hand with the would-work ring at the mouth.
+    /// where it goes instead of doing nothing. A soft refusal at the hand with the would-work ring at the mouth. Also
+    /// food whose far end is at the mouth from a hand out of reach (#229), ringed where the hand goes.
     /// </summary>
     private static void MouthHint(VRRig rig, Transform hand, bool left, UseGesture use)
     {
@@ -274,9 +324,22 @@ internal static class HeldGestures
         )
             return;
         var mouth = OwnMouth(rig.Head);
-        if (OwnMouthGap(hand, left, mouth) < AwayFromMouth)
+        bool atMouth = OwnMouthGap(hand, left, mouth) < AwayFromMouth;
+        // The same hysteresis as the mouth route it describes: an eat under way holds out to HeadUseReach.Exit.
+        bool reach = HeadUseReach.HandReaches(
+            use,
+            HandToEyes(left),
+            PhysicalInteraction.PrimaryAtMouth
+        );
+        if (atMouth && reach)
             return;
-        Affordance.DenyAtHand(left, DenyReason.NotHere, DenyHint.At(mouth), ItemGestures.Held);
+        // The food already at the mouth from a low hand: ring where the hand goes, not the mouth it already reaches.
+        Affordance.DenyAtHand(
+            left,
+            DenyReason.NotHere,
+            DenyHint.At(atMouth ? HandSpot(rig.Head, hand) : mouth),
+            ItemGestures.Held
+        );
     }
 
     private static void UpdateBugle(VRRig rig, ItemGesturesConfig cfg, Transform hand, float dt)
