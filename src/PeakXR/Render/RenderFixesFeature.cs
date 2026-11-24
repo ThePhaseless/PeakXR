@@ -326,7 +326,18 @@ public sealed class RenderFixesFeature : Feature
         Patch(typeof(RenderPatches.PostHandlerLateUpdate));
         Patch(typeof(RenderPatches.DisableIfPhotosensitiveStart));
         Patch(typeof(RenderPatches.DitherSameInBothEyes));
-        Patch(typeof(RenderPatches.SunShadowAnchor));
+        // Optional: a URP signature change costs steady shadows, not the rest of render.fixes.
+        try
+        {
+            Patch(typeof(RenderPatches.XRShadowCull));
+            Patch(typeof(RenderPatches.SunShadowAnchor));
+        }
+        catch (System.Exception e)
+        {
+            Plugin.Log.LogWarning(
+                $"[render.fixes] steady shadows off: {e.GetType().Name}: {e.Message}; the sun's shadows are vanilla"
+            );
+        }
         // Record-only bookkeeping for vr.278/vr.470 that runs every frame: self-test launches only.
         if (
             System.Array.IndexOf(
@@ -336,7 +347,6 @@ public sealed class RenderFixesFeature : Feature
         )
         {
             Patch(typeof(RenderPatches.DitherRecord));
-            Patch(typeof(RenderPatches.XRShadowCull));
             Patch(typeof(RenderPatches.EyeShadowCascades));
         }
         Patch(typeof(RenderPatches.ScoutmasterGrain));

@@ -133,8 +133,9 @@ internal sealed partial class SelfTestRunner
             ("sun running, head still", true, 0f, 0f, false, true),
             ("sun stopped, head turning 0.3 deg a frame, steady", false, 0.3f, 0f, true, true),
             ("sun running, head still, steady", true, 0f, 0f, true, true),
-            // 1.5 m in all: past the 1 m at which SunShadowAnchor takes a new point, which costs one step.
+            // SunShadowAnchor follows the head in whole texels, so neither 1.5 m nor a sprint or fall's 15 m re-cuts.
             ("sun stopped, head sliding 25 mm a frame, steady", false, 0f, 0.025f, true, true),
+            ("sun stopped, head sliding 250 mm a frame, steady", false, 0f, 0.25f, true, true),
         };
         foreach (var t in traces)
         {
@@ -204,27 +205,6 @@ internal sealed partial class SelfTestRunner
             ("still-sun-running-steady", true, true, false, null),
             ("still-sun-running-again", true, false, false, null),
             ("still-sun-running-steady-again", true, true, false, null),
-            // The point as far from the head as SunShadowAnchor lets it get.
-            (
-                "still-sun-running-steady-point-0.9m",
-                true,
-                true,
-                false,
-                () =>
-                    RenderPatches.SunShadowAnchor.AnchorAt(
-                        rig.Head.position + rig.Head.right * 0.9f
-                    )
-            ),
-            (
-                "still-sun-running-steady-point-0.9m-again",
-                true,
-                true,
-                false,
-                () =>
-                    RenderPatches.SunShadowAnchor.AnchorAt(
-                        rig.Head.position - rig.Head.forward * 0.9f
-                    )
-            ),
             (
                 "still-sun-running-steady-4-cascades",
                 true,
