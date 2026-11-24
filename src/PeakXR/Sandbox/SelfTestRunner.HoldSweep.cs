@@ -513,10 +513,10 @@ internal sealed partial class SelfTestRunner
                 info,
                 left,
                 Now - from,
-                // The left hold's forearm baseline is the right hold's: the game's own hold is a right one.
+                // The left hold's game baselines are the right hold's: the game's own hold is a right one.
                 left && row.Right.Brief != null
-                    ? row.Right.R.GameForearmDepth
-                    : float.NaN,
+                    ? row.Right.R
+                    : null,
                 out var mid,
                 out var fist
             );
@@ -584,7 +584,7 @@ internal sealed partial class SelfTestRunner
         ItemHoldInfo info,
         bool left,
         float landed,
-        float gameForearm,
+        HoldReading? right,
         out Vector3 middle,
         out Vector3 fist
     )
@@ -665,7 +665,7 @@ internal sealed partial class SelfTestRunner
         if (!float.IsInfinity(clear))
             r.ForearmDepth = radius - clear;
         r.GameForearmDepth =
-            left ? gameForearm
+            left ? right?.GameForearmDepth ?? float.NaN
             : float.IsInfinity(gameClear) ? float.NaN
             : radius - gameClear;
         float wrist = ItemSolidGap(item, HeldItemScale.FromVisual(item, tip.position), out _) * s;
@@ -719,6 +719,15 @@ internal sealed partial class SelfTestRunner
                 s
             );
         }
+        // The game's fists as the right hold read them: the passport shrinks about the hand that holds it
+        // (HeldPassport), so in the left hand the game's right-hold points lie off its shrunk colliders (its left hold
+        // read game gap 0.261 and game second 0.020 against the right hold's 0.033 and 0.250). The same numbers for
+        // every other item, whose colliders do not move.
+        if (left && right.HasValue)
+        {
+            r.GameGap = right.Value.GameGap;
+            r.GameSecondGap = right.Value.GameSecondGap;
+        }
         float spacing =
             info.GripLeft != null && info.GripRight != null
                 ? Vector3.Distance(info.GripLeft.localPosition, info.GripRight.localPosition)
@@ -745,7 +754,7 @@ internal sealed partial class SelfTestRunner
         return Judged(
             r,
             F(
-                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {line:0.000} m, rho {item.rightHandOnly}, planes out {info.LeftPlanesOut}"
+                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {line:0.000} m, rho {item.rightHandOnly}, planes out {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}"
             )
         );
     }
