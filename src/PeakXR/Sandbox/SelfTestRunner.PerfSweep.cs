@@ -545,8 +545,9 @@ internal sealed partial class SelfTestRunner
             window.Gpu = PerfSweep.Summarize(perfGpu, gpuFrames, 0f);
             int gcSpikes = 0;
             for (int i = 0; i < n; i++)
-                // The collection is seen a frame after the one it stretched.
-                if (perfMs[i] > window.Frame.SpikeMs && (perfGc[i] || (i + 1 < n && perfGc[i + 1])))
+                // The interval read in a frame is the frame before it: a collection early in that frame was seen one
+                // sample back, a later one in this sample.
+                if (perfMs[i] > window.Frame.SpikeMs && (perfGc[i] || (i > 0 && perfGc[i - 1])))
                     gcSpikes++;
             window.GcSpikes = gcSpikes;
             window.Gcs = gcSeen - gcStart;
