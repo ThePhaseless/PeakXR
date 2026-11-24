@@ -489,6 +489,10 @@ internal sealed partial class SelfTestRunner
             stepNote = (stepNote != null ? stepNote + "; " : "") + tally;
     }
 
+    /// <summary>How far from the eyes <see cref="EatReachItem"/> backs the hand off at most, real metres: about a
+    /// straight arm's reach from the eyes.</summary>
+    const float EatReachArm = 0.7f;
+
     /// <summary>One food of <see cref="EatReach"/> at item scale <paramref name="scale"/>.</summary>
     IEnumerator EatReachItem(Item prefab, float scale, List<string> fails, List<string> nearShort)
     {
@@ -520,6 +524,33 @@ internal sealed partial class SelfTestRunner
             0.4f
         );
         yield return Wait(0.3f);
+        // The big foods' boxes are at the lips already from the chest (14 of 16 holds latched the start pose's
+        // 0.527 m): back the hand off along the line from the mouth until the near edge leaves them, at most to
+        // arm's length, so the approach crosses the natural hold.
+        float backEnd = Now + 1.5f;
+        bool nearClear = false;
+        while (Now < backEnd && HeldItem() == item)
+        {
+            var hand = rig.Hand(left);
+            var mouth = Interact.Physical.HeldGestures.OwnMouth(rig.Head);
+            nearClear = !NearEdgeAtMouth(
+                item,
+                hand,
+                left,
+                Interact.Physical.HeldGestures.ItemMiddle(item, hand, left),
+                mouth
+            );
+            if (nearClear || Interact.Physical.HeldGestures.HandToEyes(left) >= EatReachArm)
+                break;
+            ApproachHand(
+                left,
+                rig.Origin.InverseTransformPoint(
+                    hand.position + (hand.position - mouth).normalized * 0.3f
+                )
+            );
+            yield return null;
+        }
+        float startAt = Interact.Physical.HeldGestures.HandToEyes(left);
         float nearAt = -1f;
         float enterMid = -1f;
         float enterFar = -1f;
@@ -533,7 +564,8 @@ internal sealed partial class SelfTestRunner
             float d = Interact.Physical.HeldGestures.HandToEyes(left);
             var mouth = Interact.Physical.HeldGestures.OwnMouth(rig.Head);
             ApproachHand(left, MouthGoal(left, middle));
-            if (nearAt < 0f && NearEdgeAtMouth(item, hand, left, middle, mouth))
+            // Only a crossing counts: a box at the lips from the start says nothing of where it got there.
+            if (nearClear && nearAt < 0f && NearEdgeAtMouth(item, hand, left, middle, mouth))
                 nearAt = d;
             if (enterMid < 0f && d <= HeadUseReach.FoodEnter)
             {
@@ -548,9 +580,17 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         float rest = Interact.Physical.HeldGestures.HandToEyes(left);
-        bool nearRefused = nearAt > HeadUseReach.FoodEnter;
+        // Never clear of the lips: the natural hold is farther out than the start, itself past the hand rule.
+        bool nearRefused = nearClear
+            ? nearAt > HeadUseReach.FoodEnter
+            : startAt > HeadUseReach.FoodEnter;
+        string near = nearClear
+            ? F($"with the hand at {nearAt:0.000} m")
+            : F(
+                $"already with the hand at {startAt:0.000} m, as far as the arm backed off (the drawn box is that big)"
+            );
         string line = F(
-            $"{label}: eat {(ate ? "started" : "did not start")}, hand from the eyes {rest:0.000} m with the middle at the mouth; near edge at the lips with the hand at {nearAt:0.000} m{(nearRefused ? " (refused there)" : "")}; with the hand at {HeadUseReach.FoodEnter:0.00} m the middle is {enterMid:0.000} m and the far end {enterFar:0.000} m from the mouth (-1: never)"
+            $"{label}: eat {(ate ? "started" : "did not start")}, hand from the eyes {rest:0.000} m with the middle at the mouth; near edge at the lips {near}{(nearRefused ? " (refused there)" : "")}; with the hand at {HeadUseReach.FoodEnter:0.00} m the middle is {enterMid:0.000} m and the far end {enterFar:0.000} m from the mouth (-1: never)"
         );
         Plugin.Log.LogInfo("[selftest] vr.12 reach " + line);
         if (!ate)
