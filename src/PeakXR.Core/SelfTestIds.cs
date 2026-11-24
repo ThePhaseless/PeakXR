@@ -256,6 +256,7 @@ public static class SelfTestIds
         "vr.505-controller-sampling",
         "vr.506-perf-ab-airport",
         "vr.507-perf-ab-beach",
+        "vr.508-shadow-shimmer",
         "vr.490-rebind-prompt-exit",
         "vr.261-vr-restart-mid-hang",
         "vr.25-cook-over-fire",

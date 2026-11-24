@@ -264,6 +264,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 2400f,
                 PerfSweepStep(PerfBeachId, "beach", false)
             );
+            yield return EyeStep("vr.508-shadow-shimmer", 240f, ShadowShimmerStep());
             yield return Run("04b-bug-report", 30f, BugReportCheck());
             yield return VRStep("vr.08-arm-reach", 15f, ArmReachCheck());
             yield return VRStep("vr.08b-hand-scale", 15f, HandScaleCheck());
