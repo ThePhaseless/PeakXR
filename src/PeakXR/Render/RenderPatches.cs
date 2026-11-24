@@ -9,6 +9,7 @@ using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
 
 namespace PeakXR.Render;
 
@@ -25,6 +26,51 @@ internal static class RenderPatches
                 typeof(Zorro.Settings.EnumSetting<Zorro.Settings.OffOnMode>),
                 "Value"
             ) ?? throw new MissingMethodException("EnumSetting<OffOnMode>", "set_Value");
+    }
+
+    /// <summary>
+    /// GC pacing: a synchronous single scene load has no loading screen, so the collector runs through it
+    /// (<see cref="GcPacing.Release"/>). UnityEngine.CoreModule <c>SceneManager.LoadScene(string, LoadSceneParameters)</c>,
+    /// which <c>LoadScene(string)</c> calls, completes in the next frame. Callers: NetworkConnector.cs:222 (OnLeftRoom),
+    /// :262 and :288 (the disconnect and join-failed modal OKs), KickedState.cs:27, and PeakXR's offline returns. Its own
+    /// patch, not ui.menu's <c>SceneCutPatch</c> on the same method, so it holds whether or not ui.menu installed.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class GcSceneLoad
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(
+                typeof(SceneManager),
+                nameof(SceneManager.LoadScene),
+                new[] { typeof(string), typeof(LoadSceneParameters) }
+            );
+
+        private static void Prefix(LoadSceneParameters parameters)
+        {
+#pragma warning disable Harmony003 // a property read, not an assignment
+            if (parameters.loadSceneMode == LoadSceneMode.Single)
+#pragma warning restore Harmony003
+                GcPacing.Release("a scene load without a loading screen");
+        }
+    }
+
+    /// <summary>
+    /// GC pacing: a campfire segment swap activates the next segment in one frame without a loading screen, so the
+    /// collector runs through it (<see cref="GcPacing.Release"/>). A/MapHandler.cs:668 <c>private static void
+    /// ActivateWithoutMessageQueue(GameObject)</c>; callers ActivateCurrentSegment (:677, from the swap at :714 and
+    /// :747), the swap's substeps (:753) and JumpToSegmentLogic (:1012).
+    /// </summary>
+    [HarmonyPatch]
+    internal static class GcSegmentActivate
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(
+                typeof(MapHandler),
+                "ActivateWithoutMessageQueue",
+                new[] { typeof(GameObject) }
+            );
+
+        private static void Prefix() => GcPacing.Release("a segment activation");
     }
 
     /// <summary>

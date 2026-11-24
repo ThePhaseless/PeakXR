@@ -43,27 +43,73 @@ public static class GcPacer
     /// <summary>Share of a fixed budget that must be garbage before a hidden moment is used for a collection.</summary>
     public const int HiddenShare = 8;
 
-    /// <summary>Megabytes of garbage from which <c>Auto</c> uses a hidden moment: what the game's own collector
-    /// waits for (see <see cref="MinBudgetMb"/>), so hidden collections never come more often than the game's.</summary>
-    public const int AutoHiddenMb = 32;
+    /// <summary>Megabytes of garbage from which a hidden moment is used, at the least: about what the game's own
+    /// collector waits for (8 collections in 300 s at 0.85 MB/s on the test rig, #6), so hidden collections never
+    /// come more often than the game's.</summary>
+    public const int GameIntervalMb = 32;
 
-    /// <summary>Smallest fixed budget used: the game's collector already runs about every 30 MB (8 collections in
-    /// 300 s at 0.85 MB/s on the test rig, #6), so a small budget would save little.</summary>
+    /// <summary>Smallest fixed budget used: with the game's collector running about every 32 MB, a small budget
+    /// would save little.</summary>
     public const int MinBudgetMb = 128;
 
     /// <summary>Largest fixed budget.</summary>
     public const int MaxBudgetMb = 1024;
 
-    /// <summary>The ceiling <c>Auto</c> uses on a machine with this much memory
-    /// (<c>SystemInfo.systemMemorySize</c>, which reads a little under the nominal size): none up to 8 GB, where the
-    /// game needs what there is, 256 MB around 16 GB and 512 MB from 24 GB.</summary>
+    /// <summary>The fixed budgets the setting offers, from <see cref="MinBudgetMb"/> to <see cref="MaxBudgetMb"/>.</summary>
+    private static readonly int[] Budgets = { 128, 256, 512, 1024 };
+
+    /// <summary>The ceiling <c>Auto</c> uses on a machine with this much memory (<c>SystemInfo.systemMemorySize</c>):
+    /// none on 8 GB, where the game needs what there is, 256 MB on 12 and 16 GB, 512 MB from 24 GB. The cutoffs sit
+    /// at 9 and 18 GB, between the nominal sizes, because the reading is under the nominal size, and further under
+    /// it where the GPU shares the memory.</summary>
     public static int AutoCeilingMb(int systemMemoryMb) =>
-        systemMemoryMb < 12 * 1024 ? 0
-        : systemMemoryMb < 24 * 1024 ? 256
+        systemMemoryMb < 9 * 1024 ? 0
+        : systemMemoryMb < 18 * 1024 ? 256
         : 512;
 
-    /// <summary>Reads a <c>Render.GCBudgetMB</c> setting: <c>Auto</c> (and anything unreadable), 0 or less for off,
-    /// or a fixed budget in megabytes of at least <see cref="MinBudgetMb"/>.</summary>
+    /// <summary>Reads a <c>Render.GCBudgetMB</c> setting as written: null for <c>Auto</c> (blank included), 0 or less
+    /// for off (also <c>off</c>, <c>false</c>, <c>no</c> and <c>none</c>, in any case), otherwise megabytes.</summary>
+    /// <param name="setting">The setting as written.</param>
+    /// <param name="readable">False when the text is none of these; it reads as <c>Auto</c> then.</param>
+    public static int? Budget(string setting, out bool readable)
+    {
+        readable = true;
+        string text = setting?.Trim() ?? "";
+        if (text.Length == 0 || text.Equals("Auto", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (
+            text.Equals("off", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("false", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("no", StringComparison.OrdinalIgnoreCase)
+            || text.Equals("none", StringComparison.OrdinalIgnoreCase)
+        )
+            return 0;
+        if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int budget))
+            return budget;
+        readable = false;
+        return null;
+    }
+
+    /// <summary>The setting's own choice (<c>Auto</c>, <c>0</c>, <c>128</c>, <c>256</c>, <c>512</c> or <c>1024</c>)
+    /// for a value saved when it was free text: off is <c>0</c>, a budget the nearest choice (the smaller of two
+    /// equally near), and anything unreadable <c>Auto</c>.</summary>
+    public static string Choice(string saved, out bool readable)
+    {
+        int? read = Budget(saved, out readable);
+        if (read == null)
+            return "Auto";
+        if (read <= 0)
+            return "0";
+        int budget = Math.Clamp(read.Value, MinBudgetMb, MaxBudgetMb);
+        int best = Budgets[0];
+        foreach (int choice in Budgets)
+            if (Math.Abs(choice - budget) < Math.Abs(best - budget))
+                best = choice;
+        return best.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Reads a <c>Render.GCBudgetMB</c> setting (<see cref="Budget"/>): <c>Auto</c> (and anything
+    /// unreadable), off, or a fixed budget in megabytes of at least <see cref="MinBudgetMb"/>.</summary>
     /// <param name="setting">The setting as written.</param>
     /// <param name="systemMemoryMb">The machine's memory, for <see cref="AutoCeilingMb"/>.</param>
     /// <param name="incremental">The player runs the incremental collector (<c>gc-max-time-slice</c> in its
@@ -71,17 +117,17 @@ public static class GcPacer
     /// ceiling against a worst frame of 37 ms without, #6), so <c>Auto</c> leaves it alone.</param>
     public static GcPlan Plan(string setting, int systemMemoryMb, bool incremental)
     {
-        if (
-            !int.TryParse(
-                setting,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out int budget
-            )
-        )
-            return new GcPlan(true, incremental ? 0 : AutoCeilingMb(systemMemoryMb), AutoHiddenMb);
-        int ceiling = budget <= 0 ? 0 : Math.Clamp(budget, MinBudgetMb, MaxBudgetMb);
-        return new GcPlan(false, ceiling, ceiling / HiddenShare);
+        int? budget = Budget(setting, out _);
+        if (budget == null)
+            return new GcPlan(
+                true,
+                incremental ? 0 : AutoCeilingMb(systemMemoryMb),
+                GameIntervalMb
+            );
+        if (budget <= 0)
+            return new GcPlan(false, 0, 0);
+        int ceiling = Math.Clamp(budget.Value, MinBudgetMb, MaxBudgetMb);
+        return new GcPlan(false, ceiling, Math.Max(GameIntervalMb, ceiling / HiddenShare));
     }
 
     /// <param name="vrActive">VR is rendering: flat play keeps the game's collector.</param>
