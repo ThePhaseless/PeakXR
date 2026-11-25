@@ -235,6 +235,38 @@ internal static class AvatarPatches
         }
     }
 
+    /// <summary>Basketball.Update (Basketball.cs:36-46) sets the private <c>dribbling</c> (:26) while the holder walks;
+    /// its DribbleRoutine (:53-85) then drags the drawn ball to the floor (:78) and moves <c>defaultPos.y</c> (:79)
+    /// while the tracked hand stays at the controller (#210). The coroutine resumes after <c>Update</c>, so clearing the
+    /// flag here stops new dribble cycles. Edge: the routine reads the flag only between cycles (:57-83), so a cycle
+    /// already under way when the hand carry starts (or one started in a frame where the carry was briefly off)
+    /// finishes, up to about 1 s. Registered behind its own guard: a game rename of <c>Update</c> or <c>dribbling</c>
+    /// logs one warning and keeps the vanilla dribble. Peers on vanilla clients still run their own routine.</summary>
+    [HarmonyPatch]
+    internal static class BasketballDribble
+    {
+        private static MethodBase TargetMethod() => GameMember.Method(typeof(Basketball), "Update");
+
+        private static void Postfix(Basketball __instance, ref bool ___dribbling)
+        {
+            try
+            {
+                var item = __instance.item;
+                if (
+                    item != null
+                    && item.itemState == ItemState.Held
+                    && item.holderCharacter != null
+                    && HandCarried(item.holderCharacter.refs.items, out _)
+                )
+                    ___dribbling = false;
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
+        }
+    }
+
     /// <summary>CharacterItems.AddDrag (CharacterItems.cs:840, internal), from CharacterMovement.cs:312 and :354:
     /// without the walk's push a hand-carried item's own drag would hold it back on the hand at walking speed, so it
     /// damps only the item's motion against the body (<see cref="ItemFollow.BodyDrag"/>).</summary>
