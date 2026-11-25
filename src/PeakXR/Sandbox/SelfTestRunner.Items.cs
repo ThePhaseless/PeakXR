@@ -35,9 +35,18 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.22c-bandage-body-steps", "Bandage", 30f, BandageBodyStepsStep);
         yield return ItemStep("vr.495-bandage-past-body", "Bandage", 90f, BandagePastBodyStep);
         yield return ItemStep("vr.495b-kit-past-body", "FirstAidKit", 90f, BandagePastBodyStep);
+        yield return ItemStep("vr.495c-bandage-to-pack", "Bandage", 90f, BandageToPackStep);
         yield return ItemStep("vr.23-parasol", "Parasol", 25f, ParasolStep);
         // A bandage: food is eaten at the mouth, not on the trigger (Interaction.TriggerEats off).
         yield return ItemStep("vr.28-use-while-pointing", "Bandage", 25f, UsePointingStep);
+        // The walk moves the body; the warp back puts vr.24 at spawn again.
+        yield return ItemStep(
+            "vr.570-basketball-no-dribble",
+            "Basketball",
+            25f,
+            BasketballWalkStep
+        );
+        yield return WarpBack();
         yield return HandStep("vr.24-lift-lid", 40f, LiftLidStep());
         yield return WarpBack();
         // Light first: it needs the campfire unlit. Cooking then uses the fire it lit (or lights it when vr.26 failed).
