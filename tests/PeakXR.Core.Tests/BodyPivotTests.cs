@@ -299,6 +299,49 @@ public class BodyPivotTests
     }
 
     [Fact]
+    public void StillMove_TurnShiftIsThePartsCentresTravelLessThePiece()
+    {
+        // Parts of 20 (hands 2 of it) and a welded item of 5: the hands and the item stay (vr.311, #169).
+        var piece = new Vector2(0.01f, -0.02f);
+        var move = BodyPivot.StillMove(
+            piece,
+            allMass: 25f,
+            movedMass: 18f,
+            partsMass: 20f,
+            out var shift
+        );
+        Assert.Equal(piece * (25f / 18f), move);
+        var partsCentre = move * 18f / 20f;
+        Assert.Equal((partsCentre - piece).X, shift.X, 5);
+        Assert.Equal((partsCentre - piece).Y, shift.Y, 5);
+    }
+
+    [Fact]
+    public void StillMove_WithNoWeldedItem_ShiftsTheHoldByNothing()
+    {
+        var piece = new Vector2(0.01f, -0.02f);
+        BodyPivot.StillMove(piece, allMass: 20f, movedMass: 18f, partsMass: 20f, out var shift);
+        Assert.Equal(0f, shift.X, 5);
+        Assert.Equal(0f, shift.Y, 5);
+    }
+
+    [Fact]
+    public void StillMove_ClampsTheScaledMoveToMaxPiece_AndShiftsTheHoldByWhatMoved()
+    {
+        // A full piece scaled by 25/18 would pass what the ledge guard and the sweep checked.
+        var piece = new Vector2(0f, BodyPivot.MaxPiece);
+        var move = BodyPivot.StillMove(
+            piece,
+            allMass: 25f,
+            movedMass: 18f,
+            partsMass: 20f,
+            out var shift
+        );
+        Assert.Equal(BodyPivot.MaxPiece, move.Length(), 5);
+        Assert.Equal(move.Y * 18f / 20f - piece.Y, shift.Y, 5);
+    }
+
+    [Fact]
     public void TheCapKeepsUp_At150DegPerSecondAnd720DegPerSecondCatchUps()
     {
         // A 150 deg/s smooth rig turn on the 0.45 m bound (eye term, neck and Start).

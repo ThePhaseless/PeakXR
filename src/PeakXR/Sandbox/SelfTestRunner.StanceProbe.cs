@@ -515,8 +515,6 @@ internal sealed partial class SelfTestRunner
         var tick = new WaitForFixedUpdate();
         if (equip == null)
             yield return NoiseFloor(c, label, tick, fails, notes);
-        // The lowest either foot has stood over the slab: a standing foot's height there.
-        float standing = float.PositiveInfinity;
         foreach (float degrees in new[] { 30f, 90f, 180f })
         {
             string at = F($"{label}, snap {degrees:0}");
@@ -525,7 +523,9 @@ internal sealed partial class SelfTestRunner
             var item = HeldItem();
             var hand = HoldingHand(c);
             var watch = new SnapWatch();
-            standing = Mathf.Min(standing, Mathf.Min(FootOverGround(footL), FootOverGround(footR)));
+            // The lower foot over the slab as this snap begins: a standing foot's height there, fresh each snap so a
+            // sink across snaps still reads.
+            float standing = Mathf.Min(FootOverGround(footL), FootOverGround(footR));
             StartCoroutine(
                 WatchSnap(c, item, hand, footL, footR, watch, slope ? standing : float.NaN)
             );
@@ -810,7 +810,6 @@ internal sealed partial class SelfTestRunner
             ? hand
             : null;
 
-    /// <summary>A foot bone's height over the ground straight under it, 0 without one.</summary>
     /// <summary>The hip body's up axis, level part (world x, z): zero for an upright pelvis.</summary>
     static Vector2 HipUp(Character c)
     {
@@ -821,6 +820,7 @@ internal sealed partial class SelfTestRunner
         return new Vector2(up.x, up.z);
     }
 
+    /// <summary>A foot bone's height over the ground straight under it, 0 without one.</summary>
     static float FootOverGround(Bodypart foot)
     {
         if (foot == null)

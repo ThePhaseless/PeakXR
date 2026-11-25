@@ -61,6 +61,7 @@ internal static class StanceJudges
         "I9a@vr.307-ledge-lean",
         "I9-slope@vr.307-ledge-lean",
         "vr.311",
+        "vr.311-walk-turn",
         "vr.310-snaps",
         "vr.310-far-180",
         "vr.305-no-pivot-on-impulse",
@@ -136,6 +137,10 @@ internal static class StanceJudges
     /// root's arm from the head times the rate) the drawn root's fastest 0.1 s may read (m/s). On a level stand it
     /// read 0.03-0.07 over (0.36 and 0.38 at 60 deg/s, 0.86-0.89 at 150, #205): the turn's steps are whole frames.</summary>
     internal const float I15TurnSpeedMargin = 0.1f;
+
+    /// <summary>The longest root arm from the head (m) the smooth turn's own speed is taken from: the level stand reads
+    /// 0.314 m, so a stance that read longer (a debt, a stale pivot basis) cannot loosen I15 past this.</summary>
+    internal const float I15TurnArmMost = 0.4f;
 
     /// <summary>I15: the drawn root's travel through a 180 degree snap (m), its starting value.</summary>
     internal const float I15HalfTurn = 0.9f;
@@ -372,7 +377,8 @@ internal static class StanceJudges
     /// upright, no climb, rope, carry or takeover, the stick idle, the mass centre's level speed under 0.05 m/s for
     /// 0.5 s), then records the physical torso's offset from the hip. Nothing outside a stance session. A step
     /// that changes the standing pose before its judged part (vr.311 takes an item in hand, which moves the hands and
-    /// the torso 0.05 m with them) asks again with <paramref name="retake"/>.
+    /// the torso 0.05 m with them) asks again with <paramref name="retake"/>, which drops the rest running then
+    /// (<see cref="StanceSampler.RestartRest"/>).
     /// </summary>
     internal static IEnumerator Baseline(bool retake = false)
     {
@@ -384,6 +390,8 @@ internal static class StanceJudges
             yield break;
         }
         baselineAsked = true;
+        if (retake)
+            StanceSampler.RestartRest();
         float t0 = Time.unscaledTime;
         float calmFrom = t0;
         var c = Character.localCharacter;
