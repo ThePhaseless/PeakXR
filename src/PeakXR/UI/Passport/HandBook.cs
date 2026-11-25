@@ -207,6 +207,8 @@ internal sealed class PassportPlacement : ICanvasPlacement
         out float widthMeters
     )
     {
+        if (HandBook.PassportCanvas != canvas)
+            MenuPoke.OwnPoke(canvas);
         HandBook.PassportCanvas = canvas;
         var cfg = PassportFeature.Settings;
         widthMeters = cfg.PassportWidth.Value;

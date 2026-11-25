@@ -2,9 +2,7 @@ using System.Collections.Generic;
 using System.Text;
 using PeakXR.Core;
 using PeakXR.UI.Common;
-using PeakXR.VR;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Zorro.Core;
 using Zorro.UI;
@@ -26,7 +24,8 @@ namespace PeakXR.UI.Menu;
 /// <c>MainPage/Menu</c> up from below the screen edge), cropped to the canvas as a monitor's edge crops it. With groups
 /// at hand it is run to the end of each non-looping state, and the canvas fades in at its final spot instead; pages
 /// fade in when they switch.</item>
-/// <item>A fingertip press on a near button clicks it, next to the laser.</item>
+/// <item>A fingertip press on a near button clicks it through ui.world's shared <see cref="PeakXR.UI.World.MenuPoke"/>,
+/// next to the laser.</item>
 /// </list>
 /// Anything not found leaves that part as the plain floating panel. Everything is undone when VR stops.
 /// </summary>
@@ -62,7 +61,6 @@ internal sealed class TitleMenuDepth
     private readonly List<TMPro.TMP_Text> texts = new();
     private readonly float[] textHeights = new float[32];
     private readonly Vector3[] corners = new Vector3[4];
-    private readonly PokeButton[] pokes = { new(), new() };
     private readonly StringBuilder log = new();
 
     private Canvas canvas;
@@ -78,9 +76,6 @@ internal sealed class TitleMenuDepth
     private int introState;
     private int acquiredFrame;
     private string lastLog;
-    private PointerEventData pokeData;
-    private EventSystem pokeSystem;
-    private Vector3 lastEye;
 
     /// <summary>Button groups brought to reach on the current page, for the self-test.</summary>
     public int NearGroups { get; private set; }
@@ -128,10 +123,8 @@ internal sealed class TitleMenuDepth
             page = current;
             Scan(eye);
         }
-        lastEye = eye;
         ApplyGroups(eye, reach);
         UpdateFade();
-        Poke();
     }
 
     /// <summary>Puts every moved group, hidden cover and the fade back as the game had them.</summary>
@@ -148,8 +141,6 @@ internal sealed class TitleMenuDepth
             Object.Destroy(fade);
         fade = null;
         ownFade = false;
-        pokes[0].Reset();
-        pokes[1].Reset();
         canvas = null;
         canvasRect = null;
         pages = null;
@@ -447,103 +438,5 @@ internal sealed class TitleMenuDepth
         rect.localScale = Rebase(g.BaseScale, rect.localScale, g.AppliedScale);
         rect.localRotation =
             rect.localRotation != g.AppliedRotation ? rect.localRotation : g.BaseRotation;
-    }
-
-    // ---- fingertip ----
-
-    private void Poke()
-    {
-        var rig = VRRig.Instance;
-        if (rig == null || buttons.Count == 0 || (fade != null && !fade.interactable))
-            return;
-        Poke(rig, true);
-        Poke(rig, false);
-    }
-
-    /// <summary>A fingertip pushed into a near button clicks it (VRKeyboard's poke: arm in front, press through).
-    /// A disabled button, or one an invisible blocker covers as it would the laser's click (the hidden intro cover
-    /// while connecting), answers with a soft, longer buzz instead of doing nothing.</summary>
-    private void Poke(VRRig rig, bool left)
-    {
-        var poke = pokes[left ? 0 : 1];
-        var aim = rig.Aim(left);
-        if (aim == null || !VRInput.Hand(left).Tracked)
-        {
-            poke.Reset();
-            return;
-        }
-        var tip = Avatar.DrawnHands.PokeTip(rig, left);
-        Selectable hit = null;
-        var front = float.PositiveInfinity;
-        foreach (var b in buttons)
-        {
-            if (b == null || !b.isActiveAndEnabled)
-                continue;
-            var rect = (RectTransform)b.transform;
-            var local = rect.InverseTransformPoint(tip);
-            if (!rect.rect.Contains((Vector2)local))
-                continue;
-            // The canvas faces away from the player, so "in front" is toward -Z.
-            var d = -local.z * Mathf.Abs(rect.lossyScale.z);
-            if (Mathf.Abs(d) < Mathf.Abs(front))
-            {
-                front = d;
-                hit = b;
-            }
-        }
-        if (hit == null || !poke.Update(front, inside: true))
-            return;
-        if (!hit.IsInteractable() || Blocked(hit, tip))
-        {
-            UIHaptics.Play(left, HapticVocabulary.Tick);
-            return;
-        }
-        var system = EventSystem.current;
-        if (system == null)
-            return;
-        if (pokeData == null || pokeSystem != system)
-        {
-            pokeData = new PointerEventData(system);
-            pokeSystem = system;
-        }
-        pokeData.Reset();
-        pokeData.button = PointerEventData.InputButton.Left;
-        ExecuteEvents.Execute(hit.gameObject, pokeData, ExecuteEvents.pointerClickHandler);
-        UIHaptics.Play(left, HapticVocabulary.Thunk());
-    }
-
-    /// <summary>
-    /// Vanilla blocking for a poke: a raycast target drawn after the button (higher <see cref="Graphic.depth"/>, not
-    /// part of the button) on the sight line from the eye through the fingertip takes the click, as GraphicRaycaster
-    /// would give it the laser's. Runs only on a press.
-    /// </summary>
-    private bool Blocked(Selectable button, Vector3 tip)
-    {
-        var target = button.targetGraphic;
-        if (target == null || canvas == null)
-            return false;
-        var ray = new Ray(lastEye, tip - lastEye);
-        var list = GraphicRegistry.GetRaycastableGraphicsForCanvas(canvas);
-        for (int i = 0; i < list.Count; i++)
-        {
-            var g = list[i];
-            if (
-                g.depth <= target.depth
-                || !g.raycastTarget
-                || g.canvasRenderer.cull
-                || !g.isActiveAndEnabled
-                || g.transform.IsChildOf(button.transform)
-                // Another control drawn over it is a neighbour, not an invisible blocker.
-                || g.GetComponentInParent<Selectable>() != null
-            )
-                continue;
-            var rect = g.rectTransform;
-            var plane = new Plane(rect.forward, rect.position);
-            if (!plane.Raycast(ray, out var enter))
-                continue;
-            if (rect.rect.Contains((Vector2)rect.InverseTransformPoint(ray.GetPoint(enter))))
-                return true;
-        }
-        return false;
     }
 }

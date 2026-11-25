@@ -156,6 +156,26 @@ internal static class WorldCanvases
 
     public static bool IsConverted(Canvas root) => convertedRoots.Contains(root.GetInstanceID());
 
+    /// <summary>A fingertip may poke this root canvas (<see cref="MenuPoke"/>): an open menu or interactive custom
+    /// panel, never the HUD, wheels or loading looks.</summary>
+    public static bool TakesPoke(Canvas root)
+    {
+        var id = root.GetInstanceID();
+        foreach (var t in tracked)
+            if (t.Id == id)
+                return t.Converted
+                    && t.IsOpen
+                    && (
+                        t.Kind == CanvasKind.Menu
+                        || (
+                            t.Kind == CanvasKind.Custom
+                            && t.Placement != null
+                            && t.Placement.Interactive
+                        )
+                    );
+        return false;
+    }
+
     /// <summary>How many backdrops are hidden on a converted root canvas, and how many of those GraphicRaycaster
     /// would now skip (self-test).</summary>
     public static int HiddenBackdrops(Canvas root, out int unraycastable)
