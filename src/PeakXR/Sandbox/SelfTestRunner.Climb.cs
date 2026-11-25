@@ -50,6 +50,7 @@ internal sealed partial class SelfTestRunner
         // 40 s: the no-debt control walk adds a recenter, its waits and a 1 s walk (about 4-5 s).
         yield return Restoring("vr.309c-stick-right", 40f, StickHeldStep(right: true));
         yield return Restoring("vr.309d-stick-wall", 30f, StickWallStep());
+        yield return Restoring("vr.309e-stick-hand", 40f, StickHandStep());
         yield return Restoring("vr.310-roomscale-off", 70f, RoomScaleOffStep());
         yield return Restoring("vr.311-item-snap", 80f, ItemSnapStep());
         yield return Restoring("vr.312-glance-from-rest", 90f, GlanceFromRestStep());

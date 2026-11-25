@@ -38,6 +38,31 @@ internal sealed partial class SelfTestRunner
     /// <summary>Live mode: the step was chosen by name, so someone outside drives the headset.</summary>
     bool HeadsetOffLive => filter != null && filter.Matches(HeadsetOffId);
 
+    /// <summary>
+    /// After the wait for focus and a clear view: false, with the step's SKIP or failure set, when there is nothing to
+    /// start from (#170 item 11: the wait used to be judged on focus alone). No focus, or a headset not worn whose
+    /// focus fade holds, is not applicable; a worn headset with focus whose view never cleared is a setup failure.
+    /// </summary>
+    bool ClearToStart()
+    {
+        if (!VRSession.HasFocus)
+        {
+            stepSkip = $"no runtime focus to start from ({XRBootstrapDriver.FocusSource})";
+            return false;
+        }
+        if (FadeView.Alpha < 0.01f)
+            return true;
+        if (XRBootstrapDriver.UserPresent == false || XRBootstrapDriver.TakenOff)
+            stepSkip = $"headset not worn to start from ({XRBootstrapDriver.FocusSource})";
+        else
+            SetupFailed(
+                F(
+                    $"view never cleared to start from (drawn {FadeView.Alpha:0.00}, target {VRFade.Target:0.00})"
+                )
+            );
+        return false;
+    }
+
     IEnumerator HeadsetOffCheck()
     {
         var fails = new List<string>();
@@ -55,11 +80,8 @@ internal sealed partial class SelfTestRunner
         static bool Off() => !VRSession.HasFocus || XRBootstrapDriver.UserPresent == false;
 
         yield return WaitFor(() => VRSession.HasFocus && FadeView.Alpha < 0.01f, 10f);
-        if (!VRSession.HasFocus)
-        {
-            stepSkip = $"no runtime focus to start from ({XRBootstrapDriver.FocusSource})";
+        if (!ClearToStart())
             yield break;
-        }
 
         int savedState = XRSessionState.OpenXRState;
         bool savedLost = XRSessionState.OpenVRFocusLost;
@@ -483,11 +505,8 @@ internal sealed partial class SelfTestRunner
     IEnumerator WearSensorCheck()
     {
         yield return WaitFor(() => VRSession.HasFocus && FadeView.Alpha < 0.01f, 10f);
-        if (!VRSession.HasFocus)
-        {
-            stepSkip = $"no runtime focus to start from ({XRBootstrapDriver.FocusSource})";
+        if (!ClearToStart())
             yield break;
-        }
         var fails = new List<string>();
         var notes = new List<string>();
         var seen = new List<string>();

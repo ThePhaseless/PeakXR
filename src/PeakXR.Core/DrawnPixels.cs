@@ -95,6 +95,23 @@ public static class DrawnPixels
         || Math.Abs(a[i + 1] - b[i + 1]) >= ChannelStep
         || Math.Abs(a[i + 2] - b[i + 2]) >= ChannelStep;
 
+    /// <summary>Share of an eye's pixels a fade at its peak must leave black (issue #170 item 5): the fade sphere draws
+    /// last, so only something drawn above it shows through.</summary>
+    public const float FadeDark = 0.95f;
+
+    /// <summary>Share of pixels whose red, green and blue are all at most <paramref name="maxChannel"/>; 0 for an
+    /// empty image.</summary>
+    public static float DarkShare(byte[] rgba, int maxChannel = 8)
+    {
+        if (rgba == null || rgba.Length < 4)
+            return 0f;
+        int dark = 0;
+        for (int i = 0; i + 3 < rgba.Length; i += 4)
+            if (rgba[i] <= maxChannel && rgba[i + 1] <= maxChannel && rgba[i + 2] <= maxChannel)
+                dark++;
+        return dark / (rgba.Length / 4f);
+    }
+
     /// <summary>Whether a panel is in the eye: <paramref name="signal"/> is the share changed by hiding it,
     /// <paramref name="noise"/> the share changed by one more frame with it shown.</summary>
     public static bool PanelDrawn(float noise, float signal) => signal - noise >= MinShare;

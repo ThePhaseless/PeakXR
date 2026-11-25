@@ -69,6 +69,9 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
     /// <summary>Shake onset rumbles played (self-test).</summary>
     internal static int ShakeRumbles { get; private set; }
 
+    /// <summary>Launches reported through <see cref="RaiseLaunch"/> (self-test; not the speed detection in Poll).</summary>
+    internal static int LaunchesReported { get; private set; }
+
     private readonly ShakeRumbleGate shakeGate = new();
     private readonly WindGate windGate = new();
 
@@ -254,6 +257,7 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
     {
         if (instance == null || !VRSession.Active)
             return;
+        LaunchesReported++;
         instance.StartLaunch(magnitude);
     }
 

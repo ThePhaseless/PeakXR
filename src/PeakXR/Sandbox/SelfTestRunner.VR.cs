@@ -10,6 +10,7 @@ using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.UI.Common;
 using PeakXR.UI.Menu;
+using PeakXR.UI.RunFlow;
 using PeakXR.UI.Settings;
 using PeakXR.UI.World;
 using PeakXR.VR;
@@ -51,6 +52,26 @@ internal sealed partial class SelfTestRunner
     int loadCulledFrames;
     int loadOpenFrames;
     string loadError;
+
+    // The run-start wake-up as WatchBeach saw it, for vr.561 (BeachWakeupCheck).
+    FadeTrace beachTrace = new();
+    BeachWake beachMirror;
+    float beachSeenStart;
+    float beachWakeAt = -1f;
+    float lastMirrorAt;
+    bool beachWatching;
+    bool beachWatchDone;
+    bool beachWakeSeen;
+    bool beachWakeInLoad;
+    bool beachEndInRoom;
+    string beachWatchEnd;
+    string beachEndReason;
+    string beachError;
+    int beachLyingAfter;
+    int beachPreWakeUncovered;
+    float beachRoomDownAt = -1f;
+    float beachUncoveredFirst = -1f;
+    float beachUncoveredLast = -1f;
 
     /// <summary>A VR runtime was requested and XR may start (not the compat probe).</summary>
     static bool VRRun => VRSession.Requested != VRRuntime.Disabled && !VRSession.CompatProbe;
@@ -1169,6 +1190,152 @@ internal sealed partial class SelfTestRunner
                 e => loadError = e == null ? "timeout" : $"{e.GetType().Name}: {e.Message}"
             )
         );
+        beachWatching = true;
+        StartCoroutine(
+            Guard(
+                WatchBeach(),
+                Now + 330f,
+                e =>
+                {
+                    beachError = e == null ? "timeout" : $"{e.GetType().Name}: {e.Message}";
+                    beachWatching = false;
+                    beachWatchDone = true;
+                }
+            )
+        );
+    }
+
+    /// <summary>
+    /// For vr.561: samples the view through the next level load and the beach wake-up after it, beside
+    /// <see cref="WatchLoading"/> (whose flag vr.05 clears). Runs its own copy of the product's <see cref="BeachWake"/>
+    /// rule, seeded when <see cref="RunFlowRuntime.WakeStartedAt"/> moves and fed the same inputs
+    /// (RunFlowRuntime.UpdateWake), so the frames the body lies on the sand are known. Never yields a shot: the
+    /// sampling must not pause.
+    /// </summary>
+    IEnumerator WatchBeach()
+    {
+        try
+        {
+            beachSeenStart = RunFlowRuntime.WakeStartedAt;
+            float end = Now + 30f;
+            while (!LoadingScreenHandler.loading)
+            {
+                if (!beachWatching)
+                {
+                    beachWatchEnd = "given up";
+                    yield break;
+                }
+                if (Now > end)
+                {
+                    beachWatchEnd = "no load seen";
+                    yield break;
+                }
+                yield return null;
+            }
+            float loadEndAt = -1f;
+            float clearSince = -1f;
+            bool roomWas = LoadingSpace.RoomUp;
+            while (true)
+            {
+                if (!beachWatching)
+                {
+                    beachWatchEnd = "given up";
+                    yield break;
+                }
+                bool loading = LoadingScreenHandler.loading;
+                if (!loading && loadEndAt < 0f)
+                    loadEndAt = Now;
+                float now = Time.unscaledTime;
+                var c = Character.localCharacter;
+                bool body = c != null && c.data != null;
+                // RunFlowRuntime.BeachFalling: passedOutOnTheBeach (3 s) and the Fall(7) ragdoll.
+                bool lying = body && (c.data.passedOutOnTheBeach > 0f || c.data.fallSeconds > 0f);
+                if (beachMirror == null && RunFlowRuntime.WakeStartedAt != beachSeenStart)
+                {
+                    beachWakeSeen = true;
+                    beachWakeInLoad = loading;
+                    beachWakeAt = RunFlowRuntime.WakeStartedAt;
+                    beachMirror = new BeachWake();
+                    beachMirror.Start();
+                    lastMirrorAt = beachWakeAt;
+                }
+                bool wasActive = false;
+                if (beachMirror != null)
+                {
+                    wasActive = beachMirror.Active;
+                    var hip = body && c.refs.hip != null ? c.refs.hip.Rig : null;
+                    float speed = hip != null ? hip.linearVelocity.magnitude : 0f;
+                    beachMirror.Update(now - lastMirrorAt, lying, body && c.data.isGrounded, speed);
+                    lastMirrorAt = now;
+                    if (wasActive && !beachMirror.Active)
+                    {
+                        beachEndReason =
+                            !lying ? "body up"
+                            : now - beachWakeAt >= BeachWake.Budget ? "budget"
+                            : "rested off the ground";
+                        beachEndInRoom = LoadingSpace.RoomUp;
+                    }
+                }
+                // Load frames count only once the wake started; the frame the mirror ends on does not (the product's
+                // fade-in may already have begun within it).
+                bool busy = beachMirror != null && (loading || (wasActive && beachMirror.Active));
+                bool room = LoadingSpace.RoomUp;
+                if (roomWas && !room)
+                    beachRoomDownAt = now;
+                roomWas = room;
+                float drawn = Mathf.Max(FadeView.Alpha, room ? 1f : 0f);
+                beachTrace.Sample(now, VRFade.Target, drawn, busy, false);
+                bool black = drawn >= FadeTrace.Black;
+                if (beachMirror == null && !black)
+                    beachPreWakeUncovered++;
+                if (busy && !black)
+                {
+                    if (beachUncoveredFirst < 0f)
+                        beachUncoveredFirst = now;
+                    beachUncoveredLast = now;
+                }
+                if (beachMirror != null && !beachMirror.Active && lying)
+                    beachLyingAfter++;
+                if (loadEndAt >= 0f)
+                {
+                    // Clear counts only once the wake has ended: a view open under a lying body is the fault, not the end.
+                    bool clear =
+                        (beachMirror == null || !beachMirror.Active)
+                        && VRFade.Target <= FadeTrace.Clear
+                        && drawn <= FadeTrace.Clear;
+                    clearSince =
+                        !clear ? -1f
+                        : clearSince < 0f ? Now
+                        : clearSince;
+                    if (beachMirror == null && Now - loadEndAt >= 10f)
+                    {
+                        beachWatchEnd = "clear, no wake-up";
+                        yield break;
+                    }
+                    if (
+                        beachMirror != null
+                        && !beachMirror.Active
+                        && clearSince >= 0f
+                        && Now - clearSince >= 1f
+                    )
+                    {
+                        beachWatchEnd = "clear";
+                        yield break;
+                    }
+                    if (Now - loadEndAt >= 30f)
+                    {
+                        beachWatchEnd = "timeout";
+                        yield break;
+                    }
+                }
+                yield return null;
+            }
+        }
+        finally
+        {
+            beachWatching = false;
+            beachWatchDone = true;
+        }
     }
 
     /// <summary>While <c>LoadingScreenHandler.loading</c>: is ui.menu's loading space shown, and is the game
@@ -1313,6 +1480,15 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
         yield return WaitFor(() => ComfortEventsRuntime.VignetteBoost <= 0f, 5f);
+        if (ComfortEventsRuntime.VignetteBoost > 0f)
+        {
+            Fail(
+                F(
+                    $"vignette never relaxed before the trigger: boost {ComfortEventsRuntime.VignetteBoost:0.00}"
+                )
+            );
+            yield break;
+        }
 
         var back = -Vector3.ProjectOnPlane(rig.Head.forward, Vector3.up).normalized;
         if (back.sqrMagnitude < 0.5f)
@@ -1418,6 +1594,15 @@ internal sealed partial class SelfTestRunner
         var fails = new List<string>();
         var notes = new List<string>();
         yield return WaitFor(() => ComfortEventsRuntime.VignetteBoost <= 0f, 5f);
+        if (ComfortEventsRuntime.VignetteBoost > 0f)
+        {
+            Fail(
+                F(
+                    $"vignette never relaxed before the trigger: boost {ComfortEventsRuntime.VignetteBoost:0.00}"
+                )
+            );
+            yield break;
+        }
         c.photonView.RPC("RPCA_Fall", RpcTarget.All, 1f, 0f);
         var pulse = new PulseWatch();
         float start = Now;

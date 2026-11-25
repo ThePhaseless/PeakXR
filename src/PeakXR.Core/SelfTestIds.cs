@@ -8,7 +8,7 @@ namespace PeakXR.Core;
 /// </summary>
 public static class SelfTestIds
 {
-    /// <summary>Ids built at run time: one per item, use, mob, segment jump and time of day.</summary>
+    /// <summary>Ids built at run time: one per item, use, mob, segment jump, time of day and settings section.</summary>
     public static readonly string[] DynamicPrefixes =
     {
         "item.",
@@ -16,6 +16,7 @@ public static class SelfTestIds
         "mob.",
         "06-segment-",
         "07-time-",
+        "set.",
     };
 
     /// <summary>Steps a filtered run keeps while a selected step is still to come: the title, the session, the solo start,
@@ -433,5 +434,16 @@ public static class SelfTestIds
         "vr.585-amulet-raised",
         "vr.586-cannibal-hold",
         "vr.587-guidebook-at-hand",
+        "vr.560-warp-fade",
+        "vr.561-beach-wakeup",
+        "vr.562-portal-fade",
+        "vr.563-launches",
+        "vr.564-status-flash",
+        "vr.565-post-effect",
+        "vr.566-shake-rumble",
+        "vr.567-wind-vignette",
+        "vr.16b-smooth-turn",
+        "vr.309e-stick-hand",
+        "set.",
     };
 }

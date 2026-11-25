@@ -65,7 +65,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MovementSteps()
     {
         yield return Restoring("vr.140-roomscale-blocked", Budget(16f), RoomScaleBlockedStep());
-        yield return HandStep("vr.141-forced-look-side", Budget(5f), ForcedLookSideStep());
+        yield return HandStep("vr.141-forced-look-side", Budget(6.5f), ForcedLookSideStep());
         // Four sprint cells of up to 4.5 s each, then the stamina part.
         yield return Restoring("vr.142-sprint-out", Budget(25f), SprintOutStep());
         yield return Restoring("vr.154-jump-out", Budget(4f), JumpOutStep());
@@ -81,6 +81,12 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return HandStep("vr.148-ragdoll-getup", Budget(22f), GetUpStep());
         yield return HandStep("vr.149-knockback-side", Budget(16f), KnockbackSideStep());
+        // #217: three launches, each warped back home; the WarpBack after covers a launch cut off by the timeout.
+        yield return Restoring("vr.563-launches", Budget(70f), LaunchesStep());
+        yield return WarpBack();
+        yield return Restoring("vr.564-status-flash", Budget(20f), StatusFlashStep());
+        yield return Restoring("vr.565-post-effect", Budget(22f), PostEffectStep());
+        yield return Restoring("vr.566-shake-rumble", Budget(32f), ShakeRumbleStep());
         yield return HandStep("vr.150-pre-pass-out", Budget(16f), PrePassOutStep());
         yield return HandStep("vr.147-morale-glow", Budget(3f), MoraleGlowStep());
         yield return Restoring("vr.153-spectate-single", Budget(15f), SpectateSingleStep());
@@ -94,6 +100,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.210-heartbeat", Budget(12f), HeartbeatStep());
         yield return Restoring("vr.211-shiver", Budget(10f), ShiverStep());
         yield return Restoring("vr.151-wind-pressure", Budget(4f), WindPressureStep());
+        yield return Restoring("vr.567-wind-vignette", Budget(16f), WindVignetteStep());
         yield return Restoring("vr.212-tornado-brace", Budget(5f), TornadoBraceStep());
         yield return Restoring("vr.152-bounce", Budget(14f), BounceStep());
         yield return WarpBack();
@@ -373,8 +380,13 @@ internal sealed partial class SelfTestRunner
             Fail(stalledNote);
     }
 
+    /// <summary>Longest wait (s) from the last scripted look frame until player.look's override weight is under 0.1:
+    /// <see cref="LookOverride.HoldTime"/> 0.2 plus <see cref="LookOverride.BlendTime"/> 0.6 plus 0.3 of slack.</summary>
+    const float MaxBlendBack = 1.1f;
+
     /// <summary>vr.141: a scripted look 40 degrees to the right (what a frog tongue or the scoutmaster writes into
-    /// lookValues) takes the heading; the ForcedLook rumble is stronger on the right hand.</summary>
+    /// lookValues) takes the heading; the ForcedLook rumble is stronger on the right hand. Once the look stops, the
+    /// view blends back to the headset within <see cref="MaxBlendBack"/>.</summary>
     IEnumerator ForcedLookSideStep()
     {
         var c = Character.localCharacter;
@@ -396,13 +408,31 @@ internal sealed partial class SelfTestRunner
             weight = Mathf.Max(weight, LookPatches.ScriptedLookWeight);
             yield return null;
         }
-        yield return WaitFor(() => ComfortEventsRuntime.LastAt > at, 1f);
+        // Timed from the last forced frame, while the rumble wait (1 s) runs: the view hands back to the headset.
+        float released = Now;
+        float blended = -1f;
+        while (
+            (ComfortEventsRuntime.LastAt <= at && Now - released <= 1f)
+            || (blended < 0f && Now - released <= MaxBlendBack)
+        )
+        {
+            if (blended < 0f && LookPatches.ScriptedLookWeight < 0.1f)
+                blended = Now - released;
+            yield return null;
+        }
+        if (blended < 0f && LookPatches.ScriptedLookWeight < 0.1f)
+            blended = Now - released;
         float l = ComfortEventsRuntime.LastLeftAmplitude;
         float r = ComfortEventsRuntime.LastRightAmplitude;
-        var note = $"look weight {weight:0.00}, rumble left {l:0.00} right {r:0.00}";
+        var back = blended < 0f ? F($"over {MaxBlendBack:0.0}") : F($"{blended:0.00}");
+        var note = F(
+            $"look weight {weight:0.00}, rumble left {l:0.00} right {r:0.00}, blended back in {back} s"
+        );
         // The weight is player.look's verdict that the game's look took the heading: a rumble alone passed without it.
         if (ComfortEventsRuntime.LastAt <= at || !(r > l) || !(weight > 0.5f))
             Fail(note);
+        else if (blended < 0f)
+            Fail("the scripted look never blended back to the headset: " + note);
         else
             stepNote = note;
     }
@@ -1704,43 +1734,11 @@ internal sealed partial class SelfTestRunner
                 "ComfortEvents.WindPressure or Haptics off, or Interaction.HapticDetail not Full";
             yield break;
         }
-        var c = Character.localCharacter;
-        var rig = VRRig.Instance;
-        var host = new GameObject("PeakXR_TestWind");
-        host.SetActive(false);
-        bodyRestore = () =>
-        {
-            if (host != null)
-                UnityEngine.Object.Destroy(host);
-        };
+        var zone = TestWindZone();
         try
         {
-            var zone = host.AddComponent<WindChillZone>();
-            var right = Flat(rig.Head.right);
-            // Blowing from the right: the wind travels toward the left.
-            Framework.GameMember.Field<WindChillZone, Vector3>("currentWindDirection")(zone) =
-                -right;
-            zone.windPlayerFactor = 1f;
-            zone.useIntensityCurve = false;
-            zone.useRaycast = false;
-            var push = Framework.GameMember.Method(
-                typeof(WindChillZone),
-                "AddWindForceToCharacter",
-                new[] { typeof(Character), typeof(float) }
-            );
-            var args = new object[] { c, 1f };
-            IEnumerator Blow(float force)
-            {
-                zone.windForce = force;
-                float start = Now;
-                while (Now - start < 1f)
-                {
-                    push.Invoke(zone, args);
-                    yield return null;
-                }
-            }
             float at = ComfortEventsRuntime.PressureAt;
-            yield return Blow(15f);
+            yield return BlowWind(zone, 15f, 1f);
             if (ComfortEventsRuntime.PressureAt > at)
             {
                 Fail(
@@ -1748,7 +1746,7 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
-            yield return Blow(30f);
+            yield return BlowWind(zone, 30f, 1f);
             float l = ComfortEventsRuntime.PressureLeft;
             float r = ComfortEventsRuntime.PressureRight;
             var note = $"pressure left {l:0.000} right {r:0.000}";
@@ -1764,7 +1762,53 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
-            UnityEngine.Object.Destroy(host);
+            UnityEngine.Object.Destroy(zone.gameObject);
+        }
+    }
+
+    /// <summary>
+    /// The test zone of vr.151 and vr.567: a <c>WindChillZone</c> on an object that is never activated (so its Awake,
+    /// timers and RPCs never run), blowing from the head's right, unsheltered and at full intensity. The step's restore
+    /// destroys it too (<see cref="OnRestore"/>), so a timed-out step leaves no zone behind.
+    /// </summary>
+    WindChillZone TestWindZone()
+    {
+        var host = new GameObject("PeakXR_TestWind");
+        host.SetActive(false);
+        OnRestore(() =>
+        {
+            if (host != null)
+                UnityEngine.Object.Destroy(host);
+        });
+        var zone = host.AddComponent<WindChillZone>();
+        // Blowing from the right: the wind travels toward the left.
+        Framework.GameMember.Field<WindChillZone, Vector3>("currentWindDirection")(zone) = -Flat(
+            VRRig.Instance.Head.right
+        );
+        zone.windPlayerFactor = 1f;
+        zone.useIntensityCurve = false;
+        zone.useRaycast = false;
+        return zone;
+    }
+
+    /// <summary>Blows <paramref name="zone"/> at <paramref name="force"/> on the local body every frame for
+    /// <paramref name="seconds"/> through the game's own push (WindChillZone.cs:215), calling <paramref name="frame"/>
+    /// after each push.</summary>
+    static IEnumerator BlowWind(WindChillZone zone, float force, float seconds, Action frame = null)
+    {
+        var push = Framework.GameMember.Method(
+            typeof(WindChillZone),
+            "AddWindForceToCharacter",
+            new[] { typeof(Character), typeof(float) }
+        );
+        var args = new object[] { Character.localCharacter, 1f };
+        zone.windForce = force;
+        float start = Now;
+        while (Now - start < seconds)
+        {
+            push.Invoke(zone, args);
+            frame?.Invoke();
+            yield return null;
         }
     }
 

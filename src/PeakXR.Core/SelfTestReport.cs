@@ -31,6 +31,8 @@ public sealed class SelfTestReport
         internal string ModError;
         internal int Warnings;
         internal string FirstWarning;
+        internal int Problems;
+        internal string LastProblem;
     }
 
     readonly List<StepResult> steps = new List<StepResult>();
@@ -128,6 +130,13 @@ public sealed class SelfTestReport
     /// <summary>The running step's id, or null between steps.</summary>
     public string CurrentId => current?.Id;
 
+    /// <summary>PeakXR exceptions and errors logged so far in the running step, each counted (the step verdict keeps
+    /// only the first): the setting sweep tells which key's flip caused one. 0 between steps.</summary>
+    public int CurrentProblems => current?.Problems ?? 0;
+
+    /// <summary>First line of the running step's latest counted problem, or null.</summary>
+    public string CurrentLastProblem => current?.LastProblem;
+
     /// <summary>
     /// Where a stack trace threw, for a one-line step note: the first frame that is not Unity's throw helper
     /// (which tops every null-object exception and says nothing), and, when that frame is engine code, the first
@@ -182,6 +191,7 @@ public sealed class SelfTestReport
             return;
         }
         current.SawException = true;
+        CountProblem(message);
         Keep(message);
     }
 
@@ -257,6 +267,13 @@ public sealed class SelfTestReport
             return;
         }
         current.ModError ??= FirstLine(message);
+        CountProblem(message);
+    }
+
+    void CountProblem(string message)
+    {
+        current.Problems++;
+        current.LastProblem = FirstLine(message);
     }
 
     /// <summary><c>after &lt;step&gt;: &lt;first line&gt;</c>, the step a between-steps line followed.</summary>

@@ -9,7 +9,6 @@ using PeakXR.Interact;
 using PeakXR.Interact.Lights;
 using PeakXR.Interact.Physical;
 using PeakXR.UI.Affordances;
-using PeakXR.UI.Common;
 using PeakXR.UI.RunFlow;
 using PeakXR.UI.World;
 using PeakXR.VR;
@@ -2897,37 +2896,100 @@ internal sealed partial class SelfTestRunner
         // its whole arm-and-hold (vr41 stopped looking when the index moved and saw no fade). The drawn fade
         // (FadeView.Alpha), not the requested target, and only once the swap armed, so a leftover warp fade from
         // the approach cannot pass for it.
-        float fade = 0f;
-        float target = 0f;
         bool armed = false;
         for (float end = Now + 3f; Now < end && !armed; )
         {
             armed = RunFlowRuntime.SegmentPending;
             yield return null;
         }
-        for (float until = Now + 60f; Now < until && RunFlowRuntime.SegmentPending; )
+        // #216: the whole fade frame by frame, from the arming until the view has been open 0.3 s, or 2.3 s (the
+        // judge's OpenWithin plus 0.5) after the swap's busy window ends. The swap (MapHandler.ActivateCurrentSegment,
+        // MapHandler.cs:675, called at :714) is the jump: the first sample after it must be black.
+        bool fadeOn = Setting("UI.RunFlow", "FadeOnSegmentChange", true);
+        var trace = new FadeTrace();
+        var proof = new DarkProof();
+        var fadeFails = new List<string>();
+        var fadeNotes = new List<string>();
+        if (armed)
         {
-            fade = Mathf.Max(fade, FadeView.Alpha);
-            target = Mathf.Max(target, VRFade.Target);
-            yield return null;
+            int lastSwap = RunFlowRuntime.LastSegmentSwapFrame;
+            bool Swapped()
+            {
+                int f = RunFlowRuntime.LastSegmentSwapFrame;
+                bool j = f != lastSwap;
+                lastSwap = f;
+                return j;
+            }
+            float busyEnd = -1f;
+            float clearSince = -1f;
+            yield return SampleFade(
+                trace,
+                () => RunFlowRuntime.SegmentPending,
+                Swapped,
+                () =>
+                {
+                    if (fadeOn && !proof.Started && trace.BlackAt >= 0f)
+                    {
+                        proof.Started = true;
+                        StartCoroutine(
+                            Guard(
+                                FadeDarkProof(proof, fadeFails, "vr-85-black"),
+                                Now + EyeReadSeconds + 2f,
+                                ProofFault(proof)
+                            )
+                        );
+                    }
+                    if (RunFlowRuntime.SegmentPending)
+                    {
+                        busyEnd = -1f;
+                        clearSince = -1f;
+                        return false;
+                    }
+                    if (busyEnd < 0f)
+                        busyEnd = Now;
+                    clearSince =
+                        !FadeClear ? -1f
+                        : clearSince < 0f ? Now
+                        : clearSince;
+                    return (clearSince >= 0f && Now - clearSince >= 0.3f) || Now - busyEnd >= 2.3f;
+                },
+                60f
+            );
+            if (proof.Started)
+                yield return AwaitDarkProof(proof, fadeNotes);
         }
-        for (float t = Now + 1f; armed && Now < t; )
-        {
-            fade = Mathf.Max(fade, FadeView.Alpha);
-            target = Mathf.Max(target, VRFade.Target);
-            yield return null;
-        }
-        if (!armed && Setting("UI.RunFlow", "FadeOnSegmentChange", true))
+        if (!armed && fadeOn)
         {
             Fail($"run flow never armed its segment fade for {fire.name}");
             yield break;
         }
+        float fade = trace.Peak;
+        float target = trace.PeakTarget;
+        var judged = FadeJudge.Judge(
+            trace,
+            trace.FirstRiseAt,
+            new FadeLimits
+            {
+                Expected = true,
+                CloseWithin = 0.8f,
+                MinHold = 0.3f,
+                OpenWithin = 1.8f,
+                CoverJumps = true,
+            },
+            out var fadeNote
+        );
+        if (judged != null)
+            fadeFails.Insert(0, judged);
+        fadeNotes.Insert(0, fadeNote);
         var note =
-            $"{fire.name} (was {was}): {from} -> {map.GetCurrentSegment()}, fade peak {fade:0.00} drawn ({target:0.00} asked), eye-hand {eyeHand:0.00} m at the grip, stooped {headDrop:0.00} m";
+            $"{fire.name} (was {was}): {from} -> {map.GetCurrentSegment()}, fade peak {fade:0.00} drawn ({target:0.00} asked), eye-hand {eyeHand:0.00} m at the grip, stooped {headDrop:0.00} m; "
+            + string.Join("; ", fadeNotes);
         if (map.GetCurrentSegment() <= from)
             Fail("segment did not advance: " + note);
-        else if (Setting("UI.RunFlow", "FadeOnSegmentChange", true) && fade < 0.5f)
+        else if (fadeOn && fade < 0.5f)
             Fail("no fade over the segment swap: " + note);
+        else if (fadeOn && fadeFails.Count > 0)
+            Fail("segment fade: " + string.Join("; ", fadeFails) + " | " + note);
         else
             stepNote = note;
     }
@@ -3301,16 +3363,31 @@ internal sealed partial class SelfTestRunner
         yield return MoveTo(left, () => into, 0.4f);
         float progress = 0f;
         float end = Now + 2f;
+        // #216: with PortalFade on the fade follows the hold on every frame of it (RunFlowRuntime.PortalProgress).
+        bool portalFade = Setting("UI.RunFlow", "PortalFade", true);
+        float lag = 0f;
+        float lagAt = 0f;
         while (Now < end && progress < 0.3f)
         {
             if (interaction != null && ReferenceEquals(interaction.currentHeldInteractible, portal))
+            {
                 progress = interaction.constantInteractableProgress;
+                if (portalFade && progress - VRFade.Target > lag)
+                {
+                    lag = progress - VRFade.Target;
+                    lagAt = progress;
+                }
+            }
             fade = Mathf.Max(fade, VRFade.Target);
             yield return null;
         }
         HeadFrame(out var head, out var forward, out _);
         SetHand(left, head - forward * 0.1f + Vector3.down * 0.4f);
-        yield return Wait(0.5f);
+        float outAt = Now;
+        yield return WaitFor(() => VRFade.Target <= 0.01f, 0.5f);
+        float clearAfter = Now - outAt;
+        float leftFade = VRFade.Target;
+        yield return Wait(Mathf.Max(0f, 0.5f - clearAfter));
         if (progress <= 0f)
         {
             Fail("a hand in the portal did not start the hold");
@@ -3321,9 +3398,21 @@ internal sealed partial class SelfTestRunner
             Fail($"the run ended from a hold pulled out at {progress:0.00}");
             yield break;
         }
+        if (portalFade && lag > 0.05f)
+        {
+            Fail(F($"the portal fade fell {lag:0.00} behind the hold at {lagAt:0.00}"));
+            yield break;
+        }
+        if (portalFade && leftFade > 0.01f)
+        {
+            Fail(F($"the portal fade still {leftFade:0.00} 0.5 s after the hand came out"));
+            yield break;
+        }
         yield return ExpectFeel(left, CueFeel.Progress, mark, within: 0f);
         if (stepOk)
-            stepNote = $"hold {progress:0.00}, fade peak {fade:0.00}; {cueNote}";
+            stepNote = F(
+                $"hold {progress:0.00}, fade peak {fade:0.00}, most behind the hold {lag:0.00}, clear {clearAfter:0.00} s after the hand came out; {cueNote}"
+            );
     }
 
     /// <summary>
@@ -3552,7 +3641,60 @@ internal sealed partial class SelfTestRunner
             Fail("no end screen");
             yield break;
         }
+        // #216: the run-end fade (RunFlowRuntime.OnRunEnd from Character.RPCEndGame, Character.cs:933) sampled in the
+        // background from the RPC until 2 s after the end screen opens (EndScreen's MenuWindow.isOpen,
+        // MenuWindow.cs:27); the cut is the main camera switched off (PeakHandler.PrepareEndCutscene, PeakHandler.cs:77).
+        var trace = new FadeTrace();
+        var proof = new DarkProof();
+        var fadeFails = new List<string>();
+        var fadeNotes = new List<string>();
+        bool sampleDone = false;
+        float endOpenAt = -1f;
+        float cutAt = -1f;
+        bool fadeExpected =
+            RunFlowFeature.Settings == null || RunFlowFeature.Settings.FadeOnRunEnd.Value;
+        float triggerAt = Time.unscaledTime;
         c.photonView.RPC("RPCEndGame_ForceWin", Photon.Pun.RpcTarget.All);
+        StartCoroutine(
+            Guard(
+                Flagged(
+                    SampleFade(
+                        trace,
+                        () => false,
+                        () => false,
+                        () =>
+                        {
+                            if (fadeExpected && !proof.Started && trace.BlackAt >= 0f)
+                            {
+                                proof.Started = true;
+                                StartCoroutine(
+                                    Guard(
+                                        FadeDarkProof(proof, fadeFails, "vr-86-black"),
+                                        Now + EyeReadSeconds + 2f,
+                                        ProofFault(proof)
+                                    )
+                                );
+                            }
+                            if (
+                                cutAt < 0f
+                                && (
+                                    MainCamera.instance == null
+                                    || !MainCamera.instance.gameObject.activeSelf
+                                )
+                            )
+                                cutAt = Time.unscaledTime;
+                            if (endOpenAt < 0f && end.isOpen)
+                                endOpenAt = Time.unscaledTime;
+                            return endOpenAt >= 0f && Time.unscaledTime - endOpenAt >= 2f;
+                        },
+                        60f
+                    ),
+                    () => sampleDone = true
+                ),
+                Now + 62f,
+                _ => { }
+            )
+        );
         // The report holds on each unlock popup (a cosmetic, new ascents, a promotion) until its own Next is pressed
         // (EndScreen.cs:598-641, PopupNext :573); a forced win unlocks some, and vr34 waited on one for 150 s.
         int popups = 0;
@@ -3580,6 +3722,46 @@ internal sealed partial class SelfTestRunner
             Fail($"the end screen's Next did not show ({popups} unlock popups pressed)");
             yield break;
         }
+        yield return WaitFor(() => sampleDone, 62f);
+        if (proof.Started)
+            yield return AwaitDarkProof(proof, fadeNotes);
+        bool inScene = Comfort.ComfortEventsConfig.Cutscene != Comfort.CutsceneView.Screen;
+        // In the scene the hold opens within 2.4 s of black (2.4 - MinHold past the hold); on the cinema screen,
+        // within 1.8 s of the end screen opening, judged below.
+        var fadeFail = FadeJudge.Judge(
+            trace,
+            triggerAt,
+            new FadeLimits
+            {
+                Expected = fadeExpected,
+                CloseWithin = 0.1f,
+                MinHold = 0.6f,
+                OpenWithin = inScene ? 1.8f : 60f,
+            },
+            out var fadeNote
+        );
+        if (fadeFail != null)
+            fadeFails.Insert(0, fadeFail);
+        if (fadeExpected && !inScene)
+        {
+            if (endOpenAt < 0f)
+                fadeFails.Add("the end screen never opened while sampling");
+            else if (trace.OpenAt >= 0f && trace.OpenAt - endOpenAt > 1.8f)
+                fadeFails.Add(
+                    F($"opened {trace.OpenAt - endOpenAt:0.00} s after the end screen (limit 1.80)")
+                );
+        }
+        fadeNotes.Insert(
+            0,
+            F(
+                $"run-end fade (FadeOnRunEnd {fadeExpected}, cutscene {Comfort.ComfortEventsConfig.Cutscene}): {fadeNote}, cut {(cutAt < 0f ? "not seen" : trace.BlackAt >= 0f && cutAt >= trace.BlackAt && cutAt <= trace.BlackAt + trace.LongestBlack ? "inside the hold" : "outside the hold")}"
+            )
+        );
+        // Noted now and judged at the end, so a fade fault does not cut the credits checks short.
+        stepExtras.Add(
+            (fadeFails.Count > 0 ? "run-end fade FAIL: " + string.Join("; ", fadeFails) + "; " : "")
+                + string.Join("; ", fadeNotes)
+        );
         yield return Wait(1f);
         yield return Shot("vr-86-end-screen");
         // Up to three presses: the panel may still be settling into place on the first (ui.world placement).
@@ -3658,6 +3840,8 @@ internal sealed partial class SelfTestRunner
         );
         if (stepOk)
             stepNote = credits;
+        if (fadeFails.Count > 0)
+            Fail("run-end fade: " + string.Join("; ", fadeFails));
     }
 
     /// <summary>A credits key press ends them once it has been held back this long (PeakHandler.cs:249).</summary>

@@ -66,6 +66,19 @@ public sealed class SelfTestFeature : Feature
         SelfTestRunner.BingBongRef = GameMember.Field<BingBongForceAbilities, Transform>(
             "bingbong"
         );
+        // Item.castProgress (Item.cs:344) is an auto-property with a private setter: its compiler backing field.
+        // Missing in a game version, vr.566's per-frame case fails its setup instead of the whole self-test.
+        try
+        {
+            SelfTestRunner.CastProgressRef = GameMember.Field<Item, float>(
+                "<castProgress>k__BackingField"
+            );
+        }
+        // ArgumentException: the field exists with another type.
+        catch (Exception e) when (e is MissingFieldException or ArgumentException)
+        {
+            Plugin.Log.LogWarning("[selftest] Item.castProgress not writable: " + e.Message);
+        }
         SelfTestRunner.TornadoCaughtRef = GameMember.Field<Tornado, List<Character>>(
             "caughtCharacters"
         );

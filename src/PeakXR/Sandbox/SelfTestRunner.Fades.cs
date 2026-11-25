@@ -1,0 +1,503 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using Peak;
+using PeakXR.Comfort;
+using PeakXR.Core;
+using PeakXR.UI.Common;
+using PeakXR.UI.RunFlow;
+using PeakXR.VR;
+using PeakXR.XR;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// Fades judged frame by frame (issue #216): steps used to read only a peak, which passed a fade that went black late,
+/// opened early or left a jump in view. <see cref="SampleFade"/> records a <see cref="FadeTrace"/> on the product's own
+/// clock (<c>Time.unscaledTime</c>, RunFlowRuntime ticks its fades on it) and <see cref="FadeJudge"/> rules on it; at the
+/// hold the eyes' own pixels must be black (<see cref="FadeDarkProof"/>, #170 item 5).
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>Samples the fade every frame, the first before the first yield so a caller that triggers and starts
+    /// it in one frame records the trigger frame. Ends when <paramref name="done"/> (asked after each sample) says so,
+    /// or after <paramref name="seconds"/>.</summary>
+    static IEnumerator SampleFade(
+        FadeTrace trace,
+        Func<bool> busy,
+        Func<bool> jump,
+        Func<bool> done,
+        float seconds
+    )
+    {
+        float end = Now + seconds;
+        while (true)
+        {
+            bool j = jump();
+            trace.Sample(Time.unscaledTime, VRFade.Target, FadeView.Alpha, busy(), j);
+            if (done() || Now > end)
+                yield break;
+            yield return null;
+        }
+    }
+
+    /// <summary>Runs <paramref name="body"/> and calls <paramref name="after"/> however it ends (a guarded
+    /// background sampler's done flag).</summary>
+    static IEnumerator Flagged(IEnumerator body, Action after)
+    {
+        try
+        {
+            yield return body;
+        }
+        finally
+        {
+            after();
+        }
+    }
+
+    /// <summary>Both eyes' dark share at a fade's hold, read in the background so the sampling never pauses.</summary>
+    sealed class DarkProof
+    {
+        public bool Started;
+        public bool Done;
+        public float Left = -1f;
+        public float Right = -1f;
+
+        /// <summary>Why the eyes could not be read; the proof is then "not checked", not failed.</summary>
+        public string Problem;
+    }
+
+    /// <summary>Reads both eyes under the fade (<see cref="ReadEyes"/> with <c>faded</c>) and fails an eye that is not
+    /// at least <see cref="DrawnPixels.FadeDark"/> black: the fade sphere draws last, so only something drawn over it
+    /// shows. Saves the left eye as <paramref name="shot"/>.</summary>
+    IEnumerator FadeDarkProof(DarkProof result, List<string> fails, string shot)
+    {
+        try
+        {
+            var display = XRRuntimeInfo.Display;
+            var rig = VRRig.Instance;
+            var cam = rig != null ? rig.HeadCamera : null;
+            int passes = display != null ? display.GetRenderPassCount() : 0;
+            if (cam == null || passes == 0)
+            {
+                result.Problem = "no head camera or XR display";
+                yield break;
+            }
+            var eyes = new EyeImages(passes);
+            yield return ReadEyes(cam, display, eyes, faded: true);
+            if (eyes.Problem != null)
+            {
+                result.Problem = eyes.Problem;
+                yield break;
+            }
+            SaveEye(eyes, shot);
+            for (int i = 0; i < passes && i < 2; i++)
+            {
+                float share = DrawnPixels.DarkShare(eyes.Pixels[i]);
+                if (i == 0)
+                    result.Left = share;
+                else
+                    result.Right = share;
+                if (share < DrawnPixels.FadeDark)
+                    fails.Add(F($"eye {(i == 0 ? "L" : "R")} only {share:0.00} dark at the hold"));
+            }
+        }
+        finally
+        {
+            result.Done = true;
+        }
+    }
+
+    /// <summary>Guard's failure callback for a background <see cref="FadeDarkProof"/>.</summary>
+    static Action<Exception> ProofFault(DarkProof p) =>
+        e => p.Problem = e == null ? "timed out" : $"{e.GetType().Name}: {e.Message}";
+
+    /// <summary>Waits for a started proof and notes its shares, or that it was not checked.</summary>
+    static IEnumerator AwaitDarkProof(DarkProof p, List<string> notes)
+    {
+        yield return WaitFor(() => p.Done, EyeReadSeconds + 1f);
+        if (!p.Done)
+            notes.Add("not checked: dark proof did not finish");
+        else if (p.Problem != null)
+            notes.Add("not checked: dark proof: " + p.Problem);
+        else
+            notes.Add(
+                F(
+                    $"dark share L {p.Left:0.00}, R {(p.Right < 0f ? "not read (one render pass)" : F($"{p.Right:0.00}"))}"
+                )
+            );
+    }
+
+    static bool FadeClear => VRFade.Target <= FadeTrace.Clear && FadeView.Alpha <= FadeTrace.Clear;
+
+    /// <summary>
+    /// vr.560: a warp of 8-10 m (<c>Character.WarpPlayer</c>, decomp Character.cs:1899, through
+    /// <c>WarpPlayerRPC</c> :1867) with <c>UI.RunFlow.FadeOnWarp</c> on snaps the view black in the warp's own frame,
+    /// holds it at least the warp channel's 0.25 s with every head jump covered, both eyes dark, and opens within the
+    /// 0.35 s fade-in plus 0.5 s; with it off no fade rises. The value found is put back.
+    /// </summary>
+    IEnumerator WarpFadeStep()
+    {
+        var cfg = RunFlowFeature.Settings;
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (cfg == null || c == null || rig == null || rig.Head == null)
+        {
+            SetupFailed("no run flow settings, character or rig");
+            yield break;
+        }
+        bool was = cfg.FadeOnWarp.Value;
+        bodyRestore += () => cfg.FadeOnWarp.Value = was;
+        var fails = new List<string>();
+        var notes = new List<string>();
+        foreach (bool on in new[] { true, false })
+        {
+            string pass = on ? "FadeOnWarp on" : "FadeOnWarp off";
+            cfg.FadeOnWarp.Value = on;
+            Recover();
+            yield return WaitFor(() => FadeClear && !c.warping, 3f);
+            if (!FadeClear)
+            {
+                fails.Add(
+                    F(
+                        $"{pass}: a fade was already on before the warp (drawn {FadeView.Alpha:0.00}, target {VRFade.Target:0.00})"
+                    )
+                );
+                break;
+            }
+            var forward = Flat(rig.Head.forward);
+            Vector3 dest = default;
+            bool found = false;
+            for (float d = 10f; d >= 8f && !found; d -= 0.5f)
+            {
+                var over = c.Center + forward * d + Vector3.up * 4f;
+                if (
+                    Terrain(over, Vector3.down, 12f, out var hit)
+                    && Vector3.Distance(hit.point, c.Center) >= 3f
+                )
+                {
+                    dest = hit.point + Vector3.up * 0.1f;
+                    found = true;
+                }
+            }
+            if (!found)
+            {
+                SetupFailed("no ground 8-10 m ahead to warp to");
+                yield break;
+            }
+            var trace = new FadeTrace();
+            var proof = new DarkProof();
+            var head = rig.Head;
+            var lastHead = head.position;
+            bool Jumped()
+            {
+                var p = head.position;
+                bool j = (p - lastHead).sqrMagnitude > 1f;
+                lastHead = p;
+                return j;
+            }
+            float clearSince = -1f;
+            warpedForProp = true;
+            float triggerAt = Time.unscaledTime;
+            if (!SandboxActions.Warp(c, CentreOver(c, dest)))
+            {
+                SetupFailed("the warp was refused (not the master client)");
+                yield break;
+            }
+            yield return SampleFade(
+                trace,
+                () => c.warping,
+                Jumped,
+                () =>
+                {
+                    if (on && !proof.Started && trace.BlackAt >= 0f)
+                    {
+                        proof.Started = true;
+                        StartCoroutine(
+                            Guard(
+                                FadeDarkProof(proof, fails, "vr-560-black"),
+                                Now + EyeReadSeconds + 2f,
+                                ProofFault(proof)
+                            )
+                        );
+                    }
+                    clearSince =
+                        !FadeClear ? -1f
+                        : clearSince < 0f ? Now
+                        : clearSince;
+                    return !c.warping && clearSince >= 0f && Now - clearSince >= 0.5f;
+                },
+                6f
+            );
+            if (!on)
+                yield return Shot("vr-560-off");
+            if (proof.Started)
+                yield return AwaitDarkProof(proof, notes);
+            var lim = on
+                ? new FadeLimits
+                {
+                    Expected = true,
+                    CloseWithin = 0.1f,
+                    MinHold = 0.25f,
+                    OpenWithin = 0.85f,
+                    CoverJumps = true,
+                }
+                : new FadeLimits { Expected = false };
+            var fail = FadeJudge.Judge(trace, triggerAt, lim, out var note);
+            notes.Add(pass + ": " + note);
+            if (fail != null)
+                fails.Add(pass + ": " + fail);
+            if (Rig.RigDriver.EyeGuardBlack)
+                notes.Add(pass + ": the eye guard held black after the warp (eye in rock)");
+        }
+        cfg.FadeOnWarp.Value = was;
+        Conclude(fails, notes);
+    }
+
+    /// <summary>
+    /// vr.561: what <see cref="WatchBeach"/> saw of the run-start wake-up (<c>Character.StartPassedOutOnTheBeach</c>,
+    /// decomp Character.cs:2080, reported to <see cref="RunFlowRuntime.OnBeachWakeup"/>): every frame from the wake's
+    /// start while the body lies on the sand is under the loading room or black, and the view opens within the beach
+    /// channel's 1.5 s fade-in plus 1 s of the end. No pixel proof: the room, not black, covers most of it.
+    /// </summary>
+    IEnumerator BeachWakeupCheck()
+    {
+        if (!beachWatching && !beachWatchDone)
+        {
+            Fail("the beach watch never started");
+            yield break;
+        }
+        yield return WaitFor(() => beachWatchDone, 30f);
+        if (!beachWatchDone)
+        {
+            beachWatching = false;
+            Fail("beach watch still running; " + beachWatchEnd);
+            yield break;
+        }
+        var mode =
+            RunFlowFeature.Settings != null
+                ? RunFlowFeature.Settings.BeachWakeup.Value
+                : BeachWakeupMode.Fade;
+        if (mode != BeachWakeupMode.Fade)
+        {
+            stepSkip = $"UI.RunFlow.BeachWakeup is {mode}: the load already ran";
+            yield break;
+        }
+        if (beachError != null)
+        {
+            Fail("beach watch " + beachError);
+            yield break;
+        }
+        if (beachWatchEnd == "no load seen")
+        {
+            Fail("no level load seen by the beach watch");
+            yield break;
+        }
+        if (!beachWakeSeen)
+        {
+            Fail(
+                "no beach wake-up seen within 10 s of the load end (OnBeachWakeup never ran); watch ended: "
+                    + beachWatchEnd
+            );
+            yield break;
+        }
+        var fail = FadeJudge.Judge(
+            beachTrace,
+            beachWakeAt,
+            new FadeLimits
+            {
+                Expected = true,
+                CloseWithin = 60f,
+                MinHold = 0f,
+                OpenWithin = 2.5f,
+                CoverBusy = true,
+            },
+            out var judged
+        );
+        if (
+            fail != null
+            && beachTrace.BusyUncovered > 0
+            && beachRoomDownAt >= 0f
+            && beachUncoveredFirst >= beachRoomDownAt
+            && beachUncoveredLast <= beachRoomDownAt + 0.5f
+        )
+            fail += F($" at the room-to-black handoff (min drawn {beachTrace.MinBusyDrawn:0.00})");
+        var notes = new List<string>
+        {
+            judged,
+            $"wake started {(beachWakeInLoad ? "inside the load" : "after the load")}, ended by {beachEndReason ?? "nothing (still hidden)"}",
+            $"{beachPreWakeUncovered} load frames before the wake not yet black, not judged: ui.menu fades in to the room",
+            $"{beachLyingAfter} lying frames after the wake ended, by design",
+            "watch ended: " + beachWatchEnd,
+            "no pixel proof: the room, not black, covers most of the wake-up",
+        };
+        if (beachEndReason == "budget" && beachEndInRoom)
+            notes.Add("no black hold: budget spent in the room");
+        var all = string.Join("; ", notes);
+        if (fail != null)
+            Fail(fail + " | " + all);
+        else
+            stepNote = all;
+    }
+
+    /// <summary>Seconds with no portal call from the step before its rumble counts: RunFlowRuntime re-arms the world
+    /// rumble after 1 s under 0.01 (RumbleRearm), and a portal pulse lasts 0.2 s.</summary>
+    const float RumbleQuiet = 1.6f;
+
+    /// <summary>
+    /// vr.562: the summit portal's fade (<see cref="RunFlowRuntime.PortalProgress"/>) follows the hold progress
+    /// within 0.02, clears the frame after a release or a finish, plays one world rumble over two ramps (none with
+    /// <c>UI.RunFlow.ShakeHaptics</c> 0), and with <c>PortalFade</c> off is refused and stays clear.
+    /// shortcut: the step calls PortalProgress as RunFlowPatches.PortalPatch would from PeakGatePortal.Update (decomp
+    /// Peak/PeakGatePortal.cs:95), because the portal is live only in Nadir runs (vr.91 judges it there); upgrade
+    /// when a portal can be placed offline.
+    /// </summary>
+    IEnumerator PortalFadeStep()
+    {
+        var live = Object.FindAnyObjectByType<PeakGatePortal>();
+        if (live != null && live.isActiveAndEnabled)
+        {
+            stepSkip = "a live portal drives the fade; vr.91 judges it";
+            yield break;
+        }
+        var cfg = RunFlowFeature.Settings;
+        if (cfg == null)
+        {
+            SetupFailed("ui.runflow has no settings");
+            yield break;
+        }
+        bool fadeWas = cfg.PortalFade.Value;
+        float hapticsWas = cfg.ShakeHaptics.Value;
+        bodyRestore += () =>
+        {
+            RunFlowRuntime.PortalProgress(0f, false);
+            cfg.PortalFade.Value = fadeWas;
+            cfg.ShakeHaptics.Value = hapticsWas;
+        };
+        var fails = new List<string>();
+        var notes = new List<string>();
+        float lastCall = Now;
+        bool refused = false;
+        float gap = 0f;
+        bool shot = false;
+
+        // Pass 1: PortalFade on, two ramps inside one rumble episode.
+        cfg.PortalFade.Value = true;
+        yield return WaitFor(() => Now - lastCall >= RumbleQuiet && FadeClear, 4f);
+        if (!FadeClear)
+        {
+            Fail(
+                F(
+                    $"a fade was already on before the hold (drawn {FadeView.Alpha:0.00}, target {VRFade.Target:0.00})"
+                )
+            );
+            yield break;
+        }
+        int rumbles = RunFlowRuntime.WorldRumbles;
+        float t0 = Now;
+        for (float t = 0f; t <= 1f; t = Now - t0)
+        {
+            float p = 0.8f * t;
+            refused |= !RunFlowRuntime.PortalProgress(p, false);
+            lastCall = Now;
+            gap = Mathf.Max(gap, Mathf.Abs(VRFade.Target - p));
+            yield return null;
+        }
+        RunFlowRuntime.PortalProgress(0f, false);
+        lastCall = Now;
+        yield return null;
+        float afterRelease = VRFade.Target;
+        // Within 1 s of the release, so the rumble has not re-armed and this ramp adds none.
+        t0 = Now;
+        for (float t = 0f; t <= 0.6f; t = Now - t0)
+        {
+            float p = 0.5f * t / 0.6f;
+            refused |= !RunFlowRuntime.PortalProgress(p, false);
+            lastCall = Now;
+            gap = Mathf.Max(gap, Mathf.Abs(VRFade.Target - p));
+            yield return null;
+        }
+        RunFlowRuntime.PortalProgress(0.5f, true);
+        lastCall = Now;
+        yield return null;
+        float afterFinish = VRFade.Target;
+        yield return null;
+        int rose = RunFlowRuntime.WorldRumbles - rumbles;
+        bool shaking = cfg.ShakeHaptics.Value > 0f;
+        float gate = ComfortPolicy
+            .Resolve(
+                ComfortEvent.Shake,
+                ComfortEventsConfig.Treatment(ComfortEvent.Shake),
+                1f,
+                ComfortEventsConfig.Intensity,
+                ComfortEventsConfig.Haptics
+            )
+            .Haptic;
+        notes.Add(
+            F(
+                $"on: follows within {gap:0.000}, {afterRelease:0.00} the frame after release, {afterFinish:0.00} after finish, world rumbles +{rose} (ShakeHaptics {cfg.ShakeHaptics.Value:0.00}, shake gate {gate:0.00})"
+            )
+        );
+        if (refused)
+            fails.Add("PortalProgress returned false with PortalFade on");
+        if (gap > 0.02f)
+            fails.Add(F($"the fade target strayed {gap:0.000} from the hold progress"));
+        if (afterRelease > FadeTrace.Clear)
+            fails.Add(F($"target {afterRelease:0.00} the frame after the release"));
+        if (afterFinish > FadeTrace.Clear)
+            fails.Add(F($"target {afterFinish:0.00} the frame after the finish"));
+        if (rose != (shaking ? 1 : 0))
+            fails.Add(
+                F(
+                    $"world rumbles +{rose} over two ramps, expected {(shaking ? 1 : 0)} (shake gate {gate:0.00})"
+                )
+            );
+
+        // Pass 2: ShakeHaptics 0, no rumble.
+        cfg.ShakeHaptics.Value = 0f;
+        yield return WaitFor(() => Now - lastCall >= RumbleQuiet, 4f);
+        rumbles = RunFlowRuntime.WorldRumbles;
+        t0 = Now;
+        for (float t = 0f; t <= 1f; t = Now - t0)
+        {
+            RunFlowRuntime.PortalProgress(0.8f * t, false);
+            lastCall = Now;
+            // Here, not in pass 1: a slow shot there would let the rumble re-arm between the calls.
+            if (!shot && t >= 0.5f)
+            {
+                shot = true;
+                yield return Shot("vr-562-hold");
+                continue;
+            }
+            yield return null;
+        }
+        RunFlowRuntime.PortalProgress(0f, false);
+        lastCall = Now;
+        yield return null;
+        yield return null;
+        int quiet = RunFlowRuntime.WorldRumbles - rumbles;
+        notes.Add($"ShakeHaptics 0: world rumbles +{quiet}");
+        if (quiet != 0)
+            fails.Add($"{quiet} world rumbles with ShakeHaptics 0");
+        cfg.ShakeHaptics.Value = hapticsWas;
+
+        // Pass 3: PortalFade off, refused and clear.
+        cfg.PortalFade.Value = false;
+        bool taken = RunFlowRuntime.PortalProgress(0.5f, false);
+        float now = VRFade.Target;
+        yield return null;
+        float next = Mathf.Max(now, VRFade.Target);
+        notes.Add(F($"off: {(taken ? "taken" : "refused")}, target {next:0.00}"));
+        if (taken)
+            fails.Add("PortalProgress returned true with PortalFade off");
+        if (next > FadeTrace.Clear)
+            fails.Add(F($"target {next:0.00} with PortalFade off"));
+        cfg.PortalFade.Value = fadeWas;
+        notes.Add(
+            "shortcut: PortalProgress driven by the step, as the portal's Update patch would"
+        );
+        Conclude(fails, notes);
+    }
+}

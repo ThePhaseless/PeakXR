@@ -75,6 +75,8 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.15-climb", 40f, ClimbStep());
         yield return HandStep("vr.442-empty-trigger-no-climb", 10f, EmptyTriggerNoClimbStep());
         yield return HandStep("vr.16-snap-turn", 15f, SnapTurnStep());
+        // Restoring: it switches Comfort.TurnMode and timeScale, which go back after it.
+        yield return Restoring("vr.16b-smooth-turn", 25f, SmoothTurnStep());
         yield return HandStep("vr.17-move", 15f, MoveStep());
         yield return HandStep("vr.18-emote-wheel", 20f, EmoteStep());
         yield return HandStep("vr.19-laser", Budget(10f), LaserStep());
