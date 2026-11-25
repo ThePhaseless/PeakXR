@@ -19,6 +19,16 @@ internal static class ItemGestures
     /// <summary><c>Campfire.ALL_CAMPFIRES</c> (Campfire.cs:31, private static), resolved in Install.</summary>
     public static AccessTools.FieldRef<List<Campfire>> CampfireList;
 
+    /// <summary><c>Interaction.bestCharacter</c> (internal, Interaction.cs:28): the friend the game feeds (Item.cs:984,
+    /// :1050). Resolved in Install.</summary>
+    public static AccessTools.FieldRef<Interaction, CharacterInteractible> BestCharacter;
+
+    /// <summary>Pressing now would start a use that petrifies the holder to 100 (<see cref="UseDenial.UseWouldPetrify"/>)
+    /// on the sampled clone pick: drives the trigger refusal, its cue, the tick and the red aim line. False while the
+    /// item is mid-use, so a held trigger after a use that worked is neither refused nor cancelled.
+    /// <see cref="BeforeUsing"/> checks again, fresh, at the use itself (#223).</summary>
+    public static bool WouldPetrify { get; private set; }
+
     private static Item boundItem;
 
     /// <summary>Held item this frame (null when none or destroyed).</summary>
@@ -46,6 +56,7 @@ internal static class ItemGestures
         if (!VRSession.Active || rig == null || c != Character.localCharacter || !active)
         {
             Bind(null);
+            WouldPetrify = false;
             Skeletons.Stop();
             NearHips = null;
             FireGestures.Reset();
@@ -57,6 +68,11 @@ internal static class ItemGestures
         }
         var item = c.data.currentItem;
         Bind(item != null ? item : null);
+        WouldPetrify =
+            Held != null
+            && !Held.isUsingPrimary
+            && Held.CanUsePrimary()
+            && UseDenial.UseWouldPetrify(c, Held, fresh: false);
         // Skeletons report from their own Update; take last frame's nearest and start a new search.
         Skelleton near = null;
         if (Use == UseGesture.Read && Held != null)
@@ -98,7 +114,9 @@ internal static class ItemGestures
     }
 
     /// <summary>Patched before CharacterItems.DoUsing for the local VR player: the off-hand trigger the game will
-    /// refuse (<see cref="UseDenial.DenySecondary"/>) and a primary press that would do nothing.</summary>
+    /// refuse (<see cref="UseDenial.DenySecondary"/>) and a primary press that would do nothing. Also withholds, on
+    /// every route, a use that would petrify you to 100 and an off-hand feed that would petrify the feeder (#223); a
+    /// use already finished is never refused after the fact.</summary>
     public static void BeforeUsing(Character c)
     {
         if (
@@ -114,6 +132,8 @@ internal static class ItemGestures
             return;
         var input = c.input;
         bool left = LocalHold.ItemInLeftHand;
+        PetrifyGuard(c, item, input, left);
+        FeedPetrifyGuard(c, item, input, left);
         // While climbing, the off-hand trigger sets a pocketed piton (CharacterItems.cs:1019), not the held item,
         // unless a hand on the wall sets it (Tools.HandPiton).
         if (
@@ -141,6 +161,88 @@ internal static class ItemGestures
                 UseDenial.Deny(c, item, left);
             input.usePrimaryWasPressed = input.usePrimaryIsPressed = false;
         }
+    }
+
+    /// <summary>
+    /// A use that would petrify the holder to 100 (#223), whatever asked for it (trigger, mouth, body press, face,
+    /// <see cref="GestureRequests"/>, bindings): clears the input this <c>DoUsing</c> reads (CharacterItems.cs:197-228).
+    /// Each phase checks only what it can still charge (<c>Item.finishedCast</c>, Item.cs:269), so a use that worked and
+    /// left petrify near 100 is never refused after the fact. A cast whose petrifying action fires on cancel cannot be
+    /// stopped without running it, so the under-way check leaves <c>OnCancelled</c> costs out.
+    /// </summary>
+    private static void PetrifyGuard(Character c, Item item, CharacterInput input, bool left)
+    {
+        if (!item.CanUsePrimary())
+            return;
+        if (input.usePrimaryWasPressed && UseDenial.UseWouldPetrify(c, item, fresh: true))
+        {
+            // Start (StartUsePrimary runs on the press edge, Item.cs:849-862): refused with the cue.
+            if (!Social.SocialHands.Instance.HandOverOwnsTrigger)
+                Affordance.DenyAtHand(left, DenyReason.WouldPetrify, default, item);
+            input.usePrimaryWasPressed = input.usePrimaryIsPressed = false;
+        }
+        else if (
+            item.isUsingPrimary
+            && !item.finishedCast
+            && UseDenial.UseWouldPetrify(
+                c,
+                item,
+                fresh: FinishesNow(item),
+                UseDenial.UsePhase.UnderWay
+            )
+        )
+        {
+            // Under way: a cost still to come (finish, held, consume) would now cross 100; called off with the cue.
+            if (!Social.SocialHands.Instance.HandOverOwnsTrigger)
+                Affordance.DenyAtHand(left, DenyReason.WouldPetrify, default, item);
+            input.usePrimaryWasPressed = input.usePrimaryIsPressed = false;
+            input.usePrimaryWasReleased = true;
+        }
+        else if (
+            item.isUsingPrimary
+            && item.finishedCast
+            && input.usePrimaryIsPressed
+            && UseDenial.UseWouldPetrify(c, item, fresh: false, UseDenial.UsePhase.Held)
+        )
+        {
+            // Finished, trigger still held: only an OnHeld cost repeats (Item.cs:864-900). Stopped quietly; the use
+            // asked for already happened and the release ends it as in vanilla.
+            input.usePrimaryIsPressed = false;
+        }
+    }
+
+    /// <summary>This frame's <c>ContinueUsePrimary</c> finishes the cast (Item.cs:874-898), same sum as the game's.
+    /// Only then is the clone pick taken fresh; the frames before read its 0.1 s sample.</summary>
+    private static bool FinishesNow(Item item) =>
+        item.usingTimePrimary <= 0f
+        || item.castProgress + 1f / item.usingTimePrimary * Time.deltaTime >= 1f;
+
+    /// <summary>
+    /// The game feeds whoever its ray picked (Item.cs:977-990, :1034-1058): outside the hand-over that is a bare
+    /// off-hand trigger. A feed that would petrify the feeder to 100 waits for the hand-over's squeeze (SocialHands).
+    /// StartUseSecondary runs on the level press, so a held trigger that sweeps onto a friend is checked too; a finished
+    /// feed is left to the release (FeederAction ran once, StartUseSecondary is a no-op while using).
+    /// </summary>
+    private static void FeedPetrifyGuard(Character c, Item item, CharacterInput input, bool left)
+    {
+        var interaction = Interaction.instance;
+        bool feedStarting =
+            input.useSecondaryIsPressed && !item.isUsingSecondary && !item.isUsingPrimary;
+        bool feedRunning = item.isUsingSecondary && !item.finishedCast;
+        if (
+            !(feedStarting || feedRunning)
+            || !item.canUseOnFriend
+            || Social.SocialHands.Instance.FeedReady
+            || interaction == null
+            || BestCharacter == null
+            || !interaction.hasValidTargetCharacter
+            || !UseDenial.FeedWouldPetrify(c, item, BestCharacter(interaction).character)
+        )
+            return;
+        Affordance.DenyAtHand(!left, DenyReason.WouldPetrify, default, item);
+        input.useSecondaryWasPressed = input.useSecondaryIsPressed = false;
+        if (feedRunning)
+            input.useSecondaryWasReleased = true;
     }
 
     /// <summary>Patched before Item.Interact: the game's equip cooldown (Item.cs:580) would drop this pickup
@@ -291,11 +393,14 @@ internal static class ItemGestures
     public static bool Installed;
 
     /// <summary>The bare trigger must not use <paramref name="item"/>: it kills or warps you, and the eye-to-eye
-    /// gesture (<see cref="HeldGestures"/>) is how it is used in VR.</summary>
+    /// gesture (<see cref="HeldGestures"/>) is how it is used in VR; or it would petrify you to 100
+    /// (<see cref="WouldPetrify"/>).</summary>
     public static bool TriggerRefused(Item item)
     {
         if (!Installed || !VRSession.Active || item == null)
             return false;
+        if (WouldPetrify && ReferenceEquals(item, Held))
+            return true;
         var use = UseOf(item);
         var cfg = ItemGesturesConfig.Instance;
         return ItemUse.Trigger(use, cfg.TriggerEats) switch

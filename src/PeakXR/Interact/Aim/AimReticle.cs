@@ -44,11 +44,6 @@ internal sealed class AimReticle : MonoBehaviour
     private bool spool;
     private Constructable build;
     private global::Peak.Action_CloneSelectedItem clone;
-    private bool cloneRefused;
-    private float cloneCheckAt;
-
-    /// <summary>The clone pick runs the game's interact casts, so it is sampled, not run every frame.</summary>
-    private const float CloneCheckSeconds = 0.1f;
 
     /// <summary>The held tool's usability comes from its aim: the shooters write overrideUsability from WillAttach
     /// every frame (RopeShooter.cs:69, VineShooter.cs:33), the rescue claw from its hit (RescueHook.cs:108-116) and
@@ -80,13 +75,19 @@ internal sealed class AimReticle : MonoBehaviour
         }
         else if (clone != null)
         {
-            if (Time.unscaledTime >= cloneCheckAt)
-            {
-                cloneCheckAt = Time.unscaledTime + CloneCheckSeconds;
-                cloneRefused = UseDenial.CloneRefused(cachedItem, clone, out _);
-            }
+            // One sampled pick for the line and the petrify cost (UseDenial.ClonePick).
+            bool cloneRefused = UseDenial.ClonePick(cachedItem, clone, fresh: false, out _);
             outOfRange = cloneRefused;
             reason = DenyReason.CantClone;
+            if (
+                !cloneRefused
+                && Physical.ItemGestures.WouldPetrify
+                && ReferenceEquals(Physical.ItemGestures.Held, cachedItem)
+            )
+            {
+                outOfRange = true;
+                reason = DenyReason.WouldPetrify;
+            }
         }
         else
         {
@@ -134,6 +135,9 @@ internal sealed class AimReticle : MonoBehaviour
         }
         if (range <= 0f)
             return false;
+        // A clone fired from the head would leave a hand line coloured by a pick it does not show.
+        if (clone != null && !UseDenial.CloneFromHand)
+            return false;
         ref var hand = ref VRInput.Hand(LocalHold.ItemInLeftHand);
         if (!hand.TriggerTouch && hand.Trigger <= TriggerAimThreshold)
             return false;
@@ -171,7 +175,6 @@ internal sealed class AimReticle : MonoBehaviour
         spool = false;
         build = null;
         clone = null;
-        cloneRefused = false;
         if (item.TryGetComponent<RopeShooter>(out var ropeShooter))
         {
             range = ropeShooter.maxLength;
