@@ -598,7 +598,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.490: the game's rebinding prompt, opened in the pause menu on a throwaway action. A controller press leaves it
+    /// vr.490: first the pause menu's Controls page shows the VR note (#209) at its top, clear of every rebind button.
+    /// Then the game's rebinding prompt, opened in the pause menu on a throwaway action. A controller press leaves it
     /// up and gets the refusal on that hand with the text saying why and how out; the headset coming off and back on,
     /// through the session state or the wear sensor alone, leaves it up, a player reaching for the keyboard; a Menu tap and the dashboard each end it through the page's own cancel, the
     /// action enabled again and the pause menu still open on the Controls page.
@@ -644,8 +645,21 @@ internal sealed partial class SelfTestRunner
         bool savedIdle = XRSessionState.OpenVRIdle;
         action.Enable();
         var notes = new List<string>();
+        // Reported in finally, so a note regression does not hide the prompt checks below.
+        string noteProblem = null;
         try
         {
+            handler.TransistionToPage<PauseMenuControlsPage>();
+            yield return Wait(0.3f);
+            noteProblem = ControlsNoteProblem(
+                handler.GetPage<PauseMenuControlsPage>() as PauseMenuControlsPage
+            );
+            if (noteProblem == null)
+            {
+                notes.Add("Controls page VR note shown");
+                yield return Shot("vr-490-controls-note");
+            }
+
             handler.TransistionToPage<PauseMenuRebindKeyPage>();
             yield return Wait(0.2f);
             if (PromptEnded(handler, action) is { } first)
@@ -742,6 +756,13 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
+            if (noteProblem != null)
+            {
+                if (stepOk)
+                    Fail(noteProblem);
+                else
+                    failNote += "; " + noteProblem;
+            }
             XRSessionState.OpenXRState = savedState;
             XRSessionState.OpenVRFocusLost = savedLost;
             XRSessionState.OpenVRIdle = savedIdle;
@@ -752,6 +773,54 @@ internal sealed partial class SelfTestRunner
             RebindPromptTarget(savedTarget);
             EndHands();
         }
+    }
+
+    /// <summary>vr.490 (#209): null when the Controls page shows the VR note at the top, active, saying what its
+    /// bindings are for and where the controller layout is, clear of every shown rebind button; else what is wrong.</summary>
+    static string ControlsNoteProblem(PauseMenuControlsPage page)
+    {
+        var parent = page != null ? page.controlsMenuButtonsParent : null;
+        var note = parent != null ? parent.Find(UI.Settings.ControlsNote.Name) : null;
+        if (note == null || !note.gameObject.activeInHierarchy)
+            return "the Controls page shows no VR note";
+        var text = note.GetComponent<TMPro.TMP_Text>();
+        if (
+            text == null
+            || !text.text.Contains("keyboard and gamepad")
+            || !text.text.Contains("VR Guide")
+        )
+            return $"the Controls page note does not say what it should: '{(text != null ? text.text : null)}'";
+        var space = page.transform;
+        var noteRect = LocalRect(space, (RectTransform)note);
+        if (noteRect.height <= 0f)
+            return "the Controls page note has no height";
+        // Inset half a unit so buttons laid out flush against the note do not count.
+        var inner = new Rect(
+            noteRect.x + 0.5f,
+            noteRect.y + 0.5f,
+            noteRect.width - 1f,
+            noteRect.height - 1f
+        );
+        foreach (var button in page.GetComponentsInChildren<PauseMenuRebindButton>())
+            if (LocalRect(space, (RectTransform)button.transform).Overlaps(inner))
+                return $"the Controls page note overlaps the rebind button {button.name}";
+        return null;
+    }
+
+    /// <summary>The rect's world corners in <paramref name="space"/>'s local space, as one axis-aligned rect.</summary>
+    static Rect LocalRect(Transform space, RectTransform rect)
+    {
+        var corners = new Vector3[4];
+        rect.GetWorldCorners(corners);
+        Vector2 min = space.InverseTransformPoint(corners[0]),
+            max = min;
+        for (int i = 1; i < 4; i++)
+        {
+            Vector2 p = space.InverseTransformPoint(corners[i]);
+            min = Vector2.Min(min, p);
+            max = Vector2.Max(max, p);
+        }
+        return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
     }
 
     /// <summary>Null while the prompt is up, else what ended it before anything pressed: a completed rebind leaves its
