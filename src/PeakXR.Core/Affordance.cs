@@ -129,6 +129,9 @@ public enum DenyReason : byte
     /// <summary>A drop or throw of an item the game keeps (<c>UIData.canDrop</c> off, CharacterItems.cs:259).</summary>
     CantDrop,
 
+    /// <summary>A use that would take your petrify to 100: you would turn to stone (#223).</summary>
+    WouldPetrify,
+
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
 }
@@ -250,6 +253,7 @@ public static class DenyText
             DenyReason.HappenedHere => "Here",
             DenyReason.NothingHeld => "Nothing to drop",
             DenyReason.CantDrop => "Can't drop this",
+            DenyReason.WouldPetrify => "Would petrify you",
             _ => "",
         };
 
@@ -303,6 +307,7 @@ public static class DenyText
             DenyReason.NoRevive => "Keep them safe instead",
             DenyReason.NothingHeld => "Ping on the other hand",
             DenyReason.CantDrop => "It stays in your hand",
+            DenyReason.WouldPetrify => "A campfire lowers it",
             _ => "",
         };
 
