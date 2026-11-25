@@ -51,6 +51,10 @@ public struct HoldReading
     /// drawn size.</summary>
     public float SecondGap;
     public float GameSecondGap;
+
+    /// <summary>The ragdoll hand off where its controller puts the hand bone, past what the arm cannot reach (the weld
+    /// gate's own lag); NaN when not read. A weld made on an item still on its way leaves it far off (#230).</summary>
+    public float HandLag;
 }
 
 /// <summary>A <see cref="HoldReading"/> judged: its class, every clause that put it there and a score that ranks
@@ -61,7 +65,7 @@ public readonly struct HoldSweepVerdict
     public readonly string Reason;
     public readonly float Score;
 
-    /// <summary>The clause that gave <see cref="Score"/>: gap, hand, forearm, pose, axis or second.</summary>
+    /// <summary>The clause that gave <see cref="Score"/>: gap, hand, forearm, pose, ctrl, axis or second.</summary>
     public readonly string Lead;
 
     public HoldSweepVerdict(HoldClass cls, string reason, float score, string lead)
@@ -85,6 +89,10 @@ public static class HoldSweep
 
     /// <summary>Most the item may sit off its controller-held pose (vr.352).</summary>
     public const float MaxPoseError = 0.04f;
+
+    /// <summary>Most the ragdoll hand may sit off its controller, metres: the weld gate's own <c>Release</c>. A welded
+    /// hand within it is a sound weld, and #230's early weld left the hand 0.8-1 m off.</summary>
+    public const float MaxHandLag = 0.2f;
 
     /// <summary>Most a stick's long axis may lie off the fist's tube, degrees: a power grip closes round a handle up
     /// to about this far across the palm's crease, past it the fingers no longer wrap the stick.</summary>
@@ -126,6 +134,9 @@ public static class HoldSweep
         // other clauses judge the hold.
         if (r.PoseError > MaxPoseError)
             Add(fails, $"item {r.PoseError:0.000} m off its controller pose > {MaxPoseError:0.00}");
+        // NaN (not read) compares false and fails nothing.
+        if (r.HandLag > MaxHandLag)
+            Add(fails, $"ragdoll hand {r.HandLag:0.000} m off its controller > {MaxHandLag:0.00}");
         if (r.Axis > MaxAxisDegrees)
         {
             float game0 = float.IsNaN(r.GameAxis) ? 0f : r.GameAxis;
@@ -143,6 +154,7 @@ public static class HoldSweep
         Lead(r.HandOff, MaxHandOff, "hand");
         Lead(r.ForearmDepth, ArmPoseJudge.MaxDepth, "forearm");
         Lead(r.PoseError, MaxPoseError, "pose");
+        Lead(r.HandLag, MaxHandLag, "ctrl");
         Lead(r.Axis, MaxAxisDegrees, "axis");
         Lead(r.SecondGap, ArmPoseJudge.MaxItemGap, "second");
 
