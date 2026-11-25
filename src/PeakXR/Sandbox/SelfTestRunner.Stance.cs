@@ -217,6 +217,11 @@ internal sealed partial class SelfTestRunner
             var whole = StanceSampler.Open();
             var judged = StanceSampler.Open();
             float took = float.NaN;
+            // The turn's own root speed, from the stance the pivot reads before it starts.
+            var basis = RigDriver.Pivot;
+            float own = basis.Valid
+                ? BodyPivot.RigSpeed(rate, basis.Root, basis.Head, basis.Debt, basis.Start)
+                : float.NaN;
             if (rate <= 0f)
                 yield return Snap(c, rig, degrees, t => took = t, trace: false);
             else
@@ -247,12 +252,17 @@ internal sealed partial class SelfTestRunner
             }
             else
             {
-                float most = rate <= 60f ? 0.35f : 0.8f;
+                // A turn about the head moves the root at its arm times the rate, so the limit starts there (#205).
+                float most = own + StanceJudges.I15TurnSpeedMargin;
                 StanceJudges.Judge(
                     "I15",
                     judged.RootSpeedMost <= most,
-                    F($"{name}: the drawn root moved {judged.RootSpeedMost:0.00} m/s over 0.1 s"),
-                    F($"{most:0.00} m/s"),
+                    F(
+                        $"{name}: the drawn root moved {judged.RootSpeedMost:0.00} m/s over 0.1 s, the turn's own speed {own:0.00} m/s"
+                    ),
+                    F(
+                        $"{most:0.00} m/s ({StanceJudges.I15TurnSpeedMargin:0.0} over the turn's own)"
+                    ),
                     fails,
                     notes,
                     judged

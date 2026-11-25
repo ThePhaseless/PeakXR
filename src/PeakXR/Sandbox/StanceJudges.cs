@@ -131,6 +131,11 @@ internal static class StanceJudges
     /// still head's root drift is its floor (<see cref="StanceWindow.RootOffPieces"/>).</summary>
     internal const float I15OffPieces = 0.01f;
 
+    /// <summary>I15 on a smooth turn: how far over the turn's own root speed (<see cref="BodyPivot.RigSpeed"/>, the
+    /// root's arm from the head times the rate) the drawn root's fastest 0.1 s may read (m/s). On a level stand it
+    /// read 0.03-0.07 over (0.36 and 0.38 at 60 deg/s, 0.86-0.89 at 150, #205): the turn's steps are whole frames.</summary>
+    internal const float I15TurnSpeedMargin = 0.1f;
+
     /// <summary>I15: the drawn root's travel through a 180 degree snap (m), its starting value.</summary>
     internal const float I15HalfTurn = 0.9f;
 
