@@ -57,7 +57,7 @@ public class EmoteGesturesTests
     }
 
     [Fact]
-    public void Dwell_BothHandsUpForTheDwell_FiresOnce()
+    public void Dwell_PoseHeldForTheDwell_FiresOnce()
     {
         var g = new DwellGesture();
         int fired = 0;
@@ -77,7 +77,7 @@ public class EmoteGesturesTests
     }
 
     [Fact]
-    public void Dwell_RearmsAfterTheHandsDrop()
+    public void Dwell_RearmsAfterThePoseBreaks()
     {
         var g = new DwellGesture();
         bool first = false;
@@ -307,7 +307,7 @@ public class EmoteGesturesTests
     [Fact]
     public void HandBusy_AnyCueOnTheHandBlocksIt()
     {
-        // Issue #84: reaching up for a rope, vine, handle or ledge with open hands is no cheer or wave.
+        // Issue #84: reaching up for a rope, vine, handle or ledge with open hands is no wave or thumbs-up.
         Assert.False(EmoteGestures.HandBusy(false, false, false, false));
         Assert.True(EmoteGestures.HandBusy(midGrab: true, false, false, false));
         Assert.True(EmoteGestures.HandBusy(false, atRock: true, false, false));
