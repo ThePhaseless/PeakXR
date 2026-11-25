@@ -335,6 +335,7 @@ internal static class StanceSampler
     /// <summary>Resets every record and subscribes to <see cref="RigDriver.ViewPlaced"/>.</summary>
     internal static void Start()
     {
+        headingTurnedAt = float.NegativeInfinity;
         Frames = JudgedFrames = HeightFrames = Placements = Unfaded = GameWarps = 0;
         OffTicks = DominantTicks = PartTicks = 0;
         Seconds = StepMost = StepSum = TickPeak = SwitchMost = 0f;
@@ -1010,6 +1011,13 @@ internal static class StanceSampler
         Pushes[last] = p;
     }
 
+    /// <summary>The body heading's rate (deg/s) from which I4 reads no torso offset, and for how long after (s): idle
+    /// sway is a few, a body turn 120, a snap's frame thousands, and the parts take the turn on the next physics
+    /// step.</summary>
+    const float RestHeadingRate = 10f;
+    const float RestTurnGrace = 0.1f;
+    static float headingTurnedAt = float.NegativeInfinity;
+
     static void TrackRest(Character c, float now, Vector3 head, Quaternion headRot, bool own)
     {
         bool walking = RigDriver.StanceWalking;
@@ -1032,9 +1040,14 @@ internal static class StanceSampler
             AtRest =
                 now - stillSince >= 6f
                 || walkEndedAt >= stillSince - 0.1f && now - stillSince >= 2.5f;
+        if (Mathf.Abs(HeadingRate) >= RestHeadingRate)
+            headingTurnedAt = now;
         if (Baseline is not { } baseline || !AtRest)
             return;
-        float off = Level(TorsoHip - baseline);
+        // On a snap's frame the heading has turned and the parts have not yet, so the torso's 0.04 m ahead of the hip
+        // reads rotated by the snap: 0.031 m at 45 degrees (vr.300, #169). Those frames read no offset; the rest
+        // itself, which the steps' waits follow, is as before.
+        float off = now - headingTurnedAt < RestTurnGrace ? 0f : Level(TorsoHip - baseline);
         if (!was)
             Rests.Add(new Rest { At = now - startedAt, Most = off });
         else if (Rests.Count > 0)

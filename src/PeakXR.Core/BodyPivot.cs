@@ -1,3 +1,4 @@
+using System;
 using System.Numerics;
 
 namespace PeakXR.Core;
@@ -31,6 +32,20 @@ public static class BodyPivot
         var v = root - head + debt - ClampMagnitude(debt, start);
         return YawMath.Rotate(v, turnDeg) - v;
     }
+
+    /// <summary>The level speed (m/s) a smooth rig turn at <paramref name="degPerSecond"/> gives the root:
+    /// <see cref="RigShift"/>'s arm times the rate in rad/s. A turn about the head cannot move the root slower, so a
+    /// speed limit on it starts here (vr.300, #205).</summary>
+    public static float RigSpeed(
+        float degPerSecond,
+        Vector2 root,
+        Vector2 head,
+        Vector2 debt,
+        float start
+    ) =>
+        (root - head + debt - ClampMagnitude(debt, start)).Length()
+        * MathF.Abs(degPerSecond)
+        * (MathF.PI / 180f);
 
     /// <summary>
     /// For the heading's own change <paramref name="headingDeltaDeg"/> under a still head:
@@ -81,6 +96,15 @@ public static class BodyPivot
         var level = TurnAbout(new Vector2(p.X, p.Z), centre, degrees);
         return new Vector3(level.X, grounded ? SlopeY(level, groundNormal) : 0f, level.Y);
     }
+
+    /// <summary>
+    /// The shift for the parts that move when some of the body's mass stays where it is (the hands and a held item
+    /// on still controllers through the body's own turn): <paramref name="piece"/> scaled by
+    /// <paramref name="allMass"/> over <paramref name="movedMass"/>, so the whole mass centre, the stance's root,
+    /// still travels the piece. The piece itself when nothing stays or the masses give no ratio.
+    /// </summary>
+    public static Vector2 StillShare(Vector2 piece, float allMass, float movedMass) =>
+        movedMass > 0f && allMass > movedMass ? piece * (allMass / movedMass) : piece;
 
     static Vector2 ClampMagnitude(Vector2 v, float max)
     {

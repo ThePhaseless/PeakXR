@@ -167,7 +167,7 @@ public sealed class BodyHold
         _lastIntegralPush = Vector2.Zero;
     }
 
-    /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on the last step: the anchor moves
+    /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on this step, before the centre the next <see cref="Update"/> reads: the anchor moves
     /// with it, so the hold pulls none of it back. A nonzero shift (a landed piece, or a rigid turn with
     /// a welded item) also restarts the <see cref="BendSettleSeconds"/> window, holding or not: the step's own jolt is
     /// no outside kick, which would start the <see cref="Cooldown"/> and keep the hold from arming.</summary>

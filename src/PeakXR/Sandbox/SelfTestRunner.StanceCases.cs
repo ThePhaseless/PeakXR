@@ -1138,6 +1138,15 @@ internal sealed partial class SelfTestRunner
         && AvatarPatches.BodyFacing.Pending.sqrMagnitude < 1e-6f
         && Time.time - AvatarPatches.BodyFacing.LastPieceAt >= SnapItemGrace;
 
+    /// <summary>The body heading's rate (deg/s) past which vr.311 reads the item's gap as the body's turn: a body turn
+    /// runs at 120, idle sway at a few.</summary>
+    const float ItemTurnRate = 10f;
+
+    /// <summary>vr.311: the item's gap from its controller-held pose while the body's own heading turns under a still
+    /// hand (m). The pivot leaves the hands and the item in place then; what is left is the arm following its shoulder
+    /// round, 0.041-0.046 m at 120 deg/s. Turned with the body, the item read 0.077-0.087 m (#169).</summary>
+    const float ItemTurnGap = 0.06f;
+
     /// <summary>What <see cref="WatchItem"/> saw: the held item's largest gap from its controller-held pose
     /// (<c>AvatarPoseDriver.HeldItemGap</c>; -1 while never seen) while <see cref="Snapping"/>
     /// (<see cref="SnapGapMost"/>), while <see cref="Judging"/> (<see cref="GapMost"/>) and otherwise
@@ -1156,11 +1165,22 @@ internal sealed partial class SelfTestRunner
         public float SnapGapMost = -1f;
         public float Last;
 
+        /// <summary>The part of the step running now, and where and at what body heading rate (deg/s) the judged gap
+        /// peaked: a peak while the body's heading turns is the body's turn, not the snap's.</summary>
+        public string Phase = "";
+        public string GapMostPhase = "";
+        public float GapMostSwing;
+
+        /// <summary>The judged gap while the body's own heading turned, and for <see cref="SnapItemGrace"/> after: the
+        /// shoulder then swings round a still hand, and the arm follows it as it follows a hand's swing.</summary>
+        public float TurnGapMost = -1f;
+        public float TurnedAt = float.NegativeInfinity;
+
         /// <summary>Whether <c>HeldItemGap</c> was seen in a judged frame: false when the item is not hand-carried
         /// there (a gap seen only in a snap's grace or the swings judges nothing).</summary>
         public bool GapSeen => GapMost >= 0f;
 
-        /// <summary>Seconds the distance has stayed within 1 mm a frame.</summary>
+        /// <summary>Seconds the distance has stayed within 1 mm of <see cref="Last"/>, where this steady span began.</summary>
         public float SteadyFor;
     }
 
@@ -1187,12 +1207,20 @@ internal sealed partial class SelfTestRunner
                 item.transform.position
             );
             float gap = driver != null ? driver.HeldItemGap : -1f;
+            if (Mathf.Abs(StanceSampler.HeadingRate) >= ItemTurnRate)
+                e.TurnedAt = Now;
             if (gap >= 0f)
             {
                 if (e.Snapping)
                     e.SnapGapMost = Mathf.Max(e.SnapGapMost, gap);
-                else if (e.Judging)
-                    e.GapMost = Mathf.Max(e.GapMost, gap);
+                else if (e.Judging && Now - e.TurnedAt < SnapItemGrace)
+                    e.TurnGapMost = Mathf.Max(e.TurnGapMost, gap);
+                else if (e.Judging && gap > e.GapMost)
+                {
+                    e.GapMost = gap;
+                    e.GapMostPhase = e.Phase;
+                    e.GapMostSwing = driver.SwingRate;
+                }
                 else
                     e.SwingGapMost = Mathf.Max(e.SwingGapMost, gap);
             }
@@ -1201,8 +1229,15 @@ internal sealed partial class SelfTestRunner
             else if (!e.Snapping)
                 e.SwingMost = Mathf.Max(e.SwingMost, d);
             float steady = gap >= 0f ? gap : d;
-            e.SteadyFor = Mathf.Abs(steady - e.Last) < 0.001f ? e.SteadyFor + Time.deltaTime : 0f;
-            e.Last = steady;
+            // Against where the steady span began, not the frame before: at 39 fps a gap still closing at 0.03 m/s
+            // moves under 1 mm a frame, and the hold was then judged from 0.028 m of the swing's lag.
+            if (Mathf.Abs(steady - e.Last) < 0.001f)
+                e.SteadyFor += Time.deltaTime;
+            else
+            {
+                e.SteadyFor = 0f;
+                e.Last = steady;
+            }
             yield return null;
         }
     }
@@ -1243,6 +1278,9 @@ internal sealed partial class SelfTestRunner
             ReleaseHead();
             yield break;
         }
+        // The setup's baseline stood empty handed, the hands elsewhere: with the apple held the torso stands 0.05 m
+        // further over the hip, which every rest then read as a lean (I4 0.057 m).
+        yield return StanceJudges.Baseline(retake: true);
         var item = HeldItem();
         using var weld = new WeldTap();
         BepInEx.Logging.Logger.Listeners.Add(weld);
@@ -1274,6 +1312,7 @@ internal sealed partial class SelfTestRunner
             var shift0 = AvatarPatches.Pivot.TurnShift;
             var w = StanceSampler.Open();
             watch.Snapping = true;
+            watch.Phase = name;
             // The snap 90 traces every physics step for 1 s: the lean's want against the pieces still to land.
             if (degrees >= 90f)
                 RigDriver.TraceEveryStepUntil = Time.unscaledTime + 1f;
@@ -1302,6 +1341,7 @@ internal sealed partial class SelfTestRunner
         }
         var turn = StanceSampler.Open();
         watch.Judging = false;
+        watch.Phase = "the settled hold";
         yield return TurnHead(home, level, hands, 0f, 90f, 0f);
         float settleAt = Now;
         yield return WaitFor(() => watch.SteadyFor >= 0.2f, 1f);
@@ -1317,15 +1357,17 @@ internal sealed partial class SelfTestRunner
         bool gapSeen = watch.GapSeen;
         StanceJudges.Judge(
             "I15",
-            gapSeen ? watch.GapMost <= 0.02f : watch.Most <= 0.02f,
+            gapSeen
+                ? watch.GapMost <= 0.02f && watch.TurnGapMost <= ItemTurnGap
+                : watch.Most <= 0.02f,
             gapSeen
                 ? F(
-                    $"through the snaps (from {SnapItemGrace:0.00} s after each one's last pivot piece) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps before then)"
+                    $"through the snaps (from {SnapItemGrace:0.00} s after each one's last pivot piece) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps before then; the peak in {watch.GapMostPhase}, the body's heading turning {watch.GapMostSwing:0} deg/s), {Mathf.Max(0f, watch.TurnGapMost):0.000} m while the body's own heading turned"
                 )
                 : F(
                     $"through the snaps and the settled hold the item moved {watch.Most:0.000} m off its place on the hand"
                 ),
-            "0.02 m",
+            F($"0.02 m, {ItemTurnGap:0.00} m while the body's heading turns"),
             fails,
             notes
         );
