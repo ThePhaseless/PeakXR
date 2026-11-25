@@ -354,12 +354,12 @@ public partial class AvatarPoseDriver
 
     /// <summary>The pivot's landed pieces (<see cref="AvatarPatches.BodyFacing.Landed"/>) at the last hold step.</summary>
     private System.Numerics.Vector2 holdLanded;
+    private bool haveHoldLanded;
 
     /// <summary>The mass centre and its velocity as <see cref="HoldBody"/> last read them, for the trace, which runs
     /// before the hold in a step: its hold fields are the step before's.</summary>
     private Vector3 holdCentre;
     private Vector3 holdVelocity;
-    private bool haveHoldLanded;
 
     /// <summary>The body heading's smoothed rate (deg/s) as <see cref="HoldBody"/> reads it (<see cref="BodyLean.SwingRate"/>):
     /// a body turning past <see cref="BodyHold.SwingSpeed"/> arms the hold.</summary>

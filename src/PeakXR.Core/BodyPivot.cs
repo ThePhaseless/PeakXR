@@ -106,6 +106,26 @@ public static class BodyPivot
     public static Vector2 StillShare(Vector2 piece, float allMass, float movedMass) =>
         movedMass > 0f && allMass > movedMass ? piece * (allMass / movedMass) : piece;
 
+    /// <summary>
+    /// The moved parts' level shift for a turn under still hands: <see cref="StillShare"/>, clamped to
+    /// <see cref="MaxPiece"/> so it never passes what the ledge guard and the sweep checked by more than the step's
+    /// limit. <paramref name="turnShift"/> is the parts-only mass centre's travel (the moved share over
+    /// <paramref name="partsMass"/>, the hands staying) less the piece, which the queue's applied total already counts:
+    /// what <see cref="BodyHold"/>'s anchor has to add. Zero with no welded item, where the parts are all the mass.
+    /// </summary>
+    public static Vector2 StillMove(
+        Vector2 piece,
+        float allMass,
+        float movedMass,
+        float partsMass,
+        out Vector2 turnShift
+    )
+    {
+        var move = ClampMagnitude(StillShare(piece, allMass, movedMass), MaxPiece);
+        turnShift = partsMass > 0f ? move * (movedMass / partsMass) - piece : Vector2.Zero;
+        return move;
+    }
+
     static Vector2 ClampMagnitude(Vector2 v, float max)
     {
         float length = v.Length();
