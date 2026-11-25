@@ -132,6 +132,35 @@ public class SocialIntentTests
     }
 
     [Theory]
+    [InlineData(false, false, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, false, false, true)]
+    public void Cannibalizable_Interacts(bool passedOut, bool kickMode, bool helpable, bool holding)
+    {
+        // The chicken a hungry player sees is held with interact (CharacterInteractible.IsConstantlyInteractable, :194).
+        var f = new SocialFacts
+        {
+            Cannibalizable = true,
+            PassedOut = passedOut,
+            KickMode = kickMode,
+            Helpable = helpable,
+            HoldingItem = holding,
+        };
+        Assert.Equal(SocialKind.Interact, Body(f, out var why));
+        Assert.Equal(DenyReason.None, why);
+    }
+
+    [Fact]
+    public void CannibalizableBot_None()
+    {
+        var f = new SocialFacts { Cannibalizable = true, IsBot = true };
+        Assert.Equal(SocialKind.None, Body(f, out var why));
+        Assert.Equal(DenyReason.None, why);
+    }
+
+    [Theory]
     [InlineData(true, true, false, false, DenyReason.NotWhileClimbing)]
     [InlineData(false, false, false, false, DenyReason.NeedsGround)]
     [InlineData(false, true, true, false, DenyReason.NoStamina)]
