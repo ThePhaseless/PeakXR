@@ -420,5 +420,7 @@ public static class SelfTestIds
         "walk-to-host",
         "vr.164b-amulet-petrify",
         "vr.208-poke-pause",
+        "vr.176-slider-decimals",
+        "vr.177-climb-toggle-grip",
     };
 }

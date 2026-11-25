@@ -224,7 +224,7 @@ internal static class EnvironmentCues
     }
 
     /// <summary>CharacterBalloons.SetParachute(bool) (CharacterBalloons.cs:117): the auto-open after 1.5 s of
-    /// falling (Character.cs:1122-1127) gives a RUMBLE tug on the off hand, like the harness catching.</summary>
+    /// falling (Character.cs:1165-1170) gives a RUMBLE tug on the off hand, like the harness catching.</summary>
     [HarmonyPatch]
     internal static class ParachuteTug
     {
@@ -247,7 +247,7 @@ internal static class EnvironmentCues
         }
     }
 
-    /// <summary>GUIManager.EndSugarRush() (GUIManager.cs:976), called only for the local character when infinite
+    /// <summary>GUIManager.EndSugarRush() (GUIManager.cs:1002), called only for the local character when infinite
     /// stamina ends (Affliction_InfiniteStamina.cs:55-66) and drowsiness follows: the crash, the soft falling note at
     /// the off hand once (Cancel has no pulse).</summary>
     [HarmonyPatch]

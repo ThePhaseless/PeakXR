@@ -2323,8 +2323,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Food held at the host's mouth with the trigger up: after the mouth dwell (<see cref="HandOver.MouthDwell"/>, issue
-    /// #14) interact.social's feed (Social/SocialHands.cs UpdateFeed) holds use-secondary, the game's feed path runs (Item.SendFeedDataRPC, Item.cs:996; Character.FeedItem, Character.cs:1637 ->
-    /// GetFedItemRPC :1643 on the host, who needs to do nothing).
+    /// #14) interact.social's feed (Social/SocialHands.cs UpdateFeed) holds use-secondary, the game's feed path runs (Item.SendFeedDataRPC, Item.cs:996; Character.FeedItem, Character.cs:1680 ->
+    /// GetFedItemRPC :1686 on the host, who needs to do nothing).
     /// </summary>
     IEnumerator Feed()
     {
@@ -3607,7 +3607,7 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- world queries
 
-    /// <summary>The other player: the first non-bot remote character (Character.cs:131 AllCharacters).</summary>
+    /// <summary>The other player: the first non-bot remote character (Character.cs:133 AllCharacters).</summary>
     static Character Host()
     {
         foreach (var c in Character.AllCharacters)
@@ -3933,7 +3933,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The game's own wake for a character we own: statuses cleared, then the revive RPC
-    /// (RPCA_ReviveAtPosition, Character.cs:1799) where it lies.</summary>
+    /// (RPCA_ReviveAtPosition, Character.cs:1842) where it lies.</summary>
     static void Wake(Character c)
     {
         if (c == null || !(c.data.passedOut || c.data.dead))
@@ -5362,7 +5362,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             // B's boost is the step: B's own JumpRpc(true) reaches A too and stamps sincePalJump on A's copy of B
-            // (CharacterMovement.cs:625-629, Character.cs:1238).
+            // (CharacterMovement.cs:625-629, Character.cs:1281).
             yield return Until(
                 () => host.data.sincePalJump < 1f,
                 1.5f,

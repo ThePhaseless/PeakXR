@@ -491,7 +491,7 @@ internal sealed partial class SelfTestRunner
         yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
     }
 
-    /// <summary>vr.04: the drawn settings row label (<c>SettingsUICell.m_text</c>, SettingsUICell.cs:10) nearest the
+    /// <summary>vr.04: the drawn settings row label (<c>SettingsUICell.m_text</c>, SettingsUICell.cs:11) nearest the
     /// head's view, or null.</summary>
     static TMP_Text RowLabelNearView(Canvas root, Transform head)
     {
@@ -1297,7 +1297,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.07: a knockback through the game's RPC (<c>Character.RPCA_AddForceAtPosition</c>, decomp
-    /// Assembly-CSharp/Character.cs:458, sent the way <c>AddForceAtPosition</c> :452 does) pulses comfort.events'
+    /// Assembly-CSharp/Character.cs:460, sent the way <c>AddForceAtPosition</c> :454 does) pulses comfort.events'
     /// vignette, which is open again within 2 s; then a warp to spawn (<c>Character.WarpToSpawn</c>) leaves <see cref="VRFade.Target"/> at 0.
     /// </summary>
     IEnumerator ComfortCheck()
@@ -1395,7 +1395,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.235: a 1 s fall through the game's RPC (<c>Character.RPCA_Fall</c>, decomp Assembly-CSharp/Character.cs:1749)
+    /// vr.235: a 1 s fall through the game's RPC (<c>Character.RPCA_Fall</c>, decomp Assembly-CSharp/Character.cs:1792)
     /// pulses comfort.events' vignette at the ragdoll onset (the default <c>ComfortEvents.Ragdoll</c> VignettePulse),
     /// which is open again within 2 s.
     /// </summary>

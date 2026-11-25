@@ -283,7 +283,7 @@ public class BeachWakeTests
     [Fact]
     public void BodyRestingUngroundedEndsTheHold()
     {
-        // fallSeconds drains at 0.2x while not grounded (Character.cs:1166-1175): a body stuck on a slope.
+        // fallSeconds drains at 0.2x while not grounded (Character.cs:1206-1216): a body stuck on a slope.
         var w = Started();
         float t = 0f;
         while (w.Update(Dt, lying: true, grounded: false, speed: 0.05f))

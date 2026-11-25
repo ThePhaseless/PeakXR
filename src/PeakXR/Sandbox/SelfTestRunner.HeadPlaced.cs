@@ -127,7 +127,7 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.270: "the fog rises" (GUIManager.TheFogRises, GUIManager.cs:1195) shows on a card in front of the
+    /// <summary>vr.270: "the fog rises" (GUIManager.TheFogRises, GUIManager.cs:1221) shows on a card in front of the
     /// head, drawn on top, and goes when the game hides the banner 4 s later.</summary>
     IEnumerator BannerHeadCheck(VRRig rig)
     {

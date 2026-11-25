@@ -31,7 +31,7 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>How far (m) the hand pulls away from a gripped thorn before the game's removal hold starts.</summary>
     private const float PluckPull = 0.08f;
 
-    /// <summary>How long (s) a shove holds the reach button, so the game's FixedUpdate sees it (Character.cs:1200).</summary>
+    /// <summary>How long (s) a shove holds the reach button, so the game's FixedUpdate sees it (Character.cs:1243).</summary>
     private const float ShoveTap = 0.1f;
 
     /// <summary>How near (m) an open hand must be to a helpable friend's hand for the "grab here" ring.</summary>
@@ -336,7 +336,7 @@ internal sealed class SocialHands : IGripExtension
 
     /// <summary>
     /// A dead friend's body is gone (inactive); what is left is their skeleton (Character.SpawnSkeletonOnDeath,
-    /// Character.cs:763). A bare grip on it does nothing in the game: only a held Book of Bones with uses revives
+    /// Character.cs:806). A bare grip on it does nothing in the game: only a held Book of Bones with uses revives
     /// (Skelleton.IsInteractible, Skelleton.cs:58-63; interact.items handles the book). Refused as CantUse, ring only.
     /// </summary>
     private static bool Skeleton(
@@ -1131,7 +1131,7 @@ internal sealed class SocialHands : IGripExtension
     }
 
     /// <summary>Last <c>CharacterInput.Sample</c> postfix: while passed out a grip must not count as holding interact,
-    /// which speeds up dying (Character.cs:1177). Both grips and both triggers, held through <see cref="GiveUpHold"/>'s
+    /// which speeds up dying (Character.cs:1221). Both grips and both triggers, held through <see cref="GiveUpHold"/>'s
     /// arming second, give up on purpose (issue #80: two resting fists did at once); a single grip says so. The ring
     /// on both hands fills while the chord arms, then follows the death timer.</summary>
     public void GuardGiveUp(Character c, CharacterInput input)

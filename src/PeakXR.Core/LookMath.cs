@@ -71,7 +71,7 @@ public static class LookMath
     /// <paramref name="next"/> unwrapped to the turn nearest <paramref name="previous"/>. Remote peers linearly
     /// interpolate the synced yaw from its current value (CharacterSyncer.cs:93, :139-141), so a jump from 179 to
     /// -179, or any pull-back by whole turns, spins the avatar on their screens. Like vanilla mouse look
-    /// (CharacterMovement.cs:286) the value accumulates. With <paramref name="rebase"/> (nobody can see the
+    /// (CharacterMovement.cs:287) the value accumulates. With <paramref name="rebase"/> (nobody can see the
     /// avatar) it wraps to one turn; past <see cref="YawSafetyLimit"/> it wraps anyway, before the half float
     /// gets coarse and long before it overflows.
     /// </summary>

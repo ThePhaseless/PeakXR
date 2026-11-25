@@ -179,7 +179,7 @@ public sealed class ShoveGesture
 }
 
 /// <summary>
-/// Giving up while passed out (holding interact, Character.cs:1177) on both grips and both triggers. A full fist
+/// Giving up while passed out (holding interact, Character.cs:1219) on both grips and both triggers. A full fist
 /// squeezes grip and trigger together, so a tense player resting both fists closed made the chord without meaning it
 /// (issue #80): the chord now arms over <see cref="ArmSeconds"/> first (the hands' ring fills meanwhile, so letting
 /// go is a choice), and fists already closed when the body passed out count only after they open once.

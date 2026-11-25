@@ -355,7 +355,7 @@ public struct HoldInputs
     public float WaterBlend;
     public bool Warping;
 
-    /// <summary>Seconds since the game's fall-slide (CharacterMovement.cs:915-919).</summary>
+    /// <summary>Seconds since the game's fall-slide (CharacterMovement.cs:914-917).</summary>
     public float SinceFallSlide;
 
     /// <summary>Seconds since a bounce surface launched the body (CollisionModifier.cs:108).</summary>
@@ -363,7 +363,7 @@ public struct HoldInputs
 
     public float SlopeDeg;
 
-    /// <summary>The game's walkable limit (<c>CharacterMovement.maxAngle</c>, CharacterMovement.cs:130).</summary>
+    /// <summary>The game's walkable limit (<c>CharacterMovement.maxAngle</c>, CharacterMovement.cs:132).</summary>
     public float MaxSlopeDeg;
 
     /// <summary>The game is moving the body from outside (<c>LocomotionInput.OutsideNow</c>): wind, a push or knockback, a

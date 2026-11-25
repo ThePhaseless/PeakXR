@@ -192,13 +192,13 @@ internal static class BodyFeedback
             refusedFrame = -10;
         }
 
-        // F3a: the status sum is over the top and passOutValue climbs to 1 over 5 s (Character.cs:1083-1103).
+        // F3a: the status sum is over the top and passOutValue climbs to 1 over 5 s (Character.cs:1081-1103).
         bool rising = d.passOutValue > lastPassOut;
         lastPassOut = d.passOutValue;
         if (rising && d.passOutValue > 0.02f)
             Affordance.Danger(off, c.Center, d.passOutValue);
 
-        // A11: falling long enough to get hurt (CharacterMovement.cs:825-875): danger builds before the damage.
+        // A11: falling long enough to get hurt (CharacterMovement.cs:826-875): danger builds before the damage.
         if (!stopped && !d.isGrounded && !d.isClimbingAnything && c.refs.movement != null)
         {
             float u = BodyCues.FallUrgency(c.refs.movement.FallTime(), FallDamageTime(c));
@@ -206,7 +206,7 @@ internal static class BodyFeedback
                 Affordance.Danger(off, feet, u);
         }
 
-        // A12: ground steeper than the game's max angle resets sinceFallSlide (CharacterMovement.cs:901-914), but
+        // A12: ground steeper than the game's max angle resets sinceFallSlide (CharacterMovement.cs:908-914), but
         // so does a steep edge under feet that stand (run 34: a beach lip during vr.63). Only a real slide (off the
         // ground, moving down, for 0.2 s) slips the feet, once.
         if (
@@ -451,7 +451,7 @@ internal static class BodyFeedback
     }
 
     /// <summary>CharacterMovement.Land (CharacterMovement.cs:812, private): after half a second in the air, a RUMBLE
-    /// scaled by the impact speed (the same velocity fall damage reads, :856-859), nothing for a soft one. The off hand
+    /// scaled by the impact speed (the same velocity fall damage reads, :856-858), nothing for a soft one. The off hand
     /// feels it, both hands when the landing hurt: CheckFallDamage (:826-851) needs FallTime past fallDamageTime and
     /// MaxVelDmg (:854-858) at 0.025 or more (about 10.9 m/s down). A landing that hurt plays at Alert, so the fall
     /// ALARM still on the off hand (Alert, Affordance.Danger) cannot drop it; an unhurt landing stays at Cue.</summary>

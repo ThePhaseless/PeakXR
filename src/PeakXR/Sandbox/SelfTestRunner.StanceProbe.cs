@@ -338,12 +338,7 @@ internal sealed partial class SelfTestRunner
         OnRestore(() =>
         {
             if (c != null)
-                c.photonView.RPC(
-                    "WarpPlayerRPC",
-                    RpcTarget.All,
-                    probeStart + (c.Center - Feet(c)),
-                    false
-                );
+                SandboxActions.Warp(c, probeStart + (c.Center - Feet(c)));
         });
         yield return StillStand(c, 3f);
         if (stepOk)

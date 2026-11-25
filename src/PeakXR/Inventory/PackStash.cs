@@ -196,7 +196,7 @@ internal sealed class PackStash : IGripExtension
     // With an item in one hand, the other hand points at a ground pack or another player's worn pack and pulls its
     // trigger: the pack's wheel opens through its own entry point (Backpack.Interact, Backpack.cs:32;
     // BackpackOnBackVisuals.Interact_CastFinished, BackpackOnBackVisuals.cs:162, without the worn pack's 0.25 s cast,
-    // as the shoulder grip), which is local UI (GUIManager.OpenBackpackWheel, GUIManager.cs:546), so the stash that
+    // as the shoulder grip), which is local UI (GUIManager.OpenBackpackWheel, GUIManager.cs:572), so the stash that
     // follows is the game's own (BackpackWheel.Choose/TryStash, BackpackWheel.cs:122-176). The trigger hand drives the
     // wheel and its release commits (BodyInventory.HoldWheelByTrigger; BackpackWheel.cs:96). The pick is the pack the
     // aim ray hits, else the smallest angle off it (Core ReachOutTracker, PackDrop.Point*), whatever its distance: past

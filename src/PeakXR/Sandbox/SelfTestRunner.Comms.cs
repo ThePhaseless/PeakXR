@@ -414,7 +414,7 @@ internal sealed partial class SelfTestRunner
     static float EmoteOpenSeconds => new ActionMapper().LongPressSeconds + 0.5f;
 
     /// <summary>
-    /// vr.114: the emote binding held while the pause menu blocks input (GUIManager.cs:565, windowBlockingInput :410)
+    /// vr.114: the emote binding held while the pause menu blocks input (GUIManager.cs:591, windowBlockingInput :438)
     /// keeps the wheel shut and gives the opening hand NotNow. Then, unpaused, the wheel opens and a release with the
     /// hand still in its empty centre plays nothing and gives a Cancel tick, no refusal.
     /// </summary>
@@ -530,7 +530,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.117: a menu tap while the emote wheel is open is refused by the game (GUIManager.cs:424); the hand that
+    /// vr.117: a menu tap while the emote wheel is open is refused by the game (GUIManager.cs:450); the hand that
     /// pressed it gets NotNow and the pause menu stays shut. With the wheel closed the same tap pauses, so the refusal
     /// is the wheel's and not a dead menu button.
     /// </summary>

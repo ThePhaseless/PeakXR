@@ -11,7 +11,7 @@ namespace PeakXR.UI.HandWidgets;
 
 /// <summary>
 /// Moves the progress ring (A/UI_UseItemProgress.cs:5) and the friend feed container
-/// (A/GUIManager.cs:56 <c>friendProgressTF</c>, filled at :458) into hand-posed boxes on the converted
+/// (A/GUIManager.cs:56 <c>friendProgressTF</c>, filled at :484) into hand-posed boxes on the converted
 /// HUD canvas. The widgets stay on that canvas, so the game keeps driving them and they die with the
 /// scene; everything moved is put back when a setting returns to Hud or VR UI stops. A hand at the face
 /// parks them low in view (<see cref="HandWidgetPlace"/>) instead of in front of the eyes.
@@ -266,7 +266,7 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
         private RectTransform root;
 
         /// <summary>Rows when the feed was last drawn on top: the game adds a row per friend action
-        /// (A/GUIManager.cs:458), and each new one needs the modifier too.</summary>
+        /// (A/GUIManager.cs:484), and each new one needs the modifier too.</summary>
         private int rows = -1;
 
         public bool Active => item != null && box != null && item.parent == box;

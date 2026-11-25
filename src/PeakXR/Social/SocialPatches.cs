@@ -179,7 +179,7 @@ internal static class SocialPatches
     /// ThornOnMe.HoverEnter / HoverExit (ThornOnMe.cs:155-165) write its highlight through <c>mpb</c>, which only
     /// <c>AddPropertyBlock</c> (:144) creates, and <c>OnEnable</c> (:54-60) calls that only when the serialized
     /// <c>mainRenderer</c> is unset; on the thorn prefabs it is set, so <c>mpb</c> stays null. Vanilla's head cone almost
-    /// never hovers a thorn, but a hand pick does: GUIManager.OnInteractChange (GUIManager.cs:1031-1043) then throws in
+    /// never hovers a thorn, but a hand pick does: GUIManager.OnInteractChange (GUIManager.cs:1057-1069) then throws in
     /// HoverExit before it takes the new hover, and repeats every frame, which stops the rest of GUIManager.LateUpdate
     /// (prompts, wheels, wrist readouts). Creates the block the way <c>AddPropertyBlock</c> does before either runs;
     /// with no renderer at all there is nothing to highlight, so the call is skipped.
@@ -345,7 +345,7 @@ internal static class SocialPatches
         }
     }
 
-    /// <summary>GUIManager.Grasp (GUIManager.cs:754): called when the local reach catches a friend
+    /// <summary>GUIManager.Grasp (GUIManager.cs:780): called when the local reach catches a friend
     /// (CharacterGrabbing.cs:247) or a helping hand catches us (CharacterGrabbing.cs:282). Adds a haptic cue.</summary>
     [HarmonyPatch]
     internal static class Grasp

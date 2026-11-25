@@ -541,7 +541,7 @@ internal sealed partial class SelfTestRunner
             .SetValue((SprintInputSetting.InputMode)mode);
 
     /// <summary>vr.259: god mode's overfilled bar (infiniteStam lets regen pass the max, CharacterData.cs:447-451) is
-    /// clamped back to the max (Character.cs:1608) the moment god mode goes off, so none of it reaches play without
+    /// clamped back to the max (Character.cs:1651) the moment god mode goes off, so none of it reaches play without
     /// it. Run with god mode back on after.</summary>
     IEnumerator GodOffClampStep()
     {
@@ -567,7 +567,7 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>vr.154: a jump that spends the last of the stamina (JumpRpc's UseStamina, CharacterMovement.cs:667)
+    /// <summary>vr.154: a jump that spends the last of the stamina (JumpRpc's UseStamina, CharacterMovement.cs:671)
     /// gives the same NoStamina cue at the wrist hand.</summary>
     IEnumerator JumpOutStep()
     {
@@ -579,7 +579,7 @@ internal sealed partial class SelfTestRunner
         }
         int before = BodyFeedback.TakeOffs;
         float since = CueMark();
-        // Resting regenerates (Character.cs:1286): a fresh spend keeps the bar at the set value until the jump.
+        // Resting regenerates (Character.cs:1329): a fresh spend keeps the bar at the set value until the jump.
         c.data.sinceUseStamina = 0f;
         yield return PressJump();
         float start = Now;
@@ -1121,7 +1121,7 @@ internal sealed partial class SelfTestRunner
         float tilt = Vector3.Angle(Vector3.up, top.normal);
         float since = CueMark();
         warpedForProp = true;
-        // The warp moves Character.Center (about the hip) there (Character.cs:1904-1957): lifted by the standing hip
+        // The warp moves Character.Center (about the hip) there (Character.cs:1954-2007): lifted by the standing hip
         // height so the feet, not the hip, meet the slope and the hip ray finds it (run 34).
         float stand = Mathf.Clamp(c.Center.y - c.data.groundPos.y, 0.7f, 1.5f);
         SandboxActions.Warp(c, top.point + Vector3.up * stand);
@@ -1135,7 +1135,7 @@ internal sealed partial class SelfTestRunner
             && !CueLog.Capture.Fired(DomLeft, DenyReason.TooSteep, since, false, out _)
         )
         {
-            // Warping frames count too: the warp's settling wait (Character.cs:1957) lets physics run, and run 36's
+            // Warping frames count too: the warp's settling wait (Character.cs:2008) lets physics run, and run 36's
             // slide and cue both came then, while a gate on c.warping saw "0 slide frames" and failed a cue that fired.
             minSlide = Mathf.Min(minSlide, c.data.sinceFallSlide);
             if (c.data.sinceFallSlide < 0.1f)
@@ -1159,7 +1159,7 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.isGrounded, 4f);
     }
 
-    /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1749): when control returns past 0.9 the off hand gets
+    /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1792): when control returns past 0.9 the off hand gets
     /// the footing tick, and the stick walks again. Its stance clause <c>vr.148-return</c>: no stance walk within 2 s of
     /// the return and the drawn eyes on the view (I3) within 6 s; the return being a placement behind black is the
     /// whole-step I2. The I4 baseline is taken standing before the fall; lying is never a rest.</summary>
@@ -1204,7 +1204,7 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>vr.149: knockbacks from the right (RPCA_AddForceAtPosition, Character.cs:458, applied locally) rumble
+    /// <summary>vr.149: knockbacks from the right (RPCA_AddForceAtPosition, Character.cs:460, applied locally) rumble
     /// the right hand harder than the left, and a harder push rumbles harder: a light 150 then a heavy 450 (vanilla
     /// hits run 200 to 500+). shortcut: the game's knockback RPC is called as a mob or bonk sends it; no attacker
     /// offline.</summary>
@@ -1261,7 +1261,7 @@ internal sealed partial class SelfTestRunner
             2.5f
         );
 
-    /// <summary>vr.150: statuses over the top (Injury 1) start passOutValue rising (Character.cs:1040): danger
+    /// <summary>vr.150: statuses over the top (Injury 1) start passOutValue rising (Character.cs:1091): danger
     /// pulses on the off hand before the pass-out. Cleared again before it completes.</summary>
     IEnumerator PrePassOutStep()
     {
@@ -1287,7 +1287,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.147: the campfire morale boost (the game's MoraleBoost.SpawnMoraleBoost, MoraleBoost.cs:7, which
     /// Campfire.cs:191 and the Scoutmaster's bugle call; it reaches StaminaBar.PlayMoraleBoost, StaminaBar.cs:223,
-    /// through Character.MoraleBoost, Character.cs:1592) shows no MORALEBOOST word in VR; the rising chord plays at
+    /// through Character.MoraleBoost, Character.cs:1635) shows no MORALEBOOST word in VR; the rising chord plays at
     /// the wrist and the bar gains the boost's extra stamina. shortcut: the boost is spawned at the body instead of
     /// lighting a campfire (the run reaches one only at a segment's end); upgrade once a step lights one.</summary>
     IEnumerator MoraleGlowStep()
@@ -1307,7 +1307,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         var sound = CueLog.Capture.LastSound(CueSound.WouldWork);
         bool word = bar.moraleBoostText != null && bar.moraleBoostText.enabled;
-        // At the cap (1, Character.cs:1632) there is nothing left to add.
+        // At the cap (1, Character.cs:1675) there is nothing left to add.
         bool gained = c.data.extraStamina > extra + 0.05f || extra > 0.9f;
         var note =
             $"boost spawned {boosted}, handled {MoraleBoostTextPatch.Shown > shown}, word shown {word}, chord played {sound.Played && sound.At >= since}, extra stamina {extra:0.00} to {c.data.extraStamina:0.00}";
@@ -1589,7 +1589,7 @@ internal sealed partial class SelfTestRunner
         rig.RotateYaw(180f);
         yield return Wait(0.6f);
         SandboxActions.AddStatus(STATUS.Weight, 0.5f);
-        // Weight lowers the max (1 minus the status sum, Character.cs:1613), and the beat slows as the bar's fraction
+        // Weight lowers the max (1 minus the status sum, Character.cs:1656), and the beat slows as the bar's fraction
         // rises (BodyCues.Heartbeat): 0.25 of a 0.5 bar beat slower with no weight term at all. Same fraction, so
         // only the weight (period x1.5 at 0.5) can slow it.
         float max = c.GetMaxStamina();
@@ -1616,7 +1616,7 @@ internal sealed partial class SelfTestRunner
     /// <paramref name="seconds"/>, then stops and rests 1 s. Reports the first beat gap, which the first beat sets
     /// from the bar as the sprint starts (later gaps shorten as the sprint drains it, faster on a Weight-shrunk bar),
     /// whether the body sprinted and spent stamina, and a note on the sprint. Spent is counted from the first
-    /// sprinting frame: until then the bar regenerates (0.2 per s, Character.cs:1244, against the sprint's 0.025 per
+    /// sprinting frame: until then the bar regenerates (0.2 per s, Character.cs:1287, against the sprint's 0.025 per
     /// s), which ate a whole second's drain and read -0.005 to 0.000 (issue #67). A sprint that stops for 0.4 s
     /// between the two beats breaks the gap (the beat restarts when it resumes), so it does not count.</summary>
     IEnumerator Sprint(Character c, bool move, float seconds, Action<float, bool, string> result)
@@ -2075,9 +2075,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.215: holding the AUTOPARACHUTE item (tag Parachute, CharacterData.UpdateHasParachute, :736), a drop
-    /// from 40 m opens it the game's way after 1.5 s of falling (Character.cs:1122-1128, SetParachute): the opening
+    /// from 40 m opens it the game's way after 1.5 s of falling (Character.cs:1165-1171, SetParachute): the opening
     /// tugs the off hand, and the body lands under it (the note gives the fall speed; the game closes it on landing,
-    /// :1112). shortcut: the game's warp lifts the
+    /// :1155). shortcut: the game's warp lifts the
     /// body instead of a climb to a ledge (as vr.145).</summary>
     IEnumerator ParachuteStep()
     {

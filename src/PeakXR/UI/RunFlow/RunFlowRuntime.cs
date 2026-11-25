@@ -232,7 +232,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
 
     // ---- events reported by the patches ----
 
-    /// <summary>Character.WarpPlayer on the local character (Character.cs:1849).</summary>
+    /// <summary>Character.WarpPlayer on the local character (Character.cs:1899).</summary>
     public static void OnLocalWarp(Character character, Vector3 target)
     {
         if (instance == null || !VRSession.Active || !instance.cfg.FadeOnWarp.Value)
@@ -282,7 +282,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
             instance.segmentBusy = false;
     }
 
-    /// <summary>Character.RPCEndGame (Character.cs:890), before windows close and the mode switches.</summary>
+    /// <summary>Character.RPCEndGame (Character.cs:933), before windows close and the mode switches.</summary>
     public static void OnRunEnd()
     {
         if (instance == null || !VRSession.Active || !instance.cfg.FadeOnRunEnd.Value)
@@ -309,7 +309,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         Request(instance.credits, snap: false);
     }
 
-    /// <summary>Character.StartPassedOutOnTheBeach (Character.cs:2030) in Fade mode: hold black once loading ends.</summary>
+    /// <summary>Character.StartPassedOutOnTheBeach (Character.cs:2080) in Fade mode: hold black once loading ends.</summary>
     public static void OnBeachWakeup(Character character)
     {
         if (instance == null || !VRSession.Active)
@@ -562,7 +562,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         return gui == null || gui.endScreen == null || !gui.endScreen.isOpen;
     }
 
-    /// <summary>Character lies on the sand: passedOutOnTheBeach (3 s) and the Fall(7) ragdoll (Character.cs:2034-2035).</summary>
+    /// <summary>Character lies on the sand: passedOutOnTheBeach (3 s) and the Fall(7) ragdoll (Character.cs:2084-2085).</summary>
     private bool BeachFalling() =>
         beachCharacter != null
         && (beachCharacter.data.passedOutOnTheBeach > 0f || beachCharacter.data.fallSeconds > 0f);

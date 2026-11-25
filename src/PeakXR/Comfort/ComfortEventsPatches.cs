@@ -378,7 +378,7 @@ internal static class ComfortEventsPatches
     }
 
     /// <summary>
-    /// GUIManager.AddStatusFX(STATUSTYPE, float) (GUIManager.cs:836), called only for the local, observed character
+    /// GUIManager.AddStatusFX(STATUSTYPE, float) (GUIManager.cs:862), called only for the local, observed character
     /// (CharacterAfflictions.cs:841-844): every status flash (IC-34, IC-50, ST-07, ST-10, ST-12, ST-13, ST-15,
     /// ST-16, ST-17, ST-19, ST-23, ST-24, ST-27, ST-34, ST-58).
     /// </summary>
@@ -458,8 +458,8 @@ internal static class ComfortEventsPatches
     }
 
     /// <summary>
-    /// Post-volume pulses on the local HUD: GUIManager.StartSugarRush (GUIManager.cs:962), StartEnergyDrink (:985),
-    /// StartHeat (:1001), PlayPertrifyFX(float) (:919) (IC-49, IC-52, ST-20, ST-26, ST-29, ST-31).
+    /// Post-volume pulses on the local HUD: GUIManager.StartSugarRush (GUIManager.cs:988), StartEnergyDrink (:1011),
+    /// StartHeat (:1027), PlayPertrifyFX(float) (:945) (IC-49, IC-52, ST-20, ST-26, ST-29, ST-31).
     /// </summary>
     [HarmonyPatch]
     internal static class PostEffect
@@ -665,8 +665,8 @@ internal static class ComfortEventsPatches
     }
 
     /// <summary>
-    /// Hard cuts to Title (MF-19): NetworkConnector.LeaveRoom (NetworkConnector.cs:407, the quit path from
-    /// PauseMenuMainPage.Quit :206) starts a fade while the room is left; NetworkConnector.OnLeftRoom (:220) and
+    /// Hard cuts to Title (MF-19): NetworkConnector.LeaveRoom (NetworkConnector.cs:406, the quit path from
+    /// PauseMenuMainPage.Quit :206) starts a fade while the room is left; NetworkConnector.OnLeftRoom (:219) and
     /// KickedState.Enter (KickedState.cs:22) call SceneManager.LoadScene at once, so the view goes black right
     /// before. ui.menu fades back in after the new scene (UIMenuRuntime.FadeInAfterCut).
     /// </summary>

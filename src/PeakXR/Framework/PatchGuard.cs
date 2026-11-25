@@ -9,7 +9,7 @@ namespace PeakXR.Framework;
 
 /// <summary>
 /// Error containment for Harmony patch bodies. An exception thrown into game code hurts whoever the patch runs for:
-/// a throwing CharacterInput.Sample postfix skips the rest of CharacterMovement.Update (CharacterMovement.cs:198-213,
+/// a throwing CharacterInput.Sample postfix skips the rest of CharacterMovement.Update (CharacterMovement.cs:198-214,
 /// a frozen player), and a throwing prefix skips the original. Hot patch bodies catch and hand the error here
 /// (prefixes that can skip the original then return true), so the site's VR logic stops at the error and vanilla
 /// carries on. The first error per site is logged with its stack and marks the feature degraded; a site that keeps

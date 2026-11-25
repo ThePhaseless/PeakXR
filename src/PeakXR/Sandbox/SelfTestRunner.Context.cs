@@ -758,8 +758,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The death steps, last in the script. Each kills the solo player through the game's own path and revives
-    /// them with the game's revive RPC. A solo death ends the run at once (<c>CheckEndGame</c>, Character.cs:835,
-    /// then <c>RPCEndGame</c> :890 deletes the quicksave and opens the end screen), so <see cref="SelfTestEndGamePatch"/>
+    /// them with the game's revive RPC. A solo death ends the run at once (<c>CheckEndGame</c>, Character.cs:878,
+    /// then <c>RPCEndGame</c> :933 deletes the quicksave and opens the end screen), so <see cref="SelfTestEndGamePatch"/>
     /// holds that back for the step. God mode is off meanwhile: its tick clears petrify.
     /// </summary>
     IEnumerator DeathSteps()
@@ -798,9 +798,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// mob.MushroomZombie_Player: the console <c>Character.Zombify</c> (Character.cs:785) sends <c>RPCA_Zombify</c>
-    /// (:802), the RPC the game's spore death sends (:601-607); as master it spawns the zombie and <c>RPC_Arise</c>
-    /// (:808, MushroomZombie.cs:344), which runs <c>FinishZombifying</c> (Character.cs:814). The revive must then
+    /// mob.MushroomZombie_Player: the console <c>Character.Zombify</c> (Character.cs:829) sends <c>RPCA_Zombify</c>
+    /// (:845), the RPC the game's spore death sends (:603-609); as master it spawns the zombie and <c>RPC_Arise</c>
+    /// (:851, MushroomZombie.cs:344), which runs <c>FinishZombifying</c> (Character.cs:857). The revive must then
     /// remove the zombie (MushroomZombie.cs:417).
     /// </summary>
     IEnumerator ZombieStep(Vector3 home)
@@ -830,8 +830,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// mob.PetrifiedScout: petrify at 100 (the console <c>PetrifyFully</c>, CharacterAfflictions.cs:1348) and
-    /// <c>Character.Die</c> (Character.cs:692): <c>RPCA_Die</c> (:733) takes <c>SpawnSkeletonOnDeath</c> (:763) to
-    /// <c>SpawnStatue</c> (:780-782). Only a hard landing removes one (<c>PetrifiedScoutCollision</c>); else the step does.
+    /// <c>Character.Die</c> (Character.cs:695): <c>RPCA_Die</c> (:764) takes <c>SpawnSkeletonOnDeath</c> (:806) to
+    /// <c>SpawnStatue</c> (:823-825). Only a hard landing removes one (<c>PetrifiedScoutCollision</c>); else the step does.
     /// </summary>
     IEnumerator PetrifyStep(Vector3 home)
     {
@@ -866,7 +866,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// mob.PlayerGhost: <c>Character.Die</c> (Character.cs:692); while the dead player can still be spectated (5 s,
+    /// mob.PlayerGhost: <c>Character.Die</c> (Character.cs:695); while the dead player can still be spectated (5 s,
     /// CharacterData.cs:324-334), <c>MainCameraMovement.Spectate</c> spawns the ghost (MainCameraMovement.cs:146).
     /// Solo, the spectated character is the player's own body. In VR the rig takes the spectate view and fades;
     /// ui.spatial's nameplate shows only for a friend (SpatialRuntime <c>wantSpectate</c>), so solo it must stay
@@ -949,7 +949,7 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => !c.data.dead, 3f);
     }
 
-    /// <summary>The game's revive RPC (Character.cs:1799) as the console <c>Character.Revive</c> (:1762) sends it,
+    /// <summary>The game's revive RPC (Character.cs:1842) as the console <c>Character.Revive</c> (:1806) sends it,
     /// at the step's start and without the revive curse.</summary>
     static void ReviveAt(Character c, Vector3 at)
     {

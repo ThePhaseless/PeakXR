@@ -15,7 +15,7 @@ namespace PeakXR.Sandbox;
 /// <summary>
 /// The reach-out MP steps (#70): an open hand stretched toward the webbed or climbing host 2.5-3.5 m away, past
 /// touch range (<see cref="SocialConfig.Reach"/>) and the hand glow, arms the game's own reach
-/// (<see cref="SocialHands"/> UpdateReachOut). Bots never enter <c>Character.AllCharacters</c> (Character.cs:314-322),
+/// (<see cref="SocialHands"/> UpdateReachOut). Bots never enter <c>Character.AllCharacters</c> (Character.cs:316-324),
 /// so only the two-client test can show it.
 /// </summary>
 internal sealed partial class SelfTestRunner

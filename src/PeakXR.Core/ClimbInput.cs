@@ -74,15 +74,15 @@ public static class ClimbInput
     /// <summary>
     /// Wall speed at full stick, m/s, x and up (<see cref="ClimbDebt"/>). The game asks
     /// for <c>climbSpeed * multiplier</c> per second, but <c>SampleWall</c> casts from 0.4 m off the wall to 1 m
-    /// behind the requested point, so on a flat wall only 0.4/1.4 of each step lands (CharacterClimbing.cs:327, :412).
+    /// behind the requested point, so on a flat wall only 0.4/1.4 of each step lands (CharacterClimbing.cs:342, :427).
     /// </summary>
-    /// <param name="multiplier">climbSpeedMod x staminaMod x surface speedMultiplier (CharacterClimbing.cs:309).</param>
+    /// <param name="multiplier">climbSpeedMod x staminaMod x surface speedMultiplier (CharacterClimbing.cs:324).</param>
     public static float WallSpeed(float climbSpeed, float multiplier) =>
         climbSpeed * multiplier * (0.4f / 1.4f);
 
     /// <summary>
     /// Wall travel for any negative stick y, m/s: the game drops 3 x climbSpeed x climbSpeedMod whatever the stick's
-    /// size, without staminaMod or the surface multiplier (CharacterClimbing.cs:303-305, :327), and on a flat wall
+    /// size, without staminaMod or the surface multiplier (CharacterClimbing.cs:318-320, :342), and on a flat wall
     /// 0.4/1.4 of each step lands, as for <see cref="WallSpeed"/>.
     /// </summary>
     public static float DownSpeed(float climbSpeed, float climbSpeedMod) =>
@@ -90,7 +90,7 @@ public static class ClimbInput
 
     /// <summary>
     /// <paramref name="v"/> on the wall plane in the game's climb axes (<c>CharacterClimbing.GetRequestedPostition</c>,
-    /// CharacterClimbing.cs:288-316): X along the wall's right, Y along its up. Zero for a degenerate normal.
+    /// CharacterClimbing.cs:303-331): X along the wall's right, Y along its up. Zero for a degenerate normal.
     /// </summary>
     /// <param name="wallNormal">Climb surface normal (points away from the wall).</param>
     public static Vector2 OnWall(Vector3 v, Vector3 wallNormal)
@@ -129,7 +129,7 @@ public static class ClimbInput
 
     /// <summary>
     /// Walking stick input that moves the character along <paramref name="worldDir"/> (flattened): the
-    /// inverse of <c>Character.CalculateWorldMovementDir</c> (Character.cs:1311), which walks along the flat
+    /// inverse of <c>Character.CalculateWorldMovementDir</c> (Character.cs:1354), which walks along the flat
     /// look direction times stick Y plus look-right times stick X. Zero for a vertical direction.
     /// </summary>
     public static Vector2 WalkStick(Vector3 worldDir, Vector3 lookForward, Vector3 lookRight)

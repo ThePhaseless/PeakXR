@@ -771,7 +771,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// Learns where the character's eyes are relative to the torso (forward and up in its facing frame) while the
     /// body stands still, upright and looking level, as a slow average so idle sway does not reach the view. The eyes are the
     /// face's eye renderers (CustomizationRefs.EyeRenderers, CharacterCustomization.cs:282). Not the vanilla camera
-    /// point <c>head.TransformPoint(up * 1 + forward * -0.5)</c> (Character.cs:1355): that sits on top of the head,
+    /// point <c>head.TransformPoint(up * 1 + forward * -0.5)</c> (Character.cs:1398): that sits on top of the head,
     /// about 0.2 m above the eyes, and straight over the torso, so looking down showed the top of your own body.
     /// </summary>
     private bool UpdateEyeOffset(Character c, float dt, out Vector3 eye)
@@ -873,7 +873,7 @@ internal sealed class RigDriver : MonoBehaviour
         }
         if (first)
         {
-            // The ground straight under the eyes: data.groundPos is one ground contact (CharacterMovement.cs:722-751)
+            // The ground straight under the eyes: data.groundPos is one ground contact (CharacterMovement.cs:722-752)
             // and can sit on a step or slope edge (run 6 logged 1.65 m eyes in one scene and 1.46 m in the next).
             float ground = Physics.Raycast(
                 eye,
@@ -953,7 +953,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// game's own ground contact agrees with), as a median (<see cref="StandingEye"/>). Not the animation's head
     /// target (targetHeadHeight, CharacterRagdoll.cs:213-218): run 10's physics head sat 0.08-0.09 m under it in
     /// every scene (the standing force, CharacterMovement.cs:711-719, only pushes toward it), so the floor missed by
-    /// that much, and the first upright frame at the beach, soon after its wake-up fall (Character.cs:2029-2035),
+    /// that much, and the first upright frame at the beach, soon after its wake-up fall (Character.cs:2080-2085),
     /// read the scout 0.14 m lower than at the airport with bent legs (hip 0.43 m against 0.57 m over the ground,
     /// eyes 0.99 m over the hip in both). The session keeps one value; a later scene changes it only past <see cref="StandingEye.Deadband"/>.
     /// </summary>
@@ -1436,7 +1436,7 @@ internal sealed class RigDriver : MonoBehaviour
             UpdateStance(c, yaw, lag);
 
         // Spectating: the watched player's head and body never fill the eyes (a lean or a slow follow can carry the
-        // view into them); a dead one is parked out of the world (Character.DeathPos, Character.cs:558), so skipped.
+        // view into them); a dead one is parked out of the world (Character.DeathPos, Character.cs:560), so skipped.
         bool watching = state == CameraState.Spectate && shownKind != ViewKind.FirstPerson;
         var push = Vector3.zero;
         if (watching && shownTarget != null && shownTarget != c && !shownTarget.data.dead)
@@ -2134,7 +2134,7 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>
     /// The head can lean up to 1 m from a blocked body before room-scale recenters, so it can enter rock or a wall.
     /// Then the view fades to black and the camera stays on the body's side of the surface; the game's interact,
-    /// thorn and climb-start rays start at the camera (Interaction.cs:204, :158, CharacterClimbing.cs:541), so a
+    /// thorn and climb-start rays start at the camera (Interaction.cs:204, :158, CharacterClimbing.cs:556), so a
     /// VR player cannot see, grab or climb through geometry. The chase view does the same against the watched
     /// body, and when its anchor still trails behind the rock it is re-placed (in front of it) behind a blink.
     /// After a jump (<see cref="EyeGuard"/>: warp, revive, segment jump, spawn, new takeover view) an eye found
@@ -2152,7 +2152,7 @@ internal sealed class RigDriver : MonoBehaviour
             eyeGuard.Arm();
         wasLoading = loading;
         bool live = c != null && !rig.OriginOverride && headTracked && !loading;
-        // A dead body is parked out of the world (Character.DeathPos, Character.cs:558): nothing to test against.
+        // A dead body is parked out of the world (Character.DeathPos, Character.cs:560): nothing to test against.
         bool chaseLive = chase && watched != null && !watched.data.dead;
         if (live && (shownKind == ViewKind.FirstPerson || chaseLive))
         {
@@ -2419,7 +2419,7 @@ internal sealed class RigDriver : MonoBehaviour
             : RigMath.EyeAnchor(ViewRoot(c).N(), yaw, massEyes.Offset).U();
 
     /// <summary>The heading the body faces, the frame the eyes are measured in (<see cref="UpdateEyeOffset"/>): the local
-    /// VR body's own (<see cref="Avatar.AvatarPatches.BodyFacing"/>), else its flat look (Character.cs:1350), or
+    /// VR body's own (<see cref="Avatar.AvatarPatches.BodyFacing"/>), else its flat look (Character.cs:1393), or
     /// <paramref name="fallback"/> without one.</summary>
     internal static float BodyHeading(Character c, float fallback)
     {
@@ -2443,7 +2443,7 @@ internal sealed class RigDriver : MonoBehaviour
             : heading - origin.eulerAngles.y;
     }
 
-    /// <summary>The flat look's heading (Character.cs:1350), or <paramref name="fallback"/> without one.</summary>
+    /// <summary>The flat look's heading (Character.cs:1393), or <paramref name="fallback"/> without one.</summary>
     internal static float LookHeading(Character c, float fallback)
     {
         var f = c.data.lookDirection_Flat;

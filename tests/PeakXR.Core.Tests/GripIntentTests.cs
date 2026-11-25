@@ -610,7 +610,7 @@ public class GripIntentTests
     [Fact]
     public void ItemHand_OnAClimbHandle_KeepsItsItem()
     {
-        // Vanilla hangs from a handle without putting the item away (ClimbHandle.cs:54-67, CharacterClimbing.cs:640-647):
+        // Vanilla hangs from a handle without putting the item away (ClimbHandle.cs:54-67, CharacterClimbing.cs:660-667):
         // the free hand holds the handle. A hand that holds a torch does not hang from a piton with it.
         var c = Empty();
         c.HoldingItem = true;
@@ -680,7 +680,7 @@ public class GripIntentTests
 
     [Fact]
     public void ItemHand_OnRockAwayFromAHandle_Climbs() =>
-        // Vanilla climbs and puts the item away (CharacterClimbing.cs:569); a piton 0.3 m off changes nothing.
+        // Vanilla climbs and puts the item away (CharacterClimbing.cs:584); a piton 0.3 m off changes nothing.
         Assert.Equal(GripPressAction.Climb, GripIntent.OnPress(ItemHandByAPiton(0.3f, 0.01f)));
 
     [Fact]

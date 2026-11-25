@@ -526,7 +526,7 @@ public class ShakeRumbleGateTests
         Assert.True(g.TryRumble(3f, 5f, 1f, 0.2f, 1.5f, out _));
     }
 
-    /// <summary>CharacterClimbing.cs:127-130: 3 x outOfStaminaFor every 0.1 s, so 3.0 from 1 s on.</summary>
+    /// <summary>CharacterClimbing.cs:133-136: 3 x outOfStaminaFor every 0.1 s, so 3.0 from 1 s on.</summary>
     static float OutOfStamina(int i) => 3f * Math.Clamp(i * 0.1f, 0f, 1f);
 
     [Fact]

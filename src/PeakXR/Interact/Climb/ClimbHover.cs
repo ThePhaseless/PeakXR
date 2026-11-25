@@ -6,7 +6,7 @@ namespace PeakXR.Interact.Climb;
 
 /// <summary>
 /// The chalk ring where a grip would catch: the VR stand-in for the flat game's highlighted climb reticle
-/// (<c>sinceCanClimb</c>, CharacterClimbing.cs:566), drawn on the rock itself so the eye reads "a hold is here" without
+/// (<c>sinceCanClimb</c>, CharacterClimbing.cs:581), drawn on the rock itself so the eye reads "a hold is here" without
 /// text. Solid where a grip now catches; faint on climbable rock just past the reach, so the change from faint to
 /// solid (with its tick) is the moment the grip starts to work. Wider than a hand, so the fist over it never hides it.
 /// One small line loop per hand, built on first use; no allocation per frame. Local only.

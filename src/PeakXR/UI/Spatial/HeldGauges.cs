@@ -10,7 +10,7 @@ namespace PeakXR.UI.Spatial;
 
 /// <summary>
 /// U4: readouts that belong to the held item ride on it. The rope gauge (<c>UI_Rope</c>, A/UI_Rope.cs:5, shown by
-/// <c>GUIManager.UpdateRope</c>, A/GUIManager.cs:635, while a <c>RopeSpool</c> is held) moves next to the spool, and
+/// <c>GUIManager.UpdateRope</c>, A/GUIManager.cs:661, while a <c>RopeSpool</c> is held) moves next to the spool, and
 /// the item's fuel (<c>DataEntryKey.UseRemainingPercentage</c>, the value the hotbar fuel bar reads in
 /// <c>InventoryItemUI.TrySetFuel</c>, A/InventoryItemUI.cs:159) shows as an arc by the holding hand. The arc reuses
 /// the progress ring's sprite (A/UI_UseItemProgress.cs:7) and is redrawn only when the value changes. The throw
@@ -141,7 +141,7 @@ internal sealed class HeldGauges
         var eye = rig.Head.position;
         if (throwBar.Holding && throwBar.Item(0) != null && throwBar.Item(0).gameObject.activeSelf)
         {
-            // The button-held throw charge (A/GUIManager.cs:656): just above the throwing hand.
+            // The button-held throw charge (A/GUIManager.cs:682): just above the throwing hand.
             var hand = rig.Hand(LocalHold.ItemInLeftHand);
             if (hand != null)
             {

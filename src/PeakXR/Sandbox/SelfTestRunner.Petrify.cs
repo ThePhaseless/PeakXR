@@ -37,7 +37,7 @@ internal sealed partial class SelfTestRunner
     /// Petrify is set with <c>CharacterData.SetPetrify</c> (CharacterData.cs:517); the cast wait reads
     /// <c>Item.usingTimePrimary</c> (Item.cs:130) and a clone is <c>Item.RPC_Clone</c>'s new item of the same id
     /// (Item.cs:1369-1384). God mode is off (its tick clears petrify) and the solo game over is held back; a per-frame watchdog zeroes
-    /// petrify the moment it leaves the expected value, well inside the 5 s stone ramp (Character.cs:1078-1096).
+    /// petrify the moment it leaves the expected value, well inside the 5 s stone ramp (Character.cs:1081-1096).
     /// </summary>
     IEnumerator AmuletPetrifyStep()
     {
@@ -536,7 +536,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>One frame of the watchdog: petrify off <paramref name="lo"/>/<paramref name="hi"/> is zeroed at once
-    /// (the stone ramp takes 5 s, Character.cs:1078-1096); that, a use running on <paramref name="item"/>
+    /// (the stone ramp takes 5 s, Character.cs:1081-1096); that, a use running on <paramref name="item"/>
     /// (<c>Item.isUsingPrimary</c>) or a death is kept in <see cref="petrifyBreach"/>.</summary>
     void WatchPetrify(Character c, int lo, int hi, Item item)
     {

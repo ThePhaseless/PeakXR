@@ -9,7 +9,7 @@ namespace PeakXR.UI.RunFlow;
 /// <summary>
 /// Canvas_End (EndScreen: scout report, timeline, unlock popups, WaitingForPlayersUI; R2 §2.1) as a
 /// wide world-locked panel, placed from the head alone, never from the play space: in front of the head's heading
-/// when the end screen opens (a defeat opens it while the view is a spectate shot, Character.cs:937), then following
+/// when the end screen opens (a defeat opens it while the view is a spectate shot, Character.cs:980), then following
 /// the head the way menus do (<c>UI.MenuFollow</c>): it glides back in front once the head looks well away, and a view
 /// carried off (the spectate shot moving, the rig turned at a cut) takes its eye point along
 /// (<see cref="EyeFollow"/>), so it never ends up beside or behind the player. It is placed again at once past 4 m.

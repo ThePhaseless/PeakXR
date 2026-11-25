@@ -117,7 +117,7 @@ public struct GripContext
 
     /// <summary>The body flies or falls free: not grounded, and not on a wall, rope, vine or handle. A grip that
     /// catches nothing yet is a catch the body may still fly into (a rescue-hook pull, a fall past a face), as the
-    /// flat game's held climb button catches the first wall in reach (CharacterClimbing.cs:567).</summary>
+    /// flat game's held climb button catches the first wall in reach (CharacterClimbing.cs:582).</summary>
     public bool Airborne;
 
     /// <summary>The hold probe found rock the game would let this hand grab, not just something in the grip
@@ -236,7 +236,7 @@ public static class GripIntent
         // The item hand on a piton or handle keeps its item: no hang, and no wall catch on the rock behind it
         // either, which would put the item away (VR run 59). The press is a Regrip, refused with HandsFull.
         // Only when the hand is closing on the handle itself: on rock nearer than the handle the climb wins as in
-        // vanilla, which puts the item away (CharacterClimbing.cs:569).
+        // vanilla, which puts the item away (CharacterClimbing.cs:584).
         if (
             c.ThisHandHolds
             && c.CandidateIsHandle
@@ -258,7 +258,7 @@ public static class GripIntent
             if (c.Candidate == GrabCandidate.Item && !c.ThisHandHolds)
                 return GripPressAction.GrabItem;
             // The hand that holds an item never hangs from a climb handle: the free hand does (vanilla keeps the
-            // item while hanging, ClimbHandle.cs:54-67, CharacterClimbing.cs:640-647).
+            // item while hanging, ClimbHandle.cs:54-67, CharacterClimbing.cs:660-667).
             if (
                 c.Candidate == GrabCandidate.Interactible
                 && !(c.ThisHandHolds && c.CandidateIsHandle)

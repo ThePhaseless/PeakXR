@@ -160,9 +160,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The only thorn stuck in the local body, between <paramref name="minAngle"/> and <paramref name="maxAngle"/>
     /// from the camera's aim and within reach of the <paramref name="left"/> hand (<see cref="SelfReachable"/>).
-    /// Every stuck thorn is taken out first (RemoveThorn, CharacterAfflictions.cs:1791), so the hand's nearest-thorn
+    /// Every stuck thorn is taken out first (RemoveThorn, CharacterAfflictions.cs:1799), so the hand's nearest-thorn
     /// pick (SocialHands.Find) cannot take a neighbour, then one free thorn spot that fits, picked at random among
-    /// those, is stuck in by its index (AddThorn, :1715). Random spots (AddThorn's own pick) missed the reachable few
+    /// those, is stuck in by its index (AddThorn, :1723). Random spots (AddThorn's own pick) missed the reachable few
     /// 16 times running (run 10, vr.101). Null with <paramref name="why"/> when no spot fits or the game refuses it.
     /// </summary>
     static ThornOnMe OffViewThorn(
@@ -317,7 +317,7 @@ internal sealed partial class SelfTestRunner
             Fail("no right foot");
             yield break;
         }
-        // The game refuses a new stick within 3 s of the last unstick (Character.cs:2166).
+        // The game refuses a new stick within 3 s of the last unstick (Character.cs:2216).
         float end = Now + 5f;
         while (!c.IsStuck() && Now < end)
         {
@@ -526,7 +526,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.105: passed out (sandbox PassOut, Character.PassOut), a single grip must not speed up dying
-    /// (Character.cs:1174-1178): it is refused with NeedsTwoHands and interact stays up. Both grips and both triggers
+    /// (Character.cs:1217-1221): it is refused with NeedsTwoHands and interact stays up. Both grips and both triggers
     /// give up on purpose once held through the arming second (issue #80): interact stays up for 0.7 s while the
     /// ring fills (its ramp on the off hand only), then is held, and the death timer runs at the give-up rate.
     /// </summary>
@@ -547,7 +547,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         // The death timer's slope (game seconds) is the outcome: 0.33/s while interact is held, else at most 0.1/s
-        // (Character.cs:1174-1185).
+        // (Character.cs:1217-1228).
         float t0 = Time.time;
         float d0 = c.data.deathTimer;
         for (float end = Now + 0.6f; Now < end; )
@@ -612,6 +612,6 @@ internal sealed partial class SelfTestRunner
                 $"single grip refused (death timer {gripRate:0.00}/s), squeeze armed {armed:0.00} s then gives up ({squeezeRate:0.00}/s, timer {c.data.deathTimer:0.00})";
     }
 
-    /// <summary>Death timer per game second while a passed-out player holds interact (Character.cs:1177).</summary>
+    /// <summary>Death timer per game second while a passed-out player holds interact (Character.cs:1221).</summary>
     const float GiveUpRate = 0.33f;
 }

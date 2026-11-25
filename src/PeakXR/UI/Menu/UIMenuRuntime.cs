@@ -269,7 +269,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
     }
 
     /// <summary>A kick, ban or disconnect destroys the loading screen mid-load (KickedState.DisplayModal,
-    /// A/KickedState.cs:13; NetworkConnector.cs:130,134). That kills its process coroutine, so the loading
+    /// A/KickedState.cs:13; NetworkConnector.cs:130,137). That kills its process coroutine, so the loading
     /// routine never ends and <see cref="OnLoadingDone"/> never fires: leave the loading space here.</summary>
     public void OnLoadingScreenKilled()
     {
