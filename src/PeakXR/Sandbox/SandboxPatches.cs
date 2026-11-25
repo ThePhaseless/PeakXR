@@ -69,7 +69,7 @@ static class RespawnPatch
 
 /// <summary>
 /// While the sandbox window is open the local character gets no input, the way the game's own menus do it.
-/// Target: <c>Character.CanDoInput()</c> (internal, bool), decomp Assembly-CSharp/Character.cs:1711, which feeds
+/// Target: <c>Character.CanDoInput()</c> (internal, bool), decomp Assembly-CSharp/Character.cs:1754, which feeds
 /// <c>character.input.Sample(...)</c> at CharacterMovement.cs:198.
 /// </summary>
 [HarmonyPatch]

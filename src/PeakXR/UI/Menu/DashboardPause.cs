@@ -7,7 +7,7 @@ namespace PeakXR.UI.Menu;
 /// SteamVR, Oculus Touch controllers send their only menu button (the left one) to SteamVR's dashboard: the game never
 /// sees the Menu tap, so the player had no way to pause (tester log: OpenXR VISIBLE focus losses mid-run and no pause).
 /// With this the same button pauses: the dashboard opens over the game, and the pause menu waits behind it. It goes
-/// through the game's own Esc path (A/GUIManager.cs:420 <c>UpdatePaused</c>), which keeps refusing over an open wheel
+/// through the game's own Esc path (A/GUIManager.cs:446 <c>UpdatePaused</c>), which keeps refusing over an open wheel
 /// or the end screen.
 /// </summary>
 internal sealed class DashboardPause

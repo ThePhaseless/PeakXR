@@ -217,8 +217,8 @@ internal sealed partial class SelfTestRunner
     /// A normal living body before every step (run 33: ui.05's Cold was refused by a body left a skeleton, whose
     /// statuses only take Injury, Curse, Petrify, FlyTrap and Web, CharacterAfflictions.cs:685-692, :722-727). Dead
     /// or passed out: the game's revive (<see cref="SandboxActions.Revive"/>). A skeleton: the game's own
-    /// <c>CharacterData.SetSkeleton(false)</c> (CharacterData.cs:699, as a skeleton's death does, Character.cs:751).
-    /// Statuses and afflictions (an invincibility one refuses statuses too, :742): cleared. A local zombie body has no
+    /// <c>CharacterData.SetSkeleton(false)</c> (CharacterData.cs:699, as a skeleton's death does, Character.cs:794).
+    /// Statuses and afflictions (an invincibility one refuses statuses too, CharacterAfflictions.cs:745): cleared. A local zombie body has no
     /// game path back, so the step fails. The note says what was restored.
     /// </summary>
     IEnumerator RestoreBody(Character c)

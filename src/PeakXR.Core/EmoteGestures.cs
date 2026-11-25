@@ -117,7 +117,7 @@ public static class EmoteGestures
         forward >= ThumbReach && belowEyes <= ThumbDrop && stretch <= ThumbMaxStretch;
 
     /// <summary>
-    /// Why the game will not open the emote wheel (GUIManager.UpdateEmoteWheel, A/GUIManager.cs:561-569, and
+    /// Why the game will not open the emote wheel (GUIManager.UpdateEmoteWheel, A/GUIManager.cs:587-595, and
     /// canEmote :312-322), or <see cref="DenyReason.None"/> when it opens.
     /// </summary>
     public static DenyReason WheelRefusal(

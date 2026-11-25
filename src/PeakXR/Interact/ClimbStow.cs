@@ -9,7 +9,7 @@ namespace PeakXR.Interact;
 
 /// <summary>
 /// Starting a wall climb, a rope, a vine or a carry puts the held item away for everyone: <c>EquipSlot(None)</c>
-/// (CharacterClimbing.cs:569, RopeSegment.cs:42, JungleVine.cs:113, CharacterCarrying.cs:51). An item that cannot be
+/// (CharacterClimbing.cs:584, RopeSegment.cs:42, JungleVine.cs:113, CharacterCarrying.cs:51). An item that cannot be
 /// pocketed, or one in the overflow slot, is dropped instead (CharacterItems.cs:498). Keeping it in the other hand
 /// would differ from what vanilla peers see, and a climb grip is never held back (a falling player must catch the
 /// wall), so VR makes it predictable instead: while the free hand is in grip range of a climbable wall and the held

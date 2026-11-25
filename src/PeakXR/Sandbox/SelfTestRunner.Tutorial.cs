@@ -523,7 +523,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.121 (D8): an Apple on the head's interact ray (<c>Interaction.currentHovered</c>, Interaction.cs:15), with
     /// the defaults (<c>UI.TargetNames</c> and <c>UI.ActionHintText</c> off), shows neither the PICKUP text
-    /// (Item.cs:680, GUIManager.cs:1049) nor its name nor a grab glyph: only the game's glow (<c>_Interactable</c> 1,
+    /// (Item.cs:680, GUIManager.cs:1075) nor its name nor a grab glyph: only the game's glow (<c>_Interactable</c> 1,
     /// Item.cs:1147). <c>UI.ActionHintText</c> brings the text back. Then a web (CharacterAfflictions.cs:803,
     /// the struggle prompt) draws the shake glyph on both wrists with a contact tick on each hand.
     /// </summary>
@@ -790,7 +790,7 @@ internal sealed partial class SelfTestRunner
         return Readable(what, root.position, root.forward, size, alpha, gaze, fails);
     }
 
-    /// <summary>The target name is drawn: the game shows it (GUIManager.cs:1050) and ui.spatial has not hidden it.</summary>
+    /// <summary>The target name is drawn: the game shows it (GUIManager.cs:1076) and ui.spatial has not hidden it.</summary>
     static bool NameShown(GUIManager gui) =>
         gui.interactName.activeInHierarchy && !TargetPrompt.NameHidden;
 

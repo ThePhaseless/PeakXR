@@ -15,7 +15,7 @@ namespace PeakXR.Locomotion;
 /// while the stick already walks forward (CharacterMovement.cs:241, :263). Vanilla peers see the game's crouch and
 /// sprint. While a physical crouch lowers the body, <see cref="VRRig.CrouchLift"/> lifts the view by the torso's
 /// drop, so the view stays at the real head instead of dropping twice. An opt-in hop (<see cref="JumpGesture"/>)
-/// presses <c>jumpWasPressed</c> once, like the jump button (CharacterMovement.cs:204).
+/// presses <c>jumpWasPressed</c> once, like the jump button (CharacterMovement.cs:205).
 /// </summary>
 internal static class BodyGestures
 {

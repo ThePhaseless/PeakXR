@@ -13,7 +13,7 @@ namespace PeakXR.UI.Wheels;
 /// CharacterData.usingWheel :470). In VR that look is the headset, and freezing it would leave the character's
 /// head, aim and the view sent to peers stuck while your real head moves. This postfix runs the skipped CameraLook
 /// for the local VR character, so LookPatches' hooks write the headset look as usual. Nothing in Update between the
-/// gate and the end sets the wheel flags (only GUIManager does, :550/:557/:568/:574), so look runs once a frame.
+/// gate and the end sets the wheel flags (only GUIManager does, :576/:583/:594/:600), so look runs once a frame.
 /// The stick stays out: Sample zeroed lookInput (A/CharacterInput.cs:214, ResetInput :304) and LookPatches zeroes it
 /// again. The wheel flags stay untouched, so inventory.vr's Sample postfix reads the real backpack-wheel state.
 /// Patched on Update rather than on CanMoveCamera, which is small enough for Mono to inline.
@@ -71,7 +71,7 @@ internal static class BackpackWheelGamepadPatch
 }
 
 /// <summary>
-/// A menu-button pause the game refuses (an open wheel, the end screen, loading: A/GUIManager.cs:420-427
+/// A menu-button pause the game refuses (an open wheel, the end screen, loading: A/GUIManager.cs:446-453
 /// <c>public void UpdatePaused()</c>) gets the refusal cue at the hand that pressed it instead of nothing.
 /// Same gate as vanilla, read before it runs; the press itself is left alone.
 /// </summary>

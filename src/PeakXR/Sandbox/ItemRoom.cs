@@ -274,7 +274,7 @@ internal sealed class ItemRoom : MonoBehaviour
     }
 
     /// <summary>The pause menu's own quit (PauseMenuMainPage.cs:206): disconnecting state, then leave the room, which
-    /// loads the title (NetworkConnector.cs:220). Outside a room the title loads directly.</summary>
+    /// loads the title (NetworkConnector.cs:219). Outside a room the title loads directly.</summary>
     private void Leave()
     {
         if (phase == Phase.Leaving)

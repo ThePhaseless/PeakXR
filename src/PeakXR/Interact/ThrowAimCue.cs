@@ -9,7 +9,7 @@ namespace PeakXR.Interact;
 
 /// <summary>
 /// Where a button throw will go, while it charges: the drop button held past the game's delay charges a throw
-/// (CharacterItems.cs:299-306), which the game marks with its throw reticle (GUIManager.cs:690). VR hides that
+/// (CharacterItems.cs:299-306), which the game marks with its throw reticle (GUIManager.cs:716). VR hides that
 /// reticle, and the throw leaves along the holding hand's aim (<see cref="InteractPatches.Dropping"/>), so a
 /// dotted arc from the held item follows the flight the release would give now (<see cref="ThrowPath"/>) to a dot
 /// where it first meets the ground, in the ping preview's colours. Local only.

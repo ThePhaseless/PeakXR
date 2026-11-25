@@ -119,7 +119,7 @@ public class TraversalRefusalTests
     public void GameWallReach_IncludesTheThickenedLineCheck(float eyeToHold, bool refused)
     {
         // VR run 37: a hold 1.28 m from the camera, which the game's 0.1 m thickened climb check reaches
-        // (CharacterClimbing.cs:553-561), was refused by a bare 1.25 m cap and vr.15 could not climb.
+        // (CharacterClimbing.cs:568-576), was refused by a bare 1.25 m cap and vr.15 could not climb.
         Assert.Equal(
             refused ? DenyReason.OutOfReach : DenyReason.None,
             TraversalRefusal.WallReach(eyeToHold, TraversalRefusal.GameWallReach)

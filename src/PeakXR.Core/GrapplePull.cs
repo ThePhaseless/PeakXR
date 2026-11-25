@@ -3,7 +3,7 @@ namespace PeakXR.Core;
 /// <summary>
 /// The local player's own rescue-hook pull (RescueHook.RPCA_RescueWall, RescueHook.cs:398): the game drops the body
 /// into a short fall for it (<c>Fall(selfFallSeconds)</c>, :407), so its ragdoll control reads 0 until the pull lets
-/// go (:362-395) and climbs back at 0.5/s after (Character.cs:1100). The pull is the player's own aimed move, so the
+/// go (:362-395) and climbs back at 0.5/s after (Character.cs:1143). The pull is the player's own aimed move, so the
 /// view and the hands stay on the body through it and its recovery: a detached tumble view there left the hands
 /// metres from the wall the hook pulled them to.
 /// </summary>
@@ -14,7 +14,7 @@ public sealed class GrapplePull
     public const float MaxPullSeconds = 1.5f;
 
     /// <summary>Seconds after the let-go: ragdoll control climbs from 0 to 0.5 at the game's 0.5/s in 1 s
-    /// (Character.cs:1100), plus a margin.</summary>
+    /// (Character.cs:1143), plus a margin.</summary>
     public const float RecoverSeconds = 1.5f;
 
     bool _pulling;

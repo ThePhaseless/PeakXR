@@ -87,14 +87,14 @@ public static class ClimbRules
     }
 
     /// <summary>
-    /// <c>CharacterClimbing.SampleWall</c> (CharacterClimbing.cs:470) lets go of a surface flatter than 50
+    /// <c>CharacterClimbing.SampleWall</c> (CharacterClimbing.cs:485) lets go of a surface flatter than 50
     /// degrees from up while the stick is pushed: that is how a climber tops out onto a ledge.
     /// </summary>
     public static bool IsLedgeTop(float angleFromUpDeg) => angleFromUpDeg < 50f;
 
     /// <summary>
     /// Downward slide speed along the wall in m/s, from <c>CharacterClimbing.GetRequestedPostition</c>
-    /// (CharacterClimbing.cs:297, :312): a slide-only surface always pulls 3 units down, plus the climber's
+    /// (CharacterClimbing.cs:312, :327): a slide-only surface always pulls 3 units down, plus the climber's
     /// downward <c>playerSlide</c> scaled by the surface speed.
     /// </summary>
     /// <param name="playerSlideY">Vertical <c>playerSlide</c>; negative slides down.</param>
@@ -131,7 +131,7 @@ public enum HoldVerdict
 
 /// <summary>
 /// One verdict for the hover ring, the grip and the refusal cues, mirroring the game's climb start
-/// (<c>TryToStartWallClimb</c>, CharacterClimbing.cs:534-562), so a ring that says "grab" is a grip that catches.
+/// (<c>TryToStartWallClimb</c>, CharacterClimbing.cs:549-577), so a ring that says "grab" is a grip that catches.
 /// An outstretched arm gets a short reach allowance along the reach: inclined faces recede from the body, and the
 /// flat game grabs them up to 1.25 m from the camera, so a hand-only check made players lean in.
 /// </summary>

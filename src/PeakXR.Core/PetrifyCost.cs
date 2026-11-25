@@ -4,7 +4,7 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// The petrify an item use would add, and whether it would turn you to stone. A use that takes petrify to 100 kills
-/// after a 5 s ramp (Character.cs:1078-1096), yet the game refuses an amulet only once petrify is already 100
+/// after a 5 s ramp (Character.cs:1081-1096), yet the game refuses an amulet only once petrify is already 100
 /// (Peak/AmuletBase.cs:27-34), so the VR guard has to see the crossing coming (#223).
 /// </summary>
 public static class PetrifyCost

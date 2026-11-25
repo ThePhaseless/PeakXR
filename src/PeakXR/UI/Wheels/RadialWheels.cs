@@ -12,8 +12,8 @@ using NVector2 = System.Numerics.Vector2;
 namespace PeakXR.UI.Wheels;
 
 /// <summary>
-/// Drives the game's two wheels in VR. When the game opens a wheel (GUIManager.UpdateEmoteWheel A/GUIManager.cs:561
-/// on the Emote binding, OpenBackpackWheel :546 on interact), it is lifted out of the HUD panel into a
+/// Drives the game's two wheels in VR. When the game opens a wheel (GUIManager.UpdateEmoteWheel A/GUIManager.cs:587
+/// on the Emote binding, OpenBackpackWheel :572 on interact), it is lifted out of the HUD panel into a
 /// <see cref="HudBox"/> and pinned, facing you, where the opening hand was: a few centimetres toward the eye on
 /// the eye-to-hand line (<see cref="WheelPlane"/>) and drawn without the depth test (<see cref="OnTop"/>), so
 /// the hand, forearm and a backpack under the hand never cover it; it is shrunk to look as big as a wheel at the
@@ -114,7 +114,7 @@ internal sealed class RadialWheels : MonoBehaviour
             emote.Forget();
             backpack.Forget();
             gui = current;
-            // GUIManager.emoteWheel is the GameObject the game toggles (A/GUIManager.cs:567); the wheel may sit below it.
+            // GUIManager.emoteWheel is the GameObject the game toggles (A/GUIManager.cs:593); the wheel may sit below it.
             emoteWheel =
                 gui != null && gui.emoteWheel != null
                     ? gui.emoteWheel.GetComponentInChildren<EmoteWheel>(true)
@@ -149,7 +149,7 @@ internal sealed class RadialWheels : MonoBehaviour
     }
 
     /// <summary>
-    /// The Emote binding went down but the game keeps the wheel shut (GUIManager.UpdateEmoteWheel, A/GUIManager.cs:563-569):
+    /// The Emote binding went down but the game keeps the wheel shut (GUIManager.UpdateEmoteWheel, A/GUIManager.cs:589-595):
     /// the opening hand gets the refusal cue instead of nothing.
     /// </summary>
     private void DenyRefusedOpen()

@@ -238,7 +238,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.249: a button throw (the drop button held to charge, CharacterItems.cs:299-306) with the holding hand aimed
-    /// 50 degrees right of the look. While it charges, where the game shows its throw reticle (GUIManager.cs:690),
+    /// 50 degrees right of the look. While it charges, where the game shows its throw reticle (GUIManager.cs:716),
     /// the aim cue draws an arc (<see cref="ThrowAimCue"/>) that leaves along the hand; the thrown item flies along
     /// the hand's aim, not the head's look (CharacterItems.cs:414; tester: "the throw goes where your head looks").
     /// </summary>

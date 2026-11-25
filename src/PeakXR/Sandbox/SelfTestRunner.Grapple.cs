@@ -22,7 +22,7 @@ internal sealed partial class SelfTestRunner
     /// with its own <c>Fall</c> :407). The view stays on the body through the pull and its recovery (no tumble or
     /// launch chase view, <see cref="OwnGrapple"/>). The move stick is held forward from the shot (the pull alone stops
     /// short of any climb reach), and the free hand closed on the wall once it is in reach starts a climb, waiting out
-    /// the game's ragdoll recovery (CharacterClimbing.cs:146) instead of losing the grip.
+    /// the game's ragdoll recovery (CharacterClimbing.cs:152) instead of losing the grip.
     /// <c>Interaction.RequireTwoHands</c> is off for the step so the free hand is free for the wall.
     /// vr.353 (<paramref name="hookHand"/>, #21): the hand still closed on the hook goes to the wall instead and must
     /// climb without opening, the hook put away by the climb.
@@ -104,7 +104,7 @@ internal sealed partial class SelfTestRunner
         float fired = Now;
         // The game lets go of a wall pull 2 m from the hook point (RescueHook.cs:201, the prefab's stopPullDistance 2)
         // and the body coasts on: from 9 m the eye stopped 1.41 m from the face (run 4), past the game's own climb reach
-        // from the camera (1.25 m thickened by 0.1 m, CharacterClimbing.cs:534-561), so a flat player has to walk in
+        // from the camera (1.25 m thickened by 0.1 m, CharacterClimbing.cs:549-576), so a flat player has to walk in
         // too. The move stick is held toward the wall from the shot, as such a player holds forward, until in reach.
         bool move = OffLeft;
         OnRestore(() => Script(move).Stick = Vector2.zero);

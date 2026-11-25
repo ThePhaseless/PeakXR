@@ -12,17 +12,17 @@ namespace PeakXR.UI.Spatial;
 
 /// <summary>
 /// U6 and spectating: while you watch a friend (<c>MainCameraMovement.specCharacter</c>, A/MainCameraMovement.cs:49;
-/// <c>Character.observedCharacter</c>, A/Character.cs:209), what the HUD says about them goes on them. Their name
-/// (<c>spectatingNameText</c>, A/GUIManager.cs:136, set in <c>UpdateSpectate</c> :599) and the status bar, which
+/// <c>Character.observedCharacter</c>, A/Character.cs:211), what the HUD says about them goes on them. Their name
+/// (<c>spectatingNameText</c>, A/GUIManager.cs:136, set in <c>UpdateSpectate</c> :625) and the status bar, which
 /// already shows the observed character (A/StaminaBar.cs:104-181, A/BarAffliction.cs:42), float above their head as
 /// a nameplate; their hotbar (<c>Player.itemSlots</c>, temporary slot and <c>backpackSlot</c>, A/Player.cs:17-21, the slots
-/// <c>GUIManager.UpdateItems</c> :1109 shows) becomes icons around their belt; the switch hint
-/// (<c>spectatingInputs</c>, :138, shown while dead at :614) becomes up/down arrows on the stick that switches.
+/// <c>GUIManager.UpdateItems</c> :1135 shows) becomes icons around their belt; the switch hint
+/// (<c>spectatingInputs</c>, :134, shown while dead at :640) becomes up/down arrows on the stick that switches.
 /// Your own dying bar stays on your wrist (ui.world). The name goes with its whole "spectating" block
-/// (<c>spectatingObject</c>, :136) minus the monitor pill behind it. Watching your own body (solo, or the last one
+/// (<c>spectatingObject</c>, :132) minus the monitor pill behind it. Watching your own body (solo, or the last one
 /// alive) shows just that block, "spectating YOURSELF", over where you fell. A dead body is parked far out of the
-/// world (<c>Character.DeathPos</c>, A/Character.cs:558), so a dead player's plate sits over
-/// <c>Character.VirtualCenter</c> (:256) and gets no belt.
+/// world (<c>Character.DeathPos</c>, A/Character.cs:560), so a dead player's plate sits over
+/// <c>Character.VirtualCenter</c> (:258) and gets no belt.
 /// </summary>
 internal sealed class SpectateView
 {
@@ -95,7 +95,7 @@ internal sealed class SpectateView
         if (!root.activeSelf)
             root.SetActive(true);
 
-        // A dead body is parked far out of the world (Character.DeathPos, Character.cs:558): no belt there.
+        // A dead body is parked far out of the world (Character.DeathPos, Character.cs:560): no belt there.
         var player = spec != null && !self && !spec.data.dead ? spec.player : null;
         for (int i = 0; i < Slots; i++)
         {
@@ -131,7 +131,7 @@ internal sealed class SpectateView
 
         if (plate.Holding)
         {
-            // Dead: over where they fell (VirtualCenter, Character.cs:256), not the parked body; just above the body
+            // Dead: over where they fell (VirtualCenter, Character.cs:258), not the parked body; just above the body
             // as you see it and in front of it, like a target label, so it never lands on a wall behind it. A fixed
             // 1.2 m lift put it on the wall 1.5 m above a body lying on the floor.
             var p = spec.data.dead

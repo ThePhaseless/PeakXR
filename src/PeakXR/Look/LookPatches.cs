@@ -17,7 +17,7 @@ internal static class LookPatches
     /// <summary><c>CharacterMovement.character</c> (CharacterMovement.cs:32, private).</summary>
     public static AccessTools.FieldRef<CharacterMovement, Character> Movement;
 
-    /// <summary><c>Character.RecalculateLookDirections</c> (Character.cs:1344, internal).</summary>
+    /// <summary><c>Character.RecalculateLookDirections</c> (Character.cs:1387, internal).</summary>
     public static Action<Character> Recalculate;
 
     private static readonly TurnInput Turn = new();
@@ -55,8 +55,8 @@ internal static class LookPatches
     /// <summary>
     /// CharacterMovement.CameraLook (CharacterMovement.cs:283, private): called from CharacterMovement.Update
     /// (:201) right after CharacterInput.Sample (:198) whenever no wheel is open (CanMoveCamera, :174). It adds the
-    /// look stick to <c>data.lookValues</c> and recalculates the look directions that movement (Character.cs:1308),
-    /// aiming, interaction, body yaw (Character.cs:1526) and the sync to peers (CharacterSyncData.cs:62) read.
+    /// look stick to <c>data.lookValues</c> and recalculates the look directions that movement (Character.cs:1351),
+    /// aiming, interaction, body yaw (Character.cs:1569) and the sync to peers (CharacterSyncData.cs:62) read.
     /// The prefix zeroes the stick so only the headset moves the view; the postfix applies turning and writes the
     /// headset look.
     /// </summary>
@@ -204,14 +204,14 @@ internal static class LookPatches
     }
 
     /// <summary>No peer sees this avatar's look: offline or alone in the room, or dead, which parks the body at
-    /// <c>Character.DeathPos</c> (Character.cs:558, :758). Only then may the synced yaw jump by whole turns.</summary>
+    /// <c>Character.DeathPos</c> (Character.cs:560, :801). Only then may the synced yaw jump by whole turns.</summary>
     private static bool Unobserved(Character c)
     {
         var room = PhotonNetwork.CurrentRoom;
         return PhotonNetwork.OfflineMode || room == null || room.PlayerCount <= 1 || c.data.dead;
     }
 
-    /// <summary>No turning while a menu or wheel takes the sticks (the game's own gate, Character.cs:1711).</summary>
+    /// <summary>No turning while a menu or wheel takes the sticks (the game's own gate, Character.cs:1754).</summary>
     private static bool CanTurn()
     {
         var gui = GUIManager.instance;

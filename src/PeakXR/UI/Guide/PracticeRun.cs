@@ -266,8 +266,8 @@ internal sealed class PracticeRun : MonoBehaviour
     }
 
     /// <summary>The pause menu's own quit (PauseMenuMainPage.cs:206): disconnecting state, then leave the room, which
-    /// loads the title (NetworkConnector.cs:220). comfort.events fades that cut. Outside a room (a load that broke half
-    /// way) the title loads directly, as the game's own error paths do (NetworkConnector.cs:263).</summary>
+    /// loads the title (NetworkConnector.cs:219). comfort.events fades that cut. Outside a room (a load that broke half
+    /// way) the title loads directly, as the game's own error paths do (NetworkConnector.cs:262).</summary>
     private void Leave()
     {
         if (!leaving)

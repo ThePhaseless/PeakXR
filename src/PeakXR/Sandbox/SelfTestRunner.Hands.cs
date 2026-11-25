@@ -1113,7 +1113,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.442 (issue #78, decision #31): with empty hands the dominant trigger held 0.6 s never reaches the
-    /// game's head-aimed wall climb: <c>sincePressClimb</c> (Character.cs:1196) stays at or above 0.1 s and no climb
+    /// game's head-aimed wall climb: <c>sincePressClimb</c> (Character.cs:1241) stays at or above 0.1 s and no climb
     /// starts.</summary>
     IEnumerator EmptyTriggerNoClimbStep()
     {
@@ -1232,7 +1232,7 @@ internal sealed partial class SelfTestRunner
         if (!c.data.isClimbing)
         {
             // Names the stage that refused: the grip's decision, the hand against the wall, the camera the game's
-            // climb ray starts from (CharacterClimbing.cs:541) against the torso, and the view root.
+            // climb ray starts from (CharacterClimbing.cs:556) against the torso, and the view root.
             var handPos = rig.Hand(left).position;
             var cam =
                 MainCamera.instance != null
@@ -1405,7 +1405,7 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>vr.17: the move stick held forward for 1 s walks the character (<c>Character.Center</c>, Character.cs:272).</summary>
+    /// <summary>vr.17: the move stick held forward for 1 s walks the character (<c>Character.Center</c>, Character.cs:274).</summary>
     IEnumerator MoveStep()
     {
         var c = Character.localCharacter;
@@ -2764,7 +2764,7 @@ internal sealed partial class SelfTestRunner
         var home = c.Center;
         // Offline the sandbox's test wall comes first: the daily map can put the nearest face on a slab (PEAK 3.0.1,
         // 63-65 deg from up), where vanilla drops a climb that moves on any face flatter than 50 deg
-        // (CharacterClimbing.cs:458-470) and the pull tops out and slides back.
+        // (CharacterClimbing.cs:473-485) and the pull tops out and slides back.
         if (PhotonNetwork.OfflineMode && SandboxActions.PlaceWall() != null)
         {
             WallsFrom(home, home, headroom, ref best, ref wall, ref stand);

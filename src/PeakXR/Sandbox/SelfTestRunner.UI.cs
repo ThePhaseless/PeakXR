@@ -550,7 +550,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>ui.01: an Apple in front of the eyes, inside the game's 2 m reach (Interaction.cs:7), becomes
     /// <c>Interaction.currentHovered</c> (Interaction.cs:15); its name group (<c>GUIManager.interactName</c>,
     /// GUIManager.cs:84) leaves the HUD for a label just above it as you see it, and its name
-    /// (<c>interactNameText</c>, GUIManager.cs:1051) is drawn there, readable (run with <c>UI.TargetNames</c> on).</summary>
+    /// (<c>interactNameText</c>, GUIManager.cs:1082) is drawn there, readable (run with <c>UI.TargetNames</c> on).</summary>
     IEnumerator TargetPromptStep()
     {
         var head = VRRig.Instance.Head;
@@ -879,12 +879,12 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>ui.03: <c>GUIManager.SetHeroTitle</c> (GUIManager.cs:484) shows the title on a card in front of the head
+    /// <summary>ui.03: <c>GUIManager.SetHeroTitle</c> (GUIManager.cs:510) shows the title on a card in front of the head
     /// (<see cref="HeadCardFault"/>), readable, and gone when the game's title ends.</summary>
     IEnumerator BannerStep()
     {
         var gui = GUIManager.instance;
-        // The title coroutine reads the day counter (GUIManager.cs:499).
+        // The title coroutine reads the day counter (GUIManager.cs:526).
         if (DayNightManager.instance == null)
         {
             stepSkip = "no DayNightManager here";
@@ -904,7 +904,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         float shown = Now;
-        // The title, the day and then the time of day type out (GUIManager.cs:513-532); the full line holds 1.5 s
+        // The title, the day and then the time of day type out (GUIManager.cs:539-558); the full line holds 1.5 s
         // before the fade, so check and shoot the finished sign.
         string timeOfDay = DayNightManager.instance.TimeOfDayString();
         yield return WaitFor(() => gui.heroTimeOfDayText.text == timeOfDay, 8f);
@@ -939,7 +939,7 @@ internal sealed partial class SelfTestRunner
                 fails
             );
         }
-        // The title types out and fades over about 6 s (GUIManager.cs:496-542); later steps' frames must not show it.
+        // The title types out and fades over about 6 s (GUIManager.cs:522-568); later steps' frames must not show it.
         yield return WaitFor(() => !gui.heroObject.activeSelf, 12f - (Now - shown));
         if (gui.heroObject.activeSelf)
             fails.Add("hero title still up after 12 s");
@@ -952,7 +952,7 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>ui.04: holding a rope spool shows <c>UI_Rope</c> (GUIManager.cs:635) next to the spool, its length
+    /// <summary>ui.04: holding a rope spool shows <c>UI_Rope</c> (GUIManager.cs:661) next to the spool, its length
     /// (<c>ropeLengthText</c>, UI_Rope.cs:68) readable to a player who looks at the spool.</summary>
     IEnumerator RopeGaugeStep()
     {

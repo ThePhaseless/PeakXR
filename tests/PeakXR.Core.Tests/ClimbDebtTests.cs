@@ -2,7 +2,7 @@ namespace PeakXR.Core.Tests;
 
 public class ClimbDebtTests
 {
-    // Vanilla flat wall, climbSpeed 4, all multipliers 1 (CharacterClimbing.cs:286-327, :412).
+    // Vanilla flat wall, climbSpeed 4, all multipliers 1 (CharacterClimbing.cs:301-342, :427).
     const float ClimbSpeed = 4f,
         Fixed = 0.02f;
     static readonly float Speed = ClimbInput.WallSpeed(ClimbSpeed, 1f);
@@ -94,7 +94,7 @@ public class ClimbDebtTests
     [InlineData(0.6f, 45f)]
     public void PushUp_DescendsWithinHalfAGameStep(float seconds, float hz)
     {
-        // Any negative stick drops 3 x climbSpeed (CharacterClimbing.cs:303-305): 0.137 m per 50 Hz step on a flat wall.
+        // Any negative stick drops 3 x climbSpeed (CharacterClimbing.cs:318-320): 0.137 m per 50 Hz step on a flat wall.
         float step = Down * Fixed;
         var sim = Pull(new Vector2(0f, -0.3f), seconds, hz);
         Assert.InRange(sim.Body.Y, -0.3f - step * 0.5f - 1e-3f, -0.3f + step * 0.5f + 1e-3f);
@@ -124,7 +124,7 @@ public class ClimbDebtTests
     [Fact]
     public void AfterAJump_ThePullIsNotBanked()
     {
-        // The game ignores the stick's y for 0.5 s after a climb jump and with no stamina (CharacterClimbing.cs:301):
+        // The game ignores the stick's y for 0.5 s after a climb jump and with no stamina (CharacterClimbing.cs:316):
         // that pull must not come back as a climb once the game listens again.
         var sim = new Sim();
         for (int i = 0; i < 30; i++)

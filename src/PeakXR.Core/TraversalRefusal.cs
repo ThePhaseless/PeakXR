@@ -34,7 +34,7 @@ public static class TraversalRefusal
         taken && !takenByMe ? DenyReason.Occupied : DenyReason.None;
 
     /// <summary>
-    /// The climb jump gate (CharacterClimbing.cs:122): more than 1 s since the last jump and under 0.5 s out of
+    /// The climb jump gate (CharacterClimbing.cs:128): more than 1 s since the last jump and under 0.5 s out of
     /// stamina. Stamina wins, since the cooldown ends by itself.
     /// </summary>
     public static DenyReason Lunge(float sinceClimbJump, float outOfStaminaFor)
@@ -48,7 +48,7 @@ public static class TraversalRefusal
     public const float PullThreshold = 0.3f;
 
     /// <summary>
-    /// An upward arm pull the game drops (CharacterClimbing.cs:297-310): a slide-only surface slides the climber down,
+    /// An upward arm pull the game drops (CharacterClimbing.cs:312-325): a slide-only surface slides the climber down,
     /// and with no stamina the up input is ignored. Downward pulls always work.
     /// </summary>
     public static DenyReason Pull(float wantedStickY, bool slideOnly, bool outOfStamina)
@@ -62,25 +62,25 @@ public static class TraversalRefusal
 
     /// <summary>
     /// Decision D3: the wall grab is cast from the hand, but only for a hold within the game's reach from the camera
-    /// (<c>TryToStartWallClimb</c>'s 1.25 m, CharacterClimbing.cs:534), so a VR climber reaches no farther than a
+    /// (<c>TryToStartWallClimb</c>'s 1.25 m, CharacterClimbing.cs:549), so a VR climber reaches no farther than a
     /// flat one.
     /// </summary>
     public static DenyReason WallReach(float eyeToHold, float reach) =>
         eyeToHold > reach ? DenyReason.OutOfReach : DenyReason.None;
 
     /// <summary>
-    /// How far from the camera a hold the game's climb start can still catch: its 1.25 m ray (CharacterClimbing.cs:552)
-    /// retried as a line check thickened up to 0.1 m (:553-561), so surface points up to 1.35 m away are hit.
+    /// How far from the camera a hold the game's climb start can still catch: its 1.25 m ray (CharacterClimbing.cs:567)
+    /// retried as a line check thickened up to 0.1 m (:568-576), so surface points up to 1.35 m away are hit.
     /// </summary>
     public const float GameWallReach = 1.35f;
 
     /// <summary>Ragdoll control under which the game lets go of a climb on its next physics step
-    /// (CharacterClimbing.cs:146).</summary>
+    /// (CharacterClimbing.cs:152).</summary>
     public const float ClimbHoldControl = 0.25f;
 
     /// <summary>
     /// Seconds until a body recovering from a tumble can hold a climb: control climbs at 0.5/s below 0.5
-    /// (Character.cs:1100) to <see cref="ClimbHoldControl"/>. A grip there waits this out instead of starting a climb
+    /// (Character.cs:1143) to <see cref="ClimbHoldControl"/>. A grip there waits this out instead of starting a climb
     /// the game drops at once (after a rescue-hook pull, :362-395 of RescueHook.cs, control starts at 0).
     /// </summary>
     public static float ClimbHoldWait(float ragdollControl) =>
@@ -115,7 +115,7 @@ public static class TraversalRefusal
 
 /// <summary>
 /// A climb lunge only on a clear fling (external review #16): vanilla never jumps without a press, and a climb jump
-/// costs 20 % stamina (CharacterClimbing.cs:238-241), so a brisk hand-over-hand reach must never set one off. The
+/// costs 20 % stamina (CharacterClimbing.cs:248-256), so a brisk hand-over-hand reach must never set one off. The
 /// last climbing hand must let go at or above the shoulder while moving up fast, and still be rising
 /// <see cref="ConfirmDelay"/> later without closing on a new hold.
 /// </summary>

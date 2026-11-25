@@ -503,7 +503,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.84 / vr.84b: the Book of Bones held open just above a skeleton's hips (a local <c>Resources/Skeleton</c>,
-    /// as Character.cs:775 spawns one, with no owner so a finished hold revives nobody) starts the game's revive hold
+    /// as Character.cs:818 spawns one, with no owner so a finished hold revives nobody) starts the game's revive hold
     /// (<c>Skelleton.GetInteractTime</c>, Skelleton.cs:113) with the progress ramp on the book hand. With no uses left
     /// (Skelleton.cs:45-55) it is refused with UsedUp, the book red.
     /// </summary>
@@ -1279,7 +1279,7 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.94: a scout effigy held with nobody down (Character.PlayerIsDeadOrDown, Character.cs:1975) stays
+    /// <summary>vr.94: a scout effigy held with nobody down (Character.PlayerIsDeadOrDown, Character.cs:2025) stays
     /// unusable (ScoutEffigy.cs:8-21, guarded against Constructable.Update's overwrite): the trigger gets NotInTrouble
     /// ("nobody is down", UseDenial.Other) with the effigy red, and the effigy stays in the hand.</summary>
     IEnumerator EffigyStep()
@@ -2493,7 +2493,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.92: a checkpoint flag planted by the hand-aimed use (CheckpointConstructable, CheckpointFlag.Initialize
-    /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:641, the call a death makes at :597) gives
+    /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:643, the call a death makes at :599) gives
     /// the notice at the flag after the warp (its contact tick on the off hand). The death itself is not staged:
     /// DeathSteps owns that.
     /// </summary>
@@ -2585,7 +2585,7 @@ internal sealed partial class SelfTestRunner
             : "; no chase view after TryCheckpoint";
         stepNote =
             F(
-                $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; {cueNote}; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:597) is not staged"
+                $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; {cueNote}; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:599) is not staged"
             ) + viewNote;
     }
 
@@ -3456,7 +3456,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.93b: the summit countdown's last ten seconds tick on the wrist hand (interact.world's SummitCountdown on
     /// <c>PeakSequence.RPCUpdateTimer</c>, PeakSequence.cs:166). Driven by the game itself: with the helicopter
-    /// summoned (vr.93) and every player at the peak (<c>Character.CheckWinCondition</c>, Character.cs:943-958) the
+    /// summoned (vr.93) and every player at the peak (<c>Character.CheckWinCondition</c>, Character.cs:986-1001) the
     /// countdown jumps to its last <c>totalWinningSeconds</c> and ticks once per <c>lengthOfASecond</c>
     /// (PeakSequence.cs:98-150). The counter must show a value of 10 or less with a contact tick on the wrist hand;
     /// then the body steps off the peak before the count ends the run (EndGame at :144-148) and the counter must hide.
@@ -3535,7 +3535,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.86: the run won (<c>RPCEndGame_ForceWin</c>, Character.cs:882) plays the end cutscene, then the end screen
+    /// vr.86: the run won (<c>RPCEndGame_ForceWin</c>, Character.cs:925) plays the end cutscene, then the end screen
     /// (EndScreen.cs:293-354). Next pressed by the laser (:286) starts the credits; a press in their first 20 s gets
     /// TooSoon, the moment skipping works both hands get a contact tick, and the next press returns to the airport
     /// (PeakHandler.cs:223-257). Last step of the run.
@@ -3668,7 +3668,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Warps onto the ground <paramref name="distance"/> from <paramref name="target"/> on the side the player
     /// came from (or <paramref name="side"/>), centre over the spot (<see cref="CentreOver"/>, the warp moves the
-    /// body's centre, Character.cs:1904-1910), facing it, stepping further out while the eye lands in rock. Sets
+    /// body's centre, Character.cs:1954-1960), facing it, stepping further out while the eye lands in rock. Sets
     /// <see cref="warpedForProp"/>.</summary>
     IEnumerator WarpBeside(Vector3 target, float distance, Vector3 side = default)
     {

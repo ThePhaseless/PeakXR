@@ -198,7 +198,7 @@ internal static class LocomotionInput
             StanceCounters.CountSteadyMark();
     }
 
-    /// <summary>Seconds after a warp (Character.WarpPlayer, Character.cs:1849-1898) the body is still being placed and
+    /// <summary>Seconds after a warp (Character.WarpPlayer, Character.cs:1899-1948) the body is still being placed and
     /// settling: no walk, and the view goes onto the body. The self-test's I1 skips the same window.</summary>
     internal const float WarpSettleSeconds = 1f;
 
@@ -1220,7 +1220,7 @@ internal static class LocomotionInput
     }
 
     /// <summary>
-    /// The held item reacts to scroll: the game's own scroll prompt flag (GUIManager.cs:1181) or a subscribed
+    /// The held item reacts to scroll: the game's own scroll prompt flag (GUIManager.cs:1207) or a subscribed
     /// scroll-button handler (Item.cs:170-176).
     /// </summary>
     private static bool WantsScroll(Item item) =>

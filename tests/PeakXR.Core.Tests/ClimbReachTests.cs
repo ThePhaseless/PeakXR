@@ -67,7 +67,7 @@ public class ClimbReachTests
 
     [Fact]
     public void HoldBeyondTheCameraReach_IsOutOfReach() =>
-        // TryToStartWallClimb casts from the camera (CharacterClimbing.cs:541-561).
+        // TryToStartWallClimb casts from the camera (CharacterClimbing.cs:556-576).
         Assert.Equal(
             HoldVerdict.OutOfReach,
             Judge(0.02f, eyeToRock: TraversalRefusal.GameWallReach + 0.01f)

@@ -26,10 +26,10 @@ public enum PromptVerb : byte
     /// <summary>Any other interaction, and a held item used on a friend (secondary prompt).</summary>
     Use,
 
-    /// <summary>The climbing lunge (GUIManager.cs:371).</summary>
+    /// <summary>The climbing lunge (GUIManager.cs:397).</summary>
     Lunge,
 
-    /// <summary>SETPITON while climbing with spikes (GUIManager.cs:1080-1084).</summary>
+    /// <summary>SETPITON while climbing with spikes (GUIManager.cs:1106-1110).</summary>
     Piton,
 
     /// <summary>Struggle out of a web (CharacterAfflictions.cs:803).</summary>
@@ -53,7 +53,7 @@ public enum PromptTarget : byte
 }
 
 /// <summary>
-/// D8: the verb of the game's prompt (GUIManager.RefreshInteractablePrompt, GUIManager.cs:1045-1085) drawn as a
+/// D8: the verb of the game's prompt (GUIManager.RefreshInteractablePrompt, GUIManager.cs:1071-1111) drawn as a
 /// glyph, in units of its radius (x right, y up), at most two polylines like <see cref="GlyphShape"/>. The mapping
 /// follows the game's own branches rather than its localized text, so it holds in every language.
 /// </summary>
@@ -85,7 +85,7 @@ public static class PromptGlyph
             _ => PromptVerb.None,
         };
 
-    /// <summary>Secondary verb: the piton prompt overrides it while climbing with spikes (GUIManager.cs:1080),
+    /// <summary>Secondary verb: the piton prompt overrides it while climbing with spikes (GUIManager.cs:1106),
     /// else it is a held item used on a friend.</summary>
     public static PromptVerb Secondary(bool piton) => piton ? PromptVerb.Piton : PromptVerb.Use;
 

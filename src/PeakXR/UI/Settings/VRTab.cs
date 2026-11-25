@@ -484,7 +484,7 @@ internal sealed class VRGroup
 
 /// <summary>
 /// Injects display strings into the game's localisation table. Setting labels are LocalizedText keys
-/// (A/SettingsUICell.cs:30); an unknown key would show as "LOC: key". The table is rebuilt on language
+/// (A/SettingsUICell.cs:33); an unknown key would show as "LOC: key". The table is rebuilt on language
 /// change (<c>LocalizedText.LoadMainTable</c>, A/LocalizedText.cs:206), so every key is re-injected then.
 /// </summary>
 internal static class Loc

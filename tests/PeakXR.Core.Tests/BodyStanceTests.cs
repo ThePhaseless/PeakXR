@@ -810,7 +810,7 @@ public class StanceWalkTests
 
     /// <summary>
     /// Walks <paramref name="d0"/> m off with a game-like body: 2 m/s top speed, 0.12 s time constant, the request
-    /// reaching it one update late and eased toward at <paramref name="slew"/> a second (Character.cs:1341,
+    /// reaching it one update late and eased toward at <paramref name="slew"/> a second (Character.cs:1384,
     /// worldMovementInput_Lerp), <paramref name="hz"/> updates a second. Returns the most it went past the view, the
     /// walks, what is left, whether it gave up or still walks, the pushes, and the least input it asked for.
     /// </summary>
@@ -1007,7 +1007,7 @@ public class StanceWalkTests
     /// <summary>
     /// Walks <paramref name="d0"/> m off with the game-like body of <see cref="WalkBody"/> standing on planted feet.
     /// The gait reads the raw request damped over 0.125 s and snapped to 0 under 0.125 (CharacterAnimations.cs:185-196);
-    /// the force reads the eased input (Character.cs:1341). The feet follow the body while that gait input has been over
+    /// the force reads the eased input (Character.cs:1384). The feet follow the body while that gait input has been over
     /// 0.15 for <paramref name="stepTime"/>, and otherwise stay planted and pull the body back over them at 1.5 m/s per
     /// metre (run 11, vr.301 t994.4-995.3: 0.11 m off came back at 0.1 m/s, falling). A request cut to 0 stops the gait
     /// while the eased force still carries the body on, so it springs back by what it coasted (run 11: about 0.1 m

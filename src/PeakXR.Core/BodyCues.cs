@@ -265,7 +265,7 @@ public sealed class Heartbeat
 }
 
 /// <summary>
-/// A real slope slide: the game's slide flag (sinceFallSlide reset, CharacterMovement.cs:906-919) while off the
+/// A real slope slide: the game's slide flag (sinceFallSlide reset, CharacterMovement.cs:914-917) while off the
 /// ground and moving down, held for <see cref="Hold"/>. The game also resets the flag when its hip ray meets a steep
 /// edge under feet that stand (a rock lip, debris): that is no slide. Fires once; re-arms after
 /// <see cref="Rearm"/> seconds without one.
