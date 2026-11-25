@@ -606,9 +606,15 @@ internal sealed partial class SelfTestRunner
             lost.Add($"{prefab.name} stayed in hand: {heldReleaseNote}");
     }
 
-    /// <summary>A solid collider of <paramref name="item"/> has its lowest point on terrain or a map prop (within
-    /// 0.02 m).</summary>
-    static bool RestsOnMap(Item item)
+    /// <summary>Most a pose error the ground explains may be, metres: past it the hold is judged whatever it stands on.</summary>
+    const float SweepGroundedPose = 0.15f;
+
+    static readonly RaycastHit[] GroundHits = new RaycastHit[8];
+
+    /// <summary>The ground holds <paramref name="item"/> up off its pose: the lowest point of one of its solid colliders
+    /// stands on terrain or a map prop (the surface within 0.03 m under it, so not an item sunk into it, and never one
+    /// of the item's own colliders), and moved by <paramref name="toPose"/> that point would lie under that surface.</summary>
+    static bool RestsOnMap(Item item, Vector3 toPose)
     {
         foreach (var col in item.colliders)
         {
@@ -621,16 +627,22 @@ internal sealed partial class SelfTestRunner
             )
                 continue;
             var low = col.ClosestPoint(col.bounds.center + Vector3.down * 20f);
-            if (
-                Physics.Raycast(
-                    low + Vector3.up * 0.5f,
-                    Vector3.down,
-                    0.52f,
-                    HelperFunctions.terrainMapMask,
-                    QueryTriggerInteraction.Ignore
+            int n = Physics.RaycastNonAlloc(
+                low + Vector3.up * 0.03f,
+                Vector3.down,
+                GroundHits,
+                0.05f,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            );
+            for (int i = 0; i < n; i++)
+            {
+                if (
+                    !GroundHits[i].collider.transform.IsChildOf(item.transform)
+                    && low.y + toPose.y < GroundHits[i].point.y
                 )
-            )
-                return true;
+                    return true;
+            }
         }
         return false;
     }
@@ -780,8 +792,8 @@ internal sealed partial class SelfTestRunner
             r.HandLag = Mathf.Max(0f, driver.HeldHandLag);
             // An item long enough to stand on the ground at the neutral pose is held off its pose by the ground, as
             // it should be: the Glider's 3 m wing at rig x1.03 read 0.06-0.10 m off with its tip on the terrain
-            // (#230). Its pose is noted, not judged; the hand's lag still is.
-            if (RestsOnMap(item))
+            // (#230). Its pose is noted, not judged, up to 0.15 m and only where the pose lies under the ground.
+            if (r.PoseError <= SweepGroundedPose && RestsOnMap(item, pos - t.position))
             {
                 Plugin.Log.LogInfo(
                     F(
