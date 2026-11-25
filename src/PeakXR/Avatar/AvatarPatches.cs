@@ -435,6 +435,11 @@ internal static class AvatarPatches
         /// <see cref="Heading"/> less a rig turn the next step has not counted, which the parts have not taken yet.</summary>
         internal static float StepHeading => Turn.Heading;
 
+        /// <summary><c>Time.unscaledTime</c> of the last physics step that changed the heading without the rigid turn
+        /// writing the pose (a closed gate, vanilla motion, a turn the sweep refused): the game swings the parts to
+        /// <see cref="StepHeading"/> over the next steps, so until then they do not stand on it (I4's reading).</summary>
+        internal static float UnturnedAt { get; private set; } = float.NegativeInfinity;
+
         /// <summary>P queued, not yet applied (level world metres).</summary>
         internal static Vector3 Pending => Pivot.Level(Pivot.Queue.Pending);
 
@@ -565,11 +570,18 @@ internal static class AvatarPatches
                     && Mathf.Abs(rigTurn) < 0.01f
                     && pendingBefore == System.Numerics.Vector2.Zero
                     && Pivot.Queue.Pending == System.Numerics.Vector2.Zero;
+                bool turned = false;
                 if (
                     (piece != System.Numerics.Vector2.Zero || degrees != 0f)
-                    && Pivot.Apply(c, piece, now, degrees, handsStill, out _)
+                    && Pivot.Apply(c, piece, now, degrees, handsStill, out turned)
                 )
                     LastPieceAt = Time.time;
+                if (
+                    !turned
+                    && !float.IsNaN(before)
+                    && Mathf.Abs(Mathf.DeltaAngle(before, Turn.Heading)) > 0.01f
+                )
+                    UnturnedAt = Time.unscaledTime;
                 c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Heading, 0f);
             }
             catch (System.Exception e)
@@ -665,7 +677,8 @@ internal static class AvatarPatches
 
         /// <summary>The rigid turns' cumulative level shift of the parts-only mass centre, which
         /// <see cref="BodyHold"/> holds: the turn keeps the parts-plus-item centre, so the parts' own centre moves when
-        /// an item is welded.</summary>
+        /// an item is welded, and a turn under still hands adds its shortfall when <see cref="BodyPivot.StillMove"/>
+        /// clamps the moved parts' shift.</summary>
         internal static System.Numerics.Vector2 TurnShift { get; private set; }
 
         /// <summary>Physics steps the rigid turn wrote the pose on, and of them those that left the hands and the held

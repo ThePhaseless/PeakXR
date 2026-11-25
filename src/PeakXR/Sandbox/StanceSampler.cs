@@ -1032,6 +1032,9 @@ internal static class StanceSampler
         stillSince = Clock;
     }
 
+    /// <summary>How long after a heading change the rigid turn did not write (s) I4 reads no torso offset.</summary>
+    const float RestTurnGrace = 0.1f;
+
     static void TrackRest(Character c, float now, Vector3 head, Quaternion headRot, bool own)
     {
         bool walking = RigDriver.StanceWalking;
@@ -1056,7 +1059,13 @@ internal static class StanceSampler
                 || walkEndedAt >= stillSince - 0.1f && now - stillSince >= 2.5f;
         if (Baseline is not { } baseline || !AtRest)
             return;
-        float off = Level(TorsoHip - baseline);
+        // After a step that turned the heading and not the pose (a closed gate, a refused turn), the game swings the
+        // parts round over the next steps: until then the torso's 0.04 m ahead of the hip reads rotated by the turn
+        // (0.031 m at 45 degrees, 0.057 m at 90), so those frames read no offset.
+        float off =
+            now - Avatar.AvatarPatches.BodyFacing.UnturnedAt < RestTurnGrace
+                ? 0f
+                : Level(TorsoHip - baseline);
         if (!was)
             Rests.Add(new Rest { At = now - startedAt, Most = off });
         else if (Rests.Count > 0)
