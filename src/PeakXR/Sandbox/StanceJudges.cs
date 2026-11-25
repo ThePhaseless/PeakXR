@@ -51,6 +51,7 @@ internal static class StanceJudges
         "I15",
         "I17",
         "I15@vr.315-pivot-probe",
+        "I5@vr.315-pivot-probe",
         "vr.315-equip-once",
         // The #169 M0 decision keeps the sloped pieces (vr.315: sloped foot depth 0.000-0.001 m against 0.008 level).
         "vr.315-slope",
@@ -223,6 +224,7 @@ internal static class StanceJudges
             "vr.300-snap-turn-step",
             "vr.302-glance-still",
             "vr.311-item-snap",
+            "vr.315-pivot-probe",
         },
         ["I6"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
         ["I7"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
@@ -368,13 +370,15 @@ internal static class StanceJudges
     /// <summary>
     /// I4's baseline, once per step before its first scripted motion: waits up to 3 s for a still stand (grounded,
     /// upright, no climb, rope, carry or takeover, the stick idle, the mass centre's level speed under 0.05 m/s for
-    /// 0.5 s), then records the physical torso's offset from the hip. Nothing outside a stance session.
+    /// 0.5 s), then records the physical torso's offset from the hip. Nothing outside a stance session. A step
+    /// that changes the standing pose before its judged part (vr.311 takes an item in hand, which moves the hands and
+    /// the torso 0.05 m with them) asks again with <paramref name="retake"/>.
     /// </summary>
-    internal static IEnumerator Baseline()
+    internal static IEnumerator Baseline(bool retake = false)
     {
         if (Step == null)
             yield break;
-        if (baselineAsked)
+        if (baselineAsked && !retake)
         {
             stepNotes.Add("I4 baseline: a second call ignored");
             yield break;

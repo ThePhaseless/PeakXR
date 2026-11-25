@@ -1010,6 +1010,10 @@ internal static class StanceSampler
         Pushes[last] = p;
     }
 
+    /// <summary>The body heading's rate (deg/s) under which a frame can count toward a rest: idle sway is a few, a
+    /// body turn 120, a snap's frame thousands.</summary>
+    const float RestHeadingRate = 10f;
+
     static void TrackRest(Character c, float now, Vector3 head, Quaternion headRot, bool own)
     {
         bool walking = RigDriver.StanceWalking;
@@ -1019,7 +1023,10 @@ internal static class StanceSampler
         bool still =
             haveLast
             && (head - lastHead).sqrMagnitude < 1e-6f
-            && Quaternion.Angle(headRot, lastHeadRot) < 0.2f;
+            && Quaternion.Angle(headRot, lastHeadRot) < 0.2f
+            // A turning body is not at rest. On a snap's frame the heading has turned and the parts have not yet, so
+            // the torso's 0.04 m ahead of the hip reads rotated by the snap: 0.031 m at 45 degrees (vr.300, #169).
+            && Mathf.Abs(HeadingRate) < RestHeadingRate;
         bool was = AtRest;
         // A deliberate lean inside the band bends the torso by design; a rest is the body standing (I4 at ~14 s).
         bool standing = Level(RigDriver.LeanOffset) < 0.01f;
