@@ -674,10 +674,9 @@ internal sealed partial class SelfTestRunner
                 handler.GetPage<PauseMenuControlsPage>() as PauseMenuControlsPage
             );
             if (noteProblem == null)
-            {
                 notes.Add("Controls page VR note shown");
-                yield return Shot("vr-490-controls-note");
-            }
+            // On a FAIL too: the picture shows where the note landed.
+            yield return Shot("vr-490-controls-note");
 
             handler.TransistionToPage<PauseMenuRebindKeyPage>();
             yield return Wait(0.2f);
@@ -821,9 +820,24 @@ internal sealed partial class SelfTestRunner
             noteRect.height - 1f
         );
         foreach (var button in page.GetComponentsInChildren<PauseMenuRebindButton>())
-            if (LocalRect(space, (RectTransform)button.transform).Overlaps(inner))
-                return $"the Controls page note overlaps the rebind button {button.name}";
+        {
+            var buttonRect = LocalRect(space, (RectTransform)button.transform);
+            if (buttonRect.Overlaps(inner))
+                return F(
+                    $"the Controls page note overlaps the rebind button {button.name}: note {noteRect} (sibling {note.GetSiblingIndex()} under {Layout(parent)}), button {buttonRect} (sibling {button.transform.GetSiblingIndex()} under {Layout(button.transform.parent)}), in {space.name}'s space"
+                );
+        }
         return null;
+    }
+
+    /// <summary>vr.490's diagnosis: the transform's name and the layout components that place its children.</summary>
+    static string Layout(Transform t)
+    {
+        if (t == null)
+            return "nothing";
+        var group = t.GetComponent<UnityEngine.UI.LayoutGroup>();
+        var fitter = t.GetComponent<UnityEngine.UI.ContentSizeFitter>();
+        return $"'{t.name}' ({(group != null ? group.GetType().Name + (group.enabled ? "" : " off") : "no layout group")}{(fitter != null ? ", ContentSizeFitter" : "")}, {t.childCount} children)";
     }
 
     /// <summary>The rect's world corners in <paramref name="space"/>'s local space, as one axis-aligned rect.</summary>

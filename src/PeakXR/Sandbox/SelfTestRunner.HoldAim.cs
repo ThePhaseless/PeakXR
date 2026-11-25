@@ -364,7 +364,8 @@ internal sealed partial class SelfTestRunner
             $"{(item != null ? item.name : "no item")} {worst:0.000} m off its controller-held pose at most, the drawn hand {drawnOff:0.000} m off its grip, ghost {ghost:0.00}, weld released {released}, the drawn arm's reach gap {gap:0.00} m"
         );
         if (item == null || worst > 0.04f)
-            Fail("the held item sits off its controller: " + note);
+            // The gate's reading says whether the weld held the item back (#206's probe) or it only lagged.
+            Fail($"the held item sits off its controller: {note}; {driver.WeldWhy()}");
         else if (!(drawnOff <= DrawnGripTolerance))
             Fail("the drawn hand is off the held item's grip: " + note);
         else if (ghost > 0f)
