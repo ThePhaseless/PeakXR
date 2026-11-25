@@ -88,4 +88,23 @@ public class DrawnPixelsTests
     [Fact]
     public void SteadyFramesFirstLookDoesNotMatchAnUnsetLast() =>
         Assert.Equal(0, new SteadyFrames().Feed(0));
+
+    [Fact]
+    public void DarkShareCountsPixelsWhoseColourChannelsAreAllAtMostTheLimit()
+    {
+        var img = Image(4, 0);
+        img[3] = 255; // alpha is ignored
+        img[4] = 8; // at the limit: still dark
+        img[9] = 9; // third pixel, green just over it
+        img[14] = 200; // fourth pixel, blue
+        Assert.Equal(0.5f, DrawnPixels.DarkShare(img));
+        Assert.Equal(0.75f, DrawnPixels.DarkShare(img, maxChannel: 9));
+    }
+
+    [Fact]
+    public void DarkShareOfAnEmptyImageIsZero()
+    {
+        Assert.Equal(0f, DrawnPixels.DarkShare([]));
+        Assert.Equal(0f, DrawnPixels.DarkShare(null));
+    }
 }

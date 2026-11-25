@@ -92,6 +92,15 @@ internal sealed class RunFlowRuntime : MonoBehaviour
     internal static bool SegmentPending =>
         instance != null && (instance.segmentGate.Armed || instance.segmentBusy);
 
+    /// <summary>Frame of the last <see cref="OnSegmentSwap"/>, or -1 (self-test: the swap's view jump).</summary>
+    internal static int LastSegmentSwapFrame { get; private set; } = -1;
+
+    /// <summary>World-shake rumbles played (self-test).</summary>
+    internal static int WorldRumbles { get; private set; }
+
+    /// <summary>Unscaled time the last beach wake-up started, or -1 (self-test: seeds its copy of the wake rule).</summary>
+    internal static float WakeStartedAt { get; private set; } = -1f;
+
     private static bool? comfortViewpoint;
 
     /// <summary>
@@ -265,6 +274,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
     /// whose fade has not started goes black at once, so it never shows.</summary>
     public static void OnSegmentSwap()
     {
+        LastSegmentSwapFrame = Time.frameCount;
         if (instance != null && instance.segmentGate.Swap())
             instance.StartSegmentHold(snap: true);
     }
@@ -317,6 +327,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         instance.beachCharacter = character;
         // One budget from the spawn for the room and the black hold together.
         instance.wake.Start();
+        WakeStartedAt = Time.unscaledTime;
         instance.beach.Fade.MaxHoldSeconds = BeachWake.Budget;
         // Inside a loading screen ui.menu's loading room is showing: it stays up while the body lies there.
         if (LoadingScreenHandler.loading)
@@ -497,10 +508,13 @@ internal sealed class RunFlowRuntime : MonoBehaviour
             return;
         rumbleArmed = false;
         if (cfg.ShakeHaptics.Value > 0f)
+        {
+            WorldRumbles++;
             Haptics.Play(
                 VRInput.OffHandLeft,
                 HapticVocabulary.Rumble(ComfortPulses.Felt * amplitude, HapticVocabulary.MaxBurst)
             );
+        }
     }
 
     private static IEnumerator DelayedRumble(float delay, float shakeAmount, float seconds)

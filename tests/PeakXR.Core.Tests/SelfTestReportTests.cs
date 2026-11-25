@@ -429,4 +429,54 @@ public class SelfTestReportTests
 
         Assert.Equal(2, r.Skipped);
     }
+
+    [Fact]
+    public void CurrentProblemsCountsEachModExceptionAndKeepsTheLast()
+    {
+        var r = new SelfTestReport();
+        r.Begin("set.Comfort", 0f);
+        Assert.Equal(0, r.CurrentProblems);
+        Assert.Null(r.CurrentLastProblem);
+
+        r.Exception(
+            "NullReferenceException: first\n  at PeakXR.Comfort.A ()",
+            "  at PeakXR.Comfort.A ()"
+        );
+        r.Exception(
+            "InvalidOperationException: second\n  at PeakXR.Comfort.B ()",
+            "  at PeakXR.Comfort.B ()"
+        );
+        Assert.Equal(2, r.CurrentProblems);
+        Assert.Equal("InvalidOperationException: second", r.CurrentLastProblem);
+    }
+
+    [Fact]
+    public void CurrentProblemsIgnoresVanillaExceptionsAndCountsModErrors()
+    {
+        var r = new SelfTestReport();
+        r.Begin("set.UI", 0f);
+        r.Exception("NullReferenceException: game", "  at ItemOptimizer.Update ()");
+        Assert.Equal(0, r.CurrentProblems);
+
+        r.ModError("[ui] one");
+        r.ModError("[ui] two\nmore");
+        Assert.Equal(2, r.CurrentProblems);
+        Assert.Equal("[ui] two", r.CurrentLastProblem);
+    }
+
+    [Fact]
+    public void CurrentProblemsReadZeroBetweenSteps()
+    {
+        var r = new SelfTestReport();
+        r.Begin("a", 0f);
+        r.ModError("boom");
+        r.End(true, 1f, null);
+        r.ModError("stray");
+        Assert.Equal(0, r.CurrentProblems);
+        Assert.Null(r.CurrentLastProblem);
+
+        r.Begin("b", 1f);
+        Assert.Equal(0, r.CurrentProblems);
+        Assert.Null(r.CurrentLastProblem);
+    }
 }
