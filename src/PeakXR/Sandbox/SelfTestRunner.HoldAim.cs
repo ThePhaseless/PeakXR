@@ -1,8 +1,10 @@
 using System.Collections;
+using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Interact;
 using PeakXR.VR;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace PeakXR.Sandbox;
 
@@ -20,7 +22,7 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.350-antizooka-barrel", "AntiZooka", 30f, BarrelHoldStep);
         if (twoHands != null)
             twoHands.Value = required;
-        yield return ItemStep("vr.351-blowgun-barrel", "HealingDart", 32f, BarrelHoldStep);
+        yield return ItemStep("vr.351-blowgun-barrel", "HealingDart", 40f, BarrelHoldStep);
         yield return ItemStep("vr.352-held-at-controller", "Flare", 20f, HeldAtControllerStep);
     }
 
@@ -80,7 +82,7 @@ internal sealed partial class SelfTestRunner
         {
             yield return BarrelCreepCheck(rig, item, left, head, forward);
             if (stepOk)
-                Note($"{item.name} held along the aim");
+                yield return HoldAimDartCheck(c, rig, item, left);
             yield break;
         }
         string spawnName = spawner.prefabToSpawn.name + "(Clone)";
@@ -116,6 +118,150 @@ internal sealed partial class SelfTestRunner
             Fail("the AntiZooka's shot left its barrel's line: " + note);
         else
             Note(note);
+    }
+
+    /// <summary>How far vr.351's dart clause turns the scripted head off the hand's aim, degrees.</summary>
+    const float HoldAimDartHeadTurn = 30f;
+
+    /// <summary>
+    /// vr.351's dart clause (#214): the blowgun aimed at terrain in range, the head then turned
+    /// <see cref="HoldAimDartHeadTurn"/> off that aim, and the trigger squeezed. FireDart (Action_RaycastDart.cs:37) casts
+    /// from its muzzle along the camera forward (:43,47); interact.aim's DartFire (Interact/Aim/AimPatches.cs:327) swaps
+    /// that forward to the held aim (<see cref="HeldRay"/>). RPC_DartImpact (:80) spawns the dart's VFX at the endpoint
+    /// (:94): it must land within 0.5 m of the hand ray's terrain hit and more than 1 m from the head ray's.
+    /// </summary>
+    IEnumerator HoldAimDartCheck(Character c, VRRig rig, Item item, bool left)
+    {
+        var dart = item != null ? item.GetComponent<Action_RaycastDart>() : null;
+        var cam = MainCamera.instance;
+        if (dart == null || dart.spawnTransform == null || dart.dartVFX == null || cam == null)
+        {
+            Fail(
+                "no Action_RaycastDart with a muzzle and a dart on the held item, or no MainCamera"
+            );
+            yield break;
+        }
+        var muzzle = dart.spawnTransform;
+        yield return AimHeld(
+            c,
+            left,
+            ShooterPitches,
+            AllYaws,
+            () =>
+                HeldRay(rig, left, out _, out var along)
+                && Physics.Raycast(
+                    muzzle.position,
+                    along,
+                    dart.maxDistance,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+        );
+        if (!aimFound)
+        {
+            Fail(F($"no aim with terrain within the dart's {dart.maxDistance:0} m"));
+            yield break;
+        }
+        if (!stepOk)
+            yield break;
+        try
+        {
+            ScriptHead(
+                VRInput.HeadPosition,
+                Quaternion.AngleAxis(HoldAimDartHeadTurn, Vector3.up) * VRInput.HeadRotation
+            );
+            yield return Wait(0.5f);
+            var from = muzzle.position;
+            HeldRay(rig, left, out _, out var hand);
+            var look = cam.transform.forward;
+            if (
+                !Physics.Raycast(
+                    from,
+                    hand,
+                    out var handHit,
+                    dart.maxDistance,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            )
+            {
+                Fail("the hand's aim lost its terrain once the head turned");
+                yield break;
+            }
+            // The game's own fallback when the head ray meets nothing (Action_RaycastDart.cs:44-48).
+            var headPoint = Physics.Raycast(
+                from,
+                look,
+                out var headHit,
+                dart.maxDistance,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+                ? headHit.point
+                : from + look * dart.maxDistance;
+            // Under 1.5 m apart, a dart on the hand's aim can land within 1 m of the head's point too.
+            float apart = Vector3.Distance(handHit.point, headPoint);
+            if (apart < 1.5f)
+            {
+                SetupSkip(F($"the hand's and the head's aim points are only {apart:0.00} m apart"));
+                yield break;
+            }
+            // The shot can use the dart up and destroy the item.
+            string itemName = item.name;
+            string vfx = dart.dartVFX.name + "(Clone)";
+            var before = HoldAimDartRoots(vfx);
+            Script(left).TriggerTouch = true;
+            Script(left).Trigger = 1f;
+            GameObject shot = null;
+            for (
+                float end = Now + GameTiming.Budget(GameTiming.UseSeconds(item), 1f);
+                Now < end && shot == null;
+
+            )
+            {
+                yield return null;
+                shot = HoldAimDartFresh(vfx, before);
+            }
+            Script(left).Trigger = 0f;
+            Script(left).TriggerTouch = false;
+            bool fired = shot != null;
+            float offHand = fired ? Vector3.Distance(shot.transform.position, handHit.point) : -1f;
+            float offHead = fired ? Vector3.Distance(shot.transform.position, headPoint) : -1f;
+            if (fired)
+                DespawnOne(shot);
+            string note = F(
+                $"{itemName} held along the aim; dart with the head {Vector3.Angle(look, hand):0} deg off the hand's aim: {(fired ? $"{vfx} {offHand:0.00} m from the hand ray's hit, {offHead:0.00} m from the head ray's" : "nothing landed")}"
+            );
+            if (!fired)
+                Fail("the blowgun did not fire: " + note);
+            else if (offHand > 0.5f || offHead <= 1f)
+                Fail("the dart did not land along the hand's aim: " + note);
+            else
+                Note(note);
+        }
+        finally
+        {
+            ReleaseHead();
+        }
+    }
+
+    /// <summary>The instance ids of the active scene's root objects named <paramref name="name"/> (a dart's VFX).</summary>
+    static HashSet<int> HoldAimDartRoots(string name)
+    {
+        var ids = new HashSet<int>();
+        foreach (var root in SceneManager.GetActiveScene().GetRootGameObjects())
+            if (root.name == name)
+                ids.Add(root.GetInstanceID());
+        return ids;
+    }
+
+    /// <summary>A root object named <paramref name="name"/> not in <paramref name="before"/>; null when none.</summary>
+    static GameObject HoldAimDartFresh(string name, HashSet<int> before)
+    {
+        foreach (var root in SceneManager.GetActiveScene().GetRootGameObjects())
+            if (root.name == name && !before.Contains(root.GetInstanceID()))
+                return root;
+        return null;
     }
 
     /// <summary>Most the physics barrel may turn off the aim over <see cref="CreepSeconds"/> held past reach, degrees.</summary>
