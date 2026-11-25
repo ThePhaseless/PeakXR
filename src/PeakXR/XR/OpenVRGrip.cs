@@ -10,7 +10,8 @@ namespace PeakXR.XR;
 /// DevicePosition/DeviceRotation: its controller update converts the device pose with no component offset
 /// (libXRSDKOpenVR 1.2.4, <c>OpenVRInputProvider::Internal_UpdateDeviceState</c> passes <c>std::nullopt</c> to
 /// <c>OpenVRToUnityTracking</c>), and a raw pose's axes differ per controller model. SteamVR render models carry the
-/// grip OpenXR defines as the component <c>openxr_grip</c>, so this reads that component's pose in the raw frame
+/// grip as a component, so this reads the pose of <c>openxr_grip</c>, else <c>grip</c>, else <c>handgrip</c> (SteamVR's
+/// own fallback order; the Index models carry only <c>grip</c>/<c>handgrip</c>) in the raw frame
 /// (IVRRenderModels::GetComponentState, <c>mTrackingToComponentLocal</c>) and xr.input applies it, so every runtime
 /// hands PeakXR the same grip (<see cref="Core.GripFrame"/>). Looked up once per controller and model, retried at most
 /// once a second; nothing per frame allocates.
@@ -31,7 +32,7 @@ internal static class OpenVRGrip
     private static Hand right = new() { Device = uint.MaxValue };
 
     /// <summary>The grip pose in the controller's raw frame (Unity axes); false when it is not known (OpenXR, no
-    /// render model, a model without the component), and the raw pose is used as it is.</summary>
+    /// render model, a model without any of those components), and the raw pose is used as it is.</summary>
     public static bool TryGet(bool isLeft, out Vector3 position, out Quaternion rotation)
     {
         ref var h = ref isLeft ? ref left : ref right;
@@ -50,6 +51,9 @@ internal static class OpenVRGrip
 #if PEAKXR_OPENVR
     private static readonly System.Text.StringBuilder Name = new(256);
 
+    // SteamVR's own order (vrclient: "no 'openxr_grip', 'grip', or 'handgrip' pose"); the Index models have no openxr_grip (#227).
+    private static readonly string[] Components = { "openxr_grip", "grip", "handgrip" };
+
     private static void Refresh(ref Hand h, bool isLeft)
     {
         var system = OpenVR.System;
@@ -57,6 +61,8 @@ internal static class OpenVRGrip
         if (system == null || models == null)
         {
             h.Valid = false;
+            // So the next refresh looks the model up again instead of keeping Valid false for the session.
+            h.Model = null;
             return;
         }
         uint device = system.GetTrackedDeviceIndexForControllerRole(
@@ -80,6 +86,8 @@ internal static class OpenVRGrip
         if (error != ETrackedPropertyError.TrackedProp_Success || Name.Length == 0)
         {
             h.Valid = false;
+            // So the next refresh looks the model up again instead of keeping Valid false for the session.
+            h.Model = null;
             return;
         }
         // Same controller and model: the component does not move (once a second, this compares without allocating).
@@ -87,22 +95,27 @@ internal static class OpenVRGrip
             return;
         h.Device = device;
         h.Model = Name.ToString();
-        var controller = default(VRControllerState_t);
-        var mode = default(RenderModel_ControllerMode_State_t);
+        h.Valid = false;
+        string used = null;
         var component = default(RenderModel_ComponentState_t);
-        h.Valid = models.GetComponentState(
-            h.Model,
-            "openxr_grip",
-            ref controller,
-            ref mode,
-            ref component
-        );
+        foreach (var name in Components)
+        {
+            var controller = default(VRControllerState_t);
+            var mode = default(RenderModel_ControllerMode_State_t);
+            component = default;
+            if (models.GetComponentState(h.Model, name, ref controller, ref mode, ref component))
+            {
+                h.Valid = true;
+                used = name;
+                break;
+            }
+        }
         if (h.Valid)
             ToUnity(component.mTrackingToComponentLocal, out h.Position, out h.Rotation);
         Plugin.Log.LogInfo(
             h.Valid
-                ? $"[xr.input] OpenVR {(isLeft ? "left" : "right")} '{h.Model}': grip from openxr_grip at {h.Position:F3}, {h.Rotation.eulerAngles:F0}"
-                : $"[xr.input] OpenVR {(isLeft ? "left" : "right")} '{h.Model}': no openxr_grip component, raw pose kept (hands may sit at an angle)"
+                ? $"[xr.input] OpenVR {(isLeft ? "left" : "right")} '{h.Model}': grip from {used} at {h.Position:F3}, {h.Rotation.eulerAngles:F0}"
+                : $"[xr.input] OpenVR {(isLeft ? "left" : "right")} '{h.Model}': no openxr_grip, grip or handgrip component, raw pose kept (hands may sit at an angle)"
         );
     }
 
