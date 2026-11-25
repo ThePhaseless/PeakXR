@@ -50,6 +50,7 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return HandStep("vr.84-book-of-bones", 30f, BookStep(usedUp: false));
         yield return HandStep("vr.84b-book-used-up", 30f, BookStep(usedUp: true));
+        yield return HandStep("vr.584-book-carried-past", 45f, HandCheckBookPastStep());
         // 55 s: FlameToFuse's stand check can step down up to four times, about 3.1 s per warp (#193).
         yield return ItemStep("vr.87-fuse-lit", "Torch", 55f, FuseLitStep);
         yield return WarpBack();
@@ -2625,6 +2626,7 @@ internal sealed partial class SelfTestRunner
         "vr.89-to-peak",
         "vr.89-altar-full",
         "vr.89b-amulet-socket",
+        "vr.585-amulet-raised",
         "vr.90-soul-pillar",
         "vr.91-portal",
         "vr.93-summit-flare",
@@ -2671,6 +2673,7 @@ internal sealed partial class SelfTestRunner
         // net drift at the 3 cm limit after the warp; vr.91's settle there needed a second warp).
         yield return PeakHandStep("vr.89-altar-full", 40f, AltarFullStep());
         yield return PeakHandStep("vr.89b-amulet-socket", 120f, AmuletSocketStep());
+        yield return PeakHandStep("vr.585-amulet-raised", 120f, HandCheckAmuletRaisedStep());
         // Without the scene object there is nothing to settle or jump for: skip before the setup.
         if (Object.FindFirstObjectByType<ScoutmasterSoulPillar>() == null)
             Skip("vr.90-soul-pillar", NoPillar());

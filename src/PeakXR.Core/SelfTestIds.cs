@@ -423,5 +423,13 @@ public static class SelfTestIds
         "vr.176-slider-decimals",
         "vr.177-climb-toggle-grip",
         "vr.509-free-item-prop",
+        "vr.580-snowball-roll",
+        "vr.581-snowball-too-heavy",
+        "vr.582-emote-arms",
+        "vr.583-backflip-fade",
+        "vr.584-book-carried-past",
+        "vr.585-amulet-raised",
+        "vr.586-cannibal-hold",
+        "vr.587-guidebook-at-hand",
     };
 }

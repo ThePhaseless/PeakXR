@@ -3738,6 +3738,7 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("reach-deny", 40f, true, ReachDeny());
         yield return MpStep("reach-look", 60f, true, MpReachLook());
         yield return MpStep("reach", 50f, true, MpReach());
+        yield return MpStep("vr.586-cannibal-hold", 60f, true, CannibalHoldStep());
         // The reach-out (#70) from 3 m: the no-catch steps first, so one web lasts.
         yield return MpStep("vr.421-reach-out-cone", 50f, true, MpReachOutCone());
         yield return MpStep("vr.422-reach-out-idle", 50f, true, MpReachOutIdle());
