@@ -2,7 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using PeakXR.Core;
 using PeakXR.VR;
+using PeakXR.XR;
 using PeakXR.XRInput;
 using UnityEngine;
 
@@ -15,6 +17,10 @@ namespace PeakXR.Sandbox;
 /// the device names (the interaction profile) logged. Chosen by name it also waits for a driver outside (SteamVrMcp,
 /// or a person): it logs <c>drive k/N &lt;what&gt;</c> for each input in turn, waits for the sampler to read it
 /// steady, and judges its value, that everything else stays at rest, and the controller pose moves as told.
+/// On OpenVR every run also fails a hand whose render model has no grip component, so it keeps the raw controller
+/// pose (#227), and notes each grip offset. The start pose read gives both hands in the head frame, to compare the
+/// grip across runtimes, and the menu drive goes to the hand the right controller's <see cref="ControllerLayout"/>
+/// reads the menu from (the right pad on an Index, the left menu button on Touch).
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -115,6 +121,18 @@ internal sealed partial class SelfTestRunner
                             missing.Add(usage);
                 if (missing.Count > 0)
                     fails.Add($"{Side(left)} lacks {string.Join(", ", missing)}");
+                if (VRSession.Running == VRRuntime.OpenVR)
+                {
+                    // Unity axes: grip reads about (0, -0.015, -0.130), handgrip (-0.004, 0.004, -0.076).
+                    if (OpenVRGrip.TryGet(left, out var gp, out var gr))
+                        notes.Add(
+                            $"{Side(left)} OpenVR grip offset {gp.ToString("F3", CultureInfo.InvariantCulture)} {gr.eulerAngles.ToString("F1", CultureInfo.InvariantCulture)}"
+                        );
+                    else
+                        fails.Add(
+                            $"{Side(left)} keeps the raw controller pose: no grip found (no device in its role, no render model name, or no openxr_grip, grip or handgrip component on the model) (#227)"
+                        );
+                }
             }
             int steady = 0;
             yield return WaitFor(
@@ -155,6 +173,17 @@ internal sealed partial class SelfTestRunner
         for (int i = 0; i < n; i++)
         {
             var (left, what, value, say) = SamplingDrives[i];
+            // The game's menu is the right pad when it sits beside face buttons (Index), else the left menu button
+            // (Touch); ControllerLayout, as ControllerReader reads it.
+            if (what == Drive.Menu)
+            {
+                var r = ControllerLayout.From(XRInputSampler.ControllerUsages(false));
+                if (!(r.PadMenuClick || r.PadMenuForce))
+                {
+                    left = true;
+                    say = "left press_button system (the Touch menu button through ALVR's mapping)";
+                }
+            }
             var label = $"{i + 1}/{n} {say}";
             HandState lastL = VRInput.Left,
                 lastR = VRInput.Right;
@@ -212,7 +241,7 @@ internal sealed partial class SelfTestRunner
                     break;
                 case Drive.Start:
                     startL = VRInput.Left.Position;
-                    read = $"L {startL} R {VRInput.Right.Position}";
+                    read = $"L {InHead(VRInput.Left)} R {InHead(VRInput.Right)} (head frame)";
                     break;
                 case Drive.Move:
                 {
@@ -279,6 +308,14 @@ internal sealed partial class SelfTestRunner
     }
 
     static string Side(bool left) => left ? "left" : "right";
+
+    /// <summary>A hand's pose in the head frame, which is the same point on both runtimes, so OpenXR and OpenVR
+    /// grips compare without their tracking origins (#227).</summary>
+    static string InHead(in HandState h)
+    {
+        var inv = Quaternion.Inverse(XRInputSampler.SampledHeadRotation);
+        return $"at {(inv * (h.Position - XRInputSampler.SampledHeadPosition)).ToString("F3", CultureInfo.InvariantCulture)} turned {(inv * h.Rotation).eulerAngles.ToString("F1", CultureInfo.InvariantCulture)}";
+    }
 
     /// <summary>Tracked, connected and nothing pressed but <paramref name="driven"/>; touches and poses are free.</summary>
     static bool HandAtRest(in HandState h, Drive? driven = null) =>
