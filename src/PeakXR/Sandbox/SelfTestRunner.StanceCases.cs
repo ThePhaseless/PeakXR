@@ -588,31 +588,39 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(() => done, 3f);
             rig.Recentered -= onRecenter;
             yield return WaitFor(() => FadeView.Alpha < 0.05f, 2f);
-            float debt = LevelOf(RigDriver.StanceDebt);
-            float h0 = RigDriver.BodyHeading(c, 0f);
-            var w = StanceSampler.Open();
-            yield return Wait(3f);
-            StanceSampler.Close(w);
-            notes.Add(
-                F(
-                    $"{at}: the body turned {Mathf.DeltaAngle(h0, RigDriver.BodyHeading(c, 0f)):0} deg after the blink"
-                )
-            );
-            StanceJudges.Judge(
-                "vr.308",
-                done && debt <= 0.02f && w.Pushes == 0,
-                F(
-                    $"{at}: debt {debt:0.000} m after the blink, {w.Pushes} pushes in 3 s{(done ? "" : ", no recenter")}"
-                ),
-                "0.02 m, 0 pushes",
-                fails,
-                notes,
-                w
-            );
-            yield return StanceRest(7f);
-            StanceJudges.I3(c, at, false, fails, notes);
-            yield return Witness(F($"C24-recentered-{yaw:0}"));
-            yield return LookDownShot(F($"C24-look-down-{yaw:0}"));
+            // #170 item 11: a blink still drawn would be measured as the stance, so this case is not measured.
+            if (FadeView.Alpha >= 0.05f)
+                fails.Add(
+                    F($"{at}: the recenter blink never cleared (drawn {FadeView.Alpha:0.00})")
+                );
+            else
+            {
+                float debt = LevelOf(RigDriver.StanceDebt);
+                float h0 = RigDriver.BodyHeading(c, 0f);
+                var w = StanceSampler.Open();
+                yield return Wait(3f);
+                StanceSampler.Close(w);
+                notes.Add(
+                    F(
+                        $"{at}: the body turned {Mathf.DeltaAngle(h0, RigDriver.BodyHeading(c, 0f)):0} deg after the blink"
+                    )
+                );
+                StanceJudges.Judge(
+                    "vr.308",
+                    done && debt <= 0.02f && w.Pushes == 0,
+                    F(
+                        $"{at}: debt {debt:0.000} m after the blink, {w.Pushes} pushes in 3 s{(done ? "" : ", no recenter")}"
+                    ),
+                    "0.02 m, 0 pushes",
+                    fails,
+                    notes,
+                    w
+                );
+                yield return StanceRest(7f);
+                StanceJudges.I3(c, at, false, fails, notes);
+                yield return Witness(F($"C24-recentered-{yaw:0}"));
+                yield return LookDownShot(F($"C24-look-down-{yaw:0}"));
+            }
             yield return TurnHead(home, level, hands, yaw, 0f, 0f);
             yield return RecenterHead(rig);
         }

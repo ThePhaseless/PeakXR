@@ -5,6 +5,7 @@ using System.IO;
 using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.UI.Common;
+using PeakXR.UI.Menu;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XR;
@@ -175,6 +176,15 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return WaitFor(() => ViewClear, 5f);
+        if (!ViewClear)
+        {
+            Fail(
+                F(
+                    $"the view never cleared to read the eyes (drawn {FadeView.Alpha:0.00}, loading room {LoadingSpace.RoomUp})"
+                )
+            );
+            yield break;
+        }
         yield return PanelSettled(root);
         if (!stepOk)
             yield break;
@@ -399,24 +409,26 @@ internal sealed partial class SelfTestRunner
     /// <summary>One frame of every eye target, read when the render context ends: endCameraRendering fires after the
     /// first eye pass, with the second eye's target still holding an older frame. A frame under a fade is skipped: its
     /// blink would read as a change in whatever two reads compare (a red on #5 was one), and
-    /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>.</summary>
+    /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>. With
+    /// <paramref name="faded"/> a frame under a fade is read too: the fade's own dark proof (#216).</summary>
     static IEnumerator ReadEyes(
         Camera cam,
         UnityEngine.XR.XRDisplaySubsystem display,
         EyeImages into,
-        float seconds = EyeReadSeconds
+        float seconds = EyeReadSeconds,
+        bool faded = false
     )
     {
         bool started = false;
-        float faded = 0f;
+        float fadedAt = 0f;
         Action<ScriptableRenderContext, List<Camera>> hook = null;
         hook = (_, cameras) =>
         {
             if (!cameras.Contains(cam))
                 return;
-            if (FadeView.Alpha > FadedAbove)
+            if (!faded && FadeView.Alpha > FadedAbove)
             {
-                faded = FadeView.Alpha;
+                fadedAt = FadeView.Alpha;
                 return;
             }
             RenderPipelineManager.endContextRendering -= hook;
@@ -471,8 +483,8 @@ internal sealed partial class SelfTestRunner
         if (!started || into.Pending > 0)
             into.Problem ??=
                 started ? "eye readback never came back"
-                : faded > 0f
-                    ? F($"every frame for {seconds:0.0} s was inside a fade (drawn {faded:0.00})")
+                : fadedAt > 0f
+                    ? F($"every frame for {seconds:0.0} s was inside a fade (drawn {fadedAt:0.00})")
                 : "the head camera did not render";
     }
 
