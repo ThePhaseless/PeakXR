@@ -133,7 +133,7 @@ public class PoseCodecTests
     {
         var p = new PosePacket
         {
-            Flags = PoseFlags.Head | PoseFlags.Seated,
+            Flags = PoseFlags.Head | PoseFlags.Reserved4,
             Sequence = 9,
             HeadPosition = new Vector3(0, 1.6f, 0),
             HeadRotation = Quaternion.Identity,
@@ -142,10 +142,37 @@ public class PoseCodecTests
         int len = PoseCodec.Encode(p, buf);
         Assert.Equal(4 + 10, len);
         Assert.True(PoseCodec.Decode(buf, len, out var d));
-        Assert.True(d.Seated);
+        Assert.Equal(PoseFlags.Head | PoseFlags.Reserved4, d.Flags);
         Assert.False(d.HasLeftHand);
         Assert.Equal(Quaternion.Identity, d.LeftHandRotation);
         TestUtil.Near(new Vector3(0, 1.6f, 0), d.HeadPosition, 0.001f);
+    }
+
+    [Fact]
+    public void ReservedBit4_AddsNoPayloadOnAFullPacket()
+    {
+        var f =
+            PoseFlags.Head
+            | PoseFlags.LeftHand
+            | PoseFlags.RightHand
+            | PoseFlags.Fingers
+            | PoseFlags.VrActive;
+        Assert.Equal(PoseCodec.SizeFor(f), PoseCodec.SizeFor(f | PoseFlags.Reserved4));
+
+        var p = Full(new Random(6));
+        var plain = new byte[PoseCodec.MaxSize];
+        int plainLen = PoseCodec.Encode(p, plain);
+
+        p.Flags |= PoseFlags.Reserved4;
+        var buf = new byte[PoseCodec.MaxSize];
+        int len = PoseCodec.Encode(p, buf);
+
+        Assert.Equal(plainLen, len);
+        Assert.True(PoseCodec.Decode(buf, len, out var d));
+        Assert.Equal(f | PoseFlags.Reserved4, d.Flags);
+        TestUtil.Near(p.HeadPosition, d.HeadPosition, 0.001f);
+        TestUtil.Near(p.LeftHandPosition, d.LeftHandPosition, 0.001f);
+        TestUtil.Near(p.RightHandPosition, d.RightHandPosition, 0.001f);
     }
 
     [Fact]

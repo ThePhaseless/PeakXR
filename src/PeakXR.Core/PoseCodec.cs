@@ -11,7 +11,13 @@ public enum PoseFlags : byte
     LeftHand = 1 << 1,
     RightHand = 1 << 2,
     Fingers = 1 << 3,
-    Seated = 1 << 4,
+
+    /// <summary>Reserved: no build sets or reads it (it was Seated, which no build ever sent, #169 F12); a version 1
+    /// decoder ignores it as it does bits 6 and 7, so a future pure flag may take it.</summary>
+#pragma warning disable CA1700 // the bit is on the wire, so it keeps its slot under a name that says it is free
+    Reserved4 = 1 << 4,
+#pragma warning restore CA1700
+
     VrActive = 1 << 5,
 
     /// <summary>The held item sits in the left hand (mirrored hold). Pure flag: adds no payload bytes.</summary>
@@ -48,7 +54,6 @@ public struct PosePacket
     public bool HasLeftHand => (Flags & PoseFlags.LeftHand) != 0;
     public bool HasRightHand => (Flags & PoseFlags.RightHand) != 0;
     public bool HasFingers => (Flags & PoseFlags.Fingers) != 0;
-    public bool Seated => (Flags & PoseFlags.Seated) != 0;
     public bool VrActive => (Flags & PoseFlags.VrActive) != 0;
     public bool ItemInLeftHand => (Flags & PoseFlags.ItemInLeftHand) != 0;
     public bool TwoHandHold => (Flags & PoseFlags.TwoHandHold) != 0;
@@ -66,7 +71,8 @@ public struct PosePacket
 /// only counts the part bits, so a version 1 decoder that predates them reads the same parts from the same
 /// offsets and simply ignores bits 6 and 7. Bumping the version would make those peers drop every packet.
 /// Bump it only when the existing bytes change meaning (it is the handshake's major version).
-/// <para>All eight flag bits are taken. Anything new goes after the parts as trailing data, announced by a
+/// <para>Bits 0-3 and 5-7 are taken; bit 4 is reserved and payload-free (see <see cref="PoseFlags.Reserved4"/>).
+/// Anything that adds bytes goes after the parts as trailing data, announced by a
 /// handshake minor version (<see cref="Handshake"/>): <see cref="Decode"/> reads only <see cref="SizeFor"/> bytes and
 /// ignores the rest, and receivers accept packets up to <see cref="MaxPacketSize"/>. Start such data with an
 /// extension flags byte so later additions can follow it.</para>
