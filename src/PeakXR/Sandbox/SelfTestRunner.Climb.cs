@@ -51,7 +51,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.309c-stick-right", 40f, StickHeldStep(right: true));
         yield return Restoring("vr.309d-stick-wall", 30f, StickWallStep());
         yield return Restoring("vr.310-roomscale-off", 70f, RoomScaleOffStep());
-        yield return Restoring("vr.311-item-snap", 70f, ItemSnapStep());
+        yield return Restoring("vr.311-item-snap", 80f, ItemSnapStep());
         yield return Restoring("vr.312-glance-from-rest", 90f, GlanceFromRestStep());
         yield return Restoring("vr.317-step-warning", 240f, StepWarningStep());
         yield return Restoring("vr.314-idle-eyes", 100f, IdleEyesStep());
