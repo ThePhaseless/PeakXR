@@ -102,6 +102,10 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     /// needs is missing, so nothing reads as a default).</summary>
     public string[] Usages { get; private set; } = Array.Empty<string>();
 
+    /// <summary>The raw trackpad force this frame, 0 with none (vr.505 sees a pad squeeze arrive whatever Menu reads,
+    /// #86).</summary>
+    public float PadForce { get; private set; }
+
     public ControllerReader(bool left)
     {
         this.left = left;
@@ -184,6 +188,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
     {
         ref var s = ref VRInput.Hand(left);
         s = default;
+        PadForce = 0f;
         if (!device.isValid)
         {
             s.Disconnected = true;
@@ -258,6 +263,7 @@ internal sealed class ControllerReader : XRInputSampler.DeviceReader
             && bound != openVRBound
         )
             BindOpenVR(bound);
+        PadForce = raw.PadForce;
         var b = ControllerMap.Map(
             layout,
             raw,
