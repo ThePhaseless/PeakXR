@@ -93,7 +93,7 @@ internal sealed partial class SelfTestRunner
         var restWorld = origin.TransformPoint(rest);
         foreach (var col in item.GetComponentsInChildren<Collider>())
         {
-            if (col.isTrigger)
+            if (col.isTrigger || !col.enabled)
                 continue;
             var b = col.bounds;
             reach = Mathf.Max(
@@ -104,7 +104,10 @@ internal sealed partial class SelfTestRunner
                     + Mathf.Abs(ahead.z) * b.extents.z
             );
         }
-        var centreTracking = rest + forward * (reach + 0.03f + 0.5f * PropEdge);
+        // Measured in world metres, so placed there: the rig's scale is not 1.
+        var centreTracking = origin.InverseTransformPoint(
+            restWorld + ahead * (reach + 0.03f + 0.5f * PropEdge)
+        );
         bool PlaceBox()
         {
             box.transform.SetPositionAndRotation(
@@ -123,7 +126,7 @@ internal sealed partial class SelfTestRunner
         if (!PlaceBox())
         {
             // Once 0.1 m farther: still past ItemFollow.SnapGap from rest.
-            centreTracking += forward * 0.1f;
+            centreTracking += forward * (0.1f / origin.lossyScale.x);
             if (!PlaceBox())
             {
                 Fail("the test box overlaps the holder (a harness problem, not a #206 result)");

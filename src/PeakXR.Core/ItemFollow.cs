@@ -132,9 +132,9 @@ public sealed class WeldGate
 
     /// <summary>Whether to ask if the world holds the item back: for a free item, and for a welded one whose hand
     /// lags its controller (<paramref name="lag"/>, past the arm's shortfall) once the equip has settled, as the gate
-    /// itself waits. Before that the arm is on its way and the item can be metres from its place (#121).</summary>
+    /// itself waits. Before that the arm is on its way and the item can be metres from its place (#121).
     /// <paramref name="shifted"/>: the welded item rides out past an arm too short for its controller, so it moves
-    /// with no hand lag at all and went 0.15 m into a prop unasked (#206).
+    /// with no hand lag at all and went 0.15 m into a prop unasked (#206).</summary>
     public bool ProbesHeldBack(float lag, bool equipSettled, bool shifted = false) =>
         Released || (equipSettled && (shifted || lag > Rejoin));
 

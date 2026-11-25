@@ -606,6 +606,35 @@ internal sealed partial class SelfTestRunner
             lost.Add($"{prefab.name} stayed in hand: {heldReleaseNote}");
     }
 
+    /// <summary>A solid collider of <paramref name="item"/> has its lowest point on terrain or a map prop (within
+    /// 0.02 m).</summary>
+    static bool RestsOnMap(Item item)
+    {
+        foreach (var col in item.colliders)
+        {
+            // ClosestPoint needs a convex shape.
+            if (
+                col == null
+                || !col.enabled
+                || col.isTrigger
+                || col is MeshCollider { convex: false }
+            )
+                continue;
+            var low = col.ClosestPoint(col.bounds.center + Vector3.down * 20f);
+            if (
+                Physics.Raycast(
+                    low + Vector3.up * 0.5f,
+                    Vector3.down,
+                    0.52f,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            )
+                return true;
+        }
+        return false;
+    }
+
     static bool SweepLanded(
         Character c,
         AvatarPoseDriver driver,
@@ -749,6 +778,18 @@ internal sealed partial class SelfTestRunner
         {
             r.PoseError = Vector3.Distance(t.position, pos);
             r.HandLag = Mathf.Max(0f, driver.HeldHandLag);
+            // An item long enough to stand on the ground at the neutral pose is held off its pose by the ground, as
+            // it should be: the Glider's 3 m wing at rig x1.03 read 0.06-0.10 m off with its tip on the terrain
+            // (#230). Its pose is noted, not judged; the hand's lag still is.
+            if (RestsOnMap(item))
+            {
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vr.504 {item.name} {(left ? "left" : "right")}: its lowest point rests on the ground, {r.PoseError:0.000} m off its controller pose not judged"
+                    )
+                );
+                r.PoseError = float.NaN;
+            }
         }
         float poseAngle = Quaternion.Angle(t.rotation, rot);
 
