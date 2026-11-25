@@ -295,7 +295,8 @@ public sealed class StanceHoldBody
 /// nudges the stick. Inside the band (<see cref="Start"/>) nothing moves the body. Past it, once the debt has held
 /// still for <see cref="Delay"/> (a glance returns before the body moves) or at once past <see cref="AtOnce"/>, it
 /// pushes toward where the body would come to rest (the debt less its coast: <see cref="CoastSeconds"/> of drag and the
-/// game's eased input running down at <see cref="InputSlew"/>), never under <see cref="MinInput"/>. A push holds for at
+/// game's eased input running down at <see cref="InputSlew"/>), never under <see cref="MinInput"/> (under 40 fps a
+/// follow-up push asks only as much as its debt needs, <see cref="FollowUpMinInput"/> at least). A push holds for at
 /// least <see cref="MinPush"/> so the game's gait steps the feet, and ends once the body would come to rest under the
 /// view (or <see cref="HoldBand"/> past it, sooner). Then the walk settles until the body has been still for
 /// <see cref="StillSeconds"/> (at most <see cref="SettleMax"/>) and judges the debt: within <see cref="HoldBand"/> the
@@ -348,13 +349,25 @@ public sealed class StanceWalk
 
     /// <summary>Least request while pushing. The removed vr.313 probe (#169) lifted a foot 0.02 m from 0.3 of
     /// the stick; a floor of 0.5 applies, since a copy strides at full speed for any input and the nearer the
-    /// push to a full stride, the less its feet outrun its hip.</summary>
+    /// push to a full stride, the less its feet outrun its hip. Under 40 fps a follow-up push may ask less
+    /// (<see cref="FollowUpMinInput"/>).</summary>
     public float MinInput = 0.5f;
 
     /// <summary>Least seconds a push holds its request, so the gait steps the feet (CharacterAnimations.cs:185-196
     /// damps the move input over 0.125 s; a shorter push slid the body over planted feet). In the removed vr.313 probe
     /// (#169), a push at MinInput lifted a foot within 0.10 s.</summary>
     public float MinPush = 0.1f;
+
+    /// <summary>Least request of a follow-up push (the walk's second or later) under 40 fps: twice
+    /// <see cref="GaitInput"/>, so the gait still steps the feet. There <see cref="MinPush"/> spans four frames or
+    /// fewer and rounds up to 0.11-0.14 s, and a MinInput follow-up ran 0.03-0.06 m past the head (#197), so a
+    /// follow-up asks only what carries its debt over those whole frames at <see cref="PushSpeed"/>, at least this
+    /// and at most <see cref="MinInput"/>. From 40 fps it asks MinInput, as tuned in the headset.</summary>
+    public float FollowUpMinInput = 0.25f;
+
+    /// <summary>The body's level speed (m/s) at full move input (cf6aa3e vr.45: walks reached 2 m/s). A request u held
+    /// T seconds carries the body PushSpeed x u x T in all, its coast included, which sizes a follow-up push (#197).</summary>
+    public float PushSpeed = 2f;
 
     /// <summary>Eased move input past which the game's gait steps the feet: the animator snaps its input to 0 under
     /// 0.125 (CharacterAnimations.cs:190-197).</summary>
@@ -432,6 +445,8 @@ public sealed class StanceWalk
     Vector2 _step;
     float _headway;
     float _mostHeadway;
+    float _pushFloor = float.NaN;
+    float _frameSeconds = float.NaN;
     Vector2 _settleDebt;
     Vector2 _settleTravel;
     Vector2 _feet;
@@ -580,6 +595,10 @@ public sealed class StanceWalk
         _yaw = yaw;
         RestedThisUpdate = false;
         PredictedRest = debt;
+        // Smoothed frame time for the follow-up floor: one jittered frame at a push's start does not flip it (#197).
+        _frameSeconds = float.IsNaN(_frameSeconds)
+            ? dt
+            : _frameSeconds + (dt - _frameSeconds) * 0.2f;
         if (_walkRefused)
         {
             // The debt carries the refused chord, and a walk that went on would walk it, at once past AtOnce. Before the
@@ -816,6 +835,7 @@ public sealed class StanceWalk
         _heading = debt / dist;
         _travel = Vector2.Zero;
         _headway = _mostHeadway = 0f;
+        _pushFloor = float.NaN;
         return Pushing(debt, velocity, eased, dt);
     }
 
@@ -851,9 +871,26 @@ public sealed class StanceWalk
             Block(debt, StanceBlock.Stalled);
             return Vector2.Zero;
         }
+        // Set once, on the push's first update, before the feet trail. Under 40 fps MinPush rounds up to whole frames
+        // (0.11-0.14 s), so a follow-up asks only what carries its debt over them (#197); faster, MinInput as tuned.
+        // The smoothed frame time, so one short or long frame does not pick the floor.
+        if (float.IsNaN(_pushFloor))
+        {
+            _pushFloor = MinInput;
+            float frame = _frameSeconds;
+            if (Pushes > 1 && frame > MinPush / 4f)
+            {
+                float hold = MathF.Ceiling(MinPush / frame - 1e-3f) * frame;
+                _pushFloor = Math.Clamp(
+                    restDist / MathF.Max(PushSpeed * hold, 1e-4f),
+                    FollowUpMinInput,
+                    MinInput
+                );
+            }
+        }
         var dir = along > 0f && restDist > Stop ? rest / restDist : _heading;
         float amount = Ramp > 0f ? (restDist - Stop) / Ramp : 1f;
-        return dir * Math.Clamp(amount, MinInput, 1f);
+        return dir * Math.Clamp(amount, _pushFloor, 1f);
     }
 
     void Enter(StanceWalkPhase phase)
