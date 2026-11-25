@@ -98,7 +98,7 @@ internal sealed partial class SelfTestRunner
                         cast = Mathf.Max(cast, item.isUsingPrimary ? 1e-3f : 0f, item.castProgress);
                 }
                 // Only what could start a cast counts: the item on the body with the hand there too (HeldGestures.UpdateBody).
-                bool PressZone() => HeldGestures.AtBody && HeldGestures.HandAtBody;
+                static bool PressZone() => HeldGestures.AtBody && HeldGestures.HandAtBody;
                 void Sample()
                 {
                     SampleCast();

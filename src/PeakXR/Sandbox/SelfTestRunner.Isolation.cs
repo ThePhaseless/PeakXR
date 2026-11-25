@@ -580,8 +580,8 @@ internal sealed partial class SelfTestRunner
                 $"moved to {off:0.0} m, inside its {range:0.0} m aggro range, {yaw:0} deg off the look{refused}"
             );
         }
-        stepSkip = F(
-            $"no clear {off:0.0} m flight to the player in {ApproachHeadings} headings{refused}"
+        SetupSkip(
+            F($"no clear {off:0.0} m flight to the player in {ApproachHeadings} headings{refused}")
         );
         return stepSkip;
     }

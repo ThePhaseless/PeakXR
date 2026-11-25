@@ -249,7 +249,7 @@ internal sealed partial class SelfTestRunner
         );
         if (thorn == null)
         {
-            stepSkip = "no thorn off the view within the right hand's reach: " + why;
+            SetupSkip("no thorn off the view within the right hand's reach: " + why);
             yield break;
         }
         yield return MoveTo(left, () => thorn.transform.position, 0.6f);
@@ -304,7 +304,7 @@ internal sealed partial class SelfTestRunner
         var thorn = OffViewThorn(c, 0f, OffViewMaxDegrees, left, out _, out var why);
         if (thorn == null)
         {
-            stepSkip = "no thorn within the right hand's reach could be added: " + why;
+            SetupSkip("no thorn within the right hand's reach could be added: " + why);
             yield break;
         }
         var stick = GameMember.Method(

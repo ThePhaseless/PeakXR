@@ -274,8 +274,9 @@ internal sealed partial class SelfTestRunner
         }
         if (!aimed)
         {
-            stepSkip =
-                $"no terrain within the shooter's {shooter.maxLength:0} m and elevation window (VineShooter.cs:71-92) with a clear chain path from ground at the feet, here or on open ground nearby (grounded {c.data.isGrounded})";
+            SetupSkip(
+                $"no terrain within the shooter's {shooter.maxLength:0} m and elevation window (VineShooter.cs:71-92) with a clear chain path from ground at the feet, here or on open ground nearby (grounded {c.data.isGrounded})"
+            );
             yield break;
         }
 

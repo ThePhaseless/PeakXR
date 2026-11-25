@@ -177,11 +177,11 @@ internal sealed partial class SelfTestRunner
             + $"void luma at 6 s {(splashLuma >= 0f ? F($"{splashLuma:0.00}") : "n/a")}, "
             + $"ink released {splashInkReleased}";
         if (!splashFound)
-            stepSkip = "the boot splash was over before the watch started";
+            SetupSkip("the boot splash was over before the watch started");
         else if (!Setting("UI.Loading", "LoadingSpace", true))
             stepSkip = "UI.Loading.LoadingSpace is off; " + note;
         else if (splashVrFrames == 0)
-            stepSkip = "VR came up after the boot splash; " + note;
+            SetupSkip("VR came up after the boot splash; " + note);
         else if (splashError != null)
             Fail($"watch {splashError}; {note}");
         else if (splashShownFrames == 0)

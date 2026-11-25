@@ -341,4 +341,92 @@ public class SelfTestReportTests
             new SelfTestReport().SummaryModLine()
         );
     }
+
+    static void Ended(SelfTestReport r, string id, bool passed, string note)
+    {
+        r.Begin(id, 0f);
+        r.End(passed, 1f, note);
+    }
+
+    [Fact]
+    public void Totals_SplitsSkipsAndCountsPartialPasses()
+    {
+        var r = new SelfTestReport();
+        Ended(r, "a", true, "ok");
+        Ended(
+            r,
+            "b",
+            true,
+            "TooSoon not tested: PointPinger.coolDown 0.50 s, a second ping at once goes out"
+        );
+        Ended(r, "c", false, "timeout");
+        r.Skip("d", "Interaction.ReleaseToDrop off");
+        r.Skip("e", "VR not active");
+        r.Skip("f", SelfTestReport.CouldNotSetUp("no reachable spot behind the host"));
+
+        Assert.Equal(
+            "2 pass, 1 fail, 3 skip (2 not applicable, 1 could not set up), 1 partial pass",
+            r.Totals()
+        );
+    }
+
+    [Fact]
+    public void Totals_AFailedStepIsNeverPartial_AndASkipAfterAPeakXRExceptionIsAFail()
+    {
+        var r = new SelfTestReport();
+        Ended(r, "a", false, "hand over hand not tested");
+        r.Begin("b", 0f);
+        r.Exception("NullReferenceException: boom\n  at PeakXR.Foo.Bar ()");
+        r.Skip("b", SelfTestReport.CouldNotSetUp("no host"));
+
+        Assert.Equal(
+            "0 pass, 2 fail, 0 skip (0 not applicable, 0 could not set up), 0 partial pass",
+            r.Totals()
+        );
+    }
+
+    [Fact]
+    public void Totals_AFocusLossAppendKeepsTheBucket()
+    {
+        var r = new SelfTestReport();
+        r.Skip("a", SelfTestReport.CouldNotSetUp("no host") + "; runtime focus lost (x)");
+        r.Skip("b", "Interaction.X off; runtime focus lost (x)");
+
+        Assert.Equal(
+            "0 pass, 0 fail, 2 skip (1 not applicable, 1 could not set up), 0 partial pass",
+            r.Totals()
+        );
+    }
+
+    [Fact]
+    public void CouldNotSetUp_PrefixesOnce()
+    {
+        var once = SelfTestReport.CouldNotSetUp("no host");
+
+        Assert.Equal("could not set up: no host", once);
+        Assert.Equal(once, SelfTestReport.CouldNotSetUp(once));
+    }
+
+    [Theory]
+    [InlineData("hand over hand not tried (the first pull ended the climb)", true)]
+    [InlineData("refusal not checked (UI.ActionHints off)", true)]
+    [InlineData("case opened; sunk-in grip skipped: the low grip's hold opened the case", true)]
+    [InlineData("NOT TESTED", true)]
+    [InlineData("feeding started with the trigger up", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsPartial_ReadsThePhaseWords(string note, bool partial) =>
+        Assert.Equal(partial, SelfTestReport.IsPartial(note));
+
+    [Fact]
+    public void Skipped_IsStepsLessPassedAndFailed()
+    {
+        var r = new SelfTestReport();
+        Ended(r, "a", true, null);
+        Ended(r, "b", false, null);
+        r.Skip("c", "VR not active");
+        r.Skip("d", SelfTestReport.CouldNotSetUp("no host"));
+
+        Assert.Equal(2, r.Skipped);
+    }
 }

@@ -73,7 +73,7 @@ internal sealed partial class SelfTestRunner
         }
         if (vine == null)
         {
-            stepSkip = "no clear line for a test chain beside the rope";
+            SetupSkip("no clear line for a test chain beside the rope");
             yield return LetGoAll(c);
             yield break;
         }

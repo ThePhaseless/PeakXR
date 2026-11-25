@@ -26,7 +26,15 @@ internal sealed partial class SelfTestRunner
     IEnumerator TutorialSteps()
     {
         if (!Framework.FeatureManager.IsActive<GuideFeature>())
+        {
+            // A flat run lists no VR step (VRStepRuns).
+            if (VRRun)
+            {
+                Skip("vr.30-guide", "ui.guide not active");
+                Skip("vr.31-practice", "ui.guide not active");
+            }
             yield break;
+        }
         yield return VRStep("vr.30-guide", 40f, GuideStep());
         yield return Guard(TutorialCleanup(), Now + 100f, TutorialCleanupFailed);
         yield return VRStep("vr.31-practice", 300f, PracticeStep());
