@@ -287,7 +287,6 @@ public partial class AvatarPoseDriver
             if (!ProbeOverlaps[i].transform.IsChildOf(item.transform))
             {
                 heldBackRoom = 0f;
-                heldBackOut = PushOut(item, ProbeOverlaps[i]);
                 return true;
             }
         }
@@ -321,47 +320,6 @@ public partial class AvatarPoseDriver
     /// <summary>How far the last <see cref="ItemHeldBack"/> found the way clear of the map, metres: 0 with the centre
     /// in it, unbounded for a body or a clear way. The free carry moves the item no farther in a tick.</summary>
     private float heldBackRoom;
-
-    /// <summary>With the centre in the map (<see cref="heldBackRoom"/> 0): the way out of what it is in, or zero when
-    /// the item's colliders do not reach into it (terrain gives none either).</summary>
-    private Vector3 heldBackOut;
-
-    /// <summary>The direction that takes <paramref name="item"/> out of <paramref name="other"/>, zero when none of
-    /// its colliders is in it.</summary>
-    private static Vector3 PushOut(Item item, Collider other)
-    {
-        foreach (var own in item.colliders)
-        {
-            if (
-                own != null
-                && own.enabled
-                && !own.isTrigger
-                && Physics.ComputePenetration(
-                    own,
-                    own.transform.position,
-                    own.transform.rotation,
-                    other,
-                    other.transform.position,
-                    other.transform.rotation,
-                    out var dir,
-                    out _
-                )
-            )
-                return dir;
-        }
-        return Vector3.zero;
-    }
-
-    /// <summary>The free carry's velocity while the map holds the item back: no farther than the sweep found clear,
-    /// and with the centre already in the map only the part that does not go deeper, so it can still slide along
-    /// the surface and come away from it.</summary>
-    private Vector3 HeldBackCarry(Vector3 v, float dt)
-    {
-        if (heldBackRoom > 0f)
-            return Vector3.ClampMagnitude(v, heldBackRoom / dt);
-        float into = -Vector3.Dot(v, heldBackOut);
-        return into > 0f ? v + heldBackOut * into : v;
-    }
 
     /// <summary>Room for the map colliders around a held item's centre, its own among them.</summary>
     private static readonly Collider[] ProbeOverlaps = new Collider[16];
@@ -815,10 +773,13 @@ public partial class AvatarPoseDriver
         {
             // Held back by the map, no farther than the sweep found clear: a refused snap otherwise chased a jumped
             // target at MaxSpeed and pressed the torch through a prop's face in two ticks (#206).
-            var carry = ItemFollow
-                .Velocity(body.position.N(), target.N(), handVelocity.N(), dt)
-                .U();
-            body.linearVelocity = itemBlocked && dt > 0f ? HeldBackCarry(carry, dt) : carry;
+            // With its centre in the map it does not move at all (room 0): a way out read from the colliders is
+            // unreliable on a concave mesh, and the gate welds a held-back item within its rejoin hold anyway, after
+            // which the arm brings it away.
+            body.linearVelocity = Vector3.ClampMagnitude(
+                ItemFollow.Velocity(body.position.N(), target.N(), handVelocity.N(), dt).U(),
+                itemBlocked && dt > 0f ? heldBackRoom / dt : float.PositiveInfinity
+            );
             body.angularVelocity = ItemFollow.Spin(body.rotation.N(), targetRot.N(), dt).U();
         }
         // Diagnostics only while the lean trace runs (rig.camera's trace window), and only when something changed: a
