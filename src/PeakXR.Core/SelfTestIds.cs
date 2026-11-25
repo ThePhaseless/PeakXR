@@ -419,5 +419,6 @@ public static class SelfTestIds
         "vr.94-effigy-nobody-down",
         "walk-to-host",
         "vr.164b-amulet-petrify",
+        "vr.208-poke-pause",
     };
 }
