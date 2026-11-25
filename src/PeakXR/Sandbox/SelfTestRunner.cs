@@ -231,6 +231,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             if (VRRun)
                 EndHands();
             ClosePause();
+            yield return VRStep("vr.176-slider-decimals", 30f, SliderDecimalsCheck());
+            ClosePause();
             yield return AirportScreenSteps();
         }
 
@@ -377,7 +379,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     }
 
     /// <summary>
-    /// Pause menu through <c>GUIManager.UpdatePaused</c> (GUIManager.cs:420, the Esc path), then its settings page
+    /// Pause menu through <c>GUIManager.UpdatePaused</c> (GUIManager.cs:446, the Esc path), then its settings page
     /// (PauseMenuSettingsMenuPage.cs:10 <c>sharedSettingsMenu</c>) and the ui.settings VR tab via <c>TABS.Select</c>.
     /// </summary>
     IEnumerator SettingsVR()
@@ -937,7 +939,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         || Comfort.ComfortEventsRuntime.HazeAlpha > ComfortPolicy.MaxWashAlpha + 0.001f;
 
     /// <summary>
-    /// vr.34: BLIND (Character.illegalStatusAction, Character.cs:189, handled by IllegalScreenEffect.AddStatus
+    /// vr.34: BLIND (Character.illegalStatusAction, Character.cs:191, handled by IllegalScreenEffect.AddStatus
     /// IllegalScreenEffect.cs:65) reads as blindness without washing the view out: the game's white quad is not
     /// drawn and the haze that replaces it peaks above zero but at most at the cap.
     /// </summary>

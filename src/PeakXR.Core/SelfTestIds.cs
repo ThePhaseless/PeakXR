@@ -419,5 +419,7 @@ public static class SelfTestIds
         "vr.94-effigy-nobody-down",
         "walk-to-host",
         "vr.164b-amulet-petrify",
+        "vr.176-slider-decimals",
+        "vr.177-climb-toggle-grip",
     };
 }

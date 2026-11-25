@@ -92,7 +92,7 @@ public sealed class SelfTestFeature : Feature
 /// guidebook and uses items, so the self-test blocks them itself for the whole run.
 /// <para>The player's quicksave (<c>quicksave.peak</c> in the persistent data path, Peak/Quicksave.cs:272-284) is
 /// kept too: a campfire light writes it (<c>SaveNow</c>, :352-366, from Campfire.cs:505) and the run's end deletes it
-/// (<c>DestroySaveData</c>, :459-469, from Character.cs:893). Both are skipped and logged; nothing in a test run loads
+/// (<c>DestroySaveData</c>, :459-469, from Character.cs:936). Both are skipped and logged; nothing in a test run loads
 /// the save back. <see cref="Arm"/> records the file's fingerprint so the run's last step can prove it unchanged.
 /// Used by <c>sandbox.selftest</c> and <c>sandbox.mptest</c>, by <c>sandbox.room</c> while the item room is open
 /// (<see cref="Room"/>), and by <c>sandbox</c> for a run that used any sandbox action
@@ -275,8 +275,8 @@ static class SelfTestCampfirePatch
 
 /// <summary>
 /// Holds back the solo game over while a self-test death step runs. <c>Character.CheckEndGame</c> (decomp
-/// Assembly-CSharp/Character.cs:835) ends the run the moment every character is dead, which solo is the moment the
-/// step kills the player, and <c>RPCEndGame</c> (:890) then deletes the quicksave and opens the end screen for good.
+/// Assembly-CSharp/Character.cs:878) ends the run the moment every character is dead, which solo is the moment the
+/// step kills the player, and <c>RPCEndGame</c> (:933) then deletes the quicksave and opens the end screen for good.
 /// </summary>
 [HarmonyPatch]
 static class SelfTestEndGamePatch
@@ -317,6 +317,12 @@ static class SelfTestInputPatch
     /// <summary>One frame of the jump button. vr.274.</summary>
     internal static bool JumpOnce;
 
+    /// <summary>One frame of the use button pressed with no release after it (vr.177). A release would end a grip
+    /// climb at CharacterClimbing.cs:152 (<c>usePrimaryWasReleased &amp;&amp; !climbToggledOn</c>), and a held press
+    /// keeps <c>sincePressClimb</c> at 0 (Character.cs:1239-1241), restarting the game's head-aimed climb once the
+    /// grip opens. Cleared once written, so a step can wait for it.</summary>
+    internal static bool UsePressOnce;
+
     static readonly ButtonEdge primary = new();
 
     static MethodBase TargetMethod() =>
@@ -347,6 +353,12 @@ static class SelfTestInputPatch
             JumpOnce = false;
             __instance.jumpWasPressed = true;
             __instance.jumpIsPressed = true;
+        }
+        if (UsePressOnce)
+        {
+            UsePressOnce = false;
+            __instance.usePrimaryWasPressed = true;
+            __instance.usePrimaryIsPressed = true;
         }
 
         if (DropOnce)
