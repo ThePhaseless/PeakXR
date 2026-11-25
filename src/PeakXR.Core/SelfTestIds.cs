@@ -422,5 +422,6 @@ public static class SelfTestIds
         "vr.208-poke-pause",
         "vr.176-slider-decimals",
         "vr.177-climb-toggle-grip",
+        "vr.509-free-item-prop",
     };
 }

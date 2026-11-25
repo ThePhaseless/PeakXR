@@ -49,6 +49,7 @@ public partial class AvatarPoseDriver
         if (!HandBoneOnItem(item, left, out var bonePos, out var boneRot))
             return false;
         var handBody = HandBody(left);
+        float moved = Vector3.Distance(handBody.position, bonePos);
         handBody.transform.SetPositionAndRotation(bonePos, boneRot);
         DestroyItemJoint();
         DestroyHandJoint(BodypartType.Hand_L, item.rig);
@@ -66,11 +67,32 @@ public partial class AvatarPoseDriver
                 ConfigurableJointMotion.Locked;
         itemJoint = joint;
         itemJointLeft = left;
+        // Every caller runs after the equip has turned the colliders back on (CharacterItems.cs:626-633, then AttachItem
+        // :634-637); waiting 0.5 s let a 2 m Glider wing overlap its holder and lift it into the glide force
+        // (Glider.cs:56-77, #230).
+        if (!ReferenceEquals(passItem, item))
+        {
+            PassBody(item);
+            if (Owner.IsLocal)
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[avatar.local] {item.name} held: passes the body from its weld, hand moved {moved:0.00} m onto the grip, {Owner.data.sinceItemAttach:0.00} s after its attach"
+                    )
+                );
+        }
         return true;
     }
 
     /// <summary>This driver's own weld holds <paramref name="item"/> (the game's are FixedJoints on the hands).</summary>
     internal bool Welds(Rigidbody item) => itemJoint != null && itemJoint.connectedBody == item;
+
+    /// <summary>Self-test (vr.504): the ragdoll hand off where its controller puts the hand bone, past the arm's
+    /// shortfall, as the weld gate read it on its last tick.</summary>
+    internal float HeldHandLag => weldLag;
+
+    /// <summary>Self-test (vr.509): frees the held item at will, as a probe gap did in #206. Called every frame by the
+    /// step, which logs for itself.</summary>
+    internal void LetGoForSelfTest() => weldGate.LetGo();
 
     /// <summary>The weld's anchor on the <paramref name="left"/> hand body: the item's grip out along the shoulder
     /// to <paramref name="bone"/> line by what the arm cannot reach (Core <see cref="ArmReach.HeldShift"/>, #23), so the
@@ -204,10 +226,12 @@ public partial class AvatarPoseDriver
         heldByBody = OtherBodyInTheWay(centre, radius, toTarget / dist, dist);
         if (heldByBody)
             return true;
+        // The full probe: a surface between half the probe and the probe was seen by neither this overlap nor the sweep
+        // (a SphereCast skips what it starts in), and a free torch snapped into the scout cannon (#206).
         if (
             Physics.CheckSphere(
                 centre,
-                0.5f * radius,
+                radius,
                 HelperFunctions.terrainMapMask,
                 QueryTriggerInteraction.Ignore
             )
@@ -263,12 +287,10 @@ public partial class AvatarPoseDriver
         if (item == null || item.rig == null)
             return "no hand-carried item";
         var body = item.rig;
-        var place =
-            weldTarget
-            + weldTargetRot * Quaternion.Inverse(body.rotation) * (item.Center() - body.position);
+        var place = PlaceCentre(item, body, weldTarget, weldTargetRot);
         int n = Physics.OverlapSphereNonAlloc(
             item.Center(),
-            0.5f * ItemProbeRadius(item),
+            ItemProbeRadius(item),
             WhyOverlaps,
             HelperFunctions.terrainMapMask,
             QueryTriggerInteraction.Ignore
@@ -490,7 +512,9 @@ public partial class AvatarPoseDriver
             followItem = item;
             weldGate.Reset();
             remoteFree = false;
-            EndPassBody();
+            // A pass made at the attach (AttachToHoldingHand) stays.
+            if (!ReferenceEquals(passItem, item))
+                EndPassBody();
             haveLastTarget = false;
         }
         float dt = Time.fixedDeltaTime;
@@ -542,16 +566,7 @@ public partial class AvatarPoseDriver
         // pivot, the apple's pivot is at its top). A line from the shoulder hits a wall whether the point is in it or behind it.
         bool placeBlocked =
             itemBlocked
-            && (
-                heldByBody
-                || ReachBlocked(
-                    left,
-                    target
-                        + targetRot
-                            * Quaternion.Inverse(body.rotation)
-                            * (item.Center() - body.position)
-                )
-            );
+            && (heldByBody || ReachBlocked(left, PlaceCentre(item, body, target, targetRot)));
         weldItemBlocked = itemBlocked;
         weldArmBlocked = armBlocked;
         weldPlaceBlocked = placeBlocked;
@@ -560,8 +575,10 @@ public partial class AvatarPoseDriver
         weldCtrlBone = ctrlBone;
         weldTarget = target;
         weldTargetRot = targetRot;
+        // A hand change stays free until its ease ends; the rejoin then judges the arrival (#230).
         bool free =
             !Owner.IsLocal
+            || (HandingOff && weldGate.Released)
             || (
                 (Owner.data.sinceItemAttach > AttachSettle || weldGate.Released)
                 && weldGate.Update(
@@ -604,8 +621,10 @@ public partial class AvatarPoseDriver
         }
         if (!free)
         {
-            if (wasFree)
-                AttachToHoldingHand(item);
+            // A declined weld (arms still blending, a stale pose) is retried by ReconcileWeld, or the item would ride
+            // vanilla's spring alone after a hand change (#230).
+            if (wasFree && !AttachToHoldingHand(item))
+                handoffReweld = true;
             // Only on a real move: a write may rebuild the joint's frame from the bodies' poses now (#23).
             if (itemJoint != null && itemJointLeft == left)
             {
@@ -650,7 +669,19 @@ public partial class AvatarPoseDriver
         var handVelocity = haveLastTarget && dt > 0f ? (target - lastTarget) / dt : Vector3.zero;
         lastTarget = target;
         haveLastTarget = true;
-        if (ItemFollow.Snaps(HeldItemGap))
+        // The game sets Discrete on held items every Update (Item.cs:563-575), so the free carry at 4.7 m/s passed a
+        // concave mesh's triangles (#206); once welded again, the game's Update restores Discrete. Local and peer alike.
+        body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+        // A peer's copy follows the owner's pose, which the owner's client keeps out of props; a peer has no weld gate
+        // or keep, so a refused snap there would never be undone (#206 traps only the local weld): it snaps unguarded.
+        if (
+            ItemFollow.Snaps(HeldItemGap)
+            && (
+                !Owner.IsLocal
+                || Warped
+                || (!itemBlocked && SnapClear(item, PlaceCentre(item, body, target, targetRot)))
+            )
+        )
         {
             // Too far to chase: put it in its place, moving with the hand.
             body.position = target;
@@ -698,8 +729,60 @@ public partial class AvatarPoseDriver
     }
 
     /// <summary>The equip has re-enabled the item's colliders (CharacterItems.cs:612-631, sinceItemAttach reset at
-    /// :617): ignore pairs set while they are disabled are dropped by the physics engine.</summary>
+    /// :617): ignore pairs set while they are disabled are dropped by the physics engine. Our weld passes the body at
+    /// once (<see cref="AttachToHoldingHand"/>); this is the fallback for the game's own weld.</summary>
     private bool EquipSettled => Owner.data.sinceItemAttach > AttachSettle;
+
+    /// <summary>Where the item's centre goes on its controller-held pose: its pivot can sit far from it.</summary>
+    private static Vector3 PlaceCentre(
+        Item item,
+        Rigidbody body,
+        Vector3 target,
+        Quaternion targetRot
+    ) => target + targetRot * Quaternion.Inverse(body.rotation) * (item.Center() - body.position);
+
+    /// <summary>A warp turns the held item's colliders off (Character.cs:1934-1941, back on at :1995-2000) and moves the
+    /// item with the ragdoll each step (:1961-1976); FollowHeld's velocity writes meanwhile fight that move, so a free
+    /// item's target jumps by the warp vector and the snap must cross whatever lies between, unguarded (the case
+    /// SnapGap is for). The same 1 s window as AvatarPatches' warp check (warping Character.cs:284, timeLastWarped
+    /// :282, set at :1948).</summary>
+    private bool Warped => Owner.warping || Time.time - Owner.timeLastWarped < 1f;
+
+    /// <summary>Nothing of the map between the item's centre and where its centre goes: a snap past a wall put a free
+    /// torch inside the scout cannon's concave mesh, where the weld then kept it (#206). The reverse line sees
+    /// triangles facing away from the item, which raycasts skip (queriesHitBackfaces is off).</summary>
+    private static bool SnapClear(Item item, Vector3 place)
+    {
+        var from = item.Center();
+        var d = place - from;
+        float dist = d.magnitude;
+        return dist < 1e-3f
+            || (
+                !Physics.Linecast(
+                    from,
+                    place,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+                && !Physics.Linecast(
+                    place,
+                    from,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+                // shortcut: the sweep sees front faces only; a thin back-facing ledge beside the line is missed.
+                // Upgrade to a reverse SphereCast if a snap past one is seen.
+                && !Physics.SphereCast(
+                    from,
+                    ItemProbeRadius(item),
+                    d / dist,
+                    out _,
+                    dist,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            );
+    }
 
     /// <summary>A free item's trace line repeats only once its gap or the hand's lag moved this far (m).</summary>
     private const float FreeLogStep = 0.05f;
@@ -848,7 +931,18 @@ public partial class AvatarPoseDriver
             if (itemJoint != null)
             {
                 DestroyItemJoint();
-                handoffReweld = true;
+                // The ease used to move the item by the game's spring alone, whose torque vanishes at a half turn
+                // (CharacterItems.cs:170-179), and ReconcileWeld then put the hand on the item wherever it lay, 0.8-1 m
+                // off its arm (#230). The local item rides the free carry instead; the gate welds it once it arrives.
+                if (Owner.IsLocal)
+                {
+                    weldGate.LetGo();
+                    Plugin.Log.LogInfo(
+                        $"[avatar.local] {item.name} hand change: carried free onto the {(left ? "left" : "right")} hand, welded once it arrives"
+                    );
+                }
+                else
+                    handoffReweld = true;
             }
         }
         else if (!same)

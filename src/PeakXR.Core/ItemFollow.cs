@@ -145,6 +145,17 @@ public sealed class WeldGate
         best = float.PositiveInfinity;
     }
 
+    /// <summary>Hands the item to the free carry now, as a release would; the rejoin rules weld it again once it has
+    /// arrived (#230: a hand change welded the new hand to an item still on its way).</summary>
+    public void LetGo()
+    {
+        Released = true;
+        timer = 0f;
+        settle = 0f;
+        still = 0f;
+        best = float.PositiveInfinity;
+    }
+
     /// <summary>How far a straight arm of <paramref name="armLength"/> from <paramref name="shoulder"/> falls short of
     /// <paramref name="target"/>, metres; 0 within reach.</summary>
     public static float Shortfall(Vector3 shoulder, Vector3 target, float armLength) =>

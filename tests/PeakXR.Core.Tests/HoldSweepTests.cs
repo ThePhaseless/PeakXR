@@ -15,6 +15,7 @@ public class HoldSweepTests
             PoseError = 0.01f,
             SecondGap = float.NaN,
             GameSecondGap = float.NaN,
+            HandLag = float.NaN,
         };
 
     [Fact]
@@ -77,6 +78,39 @@ public class HoldSweepTests
         Assert.Equal(HoldClass.Ok, HoldSweep.Judge(r).Class);
         r.HandOff = HoldSweep.MaxHandOff + 0.01f;
         Assert.Equal(HoldClass.Fail, HoldSweep.Judge(r).Class);
+    }
+
+    [Fact]
+    public void Judge_RagdollHandFarOffItsController_FailsLedByCtrl()
+    {
+        // #230: a weld made while the item was still on its way left the hand 0.8-1 m off.
+        var r = Clean();
+        r.HandLag = 0.3f;
+        var v = HoldSweep.Judge(r);
+        Assert.Equal(HoldClass.Fail, v.Class);
+        Assert.Contains("off its controller", v.Reason, StringComparison.Ordinal);
+        Assert.Equal("ctrl", v.Lead);
+    }
+
+    [Fact]
+    public void Judge_NoHandLagReading_ChangesNothing()
+    {
+        var r = Clean();
+        r.HandLag = float.NaN;
+        var v = HoldSweep.Judge(r);
+        var clean = HoldSweep.Judge(Clean() with { HandLag = 0f });
+        Assert.Equal(clean.Class, v.Class);
+        Assert.Equal(clean.Reason, v.Reason);
+        Assert.Equal(clean.Score, v.Score);
+        Assert.Equal(clean.Lead, v.Lead);
+    }
+
+    [Fact]
+    public void Judge_HandLagWithinTheWeldGate_IsOk()
+    {
+        var r = Clean();
+        r.HandLag = 0.15f;
+        Assert.Equal(HoldClass.Ok, HoldSweep.Judge(r).Class);
     }
 
     [Fact]
