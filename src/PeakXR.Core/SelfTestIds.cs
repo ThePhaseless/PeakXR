@@ -423,5 +423,6 @@ public static class SelfTestIds
         "vr.93b-summit-countdown",
         "vr.94-effigy-nobody-down",
         "walk-to-host",
+        "vr.164b-amulet-petrify",
     };
 }
