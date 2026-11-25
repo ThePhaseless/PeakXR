@@ -2635,8 +2635,20 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator EndOfRunSteps()
     {
-        if (!VRRun || !Ready || Singleton<MapHandler>.Instance == null)
+        // A flat run lists no VR step (VRStepRuns).
+        if (!VRRun)
             yield break;
+        if (!Ready || Singleton<MapHandler>.Instance == null)
+        {
+            var why = SelfTestReport.CouldNotSetUp(
+                !Ready
+                    ? "the level is not ready (loading, no character or not offline)"
+                    : "no MapHandler in this scene"
+            );
+            foreach (var id in EndOfRunIds)
+                Skip(id, why);
+            yield break;
+        }
         // These win the run, light a real campfire, summon the helicopter and visit the summit: never without the
         // self-test's progress guard, unless the user opts in to granting real progress.
         if (
@@ -2830,7 +2842,7 @@ internal sealed partial class SelfTestRunner
         var fire = UnlitCampfire(f => f.advanceToSegment > ahead, out var was);
         if (fire == null)
         {
-            stepSkip = "no campfire ahead of " + from;
+            SetupSkip("no campfire ahead of " + from);
             yield break;
         }
         stepNote = $"{fire.name} was {was}";
@@ -3462,7 +3474,7 @@ internal sealed partial class SelfTestRunner
             stepSkip =
                 !VRSession.Active ? "VR not active"
                 : peak == null || !peak.summonedHelicopter
-                    ? "the helicopter was not summoned (vr.93)"
+                    ? SelfTestReport.CouldNotSetUp("the helicopter was not summoned (vr.93)")
                 : "no endgame counter";
             yield break;
         }

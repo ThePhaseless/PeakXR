@@ -68,6 +68,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     /// <summary>Set by a step that cannot run because the level lacks what it needs; recorded as SKIP, not FAIL.</summary>
     string stepSkip;
+
+    /// <summary>SKIP as could not set up: the step applies but its fixture could not be arranged (see also SetupFailed,
+    /// which FAILs offline).</summary>
+    void SetupSkip(string why) => stepSkip = SelfTestReport.CouldNotSetUp(why);
+
     bool finished;
 
     /// <summary>Puts back the player's settings that <see cref="PinScriptedInput"/> changed for the run.</summary>
@@ -883,8 +888,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             }
             if (!open)
             {
-                stepSkip = F(
-                    $"no open ground {ApproachStart:0} m off in any of {ApproachHeadings} headings with a clear line from the player"
+                SetupSkip(
+                    F(
+                        $"no open ground {ApproachStart:0} m off in any of {ApproachHeadings} headings with a clear line from the player"
+                    )
                 );
                 yield break;
             }
@@ -1587,12 +1594,12 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
         ReportDegraded();
         DrainModLog();
-        int skipped = report.Steps.Count - report.Passed - report.Failed;
+        string totals = report.Totals();
         var sb = new StringBuilder(Header()).Append('\n');
         for (int i = 0; i < report.Steps.Count; i++)
             sb.Append(report.Line(i)).Append('\n');
         sb.Append(
-            $"summary: {report.Passed} pass, {report.Failed} fail, {skipped} skip, {(filter != null ? $"{filteredIds.Count} filtered, " : "")}{Now:0}s\n"
+            $"summary: {totals}, {(filter != null ? $"{filteredIds.Count} filtered, " : "")}{Now:0}s\n"
         );
         // Which stance keys still only record (StanceJudges.Asserting); the pre-push matrix wants "none".
         string notAsserting = StanceJudges.NotAssertingLine();
@@ -1612,9 +1619,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             Plugin.Log.LogError("[selftest] cannot write the log: " + e.Message);
         }
         Plugin.Log.LogInfo(notAsserting);
-        Plugin.Log.LogInfo(
-            $"[selftest] done: {report.Passed} pass, {report.Failed} fail, {skipped} skip; quitting"
-        );
+        Plugin.Log.LogInfo($"[selftest] done: {totals}; quitting");
         StartCoroutine(Guard(AfterLog(), Now + 30f, _ => HoldOrQuit()));
     }
 

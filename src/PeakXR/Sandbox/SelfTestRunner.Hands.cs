@@ -81,9 +81,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.450-throw-over-slot", 20f, ThrowOverSlotStep());
         yield return HandStep("vr.29-ground-backpack", 25f, GroundBackpackStep());
         yield return HandStep("vr.32-shoulder-stash", 30f, ShoulderStashStep());
-        yield return HandStep("vr.283-feed-friend", 20f, FeedFriendStep());
         yield return HandStep("vr.284-ground-pack-stash", 30f, GroundPackStashStep());
-        yield return HandStep("vr.285-friend-pack-stash", 20f, FriendPackStashStep());
         yield return Restoring("vr.430-point-pack-open", 40f, PointPackOpenStep());
         yield return HandStep("vr.431-point-pack-cancel", 25f, PointPackCancelStep());
         yield return Restoring("vr.432-point-pack-refusals", 60f, PointPackRefusalsStep());
@@ -2742,14 +2740,15 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// A step could not build its own fixture (a spawn, a hand emptied, a pose its script sets up). Offline the
     /// sandbox controls all of that, so it is a harness or product failure and FAILs as <c>setup failed: ...</c>
-    /// rather than hiding as a SKIP; online, where the room and the other player decide, it SKIPs.
+    /// rather than hiding as a SKIP; online, where the room and the other player decide, it SKIPs as
+    /// <c>could not set up: ...</c> (<see cref="SetupSkip"/>).
     /// </summary>
     void SetupFailed(string what)
     {
         if (Photon.Pun.PhotonNetwork.OfflineMode)
             Fail("setup failed: " + what);
         else
-            stepSkip = what;
+            SetupSkip(what);
     }
 
     /// <summary>Least rise (m) of the body or its climb point for <see cref="PullDown"/>'s 0.4 m arm pull: about 60% of

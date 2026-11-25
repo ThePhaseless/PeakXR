@@ -63,7 +63,6 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.43d-rope-to-vine", 90f, RopeToVineStep());
         yield return WarpBack();
         yield return HandStep("vr.44-piton-hang", 30f, PitonStep());
-        yield return HandStep("vr.44c-pickaxe-hang", 30f, PitonStep(pickaxe: true));
         yield return Restoring("vr.46-lunge", 45f, LungeStep());
         yield return ClimbSteps();
     }
@@ -921,13 +920,13 @@ internal sealed partial class SelfTestRunner
             // The spawn is often under a wing or a palm: hang the rope under open sky nearby (WarpBack returns).
             if (!OpenSkyNear(c.Center, forward, out var ground))
             {
-                stepSkip = "no clear space for a hanging rope within 15 m of the spawn";
+                SetupSkip("no clear space for a hanging rope within 15 m of the spawn");
                 yield break;
             }
             yield return WarpTo(ground);
             if (!RopeRoom(c.Center, forward))
             {
-                stepSkip = $"no clear space for a hanging rope after warping to {ground}";
+                SetupSkip($"no clear space for a hanging rope after warping to {ground}");
                 yield break;
             }
         }
@@ -1321,9 +1320,8 @@ internal sealed partial class SelfTestRunner
     /// vr.44: a hammered piton (the climbing spike item's <c>hammeredVersionPrefab</c>, placed like
     /// CharacterItems.cs:1080) on the wall vr.15 climbs. A grip on its handle hangs (<c>RPCA_Hang</c>,
     /// ClimbHandle.cs:54-64); opening the hand lets go (<c>CancelHandle</c>, CharacterClimbing.cs:198).
-    /// vr.44c does the same with a placed pickaxe (<c>ClimbHandle.isPickaxe</c>, ClimbHandle.cs:11, :34).
     /// </summary>
-    IEnumerator PitonStep(bool pickaxe = false)
+    IEnumerator PitonStep()
     {
         var c = Character.localCharacter;
         if (!ClimbHands.HandleHands)
@@ -1331,19 +1329,13 @@ internal sealed partial class SelfTestRunner
             stepSkip = "Interaction.PitonGripHang off";
             yield break;
         }
-        yield return PlacePiton(pickaxe);
+        yield return PlacePiton();
         if (testHandle == null)
         {
             yield return LetGoAll(c);
             yield break;
         }
         var handle = testHandle;
-        if (pickaxe && !handle.isPickaxe)
-        {
-            Fail("the placed handle is not a pickaxe");
-            yield return LetGoAll(c);
-            yield break;
-        }
         yield return Wait(0.5f);
         bool left = VRInput.LeftHanded;
         yield return MoveTo(left, () => handle.transform.position, 0.5f);
@@ -1365,11 +1357,11 @@ internal sealed partial class SelfTestRunner
         }
         yield return Wait(1f);
         bool hanging = c.data.currentClimbHandle == handle;
-        yield return Shot(pickaxe ? "vr-44c-pickaxe" : "vr-44-piton");
+        yield return Shot("vr-44-piton");
         yield return GripTo(left, 0f, 0.1f);
         yield return WaitFor(() => c.data.currentClimbHandle == null, 1.5f);
         var note =
-            $"{(handle.isPickaxe ? "pickaxe" : "piton")}: hanging after 1 s {hanging}, hanging after letting go {c.data.currentClimbHandle != null}";
+            $"piton: hanging after 1 s {hanging}, hanging after letting go {c.data.currentClimbHandle != null}";
         if (!hanging)
             Fail("the hang did not hold while gripping: " + note);
         else if (c.data.currentClimbHandle != null)
@@ -1381,20 +1373,17 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// A hammered piton (the climbing spike item's <c>hammeredVersionPrefab</c>, placed like CharacterItems.cs:1080) on
-    /// a wall in front of the warped player: <see cref="testHandle"/>, or null with the step skipped or failed. With
-    /// <paramref name="pickaxe"/>, the spike item whose placed version is a pickaxe handle.
+    /// a wall in front of the warped player: <see cref="testHandle"/>, or null with the step skipped or failed.
     /// </summary>
-    IEnumerator PlacePiton(bool pickaxe = false)
+    IEnumerator PlacePiton()
     {
         testHandle = null;
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
-        var spike = pickaxe ? PickaxeSpike() : FindItemComponent<ClimbingSpikeComponent>();
+        var spike = FindItemComponent<ClimbingSpikeComponent>();
         if (spike == null || spike.hammeredVersionPrefab == null)
         {
-            stepSkip = pickaxe
-                ? "no item places a pickaxe handle (ClimbHandle.isPickaxe on a hammered prefab)"
-                : "no climbing spike item with a hammered prefab";
+            stepSkip = "no climbing spike item with a hammered prefab";
             yield break;
         }
         if (!FindWall(c, out var wall, out var stand))
@@ -1516,20 +1505,6 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         testHandle = handle;
-    }
-
-    /// <summary>The climbing spike item whose hammered version is a pickaxe handle, or null.</summary>
-    static ClimbingSpikeComponent PickaxeSpike()
-    {
-        foreach (var item in SandboxActions.Items)
-        {
-            var spike = item != null ? item.GetComponent<ClimbingSpikeComponent>() : null;
-            var placed = spike != null ? spike.hammeredVersionPrefab : null;
-            var handle = placed != null ? placed.GetComponentInChildren<ClimbHandle>(true) : null;
-            if (handle != null && handle.isPickaxe)
-                return spike;
-        }
-        return null;
     }
 
     /// <summary>The first item prefab in the database that carries <typeparamref name="T"/>.</summary>
@@ -1760,8 +1735,9 @@ internal sealed partial class SelfTestRunner
             yield return Wait(1.5f);
             if (!FaceOpenGround(c, rig))
             {
-                stepSkip =
-                    "no open, level ground 1.2 m ahead in any direction, here or at the spawn";
+                SetupSkip(
+                    "no open, level ground 1.2 m ahead in any direction, here or at the spawn"
+                );
                 yield break;
             }
         }

@@ -35,8 +35,6 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.185-menu-recenter", 20f, MenuRecenterStep());
         yield return HandStep("vr.248-menu-follow-text", 25f, MenuFollowTextStep());
         yield return HeadPlacedSteps();
-        yield return HandStep("vr.186-cheer", 20f, CheerStep());
-        yield return HandStep("vr.452-no-cheer-reaching", 20f, NoCheerReachingStep());
         yield return PromptGlyphSteps();
         // ---- WP6 gap round: ping
         yield return HandStep("vr.123-ping-dotted", 20f, PingDottedStep());
@@ -637,112 +635,6 @@ internal sealed partial class SelfTestRunner
         {
             rig.Recentered -= Count;
         }
-    }
-
-    /// <summary>
-    /// vr.186: both open hands raised over the head and held there (GestureEmotes cheer: grip under OpenGrip, both
-    /// over the eyes by CheerMargin) play the game's cheer emote through CharacterAnimations.PlayEmote
-    /// (A/CharacterAnimations.cs:410; emoting :432), not the wave, confirmed on the dominant hand (HappenedHere), the
-    /// other hand quiet.
-    /// </summary>
-    IEnumerator CheerStep()
-    {
-        if (!EmotesFeature.Gestures.Value)
-        {
-            stepSkip = "Emotes.GestureEmotes off";
-            yield break;
-        }
-        if (GestureEmotes.CheerAnim == null)
-        {
-            stepSkip = "no cheer emote in EmoteWheel.data";
-            yield break;
-        }
-        // Past the 2 s cooldown between gesture emotes after vr.115's wave.
-        yield return Wait(2f);
-        var c = Character.localCharacter;
-        var emoting = GameMember.Field<CharacterAnimations, bool>("emoting");
-        HeadFrame(out var head, out var forward, out var right);
-        foreach (bool left in new[] { true, false })
-        {
-            Script(left).Grip = 0f;
-            Script(left).TriggerTouch = false;
-        }
-        float mark = CueMark();
-        int before = GestureEmotes.PlayCount;
-        // Hands up and a little apart, 25 cm over the eyes.
-        var up = head + forward * 0.1f + Vector3.up * 0.25f;
-        yield return MoveTrack(true, up - right * 0.2f, 0.3f);
-        yield return MoveTrack(false, up + right * 0.2f, 0.3f);
-        bool started = false;
-        yield return WaitFor(
-            () =>
-                started =
-                    emoting(c.refs.animations)
-                    && GestureEmotes.PlayCount != before
-                    && GestureEmotes.LastPlayed == GestureEmotes.CheerAnim,
-            2f
-        );
-        if (!started)
-        {
-            Fail(
-                $"no cheer emote within 2 s of both hands overhead (last gesture emote '{GestureEmotes.LastPlayed}')"
-            );
-            yield break;
-        }
-        bool dominant = !VRInput.LeftHanded;
-        yield return ExpectCue(dominant, DenyReason.HappenedHere, mark);
-        string confirmed = cueNote;
-        yield return ExpectNoCue(!dominant, mark, 0f);
-        if (stepOk)
-            stepNote = $"cheered: played {GestureEmotes.LastPlayed}; confirmed: {confirmed}";
-    }
-
-    /// <summary>
-    /// vr.452 (issue #84): the cheer pose of vr.186, but with an Apple held still at the left hand overhead, as a
-    /// rope, vine or handle would hang there: the hand under the grab glow is reaching, so no gesture emote plays.
-    /// </summary>
-    IEnumerator NoCheerReachingStep()
-    {
-        if (!EmotesFeature.Gestures.Value || GestureEmotes.CheerAnim == null)
-        {
-            stepSkip = "no gesture cheer (Emotes.GestureEmotes off or no cheer emote)";
-            yield break;
-        }
-        // Past the 2 s cooldown after vr.186's cheer, so a quiet hand is the reach's doing.
-        yield return Wait(2.2f);
-        HeadFrame(out var head, out var forward, out var right);
-        foreach (bool left in new[] { true, false })
-        {
-            Script(left).Grip = 0f;
-            Script(left).TriggerTouch = false;
-        }
-        var up = head + forward * 0.1f + Vector3.up * 0.25f;
-        var apple = SpawnTestItem(
-            AppleFragment,
-            VRRig.Instance.Origin.TransformPoint(up - right * 0.2f)
-        );
-        if (apple == null)
-            yield break;
-        int before = GestureEmotes.PlayCount;
-        yield return MoveTrack(true, up - right * 0.2f, 0.3f);
-        yield return MoveTrack(false, up + right * 0.2f, 0.3f);
-        bool glowed = false;
-        for (float end = Now + 1.5f; Now < end; )
-        {
-            glowed |= Interact.PhysicalInteraction.GripPreview(true) != null;
-            yield return null;
-        }
-        var note = F(
-            $"hands overhead 1.5 s, the left under the glow {glowed}, gesture emotes played {GestureEmotes.PlayCount - before} (last '{GestureEmotes.LastPlayed}')"
-        );
-        if (!glowed)
-            Fail(
-                "the Apple at the raised left hand never glowed, the step proves nothing: " + note
-            );
-        else if (GestureEmotes.PlayCount != before)
-            Fail("a hand reaching for something overhead played a gesture emote: " + note);
-        else
-            stepNote = note;
     }
 
     /// <summary>

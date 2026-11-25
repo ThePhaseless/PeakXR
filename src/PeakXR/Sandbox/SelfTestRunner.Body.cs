@@ -621,7 +621,7 @@ internal sealed partial class SelfTestRunner
             : HeightCalibration.DefaultStandingEyeHeight;
         if (!FaceOpen(c, rig, 6f, out string obstacle))
         {
-            stepSkip = "no heading with 6 m of open ground: " + obstacle;
+            SetupSkip("no heading with 6 m of open ground: " + obstacle);
             yield break;
         }
         yield return Wait(0.5f);
@@ -692,7 +692,7 @@ internal sealed partial class SelfTestRunner
             : HeightCalibration.DefaultStandingEyeHeight;
         if (!FaceOpen(c, rig, 6f, out string obstacle))
         {
-            stepSkip = "no heading with 6 m of open ground: " + obstacle;
+            SetupSkip("no heading with 6 m of open ground: " + obstacle);
             yield break;
         }
         yield return Wait(0.5f);
@@ -1038,7 +1038,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (Physics.Raycast(c.Center, Vector3.up, 13f, HelperFunctions.terrainMapMask))
         {
-            stepSkip = "no open sky above the spawn";
+            SetupSkip("no open sky above the spawn");
             yield break;
         }
         SandboxActions.SetGodMode(false);
@@ -1269,7 +1269,7 @@ internal sealed partial class SelfTestRunner
         float since = CueMark();
         if (!SandboxActions.AddStatus(STATUS.Injury, 1f))
         {
-            stepSkip = "the game refused the status (airport?)";
+            SetupSkip("the game refused the status (airport?)");
             yield break;
         }
         yield return ExpectFeelOff(CueFeel.Danger, since, 3f);
@@ -1669,7 +1669,7 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         if (!SandboxActions.AddStatus(STATUS.Cold, 0.2f))
         {
-            stepSkip = "the game refused Cold (airport?)";
+            SetupSkip("the game refused Cold (airport?)");
             yield break;
         }
         yield return Wait(1f);
@@ -2084,7 +2084,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (Physics.Raycast(c.Center, Vector3.up, 41f, HelperFunctions.terrainMapMask))
         {
-            stepSkip = "no open sky above the spawn";
+            SetupSkip("no open sky above the spawn");
             yield break;
         }
         var chute = FindItem(SandboxActions.Items, "Parachute");

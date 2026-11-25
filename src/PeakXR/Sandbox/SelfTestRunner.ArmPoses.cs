@@ -228,7 +228,8 @@ internal sealed partial class SelfTestRunner
         HeadFrame(out var eye, out var forward, out var right);
         bool live = filter != null && filter.Matches(id);
         bool gestures = Emotes.EmotesFeature.Gestures.Value;
-        // Both open hands over the head cheer (GestureEmotes), and a full-body emote suspends the arms.
+        // Raised open hands can wave and a fist can play the thumbs-up (GestureEmotes), and a full-body emote
+        // suspends the arms.
         Emotes.EmotesFeature.Gestures.Value = false;
         // sides-lean leans 0.3 m: a lean limit set under that would walk the body under the head at once, and a
         // lean held still past the walk's delay (1.5 s) walks it there too, through the judge, the witness pair or the

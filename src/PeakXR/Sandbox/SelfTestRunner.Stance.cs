@@ -1324,7 +1324,7 @@ internal sealed partial class SelfTestRunner
         }
         var note = "flat walk: " + meter.Note();
         if (meter.Ground < 0.5f)
-            stepSkip = "the walk was blocked: " + note;
+            SetupSkip("the walk was blocked: " + note);
         else if (meter.Ratio < MinLegRatio || meter.Ratio > MaxLegRatio)
             Fail(note);
         else

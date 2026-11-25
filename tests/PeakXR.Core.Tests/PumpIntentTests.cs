@@ -45,7 +45,7 @@ public class PumpIntentTests
     public void FastLookRound_AboutTheNeck_IsNoPump()
     {
         var eyeOffset = new Vector3(0f, 0.09f, 0.1f);
-        Quaternion Turn(float t) =>
+        static Quaternion Turn(float t) =>
             Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.22f * MathF.Sin(4f * t));
         Vector3 Eye(float t) => Vector3.Transform(eyeOffset, Turn(t));
         Assert.True(Run(Eye, Still, 6f));

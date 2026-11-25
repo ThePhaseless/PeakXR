@@ -81,10 +81,12 @@ public partial class AvatarPoseDriver
     private Vector3 HeldShift(bool left, Vector3 bone)
     {
         // shortcut: a peer's grip on the world is not sent, so its item keeps the shift; send a pose flag if one shows.
+        // tickDt is this tick's: CharacterRagdoll (order -99, CharacterRagdoll.cs:6) runs ConfigureIK (:170) before
+        // CharacterItems.FixedUpdate calls HoldItem (CharacterItems.cs:162-166), once per tick (#199).
         anchoredWeight = Mathf.MoveTowards(
             anchoredWeight,
             Owner.IsLocal && Interact.PhysicalInteraction.WorldGripHolds(left) ? 1f : 0f,
-            Time.fixedDeltaTime / HoldHands.EaseSeconds
+            tickDt / HoldHands.EaseSeconds
         );
         float weight = ArmReach.HeldShiftWeight(
             twoHandOn,

@@ -544,7 +544,7 @@ internal sealed partial class SelfTestRunner
         }
         if (!clear)
         {
-            stepSkip = "no aim direction free of terrain within 60 m";
+            SetupSkip("no aim direction free of terrain within 60 m");
             yield break;
         }
         // The player looks where the spike points, at the empty sky the refusal is about (run 48: 70 deg off).

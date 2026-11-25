@@ -152,7 +152,7 @@ internal sealed partial class SelfTestRunner
             EndHands();
         }
         if (stepOk && aimed == 0)
-            stepSkip = "no spot on the panel past the miss length without a dot";
+            SetupSkip("no spot on the panel past the miss length without a dot");
     }
 
     /// <summary>Fails the step unless <paramref name="root"/> shows in every eye. Reads each eye with the panel on,

@@ -1984,7 +1984,7 @@ internal sealed partial class SelfTestRunner
         if (fire == null || !Affordance.Enabled || !Setting("Interaction", "CookOverFire", true))
         {
             stepSkip =
-                fire == null ? "no lit campfire (vr.25/26 light it)"
+                fire == null ? SelfTestReport.CouldNotSetUp("no lit campfire (vr.25/26 light it)")
                 : !Affordance.Enabled ? "ui.affordance not installed"
                 : "Interaction.CookOverFire is off";
             yield break;
@@ -3911,7 +3911,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (c.data.isSkeleton)
         {
-            stepSkip = "the player is already a skeleton";
+            SetupSkip("the player is already a skeleton");
             yield break;
         }
         yield return GiveAndHold(prefab);
@@ -4350,8 +4350,9 @@ internal sealed partial class SelfTestRunner
         }
         if (!aimed)
         {
-            stepSkip =
-                $"no terrain within the shooter's {shooter.maxLength:0} m and elevation window here";
+            SetupSkip(
+                $"no terrain within the shooter's {shooter.maxLength:0} m and elevation window here"
+            );
             yield break;
         }
         var before = Ids<JungleVine>();
