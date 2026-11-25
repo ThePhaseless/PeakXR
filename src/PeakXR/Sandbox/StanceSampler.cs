@@ -209,6 +209,10 @@ internal static class StanceSampler
     /// body hold holds it (<see cref="Avatar.AvatarPoseDriver.BodyHeld"/>): I5's lift note.</summary>
     internal static float HeadingRate { get; private set; }
 
+    /// <summary><see cref="HeadingRate"/> less this frame's <see cref="RigTurn"/> (deg/s): the body's own turn under the
+    /// rig, without a snap or a smooth turn.</summary>
+    internal static float OwnHeadingRate { get; private set; }
+
     internal static bool BodyHeldNow { get; private set; }
 
     // I1's level sum split by what moved the view that frame (StepCauses), in CauseNames order.
@@ -335,7 +339,6 @@ internal static class StanceSampler
     /// <summary>Resets every record and subscribes to <see cref="RigDriver.ViewPlaced"/>.</summary>
     internal static void Start()
     {
-        headingTurnedAt = float.NegativeInfinity;
         Frames = JudgedFrames = HeightFrames = Placements = Unfaded = GameWarps = 0;
         OffTicks = DominantTicks = PartTicks = 0;
         Seconds = StepMost = StepSum = TickPeak = SwitchMost = 0f;
@@ -345,7 +348,7 @@ internal static class StanceSampler
         warpLanding = false;
         lastDomLeft = VRInput.LeftHanded;
         Array.Clear(causeSums, 0, causeSums.Length);
-        RigTurn = HeadingRate = 0f;
+        RigTurn = HeadingRate = OwnHeadingRate = 0f;
         heightRun = heightMin = heightMax = 0f;
         HeightFast = HeightSettleFrames = heightFastLines = 0;
         HeightFastMost = HeightSettleMost = settledFor = 0f;
@@ -490,7 +493,13 @@ internal static class StanceSampler
             return Vector3.zero;
         var off = torso.Rig.position - c.refs.hip.Rig.position;
         off.y = 0f;
-        return Quaternion.Euler(0f, -RigDriver.BodyHeading(c, 0f), 0f) * off;
+        // The heading the parts stand on: between a snap and the physics step that counts it the body's heading has
+        // turned and the parts have not, and the torso's 0.04 m ahead of the hip read rotated by the snap (vr.300:
+        // 0.031 m at 45 degrees, #169).
+        float heading = c.IsLocal ? Avatar.AvatarPatches.BodyFacing.StepHeading : float.NaN;
+        if (float.IsNaN(heading))
+            heading = RigDriver.BodyHeading(c, 0f);
+        return Quaternion.Euler(0f, -heading, 0f) * off;
     }
 
     static void ReadBody(Character c)
@@ -610,6 +619,7 @@ internal static class StanceSampler
         HeadingRate = haveLast && dt > 0f ? Mathf.DeltaAngle(lastHeading, heading) / dt : 0f;
         float rigYaw = rig.Origin.eulerAngles.y;
         RigTurn = haveLast ? Mathf.DeltaAngle(lastRigYaw, rigYaw) : 0f;
+        OwnHeadingRate = haveLast && dt > 0f ? HeadingRate - RigTurn / dt : 0f;
         if (!haveFixed)
             FixProbe();
         else
@@ -1011,12 +1021,16 @@ internal static class StanceSampler
         Pushes[last] = p;
     }
 
-    /// <summary>The body heading's rate (deg/s) from which I4 reads no torso offset, and for how long after (s): idle
-    /// sway is a few, a body turn 120, a snap's frame thousands, and the parts take the turn on the next physics
-    /// step.</summary>
-    const float RestHeadingRate = 10f;
-    const float RestTurnGrace = 0.1f;
-    static float headingTurnedAt = float.NegativeInfinity;
+    /// <summary>A new I4 baseline (<see cref="StanceJudges.Baseline"/> with retake): the rest running now spans the
+    /// pose change it follows and read it against the old baseline, so it is dropped, and the next rest starts from
+    /// here. Rests that ended before stay, judged against the baseline they stood on.</summary>
+    internal static void RestartRest()
+    {
+        if (AtRest && Rests.Count > 0)
+            Rests.RemoveAt(Rests.Count - 1);
+        AtRest = false;
+        stillSince = Clock;
+    }
 
     static void TrackRest(Character c, float now, Vector3 head, Quaternion headRot, bool own)
     {
@@ -1040,14 +1054,9 @@ internal static class StanceSampler
             AtRest =
                 now - stillSince >= 6f
                 || walkEndedAt >= stillSince - 0.1f && now - stillSince >= 2.5f;
-        if (Mathf.Abs(HeadingRate) >= RestHeadingRate)
-            headingTurnedAt = now;
         if (Baseline is not { } baseline || !AtRest)
             return;
-        // On a snap's frame the heading has turned and the parts have not yet, so the torso's 0.04 m ahead of the hip
-        // reads rotated by the snap: 0.031 m at 45 degrees (vr.300, #169). Those frames read no offset; the rest
-        // itself, which the steps' waits follow, is as before.
-        float off = now - headingTurnedAt < RestTurnGrace ? 0f : Level(TorsoHip - baseline);
+        float off = Level(TorsoHip - baseline);
         if (!was)
             Rests.Add(new Rest { At = now - startedAt, Most = off });
         else if (Rests.Count > 0)

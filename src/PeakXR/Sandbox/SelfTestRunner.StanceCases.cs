@@ -1138,8 +1138,8 @@ internal sealed partial class SelfTestRunner
         && AvatarPatches.BodyFacing.Pending.sqrMagnitude < 1e-6f
         && Time.time - AvatarPatches.BodyFacing.LastPieceAt >= SnapItemGrace;
 
-    /// <summary>The body heading's rate (deg/s) past which vr.311 reads the item's gap as the body's turn: a body turn
-    /// runs at 120, idle sway at a few.</summary>
+    /// <summary>The body's own heading rate (deg/s, <see cref="StanceSampler.OwnHeadingRate"/>: no snap) past which
+    /// vr.311 reads the item's gap as the body's turn: a body turn runs at 120, idle sway at a few.</summary>
     const float ItemTurnRate = 10f;
 
     /// <summary>vr.311: the item's gap from its controller-held pose while the body's own heading turns under a still
@@ -1207,7 +1207,7 @@ internal sealed partial class SelfTestRunner
                 item.transform.position
             );
             float gap = driver != null ? driver.HeldItemGap : -1f;
-            if (Mathf.Abs(StanceSampler.HeadingRate) >= ItemTurnRate)
+            if (Mathf.Abs(StanceSampler.OwnHeadingRate) >= ItemTurnRate)
                 e.TurnedAt = Now;
             if (gap >= 0f)
             {
@@ -1362,7 +1362,7 @@ internal sealed partial class SelfTestRunner
                 : watch.Most <= 0.02f,
             gapSeen
                 ? F(
-                    $"through the snaps (from {SnapItemGrace:0.00} s after each one's last pivot piece) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps before then; the peak in {watch.GapMostPhase}, the body's heading turning {watch.GapMostSwing:0} deg/s), {Mathf.Max(0f, watch.TurnGapMost):0.000} m while the body's own heading turned"
+                    $"through the snaps (from {SnapItemGrace:0.00} s after each one's last pivot piece) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps before then; the peak in {watch.GapMostPhase}, the body's heading turning {watch.GapMostSwing:0} deg/s), {(watch.TurnGapMost >= 0f ? F($"{watch.TurnGapMost:0.000} m") : "none seen")} while the body's own heading turned"
                 )
                 : F(
                     $"through the snaps and the settled hold the item moved {watch.Most:0.000} m off its place on the hand"
@@ -1390,9 +1390,102 @@ internal sealed partial class SelfTestRunner
             notes
         );
         BepInEx.Logging.Logger.Listeners.Remove(weld);
+        // After the weld judge: the catch-up's rigid turns swing the item with the body, by design.
+        yield return WalkTurnItem(c, home, level, hands, fails, notes);
         yield return DropHeld();
         ReleaseHead();
         Conclude(fails, notes);
+    }
+
+    /// <summary>vr.311-walk-turn: the head's turn on its neck (degrees), inside the glance band so the standing body
+    /// keeps its heading, the stick's push (forward, short of a full walk so the body stays on a slab) and how long it is
+    /// held (s): the catch-up at <c>BodyTurn.CatchUpRate</c> takes 5 physics steps, the rest reads the item settling.</summary>
+    const float WalkTurnDegrees = 70f;
+    const float WalkTurnStick = 0.3f;
+    const float WalkTurnSeconds = 0.5f;
+
+    /// <summary>vr.311-walk-turn: the least step-to-step change of the item's gap (m) that counts toward a reversal,
+    /// and the most reversals allowed. One path for the whole catch-up gives one (the gap grows with the turn, then
+    /// settles); a path that alternates step to step flips on every step of it (#169).</summary>
+    const float WalkTurnJitter = 0.005f;
+    const int WalkTurnReversals = 2;
+
+    /// <summary>
+    /// <c>vr.311-walk-turn</c> (#169): the head turns 70 degrees on its neck, then the stick pushes before the body has
+    /// settled, so the body catches up under move input at <c>BodyTurn.CatchUpRate</c>, 14.4 degrees a step. That
+    /// catch-up turns the hands and the item with the body every step (<c>Pivot.RigidTurns</c> up, at least 3) and never
+    /// leaves them in place (<c>Pivot.StillTurns</c> unchanged): that path is for the free standing turn only, and a
+    /// mix of the two jolted the item step to step. The item's gap, read every physics step, reverses at most
+    /// <see cref="WalkTurnReversals"/> times by <see cref="WalkTurnJitter"/> or more; the series is in the value.
+    /// </summary>
+    IEnumerator WalkTurnItem(
+        Character c,
+        Vector3 home,
+        Quaternion level,
+        HandPoses hands,
+        List<string> fails,
+        List<string> notes
+    )
+    {
+        var driver = AvatarPoseDriver.Of(c);
+        // The held turn's return: the body back on the head first.
+        yield return Wait(2f);
+        yield return TurnHead(home, level, hands, 0f, WalkTurnDegrees, 0f);
+        int rigid0 = AvatarPatches.Pivot.RigidTurns;
+        int still0 = AvatarPatches.Pivot.StillTurns;
+        bool hand = !VRInput.LeftHanded;
+        var gaps = new List<float>();
+        var tick = new WaitForFixedUpdate();
+        Script(hand).Stick = new Vector2(0f, WalkTurnStick);
+        float t0 = Now;
+        while (Now - t0 < WalkTurnSeconds)
+        {
+            yield return tick;
+            gaps.Add(driver != null ? driver.HeldItemGap : -1f);
+        }
+        Script(hand).Stick = Vector2.zero;
+        int rigid = AvatarPatches.Pivot.RigidTurns - rigid0;
+        int still = AvatarPatches.Pivot.StillTurns - still0;
+        int reversals = GapReversals(gaps, WalkTurnJitter);
+        var series = new System.Text.StringBuilder();
+        foreach (float g in gaps)
+            series.Append(series.Length > 0 ? " " : "").Append(F($"{g:0.000}"));
+        StanceJudges.Judge(
+            "vr.311-walk-turn",
+            still == 0 && rigid >= 3 && reversals <= WalkTurnReversals,
+            F(
+                $"the stick pushed {WalkTurnDegrees:0} degrees into a head turn: {rigid} rigid turns, {still} of them under still hands, the item's gap reversed {reversals} times by {WalkTurnJitter:0.000} m or more over {gaps.Count} steps ({series})"
+            ),
+            F($"0 under still hands, at least 3 rigid turns, {WalkTurnReversals} reversals"),
+            fails,
+            notes
+        );
+        yield return TurnHead(home, level, hands, WalkTurnDegrees, 0f, 0f);
+        yield return Wait(1f);
+    }
+
+    /// <summary>How often a per-step series flips direction, counting only changes of <paramref name="least"/> or more
+    /// and skipping steps with no gap (negative).</summary>
+    static int GapReversals(List<float> gaps, float least)
+    {
+        int flips = 0;
+        int sign = 0;
+        float last = float.NaN;
+        foreach (float g in gaps)
+        {
+            if (g < 0f)
+                continue;
+            float d = g - last;
+            if (Mathf.Abs(d) >= least)
+            {
+                int now = d > 0f ? 1 : -1;
+                if (sign != 0 && now != sign)
+                    flips++;
+                sign = now;
+            }
+            last = g;
+        }
+        return flips;
     }
 
     // ---------------------------------------------------------------- vr.312

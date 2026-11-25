@@ -1129,17 +1129,17 @@ internal sealed partial class SelfTestRunner
     /// the held item leaves the hand's weld.</summary>
     static IEnumerator WatchWeld(AvatarPoseDriver driver, WeldWatch w)
     {
-        var shift = AvatarPatches.Pivot.TurnShift;
+        int turns = AvatarPatches.Pivot.RigidTurns;
         float lastTurnAt = float.NegativeInfinity;
         float t0 = Now;
         while (w.Running && driver != null && Now - t0 < 30f)
         {
             yield return null;
-            var now = AvatarPatches.Pivot.TurnShift;
-            if (now != shift)
+            int now = AvatarPatches.Pivot.RigidTurns;
+            if (now != turns)
             {
                 w.Turns++;
-                shift = now;
+                turns = now;
                 lastTurnAt = Time.time;
             }
             bool released = driver.HeldReleased;
