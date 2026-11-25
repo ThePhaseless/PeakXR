@@ -1333,6 +1333,12 @@ internal sealed class SocialHands : IGripExtension
     internal static bool KillsWhenFed(Item item) =>
         item.canUseOnFriend && Interact.Physical.ItemGestures.Lethal(item);
 
+    /// <summary>The hand-over waits for a squeeze: the feed kills the friend (<see cref="KillsWhenFed"/>), or it would
+    /// petrify the feeder to 100 (Action_HealingGem.FeederAction, Peak/Action_HealingGem.cs:34-39; #223).</summary>
+    internal static bool FeedSqueezeOnly(Character feeder, Item item, Character friend) =>
+        KillsWhenFed(item)
+        || (item.canUseOnFriend && Interact.UseDenial.FeedWouldPetrify(feeder, item, friend));
+
     /// <summary>
     /// Feed or heal as a hand-over (<see cref="HandOver"/>): a canUseOnFriend item held at another player's mouth, or a
     /// healing item on their torso, for the zone's dwell (<see cref="HandOver.DwellAt"/>), or the holding hand's
@@ -1351,6 +1357,8 @@ internal sealed class SocialHands : IGripExtension
     /// left with nothing, while a squeeze at the mouth refuses again in full. A
     /// friend's body holding the item off the spot its controller has reached counts as there. An item that kills the
     /// friend (the ritual dagger) never goes on the dwell: it rings and waits for the squeeze (<see cref="KillsWhenFed"/>).
+    /// A feed that would petrify the feeder to 100 (the healing gem) also waits for the squeeze, with a WouldPetrify
+    /// warning at the mouth (<see cref="FeedSqueezeOnly"/>).
     /// </summary>
     private bool UpdateFeed(Character c)
     {
@@ -1418,7 +1426,9 @@ internal sealed class SocialHands : IGripExtension
         atFriendMouth = inZone && !usable;
         // Food held at their mouth feeds as at your own, a bandage on their chest as on your own body.
         handOver.Dwell = HandOver.DwellAt(chest: part == BodypartType.Torso);
-        handOver.SqueezeOnly = KillsWhenFed(item);
+        bool kills = KillsWhenFed(item);
+        bool petrifies = !kills && FeedSqueezeOnly(c, item, who);
+        handOver.SqueezeOnly = kills || petrifies;
         var spot = PartPosition(who, part, point);
         float feederSpeed = LevelSpeed(c);
         float friendSpeed = LevelSpeed(who);
@@ -1481,6 +1491,12 @@ internal sealed class SocialHands : IGripExtension
                 {
                     ParityFeedback.Denied(left, spot, ParityFeedback.WrongAngle);
                     Affordance.Hover(left, spot, DenyReason.WrongAngle);
+                    return false;
+                }
+                // A red warning, not the teal "would work" mark: it must show with UI.ActionHints off too.
+                if (petrifies)
+                {
+                    Affordance.Hover(left, spot, DenyReason.WouldPetrify, DenyHint.At(spot));
                     return false;
                 }
                 Affordance.Mark(left, spot, DenyReason.NeedsFriend, DenyHint.At(spot));

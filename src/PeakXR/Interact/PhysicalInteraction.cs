@@ -3465,7 +3465,14 @@ internal static class PhysicalInteraction
             // The spool's own tie-off refused: at the hand, so the held spool turns red while the press is held.
             else if (handsOk && UseDenial.SpoolRefused(c, held, out var hint))
                 Affordance.DenyAtHand(primaryHand.Left, DenyReason.NoWall, hint);
-            else if (handsOk)
+            // A use that would petrify you to 100 is refused by ItemGestures.BeforeUsing with its cue, not ticked (#223).
+            else if (
+                handsOk
+                && !(
+                    Physical.ItemGestures.WouldPetrify
+                    && ReferenceEquals(held, Physical.ItemGestures.Held)
+                )
+            )
                 Haptics.Play(primaryHand.Left, HapticVocabulary.Tick);
         }
 

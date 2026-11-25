@@ -53,6 +53,7 @@ public class AffordanceVocabularyTests
     [InlineData(DenyReason.Petrified, CueGlyph.Padlock)]
     [InlineData(DenyReason.FuseLit, CueGlyph.Danger)]
     [InlineData(DenyReason.DangerSoon, CueGlyph.Danger)]
+    [InlineData(DenyReason.WouldPetrify, CueGlyph.Danger)]
     [InlineData(DenyReason.MicAlwaysOn, CueGlyph.Slash)]
     [InlineData(DenyReason.UseOtherHand, CueGlyph.Bar)]
     [InlineData(DenyReason.Stuck, CueGlyph.Wait)]
@@ -71,7 +72,15 @@ public class AffordanceVocabularyTests
         Assert.Equal(DenyReason.DangerSoon + 1, DenyReason.MicAlwaysOn);
         Assert.Equal(DenyReason.HappenedHere + 1, DenyReason.NothingHeld);
         Assert.Equal(DenyReason.NothingHeld + 1, DenyReason.CantDrop);
-        Assert.Equal(DenyReason.CantDrop + 1, DenyReason.Count);
+        Assert.Equal(DenyReason.CantDrop + 1, DenyReason.WouldPetrify);
+        Assert.Equal(DenyReason.WouldPetrify + 1, DenyReason.Count);
+    }
+
+    [Fact]
+    public void WouldPetrify_SaysItPetrifies()
+    {
+        Assert.Equal("Would petrify you", DenyText.Label(DenyReason.WouldPetrify));
+        Assert.Equal("A campfire lowers it", DenyText.Hint(DenyReason.WouldPetrify));
     }
 
     [Fact]

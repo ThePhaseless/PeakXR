@@ -22,6 +22,8 @@ namespace PeakXR.Interact.Physical;
 /// at the face, where it has to go. Near a skeleton the read is off: the book there revives (interact.world), and
 /// the two never overlap (<see cref="ReadZone"/>).</item>
 /// </list>
+/// A held item whose use would petrify you to 100 is refused on every route, with the WouldPetrify cue at the hand
+/// (<see cref="ItemGestures.BeforeUsing"/>, #223).
 /// The holding hand's tracked grip is used, not the physics item: held items collide with the holder's own body.
 /// </summary>
 internal static class HeldGestures
@@ -193,7 +195,12 @@ internal static class HeldGestures
             // No face to hold it to: a trigger refused for a face-only item (TriggerRefused) says so at the hand.
             bool left = ItemGestures.HoldLeft;
             if (TriggerPressed(left) && ItemGestures.TriggerRefused(ItemGestures.Held))
-                Affordance.DenyAtHand(left, DenyReason.NotNow, default, ItemGestures.Held);
+                Affordance.DenyAtHand(
+                    left,
+                    ItemGestures.WouldPetrify ? DenyReason.WouldPetrify : DenyReason.NotNow,
+                    default,
+                    ItemGestures.Held
+                );
             return;
         }
         UpdateBugle(rig, cfg, hand, dt);
@@ -210,6 +217,13 @@ internal static class HeldGestures
         if (!read && !commune)
         {
             ResetFace();
+            // The trigger refused because the use would petrify you (TriggerRefused): once per press, at the hand.
+            if (
+                ItemGestures.WouldPetrify
+                && TriggerPressed(left)
+                && !Social.SocialHands.Instance.HandOverOwnsTrigger
+            )
+                Affordance.DenyAtHand(left, DenyReason.WouldPetrify, default, ItemGestures.Held);
             MouthHint(rig, hand, left, use);
             return;
         }
@@ -318,6 +332,7 @@ internal static class HeldGestures
         // At a friend's mouth the trigger is the hand-over's squeeze (interact.social), not a try at eating here.
         if (
             Social.SocialHands.Instance.HandOverOwnsTrigger
+            || ItemGestures.WouldPetrify
             || !TriggerPressed(left)
             || (use != UseGesture.Eat && use != UseGesture.Drink)
             || !ItemGestures.TriggerRefused(ItemGestures.Held)

@@ -57,6 +57,8 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.162-build-not-at-mouth", "Checkpoint Flag", 20f, NotAtMouthStep);
         yield return ItemStep("vr.163-build", "Checkpoint Flag", 30f, BuildStep);
         yield return ItemStep("vr.164-commune-guard", "Cursed Skull", 25f, CommuneGuardStep);
+        yield return Restoring("vr.164b-amulet-petrify", 60f, AmuletPetrifyStep());
+        yield return WarpBack();
         yield return ItemStep("vr.165-read-cancel", "Book of Bones", 20f, ReadCancelStep);
         yield return ItemStep("vr.166-eat-cancel", AppleFragment, 20f, EatCancelStep);
         yield return HandStep("vr.167-secondary-deny", 20f, SecondaryDenyStep());

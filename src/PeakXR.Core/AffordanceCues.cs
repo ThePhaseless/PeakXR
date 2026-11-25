@@ -77,7 +77,8 @@ public static class DenyGlyph
             DenyReason.UsedUp or DenyReason.NotLit => CueGlyph.Empty,
             DenyReason.TooHeavy => CueGlyph.Weight,
             DenyReason.Spoiled => CueGlyph.Wavy,
-            DenyReason.FuseLit or DenyReason.DangerSoon => CueGlyph.Danger,
+            DenyReason.FuseLit or DenyReason.DangerSoon or DenyReason.WouldPetrify =>
+                CueGlyph.Danger,
             _ => CueGlyph.Slash,
         };
 }
