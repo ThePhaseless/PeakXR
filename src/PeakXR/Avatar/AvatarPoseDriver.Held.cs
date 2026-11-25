@@ -86,7 +86,7 @@ public partial class AvatarPoseDriver
     /// <summary>
     /// The equip's own attach (the <c>CharacterItems.AttachItem</c> prefix, CharacterItems.cs:634-637). The holding hand
     /// is picked an Update after <c>currentItem</c> is set (PhysicalInteraction.TrackHeldItem), so the equip can place
-    /// the item for the hand the last item was in (<c>item.Move</c>, CharacterItems.cs:605, :619) and the pick then looks
+    /// the item for the hand the last item was in (<c>item.Move</c>, CharacterItems.cs:605, :618) and the pick then looks
     /// like a hand-over: the weld put the new hand on a Glider lying 1.03 m away, a metre off its arm, and that threw
     /// the body into the glide (#230). The pick is no hand-over: no ease, and the item is put on the picked hand's pose
     /// first, as the equip itself places it.
@@ -96,7 +96,7 @@ public partial class AvatarPoseDriver
         // A pick seen only now starts its ease in TrackHandoff: ended here, after it.
         TrackHandoff();
         handoffAt = -10f;
-        bool picked = equipPick;
+        bool picked = equipPick && !EquipSettled;
         equipPick = false;
         if (
             picked
@@ -965,9 +965,10 @@ public partial class AvatarPoseDriver
             return;
         }
         // No weld of ours: vanilla's, once its attach has settled (CharacterItems.cs:617, then :632).
-        // sinceItemAttach is the last item's until the equip's loop resets it (CharacterItems.cs:617), which starts a
-        // physics tick after currentItem is set: without the joint test this welded the hand the last item was in to a
-        // just-given item 0.4-1.2 m away, and the pick of its hand then read as a hand-over (#230).
+        // The equip steps the ragdoll itself (CharacterItems.cs:606, which runs this) with currentItem already set
+        // (:594) and sinceItemAttach still the last item's (reset at :617): without the joint test this welded the hand
+        // the last item was in to a just-given item 0.4-1.2 m away, on every equip, and the pick of its hand then read
+        // as a hand-over (#230).
         if (
             vanillaWeldChecked != item
             && Owner.data.sinceItemAttach > 0.5f
@@ -1014,8 +1015,7 @@ public partial class AvatarPoseDriver
                 );
             handoffRot = inv * (fromTwo ? itemTargetRot : item.transform.rotation);
             handoffAt = Time.time;
-            // Read only by the equip's attach; a free item's hand-over sets it too, and no attach follows that.
-            equipPick = !Welds(item.rig);
+            equipPick = !Welds(item.rig) && !EquipSettled;
             // Our weld on this item, not a joint left by an item destroyed in the hand (no UnAttachItem then): that
             // one let a just-given item go before its own attach (#230).
             if (Welds(item.rig))
