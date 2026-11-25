@@ -1180,7 +1180,7 @@ internal sealed partial class SelfTestRunner
         /// there (a gap seen only in a snap's grace or the swings judges nothing).</summary>
         public bool GapSeen => GapMost >= 0f;
 
-        /// <summary>Seconds the distance has stayed within 1 mm a frame.</summary>
+        /// <summary>Seconds the distance has stayed within 1 mm of <see cref="Last"/>, where this steady span began.</summary>
         public float SteadyFor;
     }
 
@@ -1229,8 +1229,15 @@ internal sealed partial class SelfTestRunner
             else if (!e.Snapping)
                 e.SwingMost = Mathf.Max(e.SwingMost, d);
             float steady = gap >= 0f ? gap : d;
-            e.SteadyFor = Mathf.Abs(steady - e.Last) < 0.001f ? e.SteadyFor + Time.deltaTime : 0f;
-            e.Last = steady;
+            // Against where the steady span began, not the frame before: at 39 fps a gap still closing at 0.03 m/s
+            // moves under 1 mm a frame, and the hold was then judged from 0.028 m of the swing's lag.
+            if (Mathf.Abs(steady - e.Last) < 0.001f)
+                e.SteadyFor += Time.deltaTime;
+            else
+            {
+                e.SteadyFor = 0f;
+                e.Last = steady;
+            }
             yield return null;
         }
     }
