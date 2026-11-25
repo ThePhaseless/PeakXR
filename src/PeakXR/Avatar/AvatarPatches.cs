@@ -420,8 +420,6 @@ internal static class AvatarPatches
     {
         private static BodyTurn Turn => Pivot.Turn;
         private static float steppedAt = float.NaN;
-        private static System.Numerics.Vector2 appliedBefore;
-        private static System.Numerics.Vector2 turnBefore;
         private static float headingChangedAt = float.NegativeInfinity;
 
         /// <summary>The local body's heading (degrees), NaN while it keeps to the look. A rig turn since the last physics
@@ -440,13 +438,12 @@ internal static class AvatarPatches
         internal static Vector3 Applied => Pivot.Level(Pivot.Queue.Applied);
 
         /// <summary><see cref="Applied"/> plus the rigid turns' shift of the parts-only mass centre
-        /// (<see cref="Pivot.TurnShift"/>), less what this physics step applied, which lands only when the step
-        /// simulates: what <see cref="BodyHold.Shift"/> moves the hold's anchor by on the step after. A rigid turn
-        /// writes the pose directly, so on its step the turn and its piece count at once.</summary>
-        internal static System.Numerics.Vector2 Landed =>
-            steppedAt == Time.fixedTime
-                ? appliedBefore + turnBefore
-                : Pivot.Queue.Applied + Pivot.TurnShift;
+        /// (<see cref="Pivot.TurnShift"/>): what <see cref="BodyHold.Shift"/> moves the hold's anchor by. This step's
+        /// piece counts at once: the mass centre the hold sums later in the same <c>CharacterRagdoll.FixedUpdate</c>
+        /// already holds it, for a <c>MovePosition</c> piece as for a direct-written turn. Handed over a step late, the
+        /// hold read every piece as 0.05 m of offset, pushed back at its cap, and after a re-anchor on that speed took
+        /// the last piece twice: the body crept one last piece on (vr.300: 0.03 m after a 45 degree snap, #205).</summary>
+        internal static System.Numerics.Vector2 Landed => Pivot.Queue.Applied + Pivot.TurnShift;
 
         /// <summary><c>Time.time</c> of the last applied piece or rigid turn: the feet moved (the shove's and the
         /// vertical rate's "a piece within 0.1 s").</summary>
@@ -498,8 +495,6 @@ internal static class AvatarPatches
                     return;
                 }
                 steppedAt = now;
-                appliedBefore = Pivot.Queue.Applied;
-                turnBefore = Pivot.TurnShift;
                 float rigTurn = Turn.TurnRig(RigYaw());
                 var d = c.data;
                 var flat = d.lookDirection_Flat;
@@ -555,20 +550,11 @@ internal static class AvatarPatches
                         : 0f;
                 if (Mathf.Abs(degrees) < 0.01f)
                     degrees = 0f;
-                bool turned = false;
                 if (
                     (piece != System.Numerics.Vector2.Zero || degrees != 0f)
-                    && Pivot.Apply(c, piece, now, degrees, out turned)
+                    && Pivot.Apply(c, piece, now, degrees, out _)
                 )
                     LastPieceAt = Time.time;
-                // A direct-written turn and its piece stand where they land at once, and HoldBody reads them later in
-                // this same CharacterRagdoll.FixedUpdate (ConfigureIK, CharacterRagdoll.cs:170). Left for the next
-                // step, they would hold the parts back by the piece.
-                if (turned)
-                {
-                    appliedBefore = Pivot.Queue.Applied;
-                    turnBefore = Pivot.TurnShift;
-                }
                 c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Heading, 0f);
             }
             catch (System.Exception e)
