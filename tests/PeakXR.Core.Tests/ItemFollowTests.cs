@@ -90,6 +90,9 @@ public class ItemFollowTests
         Assert.True(g.ProbesHeldBack(0.6f, equipSettled: true));
         // A hand within the rejoin distance of its controller has nothing to be held back from.
         Assert.False(g.ProbesHeldBack(g.Rejoin, equipSettled: true));
+        // #206: an item riding the weld's shift past a short arm moves with no hand lag at all.
+        Assert.True(g.ProbesHeldBack(0f, equipSettled: true, shifted: true));
+        Assert.False(g.ProbesHeldBack(0f, equipSettled: false, shifted: true));
     }
 
     [Fact]

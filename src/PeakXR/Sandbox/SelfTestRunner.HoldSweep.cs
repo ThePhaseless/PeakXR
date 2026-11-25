@@ -492,9 +492,20 @@ internal sealed partial class SelfTestRunner
         spawned.Add(item.gameObject);
         var row = new SweepRow { Item = prefab.name };
         var endOfFrame = new WaitForEndOfFrame();
+        bool left = false;
+        // Also for a hold voided as lost: a thrown body was off the ground, and the count said 0 (#230).
+        void Airborne()
+        {
+            if (sweepGesture.AirMax > SweepAirborne)
+                offGround.Add(
+                    F(
+                        $"{prefab.name} {(left ? "left" : "right")}: off the ground {sweepGesture.AirMax:0.00} s"
+                    )
+                );
+        }
         for (int h = 0; h < 2; h++)
         {
-            bool left = h == 1;
+            left = h == 1;
             LocalHold.ItemInLeftHand = left;
             LocalHold.TwoHand = false;
             // The sweep's pass to the left hand moves no hand: an arrival there, like the give.
@@ -517,6 +528,7 @@ internal sealed partial class SelfTestRunner
             if (item == null || HeldItem() != item || !info.Bind(item))
             {
                 lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");
+                Airborne();
                 break;
             }
             // Read at the end of a frame, once the drawn hand is on its grip and the item on its pose (#121).
@@ -528,6 +540,7 @@ internal sealed partial class SelfTestRunner
             if (item == null)
             {
                 lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");
+                Airborne();
                 break;
             }
             // A body thrown from where it stood at the give holds nothing where the hands are: no reading, the item is
@@ -539,6 +552,7 @@ internal sealed partial class SelfTestRunner
                         $"{prefab.name}: the body was thrown {Vector3.Distance(c.Center, givenAt):0.0} m during the {(left ? "left" : "right")} hold"
                     )
                 );
+                Airborne();
                 break;
             }
             var hold = SweepRead(
@@ -568,12 +582,7 @@ internal sealed partial class SelfTestRunner
                 outOfReach.Add(
                     $"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Zones(true)}"
                 );
-            if (sweepGesture.AirMax > SweepAirborne)
-                offGround.Add(
-                    F(
-                        $"{prefab.name} {(left ? "left" : "right")}: off the ground {sweepGesture.AirMax:0.00} s"
-                    )
-                );
+            Airborne();
             if (left)
             {
                 row.Left = hold;

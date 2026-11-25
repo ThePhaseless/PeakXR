@@ -22,11 +22,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.509: a Torch in the right hand at vr.504's neutral pose, with a hollow 0.6 m box (a concave MeshCollider on
-    /// Map, like the scout cannon's walls) 0.4 m past it. Case 1: the weld is let go once with the controller put at
-    /// the box's centre in one frame (the snap). Case 2: the controller moves there in 0.1 s (about 4 m/s, #206's
-    /// 4.7 m/s carry) and stays 0.9 s while the weld is let go every frame, so the torch rides the free velocity carry
-    /// throughout. Each time the torch's centre never goes more than 0.02 m inside the box, and with the controller
-    /// back at rest it is on its pose (0.05 m) and in its weld within 2 s.
+    /// Map, as both of the scout cannon's colliders are) whose near face is 0.03 m past the torch. Case 1: the weld is
+    /// let go once with the controller put at the box's centre in one frame (the snap). Case 2: the controller moves
+    /// there in 0.1 s (about 4 m/s, #206's 4.7 m/s carry) and stays 0.9 s while the weld is let go every fixed tick, so
+    /// the torch rides the free velocity carry throughout. Each time the torch's centre never goes more than 0.02 m
+    /// inside the box, and with the controller back at rest it is on its pose (0.05 m) and in its weld within 2 s.
     /// </summary>
     IEnumerator FreeItemPropStep()
     {
@@ -86,7 +86,25 @@ internal sealed partial class SelfTestRunner
         mesh.convex = false;
         box.transform.localScale = Vector3.one * PropEdge;
         var origin = VRRig.Instance.Origin;
-        var centreTracking = head + forward * 0.75f + Vector3.down * 0.35f + right * 0.18f;
+        // The near face 0.03 m clear of the torch as it lies at rest: a face put through the torch starts it inside
+        // the wall, which no guard can undo (the first runs put the face 0.04 m into it).
+        float reach = 0f;
+        var ahead = origin.TransformDirection(forward).normalized;
+        var restWorld = origin.TransformPoint(rest);
+        foreach (var col in item.GetComponentsInChildren<Collider>())
+        {
+            if (col.isTrigger)
+                continue;
+            var b = col.bounds;
+            reach = Mathf.Max(
+                reach,
+                Vector3.Dot(b.center - restWorld, ahead)
+                    + Mathf.Abs(ahead.x) * b.extents.x
+                    + Mathf.Abs(ahead.y) * b.extents.y
+                    + Mathf.Abs(ahead.z) * b.extents.z
+            );
+        }
+        var centreTracking = rest + forward * (reach + 0.03f + 0.5f * PropEdge);
         bool PlaceBox()
         {
             box.transform.SetPositionAndRotation(

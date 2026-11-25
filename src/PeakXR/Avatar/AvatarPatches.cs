@@ -167,7 +167,7 @@ internal static class AvatarPatches
             try
             {
                 var d = Driver(itemsCharacter(__instance));
-                return d == null || !d.AttachToHoldingHand(item);
+                return d == null || !d.AttachAtEquip(item);
             }
             catch (System.Exception e)
             {
