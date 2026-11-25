@@ -1,3 +1,4 @@
+using System;
 using PeakXR.Framework;
 
 namespace PeakXR.Avatar;
@@ -27,6 +28,17 @@ public sealed class AvatarFeature : Feature
         Patch(typeof(AvatarPatches.UnAttachItem));
         Patch(typeof(AvatarPatches.HoldItem));
         Patch(typeof(AvatarPatches.ItemWalkForce));
+        // A cosmetic fix must not roll back the arms and body when the game renames its target.
+        try
+        {
+            Patch(typeof(AvatarPatches.BasketballDribble));
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning(
+                $"[avatar.local] basketball dribble patch skipped: {e.GetBaseException().Message}"
+            );
+        }
         Patch(typeof(AvatarPatches.ItemDrag));
         Patch(typeof(AvatarPatches.HideBody));
         Patch(typeof(AvatarPatches.LevelLook));

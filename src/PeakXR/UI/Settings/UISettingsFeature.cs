@@ -33,6 +33,17 @@ public sealed class UISettingsFeature : Feature
         Patch(typeof(ShowSettingsPatch));
         Patch(typeof(LocalizationReloadPatch));
         Patch(typeof(SliderTextPatch));
+        // Only the Controls page note hangs on this name: a game rename must not roll back the whole feature.
+        try
+        {
+            Patch(typeof(ControlsNotePatch));
+        }
+        catch (System.Exception e)
+        {
+            Plugin.Log.LogWarning(
+                $"[ui.settings] Controls page note skipped: {e.GetBaseException().Message}"
+            );
+        }
         Plugin.Log.LogInfo(
             SliderTextPatch.Target != null
                 ? "[ui.settings] VR tab sliders: FloatSettingUI.GetFormattedString patched, rows keep their own format"

@@ -185,9 +185,32 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>A warp target for standing on <paramref name="stand"/> (ground + 0.1 m): the game's warp moves the
     /// body's centre there (Character.cs:1954-1960), so it is raised by the centre's height over the feet. A centre
-    /// sunk to the ground pops back up and lands off the spot (0.3 m at spawn, 1.1 m beside the test wall in run 32).</summary>
-    static Vector3 CentreOver(Character c, Vector3 stand) =>
-        stand + Vector3.up * Mathf.Clamp(c.Center.y - Feet(c).y - 0.1f, 0f, 1.2f);
+    /// sunk to the ground pops back up and lands off the spot (0.3 m at spawn, 1.1 m beside the test wall in run 32).
+    /// The lift is <see cref="standLift"/>, read only from a standing body: the game's own ground contact
+    /// (<c>groundPos</c>, CharacterData.cs:64, written at CharacterMovement.cs:752), not a fresh ray, so a ledge
+    /// moved away this frame cannot zero it. Standing means <c>isGrounded</c> (:59), <c>groundedFor</c> (:113) over
+    /// 0.2 s, no <c>fallSeconds</c> (:231), not <c>isCrouching</c> (:158), <c>passedOut</c> (:19) or <c>dead</c>
+    /// (:336); <c>Center</c> is the torso (Character.cs:274).</summary>
+    static Vector3 CentreOver(Character c, Vector3 stand)
+    {
+        var d = c.data;
+        if (
+            d.isGrounded
+            && d.groundedFor > 0.2f
+            && d.fallSeconds <= 0f
+            && !d.passedOut
+            && !d.dead
+            && !d.isCrouching
+        )
+            standLift = Mathf.Clamp(c.Center.y - d.groundPos.y - 0.1f, 0f, 1.2f);
+        return stand + Vector3.up * standLift;
+    }
+
+    /// <summary>The centre's height over the feet, less the stand's 0.1 m, last read with the body standing
+    /// (<see cref="CentreOver"/>). A body mid-fall, lying after a fall or over no ground reads near zero: a warp with
+    /// that lift sank the centre into the vine test ledge, the body fell through and settled 12-14 m off (#142).
+    /// Before any standing read it holds the clamp's top, so a warp lands a little high and drops.</summary>
+    static float standLift = 1.2f;
 
     /// <summary>Face above the grip vr.46 needs: the 0.4 m pull, the ~1.4 m jump and the catch above the body. Run 29's
     /// wall (1.2 m proven) ran out under the jump, the game ended the climb and there was nothing left to catch.</summary>
@@ -1261,7 +1284,9 @@ internal sealed partial class SelfTestRunner
     /// <see cref="CentreOver"/>) and it sank under it: the grip sat 1.14 m above the eye (tracking y 2.74). The gate
     /// before 0.3.1: rock stood where the ledge went under the vine's middle and pushed the body about 1 m along it, so
     /// the hand landed past the reach guard by a varying amount (#142). The stand needs room and the body has to land
-    /// on it, or the next point along the vine is tried; with none the step fails as setup.
+    /// on it, or the next point along the vine is tried; with none the step fails as setup. A retry after a fall
+    /// lifted the centre by a near-zero read of the fallen body, so it sank into the ledge and slid off (#142): the
+    /// warp now takes <see cref="standLift"/>, and each try names the lift it used.
     /// </summary>
     IEnumerator VineLedge()
     {
@@ -1310,9 +1335,16 @@ internal sealed partial class SelfTestRunner
             if (off <= VineStandSlack)
             {
                 vineSpot = marker;
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vine stand {along:0.0} along it on try {warps}, settled {off:0.00} m off, lift {standLift:0.00} m"
+                    )
+                );
                 yield break;
             }
-            tried += F($"{along:0.0} along it: the body settled {off:0.00} m off {feet}; ");
+            tried += F(
+                $"{along:0.0} along it: the body settled {off:0.00} m off {feet}, lift {standLift:0.00} m; "
+            );
         }
         Fail("setup: no stand under the vine held: " + tried);
     }
