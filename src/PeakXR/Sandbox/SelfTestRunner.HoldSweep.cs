@@ -17,8 +17,9 @@ namespace PeakXR.Sandbox;
 /// <summary>
 /// <c>vr.504-hold-sweep</c>: every holdable item of the game's <c>ItemDatabase</c>, held in the right hand and then the
 /// left at one neutral controller pose, judged on how it sits in the drawn hand (Core <see cref="HoldSweep"/>):
-/// levitation, the forearm inside it, a stick across the fist, the item off its controller and the second grip. The
-/// game's own hold is the baseline, so an item the game itself holds off its hand is listed as such, not failed.
+/// levitation, the forearm inside it, a stick across the fist, the item off its controller, the ragdoll hand off its
+/// controller and the second grip. The game's own hold is the baseline, so an item the game itself holds off its hand
+/// is listed as such, not failed. A hold that lifts its holder off the ground fails the step (#230).
 /// docs/research/hold-points.md predicts what it finds.
 /// </summary>
 internal sealed partial class SelfTestRunner
@@ -75,6 +76,10 @@ internal sealed partial class SelfTestRunner
         public float EyeHand;
         public float EyeItem;
 
+        /// <summary>Seconds the holder has been off the ground, and the longest such run during the hold.</summary>
+        public float AirRun;
+        public float AirMax;
+
         public readonly bool Any => Mouth || Face || Other || Trigger;
 
         /// <summary>A rest here would start the use: the item in its zone and the hand where the route needs it
@@ -108,6 +113,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far the body may move during an item before its hold is void, and how far it may stand from
     /// where the sweep started before it is warped back, metres.</summary>
     const float SweepHomeRadius = 0.5f;
+
+    /// <summary>Seconds off the ground that void a hold: a Glider lifted by its give rose 0.4-0.5 m in 0.3 s and then
+    /// glided (#230).</summary>
+    const float SweepAirborne = 0.2f;
 
     /// <summary>
     /// Takes the held item out of the game while it is still in the hand, never through a drop: a dropped item can act
@@ -201,6 +210,8 @@ internal sealed partial class SelfTestRunner
         sweepGesture.FaceGap = Mathf.Min(sweepGesture.FaceGap, HeldGestures.FaceDistance);
         sweepGesture.EyeHand = Mathf.Min(sweepGesture.EyeHand, eyeHand);
         sweepGesture.EyeItem = Mathf.Min(sweepGesture.EyeItem, eyeItem);
+        sweepGesture.AirRun = c.data.isGrounded ? 0f : sweepGesture.AirRun + Time.unscaledDeltaTime;
+        sweepGesture.AirMax = Mathf.Max(sweepGesture.AirMax, sweepGesture.AirRun);
         int key =
             (mouth ? 1 : 0)
             | (face ? 2 : 0)
@@ -270,6 +281,7 @@ internal sealed partial class SelfTestRunner
         var atRest = new List<string>();
         var inZone = new List<string>();
         var outOfReach = new List<string>();
+        var offGround = new List<string>();
         string died = null;
         var home = c.Center;
         bool recentreHelps = true;
@@ -304,7 +316,19 @@ internal sealed partial class SelfTestRunner
                 );
             }
             yield return Guard(
-                SweepItem(c, driver, prefab, info, rows, lost, skipped, atRest, inZone, outOfReach),
+                SweepItem(
+                    c,
+                    driver,
+                    prefab,
+                    info,
+                    rows,
+                    lost,
+                    skipped,
+                    atRest,
+                    inZone,
+                    outOfReach,
+                    offGround
+                ),
                 Now + SweepItemBudget,
                 e => lost.Add($"{itemName}: {(e == null ? "over its time" : e.Message)}")
             );
@@ -370,10 +394,14 @@ internal sealed partial class SelfTestRunner
             F($"[selftest] vr.504 box in a use zone, hand out of reach ({outOfReach.Count}): ")
                 + (outOfReach.Count > 0 ? string.Join("; ", outOfReach) : "none")
         );
-        string tally = F(
-            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line)"
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 off the ground ({offGround.Count}): ")
+                + (offGround.Count > 0 ? string.Join("; ", offGround) : "none")
         );
-        if (fail > 0 || lost.Count > 0 || atRest.Count > 0 || died != null)
+        string tally = F(
+            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground"
+        );
+        if (fail > 0 || lost.Count > 0 || atRest.Count > 0 || offGround.Count > 0 || died != null)
             Fail(
                 (
                     died != null
@@ -384,6 +412,11 @@ internal sealed partial class SelfTestRunner
                     + (worst.Count > 0 ? "; worst: " + string.Join("; ", worst) : "")
                     + (lost.Count > 0 ? "; lost: " + string.Join("; ", lost) : "")
                     + (atRest.Count > 0 ? "; use at rest: " + string.Join("; ", atRest) : "")
+                    + (
+                        offGround.Count > 0
+                            ? "; off the ground: " + string.Join("; ", offGround)
+                            : ""
+                    )
             );
         else
             stepNote = tally;
@@ -416,7 +449,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>One item: given, judged in the right hand, moved to the left and judged again, let go. Records a lost
-    /// item instead of failing the step, so one cannot stop the sweep.</summary>
+    /// item instead of failing the step, so one cannot stop the sweep, and a hold that lifted its holder off the ground
+    /// for more than <see cref="SweepAirborne"/> in <paramref name="offGround"/>.</summary>
     IEnumerator SweepItem(
         Character c,
         AvatarPoseDriver driver,
@@ -427,7 +461,8 @@ internal sealed partial class SelfTestRunner
         List<string> skipped,
         List<string> atRest,
         List<string> inZone,
-        List<string> outOfReach
+        List<string> outOfReach,
+        List<string> offGround
     )
     {
         var givenAt = c.Center;
@@ -533,6 +568,12 @@ internal sealed partial class SelfTestRunner
                 outOfReach.Add(
                     $"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Zones(true)}"
                 );
+            if (sweepGesture.AirMax > SweepAirborne)
+                offGround.Add(
+                    F(
+                        $"{prefab.name} {(left ? "left" : "right")}: off the ground {sweepGesture.AirMax:0.00} s"
+                    )
+                );
             if (left)
             {
                 row.Left = hold;
@@ -602,6 +643,7 @@ internal sealed partial class SelfTestRunner
             Axis = float.NaN,
             GameAxis = float.NaN,
             PoseError = float.NaN,
+            HandLag = float.NaN,
             SecondGap = float.NaN,
             GameSecondGap = float.NaN,
         };
@@ -693,8 +735,12 @@ internal sealed partial class SelfTestRunner
             );
         }
 
+        // The weld gate's own measure, so it judges what the weld judges; NaN while the game's own weld carries it.
         if (driver.HeldTarget(out var pos, out var rot))
+        {
             r.PoseError = Vector3.Distance(t.position, pos);
+            r.HandLag = Mathf.Max(0f, driver.HeldHandLag);
+        }
         float poseAngle = Quaternion.Angle(t.rotation, rot);
 
         // The second hand's fist on its grip (the left hand bone there, as the game's left IK puts it): on the hold's
@@ -767,7 +813,7 @@ internal sealed partial class SelfTestRunner
             R = r,
             V = v,
             Brief = F(
-                $"{v.Class} score {v.Score:0.0} ({v.Lead}) gap {r.Gap:0.000} m (game {r.GameGap:0.000}), hand off grip {r.HandOff:0.000}, forearm depth {r.ForearmDepth:0.000} (game {r.GameForearmDepth:0.000}), axis {r.Axis:0} deg (game {r.GameAxis:0}), off pose {r.PoseError:0.000} m, second {r.SecondGap:0.000} (game {r.GameSecondGap:0.000}){(v.Reason.Length > 0 ? ": " + v.Reason : "")}; {extra}"
+                $"{v.Class} score {v.Score:0.0} ({v.Lead}) gap {r.Gap:0.000} m (game {r.GameGap:0.000}), hand off grip {r.HandOff:0.000}, forearm depth {r.ForearmDepth:0.000} (game {r.GameForearmDepth:0.000}), axis {r.Axis:0} deg (game {r.GameAxis:0}), off pose {r.PoseError:0.000} m, hand lag {r.HandLag:0.000}, second {r.SecondGap:0.000} (game {r.GameSecondGap:0.000}){(v.Reason.Length > 0 ? ": " + v.Reason : "")}; {extra}"
             ),
         };
     }

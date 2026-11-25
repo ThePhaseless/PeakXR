@@ -55,6 +55,8 @@ internal sealed partial class SelfTestRunner
             60f + SweepPerItem * SandboxActions.Items.Count,
             HoldSweepStep()
         );
+        // Restoring: the step builds a test prop, which must go after it.
+        yield return Restoring("vr.509-free-item-prop", 30f, FreeItemPropStep());
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
         yield return HandStep("vr.286-quick-release", 25f, QuickReleaseStep());
