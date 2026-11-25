@@ -295,11 +295,13 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.490-rebind-prompt-exit", 20f, RebindPromptExitCheck());
             // Use steps need run-only systems (achievements, item render features), so they run in the level.
             yield return Uses();
+            yield return ItemHandUses();
             yield return Mobs();
             yield return VRStep("vr.07-comfort", 100f, ComfortCheck());
             yield return VRStep("vr.235-ragdoll-vignette", 15f, RagdollVignetteCheck());
             yield return VRStep("vr.34-blind", 15f, BlindCheck());
             yield return HandSteps();
+            yield return EmotePlaySteps();
             yield return SpatialSteps();
             var warp = WarpCompass(out var warpTo);
             foreach (var segment in SandboxActions.Segments)
@@ -324,6 +326,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 // Open desert with sky (TheKiln's spawn is indoors, so its frames all looked the same).
                 if (segment == Segment.Caldera)
                     yield return TimeSteps();
+                if (segment == Segment.Alpine)
+                    yield return SnowSteps();
             }
             // Each kills the solo player and revives them, so nothing after can trip over a death.
             yield return DeathSteps();

@@ -1,0 +1,589 @@
+using System.Collections;
+using Peak;
+using PeakXR.Avatar;
+using PeakXR.Framework;
+using PeakXR.Interact.Lights;
+using PeakXR.Interact.Physical;
+using PeakXR.VR;
+using UnityEngine;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>Glide, worn-pack and rocket rows of <see cref="ItemHandUses"/> (#214): items that act while held in the
+/// air or worn on the back. Every row moves the body, so each sets <see cref="warpedForProp"/> for the row teardown's
+/// <see cref="WarpBack"/>.</summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>Metres the glider row warps the body up: long enough for a second of glide before the ground.</summary>
+    const float WornGlideHeight = 14f;
+
+    /// <summary>A glide's mean descent may be at most this share of a free fall's over the same airborne time.</summary>
+    const float WornGlideDescent = 0.6f;
+
+    /// <summary>Hand travel (m) across the backpack wheel: past DriveWheel's 0.06 m deadzone, as vr.32's sweep.</summary>
+    const float WornWheelTravel = 0.15f;
+
+    /// <summary>Seconds from <c>Rocketpack.lit</c> to its push: 2.9 s, then 0.1 s more (Rocketpack.cs:44-48).</summary>
+    const float WornRocketFuse = 3f;
+
+    /// <summary>Farthest the torch hand may sit from its shoulder at the worn fuse (m): a stretched arm.</summary>
+    const float WornArm = 0.75f;
+
+    /// <summary>Wrist pitches (deg about the head's right; negative tips the fingers up and back over the shoulder)
+    /// tried to bring a held torch's flame onto the wearer's own fuse.</summary>
+    static readonly float[] WornTips = { -150f, -120f, -90f, -60f, -30f, 0f, 30f, 60f };
+
+    /// <summary>
+    /// Glider held while airborne. The game glides only a held glider off the ground with stamina left
+    /// (Glider.FixedUpdate, Glider.cs:50-98: <c>_gliding</c> is cleared at :52 and set at :78) and slows the fall
+    /// through <c>CharacterMovement.ApplyGlider</c>. The body warps 14 m up (as vr.145 does) and the glide is judged
+    /// against a free fall over the same airborne time.
+    /// </summary>
+    IEnumerator WornGlide(Item item)
+    {
+        var c = Character.localCharacter;
+        if (
+            Physics.Raycast(
+                c.Center,
+                Vector3.up,
+                WornGlideHeight + 1f,
+                HelperFunctions.terrainMapMask
+            )
+        )
+        {
+            SetupSkip("no open sky above the player for the glide");
+            yield break;
+        }
+        yield return GiveAndHold(item);
+        if (!stepOk)
+            yield break;
+        var held = HeldItem();
+        bool holdLeft = LocalHold.ItemInLeftHand;
+        yield return GripTo(holdLeft, 1f, 0.1f);
+        var info = new ItemHoldInfo();
+        info.Bind(held);
+        string hands = "one hand";
+        if (info.Profile.Handedness != Core.Handedness.OneHand)
+        {
+            // The second hand on the wing, as vr.14 joins it.
+            bool free = !holdLeft;
+            var last = held.Center();
+            yield return MoveTo(
+                free,
+                () =>
+                {
+                    if (held != null)
+                        last = held.Center();
+                    return last;
+                },
+                0.5f
+            );
+            yield return GripTo(free, 1f, 0.1f);
+            yield return WaitFor(() => LocalHold.TwoHand, 2f);
+            hands = LocalHold.TwoHand ? "both hands" : "both hands asked, the second did not join";
+        }
+        var gliding = GameMember.Field<Glider, bool>("_gliding");
+        warpedForProp = true;
+        SandboxActions.Warp(c, c.Center + Vector3.up * WornGlideHeight);
+        yield return WaitFor(() => !c.warping && !c.data.isGrounded, 2f);
+        if (c.data.isGrounded)
+        {
+            Fail("could not set up: the warp up did not leave the ground");
+            yield break;
+        }
+        // A held copy can be swapped across a warp (FlameToFuse's torch was): read it again.
+        held = HeldItem();
+        var glider = held != null ? held.GetComponentInChildren<Glider>(true) : null;
+        // The copy can be gone by the landing wait below.
+        string heldName = held != null ? held.name : "";
+        if (glider == null)
+        {
+            Fail("could not set up: no glider in hand after the warp up");
+            yield break;
+        }
+        float g = -Physics.gravity.y;
+        float t0 = Now,
+            lastT = t0,
+            glideTime = 0f,
+            drop = 0f,
+            across = 0f,
+            freeFall = 0f;
+        var lastAt = c.Center;
+        while (Now - t0 < 3f && !c.data.isGrounded)
+        {
+            yield return null;
+            float now = Now,
+                dt = now - lastT;
+            var at = c.Center;
+            if (glider != null && gliding(glider))
+            {
+                glideTime += dt;
+                drop += lastAt.y - at.y;
+                across += FlatDistance(lastAt, at);
+                // A free fall from rest at t0 covers g * tau * dt in this frame.
+                freeFall += g * ((lastT + now) * 0.5f - t0) * dt;
+            }
+            lastAt = at;
+            lastT = now;
+        }
+        float airborne = Now - t0;
+        float stamina = c.data.currentStamina,
+            fallSeconds = c.data.fallSeconds;
+        yield return WaitFor(() => c.data.isGrounded, 6f);
+        float span = Mathf.Max(glideTime, 1e-3f);
+        var note = F(
+            $"{heldName} in {hands}: glided {glideTime:0.00} s of {airborne:0.00} s airborne, descent {drop / span:0.0} m/s against a free fall's {freeFall / span:0.0} m/s, across {across / span:0.0} m/s; stamina {stamina:0.00}, fallSeconds {fallSeconds:0.00}"
+        );
+        if (glideTime < 1f)
+            Fail("the glider did not glide for 1 s: " + note);
+        else if (drop > WornGlideDescent * freeFall)
+            Fail("the glide fell nearly as fast as a free fall: " + note);
+        else if (across / span <= 1f)
+            Fail("the glide did not carry the body forward: " + note);
+        else
+            stepNote = note;
+    }
+
+    /// <summary>
+    /// Fannypack or Jetpack worn by hand: the ground pack gripped opens its wheel (Backpack.Interact, Backpack.cs:32),
+    /// the hand picks the Wear slice and opening the grip wears it (BackpackWheel.Choose, BackpackWheel.cs:122-133).
+    /// A jetpack then climbs on the held jump button (CharacterMovement.cs:205-212, TryJetpack :426-466, the push in
+    /// JetpackRPC :585-616) and burns fuel. God mode stays on, so the drop after costs nothing.
+    /// </summary>
+    IEnumerator WornPack(Item item)
+    {
+        var c = Character.localCharacter;
+        bool left = !VRInput.LeftHanded;
+        yield return WornWear(item, left);
+        if (!stepOk)
+            yield break;
+        var slot = c.player.backpackSlot;
+        var type = item is Backpack bp ? bp.backpackType : slot.backpackType;
+        if (slot.backpackType != type)
+        {
+            Fail($"the worn slot holds a {slot.backpackType}, not the {type}");
+            yield break;
+        }
+        if (type != BackpackSlot.BackpackType.Jetpack)
+        {
+            stepNote = $"{item.name} worn through the wheel's Wear slice ({wornPick})";
+            yield break;
+        }
+        if (!slot.data.TryGetDataEntry<FloatItemData>(DataEntryKey.Fuel, out var fuel))
+        {
+            Fail("the worn jetpack has no Fuel entry (JetpackItem.cs:15-19 registers it)");
+            yield break;
+        }
+        float fuelBefore = fuel.Value;
+        // The jetpack moves the body; the teardown's WarpBack brings it home.
+        warpedForProp = true;
+        float y0 = c.Center.y;
+        float top = y0;
+        yield return PressJump();
+        // TryJetpack waits 0.3 s after the jump (CharacterMovement.cs:444).
+        for (float until = Now + 0.35f; Now < until; )
+        {
+            top = Mathf.Max(top, c.Center.y);
+            yield return null;
+        }
+        Script(DomLeft).Primary = true;
+        for (float until = Now + 1.5f; Now < until; )
+        {
+            top = Mathf.Max(top, c.Center.y);
+            yield return null;
+        }
+        Script(DomLeft).Primary = false;
+        float fuelAfter = slot.data.TryGetDataEntry<FloatItemData>(DataEntryKey.Fuel, out var f)
+            ? f.Value
+            : fuelBefore;
+        yield return WaitFor(() => c.data.isGrounded, 5f);
+        var note = F(
+            $"{item.name} worn ({wornPick}); rose {top - y0:0.00} m on the jump button, fuel {fuelBefore:0.0} to {fuelAfter:0.0}"
+        );
+        if (top - y0 < 2.5f)
+            Fail("the jetpack did not climb 2.5 m: " + note);
+        else if (fuelAfter >= fuelBefore)
+            Fail("the jetpack burned no fuel: " + note);
+        else
+            stepNote = note;
+    }
+
+    /// <summary>
+    /// Rocketpack. Clause A: a lit torch's flame on a ground pack's fuse (RocketFuse.Interact_CastFinished,
+    /// RocketFuse.cs:101-111) lights it; 3 s later it pushes itself along its own up for 3 s, then blows up and is
+    /// destroyed (Rocketpack.RPCA_Light, Rocketpack.cs:36-66). The direction is not judged: the pack lies however it
+    /// landed. Clause B: a second pack worn through the Wear slice, and the torch brought to the wearer's own fuse
+    /// (<c>CharacterBackpackHandler.rocketPackFuse</c>, CharacterBackpackHandler.cs:23, shown at :74) lights it
+    /// (RPCA_Light :209) and fires it (RPCA_Fire :228), which lifts the body. A held pack lit by its own use
+    /// (Peak/Action_LightRocketPack.cs:7) is not covered.
+    /// </summary>
+    IEnumerator WornRocket(Item item)
+    {
+        var c = Character.localCharacter;
+        var torchPrefab = FindItem(SandboxActions.Items, "Torch");
+        if (torchPrefab == null)
+        {
+            SetupSkip("no Torch item to light the fuse with");
+            yield break;
+        }
+        string held =
+            item.GetComponentInChildren<Action_LightRocketPack>(true) != null
+                ? "; held-pack light (Action_LightRocketPack) not covered"
+                : "";
+
+        // Clause A: the ground pack.
+        if (!SandboxActions.SpawnItemAt(item, GroundAhead(1.2f)))
+        {
+            Fail(SandboxActions.LastMessage);
+            yield break;
+        }
+        var go = SandboxActions.LastSpawned;
+        spawned.Add(go);
+        yield return Wait(0.6f);
+        var rocket = go != null ? go.GetComponentInChildren<Rocketpack>(true) : null;
+        var fuse = go != null ? go.GetComponentInChildren<RocketFuse>(true) : null;
+        if (rocket == null || fuse == null)
+        {
+            Fail(
+                "the spawned Rocketpack has no Rocketpack or RocketFuse: " + UseRowComponents(item)
+            );
+            yield break;
+        }
+        yield return FlameToFuse(torchPrefab, fuse, () => rocket != null && rocket.lit, 6f);
+        if (!stepOk)
+            yield break;
+        if (rocket == null || !rocket.lit)
+        {
+            Fail("the flame did not light the ground pack's fuse: " + flameNote);
+            yield break;
+        }
+        float fireAt = Now + WornRocketFuse;
+        var lay = rocket.transform.position;
+        // Pull the torch back, as a player steps back from a lit fuse.
+        yield return StandUp(torchLeft);
+        float travel = 0f,
+            goneAt = -1f;
+        while (Now < fireAt + 8f)
+        {
+            if (rocket == null)
+            {
+                goneAt = Now;
+                break;
+            }
+            if (Now <= fireAt + 4f)
+                travel = Mathf.Max(travel, Vector3.Distance(rocket.transform.position, lay));
+            yield return null;
+        }
+        var noteA = F(
+            $"ground pack lit, travelled {travel:0.00} m in 4 s of firing, destroyed {(goneAt < 0f ? "never" : (goneAt - fireAt).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s after firing")}"
+        );
+        if (travel < 3f)
+        {
+            Fail("the lit ground pack did not fly 3 m: " + noteA + held);
+            yield break;
+        }
+        if (goneAt < 0f)
+        {
+            Fail("the lit ground pack was not destroyed within 8 s of firing: " + noteA + held);
+            yield break;
+        }
+
+        // Clause B: the worn pack, lit by the torch still in hand.
+        var torch = HeldItem();
+        if (torch == null || !HandLights.IsLit(torch))
+        {
+            Fail("could not set up: no lit torch in hand after the ground pack; " + noteA);
+            yield break;
+        }
+        bool tl = LocalHold.ItemInLeftHand;
+        torchLeft = tl;
+        // The flame up and out to its side, off the second pack's fuse while the other hand wears it.
+        HeadFrame(out var head, out var forward, out var right);
+        yield return MoveTrack(
+            tl,
+            head + right * (tl ? -0.35f : 0.35f) + forward * 0.1f - Vector3.up * 0.2f,
+            0.4f
+        );
+        yield return WornWear(item, !tl);
+        if (!stepOk)
+            yield break;
+        if (c.player.backpackSlot.backpackType != BackpackSlot.BackpackType.Rocketpack)
+        {
+            Fail($"the worn slot holds a {c.player.backpackSlot.backpackType}, not a Rocketpack");
+            yield break;
+        }
+        yield return WornOwnFuse(tl);
+        if (!stepOk)
+            yield break;
+        stepNote = noteA + "; " + stepNote + held;
+    }
+
+    /// <summary>Which way the hand found the Wear slice, for the note.</summary>
+    string wornPick = "";
+
+    /// <summary>
+    /// Wears <paramref name="prefab"/> the player's way: spawned on the ground ahead, gripped with the
+    /// <paramref name="left"/> hand until its wheel opens (as vr.29), the Wear slice hovered by moving that hand
+    /// (BackpackWheelSlice.isBackpackWear, BackpackWheelSlice.cs:92) and the grip opened, which chooses it
+    /// (BackpackWheel.Update :96-99). Sets <see cref="useRowWore"/> once the slot fills.
+    /// </summary>
+    IEnumerator WornWear(Item prefab, bool left)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        // vr.29 run 29: a pack dropped into the plane's hull landed out of reach; face open ground first.
+        if (ClearHeading(c, rig, out float turn, out _))
+        {
+            rig.RotateYaw(turn);
+            yield return Wait(0.5f);
+        }
+        if (!SandboxActions.SpawnItemAt(prefab, GroundAhead(0.6f)))
+        {
+            Fail(SandboxActions.LastMessage);
+            yield break;
+        }
+        var go = SandboxActions.LastSpawned;
+        spawned.Add(go);
+        yield return Wait(0.6f);
+        var pack = go != null ? go.GetComponent<Backpack>() : null;
+        if (pack == null)
+        {
+            Fail("could not set up: the spawned pack has no Backpack");
+            yield break;
+        }
+        var at = pack.Center();
+        yield return ReachDown(left, () => pack != null ? at = pack.Center() : at, 0.6f);
+        if (OverReach(left) is { } far)
+        {
+            Fail(far);
+            yield break;
+        }
+        yield return GripTo(left, 1f, 0.1f);
+        // The pack's own hold before its wheel opens (openRadialMenuTime, Backpack.cs:14).
+        yield return Until(
+            () => c.data.usingBackpackWheel,
+            GameTiming.Budget(pack.GetInteractTime(c), 1f),
+            "the backpack wheel did not open on the grip"
+        );
+        if (!stepOk)
+            yield break;
+        yield return WornPickWear(left);
+        if (!stepOk)
+            yield break;
+        yield return GripTo(left, 0f, 0.1f);
+        yield return Until(() => !c.player.backpackSlot.IsEmpty(), 3f, "the pack was not worn");
+        useRowWore = !c.player.backpackSlot.IsEmpty();
+        if (!stepOk)
+            yield break;
+        yield return Until(
+            () => !c.data.usingBackpackWheel,
+            1f,
+            "the wheel stayed open after the wear"
+        );
+        if (!stepOk)
+            yield break;
+        yield return StandUp(left);
+        yield return Wait(0.5f);
+    }
+
+    /// <summary>
+    /// Moves the hand on the open backpack wheel until the Wear slice is hovered. BodyInventory.DriveWheel reads the
+    /// hand's travel head-relative and hands it to the game's gamepad pick, which takes the slice whose
+    /// <c>GetUpVector</c> is nearest (BackpackWheel.TestSelectSliceGamepad, BackpackWheel.cs:253-279): the hand moves
+    /// along the Wear slice's, then sweeps round as vr.32 does if that missed.
+    /// </summary>
+    IEnumerator WornPickWear(bool left)
+    {
+        var wheel = GUIManager.instance.backpackWheel;
+        bool WearChosen() => wheel.chosenSlice.IsSome && wheel.chosenSlice.Value.isBackpackWear;
+        BackpackWheelSlice wear = null;
+        foreach (var s in wheel.slices)
+        {
+            if (s != null && s.isBackpackWear)
+                wear = s;
+        }
+        if (wear == null)
+        {
+            Fail("the backpack wheel has no Wear slice");
+            yield break;
+        }
+        var start = Script(left).Position;
+        var up = wear.GetUpVector();
+        var aim = new Vector3(up.x, up.y, 0f).normalized;
+        yield return MoveTrack(left, start + VRInput.HeadRotation * aim * WornWheelTravel, 0.2f);
+        yield return Wait(0.3f);
+        wornPick = "aimed along the Wear slice";
+        for (int deg = 0; deg < 360 && !WearChosen(); deg += 30)
+        {
+            float a = deg * Mathf.Deg2Rad;
+            SetHand(
+                left,
+                start
+                    + VRInput.HeadRotation
+                        * new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f)
+                        * WornWheelTravel
+            );
+            yield return Wait(0.15f);
+            wornPick = F($"swept to {deg} degrees after the aimed move missed");
+        }
+        if (!WearChosen())
+            Fail("the hand hovered no Wear slice on the pack's wheel");
+    }
+
+    /// <summary>The <paramref name="left"/> arm's shoulder joint (its upper arm part), as Lean's Shoulders reads it.</summary>
+    static Vector3 WornShoulder(Character c, bool left) =>
+        c.refs.ragdoll.partDict.TryGetValue(
+            left ? BodypartType.Arm_L : BodypartType.Arm_R,
+            out var arm
+        )
+            ? arm.Rig.position
+            : c.Center;
+
+    /// <summary>
+    /// The held lit torch brought over the <paramref name="left"/> shoulder onto the wearer's own rocket fuse, the hand
+    /// kept within <see cref="WornArm"/> of that shoulder; then the fuse lights (<c>rocketLit</c>), fires
+    /// (<c>rocketActive</c>, CharacterBackpackHandler.cs:209-250) and must lift the body 3 m within 4 s of firing.
+    /// After a light it always waits out the flight and the landing, so the teardown never warps a flying body.
+    /// </summary>
+    IEnumerator WornOwnFuse(bool left)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        var mv = c.refs.movement;
+        var fuseGo = c.refs.backpackHandler.rocketPackFuse;
+        yield return WaitFor(() => fuseGo != null && fuseGo.activeInHierarchy, 1f);
+        var fuse = fuseGo != null ? fuseGo.GetComponentInChildren<RocketFuse>(true) : null;
+        if (fuse == null || !fuseGo.activeInHierarchy)
+        {
+            Fail("the worn Rocketpack shows no fuse on the back");
+            yield break;
+        }
+        var fuseCol = fuse.GetComponentInChildren<Collider>();
+        Vector3 Touch() => fuseCol != null ? fuseCol.bounds.center : fuse.transform.position;
+        var torch = HeldItem();
+        var flame = torch != null ? FireGestures.FlamePoint(torch) : null;
+        if (flame == null && torch != null)
+            flame = torch.transform;
+        if (flame == null)
+        {
+            Fail("could not set up: the torch left the hand on the wear");
+            yield break;
+        }
+        // Reach in tracking space, the player's metres: the flame leads the hand by up to the torch's length.
+        Vector3 Track(Vector3 world) => rig.Origin.InverseTransformPoint(world);
+        float lead = Mathf.Min(
+            Vector3.Distance(Track(rig.Hand(left).position), Track(flame.position)),
+            TorchInHand
+        );
+        float need = Vector3.Distance(Track(WornShoulder(c, left)), Track(Touch()));
+        if (need > WornArm + lead)
+        {
+            Fail(
+                F(
+                    $"worn rocket fuse out of a hand's reach: {need:0.00} m from the shoulder (arm {WornArm:0.00} m, flame {lead:0.00} m past the hand)"
+                )
+            );
+            yield break;
+        }
+        void HoldToShoulder()
+        {
+            var shoulder = Track(WornShoulder(c, left));
+            ref var hand = ref Script(left);
+            hand.Position = shoulder + Vector3.ClampMagnitude(hand.Position - shoulder, WornArm);
+        }
+        bool Lit() => mv.rocketLit || mv.rocketActive;
+        float closest = float.MaxValue;
+        float Off() =>
+            fuseCol != null
+                ? Vector3.Distance(fuseCol.ClosestPointOnBounds(flame.position), flame.position)
+                : Vector3.Distance(Touch(), flame.position);
+        // FlameToFuse's held tip pointed the flame forward and down at a ground fuse; drop it before the reach back.
+        FreeTurn(left);
+        // Over the shoulder first, as a player reaches back: carried level, the torch would sweep through the head.
+        BeginCarry();
+        for (float over = Now + 1.5f; Now < over && flame != null && !Lit(); )
+        {
+            var above = WornShoulder(c, left) + Vector3.up * 0.35f;
+            if (Vector3.Distance(flame.position, above) <= FuseHold)
+                break;
+            CarryToward(left, flame.position, above, FlameStall);
+            closest = Mathf.Min(closest, Off());
+            HoldToShoulder();
+            CapHandToReach(left);
+            yield return null;
+        }
+        // Of the wrist turns a player can make over the shoulder (up, back and down along the back), keep the one
+        // that brings the flame nearest the fuse, as FlameToFuse tips toward a low one.
+        HeadFrame(out _, out var level, out var across);
+        var keep = Script(left).Rotation;
+        float best = flame != null ? Off() : float.MaxValue;
+        foreach (float tip in WornTips)
+        {
+            if (flame == null || Lit())
+                break;
+            var turn = Quaternion.AngleAxis(tip, across) * HandLook(level, Vector3.up);
+            Script(left).Rotation = turn;
+            yield return null;
+            yield return null;
+            if (flame != null && Off() < best)
+            {
+                best = Off();
+                keep = turn;
+            }
+        }
+        HoldTurn(left, keep);
+        BeginCarry();
+        for (float end = Now + 6f; Now < end && flame != null && !Lit(); )
+        {
+            float off = Off();
+            closest = Mathf.Min(closest, off);
+            bool gameHolds =
+                Interaction.instance != null
+                && ReferenceEquals(Interaction.instance.currentHeldInteractible, fuse);
+            // Held still at the fuse for the light's 1 s hold (RocketFuse.GetInteractTime, RocketFuse.cs:50-53).
+            if (off > FuseHold && !gameHolds)
+                CarryToward(left, flame.position, Touch(), FlameStall);
+            HoldToShoulder();
+            CapHandToReach(left);
+            yield return null;
+        }
+        var reach = F(
+            $"flame closest {closest:0.00} m to the worn fuse, fuse {need:0.00} m from the shoulder, hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it"
+        );
+        if (!Lit())
+        {
+            // Outside the light's 0.12 m touch (FireGestures) the hand missed; inside it the fuse refused the flame.
+            Fail(
+                (
+                    closest > 0.12f
+                        ? "could not set up: the flame never reached the worn fuse: "
+                        : "the flame on the worn fuse did not light it: "
+                ) + reach
+            );
+            yield break;
+        }
+        // Lit: the pack fires whatever the judge says, so the flight is waited out on every path from here.
+        warpedForProp = true;
+        yield return StandUp(left);
+        yield return WaitFor(() => mv.rocketActive, WornRocketFuse + 1f);
+        bool fired = mv.rocketActive;
+        float y0 = c.Center.y,
+            top = y0;
+        for (float until = Now + 4f; fired && Now < until; )
+        {
+            top = Mathf.Max(top, c.Center.y);
+            yield return null;
+        }
+        yield return WaitFor(() => !mv.rocketActive, 3f);
+        yield return WaitFor(() => c.data.isGrounded, 6f);
+        var note = F(
+            $"worn pack lit and {(fired ? "fired" : "never fired")}, body rose {top - y0:0.00} m in 4 s; {reach}"
+        );
+        if (!fired)
+            Fail("the lit worn pack did not fire: " + note);
+        else if (top - y0 < 3f)
+            Fail("the worn rocket did not lift the body 3 m: " + note);
+        else
+            stepNote = note;
+    }
+}
