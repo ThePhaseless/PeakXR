@@ -4575,9 +4575,10 @@ internal sealed partial class SelfTestRunner
         }
         var ahead = Flat(rig.Origin.TransformDirection(level * Vector3.forward));
         float along = Vector3.Dot(Rig.RigDriver.StanceDebt, ahead);
-        // A short follow-up push can overshoot and rest behind the head (-0.06..-0.10 m, #197): step what is left to
+        // A walk can rest up to HoldBand behind the head (before #197's fix a short follow-up overshot to
+        // -0.06..-0.10 m), and a fixed step from there would land the debt on Start, not past it: step what is left to
         // LedgeStep, so the debt lands at LedgeStep. A leftover ahead of the head keeps the full step: the walk's Start
-        // counts from that rest point (BodyStance.cs:666), and a 0.152 m step off a 0.047 m rest ended 0.142 m from
+        // counts from that rest point (BodyStance.cs:680), and a 0.152 m step off a 0.047 m rest ended 0.142 m from
         // it, so the rest held and the walk waited for AtOnce (#197, run b).
         t.Step = LedgeStep - Mathf.Min(0f, along);
         t.Pushes0 = StanceCounters.Pushes;
