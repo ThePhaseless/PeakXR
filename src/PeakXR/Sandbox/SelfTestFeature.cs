@@ -289,7 +289,7 @@ static class SelfTestCampfirePatch
 
 /// <summary>
 /// Counts afflictions given to the local character by type, so a judge sees one that is gone the frame it lands: Chaos
-/// removes itself in its own <c>OnApplied</c> (Peak.Afflictions/Affliction_Chaos.cs:79), and a polled
+/// removes itself in its own <c>OnApplied</c> (Peak.Afflictions/Affliction_Chaos.cs:87), and a polled
 /// <c>HasAfflictionType</c> never sees it. Postfix on <c>CharacterAfflictions.AddAffliction(Affliction, bool)</c>
 /// (decomp Assembly-CSharp/CharacterAfflictions.cs:532), which drops a carried or remote character's (:534-548).
 /// </summary>

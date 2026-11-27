@@ -628,7 +628,7 @@ internal sealed partial class SelfTestRunner
     static void EffectAdd(Dictionary<STATUS, float> into, STATUS status, float change) =>
         into[status] = (into.TryGetValue(status, out var was) ? was : 0f) + change;
 
-    /// <summary>The game adds a status in whole steps of this (<c>AddStatus</c>, CharacterAfflictions.cs:823-826, floors
+    /// <summary>The game adds a status in whole steps of this (<c>AddStatus</c>, CharacterAfflictions.cs:824-826, floors
     /// to it): a 0.12 Poison seed landed as 0.10.</summary>
     const float StatusStep = 0.025f;
 
