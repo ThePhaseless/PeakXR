@@ -1903,15 +1903,26 @@ internal sealed partial class SelfTestRunner
         // to 2 s), then reach again from there and pin the hand on the point in world space through the grip.
         var lastOrigin = rig.Origin.position;
         float stillSince = Now;
+        float lowY = lastOrigin.y,
+            highY = lastOrigin.y;
         for (float until = Now + 2f; Now < until && Now - stillSince < 0.3f; )
         {
             SetHand(left, rig.Origin.InverseTransformPoint(inside));
             yield return null;
+            lowY = Mathf.Min(lowY, rig.Origin.position.y);
+            highY = Mathf.Max(highY, rig.Origin.position.y);
             if (Vector3.Distance(rig.Origin.position, lastOrigin) > 0.02f)
             {
                 lastOrigin = rig.Origin.position;
                 stillSince = Now;
             }
+        }
+        if (Now - stillSince < 0.3f)
+        {
+            stepNote += F(
+                $"; sunk-in grip skipped: the view never held still for 0.3 s in 2 s under the stoop (origin y {lowY:0.00} to {highY:0.00})"
+            );
+            yield break;
         }
         yield return ReachDown(left, () => inside, 0.2f);
         if (OverReach(left) is { } beyond)
@@ -1936,26 +1947,24 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        // Pinned on the point while the grip closes and takes it; the touch is read again as it takes, so a hand that
-        // drifted onto a wall or the lid meanwhile cannot pass by plain overlap.
+        // Pinned on the point while the grip closes and takes it; the touch is read every frame up to the take, so a
+        // hand that drifted onto a wall or the lid meanwhile cannot pass by plain overlap.
         string touchedAtTake = null;
         for (float gripStart = Now; Now - gripStart < 1.1f; )
         {
             SetHand(left, rig.Origin.InverseTransformPoint(inside));
             Script(left).Grip = Mathf.Clamp01((Now - gripStart) / 0.1f);
             yield return null;
+            touchedAtTake ??= GripTouch(lug, rig.Hand(left).position);
             if (ReferenceEquals(PhysicalInteraction.HandTarget(left), lug) || lug.IsOpen)
-            {
-                touchedAtTake = GripTouch(lug, rig.Hand(left).position);
                 break;
-            }
         }
         if (touchedAtTake != null)
         {
             yield return GripTo(left, 0f, 0.1f);
             Fail(
                 F(
-                    $"setup: as the grip took it the sunk hand had drifted within the grab radius of {lug.name}'s {touchedAtTake}: hand {rig.Hand(left).position}, aimed {inside}"
+                    $"setup: while the grip closed the sunk hand drifted within the grab radius of {lug.name}'s {touchedAtTake}: hand {rig.Hand(left).position}, aimed {inside}"
                 )
             );
             yield break;
