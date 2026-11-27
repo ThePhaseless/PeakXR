@@ -250,6 +250,10 @@ internal sealed partial class SelfTestRunner
             : 0f;
         float end = Now + Mathf.Max(GameTiming.Budget(useTime, lead), j0 ? 1.2f : 0f);
         float minEnd = Now + (j0 ? 1f : 0f);
+        float mouthGap = float.MaxValue,
+            mouthHandEyes = 0f;
+        bool mouthPutAway = false,
+            mouthSeen = false;
         try
         {
             while (Now < end)
@@ -263,6 +267,24 @@ internal sealed partial class SelfTestRunner
                     break;
                 if (!chest)
                     HoldUse(way, left);
+                // What the product's mouth route measures (PhysicalInteraction's mouth block), for a use that never
+                // starts: the item's contact point to the mouth, the hand to the eyes, a slot that would take it.
+                if (way == UseWay.Mouth)
+                {
+                    var rigNow = VRRig.Instance;
+                    float gap = HeldGestures.OwnMouthGap(
+                        rigNow.Hand(left),
+                        left,
+                        HeldGestures.OwnMouth(rigNow.Head)
+                    );
+                    if (gap < mouthGap)
+                    {
+                        mouthGap = gap;
+                        mouthHandEyes = HeldGestures.HandToEyes(left);
+                    }
+                    mouthPutAway |= Inventory.BodyInventory.Instance.TakesHeld(c, left);
+                    mouthSeen |= Interact.PhysicalInteraction.PrimaryAtMouth;
+                }
                 started |= held.isUsingPrimary || held.finishedCast;
                 if (held.isUsingPrimary)
                     usingFor += Time.unscaledDeltaTime;
@@ -341,7 +363,7 @@ internal sealed partial class SelfTestRunner
             EffectCheck missed = checks.Find(x => !x.Seen);
             if (!started)
                 Fail(
-                    $"primary use never started (route {ItemGestures.UseOf(held)}, the game allows a primary use {held != null && held.CanUsePrimary()}): {note}"
+                    $"primary use never started (route {ItemGestures.UseOf(held)}, the game allows a primary use {held != null && held.CanUsePrimary()}{(way == UseWay.Mouth ? F($", at the mouth: contact point closest {mouthGap:0.00} m, hand {mouthHandEyes:0.00} m from the eyes then, a body slot would take it {mouthPutAway}, the product saw it at the mouth {mouthSeen}") : "")}): {note}"
                 );
             else if (j0 && usingFor < 0.5f)
                 Fail("J0: the use was not held 0.5 s: " + note);
