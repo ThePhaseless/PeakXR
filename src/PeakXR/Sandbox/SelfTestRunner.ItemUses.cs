@@ -107,10 +107,27 @@ internal sealed partial class SelfTestRunner
             || item.GetComponentInChildren<CloudFungus>(true) != null
         )
             return UseRowShape.Thrown;
+        // A breaker with no use of its own is thrown, whatever its prompt says (HealingPuffShroom, BounceShroom: no
+        // ItemAction fires, so a trigger starts nothing).
         var breakable = item.GetComponentInChildren<Breakable>(true);
-        if (breakable != null && breakable.breakOnCollision && !item.UIData.hasMainInteract)
+        if (
+            breakable != null
+            && breakable.breakOnCollision
+            && (!item.UIData.hasMainInteract || !UseRowFires(item))
+        )
             return UseRowShape.Thrown;
         return UseRowShape.Effect;
+    }
+
+    /// <summary>Any <c>ItemAction</c> on the item runs on a use (<see cref="EffectFires"/>).</summary>
+    static bool UseRowFires(Item item)
+    {
+        foreach (var action in item.GetComponentsInChildren<ItemAction>(true))
+        {
+            if (EffectFires(action))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>Every shape but Effect drives the scripted hands.</summary>
@@ -249,6 +266,10 @@ internal sealed partial class SelfTestRunner
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
         Interact.Binoculars.BinocularsConfig.ForceHold = false;
+        // A row's setting changes (OnRestore), as Restoring undoes them for other steps.
+        var restore = bodyRestore;
+        bodyRestore = null;
+        Safe("use.restore", () => restore?.Invoke());
         if (useRowWore)
         {
             // Player.EmptySlot(3) takes the worn pack off (Player.cs:215), as hands.unwear does.
@@ -339,6 +360,16 @@ internal sealed partial class SelfTestRunner
             names.Add(a.GetType().Name);
         foreach (var comp in item.GetComponentsInChildren<ItemComponent>(true))
             names.Add(comp.GetType().Name);
+        // None of those: every script, so a row the map cannot place still names what the item is made of.
+        if (names.Count == 0)
+        {
+            foreach (var mb in item.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (mb != null && !names.Contains(mb.GetType().Name))
+                    names.Add(mb.GetType().Name);
+            }
+            return "scripts only: " + string.Join(", ", names);
+        }
         return string.Join(", ", names);
     }
 

@@ -61,6 +61,7 @@ public sealed class SelfTestFeature : Feature
         Patch(typeof(SelfTestUseProbe));
         Patch(typeof(SelfTestEndGamePatch));
         Patch(typeof(SelfTestCampfirePatch));
+        Patch(typeof(SelfTestAfflictionPatch));
         SelfTestProgressGuard.PatchOnce();
         SelfTestProgressGuard.Arm(Id);
         SelfTestRunner.BingBongRef = GameMember.Field<BingBongForceAbilities, Transform>(
@@ -283,6 +284,38 @@ static class SelfTestCampfirePatch
             return true;
         __instance.LightWithoutReveal();
         return false;
+    }
+}
+
+/// <summary>
+/// Counts afflictions given to the local character by type, so a judge sees one that is gone the frame it lands: Chaos
+/// removes itself in its own <c>OnApplied</c> (Peak.Afflictions/Affliction_Chaos.cs:79), and a polled
+/// <c>HasAfflictionType</c> never sees it. Postfix on <c>CharacterAfflictions.AddAffliction(Affliction, bool)</c>
+/// (decomp Assembly-CSharp/CharacterAfflictions.cs:532), which drops a carried or remote character's (:534-548).
+/// </summary>
+[HarmonyPatch]
+static class SelfTestAfflictionPatch
+{
+    static readonly Dictionary<Peak.Afflictions.Affliction.AfflictionType, int> Added = new();
+
+    /// <summary>How many times <paramref name="type"/> was given to the local character since the game started.</summary>
+    internal static int Count(Peak.Afflictions.Affliction.AfflictionType type) =>
+        Added.TryGetValue(type, out int n) ? n : 0;
+
+    static MethodBase TargetMethod() =>
+        GameMember.Method(
+            typeof(CharacterAfflictions),
+            "AddAffliction",
+            new[] { typeof(Peak.Afflictions.Affliction), typeof(bool) }
+        );
+
+    static void Postfix(CharacterAfflictions __instance, Peak.Afflictions.Affliction affliction)
+    {
+        var c = __instance.character;
+        if (affliction == null || c == null || c != Character.localCharacter || c.data.isCarried)
+            return;
+        var type = affliction.GetAfflictionType();
+        Added[type] = Count(type) + 1;
     }
 }
 

@@ -26,6 +26,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>Seconds from <c>Rocketpack.lit</c> to its push: 2.9 s, then 0.1 s more (Rocketpack.cs:44-48).</summary>
     const float WornRocketFuse = 3f;
 
+    /// <summary>Metres the jetpack must lift the body past a plain jump: small enough for the weaker push at a low frame
+    /// rate, more than two jumps differ.</summary>
+    const float WornJetLift = 0.5f;
+
     /// <summary>Farthest the torch hand may sit from its shoulder at the worn fuse (m): a stretched arm.</summary>
     const float WornArm = 0.75f;
 
@@ -177,8 +181,24 @@ internal sealed partial class SelfTestRunner
         float fuelBefore = fuel.Value;
         // The jetpack moves the body; the teardown's WarpBack brings it home.
         warpedForProp = true;
+        // A plain jump first, the button tapped (TryJetpack waits 0.3 s, CharacterMovement.cs:444): the bar the
+        // jetpack has to clear. The game pushes once per rendered frame (JetpackRPC from Update, :207-209, :615), so
+        // its climb shrinks with the frame rate: 1.78 m at 24 fps against 3.58 m at 40 fps for the same fuel.
+        float plainY0 = c.Center.y;
+        float plainTop = plainY0;
+        yield return PressJump();
+        for (float until = Now + 1.5f; Now < until; )
+        {
+            plainTop = Mathf.Max(plainTop, c.Center.y);
+            yield return null;
+        }
+        yield return WaitFor(() => c.data.isGrounded, 3f);
+        yield return Wait(0.3f);
+        float plain = plainTop - plainY0;
         float y0 = c.Center.y;
         float top = y0;
+        int frames = 0;
+        float heldFor = 0f;
         yield return PressJump();
         // TryJetpack waits 0.3 s after the jump (CharacterMovement.cs:444).
         for (float until = Now + 0.35f; Now < until; )
@@ -187,9 +207,11 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         Script(DomLeft).Primary = true;
-        for (float until = Now + 1.5f; Now < until; )
+        for (float start = Now, until = Now + 1.5f; Now < until; )
         {
             top = Mathf.Max(top, c.Center.y);
+            frames++;
+            heldFor = Now - start;
             yield return null;
         }
         Script(DomLeft).Primary = false;
@@ -197,11 +219,12 @@ internal sealed partial class SelfTestRunner
             ? f.Value
             : fuelBefore;
         yield return WaitFor(() => c.data.isGrounded, 5f);
+        float need = plain + WornJetLift;
         var note = F(
-            $"{item.name} worn ({wornPick}); rose {top - y0:0.00} m on the jump button, fuel {fuelBefore:0.0} to {fuelAfter:0.0}"
+            $"{item.name} worn ({wornPick}); rose {top - y0:0.00} m on the jump button held, a plain jump {plain:0.00} m (needs {need:0.00} m), {frames / Mathf.Max(heldFor, 1e-3f):0} fps while held, fuel {fuelBefore:0.0} to {fuelAfter:0.0}"
         );
-        if (top - y0 < 2.5f)
-            Fail("the jetpack did not climb 2.5 m: " + note);
+        if (top - y0 < need)
+            Fail(F($"the jetpack did not climb {WornJetLift:0.0} m past a plain jump: ") + note);
         else if (fuelAfter >= fuelBefore)
             Fail("the jetpack burned no fuel: " + note);
         else
@@ -533,13 +556,28 @@ internal sealed partial class SelfTestRunner
         }
         HoldTurn(left, keep);
         BeginCarry();
+        // What the game made of the touch, to tell a missed reach from a refused light: the fuse hovered (the flame's
+        // interact target, FireGestures), held, and how far its 1 s hold ran.
+        float hovered = 0f,
+            heldFor = 0f,
+            progress = 0f,
+            inTouch = 0f;
         for (float end = Now + 6f; Now < end && flame != null && !Lit(); )
         {
             float off = Off();
             closest = Mathf.Min(closest, off);
+            var interaction = Interaction.instance;
             bool gameHolds =
-                Interaction.instance != null
-                && ReferenceEquals(Interaction.instance.currentHeldInteractible, fuse);
+                interaction != null && ReferenceEquals(interaction.currentHeldInteractible, fuse);
+            if (off <= 0.12f)
+                inTouch += Time.deltaTime;
+            if (interaction != null && ReferenceEquals(interaction.currentHovered, fuse))
+                hovered += Time.deltaTime;
+            if (gameHolds)
+            {
+                heldFor += Time.deltaTime;
+                progress = Mathf.Max(progress, interaction.constantInteractableProgress);
+            }
             // Held still at the fuse for the light's 1 s hold (RocketFuse.GetInteractTime, RocketFuse.cs:50-53).
             if (off > FuseHold && !gameHolds)
                 CarryToward(left, flame.position, Touch(), FlameStall);
@@ -548,7 +586,7 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         var reach = F(
-            $"flame closest {closest:0.00} m to the worn fuse, fuse {need:0.00} m from the shoulder, hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it"
+            $"flame closest {closest:0.00} m to the worn fuse ({inTouch:0.0} s within 0.12 m), fuse {need:0.00} m from the shoulder, hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it; the game hovered the fuse {hovered:0.0} s, held it {heldFor:0.0} s, hold progress {progress:0.00}, fuse takes a light {fuse.IsInteractible(c)}"
         );
         if (!Lit())
         {
