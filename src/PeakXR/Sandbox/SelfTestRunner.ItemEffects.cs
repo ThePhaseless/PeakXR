@@ -86,6 +86,12 @@ internal sealed partial class SelfTestRunner
         }
         var c = Character.localCharacter;
         var afflictions = c.refs.afflictions;
+        // No use to make: it acts while held.
+        if (held.GetComponentInChildren<BingBongShieldWhileHolding>(true) != null)
+        {
+            yield return EffectShield(c, item);
+            yield break;
+        }
         bool vr = VRSession.Active && VRRig.Instance != null;
         bool left = LocalHold.ItemInLeftHand;
         bool chest = vr && ItemGestures.UseOf(held) == UseGesture.Apply;
@@ -166,6 +172,15 @@ internal sealed partial class SelfTestRunner
         GameObject hookWall = null;
         if (hook != null)
         {
+            // The free hand stays free, as vr.251 runs it: with Interaction.RequireTwoHands on, the two-handed hook in
+            // one hand is refused (NeedsTwoHands) and never casts. The row teardown puts the setting back.
+            var twoHands = Interact.InteractConfig.Instance.RequireTwoHandsEntry;
+            if (twoHands != null)
+            {
+                bool was = twoHands.Value;
+                OnRestore(() => twoHands.Value = was);
+                twoHands.Value = false;
+            }
             var toward = Flat(c.data.lookDirection_Flat);
             hookWall = SandboxActions.PlaceWall(c.Center + toward * 9.25f, toward);
             if (hookWall == null)
@@ -252,6 +267,7 @@ internal sealed partial class SelfTestRunner
             float released = Now;
             // J0: the release ends the use (CharacterItems.cs:209-211).
             float offAfter = -1f;
+            string pressAfter = "";
             if (j0)
             {
                 while (Now - released < 0.6f)
@@ -263,6 +279,11 @@ internal sealed partial class SelfTestRunner
                     }
                     yield return null;
                 }
+                // What kept a chest press on: the item's contact and whether the hand itself was at the body.
+                if (chest && offAfter < 0f)
+                    pressAfter = F(
+                        $"; 0.6 s after the pull-away the item at the body {HeldGestures.AtBody}, {HeldGestures.BodyGap:0.00} m off it, the hand at the body {HeldGestures.HandAtBody}"
+                    );
             }
             while (EffectOpen(checks, released))
             {
@@ -294,7 +315,7 @@ internal sealed partial class SelfTestRunner
             if (j0)
                 parts.Add(
                     F(
-                        $"J0 (the game gives it no action): in use {usingFor:0.00} s while held, off {(offAfter >= 0f ? F($"{offAfter:0.00} s") : "not within 0.6 s")} after the release"
+                        $"J0 (the game gives it no action): in use {usingFor:0.00} s while held, off {(offAfter >= 0f ? F($"{offAfter:0.00} s") : "not within 0.6 s")} after the release{pressAfter}"
                     )
                 );
             if (effectShot != null)
@@ -325,6 +346,39 @@ internal sealed partial class SelfTestRunner
                 UnityEngine.Object.Destroy(hookWall);
         }
         yield return DropHeld();
+    }
+
+    /// <summary>
+    /// J13, an item that acts while held (<c>BingBongShieldWhileHolding</c>, BingBongShieldWhileHolding.cs:31-39): in the
+    /// hand it gives its holder the BingBongShield affliction, renewed every 1.5 s for 2 s, which makes them invincible
+    /// (CharacterData.RecalculateInvincibility, CharacterData.cs:542-550, so judged by the affliction); dropped, the shield runs out. God mode clears
+    /// afflictions, so it is off for the judge.
+    /// </summary>
+    IEnumerator EffectShield(Character c, Item item)
+    {
+        var afflictions = c.refs.afflictions;
+        const Affliction.AfflictionType Shield = Affliction.AfflictionType.BingBongShield;
+        bool Shielded() => afflictions.HasAfflictionType(Shield, out _);
+        UseRowGodOff();
+        SandboxActions.ClearAll(c);
+        yield return null;
+        float from = Now;
+        yield return WaitFor(Shielded, 2.5f);
+        bool held = Shielded();
+        float heldAfter = Now - from;
+        yield return DropHeld();
+        from = Now;
+        yield return WaitFor(() => !Shielded(), 4f);
+        bool ended = !Shielded();
+        var note = F(
+            $"held: shield {(held ? F($"on after {heldAfter:0.0} s") : "never on in 2.5 s")}; dropped: shield {(ended ? F($"off after {Now - from:0.0} s") : "still on after 4 s")}; components: {UseRowComponents(item)}"
+        );
+        if (!held)
+            Fail("J13 the held item gave no shield: " + note);
+        else if (!ended)
+            Fail("J13 the shield outlived the drop: " + note);
+        else
+            Note(note);
     }
 
     /// <summary>
@@ -574,25 +628,45 @@ internal sealed partial class SelfTestRunner
     static void EffectAdd(Dictionary<STATUS, float> into, STATUS status, float change) =>
         into[status] = (into.TryGetValue(status, out var was) ? was : 0f) + change;
 
-    /// <summary>Adds the seeds through the game (<c>AddStatus</c>, CharacterAfflictions.cs:712), scaled to 0.8 in all so
-    /// the status sum stays clear of passing out, and reads each back. Null when every seed stuck.</summary>
+    /// <summary>The game adds a status in whole steps of this (<c>AddStatus</c>, CharacterAfflictions.cs:824-826, floors
+    /// to it): a 0.12 Poison seed landed as 0.10.</summary>
+    const float StatusStep = 0.025f;
+
+    /// <summary>Adds the seeds through the game (<c>AddStatus</c>, CharacterAfflictions.cs:712), scaled to 0.7 in all and
+    /// rounded up to the game's <see cref="StatusStep"/>, and reads each
+    /// back. A Hunger seed first lifts a <c>NoHunger</c> affliction: the game refuses Hunger under it (:753, a lit
+    /// campfire's buff, Campfire.cs:243-250). Null when every seed stuck.</summary>
     static string EffectSeed(CharacterAfflictions afflictions, Dictionary<STATUS, float> seeds)
     {
         float total = 0f;
         foreach (var entry in seeds)
             total += entry.Value;
-        float scale = total > 0.8f ? 0.8f / total : 1f;
+        // 0.7, not the 0.8 the sum may reach: each seed rounds up by under a step, and 0.99 passes out (:220).
+        float scale = total > 0.7f ? 0.7f / total : 1f;
         var scaled = new List<KeyValuePair<STATUS, float>>(seeds);
         foreach (var entry in scaled)
         {
-            float want = entry.Value * scale;
+            float want = Mathf.Ceil(entry.Value * scale / StatusStep - 0.001f) * StatusStep;
             seeds[entry.Key] = want;
-            SandboxActions.AddStatus(entry.Key, want);
+            if (entry.Key == STATUS.Hunger)
+                afflictions.RemoveAffliction(Affliction.AfflictionType.NoHunger);
+            bool added = SandboxActions.AddStatus(entry.Key, want);
             float got = afflictions.GetCurrentStatus(entry.Key);
-            if (got < want * 0.9f)
-                return F($"{entry.Key} seed did not stick ({got:0.00} of {want:0.00})");
+            if (got < want - StatusStep * 0.5f)
+                return F(
+                    $"{entry.Key} seed did not stick ({got:0.000} of {want:0.000}; AddStatus {added}, can get hungry {afflictions.canGetHungry}, statuses locked {afflictions.character.statusesLocked}, status sum {afflictions.statusSum:0.00}, afflictions [{EffectAfflictionList(afflictions)}])"
+                );
         }
         return null;
+    }
+
+    /// <summary>The character's affliction types, for a seed failure.</summary>
+    static string EffectAfflictionList(CharacterAfflictions afflictions)
+    {
+        var names = new List<string>();
+        foreach (var a in afflictions.afflictionList)
+            names.Add(a.GetAfflictionType().ToString());
+        return string.Join(", ", names);
     }
 
     /// <summary>Polls every open latched check.</summary>
@@ -745,7 +819,9 @@ internal sealed partial class SelfTestRunner
         checks.Add(EffectAffliction(afflictions, affliction.GetAfflictionType(), within, action));
     }
 
-    /// <summary>J4 affliction: <c>HasAfflictionType</c> (CharacterAfflictions.cs:1303) turns true after ClearAll.</summary>
+    /// <summary>J4 affliction: <c>HasAfflictionType</c> (CharacterAfflictions.cs:1303) turns true after ClearAll, or the
+    /// game gave it (<see cref="SelfTestAfflictionPatch"/>): Chaos removes itself as it lands and a MassSuperJump can
+    /// end between two polls.</summary>
     static EffectCheck EffectAffliction(
         CharacterAfflictions afflictions,
         Affliction.AfflictionType type,
@@ -754,14 +830,21 @@ internal sealed partial class SelfTestRunner
     )
     {
         bool before = false;
+        int given = 0;
         return new EffectCheck
         {
             What = $"J4 affliction {type} ({action})",
             Within = within,
-            Arm = () => before = afflictions.HasAfflictionType(type, out _),
-            Passed = () => !before && afflictions.HasAfflictionType(type, out _),
+            Arm = () =>
+            {
+                before = afflictions.HasAfflictionType(type, out _);
+                given = SelfTestAfflictionPatch.Count(type);
+            },
+            Passed = () =>
+                SelfTestAfflictionPatch.Count(type) > given
+                || (!before && afflictions.HasAfflictionType(type, out _)),
             Values = () =>
-                $"{type} before {before}, now {afflictions.HasAfflictionType(type, out _)}",
+                $"{type} before {before}, now {afflictions.HasAfflictionType(type, out _)}, given {SelfTestAfflictionPatch.Count(type) - given} times by the use",
         };
     }
 
