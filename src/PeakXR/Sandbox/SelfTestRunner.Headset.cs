@@ -819,25 +819,42 @@ internal sealed partial class SelfTestRunner
             noteRect.width - 1f,
             noteRect.height - 1f
         );
-        foreach (var button in page.GetComponentsInChildren<PauseMenuRebindButton>())
+        var buttons = page.GetComponentsInChildren<PauseMenuRebindButton>();
+        for (int i = 0; i < buttons.Length; i++)
         {
+            var button = buttons[i];
             var buttonRect = LocalRect(space, (RectTransform)button.transform);
             if (buttonRect.Overlaps(inner))
                 return F(
-                    $"the Controls page note overlaps the rebind button {button.name}: note {noteRect} (sibling {note.GetSiblingIndex()} under {Layout(parent)}), button {buttonRect} (sibling {button.transform.GetSiblingIndex()} under {Layout(button.transform.parent)}), in {space.name}'s space"
+                    $"the Controls page note overlaps the rebind button {button.name} ({i + 1} of {buttons.Length} shown): note {noteRect} up through {Layout(note, space)}; button {buttonRect} up through {Layout(button.transform, space)}; in {space.name}'s space"
                 );
         }
         return null;
     }
 
-    /// <summary>vr.490's diagnosis: the transform's name and the layout components that place its children.</summary>
-    static string Layout(Transform t)
+    /// <summary>vr.490's diagnosis: each level from <paramref name="t"/> up to <paramref name="top"/>, with its sibling
+    /// index and the layout components that place its children.</summary>
+    static string Layout(Transform t, Transform top)
     {
-        if (t == null)
-            return "nothing";
-        var group = t.GetComponent<UnityEngine.UI.LayoutGroup>();
-        var fitter = t.GetComponent<UnityEngine.UI.ContentSizeFitter>();
-        return $"'{t.name}' ({(group != null ? group.GetType().Name + (group.enabled ? "" : " off") : "no layout group")}{(fitter != null ? ", ContentSizeFitter" : "")}, {t.childCount} children)";
+        var levels = new List<string>();
+        for (; t != null; t = t.parent)
+        {
+            var group = t.GetComponent<UnityEngine.UI.HorizontalOrVerticalLayoutGroup>();
+            var other = t.GetComponent<UnityEngine.UI.LayoutGroup>();
+            string layout =
+                group != null
+                    ? F(
+                        $"{group.GetType().Name}{(group.enabled ? "" : " off")} control w {group.childControlWidth} h {group.childControlHeight}"
+                    )
+                : other != null ? other.GetType().Name + (other.enabled ? "" : " off")
+                : "no group";
+            if (t.GetComponent<UnityEngine.UI.ContentSizeFitter>() != null)
+                layout += ", fitter";
+            levels.Add($"'{t.name}' #{t.GetSiblingIndex()} ({layout}, {t.childCount} children)");
+            if (t == top)
+                break;
+        }
+        return string.Join(" < ", levels);
     }
 
     /// <summary>The rect's world corners in <paramref name="space"/>'s local space, as one axis-aligned rect.</summary>

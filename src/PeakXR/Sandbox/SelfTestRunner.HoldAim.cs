@@ -361,11 +361,10 @@ internal sealed partial class SelfTestRunner
         }
         driver.ReachGap(left, out float gap);
         string note = F(
-            $"{(item != null ? item.name : "no item")} {worst:0.000} m off its controller-held pose at most, the drawn hand {drawnOff:0.000} m off its grip, ghost {ghost:0.00}, weld released {released}, the drawn arm's reach gap {gap:0.00} m"
+            $"{(item != null ? item.name : "no item")} {worst:0.000} m off its controller-held pose at most, the drawn hand {drawnOff:0.000} m off its grip, ghost {ghost:0.00}, weld released {released}, the drawn arm's reach gap {gap:0.00} m; {driver.WeldWhy()}"
         );
         if (item == null || worst > 0.04f)
-            // The gate's reading says whether the weld held the item back (#206's probe) or it only lagged.
-            Fail($"the held item sits off its controller: {note}; {driver.WeldWhy()}");
+            Fail("the held item sits off its controller: " + note);
         else if (!(drawnOff <= DrawnGripTolerance))
             Fail("the drawn hand is off the held item's grip: " + note);
         else if (ghost > 0f)
