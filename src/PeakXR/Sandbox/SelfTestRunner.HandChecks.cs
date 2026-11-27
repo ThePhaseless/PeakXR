@@ -370,29 +370,42 @@ internal sealed partial class SelfTestRunner
             int holdsBefore = WorldHolds.StatueHolds;
             LookAtHand(left);
             float mark = CueMark();
-            yield return MoveTo(left, () => AmuletOffer(socketAt), 0.6f);
-            if (OverReach(left) is { } far)
-            {
-                Fail("reach guard: " + far);
-                yield break;
-            }
             float interact = GameTiming.InteractSeconds(statue, me);
-            float end = Now + interact + 2f;
+            // The raise is sampled from its first frame: the hold may start (socket reach and dwell) before the
+            // 0.6 s move ends, and only a hand still outside the reach then makes it early.
+            const float raise = 0.6f;
+            var from = Script(left).Position;
+            float start = Now;
+            float end = start + raise + interact + 2f;
             float closest = float.MaxValue;
             bool reached = false;
+            bool inReach = false;
             bool earlyHold = false;
             bool targeted = false;
             bool pointed = false;
+            bool guarded = false;
             float progress = 0f;
             bool Inserted() =>
                 Array.IndexOf(slots, socket) >= 0 || !ReferenceEquals(HeldItem(), held);
             while (Now < end && !Inserted())
             {
-                SetHand(left, rig.Origin.InverseTransformPoint(AmuletOffer(socketAt)));
+                float t = (Now - start) / raise;
+                var goal = rig.Origin.InverseTransformPoint(AmuletOffer(socketAt));
+                SetHand(left, HandScript.Along(from.N(), goal.N(), t).U());
+                if (t >= 1f && !guarded)
+                {
+                    guarded = true;
+                    if (OverReach(left) is { } far)
+                    {
+                        Fail("reach guard: " + far);
+                        yield break;
+                    }
+                }
                 float d = WorldHolds.SocketDistance(rig.Hand(left).position, socketAt);
                 closest = Mathf.Min(closest, d);
-                earlyHold |= !reached && WorldHolds.StatueHolds > holdsBefore;
                 reached |= d <= 0f;
+                inReach |= d <= WorldHolds.SocketReach;
+                earlyHold |= !inReach && WorldHolds.StatueHolds > holdsBefore;
                 targeted |= WorldHolds.SocketTarget == socket;
                 pointed |=
                     PhysicalInteraction.HandAction(true) == GripPressAction.Interact
@@ -409,7 +422,9 @@ internal sealed partial class SelfTestRunner
             if (!reached)
                 Fail("the raised hand never reached the socket's offer spot: " + where);
             else if (earlyHold)
-                Fail("the statue's hold started before the raise reached the socket: " + where);
+                Fail(
+                    $"the statue's hold started before the raise came within {WorldHolds.SocketReach:0.00} m of the socket: {where}"
+                );
             else if (pointed)
                 Fail(
                     $"a pointed grip pressed interact during the raise ({PhysicalInteraction.LastGripNote}): {where}"
@@ -511,14 +526,16 @@ internal sealed partial class SelfTestRunner
             Fail("the guidebook did not follow the hand: " + note);
             yield break;
         }
-        // Closed again by the trigger.
-        yield return Press(left);
-        yield return Until(
+        // Closed again by the trigger, held for the use time as the open was (a 0.15 s tap never finishes the cast).
+        Script(left).Trigger = 1f;
+        yield return WaitFor(
             () => HandBook.OpenGuidebook() == null,
-            GameTiming.Budget(GameTiming.UseSeconds(guidebook), 1f),
-            "the second trigger squeeze did not close the guidebook"
+            GameTiming.Budget(GameTiming.UseSeconds(guidebook), 1f)
         );
-        if (stepOk)
+        Script(left).Trigger = 0f;
+        if (HandBook.OpenGuidebook() != null)
+            Fail("the second trigger squeeze did not close the guidebook");
+        else
             stepNote = note;
     }
 }
