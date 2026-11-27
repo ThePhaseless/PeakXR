@@ -116,6 +116,10 @@ internal sealed partial class SelfTestRunner
             && (!item.UIData.hasMainInteract || !UseRowFires(item))
         )
             return UseRowShape.Thrown;
+        // The shelf shrooms break through their own script, not Breakable (ShelfShroom.cs:26-48).
+        var shelf = item.GetComponentInChildren<ShelfShroom>(true);
+        if (shelf != null && shelf.breakOnCollision && !UseRowFires(item))
+            return UseRowShape.Thrown;
         return UseRowShape.Effect;
     }
 

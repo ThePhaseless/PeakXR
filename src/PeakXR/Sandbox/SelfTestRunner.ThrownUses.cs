@@ -334,6 +334,11 @@ internal sealed partial class SelfTestRunner
                 alternate?.Add(p.name);
             }
         }
+        else if (
+            item.GetComponentInChildren<ShelfShroom>(true) is { breakOnCollision: true } shelf
+            && shelf.instantiateOnBreak != null
+        )
+            names.Add(shelf.instantiateOnBreak.name);
         else
         {
             Fail("no thrown judge for this item: " + note);

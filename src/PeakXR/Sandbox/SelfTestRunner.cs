@@ -744,7 +744,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         {
             if (Now > end)
             {
-                Fail("could not drop " + HeldItem().name);
+                var body = Character.localCharacter;
+                Fail(
+                    $"could not drop {HeldItem().name} (grounded {body != null && body.data.isGrounded}, climbing {body != null && body.data.isClimbing}, item state {HeldItem().itemState}, using {HeldItem().isUsingPrimary})"
+                );
                 yield break;
             }
             SelfTestInputPatch.DropOnce = true;

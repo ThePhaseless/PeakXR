@@ -94,9 +94,23 @@ internal sealed partial class SelfTestRunner
         }
         bool vr = VRSession.Active && VRRig.Instance != null;
         bool left = LocalHold.ItemInLeftHand;
+        // The game uses a creature only once it is cooked (MobItem.CanUsePrimary, MobItem.cs:55-62): a raw scorpion
+        // started nothing. Cooked once through the game's own call (ItemCooking.FinishCooking, ItemCooking.cs:264).
+        bool cookedFirst = false;
+        if (held is MobItem { useWhenCooked: true } && held.cooking.timesCookedLocal == 0)
+        {
+            held.cooking.FinishCooking();
+            cookedFirst = true;
+            yield return Wait(0.3f);
+        }
         bool chest = vr && ItemGestures.UseOf(held) == UseGesture.Apply;
         var way = WayOf(held);
+        // A drink counts by its opening at the mouth (ItemGestures.MouthContact), which only the Mouth way aims.
+        if (way == UseWay.Face && ItemGestures.UseOf(held) == UseGesture.Drink)
+            way = UseWay.Mouth;
         string wayText = chest ? "the item pressed to the chest" : UseWayText(way);
+        if (cookedFirst)
+            wayText += " (cooked once first: the game refuses a raw one)";
 
         // The judges, chosen before the use.
         var checks = new List<EffectCheck>();
@@ -326,7 +340,9 @@ internal sealed partial class SelfTestRunner
 
             EffectCheck missed = checks.Find(x => !x.Seen);
             if (!started)
-                Fail("primary use never started: " + note);
+                Fail(
+                    $"primary use never started (route {ItemGestures.UseOf(held)}, the game allows a primary use {held != null && held.CanUsePrimary()}): {note}"
+                );
             else if (j0 && usingFor < 0.5f)
                 Fail("J0: the use was not held 0.5 s: " + note);
             else if (j0 && (offAfter < 0f || offAfter > 0.3f))
@@ -345,6 +361,9 @@ internal sealed partial class SelfTestRunner
             if (hookWall != null)
                 UnityEngine.Object.Destroy(hookWall);
         }
+        // A hook still pulling its holder through the air was not dropped within DropHeld's 3 s: land first.
+        if (hook != null && c != null)
+            yield return WaitFor(() => c.data.isGrounded && c.data.groundedFor > 0.3f, 5f);
         yield return DropHeld();
     }
 
@@ -598,9 +617,19 @@ internal sealed partial class SelfTestRunner
                     return $"no judge for {action.GetType().Name}: not in the judge map";
             }
         }
+        // Hot and Cold cancel in the game: adding one first takes the other away and adds only what is left
+        // (CharacterAfflictions.cs:776-793), so they cannot both be seeded. Cure-All lowers both: its Cold seed zeroed
+        // its Hot seed. Hot is judged, Cold is left out.
+        bool hotAndCold =
+            statusChange.TryGetValue(STATUS.Hot, out float hotChange)
+            && hotChange < 0f
+            && statusChange.TryGetValue(STATUS.Cold, out float coldChange)
+            && coldChange < 0f;
+        if (hotAndCold)
+            notes.Add("Cold not judged: the game cancels it against the Hot seed");
         foreach (var entry in statusChange)
         {
-            if (entry.Value == 0f)
+            if (entry.Value == 0f || (hotAndCold && entry.Key == STATUS.Cold))
                 continue;
             effectGodOff = true;
             if (entry.Value < 0f)
@@ -654,10 +683,23 @@ internal sealed partial class SelfTestRunner
             float got = afflictions.GetCurrentStatus(entry.Key);
             if (got < want - StatusStep * 0.5f)
                 return F(
-                    $"{entry.Key} seed did not stick ({got:0.000} of {want:0.000}; AddStatus {added}, can get hungry {afflictions.canGetHungry}, statuses locked {afflictions.character.statusesLocked}, status sum {afflictions.statusSum:0.00}, afflictions [{EffectAfflictionList(afflictions)}])"
+                    $"{entry.Key} seed did not stick ({got:0.000} of {want:0.000}; AddStatus {added}, can get hungry {afflictions.canGetHungry}, statuses locked {afflictions.character.statusesLocked}, status sum {afflictions.statusSum:0.00}, statuses [{EffectStatusList(afflictions)}], seeds asked [{string.Join(", ", seeds)}], afflictions [{EffectAfflictionList(afflictions)}])"
                 );
         }
         return null;
+    }
+
+    /// <summary>Every status above zero with its value, for a seed failure.</summary>
+    static string EffectStatusList(CharacterAfflictions afflictions)
+    {
+        var parts = new List<string>();
+        foreach (STATUS s in Enum.GetValues(typeof(STATUS)))
+        {
+            float v = afflictions.GetCurrentStatus(s);
+            if (v > 0f)
+                parts.Add(F($"{s} {v:0.000}"));
+        }
+        return string.Join(", ", parts);
     }
 
     /// <summary>The character's affliction types, for a seed failure.</summary>
@@ -757,7 +799,8 @@ internal sealed partial class SelfTestRunner
     )
     {
         var picked = new List<STATUS>(2);
-        foreach (var s in new[] { STATUS.Cold, STATUS.Poison, STATUS.Injury, STATUS.Hunger })
+        // Cold last: it cancels against a Hot seed (see the statusChange loop).
+        foreach (var s in new[] { STATUS.Poison, STATUS.Injury, STATUS.Hunger, STATUS.Cold })
         {
             if (picked.Count < 2 && !clear.otherExclusions.Contains(s))
                 picked.Add(s);
