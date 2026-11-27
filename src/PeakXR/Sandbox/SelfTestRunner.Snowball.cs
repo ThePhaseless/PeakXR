@@ -184,6 +184,42 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
+    /// A level pad under <paramref name="spot"/>, its top at the highest ground within <paramref name="reach"/> of it
+    /// (the ball's radius), removed at the step's restore; returns the top's height. On a slope the grown ball rolls
+    /// on: the game's braking restarts while it moves at <c>minimumSpeedToGrow</c> or more (Snowball.cs:183-198), and
+    /// the beach rolled it at 0.18 m/s for 4.5 s. The pad is only a contact patch (0.4 m each way), so its raised
+    /// edge stays clear of the feet on any heading.
+    /// </summary>
+    float LevelPad(Vector3 spot, float reach)
+    {
+        const float half = 0.4f;
+        float top = float.NegativeInfinity;
+        for (int x = -1; x <= 1; x++)
+        for (int z = -1; z <= 1; z++)
+            if (
+                Terrain(spot + new Vector3(x * reach, 1f, z * reach), Vector3.down, 3f, out var hit)
+            )
+                top = Mathf.Max(top, hit.point.y);
+        if (float.IsNegativeInfinity(top))
+            top = spot.y - PropDrop;
+        var pad = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        pad.name = "PeakXR_SnowPad";
+        pad.layer = LayerMask.NameToLayer("Map");
+        pad.transform.SetPositionAndRotation(
+            new Vector3(spot.x, top - 0.2f, spot.z),
+            Quaternion.identity
+        );
+        pad.transform.localScale = new Vector3(half * 2f, 0.4f, half * 2f);
+        Physics.SyncTransforms();
+        OnRestore(() =>
+        {
+            if (pad != null)
+                UnityEngine.Object.Destroy(pad);
+        });
+        return top;
+    }
+
+    /// <summary>
     /// vr.581: a ground snowball grown past <c>maxScaleToPickUp</c> (Snowball.cs:70) blocks interaction
     /// (<c>item.blockInteraction</c>, Snowball.cs:176-177), so the grip is refused, and the player must feel why: the
     /// TooHeavy cue with the red preview. Nothing in the plugin raises TooHeavy yet (#211), so a missing cue SKIPs the
@@ -224,9 +260,8 @@ internal sealed partial class SelfTestRunner
         // A fresh ball starts at scale 1; clear of the body by 0.5 m once grown.
         float bigRadius = prefabSphere.radius * prefabSphere.transform.lossyScale.x * target;
         var spot = GroundAhead(bigRadius + 0.5f);
-        float groundY = Terrain(spot + Vector3.up, Vector3.down, 3f, out var ground)
-            ? ground.point.y
-            : spot.y - PropDrop;
+        float groundY = LevelPad(spot, bigRadius);
+        spot.y = groundY + PropDrop;
         var ball = SpawnTestItem("Snowball", spot);
         if (ball == null)
             yield break;

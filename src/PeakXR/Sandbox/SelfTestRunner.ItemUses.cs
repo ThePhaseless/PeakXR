@@ -190,7 +190,8 @@ internal sealed partial class SelfTestRunner
                 yield return Run(id, budget, Isolated(UseRowBody(item, shape)));
             yield return UseRowTeardown(home);
         }
-        yield return HandStep("vr.581-snowball-too-heavy", 30f, SnowTooHeavyStep());
+        // Restoring: the step lays a level pad under the ball, which must go after it.
+        yield return Restoring("vr.581-snowball-too-heavy", 30f, SnowTooHeavyStep());
         yield return HandStep("vr.587-guidebook-at-hand", 30f, HandCheckGuidebookStep());
     }
 
