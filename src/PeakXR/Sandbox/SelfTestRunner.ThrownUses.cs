@@ -320,17 +320,29 @@ internal sealed partial class SelfTestRunner
         {
             foreach (var p in breakable.instantiateOnBreak)
                 names.Add(p.name);
-            // Break swaps in the alternate list by chance (Breakable.cs:92-96).
+            // Break swaps in the alternate list by chance (Breakable.cs:92-96); the non-item spawns come either way
+            // (RPC_BroadcastBreak, :128-138).
             if (breakable.alternateChance > 0f)
             {
                 alternate = new List<string>();
                 foreach (var p in breakable.alternateInstantiateOnBreak)
                     alternate.Add(p.name);
             }
+            foreach (var p in breakable.instantiateNonItemOnBreak)
+            {
+                names.Add(p.name);
+                alternate?.Add(p.name);
+            }
         }
         else
         {
             Fail("no thrown judge for this item: " + note);
+            yield break;
+        }
+        // Gone alone proves nothing: a break must leave something to see.
+        if (names.Count == 0)
+        {
+            Fail("no thrown judge: the item breaks into nothing listed: " + note);
             yield break;
         }
         bool found = false;

@@ -267,6 +267,7 @@ internal sealed partial class SelfTestRunner
             float released = Now;
             // J0: the release ends the use (CharacterItems.cs:209-211).
             float offAfter = -1f;
+            string pressAfter = "";
             if (j0)
             {
                 while (Now - released < 0.6f)
@@ -278,6 +279,11 @@ internal sealed partial class SelfTestRunner
                     }
                     yield return null;
                 }
+                // What kept a chest press on: the item's contact and whether the hand itself was at the body.
+                if (chest && offAfter < 0f)
+                    pressAfter = F(
+                        $"; 0.6 s after the pull-away the item at the body {HeldGestures.AtBody}, {HeldGestures.BodyGap:0.00} m off it, the hand at the body {HeldGestures.HandAtBody}"
+                    );
             }
             while (EffectOpen(checks, released))
             {
@@ -309,7 +315,7 @@ internal sealed partial class SelfTestRunner
             if (j0)
                 parts.Add(
                     F(
-                        $"J0 (the game gives it no action): in use {usingFor:0.00} s while held, off {(offAfter >= 0f ? F($"{offAfter:0.00} s") : "not within 0.6 s")} after the release"
+                        $"J0 (the game gives it no action): in use {usingFor:0.00} s while held, off {(offAfter >= 0f ? F($"{offAfter:0.00} s") : "not within 0.6 s")} after the release{pressAfter}"
                     )
                 );
             if (effectShot != null)
@@ -626,8 +632,8 @@ internal sealed partial class SelfTestRunner
     /// to it): a 0.12 Poison seed landed as 0.10.</summary>
     const float StatusStep = 0.025f;
 
-    /// <summary>Adds the seeds through the game (<c>AddStatus</c>, CharacterAfflictions.cs:712), scaled to 0.8 in all so
-    /// the status sum stays clear of passing out and rounded up to the game's <see cref="StatusStep"/>, and reads each
+    /// <summary>Adds the seeds through the game (<c>AddStatus</c>, CharacterAfflictions.cs:712), scaled to 0.7 in all and
+    /// rounded up to the game's <see cref="StatusStep"/>, and reads each
     /// back. A Hunger seed first lifts a <c>NoHunger</c> affliction: the game refuses Hunger under it (:753, a lit
     /// campfire's buff, Campfire.cs:243-250). Null when every seed stuck.</summary>
     static string EffectSeed(CharacterAfflictions afflictions, Dictionary<STATUS, float> seeds)
@@ -635,7 +641,8 @@ internal sealed partial class SelfTestRunner
         float total = 0f;
         foreach (var entry in seeds)
             total += entry.Value;
-        float scale = total > 0.8f ? 0.8f / total : 1f;
+        // 0.7, not the 0.8 the sum may reach: each seed rounds up by under a step, and 0.99 passes out (:220).
+        float scale = total > 0.7f ? 0.7f / total : 1f;
         var scaled = new List<KeyValuePair<STATUS, float>>(seeds);
         foreach (var entry in scaled)
         {

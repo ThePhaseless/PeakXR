@@ -453,6 +453,13 @@ internal sealed partial class SelfTestRunner
             Fail("the hand hovered no Wear slice on the pack's wheel");
     }
 
+    /// <summary>The worn fuse's collider as FireGestures' touch search sees it: an overlap on
+    /// <c>HelperFunctions.AllPhysical</c> (HelperFunctions.cs:21) that takes triggers.</summary>
+    static string FuseColliderNote(Collider col) =>
+        col == null
+            ? "none"
+            : $"{col.GetType().Name} on layer {LayerMask.LayerToName(col.gameObject.layer)} (in AllPhysical {(HelperFunctions.AllPhysical.value & (1 << col.gameObject.layer)) != 0}), trigger {col.isTrigger}, enabled {col.enabled && col.gameObject.activeInHierarchy}";
+
     /// <summary>The <paramref name="left"/> arm's shoulder joint (its upper arm part), as Lean's Shoulders reads it.</summary>
     static Vector3 WornShoulder(Character c, bool left) =>
         c.refs.ragdoll.partDict.TryGetValue(
@@ -586,7 +593,7 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         var reach = F(
-            $"flame closest {closest:0.00} m to the worn fuse ({inTouch:0.0} s within 0.12 m), fuse {need:0.00} m from the shoulder, hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it; the game hovered the fuse {hovered:0.0} s, held it {heldFor:0.0} s, hold progress {progress:0.00}, fuse takes a light {fuse.IsInteractible(c)}"
+            $"flame closest {closest:0.00} m to the worn fuse ({inTouch:0.0} s within 0.12 m), fuse {need:0.00} m from the shoulder, hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it; the game hovered the fuse {hovered:0.0} s, held it {heldFor:0.0} s, hold progress {progress:0.00}, fuse takes a light {fuse.IsInteractible(c)}; fuse collider {FuseColliderNote(fuseCol)}"
         );
         if (!Lit())
         {
