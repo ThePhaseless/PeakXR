@@ -411,7 +411,6 @@ internal static class HeldGestures
         // The other forearm, unless both hands are on the item.
         float arm = float.PositiveInfinity;
         bool handAtArm = false;
-        bool handNearArm = false;
         var other = rig.Hand(!ItemGestures.HoldLeft);
         if (!LocalHold.TwoHand && other != null && VRInput.Hand(!ItemGestures.HoldLeft).Tracked)
         {
@@ -438,12 +437,6 @@ internal static class HeldGestures
                 other.Fingers().N(),
                 ForearmRadius
             );
-            handNearArm = BodyZones.HandNearForearm(
-                point,
-                otherReal,
-                other.Fingers().N(),
-                ForearmRadius
-            );
         }
         float distance = BodyZones.Rest(
             torso,
@@ -461,15 +454,8 @@ internal static class HeldGestures
         bool was = BodyUse.Active;
         bool on = BodyUse.Update(
             RestPoint(left),
-            // The item's reach decides contact, the hand decides whether it means it; a use under way rides out a hand
-            // that wanders a little farther, never one lowered to rest with a big item still touching.
-            BodyZones.PressContact(
-                Body.Update(distance, dt),
-                was,
-                handThere,
-                handNearArm
-                    || BodyZones.HandNearTorso(point, head.position.N(), flat.N(), TorsoRadius)
-            ),
+            // The item's reach decides contact, the hand decides whether it means it; a use under way rides that out.
+            Body.Update(distance, dt) && (was || handThere),
             Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left),
             dt
         );

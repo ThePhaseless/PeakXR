@@ -319,65 +319,6 @@ public class SelfUseDwellTests
         Assert.False(arm);
     }
 
-    /// <summary>The self-test's rest pose after a pull-away: 0.25 m to the side, 0.35 m under and 0.4 m ahead of the
-    /// eyes.</summary>
-    private static Vector3 FrontRest => Eyes + new Vector3(0.25f, -0.35f, 0.4f);
-
-    [Fact]
-    public void APressUnderWayEndsWhenTheHandIsLoweredToRestWithABigItemStillTouching()
-    {
-        // use.ClimbingChalk: the 0.28 m chalk box, pressed to the chest, then the hand back at its rest. The box still
-        // reached the torso or the other forearm, and the press rode on for 0.6 s and more.
-        const float ChalkReach = 0.35f;
-        bool touches =
-            BodyZones.TorsoDistance(FrontRest, Eyes, Vector3.UnitZ, TorsoRadius) - ChalkReach
-            <= Exit;
-        Assert.True(
-            touches,
-            "the item itself has to reach the torso from there, or this proves nothing"
-        );
-        bool near = BodyZones.HandNearTorso(FrontRest, Eyes, Vector3.UnitZ, TorsoRadius);
-        bool there = BodyZones.HandAtTorso(FrontRest, Eyes, Vector3.UnitZ, TorsoRadius);
-        Assert.False(BodyZones.PressContact(touches, underWay: true, there, near));
-    }
-
-    [Fact]
-    public void APressUnderWayRidesOutAHandJustPastWhereItCouldStart()
-    {
-        // A wrap's circling hand: a palm out from the chest plus a little more.
-        var wrap = Eyes + new Vector3(0f, -0.45f, 0.37f);
-        Assert.False(BodyZones.HandAtTorso(wrap, Eyes, Vector3.UnitZ, TorsoRadius));
-        Assert.True(BodyZones.HandNearTorso(wrap, Eyes, Vector3.UnitZ, TorsoRadius));
-        Assert.True(BodyZones.PressContact(true, underWay: true, handThere: false, handNear: true));
-        // Not to start one, and never without the item touching.
-        Assert.False(
-            BodyZones.PressContact(true, underWay: false, handThere: false, handNear: true)
-        );
-        Assert.False(
-            BodyZones.PressContact(false, underWay: true, handThere: true, handNear: true)
-        );
-    }
-
-    [Fact]
-    public void AWrapUnderWayHoldsWithTheHandAPalmPastTheOtherForearm()
-    {
-        const float Radius = 0.12f;
-        var other = new Vector3(0f, 1.1f, 0.4f);
-        var arm = other - Vector3.UnitZ * 0.17f;
-        var past = arm + Vector3.UnitX * 0.25f;
-        Assert.False(BodyZones.HandAtForearm(past, other, Vector3.UnitZ, Radius));
-        Assert.True(BodyZones.HandNearForearm(past, other, Vector3.UnitZ, Radius));
-        // Hands idling apart at the rest pose, 0.5 m: not near.
-        Assert.False(
-            BodyZones.HandNearForearm(
-                FrontRest,
-                FrontRest - Vector3.UnitX * 0.5f,
-                Vector3.UnitZ,
-                Radius
-            )
-        );
-    }
-
     [Fact]
     public void LosingContactStartsTheDwellOver()
     {

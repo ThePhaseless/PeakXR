@@ -111,37 +111,6 @@ public static class BodyZones
     public static bool HandAtTorso(Vector3 hand, Vector3 head, Vector3 flatForward, float radius) =>
         TorsoDistance(hand, head, flatForward, radius + HandOffTorso) <= 0f;
 
-    /// <summary>How much farther (m) than <see cref="HandAtTorso"/> or <see cref="HandAtForearm"/> allow the hand may
-    /// wander while a press is under way: a wrap's circling hand rides it out, a hand lowered to rest ends it.</summary>
-    public const float HandRideOut = 0.05f;
-
-    /// <summary>The hand is still near the torso for a press under way (<see cref="HandRideOut"/>).</summary>
-    public static bool HandNearTorso(
-        Vector3 hand,
-        Vector3 head,
-        Vector3 flatForward,
-        float radius
-    ) => HandAtTorso(hand, head, flatForward, radius + HandRideOut);
-
-    /// <summary>The hand is still near the other forearm for a wrap under way (<see cref="HandRideOut"/>).</summary>
-    public static bool HandNearForearm(
-        Vector3 hand,
-        Vector3 otherHand,
-        Vector3 otherForward,
-        float radius
-    ) => HandAtForearm(hand, otherHand, otherForward, radius + HandRideOut);
-
-    /// <summary>The body press holds this frame: the item touches, and the hand means it (<paramref name="handThere"/>,
-    /// <see cref="Rest"/>) or, with the press under way, is still near (<see cref="HandNearTorso"/>,
-    /// <see cref="HandNearForearm"/>). The item alone never keeps a press: a big one still reaches the body from a hand
-    /// lowered to rest (the 0.28 m chalk box rode on after the pull-away).</summary>
-    public static bool PressContact(
-        bool itemTouches,
-        bool underWay,
-        bool handThere,
-        bool handNear
-    ) => itemTouches && (handThere || (underWay && handNear));
-
     /// <summary>How far off the forearm's press radius (m) the hand itself may be, as <see cref="HandOffTorso"/>.</summary>
     public const float HandOffForearm = 0.1f;
 
