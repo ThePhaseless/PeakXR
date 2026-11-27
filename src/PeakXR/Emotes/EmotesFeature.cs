@@ -142,6 +142,9 @@ internal sealed class EmoteState : MonoBehaviour
     private float startTime;
     private bool fading;
 
+    /// <summary>This emote holds the backflip fade now (the self-test tells it from other fade owners).</summary>
+    internal bool Fading => fading;
+
     public void Begin(Character owner, AvatarPoseDriver poseDriver, bool suspend, bool fade)
     {
         character = owner;

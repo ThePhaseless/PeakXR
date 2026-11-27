@@ -5,6 +5,7 @@ using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Emotes;
 using PeakXR.Framework;
+using PeakXR.Rig;
 using PeakXR.UI.Wheels;
 using PeakXR.VR;
 using UnityEngine;
@@ -118,9 +119,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.583: with <c>Emotes.FadeDuringBackflip</c> on, the backflip picked on the wheel holds
-    /// <see cref="VRFade.Target"/> at black within 0.3 s and lets go by 2.2 s; with it off, the view stays clear
-    /// up to the launch. After the launch a comfort launch or ragdoll response may fade on its own, so the off leg's
-    /// later peak is only noted.</summary>
+    /// <see cref="VRFade.Target"/> at black within 0.3 s and lets go by 2.2 s; with it off, the emote never holds the
+    /// fade (<see cref="EmoteState.Fading"/>) and the view stays clear up to the launch. The launch itself takes
+    /// comfort.events' Launch treatment, which may fade, so the off leg's peak after it is only noted.</summary>
     IEnumerator EmotePlayFadeStep()
     {
         var c = Character.localCharacter;
@@ -158,14 +159,31 @@ internal sealed partial class SelfTestRunner
         );
 
         EmotesFeature.FadeBackflip.Value = false;
+        // The first flip's launch takes comfort.events' Launch treatment (ThirdPerson): the chase view stays until
+        // the body lands and comes back through a fade. The fix3 runs picked the off flip about 1.5 s after the
+        // landing, still in the chase view (eyes u 0.55), and its return fade read 1.00 from the flip's start. Start
+        // the off leg on the body with the view clear for a second.
+        float settled = Now;
+        float clearSince = -1f;
+        while (Now - settled < 6f && (clearSince < 0f || Now - clearSince < 1f))
+        {
+            bool clear = RigDriver.ViewOnBody && !RigDriver.EventDetach && VRFade.Target < 0.05f;
+            clearSince = clear ? (clearSince < 0f ? Now : clearSince) : -1f;
+            yield return null;
+        }
+        settled = Now - settled;
+        bool startClear = clearSince >= 0f;
         yield return EmotePlayPick(hand, flip);
         if (!stepOk)
             yield break;
+        var state = c.GetComponent<EmoteState>();
+        bool emoteFaded = state != null && state.Fading;
         float before = emotePlayStartFade;
         float after = 0f;
         while (Now - emotePlayStart < 1.5f)
         {
             float target = VRFade.Target;
+            emoteFaded |= state != null && state.Fading;
             if (Now - emotePlayStart < EmotePlayLaunch)
                 before = Mathf.Max(before, target);
             else
@@ -173,14 +191,23 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         var note = F(
-            $"{on}; off: peak {before:0.00} before the launch, {after:0.00} after it (other fade owners)"
+            $"{on}; off: {(startClear ? $"on the body and clear after {settled:0.0} s" : $"view not back on the body and clear in 6 s (fade {VRFade.Target:0.00}, detached {RigDriver.EventDetach})")}, the emote's own fade {(emoteFaded ? "held" : "never held")}, peak {before:0.00} before the launch, {after:0.00} after it (all fade owners)"
         );
         if (black < 0f || black > 0.3f)
             Fail("the backflip did not fade to black within 0.3 s with the setting on: " + note);
         else if (last >= 0.05f)
             Fail("the backflip fade had not cleared by 2.2 s: " + note);
-        else if (before >= 0.05f)
+        else if (emoteFaded)
             Fail("the backflip faded with the setting off: " + note);
+        else if (!startClear)
+            Fail(
+                "could not set up: the off leg never started from a clear view on the body: " + note
+            );
+        else if (before >= 0.05f)
+            Fail(
+                "the view darkened before the launch with the setting off (not the emote's own hold): "
+                    + note
+            );
         else
             stepNote = note;
     }
