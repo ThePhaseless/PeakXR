@@ -1897,6 +1897,30 @@ internal sealed partial class SelfTestRunner
         var originBefore = rig.Origin.position;
         LookAtHand(left);
         yield return Wait(0.2f);
+        // The view can still move under the stoop: on the tilted copy the origin rose 0.6 m (origin-y 1.79 to 2.46
+        // with the stoop's rise at -0.40 to -0.69, fix3 runs) and left the scripted hand, still at its tracking-space
+        // pose, 0.35-0.58 m over the aimed point and on the lid. Wait for the origin to hold still (2 cm for 0.3 s, up
+        // to 2 s), then reach again from there and pin the hand on the point in world space through the grip.
+        var lastOrigin = rig.Origin.position;
+        float stillSince = Now;
+        for (float until = Now + 2f; Now < until && Now - stillSince < 0.3f; )
+        {
+            SetHand(left, rig.Origin.InverseTransformPoint(inside));
+            yield return null;
+            if (Vector3.Distance(rig.Origin.position, lastOrigin) > 0.02f)
+            {
+                lastOrigin = rig.Origin.position;
+                stillSince = Now;
+            }
+        }
+        yield return ReachDown(left, () => inside, 0.2f);
+        if (OverReach(left) is { } beyond)
+        {
+            stepNote += F(
+                $"; sunk-in grip skipped: the view moved {Vector3.Distance(originBefore, rig.Origin.position):0.00} m under the stoop and the point left reach ({beyond})"
+            );
+            yield break;
+        }
         var hoveredBefore =
             Interaction.instance != null ? Interaction.instance.currentHovered : null;
         var glowBefore = PhysicalInteraction.GripPreview(left);
@@ -1907,16 +1931,35 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"setup: the sunk hand is within the grab radius of {lug.name}'s {touched}, so the grip would not need SunkInto: hand {rig.Hand(left).position}, aimed {inside}"
+                    $"setup: the sunk hand is within the grab radius of {lug.name}'s {touched}, so the grip would not need SunkInto: hand {rig.Hand(left).position}, aimed {inside} ({Vector3.Distance(rig.Hand(left).position, inside):0.00} m off), view moved {originMoved:0.00} m through the look"
                 )
             );
             yield break;
         }
-        yield return GripTo(left, 1f, 0.1f);
-        yield return WaitFor(
-            () => ReferenceEquals(PhysicalInteraction.HandTarget(left), lug) || lug.IsOpen,
-            1f
-        );
+        // Pinned on the point while the grip closes and takes it; the touch is read again as it takes, so a hand that
+        // drifted onto a wall or the lid meanwhile cannot pass by plain overlap.
+        string touchedAtTake = null;
+        for (float gripStart = Now; Now - gripStart < 1.1f; )
+        {
+            SetHand(left, rig.Origin.InverseTransformPoint(inside));
+            Script(left).Grip = Mathf.Clamp01((Now - gripStart) / 0.1f);
+            yield return null;
+            if (ReferenceEquals(PhysicalInteraction.HandTarget(left), lug) || lug.IsOpen)
+            {
+                touchedAtTake = GripTouch(lug, rig.Hand(left).position);
+                break;
+            }
+        }
+        if (touchedAtTake != null)
+        {
+            yield return GripTo(left, 0f, 0.1f);
+            Fail(
+                F(
+                    $"setup: as the grip took it the sunk hand had drifted within the grab radius of {lug.name}'s {touchedAtTake}: hand {rig.Hand(left).position}, aimed {inside}"
+                )
+            );
+            yield break;
+        }
         bool took = ReferenceEquals(PhysicalInteraction.HandTarget(left), lug) || lug.IsOpen;
         var sunkNote = F(
             $"before the grip: hovered {Label(hoveredBefore)}, glow on {Label(glowBefore)}, hand {handIn:0.00} m from the case, view moved {originMoved:0.00} m through the look, aim hand {PhysicalInteraction.AimHand}, {StanceNote()}; {PhysicalInteraction.LastGripNote}"
