@@ -212,27 +212,44 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
-            var handDir = Flat(rig.Hand(hand).rotation * FingersLocal);
-            var headDir = Flat(rig.Head.forward);
+            // The directions asked for, carried to the world through the origin: not the product's own reading of
+            // the hand (a mirrored walk would then pass), and not rig.Hand's transform here, which still holds the
+            // pose from before the aim in the frame VRInput first reports it (122 and 180 deg off in the first runs,
+            // 0 deg a second later).
+            var handDir = Flat(
+                rig.Origin.rotation * (Quaternion.Euler(0f, target, 0f) * Vector3.forward)
+            );
+            var headDir = Flat(
+                rig.Origin.rotation * (Quaternion.Euler(0f, headYaw, 0f) * Vector3.forward)
+            );
+            float handAtAim = Vector3.Angle(handDir, Flat(rig.Hand(hand).rotation * FingersLocal));
             var from = c.Center;
             Script(hand).Stick = new Vector2(0f, 1f);
             yield return Wait(1f);
+            float handSeen = Vector3.Angle(handDir, Flat(rig.Hand(hand).rotation * FingersLocal));
             Script(hand).Stick = Vector2.zero;
             yield return Wait(0.3f);
             var moved = Flat0(c.Center - from);
             float dist = moved.magnitude;
             float toHand = Vector3.Angle(moved, handDir);
             float toHead = Vector3.Angle(moved, headDir);
+            // Signed, right of the head positive: an unsigned angle passes a walk mirrored to the other side.
+            float turned = Vector3.SignedAngle(headDir, moved, Vector3.up);
             string at = F($"hand {side:+0;-0}");
             notes.Add(
                 F(
-                    $"{at}: walked {dist:0.00} m, {toHand:0} deg off the hand, {toHead:0} deg off the head"
+                    $"{at}: walked {dist:0.00} m, {toHand:0} deg off the hand, {toHead:0} deg off the head, {turned:+0;-0} deg from the head (right is +); the rig's hand sat {handAtAim:0} deg off the aim in the frame it was set and {handSeen:0} deg after the walk"
                 )
             );
-            if (dist < 0.5f || toHand > 20f || toHead < 60f)
+            if (
+                dist < 0.5f
+                || toHand > 20f
+                || toHead < 60f
+                || Mathf.Abs(Mathf.DeltaAngle(turned, side)) > 20f
+            )
                 fails.Add(
                     F(
-                        $"{at}: walked {dist:0.00} m {toHand:0} deg off the hand and {toHead:0} deg off the head (want 0.5 m, 20 deg, 60 deg)"
+                        $"{at}: walked {dist:0.00} m {toHand:0} deg off the hand, {toHead:0} deg off the head and {turned:+0;-0} deg from it (want 0.5 m, 20 deg, 60 deg, {side:+0;-0} within 20)"
                     )
                 );
             yield return Shot(side > 0f ? "vr-309e-hand-plus" : "vr-309e-hand-minus");
