@@ -740,8 +740,16 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             var rect = (RectTransform)button.transform;
-            AimLaser(left, rect.TransformPoint(rect.rect.center));
-            yield return Wait(0.3f);
+            // Aimed again until the beam is on the button: right after vr.130 the modal's panel was still settling into
+            // place, and the one aim taken 0.3 s before the click landed on the modal's Background.
+            for (int aim = 0; aim < 4; aim++)
+            {
+                AimLaser(left, rect.TransformPoint(rect.rect.center));
+                yield return Wait(0.3f);
+                var over = LaserPointer.Over;
+                if (over != null && over.transform.IsChildOf(button.transform))
+                    break;
+            }
             yield return LaserClick(left);
             yield return Until(
                 () => !Zorro.UI.Modal.Modal.IsOpen,
