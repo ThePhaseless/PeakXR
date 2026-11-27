@@ -754,6 +754,13 @@ internal sealed partial class SelfTestRunner
             HeadFrame(out var head, out var forward, out _);
             AimLasers(VRRig.Instance.Origin.TransformPoint(head + forward - Vector3.up * 1.5f));
             yield return Wait(0.3f);
+            // The last modal's ring is captured every frame it shows, up to DenyFade.Duration: let both fade, or it
+            // reads as this modal's. The first rang the hand of the last laser press before this step (LaserPointer
+            // .PressLeft, false until a press), so a run filtered to this step saw it on the right.
+            yield return WaitFor(
+                () => CueMark() - Mathf.Max(LastRingAt(true), LastRingAt(false)) > 0.1f,
+                DenyFade.Duration
+            );
             float since = CueMark();
             Zorro.UI.Modal.Modal.TestModal();
             yield return Until(() => Zorro.UI.Modal.Modal.IsOpen, 1f, "modal did not reopen");
@@ -769,6 +776,8 @@ internal sealed partial class SelfTestRunner
         }
         stepNote = string.Join("; ", notes);
     }
+
+    static float LastRingAt(bool left) => CueLog.Capture.Hand(left).RingAt;
 
     GameObject pokeWall;
 

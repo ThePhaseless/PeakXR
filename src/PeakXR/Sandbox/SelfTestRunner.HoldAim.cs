@@ -361,7 +361,7 @@ internal sealed partial class SelfTestRunner
         }
         driver.ReachGap(left, out float gap);
         string note = F(
-            $"{(item != null ? item.name : "no item")} {worst:0.000} m off its controller-held pose at most, the drawn hand {drawnOff:0.000} m off its grip, ghost {ghost:0.00}, weld released {released}, the drawn arm's reach gap {gap:0.00} m"
+            $"{(item != null ? item.name : "no item")} {worst:0.000} m off its controller-held pose at most, the drawn hand {drawnOff:0.000} m off its grip, ghost {ghost:0.00}, weld released {released}, the drawn arm's reach gap {gap:0.00} m; {driver.WeldWhy()}"
         );
         if (item == null || worst > 0.04f)
             Fail("the held item sits off its controller: " + note);
