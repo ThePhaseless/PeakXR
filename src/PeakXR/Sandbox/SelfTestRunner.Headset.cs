@@ -797,8 +797,7 @@ internal sealed partial class SelfTestRunner
     /// bindings are for and where the controller layout is, clear of every shown rebind button; else what is wrong.</summary>
     static string ControlsNoteProblem(PauseMenuControlsPage page)
     {
-        var parent = page != null ? page.controlsMenuButtonsParent : null;
-        var note = parent != null ? parent.Find(UI.Settings.ControlsNote.Name) : null;
+        var note = page != null ? page.transform.Find(UI.Settings.ControlsNote.Name) : null;
         if (note == null || !note.gameObject.activeInHierarchy)
             return "the Controls page shows no VR note";
         var text = note.GetComponent<TMPro.TMP_Text>();
@@ -819,6 +818,13 @@ internal sealed partial class SelfTestRunner
             noteRect.width - 1f,
             noteRect.height - 1f
         );
+        foreach (var b in new[] { page.backButton, page.restoreAllButton })
+        {
+            if (b != null && LocalRect(space, (RectTransform)b.transform).Overlaps(inner))
+                return F(
+                    $"the Controls page note overlaps the {b.name} button: note {noteRect}, button {LocalRect(space, (RectTransform)b.transform)}"
+                );
+        }
         var buttons = page.GetComponentsInChildren<PauseMenuRebindButton>();
         for (int i = 0; i < buttons.Length; i++)
         {
