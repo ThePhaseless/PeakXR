@@ -528,14 +528,26 @@ internal sealed partial class SelfTestRunner
         }
         // Closed again by the trigger, held for the use time as the open was (a 0.15 s tap never finishes the cast).
         Script(left).Trigger = 1f;
+        bool using2 = false;
+        float cast2 = 0f;
+        float squeeze = Now;
         yield return WaitFor(
-            () => HandBook.OpenGuidebook() == null,
+            () =>
+            {
+                using2 |= guidebook.isUsingPrimary;
+                cast2 = Mathf.Max(cast2, guidebook.castProgress);
+                return HandBook.OpenGuidebook() == null;
+            },
             GameTiming.Budget(GameTiming.UseSeconds(guidebook), 1f)
         );
         Script(left).Trigger = 0f;
         if (HandBook.OpenGuidebook() != null)
-            Fail("the second trigger squeeze did not close the guidebook");
+            Fail(
+                F(
+                    $"the second trigger squeeze did not close the guidebook: held {Now - squeeze:0.00} s, primary use started {using2}, cast progress {cast2:0.00} of {GameTiming.UseSeconds(guidebook):0.00} s"
+                )
+            );
         else
-            stepNote = note;
+            stepNote = F($"{note}; closed by a {Now - squeeze:0.00} s squeeze");
     }
 }
