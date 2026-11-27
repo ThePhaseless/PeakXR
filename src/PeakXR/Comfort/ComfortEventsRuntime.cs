@@ -80,8 +80,8 @@ internal sealed class ComfortEventsRuntime : MonoBehaviour
 
     private readonly ComfortPulses pulses = new();
     private readonly LaunchTracker launch = new();
-    private readonly object fadeOwner = new();
-    private readonly object cutOwner = new();
+    private readonly object fadeOwner = "comfort.events pulse";
+    private readonly object cutOwner = "comfort.events scene cut";
 
     private ComfortResponse launchHold;
     private Character tracked;

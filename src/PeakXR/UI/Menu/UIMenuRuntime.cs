@@ -19,8 +19,8 @@ internal sealed class UIMenuRuntime : MonoBehaviour
 {
     private const float FadeTimeout = 2f;
 
-    private readonly object loadOwner = new();
-    private readonly object cutOwner = new();
+    private readonly object loadOwner = "ui.menu load";
+    private readonly object cutOwner = "ui.menu scene cut";
     private TitleStage stage;
     private LoadingSpace space;
     private UIMenuSettings cfg;

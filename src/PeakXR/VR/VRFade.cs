@@ -24,4 +24,14 @@ public static class VRFade
         holds.Set(owner, alpha, Time.unscaledTime + timeoutSeconds);
 
     public static void Clear(object owner) => holds.Clear(owner);
+
+    /// <summary>Who asks for the strongest fade right now, for logs and the self-test: the owner's text when it is a
+    /// string, else its type name; "none" when nothing holds.</summary>
+    public static string Holder =>
+        holds.Strongest(Time.unscaledTime) switch
+        {
+            null => "none",
+            string name => name,
+            var owner => owner is Object ? owner.GetType().Name : owner.ToString(),
+        };
 }

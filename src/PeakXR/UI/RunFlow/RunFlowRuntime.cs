@@ -42,11 +42,13 @@ internal sealed class RunFlowRuntime : MonoBehaviour
             Fade = fade;
             Busy = busy;
         }
+
+        public override string ToString() => "ui.runflow " + Name;
     }
 
     private static RunFlowRuntime instance;
 
-    private readonly object portalOwner = new();
+    private readonly object portalOwner = "ui.runflow portal";
     private readonly RunFlowRumble rumble = new();
     private readonly AnalogButton leftTrigger = new();
     private readonly AnalogButton rightTrigger = new();

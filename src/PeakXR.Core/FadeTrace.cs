@@ -48,6 +48,11 @@ public sealed class FadeTrace
     /// never black or has not opened since.</summary>
     public float OpenAt { get; private set; } = -1f;
 
+    /// <summary>The first time after the first black sample with both target and drawn clear; -1 when there was
+    /// none. A later black does not reset it: that one may be another owner's (vr.86: rig.camera blinks at a cutscene
+    /// camera cut 6 s after the run-end fade has opened).</summary>
+    public float FirstOpenAt { get; private set; } = -1f;
+
     public float Peak { get; private set; }
 
     public float PeakTarget { get; private set; }
@@ -102,7 +107,11 @@ public sealed class FadeTrace
                 inRun = false;
             }
             if (OpenAt < 0f && BlackAt >= 0f && target <= Clear && drawn <= Clear)
+            {
                 OpenAt = time;
+                if (FirstOpenAt < 0f)
+                    FirstOpenAt = time;
+            }
         }
         if (busy)
         {
@@ -151,6 +160,10 @@ public struct FadeLimits
 
     /// <summary>Longest from the later of the busy end and the hold's end to the view open.</summary>
     public float OpenWithin;
+
+    /// <summary>Judge <see cref="OpenWithin"/> on the first opening (<see cref="FadeTrace.FirstOpenAt"/>): for a fade
+    /// whose trace runs on into other owners' fades. The view must still end open.</summary>
+    public bool FirstOpen;
 
     /// <summary>Every jump frame must be black, and there must be one.</summary>
     public bool CoverJumps;
@@ -212,11 +225,12 @@ public static class FadeJudge
         else
         {
             float from = Math.Max(t.BusyEndAt, t.BlackAt + lim.MinHold);
-            if (t.OpenAt - from > lim.OpenWithin)
+            float openAt = lim.FirstOpen ? t.FirstOpenAt : t.OpenAt;
+            if (openAt - from > lim.OpenWithin)
                 fails.Add(
                     F(
                         "opened {0:0.00} s after the hold and busy end (limit {1:0.00})",
-                        t.OpenAt - from,
+                        openAt - from,
                         lim.OpenWithin
                     )
                 );
@@ -234,6 +248,8 @@ public static class FadeJudge
                 t.LongestBlack,
                 t.HoldSlack
             );
+        if (t.FirstOpenAt >= 0f && t.FirstOpenAt < t.OpenAt)
+            note += F(", first open at {0:0.00} s", t.FirstOpenAt - triggerAt);
         if (t.OpenAt >= 0f)
             note += F(", open at {0:0.00} s", t.OpenAt - triggerAt);
         if (t.Jumps > 0)

@@ -271,6 +271,49 @@ public class FadeTraceTests
         Assert.Contains("never opened", fail, StringComparison.Ordinal);
     }
 
+    /// <summary>Black 0.3 s and clear, then another owner's 0.2 s blink 5 s later (vr.86: rig.camera's blink at a
+    /// cutscene camera cut).</summary>
+    private static FadeTrace HoldThenLaterBlink(bool endsClear = true)
+    {
+        var t = new FadeTrace();
+        for (int i = 0; i < 600; i++)
+        {
+            bool black = i < 27 || (i >= 450 && i < 468) || (!endsClear && i >= 590);
+            float drawn = black ? 1f : 0f;
+            t.Sample(i / Hz, drawn, drawn, false, false);
+        }
+        return t;
+    }
+
+    [Fact]
+    public void FirstOpenIsTheFirstClearSampleAfterTheFirstBlackAndALaterBlackKeepsIt()
+    {
+        var t = HoldThenLaterBlink();
+        TestUtil.Near(27 / Hz, t.FirstOpenAt);
+        TestUtil.Near(468 / Hz, t.OpenAt);
+        Assert.Equal(-1f, new FadeTrace().FirstOpenAt);
+    }
+
+    [Fact]
+    public void ALaterBlinkFailsTheOpenLimitUnlessTheFirstOpenIsJudged()
+    {
+        var lim = Snap;
+        Assert.Contains(
+            "opened",
+            FadeJudge.Judge(HoldThenLaterBlink(), 0f, lim, out _),
+            StringComparison.Ordinal
+        );
+        lim.FirstOpen = true;
+        Assert.Null(FadeJudge.Judge(HoldThenLaterBlink(), 0f, lim, out var note));
+        Assert.Contains("first open at 0.30 s", note, StringComparison.Ordinal);
+        // The view must still end open.
+        Assert.Contains(
+            "never opened",
+            FadeJudge.Judge(HoldThenLaterBlink(endsClear: false), 0f, lim, out _),
+            StringComparison.Ordinal
+        );
+    }
+
     [Fact]
     public void OpenTooLateAfterTheHoldOrTheBusyEndFails()
     {

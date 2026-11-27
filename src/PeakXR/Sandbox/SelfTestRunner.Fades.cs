@@ -24,24 +24,46 @@ internal sealed partial class SelfTestRunner
     /// <summary>Samples the fade every frame, the first before the first yield so a caller that triggers and starts
     /// it in one frame records the trigger frame. Ends when <paramref name="done"/> (asked after each sample) says so,
     /// or after <paramref name="seconds"/>.</summary>
+    /// <param name="holders">When given, takes one entry per change of who asks for the fade
+    /// (<see cref="VRFade.Holder"/>) while anything does, as seconds from the first sample: a later black then names
+    /// its owner instead of reading as this fade opening late.</param>
     static IEnumerator SampleFade(
         FadeTrace trace,
         Func<bool> busy,
         Func<bool> jump,
         Func<bool> done,
-        float seconds
+        float seconds,
+        List<string> holders = null
     )
     {
         float end = Now + seconds;
+        float first = Time.unscaledTime;
+        string holder = "none";
         while (true)
         {
             bool j = jump();
             trace.Sample(Time.unscaledTime, VRFade.Target, FadeView.Alpha, busy(), j);
+            if (holders != null)
+            {
+                string now = VRFade.Holder;
+                if (now != holder && holders.Count < MaxHolderNotes)
+                    holders.Add(
+                        F($"{Time.unscaledTime - first:0.00} s {now} ({VRFade.Target:0.00})")
+                    );
+                holder = now;
+            }
             if (done() || Now > end)
                 yield break;
             yield return null;
         }
     }
+
+    /// <summary>Most holder changes one fade's note lists.</summary>
+    const int MaxHolderNotes = 24;
+
+    /// <summary>The holder changes <see cref="SampleFade"/> listed, as one note.</summary>
+    static string HolderNote(List<string> holders) =>
+        "fade asked by: " + (holders.Count == 0 ? "nobody" : string.Join(", ", holders));
 
     /// <summary>Runs <paramref name="body"/> and calls <paramref name="after"/> however it ends (a guarded
     /// background sampler's done flag).</summary>
@@ -64,6 +86,9 @@ internal sealed partial class SelfTestRunner
         public bool Done;
         public float Left = -1f;
         public float Right = -1f;
+
+        /// <summary>The left eye's mean colour and the eye target's format, for the note.</summary>
+        public string Colour;
 
         /// <summary>Why the eyes could not be read; the proof is then "not checked", not failed.</summary>
         public string Problem;
@@ -97,7 +122,11 @@ internal sealed partial class SelfTestRunner
             {
                 float share = DrawnPixels.DarkShare(eyes.Pixels[i]);
                 if (i == 0)
+                {
                     result.Left = share;
+                    var (r, g, b) = DrawnPixels.MeanColour(eyes.Pixels[i]);
+                    result.Colour = $"mean colour ({r}, {g}, {b}) of 255 in {eyes.Format}";
+                }
                 else
                     result.Right = share;
                 if (share < DrawnPixels.FadeDark)
@@ -125,7 +154,7 @@ internal sealed partial class SelfTestRunner
         else
             notes.Add(
                 F(
-                    $"dark share L {p.Left:0.00}, R {(p.Right < 0f ? "not read (one render pass)" : F($"{p.Right:0.00}"))}"
+                    $"dark share L {p.Left:0.00}, R {(p.Right < 0f ? "not read (one render pass)" : F($"{p.Right:0.00}"))}, {p.Colour}"
                 )
             );
     }
@@ -170,21 +199,40 @@ internal sealed partial class SelfTestRunner
             var forward = Flat(rig.Head.forward);
             Vector3 dest = default;
             bool found = false;
+            int blockedSpots = 0;
             for (float d = 10f; d >= 8f && !found; d -= 0.5f)
             {
                 var over = c.Center + forward * d + Vector3.up * 4f;
                 if (
-                    Terrain(over, Vector3.down, 12f, out var hit)
-                    && Vector3.Distance(hit.point, c.Center) >= 3f
+                    !Terrain(over, Vector3.down, 12f, out var hit)
+                    || Vector3.Distance(hit.point, c.Center) < 3f
+                )
+                    continue;
+                // The eye must land in the open: the first runs' spot put it inside a palm, and the eye guard's black
+                // (RigDriver.EyeInside, the guard's own test) read as a warp fade with the setting off.
+                var stand = hit.point + Vector3.up * 0.1f;
+                var eyeThere = CentreOver(c, stand) + (rig.Head.position - c.Center);
+                if (
+                    Rig.RigDriver.EyeInside(eyeThere)
+                    || Physics.Linecast(
+                        CentreOver(c, stand),
+                        eyeThere,
+                        HelperFunctions.terrainMapMask,
+                        QueryTriggerInteraction.Ignore
+                    )
                 )
                 {
-                    dest = hit.point + Vector3.up * 0.1f;
-                    found = true;
+                    blockedSpots++;
+                    continue;
                 }
+                dest = stand;
+                found = true;
             }
             if (!found)
             {
-                SetupFailed("no ground 8-10 m ahead to warp to");
+                SetupFailed(
+                    $"no ground 8-10 m ahead to warp to with the eye in the open ({blockedSpots} spots put it in rock)"
+                );
                 yield break;
             }
             var trace = new FadeTrace();
@@ -199,6 +247,8 @@ internal sealed partial class SelfTestRunner
                 return j;
             }
             float clearSince = -1f;
+            bool guardBlack = false;
+            var holders = new List<string>();
             warpedForProp = true;
             float triggerAt = Time.unscaledTime;
             if (!SandboxActions.Warp(c, CentreOver(c, dest)))
@@ -223,13 +273,16 @@ internal sealed partial class SelfTestRunner
                             )
                         );
                     }
+                    // Latched while it holds: read after the sampling it has already let go.
+                    guardBlack |= Rig.RigDriver.EyeGuardBlack;
                     clearSince =
                         !FadeClear ? -1f
                         : clearSince < 0f ? Now
                         : clearSince;
                     return !c.warping && clearSince >= 0f && Now - clearSince >= 0.5f;
                 },
-                6f
+                6f,
+                holders
             );
             if (!on)
                 yield return Shot("vr-560-off");
@@ -246,11 +299,17 @@ internal sealed partial class SelfTestRunner
                 }
                 : new FadeLimits { Expected = false };
             var fail = FadeJudge.Judge(trace, triggerAt, lim, out var note);
-            notes.Add(pass + ": " + note);
+            notes.Add(pass + ": " + note + "; " + HolderNote(holders));
+            if (guardBlack)
+            {
+                // The guard's black is not the warp fade: neither pass can be judged from this spot.
+                SetupFailed(
+                    $"{pass}: the eye guard held black after the warp (eye in rock at the destination); {note}; {HolderNote(holders)}"
+                );
+                yield break;
+            }
             if (fail != null)
                 fails.Add(pass + ": " + fail);
-            if (Rig.RigDriver.EyeGuardBlack)
-                notes.Add(pass + ": the eye guard held black after the warp (eye in rock)");
         }
         cfg.FadeOnWarp.Value = was;
         Conclude(fails, notes);

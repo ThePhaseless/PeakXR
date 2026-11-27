@@ -52,4 +52,19 @@ public sealed class FadeHolds
                 max = h.Alpha;
         return max;
     }
+
+    /// <summary>The owner of the strongest live hold at <paramref name="now"/>, null when none: lets a log or the
+    /// self-test say who holds the view black.</summary>
+    public object Strongest(float now)
+    {
+        object owner = null;
+        float max = 0f;
+        foreach (var pair in holds)
+            if (pair.Value.Until > now && pair.Value.Alpha > max)
+            {
+                max = pair.Value.Alpha;
+                owner = pair.Key;
+            }
+        return owner;
+    }
 }

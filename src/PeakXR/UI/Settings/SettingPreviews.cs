@@ -124,7 +124,7 @@ internal sealed class PreviewStage : MonoBehaviour
     private readonly Vector3[] railCorners = new Vector3[4];
     private RectTransform cardRow;
     private RectTransform cardRail;
-    private readonly object fadeOwner = new();
+    private readonly object fadeOwner = "ui.settings preview";
     private readonly VignetteMesh vignette = new();
     private readonly Transform[] slots = new Transform[BodyInventory.MaxSlots];
 

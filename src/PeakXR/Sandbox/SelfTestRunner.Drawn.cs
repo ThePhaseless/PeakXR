@@ -393,6 +393,9 @@ internal sealed partial class SelfTestRunner
         public int Pending;
         public string Problem;
 
+        /// <summary>The eye target's graphics format: says whether the bytes read are sRGB-encoded.</summary>
+        public string Format;
+
         /// <summary>The head camera and render scale at the read, for the saved image's manifest line.</summary>
         public string Cam;
         public float RenderScale;
@@ -424,7 +427,11 @@ internal sealed partial class SelfTestRunner
         Action<ScriptableRenderContext, List<Camera>> hook = null;
         hook = (_, cameras) =>
         {
-            if (!cameras.Contains(cam))
+            // A fade's proof reads whichever camera feeds the headset now: a cutscene swaps the rig's head camera
+            // (RigDriver's fallback), and vr.86's proof waited on the one switched off ("did not render").
+            var live = faded && VRRig.Instance != null ? VRRig.Instance.HeadCamera : null;
+            var eyeCam = live != null ? live : cam;
+            if (!cameras.Contains(eyeCam))
                 return;
             if (!faded && FadeView.Alpha > FadedAbove)
             {
@@ -433,7 +440,7 @@ internal sealed partial class SelfTestRunner
             }
             RenderPipelineManager.endContextRendering -= hook;
             started = true;
-            into.Cam = ShotWriter.Cam(cam);
+            into.Cam = ShotWriter.Cam(eyeCam);
             into.RenderScale = RenderDriver.CurrentScale;
             for (int i = 0; i < into.Pixels.Length; i++)
             {
@@ -450,6 +457,7 @@ internal sealed partial class SelfTestRunner
                 }
                 into.Width = target.width;
                 into.Height = target.height;
+                into.Format = target.graphicsFormat.ToString();
                 into.Pending++;
                 AsyncGPUReadback.Request(
                     target,

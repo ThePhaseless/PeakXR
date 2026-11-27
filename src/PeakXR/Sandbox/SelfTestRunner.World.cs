@@ -2962,6 +2962,7 @@ internal sealed partial class SelfTestRunner
         var proof = new DarkProof();
         var fadeFails = new List<string>();
         var fadeNotes = new List<string>();
+        var fadeHolders = new List<string>();
         if (armed)
         {
             int lastSwap = RunFlowRuntime.LastSegmentSwapFrame;
@@ -3005,10 +3006,12 @@ internal sealed partial class SelfTestRunner
                         : clearSince;
                     return (clearSince >= 0f && Now - clearSince >= 0.3f) || Now - busyEnd >= 2.3f;
                 },
-                60f
+                60f,
+                fadeHolders
             );
             if (proof.Started)
                 yield return AwaitDarkProof(proof, fadeNotes);
+            fadeNotes.Add(HolderNote(fadeHolders));
         }
         if (!armed && fadeOn)
         {
@@ -3700,6 +3703,7 @@ internal sealed partial class SelfTestRunner
         var proof = new DarkProof();
         var fadeFails = new List<string>();
         var fadeNotes = new List<string>();
+        var fadeHolders = new List<string>();
         bool sampleDone = false;
         float endOpenAt = -1f;
         float cutAt = -1f;
@@ -3739,7 +3743,8 @@ internal sealed partial class SelfTestRunner
                                 endOpenAt = Time.unscaledTime;
                             return endOpenAt >= 0f && Time.unscaledTime - endOpenAt >= 2f;
                         },
-                        60f
+                        60f,
+                        fadeHolders
                     ),
                     () => sampleDone = true
                 ),
@@ -3777,6 +3782,11 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => sampleDone, 62f);
         if (proof.Started)
             yield return AwaitDarkProof(proof, fadeNotes);
+        fadeNotes.Add(
+            F(
+                $"camera cut at {(cutAt < 0f ? "never" : F($"{cutAt - triggerAt:0.00} s"))}, end screen open at {(endOpenAt < 0f ? "never" : F($"{endOpenAt - triggerAt:0.00} s"))}; {HolderNote(fadeHolders)}"
+            )
+        );
         bool inScene = Comfort.ComfortEventsConfig.Cutscene != Comfort.CutsceneView.Screen;
         // In the scene the hold opens within 2.4 s of black (2.4 - MinHold past the hold); on the cinema screen,
         // within 1.8 s of the end screen opening, judged below.
@@ -3789,6 +3799,9 @@ internal sealed partial class SelfTestRunner
                 CloseWithin = 0.1f,
                 MinHold = 0.6f,
                 OpenWithin = inScene ? 1.8f : 60f,
+                // In the scene the trace runs on through the cutscene, where rig.camera blinks at each camera cut
+                // (6.4 s in, 0.7 s long, in the first runs): the run-end fade is judged on its own opening.
+                FirstOpen = inScene,
             },
             out var fadeNote
         );
