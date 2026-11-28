@@ -118,11 +118,16 @@ internal sealed partial class SelfTestRunner
                 gui != null && gui.interactName.activeInHierarchy
                     ? $"prompt '{gui.interactPromptText.text}'"
                     : "no prompt up";
+            var small = new List<string>();
+            if (gui != null)
+                prompt += "; " + PromptTextSize(gui.interactPromptText, "prompt text", small);
             yield return GripTo(left, 0f, 0.1f);
             if (!stepOk)
                 yield break;
             if (fire.state != Campfire.FireState.Off)
                 Fail($"{fire.name} changed to {fire.state} with a scout away");
+            else if (small.Count > 0)
+                Fail(string.Join("; ", small));
             else
                 stepNote = F(
                     $"{fire.name}: {cue}; {prompt}; eye-hand {eyeHand:0.00} m, stooped {headDrop:0.00} m; shortcut: moraleBoostRadius shrunk to 0.05 m so the lone player counts as the scout away"
@@ -259,6 +264,13 @@ internal sealed partial class SelfTestRunner
             yield break;
         var ramp = cueNote;
         yield return ShotAt("vr-275-statue-cast", statue.Center());
+        var small = new List<string>();
+        var touchSize = PromptTextSize(GUIManager.instance.interactPromptText, "touch text", small);
+        if (small.Count > 0)
+        {
+            Fail(string.Join("; ", small));
+            yield break;
+        }
         LiftPalm(left);
         yield return Wait(0.3f);
         bool held =
@@ -290,7 +302,7 @@ internal sealed partial class SelfTestRunner
         LiftPalm(left);
         if (stepOk)
             stepNote =
-                $"{statue.name}: cast to {progress:0.00}, cancelled off the hand, finished on it; ramp {ramp}; spent: {cueNote}";
+                $"{statue.name}: cast to {progress:0.00}, cancelled off the hand, finished on it; ramp {ramp}; {touchSize}; spent: {cueNote}";
     }
 
     /// <summary>What RespawnStatue's touch test sees of the scripted palm: the statue it looked up, and the palm's

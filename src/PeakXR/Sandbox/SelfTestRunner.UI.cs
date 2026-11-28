@@ -1031,6 +1031,21 @@ internal sealed partial class SelfTestRunner
         found(world);
     }
 
+    /// <summary>The game's prompt text as the player sees it in VR: its em, cap and x heights in degrees from the eye,
+    /// for the note, and a fail when the em is under <see cref="ReadableText.MinDegrees"/> (vr.240's 0.05 margin).</summary>
+    static string PromptTextSize(TMP_Text t, string what, List<string> fails)
+    {
+        if (t == null || !t.gameObject.activeInHierarchy)
+            return what + " not shown";
+        float em = EmDegrees(t);
+        var face = t.font != null ? t.font.faceInfo : default;
+        float cap = face.pointSize > 0f ? em * face.capLine / face.pointSize : 0f;
+        float x = face.pointSize > 0f ? em * face.meanLine / face.pointSize : 0f;
+        if (em < ReadableText.MinDegrees - 0.05f)
+            fails.Add(F($"{what} {em:0.00} deg em, under the {ReadableText.MinDegrees} deg floor"));
+        return F($"{what} em {em:0.00} deg, cap {cap:0.00}, x {x:0.00}");
+    }
+
     /// <summary>Em height of <paramref name="t"/> in degrees from the eye: its font size through its world scale.</summary>
     static float EmDegrees(TMP_Text t) =>
         ReadableText.Degrees(
