@@ -923,8 +923,13 @@ internal sealed partial class SelfTestRunner
         }
         float inHand = Vector3.Distance(rig.Hand(left).position, flame.position);
         // Where the hand puts the flame on the fuse, stooping on the way; the carry then closes what is left. A
-        // flame not yet at the hand leads by nothing, so the goal stays at the fuse.
-        var lead = inHand < TorchInHand ? rig.Hand(left).position - flame.position : Vector3.zero;
+        // flame not yet at the hand leads by nothing, so the goal stays at the fuse. A held torch measures 0.43-0.45 m
+        // flame to hand and may sit ItemOnHand off its place: a gate at the bare length gave a 0.45 m torch no lead and
+        // pushed its flame into the beach (fix5 full run, use.Rocketpack).
+        var lead =
+            inHand < TorchInHand + ItemOnHand
+                ? rig.Hand(left).position - flame.position
+                : Vector3.zero;
         Plugin.Log.LogInfo(
             F(
                 $"[selftest] torch before the reach: {Gap():0.00} m from its place, flame {inHand:0.00} m from the hand, lead {lead}, fuse touch {Touch()}, hand {rig.Hand(left).position}"
