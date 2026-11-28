@@ -95,6 +95,62 @@ public class CueCaptureTests
     }
 
     [Fact]
+    public void Coach_FiresWithoutASound()
+    {
+        // A coaching ring plays one tick and no bell (CueBudget.SoundFor).
+        var c = new CueCapture();
+        c.Reason(true, DenyReason.Coach, notice: true, 10f);
+        c.Ring(true, DenyReason.Coach, CueGlyph.None, Spot, 5f, false, 10f);
+        c.Pulse(true, 0.2f, 0.025f, true, 10f);
+        Assert.True(c.Fired(true, DenyReason.Coach, 9f, out var why), why);
+        Assert.DoesNotContain("sound", why);
+    }
+
+    [Fact]
+    public void Buzzed_PassesOnAPulse_WithNoRing()
+    {
+        var c = new CueCapture();
+        c.Reason(true, DenyReason.PocketsFull, notice: false, 10f);
+        c.Pulse(true, 0.5f, 0.03f, delivered: true, 10f);
+        Assert.True(c.Buzzed(true, DenyReason.PocketsFull, 9f, out var why), why);
+        Assert.False(c.Buzzed(false, DenyReason.PocketsFull, 9f, out _));
+        Assert.False(c.Buzzed(true, DenyReason.NoStamina, 9f, out why));
+        Assert.Contains("PocketsFull", why);
+        Assert.False(c.Buzzed(true, DenyReason.PocketsFull, 10.5f, out _));
+    }
+
+    [Fact]
+    public void Buzzed_FailsOnARingForThatReason_NotForAnother()
+    {
+        var c = new CueCapture();
+        c.Reason(true, DenyReason.PocketsFull, notice: false, 10f);
+        c.Pulse(true, 0.5f, 0.03f, delivered: true, 10f);
+        // A ring left from an earlier, other refusal does not count against the buzz.
+        c.Ring(true, DenyReason.OutOfReach, CueGlyph.Slash, Spot, 5f, false, 10f);
+        Assert.True(c.Buzzed(true, DenyReason.PocketsFull, 9f, out var why), why);
+        c.Ring(true, DenyReason.PocketsFull, CueGlyph.None, Spot, 5f, false, 10.1f);
+        Assert.False(c.Buzzed(true, DenyReason.PocketsFull, 9f, out why));
+        Assert.Contains("ring", why);
+    }
+
+    [Fact]
+    public void Buzzed_NeedsTheReasonAndADeliveredOrMutedPulse()
+    {
+        var c = new CueCapture();
+        c.Pulse(true, 0.5f, 0.03f, delivered: true, 10f);
+        Assert.False(c.Buzzed(true, DenyReason.NoStamina, 9f, out var why));
+        Assert.Contains("no reason", why);
+        c.Reason(true, DenyReason.NoStamina, notice: false, 11f);
+        Assert.False(c.Buzzed(true, DenyReason.NoStamina, 10.5f, out why));
+        Assert.Contains("no haptic", why);
+        c.Pulse(true, 0.5f, 0.03f, delivered: false, 11f);
+        Assert.False(c.Buzzed(true, DenyReason.NoStamina, 10.5f, out why));
+        Assert.Contains("not delivered", why);
+        c.Pulse(true, 0.5f, 0.03f, delivered: false, 11f, muted: true);
+        Assert.True(c.Buzzed(true, DenyReason.NoStamina, 10.5f, out why), why);
+    }
+
+    [Fact]
     public void UnplayedSound_TooSmallRing_UndeliveredPulse_Fail()
     {
         var c = new CueCapture();

@@ -158,7 +158,6 @@ internal static class HeldGestures
         Affordance.Mark(
             left,
             hand.position,
-            DenyReason.HappenedHere,
             DenyHint.At(HandSpot(rig.Head, hand)),
             "Raise your hand"
         );
@@ -195,11 +194,9 @@ internal static class HeldGestures
             // No face to hold it to: a trigger refused for a face-only item (TriggerRefused) says so at the hand.
             bool left = ItemGestures.HoldLeft;
             if (TriggerPressed(left) && ItemGestures.TriggerRefused(ItemGestures.Held))
-                Affordance.DenyAtHand(
+                Affordance.DenyKeptAtHand(
                     left,
-                    ItemGestures.WouldPetrify ? DenyReason.WouldPetrify : DenyReason.NotNow,
-                    default,
-                    ItemGestures.Held
+                    ItemGestures.WouldPetrify ? DenyReason.WouldPetrify : DenyReason.NotNow
                 );
             return;
         }
@@ -349,12 +346,13 @@ internal static class HeldGestures
         if (atMouth && reach)
             return;
         // The food already at the mouth from a low hand: ring where the hand goes, not the mouth it already reaches.
-        Affordance.DenyAtHand(
-            left,
-            DenyReason.NotHere,
-            DenyHint.At(atMouth ? HandSpot(rig.Head, hand) : mouth),
-            ItemGestures.Held
-        );
+        // A coaching ring, not a refusal; the hand's context (a friend's mouth) may still turn it into one (#249).
+        var hint = DenyHint.At(atMouth ? HandSpot(rig.Head, hand) : mouth);
+        var r = Affordance.InContext(left, DenyReason.NotHere, ref hint);
+        if (r == DenyReason.NotHere)
+            Affordance.Inform(left, hand.position, DenyReason.Coach, hint);
+        else if (r != DenyReason.None)
+            Affordance.DenyAtHand(left, r, hint);
     }
 
     private static void UpdateBugle(VRRig rig, ItemGesturesConfig cfg, Transform hand, float dt)
@@ -478,7 +476,7 @@ internal static class HeldGestures
             // Nothing is spent yet, and leaving is free: say what it takes before the game's cast ring takes over. At
             // the hand, as the chest point is inside the torso and unseen.
             var spot = onForearm ? other.position : hand.position;
-            Affordance.Mark(left, spot, DenyReason.HappenedHere, DenyHint.At(spot), "Hold still");
+            Affordance.Mark(left, spot, DenyHint.At(spot), "Hold still");
             if (BodyUse.Settling)
                 Affordance.Progress(left, BodyUse.Fraction);
         }
@@ -505,7 +503,7 @@ internal static class HeldGestures
         var at = rig.Origin.TransformPoint(inv.Anchor(slot));
         var refusal = inv.StowRefusal(c, slot);
         if (refusal == DenyReason.None)
-            Affordance.Mark(left, at, DenyReason.HappenedHere, DenyHint.At(at), "Let go to stow");
+            Affordance.Mark(left, at, DenyHint.At(at), "Let go to stow");
         else
             Affordance.Hover(left, at, refusal);
     }

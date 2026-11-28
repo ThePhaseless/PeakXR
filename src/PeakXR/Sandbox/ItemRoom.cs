@@ -266,7 +266,7 @@ internal sealed class ItemRoom : MonoBehaviour
     private static void Refuse(Vector3 at, bool left, DenyReason reason, string why)
     {
         SandboxActions.Say(why);
-        if (!Affordance.DenyWithText(left, at, reason, why))
+        if (!Affordance.DenyKept(left, at, reason, default, why))
         {
             CueAudio.Play(CueSound.Refused, at, 1f);
             UIHaptics.Play(left, HapticVocabulary.Tick);

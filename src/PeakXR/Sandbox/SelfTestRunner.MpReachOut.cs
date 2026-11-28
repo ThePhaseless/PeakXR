@@ -299,7 +299,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.423-reach-out-hands-full: holding an item, the free hand's reach-out at the webbed host is
-    /// refused HandsFull (the game's CanGrab, CharacterGrabbing.cs:319-321), the item red, and nothing catches.</summary>
+    /// refused HandsFull (the game's CanGrab, CharacterGrabbing.cs:319-321; ring only), and nothing catches.</summary>
     IEnumerator MpReachOutHandsFull()
     {
         yield return ReachOutWebbed();
@@ -363,7 +363,7 @@ internal sealed partial class SelfTestRunner
             yield return ReachOutArmed(free, () => host.Center);
             float mark = CueMark();
             yield return GripTo(free, 1f, 0.1f);
-            yield return ExpectCue(free, DenyReason.HandsFull, mark, true);
+            yield return ExpectCue(free, DenyReason.HandsFull, mark);
             for (float end = Now + 0.5f; stepOk && Now < end; )
             {
                 if (c.data.isReaching || c.data.sinceGrabFriend < 0.3f)

@@ -227,7 +227,7 @@ internal sealed partial class SelfTestRunner
     /// game's climb jump reads (CharacterClimbing.cs:128); <c>RPCA_ClimbJump</c> (:248-255) resets
     /// <c>sinceClimbJump</c>. The hand then catches the wall inside the lunge grace and the climb never ended. Out of
     /// stamina (god mode off; the game refuses the jump from <c>outOfStaminaFor</c> 0.5 s, :128) the same throw gets
-    /// the NoStamina refusal cue and no jump.
+    /// the NoStamina buzz (no ring) and no jump.
     /// </summary>
     IEnumerator LungeStep()
     {
@@ -376,8 +376,8 @@ internal sealed partial class SelfTestRunner
                 UI.Affordances.Affordance.Count > denials
                 && UI.Affordances.Affordance.LastReason == DenyReason.NoStamina
                 && UI.Affordances.Affordance.LastLeft == left;
-            // Every channel of the stamina refusal on the throwing hand, the stamina bar turned red.
-            yield return ExpectCue(left, DenyReason.NoStamina, mark, true, 1.5f, seen: false);
+            // The stamina refusal on the throwing hand: its buzz alone (the game's bar shows the rest).
+            yield return ExpectBuzz(left, DenyReason.NoStamina, mark, 1.5f);
             bool denied = Denied();
             // ExpectCue has proven the ring drawn and readable. CueCheck asks whether it is still drawn now, but a
             // refusal on a release (the grip already open) is not held, so it may have faded (run 34).
@@ -2105,7 +2105,9 @@ internal sealed partial class SelfTestRunner
     /// vr.44d (external review #7): hammering a climbing spike is faster than holding. Holding the use button with the
     /// spike aimed at the test wall starts the game's cast; the free hand strikes the preview <c>HammerStrikes</c>
     /// times. The spike goes in sooner than the item's hold time, but no sooner than the cap
-    /// (<see cref="HammerCast.MaxSpeedup"/>).
+    /// (<see cref="HammerCast.MaxSpeedup"/>). With every strike in before the cap, the striking hand shows the white
+    /// KeepHolding hold ring until the spike goes in (<see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason, out Vector3)"/>),
+    /// and that hand stays quiet since the cast began: no refusal reason, ring or pulse.
     /// </summary>
     IEnumerator HammerSpikeStep()
     {
@@ -2217,6 +2219,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float started = Now;
+        float castMark = CueMark();
         if (offFace > 0.2f)
         {
             Script(holdLeft).Trigger = 0f;
@@ -2245,11 +2248,24 @@ internal sealed partial class SelfTestRunner
         }
         int strikes = Interact.Tools.SpikeHammer.Strikes;
         string swing = Interact.Tools.SpikeHammer.LastSwing;
-        yield return WaitFor(
-            () => FindObjectsByType<ClimbHandle>(FindObjectsSortMode.None).Length > before,
-            castTime + 1f
-        );
+        float earliest = castTime / HammerCast.MaxSpeedup;
+        // KeepHolding is due only when the strikes beat the cap: the cast still fills, at the capped pace.
+        bool holdDue = strikes >= needed && Now - started < earliest - 0.2f;
+        bool sawHold = false;
+        for (
+            float until = Now + castTime + 1f;
+            Now < until
+                && FindObjectsByType<ClimbHandle>(FindObjectsSortMode.None).Length <= before;
+
+        )
+        {
+            sawHold |=
+                AffordanceRuntime.HoverDrawn(free, out var hover, out _)
+                && hover == DenyReason.KeepHolding;
+            yield return null;
+        }
         float took = Now - started;
+        bool quiet = CueLog.Capture.Quiet(free, castMark, out string loud);
         // The game places the spike itself (InstantiateItemRoom, CharacterItems.cs:1080), so it is not in spawned:
         // left on the wall, every later step's grip at that stand took it as a handle (run 57: vr.21 on).
         bool placed = false;
@@ -2262,10 +2278,9 @@ internal sealed partial class SelfTestRunner
             spawned.Add(view != null ? view.gameObject : h.gameObject);
         }
         Script(holdLeft).Trigger = 0f;
-        float earliest = castTime / HammerCast.MaxSpeedup;
         var note =
             F(
-                $"{strikes} of {needed} strikes: placed {placed} after {took:0.00} s (hold {castTime:0.00} s, cap {earliest:0.00} s); last {swing};"
+                $"{strikes} of {needed} strikes: placed {placed} after {took:0.00} s (hold {castTime:0.00} s, cap {earliest:0.00} s); hold ring {(holdDue ? (sawHold ? "shown" : "missing") : "not due")}; last {swing};"
             ) + press;
         if (!placed)
             Fail("the hammered spike was not placed: " + note);
@@ -2273,6 +2288,10 @@ internal sealed partial class SelfTestRunner
             Fail("hammering was not faster than holding: " + note);
         else if (took < earliest - 0.15f)
             Fail("hammering beat the cap: " + note);
+        else if (holdDue && !sawHold)
+            Fail("no white KeepHolding ring on the striking hand while the cast filled: " + note);
+        else if (!quiet)
+            Fail($"the striking hand got a refusal during the cast ({loud}): " + note);
         else
             Note(note);
         yield return LetGoAll(c);
@@ -2281,7 +2300,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.44f: spikes in two slots and the second one drawn. Vanilla places only from the first spike slot
     /// (climbingSpikeSelected, CharacterItems.cs:102-112, :935-946), so the press at a wall in range does nothing;
-    /// SpikeCue refuses it as <see cref="DenyReason.CantUse"/> with the spike red and the ring on the first spike's
+    /// SpikeCue refuses it as <see cref="DenyReason.CantUse"/> (a kept refusal, no tint) with the ring on the first spike's
     /// belt slot. No cast starts and both spikes stay.
     /// </summary>
     IEnumerator SpikeSecondSlotStep()
@@ -2882,7 +2901,7 @@ internal sealed partial class SelfTestRunner
         yield return MoveTo(itemHand, () => handle.transform.position, 0.5f);
         yield return GripTo(itemHand, 1f, 0.1f);
         string gripNote = PeakXR.Interact.PhysicalInteraction.LastGripNote;
-        yield return ExpectCue(itemHand, DenyReason.HandsFull, mark, true, 1f);
+        yield return ExpectCue(itemHand, DenyReason.HandsFull, mark, 1f);
         string cue = $"{cueNote}; {gripNote}";
         if (!stepOk)
             Note("item hand grip: " + gripNote);
@@ -2945,7 +2964,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.46b: a lunge thrown while the game's climb jump cools down (<c>sinceClimbJump</c> at most 1 s,
-    /// CharacterClimbing.cs:128) gets the TooSoon refusal at the throwing hand, and no jump happens
+    /// CharacterClimbing.cs:128) gets the TooSoon buzz (no ring) at the throwing hand, and no jump happens
     /// (<c>RPCA_ClimbJump</c> would reset the clock, :247-257).
     /// </summary>
     IEnumerator LungeTooSoonStep()
@@ -2976,7 +2995,7 @@ internal sealed partial class SelfTestRunner
         var from = Script(left).Position;
         float mark = CueMark();
         yield return FlingRelease(left, from, speed);
-        yield return ExpectCue(left, DenyReason.TooSoon, mark, false, 1f, seen: false);
+        yield return ExpectBuzz(left, DenyReason.TooSoon, mark, 1f);
         bool noJump = c.data.sinceClimbJump >= 0.2f + (Time.time - poked) - 0.1f;
         var note = F(
             $"fling 0.2 s after a jump: {cueNote}; no jump {noJump} (since jump {c.data.sinceClimbJump:0.00} s)"
@@ -3057,7 +3076,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.47b: with an Apple in the right hand, the free left hand grips a second Apple on the ground. The game pockets
     /// an item picked up while another is held (Item.Interact, Item.cs:578-591): the second one leaves the world with
-    /// the Stowed notice at the left hand (pin, bell, light tick), and the first stays in the right hand.
+    /// no PeakXR cue at the left hand (the game's own pickup shows it), and the first stays in the right hand.
     /// </summary>
     IEnumerator FreeHandPocketStep()
     {
@@ -3120,20 +3139,20 @@ internal sealed partial class SelfTestRunner
         yield return GripTo(true, 1f, 0.1f);
         yield return WaitFor(() => !InWorld(), 2f);
         bool pocketed = !InWorld();
-        // No pickup, no pocket notice: say which failed (run 50 read the missing pickup as a missing Stowed cue).
+        // No pickup: say so (run 50 read the missing pickup as a missing pocket cue).
         if (!pocketed)
         {
             Fail(
                 F(
-                    $"the free hand did not pick up the second Apple (hand {Vector3.Distance(rig.Hand(true).position, last):0.00} m from it, stooped {headDrop:0.00} m), so no Stowed notice was due; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
+                    $"the free hand did not pick up the second Apple (hand {Vector3.Distance(rig.Hand(true).position, last):0.00} m from it, stooped {headDrop:0.00} m), so nothing was pocketed; {PeakXR.Interact.PhysicalInteraction.LastGripNote}"
                 )
             );
             yield break;
         }
-        yield return ExpectCue(true, DenyReason.Stowed, mark, false, 1f);
+        yield return ExpectNoCue(true, mark, 0.5f);
         bool kept = HeldItem() == held && !LocalHold.ItemInLeftHand;
         var note =
-            $"second Apple pocketed {pocketed} ({cueNote}); first still in the right hand {kept}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}";
+            $"second Apple pocketed {pocketed}, no cue; first still in the right hand {kept}; {PeakXR.Interact.PhysicalInteraction.LastGripNote}";
         if (!pocketed)
             Fail("the free hand did not take the second Apple: " + note);
         else if (!kept)
@@ -3229,7 +3248,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.49: carried by a condor (<c>CharacterData.carrierCondor</c>, set by <c>Condor.Carry</c>, Condor.cs:292-300) the
     /// game refuses every wall grab (CharacterClimbing.cs:577). A stand-in condor (inactive, so none of its own code
-    /// runs) is poked in; a grip on the wall gets the Carried cue and no climb.
+    /// runs) is poked in; a grip on the wall gets the Carried buzz (no ring) and no climb.
     /// </summary>
     IEnumerator CondorStep()
     {
@@ -3258,7 +3277,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return GripTo(left, 1f, 0.1f);
-        yield return ExpectCue(left, DenyReason.Carried, mark, false, 1f, seen: false);
+        yield return ExpectBuzz(left, DenyReason.Carried, mark, 1f);
         bool climbed = c.data.isClimbing;
         c.data.carrierCondor = null;
         var note =
@@ -3334,8 +3353,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.449 (issue #78): with empty hands, the dominant hand open at the wall shows the climb ring; pulling its
-    /// trigger climbs nothing (decision #31), and instead of silence the hand gets the light "Grip to climb" notice
-    /// (HappenedHere with the hint at the ring).
+    /// trigger climbs nothing (decision #31), and instead of silence the hand gets the light "Grip to climb" coaching
+    /// ring (Coach with the hint at the ring: one tick, no bell).
     /// </summary>
     IEnumerator TriggerAtRingStep()
     {
@@ -3382,7 +3401,7 @@ internal sealed partial class SelfTestRunner
             yield return LetGoAll(c);
             yield break;
         }
-        yield return ExpectCue(left, DenyReason.HappenedHere, mark, within: 0.5f);
+        yield return ExpectCue(left, DenyReason.Coach, mark, within: 0.5f);
         if (stepOk)
             Note("no climb; " + cueNote);
         yield return LetGoAll(c);
@@ -3429,8 +3448,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.52: climbing with both stamina bars empty, an upward arm pull is dropped by the game
-    /// (CharacterClimbing.cs:312-325): the body does not rise, and the pulling hand gets the NoStamina cue with the
-    /// stamina bar turned red.
+    /// (CharacterClimbing.cs:312-325): the body does not rise, and the pulling hand gets the NoStamina buzz, no ring
+    /// (the game's bar shows the rest).
     /// </summary>
     IEnumerator ClimbEmptyStep()
     {
@@ -3456,7 +3475,7 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         float y0 = c.Center.y;
         yield return PullDown(left, 0.4f, 0.6f);
-        yield return ExpectCue(left, DenyReason.NoStamina, mark, true, 1f, seen: false);
+        yield return ExpectBuzz(left, DenyReason.NoStamina, mark, 1f);
         float rise = c.Center.y - y0;
         var note = F(
             $"out of stamina {c.data.outOfStaminaFor:0.0} s: rose {rise:0.00} m for a 0.40 m pull; {cueNote}"
@@ -3569,7 +3588,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.55: a piton someone else hangs from (<c>ClimbHandle.hanger</c>, ClimbHandle.cs:7, :99-102; poked with an
-    /// inactive stand-in character) refuses the grab: the grip gets the Occupied cue with the piton turned red, and
+    /// inactive stand-in character) refuses the grab: the grip gets the Occupied buzz (no ring, no tint), and
     /// neither hangs nor climbs the wall behind it.
     /// </summary>
     IEnumerator HandleOccupiedStep()
@@ -3603,7 +3622,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return GripTo(left, 1f, 0.1f);
-        yield return ExpectCue(left, DenyReason.Occupied, mark, true, 1f, seen: false);
+        yield return ExpectBuzz(left, DenyReason.Occupied, mark, 1f);
         yield return Wait(0.3f);
         bool hung = c.data.currentClimbHandle != null;
         bool climbed = c.data.isClimbing;
@@ -4130,7 +4149,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.57: out of stamina, a grip on the rope is refused (<c>RopeSegment.IsInteractible</c>, RopeSegment.cs:49-58):
-    /// the NoStamina cue with the stamina bar red, no rope climb, and the grip does not fall through to anything else.
+    /// the NoStamina buzz (no ring), no rope climb, and the grip does not fall through to anything else.
     /// </summary>
     IEnumerator RopeDenyStaminaStep()
     {
@@ -4153,7 +4172,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.58: a rope that is not anchored (<c>Rope.attachmenState</c> poked to unattached, so <c>isClimbable</c> is
-    /// false, Rope.cs:115-121) refuses the grip with the Unanchored cue and the rope turned red.
+    /// false, Rope.cs:115-121) refuses the grip with the Unanchored buzz (no ring, no tint).
     /// </summary>
     IEnumerator RopeUnanchoredStep()
     {
@@ -4187,8 +4206,8 @@ internal sealed partial class SelfTestRunner
         rope.attachmenState = Rope.ATTACHMENT.anchored;
     }
 
-    /// <summary>The main hand grips <paramref name="at"/> on a line the game refuses: the cue for
-    /// <paramref name="reason"/> with the tint, then neither <paramref name="onLine"/> nor a wall climb.</summary>
+    /// <summary>The main hand grips <paramref name="at"/> on a line the game refuses: the haptic-only buzz for
+    /// <paramref name="reason"/>, then neither <paramref name="onLine"/> nor a wall climb.</summary>
     IEnumerator GripRefusedLine(DenyReason reason, Func<bool> onLine, Transform at)
     {
         var c = Character.localCharacter;
@@ -4211,7 +4230,7 @@ internal sealed partial class SelfTestRunner
         // still in tracking space falls with it (run 36's vr.59: the vine was found but the hand had dropped off it).
         Script(left).Grip = 1f;
         yield return MoveTo(left, () => at.position, 0.15f);
-        yield return ExpectCue(left, reason, mark, true, 1f);
+        yield return ExpectBuzz(left, reason, mark, 1f);
         yield return Wait(0.3f);
         bool on = onLine();
         bool climbing = c.data.isClimbing;
@@ -4289,7 +4308,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.59: out of stamina, a grip on a vine is refused (<c>JungleVine.IsInteractible</c>, JungleVine.cs:96-108): the
-    /// NoStamina cue with the stamina bar red, and no vine climb.
+    /// NoStamina buzz (no ring), and no vine climb.
     /// </summary>
     IEnumerator VineDenyStaminaStep()
     {

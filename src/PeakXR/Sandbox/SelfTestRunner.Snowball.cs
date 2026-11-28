@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using HarmonyLib;
-using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
@@ -10,8 +9,8 @@ using Zorro.Core;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>Snowball steps (#211): a ball rolled by hand on Alpine snow grows, and one too big to lift is refused
-/// with the TooHeavy cue.</summary>
+/// <summary>Snowball steps (#211): a ball rolled by hand on Alpine snow grows, and one too big to lift stays on the
+/// ground with no PeakXR cue.</summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>How far (m) out from the player <see cref="SnowRollStep"/> looks for snow.</summary>
@@ -226,9 +225,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.581: a ground snowball grown past <c>maxScaleToPickUp</c> (Snowball.cs:70) blocks interaction
-    /// (<c>item.blockInteraction</c>, Snowball.cs:176-177), so the grip is refused, and the player must feel why: the
-    /// TooHeavy cue with the red preview. Nothing in the plugin raises TooHeavy yet (#211), so a missing cue SKIPs the
-    /// step while the game's refusal still FAILs it; a TooHeavy cue that does show is judged in full. The scale is set once <c>ItemScaleSyncer.InitScale</c> has run from both Starts
+    /// (<c>item.blockInteraction</c>, Snowball.cs:176-177), so the grip is refused as in vanilla, and PeakXR adds no
+    /// cue on that hand (TooHeavy is retired by the cue audit: the ball that stays put is the answer). The scale is set
+    /// once <c>ItemScaleSyncer.InitScale</c> has run from both Starts
     /// (ItemScaleSyncer.cs:21-42, Snowball.cs:124-148), which would overwrite an earlier value; the syncer's Update
     /// applies it to the transform (ItemScaleSyncer.cs:44-70), which grows the physics sphere. The mass stays light:
     /// <c>UpdateMass</c> runs only on a state change or a snowy growth (Snowball.cs:234-265, :303-304). A Character-layer
@@ -361,26 +360,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         // The window counts from the mark, which is before the reach and the 1 s hold check.
-        // Gate on the reason alone: a TooHeavy cue missing a channel goes to ExpectCue and FAILs.
-        yield return WaitFor(() => RaisedTooHeavy(left, mark), 0.2f);
-        if (RaisedTooHeavy(left, mark))
-        {
-            yield return ExpectCue(left, DenyReason.TooHeavy, mark, true, CueMark() - mark);
-            Note(cueNote == null ? note : cueNote + "; " + note);
-            yield break;
-        }
-        ref var h = ref CueLog.Capture.Hand(left);
-        // shortcut: a missing cue SKIPs until #211 wires TooHeavy; make it a FAIL (plain ExpectCue) then.
-        stepSkip =
-            "TooHeavy cue not wired yet (#211); "
-            + (h.ReasonAt >= mark ? $"cue instead: {h.Reason}" : "no refusal cue on that hand")
-            + "; "
-            + note;
-    }
-
-    private static bool RaisedTooHeavy(bool left, float mark)
-    {
-        ref var h = ref CueLog.Capture.Hand(left);
-        return h.Reason == DenyReason.TooHeavy && h.ReasonAt >= mark;
+        yield return ExpectNoCue(left, mark, 0f);
+        Note(note);
     }
 }

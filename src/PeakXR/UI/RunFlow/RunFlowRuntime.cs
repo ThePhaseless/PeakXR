@@ -460,7 +460,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
 
     /// <summary>
     /// WS-R14: a press in the credits' first 20 s does nothing (TooSoon at that hand); the moment skipping starts to
-    /// work, both controllers get a contact tick and the notice note sounds at the head.
+    /// work, the off hand gets a contact tick and the notice note sounds at the head.
     /// </summary>
     private void UpdateCreditsSkip(float dt)
     {
@@ -468,8 +468,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         CreditsAge += dt;
         if (CreditsSkip.BecameReady(before, CreditsAge))
         {
-            Affordance.Contact(true);
-            Affordance.Contact(false);
+            Affordance.Contact(VRInput.OffHandLeft);
             var cam = Camera.main;
             if (cam != null)
                 Affordance.Play(CueSound.Notice, cam.transform.position);

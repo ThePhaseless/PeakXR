@@ -59,8 +59,8 @@ public sealed class AffordanceFeature : Feature
             "UI",
             "ActionHintText",
             false,
-            "Also show a short text reason and next step by the hand or target. The rings, shapes, sounds and "
-                + "haptics already say what is wrong and what would work; this adds words."
+            "No longer affects the target prompt (the game's own text always shows in VR). Still shows refusal "
+                + "and notice labels, guide and practice captions, and the invite kiosk note."
         );
         FirstTimeRefusalLabels = Plugin.Settings.Bind(
             "UI",

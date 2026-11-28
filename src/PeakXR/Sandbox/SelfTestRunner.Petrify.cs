@@ -508,7 +508,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return ExpectCue(left, DenyReason.WouldPetrify, mark, tint: true, within: 0f);
+        yield return ExpectCue(left, DenyReason.WouldPetrify, mark, within: 0f);
         WatchPetrify(c, at, at, item);
         if (!stepOk)
             Note($"{attempt}: {facts}");

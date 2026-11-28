@@ -79,9 +79,6 @@ internal sealed class SocialHands : IGripExtension
     /// within one frame never shows in <c>carriedPlayer</c>.</summary>
     public static int CarryStarts;
 
-    /// <summary>The hand that last gripped a passed-out friend: where the dropped-pack notice goes.</summary>
-    public bool CarryLeft { get; private set; }
-
     /// <summary>This hand's grip is on a passed-out friend to lift them (<see cref="GripToggle"/> latches it).</summary>
     public bool CarryGrip(bool left) => kinds[left ? 0 : 1] == SocialKind.Carry;
 
@@ -115,14 +112,13 @@ internal sealed class SocialHands : IGripExtension
         lookOff[h] = 0f;
         if (refusal != DenyReason.None)
         {
-            // The grip stays owned (nothing falls through to a grab or the head's interact) and says why. A held
-            // item turns red for HandsFull; a friend's body never does (D10).
+            // The grip stays owned (nothing falls through to a grab or the head's interact) and says why; HandsFull
+            // points at the free hand. A friend's body is never tinted (D10).
             Affordance.Deny(
                 ctx.Left,
                 at,
                 refusal,
-                default,
-                refusal == DenyReason.HandsFull ? ctx.HeldItem : null
+                refusal == DenyReason.HandsFull ? DenyHint.OtherHand(ctx.Left) : default
             );
             return;
         }
@@ -131,8 +127,6 @@ internal sealed class SocialHands : IGripExtension
         characters[h] = who;
         if (target is Item or Bugfix)
             PhysicalInteraction.ExpectItemIn(ctx.Left);
-        if (kind == SocialKind.Carry)
-            CarryLeft = ctx.Left;
         plucking[h] = target is ThornOnMe && SocialConfig.Instance.PullToPluck;
         if (plucking[h])
             pluckFrom[h] = Vector3.Distance(HandAt(ctx.Left, ctx.HandPosition), at);
@@ -337,7 +331,7 @@ internal sealed class SocialHands : IGripExtension
     /// <summary>
     /// A dead friend's body is gone (inactive); what is left is their skeleton (Character.SpawnSkeletonOnDeath,
     /// Character.cs:806). A bare grip on it does nothing in the game: only a held Book of Bones with uses revives
-    /// (Skelleton.IsInteractible, Skelleton.cs:58-63; interact.items handles the book). Refused as CantUse, ring only.
+    /// (Skelleton.IsInteractible, Skelleton.cs:58-63; interact.items handles the book). Refused as CantUse, a buzz only.
     /// </summary>
     private static bool Skeleton(
         Character c,
@@ -510,8 +504,6 @@ internal sealed class SocialHands : IGripExtension
         float nudgeDt = inputActive ? Time.unscaledDeltaTime : 0f;
         NudgeCarry(cfg, 0, nudgeDt);
         NudgeCarry(cfg, 1, nudgeDt);
-        WarnPack(c, 0);
-        WarnPack(c, 1);
         bool reaching =
             c.data.currentItem == null
             && (kinds[0] == SocialKind.Reach || kinds[1] == SocialKind.Reach);
@@ -637,7 +629,7 @@ internal sealed class SocialHands : IGripExtension
             }
             if (found && !KickMode)
             {
-                Affordance.Mark(h == 0, best, DenyReason.NeedsFriend, DenyHint.At(best));
+                Affordance.Mark(h == 0, best, DenyHint.At(best));
                 glowed[h] = true;
             }
         }
@@ -813,7 +805,7 @@ internal sealed class SocialHands : IGripExtension
                 && armedId >= 0
                 && reachOutWhy[h] == DenyReason.HandsFull
             )
-                Affordance.DenyAtHand(left, DenyReason.HandsFull);
+                Affordance.DenyAtHand(left, DenyReason.HandsFull, DenyHint.OtherHand(left));
             reachOutGrip[h] = down;
         }
     }
@@ -918,13 +910,7 @@ internal sealed class SocialHands : IGripExtension
         {
             if (Affordance.Hints)
             {
-                Affordance.Mark(
-                    left,
-                    spot,
-                    DenyReason.NeedsFriend,
-                    DenyHint.At(spot),
-                    "Grip to help up"
-                );
+                Affordance.Mark(left, spot, DenyHint.At(spot), "Grip to help up");
                 shown[h] = true;
             }
             // With hints off the tick is the only sign the reach is armed.
@@ -996,8 +982,7 @@ internal sealed class SocialHands : IGripExtension
                 why,
                 why == DenyReason.OutOfReach
                     ? DenyHint.Range(c.Center, friend.Center, SocialIntent.ReachRange)
-                    : default,
-                why == DenyReason.HandsFull ? ctx.HeldItem : null
+                    : DenyHint.OtherHand(ctx.Left)
             );
             return;
         }
@@ -1165,10 +1150,11 @@ internal sealed class SocialHands : IGripExtension
             if (!deliberate && chord && giveUp.NeedsOpen)
             {
                 if (!toldOpen)
-                    Affordance.DenyWithText(
+                    Affordance.DenyKept(
                         h == 0,
                         HandAt(h == 0, c.Center),
                         DenyReason.NotNow,
+                        default,
                         "Open your hands first"
                     );
             }
@@ -1195,22 +1181,10 @@ internal sealed class SocialHands : IGripExtension
         var rig = VRRig.Instance;
         if (carryAlone[h] < 0.6f || rig == null || rig.Head == null)
             return;
-        var side = rig.Head.right * (h == 0 ? 0.22f : -0.22f);
-        Affordance.DenyAtHand(h == 0, DenyReason.NeedsTwoHands, DenyHint.At(who.Center + side));
+        var spot = who.Center + rig.Head.right * (h == 0 ? 0.22f : -0.22f);
+        Affordance.Inform(h != 0, spot, DenyReason.Coach, DenyHint.At(spot));
         // Once per grip: latched until this hand stops being the only one on them.
         carryAlone[h] = float.NegativeInfinity;
-    }
-
-    /// <summary>Lifting a friend drops the worn pack (CharacterCarrying.cs:59-67): while a carry grip is on, a red
-    /// ring on the pack says so before the lift.</summary>
-    private void WarnPack(Character c, int h)
-    {
-        if (kinds[h] != SocialKind.Carry || c.player == null || c.player.backpackSlot.IsEmpty())
-            return;
-        var visuals =
-            c.refs.backpackHandler != null ? c.refs.backpackHandler.activeBackpackVisuals : null;
-        var at = visuals != null ? visuals.transform.position : c.Center;
-        Affordance.Hover(h == 0, at, DenyReason.PackWouldDrop);
     }
 
     private IInteractible ActiveInteract(SocialConfig cfg, int h)
@@ -1499,17 +1473,16 @@ internal sealed class SocialHands : IGripExtension
                     Affordance.Hover(left, spot, DenyReason.WouldPetrify, DenyHint.At(spot));
                     return false;
                 }
-                Affordance.Mark(left, spot, DenyReason.NeedsFriend, DenyHint.At(spot));
+                Affordance.Mark(left, spot, DenyHint.At(spot));
                 return false;
             case HandOverState.Refuse:
                 Affordance.Deny(left, point, DenyReason.CantUse, default, item);
                 return false;
             case HandOverState.Refused:
-                Affordance.Hover(left, point, DenyReason.CantUse);
                 return false;
             case HandOverState.Apply:
                 // The friend stays marked while the game's feed cast fills its ring at the hand.
-                Affordance.Mark(left, spot, DenyReason.NeedsFriend, DenyHint.At(spot));
+                Affordance.Mark(left, spot, DenyHint.At(spot));
                 LogApplied(c, item, spot, left, placeGap, feederSpeed, friendSpeed);
                 return FeedTarget != null;
             default:

@@ -131,6 +131,8 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
 
     private void Pose(VRRig rig, HandWidgetsSettings cfg)
     {
+        RingAtTarget = false;
+        RingRect = ring.Holding ? ring.Item(0) : null;
         var head = rig.Head;
         if (head == null)
             return;
@@ -142,7 +144,10 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
                 ringSource == ProgressSource.Interactable
                 && TargetPrompt.TryRing(rig, out var atTarget, out var width)
             )
+            {
                 PoseRing(atTarget, head.position, width);
+                RingAtTarget = true;
+            }
             else if (hand != null)
             {
                 // Above the hand and a little toward the eyes, clear of the held item; parked low in view while
@@ -193,6 +198,10 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
             return;
         // Layout containers can report zero width before their first row arrives.
         var pixels = item.rect.width >= 8f ? item.rect.width : 200f;
+        // Up is world up here, while the target label above takes the head's roll (SpatialRuntime.FaceEye with
+        // head.up), and TargetPrompt.TryRing hangs the ring along the label's up. With the head rolled the round ring
+        // turns about its own centre and still clears the text; vr.125 reads its top along the label's up with an
+        // unrolled scripted head.
         ring.Pose(position, Quaternion.LookRotation(to, Vector3.up), widthMeters / pixels);
     }
 
@@ -250,6 +259,12 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
     /// <summary>Where the game's hold ring shows this frame, for the self-test: -1 nowhere, 0 over the left hand,
     /// 1 over the right, 2 on the HUD (<c>HandWidgets.Ring</c> not on a hand).</summary>
     public static int RingHand { get; private set; } = -1;
+
+    /// <summary>For the self-test: the last pose put the ring under the hovered target's label, not over a hand.</summary>
+    public static bool RingAtTarget { get; private set; }
+
+    /// <summary>For the self-test: the game's ring widget as posed in the world, or null while it is on the HUD.</summary>
+    public static RectTransform RingRect { get; private set; }
 
     /// <summary>One HUD widget re-parented into a box that is posed in the world each frame.</summary>
     private sealed class MovedWidget

@@ -21,7 +21,6 @@ internal static class BodyFeedback
 {
     private static readonly StaminaOutCue StaminaOut = new();
     private static readonly FootingCue Footing = new();
-    private static readonly Heartbeat Beat = new();
 
     /// <summary>Head this close (m) to rock: the wall is felt before the view would fade (RigDriver).</summary>
     private const float WallNear = 0.3f;
@@ -48,7 +47,6 @@ internal static class BodyFeedback
     private static float lastPassOut;
     private static int refusedFrame = -10;
     private static bool wallArmed = true;
-    private static float lastBeatAt = -1f;
 
     /// <summary>Jumps the local body took off (self-test).</summary>
     internal static int TakeOffs => jumps;
@@ -64,14 +62,6 @@ internal static class BodyFeedback
 
     /// <summary>Near-wall ticks sent, one per approach (self-test).</summary>
     internal static int WallTicks { get; private set; }
-
-    /// <summary>Heartbeats felt (lub only) and the gap before the last one (self-test).</summary>
-    internal static int Beats { get; private set; }
-
-    internal static float LastBeatPeriod { get; private set; }
-
-    /// <summary>Air jumps (double-jump amulet charges) spent (self-test).</summary>
-    internal static int AirJumps { get; private set; }
 
     /// <summary>The game's fall damage time (CharacterMovement.cs:128), 1.5 s in this build.</summary>
     internal static float FallDamageTime(Character c) =>
@@ -148,15 +138,10 @@ internal static class BodyFeedback
             FeelOff(CueFeel.Contact, HapticVocabulary.Tick);
 
         if (d.fullyPassedOut || d.passedOut)
-        {
-            Beat.Reset();
             return;
-        }
         // A solo pause stops scaled time (PauseMenuHandler.cs:23): the body feels nothing new.
         bool stopped = !(Time.deltaTime > 0f);
         var feet = Feet(c);
-        if (!stopped)
-            BodyBeat(c);
         NearWall(c);
 
         // G9: low gravity about to end (Affliction_LowGravity.cs:42-46 warns 1.5 s early): a RAMP on the off hand
@@ -196,14 +181,14 @@ internal static class BodyFeedback
         bool rising = d.passOutValue > lastPassOut;
         lastPassOut = d.passOutValue;
         if (rising && d.passOutValue > 0.02f)
-            Affordance.Danger(off, c.Center, d.passOutValue);
+            Affordance.Danger(off, c.Center, d.passOutValue, hapticOnly: true);
 
         // A11: falling long enough to get hurt (CharacterMovement.cs:826-875): danger builds before the damage.
         if (!stopped && !d.isGrounded && !d.isClimbingAnything && c.refs.movement != null)
         {
             float u = BodyCues.FallUrgency(c.refs.movement.FallTime(), FallDamageTime(c));
             if (u > 0f)
-                Affordance.Danger(off, feet, u);
+                Affordance.Danger(off, feet, u, hapticOnly: true);
         }
 
         // A12: ground steeper than the game's max angle resets sinceFallSlide (CharacterMovement.cs:908-914), but
@@ -245,37 +230,6 @@ internal static class BodyFeedback
         bool holds =
             c != null && c.data.currentItem != null && Avatar.LocalHold.ItemInLeftHand == left;
         return holds || hand.Grip > 0.5f || hand.Trigger > 0.5f;
-    }
-
-    /// <summary>
-    /// B1: the body breathing. A lub-dub heartbeat on the off hand while stamina is spent off the wall (climbing has
-    /// its own), faster as the bar empties, slower and heavier under the Weight status. Ambient, so HapticDetail
-    /// Essential drops it (it is also folded there, <see cref="BodyGestures.HeartbeatOn"/>). Not a refusal.
-    /// </summary>
-    private static void BodyBeat(Character c)
-    {
-        var d = c.data;
-        bool exerting =
-            BodyGestures.HeartbeatOn
-            && d.sinceUseStamina < 0.5f
-            && !d.isClimbingAnything
-            && !c.infiniteStam;
-        float max = Mathf.Max(c.GetMaxStamina(), 0.05f);
-        float weight = c.refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Weight);
-        if (!Beat.Update(exerting, d.currentStamina / max, weight, Time.deltaTime, out var pulse))
-            return;
-        Haptics.Play(
-            VRInput.OffHandLeft,
-            new HapticPulse(0f, pulse.Amplitude, pulse.Seconds),
-            HapticPriority.Ambient
-        );
-        if (pulse.Beat)
-        {
-            float now = Time.unscaledTime;
-            LastBeatPeriod = lastBeatAt > 0f ? now - lastBeatAt : 0f;
-            lastBeatAt = now;
-            Beats++;
-        }
     }
 
     /// <summary>
@@ -444,7 +398,6 @@ internal static class BodyFeedback
             if (!__state)
                 return;
             // A9: a spent amulet charge is felt, so it reads apart from a plain jump.
-            AirJumps++;
             FeelOff(CueFeel.Contact, HapticVocabulary.Thunk());
             Affordance.Play(CueSound.WouldWork, __instance.transform.position, 0.6f);
         }

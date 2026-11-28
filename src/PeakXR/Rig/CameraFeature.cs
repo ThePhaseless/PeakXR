@@ -53,7 +53,7 @@ public sealed class CameraFeature : Feature
         var rig = VRRig.Instance;
         if (rig == null)
         {
-            UI.Affordances.Affordance.Deny(left, at, DenyReason.CantUse);
+            UI.Affordances.Affordance.DenyKept(left, at, DenyReason.CantUse);
             return;
         }
         Plugin.Log.LogInfo("[rig.camera] recenter from the VR tab");

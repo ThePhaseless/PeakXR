@@ -43,11 +43,25 @@ public class HapticVocabularyTests
             Array.ConvertAll(HapticVocabulary.Deny, p => p.At)
         );
         Assert.All(HapticVocabulary.Deny, p => Assert.Equal(0.5f, p.Amplitude, 3));
-        Assert.Equal(
-            new[] { 0.5f, 0.375f, 0.25f },
-            Array.ConvertAll(HapticVocabulary.Slip, p => p.Amplitude)
-        );
-        Assert.All(HapticVocabulary.Slip, p => Assert.Equal(0.04f, p.Seconds, 3));
+        float[] slip = { 0.5f, 0.43f, 0.36f, 0.29f, 0.22f };
+        Assert.Equal(slip.Length, HapticVocabulary.Slip.Length);
+        for (int i = 0; i < slip.Length; i++)
+            Assert.Equal(slip[i], HapticVocabulary.Slip[i].Amplitude, 3);
+        Assert.All(HapticVocabulary.Slip, p => Assert.Equal(0.05f, p.Seconds, 3));
+    }
+
+    [Fact]
+    public void Slip_IsOneLongFadingBuzz()
+    {
+        // Each 50 ms pulse starts 45 ms after the last: an impulse replaces the one playing, so they run together.
+        var s = HapticVocabulary.Slip;
+        for (int i = 0; i < s.Length; i++)
+        {
+            Assert.Equal(0.045f * i, s[i].At, 3);
+            if (i > 0)
+                Assert.True(s[i].At < s[i - 1].At + s[i - 1].Seconds, "pulses overlap");
+        }
+        Assert.Equal(0.23f, s[^1].At + s[^1].Seconds, 3);
     }
 
     [Fact]
@@ -248,14 +262,15 @@ public class HapticVocabularyTests
     public void Distinct_DenyIsTheOnlyTriple_AlarmTheOnlyPair()
     {
         Assert.Equal(3, HapticVocabulary.Deny.Length);
-        Assert.Equal(3, HapticVocabulary.Slip.Length);
         Assert.Equal(2, HapticVocabulary.AlarmPair(1f).Length);
-        // Slip is Deny's fading variant, not a third rhythm.
-        Assert.Equal(
-            Array.ConvertAll(HapticVocabulary.Deny, p => p.At),
-            Array.ConvertAll(HapticVocabulary.Slip, p => p.At)
-        );
-        Assert.True(HapticVocabulary.Slip[0].Amplitude > HapticVocabulary.Slip[^1].Amplitude);
+        // Slip is one long fading buzz, not Deny's rhythm.
+        var slip = HapticVocabulary.Slip;
+        Assert.Equal(5, slip.Length);
+        for (int i = 1; i < slip.Length; i++)
+        {
+            Assert.Equal(0.045f, slip[i].At - slip[i - 1].At, 3);
+            Assert.True(slip[i].Amplitude < slip[i - 1].Amplitude, "slip fades");
+        }
         // Single pulses tell apart by length and weight.
         Assert.True(HapticVocabulary.Thunk().Seconds > HapticVocabulary.Tick.Seconds);
         Assert.True(HapticVocabulary.Thunk().Amplitude > HapticVocabulary.Tick.Amplitude);
