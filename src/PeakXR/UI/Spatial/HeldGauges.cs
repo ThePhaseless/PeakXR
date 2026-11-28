@@ -42,6 +42,9 @@ internal sealed class HeldGauges
     private UsesRingView packRing;
     private float packFuel = -1f;
     private RectTransform staminaFrame;
+    private RectTransform shownFrame;
+    private CanvasRenderer frameRenderer;
+    private Canvas frameCanvas;
     private readonly Vector3[] frameCorners = new Vector3[4];
     private bool fuelVisible,
         ropeShown;
@@ -241,11 +244,14 @@ internal sealed class HeldGauges
             fuelRoot.SetActive(visible);
     }
 
-    /// <summary>The back slot's fuel as the hotbar's backpack cell reads it (only a pack that carries the value and
-    /// shows it), or -1.</summary>
+    /// <summary>The back slot's fuel as the hotbar's backpack cell reads it (only your own, as TrySetFuel hides it
+    /// while you watch someone else, A/InventoryItemUI.cs:161-165; only a pack that carries the value and shows it),
+    /// or -1.</summary>
     private static float PackFuel(Character c)
     {
-        var slot = c != null ? c.player.backpackSlot : null;
+        if (c == null || Character.observedCharacter != c)
+            return -1f;
+        var slot = c.player.backpackSlot;
         if (slot == null || slot.IsEmpty() || slot.prefab == null || slot.data == null)
             return -1f;
         return UsesRing.Shown(
@@ -278,7 +284,7 @@ internal sealed class HeldGauges
         if (packRoot == null)
             return;
         var frame = staminaFrame;
-        bool on = packFuel >= 0f && frame != null && frame.gameObject.activeInHierarchy;
+        bool on = packFuel >= 0f && FrameDrawn(frame);
         if (packRoot.activeSelf != on)
             packRoot.SetActive(on);
         if (!on)
@@ -294,5 +300,23 @@ internal sealed class HeldGauges
             (frameCorners[0] + frameCorners[1]) * 0.5f - right * (height * PackGap + size * 0.5f);
         packRoot.transform.SetPositionAndRotation(p, frame.rotation);
         packRoot.transform.localScale = new Vector3(size, size, size);
+    }
+
+    /// <summary>The stamina bar frame is drawn: active, its canvas on, and not faded out by a CanvasGroup.</summary>
+    private bool FrameDrawn(RectTransform frame)
+    {
+        if (frame == null || !frame.gameObject.activeInHierarchy)
+            return false;
+        if (frame != shownFrame)
+        {
+            shownFrame = frame;
+            // The frame itself or its first drawn part: CanvasGroup alpha reaches either.
+            frameRenderer = frame.GetComponentInChildren<CanvasRenderer>(true);
+            frameCanvas = frame.GetComponentInParent<Canvas>();
+        }
+        return (
+                frameCanvas == null
+                || (frameCanvas.isActiveAndEnabled && frameCanvas.rootCanvas.isActiveAndEnabled)
+            ) && (frameRenderer == null || frameRenderer.GetInheritedAlpha() > 0.01f);
     }
 }
