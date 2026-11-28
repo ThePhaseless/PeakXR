@@ -37,6 +37,10 @@ internal sealed partial class SelfTestRunner
     /// screenshot (3-8 s through the stream) timed by the phase's log line.</summary>
     const float RingShotHold = 8f;
 
+    /// <summary>The shot holds run only when the filter names vr.14c: a full run gets the checks without the
+    /// minute of standing still.</summary>
+    bool RingHolds => filter != null && filter.Matches("vr.14c-second-grip-ring");
+
     /// <summary>
     /// vr.14c: with the item held naturally, the free hand comes in square to the item's second grip (on a line, to a
     /// point of it away from <c>Hand_L</c>): 0.60 m off, no ring; in the 0.35-0.40 m edge band from outside, still
@@ -84,7 +88,13 @@ internal sealed partial class SelfTestRunner
             LocalHold.ItemInLeftHand = primaryLeft;
             LocalHold.TwoHand = false;
             yield return Wait(0.8f);
-            yield return RingPass(primaryLeft, hold ? RingShotHold : 0.3f, hints, notes, failures);
+            yield return RingPass(
+                primaryLeft,
+                hold && RingHolds ? RingShotHold : 0.3f,
+                hints,
+                notes,
+                failures
+            );
             hints.Value = true;
             yield return ReleaseHeld();
         }
@@ -187,7 +197,7 @@ internal sealed partial class SelfTestRunner
         void Expect(string phase, bool want, float min = 0f, float max = float.PositiveInfinity)
         {
             line += F($"; {phase} {gap:0.000} m: ring {(drawn ? F($"{alpha:0.00}") : "off")}");
-            // Live, so a headset screenshot can be timed to the phase (the shot phases hold RingShotHold).
+            // Live, so a headset screenshot can be timed to the phase (the shot phases hold RingShotHold when chosen by name).
             Plugin.Log.LogInfo(F($"[selftest] vr.14c phase {item} {phase}"));
             if (gap < min || gap > max)
                 failures.Add(

@@ -42,6 +42,12 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// once its line, chevron and label went (vr.14c run 4), so it is larger, opaque and rimmed.</summary>
     private const float GripRingDegrees = 4f;
 
+    /// <summary>The second-grip ring's dark rims: opaque, and a stroke wide each side, so the ring holds against a
+    /// bright sky (vr.14d: the refusal ring's 0.6 rim barely showed there).</summary>
+    private static readonly Color GripRimColor = new(RimColor.r, RimColor.g, RimColor.b, 1f);
+
+    private const float GripRimWidth = 3f;
+
     /// <summary>The second-grip ring's teal at full opacity.</summary>
     private static readonly Color GripColor = new(
         Affordance.HintColor.r,
@@ -829,9 +835,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             g.Inner.widthMultiplier = g.Hint.widthMultiplier;
             SetLine(g.Inner, on, alpha, GripColor);
             g.HintRim.widthMultiplier = g.InnerRim.widthMultiplier =
-                g.Hint.widthMultiplier * RimWidth;
-            SetLine(g.HintRim, on, alpha, RimColor);
-            SetLine(g.InnerRim, on, alpha, RimColor);
+                g.Hint.widthMultiplier * GripRimWidth;
+            SetLine(g.HintRim, on, alpha, GripRimColor);
+            SetLine(g.InnerRim, on, alpha, GripRimColor);
         }
 
         PoseLabel(rig, eye, now, denyAlpha);

@@ -18,8 +18,14 @@ internal sealed partial class SelfTestRunner
     /// <see cref="GripShotHold"/> s, then takes its own eye shot. It judges nothing: it uses only what every build
     /// has, so the same step runs on a build before the change.
     /// </summary>
-    IEnumerator GripRingShotsStep(string where)
+    IEnumerator GripRingShotsStep(string id, string where)
     {
+        if (filter == null || !filter.Matches(id))
+        {
+            stepSkip =
+                $"runs only when chosen by name ({SelfTestFeature.OnlyFlag} ...,{id}): pictures for a comparison, it judges nothing";
+            yield break;
+        }
         var torch = FindItem(SandboxActions.Items, "Torch");
         if (torch == null)
         {

@@ -349,7 +349,7 @@ internal static class PhysicalInteraction
         RetryClimb(RightHand, c, rig, cfg, now);
         UpdateHover(LeftHand, c, rig, cfg, now);
         UpdateHover(RightHand, c, rig, cfg, now);
-        SecondGripCue(c, rig);
+        SecondGripCue(c, rig, active);
         ClimbStow.Tick(c, rig, cfg);
         UpdateAim(cfg);
         UpdateClimb(c, rig, cfg, active, dt, now);
@@ -1749,14 +1749,18 @@ internal static class PhysicalInteraction
     /// (ItemHoldInfo.SecondLineWorld, a single point on most items). Shown within 0.35 m, kept to 0.40 m, faded in
     /// and out; gone while that hand grips, climbs or is claimed, and once it joins. No line, chevron, label or sound
     /// (the user asked for the ring only). Items without a <c>Hand_L</c> grip show nothing: the hand joins them
-    /// anywhere on the body. UI.ActionHints off hides it.
+    /// anywhere on the body. UI.ActionHints off hides it. It is drawn over the world, so a window that blocks input
+    /// (the pause menu, a wheel: <paramref name="active"/> false, Character.CanDoInput, Character.cs:1754) or the
+    /// menu laser hides it at once.
     /// </summary>
-    private static void SecondGripCue(Character c, VRRig rig)
+    private static void SecondGripCue(Character c, VRRig rig, bool active)
     {
         var free = LocalHold.ItemInLeftHand ? RightHand : LeftHand;
         var t = rig.Hand(free.Left);
         if (
-            free.Left != gripRingLeft
+            !active
+            || UI.World.LaserPointer.Showing
+            || free.Left != gripRingLeft
             || t == null
             || !Holding(c, out var item)
             || !SecondGripSpot(t.position, out var spot)
