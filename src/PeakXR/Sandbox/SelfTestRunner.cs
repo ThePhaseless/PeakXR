@@ -34,7 +34,9 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner : MonoBehaviour
 {
     const int RowSize = 8;
-    const float ScriptMinutes = 90f;
+
+    // A hung run's backstop, past a full VR run (~683 steps, 110-115 min on the rig on 2026-11-28).
+    const float ScriptMinutes = 150f;
     const float HoldMinutes = 20f;
 
     // One name fragment per category to give to the hand and use: food, tools, rope, lights, launchers.
@@ -141,7 +143,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         Plugin.Log.LogInfo(UserPath.Redact($"[selftest] started, results in {logPath}"));
         if (SelfTestFeature.OnlySpec is { } only)
         {
-            // A filter that cannot match fails now, not after a 45 min run.
+            // A filter that cannot match fails now, not after a two-hour run.
             if (!StepFilter.TryParse(only, out var parsed, out var bad))
             {
                 Abort($"{SelfTestFeature.OnlyFlag}: {bad}");
@@ -1595,8 +1597,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         bool save = Plugin.Settings.SaveOnConfigSet;
         Plugin.Settings.SaveOnConfigSet = false;
         var runSnapshot = TakeSnapshot();
+        var cfgBytes = ReadCfg();
         // Registered before any pin, so a throw in one still puts saving and the earlier pins back.
-        runRestore += () => RestoreRun(runSnapshot, save);
+        runRestore += () => RestoreRun(runSnapshot, save, cfgBytes);
         Pin("Interaction", "GripMode", GripMode.Hold);
         Pin("Locomotion", "MoveRelativeTo", "Head");
         Pin("Interaction.Binoculars", "Mode", "Lens");
