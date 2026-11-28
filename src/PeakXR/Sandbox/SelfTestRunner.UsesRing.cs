@@ -198,6 +198,13 @@ internal sealed partial class SelfTestRunner
         OnRestore(() => c.player.EmptySlot(Optionable<byte>.Some(3)));
         SetUses(pack.data, 0.5f, 100f);
         var cfg = UI.World.UIWorldFeature.Settings;
+        // The status bar on the wrist, as ui.05: a player's TopOfView leaves the wrist without it.
+        if (cfg != null)
+        {
+            var view = cfg.StaminaView.Value;
+            cfg.StaminaView.Value = UI.World.StaminaView.Wrist;
+            OnRestore(() => cfg.StaminaView.Value = view);
+        }
         if (cfg == null || cfg.Hud.Value != UI.World.HudMode.Wrist)
             notes.Add("UI.HUD.HudMode is not Wrist: the pack ring not checked");
         else
