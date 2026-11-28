@@ -294,9 +294,12 @@ internal sealed partial class SelfTestRunner
         }
         yield return GripTo(left, 1f, 0.1f);
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
+        // TwoHand flips in Update; the driver joins in a later FixedUpdate (CharacterItems.HoldItem), as at the first
+        // join: read in the same frame it was always unjoined.
+        yield return Wait(0.3f);
         if (!LocalHold.TwoHand || !driver.SecondGripItemLocal(out var grip, out var query))
             failures.Add(
-                $"{item}: the hand that let go did not join again ({PhysicalInteraction.LastGripNote})"
+                $"{item}: the hand that let go did not join again (TwoHand {LocalHold.TwoHand}, driver joined {driver.SecondGripItemLocal(out _, out _)}; {PhysicalInteraction.LastGripNote})"
             );
         else
         {
