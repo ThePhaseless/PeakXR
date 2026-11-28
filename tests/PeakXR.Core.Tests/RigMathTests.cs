@@ -725,24 +725,29 @@ public class RigMathTests
     [InlineData(1f, false, 90f)]
     [InlineData(1f, false, 144f)]
     [InlineData(2f, false, 90f)]
-    public void ViewVerticalRate_ASteadyDescent_StepsTheViewEvenly(
+    [InlineData(-0.1f, true, 30f)]
+    [InlineData(-0.1f, true, 72f)]
+    [InlineData(-0.3f, true, 90f)]
+    [InlineData(-0.1f, true, 144f)]
+    public void ViewVerticalRate_ASteadySlope_StepsTheViewEvenly(
         float speed,
         bool feetMoving,
         float hz
     )
     {
         // A switch to the full rate at half the clamp, read on last frame's lag, pulsed a 0.3 m/s descent 2.7 mm to
-        // 10.6 mm a frame every 7 frames at 90 Hz. The ramp steps it evenly, short of the clamp.
+        // 10.6 mm a frame every 7 frames at 90 Hz. The ramp steps a descent or a climb evenly, short of the clamp.
         const float maxLag = 0.1f;
         float dt = 1f / hz;
         var view = Vector3.Zero;
         var goal = Vector3.Zero;
-        float lag = float.NaN;
+        float lag;
         float min = float.PositiveInfinity,
             max = float.NegativeInfinity;
         for (int i = 0; i < (int)(6f * hz); i++)
         {
             goal.Y -= speed * dt;
+            lag = goal.Y - view.Y;
             float rate = RigMath.ViewVerticalRate(
                 20f,
                 true,
@@ -759,12 +764,46 @@ public class RigMathTests
                 max = MathF.Max(max, next.Y - view.Y);
             }
             view = next;
-            lag = view.Y - goal.Y;
+            lag = goal.Y - view.Y;
+            Assert.True(MathF.Abs(lag) < maxLag * 0.99f, $"frame {i}: lag {lag:0.0000} m");
         }
         Assert.True(
-            max - min <= 0.1f * speed * dt,
+            max - min <= 0.1f * MathF.Abs(speed) * dt,
             $"steps {min * 1000f:0.00}..{max * 1000f:0.00} mm"
         );
-        Assert.True(MathF.Abs(lag) < maxLag * 0.99f, $"lag {lag:0.0000} m");
+    }
+
+    [Theory]
+    // A 0.07 m goal drop in one frame on a 0.04 m lag at 30 fps.
+    [InlineData(-0.04f, -0.07f, 0.033f)]
+    // vr.307-ledge-lean (full VR runs): the logged lag the follow started from and dt; the split of that lag into
+    // last frame's lag and this frame's drop is assumed.
+    [InlineData(-0.04f, -0.0645f, 0.0347f)]
+    [InlineData(-0.05f, -0.0904f, 0.0177f)]
+    [InlineData(-0.05f, -0.0823f, 0.0259f)]
+    public void ViewVerticalRate_AOneFrameGoalDrop_LeavesTheClampOut(
+        float lastLag,
+        float drop,
+        float dt
+    )
+    {
+        // I1-height's rate clause: the view's vertical step stays within what the follow's rate takes of the lag the
+        // follow starts from. Read on last frame's lag, the 0.5/s rate left the clamp to drag the view (vr.307).
+        const float maxLag = 0.1f;
+        float lag = lastLag + drop;
+        var goal = new Vector3(0f, lag, 0f);
+        float inf = float.PositiveInfinity;
+        float rate = RigMath.ViewVerticalRate(20f, true, true, inf, 0f, maxLag, lag);
+        float step = RigMath.Follow(Vector3.Zero, goal, dt, 20f, rate, maxLag).Y;
+        Assert.True(
+            MathF.Abs(step) <= ExpSmooth.Factor(rate, dt) * MathF.Abs(lag) + 1e-6f,
+            $"step {step:0.0000} m at rate {rate:0.00} on lag {lag:0.0000} m"
+        );
+        float stale = RigMath.ViewVerticalRate(20f, true, true, inf, 0f, maxLag, lastLag);
+        float dragged = RigMath.Follow(Vector3.Zero, goal, dt, 20f, stale, maxLag).Y;
+        Assert.True(
+            MathF.Abs(dragged) > ExpSmooth.Factor(stale, dt) * MathF.Abs(lag) + 0.0005f,
+            "last frame's lag no longer reaches the clamp: the case tests nothing"
+        );
     }
 }
