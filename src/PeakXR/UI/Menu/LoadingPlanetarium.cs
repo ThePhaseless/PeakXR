@@ -68,7 +68,9 @@ internal sealed class LoadingPlanetarium
     /// above 0.</summary>
     internal Vector3 SkyCentre => grid != null ? grid.TransformPoint(skyCentre) : Vector3.zero;
 
-    /// <summary>Which thirds of the globe have land now, from the game's land and the added patches (self-test):
+    /// <summary>Which thirds of the globe have land placed in them, from the game's land and the added patches
+    /// (self-test). It checks placement only (where each image's land should sit, from Core
+    /// <see cref="LoadingLooks.LandPoint"/>), not that the land is drawn there:
     /// bit 0 bottom, bit 1 middle, bit 2 top.</summary>
     internal int LandThirds()
     {
@@ -155,9 +157,9 @@ internal sealed class LoadingPlanetarium
         // shortcut: both are taken to rest on the pivot (the Earth settles within 20 units, the ring about 55
         // under); measure their rest if the art changes.
         if (Earth != null && g.IsChildOf(Earth))
-            return Pivot.localPosition.y - Earth.localPosition.y;
+            return PointIn(Pivot, Earth.parent).y - Earth.localPosition.y;
         if (bar != null && g.IsChildOf(bar))
-            return Pivot.localPosition.y - bar.localPosition.y;
+            return PointIn(Pivot, bar.parent).y - bar.localPosition.y;
         return 0f;
     }
 

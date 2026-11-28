@@ -169,7 +169,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     internal Vector3 EyePoint => origin.TransformPoint(anchor + Vector3.up * eyeHeight);
 
     /// <summary>How far the screen's art reaches from the eye now, in degrees up, down and to the side, measured on
-    /// the drawn rects of the shown kept graphics, and the smallest text's height in degrees (self-test).</summary>
+    /// the drawn rects of the shown kept graphics, and the smallest text's height in degrees at the panel distance,
+    /// the measure GrowText grows it to (self-test).</summary>
     internal (float Up, float Down, float Side, float Text) ArtAngles()
     {
         var eye = EyePoint;
@@ -185,10 +186,20 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             var rt = g.rectTransform;
             if (g is TMPro.TMP_Text tmp)
             {
-                var h = tmp.fontSize * Mathf.Abs(rt.lossyScale.y);
-                var d = Vector3.Distance(eye, rt.position);
-                if (d > 1e-3f)
-                    text = Mathf.Min(text, 2f * Mathf.Atan(h * 0.5f / d) * Mathf.Rad2Deg);
+                // As GrowText measures it: the font's height in metres at the panel distance.
+                var rootScale = Mathf.Abs(tmp.canvas.rootCanvas.transform.lossyScale.y);
+                if (rootScale > 1e-9f)
+                {
+                    var h =
+                        tmp.fontSize
+                        * Mathf.Abs(rt.lossyScale.y)
+                        / rootScale
+                        * layout.MetersPerUnit;
+                    text = Mathf.Min(
+                        text,
+                        2f * Mathf.Atan(h * 0.5f / PanelDistance) * Mathf.Rad2Deg
+                    );
+                }
             }
             var r = Drawn(g, rt.rect, rt.pivot);
             Corners[0] = new Vector3(r.xMin, r.yMin);

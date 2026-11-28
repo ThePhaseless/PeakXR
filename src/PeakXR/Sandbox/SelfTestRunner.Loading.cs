@@ -29,7 +29,7 @@ internal sealed partial class SelfTestRunner
 
     // The flight globe's width from the eye on master a6181135: 2000 units at 0.000906 m per unit, 3.40 m away
     // (the Earth's layer pushed 0.36 m back, risen 0.54 m above the eye), about 29.8 degrees.
-    const float MasterGlobeDegrees = 29.5f;
+    const float MasterGlobeDegrees = 29.8f;
     static readonly float[] PlaneHoldShots = { 2f, 5f, 6.5f };
     static readonly string[] SplashShotTags =
     {
