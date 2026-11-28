@@ -7,7 +7,8 @@ namespace PeakXR.Avatar;
 /// <c>avatar.local</c>: tracked arms, head and fingers for any character with a fresh <see cref="AvatarPose"/>
 /// (the local VR player and modded remote players), held items in the real hand, and the VR player's own body
 /// visible. Installed in flat play too, because flat modded clients render remote VR players with the same
-/// driver; the local-only parts check <see cref="VR.VRSession.Active"/>.
+/// driver; the local-only parts check <see cref="VR.VRSession.Active"/>, and the local-only objects and render
+/// hooks are created on the first <see cref="VR.VRSession.Started"/>, so a flat launch never creates them.
 /// </summary>
 public sealed class AvatarFeature : Feature
 {
@@ -49,8 +50,19 @@ public sealed class AvatarFeature : Feature
         Patch(typeof(AvatarPatches.FixedIdle));
         VR.VRSession.Started -= AvatarPatches.FixedIdle.Send;
         VR.VRSession.Started += AvatarPatches.FixedIdle.Send;
+        VR.VRSession.Started -= OnStarted;
+        VR.VRSession.Started += OnStarted;
+        if (VR.VRSession.Active)
+            OnStarted();
+    }
+
+    // Each call is safe to repeat on a later Started: ReachGhost keeps one instance, the render hooks unsubscribe
+    // first, and AddToLocal skips components already there.
+    private static void OnStarted()
+    {
         ReachGhost.Create();
         HeldItemScale.Install();
         OwnHead.Install();
+        AvatarPatches.CharacterStart.AddToLocal();
     }
 }

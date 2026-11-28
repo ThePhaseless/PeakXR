@@ -1,4 +1,5 @@
 using System;
+using PeakXR.Core;
 
 namespace PeakXR.VR;
 
@@ -14,6 +15,10 @@ public static class VRSession
 {
     /// <summary>Runtime chosen by the preloader (env PEAKXR_RUNTIME). Disabled means flat play.</summary>
     public static VRRuntime Requested { get; internal set; }
+
+    /// <summary>Why the preloader picked <see cref="Requested"/> (env PEAKXR_START). Only a forced start may show
+    /// the "VR didn't start" notice or the VR tab without a running session (#260).</summary>
+    public static XRStartReason Start { get; internal set; }
 
     /// <summary>True once an XR display subsystem is running and rendering to the headset.</summary>
     public static bool Active { get; internal set; }
@@ -61,6 +66,14 @@ public static class VRSession
             }
         }
     }
+
+    /// <summary>Read after <see cref="Requested"/>: an older preloader sets no reason, and its runtime counts as
+    /// forced.</summary>
+    internal static XRStartReason ReadStart() =>
+        XRStartDecision.Parse(
+            Environment.GetEnvironmentVariable(XRStartDecision.EnvVar),
+            Requested != VRRuntime.Disabled
+        );
 
     internal static VRRuntime ReadRequestedRuntime()
     {

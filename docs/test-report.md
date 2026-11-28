@@ -48,6 +48,25 @@ The four skips are things the game can't provide in this run: a pickaxe handle, 
 
 PEAK 2.6.b, Unity 6000.3.15f1, Proton 11.0 on Linux, BepInEx 5.4.23.3 (BepInExPack_PEAK 5.4.75301), PEAK_MX 1.1.2 loaded alongside. Runs from 2026-10-21, master `eb8157c` for the first runs. Later runs name their own commit.
 
+## Launch without a headset (#260, 2026-11-28)
+
+Branch `fix/flat-vanilla` at `2d459b67`, PEAK 3.1.0, Proton-CachyOS 11.0, SteamVR with ALVR. The flat runs used Steam in offline mode. Before and after each run we took the SHA-256 and mtime of `boot.config`, both PeakXR cfg files, the sentinel file and the preloader state file, plus listings of `Plugins/x86_64` and `UnitySubsystems`. Timings are in `docs/research/xr-availability.md` (Measured).
+
+| Run | Launch | `[detect]` verdict | Result |
+|---|---|---|---|
+| R4 | SteamVR up, `-peakxr-selftest -peakxr-incgc-test`, `vr.00-session` | Detected OpenXR (Proton 0 -> 1, OpenVR Headset, kind Wine) | Pass. The first launch added the GC line and restarted once. The child logged `[detect] inherited Detected OpenXR` and no probe lines, and `vr.00-session` passed. That parent's own `[detect]` line was lost when the child rewrote the log, so a second launch (GC line already there, no restart) recorded it |
+| R1 | SteamVR stopped, `00b-flat-vanilla,02-settings-vr,01d-flat-idle` | NoHeadset (Proton -1, OpenVR NoServer, no DLL loaded), 4 ms | Pass, 5 of 5. The GC line and the six runtime files were removed, with no restart. Afterwards: no GC line, no state file, no PeakXR manifests, SteamVR still stopped |
+| R2 | R1 again | the same | Pass, 5 of 5. Every hash and mtime unchanged |
+| P1, P2 | SteamVR stopped, plain launch | NoHeadset, 4 ms | Pass. Snapshots identical. No `Title notice:`, no `[xr.bootstrap]` lines, no restart, no sentinel. The title shows only the game's own screens |
+| R3 | `-peakxr-novr -peakxr-selftest`, full flat run | Flat (launch option) | 293 pass, 0 fail, 4 skip, 2 partial pass, 432 s; mod warnings and errors 0. Snapshots identical |
+| R5 | SteamVR stopped, `-peakxr-openxr` | Forced OpenXR (inherited after the GC restart) | Log pass: both runtimes failed, then `Title notice:` was logged. The modal was not seen. With Steam offline the game opens its own "Failed to connect to Photon Network" notice once Photon fails (`MainMenuMainPage.cs:362-380`, from `:392-402`). That notice goes through the same single `Modal` (`Modal.cs:49`, `:64-72` clears and rebuilds header and body), so it replaced PeakXR's. Master's Forced path does the same. A plain launch afterwards put every file back (content identical to R2's end state) |
+| R6 | SteamVR stopped, `-peakxr-compat` | NoHeadset, 4 ms | Pass. 38 features `Active`, and `sandbox.selftest` and `sandbox.mptest` `Skipped (not requested)`; the same list as a same-day VR self-test run of another 0.3.2 build, apart from the self-test row. `PEAKXR_RUNTIME=Disabled` |
+| A-wineserver | SteamVR stopped launch, quit, SteamVR started, relaunched at once and again 30 s after the next quit | Detected OpenXR both times, fresh `state` 0 -> 1 | The wineserver exits 1 to 2 s after the game, so no stale -1 was seen |
+
+Differences from vanilla in flat: none seen in the snapshots, logs, self-test steps and title screenshots. No unmodded launch was compared side by side. A plain flat launch still runs `net.pose`, `avatar.local`, `avatar.emotes`, `sandbox`, `sandbox.room` and `debug.report`. `com.thephaseless.peakxr.cfg` was rewritten with identical content in the VR launches and in the `-peakxr-compat` launch, never in a NoHeadset or Flat play launch. `BepInEx/PeakXR-probe.log` stays after a VR launch, because only a launch that runs the OpenVR probe writes it.
+
+Open: the R5 modal on a launch with Steam online, and the Windows runs N1 to N3 on the Steam Frame PC (#260).
+
 ## Install and boot
 
 - BepInEx loads under Proton with `"winhttp"="native,builtin"` set in the game's Wine prefix (`user.reg`). That replaces the `WINEDLLOVERRIDES` launch option.

@@ -16,7 +16,7 @@ namespace PeakXR.XR;
 /// the display (up to <c>XR.StartTimeoutSeconds</c> per runtime), the session setup and those first frames. So a process that ends in
 /// that window any other way counts as a crashed start, a kill included (Steam's Stop, closing the window from the
 /// task manager while it waits for the headset). After two such starts in a row, launches start flat and say so on
-/// the title screen, until the VR tab's "Try VR again" deletes the file. Test and compat launches (<c>-peakxr-selftest</c>, <c>-peakxr-mptest</c>, <c>-peakxr-compat</c>) never
+/// the title screen, until "Try VR again" on that title notice deletes the file. Test and compat launches (<c>-peakxr-selftest</c>, <c>-peakxr-mptest</c>, <c>-peakxr-compat</c>) never
 /// read or write it: their harness relaunches them and must not silently get a flat game.
 /// </summary>
 internal static class XRStartSentinel
@@ -26,9 +26,6 @@ internal static class XRStartSentinel
     private static readonly bool Ignored = IsTestLaunch(Environment.GetCommandLineArgs());
 
     private static string FilePath => Path.Combine(Paths.ConfigPath, FileName);
-
-    /// <summary>This launch is flat because of the guard; the VR tab offers to try again.</summary>
-    internal static bool Tripped { get; private set; }
 
     private static bool IsTestLaunch(string[] args) =>
         Array.IndexOf(args, "-peakxr-selftest") >= 0
@@ -40,23 +37,24 @@ internal static class XRStartSentinel
     {
         if (Ignored || !XRStartGuard.StartFlat(Unfinished()))
             return false;
-        Tripped = true;
         Plugin.Log.LogError(
             $"[xr.bootstrap] VR is off for this launch: the last {XRStartGuard.FlatAfter} launches ended while VR "
-                + "was starting (a crash, or the game was killed). Check SteamVR and the headset, then press Try VR again in the VR settings "
-                + $"tab (or delete BepInEx/config/{FileName}) and restart."
+                + "was starting (a crash, or the game was killed). Check SteamVR and the headset, then press Try VR again on the title notice "
+                + $"(or delete BepInEx/config/{FileName}) and restart."
         );
         SceneManager.activeSceneChanged += ShowNotice;
         return true;
     }
 
-    /// <summary>The VR tab's "Try VR again": forget the crashed starts, so VR starts on the next launch.</summary>
+    /// <summary>"Try VR again" on the title notice: forget the crashed starts, so VR starts on the next launch. The
+    /// button closes its modal before it calls this (ModalButtonsField.cs:22-29), and Modal.Open re-shows it and
+    /// rebuilds header and body (Modal.cs:64-75; ClearChildren is a deferred Destroy,
+    /// TransformExtensions.cs:56-62), so the follow-up notice below replaces the closed one.</summary>
     internal static void Retry()
     {
         Finished();
-        Tripped = false;
         Plugin.Log.LogInfo(
-            "[xr.bootstrap] crash guard cleared from the VR tab; VR starts on the next launch"
+            "[xr.bootstrap] crash guard cleared from the title notice; VR starts on the next launch"
         );
         Notice("PeakXR: VR on next launch", "Restart the game to start VR.");
     }
@@ -120,8 +118,11 @@ internal static class XRStartSentinel
         Notice(
             "PeakXR: VR is off",
             $"The game closed while VR was starting on the last {XRStartGuard.FlatAfter} launches, so this launch is flat. Check that "
-                + "SteamVR (or your OpenXR runtime) and the headset work, then press Try VR again in the VR "
-                + "settings tab and restart."
+                + "SteamVR (or your OpenXR runtime) and the headset work, then press Try VR again and restart.",
+            [
+                new ModalButtonsOption.Option("Try VR again", Retry),
+                new ModalButtonsOption.Option("OK", null),
+            ]
         );
     }
 
@@ -149,14 +150,19 @@ internal static class XRStartSentinel
         Notice("PeakXR: VR didn't start", noRuntimeText);
     }
 
-    /// <summary>The game's own modal (Zorro Modal.OpenModal, Modal.cs:49).</summary>
-    private static void Notice(string title, string text)
+    /// <summary>The game's own modal (Zorro Modal.OpenModal, Modal.cs:49) with one OK button.</summary>
+    private static void Notice(string title, string text) =>
+        Notice(title, text, [new ModalButtonsOption.Option("OK", null)]);
+
+    /// <summary>The game's own modal with <paramref name="options"/> as its buttons; each closes it first
+    /// (ModalButtonsField.cs:22-29).</summary>
+    private static void Notice(string title, string text, ModalButtonsOption.Option[] options)
     {
         try
         {
             Modal.OpenModal(
                 new DefaultHeaderModalOption(title, text),
-                new ModalButtonsOption([new ModalButtonsOption.Option("OK", null)])
+                new ModalButtonsOption(options)
             );
         }
         catch (Exception e)

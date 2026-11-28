@@ -34,9 +34,11 @@ public static class SelfTestIds
     public static readonly string[] Known =
     {
         "00-title",
+        "00b-flat-vanilla",
         "01-airport",
         "01b-item-room-props",
         "01c-item-room-layout",
+        "01d-flat-idle",
         "02-settings-vr",
         "04-beach",
         "04b-bug-report",

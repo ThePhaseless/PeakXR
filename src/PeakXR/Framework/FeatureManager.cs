@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
@@ -21,6 +22,9 @@ public static class FeatureManager
 
     internal static void InstallAll(bool vrEnabled)
     {
+        // Before any bind: BepInEx opens the plugin's file without creating it (saveOnInit false), nothing binds
+        // before this in Plugin.Awake, and SaveOnConfigSet goes off on the next line.
+        bool existed = File.Exists(Plugin.Settings.ConfigFilePath);
         bool save = Plugin.Settings.SaveOnConfigSet;
         Plugin.Settings.SaveOnConfigSet = false;
         foreach (var type in LoadableTypes())
@@ -78,14 +82,9 @@ public static class FeatureManager
 
         LogReport();
         Plugin.Settings.SaveOnConfigSet = save;
-        // Flat leaves the VR-only keys unbound, and BepInEx saves those without their descriptions (PeakXR.Core.ConfigSave).
-        if (
-            !ConfigSave.AtStartup(
-                vrEnabled,
-                ConfigMigration.Unbound(Plugin.Settings),
-                ConfigMigration.Changed
-            )
-        )
+        // A flat save would rewrite the file every launch and strip the unbound VR-only keys' descriptions
+        // (PeakXR.Core.ConfigSave): flat writes only a missing file or a migration, once (#260).
+        if (!ConfigSave.AtStartup(vrEnabled, existed, ConfigMigration.Changed))
             return;
         try
         {
