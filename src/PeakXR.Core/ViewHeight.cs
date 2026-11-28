@@ -11,7 +11,8 @@ namespace PeakXR.Core;
 /// still lifts it) and the tracked head gives every real duck or rise. A closed gate (a jump, a fall, a crouch, stick
 /// walking, an outside force) releases it onto the body. It engages after <see cref="EngageSeconds"/> with the
 /// height settled (a lean or head turn begun in that time waits for the hip to settle), and a body more than
-/// <see cref="Deadband"/> off the held height carries it along. Vertical only: <see cref="ViewHold"/> keeps the idle
+/// <see cref="Deadband"/> off the held height carries it along. A ground ray that jumps past <see cref="GroundJump"/> in
+/// one update releases it too: it no longer reads what the feet stand on. Vertical only: <see cref="ViewHold"/> keeps the idle
 /// sway out of the level view.
 /// </summary>
 public sealed class ViewHeight
@@ -34,6 +35,15 @@ public sealed class ViewHeight
     /// over the ground (run 20, vr.396 t346.46); a body further off stands on something the ground ray missed.</summary>
     public const float Deadband = 0.15f;
 
+    /// <summary>Most the ground under the feet may move in one update and still be the footing the body stands on (m).
+    /// The largest real move is about 0.045 m (a 1 m/s stance push or a 0.05 m pivot piece on a 40 degree slope, at
+    /// 20 fps), and a jump this size on top of a slope's lag (half the follow's 0.1 m clamp) stays under what the
+    /// follow takes in one 144 Hz frame. Past it the ray crossed an edge or the ground went from under a still body:
+    /// vr.307's ledge lean read 3.119, 2.173, 3.119 m and vr.315's removed test slab 1.620 to 0.701 m under a hip that
+    /// stayed, and held, the view moved the whole deadband in one frame into the follow's clamp (#242). The limit is per
+    /// update, not per second: a long hitch can pass it on a slope, and a dt-aware limit is a possible follow-up.</summary>
+    public const float GroundJump = 0.06f;
+
     /// <summary>Time constant (s) of the release onto the body.</summary>
     public const float ReleaseSeconds = 0.15f;
 
@@ -41,6 +51,7 @@ public sealed class ViewHeight
     private float above;
     private float off;
     private float openFor;
+    private float lastGround;
 
     // The body's smoothed height, and where it was when the open window began.
     private float smooth = float.NaN;
@@ -49,6 +60,10 @@ public sealed class ViewHeight
 
     /// <summary>The height is held this update.</summary>
     public bool Holding { get; private set; }
+
+    /// <summary>The ground ray's move this update when past <see cref="GroundJump"/> and it ended a hold (m), else 0:
+    /// logged.</summary>
+    public float Jump { get; private set; }
 
     /// <summary>The view's height less the body's (m), for tracing.</summary>
     public float Offset => off;
@@ -61,12 +76,16 @@ public sealed class ViewHeight
     public float Update(float body, float ground, bool open, float dt)
     {
         bool grounded = !float.IsNaN(ground);
+        bool jumped = have && grounded && MathF.Abs(ground - lastGround) > GroundJump;
+        // Holding is still last update's: only a jump that ends a hold is reported, or stick running would log it.
+        Jump = Holding && jumped ? ground - lastGround : 0f;
         smooth = float.IsNaN(smooth)
             ? body
             : smooth + (body - smooth) * (1f - MathF.Exp(-dt / SettleSeconds));
         // Holding is still last update's: the band gates engagement only, so own motion never releases a hold (#107).
         if (
             !(open && grounded)
+            || jumped
             || float.IsNaN(settleFrom)
             || (!Holding && MathF.Abs(smooth - settleFrom) > SettleBand)
         )
@@ -84,7 +103,10 @@ public sealed class ViewHeight
         float output = body + off;
         have = grounded;
         if (grounded)
+        {
             above = output - ground;
+            lastGround = ground;
+        }
         return output;
     }
 
@@ -93,6 +115,7 @@ public sealed class ViewHeight
     {
         have = false;
         Holding = false;
+        Jump = 0f;
         openFor = 0f;
         smooth = float.NaN;
         settleFrom = float.NaN;

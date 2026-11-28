@@ -78,6 +78,107 @@ public class ViewHeightTests
     }
 
     [Fact]
+    public void GroundStepUnderASlowerBody_NeverStepsTheView()
+    {
+        // A stance walk up a 0.2 m step: the ray finds the step at once, the hip rises over 0.3 s. Held, the view rose
+        // the whole deadband on the step's frame (#242).
+        var h = new ViewHeight();
+        Run(h, _ => 1.7f, _ => 0f, _ => true, 1f);
+        float last = h.Update(1.7f, 0f, true, Dt),
+            most = 0f;
+        for (float t = 0f; t < 2f; t += Dt)
+        {
+            float v = h.Update(1.7f + 0.2f * MathF.Min(1f, t / 0.3f), 0.2f, true, Dt);
+            most = MathF.Max(most, MathF.Abs(v - last));
+            last = v;
+        }
+        Assert.True(most < 0.02f, $"the view stepped {most:0.000} m in one frame");
+        TestUtil.Near(1.9f, last, 2e-3f);
+    }
+
+    /// <summary>The full VR runs' logged ground rays under a still body (the hip unmoved): vr.315 after the level test
+    /// slab was removed from under the stand (1.620 to 0.701 m, f100018-f100029 of 11-28), and vr.307's ledge lean
+    /// with the ray between the feet over the edge and back (3.119, 2.173, 3.119 m, f54040-f54067 of 11-22). Held, the
+    /// view moved 0.146 m and then 0.30 m in one frame, which the follow's 0.1 m clamp dragged (#242).</summary>
+    public static TheoryData<float, float[]> StillBodyGroundJumps =>
+        new()
+        {
+            { 72f, [1.620f, 0.701f] },
+            { 90f, [1.620f, 0.701f] },
+            { 144f, [1.620f, 0.701f] },
+            { 72f, [3.119f, 2.173f, 3.119f] },
+            { 144f, [3.119f, 2.173f, 3.119f] },
+        };
+
+    [Theory]
+    [MemberData(nameof(StillBodyGroundJumps))]
+    public void GroundJumpUnderAStillBody_MeetsNoFollowClamp(float fps, float[] grounds)
+    {
+        const float MaxLag = 0.1f;
+        float dt = 1f / fps;
+        float body = grounds[0] + 1.5f;
+        var h = new ViewHeight();
+        float anchor = body,
+            worst = 0f;
+        for (int i = 0; i < grounds.Length; i++)
+        {
+            // Each ground for a second: long enough for the hold to engage again on the new ground.
+            for (float t = 0f; t < 1f; t += dt)
+            {
+                float goal = h.Update(body, grounds[i], true, dt);
+                float lag = goal - anchor;
+                float rate = RigMath.ViewVerticalRate(
+                    20f,
+                    true,
+                    false,
+                    float.PositiveInfinity,
+                    0f,
+                    MaxLag,
+                    lag
+                );
+                anchor = RigMath
+                    .Follow(new(0f, anchor, 0f), new(0f, goal, 0f), dt, 20f, rate, MaxLag)
+                    .Y;
+                worst = MathF.Max(worst, MathF.Abs(lag) * MathF.Exp(-rate * dt));
+            }
+        }
+        Assert.True(worst < MaxLag, $"the follow met its clamp: {worst:0.0000} m of {MaxLag} m");
+    }
+
+    [Theory]
+    [InlineData(false, 2f)] // gate closed: running, jumping, climbing
+    [InlineData(true, 0.2f)] // gate open, no hold yet
+    public void GroundJumpWithNoHold_ReportsNoJump(bool open, float before)
+    {
+        // Jump is logged: only a jump that ends a real hold may report one, or stick running logs twice a second.
+        var h = new ViewHeight();
+        var twin = new ViewHeight();
+        Run(h, _ => 1.7f, _ => 0f, _ => open, before);
+        Run(twin, _ => 1.7f, _ => 0f, _ => open, before);
+        Assert.False(h.Holding);
+        float output = h.Update(1.7f, 0.5f, open, Dt);
+        Assert.Equal(0f, h.Jump);
+        Assert.False(h.Holding);
+        // The twin's ground stays put: on this frame the jump changes nothing it outputs; with the gate open only
+        // the engage window (restarted) and the ground-relative height differ afterwards.
+        Assert.Equal(twin.Update(1.7f, 0f, open, Dt), output);
+        Assert.Equal(twin.Offset, h.Offset);
+    }
+
+    [Fact]
+    public void GroundJumpUnderAHold_ReportsTheJump()
+    {
+        var h = new ViewHeight();
+        Run(h, _ => 1.7f, _ => 0f, _ => true, 1f);
+        Assert.True(h.Holding);
+        h.Update(1.7f, 0.5f, true, Dt);
+        TestUtil.Near(0.5f, h.Jump, 1e-5f);
+        Assert.False(h.Holding);
+        h.Reset();
+        Assert.Equal(0f, h.Jump);
+    }
+
+    [Fact]
     public void NoGround_FollowsTheBody()
     {
         var h = new ViewHeight();
