@@ -894,6 +894,7 @@ internal sealed class ItemHoldInfo
         keyStates.Clear();
         mainLines.Clear();
         walks.Clear();
+        faulted.Clear();
         FitsOverBudget.Clear();
     }
 
@@ -930,8 +931,9 @@ internal sealed class ItemHoldInfo
         /// that is measurable may carry it on.</summary>
         public readonly List<Item> Items = new();
 
-        /// <summary>When a slice last ran, realtime seconds: past <see cref="MainStallSeconds"/> the walk is dropped.</summary>
-        public float Progress = Time.realtimeSinceStartup;
+        /// <summary>Realtime seconds the walk has waited since its last slice, each pump adding at most
+        /// <see cref="MainStallStep"/>: past <see cref="MainStallSeconds"/> it is dropped.</summary>
+        public float Stalled;
         public int Frames;
         public int LastFrame = -1;
         public long Ticks;
@@ -943,6 +945,15 @@ internal sealed class ItemHoldInfo
     /// <summary>Realtime seconds a walk may go without a slice (no instance of its item measurable) before it is
     /// dropped and its fits measured again.</summary>
     private const float MainStallSeconds = 10f;
+
+    /// <summary>The most one pump adds to a waiting walk's <see cref="MainWalk.Stalled"/>, seconds: frames with no
+    /// pump (nobody holding a fit) and a long hitch never count.</summary>
+    private const float MainStallStep = 0.1f;
+
+    private static float lastPump;
+
+    /// <summary>Main lines whose walk threw, logged once each: their no-line result stands.</summary>
+    private static readonly HashSet<MainKey> faulted = new();
 
     private static readonly long SliceTicks = (long)(MainSliceMs * 0.001 * Stopwatch.Frequency);
     private static readonly List<MainWalk> walks = new();
@@ -970,12 +981,16 @@ internal sealed class ItemHoldInfo
     /// <summary>
     /// Advances the pending main-line walks within this frame's <see cref="MainSliceMs"/>, oldest first. A walk whose
     /// item is drawn smaller, shrunk, has no solid collider or is gone passes to another waiting instance that can be
-    /// measured, else waits; after <see cref="MainStallSeconds"/> without a slice, when every waiting instance is gone,
-    /// or when a step throws, it is dropped with the fits waiting on it, so the next hold measures and walks again.
+    /// measured, else waits; after <see cref="MainStallSeconds"/> without a slice or when every waiting instance is
+    /// gone it is dropped with the fits waiting on it, so the next hold measures and walks again. A walk that throws
+    /// ends with no line, shared, so it is not walked again.
     /// </summary>
     private static void Pump()
     {
         NewSlice();
+        float now = Time.realtimeSinceStartup;
+        float waited = Mathf.Clamp(now - lastPump, 0f, MainStallStep);
+        lastPump = now;
         int i = 0;
         while (i < walks.Count && sliceTicks < SliceTicks)
         {
@@ -983,13 +998,9 @@ internal sealed class ItemHoldInfo
             if (!Carried(w, out bool alive))
             {
                 if (!alive)
-                    Drop(i, "every instance of its item is gone mid-walk", false);
-                else if (Time.realtimeSinceStartup - w.Progress > MainStallSeconds)
-                    Drop(
-                        i,
-                        $"no instance of its item measurable for {MainStallSeconds:0} s",
-                        false
-                    );
+                    Drop(i, "every instance of its item is gone mid-walk");
+                else if ((w.Stalled += waited) > MainStallSeconds)
+                    Drop(i, $"no instance of its item measurable for {MainStallSeconds:0} s");
                 else
                     i++;
                 continue;
@@ -999,7 +1010,7 @@ internal sealed class ItemHoldInfo
                 w.LastFrame = sliceFrame;
                 w.Frames++;
             }
-            w.Progress = Time.realtimeSinceStartup;
+            w.Stalled = 0f;
             long t0 = Stopwatch.GetTimestamp();
             bool more;
             try
@@ -1012,7 +1023,16 @@ internal sealed class ItemHoldInfo
             catch (System.Exception e)
             {
                 sliceTicks += Stopwatch.GetTimestamp() - t0;
-                Drop(i, $"a step threw: {e}", true);
+                walks.RemoveAt(i);
+                if (faulted.Count > 256)
+                    faulted.Clear();
+                if (faulted.Add(w.Key))
+                    Plugin.Log.LogWarning(
+                        $"[avatar] main line {w.Name}: a walk step threw, so it has no line: {e}"
+                    );
+                // Dropping the fits would measure and throw again every frame: no line, shared, ends it.
+                w.Result = default;
+                Finish(w);
                 continue;
             }
             long spent = Stopwatch.GetTimestamp() - t0;
@@ -1029,6 +1049,23 @@ internal sealed class ItemHoldInfo
                         $"main-line walking {ms:0.00} ms in one frame ({w.Name}; budget {HoldSweep.FitBudgetMs:0})"
                     )
                 );
+            }
+        }
+    }
+
+    /// <summary>Adds the bound instance to the walk its fit <paramref name="key"/> waits on (a new instance of the same
+    /// item after an equip swap reads the cached fit), so the walk can pass to it.</summary>
+    private void JoinWalk((int, int, int, int) key)
+    {
+        foreach (var w in walks)
+        {
+            foreach (var (waiting, _) in w.Waiters)
+            {
+                if (waiting != key)
+                    continue;
+                if (!w.Items.Contains(item))
+                    w.Items.Add(item);
+                return;
             }
         }
     }
@@ -1073,7 +1110,7 @@ internal sealed class ItemHoldInfo
 
     /// <summary>Drops walk <paramref name="i"/> and the fits still waiting on it, so they are measured again; never
     /// shares its partial result.</summary>
-    private static void Drop(int i, string why, bool fault)
+    private static void Drop(int i, string why)
     {
         var w = walks[i];
         walks.RemoveAt(i);
@@ -1082,12 +1119,9 @@ internal sealed class ItemHoldInfo
             if (fits.TryGetValue(key, out var f) && f.MainPending)
                 fits.Remove(key);
         }
-        var text =
-            $"[avatar] main line {w.Name}: walk dropped, {why}; the next hold walks it again";
-        if (fault)
-            Plugin.Log.LogWarning(text);
-        else
-            Plugin.Log.LogInfo(text);
+        Plugin.Log.LogInfo(
+            $"[avatar] main line {w.Name}: walk dropped, {why}; the next hold walks it again"
+        );
     }
 
     /// <summary>Shares a finished walk and patches it into the fits waiting on it (each read, patched, written back).</summary>
@@ -1182,7 +1216,11 @@ internal sealed class ItemHoldInfo
             Pump();
         var key = FitKey(out float s);
         if (fits.TryGetValue(key, out fit))
+        {
+            if (fit.MainPending)
+                JoinWalk(key);
             return ref fit;
+        }
         if (!CanFit())
             return ref Unmeasured;
         startedWalk = null;
