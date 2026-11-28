@@ -259,13 +259,14 @@ internal sealed partial class SelfTestRunner
     static readonly Collider[] SlabOverlap = new Collider[8];
 
     /// <summary>The first collider but the slab in the 2 m a standing body takes over <see cref="testSlab"/>'s top
+    /// (from 0.02 m: a bump of about 0.07 m tips the guard's corner plane past 50 degrees)
     /// within <see cref="SlabClearHalf"/> of <paramref name="slope"/>, on the sweep's mask, which holds the guard's; null
     /// when clear. <see cref="TestSlope"/> checks only the middle's ray: on 11-28 something 0.3-0.6 m off it refused a
     /// snap's 0.05 m piece in two full runs, through the sweep once and the guard's corner plane once (#240).</summary>
     Collider OnSlabTop(RaycastHit slope)
     {
         int count = Physics.OverlapBoxNonAlloc(
-            slope.point + slope.normal * 1.05f,
+            slope.point + slope.normal * 1.02f,
             new Vector3(SlabClearHalf, 1f, SlabClearHalf),
             SlabOverlap,
             testSlab.transform.rotation,
