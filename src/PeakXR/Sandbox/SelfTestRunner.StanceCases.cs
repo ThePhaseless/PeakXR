@@ -1942,8 +1942,22 @@ internal sealed partial class SelfTestRunner
             notes,
             home0
         );
-        // The body now stands under the walked-on spot: every later hold is measured from it.
+        // The body now stands under the walked-on spot: every later hold is measured from it. A walk home that rested
+        // short instead leaves its rest, which the walk measures the next step from: flakes run 3 rested 0.117 m off
+        // and a later 0.039 m hold read 0.044 m to the step and ticked. Start the rest of the run from a recenter then.
         home += homeEnd;
+        if (!LocomotionInput.StanceClosed)
+        {
+            notes.Add(
+                F(
+                    $"I19 {run}: the walk home rested {LevelOf(StanceSampler.Debt):0.000} m off the view, recentered before the glance"
+                )
+            );
+            yield return RecenterHead(rig);
+            home = CaseHome(rig);
+            ScriptHead(home, level);
+            yield return Wait(0.5f);
+        }
 
         // A glance from 0.08 m of debt.
         var glanceAt = forward * HeadForDebt(0.08f);
