@@ -1,6 +1,6 @@
 # Extra grip points
 
-Every item in PEAK's `ItemDatabase` has two grip transforms, `Hand_R` and `Hand_L`, except Skull, which has none. This note covers the Skull, the ritual dagger's right-hand-only flag, and for all 194 items the grips the game did not author that a VR player would reach for. It builds on `hold-points.md` (where the hands sit today) and `item-grab-shapes.md` (shapes and sizes).
+Every item in PEAK's `ItemDatabase` has two grip transforms, `Hand_R` and `Hand_L`, except Skull, which has none. This note covers the Skull, the ritual dagger's right-hand-only flag, and for all 194 items the grips the game did not author that a VR player would reach for. Every proposed grip is judged for both hands, because item use has to be the same in either hand ("Left hand" below). It builds on `hold-points.md` (where the hands sit today) and `item-grab-shapes.md` (shapes and sizes).
 
 How it was measured:
 
@@ -15,25 +15,25 @@ How it was measured:
 
 Kinds: `second` is a point or line for the free hand, `move` moves the one main grip, `alt` adds a second main grip the player chooses, `mode` is a new hold or gesture, `check` is a look in the game first. "What an extra grip costs" below explains them. Rows are numbered for reference, and the last column carries the priority.
 
-| # | Item or family | Current points | Proposed extra | Kind | Priority |
-| --- | --- | --- | --- | --- | --- |
-| 1 | Cure-All, Antidote | `Hand_R` beside the base, 0.43 m and 0.35 m as drawn from the opening; `Hand_L` across the body | A neck grip as the main grip | move | high |
-| 2 | AntiZooka, RescueHook, RescueHook_Infinite (need both hands) | `Hand_L` beside `Hand_R` at the stock, 0.28 to 0.35 m away, much of it sideways | A fore-grip line along the barrel, ahead of the main hand | second | high |
-| 3 | RitualDagger | `Hand_R` is animated by the item: on the hilt at rest, at the pommel for the stab. `Hand_L` is 0.52 m off the mesh and not offered | Nothing for the main hand if the idle pose shows in VR, which needs one look in the game. Optionally the pommel for a second hand | check, second | low |
-| 4 | Glizzy, Glizzy_CattailVariant, Marshmallow | Both hands on the lower stick; the food is 0.38 to 0.65 m as drawn from the fist | A choke-up grip just below the food, for eating | alt | medium |
-| 5 | Lantern_Faerie | `Hand_R` beside the body; `Hand_L` on the bail | The bail as the main grip, as on the Lantern | alt | medium |
-| 6 | RopeShooter, RopeShooterAnti, ChainShooter, HealingDart Variant | `Hand_L` 0.20 to 0.22 m from `Hand_R`, beside it and at most 0.04 m ahead of the fist | The same fore-grip line as 2 | second | medium |
-| 7 | Balloon, BalloonBunch | Both hands beside the lower body | A pinch on the knot at the bottom | move | medium |
-| 8 | Sticks and poles: flag, parasols, torch, firewood | Main grip fixed at `Hand_R`; the second hand has a line | A hand change keeps the point where the new hand closed | alt | medium |
-| 9 | Parasol, Parasol_Roots Variant | Second-grip line below the main hand only | The shaft above the main hand | second | low |
-| 10 | The round pawns (C_Pawn B, C_Pawn W, C_Pawn_m Variant) | Both hands beside the waist, with the close-in shift | The neck under the head | alt | low |
-| 11 | Guidebook, BookOfBones, GuidebookPageScroll Variant | Both hands at the lower corners (the open-book hold) | A closed carry by the spine; a two-hand unroll for the scroll | mode | low |
-| 12 | RopeSpool, Anti-Rope Spool | Rim grip; `Hand_L` on the other face | The opposite rim, for a two-hand carry | second | low |
-| 13 | Backpack, Fannypack, Jetpack, Rocketpack | Both hands on the sides | A strap or top-handle carry | alt | low |
-| 14 | Cursed Skull | Both hands on the cheeks | One palm under the jaw | alt | low |
-| 15 | Big carries: ScoutCannonItem, PortableStovetopItem, AncientIdol, Beehive, Item_Coconut, CactusBall, EggTurkey, BingBong, Airplane Food, FirstAidKit, Shell Big | `Hand_L` on the far side, 0.40 to 0.93 m from `Hand_R` | None: the two points are a two-hand carry | | none |
-| 16 | Food held in the fingertips | Palm holds | None: no food is under 0.29 m as drawn | | none |
-| 17 | Balls and stones in either hand | Mirrored left hold | None: works today | | none |
+| # | Item or family | Current points | Proposed extra | Kind | Priority | Left hand |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Cure-All, Antidote | `Hand_R` beside the base, 0.43 m and 0.35 m as drawn from the opening; `Hand_L` across the body | A neck grip as the main grip | move | high | Same: the point is on the mirror plane |
+| 2 | AntiZooka, RescueHook, RescueHook_Infinite (need both hands) | `Hand_L` beside `Hand_R` at the stock, 0.28 to 0.35 m away, much of it sideways | A fore-grip line along the barrel, ahead of the main hand | second | high | Same. The AntiZooka's tube is 0.03 m off the plane, so walk the line per hand |
+| 3 | RitualDagger | `Hand_R` is animated by the item: on the hilt at rest, at the pommel for the stab. `Hand_L` is 0.52 m off the mesh and not offered | Nothing for the main hand if the idle pose shows in VR, which needs one look in the game. Optionally the pommel for a second hand | check, second | low | The mirrored hold is a separate fix. Its fit must follow the animated grip |
+| 4 | Glizzy, Glizzy_CattailVariant, Marshmallow | Both hands on the lower stick; the food is 0.38 to 0.65 m as drawn from the fist | A choke-up grip just below the food, for eating | alt | medium | Half turn, not a mirror. Give the point along the stick |
+| 5 | Lantern_Faerie | `Hand_R` beside the body; `Hand_L` on the bail | The bail as the main grip, as on the Lantern | alt | medium | Same, if the grip is the bail's centre |
+| 6 | RopeShooter, RopeShooterAnti, ChainShooter, HealingDart Variant | `Hand_L` 0.20 to 0.22 m from `Hand_R`, beside it and at most 0.04 m ahead of the fist | The same fore-grip line as 2 | second | medium | Same |
+| 7 | Balloon, BalloonBunch | Both hands beside the lower body | A pinch on the knot at the bottom | move | medium | Same |
+| 8 | Sticks and poles: flag, parasols, torch, firewood | Main grip fixed at `Hand_R`; the second hand has a line | A hand change keeps the point where the new hand closed | alt | medium | The hand change is the swap itself. Flag and firewood are half turns |
+| 9 | Parasol, Parasol_Roots Variant | Second-grip line below the main hand only | The shaft above the main hand | second | low | Walk the line per hand: the shaft leaves the mirror plane |
+| 10 | The round pawns (C_Pawn B, C_Pawn W, C_Pawn_m Variant) | Both hands beside the waist, with the close-in shift | The neck under the head | alt | low | Same |
+| 11 | Guidebook, BookOfBones, GuidebookPageScroll Variant | Both hands at the lower corners (the open-book hold) | A closed carry by the spine; a two-hand unroll for the scroll | mode | low | Open hold: same. A spine grip is one-sided |
+| 12 | RopeSpool, Anti-Rope Spool | Rim grip; `Hand_L` on the other face | The opposite rim, for a two-hand carry | second | low | Same (shift 0.017) |
+| 13 | Backpack, Fannypack, Jetpack, Rocketpack | Both hands on the sides | A strap or top-handle carry | alt | low | Same |
+| 14 | Cursed Skull | Both hands on the cheeks | One palm under the jaw | alt | low | Same |
+| 15 | Big carries: ScoutCannonItem, PortableStovetopItem, AncientIdol, Beehive, Item_Coconut, CactusBall, EggTurkey, BingBong, Airplane Food, FirstAidKit, Shell Big | `Hand_L` on the far side, 0.40 to 0.93 m from `Hand_R` | None: the two points are a two-hand carry | | none | Mostly mirrors. CactusBall, AncientIdol, BingBong and Shell Big have shifts |
+| 16 | Food held in the fingertips | Palm holds | None: no food is under 0.29 m as drawn | | none | Mirrors, with the exceptions under "Left hand" |
+| 17 | Balls and stones in either hand | Mirrored left hold | None: works today | | none | Mirrors. Stone has a 0.043 shift |
 
 Everything not named above keeps its two points.
 
@@ -116,7 +116,7 @@ This is inference from the data above:
 - Profile: `ItemHoldTable.Infer` returns `OptionalTwoHand` with the pole grip, because the dagger is Elongated (longest side 0.9 m or more, ItemHold.cs:149-150) and that test comes before `RightHandOnly` (:161).
 - `HasSecondGrip` is false for a `rightHandOnly` item (ItemHoldInfo.cs:68). The dagger shows no second-grip ring, has no snap point and gets no second-grip line. Its first bind logs `[avatar] grip RitualDagger: rightHandOnly, Hand_L is not a grip`.
 - A free hand that closes within 0.2 m of the dagger's surface still joins it when nothing else is at the hand, because the profile is not `OneHand`. The dagger then sits between the two hands like any two-hand item. This is the "hilt versus blade" case today: the second hand can take the blade, with no cue.
-- The left hand can be the main hand after a hand change, with the mirrored hold. Vanilla peers always see the dagger in the right hand.
+- The left hand can be the main hand after a hand change, with the mirrored hold. Vanilla peers always see the dagger in the right hand. The mod is to override the flag with a mirrored left hold, so the dagger works like every other item in either hand; that fix is separate from this note (see "Left hand").
 - Use: the trigger is refused (the item has no primary), and on a friend it only starts on a squeeze (#222).
 - `GripLocal` reads `Hand_R.localPosition` live, so the VR hold should follow the animator: the hilt at rest and the reversed pommel grip during a use. Not checked in the game.
 
@@ -145,6 +145,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Gives | Reaching the mouth. A drink is used by bringing its opening to the mouth, and with the hand 0.35 to 0.43 m down the bottle that takes a nearly straight arm and a large wrist turn. From the neck the opening is 0.07 m from the fist |
 | Conflicts | The mouth point is the middle of the top of the drawn bounds, fixed in the item frame, so the use zone does not move and drinks have no hand rule. The Antidote has a front (its label): the front turn pivots on the fist, and a fist on the axis makes that a spin about the bottle. The body then hangs on the little-finger side, clear of the forearm, but the guard has to confirm it. The left mirror is clean because the point is on x 0 |
 | Cost | Data plus a short rule (`move`). The grip needs a rotation too if the bottle should hang from the fist. What the Cure-All's 0.29 by 0.11 slice is (a flat neck, two lugs or a missing vertex ring) has to be seen in a render first |
+| Both hands | The same. Both bottles mirror across x = 0 with no shift (unevenness 0.003 and 0.033 m), and a fist on the axis reflects onto itself. The grip's rotation is mirrored like any other |
 | Priority | High. The user asked for the Cure-All, and these two have the hand farthest from the opening of all five drinks |
 
 ### 2. Fore-grip line on the launchers that need both hands (high)
@@ -157,6 +158,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Gives | Two-hand control. The barrel lies along the line between the hands, so a support hand 0.1 m from the main one makes the aim twitchy and one a forearm's length ahead makes it steady. A free hand can already close anywhere on the barrel through the surface join. What is missing is the ring and the snap point there: both sit at `Hand_L`, which teaches the short grip |
 | Conflicts | `AlongAim` and the barrel slide stay as they are: `TwoHandAim` ignores which point the support hand holds. `WalkLine` skips `Aimed` items today (ItemHoldInfo.cs:452-456), and that condition is the one to change. The line must stay behind the muzzle (`HandAim` puts the AntiZooka's ray origin at z 0.46 and the RescueHook's fire point at z 0.43) so the hand is not drawn in front of the shot |
 | Cost | Data and that one condition (`second`). The ring of #252 would then sit on the barrel where the hand will close |
+| Both hands | Works with either hand as the main one: launchers never take the half turn, every muzzle is on x = 0, and `TwoHandAim` is symmetric. The AntiZooka's tube is centred 0.03 m off the plane (unevenness 0.060, particles 0.06 off), so a mirrored line would sit 0.06 m off the tube: walk the line from the colliders for each hand. The RescueHook is uneven by 0.11 m with no shift, and its shaft is on the plane |
 | Priority | High. These items do not fire without the second hand, and the only hint for it points beside the stock, or on the AntiZooka possibly out of reach |
 
 ### 3. RitualDagger: check the hilt grip, maybe a pommel point (low)
@@ -168,6 +170,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Today | If the item's Animator runs on the held dagger in VR, the hand is already on the hilt and nothing is needed for the main hand. The stored pose (hand at the guard, fist 0.20 off the axis) would show only if something stops the Animator before its first update |
 | Check | One filtered vr.504 run on RitualDagger: its `game Hand_R` field should read (0.15, 0.227, -0.037) and not the stored (0.102, 0.227, -0.057). If it reads the stored value, take the idle clip's grip and mesh pose at bind (`move`, data only) |
 | Second hand | A two-hand overhead plunge is the gesture a player would try. The pommel end of the hilt is free in the idle pose and could be offered as a second point (`second`). It argues with the game's flag. The blade should stay without a cue |
+| Both hands | The mod will override the flag with a mirrored left hold (the hand-agnostic fix owns that). Three things for it. The grip fit is cached per item id and drawn scale (ItemHoldInfo.cs:273), while this grip moves 0.25 m along the hilt between rest and stab, so shifts fitted in one pose are wrong in the other. In the idle pose the blade leans out of the x = 0 plane (axis -0.15, 0.95, -0.28), so a plain mirror puts the left hand on a different side of the hilt; the offline fit already wanted a 0.025 shift on the stored pose. `Hand_L` (0.52 m off the mesh) must stay unused in the left hold too. A pommel point should be given on the mesh, which the animator moves, and then it serves either hand |
 | Conflicts | No use zone: the dagger has no self-use. Its front kind is `fixed`, so no front turn, and it is not `Aimed`. During a use the animator moves `Hand_R` to the pommel and reverses the blade, and the VR hold should follow that |
 | Priority | Low, after the check. Problem 3 in `hold-points.md` is probably an artefact of the stored pose |
 
@@ -181,6 +184,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Gives | Natural eating. Eating needs the hand within 0.48 m of the eyes (`HeadUseReach.FoodEnter`, #229), so the Cattail cannot be eaten with its food end at the lips and the Glizzy is at the limit. The long hold stays right for roasting over a campfire |
 | Conflicts | The mouth zone uses the item's drawn box, which does not move. Both grips are on the stick's axis, so the left mirror and the forearm are as today |
 | Cost | New hold state (`alt`), with the packet question. It is the same mechanism as candidate 8, on a shorter line |
+| Both hands | The left hold of all three is a half turn about the item's up axis (`CentreZ`), because the stick lies diagonally in the item's xy plane (unevenness 0.47 to 0.84 m); the Cattail also has a 0.051 shift. So the left hand is not a mirror of the right today, by design. A choke-up point given as a distance along the stick and passed through the same left-hold map works in both hands, with the food past the fist in each |
 | Priority | Medium |
 
 ### 5. Bail carry on the Lantern_Faerie (medium)
@@ -193,6 +197,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Gives | Comfort. A lantern hangs from one hand at the side. Held by the body it sits in front of the chest with the hand next to the glass |
 | Conflicts | Lights keep game size and have a `fixed` front, so no shrink pivot or front turn moves. The strike-to-light gesture and the light's position follow the item. The body would hang below the fist, clear of the forearm |
 | Cost | `alt` if both carries stay, `move` if the bail replaces the body grip. The `move` is data only: use `Hand_L` as the main grip and `Hand_R` as the second |
+| Both hands | The lantern is even across x = 0 (0.001) with no shift. `Hand_L` is authored for a left hand at x -0.106, off the bail's middle. A main grip at the bail's centre (0, 0.50, 0) is the same in both hands. Reusing `Hand_L` as written needs its position and rotation mirrored for the right hand |
 | Priority | Medium |
 
 ### 6. Fore-grip line on the other launchers (medium)
@@ -205,6 +210,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Gives | A steadier two-hand aim. These fire with one hand, so the second is optional |
 | Conflicts | As candidate 2. The blowgun would sit more naturally at the mouth, and that would be a mouth gesture, which this note does not cover |
 | Cost | The same change as candidate 2 |
+| Both hands | The same. All four are even across x = 0 (0.000 to 0.018) with no shift |
 | Priority | Medium |
 
 ### 7. Knot pinch on the balloons (medium)
@@ -217,6 +223,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Gives | Natural use. A balloon is held by its neck and floats above the hand, and its use is at the mouth: with the knot in the fingers the hand is at the mouth when the balloon is |
 | Conflicts | The balloon's use measures the item's box and needs the hand within 0.48 m of the eyes. A knot grip puts the hand at the mouth and the 0.5 m body above it, so both rules pass more easily, but vr.504's use-at-rest check (#228) must be rerun because the box then reaches the face from a higher rest. The knot is on the axis, so the left mirror is clean |
 | Cost | Data plus a short rule (`move`), with a rotation so the balloon stands above the fist |
+| Both hands | The same. Both are even across x = 0 (0.011 and 0.002) and the knot is on the axis |
 | Priority | Medium |
 
 ### 8. A hand change keeps the point where the new hand closed (medium)
@@ -229,31 +236,67 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Gives | "A pole grip anywhere along it" for the main hand too: sliding down a flag pole to plant it, or up a torch to hold the flame away |
 | Conflicts | The main grip is the pivot for the shrink, the left mirror and the forearm guard, so each point on the line needs the guard's check. The flare is out: its free hand pulls the cap (`CapPull`). The piton is out: its free hand hammers |
 | Cost | New hold state (`alt`) with an offset along the line, and the packet question |
+| Both hands | This candidate is the swap between hands, so it has to be right in both. The flag and the firewood take the half turn in the left hand (the flag with a 0.142 shift), the parasols are uneven by 0.19 m, and the torch's second grip has a 0.036 shift. The kept point must be stored along the stick and mapped through each hand's own hold. Hand changes onto half-turned holds are where the hand has ended 0.8 m off its controller (#230), so this needs that fixed first |
 | Priority | Medium. It is one mechanism for candidates 4 and 8 |
 
 ### 9. Parasol shaft above the main hand (low)
 
-Both parasols have a second-grip line only below the main hand (`Hand_L` is 0.22 m along, `Hand_R` 0.44 m, on a 1.86 m parasol). A hand on the shaft toward the canopy would steady an open parasol. `hold-points.md` deferred it because a second grip above the main one flips the two-hand axis, and the parasol runner already uses the free hand on a held parasol. Cost: `second` plus a sign rule in `TwoHandPose`. Low.
+Both parasols have a second-grip line only below the main hand (`Hand_L` is 0.22 m along, `Hand_R` 0.44 m, on a 1.86 m parasol). A hand on the shaft toward the canopy would steady an open parasol. `hold-points.md` deferred it because a second grip above the main one flips the two-hand axis, and the parasol runner already uses the free hand on a held parasol. Cost: `second` plus a sign rule in `TwoHandPose`. Both hands: the shaft runs along (0.108, 0.951, -0.29) and leaves the x = 0 plane, so a line mirrored for the left hand would drift off it; walk it from the colliders per hand. Low.
 
 ### 10. Neck grip on the chess pieces (low)
 
-The three round pawns (C_Pawn B, C_Pawn W, C_Pawn_m Variant) narrow to 0.25 m (0.19 as drawn) at y -0.20 to -0.11, under the head, and the game's `Hand_R` is 0.33 m off the axis beside the waist. A fist round the neck is how a piece is picked up. The other pieces are figures 1.0 to 1.3 m tall. One slice just above the base reads narrow (0.27 by 0.18 to 0.32 by 0.28), and nothing reads as a neck a fist would take. The pieces are props for the board, and the round pawns already have the close-in shift. Cost: `alt`. Low.
+The three round pawns (C_Pawn B, C_Pawn W, C_Pawn_m Variant) narrow to 0.25 m (0.19 as drawn) at y -0.20 to -0.11, under the head, and the game's `Hand_R` is 0.33 m off the axis beside the waist. A fist round the neck is how a piece is picked up. The other pieces are figures 1.0 to 1.3 m tall. One slice just above the base reads narrow (0.27 by 0.18 to 0.32 by 0.28), and nothing reads as a neck a fist would take. The pieces are props for the board, and the round pawns already have the close-in shift. Both hands: the same, the pawn is round (unevenness 0.003). Cost: `alt`. Low.
 
 ### 11. Books: closed carry and the scroll (low)
 
-The Guidebook's and the BookOfBones' grips are 0.51 m apart at the two lower corners, so the two-hand open-book hold is what the game authored. PeakXR presents both above the holding hand (`ui.passport`), and page turns use the free hand, so a joined second hand has to let go to turn a page. A closed carry by the spine would be a new hold with its own presentation rule; books go to a slot when they are not read. The scroll (0.48 m long, 0.13 wide, both grips at one end) could unroll between two hands. Both are `mode`. Low.
+The Guidebook's and the BookOfBones' grips are 0.51 m apart at the two lower corners, so the two-hand open-book hold is what the game authored. PeakXR presents both above the holding hand (`ui.passport`), and page turns use the free hand, so a joined second hand has to let go to turn a page. A closed carry by the spine would be a new hold with its own presentation rule; books go to a slot when they are not read. The scroll (0.48 m long, 0.13 wide, both grips at one end) could unroll between two hands. Both are `mode`. Both hands: the open hold mirrors (Guidebook unevenness 0.020, BookOfBones 0.038), and in the left hand the page swipe goes to the right hand. A spine is on one side of the book, so a spine grip cannot mirror: the other hand would need the book turned half round, which shows its back cover. Low.
 
 ### 12. Opposite-rim carry on the rope spools (low)
 
-`Hand_R` is on the rim and `Hand_L` on the other face, 0.34 m away, with the second fist 0.022 off. A point on the opposite rim would make a level two-hand carry. The free hand also pays out rope by pulling, so the two would compete. `hold-points.md` deferred it. Low.
+`Hand_R` is on the rim and `Hand_L` on the other face, 0.34 m away, with the second fist 0.022 off. A point on the opposite rim would make a level two-hand carry. The free hand also pays out rope by pulling, so the two would compete. `hold-points.md` deferred it. Both hands: the same; the spool has a 0.017 shift on its main grip. Low.
 
 ### 13. Packs by a strap (low)
 
-Backpack, Fannypack, Jetpack and Rocketpack have grips on their sides (0.50 to 0.56 m apart). A pack is worn when picked up (Player.cs:118-124), and vr.504 could not put one in the hand. Where a strap or top handle is was not measured: the prefab carries the worn mesh as well. Low until a pack is seen carried in the hand in VR.
+Backpack, Fannypack, Jetpack and Rocketpack have grips on their sides (0.50 to 0.56 m apart). A pack is worn when picked up (Player.cs:118-124), and vr.504 could not put one in the hand. Where a strap or top handle is was not measured: the prefab carries the worn mesh as well. Both hands: the packs are even across x = 0 (0 to 0.027). Low until a pack is seen carried in the hand in VR.
 
 ### 14. Cursed Skull under the jaw (low)
 
-Its grips are on the two cheeks, 0.66 m apart, which suits the eye-to-eye use with both hands. A one-hand palm under the jaw is the pose people know. The front turn already swings the skull into the forearm (`hold-points.md`), and a grip under it would clear that. Cost: `alt`. Low.
+Its grips are on the two cheeks, 0.66 m apart, which suits the eye-to-eye use with both hands. A one-hand palm under the jaw is the pose people know. The front turn already swings the skull into the forearm (`hold-points.md`), and a grip under it would clear that. Both hands: the same, a point under the jaw is on the mirror plane (unevenness 0.018). Cost: `alt`. Low.
+
+## Left hand
+
+Item use has to be the same in either hand: every grip, authored or proposed, works mirrored in the left hand. That includes the RitualDagger, whose `rightHandOnly` flag the mod will override with a mirrored left hold.
+
+A left hold is a true mirror when it is the right hold reflected across the item's own x = 0 plane, with no shift, on an item that is even across that plane. The left hand then meets the same shape the right one does. `LeftHold` leaves the plain mirror on purpose where it would put the hand in the air or inside the item.
+
+The classes below come from `item-left-holds.csv` (193 items). That file was fitted with the old `Palm` rule, and the runtime now fits to the fist, so it is the offline picture. A vr.504 run prints each item's real `plane` and `shift R/L`.
+
+| Left hold | Items | What the left hand gets |
+| --- | --- | --- |
+| True mirror | 109: every item not named in the rows below | The same hold |
+| Mirror, no shift, item uneven across x = 0 by more than 0.03 m | 29: EarlyWorm 0.69, RescueHook 0.11, Napberry 0.10, RescueHook_Infinite 0.10, Mandrake 0.09, Glider 0.09, MedicinalRoot 0.09, Mandrake_Hidden 0.09, MagicBean 0.07, Prickleberry_Red 0.07, Prickleberry_Gold 0.07, Frog 0.07, Egg 0.06, Mushroom Lace 0.06, Mushroom Lace Poison 0.05, C_Queen W 0.05, C_Queen Variant 0.05, C_Queen B 0.05, Dynamite 0.05, Amulet_SuperJump 0.04, EggTurkey 0.04, RopeSpool 0.04, Anti-Rope Spool 0.04, BookOfBones 0.04, Lollipop 0.04, Cure-All 0.03, Granola Bar 0.03, Clusterberry_UNUSED 0.03, Airplane Food 0.03 | The mirrored hand pose on a slightly different part of the item, at the same distance |
+| Mirror plus a main-grip shift of 0.02 m or more | 17: Amulet_Clone 0.048, EggRaven 0.048, Bugle_Scoutmaster Variant 0.046, Bugle_Magic 0.045, Stone 0.043, CloudFungus 0.041, C_Bishop_m 0.041, C_Bishop_m Variant 0.041, Bugle 0.037, Bugle_Prop Variant 0.037, Amulet_Healing 0.036, C_Pawn_f 0.033, C_Pawn_f Variant 0.033, Item_Coconut 0.025, RitualDagger 0.025, C_Queen 0.020, Pepper Berry 0.020 | The grip moved back onto the item, so the item sits that much differently in the left hand |
+| Mirror, main grip unshifted, second grip shifted 0.02 m or more | 18: CactusBall 0.187, Mushroom Glow 0.095, AncientIdol 0.051, Mushroom Cluster 0.050, Mushroom Cluster Poison 0.050, AntiZooka 0.041, Torch 0.036, Parasol 0.033, Parasol_Roots Variant 0.033, AloeVera 0.030, BingBong 0.028, BingBong_Prop Variant 0.028, C_Bishop_f 0.028, C_Knight B 0.026, C_Knight Variant 0.026, C_Knight W 0.026, WarpFungus 0.026, Item_Coconut_half 0.022 | The one-hand hold is a mirror. The two-hand hold differs |
+| Mirror across the drawn centre (`CentreX`) | 7: Shell Big (shift 0.076), ShelfShroom (0.032), Amulet_InfiniteStamina, C_Knight, Clusterberry Black, Clusterberry Red, Clusterberry Yellow | A mirror image about the item's drawn middle, for items drawn off their pivot sideways |
+| Half turn about the up axis (`CentreZ`) | 13: Flag_Plantable_Checkpoint (shift 0.142), Glizzy_CattailVariant (0.051), Glizzy, Marshmallow, FireWood, Berrynana Blue, Berrynana Brown, Berrynana Pink, Berrynana Yellow, and the four Berrynana peels (0.036) | Not a mirror: the item is turned half round, so its far end still points past the fist |
+
+What the runtime changed since, from the sweeps on #221:
+
+- The four Berrynanas moved to the plain mirror (`Origin`).
+- Mushroom Glow, both Mushroom Clusters and C_Knight B, W and Variant moved to the half turn. A knight's head then points the other way in the left hand than in the right.
+- No allowed plane keeps the left forearm within the limit on Amulet_InfiniteStamina, the four Berrynanas, BingBong, the three knights, HealingPuffShroom, both Mushroom Clusters and Mushroom Glow (`planes out True`). The least deep plane is kept.
+- The last full sweep failed two left holds: ClimbingChalk (forearm 0.064 against the game's 0.030) and Mushroom Cluster (on the margin). The four peels were not held.
+
+Other left-hand cases:
+
+- RitualDagger: see candidate 3. The game welds no left hand to it, its grip is animated, and the fit is cached.
+- Glider: the left hold was lost in 5 of 6 sweep runs, with the body thrown (#230).
+- Hand changes onto a half-turned hold have left the hand 0.8 m off its controller (#230).
+- Working parts off the mirror plane: the Bugle's and Bugle_Prop Variant's bell particles (0.10 m), the Pepper Berry's particles (0.08), the AntiZooka's (0.06) and the Rocketpack's worn exhausts (0.42). Each shows twice that distance from where a mirror image would put it. No launcher's muzzle is off the plane.
+- Second-grip lines are measured for the right-primary hold and carried into the left one through the plane and a single shift (AvatarPoseDriver.Held.cs:1312-1315). Where the stick leaves the mirror plane, as the parasol's shaft does (x from -0.14 at the handle to 0.10 at the tip), a mirrored line cannot lie on the stick along its whole length. This is a deduction: check the parasol, the torch and the flag with the left hand as the main one.
+- Passport: it shrinks about whichever hand holds it, fixed on #221.
+- A rigid item cannot be mirrored, so labels and faces read the same in both hands. The front turn shows the front to the eyes for each hand, and an item with a front never takes the half turn.
+- Skull has no hold in either hand.
 
 ## The ten examples from the request
 
@@ -314,3 +357,4 @@ None of this is posted yet. The findings that belong there:
 - The dagger's `Hand_R` is animated. `hold-points.md` measured the pose stored in the prefab, which the Animator's default state replaces with the idle clip's hilt grip. Its "needs a hilt grip" finding is probably an artefact; one vr.504 run on the dagger settles it.
 - The AntiZooka's `Hand_L` may be about 1 m from the main fist after the barrel slide. Check it in the game.
 - The fourteen candidates above, numbered as in the summary table.
+- For the hand-agnostic work: 84 of 193 left holds are not a true mirror offline (29 on an uneven item, 17 with a main-grip shift, 18 with a second-grip shift, 7 about the drawn centre, 13 half turns), the dagger's fit is cached while its grip is animated, and second-grip lines on sticks that leave the mirror plane are probably off in a left-primary hold.
