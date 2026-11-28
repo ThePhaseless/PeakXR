@@ -337,14 +337,105 @@ public class HoldSweepMirrorTests
 
 public class HoldSweepKnownLeftTests
 {
+    static HoldReading Hold(float depth, float gap = 0.03f) =>
+        new()
+        {
+            Gap = gap,
+            GameGap = 0.03f,
+            HandOff = 0f,
+            ForearmDepth = depth,
+            GameForearmDepth = 0.02f,
+            Axis = float.NaN,
+            GameAxis = float.NaN,
+            PoseError = 0.01f,
+            SecondGap = float.NaN,
+            GameSecondGap = float.NaN,
+            HandLag = float.NaN,
+            Wrist = 0.05f,
+            Facing = float.NaN,
+        };
+
     [Theory]
     [InlineData("C_Knight B")]
     [InlineData("C_Knight W")]
     [InlineData("C_Knight Variant")]
-    [InlineData("Amulet_Clone")]
-    public void TheMeasuredExceptions_SayWhy(string item) =>
-        Assert.False(string.IsNullOrEmpty(HoldSweep.KnownLeft(item)));
+    public void TheKnights_AreBoundedOnTheForearmOnly(string item)
+    {
+        var known = HoldSweep.KnownLeft(item);
+        Assert.NotNull(known);
+        Assert.False(string.IsNullOrEmpty(known.Value.Reason));
+        Assert.InRange(known.Value.MaxDepth, 0.06f, 0.08f);
+    }
 
     [Fact]
-    public void AnyOtherItem_IsJudged() => Assert.Null(HoldSweep.KnownLeft("RitualDagger"));
+    public void AnyOtherItem_IsJudged()
+    {
+        Assert.Null(HoldSweep.KnownLeft("RitualDagger"));
+        Assert.Null(HoldSweep.KnownLeft("Amulet_Clone"));
+    }
+
+    [Fact]
+    public void Exempt_ForgivesTheForearmUpToItsBound()
+    {
+        var right = Hold(0.019f);
+        var left = HoldSweep.Exempt(right, Hold(0.061f), 0.07f);
+        Assert.NotEqual(HoldClass.Fail, HoldSweep.Judge(left).Class);
+        Assert.Null(HoldSweep.Unlike(right, left));
+    }
+
+    [Fact]
+    public void Exempt_PastItsBound_StillFails()
+    {
+        var right = Hold(0.019f);
+        var left = HoldSweep.Exempt(right, Hold(0.09f), 0.07f);
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(left).Class);
+    }
+
+    [Fact]
+    public void Exempt_KeepsEveryOtherClause()
+    {
+        var right = Hold(0.019f);
+        var left = HoldSweep.Exempt(right, Hold(0.061f, gap: 0.2f), 0.07f);
+        Assert.Equal(HoldClass.Fail, HoldSweep.Judge(left).Class);
+    }
+
+    [Fact]
+    public void Stale_WhenTheListedItemNoLongerDiffers()
+    {
+        Assert.True(HoldSweep.Stale(Hold(0.019f), Hold(0.03f)));
+        Assert.False(HoldSweep.Stale(Hold(0.019f), Hold(0.061f)));
+    }
+}
+
+public class HoldSweepFacingTests
+{
+    [Fact]
+    public void Unlike_AFrontShownInTheRightHand_AndItsProfileInTheLeft()
+    {
+        // Amulet_Clone on a leaning plane (review sheets, #254): the round face to the eyes in the right hand, its
+        // profile in the left.
+        var right = new HoldReading
+        {
+            Gap = 0.006f,
+            ForearmDepth = 0.046f,
+            Wrist = 0.009f,
+            Facing = 0.9f,
+        };
+        var left = new HoldReading
+        {
+            Gap = 0.006f,
+            ForearmDepth = 0.046f,
+            Wrist = 0.009f,
+            Facing = 0.1f,
+        };
+        Assert.Contains("side", HoldSweep.Unlike(right, left), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unlike_NoFront_ComparesNoFacing()
+    {
+        var right = new HoldReading { Facing = float.NaN };
+        var left = new HoldReading { Facing = float.NaN };
+        Assert.Null(HoldSweep.Unlike(right, left));
+    }
 }

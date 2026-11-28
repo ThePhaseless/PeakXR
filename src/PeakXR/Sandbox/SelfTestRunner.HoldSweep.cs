@@ -289,6 +289,11 @@ internal sealed partial class SelfTestRunner
         // Nothing the resting hold asks for reaches the game; what asked is read and listed (atRest).
         SelfTestInputPatch.BlockUse = true;
         sweepSampling = true;
+        (ItemHoldInfo.FitCount, ItemHoldInfo.FitMilliseconds, ItemHoldInfo.FitMillisecondsMax) = (
+            0,
+            0f,
+            0f
+        );
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
@@ -367,17 +372,33 @@ internal sealed partial class SelfTestRunner
         // The player's handedness must not change how an item sits: the left hold mirrors the right.
         var unlike = new List<string>();
         var knownLeft = new List<string>();
+        var staleKnown = new List<string>();
         for (int i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
-            // A left hold known to differ (Core HoldSweep.KnownLeft, with its measured reason) is listed, and its right
-            // hold alone sets the class: a full run fails only on something new.
-            string known = row.HasLeft ? HoldSweep.KnownLeft(row.Item) : null;
-            var cls = known != null ? row.Right.V.Class : row.Class;
+            // A left hold known to differ on the forearm (Core HoldSweep.KnownLeft) is forgiven that clause up to its
+            // bound and judged on every other; one that no longer differs fails as a stale entry.
+            var known = row.HasLeft ? HoldSweep.KnownLeft(row.Item) : null;
+            var leftR = row.HasLeft ? row.Left.R : default;
+            var cls = row.Class;
             if (known != null)
-                knownLeft.Add($"{row.Item} (left {row.Left.V.Class}): {known}");
-            string differs =
-                row.HasLeft && known == null ? HoldSweep.Unlike(row.Right.R, row.Left.R) : null;
+            {
+                if (HoldSweep.Stale(row.Right.R, row.Left.R))
+                    staleKnown.Add(
+                        F(
+                            $"{row.Item}: left forearm {row.Left.R.ForearmDepth:0.000} m, right {row.Right.R.ForearmDepth:0.000}"
+                        )
+                    );
+                leftR = HoldSweep.Exempt(row.Right.R, row.Left.R, known.Value.MaxDepth);
+                var leftClass = HoldSweep.Judge(leftR).Class;
+                cls = leftClass > row.Right.V.Class ? leftClass : row.Right.V.Class;
+                knownLeft.Add(
+                    F(
+                        $"{row.Item} (left forearm {row.Left.R.ForearmDepth:0.000} m of {known.Value.MaxDepth:0.000}): {known.Value.Reason}"
+                    )
+                );
+            }
+            string differs = row.HasLeft ? HoldSweep.Unlike(row.Right.R, leftR) : null;
             if (differs != null)
                 unlike.Add($"{row.Item}: {differs}");
             fail += cls == HoldClass.Fail ? 1 : 0;
@@ -412,8 +433,17 @@ internal sealed partial class SelfTestRunner
                 + (offGround.Count > 0 ? string.Join("; ", offGround) : "none")
         );
         Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.504 left-hold fits: {ItemHoldInfo.FitCount}, {ItemHoldInfo.FitMilliseconds:0.0} ms in all, longest {ItemHoldInfo.FitMillisecondsMax:0.00} ms"
+            )
+        );
+        Plugin.Log.LogInfo(
             F($"[selftest] vr.504 left hold known to differ ({knownLeft.Count}): ")
                 + (knownLeft.Count > 0 ? string.Join("; ", knownLeft) : "none")
+        );
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 known left hold no longer differs ({staleKnown.Count}): ")
+                + (staleKnown.Count > 0 ? string.Join("; ", staleKnown) : "none")
         );
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 left hold unlike the right ({unlike.Count}): ")
@@ -428,6 +458,7 @@ internal sealed partial class SelfTestRunner
             || atRest.Count > 0
             || offGround.Count > 0
             || unlike.Count > 0
+            || staleKnown.Count > 0
             || died != null
         )
             Fail(
@@ -448,6 +479,12 @@ internal sealed partial class SelfTestRunner
                     + (
                         unlike.Count > 0
                             ? "; left unlike the right: " + string.Join("; ", unlike)
+                            : ""
+                    )
+                    + (
+                        staleKnown.Count > 0
+                            ? "; a known left hold no longer differs (drop its HoldSweep.KnownLeft entry): "
+                                + string.Join("; ", staleKnown)
                             : ""
                     )
             );
@@ -740,11 +777,19 @@ internal sealed partial class SelfTestRunner
             SecondGap = float.NaN,
             GameSecondGap = float.NaN,
             Wrist = float.NaN,
+            Facing = float.NaN,
         };
         var mid = (info.BoundsMin + info.BoundsMax) * 0.5f;
         middle = t.TransformPoint(mid);
         if (vr != null)
             HeldItemPoints.World(item, vr.Hand(left), left, mid, out middle);
+        // The item's front (ItemFront) against the way to the eyes: the side the player sees, compared across the hands
+        // (HoldSweep.Unlike, #254: Amulet_Clone's face in the right hand, its profile in the left).
+        if (info.HasFront && vr != null && vr.Head != null)
+            r.Facing = Vector3.Dot(
+                t.TransformDirection(info.Front).normalized,
+                (vr.Head.position - middle).normalized
+            );
         fist = middle;
         if (
             rig == null
