@@ -45,7 +45,6 @@ internal sealed class HeldGauges
     private RectTransform shownFrame;
     private CanvasGroup staminaGroup;
     private CanvasRenderer frameRenderer;
-    private Canvas frameCanvas;
     private readonly Vector3[] frameCorners = new Vector3[4];
     private bool fuelVisible,
         ropeShown;
@@ -317,8 +316,10 @@ internal sealed class HeldGauges
             shownFrame = frame;
             // The frame itself or its first drawn part: CanvasGroup alpha reaches either.
             frameRenderer = frame.GetComponentInChildren<CanvasRenderer>(true);
-            frameCanvas = frame.GetComponentInParent<Canvas>();
         }
+        // Looked up each frame: ui.world re-parents the bar into a box with its own canvas when StaminaView changes
+        // (HudBox), so a cached canvas goes stale. The walk up allocates nothing.
+        var frameCanvas = frame.GetComponentInParent<Canvas>();
         return (
                 frameCanvas == null
                 || (frameCanvas.isActiveAndEnabled && frameCanvas.rootCanvas.isActiveAndEnabled)
