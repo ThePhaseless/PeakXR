@@ -458,7 +458,10 @@ internal sealed class HudSplit
             OnTop.Set(box, true);
         }
         else
+        {
             wristPanel.Fit(box);
+            wristPanel.Layout(box, FrameRestWidth());
+        }
 
         // Like a watch face: on the back of the wrist, the side that faces the eye when the wrist is raised to read
         // it, the bar across the wrist and text up toward the fingers (WristHud.Rest, mirrored per hand). Raised off
@@ -515,7 +518,10 @@ internal sealed class HudSplit
                 OnTop.Set(box, true);
             }
             else
+            {
                 topPanel.Fit(box);
+                topPanel.Layout(box, FrameRestWidth());
+            }
         }
 
         var forward = head.forward;
