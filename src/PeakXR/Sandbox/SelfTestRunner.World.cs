@@ -2836,9 +2836,12 @@ internal sealed partial class SelfTestRunner
             if (!since.TryGetValue(id, out float first))
                 since[id] = Now;
             else if (Now - first > 1f)
+            {
+                var cam = canvas.worldCamera;
                 flatScreens.Add(
-                    $"'{canvas.name}' {canvas.renderMode} ({kind}, camera {(canvas.worldCamera != null ? canvas.worldCamera.name : "none")}) in {where}"
+                    $"'{ScenePath(canvas.transform)}' {canvas.renderMode} ({kind}, camera {(cam != null ? $"{ScenePath(cam.transform)} enabled {cam.enabled}, target {(cam.targetTexture != null ? cam.targetTexture.name : "none")}" : "none")}) in {where}"
                 );
+            }
             foreach (var raw in canvas.GetComponentsInChildren<RawImage>())
             {
                 if (!raw.isActiveAndEnabled || raw.texture is not RenderTexture)
@@ -2849,6 +2852,15 @@ internal sealed partial class SelfTestRunner
                     flatScreens.Add($"camera feed '{raw.name}' on '{canvas.name}' in {where}");
             }
         }
+    }
+
+    /// <summary><paramref name="t"/>'s path from its scene root, so a fail line names whose canvas it is.</summary>
+    static string ScenePath(Transform t)
+    {
+        var path = t.name;
+        for (var p = t.parent; p != null; p = p.parent)
+            path = p.name + "/" + path;
+        return path;
     }
 
     /// <summary>Some graphic of <paramref name="canvas"/> actually draws (enabled, not faded out).</summary>
