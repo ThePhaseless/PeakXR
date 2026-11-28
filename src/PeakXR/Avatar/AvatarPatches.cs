@@ -615,7 +615,7 @@ internal static class AvatarPatches
                 if (Mathf.Abs(degrees) < 0.01f)
                     degrees = 0f;
                 // The body's own free turn under a still rig, nothing queued before or after the step: the controllers
-                // stand still in the world. Free caps the turn at Rate (2.4 degrees a step); a catch-up under move
+                // stand still in the world. Free caps the turn at Rate (2 degrees a step at 60 Hz); a catch-up under move
                 // input runs at CatchUpRate, where the shift nears MaxPiece and the queue flips step to step, so the
                 // path would alternate and jolt the item (#169).
                 bool handsStill =
@@ -1110,7 +1110,7 @@ internal static class AvatarPatches
         /// a one- or two-hand VR hold), so it and the hands belong to still controllers while the body alone turns. The
         /// flag is the last tick's (<c>OnSaveAdditional</c> runs after <c>RotateCharacter</c>,
         /// CharacterRagdoll.cs:165-176): a drop reads no item at once, and a swap or a ragdolled arm keeps the path for
-        /// one step at most, a free turn's <c>BodyTurn.Rate</c> x dt (2.4 degrees) that the next step's follow takes up.</summary>
+        /// one step at most, a free turn's <c>BodyTurn.Rate</c> x dt (2 degrees at 60 Hz) that the next step's follow takes up.</summary>
         private static bool ItemOnController(Character c, Rigidbody item) =>
             item != null && Driver(c) is { ItemFrameOverridden: true };
 
@@ -1349,8 +1349,8 @@ internal static class AvatarPatches
         /// move by what the new facing's pose moved them against the hip, the knee also by its share of what is left
         /// between the foot's height on the ground and the pose's (<see cref="BodyPivot.LegJoint"/>), and all three
         /// parts turn by the pose's change of their rotation. The parts' positions are the leg's joints, so the leg
-        /// stands in the new facing's shape where the foot was written, within that leftover. The moved parts' level
-        /// mass moment is then taken back from every part and the held item, along the ground
+        /// stands in the new facing's shape where the foot was written, within that leftover. The level mass moment
+        /// of the six parts' mass centres (the foot's turns with it, though its joint stays) is then taken back from every part and the held item, along the ground
         /// (<see cref="BodyPivot.Recentre"/>; the parts' own centre, as the hold sums it, so a welded item rides
         /// along uncounted): the hold summed the mass centre before this
         /// (<c>AvatarPoseDriver.HoldBody</c>, in the <c>ConfigureIK</c> postfix) and would pull the body back by the
@@ -1363,7 +1363,12 @@ internal static class AvatarPatches
             if (legsTurnedAt != Time.fixedTime || legsOf != c)
                 return;
             legsTurnedAt = float.NaN;
-            var moment = PoseLeg(legL) + PoseLeg(legR);
+            // The parts' mass centres, as the hold and the ledger sum them: a part that only turns (the foot) moves
+            // its centre too, which its joint's move does not show.
+            var before = LegMoment();
+            PoseLeg(legL);
+            PoseLeg(legR);
+            var moment = LegMoment() - before;
             var parts = c.refs.ragdoll.partList;
             float mass = 0f;
             for (int i = 0; i < parts.Count; i++)
@@ -1392,8 +1397,26 @@ internal static class AvatarPatches
             item.position += offset;
         }
 
-        /// <returns>The level mass moment of the leg's moved parts (kg m).</returns>
-        private static System.Numerics.Vector2 PoseLeg(in LegTurn leg)
+        /// <summary>Both legs' level mass moment (kg m): each part's <c>worldCenterOfMass</c> times its mass, the
+        /// parts <see cref="PoseJoint"/> writes.</summary>
+        private static System.Numerics.Vector2 LegMoment() =>
+            PartMoment(legL.Thigh)
+            + PartMoment(legL.Knee)
+            + PartMoment(legL.Foot)
+            + PartMoment(legR.Thigh)
+            + PartMoment(legR.Knee)
+            + PartMoment(legR.Foot);
+
+        private static System.Numerics.Vector2 PartMoment(Bodypart part)
+        {
+            var body = part != null ? part.Rig : null;
+            if (body == null || body.isKinematic)
+                return System.Numerics.Vector2.Zero;
+            var at = body.worldCenterOfMass;
+            return new System.Numerics.Vector2(at.x, at.z) * body.mass;
+        }
+
+        private static void PoseLeg(in LegTurn leg)
         {
             var thighNow = partOffset(leg.Thigh).N();
             var kneeNow = partOffset(leg.Knee).N();
@@ -1403,7 +1426,7 @@ internal static class AvatarPatches
                 turnHipHeight,
                 BodyPivot.PoseChange(leg.FootOffset.N(), footNow, legsDegrees)
             );
-            var moment = PoseJoint(
+            PoseJoint(
                 leg.Thigh,
                 BodyPivot.LegJoint(
                     BodyPivot.PoseChange(leg.ThighOffset.N(), thighNow, legsDegrees),
@@ -1412,7 +1435,7 @@ internal static class AvatarPatches
                 ),
                 leg.ThighRot
             );
-            moment += PoseJoint(
+            PoseJoint(
                 leg.Knee,
                 BodyPivot.LegJoint(
                     BodyPivot.PoseChange(leg.KneeOffset.N(), kneeNow, legsDegrees),
@@ -1422,11 +1445,9 @@ internal static class AvatarPatches
                 leg.KneeRot
             );
             PoseJoint(leg.Foot, System.Numerics.Vector3.Zero, leg.FootRot);
-            return moment;
         }
 
-        /// <returns>The part's level mass moment for <paramref name="move"/>, zero when it did not move.</returns>
-        private static System.Numerics.Vector2 PoseJoint(
+        private static void PoseJoint(
             Bodypart part,
             System.Numerics.Vector3 move,
             Quaternion turnedBefore
@@ -1434,10 +1455,9 @@ internal static class AvatarPatches
         {
             var body = part != null ? part.Rig : null;
             if (body == null || body.isKinematic)
-                return System.Numerics.Vector2.Zero;
+                return;
             body.position += move.U();
             body.rotation = PoseRotation(part) * Quaternion.Inverse(turnedBefore) * body.rotation;
-            return new System.Numerics.Vector2(move.X, move.Z) * body.mass;
         }
 
         /// <summary>A body's move for this step's turn: level about <paramref name="centre"/>, at the height
@@ -1522,7 +1542,7 @@ internal static class AvatarPatches
             }
             // shortcut: a direct write skips the part's Interpolate (RigCreator.cs:100), so a smooth turn may render in
             // physics-step jumps; the judder check is on the headset list. Kept for every turn step, not only a snap's:
-            // MovePosition on head and smooth turns (2.4 degrees a step) lifted the feet 0.049-0.089 m (I5, vr.45b and
+            // MovePosition on head and smooth turns (2 degrees a step at 60 Hz) lifted the feet 0.049-0.089 m (I5, vr.45b and
             // vr.300), against 0.033 m with the direct write.
             var at = body.position;
             body.position = at + Turned(body, at, centre, degrees) + move;

@@ -166,13 +166,15 @@ public static class BodyPivot
     /// (<see cref="LegJoint"/>): a snap, from the smallest setting up (<see cref="BodyLean.SwingTrail"/>, 15 degrees).
     /// The pose's change between two steps also holds the walk cycle's and the lean's leg motion, which is written
     /// with it, so only a snap takes it. The body's own turn is no rig turn: 2 degrees a step standing and 12 catching
-    /// up under the stick, at the 60 Hz physics step. A smooth rig turn steps 6 degrees at the fastest setting (360
-    /// deg/s) and reaches 15 only when a frame longer than 0.04 s lands on one step. Half a degree under the
+    /// up under the stick, at the 60 Hz physics step. A smooth rig turn steps under 3 degrees at the presets' speeds (45 to 150 deg/s) and 6 at the
+    /// setting's limit (360 deg/s); it reaches 15 only when a whole frame of 0.1 s or longer at 150 deg/s (0.04 s at
+    /// 360) lands on one step. Half a degree under the
     /// setting: a 15 degree snap reads 14.9999 back from the rig's rotation.</summary>
     public static bool PosesLegs(float rigTurn) => MathF.Abs(rigTurn) >= BodyLean.SwingTrail - 0.5f;
 
     /// <summary>The level offset every part takes after the legs' pose, so the parts' mass centre stays where the
-    /// turn left it: minus the moved parts' level <paramref name="moment"/> (mass times move, summed) over the
+    /// turn left it: minus the level <paramref name="moment"/> the pose gave the legs (each part's mass times its
+    /// mass centre's move, summed) over the
     /// parts' <paramref name="mass"/>. The hold reads that centre before the pose (#205's creep), and the drawn
     /// root is it but for a welded item's share. Zero without mass.</summary>
     public static Vector2 Recentre(Vector2 moment, float mass) =>
