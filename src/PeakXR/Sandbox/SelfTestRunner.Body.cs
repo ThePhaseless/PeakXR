@@ -1337,6 +1337,12 @@ internal sealed partial class SelfTestRunner
             Fail(note);
         else
             stepNote = note;
+        // The word types in a letter at a time (StaminaBar.cs:237-245); whole by about 0.6 s, gone at 2.5 s.
+        yield return Wait(0.6f);
+        yield return ShotAt(
+            "vr-147-morale-full",
+            (bar.moraleBoostText != null ? bar.moraleBoostText.transform : bar.transform).position
+        );
     }
 
     /// <summary>vr.153: passed out solo, the only body to watch is your own: a spectate flick refuses with
