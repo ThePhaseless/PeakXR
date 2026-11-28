@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace PeakXR.Core.Tests;
 
 public class LoadingLooksTests
@@ -202,4 +204,132 @@ public class LoadingLooksTests
             Assert.InRange(p.Y, 0.4f - Eps, 2.6f + Eps);
         }
     }
+
+    [Fact]
+    public void StarPoint_FillsTheWholeSphere()
+    {
+        const int count = 160;
+        int below = 0,
+            behind = 0,
+            left = 0,
+            right = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var p = LoadingLooks.StarPoint(i, count);
+            Assert.InRange(p.Length(), 1f - Eps, 1f + Eps);
+            if (p.Y < -0.5f)
+                below++;
+            if (p.Z < -0.5f)
+                behind++;
+            if (p.X < -0.5f)
+                left++;
+            if (p.X > 0.5f)
+                right++;
+        }
+        // A cap past 60 degrees off an axis holds a quarter of the sphere: each must hold about that share.
+        foreach (var n in new[] { below, behind, left, right })
+            Assert.InRange(n, count / 5, count / 3);
+    }
+
+    [Fact]
+    public void StarPoint_NoTwoStarsClump()
+    {
+        const int count = 160;
+        var points = new System.Numerics.Vector3[count];
+        for (int i = 0; i < count; i++)
+            points[i] = LoadingLooks.StarPoint(i, count);
+        // An even spread of 160 points is about 16 degrees apart; jitter may halve that, never collapse it.
+        var minCos = MathF.Cos(6f * MathF.PI / 180f);
+        for (int i = 0; i < count; i++)
+        for (int j = i + 1; j < count; j++)
+            Assert.True(
+                System.Numerics.Vector3.Dot(points[i], points[j]) < minCos,
+                $"stars {i} and {j} clump"
+            );
+    }
+
+    [Fact]
+    public void StarPoint_IsStable() =>
+        Assert.Equal(LoadingLooks.StarPoint(7, 160), LoadingLooks.StarPoint(7, 160));
+
+    [Fact]
+    public void StarSize_StaysInItsRange()
+    {
+        for (int i = 0; i < 160; i++)
+            Assert.InRange(LoadingLooks.StarSize(i), 0.5f - Eps, 1.2f + Eps);
+    }
+
+    [Theory]
+    [InlineData(4f, -4f, 200f, -0.85f, 0.85f)]
+    [InlineData(-3f, -5f, 90f, 1f, 1f)]
+    [InlineData(2f, -6f, 0f, -1f, 1f)]
+    public void LocalOffset_LandsOnTheSameParentOffset(
+        float px,
+        float py,
+        float turn,
+        float sx,
+        float sy
+    )
+    {
+        // The south land is a turned, mirrored copy: its shadow must still fall the way the original's does.
+        var local = LoadingLooks.LocalOffset(new System.Numerics.Vector2(px, py), turn, sx, sy);
+        var a = turn * MathF.PI / 180f;
+        float x = local.X * sx,
+            y = local.Y * sy;
+        TestUtil.Near(px, x * MathF.Cos(a) - y * MathF.Sin(a));
+        TestUtil.Near(py, x * MathF.Sin(a) + y * MathF.Cos(a));
+    }
+
+    [Fact]
+    public void LocalOffset_IsZeroForAZeroScale() =>
+        Assert.Equal(
+            System.Numerics.Vector2.Zero,
+            LoadingLooks.LocalOffset(new System.Numerics.Vector2(1f, 1f), 30f, 0f, 1f)
+        );
+
+    [Fact]
+    public void ExtraLand_EveryPatchLandsOnTheGlobe()
+    {
+        foreach (var p in LoadingLooks.ExtraLand)
+        {
+            var land = LoadingLooks.LandPoint(p.X, p.Y, p.TurnDeg, p.Scale);
+            Assert.True(land.Length() < 0.95f, $"patch {p} lands at {land}");
+            Assert.True(land.Y < 1f / 3f, $"patch {p} lands on the top the game already covers");
+        }
+    }
+
+    [Fact]
+    public void ExtraLand_WithTheGamesOwnLandCoversEveryThird()
+    {
+        // The game's land: 252 of 1000 units up, unturned, full size.
+        var thirds = new HashSet<int>
+        {
+            LoadingLooks.LandThird(LoadingLooks.LandPoint(0f, 0.252f, 0f, 1f).Y),
+        };
+        foreach (var p in LoadingLooks.ExtraLand)
+            thirds.Add(
+                LoadingLooks.LandThird(LoadingLooks.LandPoint(p.X, p.Y, p.TurnDeg, p.Scale).Y)
+            );
+        Assert.Equal(new HashSet<int> { -1, 0, 1 }, thirds);
+    }
+
+    [Fact]
+    public void ExtraLand_PatchesDiffer()
+    {
+        // No two patches share a turn, and both mirror ways and both sides are used: none reads as a copy.
+        var turns = new HashSet<float>();
+        foreach (var p in LoadingLooks.ExtraLand)
+            Assert.True(turns.Add(p.TurnDeg));
+        Assert.Contains(LoadingLooks.ExtraLand, p => p.FlipMirror);
+        Assert.Contains(LoadingLooks.ExtraLand, p => !p.FlipMirror);
+        Assert.Contains(LoadingLooks.ExtraLand, p => p.X < 0f);
+        Assert.Contains(LoadingLooks.ExtraLand, p => p.X > 0f);
+    }
+
+    [Theory]
+    [InlineData(0.5f, 1)]
+    [InlineData(0f, 0)]
+    [InlineData(-0.5f, -1)]
+    public void LandThird_SplitsTheGlobeInThree(float y, int third) =>
+        Assert.Equal(third, LoadingLooks.LandThird(y));
 }

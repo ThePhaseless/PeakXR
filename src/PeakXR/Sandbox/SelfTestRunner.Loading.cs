@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
@@ -25,6 +26,10 @@ internal sealed partial class SelfTestRunner
     // Clip times of the splash shots: before, during and after Logo Combine's burst.
     static readonly float[] SplashShotTimes = { 3f, 4f, 6f };
     static readonly float[] ShortHoldShots = { 2.5f };
+
+    // The flight globe's width from the eye on master a6181135: 2000 units at 0.000906 m per unit, 3.40 m away
+    // (the Earth's layer pushed 0.36 m back, risen 0.54 m above the eye), about 29.8 degrees.
+    const float MasterGlobeDegrees = 29.8f;
     static readonly float[] PlaneHoldShots = { 2f, 5f, 6.5f };
     static readonly string[] SplashShotTags =
     {
@@ -386,6 +391,73 @@ internal sealed partial class SelfTestRunner
                 fails.Add($"{type}: no plane pivot");
             else if (Mathf.Abs(tilt - LoadingPlanetarium.OrbitTilt) > 3f)
                 fails.Add(F($"{type}: orbit tilt {tilt:0.0}"));
+            if (pivot != null && sky.SkyDistance > 0f)
+            {
+                // One centre: from the eye the globe as drawn (the Earth, risen to the orbit pivot within the first
+                // second) and the sky disc's centre lie on one line.
+                var eye = space.EyePoint;
+                var globe = sky.Earth != null ? sky.Earth.position : pivot.position;
+                float apart = Vector3.Angle(globe - eye, sky.SkyCentre - eye);
+                float headOff = Vector3.Distance(eye, space.Camera.transform.position);
+                line.Append(
+                    F(
+                        $", globe {apart:0.0} deg off the sky centre (eye {headOff:0.00} m from the head)"
+                    )
+                );
+                if (at >= 2f && apart > 1f)
+                    fails.Add(F($"{type}: globe {apart:0.0} deg off the sky centre"));
+            }
+            int thirds = sky != null ? sky.LandThirds() : 0;
+            float globeDeg = sky != null ? sky.GlobeDegrees(space.EyePoint) : 0f;
+            line.Append(
+                F(
+                    $", added land {sky?.HasExtraLand ?? false}, land thirds {Convert.ToString(thirds, 2)}, globe {globeDeg:0.0} deg wide"
+                )
+            );
+            if (sky != null && !sky.HasExtraLand)
+                fails.Add($"{type}: the globe's added land is missing");
+            if (thirds != 0b111)
+                fails.Add(
+                    F($"{type}: land only in thirds {Convert.ToString(thirds, 2)} of the globe")
+                );
+            // Never smaller than master's planetarium showed it (a6181135, before the globe was centred).
+            if (at >= 2f && globeDeg < MasterGlobeDegrees)
+                fails.Add(
+                    F(
+                        $"{type}: globe {globeDeg:0.0} deg wide, under master's {MasterGlobeDegrees:0.0}"
+                    )
+                );
+            var (below, behind, starWidth, starAlpha) = space.StarSpread();
+            line.Append(
+                F(
+                    $", stars {below} below and {behind} behind, least {starWidth:0.0} cm wide at alpha {starAlpha:0.00}"
+                )
+            );
+            if (below < 10 || behind < 10)
+                fails.Add(F($"{type}: stars {below} below and {behind} behind the eye"));
+            if (starWidth <= 0f || starAlpha < 0.2f)
+                fails.Add(F($"{type}: a star {starWidth:0.0} cm wide at alpha {starAlpha:0.00}"));
+            // Measured live on the drawn art, after the Earth and the ring have risen.
+            var (artUp, artDown, artSide, textDeg) = space.ArtAngles();
+            line.Append(
+                F(
+                    $", art {artUp:0.0} deg up, {artDown:0.0} down, {artSide:0.0} aside, text {textDeg:0.00} deg"
+                )
+            );
+            if (
+                at >= 2f
+                && (
+                    artUp > LoadingLayout.MaxHalfAngleV + 0.5f
+                    || artDown > LoadingLayout.MaxHalfAngleV + 0.5f
+                    || artSide > LoadingLayout.MaxHalfAngleH + 0.5f
+                )
+            )
+                fails.Add(
+                    F($"{type}: art {artUp:0.0} deg up, {artDown:0.0} down, {artSide:0.0} aside")
+                );
+            // The second fit may leave the grown text a hair under the minimum, never more.
+            if (textDeg < ReadableText.MinDegrees * 0.95f)
+                fails.Add(F($"{type}: text {textDeg:0.00} deg high"));
             // The plane must show on its arc: the old tilt faded it out over the whole flight.
             var plane = sky != null ? sky.PlaneGraphic : null;
             if (plane == null)

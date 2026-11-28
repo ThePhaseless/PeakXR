@@ -3,6 +3,15 @@ using System.Numerics;
 
 namespace PeakXR.Core;
 
+/// <summary>One patch of land added to the flight globe (<see cref="LoadingLooks.ExtraLand"/>).</summary>
+public readonly record struct LandPatch(
+    float TurnDeg,
+    float Scale,
+    float X,
+    float Y,
+    bool FlipMirror
+);
+
 /// <summary>How the VR loading space presents one loading screen, so each kind keeps its own look.</summary>
 public enum LoadingLook
 {
@@ -168,6 +177,93 @@ public static class LoadingLooks
         var t = Math.Clamp(depthOverRadius / OrbitFadeDepth, 0f, 1f);
         return 1f - t * t * (3f - 2f * t);
     }
+
+    /// <summary>Direction of star <paramref name="i"/> of <paramref name="count"/> on the flight screen's star sphere
+    /// round the player (unit, y up): an even golden-angle spread over the whole sphere, nudged a little per star so
+    /// no rows show.</summary>
+    public static Vector3 StarPoint(int i, int count)
+    {
+        var n = Math.Max(count, 1);
+        var y = 1f - 2f * (i + 0.5f) / n;
+        var r = MathF.Sqrt(MathF.Max(0f, 1f - y * y));
+        var yaw = i * 137.508f * DegToRad;
+        var p = new Vector3(r * MathF.Sin(yaw), y, r * MathF.Cos(yaw));
+        // Tangent nudge of up to a third of the mean spacing, in a direction and length hashed per star: a golden
+        // spiral left even shows its spiral arms in the headset.
+        var spacing = MathF.Sqrt(4f * MathF.PI / n);
+        var east = r > 1e-4f ? new Vector3(MathF.Cos(yaw), 0f, -MathF.Sin(yaw)) : Vector3.UnitX;
+        var north = Vector3.Cross(p, east);
+        var a = Hash(i, 1f) * 2f * MathF.PI;
+        p +=
+            0.35f
+            * spacing
+            * MathF.Sqrt(Hash(i, 2f))
+            * (MathF.Cos(a) * east + MathF.Sin(a) * north);
+        return Vector3.Normalize(p);
+    }
+
+    /// <summary>Land added to the flight globe, whose own land art (Earth/Water/Land) covers only the top the flat
+    /// screen shows: patches cut from that art, each turned so its land points where it should go, shrunk, placed
+    /// apart and mirrored differently, so the globe reads as a whole planet and no patch as a copy. Two in the south,
+    /// two smaller ones either side of the middle band (the plane's orbit passes over the top only). Turn in degrees
+    /// (counter-clockwise), scale against the original, centre in globe radii from the globe's.</summary>
+    public static readonly LandPatch[] ExtraLand =
+    {
+        new(200f, 0.7f, -0.36f, -0.44f, false),
+        new(160f, 0.55f, 0.39f, -0.46f, true),
+        new(95f, 0.45f, -0.42f, 0.04f, true),
+        new(268f, 0.4f, 0.45f, -0.06f, false),
+    };
+
+    /// <summary>How far the land in the game's land art sits from its rect's centre, in globe radii at scale 1 (the
+    /// original, 252 units up on a 1000-unit globe, shows its land at about 0.6).</summary>
+    public const float LandReach = 0.35f;
+
+    /// <summary>Where the land in a patch ends up from the patch's centre, as a unit direction: the art's land sits
+    /// toward the top of its own rect, so it is that direction turned by the patch.</summary>
+    public static Vector2 LandDirection(float turnDeg)
+    {
+        var a = turnDeg * DegToRad;
+        return new Vector2(-MathF.Sin(a), MathF.Cos(a));
+    }
+
+    /// <summary>Where a land image's land sits on the globe, in globe radii from its centre.</summary>
+    public static Vector2 LandPoint(float x, float y, float turnDeg, float scale) =>
+        new Vector2(x, y) + LandReach * MathF.Abs(scale) * LandDirection(turnDeg);
+
+    /// <summary>The globe third a point (globe radii) falls in: 1 top, 0 middle, -1 bottom.</summary>
+    public static int LandThird(float y) =>
+        y > 1f / 3f ? 1
+        : y < -1f / 3f ? -1
+        : 0;
+
+    /// <summary>The local offset that a child turned by <paramref name="turnDeg"/> and scaled by
+    /// (<paramref name="scaleX"/>, <paramref name="scaleY"/>) needs to move by <paramref name="parentOffset"/> in its
+    /// parent: a UI shadow is offset in local space, so a turned copy keeps its shadow falling the original's way.
+    /// Zero for a zero scale.</summary>
+    public static Vector2 LocalOffset(
+        Vector2 parentOffset,
+        float turnDeg,
+        float scaleX,
+        float scaleY
+    )
+    {
+        if (scaleX == 0f || scaleY == 0f)
+            return Vector2.Zero;
+        var a = -turnDeg * DegToRad;
+        var x = parentOffset.X * MathF.Cos(a) - parentOffset.Y * MathF.Sin(a);
+        var y = parentOffset.X * MathF.Sin(a) + parentOffset.Y * MathF.Cos(a);
+        return new Vector2(x / scaleX, y / scaleY);
+    }
+
+    /// <summary>Size of star <paramref name="i"/> against the game's own star, 0.5 to 1.2.</summary>
+    public static float StarSize(int i) => 0.5f + 0.7f * Hash(i, 3f);
+
+    // A per-star value in [0, 1) uncorrelated with the spiral's order.
+    private static float Hash(int i, float salt) =>
+        Frac(MathF.Sin(i * 12.9898f + salt * 78.233f) * 43758.5453f);
+
+    private static float Frac(float x) => x - MathF.Floor(x);
 
     /// <summary>Golden-angle spread of the white void's motes around the player (metres, y up).</summary>
     public static Vector3 MotePoint(int i, int count)

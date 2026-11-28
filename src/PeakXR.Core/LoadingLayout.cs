@@ -44,6 +44,36 @@ public readonly struct LoadingLayout
         CenterX = centerX;
     }
 
+    /// <summary>Canvas point (<paramref name="x"/>, <paramref name="y"/>) straight ahead at
+    /// <paramref name="eyeHeight"/>: the flight screen centres its globe, not its art, so the globe and the sky behind
+    /// it share one centre seen from the eye. Off the art's middle one edge of the art
+    /// (<paramref name="minX"/>..<paramref name="maxY"/>) comes further out, so the scale shrinks until that edge is
+    /// back inside <see cref="MaxHalfAngleV"/> and <see cref="MaxHalfAngleH"/> at <paramref name="distance"/>; it
+    /// never grows. No floor lift: that look has no floor, so its art may reach under the room's floor level.</summary>
+    public LoadingLayout CenteredOn(
+        float x,
+        float y,
+        float minX,
+        float maxX,
+        float minY,
+        float maxY,
+        float distance,
+        float eyeHeight
+    )
+    {
+        var mpu = MetersPerUnit;
+        var halfHeight = MathF.Max(maxY - y, y - minY);
+        var halfWidth = MathF.Max(maxX - x, x - minX);
+        var maxHalfHeight = distance * MathF.Tan(MaxHalfAngleV * MathF.PI / 180f);
+        var maxHalfWidth = distance * MathF.Tan(MaxHalfAngleH * MathF.PI / 180f);
+        if (halfHeight * mpu > maxHalfHeight)
+            mpu = maxHalfHeight / halfHeight;
+        if (halfWidth * mpu > maxHalfWidth)
+            mpu = maxHalfWidth / halfWidth;
+        var center = eyeHeight - y * mpu;
+        return new LoadingLayout(mpu, center, center + minY * mpu, -x * mpu);
+    }
+
     /// <summary>
     /// Fits art spanning <paramref name="minX"/>..<paramref name="maxX"/>, <paramref name="minY"/>..
     /// <paramref name="maxY"/> (canvas units around the canvas centre). Never larger than the default scale
