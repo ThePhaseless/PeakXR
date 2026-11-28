@@ -3134,7 +3134,7 @@ internal sealed partial class SelfTestRunner
             yield return DropHeld();
             if (!stepOk)
                 yield break;
-            yield return PointPastGem(statue, amulet, notes);
+            yield return GlancePocket(statue, amulet, notes);
             if (!stepOk)
                 yield break;
             stepNote = string.Join(" | ", notes);
@@ -3368,11 +3368,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.89b's refusal (#251): the head on the socket, the free hand pointed at the game's Strange Gem along a line
-    /// that finds no taker behind it. The grip was aimed at the statue (the head's hover), so it must not pocket the gem
-    /// or start the statue's hold, and must give InTheWay at the gem. A stand with no such line is noted, not failed.
+    /// vr.89b's glance (#251): the head on the socket, so the game hovers the statue, while the free hand points at a
+    /// loose item whose line finds no taker behind it. The hand's own line decides what the grip aims at, so the press
+    /// is not aimed at a taker: the grip pockets the item, starts no statue hold and gives no InTheWay. A stand where
+    /// no such line or hover can be set up says "NOT RUN" in the note.
     /// </summary>
-    IEnumerator PointPastGem(ScoutStatue statue, AmuletBase amulet, List<string> notes)
+    IEnumerator GlancePocket(ScoutStatue statue, AmuletBase amulet, List<string> notes)
     {
         yield return CarryAmuletTo(statue, amulet, 1.3f);
         if (!stepOk)
@@ -3380,71 +3381,49 @@ internal sealed partial class SelfTestRunner
         var me = Character.localCharacter;
         var held = HeldItem();
         bool free = !LocalHold.ItemInLeftHand;
-        Item gem = null;
-        if (statue.gemSpot != null)
-            foreach (var col in Physics.OverlapSphere(statue.gemSpot.position, 0.4f))
-            {
-                var it = col.GetComponentInParent<Item>();
-                if (it != null && it != held && it.itemState == ItemState.Ground)
-                {
-                    gem = it;
-                    break;
-                }
-            }
-        if (gem == null)
-        {
-            notes.Add("in the way: no loose item on the gemSpot, not run");
-            yield break;
-        }
         var rig = VRRig.Instance;
         var interaction = Interaction.instance;
         var cam = MainCamera.instance.transform;
-        var gemAt = gem.Center();
         HeadFrame(out var head, out var forward, out var right);
-        // From beside the head, across the gem: its first hit must be the gem, and nothing past it may take the amulet.
-        Vector3? handAt = null;
-        foreach (float side in new[] { -0.5f, 0.5f, -0.35f, 0.35f })
-        {
-            var at = head + forward * 0.3f + right * side + Vector3.down * 0.15f;
-            var from = rig.Origin.TransformPoint(at);
-            var dir = (gemAt - from).normalized;
-            float reach = interaction.distance - Vector3.Distance(cam.position, from);
-            if (
-                reach > Vector3.Distance(from, gemAt)
-                && HandAim.FirstHit(me, from, dir, reach, out var first)
-                && first.collider.GetComponentInParent<Item>() == gem
-                && PhysicalInteraction.TakerPast(me, from, dir, reach) == null
-            )
-            {
-                handAt = at;
-                break;
-            }
-        }
-        if (handAt == null)
+        var side = free ? -right : right;
+        var handAt = head + forward * 0.35f + side * 0.15f + Vector3.down * 0.2f;
+        var from = rig.Origin.TransformPoint(handAt);
+        float reach = interaction.distance - Vector3.Distance(cam.position, from);
+        // Down and out to the free hand's side, away from the statue: past the item the line meets the ground.
+        var itemAt =
+            from
+            + rig.Origin.TransformDirection(
+                Flat(side + forward * 0.5f) - Vector3.up * 0.8f
+            ).normalized * 0.7f;
+        var apple = SpawnTestItem(AppleFragment, itemAt);
+        if (apple == null)
+            yield break;
+        yield return null;
+        var dir = (apple.Center() - from).normalized;
+        if (
+            reach <= Vector3.Distance(from, apple.Center())
+            || !HandAim.FirstHit(me, from, dir, reach, out var first)
+            || first.collider.GetComponentInParent<Item>() != apple
+            || PhysicalInteraction.TakerPast(me, from, dir, reach) != null
+        )
         {
             notes.Add(
-                F(
-                    $"in the way: every line from beside the head to {gem.name} finds the statue behind it, not run"
-                )
+                "glance: NOT RUN, no line from the hand to a loose item without a taker behind it"
             );
             yield break;
         }
         Script(free).TriggerTouch = false;
         Script(free).StickTouch = true;
         Script(free).Trigger = 0f;
-        yield return MoveTrack(free, handAt.Value, 0.4f);
-        Script(free).Rotation = HandLook(
-            rig.Origin.InverseTransformDirection(gemAt - rig.Origin.TransformPoint(handAt.Value)),
-            Vector3.up
-        );
-        var socketAt = WorldHolds.SocketCenter(statue.amuletObjects[WorldHolds.SocketTarget]);
-        LookAtPoint(socketAt);
+        yield return MoveTrack(free, handAt, 0.4f);
+        Script(free).Rotation = HandLook(rig.Origin.InverseTransformDirection(dir), Vector3.up);
+        LookAtPoint(WorldHolds.SocketCenter(statue.amuletObjects[WorldHolds.SocketTarget]));
         yield return Wait(0.4f);
         if (!ReferenceEquals(interaction.currentHovered, statue))
         {
             notes.Add(
                 F(
-                    $"in the way: the head hovered {Label(interaction.currentHovered)}, not the statue, not run"
+                    $"glance: NOT RUN, the head hovered {Label(interaction.currentHovered)}, not the statue"
                 )
             );
             Script(free).TriggerTouch = true;
@@ -3454,28 +3433,26 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         int holdsBefore = WorldHolds.StatueHolds;
         yield return GripTo(free, 1f, 0.1f);
-        yield return ExpectCue(free, DenyReason.InTheWay, mark, tint: true, within: 1f);
-        bool cued = stepOk;
-        string why = cued ? cueNote : null;
+        yield return WaitFor(() => apple == null || apple.itemState != ItemState.Ground, 1.5f);
+        string press = PhysicalInteraction.LastGripNote;
+        bool refused = CueLog.Capture.Fired(free, DenyReason.InTheWay, mark, false, out _);
         yield return GripTo(free, 0f, 0.1f);
         Script(free).TriggerTouch = true;
         Script(free).StickTouch = false;
-        if (!cued)
-        {
-            // ExpectCue failed the step; say what the grip did instead.
-            failNote += F(
-                $" (in the way, pointed across the gem: {PhysicalInteraction.LastGripNote}; statue holds {WorldHolds.StatueHolds - holdsBefore}, gem {(gem == null ? "taken" : gem.itemState.ToString())}, amulet {(ReferenceEquals(HeldItem(), held) ? "held" : "gone")})"
-            );
-            yield break;
-        }
-        if (gem == null || gem.itemState != ItemState.Ground)
+        bool pocketed = apple == null || apple.itemState != ItemState.Ground;
+        if (
+            refused
+            || !pocketed
+            || WorldHolds.StatueHolds > holdsBefore
+            || !ReferenceEquals(HeldItem(), held)
+        )
             Fail(
-                F($"in the way: the refused grip still took {(gem == null ? "the gem" : gem.name)}")
+                F(
+                    $"glance: the grip pointed at a loose item while the head hovered the statue: InTheWay {refused}, item pocketed {pocketed}, statue holds {WorldHolds.StatueHolds - holdsBefore}, amulet {(ReferenceEquals(HeldItem(), held) ? "held" : "gone")}; the press: {press}"
+                )
             );
-        else if (WorldHolds.StatueHolds > holdsBefore || !ReferenceEquals(HeldItem(), held))
-            Fail("in the way: the refused grip started the statue's hold");
         else
-            notes.Add(F($"in the way: pointed across {gem.name}, refused; {why}"));
+            notes.Add("glance: the hand's line took the loose item past the statue's hover");
     }
 
     /// <summary>What the aiming hand's ray meets within vanilla's reach less the hand's offset (InteractPatches), and
