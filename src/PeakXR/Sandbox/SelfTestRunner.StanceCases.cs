@@ -252,6 +252,32 @@ internal sealed partial class SelfTestRunner
             && slope.collider.gameObject == slab;
     }
 
+    /// <summary>How far round the slab's top middle vr.307's snaps need it clear (m, along the top): the snaps carry
+    /// the feet up to 0.67 m round the head, and the ledge guard's corner rays and the torso sweep reach past them.</summary>
+    const float SlabClearHalf = 1f;
+
+    static readonly Collider[] SlabOverlap = new Collider[8];
+
+    /// <summary>The first collider but the slab in the 2 m a standing body takes over <see cref="testSlab"/>'s top
+    /// within <see cref="SlabClearHalf"/> of <paramref name="slope"/>, on the sweep's mask, which holds the guard's; null
+    /// when clear. <see cref="TestSlope"/> checks only the middle's ray: on 11-28 something 0.3-0.6 m off it refused a
+    /// snap's 0.05 m piece in two full runs, through the sweep once and the guard's corner plane once (#240).</summary>
+    Collider OnSlabTop(RaycastHit slope)
+    {
+        int count = Physics.OverlapBoxNonAlloc(
+            slope.point + slope.normal * 1.05f,
+            new Vector3(SlabClearHalf, 1f, SlabClearHalf),
+            SlabOverlap,
+            testSlab.transform.rotation,
+            HelperFunctions.AllPhysicalExceptCharacter,
+            QueryTriggerInteraction.Ignore
+        );
+        for (int i = 0; i < count; i++)
+            if (SlabOverlap[i].gameObject != testSlab)
+                return SlabOverlap[i];
+        return null;
+    }
+
     /// <summary>What <see cref="WatchEdge"/> saw while it ran.</summary>
     sealed class EdgeWatch
     {
@@ -529,7 +555,9 @@ internal sealed partial class SelfTestRunner
         foreach (float turn in SlopeTurns)
         {
             var dir = Quaternion.Euler(0f, turn, 0f) * ahead;
-            if (TestSlope(start + dir * 3f, dir, 40f, out slope))
+            bool built = TestSlope(start + dir * 3f, dir, 40f, out slope);
+            var over = built ? OnSlabTop(slope) : null;
+            if (built && over == null)
             {
                 onSlab = true;
                 slabDir = dir;
@@ -542,11 +570,15 @@ internal sealed partial class SelfTestRunner
                 break;
             }
             onTheSlab.Add(
-                slope.collider != null
+                over != null
+                    ? F(
+                        $"{turn:0} deg: {over.name} on layer {LayerMask.LayerToName(over.gameObject.layer)} within {SlabClearHalf:0.0} m of the stand"
+                    )
+                : slope.collider != null
                     ? F(
                         $"{turn:0} deg: {slope.collider.name} {slope.point.y - start.y:0.00} m over the start's feet"
                     )
-                    : F($"{turn:0} deg: the ray hit nothing")
+                : F($"{turn:0} deg: the ray hit nothing")
             );
         }
         if (!onSlab)

@@ -773,7 +773,12 @@ internal static class AvatarPatches
             var hits = landed ? LedgeRays(feet, piece, maxAngle) : default;
             string why = null;
             if (landed && !LedgeGuard.CanStand(feet.N(), game, piece, hits, maxAngle, out why))
+            {
                 StanceCounters.CountLedgeRefusal();
+                // Named only when the line is logged, as for the sweep below (#240: a slope refusal on a 40 deg slab).
+                if (Time.time - pieceRefusalLoggedAt >= 0.5f)
+                    why += CornerText(feet, piece, maxAngle, hits);
+            }
             else if (landed && Swept(c, move))
             {
                 // Named only when the line is logged: a refusal against a wall repeats every physics step.
@@ -1222,6 +1227,46 @@ internal static class AvatarPatches
         }
 
         private static float HitY(in LedgeHit hit) => hit.Hit ? hit.Point.Y : float.NaN;
+
+        /// <summary>For a ledge refusal's line: the corners' plane tilt and what each corner ray hit, with its height
+        /// over the feet, cast again with <see cref="LedgeRays"/>' extent as <see cref="LedgeHit"/> holds no
+        /// collider.</summary>
+        private static string CornerText(
+            Vector3 feet,
+            System.Numerics.Vector2 piece,
+            float maxAngle,
+            in LedgeHits hits
+        )
+        {
+            var (above, length) = LedgeGuard.RayExtent(piece.Length(), maxAngle);
+            var stand = LedgeGuard.StandPoint(new System.Numerics.Vector2(feet.x, feet.z), piece);
+            var text = new System.Text.StringBuilder(
+                LedgeGuard.TryPlane(hits.C0, hits.C1, hits.C2, hits.C3, out var plane)
+                    ? System.FormattableString.Invariant(
+                        $"; corner plane {Tilt(plane):0.0} deg, corners"
+                    )
+                    : "; corners"
+            );
+            for (int i = 0; i < 4; i++)
+            {
+                var at = LedgeGuard.CornerPoint(stand, i);
+                text.Append(
+                    Physics.Raycast(
+                        new Vector3(at.X, feet.y + above, at.Y),
+                        Vector3.down,
+                        out var hit,
+                        length,
+                        HelperFunctions.terrainMapMask,
+                        QueryTriggerInteraction.Ignore
+                    )
+                        ? System.FormattableString.Invariant(
+                            $" {hit.collider.name} {hit.point.y - feet.y:0.000} m"
+                        )
+                        : " miss"
+                );
+            }
+            return text.ToString();
+        }
 
         /// <summary>The slope of <paramref name="n"/> from level, in degrees, for the trace.</summary>
         private static float Tilt(System.Numerics.Vector3 n) =>
