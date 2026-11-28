@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace PeakXR.Core.Tests;
 
 public class GripMoveTests
@@ -12,14 +10,8 @@ public class GripMoveTests
     static Vector3 MirrorX(Vector3 v) => new(-v.X, v.Y, v.Z);
 
     [Theory]
-    [InlineData("Antidote", 0f, 0.37f, 0.24f)]
-    [InlineData("Cure-All(Clone)", 0f, 0.19f, 0.18f)]
-    [InlineData("Balloon", 0f, -0.40f, 0f)]
     [InlineData("BalloonBunch (Clone)", 0f, -0.30f, 0.04f)]
     [InlineData("Lantern_Faerie", 0f, 0.50f, 0f)]
-    [InlineData("C_Pawn B", 0f, -0.155f, 0.015f)]
-    [InlineData("C_Pawn W(Clone)", 0f, -0.155f, 0.015f)]
-    [InlineData("C_Pawn_m Variant", 0f, -0.155f, 0.015f)]
     public void TryGet_FindsTheFistTarget_ByPrefabOrCloneName(
         string name,
         float x,
@@ -27,19 +19,19 @@ public class GripMoveTests
         float z
     )
     {
-        Assert.True(GripMove.TryGetEntry(name, out var move));
+        Assert.True(GripMove.TryGet(name, out var move));
         Assert.True(move.Moves);
         TestUtil.Near(new Vector3(x, y, z), move.Fist, 1e-6f);
     }
 
     [Theory]
-    [InlineData("Antidote", SecondGripKind.Game)]
+    [InlineData("BalloonBunch", SecondGripKind.Game)]
     [InlineData("Lantern_Faerie", SecondGripKind.MirroredHandR)]
     [InlineData("RopeSpool", SecondGripKind.OppositeRim)]
     [InlineData("Anti-Rope Spool(Clone)", SecondGripKind.OppositeRim)]
     public void TryGet_CarriesTheSecondGripKind(string name, SecondGripKind kind)
     {
-        Assert.True(GripMove.TryGetEntry(name, out var move));
+        Assert.True(GripMove.TryGet(name, out var move));
         Assert.Equal(kind, move.Second);
     }
 
@@ -56,6 +48,10 @@ public class GripMoveTests
     [InlineData("C_Knight")]
     [InlineData("Lantern")]
     [InlineData("Cursed Skull")]
+    [InlineData("Antidote")]
+    [InlineData("Cure-All")]
+    [InlineData("Balloon")]
+    [InlineData("C_Pawn B")]
     [InlineData("SomeFutureItem")]
     [InlineData("")]
     [InlineData(null)]
@@ -63,7 +59,7 @@ public class GripMoveTests
         Assert.False(GripMove.TryGet(name, out _));
 
     [Fact]
-    public void Table_HasTheTenItems() => Assert.Equal(10, GripMove.Items.Count);
+    public void Table_HasTheFourItems() => Assert.Equal(4, GripMove.Items.Count);
 
     [Fact]
     public void EveryMove_IsTheSameInBothHands()
@@ -72,7 +68,7 @@ public class GripMoveTests
         // its negative where either sign is taken), are the same grip in either hand.
         foreach (var name in GripMove.Items)
         {
-            Assert.True(GripMove.TryGetEntry(name, out var m));
+            Assert.True(GripMove.TryGet(name, out var m));
             Assert.Equal(0f, m.Fist.X);
             Assert.Equal(0f, m.Forearm.X);
             var mirrored = new Vector3(-m.Tube.X, m.Tube.Y, m.Tube.Z);
@@ -83,16 +79,15 @@ public class GripMoveTests
         }
     }
 
-    // The move wins over close-in on the main fist; the pawns keep close-in for the second grip and for a dropped move.
+    // The move wins over close-in on the main fist: no moved item is also close-in.
     [Fact]
-    public void OnlyThePawns_AreBothMovedAndCloseIn()
+    public void NoMovedItem_IsAlsoCloseIn()
     {
-        var both = new List<string>();
         foreach (var name in GripMove.Items)
-            if (GripFit.CloseIn(name))
-                both.Add(name);
-        both.Sort(StringComparer.Ordinal);
-        Assert.Equal(new[] { "C_Pawn B", "C_Pawn W", "C_Pawn_m Variant" }, both);
+        {
+            Assert.True(GripMove.TryGet(name, out var m));
+            Assert.False(m.Moves && GripFit.CloseIn(name), name);
+        }
     }
 
     [Fact]
@@ -300,91 +295,22 @@ public class GripMoveTests
     }
 
     [Fact]
-    public void Bottle_TubeIsUp_WhicheverWayTheGameHeldIt()
+    public void BalloonBunch_TubeIsUp_WhicheverWayTheGameHeldIt()
     {
-        Assert.True(GripMove.TryGetEntry("Antidote", out var m));
+        Assert.True(GripMove.TryGet("BalloonBunch", out var m));
         Assert.False(m.EitherSign);
         var q = m.Rotation(UnityQuat.Euler(0f, 180f, 0f)); // the game's tube points down -z
         TestUtil.Near(Y, R(q, GripFrame.ThumbSide));
     }
 
-    [Theory]
-    [InlineData(0f, -0.196f, -0.981f)] // the Cursed Skull's front
-    [InlineData(0f, 0f, -1f)]
-    [InlineData(0.6f, 0.3f, 0.7f)]
-    public void PalmUp_PutsThePalmOnPlusY_AndTheFingersAlongTheFront(float x, float y, float z)
-    {
-        var front = new Vector3(x, y, z);
-        var flat = Vector3.Normalize(new Vector3(front.X, 0f, front.Z));
-        var q = GripMove.PalmUp(front);
-        TestUtil.Near(1f, q.Length());
-        TestUtil.Near(Y, R(q, GripFrame.Palm(left: false)));
-        TestUtil.Near(flat, R(q, GripFrame.Fingers));
-        TestUtil.Near(Vector3.Cross(Y, flat), R(q, GripFrame.ThumbSide));
-    }
-
-    [Theory]
-    [InlineData(0f, 1f, 0f)]
-    [InlineData(0f, 0f, 0f)]
-    public void PalmUp_AFrontWithNoLevelPart_FacesTheFingersDownMinusZ(float x, float y, float z)
-    {
-        var q = GripMove.PalmUp(new Vector3(x, y, z));
-        TestUtil.Near(Y, R(q, GripFrame.Palm(left: false)));
-        TestUtil.Near(-Z, R(q, GripFrame.Fingers));
-    }
-
     [Fact]
-    public void SkullJaw_SitsAboveTheBottom_AQuarterDepthTowardTheFront_OnTheMirrorPlane()
+    public void BalloonBunch_HasTheMeshAllowance_TheLanternNone()
     {
-        Assert.True(GripMove.TryGetJaw("Cursed Skull(Clone)", out var jaw));
-        var min = new Vector3(-0.30f, -0.20f, -0.40f);
-        var max = new Vector3(0.32f, 0.36f, 0.20f);
-        // The skull's front is -z, so the jaw is a quarter of the 0.60 depth ahead of the centre z -0.10.
-        TestUtil.Near(new Vector3(0f, -0.15f, -0.25f), jaw.Point(min, max), 1e-5f);
-        TestUtil.SameRotation(GripMove.PalmUp(jaw.Front), jaw.Rotation);
+        Assert.True(GripMove.TryGet("BalloonBunch", out var bunch));
+        Assert.Equal(0.021f, bunch.Allowance, 1e-6f);
+        Assert.True(GripMove.TryGet("Lantern_Faerie", out var lantern));
+        Assert.Equal(0f, lantern.Allowance);
     }
-
-    [Fact]
-    public void SkullJaw_FollowsTheFrontsSign()
-    {
-        var jaw = new JawGrip(Vector3.UnitZ);
-        TestUtil.Near(
-            new Vector3(0f, 0.05f, 0.5f), // a quarter of the depth 2
-            jaw.Point(new Vector3(-1f, 0f, -1f), new Vector3(1f, 1f, 1f)),
-            1e-5f
-        );
-    }
-
-    [Theory]
-    [InlineData("Skull")]
-    [InlineData("Antidote")]
-    [InlineData(null)]
-    public void TryGetAlt_OnlyTheCursedSkull(string name) =>
-        Assert.False(GripMove.TryGetJaw(name, out _));
-
-    [Theory]
-    [InlineData("Antidote")]
-    [InlineData("Cure-All(Clone)")]
-    [InlineData("Balloon")]
-    [InlineData("BalloonBunch")]
-    [InlineData("C_Pawn B")]
-    [InlineData("C_Pawn W")]
-    [InlineData("C_Pawn_m Variant(Clone)")]
-    public void ParkedMoves_KeepTheGameGrips_TheirEntryKept(string name)
-    {
-        Assert.False(GripMove.TryGet(name, out _));
-        Assert.True(GripMove.TryGetEntry(name, out var entry));
-        Assert.True(entry.Moves);
-    }
-
-    [Theory]
-    [InlineData("Lantern_Faerie")]
-    [InlineData("RopeSpool")]
-    [InlineData("Anti-Rope Spool")]
-    public void UnparkedEntries_StayInUse(string name) => Assert.True(GripMove.TryGet(name, out _));
-
-    [Fact]
-    public void TheJaw_IsParked() => Assert.False(GripMove.TryGetAlt("Cursed Skull", out _));
 
     [Fact]
     public void MirrorAcross_PlusX_ThroughTheOrigin_EqualsMirrorX()

@@ -11,9 +11,8 @@ using Vector3 = UnityEngine.Vector3;
 
 namespace PeakXR.Sandbox;
 
-/// <summary>vr.596: the main grip the player chooses (Core <see cref="GripAlong"/>, the Cursed Skull's jaw), in each
-/// hand: a skewer choked up where the hand closed, a stick kept where the new hand took it at a hand change, and the
-/// skull held palm up under the jaw.</summary>
+/// <summary>vr.596: the main grip the player chooses (Core <see cref="GripAlong"/>), in each hand: a skewer choked up
+/// where the hand closed, and a stick kept where the new hand took it at a hand change.</summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>Most the join's second grip may sit off <c>ItemHoldInfo.SecondSpotHold</c> fed the join's own hand
@@ -24,15 +23,12 @@ internal sealed partial class SelfTestRunner
     /// hand bone, which differ by the wrist offset along the line.</summary>
     const float RingJoinSlack = 0.10f;
 
-    /// <summary>Most the palm under the skull's jaw may face off the skull's up, degrees.</summary>
-    const float JawPalmDegrees = 30f;
-
     /// <summary>How far the wire choice may be off the one the test measured, centimetres (rounding).</summary>
     const int ChoiceSlackCm = 1;
 
     /// <summary>
     /// vr.596, with <c>UI.ActionHints</c> on (put back after) and no use reaching the game
-    /// (<see cref="SelfTestInputPatch.BlockUse"/>: the skull kills its holder). In the right hand, then the left:
+    /// (<see cref="SelfTestInputPatch.BlockUse"/>). In the right hand, then the left:
     /// <list type="bullet">
     /// <item>each <see cref="GripAlong"/> skewer (<c>AtPickup</c>), held still in the air, grabbed with the hand bone
     /// 60% of the way along its main line toward its farther end: within 3 s <see cref="LocalHold.GripChoice"/> is the
@@ -42,9 +38,7 @@ internal sealed partial class SelfTestRunner
     /// the new hand's default (±1), and the new hand passes <see cref="GripChoiceHold"/>. The old hand then comes back
     /// to its own default grip: the ring is drawn there, closing on the ring joins, the join's grip equals
     /// <c>ItemHoldInfo.SecondSpotHold</c> fed the join's own hand bone within <see cref="JoinSpotSlack"/>, and the ring
-    /// lay within <see cref="RingJoinSlack"/> of it;</item>
-    /// <item>the Cursed Skull, held still, grabbed with the hand bone on its jaw grip: the choice is 1, the hand on the
-    /// jaw (<c>HoldPivot</c>) and its palm within <see cref="JawPalmDegrees"/> of the skull's up.</item>
+    /// lay within <see cref="RingJoinSlack"/> of it.</item>
     /// </list>
     /// An item that takes no second hand (rightHandOnly) has no hand change: noted. Shot per item, hand and phase.
     /// </summary>
@@ -103,26 +97,6 @@ internal sealed partial class SelfTestRunner
                 SweepNewItems();
                 yield return GripTo(false, 0f, 0.05f);
                 yield return GripTo(true, 0f, 0.05f);
-            }
-        }
-        var skull = FindItem(all, "Cursed Skull");
-        if (skull != null && GripMove.JawParked && GripMove.TryGetJaw(skull.name, out _))
-            notes.Add(
-                "Cursed Skull: the jaw grip is parked (GripMove.JawParked, #221), not judged"
-            );
-        else if (skull == null || !GripMove.TryGetAlt(skull.name, out _))
-            failures.Add("Cursed Skull not in the database or has no jaw grip");
-        else
-        {
-            for (int h = 0; h < 2; h++)
-            {
-                yield return JawPass(skull, h == 1, notes, failures);
-                SweepNewItems();
-                if (!stepOk)
-                {
-                    AbortNote(failures);
-                    yield break;
-                }
             }
         }
         if (!ring)
@@ -368,114 +342,6 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => !LocalHold.TwoHand, 1f);
         Plugin.Log.LogInfo("[selftest] vr.596 " + line);
         notes.Add(line);
-    }
-
-    /// <summary>The Cursed Skull held still before the <paramref name="left"/> hand, grabbed under its jaw.</summary>
-    IEnumerator JawPass(Item prefab, bool left, List<string> notes, List<string> failures)
-    {
-        string item = prefab.name + (left ? " left" : " right") + " jaw";
-        var world = SpawnTestItem(prefab.name, HandSpot(left));
-        if (world == null)
-            yield break;
-        var info = new ItemHoldInfo();
-        yield return WaitFor(() => info.Bind(world) && info.FitReady, 2f);
-        var rightRig = HandRig.Built(false);
-        if (!info.FitReady || rightRig == null || !GripMove.TryGetAlt(world.name, out var jaw))
-        {
-            failures.Add(item + ": no fit on the skull at rest");
-            Discard(world);
-            yield break;
-        }
-        // The jaw grip's hand bone as ItemHoldInfo seats it (tilted off the forearm when it must be), in the right
-        // frame, then this hand's hold.
-        if (!info.JawBone(out var jawBone))
-        {
-            failures.Add(
-                item
-                    + ": the fit refused the jaw grip (see the [avatar] grip choice ... jaw dropped line)"
-            );
-            Discard(world);
-            yield break;
-        }
-        // Independent of the fit: the palm-up controller on the jaw point puts the bone at the wrist offset from it,
-        // and the fit's tilt about the fist can turn that offset by at most its cap.
-        rightRig.ControllerToBone(out var lp, out _);
-        var plain = jaw.Point(info.BoundsMin.N(), info.BoundsMax.N()).U() + jaw.Rotation.U() * lp;
-        float seat = Vector3.Distance(jawBone, plain);
-        float seatMax =
-            2f * lp.magnitude * Mathf.Sin(0.5f * GripMove.TiltMaxDegrees * Mathf.Deg2Rad) + 0.002f;
-        if (seat > seatMax)
-            failures.Add(
-                F(
-                    $"{item}: the fitted jaw bone sits {seat:0.000} m off the jaw point's > {seatMax:0.000}"
-                )
-            );
-        var target = world.transform.TransformPoint(
-            info.HoldLocal(jawBone, left, primaryGrip: true)
-        );
-        yield return CloseBoneOn(left, world, target);
-        if (!stepOk)
-            yield break;
-        if (closeMiss != null)
-        {
-            failures.Add($"{item}: {closeMiss}");
-            Discard(world);
-            yield return GripTo(left, 0f, 0.05f);
-            yield break;
-        }
-        float press = Now;
-        yield return WaitFor(() => Holding(prefab) && LocalHold.ItemInLeftHand == left, 1.5f);
-        if (!Holding(prefab) || LocalHold.ItemInLeftHand != left)
-        {
-            failures.Add(
-                item + ": not in that hand after the grab; " + PhysicalInteraction.LastGripNote
-            );
-            yield return ReleaseHeld();
-            Discard(world);
-            yield return GripTo(left, 0f, 0.05f);
-            yield break;
-        }
-        yield return WaitFor(() => LocalHold.GripChoice == 1, 3f - (Now - press));
-        var line = F($"{item}: choice {LocalHold.GripChoice} {Now - press:0.00} s after the press");
-        if (LocalHold.GripChoice != 1)
-            failures.Add(
-                line
-                    + " (expected 1: the jaw; a [avatar] grip choice ... jaw dropped line means the fit refused it)"
-            );
-        yield return GripChoiceHold(item, left, failures, s => line += s);
-        var c = Character.localCharacter;
-        var driver = AvatarPoseDriver.Of(c);
-        var held = HeldItem();
-        var rig = driver != null ? driver.HandRigOf(left) : null;
-        if (held != null && rig != null)
-        {
-            // The palm as GripMove.PalmUp turns it: the drawn bone's grip frame (bone = grip * lr), out of the palm.
-            rig.ControllerToBone(out _, out var lr);
-            var body = c.refs
-                .ragdoll
-                .partDict[left ? BodypartType.Hand_L : BodypartType.Hand_R]
-                .Rig;
-            var bone = DrawnHands.DrawnBone(body.transform);
-            var palm = bone.rotation * Quaternion.Inverse(lr) * GripFrame.Palm(left).U();
-            float angle = Vector3.Angle(palm, held.transform.up);
-            line += F($", palm {angle:0} deg off the skull's up");
-            if (angle > JawPalmDegrees)
-                failures.Add(
-                    F($"{item}: palm {angle:0} deg off the skull's up > {JawPalmDegrees:0}")
-                );
-        }
-        else
-            failures.Add(item + ": no drawn hand rig to read the palm");
-        yield return ShotAt(
-            $"vr-596-Cursed-Skull-{(left ? "L" : "R")}-jaw",
-            held != null ? held.Center() : target
-        );
-        Plugin.Log.LogInfo("[selftest] vr.596 " + line);
-        notes.Add(line);
-        yield return ReleaseHeld();
-        yield return GripTo(left, 0f, 0.05f);
-        FreeTurn(left);
-        yield return Wait(0.4f);
     }
 
     /// <summary>

@@ -427,33 +427,16 @@ internal sealed class ItemHoldInfo
     /// (<see cref="SecondSpotHold"/>).</summary>
     private const float LeftLineOffMax = 5f;
 
-    /// <summary>The Cursed Skull's jaw grip as fitted: its hand bone (item frame, game size, right frame). False on an
-    /// item with no jaw, before the fit, or when the forearm guard refused it.</summary>
-    internal bool JawBone(out Vector3 bone)
+    /// <summary>Self-test vr.504: whether the bound item's move drops at game size, as a peer draws the item
+    /// (measured fresh, not cached). False when the item has none or cannot be fitted now.</summary>
+    internal bool DropsAtGameSize(out bool move)
     {
-        bone = default;
-        if (item == null || !hasAlt || !FitReady)
+        move = false;
+        if (item == null || !hasMove || !moveEntry.Moves || !CanFit())
             return false;
-        ref readonly var f = ref Left();
-        bone = f.JawBone;
-        return f.HasJaw;
-    }
-
-    /// <summary>Self-test vr.504: whether the bound item's move or jaw grip drops at game size, as a peer draws the
-    /// item (measured fresh, not cached). False when the item has neither or cannot be fitted now.</summary>
-    internal bool DropsAtGameSize(out bool move, out bool jaw)
-    {
-        move = jaw = false;
-        if (item == null || !((hasMove && moveEntry.Moves) || hasAlt) || !CanFit())
-            return false;
-        var f = MeasureFit(1f);
-        move = hasMove && moveEntry.Moves && f.MoveDropped;
-        jaw = hasAlt && !f.HasJaw;
+        move = MeasureFit(1f).MoveDropped;
         return true;
     }
-
-    /// <summary>The bound item names a jaw grip the fit refused (self-test vr.504: no alt may be dropped).</summary>
-    internal bool JawDropped => item != null && hasAlt && FitReady && !Left().HasJaw;
 
     /// <summary>The bound item's front and back differ, so its left hold keeps the side facing the player (self-test
     /// notes).</summary>
@@ -498,10 +481,7 @@ internal sealed class ItemHoldInfo
         sbyte choice = Choice;
         if (choice == 0)
             return pivot;
-        ref readonly var f = ref Left();
-        return hasAlt
-            ? HoldLocal(f.JawBone, primaryLeft, primaryGrip: true)
-            : pivot + ChosenAlong(primaryLeft, choice) * f.MainU;
+        return pivot + ChosenAlong(primaryLeft, choice) * Left().MainU;
     }
 
     /// <summary>The right-frame grip whose <see cref="HoldLocal"/> is the chosen <see cref="HoldPivot"/>: what the
@@ -532,7 +512,7 @@ internal sealed class ItemHoldInfo
 
     /// <summary>
     /// The main grip chosen on the bound item: centimetres along its main line from the default grip
-    /// (<see cref="GripAlong"/>), 1 for the Cursed Skull's jaw, 0 for the default grip. From the pose when the driver
+    /// (<see cref="GripAlong"/>), 0 for the default grip. From the pose when the driver
     /// set one (<see cref="SetPoseChoice"/>), else <see cref="LocalHold.GripChoice"/> on the local player's held item,
     /// else 0; kept within the item's line (it may come from the network) and 0 until the fit is in.
     /// </summary>
@@ -540,7 +520,7 @@ internal sealed class ItemHoldInfo
     {
         get
         {
-            if (item == null || !(hasAlong || hasAlt))
+            if (item == null || !hasAlong)
                 return 0;
             sbyte raw =
                 poseChoiceSet ? poseChoice
@@ -549,8 +529,6 @@ internal sealed class ItemHoldInfo
             if (raw == 0)
                 return 0;
             ref readonly var f = ref Left();
-            if (hasAlt)
-                return f.HasJaw && raw > 0 ? (sbyte)1 : (sbyte)0;
             if (!f.HasMain)
                 return 0;
             return (sbyte)
@@ -584,22 +562,14 @@ internal sealed class ItemHoldInfo
     /// <summary>
     /// The choice a holding hand whose bone is at <paramref name="point"/> (item frame, game size) makes in the
     /// <paramref name="primaryLeft"/> hold, measured from the default grip whatever the current choice: centimetres
-    /// along the main line within that hand's range, or on the Cursed Skull 1 when the point is nearer the jaw than
-    /// the cheek grip; 0 otherwise and until the fit is in.
+    /// along the main line within that hand's range; 0 otherwise and until the fit is in.
     /// </summary>
     internal sbyte ChoiceAt(Vector3 point, bool primaryLeft)
     {
-        if (!FitReady || !(hasAlong || hasAlt))
+        if (!FitReady || !hasAlong)
             return 0;
         ref readonly var f = ref Left();
         var grip = HoldLocal(GripLocal, primaryLeft, primaryGrip: true);
-        if (hasAlt)
-            return
-                f.HasJaw
-                && (point - HoldLocal(f.JawBone, primaryLeft, primaryGrip: true)).sqrMagnitude
-                    < (point - grip).sqrMagnitude
-                ? (sbyte)1
-                : (sbyte)0;
         if (!f.HasMain)
             return 0;
         return GripAlong.ToWire(
@@ -657,8 +627,8 @@ internal sealed class ItemHoldInfo
         : Vector3.zero;
 
     /// <summary>The holding grip's rotation in the item frame, right-primary frame, as CharacterItems.GetItemRotRight
-    /// reads it (CharacterItems.cs:879-894), or the moved grip's (<see cref="GripMove"/>), or the chosen jaw's
-    /// (<see cref="Choice"/>); identity without a grip. Close-in shifts and main-line choices never turn it.</summary>
+    /// reads it (CharacterItems.cs:879-894), or the moved grip's (<see cref="GripMove"/>); identity without a grip.
+    /// Close-in shifts and main-line choices never turn it.</summary>
     internal Quaternion GripRotLocal
     {
         get
@@ -666,9 +636,6 @@ internal sealed class ItemHoldInfo
             var grip = GripRight != null ? GripRight : GripLeft;
             if (item == null || grip == null)
                 return Quaternion.identity;
-            // The jaw is a palm under the skull (Core JawGrip); main-line choices slide the fist without turning it.
-            if (hasAlt && Choice != 0)
-                return Left().JawRot;
             if (GripRight != null)
             {
                 ref readonly var f = ref Left();
@@ -705,8 +672,6 @@ internal sealed class ItemHoldInfo
         public GripMoveEntry Move;
         public bool HasAlong;
         public GripAlongEntry Along;
-        public bool HasAlt;
-        public JawGrip Jaw;
     }
 
     /// <summary>The grips of an item id at one drawn scale, measured once its colliders are on.</summary>
@@ -752,14 +717,8 @@ internal sealed class ItemHoldInfo
         public StickHull HullR;
         public StickHull HullL;
 
-        /// <summary>The Cursed Skull's jaw grip (Core <see cref="JawGrip"/>): its hand bone and rotation,
-        /// right-primary frame, game size; false when the guard refused it.</summary>
-        public bool HasJaw;
-
         /// <summary>Degrees the left hold's mirror turns <see cref="MainU"/> (its reflected walked line leaves u).</summary>
         public float LeftLineOff;
-        public Vector3 JawBone;
-        public Quaternion JawRot;
 
         /// <summary>Every left-hold plane was deeper than the guard limit.</summary>
         public bool PlanesOut;
@@ -850,8 +809,6 @@ internal sealed class ItemHoldInfo
     private ForeGripEntry foreEntry;
     private bool hasAlong;
     private GripAlongEntry alongEntry;
-    private bool hasAlt;
-    private JawGrip jaw;
     private sbyte poseChoice;
     private bool poseChoiceSet;
 
@@ -1028,7 +985,9 @@ internal sealed class ItemHoldInfo
             var tube = moveEntry.Rotation((gameRotR * Quaternion.Inverse(lr)).N());
             // Tilted off the forearm's way when the nominal turn lays a level forearm on the item's body (#221): the
             // guard (A9) below stays the judge.
-            float limitR = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s));
+            // The item's allowance (Core GripMoveEntry.Allowance): its collider hull reads deeper than its drawn mesh.
+            float limitR =
+                HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s)) + moveEntry.Allowance;
             float least = float.PositiveInfinity;
             // The key axis (opening, balloon, head, bail on the thumb side) stays within MoveKeepDegrees, so a tilt
             // never shows a wrong pose: past it the move drops.
@@ -1217,10 +1176,11 @@ internal sealed class ItemHoldInfo
         {
             // A NaN depth (nothing to measure) compares false and refuses nothing.
             float depthR = DepthAt(armRight, gripR, s);
-            if (depthR > limit || result.PlaneDepth > limit)
+            float moveLimit = limit + moveEntry.Allowance;
+            if (depthR > moveLimit || result.PlaneDepth > moveLimit)
             {
                 Plugin.Log.LogInfo(
-                    $"[avatar] grip move {item.name} dropped: forearm x{s:0.00} R {depthR:0.000} L {result.PlaneDepth:0.000} m against the limit {limit:0.000}; the game's grip stays"
+                    $"[avatar] grip move {item.name} dropped: forearm x{s:0.00} R {depthR:0.000} L {result.PlaneDepth:0.000} m against the limit {moveLimit:0.000}; the game's grip stays"
                 );
                 var game = MeasureFit(s, false);
                 game.MoveDropped = true;
@@ -1239,8 +1199,6 @@ internal sealed class ItemHoldInfo
             second && ItemHoldTable.AcceptsSecondHand(Profile.Handedness, !item.rightHandOnly);
         if (hasAlong)
             WalkMain(ref result, size, gripR, gripL, fistR, fistL, takesSecond, limit, s);
-        if (hasAlt)
-            FitJaw(ref result, rightRig, limit, s);
 
         if (second && ItemHoldTable.AcceptsSecondHand(Profile.Handedness, !item.rightHandOnly))
         {
@@ -1535,71 +1493,6 @@ internal sealed class ItemHoldInfo
                     Lo = lo,
                     Hi = hi,
                 };
-        }
-    }
-
-    /// <summary>
-    /// The Cursed Skull's jaw grip (Core <see cref="JawGrip"/>): the palm-up rotation turns the controller's tube as a
-    /// <see cref="GripMove"/> does, so the bone takes it times the wrist offset, and the bone sits where that fist lands
-    /// on the jaw point. Refused, logged once per fit, when either hand's drawn forearm passes <paramref name="limit"/>
-    /// (the game hold's HoldGuard.Limit): the cheek grip then stays the only one.
-    /// </summary>
-    private void FitJaw(ref Fit result, HandRig rig, float limit, float s)
-    {
-        rig.ControllerToBone(out _, out var lr);
-        var point = jaw.Point(BoundsMin.N(), BoundsMax.N()).U();
-        // Copies: a local function cannot read the ref parameter.
-        var mirror = result.Mirror;
-        var shift = result.Shift;
-        // The palm-up grip tilted off the forearm's way, as a move is (Core GripMove.ClearForearm).
-        var palm = GripMove.ClearForearm(
-            jaw.Rotation,
-            q => JawDepth(q.U() * lr),
-            limit,
-            GripFrame.Palm(false),
-            JawGrip.MaxTiltDegrees,
-            out float tilt,
-            out _
-        );
-        if (tilt > 0f)
-            Plugin.Log.LogInfo(
-                System.FormattableString.Invariant(
-                    $"[avatar] grip choice {item.name} jaw x{s:0.00}: tilted {tilt:0} deg off the forearm"
-                )
-            );
-        var rot = palm.U() * lr;
-        var bone = point - Fist(rig, Vector3.zero, rot);
-        float depthR = JawDepthRL(rot, out float depthL);
-        if (depthR > limit || depthL > limit)
-        {
-            Plugin.Log.LogInfo(
-                $"[avatar] grip choice {item.name} jaw dropped: forearm x{s:0.00} R {depthR:0.000} L {depthL:0.000} m against the limit {limit:0.000} (no tilt up to {GripMove.TiltMaxDegrees:0} deg with the palm within {JawGrip.MaxTiltDegrees:0} of up clears it, the jaw point's gap {Gap(point, out _):0.000} m); the cheek grip stays"
-            );
-            return;
-        }
-        result.HasJaw = true;
-        result.JawBone = bone;
-        result.JawRot = rot;
-
-        // The deeper of both hands' forearms: the left hold mirrors the jaw grip too, and either refuses it.
-        float JawDepth(Quaternion r)
-        {
-            float right = JawDepthRL(r, out float left);
-            return float.IsNaN(right) ? left
-                : float.IsNaN(left) ? right
-                : Mathf.Max(right, left);
-        }
-
-        float JawDepthRL(Quaternion r, out float left)
-        {
-            var b = point - Fist(rig, Vector3.zero, r);
-            HoldGuard.ForearmPoints(b.N(), (r * rig.ForearmInBone).N(), armScratch);
-            float right = DepthAt(armScratch, b, s);
-            var sh = shift.N();
-            for (int i = 0; i < armScratch.Length; i++)
-                armScratch[i] = LeftHold.Reflect(armScratch[i], mirror) + sh;
-            left = DepthAt(armScratch, LeftHold.Reflect(b.N(), mirror).U() + shift, s);
-            return right;
         }
     }
 
@@ -2013,7 +1906,6 @@ internal sealed class ItemHoldInfo
             entry.HasMove = GripMove.TryGet(target.name, out entry.Move);
             entry.HasFore = ForeGrip.TryGet(target.name, out entry.Fore);
             entry.HasAlong = GripAlong.TryGet(target.name, out entry.Along);
-            entry.HasAlt = GripMove.TryGetAlt(target.name, out entry.Jaw);
             entry.Front = front.U();
             entry.Profile = ItemHoldTable.Classify(
                 target.UIData?.itemName + " " + target.name,
@@ -2042,8 +1934,6 @@ internal sealed class ItemHoldInfo
         foreEntry = entry.Fore;
         hasAlong = entry.HasAlong;
         alongEntry = entry.Along;
-        hasAlt = entry.HasAlt;
-        jaw = entry.Jaw;
         _ = FitReady;
         return true;
     }

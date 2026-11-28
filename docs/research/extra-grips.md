@@ -147,7 +147,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Cost | Data plus a short rule (`move`). The grip needs a rotation too if the bottle should hang from the fist. What the Cure-All's 0.29 by 0.11 slice is (a flat neck, two lugs or a missing vertex ring) has to be seen in a render first |
 | Both hands | The same. Both bottles mirror across x = 0 with no shift (unevenness 0.003 and 0.033 m), and a fist on the axis reflects onto itself. The grip's rotation is mirrored like any other |
 | Priority | High. The user asked for the Cure-All, and these two have the hand farthest from the opening of all five drinks |
-| Status | Built: a `GripMove` neck grip, fist at (0, 0.37, 0.24) on the Antidote and (0, 0.19, 0.18) on the Cure-All, turned so the opening sits above the thumb. The mouth point and the use zone stay where they were |
+| Status | Removed (#221). Measured in game and on the drawn meshes (UnityPy, the guard's straight forearm: 9 samples over 0.211 m, radius 0.10 m, bone 0.07 m back from the fist, at the drawn scale), the right forearm's depth at the moved grip, drawn mesh / collider hull, untilted: Antidote 0.062 / 0.075 m and Cure-All 0.047 / 0.074 m, against a guard limit of 0.010 m (the game's own holds read -0.013 and -0.025). The best tilt that keeps the opening up reaches 0.056 on the Antidote and does not lower the Cure-All's mesh depth: a 0.10 m forearm at the neck lies on the bottle's shoulder. Both keep the game's grip |
 
 ### 2. Fore-grip line on the launchers that need both hands (high)
 
@@ -231,7 +231,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Cost | Data plus a short rule (`move`), with a rotation so the balloon stands above the fist |
 | Both hands | The same. Both are even across x = 0 (0.011 and 0.002) and the knot is on the axis |
 | Priority | Medium |
-| Status | Built: a `GripMove` knot grip, turned so the balloon stands above the fist |
+| Status | The Balloon's knot is removed (#221): mesh / collider 0.034 / 0.064 m against a limit of 0.026 m, and its best tilt reaches 0.034 / 0.063. The BalloonBunch's knot is kept: untilted 0.073 / 0.090 m, at a 20-degree tilt 0.042 / 0.063 m against a limit of 0.058 m. The hull reads 0.021 m deeper than the mesh there, which is its allowance (`GripMoveEntry.Allowance`) |
 
 ### 8. A hand change keeps the point where the new hand closed (medium)
 
@@ -257,7 +257,7 @@ Status: built.
 
 The three round pawns (C_Pawn B, C_Pawn W, C_Pawn_m Variant) narrow to 0.25 m (0.19 as drawn) at y -0.20 to -0.11, under the head, and the game's `Hand_R` is 0.33 m off the axis beside the waist. A fist round the neck is how a piece is picked up. The other pieces are figures 1.0 to 1.3 m tall. One slice just above the base reads narrow (0.27 by 0.18 to 0.32 by 0.28), and nothing reads as a neck a fist would take. The pieces are props for the board, and the round pawns already have the close-in shift. Both hands: the same, the pawn is round (unevenness 0.003). Cost: `alt`. Low.
 
-Status: built as a `move`: the neck replaces the waist grip (that grip had no use), with the fist at (0, -0.155, 0.015) and the head above the thumb. The neck grip wins over the close-in shift; the three pawns stay in the close-in set for the second grip and for the game grip a dropped move falls back to.
+Status: removed (#221). The neck grip read 0.081 m on the drawn mesh and 0.100 m on the collider (the forearm's whole radius) against a guard limit of 0.010 m, and the best tilt reaches 0.074 / 0.100: the forearm at the neck runs through the head or the base. The pawns keep the game's grip.
 
 ### 11. Books: closed carry and the scroll (low)
 
@@ -281,7 +281,7 @@ Status: built in the backpack-in-hand feature (`feat/backpack-panel`), #257, whi
 
 Its grips are on the two cheeks, 0.66 m apart, which suits the eye-to-eye use with both hands. A one-hand palm under the jaw is the pose people know. The front turn already swings the skull into the forearm (`hold-points.md`), and a grip under it would clear that. Both hands: the same, a point under the jaw is on the mirror plane (unevenness 0.018). Cost: `alt`. Low.
 
-Status: built as an `alt`. The cheek hold stays for the two-hand eye-to-eye use.
+Status: removed (#221). The palm under the jaw read 0.094 m on both the drawn mesh and the collider against a limit of about 0.016 m. Within the palm's 20-degree limit the best tilt reaches 0.046 / 0.049 m, and only a 40-degree tilt (0.008 / 0.018), which turns the palm off the skull, would come near. The cheek hold stays the only one.
 
 ## Left hand
 

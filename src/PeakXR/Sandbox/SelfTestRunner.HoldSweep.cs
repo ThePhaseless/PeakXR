@@ -248,7 +248,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.504: named left planes that broke a rule the collider planes keep.</summary>
     readonly List<string> sweepNamedProblems = new();
 
-    /// <summary>vr.504: moved grips (GripMove) and jaw grips the forearm guard refused, so the game's grip stays.</summary>
+    /// <summary>vr.504: moved grips (GripMove) the forearm guard refused, so the game's grip stays.</summary>
     readonly List<string> sweepDroppedGrips = new();
 
     /// <summary>vr.504 fails when one left-hold fit takes longer than this, milliseconds: a fit runs on the frame an
@@ -720,21 +720,13 @@ internal sealed partial class SelfTestRunner
             }
             else
                 row.Right = hold;
-            // A grip move or a jaw grip the guard refused leaves the game's grip in place, which no other clause sees.
+            // A grip move the guard refused leaves the game's grip in place, which no other clause sees.
             info.MovedGrip(out _, out _, out bool moveDropped);
-            if (moveDropped || info.JawDropped)
-                sweepDroppedGrips.Add(
-                    $"{prefab.name} {(left ? "left" : "right")}: {(moveDropped ? "move" : "jaw")}"
-                );
+            if (moveDropped)
+                sweepDroppedGrips.Add($"{prefab.name} {(left ? "left" : "right")}: move");
             // A peer draws the item at game size, where the forearm sits deeper: the same grips must hold there.
-            if (
-                !left
-                && info.DropsAtGameSize(out bool moveDropped1, out bool jawDropped1)
-                && (moveDropped1 || jawDropped1)
-            )
-                sweepDroppedGrips.Add(
-                    $"{prefab.name} at game size: {(moveDropped1 ? "move" : "jaw")}"
-                );
+            if (!left && info.DropsAtGameSize(out bool moveDropped1) && moveDropped1)
+                sweepDroppedGrips.Add($"{prefab.name} at game size: move");
             // One close shot a hand: the right always, the left where it is no plain mirror or did not pass, and both
             // in a run filtered to named items (-peakxr-sweep-items), for the side-by-side symmetry check.
             if (

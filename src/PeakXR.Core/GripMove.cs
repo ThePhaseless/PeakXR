@@ -28,9 +28,11 @@ public readonly struct GripMoveEntry
         Vector3 tube,
         bool eitherSign,
         Vector3 forearm,
-        SecondGripKind second
+        SecondGripKind second,
+        float allowance = 0f
     )
     {
+        Allowance = allowance;
         Moves = moves;
         Fist = fist;
         Tube = tube;
@@ -57,6 +59,10 @@ public readonly struct GripMoveEntry
     /// <summary>Where the free hand takes the item.</summary>
     public SecondGripKind Second { get; }
 
+    /// <summary>Metres added to the forearm guard's limit for this move: how much deeper the item's convex collider
+    /// hull reads than its drawn mesh at the moved grip, measured offline on the mesh (#221).</summary>
+    public float Allowance { get; }
+
     /// <summary>The moved fist's rotation from the game grip's <paramref name="gameRot"/> (<see cref="GripMove.Orient"/>).</summary>
     public Quaternion Rotation(Quaternion gameRot)
     {
@@ -69,45 +75,8 @@ public readonly struct GripMoveEntry
 }
 
 /// <summary>
-/// A main grip the player chooses on the Cursed Skull: one palm under the jaw, for a one-hand carry, beside the game's
-/// cheek grips that suit its two-hand eye-to-eye use (docs/research/extra-grips.md, candidate 14). Kept as a rule on the
-/// item's bounds, not a point, since no grip transform marks the jaw.
-/// </summary>
-public readonly struct JawGrip
-{
-    /// <summary>How far above the bounds' bottom the palm sits, metres.</summary>
-    public const float Lift = 0.05f;
-
-    /// <summary>The share of the bounds' depth the palm sits ahead of their centre, toward the front.</summary>
-    public const float FrontShare = 0.25f;
-
-    /// <summary>The most the jaw grip's palm may turn off the skull's up as it tilts off the forearm
-    /// (<see cref="GripMove.ClearForearm"/>), degrees: vr.596 holds the palm within 30.</summary>
-    public const float MaxTiltDegrees = 20f;
-
-    public JawGrip(Vector3 front) => Front = front;
-
-    /// <summary>The item-frame front the fingers point along (<see cref="ItemFront"/>).</summary>
-    public Vector3 Front { get; }
-
-    /// <summary>The palm-up rotation, right-primary frame.</summary>
-    public Quaternion Rotation => GripMove.PalmUp(Front);
-
-    /// <summary>The fist point from the item-frame bounds at game size, on the mirror plane x = 0.</summary>
-    public Vector3 Point(Vector3 boundsMin, Vector3 boundsMax)
-    {
-        var ahead = Front.Z < 0f ? -FrontShare : FrontShare;
-        return new Vector3(
-            0f,
-            boundsMin.Y + Lift,
-            (boundsMin.Z + boundsMax.Z) * 0.5f + ahead * (boundsMax.Z - boundsMin.Z)
-        );
-    }
-}
-
-/// <summary>
-/// Main grips moved off the game's <c>Hand_R</c> onto the part a person takes (docs/research/extra-grips.md): a bottle
-/// by its neck, a balloon by its knot, the Lantern_Faerie by its bail, a round pawn under its head. Every target lies on
+/// Main grips moved off the game's <c>Hand_R</c> onto the part a person takes (docs/research/extra-grips.md): the
+/// balloon bunch by its knot and the Lantern_Faerie by its bail. Every target lies on
 /// the mirror plane x = 0, so it is the same grip in either hand. Also the second grips the free hand takes instead of
 /// <c>Hand_L</c>, and the mirror math both need. Items a future game version adds keep the game's grips.
 /// </summary>
@@ -115,12 +84,22 @@ public static class GripMove
 {
     private static readonly Vector3 Up = Vector3.UnitY;
 
+    // The Antidote and Cure-All necks, the Balloon's knot, the three pawns' necks and the Cursed Skull's jaw were
+    // removed (#221): measured on the drawn meshes (docs/research/extra-grips.md) the guard's forearm still reaches
+    // 0.034-0.094 m into each, past its limit, at every tilt that keeps the item the right way up.
     private static readonly Dictionary<string, GripMoveEntry> Moves = new(StringComparer.Ordinal)
     {
-        ["Antidote"] = Neck(new Vector3(0f, 0.37f, 0.24f)),
-        ["Cure-All"] = Neck(new Vector3(0f, 0.19f, 0.18f)),
-        ["Balloon"] = Neck(new Vector3(0f, -0.40f, 0f)),
-        ["BalloonBunch"] = Neck(new Vector3(0f, -0.30f, 0.04f)),
+        // The knot, the balloons above the thumb. Its collider hull reads 0.021 m deeper than the drawn mesh at the
+        // 20-degree tilt that clears the mesh (0.063 against 0.042 m, extra-grips.md): that is its allowance.
+        ["BalloonBunch"] = new(
+            true,
+            new Vector3(0f, -0.30f, 0.04f),
+            Up,
+            false,
+            Vector3.Zero,
+            SecondGripKind.Game,
+            0.021f
+        ),
         // The fist on the bail's top with the bail above the thumb: the body hangs below the fist like the
         // Lantern's in a level, thumb-up hold (a forearm along +y laid it on its side).
         ["Lantern_Faerie"] = new(
@@ -131,9 +110,6 @@ public static class GripMove
             Vector3.Zero,
             SecondGripKind.MirroredHandR
         ),
-        ["C_Pawn B"] = Neck(new Vector3(0f, -0.155f, 0.015f)),
-        ["C_Pawn W"] = Neck(new Vector3(0f, -0.155f, 0.015f)),
-        ["C_Pawn_m Variant"] = Neck(new Vector3(0f, -0.155f, 0.015f)),
         ["RopeSpool"] = Rim(),
         ["Anti-Rope Spool"] = Rim(),
     };
@@ -146,53 +122,7 @@ public static class GripMove
     {
         move = default;
         var key = ItemFront.Key(name);
-        return key != null && !ParkedNames.Contains(key) && Moves.TryGetValue(key, out move);
-    }
-
-    /// <summary>The table entry of the item named <paramref name="name"/>, parked or not (tests, tools).</summary>
-    public static bool TryGetEntry(string name, out GripMoveEntry move)
-    {
-        move = default;
-        var key = ItemFront.Key(name);
         return key != null && Moves.TryGetValue(key, out move);
-    }
-
-    /// <summary>
-    /// Moves kept in the table but not used: against the item's convex collider hull the forearm guard reads every
-    /// neck and knot grip as deep in the item, whatever the drawn mesh shows (#221). The items keep the game's grips
-    /// until the forearm depth is measured on the drawn meshes.
-    /// </summary>
-    // shortcut: parked by name; replace with per-item allowances measured on the drawn meshes, or delete the moves.
-    public static IReadOnlyCollection<string> Parked => ParkedNames;
-
-    private static readonly HashSet<string> ParkedNames = new(StringComparer.Ordinal)
-    {
-        "Antidote",
-        "Cure-All",
-        "Balloon",
-        "BalloonBunch",
-        "C_Pawn B",
-        "C_Pawn W",
-        "C_Pawn_m Variant",
-    };
-
-    /// <summary>The Cursed Skull's jaw grip is parked with the neck moves: the guard refuses it on the collider hull
-    /// (#221).</summary>
-    public const bool JawParked = true;
-
-    /// <summary>The second main grip the player may choose on the item named <paramref name="name"/>; none while
-    /// <see cref="JawParked"/>.</summary>
-    public static bool TryGetAlt(string name, out JawGrip alt) =>
-        TryGetJaw(name, out alt) && !JawParked;
-
-    /// <summary>The Cursed Skull's jaw grip, parked or not (tests, tools).</summary>
-    public static bool TryGetJaw(string name, out JawGrip alt)
-    {
-        alt = default;
-        if (!string.Equals(ItemFront.Key(name), "Cursed Skull", StringComparison.Ordinal))
-            return false;
-        alt = new JawGrip(ItemFront.TryGet("Cursed Skull", out var front) ? front : -Vector3.UnitZ);
-        return true;
     }
 
     /// <summary>
@@ -222,13 +152,13 @@ public static class GripMove
     /// <summary>The tilt step <see cref="ClearForearm"/> tries, degrees.</summary>
     public const float TiltStepDegrees = 10f;
 
-    /// <summary>The most <see cref="ClearForearm"/> tilts a grip, degrees: past it a bottle or pawn would lie along the
+    /// <summary>The most <see cref="ClearForearm"/> tilts a grip, degrees: past it the item would lie along the
     /// forearm, and the guard dropping the move (vr.504 fails) is the better answer.</summary>
     public const float TiltMaxDegrees = 40f;
 
-    /// <summary>The most a moved grip's key axis (the opening, the balloon, the pawn's head, the lantern's bail: item
-    /// +y on the thumb side) may leave the thumb side, degrees: within it a bottle still opens toward the mouth and a
-    /// body still hangs below the fist.</summary>
+    /// <summary>The most a moved grip's key axis (the balloons, the lantern's bail: item +y on the thumb side) may
+    /// leave the thumb side, degrees: within it the balloons still float above the fist and a body still hangs below
+    /// it.</summary>
     public const float MoveKeepDegrees = 30f;
 
     /// <summary>
@@ -287,16 +217,6 @@ public static class GripMove
         return grip;
     }
 
-    /// <summary>A right-hand grip with the palm facing item +y and the fingers along <paramref name="front"/>'s level
-    /// part (item −z when it has none): a palm under the item.</summary>
-    public static Quaternion PalmUp(Vector3 front)
-    {
-        var f = front - Vector3.Dot(front, Up) * Up;
-        f = f.LengthSquared() < 1e-8f ? -Vector3.UnitZ : Vector3.Normalize(f);
-        // Fingers are grip -Y and the palm grip -X, so grip +Z (palm cross fingers) is up cross front.
-        return UnityQuat.LookRotation(Vector3.Cross(Up, f), -f);
-    }
-
     /// <summary>
     /// Turns a right-hand grip pose into the left-hand pose mirrored across the plane through <paramref name="centre"/>
     /// with normal <paramref name="normal"/>: the position is reflected and the rotation becomes <c>M_n R M_x</c>,
@@ -352,9 +272,6 @@ public static class GripMove
         MirrorAcross(ref pos, ref rot, centre, across);
         return true;
     }
-
-    private static GripMoveEntry Neck(Vector3 fist) =>
-        new(true, fist, Up, false, Vector3.Zero, SecondGripKind.Game);
 
     private static GripMoveEntry Rim() =>
         new(false, Vector3.Zero, Vector3.Zero, false, Vector3.Zero, SecondGripKind.OppositeRim);

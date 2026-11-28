@@ -168,8 +168,8 @@ internal static class PhysicalInteraction
     private static bool pendingLeft;
     private static float pendingTime = -10f;
 
-    /// <summary>The pickup grab of an item whose main grip follows where the hand closed (Core GripAlong.AtPickup, the
-    /// Cursed Skull's jaw): the grabbing hand's bone in the item's frame, the item, the hand and when. Kept apart from
+    /// <summary>The pickup grab of an item whose main grip follows where the hand closed (Core GripAlong.AtPickup):
+    /// the grabbing hand's bone in the item's frame, the item, the hand and when. Kept apart from
     /// <see cref="pendingTime"/>, which the arrival resets, until the fit can read it (<see cref="ApplyGrabChoice"/>).</summary>
     private static Vector3 grabPoint;
     private static Item grabItem;
@@ -1235,9 +1235,7 @@ internal static class PhysicalInteraction
         grabItem = null;
         if (target is not Item item || item == null)
             return;
-        bool picks =
-            (GripAlong.TryGet(item.name, out var line) && line.AtPickup)
-            || GripMove.TryGetAlt(item.name, out _);
+        bool picks = GripAlong.TryGet(item.name, out var line) && line.AtPickup;
         var t = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
         var bones = HandRig.Built(left);
         if (!picks || t == null || bones == null || !NearItem(item, t.position, HeldSurfaceReach))
@@ -1865,10 +1863,7 @@ internal static class PhysicalInteraction
     {
         // Read before the hand flips, while the old two-hand join still holds: the new main hand keeps the point it
         // closed on, measured in the new hold from its default grip.
-        if (
-            (GripAlong.TryGet(item.name, out _) || GripMove.TryGetAlt(item.name, out _))
-            && Hold.Bind(item)
-        )
+        if (GripAlong.TryGet(item.name, out _) && Hold.Bind(item))
         {
             var driver = AvatarPoseDriver.Of(Character.localCharacter);
             LocalHold.GripChoice =
