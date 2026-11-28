@@ -3240,6 +3240,14 @@ internal sealed partial class SelfTestRunner
                 blocker.collider.GetComponentInParent<ScoutStatue>() == statue
                     ? "the statue"
                     : F($"{ColliderWho(blocker.collider)} at {blocker.distance:0.00} m");
+        // What the pick finds past loose items on that line (#251): the statue, or nothing when the line misses it.
+        var pastTaker = PhysicalInteraction.TakerPast(
+            me,
+            lineFrom,
+            (aimAt - lineFrom).normalized,
+            Vector3.Distance(lineFrom, aimAt) + 0.3f
+        );
+        string past = ReferenceEquals(pastTaker, statue) ? "the statue" : Label(pastTaker);
         float headOff = Vector3.Angle(
             Flat(forward),
             Flat(rig.Origin.InverseTransformPoint(socketAt) - head)
@@ -3263,7 +3271,7 @@ internal sealed partial class SelfTestRunner
         float camToSocket = Vector3.Distance(MainCamera.instance.transform.position, socketAt);
         var where =
             $"socket {socketUp:0.00} m over the feet, {camToSocket:0.00} m from the camera (vanilla reach "
-            + $"{interaction.distance:0.0} m); pointing hand {fromEye:0.00} m from the eye, its line to the socket meets {blockedBy}, head {headOff:0} deg off the socket";
+            + $"{interaction.distance:0.0} m); pointing hand {fromEye:0.00} m from the eye, its line to the socket meets {blockedBy} (past loose items: {past}), head {headOff:0} deg off the socket";
         if (fromEye > 1f)
         {
             Fail("reach guard: the pointing hand is out of arm's reach: " + where);
