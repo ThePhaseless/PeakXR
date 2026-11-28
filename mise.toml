@@ -53,11 +53,11 @@ run = 'dotnet test PeakXR.sln -c Release --coverlet --coverlet-output-format cob
 
 [tasks.format]
 description = "Format all C# with CSharpier"
-run = "csharpier format ."
+run = "csharpier format src tests tools"
 
 [tasks.format-check]
 description = "Fail if any C# file is not CSharpier-formatted"
-run = "csharpier check ."
+run = "csharpier check src tests tools"
 
 [tasks.package]
 description = "Build the Thunderstore zip and an unpacked copy into dist/"

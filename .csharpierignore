@@ -1,5 +1,0 @@
-# Other checkouts and the read-only game decompile are not this tree's source.
-.worktrees/
-.claude/
-decomp/
-decomp.prev/
