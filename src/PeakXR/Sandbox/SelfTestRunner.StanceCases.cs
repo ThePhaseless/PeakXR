@@ -523,6 +523,7 @@ internal sealed partial class SelfTestRunner
         // before the step gives up, and the skip names what lay on it. Turned, it clears the ledge's 3 m wide strip.
         ReleaseHead();
         RaycastHit slope = default;
+        var slabDir = ahead;
         bool onSlab = false;
         var onTheSlab = new List<string>(SlopeTurns.Length);
         foreach (float turn in SlopeTurns)
@@ -531,6 +532,7 @@ internal sealed partial class SelfTestRunner
             if (TestSlope(start + dir * 3f, dir, 40f, out slope))
             {
                 onSlab = true;
+                slabDir = dir;
                 if (turn != 0f)
                     notes.Add(
                         F(
@@ -555,6 +557,9 @@ internal sealed partial class SelfTestRunner
         else
         {
             yield return WarpStand(c, slope.point);
+            // A turned slab: face up it, so the lean and the snaps still run up the slope.
+            if (slabDir != ahead)
+                rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), slabDir, Vector3.up));
             yield return RecenterHead(rig);
             home = CaseHome(rig);
             level = LevelNow();

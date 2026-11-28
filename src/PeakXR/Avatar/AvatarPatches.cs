@@ -780,7 +780,7 @@ internal static class AvatarPatches
                 why =
                     Time.time - pieceRefusalLoggedAt < 0.5f
                         ? "the sweep hit something"
-                        : "the sweep hit " + BlockerText();
+                        : "the sweep hit " + BlockerText(SweepBackoff);
                 StanceCounters.CountSweepRefusal();
             }
             if (why != null)
@@ -841,9 +841,12 @@ internal static class AvatarPatches
                 var refusedNow = Queue.Refused - refused0;
                 PlaceRefused += refusedNow;
                 // TurnRigid already counted this as a turn refusal.
+                // Named only when the line is logged, as for the piece sweep above.
                 LogRefusal(
                     "piece",
-                    "the turn's hand or item sweep hit something",
+                    Time.time - pieceRefusalLoggedAt < 0.5f
+                        ? "the turn's hand or item sweep hit something"
+                        : "the turn's hand or item sweep hit " + BlockerText(0f),
                     refusedNow.Length(),
                     "m",
                     ref pieceRefusalsUnlogged,
@@ -980,7 +983,9 @@ internal static class AvatarPatches
                 StanceCounters.CountTurnRefusal();
                 LogRefusal(
                     "turn",
-                    "the hands' or the item's sweep hit something",
+                    Time.time - turnRefusalLoggedAt < 0.5f
+                        ? "the hands' or the item's sweep hit something"
+                        : "the hands' or the item's sweep hit " + BlockerText(0f),
                     degrees,
                     "deg",
                     ref turnRefusalsUnlogged,
@@ -1302,8 +1307,10 @@ internal static class AvatarPatches
         /// buffer.</summary>
         private static int blocker = -1;
 
-        /// <summary>What the last refusing sweep hit, for the refusal line (vr.307's slope, #169).</summary>
-        private static string BlockerText()
+        /// <summary>What the last refusing sweep hit, for the refusal line (vr.307's slope, #169).
+        /// <paramref name="backoff"/> is how far behind the moving part the sweep started, so the distance reads
+        /// from the part.</summary>
+        private static string BlockerText(float backoff)
         {
             if (blocker < 0)
                 return "something (a full hit buffer)";
@@ -1311,7 +1318,7 @@ internal static class AvatarPatches
             return hit.collider == null
                 ? "something"
                 : System.FormattableString.Invariant(
-                    $"{hit.collider.name} on layer {LayerMask.LayerToName(hit.collider.gameObject.layer)} at {hit.distance:0.000} m"
+                    $"{hit.collider.name} on layer {LayerMask.LayerToName(hit.collider.gameObject.layer)} {Mathf.Max(0f, hit.distance - backoff):0.000} m along the move"
                 );
         }
 
