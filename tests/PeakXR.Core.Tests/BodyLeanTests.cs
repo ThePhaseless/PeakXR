@@ -384,6 +384,57 @@ public class BodyLeanHeldHeadTests
         );
     }
 
+    [Fact]
+    public void TwistWithin_UnderTheCap_KeepsTheWholeTwist()
+    {
+        var twist = new Vector2(-0.10f, -0.02f);
+        Assert.Equal(twist, BodyLean.TwistWithin(new Vector2(0f, 0.01f), twist, 0.136f));
+    }
+
+    [Theory]
+    [InlineData(0f, 0f)] // a held item's stoop: the swing alone is past the cap
+    [InlineData(0.01f, 0.04f)] // the stance leans too
+    [InlineData(-0.03f, -0.02f)]
+    public void TwistWithin_PastTheCap_KeepsTheTotalOnIt(float sx, float sy)
+    {
+        var stance = new Vector2(sx, sy);
+        var twist = new Vector2(-0.20f, -0.06f);
+        var kept = BodyLean.TwistWithin(stance, twist, 0.136f);
+        Assert.Equal(0.136f, (stance + kept).Length(), 4);
+        // Shortened, never turned.
+        Assert.Equal(0f, kept.X * twist.Y - kept.Y * twist.X, 5);
+        Assert.InRange(Vector2.Dot(kept, twist), 0f, twist.LengthSquared());
+    }
+
+    [Fact]
+    public void TwistWithin_UnderAStanceLeanPastTheCap_AddsNoTilt()
+    {
+        // The player leans 0.25 m: that lean stays whole, and the twist may only take tilt off it.
+        var stance = new Vector2(0f, 0.25f);
+        Assert.Equal(
+            Vector2.Zero,
+            BodyLean.TwistWithin(stance, new Vector2(-0.10f, 0.02f), 0.136f)
+        );
+        var against = BodyLean.TwistWithin(stance, new Vector2(-0.10f, -0.05f), 0.136f);
+        Assert.True((stance + against).Length() <= 0.25f + 1e-5f);
+        Assert.Equal(new Vector2(-0.10f, -0.05f), against);
+    }
+
+    [Fact]
+    public void TwistWithin_OfNoTwist_IsZero() =>
+        Assert.Equal(
+            Vector2.Zero,
+            BodyLean.TwistWithin(new Vector2(0.1f, 0f), Vector2.Zero, 0.136f)
+        );
+
+    [Fact]
+    public void TheTwistTiltCap_IsTwelveDegreesOfSpineOverTheDeadband() =>
+        TestUtil.Near(
+            0.56f * MathF.Sin(12f * MathF.PI / 180f) + 0.02f,
+            BodyLean.TwistTiltReach(0.56f),
+            1e-5f
+        );
+
     [Theory]
     [InlineData(0f)]
     [InlineData(float.NaN)]

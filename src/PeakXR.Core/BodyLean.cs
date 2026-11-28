@@ -114,6 +114,33 @@ public static class BodyLean
             Math.Clamp(degrees, -BodyTurn.TwistLimit, BodyTurn.TwistLimit)
         );
 
+    /// <summary>The most the spine tilts with a twist's lean in it (degrees): the user's pick is about 10 at the twist
+    /// limit (#183). The swing alone asked 13-15 with the stance's own lean and 19 under a held item's stoop.</summary>
+    public const float TwistTiltMost = 12f;
+
+    /// <summary>The level want (m) that bends a spine <paramref name="reach"/> long (spine joint to head joint) by
+    /// <see cref="TwistTiltMost"/>: the lean drops <see cref="WantDeadband"/> first.</summary>
+    public static float TwistTiltReach(float reach) =>
+        reach * MathF.Sin(TwistTiltMost * Deg2Rad) + WantDeadband;
+
+    /// <summary>
+    /// As much of <paramref name="twist"/> (<see cref="TwistBack"/>) as keeps the lean's whole want, the
+    /// <paramref name="stance"/>'s own plus it, within <paramref name="most"/> (level m): shortened, never turned. A
+    /// stance lean already past <paramref name="most"/> stays whole (the player leans that far), and the twist then
+    /// only counts as far as it adds no tilt.
+    /// </summary>
+    public static Vector2 TwistWithin(Vector2 stance, Vector2 twist, float most)
+    {
+        float tt = twist.LengthSquared();
+        if (!(tt > 1e-12f))
+            return Vector2.Zero;
+        float st = Vector2.Dot(stance, twist);
+        float ss = stance.LengthSquared();
+        float room = MathF.Max(most * most - ss, 0f);
+        float k = (-st + MathF.Sqrt(st * st + tt * room)) / tt;
+        return Math.Clamp(k, 0f, 1f) * twist;
+    }
+
     /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up or lets it go (m/s): over a hand-led twist
     /// (25 degrees in 0.3 s is 0.35 m/s), under the hips' catch-up to a stick push, which takes the whole twist out in
     /// two physics steps (3.7 m/s) and jerked the shoulders under a held item (vr.311-walk-turn).</summary>

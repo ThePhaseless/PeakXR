@@ -1546,6 +1546,12 @@ internal sealed partial class SelfTestRunner
         // The held turn's return: the body back on the head first.
         yield return Wait(2f);
         yield return TurnHead(home, level, hands, 0f, WalkTurnDegrees, 0f);
+        // The twist's lean under a held item's stoop, where the swing is past the tilt cap (#183): records.
+        notes.Add(
+            F(
+                $"vr.311 twist with an item: the drawn eyes {StanceJudges.EyesOff(c, out _):0.000} m off the view at a {AvatarPatches.BodyFacing.Twist:0.0} deg twist, lean {(driver != null ? driver.LeanDegrees : float.NaN):0.0} deg"
+            )
+        );
         int rigid0 = AvatarPatches.Pivot.RigidTurns;
         int lower0 = AvatarPatches.Pivot.LowerTurns;
         bool hand = !VRInput.LeftHanded;

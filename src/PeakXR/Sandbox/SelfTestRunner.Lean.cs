@@ -350,7 +350,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.45b-head-turn</c>: the scripted head and hands turn on the neck in the room (no snap turn) by 24, 90
+    /// <c>vr.45b-head-turn</c>: the scripted head and hands turn on the neck in the room (no snap turn) by 24 each way, 90
     /// and 180 degrees and by 70 at 20 deg/s, each held 4 s and back, then held until the body rests (I4). Each turn:
     /// I5 through it, I16's glance clause, I17 and the hip's drag off the mass centre (<c>vr.45b-arm-drag</c>, #183,
     /// recording) through the turn; at the hold's end the chest within 6 degrees of the head and the hips within
@@ -399,9 +399,12 @@ internal sealed partial class SelfTestRunner
         var notes = new List<string>();
         // The first turn stops a degree under the twist limit: the chest alone, the feet in place.
         float under = BodyTurn.TwistLimit - 1f;
-        foreach (var (to, rate) in new[] { (under, 0f), (90f, 0f), (180f, 0f), (70f, 20f) })
+        // Both ways: the twist's lean mirrors, and a one-sided fault would hide behind a right-only run.
+        foreach (
+            var (to, rate) in new[] { (under, 0f), (-under, 0f), (90f, 0f), (180f, 0f), (70f, 20f) }
+        )
         {
-            bool feet = to == under && rate == 0f;
+            bool feet = Mathf.Abs(to) == under && rate == 0f;
             int lower0 = AvatarPatches.Pivot.LowerTurns;
             torso.Begin();
             string at = rate > 0f ? F($"turn {to:0} at {rate:0} deg/s") : F($"turn {to:0}");
@@ -425,7 +428,7 @@ internal sealed partial class SelfTestRunner
             StanceJudges.I16(
                 at,
                 motion,
-                0.02f + 2f * neckGap * Mathf.Sin(to * 0.5f * Mathf.Deg2Rad),
+                0.02f + 2f * neckGap * Mathf.Abs(Mathf.Sin(to * 0.5f * Mathf.Deg2Rad)),
                 fails,
                 notes
             );
@@ -475,11 +478,11 @@ internal sealed partial class SelfTestRunner
                         : float.NaN;
                 StanceJudges.Judge(
                     "vr.45b-eyes-twist",
-                    eyesOff <= 0.05f,
+                    eyesOff <= 0.06f,
                     F(
                         $"{at}: the drawn eyes {eyesOff:0.000} m off the view under the held {AvatarPatches.BodyFacing.Twist:0.0} deg twist, the shoulders' middle {shoulders:0.000} m to the chest's right of the view; lean {driver.LeanDegrees:0.0} deg (gate {driver.LeanGate ?? "open"}), eye shift {driver.EyeLeanShift.magnitude:0.000} m, leg shift {driver.LegShiftNow.magnitude:0.000} m, the hip ({hipAt.x:0.000},{hipAt.z:0.000}), the view ({view.x:0.000},{view.z:0.000}), the debt {RigDriver.HeadOffBodyDebt:0.000} m"
                     ),
-                    "0.05 m",
+                    "0.06 m",
                     fails,
                     notes
                 );

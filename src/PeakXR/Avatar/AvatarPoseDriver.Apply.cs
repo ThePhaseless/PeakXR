@@ -715,8 +715,14 @@ public partial class AvatarPoseDriver
         UnleanedYaw = Rig.RigDriver.BodyHeading(c, 0f);
         var target = Pose.HeadPosition + AnimatedOffset();
         headOffBody = target - eye;
-        // Back by the twist's swing of the neck point, so a chest turned over still hips keeps under the view.
-        target += twistBack;
+        // Back by the twist's swing of the neck point, so a chest turned over still hips keeps under the view, as far
+        // as the whole bend stays within BodyLean.TwistTiltMost.
+        var back = BodyLean.TwistWithin(
+            new System.Numerics.Vector2(headOffBody.x, headOffBody.z),
+            new System.Numerics.Vector2(twistBack.x, twistBack.z),
+            BodyLean.TwistTiltReach((head.transform.position - spine.transform.position).magnitude)
+        );
+        target += new Vector3(back.X, 0f, back.Y);
         LeanGate = ClosedGate(c, w, forward);
         bool allowed = false;
         if (

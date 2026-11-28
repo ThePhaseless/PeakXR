@@ -557,16 +557,25 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>C40: head and hands turned a degree under <c>BodyTurn.TwistLimit</c> and held, the chest twisted over
     /// hips that have not turned; a witness, then an eye shot looking down (C40-look-down) to see the neck and
-    /// shoulders against the view. Unjudged.</summary>
+    /// shoulders against the view. Then the same to the left (C40-left). Unjudged.</summary>
     IEnumerator TcTwistWitness()
     {
-        yield return TcHeadTo(BodyTurn.TwistLimit - 1f, 0f, 0.6f, turnHands: true);
-        yield return Wait(1f);
-        TcLog("C40 twisted to the limit");
-        yield return Witness("C40-twisted-hips-unturned");
-        yield return LookDownShot("C40-look-down");
-        yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
-        yield return TcSettle();
+        foreach (bool left in BothHands)
+        {
+            string shot = left ? "C40-left" : "C40";
+            yield return TcHeadTo(
+                (left ? -1f : 1f) * (BodyTurn.TwistLimit - 1f),
+                0f,
+                0.6f,
+                turnHands: true
+            );
+            yield return Wait(1f);
+            TcLog(shot + " twisted to the limit");
+            yield return Witness(shot + "-twisted-hips-unturned");
+            yield return LookDownShot(shot + "-look-down");
+            yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
+            yield return TcSettle();
+        }
     }
 
     /// <summary><c>vr.45c-point-self</c> (one hand 0.25 m ahead of the chest, pointing back) and
