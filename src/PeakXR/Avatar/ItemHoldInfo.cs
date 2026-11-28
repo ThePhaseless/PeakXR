@@ -834,6 +834,9 @@ internal sealed class ItemHoldInfo
     internal static float FitMilliseconds;
     internal static float FitMillisecondsMax;
 
+    /// <summary>Self-test vr.504: the item whose fit took <see cref="FitMillisecondsMax"/>.</summary>
+    internal static string FitLongest;
+
     /// <summary>How far, in cells, the grip moves from the last key's cell before the key changes.</summary>
     private const float FitGripHold = 1.5f;
     private static readonly HashSet<int> slideLogged = new();
@@ -948,6 +951,8 @@ internal sealed class ItemHoldInfo
             * 1000f
             / System.Diagnostics.Stopwatch.Frequency;
         FitCount++;
+        if (ms > FitMillisecondsMax)
+            FitLongest = item.name;
         FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
         FitMilliseconds += ms;
         fits[key] = fit;
@@ -1024,11 +1029,17 @@ internal sealed class ItemHoldInfo
             // Tilted off the forearm's way when the nominal turn lays a level forearm on the item's body (#221): the
             // guard (A9) below stays the judge.
             float limitR = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s));
+            float least = float.PositiveInfinity;
             // The key axis (opening, balloon, head, bail on the thumb side) stays within MoveKeepDegrees, so a tilt
             // never shows a wrong pose: past it the move drops.
             tube = GripMove.ClearForearm(
                 tube,
-                q => MovedDepth(rightRig, gameR, q.U() * lr, s),
+                q =>
+                {
+                    float d = MovedDepth(rightRig, gameR, q.U() * lr, s);
+                    least = Mathf.Min(least, d);
+                    return d;
+                },
                 limitR,
                 GripFrame.ThumbSide,
                 GripMove.MoveKeepDegrees,
@@ -1038,7 +1049,7 @@ internal sealed class ItemHoldInfo
             if (tilt > 0f || !cleared)
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar] grip move {item.name} x{s:0.00}: {(cleared ? $"tilted {tilt:0} deg off the forearm" : $"no tilt up to {GripMove.TiltMaxDegrees:0} deg with its key axis within {GripMove.MoveKeepDegrees:0} clears the forearm")} (limit {limitR:0.000})"
+                        $"[avatar] grip move {item.name} x{s:0.00}: {(cleared ? $"tilted {tilt:0} deg off the forearm" : $"no tilt up to {GripMove.TiltMaxDegrees:0} deg with its key axis within {GripMove.MoveKeepDegrees:0} clears the forearm")} (limit {limitR:0.000}, least depth tried {least:0.000}; {MoveDiag(rightRig, gameR, tube.U() * lr, s)})"
                     )
                 );
             rotR = tube.U() * lr;
@@ -1260,10 +1271,7 @@ internal sealed class ItemHoldInfo
             var text = System.FormattableString.Invariant(
                 $"[avatar] stick line {item.name} x{s:0.00}: the left mirror ({result.Plane}) turns u {result.LeftLineOff:0.0} deg{(result.LeftLineOff > LeftLineOffMax ? "; the left default spot follows u" : "")}"
             );
-            if (result.LeftLineOff > LeftLineOffMax)
-                Plugin.Log.LogInfo(text);
-            else
-                Plugin.Log.LogDebug(text);
+            Plugin.Log.LogInfo(text);
         }
         return result;
 
@@ -1416,7 +1424,12 @@ internal sealed class ItemHoldInfo
     {
         float gap0 = Gap(fistR, out _);
         if (float.IsInfinity(gap0))
+        {
+            Plugin.Log.LogInfo(
+                $"[avatar] main line {item.name}: none, no collider to seat the fist on"
+            );
             return;
+        }
         var toward = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), gripR.N()).U() - gripR;
         var span = gripL - gripR;
         var seed = alongEntry.Seed switch
@@ -1428,7 +1441,12 @@ internal sealed class ItemHoldInfo
             _ => HoldSweep.StickAxis(size.N()).U(),
         };
         if (seed == Vector3.zero)
+        {
+            Plugin.Log.LogInfo(
+                $"[avatar] main line {item.name}: none, no seed ({alongEntry.Seed}; grips {span.magnitude:0.000} m apart)"
+            );
             return;
+        }
         TwoHandPose.LineExtent(
             t => TwoHandPose.LineFistOk(Gap(fistR + t * seed, out _), gap0),
             out float lo1,
@@ -1454,6 +1472,12 @@ internal sealed class ItemHoldInfo
             out float hiL
         );
         result.HasMain = loR < 0f || hiR > 0f || loL < 0f || hiL > 0f;
+        // Why a stick has no main line (vr.596, #221): the fist's seat pass, then each hand's guarded range.
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[avatar] main line {item.name} x{s:0.00}: seed {alongEntry.Seed}, fist gap {gap0:0.000} m, seated {lo1:0.000} to {hi1:0.000} m, R {loR:0.000} to {hiR:0.000} m, L {loL:0.000} to {hiL:0.000} m{(result.HasMain ? "" : " (none: shorter than the minimum or past the forearm limit)")}"
+            )
+        );
         result.MainU = u;
         result.MainFist = fistR;
         (result.MainLoR, result.MainHiR) = (loR, hiR);
@@ -1590,6 +1614,25 @@ internal sealed class ItemHoldInfo
             fist = closest + (fist - closest) * (GripFit.CloseInGap / gap);
         // Fist(rig, 0, rot) is the bone-to-fist offset at this rotation.
         return fist - Fist(rig, Vector3.zero, rot) - gameGrip;
+    }
+
+    /// <summary>Diagnostics for a move the tilt does not clear (#221): the target's gap to the colliders, which
+    /// forearm sample (0 elbow end, 8 wrist end) reaches deepest and how deep, at rotation <paramref name="rot"/>.</summary>
+    private string MoveDiag(HandRig rig, Vector3 gameGrip, Quaternion rot, float s)
+    {
+        var grip = gameGrip + MoveShift(rig, gameGrip, rot);
+        HoldGuard.ForearmPoints(grip.N(), (rot * rig.ForearmInBone).N(), armScratch);
+        int deepest = -1;
+        float least = float.PositiveInfinity;
+        for (int i = 0; i < armScratch.Length; i++)
+        {
+            float g = DrawnGap(armScratch[i].U(), grip, s);
+            if (g < least)
+                (least, deepest) = (g, i);
+        }
+        return System.FormattableString.Invariant(
+            $"target gap {Gap(moveEntry.Fist.U(), out _):0.000} m, bone gap {Gap(grip, out _):0.000} m, deepest sample {deepest} at {HoldGuard.ForearmRadius - least:0.000} m"
+        );
     }
 
     /// <summary>The deeper of both forearms' drawn depths with the moved fist on its target at bone rotation

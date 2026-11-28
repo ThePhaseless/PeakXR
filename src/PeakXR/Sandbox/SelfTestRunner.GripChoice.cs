@@ -317,7 +317,9 @@ internal sealed partial class SelfTestRunner
         yield return GripTo(left, 1f, 0.1f);
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
         if (!LocalHold.TwoHand || !driver.SecondGripItemLocal(out var grip, out var query))
-            failures.Add(item + ": the hand that let go did not join again");
+            failures.Add(
+                $"{item}: the hand that let go did not join again ({PhysicalInteraction.LastGripNote})"
+            );
         else
         {
             info.SecondSpotHold(to, query, out var spot);

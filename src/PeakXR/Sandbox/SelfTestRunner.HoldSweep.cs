@@ -461,7 +461,7 @@ internal sealed partial class SelfTestRunner
         );
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.504 left-hold fits: {ItemHoldInfo.FitCount}, {ItemHoldInfo.FitMilliseconds:0.0} ms in all, longest {ItemHoldInfo.FitMillisecondsMax:0.00} ms"
+                $"[selftest] vr.504 left-hold fits: {ItemHoldInfo.FitCount}, {ItemHoldInfo.FitMilliseconds:0.0} ms in all, longest {ItemHoldInfo.FitMillisecondsMax:0.00} ms ({ItemHoldInfo.FitLongest})"
             )
         );
         Plugin.Log.LogInfo(
@@ -532,7 +532,7 @@ internal sealed partial class SelfTestRunner
                     + (
                         ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
                             ? F(
-                                $"; a left-hold fit took {ItemHoldInfo.FitMillisecondsMax:0.00} ms (budget {SweepFitBudget:0} ms)"
+                                $"; a left-hold fit took {ItemHoldInfo.FitMillisecondsMax:0.00} ms ({ItemHoldInfo.FitLongest}; budget {SweepFitBudget:0} ms)"
                             )
                             : ""
                     )
