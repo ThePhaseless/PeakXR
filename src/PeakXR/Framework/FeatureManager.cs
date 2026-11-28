@@ -78,6 +78,9 @@ public static class FeatureManager
 
         LogReport();
         Plugin.Settings.SaveOnConfigSet = save;
+        // Flat leaves the VR-only keys unbound, and BepInEx saves those without their descriptions (PeakXR.Core.ConfigSave).
+        if (!ConfigSave.AtStartup(vrEnabled, ConfigMigration.Unbound(Plugin.Settings)))
+            return;
         try
         {
             Plugin.Settings.Save();

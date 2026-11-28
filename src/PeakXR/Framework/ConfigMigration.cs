@@ -182,6 +182,16 @@ internal static class ConfigMigration
             : null;
     }
 
+    /// <summary>How many keys <paramref name="file"/> holds that nothing has bound (<see cref="SavedText"/>); 0 when
+    /// BepInEx hides them, which keeps the old always-save behaviour.</summary>
+    public static int Unbound(ConfigFile file)
+    {
+        orphans ??= HarmonyLib.AccessTools.PropertyGetter(typeof(ConfigFile), "OrphanedEntries");
+        return orphans?.Invoke(file, null) is Dictionary<ConfigDefinition, string> entries
+            ? entries.Count
+            : 0;
+    }
+
     /// <summary>
     /// A removed setting: the text <paramref name="file"/> still holds for it (<see cref="SavedText"/>), or null, and
     /// the key leaves the file at its next save, so a note about it is logged once.
