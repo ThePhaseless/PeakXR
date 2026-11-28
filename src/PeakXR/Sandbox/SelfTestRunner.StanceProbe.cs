@@ -492,7 +492,7 @@ internal sealed partial class SelfTestRunner
         testSlab = null;
     }
 
-    /// <summary>One condition's snaps of 30, 90 and 180 degrees with the head still, each read for a second.
+    /// <summary>One condition's snaps of 30, 90 and 180 degrees (then 15 and 20 on the slope) with the head still, each read for a second.
     /// <paramref name="equip"/>, when given, runs on the 180's first physics step that leaves pieces queued.</summary>
     IEnumerator RealSnaps(
         Character c,
@@ -515,7 +515,11 @@ internal sealed partial class SelfTestRunner
         var tick = new WaitForFixedUpdate();
         if (equip == null)
             yield return NoiseFloor(c, label, tick, fails, notes);
-        foreach (float degrees in new[] { 30f, 90f, 180f })
+        // The slab also takes the two smallest snap settings, after the others so their facings stay comparable
+        // across runs (#195: the legs' pose starts at 15 degrees).
+        foreach (
+            float degrees in slope ? new[] { 30f, 90f, 180f, 15f, 20f } : new[] { 30f, 90f, 180f }
+        )
         {
             string at = F($"{label}, snap {degrees:0}");
             // The hold's 1 s cooldown after the warp's gate.

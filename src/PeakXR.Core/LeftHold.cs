@@ -15,6 +15,10 @@ public enum LeftPlane
     /// <summary>Across z through the drawn centre, the item turned half round its up axis: an item lopsided
     /// sideways but even front to back (a flag on its pole, a skewered marshmallow).</summary>
     CentreZ,
+
+    /// <summary>A plane listed by name (<see cref="ItemMirror"/>): leaning off the item's axes (the ritual dagger's
+    /// blade) or set off its drawn middle (the knights). The fit keeps the plane itself.</summary>
+    Named,
 }
 
 /// <summary>
@@ -34,6 +38,12 @@ public static class LeftHold
     /// put the plain mirror's hand inside the ball (vr.244, measured at the palm: 0.000 m left, 0.121 m right).</summary>
     public const float DeepTolerance = 0.06f;
 
+    /// <summary>A left fist this much nearer the item than the right one still keeps the plain mirror, metres. The
+    /// caller measures both at the drawn size the player sees. Nearer by more, the left hand holds the item otherwise
+    /// than the right (vr.504, #254: the Torch's left fist 0.007 m off against 0.045, the Healing Amulet's in it
+    /// against 0.024): the hold takes the plane the item is even about instead.</summary>
+    public const float NearTolerance = 0.02f;
+
     /// <summary>A plane earlier in the order wins while its asymmetry is within this of the best (share of the
     /// item's longest side).</summary>
     public const float Margin = 0.02f;
@@ -49,6 +59,26 @@ public static class LeftHold
             LeftPlane.CentreZ => new Vector3(p.X, p.Y, 2f * centre.Z - p.Z),
             _ => new Vector3(-p.X, p.Y, p.Z),
         };
+
+    /// <summary>Where a right-hold point of the item is in the left hold: reflected across a general plane.</summary>
+    public static Vector3 Reflect(Vector3 p, MirrorPlane plane) => plane.Reflect(p);
+
+    /// <summary>
+    /// <see cref="Correction(LeftPlane, Vector3, Vector3, out Vector3, out Quaternion)"/> for a general plane: item point
+    /// q is drawn where the plain mirror draws <c>M·S(q - shift)</c>, S the reflection across
+    /// <paramref name="plane"/>. M·S is a rotation (<see cref="MirrorPlane.Turn"/>) plus the translation M·S(0).
+    /// </summary>
+    public static void Correction(
+        MirrorPlane plane,
+        Vector3 shift,
+        out Vector3 pos,
+        out Quaternion rot
+    )
+    {
+        rot = plane.Turn;
+        var t = plane.Reflect(Vector3.Zero);
+        pos = new Vector3(-t.X, t.Y, t.Z) - UnityQuat.Rotate(rot, shift);
+    }
 
     /// <summary>
     /// The item-frame pose that follows the plain mirrored pose (<see cref="GripMath.MirrorX"/> of the right hold)
@@ -97,7 +127,7 @@ public static class LeftHold
 
     /// <summary>
     /// The plane for an item: the plain mirror while its fist stays on the item (<paramref name="plainGap"/>
-    /// within <see cref="Tolerance"/> above and <see cref="DeepTolerance"/> below <paramref name="rightGap"/>) and it
+    /// within <see cref="Tolerance"/> above and <see cref="NearTolerance"/> below <paramref name="rightGap"/>, both at the drawn size) and it
     /// keeps the far end's side, else the plane it is most symmetric about
     /// (asymmetries from <see cref="Asymmetry"/>), in the order Origin, CentreX, CentreZ within
     /// <see cref="Margin"/>. <paramref name="keepForward"/> (a launcher's barrel, an item with a front: <see cref="HasFront"/>) rules out the z plane, and a plane
@@ -181,8 +211,10 @@ public static class LeftHold
         origin = originIn;
         x = xIn;
         z = zIn;
-        if (origin && plainGap <= rightGap + Tolerance && plainGap >= rightGap - DeepTolerance)
+        if (origin && plainGap <= rightGap + Tolerance && plainGap >= rightGap - NearTolerance)
             return LeftPlane.Origin;
+        // A plain mirror whose fist sits too near keeps no tie preference: the shift only brings a far fist back (#254).
+        bool originTies = plainGap >= rightGap - NearTolerance;
         float best = float.PositiveInfinity;
         if (origin)
             best = asymOrigin;
@@ -190,12 +222,61 @@ public static class LeftHold
             best = Math.Min(best, asymX);
         if (z)
             best = Math.Min(best, asymZ);
-        if (origin && asymOrigin <= best + Margin)
+        if (origin && (originTies ? asymOrigin <= best + Margin : asymOrigin <= best))
             return LeftPlane.Origin;
         if (x && asymX <= best + Margin)
             return LeftPlane.CentreX;
         return z ? LeftPlane.CentreZ : LeftPlane.Origin;
     }
+
+    /// <summary>Farthest <see cref="Clear"/> moves a left hold off the forearm, metres.</summary>
+    public const float ClearMax = 0.08f;
+
+    /// <summary>The step <see cref="Clear"/> moves in, metres.</summary>
+    public const float ClearStep = 0.005f;
+
+    /// <summary>How much farther off the item than the right fist the left fist may end up when <see cref="Clear"/>
+    /// moves it, metres: the mirror judge's own gap limit (vr.504, <c>HoldSweep.MirrorGap</c>).</summary>
+    public const float ClearGapSlack = 0.02f;
+
+    /// <summary>
+    /// A left hold whose mirror plane puts the item into the forearm (a knight on its mirrored plane, 0.062 m against the
+    /// right hand's 0.017, #254): <paramref name="shift"/> moved along <paramref name="away"/> (unit, the item frame's
+    /// way from the item to the forearm) by the least distance, in <see cref="ClearStep"/> steps up to
+    /// <see cref="ClearMax"/>, that brings <paramref name="depthAt"/> within <paramref name="limit"/> while
+    /// <paramref name="gapAt"/> stays within <see cref="ClearGapSlack"/> of <paramref name="rightGap"/>. The plane
+    /// stays, so the item still looks mirrored. <paramref name="met"/> false and <paramref name="shift"/> back when
+    /// none does.
+    /// </summary>
+    public static Vector3 Clear(
+        Vector3 shift,
+        Vector3 away,
+        Func<Vector3, float> depthAt,
+        Func<Vector3, float> gapAt,
+        float rightGap,
+        float limit,
+        out bool met
+    )
+    {
+        for (float d = ClearStep; d <= ClearMax + 1e-5f; d += ClearStep)
+        {
+            var v = shift + away * d;
+            if (gapAt(v) > rightGap + ClearGapSlack)
+                continue;
+            if (!(depthAt(v) > limit))
+            {
+                met = true;
+                return v;
+            }
+        }
+        met = false;
+        return shift;
+    }
+
+    /// <summary>Whether mirroring across <paramref name="plane"/> puts the item's far end on the grip's other side
+    /// (<see cref="TurnsEnd(LeftPlane, Vector3, Vector3, Vector3)"/> for a general plane).</summary>
+    public static bool TurnsEnd(MirrorPlane plane, Vector3 grip, Vector3 end) =>
+        Vector3.Dot(plane.Reflect(end) - grip, end - grip) <= 0f;
 
     /// <summary>The longest side must be this many times the next for the item to have a far end worth keeping.</summary>
     public const float LongAxisRatio = 1.15f;

@@ -360,7 +360,7 @@ internal sealed class ItemHoldInfo
         if (!primaryLeft || item == null)
             return gameLocal;
         ref readonly var left = ref Left();
-        return LeftHold.Reflect(gameLocal.N(), left.Plane, left.Centre.N()).U()
+        return LeftHold.Reflect(gameLocal.N(), left.Mirror).U()
             + (primaryGrip ? left.Shift : left.SecondShift);
     }
 
@@ -421,6 +421,13 @@ internal sealed class ItemHoldInfo
     /// notes).</summary>
     internal bool LeftHasFront => item != null && Left().Front;
 
+    /// <summary>What the bound item's named left plane breaks (its far end, the forearm limit), or null (vr.504).</summary>
+    internal string LeftNamedProblem => item != null ? Left().NamedProblem : null;
+
+    /// <summary>The left hold's plane shows the player the same side of the item as the right hold, within a right
+    /// angle (<see cref="MirrorPlane.KeepsFront"/>): false for the half turn and a plane leaning like it.</summary>
+    internal bool LeftKeepsFront => item == null || Left().Mirror.KeepsFront;
+
     /// <summary>The plane the bound item's left hold mirrors across (self-test notes).</summary>
     internal LeftPlane LeftPlaneUsed => item != null ? Left().Plane : LeftPlane.Origin;
 
@@ -438,8 +445,7 @@ internal sealed class ItemHoldInfo
             ref readonly var left = ref Left();
             var grip = GripLocal.N();
             return LeftHold.TurnsEnd(
-                left.Plane,
-                left.Centre.N(),
+                left.Mirror,
                 grip,
                 HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip)
             );
@@ -474,11 +480,7 @@ internal sealed class ItemHoldInfo
         ref readonly var left = ref Left();
         // The reflection is its own inverse.
         return LeftHold
-            .Reflect(
-                (holdLocal - (primaryGrip ? left.Shift : left.SecondShift)).N(),
-                left.Plane,
-                left.Centre.N()
-            )
+            .Reflect((holdLocal - (primaryGrip ? left.Shift : left.SecondShift)).N(), left.Mirror)
             .U();
     }
 
@@ -596,7 +598,7 @@ internal sealed class ItemHoldInfo
     public void LeftCorrection(out Vector3 pos, out Quaternion rot)
     {
         ref readonly var left = ref Left();
-        LeftHold.Correction(left.Plane, left.Centre.N(), left.Shift.N(), out var p, out var r);
+        LeftHold.Correction(left.Mirror, left.Shift.N(), out var p, out var r);
         pos = p.U();
         rot = r.U();
     }
@@ -726,6 +728,16 @@ internal sealed class ItemHoldInfo
 
         public LeftPlane Plane;
         public Vector3 Centre;
+
+        /// <summary>The plane of a <see cref="LeftPlane.Named"/> fit (Core <see cref="ItemMirror"/>).</summary>
+        public MirrorPlane Named;
+
+        /// <summary>What a named plane breaks that the collider rules keep (its far end, the forearm limit), or null.</summary>
+        public string NamedProblem;
+
+        /// <summary>The plane the left hold mirrors across: the axis plane, or the named one.</summary>
+        public readonly MirrorPlane Mirror =>
+            Plane == LeftPlane.Named ? Named : MirrorPlane.Of(Plane, Centre.N());
         public Vector3 Shift;
         public Vector3 SecondShift;
 
@@ -770,9 +782,19 @@ internal sealed class ItemHoldInfo
 
     private static readonly Dictionary<ushort, Entry> byId = new();
 
-    /// <summary>Fits keyed by item id and drawn scale (<see cref="FitKey"/>): the local player's own item is drawn at
-    /// <c>Interaction.HeldItemScale</c>, a peer's view of it at game size.</summary>
-    private static readonly Dictionary<int, Fit> fits = new();
+    /// <summary>Fits keyed by item id, drawn scale and grip pose (<see cref="FitKey"/>): the local player's own item is
+    /// drawn at <c>Interaction.HeldItemScale</c>, a peer's view of it at game size, and an item's own animation can move
+    /// its <c>Hand_R</c>.</summary>
+    private static readonly Dictionary<(int, int, int, int), Fit> fits = new();
+
+    /// <summary>Self-test vr.504: fits measured, their total and longest time, milliseconds. A fit runs on the frame an
+    /// item is first held at a grip pose, so it must stay short (#254).</summary>
+    internal static int FitCount;
+    internal static float FitMilliseconds;
+    internal static float FitMillisecondsMax;
+
+    /// <summary>How far, in cells, the grip moves from the last key's cell before the key changes.</summary>
+    private const float FitGripHold = 1.5f;
     private static readonly HashSet<int> slideLogged = new();
     private static readonly List<MeshFilter> filters = new();
     private static readonly List<SkinnedMeshRenderer> skins = new();
@@ -799,11 +821,72 @@ internal sealed class ItemHoldInfo
     // shortcut: a peer's game-size view of an item uses the plane chosen for game size, not the holder's drawn one, and
     // clamps a received grip choice (Choice, ChosenAlong) to its game-size guarded range, which can be narrower than the
     // holder's at HeldItemScale; upgrade only if a two-player check shows a visible mismatch.
-    private static int FitKey(Item item, out float s)
+    private (int, int, int, int) FitKey(out float s)
     {
         s = HeldItemScale.Factor(item);
-        return item.itemID * 64 + Mathf.Clamp(Mathf.RoundToInt(s / 0.05f), 1, 63);
+        int idScale = item.itemID * 64 + Mathf.Clamp(Mathf.RoundToInt(s / 0.05f), 1, 63);
+        // The grip's pose in 2 cm cells: the ritual dagger's idle clip holds Hand_R 0.05 m off the prefab's pose (#254).
+        var grip = GripRight != null ? GripRight.localPosition : Vector3.zero;
+        int id = item.GetInstanceID();
+        if (keyStates.Count > 512)
+            keyStates.Clear();
+        keyStates.TryGetValue(id, out var st);
+        if (st.Frame != Time.frameCount)
+        {
+            st.Still =
+                (grip - st.Grip).sqrMagnitude < FitGripStill * FitGripStill ? st.Still + 1 : 0;
+            st.Grip = grip;
+            st.Frame = Time.frameCount;
+        }
+        var g = grip / FitGripStep;
+        // The item instance keeps its key (every holder of it reads one fit) while it is in use (a stab in progress),
+        // while its grip is still moving (a clip blending in), and while the grip stays within FitGripHold cells.
+        bool keep =
+            st.Key.Item1 == idScale
+            && (
+                item.isUsingPrimary
+                || item.isUsingSecondary
+                || item.castProgress > 0f
+                || st.Still < FitStillFrames
+                || (
+                    Mathf.Abs(g.x - st.Key.Item2) <= FitGripHold
+                    && Mathf.Abs(g.y - st.Key.Item3) <= FitGripHold
+                    && Mathf.Abs(g.z - st.Key.Item4) <= FitGripHold
+                )
+            );
+        if (!keep)
+            st.Key = (idScale, Mathf.RoundToInt(g.x), Mathf.RoundToInt(g.y), Mathf.RoundToInt(g.z));
+        keyStates[id] = st;
+        return st.Key;
     }
+
+    /// <summary>Self-test vr.504: forgets every fit, so the sweep measures and times each item's fit itself.</summary>
+    internal static void ForgetFits()
+    {
+        fits.Clear();
+        keyStates.Clear();
+    }
+
+    /// <summary>Per item instance: the key its fit is read under and how long its grip has held still.</summary>
+    private struct KeyState
+    {
+        public (int, int, int, int) Key;
+        public Vector3 Grip;
+        public int Still;
+        public int Frame;
+    }
+
+    private static readonly Dictionary<int, KeyState> keyStates = new();
+
+    /// <summary>A grip that moves less than this in a frame is still, metres.</summary>
+    private const float FitGripStill = 0.002f;
+
+    /// <summary>Frames the grip must hold still before the key moves to its new cell: a clip blending in is fitted at
+    /// its rest, not on the way.</summary>
+    private const int FitStillFrames = 3;
+
+    /// <summary>How finely the fit cache tells grip poses apart, metres.</summary>
+    private const float FitGripStep = 0.02f;
 
     /// <summary>The bound item's fit at its current drawn scale: measured on the first call that may (Item.SetState
     /// makes the colliders solid while held, Item.cs:779; never on a scaled or shrunk copy), then cached; the game
@@ -812,12 +895,20 @@ internal sealed class ItemHoldInfo
     // items measured after it; add the offsets to the key if testers tweak wrists mid-session.
     private ref readonly Fit Left()
     {
-        int key = FitKey(item, out float s);
+        var key = FitKey(out float s);
         if (fits.TryGetValue(key, out fit))
             return ref fit;
         if (!CanFit())
             return ref Unmeasured;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         fit = MeasureFit(s);
+        float ms =
+            (System.Diagnostics.Stopwatch.GetTimestamp() - t0)
+            * 1000f
+            / System.Diagnostics.Stopwatch.Frequency;
+        FitCount++;
+        FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
+        FitMilliseconds += ms;
         fits[key] = fit;
         Plugin.Log.LogDebug(
             $"[avatar] left hold {item.name} x{s:0.00}: mirror {fit.Plane}, shift {fit.Shift.magnitude:0.000} m, second {fit.SecondShift.magnitude:0.000} m; grip shift R {fit.RightShift.magnitude:0.000} m L {fit.LeftGripShift.magnitude:0.000} m; line {Vector3.Distance(fit.LineA, fit.LineB):0.000} m"
@@ -929,7 +1020,14 @@ internal sealed class ItemHoldInfo
         var centre = ((BoundsMin + BoundsMax) * 0.5f).N();
         var fistR = Fist(rightRig, gripR, rotR);
         float rightGap = Gap(fistR, out _);
-        float plainGap = Gap(LeftHold.Reflect(fistR.N(), LeftPlane.Origin, centre).U(), out _);
+        // The plain mirror is judged at the drawn size the player sees, where vr.504 judges it (#254: the dagger's
+        // left fist read on the blade at game size and 0.029 m off it drawn, against the right's 0.008).
+        float rightDrawn = DrawnGap(fistR, gripR, s);
+        float plainDrawn = DrawnGap(
+            LeftHold.Reflect(fistR.N(), LeftPlane.Origin, centre).U(),
+            LeftHold.Reflect(gripR.N(), LeftPlane.Origin, centre).U(),
+            s
+        );
 
         LeftHold.Probes(BoundsMin.N(), BoundsMax.N(), probes);
         for (int i = 0; i < probes.Length; i++)
@@ -940,6 +1038,8 @@ internal sealed class ItemHoldInfo
         // Only an item with a long axis has a far end to keep: a ball or a plush as wide as it is tall has none (vr.244:
         // the CactusBall's "far end" swung round across x and nothing a player sees changed).
         var grip = gripR.N();
+        // The items whose colliders pick the wrong plane, by name (Core ItemMirror, #254).
+        bool listed = ItemMirror.TryGet(item.name, out var namedPlane);
         var end = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip);
         result.LongAxis = LeftHold.HasLongAxis(size.N());
         float asymZ = Asym(LeftPlane.CentreZ);
@@ -960,12 +1060,13 @@ internal sealed class ItemHoldInfo
         float depthX = PlaneDepth(LeftPlane.CentreX, shiftX);
         float depthZ = PlaneDepth(LeftPlane.CentreZ, shiftZ);
         result.Plane = LeftHold.Choose(
-            rightGap,
-            plainGap,
+            rightDrawn,
+            plainDrawn,
             Asym(LeftPlane.Origin),
             Asym(LeftPlane.CentreX),
             asymZ,
-            Aimed || result.Front,
+            // A barrel or a blade along +Z (a launcher, the piton) never takes the half turn: it would point back.
+            Barrel || result.Front,
             result.LongAxis && LeftHold.TurnsEnd(LeftPlane.Origin, centre, grip, end),
             result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreX, centre, grip, end),
             result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreZ, centre, grip, end),
@@ -975,11 +1076,70 @@ internal sealed class ItemHoldInfo
             depthZ,
             out result.PlanesOut
         );
+        if (listed)
+        {
+            (result.Plane, result.Named, result.PlanesOut) = (LeftPlane.Named, namedPlane, false);
+            result.Shift = ShiftAcross(fistR, rightGap, namedPlane);
+            result.PlaneDepth = DepthAcross(namedPlane, result.Shift);
+        }
         result.Centre = centre.U();
-        (result.Shift, result.PlaneDepth) =
-            result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
-            : result.Plane == LeftPlane.CentreZ ? (shiftZ, depthZ)
-            : (shiftO, depthO);
+        if (!listed)
+            (result.Shift, result.PlaneDepth) =
+                result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
+                : result.Plane == LeftPlane.CentreZ ? (shiftZ, depthZ)
+                : (shiftO, depthO);
+        // A mirror that puts the item into the left forearm past the limit (the knights on their mirrored plane, #254):
+        // the hold moves off the forearm, the plane kept, as far as the fist may go (Core LeftHold.Clear).
+        if (result.PlaneDepth > limit)
+        {
+            var mirror = result.Mirror;
+            var armMid = mirror.Reflect(armRight[HoldGuard.ForearmSamples / 2]) + result.Shift.N();
+            var off = armMid - centre;
+            if (off.LengthSquared() > 1e-8f)
+            {
+                var cleared = LeftHold.Clear(
+                    result.Shift.N(),
+                    NVector3.Normalize(off),
+                    v => DepthAcross(mirror, v.U()),
+                    v =>
+                        DrawnGap(
+                            mirror.Reflect(fistR.N()).U() + v.U(),
+                            mirror.Reflect(grip).U() + v.U(),
+                            s
+                        ),
+                    rightDrawn,
+                    limit,
+                    out bool met
+                );
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[avatar] left hold {item.name} x{s:0.00}: {result.Plane} reaches {result.PlaneDepth:0.000} m into the forearm (limit {limit:0.000}); {(met ? $"moved {(cleared - result.Shift.N()).Length():0.000} m off it" : $"no move up to {LeftHold.ClearMax:0.00} m keeps the fist on the item")}"
+                    )
+                );
+                if (met)
+                    (result.Shift, result.PlaneDepth) = (
+                        cleared.U(),
+                        DepthAcross(mirror, cleared.U())
+                    );
+            }
+        }
+        // A named plane skips the rules the collider planes pass (Choose's far end and depth): check them, so a game update
+        // that moves an item's grip or mesh off its listed plane shows (vr.504 fails on it, #254).
+        if (listed)
+        {
+            bool turns = result.LongAxis && LeftHold.TurnsEnd(namedPlane, grip, end);
+            bool deep = result.PlaneDepth > limit;
+            if (turns || deep)
+            {
+                result.NamedProblem = System.FormattableString.Invariant(
+                    $"{(turns ? "turns its far end round" : "")}{(turns && deep ? ", " : "")}{(deep ? $"reaches {result.PlaneDepth:0.000} m into the forearm (limit {limit:0.000})" : "")}"
+                );
+                Plugin.Log.LogInfo(
+                    $"[avatar] left hold {item.name} x{s:0.00}: its named plane {result.NamedProblem}"
+                );
+            }
+        }
+        // After Clear: a left mirror it moved off the forearm keeps the move (A9 judges the hold as drawn).
         if (useMove)
         {
             // A NaN depth (nothing to measure) compares false and refuses nothing.
@@ -1001,7 +1161,7 @@ internal sealed class ItemHoldInfo
             );
         var fistL = second ? Fist(leftRig, gripL, rotL) : fistR;
         if (second)
-            result.SecondShift = ShiftFor(fistL, Gap(fistL, out _), result.Plane);
+            result.SecondShift = ShiftAcross(fistL, Gap(fistL, out _), result.Mirror);
         bool takesSecond =
             second && ItemHoldTable.AcceptsSecondHand(Profile.Handedness, !item.rightHandOnly);
         if (hasAlong)
@@ -1018,37 +1178,45 @@ internal sealed class ItemHoldInfo
                 // The left hold's fist and pivot as HoldLocal maps them (it reads this fit, not yet stored); the
                 // support hand's bone-from-fist offset is a direction, reflected without the shift.
                 var bone = gripL - fistL;
-                var origin = LeftHold.Reflect(NVector3.Zero, result.Plane, centre).U();
+                var origin = LeftHold.Reflect(NVector3.Zero, result.Mirror).U();
                 result.ForeR = ForeLineAt(fistR, gripR, bone);
                 result.ForeL = ForeLineAt(
-                    LeftHold.Reflect(fistR.N(), result.Plane, centre).U() + result.Shift,
-                    LeftHold.Reflect(gripR.N(), result.Plane, centre).U() + result.Shift,
-                    LeftHold.Reflect(bone.N(), result.Plane, centre).U() - origin
+                    LeftHold.Reflect(fistR.N(), result.Mirror).U() + result.Shift,
+                    LeftHold.Reflect(gripR.N(), result.Mirror).U() + result.Shift,
+                    LeftHold.Reflect(bone.N(), result.Mirror).U() - origin
                 );
             }
         }
         return result;
 
-        float Asym(LeftPlane plane)
+        float Asym(LeftPlane plane) => AsymOf(MirrorPlane.Of(plane, centre));
+
+        float AsymOf(MirrorPlane plane)
         {
             for (int i = 0; i < probes.Length; i++)
-                reflectedGaps[i] = Gap(LeftHold.Reflect(probes[i], plane, centre).U(), out _);
+                reflectedGaps[i] = Gap(plane.Reflect(probes[i]).U(), out _);
             return LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
         }
 
-        Vector3 ShiftFor(Vector3 rightFist, float gap, LeftPlane plane)
+        Vector3 ShiftFor(Vector3 rightFist, float gap, LeftPlane plane) =>
+            ShiftAcross(rightFist, gap, MirrorPlane.Of(plane, centre));
+
+        Vector3 ShiftAcross(Vector3 rightFist, float gap, MirrorPlane plane)
         {
-            var leftFist = LeftHold.Reflect(rightFist.N(), plane, centre).U();
+            var leftFist = plane.Reflect(rightFist.N()).U();
             Gap(leftFist, out var closest);
             return LeftHold.Shift(gap, leftFist.N(), closest.N()).U();
         }
 
-        float PlaneDepth(LeftPlane plane, Vector3 shift)
+        float PlaneDepth(LeftPlane plane, Vector3 shift) =>
+            DepthAcross(MirrorPlane.Of(plane, centre), shift);
+
+        float DepthAcross(MirrorPlane plane, Vector3 shift)
         {
             var sh = shift.N();
             for (int i = 0; i < armRight.Length; i++)
-                armScratch[i] = LeftHold.Reflect(armRight[i], plane, centre) + sh;
-            return DepthAt(armScratch, LeftHold.Reflect(grip, plane, centre).U() + shift, s);
+                armScratch[i] = plane.Reflect(armRight[i]) + sh;
+            return DepthAt(armScratch, plane.Reflect(grip).U() + shift, s);
         }
     }
 
@@ -1196,14 +1364,13 @@ internal sealed class ItemHoldInfo
         if (Vector3.Dot(u, toward) < 0f)
             u = -u;
 
-        var plane = result.Plane;
-        var centre = result.Centre.N();
+        var plane = result.Mirror;
         var shift = result.Shift;
         var second = result.SecondShift;
         Extent(fistR, gripR, false, out float loR, out float hiR);
         Extent(
-            LeftHold.Reflect(fistR.N(), plane, centre).U() + shift,
-            LeftHold.Reflect(gripR.N(), plane, centre).U() + shift,
+            LeftHold.Reflect(fistR.N(), plane).U() + shift,
+            LeftHold.Reflect(gripR.N(), plane).U() + shift,
             true,
             out float loL,
             out float hiL
@@ -1217,8 +1384,8 @@ internal sealed class ItemHoldInfo
             return;
         result.HullR = Hull(fistL, gripL);
         result.HullL = Hull(
-            LeftHold.Reflect(fistL.N(), plane, centre).U() + second,
-            LeftHold.Reflect(gripL.N(), plane, centre).U() + second
+            LeftHold.Reflect(fistL.N(), plane).U() + second,
+            LeftHold.Reflect(gripL.N(), plane).U() + second
         );
 
         void Extent(Vector3 fist, Vector3 pivot, bool mirrored, out float lo, out float hi)
@@ -1233,11 +1400,8 @@ internal sealed class ItemHoldInfo
                     var off = (t * u).N();
                     for (int i = 0; i < armRight.Length; i++)
                         armScratch[i] =
-                            (
-                                mirrored
-                                    ? LeftHold.Reflect(armRight[i], plane, centre) + sh
-                                    : armRight[i]
-                            ) + off;
+                            (mirrored ? LeftHold.Reflect(armRight[i], plane) + sh : armRight[i])
+                            + off;
                     // Negated: a NaN depth (nothing to measure) refuses nothing.
                     return !(DepthAt(armScratch, pivot + t * u, s) > limit);
                 },
@@ -1285,13 +1449,13 @@ internal sealed class ItemHoldInfo
         var bone = jaw.Point(BoundsMin.N(), BoundsMax.N()).U() - Fist(rig, Vector3.zero, rot);
         HoldGuard.ForearmPoints(bone.N(), (rot * rig.ForearmInBone).N(), armScratch);
         float depthR = DepthAt(armScratch, bone, s);
-        var centre = result.Centre.N();
+        var mirror = result.Mirror;
         var sh = result.Shift.N();
         for (int i = 0; i < armScratch.Length; i++)
-            armScratch[i] = LeftHold.Reflect(armScratch[i], result.Plane, centre) + sh;
+            armScratch[i] = LeftHold.Reflect(armScratch[i], mirror) + sh;
         float depthL = DepthAt(
             armScratch,
-            LeftHold.Reflect(bone.N(), result.Plane, centre).U() + result.Shift,
+            LeftHold.Reflect(bone.N(), mirror).U() + result.Shift,
             s
         );
         if (depthR > limit || depthL > limit)

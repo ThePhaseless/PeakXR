@@ -183,7 +183,8 @@ internal sealed class DrawnHands : MonoBehaviour
             item != null,
             pose.TwoHandHold,
             driver.ItemFrameOverridden,
-            item != null && (!isLeft || !item.rightHandOnly),
+            // Only the game's own frame asks (DrawnOnRagdoll): not read while ours carries the item.
+            !driver.ItemFrameOverridden && driver.HandWelded(isLeft, item),
             Interact.PhysicalInteraction.WorldGripHolds(isLeft)
         );
     }

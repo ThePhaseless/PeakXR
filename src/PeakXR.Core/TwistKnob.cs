@@ -62,4 +62,15 @@ public sealed class TwistKnob
         var rel = UnityQuat.Mul(Quaternion.Inverse(from), to);
         return ArmTwist.TwistAngle(rel, Vector3.Normalize(localAxis)) * UnityQuat.Rad2Deg;
     }
+
+    /// <summary>
+    /// <see cref="TwistAngle"/> as the right hand reads it, whichever hand turns: the same wrist motion in the left
+    /// hand is the mirror image, a turn the other way about the hand's forward axis, so its sign flips. A knob then
+    /// turns the same way for the same pronation or supination in either hand (#254).
+    /// </summary>
+    public static float WristTwist(Quaternion from, Quaternion to, Vector3 localAxis, bool left)
+    {
+        float angle = TwistAngle(from, to, localAxis);
+        return left ? -angle : angle;
+    }
 }

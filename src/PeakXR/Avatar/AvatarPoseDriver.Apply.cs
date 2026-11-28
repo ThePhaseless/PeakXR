@@ -581,6 +581,7 @@ public partial class AvatarPoseDriver
         bool leaned = ApplyLean(w);
         if (Owner.IsLocal)
             HoldBody();
+        MirrorItemTargets();
         if (
             cfg.ArmIK
             && !ArmsSuspended
@@ -1508,15 +1509,72 @@ public partial class AvatarPoseDriver
     /// <summary>The <paramref name="left"/> hand's behind-the-back weight now (0-1, before the reach map's).</summary>
     internal float BackWeight(bool left) => left ? backWeightL : backWeightR;
 
+    /// <summary>
+    /// The game aims the arm IK at the item's <c>Hand_R</c> and <c>Hand_L</c> for a right-hand hold
+    /// (CharacterAnimations.ConfigureIK, CharacterAnimations.cs:390-401). In a one-hand left-primary hold the hand
+    /// carries, the left arm reaches for where the left hold puts its hand (position and rotation) and the right arm for
+    /// the mirrored second grip (position only: it keeps the game's right-hand rotation on <c>Hand_R</c>), so the arms
+    /// the game's IK still moves (blending in, or <c>Avatar.ArmIK</c> off) never cross to the right-hand targets (#254).
+    /// A <c>rightHandOnly</c> item has no second grip; its free arm's weight is 0 (<see cref="OnHandleIK"/>). A two-hand
+    /// hold keeps the game's targets: with ArmIK on, its own grips drive both arms (<see cref="TwoHandGrip"/>); with
+    /// ArmIK off, a two-hand hold held left is not mirrored (a known gap, #254).
+    /// </summary>
+    private void MirrorItemTargets()
+    {
+        var refs = Owner.refs;
+        var item = Owner.data.currentItem;
+        if (
+            !ItemFrameOverridden
+            || !Pose.ItemInLeftHand
+            || Pose.TwoHandHold
+            || item == null
+            || refs.IKHandTargetLeft == null
+            || refs.IKHandTargetRight == null
+            || !hold.Bind(item)
+        )
+            return;
+        var offset = AnimatedOffset();
+        if (HandBoneOnItem(item, true, out var p, out var r))
+            refs.IKHandTargetLeft.SetPositionAndRotation(p + offset, r);
+        if (hold.SecondGrip(true, out var second))
+            refs.IKHandTargetRight.position = second + offset;
+    }
+
     /// <summary>After <c>CharacterAnimations.HandleIK</c>: arms follow their own controllers, blended with vanilla's
     /// weights by <see cref="ArmWeight"/> so they go limp while the game ragdolls the body.</summary>
     internal void OnHandleIK()
     {
         float w = armBlend.Weight;
-        if (!HasFreshPose || !AvatarConfig.Instance.ArmIK || ArmsSuspended || w <= 0f)
+        if (!HasFreshPose || ArmsSuspended || w <= 0f)
             return;
         var refs = Owner.refs;
         if (refs.ikRig == null || refs.ikLeft == null || refs.ikRight == null)
+            return;
+        // The game set its item weights for a right-hand hold (CharacterAnimations.cs:350-353: the left arm off on a
+        // rightHandOnly item). A left-primary hold the hand carries mirrors them, so the holding arm keeps its IK while
+        // the mod's arms blend in, and with Avatar.ArmIK off (#254). Not while the game reaches for a friend (:344-348).
+        var data = Owner.data;
+        if (
+            ItemFrameOverridden
+            && Pose.ItemInLeftHand
+            && !Pose.TwoHandHold
+            && data.currentItem != null
+            && data.overrideIKForSeconds <= 0f
+            && !(data.isReaching && !data.isCrouching && data.sinceGrabFriend > 0.5f)
+            && refs.ikRig.weight > 0f
+        )
+        {
+            HoldHands.ArmIk(
+                refs.ikLeft.weight,
+                refs.ikRight.weight,
+                itemInLeft: true,
+                out float l,
+                out float r
+            );
+            refs.ikLeft.weight = l;
+            refs.ikRight.weight = r;
+        }
+        if (!AvatarConfig.Instance.ArmIK)
             return;
         bool vanillaOff = refs.ikRig.weight <= 0f;
         if (vanillaOff)

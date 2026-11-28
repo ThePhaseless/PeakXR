@@ -48,7 +48,16 @@ internal sealed class SpatialRuntime : MonoBehaviour
         go.AddComponent<SpatialRuntime>();
     }
 
-    private void OnEnable() => LatePose.Posed += OnBeforeRender;
+    private static SpatialRuntime self;
+
+    /// <summary>Self-test: the held-item gauges of the running instance, else null.</summary>
+    internal static HeldGauges Gauges => self != null ? self.gauges : null;
+
+    private void OnEnable()
+    {
+        self = this;
+        LatePose.Posed += OnBeforeRender;
+    }
 
     private void OnDisable() => LatePose.Posed -= OnBeforeRender;
 

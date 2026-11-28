@@ -62,6 +62,8 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.27-warm-hands", 30f, WarmStep());
         yield return WarpBack();
         yield return HandStep("vr.160-use-routes", 40f, UseRoutesStep());
+        // Restoring: a timeout mid-step must not leave Avatar.ArmIK off (DaggerArmIkOff).
+        yield return Restoring("vr.595-dagger-both-hands", 45f, DaggerBothHandsStep());
         yield return ItemStep("vr.161-drink", "Antidote", 180f, DrinkStep);
         yield return ItemStep("vr.162-build-not-at-mouth", "Checkpoint Flag", 20f, NotAtMouthStep);
         yield return ItemStep("vr.163-build", "Checkpoint Flag", 30f, BuildStep);
@@ -73,7 +75,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.167-secondary-deny", 20f, SecondaryDenyStep());
         yield return ItemStep("vr.168-shoot-hand", "RopeShooter", 30f, ShootHandStep);
         yield return HoldAimSteps();
-        yield return ItemStep("vr.169-zoom-endstop", "Binoculars", 20f, ZoomEndStopStep);
+        yield return ItemStep("vr.169-zoom-endstop", "Binoculars", 40f, ZoomEndStopStep);
         yield return ItemStep("vr.250-binocular-near-eye", "Binoculars", 20f, NearEyeLensStep);
         // vr.169 and vr.248 raise the binoculars in Hold mode; a failed or timed-out step leaves it forced.
         BinocularsConfig.ForceHold = false;
@@ -372,6 +374,7 @@ internal sealed partial class SelfTestRunner
                     EndIn = Vector3.Dot(end - hand.position, head.right) * inward,
                     EndUp = Vector3.Dot(end - hand.position, head.up),
                     Plane = info.LeftPlaneUsed,
+                    KeepsFront = info.LeftKeepsFront,
                     EvenEnds = info.LeftTurnsEnd,
                     Front = info.LeftHasFront,
                     TurnsToEyes = info.HasFront,
@@ -448,8 +451,9 @@ internal sealed partial class SelfTestRunner
                 : Flipped(l.MidIn, r.MidIn)
                 || (!l.EvenEnds && (Flipped(l.EndIn, r.EndIn) || Flipped(l.EndUp, r.EndUp)))
                     ? "the item turns the other way in the left hand"
-                // Only the z plane turns the item half round; on any other the side facing the player must stay so.
-                : l.Plane != LeftPlane.CentreZ && Flipped(l.Facing, r.Facing, 0.3f)
+                // Only a plane that turns the item round (the z plane, or one leaning like it: the flag's, #254) shows its
+                // other side; on any other the side facing the player must stay so.
+                : l.KeepsFront && Flipped(l.Facing, r.Facing, 0.3f)
                     ? "the item shows the player its other side in the left hand"
                 : null;
             if (verdict != null)
@@ -703,6 +707,9 @@ internal sealed partial class SelfTestRunner
         public float EndIn;
         public float EndUp;
         public LeftPlane Plane;
+
+        /// <summary>The left plane keeps the side facing the player (ItemHoldInfo.LeftKeepsFront).</summary>
+        public bool KeepsFront;
 
         /// <summary>The left hold turns the item round across a plane it is even about: its ends look alike.</summary>
         public bool EvenEnds;
@@ -2884,7 +2891,18 @@ internal sealed partial class SelfTestRunner
             HeadFrame(out var head, out var forward, out _);
             SetHand(left, head + forward * 0.3f + Vector3.down * 0.2f);
             yield return SpoolPayout(spool, left);
-            payout = spoolNote;
+            payout = $"{(left ? "left" : "right")} {spoolNote}";
+            // The same wrist motion pays out in the other hand too (#254); then back for the tie-off.
+            if (stepOk && held != null)
+            {
+                LocalHold.ItemInLeftHand = !left;
+                yield return Wait(0.8f);
+                SetHand(!left, head + forward * 0.3f + Vector3.down * 0.2f);
+                yield return SpoolPayout(spool, !left);
+                payout += $"; {(!left ? "left" : "right")} {spoolNote}";
+                LocalHold.ItemInLeftHand = left;
+                yield return Wait(0.8f);
+            }
             if (Affordance.Enabled)
             {
                 yield return AimSpool(c, tier, left, valid: false);
@@ -3004,16 +3022,18 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Turns the scripted hand about its fingers at <paramref name="degreesPerSecond"/> until
     /// <paramref name="done"/> or <paramref name="seconds"/> pass. The knobs read that twist
-    /// (<c>TwistKnob.TwistAngle</c> about <see cref="Core.GripFrame.Fingers"/>): positive pays rope out and zooms
-    /// out.</summary>
+    /// (<c>TwistKnob.WristTwist</c> about <see cref="Core.GripFrame.Fingers"/>): positive pays rope out and zooms
+    /// out, the same wrist motion in either hand.</summary>
     IEnumerator TwistHand(bool left, float degreesPerSecond, Func<bool> done, float seconds)
     {
         float end = Now + seconds;
+        // The left wrist's same motion is the mirror image: the other way about its fingers (#254).
+        float handed = left ? -degreesPerSecond : degreesPerSecond;
         while (Now < end && !done())
         {
             // A wrist turn: about the fingers (GripFrame), the axis ToolInput reads.
             Script(left).Rotation *= Quaternion.AngleAxis(
-                degreesPerSecond * Time.unscaledDeltaTime,
+                handed * Time.unscaledDeltaTime,
                 FingersLocal
             );
             yield return null;
@@ -3142,6 +3162,99 @@ internal sealed partial class SelfTestRunner
             stepSkip = "none of the route items exist: " + note;
         else
             stepNote = note;
+    }
+
+    /// <summary>vr.595: the ritual dagger (<c>rightHandOnly</c>, Item.cs:115) in each hand as the holding hand. The game
+    /// joins only its right hand to it (CharacterItems.cs:648, CharacterAnimations.cs:353); PeakXR's weld takes the
+    /// holding hand whichever it is. In each hand: a first-person shot of the hold for the side-by-side check, then the
+    /// bare trigger of that hand refused with the whole CantUse cue on that hand (3.1.0 gives the dagger no main use,
+    /// <c>Item.CanUsePrimary</c>, Item.cs:797-817), the dagger kept with nothing spent.</summary>
+    IEnumerator DaggerBothHandsStep()
+    {
+        var prefab = FindItem(new List<Item>(SandboxActions.Items), "RitualDagger");
+        if (prefab == null)
+        {
+            stepSkip = "no RitualDagger in this game version";
+            yield break;
+        }
+        var notes = new List<string>();
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 1;
+            yield return GiveAndHold(prefab);
+            if (!stepOk)
+                yield break;
+            LocalHold.ItemInLeftHand = left;
+            LocalHold.TwoHand = false;
+            // The weld moves to the new hand once the attach has settled (AvatarPoseDriver.ReconcileWeld), as vr.244.
+            yield return Wait(0.8f);
+            if (HeldItem() == null || LocalHold.ItemInLeftHand != left)
+            {
+                Fail($"the dagger is not in the {(left ? "left" : "right")} hand");
+                yield break;
+            }
+            LookAtHand(left);
+            yield return GlanceSettled(1f);
+            yield return ShotNow($"vr-595-dagger-{(left ? "left" : "right")}");
+            yield return PressAndExpect(left, DenyReason.CantUse);
+            if (!stepOk)
+            {
+                failNote = $"{(left ? "left" : "right")} hand: {failNote}";
+                yield break;
+            }
+            string press = stepNote;
+            yield return DaggerArmIkOff(left);
+            if (!stepOk)
+            {
+                failNote = $"{(left ? "left" : "right")} hand, Avatar.ArmIK off: {failNote}";
+                yield break;
+            }
+            notes.Add($"{(left ? "left" : "right")}: {press}; {daggerIkNote}");
+            yield return DropHeld();
+            if (!stepOk)
+                yield break;
+        }
+        stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>What <see cref="DaggerArmIkOff"/> read, for vr.595's note.</summary>
+    string daggerIkNote;
+
+    /// <summary>vr.595 with <c>Avatar.ArmIK</c> off, the game's IK moving the arms: the arm holding the dagger keeps
+    /// the game's holding weight (1) and the free one its off weight (0), whichever side holds it
+    /// (CharacterAnimations.cs:352-353 mirrored by <c>AvatarPoseDriver.OnHandleIK</c>), and the holding hand stays on
+    /// its grip (<see cref="HoldSweep.MaxHandOff"/>). Sets <see cref="daggerIkNote"/>.</summary>
+    IEnumerator DaggerArmIkOff(bool left)
+    {
+        var c = Character.localCharacter;
+        var entry = AvatarConfig.Instance.ArmIKEntry;
+        if (entry == null)
+        {
+            daggerIkNote = "ArmIK off not checked (no setting)";
+            yield break;
+        }
+        bool was = entry.Value;
+        entry.Value = false;
+        OnRestore(() => entry.Value = was);
+        yield return Wait(0.6f);
+        yield return new WaitForEndOfFrame();
+        var item = HeldItem();
+        var info = new ItemHoldInfo();
+        float holding = left ? c.refs.ikLeft.weight : c.refs.ikRight.weight;
+        float free = left ? c.refs.ikRight.weight : c.refs.ikLeft.weight;
+        float off =
+            item != null && info.Bind(item)
+                ? Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left))
+                : float.NaN;
+        entry.Value = was;
+        yield return Wait(0.3f);
+        daggerIkNote = F(
+            $"ArmIK off: holding arm IK {holding:0.00}, free arm {free:0.00}, hand {off:0.000} m off its grip"
+        );
+        if (holding < 0.99f || free > 0.01f)
+            Fail("the arm IK weights do not follow the holding hand: " + daggerIkNote);
+        else if (!(off <= HoldSweep.MaxHandOff))
+            Fail("the holding hand is off its grip: " + daggerIkNote);
     }
 
     /// <summary>vr.160's lethal checks on <paramref name="held"/> (route item <paramref name="name"/>): the first breach,
@@ -4248,7 +4361,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.169: binoculars raised in Hold mode (the trigger held, <c>binocularsActive</c>,
     /// Action_ShowBinocularOverlay.cs:7, :23-25) and the holding hand twisted outward: the zoom runs to
     /// <c>maxFov</c> (<c>AdjustFOV</c> clamps <c>lerpedFOV</c>, CameraOverride_Binoculars.cs:27-31) and twisting on
-    /// past it gives one end-stop thunk.</summary>
+    /// past it gives one end-stop thunk. In each hand in turn, the same wrist motion (#254).</summary>
     IEnumerator ZoomEndStopStep(Item prefab)
     {
         if (!Affordance.Enabled)
@@ -4261,11 +4374,36 @@ internal sealed partial class SelfTestRunner
             stepSkip = "TwistZoom is off";
             yield break;
         }
-        yield return GiveAndHold(prefab);
-        if (!stepOk)
-            yield break;
+        var notes = new List<string>();
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 1;
+            yield return GiveAndHold(prefab);
+            if (!stepOk)
+                yield break;
+            LocalHold.ItemInLeftHand = left;
+            LocalHold.TwoHand = false;
+            // The weld moves to the new hand once the attach has settled (AvatarPoseDriver.ReconcileWeld), as vr.244.
+            yield return Wait(0.8f);
+            stepNote = null;
+            yield return ZoomEndStopIn(prefab, left);
+            if (!stepOk)
+            {
+                failNote = $"{(left ? "left" : "right")} hand: {failNote}";
+                yield break;
+            }
+            notes.Add($"{(left ? "left" : "right")}: {stepNote}");
+            yield return DropHeld();
+            if (!stepOk)
+                yield break;
+        }
+        stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>vr.169 in the <paramref name="left"/> hand, the binoculars already in it.</summary>
+    IEnumerator ZoomEndStopIn(Item prefab, bool left)
+    {
         var item = HeldItem();
-        bool left = LocalHold.ItemInLeftHand;
         var binoculars = item.GetComponentInChildren<Action_ShowBinocularOverlay>();
         var zoom =
             binoculars != null ? binoculars.cameraOverride as CameraOverride_Binoculars : null;
