@@ -44,6 +44,8 @@ internal sealed partial class SelfTestRunner
         yield return WithOn("ui.04-rope-gauge", 34f, RopeGaugeStep(), s?.HeldItemGauges);
         yield return Restoring("ui.05-wrist-hud", 21f, WristHudStep());
         yield return Restoring("ui.06-top-stamina", 21f, TopStaminaStep());
+        // Pictures only, when chosen by name: eight poses of about 18 s each.
+        yield return HandStep("ui.07b-uses-shots", 200f, UsesShotsStep("ui.07b-uses-shots"));
     }
 
     /// <summary>
