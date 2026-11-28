@@ -451,8 +451,9 @@ internal sealed partial class SelfTestRunner
             if (!ReferenceEquals(PhysicalInteraction.GripPreview(left), world))
             {
                 // The pass's failure: the step goes on to the other items and hands.
+                var eye = VRRig.Instance.Head.position;
                 closeMiss = F(
-                    $"never glowed under the {(left ? "left" : "right")} hand, its bone {Vector3.Distance(BoneNow(left), bone):0.000} m from the aim: glow on {Label(PhysicalInteraction.GripPreview(left))}"
+                    $"never glowed under the {(left ? "left" : "right")} hand, its bone {Vector3.Distance(BoneNow(left), bone):0.000} m from the aim ({Vector3.Distance(eye, bone):0.00} m from the eyes): glow on {Label(PhysicalInteraction.GripPreview(left))}; {PhysicalInteraction.PreviewNote(left)}"
                 );
                 yield break;
             }

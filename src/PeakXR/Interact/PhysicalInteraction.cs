@@ -2000,6 +2000,13 @@ internal static class PhysicalInteraction
     /// <summary>What a grip of the <paramref name="left"/> hand would grab right now, by the press's own decision
     /// (<see cref="Decide"/>, read each frame while the hand is open, free and tracked), for the pre-grip glow (ui.spatial
     /// GripGlow). Null when the grip would grab nothing, or physical grab is off.</summary>
+    /// <summary>Self-test vr.596: why this hand shows no glow: its press state and the last preview's decision.</summary>
+    internal static string PreviewNote(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        return $"action {hand.Action}, grip held {hand.Grip.Held}, tracked {VRInput.Hand(left).Tracked}, previewed {Time.frameCount - hand.PreviewFrame} frames ago, any target {hand.PreviewAny}, preview {(hand.Preview is Object o && o != null ? o.name : "none")}";
+    }
+
     internal static IInteractible GripPreview(bool left)
     {
         var hand = left ? LeftHand : RightHand;
