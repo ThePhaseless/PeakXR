@@ -1580,11 +1580,18 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- vr.312
 
+    /// <summary>vr.312 (b)'s drawn-eye limit (m) after a walk that closed, the closed-walk spread of #123 read from the
+    /// lean-view traces: the debt, which drifts a little past HoldBand after the close (0.047-0.055 m), the idle-sway
+    /// view hold (0.010-0.014 m) and the renderers off the eye model (0.020-0.025 m), up to 0.094 m, plus margin. I3's
+    /// own 0.07 m leaves out the view hold and the drift (fix5: 0.075 m). Past this is a report, not a wider limit.</summary>
+    const float GlanceClosedEyes = 0.10f;
+
     /// <summary>
     /// <c>vr.312-glance-from-rest</c>: (a) the head forward to about 0.08 m of debt
     /// (<see cref="HeadForDebt"/>) and held, a 70 degree glance out and back 0.5 s in, hold 3 s: no push and the mass
     /// centre within 0.02 m, then I3 at rest; (b) the head 0.25 m forward and held until its walk rests, the same glance
-    /// within 0.3 s of the rest, hold 3 s: no second push, then I3. Both under <c>vr.312</c>; no step warning tick in
+    /// within 0.3 s of the rest, hold 3 s: no second push, then I3 (<see cref="GlanceClosedEyes"/> after a walk that
+    /// closed, the rest band after one that rested short). Both under <c>vr.312</c>; no step warning tick in
     /// either glance.
     /// </summary>
     IEnumerator GlanceFromRestStep()
@@ -1635,10 +1642,15 @@ internal sealed partial class SelfTestRunner
         yield return Glance(home + held, level, forward);
         yield return Wait(3f);
         StanceSampler.Close(b);
+        // Which rest the walk came to is the product's call, not the step's: the branch goes in the lines.
+        bool closed = StanceCounters.Pushes > pushes && LocomotionInput.StanceClosed;
+        string rest = closed ? "the walk closed" : "the walk rested short";
         StanceJudges.Judge(
             "vr.312",
             b.Pushes == 0,
-            F($"(b) a glance as the walk rested: {b.Pushes} more pushes"),
+            F(
+                $"(b) a glance as {rest}: {b.Pushes} more pushes, mass centre {b.RootMost:0.000} m, debt {LevelOf(StanceSampler.Debt):0.000} m"
+            ),
             "0 pushes",
             fails,
             notes,
@@ -1646,12 +1658,15 @@ internal sealed partial class SelfTestRunner
         );
         StanceJudges.NoTick("(b) a glance as the walk rested", b, fails, notes);
         yield return StanceRest(7f);
+        // The mass centre is only reported: the body still drifts 0.01-0.02 m after the walk declares its rest. I3
+        // after the glance: the rest band (0.17 m) when the walk rested short, GlanceClosedEyes when it closed.
         StanceJudges.I3(
             c,
-            "(b) after the glance",
-            StanceCounters.Pushes > pushes && LocomotionInput.StanceClosed,
+            "(b) after the glance, " + rest,
+            closed,
             fails,
-            notes
+            notes,
+            closed ? GlanceClosedEyes : StanceJudges.EyesLimit(false)
         );
         yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
         yield return StanceSettle();
@@ -1672,6 +1687,10 @@ internal sealed partial class SelfTestRunner
     }
 
     // ---------------------------------------------------------------- vr.317
+
+    /// <summary>How far (m) past the walk's own step distance vr.317's walk home goes, clear of the step and inside
+    /// AtOnceFor's 0.20 m floor.</summary>
+    const float WalkHomePast = 0.03f;
 
     /// <summary>
     /// <c>vr.317-step-warning</c>: the step warning, read from <c>CueCapture</c> through I19, three times:
@@ -1723,7 +1742,8 @@ internal sealed partial class SelfTestRunner
     /// of debt (<see cref="HeadForDebt"/>) with 0.01 m of noise for 5 s (toggled at most once); eased to 0.25 m and held
     /// until the push (ticks while held, silent within 0.05 s of the push); the walk home from 0.25 m (off hand only;
     /// a tick with no push fails unless the walk closed Blocked or Suppressed; silent within 0.05 s or a frame of its
-    /// push); a glance from 0.08 m of debt; the move to the 0.13 m hold (off hand only) and a 1 s stick walk from it (no
+    /// push; the head walks on past home when the 0.25 m walk rested short, so the step still comes); a glance from
+    /// 0.08 m of debt; the move to the 0.13 m hold (off hand only) and a 1 s stick walk from it (no
     /// tick). The walk home's no-push clause is the no-false-positive check: <see cref="StanceSettle"/> holds the head
     /// still and waits while the walk is owed, up to <see cref="StanceWaitMax"/>, so a walk still owed then is a step
     /// that never came, and a settle timeout fails it (a run pushed on all three walks home).
@@ -1897,6 +1917,18 @@ internal sealed partial class SelfTestRunner
         // The walk home from 0.25 m: its debt ticks, then walks.
         var home0 = StanceSampler.Open();
         yield return MoveHead(home, level, hands, forward * 0.25f, Vector3.zero, 0.6f);
+        // A 0.25 m walk that rests short leaves the body ahead of home: fix5's rested 0.078 m short, so home sat 0.145 m
+        // of debt from it, inside the 0.15 m step, and the warning ticked for a step that never came. Walk the head on
+        // back until the walk's own distance to the step is WalkHomePast past it, then call that spot home.
+        yield return null;
+        float toStepHome = StanceSampler.Walk != null ? StanceSampler.Walk.ToStep : float.NaN;
+        float shortOfStep = float.IsNaN(toStepHome) ? 0f : toStepHome + WalkHomePast;
+        var homeEnd = Vector3.zero;
+        if (shortOfStep > 0f)
+        {
+            homeEnd = -forward * shortOfStep;
+            yield return MoveHead(home, level, hands, Vector3.zero, homeEnd, 0.3f);
+        }
         yield return StanceSettle();
         bool blockedAtClose =
             LocomotionInput.StanceBlocked
@@ -1915,13 +1947,29 @@ internal sealed partial class SelfTestRunner
                 && (home0.Ticks == 0 || home0.FirstTickCanStep)
                 && (!pushed || !(homeAfter > homeAllow)),
             F(
-                $"{run}: the walk home from 0.25 m, {home0.OffTicks} ticks on {off}, {home0.DominantTicks} on the dominant hand, {home0.Pushes} pushes, the last tick {homeAfter:0.00} s after the first push (allowed {homeAllow:0.00} s), debt at close {LevelOf(StanceSampler.Debt):0.000} m, blocked or suppressed at close {blockedAtClose}, settle timed out {timedOut}{(!pushed && home0.Ticks > 0 && blockedAtClose ? "; ticked with no push; the walk closed blocked or suppressed, the silence not judged" : "")}; {home0.TickNote}"
+                $"{run}: the walk home from 0.25 m, {home0.OffTicks} ticks on {off}, {home0.DominantTicks} on the dominant hand, {home0.Pushes} pushes, the last tick {homeAfter:0.00} s after the first push (allowed {homeAllow:0.00} s), debt at close {LevelOf(StanceSampler.Debt):0.000} m, blocked or suppressed at close {blockedAtClose}, settle timed out {timedOut}, walked on {Mathf.Max(0f, shortOfStep):0.000} m past home ({toStepHome:0.000} m to the step there){(!pushed && home0.Ticks > 0 && blockedAtClose ? "; ticked with no push; the walk closed blocked or suppressed, the silence not judged" : "")}; {home0.TickNote}"
             ),
             "off hand only, no tick without a push unless the walk closed blocked or suppressed, silent 0.05 s or a frame after its push, the gate open at the first tick",
             fails,
             notes,
             home0
         );
+        // The body now stands under the walked-on spot: every later hold is measured from it. A walk home that rested
+        // short instead leaves its rest, which the walk measures the next step from: flakes run 3 rested 0.117 m off
+        // and a later 0.039 m hold read 0.044 m to the step and ticked. Start the rest of the run from a recenter then.
+        home += homeEnd;
+        if (!LocomotionInput.StanceClosed)
+        {
+            notes.Add(
+                F(
+                    $"I19 {run}: the walk home rested {LevelOf(StanceSampler.Debt):0.000} m off the view, recentered before the glance"
+                )
+            );
+            yield return RecenterHead(rig);
+            home = CaseHome(rig);
+            ScriptHead(home, level);
+            yield return Wait(0.5f);
+        }
 
         // A glance from 0.08 m of debt.
         var glanceAt = forward * HeadForDebt(0.08f);

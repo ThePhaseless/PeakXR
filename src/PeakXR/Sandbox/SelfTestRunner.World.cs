@@ -923,8 +923,13 @@ internal sealed partial class SelfTestRunner
         }
         float inHand = Vector3.Distance(rig.Hand(left).position, flame.position);
         // Where the hand puts the flame on the fuse, stooping on the way; the carry then closes what is left. A
-        // flame not yet at the hand leads by nothing, so the goal stays at the fuse.
-        var lead = inHand < TorchInHand ? rig.Hand(left).position - flame.position : Vector3.zero;
+        // flame not yet at the hand leads by nothing, so the goal stays at the fuse. A held torch measures 0.43-0.45 m
+        // flame to hand and may sit ItemOnHand off its place: a gate at the bare length gave a 0.45 m torch no lead and
+        // pushed its flame into the beach (fix5 full run, use.Rocketpack).
+        var lead =
+            inHand < TorchInHand + ItemOnHand
+                ? rig.Hand(left).position - flame.position
+                : Vector3.zero;
         Plugin.Log.LogInfo(
             F(
                 $"[selftest] torch before the reach: {Gap():0.00} m from its place, flame {inHand:0.00} m from the hand, lead {lead}, fuse touch {Touch()}, hand {rig.Hand(left).position}"
@@ -2802,7 +2807,10 @@ internal sealed partial class SelfTestRunner
             int id = canvas.GetInstanceID();
             // A screen-space-camera canvas whose camera draws into a texture is not on screen: the texture is shown
             // elsewhere (Canvas_Hero draws the biome title through heroCamera into heroImage, GUIManager.cs:144-160,
-            // which ui.spatial places as a world sign). That texture's RawImage is checked below where it is shown.
+            // which ui.spatial places as a world sign). That texture's RawImage is checked below where it is shown. A
+            // disabled camera draws nothing of its own: the guidebook's Book/Camera renders only by hand
+            // (Guidebook.cs:243), and once the hold sweep's pages destroyed its shared texture (Guidebook.cs:122) its
+            // canvas read as flat with nothing drawing it (fix5 full run, flakes run 8).
             if (
                 !canvas.isActiveAndEnabled
                 || !canvas.isRootCanvas
@@ -2810,7 +2818,7 @@ internal sealed partial class SelfTestRunner
                 || (
                     canvas.renderMode == RenderMode.ScreenSpaceCamera
                     && canvas.worldCamera != null
-                    && canvas.worldCamera.targetTexture != null
+                    && (canvas.worldCamera.targetTexture != null || !canvas.worldCamera.enabled)
                 )
             )
             {
@@ -2831,9 +2839,12 @@ internal sealed partial class SelfTestRunner
             if (!since.TryGetValue(id, out float first))
                 since[id] = Now;
             else if (Now - first > 1f)
+            {
+                var cam = canvas.worldCamera;
                 flatScreens.Add(
-                    $"'{canvas.name}' {canvas.renderMode} ({kind}, camera {(canvas.worldCamera != null ? canvas.worldCamera.name : "none")}) in {where}"
+                    $"'{ScenePath(canvas.transform)}' {canvas.renderMode} ({kind}, camera {(cam != null ? $"{ScenePath(cam.transform)} enabled {cam.enabled}, target {(cam.targetTexture != null ? cam.targetTexture.name : "none")}" : "none")}) in {where}"
                 );
+            }
             foreach (var raw in canvas.GetComponentsInChildren<RawImage>())
             {
                 if (!raw.isActiveAndEnabled || raw.texture is not RenderTexture)
@@ -2844,6 +2855,15 @@ internal sealed partial class SelfTestRunner
                     flatScreens.Add($"camera feed '{raw.name}' on '{canvas.name}' in {where}");
             }
         }
+    }
+
+    /// <summary><paramref name="t"/>'s path from its scene root, so a fail line names whose canvas it is.</summary>
+    static string ScenePath(Transform t)
+    {
+        var path = t.name;
+        for (var p = t.parent; p != null; p = p.parent)
+            path = p.name + "/" + path;
+        return path;
     }
 
     /// <summary>Some graphic of <paramref name="canvas"/> actually draws (enabled, not faded out).</summary>

@@ -23,6 +23,9 @@ internal sealed partial class SelfTestRunner
     /// broken, planted) before its judge runs. Dynamite.cs:56-117 (fuse, RPC_Explode), Frisbee.cs:40-49 (lift),
     /// MagicBean.cs:21-68 (planting), CloudFungus.cs:24-46 and Breakable.cs:61-124 (break and spawn).
     /// </summary>
+    /// <summary>ThrowArc's extra rise (m) for a cloud fungus: about 21 degrees up instead of 9.</summary>
+    const float FungusLift = 0.2f;
+
     IEnumerator ThrownUse(Item item)
     {
         var c = Character.localCharacter;
@@ -82,7 +85,16 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return StandUp(left);
-        ThrowArc(left, out var windup, out var release);
+        // A cloud fungus breaks only while it falls faster than 1 m/s after 0.5 s alive (CloudFungus.cs:24-36); a near
+        // level 21 m/s hand throw lands about then (fix5 full run: landed, never broke). A thrown item falls at about
+        // 23 m/s2 (flakes run 2: 8.1 to -5.3 m/s up in 0.57 s), so 9 degrees up lands near 0.54 s and 21 degrees near
+        // 0.85 s, 0.35 s after it arms.
+        ThrowArc(
+            left,
+            out var windup,
+            out var release,
+            item.GetComponentInChildren<CloudFungus>(true) != null ? FungusLift : 0f
+        );
         yield return MoveTrack(left, windup, 0.4f);
 
         // A disc flies on its lift only when its up is near world up (Frisbee.cs:45-47): roll the hand until it is.
@@ -165,6 +177,8 @@ internal sealed partial class SelfTestRunner
         var tick = new WaitForFixedUpdate();
         float g = -Physics.gravity.y;
         float speed = 0f;
+        float rise = 0f;
+        float lastVy = 0f;
         float prevVy = float.NaN;
         float bestAccel = float.NegativeInfinity;
         int liftRun = 0;
@@ -188,9 +202,13 @@ internal sealed partial class SelfTestRunner
             var rb = thrown.rig;
             if (rb != null)
             {
-                if (n < 5)
-                    speed = Mathf.Max(speed, rb.linearVelocity.magnitude);
                 float vy = rb.linearVelocity.y;
+                if (n < 5 && rb.linearVelocity.magnitude > speed)
+                {
+                    speed = rb.linearVelocity.magnitude;
+                    rise = Mathf.Asin(Mathf.Clamp(vy / speed, -1f, 1f)) * Mathf.Rad2Deg;
+                }
+                lastVy = vy;
                 // Frisbee lift: vertical acceleration above -0.8 g while aloft; a run of frames, so a single
                 // collision's halved velocity (Frisbee.cs:53) does not count.
                 if (!float.IsNaN(prevVy) && !Terrain(at, Vector3.down, TouchdownHeight, out _))
@@ -211,7 +229,7 @@ internal sealed partial class SelfTestRunner
         // 7. A short hand throw is not read as a broken mechanic.
         float distance = FlatDistance(releasePoint, landPoint);
         string note = F(
-            $"{facing}; release {speed:0.0} m/s, landed {distance:0.0} m from the release{(landing == null ? (gone ? " (gone in the air)" : " (no touchdown seen)") : "")}; {UseRowComponents(item)}"
+            $"{facing}; release {speed:0.0} m/s, {rise:0} deg up, landed {distance:0.0} m from the release {(gone ? goneAt : landedAt) - releasedAt:0.00} s after it at {lastVy:0.0} m/s up{(landing == null ? (gone ? " (gone in the air)" : " (no touchdown seen)") : "")}; {UseRowComponents(item)}"
         );
         if (distance < MinThrowDistance)
         {
