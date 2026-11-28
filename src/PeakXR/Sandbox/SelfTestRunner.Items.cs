@@ -373,6 +373,7 @@ internal sealed partial class SelfTestRunner
                     EndIn = Vector3.Dot(end - hand.position, head.right) * inward,
                     EndUp = Vector3.Dot(end - hand.position, head.up),
                     Plane = info.LeftPlaneUsed,
+                    KeepsFront = info.LeftKeepsFront,
                     EvenEnds = info.LeftTurnsEnd,
                     Front = info.LeftHasFront,
                     TurnsToEyes = info.HasFront,
@@ -449,8 +450,9 @@ internal sealed partial class SelfTestRunner
                 : Flipped(l.MidIn, r.MidIn)
                 || (!l.EvenEnds && (Flipped(l.EndIn, r.EndIn) || Flipped(l.EndUp, r.EndUp)))
                     ? "the item turns the other way in the left hand"
-                // Only the z plane turns the item half round; on any other the side facing the player must stay so.
-                : l.Plane != LeftPlane.CentreZ && Flipped(l.Facing, r.Facing, 0.3f)
+                // Only a plane that turns the item round (the z plane, or one leaning like it: the flag's, #254) shows its
+                // other side; on any other the side facing the player must stay so.
+                : l.KeepsFront && Flipped(l.Facing, r.Facing, 0.3f)
                     ? "the item shows the player its other side in the left hand"
                 : null;
             if (verdict != null)
@@ -704,6 +706,9 @@ internal sealed partial class SelfTestRunner
         public float EndIn;
         public float EndUp;
         public LeftPlane Plane;
+
+        /// <summary>The left plane keeps the side facing the player (ItemHoldInfo.LeftKeepsFront).</summary>
+        public bool KeepsFront;
 
         /// <summary>The left hold turns the item round across a plane it is even about: its ends look alike.</summary>
         public bool EvenEnds;

@@ -149,6 +149,10 @@ internal sealed class ItemHoldInfo
     /// notes).</summary>
     internal bool LeftHasFront => item != null && Left().Front;
 
+    /// <summary>The left hold's plane shows the player the same side of the item as the right hold, within a right
+    /// angle (<see cref="MirrorPlane.KeepsFront"/>): false for the half turn and a plane leaning like it.</summary>
+    internal bool LeftKeepsFront => item == null || Left().Mirror.KeepsFront;
+
     /// <summary>The plane the bound item's left hold mirrors across (self-test notes).</summary>
     internal LeftPlane LeftPlaneUsed => item != null ? Left().Plane : LeftPlane.Origin;
 
@@ -236,12 +240,6 @@ internal sealed class ItemHoldInfo
     {
         public bool Ready;
 
-        /// <summary>The game's <c>Hand_R</c> the fit was measured at, item frame: an item's own animation can move it.</summary>
-        public Vector3 GameR;
-
-        /// <summary>When the fit was measured (<c>Time.unscaledTime</c>).</summary>
-        public float MeasuredAt;
-
         /// <summary>Close-in shifts of <c>Hand_R</c> and <c>Hand_L</c> (<see cref="GripFit"/>), item frame.</summary>
         public Vector3 RightShift;
         public Vector3 LeftGripShift;
@@ -280,9 +278,14 @@ internal sealed class ItemHoldInfo
 
     private static readonly Dictionary<ushort, Entry> byId = new();
 
-    /// <summary>Fits keyed by item id and drawn scale (<see cref="FitKey"/>): the local player's own item is drawn at
-    /// <c>Interaction.HeldItemScale</c>, a peer's view of it at game size.</summary>
-    private static readonly Dictionary<int, Fit> fits = new();
+    /// <summary>Fits keyed by item id, drawn scale and grip pose (<see cref="FitKey"/>): the local player's own item is
+    /// drawn at <c>Interaction.HeldItemScale</c>, a peer's view of it at game size, and an item's own animation can move
+    /// its <c>Hand_R</c>.</summary>
+    private static readonly Dictionary<(int, int, int, int), Fit> fits = new();
+
+    /// <summary>The key this holder's last fit was read under: an item in use keeps it, so a stab or swing in progress
+    /// (the dagger's moves <c>Hand_R</c> 0.25 m along the hilt) neither refits nor changes plane mid-motion.</summary>
+    private (int, int, int, int) lastKey = (-1, 0, 0, 0);
     private static readonly HashSet<int> slideLogged = new();
     private static readonly List<MeshFilter> filters = new();
     private static readonly List<SkinnedMeshRenderer> skins = new();
@@ -298,11 +301,23 @@ internal sealed class ItemHoldInfo
 
     // shortcut: a peer's game-size view of an item uses the plane chosen for game size, not the holder's drawn one;
     // upgrade only if a two-player check shows a visible mismatch.
-    private static int FitKey(Item item, out float s)
+    private (int, int, int, int) FitKey(out float s)
     {
         s = HeldItemScale.Factor(item);
-        return item.itemID * 64 + Mathf.Clamp(Mathf.RoundToInt(s / 0.05f), 1, 63);
+        int idScale = item.itemID * 64 + Mathf.Clamp(Mathf.RoundToInt(s / 0.05f), 1, 63);
+        if (
+            lastKey.Item1 == idScale
+            && (item.isUsingPrimary || item.isUsingSecondary || item.castProgress > 0f)
+        )
+            return lastKey;
+        // The grip's pose to the nearest 2 cm: the ritual dagger's idle clip holds Hand_R 0.05 m off the prefab's
+        // pose, and a fit from the prefab's pose put the left fist off the blade (#254).
+        var g = GripRight != null ? GripRight.localPosition / FitGripStep : Vector3.zero;
+        return (idScale, Mathf.RoundToInt(g.x), Mathf.RoundToInt(g.y), Mathf.RoundToInt(g.z));
     }
+
+    /// <summary>How finely the fit cache tells grip poses apart, metres.</summary>
+    private const float FitGripStep = 0.02f;
 
     /// <summary>The bound item's fit at its current drawn scale: measured on the first call that may (Item.SetState
     /// makes the colliders solid while held, Item.cs:779; never on a scaled or shrunk copy), then cached; the game
@@ -311,12 +326,12 @@ internal sealed class ItemHoldInfo
     // items measured after it; add the offsets to the key if testers tweak wrists mid-session.
     private ref readonly Fit Left()
     {
-        int key = FitKey(item, out float s);
-        bool had = fits.TryGetValue(key, out fit);
-        if (had && !Moved(fit))
+        var key = FitKey(out float s);
+        lastKey = key;
+        if (fits.TryGetValue(key, out fit))
             return ref fit;
         if (!CanFit())
-            return ref had ? ref fit : ref Unmeasured;
+            return ref Unmeasured;
         fit = MeasureFit(s);
         fits[key] = fit;
         Plugin.Log.LogDebug(
@@ -324,22 +339,6 @@ internal sealed class ItemHoldInfo
         );
         return ref fit;
     }
-
-    /// <summary>How far an item's own animation may move its <c>Hand_R</c> before the fit is measured again, metres:
-    /// the ritual dagger's idle clip moves it 0.05 m from the prefab's pose and its stab 0.25 m along the hilt, and a
-    /// fit from the prefab's pose put the left fist off the blade (#254).</summary>
-    private const float FitGripMoved = 0.02f;
-
-    /// <summary>The item's grip has moved off the pose its fit was measured at, and the item is not in use: the fit
-    /// follows the pose the player holds it in, not a stab or swing in progress.</summary>
-    private bool Moved(in Fit measured) =>
-        GripRight != null
-        && (GripRight.localPosition - measured.GameR).sqrMagnitude > FitGripMoved * FitGripMoved
-        && !item.isUsingPrimary
-        && !item.isUsingSecondary
-        && item.castProgress <= 0f
-        // At most once a second: an idle clip that kept moving the grip must not refit every frame.
-        && Time.unscaledTime - measured.MeasuredAt > 1f;
 
     // A field, not a local: the method above returns it by ref.
 #pragma warning disable S1450
@@ -389,8 +388,6 @@ internal sealed class ItemHoldInfo
         var leftRig = HandRig.Built(true);
         var itemInv = Quaternion.Inverse(item.transform.rotation);
         var gameR = GripRight.localPosition;
-        result.GameR = gameR;
-        result.MeasuredAt = Time.unscaledTime;
         var rotR = itemInv * GripRight.rotation;
         bool second = HasSecondGrip;
         var gameL = second ? GripLeft.localPosition : gameR;
