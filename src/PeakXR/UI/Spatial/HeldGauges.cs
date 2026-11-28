@@ -37,6 +37,10 @@ internal sealed class HeldGauges
     /// <summary>The pack ring's outer diameter over the stamina bar frame's height, and the gap to the frame's end.</summary>
     internal const float PackSize = 2.8f;
 
+    /// <summary>The pack ring is never smaller than this, degrees as the eye sees it: by the small top-of-view meter
+    /// 2.8 frame heights came to 2.3 degrees and barely showed (ui.07 shot); 4.5 is its size on the wrist.</summary>
+    internal const float PackMinDegrees = 4.5f;
+
     private const float PackGap = 0.3f;
     private GameObject packRoot;
     private UsesRingView packRing;
@@ -163,7 +167,7 @@ internal sealed class HeldGauges
 
     public void Pose(VRRig rig)
     {
-        PosePack();
+        PosePack(rig);
         var c = Character.localCharacter;
         var item = c != null ? c.data.currentItem : null;
         if (item == null)
@@ -277,10 +281,11 @@ internal sealed class HeldGauges
         packRing?.Show(fuel);
     }
 
-    /// <summary>Just past the stamina bar frame's left end, in its plane and turned as it is, sized to its height:
+    /// <summary>Just past the stamina bar frame's left end, in its plane and turned as it is, sized to its height but
+    /// never under <see cref="PackMinDegrees"/>:
     /// wherever ui.world draws the bar (A/StaminaBar.cs:22, the frame whose left end stays put as afflictions widen it,
     /// :135). Hidden while the frame is not drawn.</summary>
-    private void PosePack()
+    private void PosePack(VRRig rig)
     {
         if (packRoot == null)
             return;
@@ -296,9 +301,13 @@ internal sealed class HeldGauges
         float height = up.magnitude;
         var along = frameCorners[3] - frameCorners[0];
         var right = along.sqrMagnitude > 1e-12f ? along.normalized : frame.right;
-        float size = height * PackSize;
-        var p =
-            (frameCorners[0] + frameCorners[1]) * 0.5f - right * (height * PackGap + size * 0.5f);
+        var mid = (frameCorners[0] + frameCorners[1]) * 0.5f;
+        float size = Mathf.Max(
+            height * PackSize,
+            SpatialMath.SpanMeters(Vector3.Distance(mid, rig.Head.position), PackMinDegrees)
+        );
+        // Its near edge a gap short of the frame's left end, whatever its size: it never reaches the bar.
+        var p = mid - right * (height * PackGap + size * 0.5f);
         packRoot.transform.SetPositionAndRotation(p, frame.rotation);
         packRoot.transform.localScale = new Vector3(size, size, size);
     }

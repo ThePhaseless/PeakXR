@@ -260,6 +260,12 @@ internal sealed partial class SelfTestRunner
                 );
             if (clear < 0f)
                 fails.Add(F($"{where}: jetpack ring overlaps the bar by {-clear * 100f:0.0} cm"));
+            if (degrees < HeldGauges.PackMinDegrees * 0.95f)
+                fails.Add(
+                    F(
+                        $"{where}: jetpack ring {degrees:0.0} deg across, under {HeldGauges.PackMinDegrees:0.0}"
+                    )
+                );
             if (off > radius * 2f)
                 fails.Add(F($"{where}: jetpack ring {off * 100f:0.0} cm from the bar's end"));
             yield return ShotAt($"ui-07-pack-{where}", root.position);
