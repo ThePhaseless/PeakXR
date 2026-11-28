@@ -440,6 +440,11 @@ internal sealed class ItemHoldInfo
         // Only an item with a long axis has a far end to keep: a ball or a plush as wide as it is tall has none (vr.244:
         // the CactusBall's "far end" swung round across x and nothing a player sees changed).
         var grip = gripR.N();
+        // The items whose colliders pick the wrong plane, by name (Core ItemMirror, #254): its plane, through the stick
+        // for an item on a stick.
+        bool listed = ItemMirror.TryGet(item.name, out var listedPlane, out bool throughGrip);
+        if (listed)
+            centre = ItemMirror.Centre(centre, grip, throughGrip);
         var end = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip);
         result.LongAxis = LeftHold.HasLongAxis(size.N());
         float asymZ = Asym(LeftPlane.CentreZ);
@@ -476,6 +481,8 @@ internal sealed class ItemHoldInfo
             depthZ,
             out result.PlanesOut
         );
+        if (listed)
+            (result.Plane, result.PlanesOut) = (listedPlane, false);
         result.Centre = centre.U();
         (result.Shift, result.PlaneDepth) =
             result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
