@@ -17,6 +17,19 @@ public static class HoldHands
     public static bool HandOff(bool twoHand, bool otherGripClosed, bool otherIsSecondHand) =>
         twoHand && otherGripClosed && otherIsSecondHand;
 
+    /// <summary>
+    /// The game's arm IK weights (<paramref name="gameLeft"/>, <paramref name="gameRight"/>, set for a right-hand hold:
+    /// right 1, left 0 on a <c>rightHandOnly</c> item, CharacterAnimations.cs:352-353) for the hold as it is: in a
+    /// left-primary hold they swap sides, so the holding arm gets the holding weight whichever side it is (#254).
+    /// </summary>
+    public static void ArmIk(
+        float gameLeft,
+        float gameRight,
+        bool itemInLeft,
+        out float left,
+        out float right
+    ) => (left, right) = itemInLeft ? (gameRight, gameLeft) : (gameLeft, gameRight);
+
     /// <summary>Seconds a handoff eases the item from where it was onto the new primary's grip.</summary>
     public const float EaseSeconds = 0.25f;
 

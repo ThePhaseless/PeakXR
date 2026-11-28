@@ -245,6 +245,13 @@ internal sealed partial class SelfTestRunner
             HasLeft && Left.V.Class > Right.V.Class ? Left.V.Class : Right.V.Class;
     }
 
+    /// <summary>vr.504: named left planes that broke a rule the collider planes keep.</summary>
+    readonly List<string> sweepNamedProblems = new();
+
+    /// <summary>vr.504 fails when one left-hold fit takes longer than this, milliseconds: a fit runs on the frame an
+    /// item is first held at a grip pose.</summary>
+    const float SweepFitBudget = 5f;
+
     IEnumerator HoldSweepStep()
     {
         var c = Character.localCharacter;
@@ -302,6 +309,14 @@ internal sealed partial class SelfTestRunner
         // Nothing the resting hold asks for reaches the game; what asked is read and listed (atRest).
         SelfTestInputPatch.BlockUse = true;
         sweepSampling = true;
+        // Every item fitted and timed here, also those an earlier step fitted.
+        ItemHoldInfo.ForgetFits();
+        (ItemHoldInfo.FitCount, ItemHoldInfo.FitMilliseconds, ItemHoldInfo.FitMillisecondsMax) = (
+            0,
+            0f,
+            0f
+        );
+        sweepNamedProblems.Clear();
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
@@ -377,16 +392,45 @@ internal sealed partial class SelfTestRunner
         int fail = 0,
             game = 0;
         var worst = new List<string>();
+        // The player's handedness must not change how an item sits: the left hold mirrors the right.
+        var unlike = new List<string>();
+        var knownLeft = new List<string>();
+        var staleKnown = new List<string>();
         for (int i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
-            fail += row.Class == HoldClass.Fail ? 1 : 0;
-            game += row.Class == HoldClass.Game ? 1 : 0;
+            // A left hold known to differ on the forearm (Core HoldSweep.KnownLeft) is forgiven that clause up to its
+            // bound and judged on every other; one that no longer differs fails as a stale entry.
+            var known = row.HasLeft ? HoldSweep.KnownLeft(row.Item) : null;
+            var leftR = row.HasLeft ? row.Left.R : default;
+            var cls = row.Class;
+            if (known != null)
+            {
+                if (HoldSweep.Stale(row.Right.R, row.Left.R))
+                    staleKnown.Add(
+                        F(
+                            $"{row.Item}: left forearm {row.Left.R.ForearmDepth:0.000} m, right {row.Right.R.ForearmDepth:0.000}"
+                        )
+                    );
+                leftR = HoldSweep.Exempt(row.Right.R, row.Left.R, known.Value.MaxDepth);
+                var leftClass = HoldSweep.Judge(leftR).Class;
+                cls = leftClass > row.Right.V.Class ? leftClass : row.Right.V.Class;
+                knownLeft.Add(
+                    F(
+                        $"{row.Item} (left forearm {row.Left.R.ForearmDepth:0.000} m of {known.Value.MaxDepth:0.000}): {known.Value.Reason}"
+                    )
+                );
+            }
+            string differs = row.HasLeft ? HoldSweep.Unlike(row.Right.R, leftR) : null;
+            if (differs != null)
+                unlike.Add($"{row.Item}: {differs}");
+            fail += cls == HoldClass.Fail ? 1 : 0;
+            game += cls == HoldClass.Game ? 1 : 0;
             string line = F(
                 $"{row.Item} {row.Class} score {row.Score:0.0} ({row.Lead}): R {row.Right.Brief}{(row.HasLeft ? " | L " + row.Left.Brief : "")}"
             );
             Plugin.Log.LogInfo(F($"[selftest] vr.504 rank {i + 1}: {line}"));
-            if (row.Class == HoldClass.Fail && worst.Count < SweepWorst)
+            if (cls == HoldClass.Fail && worst.Count < SweepWorst)
                 worst.Add(line);
         }
         Plugin.Log.LogInfo(
@@ -411,10 +455,37 @@ internal sealed partial class SelfTestRunner
             F($"[selftest] vr.504 off the ground ({offGround.Count}): ")
                 + (offGround.Count > 0 ? string.Join("; ", offGround) : "none")
         );
-        string tally = F(
-            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground"
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.504 left-hold fits: {ItemHoldInfo.FitCount}, {ItemHoldInfo.FitMilliseconds:0.0} ms in all, longest {ItemHoldInfo.FitMillisecondsMax:0.00} ms"
+            )
         );
-        if (fail > 0 || lost.Count > 0 || atRest.Count > 0 || offGround.Count > 0 || died != null)
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 left hold known to differ ({knownLeft.Count}): ")
+                + (knownLeft.Count > 0 ? string.Join("; ", knownLeft) : "none")
+        );
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 known left hold no longer differs ({staleKnown.Count}): ")
+                + (staleKnown.Count > 0 ? string.Join("; ", staleKnown) : "none")
+        );
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 left hold unlike the right ({unlike.Count}): ")
+                + (unlike.Count > 0 ? string.Join("; ", unlike) : "none")
+        );
+        string tally = F(
+            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground, {unlike.Count} left hold(s) unlike the right"
+        );
+        if (
+            fail > 0
+            || lost.Count > 0
+            || atRest.Count > 0
+            || offGround.Count > 0
+            || unlike.Count > 0
+            || staleKnown.Count > 0
+            || sweepNamedProblems.Count > 0
+            || ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
+            || died != null
+        )
             Fail(
                 (
                     died != null
@@ -428,6 +499,30 @@ internal sealed partial class SelfTestRunner
                     + (
                         offGround.Count > 0
                             ? "; off the ground: " + string.Join("; ", offGround)
+                            : ""
+                    )
+                    + (
+                        unlike.Count > 0
+                            ? "; left unlike the right: " + string.Join("; ", unlike)
+                            : ""
+                    )
+                    + (
+                        staleKnown.Count > 0
+                            ? "; a known left hold no longer differs (drop its HoldSweep.KnownLeft entry): "
+                                + string.Join("; ", staleKnown)
+                            : ""
+                    )
+                    + (
+                        sweepNamedProblems.Count > 0
+                            ? "; a named left plane breaks a rule: "
+                                + string.Join("; ", sweepNamedProblems)
+                            : ""
+                    )
+                    + (
+                        ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
+                            ? F(
+                                $"; a left-hold fit took {ItemHoldInfo.FitMillisecondsMax:0.00} ms (budget {SweepFitBudget:0} ms)"
+                            )
                             : ""
                     )
             );
@@ -600,11 +695,28 @@ internal sealed partial class SelfTestRunner
             {
                 row.Left = hold;
                 row.HasLeft = true;
+                // A named plane that breaks the far end or the forearm limit (ItemHoldInfo.LeftNamedProblem): a game
+                // update moved the item off its listed plane. The known knights' depth is vr.504's own bounded clause.
+                string named = info.LeftNamedProblem;
+                if (
+                    named != null
+                    && !(
+                        HoldSweep.KnownLeft(prefab.name) != null
+                        && !named.Contains("far end", StringComparison.Ordinal)
+                    )
+                )
+                    sweepNamedProblems.Add($"{prefab.name}: {named}");
             }
             else
                 row.Right = hold;
-            // One close shot a hand: the right always, the left where it is no plain mirror or did not pass.
-            if (!left || info.LeftPlaneUsed != LeftPlane.Origin || hold.V.Class != HoldClass.Ok)
+            // One close shot a hand: the right always, the left where it is no plain mirror or did not pass, and both
+            // in a run filtered to named items (-peakxr-sweep-items), for the side-by-side symmetry check.
+            if (
+                !left
+                || info.LeftPlaneUsed != LeftPlane.Origin
+                || hold.V.Class != HoldClass.Ok
+                || SweepOnly() != null
+            )
                 yield return ShotAt(
                     $"vr-504-{SweepFileName(prefab.name)}-{(left ? "left" : "right")}",
                     Vector3.Lerp(fist, mid, 0.5f),
@@ -713,11 +825,20 @@ internal sealed partial class SelfTestRunner
             HandLag = float.NaN,
             SecondGap = float.NaN,
             GameSecondGap = float.NaN,
+            Wrist = float.NaN,
+            Facing = float.NaN,
         };
         var mid = (info.BoundsMin + info.BoundsMax) * 0.5f;
         middle = t.TransformPoint(mid);
         if (vr != null)
             HeldItemPoints.World(item, vr.Hand(left), left, mid, out middle);
+        // The item's front (ItemFront) against the way to the eyes: the side the player sees, compared across the hands
+        // (HoldSweep.Unlike, #254: Amulet_Clone's face in the right hand, its profile in the left).
+        if (info.HasFront && vr != null && vr.Head != null)
+            r.Facing = Vector3.Dot(
+                t.TransformDirection(info.Front).normalized,
+                (vr.Head.position - middle).normalized
+            );
         fist = middle;
         if (
             rig == null
@@ -778,6 +899,7 @@ internal sealed partial class SelfTestRunner
             : float.IsInfinity(gameClear) ? float.NaN
             : radius - gameClear;
         float wrist = ItemSolidGap(item, HeldItemScale.FromVisual(item, tip.position), out _) * s;
+        r.Wrist = wrist;
 
         // A stick's long axis against the fist's tube (the grip's +Z), and in the game's own right hold: Hand_R on the
         // hand bone, unturned (AvatarPoseDriver.ItemInController before the front and barrel turns, ArmDiag's preRot).

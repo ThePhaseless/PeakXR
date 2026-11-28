@@ -108,7 +108,21 @@ public class LeftHoldTests
         // ball (0 m: Collider.ClosestPoint of a point inside) while the right one is 0.12 m out. Even across its middle.
         Assert.Equal(LeftPlane.CentreX, LeftHold.Choose(0.12f, 0f, 0.3f, 0.01f, 0.2f, false));
         // A little deeper than the right palm is still the same hold.
-        Assert.Equal(LeftPlane.Origin, LeftHold.Choose(0.12f, 0.08f, 0.3f, 0.01f, 0.2f, false));
+        Assert.Equal(LeftPlane.Origin, LeftHold.Choose(0.12f, 0.105f, 0.3f, 0.01f, 0.2f, false));
+    }
+
+    [Fact]
+    public void Choose_LeavesThePlainMirror_WhenTheFistSitsClearlyNearer()
+    {
+        // The Torch (vr.504, #254): the plain mirror put the left fist 0.007 m off it, the right one sits 0.045 off.
+        // Nearer is not the mirror image either: the plane it is even about.
+        Assert.Equal(LeftPlane.CentreX, LeftHold.Choose(0.045f, 0.007f, 0.05f, 0.01f, 0.2f, false));
+        // Its asymmetries as the run measured them (0.029 at x = 0, 0.018 at its even x, 0.022 across z): a plain
+        // mirror that sat too near keeps no tie preference, since no shift moves a fist back out.
+        Assert.Equal(
+            LeftPlane.CentreX,
+            LeftHold.Choose(0.045f, 0.007f, 0.029f, 0.018f, 0.022f, false)
+        );
     }
 
     [Fact]

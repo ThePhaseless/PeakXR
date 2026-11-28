@@ -345,10 +345,12 @@ internal sealed class BinocularLens : MonoBehaviour
             knob.Reset();
             return;
         }
-        float delta = TwistKnob.TwistAngle(
+        // Mirrored in the left hand: the same wrist turn zooms the same way in either hand (#254).
+        float delta = TwistKnob.WristTwist(
             lastHandRotation.N(),
             hand.Rotation.N(),
-            GripFrame.Fingers
+            GripFrame.Fingers,
+            left
         );
         lastHandRotation = hand.Rotation;
         // The wrist's twist rate, per real second (Speedy Mode, GameUtils.cs:84).

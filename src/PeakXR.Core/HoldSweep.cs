@@ -55,6 +55,27 @@ public struct HoldReading
     /// <summary>The ragdoll hand off where its controller puts the hand bone, past what the arm cannot reach (the weld
     /// gate's own lag); NaN when not read. A weld made on an item still on its way leaves it far off (#230).</summary>
     public float HandLag;
+
+    /// <summary>The drawn hand bone (the wrist end of the fist) off the item's solid colliders.</summary>
+    public float Wrist;
+
+    /// <summary>How squarely the item's front (Core <see cref="ItemFront"/>) faces the eyes, -1 to 1; NaN for an item
+    /// with no front.</summary>
+    public float Facing;
+}
+
+/// <summary>A left hold known to differ from the right on the forearm alone (<see cref="HoldSweep.KnownLeft"/>):
+/// why, and the deepest the left forearm may reach before it fails again.</summary>
+public readonly struct KnownLeftHold
+{
+    public readonly string Reason;
+    public readonly float MaxDepth;
+
+    public KnownLeftHold(string reason, float maxDepth)
+    {
+        Reason = reason;
+        MaxDepth = maxDepth;
+    }
 }
 
 /// <summary>A <see cref="HoldReading"/> judged: its class, every clause that put it there and a score that ranks
@@ -106,6 +127,87 @@ public static class HoldSweep
     /// hand, metres: a right hold reads the game's gap itself, so only the arm's lag and the left hold's mirror add to
     /// it (vr.244's <c>LeftHoldSlack</c>).</summary>
     public const float GapSlack = 0.02f;
+
+    /// <summary>Most the left hold's fist may sit nearer or farther off the item than the right hold's, metres: past it
+    /// the left hand no longer holds the item as the right does (vr.504: the ritual dagger's left fist 0.029 off against
+    /// 0.008, the Torch's 0.007 against 0.045).</summary>
+    public const float MirrorGap = 0.02f;
+
+    /// <summary>Most the left forearm may reach deeper into the item than the right one, or the left wrist's gap to it
+    /// differ from the right hold's, metres (vr.504: the knights 0.06 into the left forearm against 0.019).</summary>
+    public const float MirrorDepth = 0.03f;
+
+    /// <summary>Most the item's front may face the eyes more or less squarely in the left hold than in the right, as a
+    /// cosine: past it the player sees another side of the item (Amulet_Clone's face against its profile, #254).</summary>
+    public const float MirrorFacing = 0.5f;
+
+    /// <summary>How the left hold <paramref name="left"/> differs from the right hold <paramref name="right"/> of the
+    /// same item, or null when it is the right one's mirror: the player's handedness must not change how an item sits.
+    /// Unmeasured (NaN) values compare nothing.</summary>
+    public static string Unlike(HoldReading right, HoldReading left)
+    {
+        var why = new StringBuilder();
+        Differ(right.Gap, left.Gap, MirrorGap, "fist off the item");
+        // One-sided: a left forearm clearer of the item than the right one is no defect, a deeper one is.
+        if (left.ForearmDepth - right.ForearmDepth > MirrorDepth)
+            Add(
+                why,
+                $"item into the forearm L {left.ForearmDepth:0.000} R {right.ForearmDepth:0.000} m"
+            );
+        Differ(right.Wrist, left.Wrist, MirrorDepth, "wrist off the item");
+        // A front shown in one hand and turned away or side-on in the other: another side of the item (#254).
+        Differ(right.Facing, left.Facing, MirrorFacing, "shows another side, front to the eyes");
+        return why.Length > 0 ? why.ToString() : null;
+
+        void Differ(float r, float l, float limit, string what)
+        {
+            if (MathF.Abs(l - r) > limit)
+                Add(why, $"{what} L {l:0.000} R {r:0.000} m");
+        }
+    }
+
+    /// <summary>Left holds known to differ from the right on the forearm alone, by prefab name, with the measured
+    /// reason and a bound (#254): vr.504 forgives only that clause, only up to the bound, and fails a listed item that
+    /// stops differing, so an entry cannot outlive its cause.</summary>
+    private static readonly System.Collections.Generic.Dictionary<
+        string,
+        KnownLeftHold
+    > KnownLeftHolds = new(StringComparer.Ordinal)
+    {
+        // Mirrored at last (the half turn showed the muzzle the other way), the knight's bulk reaches 0.060-0.061 m
+        // into the left forearm in vr.504 (0.066 by the fit's straight forearm) against the right hold's 0.019, and
+        // LeftHold.Clear finds no move that keeps the fist within the mirror gap.
+        ["C_Knight B"] = new(Knight, KnightDepth),
+        ["C_Knight W"] = new(Knight, KnightDepth),
+        ["C_Knight Variant"] = new(Knight, KnightDepth),
+    };
+
+    private const string Knight =
+        "the mirrored knight reaches about 0.06 m into the left forearm (right 0.019); no move within the mirror gap clears it";
+
+    /// <summary>The knights' measured 0.061 m plus 0.01 m.</summary>
+    private const float KnightDepth = 0.071f;
+
+    /// <summary>The known difference of the left hold of <paramref name="item"/> (a prefab name), or null when it is
+    /// judged in full.</summary>
+    public static KnownLeftHold? KnownLeft(string item) =>
+        item != null && KnownLeftHolds.TryGetValue(item, out var known) ? known : null;
+
+    /// <summary>The left reading with its forearm depth forgiven up to <paramref name="maxDepth"/> (taken as the right
+    /// hold's): every other clause still judges it, and a deeper forearm still fails.</summary>
+    public static HoldReading Exempt(HoldReading right, HoldReading left, float maxDepth)
+    {
+        if (left.ForearmDepth <= maxDepth)
+        {
+            left.ForearmDepth = right.ForearmDepth;
+            left.GameForearmDepth = right.GameForearmDepth;
+        }
+        return left;
+    }
+
+    /// <summary>A listed left hold no longer differs on the forearm: its entry is stale.</summary>
+    public static bool Stale(HoldReading right, HoldReading left) =>
+        Math.Abs(left.ForearmDepth - right.ForearmDepth) <= MirrorDepth;
 
     /// <summary>Longest side over the next for an item to count as a stick whose axis the fist should follow.</summary>
     public const float StickRatio = 2f;
