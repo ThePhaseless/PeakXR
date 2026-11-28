@@ -359,4 +359,47 @@ public class FadeTraceTests
             System.Globalization.CultureInfo.CurrentCulture = prior;
         }
     }
+
+    /// <summary>Black only 0.1 s from the trigger and clear, then another owner's 0.7 s blink 5 s later.</summary>
+    private static FadeTrace ShortHoldThenLongBlink()
+    {
+        var t = new FadeTrace();
+        for (int i = 0; i < 600; i++)
+        {
+            bool black = i < 9 || (i >= 450 && i < 513);
+            float drawn = black ? 1f : 0f;
+            t.Sample(i / Hz, drawn, drawn, false, false);
+        }
+        return t;
+    }
+
+    [Fact]
+    public void FirstBlackIsTheFirstRunAndALaterLongerRunKeepsIt()
+    {
+        var t = ShortHoldThenLongBlink();
+        TestUtil.Near(9 / Hz, t.FirstBlack);
+        TestUtil.Near(1 / Hz, t.FirstHoldSlack);
+        TestUtil.Near(63 / Hz, t.LongestBlack);
+        // A trace still black on its first run runs to its last sample, as LongestBlack does.
+        TestUtil.Near(59 / Hz, Hold(0, 60, 0).FirstBlack);
+    }
+
+    [Fact]
+    public void WithTheFirstOpenTheHoldIsJudgedOnTheFirstRunNotALaterBlink()
+    {
+        var lim = Snap;
+        lim.MinHold = 0.6f;
+        lim.FirstOpen = true;
+        var fail = FadeJudge.Judge(ShortHoldThenLongBlink(), 0f, lim, out var note);
+        Assert.Contains("held black 0.10 s", fail, StringComparison.Ordinal);
+        Assert.Contains("opened 0.50 s before the hold's end", fail, StringComparison.Ordinal);
+        Assert.Contains("first hold 0.10 s", note, StringComparison.Ordinal);
+        // Without FirstOpen the longest run still answers.
+        lim.FirstOpen = false;
+        Assert.DoesNotContain(
+            "held black",
+            FadeJudge.Judge(ShortHoldThenLongBlink(), 0f, lim, out _),
+            StringComparison.Ordinal
+        );
+    }
 }

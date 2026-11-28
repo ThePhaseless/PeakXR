@@ -288,19 +288,28 @@ static class SelfTestCampfirePatch
 }
 
 /// <summary>
-/// Counts afflictions given to the local character by type, so a judge sees one that is gone the frame it lands: Chaos
-/// removes itself in its own <c>OnApplied</c> (Peak.Afflictions/Affliction_Chaos.cs:87), and a polled
+/// Counts afflictions an item action gave the local character, by type, so a judge sees one that is gone the frame it
+/// lands: Chaos removes itself in its own <c>OnApplied</c> (Peak.Afflictions/Affliction_Chaos.cs:87), and a polled
 /// <c>HasAfflictionType</c> never sees it. Postfix on <c>CharacterAfflictions.AddAffliction(Affliction, bool)</c>
 /// (decomp Assembly-CSharp/CharacterAfflictions.cs:532), which drops a carried or remote character's (:534-548).
+/// Only adds with an <c>ItemActionBase</c> (ItemActionBase.cs:3) on the call stack count: an item's own
+/// <c>RunAction</c> (Action_ApplyAffliction.cs:18-24) or its mass RPC (Action_ApplyMassAffliction.cs:41-55), not a
+/// campfire, a scorpion or the weather giving the same type while a J4 window is open.
 /// </summary>
 [HarmonyPatch]
 static class SelfTestAfflictionPatch
 {
     static readonly Dictionary<Peak.Afflictions.Affliction.AfflictionType, int> Added = new();
+    static readonly Dictionary<Peak.Afflictions.Affliction.AfflictionType, string> Sources = new();
 
-    /// <summary>How many times <paramref name="type"/> was given to the local character since the game started.</summary>
+    /// <summary>How many times an item action gave <paramref name="type"/> to the local character since the game
+    /// started.</summary>
     internal static int Count(Peak.Afflictions.Affliction.AfflictionType type) =>
         Added.TryGetValue(type, out int n) ? n : 0;
+
+    /// <summary>The item action that last gave <paramref name="type"/>, for the note; null when none has.</summary>
+    internal static string Source(Peak.Afflictions.Affliction.AfflictionType type) =>
+        Sources.TryGetValue(type, out var s) ? s : null;
 
     static MethodBase TargetMethod() =>
         GameMember.Method(
@@ -314,8 +323,28 @@ static class SelfTestAfflictionPatch
         var c = __instance.character;
         if (affliction == null || c == null || c != Character.localCharacter || c.data.isCarried)
             return;
+        var action = ItemAction();
+        if (action == null)
+            return;
         var type = affliction.GetAfflictionType();
         Added[type] = Count(type) + 1;
+        Sources[type] = action.Name;
+    }
+
+    /// <summary>The nearest <c>ItemActionBase</c> type on the call stack; null when no item action is calling.
+    /// Self-test only, and an affliction lands a few times a minute, so the stack walk is fine.</summary>
+    static Type ItemAction()
+    {
+        var frames = new System.Diagnostics.StackTrace(false).GetFrames();
+        if (frames == null)
+            return null;
+        foreach (var f in frames)
+        {
+            var type = f.GetMethod()?.DeclaringType;
+            if (type != null && typeof(ItemActionBase).IsAssignableFrom(type))
+                return type;
+        }
+        return null;
     }
 }
 

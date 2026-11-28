@@ -99,21 +99,29 @@ public static class DrawnPixels
     /// last, so only something drawn above it shows through.</summary>
     public const float FadeDark = 0.95f;
 
-    /// <summary>Highest channel value (of 255) that still counts as black under a full fade. The fade sphere draws
-    /// before post-processing, and the game's grade then lifts pure black to about (13, 0, 0): every pixel of a fully
-    /// faded eye read 12-14 red and 0-1 green and blue in two scenes (runs of 2026-11-25). Twice that floor still sits
-    /// far under anything drawn over the fade.</summary>
-    public const int FadeDarkChannel = 24;
+    /// <summary>Highest red (of 255) that still counts as black under a full fade. The fade sphere draws before
+    /// post-processing, and the game's grade then lifts pure black to about (13, 0, 0): every pixel of a fully faded
+    /// eye read 12-14 red and 0-1 green and blue in two scenes (runs of 2026-11-25, RGBA32 readback). Twice that floor
+    /// still sits far under anything drawn over the fade.</summary>
+    public const int FadeDarkRed = 24;
 
-    /// <summary>Share of pixels whose red, green and blue are all at most <paramref name="maxChannel"/>; 0 for an
-    /// empty image.</summary>
-    public static float DarkShare(byte[] rgba, int maxChannel = FadeDarkChannel)
+    /// <summary>Highest green and blue (of 255) that still count as black: the grade lifts red only, so a dim grey
+    /// under the red floor is something showing.</summary>
+    public const int FadeDarkOther = 4;
+
+    /// <summary>Share of pixels whose red is at most <paramref name="maxRed"/> and green and blue at most
+    /// <paramref name="maxOther"/> (bytes in RGBA order); 0 for an empty image.</summary>
+    public static float DarkShare(
+        byte[] rgba,
+        int maxRed = FadeDarkRed,
+        int maxOther = FadeDarkOther
+    )
     {
         if (rgba == null || rgba.Length < 4)
             return 0f;
         int dark = 0;
         for (int i = 0; i + 3 < rgba.Length; i += 4)
-            if (rgba[i] <= maxChannel && rgba[i + 1] <= maxChannel && rgba[i + 2] <= maxChannel)
+            if (rgba[i] <= maxRed && rgba[i + 1] <= maxOther && rgba[i + 2] <= maxOther)
                 dark++;
         return dark / (rgba.Length / 4f);
     }

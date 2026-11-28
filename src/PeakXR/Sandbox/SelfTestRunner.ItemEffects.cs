@@ -884,9 +884,9 @@ internal sealed partial class SelfTestRunner
         checks.Add(EffectAffliction(afflictions, affliction.GetAfflictionType(), within, action));
     }
 
-    /// <summary>J4 affliction: <c>HasAfflictionType</c> (CharacterAfflictions.cs:1303) turns true after ClearAll, or the
-    /// game gave it (<see cref="SelfTestAfflictionPatch"/>): Chaos removes itself as it lands and a MassSuperJump can
-    /// end between two polls.</summary>
+    /// <summary>J4 affliction: <c>HasAfflictionType</c> (CharacterAfflictions.cs:1303) turns true after ClearAll, or an
+    /// item action gave it (<see cref="SelfTestAfflictionPatch"/>, which counts no other source): Chaos removes itself
+    /// as it lands and a MassSuperJump can end between two polls.</summary>
     static EffectCheck EffectAffliction(
         CharacterAfflictions afflictions,
         Affliction.AfflictionType type,
@@ -909,7 +909,7 @@ internal sealed partial class SelfTestRunner
                 SelfTestAfflictionPatch.Count(type) > given
                 || (!before && afflictions.HasAfflictionType(type, out _)),
             Values = () =>
-                $"{type} before {before}, now {afflictions.HasAfflictionType(type, out _)}, given {SelfTestAfflictionPatch.Count(type) - given} times by the use",
+                $"{type} before {before}, now {afflictions.HasAfflictionType(type, out _)}, given {SelfTestAfflictionPatch.Count(type) - given} times by an item action{(SelfTestAfflictionPatch.Count(type) > given ? " (" + SelfTestAfflictionPatch.Source(type) + ")" : "")}",
         };
     }
 

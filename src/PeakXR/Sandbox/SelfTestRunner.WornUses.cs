@@ -30,6 +30,9 @@ internal sealed partial class SelfTestRunner
     /// rate, more than two jumps differ.</summary>
     const float WornJetLift = 0.5f;
 
+    /// <summary>Least rise (m) of the plain jump that sets the jetpack's bar; under it the jump did not happen.</summary>
+    const float WornPlainJumpMin = 0.3f;
+
     /// <summary>Farthest the torch hand may sit from its shoulder at the worn fuse (m): a stretched arm.</summary>
     const float WornArm = 0.75f;
 
@@ -195,6 +198,16 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.isGrounded, 3f);
         yield return Wait(0.3f);
         float plain = plainTop - plainY0;
+        // A plain jump that never left the ground sets no bar: the jetpack would only have to clear 0.5 m.
+        if (plain < WornPlainJumpMin)
+        {
+            SetupFailed(
+                F(
+                    $"the plain jump before the jetpack rose only {plain:0.00} m (under {WornPlainJumpMin:0.0} m): no bar for the jetpack to clear"
+                )
+            );
+            yield break;
+        }
         float y0 = c.Center.y;
         float top = y0;
         int frames = 0;

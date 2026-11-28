@@ -3819,7 +3819,7 @@ internal sealed partial class SelfTestRunner
         fadeNotes.Insert(
             0,
             F(
-                $"run-end fade (FadeOnRunEnd {fadeExpected}, cutscene {Comfort.ComfortEventsConfig.Cutscene}): {fadeNote}, cut {(cutAt < 0f ? "not seen" : trace.BlackAt >= 0f && cutAt >= trace.BlackAt && cutAt <= trace.BlackAt + trace.LongestBlack ? "inside the hold" : "outside the hold")}"
+                $"run-end fade (FadeOnRunEnd {fadeExpected}, cutscene {Comfort.ComfortEventsConfig.Cutscene}): {fadeNote}, cut {(cutAt < 0f ? "not seen" : trace.BlackAt >= 0f && cutAt >= trace.BlackAt && cutAt <= trace.BlackAt + (inScene ? trace.FirstBlack : trace.LongestBlack) ? "inside the hold" : "outside the hold")}"
             )
         );
         // Noted now and judged at the end, so a fade fault does not cut the credits checks short.

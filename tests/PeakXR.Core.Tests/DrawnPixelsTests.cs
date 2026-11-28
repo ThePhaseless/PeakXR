@@ -94,14 +94,11 @@ public class DrawnPixelsTests
     {
         var img = Image(4, 0);
         img[3] = 255; // alpha is ignored
-        img[4] = DrawnPixels.FadeDarkChannel; // at the limit: still dark
-        img[9] = DrawnPixels.FadeDarkChannel + 1; // third pixel, green just over it
+        img[4] = DrawnPixels.FadeDarkRed; // at the limit: still dark
+        img[9] = DrawnPixels.FadeDarkOther + 1; // third pixel, green just over it
         img[14] = 200; // fourth pixel, blue
         Assert.Equal(0.5f, DrawnPixels.DarkShare(img));
-        Assert.Equal(
-            0.75f,
-            DrawnPixels.DarkShare(img, maxChannel: DrawnPixels.FadeDarkChannel + 1)
-        );
+        Assert.Equal(0.75f, DrawnPixels.DarkShare(img, maxOther: DrawnPixels.FadeDarkOther + 1));
     }
 
     [Fact]
@@ -120,6 +117,23 @@ public class DrawnPixelsTests
         for (int p = 0; p < pixels.Length; p++)
             pixels[p].CopyTo(img, p * 4);
         Assert.Equal(0.8f, DrawnPixels.DarkShare(img));
+    }
+
+    [Fact]
+    public void DarkShareLeavesADimGreyOrADarkGreenUnderTheRedFloor()
+    {
+        // The grade lifts black in red only: green or blue over a few levels is something showing through the fade.
+        var img = Image(4, 0);
+        byte[][] pixels =
+        [
+            [13, 0, 0],
+            [20, 20, 20],
+            [0, 24, 0],
+            [0, 0, 5],
+        ];
+        for (int p = 0; p < pixels.Length; p++)
+            pixels[p].CopyTo(img, p * 4);
+        Assert.Equal(0.25f, DrawnPixels.DarkShare(img));
     }
 
     [Fact]

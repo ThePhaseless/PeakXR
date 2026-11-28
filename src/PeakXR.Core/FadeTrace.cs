@@ -22,6 +22,7 @@ public sealed class FadeTrace
     private bool prevBusy;
     private bool inRun;
     private bool runIsLongest;
+    private bool runIsFirst;
     private float runStart;
     private float runSlack;
 
@@ -52,6 +53,13 @@ public sealed class FadeTrace
     /// none. A later black does not reset it: that one may be another owner's (vr.86: rig.camera blinks at a cutscene
     /// camera cut 6 s after the run-end fade has opened).</summary>
     public float FirstOpenAt { get; private set; } = -1f;
+
+    /// <summary>The first black run, measured as <see cref="LongestBlack"/>: the hold of the fade the trace was
+    /// started for, when later blacks may be other owners' (<see cref="FadeLimits.FirstOpen"/>).</summary>
+    public float FirstBlack { get; private set; }
+
+    /// <summary>The widest gap between samples in the <see cref="FirstBlack"/> run, as <see cref="HoldSlack"/>.</summary>
+    public float FirstHoldSlack { get; private set; }
 
     public float Peak { get; private set; }
 
@@ -92,6 +100,7 @@ public sealed class FadeTrace
             {
                 inRun = true;
                 runIsLongest = false;
+                runIsFirst = BlackAt == time;
                 runStart = time;
                 runSlack = 0f;
             }
@@ -138,6 +147,11 @@ public sealed class FadeTrace
     private void UpdateLongest(float end)
     {
         float length = end - runStart;
+        if (runIsFirst)
+        {
+            FirstBlack = length;
+            FirstHoldSlack = runSlack;
+        }
         if (!runIsLongest && length <= LongestBlack)
             return;
         runIsLongest = true;
@@ -196,12 +210,15 @@ public static class FadeJudge
                     lim.CloseWithin
                 )
             );
-        if (t.LongestBlack + t.HoldSlack < lim.MinHold)
+        // With FirstOpen the trace runs on into other owners' blacks: the hold is the first run's, not a later blink's.
+        float held = lim.FirstOpen ? t.FirstBlack : t.LongestBlack;
+        float slack = lim.FirstOpen ? t.FirstHoldSlack : t.HoldSlack;
+        if (held + slack < lim.MinHold)
             fails.Add(
                 F(
                     "held black {0:0.00} s (+{1:0.00} slack), under {2:0.00}",
-                    t.LongestBlack,
-                    t.HoldSlack,
+                    held,
+                    slack,
                     lim.MinHold
                 )
             );
@@ -226,6 +243,10 @@ public static class FadeJudge
         {
             float from = Math.Max(t.BusyEndAt, t.BlackAt + lim.MinHold);
             float openAt = lim.FirstOpen ? t.FirstOpenAt : t.OpenAt;
+            if (lim.FirstOpen && openAt < t.BlackAt + lim.MinHold - slack)
+                fails.Add(
+                    F("opened {0:0.00} s before the hold's end", t.BlackAt + lim.MinHold - openAt)
+                );
             if (openAt - from > lim.OpenWithin)
                 fails.Add(
                     F(
@@ -248,6 +269,8 @@ public static class FadeJudge
                 t.LongestBlack,
                 t.HoldSlack
             );
+        if (t.BlackAt >= 0f && t.FirstBlack < t.LongestBlack)
+            note += F(", first hold {0:0.00} s (+{1:0.00})", t.FirstBlack, t.FirstHoldSlack);
         if (t.FirstOpenAt >= 0f && t.FirstOpenAt < t.OpenAt)
             note += F(", first open at {0:0.00} s", t.FirstOpenAt - triggerAt);
         if (t.OpenAt >= 0f)

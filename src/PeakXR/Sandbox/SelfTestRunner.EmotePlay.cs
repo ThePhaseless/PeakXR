@@ -143,6 +143,12 @@ internal sealed partial class SelfTestRunner
         float black = emotePlayStartFade >= 0.99f ? 0f : -1f;
         float cleared = -1f;
         float last = 0f;
+        // The emote's own hold, not every owner's: the flip's launch brings comfort.events' return fade, which had
+        // risen to 0.23 by 2.2 s in one run after the emote's fade had cleared at 1.2 s, and any other owner's fade
+        // overlapping the flip would keep the view from clearing. Judged on the frame the emote let go of its hold.
+        var onState = c.GetComponent<EmoteState>();
+        bool ownHeld = onState != null && onState.Fading;
+        float ownCleared = -1f;
         while (Now - emotePlayStart < 2.2f)
         {
             float t = Now - emotePlayStart;
@@ -151,15 +157,16 @@ internal sealed partial class SelfTestRunner
                 black = t;
             else if (black >= 0f && cleared < 0f && last < 0.05f)
                 cleared = t;
+            bool fading = onState != null && onState.Fading;
+            ownHeld |= fading;
+            if (ownHeld && !fading && ownCleared < 0f)
+                ownCleared = t;
             yield return null;
         }
         last = VRFade.Target;
-        // The emote's own hold, not every owner's: the flip's launch brings comfort.events' return fade, which had
-        // risen to 0.23 by 2.2 s in one run after the emote's fade had cleared at 1.2 s.
-        var onState = c.GetComponent<EmoteState>();
         bool ownLate = onState != null && onState.Fading;
         var on = F(
-            $"on: black {(black < 0f ? "never" : $"at {black:0.00} s")}, clear {(cleared < 0f ? "never" : $"at {cleared:0.00} s")}, {last:0.00} at 2.2 s asked by {VRFade.Holder}, the emote's own fade {(ownLate ? "still held" : "over")}"
+            $"on: black {(black < 0f ? "never" : $"at {black:0.00} s")}, clear {(cleared < 0f ? "never" : $"at {cleared:0.00} s")} (all fade owners), the emote's own fade {(!ownHeld ? "never held" : ownLate ? "still held" : $"let go at {ownCleared:0.00} s")}, {last:0.00} at 2.2 s asked by {VRFade.Holder}"
         );
 
         EmotesFeature.FadeBackflip.Value = false;
@@ -199,7 +206,9 @@ internal sealed partial class SelfTestRunner
         );
         if (black < 0f || black > 0.3f)
             Fail("the backflip did not fade to black within 0.3 s with the setting on: " + note);
-        else if (ownLate || cleared < 0f)
+        else if (!ownHeld)
+            Fail("the backflip never held its own fade with the setting on: " + note);
+        else if (ownLate || ownCleared < 0f)
             Fail("the backflip fade had not cleared by 2.2 s: " + note);
         else if (emoteFaded)
             Fail("the backflip faded with the setting off: " + note);

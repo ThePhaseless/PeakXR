@@ -793,8 +793,10 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.490 (#209): null when the Controls page shows the VR note at the top, active, saying what its
-    /// bindings are for and where the controller layout is, clear of every shown rebind button; else what is wrong.</summary>
+    /// <summary>vr.490 (#209): null when the Controls page shows the VR note under its Back button, active, saying
+    /// what its bindings are for and where the controller layout is, inside the page's visible rect, its text fitting,
+    /// and clear of every other shown graphic (a backdrop under the whole note drawn before it); else what is
+    /// wrong.</summary>
     static string ControlsNoteProblem(PauseMenuControlsPage page)
     {
         var note = page != null ? page.transform.Find(UI.Settings.ControlsNote.Name) : null;
@@ -825,6 +827,21 @@ internal sealed partial class SelfTestRunner
                     $"the Controls page note overlaps the {b.name} button: note {noteRect}, button {LocalRect(space, (RectTransform)b.transform)}"
                 );
         }
+        var visible = UI.Settings.ControlsNote.VisibleRect((RectTransform)space);
+        if (
+            noteRect.xMin < visible.xMin - 0.5f
+            || noteRect.xMax > visible.xMax + 0.5f
+            || noteRect.yMin < visible.yMin - 0.5f
+            || noteRect.yMax > visible.yMax + 0.5f
+        )
+            return F(
+                $"the Controls page note runs out of the page's visible rect: note {noteRect}, visible {visible}"
+            );
+        text.ForceMeshUpdate(true);
+        if (text.isTextOverflowing)
+            return F(
+                $"the Controls page note's text overflows its rect at {text.fontSize:0.0} pt: note {noteRect}"
+            );
         var buttons = page.GetComponentsInChildren<PauseMenuRebindButton>();
         for (int i = 0; i < buttons.Length; i++)
         {
@@ -834,6 +851,32 @@ internal sealed partial class SelfTestRunner
                 return F(
                     $"the Controls page note overlaps the rebind button {button.name} ({i + 1} of {buttons.Length} shown): note {noteRect} up through {Layout(note, space)}; button {buttonRect} up through {Layout(button.transform, space)}; in {space.name}'s space"
                 );
+        }
+        // Any other shown graphic (keyboard- or gamepad-only objects, labels): in hierarchy order, the order a canvas
+        // draws them, so a backdrop under the whole note must come before it.
+        bool noteDrawn = false;
+        foreach (var g in page.GetComponentsInChildren<UnityEngine.UI.Graphic>())
+        {
+            if (g.transform.IsChildOf(note))
+            {
+                noteDrawn = true;
+                continue;
+            }
+            if (!g.enabled || g.color.a < 0.01f || g.transform == space)
+                continue;
+            var r = LocalRect(space, g.rectTransform);
+            if (!r.Overlaps(inner))
+                continue;
+            bool under =
+                r.xMin <= noteRect.xMin
+                && r.xMax >= noteRect.xMax
+                && r.yMin <= noteRect.yMin
+                && r.yMax >= noteRect.yMax;
+            if (under && !noteDrawn)
+                continue;
+            return F(
+                $"the Controls page note {(under ? "is drawn under" : "overlaps")} {g.GetType().Name} '{g.name}': note {noteRect}, it {r} up through {Layout(g.transform, space)}"
+            );
         }
         return null;
     }
