@@ -739,16 +739,37 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         return false;
     }
 
+    /// <summary>What <c>CharacterItems.DoDropping</c> needs before it drops (CharacterItems.cs:254-296), for a drop
+    /// that never comes.</summary>
+    static string DropGates(Item item)
+    {
+        var c = Character.localCharacter;
+        if (c == null)
+            return "no character";
+        var selected = c.refs.items.currentSelectedSlot;
+        var slot =
+            selected.IsSome && c.player != null ? c.player.GetItemSlot(selected.Value) : null;
+        return F(
+            $"progress {item.progress:0.00}, can drop {item.UIData.canDrop}, selected slot {(selected.IsSome ? selected.Value : -1)}, its slot {(slot == null ? "missing" : slot.IsEmpty() ? "empty" : "filled")}, struggling {c.refs.afflictions.isStruggling}"
+        );
+    }
+
     IEnumerator DropHeld()
     {
         float end = Now + 3f;
+        // The game never drops an item with canDrop off, for a player either (CharacterItems.cs:259;
+        // RescueHook_Infinite, #235): it leaves the hand as a spent item does (Item.Consume, Item.cs:1096-1121),
+        // with no action run.
+        var kept = HeldItem();
+        if (kept != null && !kept.UIData.canDrop)
+            kept.StartCoroutine(kept.ConsumeDelayed(ignoreActions: true));
         while (HeldItem() != null)
         {
             if (Now > end)
             {
                 var body = Character.localCharacter;
                 Fail(
-                    $"could not drop {HeldItem().name} (grounded {body != null && body.data.isGrounded}, climbing {body != null && body.data.isClimbing}, item state {HeldItem().itemState}, using {HeldItem().isUsingPrimary})"
+                    $"could not drop {HeldItem().name} (grounded {body != null && body.data.isGrounded}, climbing {body != null && body.data.isClimbing}, item state {HeldItem().itemState}, using {HeldItem().isUsingPrimary}; the game's drop gates: {DropGates(HeldItem())})"
                 );
                 yield break;
             }

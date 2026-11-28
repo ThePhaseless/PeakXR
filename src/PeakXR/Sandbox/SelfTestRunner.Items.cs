@@ -2645,9 +2645,17 @@ internal sealed partial class SelfTestRunner
         {
             // A drink counts only by its opening (HeldItemPoints.Opening), so that goes to the mouth, not the hand.
             var item = HeldItem();
+            bool drink = item != null && ItemGestures.UseOf(item) == UseGesture.Drink;
+            // Tipped to the lips once and kept, as vr.161 drinks: re-aimed from the head every frame, the hand spun
+            // at the face and swung the opening about the mouth, 0.33-0.49 m off it (#235, Cure-All and FortifiedMilk).
+            if (drink && heldTurn[left ? 0 : 1] == null)
+            {
+                EndGlance();
+                TipOpeningToMouth(item, left);
+            }
             ApproachHand(
                 left,
-                item != null && ItemGestures.UseOf(item) == UseGesture.Drink
+                drink
                     ? MouthGoal(left, HeldItemPoints.Opening(item, VRRig.Instance.Hand(left), left))
                     : MouthGoal()
             );
@@ -2673,9 +2681,8 @@ internal sealed partial class SelfTestRunner
             Script(left).Trigger = 0f;
         else if (way != UseWay.Button)
         {
-            // Only the read holds a turn here; freed on every face use, as a cast may have changed the item.
-            if (way == UseWay.Face)
-                FreeTurn(left);
+            // The read and a drink hold a turn here; freed on every such use, as a cast may have changed the item.
+            FreeTurn(left);
             PullAway(left, lower: way == UseWay.Face && ItemGestures.Use == UseGesture.Read);
         }
     }

@@ -86,6 +86,7 @@ internal sealed partial class SelfTestRunner
         }
         var c = Character.localCharacter;
         var afflictions = c.refs.afflictions;
+        SeedUses(held);
         // No use to make: it acts while held.
         if (held.GetComponentInChildren<BingBongShieldWhileHolding>(true) != null)
         {
@@ -111,6 +112,9 @@ internal sealed partial class SelfTestRunner
         string wayText = chest ? "the item pressed to the chest" : UseWayText(way);
         if (cookedFirst)
             wayText += " (cooked once first: the game refuses a raw one)";
+        // Said in the row: the hand cannot let go of it (ui.affordance cues CantDrop on the try).
+        if (!held.UIData.canDrop)
+            wayText += " (the game never drops this item: UIData.canDrop is off)";
 
         // The judges, chosen before the use.
         var checks = new List<EffectCheck>();
@@ -440,6 +444,11 @@ internal sealed partial class SelfTestRunner
         var statusChange = new Dictionary<STATUS, float>();
         foreach (var action in held.GetComponentsInChildren<ItemAction>(true))
         {
+            // The Mandrake's Curse cure, off until a cook turns it on (CookingBehavior_EnableScripts.cs:9-19), #235.
+            if (!action.enabled)
+                notes.Add(
+                    $"{action.GetType().Name} is disabled on the item (a cook may enable it): it does not run"
+                );
             if (!EffectFires(action))
                 continue;
             switch (action)
@@ -671,10 +680,30 @@ internal sealed partial class SelfTestRunner
         return null;
     }
 
+    /// <summary>
+    /// The use count a found item has. A given item (<c>GameUtils.InstantiateAndGrab</c>, GameUtils.cs:263-277) is
+    /// picked up before its <c>Start</c> runs and reaches the hand with an empty count (the 3-use Cure-All read no
+    /// count 0.5 s after the give): <c>CanUsePrimary</c> registers an empty entry (Item.cs:807, :1238), the game's
+    /// prompt calls it every LateUpdate (GUIManager.cs:1186), and <c>Start</c> skips an entry that exists
+    /// (Item.cs:460-469). Such an item never spends a use, so J1 never saw the Cure-All eaten (#235). Set here as
+    /// <c>Start</c> sets it.
+    /// </summary>
+    static void SeedUses(Item item)
+    {
+        var uses = item.GetData<OptionableIntItemData>(DataEntryKey.ItemUses);
+        if (uses.HasData || item.totalUses == -1)
+            return;
+        uses.HasData = true;
+        uses.Value = item.totalUses;
+        if (item.totalUses > 0)
+            item.SetUseRemainingPercentage(1f);
+    }
+
     /// <summary>The action runs on a normal use: Subscribe hooks only these (ItemAction.cs:31-78). A release cancels
-    /// the use, which runs OnCancelled (CharacterItems.cs:209-211, Item.cs:918-923); OnReleased is never hooked.</summary>
+    /// the use, which runs OnCancelled (CharacterItems.cs:209-211, Item.cs:918-923); OnReleased is never hooked. A
+    /// disabled action hooks nothing: it subscribes in OnEnable and Start (ItemActionBase.cs:13-23).</summary>
     static bool EffectFires(ItemAction a) =>
-        a.OnPressed || a.OnHeld || a.OnCastFinished || a.OnCancelled || a.OnConsumed;
+        a.enabled && (a.OnPressed || a.OnHeld || a.OnCastFinished || a.OnCancelled || a.OnConsumed);
 
     static void EffectAdd(Dictionary<STATUS, float> into, STATUS status, float change) =>
         into[status] = (into.TryGetValue(status, out var was) ? was : 0f) + change;

@@ -303,7 +303,8 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         string emptyNote = cueNote;
-        // An item the game will not drop: said too, and still in the hand. No stock item is known to have it off.
+        // An item the game will not drop: said too, and still in the hand. The stock RescueHook_Infinite has it
+        // off (#235); forced on an apple here.
         yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
         if (!stepOk)
             yield break;
