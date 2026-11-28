@@ -1032,7 +1032,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The game's prompt text as the player sees it in VR: its em, cap and x heights in degrees from the eye,
-    /// for the note, and a fail when the em is under <see cref="ReadableText.MinDegrees"/> (vr.240's 0.05 margin).</summary>
+    /// for the note, and a fail when the em is under 1.9 degrees (<see cref="ReadableText.PromptDegrees"/>, the target
+    /// name's size, less 0.1 for the eye moving between the pose and the read).</summary>
     static string PromptTextSize(TMP_Text t, string what, List<string> fails)
     {
         if (t == null || !t.gameObject.activeInHierarchy)
@@ -1041,8 +1042,10 @@ internal sealed partial class SelfTestRunner
         var face = t.font != null ? t.font.faceInfo : default;
         float cap = face.pointSize > 0f ? em * face.capLine / face.pointSize : 0f;
         float x = face.pointSize > 0f ? em * face.meanLine / face.pointSize : 0f;
-        if (em < ReadableText.MinDegrees - 0.05f)
-            fails.Add(F($"{what} {em:0.00} deg em, under the {ReadableText.MinDegrees} deg floor"));
+        if (em < ReadableText.PromptDegrees - 0.1f)
+            fails.Add(
+                F($"{what} {em:0.00} deg em, under {ReadableText.PromptDegrees - 0.1f:0.0} deg")
+            );
         return F($"{what} em {em:0.00} deg, cap {cap:0.00}, x {x:0.00}");
     }
 

@@ -41,9 +41,13 @@ internal sealed class TargetPrompt
     /// <summary>Nearest the no-target prompt above a hand sits to the eye, metres (the refusal labels' floor).</summary>
     private const float MinHandDistance = 0.45f;
 
-    /// <summary>Smallest text, in HUD pixels (1.35 degrees at the floor <see cref="SpatialRuntime.DegreesPerPixel"/>):
-    /// the game's action prompts are sized for a monitor and read as specks at a target.</summary>
-    private const float MinFontPixels = 30f;
+    /// <summary>Smallest text, in HUD pixels: <see cref="ReadableText.PromptDegrees"/> (the target name's ~2 degrees)
+    /// at the floor <see cref="SpatialRuntime.MinDegreesPerPixel"/>. The game's action prompts are sized for a monitor
+    /// and its lowercase font read as specks at the 1.3 degree floor.</summary>
+    private static readonly float MinFontPixels = ReadableText.Pixels(
+        ReadableText.PromptDegrees,
+        SpatialRuntime.MinDegreesPerPixel
+    );
 
     /// <summary>Frames to keep measuring after a target change: the game writes the new name a frame later.</summary>
     private const int RestackFrames = 3;
