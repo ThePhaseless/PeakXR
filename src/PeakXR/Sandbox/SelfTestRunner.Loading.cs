@@ -405,10 +405,23 @@ internal sealed partial class SelfTestRunner
             line.Append($", south land {sky?.HasSouthLand ?? false}");
             if (sky != null && !sky.HasSouthLand)
                 fails.Add($"{type}: no land on the globe's south");
-            var (below, behind) = space.StarSpread();
-            line.Append(F($", stars {below} below and {behind} behind"));
+            var (below, behind, starWidth, starAlpha) = space.StarSpread();
+            line.Append(
+                F(
+                    $", stars {below} below and {behind} behind, least {starWidth:0.0} cm wide at alpha {starAlpha:0.00}"
+                )
+            );
             if (below < 10 || behind < 10)
                 fails.Add(F($"{type}: stars {below} below and {behind} behind the eye"));
+            if (starWidth <= 0f || starAlpha < 0.2f)
+                fails.Add(F($"{type}: a star {starWidth:0.0} cm wide at alpha {starAlpha:0.00}"));
+            var (artUp, artDown) = space.ArtAngles();
+            line.Append(F($", art {artUp:0.0} deg up and {artDown:0.0} down"));
+            if (
+                artUp > LoadingLayout.MaxHalfAngleV + 0.5f
+                || artDown > LoadingLayout.MaxHalfAngleV + 0.5f
+            )
+                fails.Add(F($"{type}: art {artUp:0.0} deg up and {artDown:0.0} down"));
             // The plane must show on its arc: the old tilt faded it out over the whole flight.
             var plane = sky != null ? sky.PlaneGraphic : null;
             if (plane == null)

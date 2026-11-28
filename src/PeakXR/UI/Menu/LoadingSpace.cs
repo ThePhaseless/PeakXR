@@ -138,6 +138,10 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     // Eye height the current screen is laid out for: the head's at adoption on the flight screen, whose globe and
     // sky share one centre only seen from there; the standard 1.6 m elsewhere.
     private float eyeHeight = EyeHeight;
+
+    // The kept art's bounds (canvas units round the canvas centre) from the last fit.
+    private Vector2 artMin;
+    private Vector2 artMax;
     private float canvasWidth = 1920f;
     private Rgba? destination;
     private Rgba? airportKey;
@@ -168,12 +172,27 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <summary>The point the flight screen is laid out from: the head at adoption over where it stood (self-test).</summary>
     internal Vector3 EyePoint => origin.TransformPoint(anchor + Vector3.up * eyeHeight);
 
-    /// <summary>Stars of the flight screen's sphere shown more than 30 degrees under the eye and behind it
-    /// (self-test); 0 and 0 while hidden.</summary>
-    internal (int Below, int Behind) StarSpread()
+    /// <summary>How far up and down the fitted art reaches from the eye at the panel distance, in degrees, before
+    /// the layers spread back (self-test).</summary>
+    internal (float Up, float Down) ArtAngles()
+    {
+        var mpu = layout.MetersPerUnit;
+        var up = layout.CenterHeight + artMax.y * mpu - eyeHeight;
+        var down = eyeHeight - (layout.CenterHeight + artMin.y * mpu);
+        return (
+            Mathf.Atan2(up, PanelDistance) * Mathf.Rad2Deg,
+            Mathf.Atan2(down, PanelDistance) * Mathf.Rad2Deg
+        );
+    }
+
+    /// <summary>Stars of the flight screen's sphere shown more than 30 degrees under the eye and behind it, and the
+    /// least width (cm) and alpha of any shown star (self-test); all 0 while hidden.</summary>
+    internal (int Below, int Behind, float MinWidth, float MinAlpha) StarSpread()
     {
         if (!starSphere.activeInHierarchy)
-            return (0, 0);
+            return (0, 0, 0f, 0f);
+        float minWidth = float.MaxValue,
+            minAlpha = float.MaxValue;
         var eye = EyePoint;
         var forward = origin.rotation * facing * Vector3.forward;
         var cut = 0.5f * LoadingPlanetarium.SkyMeters;
@@ -181,13 +200,17 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             behind = 0;
         foreach (var star in starImages)
         {
+            if (!star.enabled)
+                continue;
+            minWidth = Mathf.Min(minWidth, star.rectTransform.rect.width);
+            minAlpha = Mathf.Min(minAlpha, star.color.a * star.canvasRenderer.GetAlpha());
             var d = star.transform.position - eye;
             if (d.y < -cut)
                 below++;
             if (Vector3.Dot(d, forward) < -cut)
                 behind++;
         }
-        return (below, behind);
+        return minWidth == float.MaxValue ? (0, 0, 0f, 0f) : (below, behind, minWidth, minAlpha);
     }
 
     /// <summary>The leaving void is up (scene cut).</summary>
@@ -324,7 +347,10 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         if (showMotes)
             PlaceMotes();
         motes.SetActive(showMotes);
-        var showStars = look == LoadingLook.Plane && planetarium.StarStyle != null;
+        var showStars =
+            look == LoadingLook.Plane
+            && planetarium.StarStyle != null
+            && planetarium.StarAngle > 0f;
         if (showStars)
             PlaceStars();
         starSphere.SetActive(showStars);
@@ -497,8 +523,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         if (look == LoadingLook.Plane)
         {
             planetarium.Find(canvas, kept);
-            if (VRInput.HeadTracked)
-                eyeHeight = Mathf.Clamp(VRInput.HeadPosition.y, 0.5f, 2.2f);
+            var head = VRInput.HeadPosition.y;
+            if (VRInput.HeadTracked && float.IsFinite(head))
+                eyeHeight = Mathf.Clamp(head, 0.5f, 2.2f);
         }
         // Fit once to know the scale, grow the text against it, then fit again so the grown text is inside the
         // bounds (the second fit may shrink a little: the text then lands just under the minimum, never over the art).
@@ -507,9 +534,19 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             Fit(root);
         if (look == LoadingLook.Plane)
         {
-            // The globe, not the art's middle, straight ahead at the eye: the sky centres on the same line.
+            // The globe, not the art's middle, straight ahead at the eye: the sky centres on the same line. The floor
+            // lift is dropped on purpose (the flight screen has no floor), so the art may reach under floor level.
             if (planetarium.GlobeCenter(root) is { } globe)
-                layout = layout.CenteredOn(globe.x, globe.y, eyeHeight);
+                layout = layout.CenteredOn(
+                    globe.x,
+                    globe.y,
+                    artMin.x,
+                    artMax.x,
+                    artMin.y,
+                    artMax.y,
+                    PanelDistance,
+                    eyeHeight
+                );
             planetarium.Adopt(root, layout, PanelDistance, eyeHeight);
             Spread(canvas, PlaneLayerStep, PlaneLayerSpread);
         }
@@ -996,16 +1033,20 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         var eye = anchor + Vector3.up * eyeHeight;
         // Canvas units are centimetres (WorldCanvas at 0.01 m per unit).
         var size = planetarium.StarAngle * LoadingPlanetarium.SkyMeters * 100f;
+        var skyConeCos = Mathf.Cos(LoadingPlanetarium.SkyHalfAngle * Mathf.Deg2Rad);
         for (int i = 0; i < StarCount; i++)
         {
             var image = starImages[i];
             image.sprite = style.sprite;
             image.material = style.material;
-            image.color = style.color;
+            // At rest: an Animator may be fading the game's stars in at adoption.
+            image.color = new Color(style.color.r, style.color.g, style.color.b, 1f);
             image.preserveAspect = true;
             var s = size * LoadingLooks.StarSize(i);
             image.rectTransform.sizeDelta = new Vector2(s, s);
             var p = LoadingLooks.StarPoint(i, StarCount);
+            // The sky disc ahead carries the game's own stars: none of ours in its cone.
+            image.enabled = p.Z < skyConeCos;
             var dir = facing * new Vector3(p.X, p.Y, p.Z);
             image.transform.SetPositionAndRotation(
                 origin.TransformPoint(eye + dir * LoadingPlanetarium.SkyMeters),
@@ -1123,6 +1164,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         }
         if (minX > maxX)
             minX = maxX = minY = maxY = 0f;
+        artMin = new Vector2(minX, minY);
+        artMax = new Vector2(maxX, maxY);
         layout = LoadingLayout.Fit(
             minX,
             maxX,

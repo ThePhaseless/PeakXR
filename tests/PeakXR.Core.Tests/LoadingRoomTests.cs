@@ -65,21 +65,52 @@ public class LoadingLayoutTests
         TestUtil.Near(bottom, l.ContentBottom);
     }
 
+    static LoadingLayout Centered(LoadingLayout fit, float x, float y, float eye) =>
+        fit.CenteredOn(x, y, -1720f, 1720f, -2774f, 666f, 3f, eye);
+
     [Fact]
     public void CenteredOnPutsThePointStraightAheadAtTheEye()
     {
         // The flight screen: the globe (orbit pivot) sits off the art's middle; it goes in front of the eye.
-        var l = Fit(-1720f, 1720f, -2774f, 666f).CenteredOn(120f, -1800f, 1.45f);
+        var l = Centered(Fit(-1720f, 1720f, -2774f, 666f), 120f, -1800f, 1.45f);
         TestUtil.Near(1.45f, l.CenterHeight + -1800f * l.MetersPerUnit);
         TestUtil.Near(0f, l.CenterX + 120f * l.MetersPerUnit);
         TestUtil.Near(l.CenterHeight + -2774f * l.MetersPerUnit, l.ContentBottom);
     }
 
     [Fact]
-    public void CenteredOnKeepsTheScale()
+    public void CenteredOnKeepsTheScaleWhenTheArtStillFits()
     {
+        // Centred on its own middle, the fitted art needs no shrink.
         var fit = Fit(-1720f, 1720f, -2774f, 666f);
-        TestUtil.Near(fit.MetersPerUnit, fit.CenteredOn(0f, -1000f, 1.6f).MetersPerUnit);
+        TestUtil.Near(fit.MetersPerUnit, Centered(fit, 0f, -1054f, 1.6f).MetersPerUnit);
+    }
+
+    [Theory]
+    [InlineData(-400f)]
+    [InlineData(-2500f)]
+    [InlineData(-1054f)]
+    public void CenteredOnShrinksSoTheFarEdgeStaysInTheComfortableView(float y)
+    {
+        // Off the art's middle, one edge comes further from the eye: it must stay within the vertical half angle.
+        var l = Centered(Fit(-1720f, 1720f, -2774f, 666f), 0f, y, 1.6f);
+        var up = MathF.Atan((666f - y) * l.MetersPerUnit / 3f) * 180f / MathF.PI;
+        var down = MathF.Atan((y + 2774f) * l.MetersPerUnit / 3f) * 180f / MathF.PI;
+        Assert.True(up <= LoadingLayout.MaxHalfAngleV + 0.01f, $"top {up}");
+        Assert.True(down <= LoadingLayout.MaxHalfAngleV + 0.01f, $"bottom {down}");
+        Assert.True(
+            MathF.Max(up, down) >= LoadingLayout.MaxHalfAngleV - 0.01f
+                || l.MetersPerUnit >= 2.4f / Width - 1e-7f
+        );
+    }
+
+    [Fact]
+    public void CenteredOnShrinksForAnOffCentreSideToo()
+    {
+        var l = Fit(-1720f, 1720f, -2774f, 666f)
+            .CenteredOn(1000f, -1054f, -1720f, 1720f, -2774f, 666f, 3f, 1.6f);
+        var side = MathF.Atan(2720f * l.MetersPerUnit / 3f) * 180f / MathF.PI;
+        Assert.True(side <= LoadingLayout.MaxHalfAngleH + 0.01f, $"side {side}");
     }
 
     [Fact]

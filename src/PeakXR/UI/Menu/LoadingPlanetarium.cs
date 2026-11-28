@@ -22,7 +22,7 @@ internal sealed class LoadingPlanetarium
     internal const float SkyMeters = 12f;
 
     // Half the view the sky disc spans each side.
-    private const float SkyHalfAngle = 55f;
+    internal const float SkyHalfAngle = 55f;
 
     // Tilt of the orbit plane: its top comes toward the viewer.
     internal const float OrbitTilt = LoadingLooks.OrbitTilt;
@@ -50,6 +50,8 @@ internal sealed class LoadingPlanetarium
     private Vector3 planeScaleSet;
     private LoadingScreenAnimation animation;
     private readonly List<GameObject> southLand = new();
+    private readonly List<Image> southImages = new();
+    private Image landImage;
 
     /// <summary>How far ahead the grid sky hangs (self-test): 0 until it is hung.</summary>
     internal float SkyDistance => skySet ? SkyMeters : 0f;
@@ -161,8 +163,12 @@ internal sealed class LoadingPlanetarium
                 )
                 {
                     StarStyle = look;
+                    // From the parent chain: an Animator may pop the star itself in from scale 0.
                     StarAngle =
-                        look.rectTransform.rect.width * ScaleIn(star, root) * mpu / SkyMeters;
+                        look.rectTransform.rect.width
+                        * ScaleIn(star.parent, root)
+                        * mpu
+                        / SkyMeters;
                 }
                 star.localPosition = new Vector3(p.x, p.y, p.z - 0.5f * radius * r * r);
             }
@@ -210,19 +216,29 @@ internal sealed class LoadingPlanetarium
     private void AddSouthLand(Transform root)
     {
         var land = root.Find("Earth/Water/Land");
-        if (land == null || land.parent is not RectTransform water)
+        // Without the globe's mask a copy would hang off the globe instead of being clipped to it.
+        if (
+            land == null
+            || land.parent is not RectTransform water
+            || !(water.TryGetComponent<Mask>(out _) || water.TryGetComponent<RectMask2D>(out _))
+            || !land.TryGetComponent(out landImage)
+        )
         {
             Plugin.Log.LogInfo(
-                "[ui.menu] planetarium: no Earth/Water/Land; the globe's south stays water"
+                "[ui.menu] planetarium: no masked Earth/Water/Land image; the globe's south stays water"
             );
             return;
         }
         var radius = water.rect.width * 0.5f;
+        var index = land.GetSiblingIndex();
         foreach (var patch in LoadingLooks.SouthLand)
         {
             var copy = Object.Instantiate(land.gameObject, water, false);
             copy.name = "Land (south)";
+            // Right after the original, so anything drawn over the land still draws over these.
+            copy.transform.SetSiblingIndex(++index);
             southLand.Add(copy);
+            southImages.Add(copy.GetComponent<Image>());
             var t = copy.transform;
             var mirror = patch.FlipMirror ? -1f : 1f;
             t.SetLocalPositionAndRotation(
@@ -236,6 +252,9 @@ internal sealed class LoadingPlanetarium
             );
             foreach (var shadow in copy.GetComponents<Shadow>())
             {
+                // An Outline's offsets are symmetric about the art: left as they are.
+                if (shadow is Outline)
+                    continue;
                 var d = shadow.effectDistance;
                 Vector2 parent =
                     land.localRotation * Vector3.Scale(land.localScale, new Vector3(d.x, d.y));
@@ -272,6 +291,22 @@ internal sealed class LoadingPlanetarium
     /// <summary>Each frame: tilt the game's orbit and fade what is on its far side. Allocation-free.</summary>
     public void Tick()
     {
+        // The southern land follows the north's colour and fade, whoever writes them.
+        if (landImage != null)
+        {
+            var c = landImage.color;
+            var a = landImage.canvasRenderer.GetAlpha();
+            for (int i = 0; i < southImages.Count; i++)
+            {
+                var image = southImages[i];
+                if (image == null)
+                    continue;
+                if (image.color != c)
+                    image.color = c;
+                if (!Mathf.Approximately(image.canvasRenderer.GetAlpha(), a))
+                    image.canvasRenderer.SetAlpha(a);
+            }
+        }
         if (Pivot == null)
             return;
         // Unity's ZXY order with y = 0 is Rx * Rz, so the game's z angle reads back unchanged on a frame it skips.
@@ -330,8 +365,15 @@ internal sealed class LoadingPlanetarium
             plane.localScale = planeScale;
         foreach (var land in southLand)
             if (land != null)
+            {
+                // Inactive at once: Destroy waits for the frame's end, and a screen adopted again this frame must
+                // not scan the copies.
+                land.SetActive(false);
                 Object.Destroy(land);
+            }
         southLand.Clear();
+        southImages.Clear();
+        landImage = null;
         plane = null;
         PlaneGraphic = null;
         StarStyle = null;
