@@ -776,7 +776,11 @@ internal static class AvatarPatches
                 StanceCounters.CountLedgeRefusal();
             else if (landed && Swept(c, move))
             {
-                why = "the sweep hit something";
+                // Named only when the line is logged: a refusal against a wall repeats every physics step.
+                why =
+                    Time.time - pieceRefusalLoggedAt < 0.5f
+                        ? "the sweep hit something"
+                        : "the sweep hit " + BlockerText(SweepBackoff);
                 StanceCounters.CountSweepRefusal();
             }
             if (why != null)
@@ -837,9 +841,12 @@ internal static class AvatarPatches
                 var refusedNow = Queue.Refused - refused0;
                 PlaceRefused += refusedNow;
                 // TurnRigid already counted this as a turn refusal.
+                // Named only when the line is logged, as for the piece sweep above.
                 LogRefusal(
                     "piece",
-                    "the turn's hand or item sweep hit something",
+                    Time.time - pieceRefusalLoggedAt < 0.5f
+                        ? "the turn's hand or item sweep hit something"
+                        : "the turn's hand or item sweep hit " + BlockerText(0f),
                     refusedNow.Length(),
                     "m",
                     ref pieceRefusalsUnlogged,
@@ -976,7 +983,9 @@ internal static class AvatarPatches
                 StanceCounters.CountTurnRefusal();
                 LogRefusal(
                     "turn",
-                    "the hands' or the item's sweep hit something",
+                    Time.time - turnRefusalLoggedAt < 0.5f
+                        ? "the hands' or the item's sweep hit something"
+                        : "the hands' or the item's sweep hit " + BlockerText(0f),
                     degrees,
                     "deg",
                     ref turnRefusalsUnlogged,
@@ -1279,15 +1288,38 @@ internal static class AvatarPatches
         private static bool Blocks(int count, Rigidbody item)
         {
             // A full buffer may have dropped the real blocker behind start-overlaps: refuse rather than land blind.
+            blocker = -1;
             if (count == SweepHits.Length)
                 return true;
             for (int i = 0; i < count; i++)
             {
                 var hit = SweepHits[i];
                 if (hit.distance > 0f && (item == null || hit.rigidbody != item))
+                {
+                    blocker = i;
                     return true;
+                }
             }
             return false;
+        }
+
+        /// <summary>The hit in <see cref="SweepHits"/> that made the last <see cref="Blocks"/> refuse, -1 for a full
+        /// buffer.</summary>
+        private static int blocker = -1;
+
+        /// <summary>What the last refusing sweep hit, for the refusal line (vr.307's slope, #169).
+        /// <paramref name="backoff"/> is how far behind the moving part the sweep started, so the distance reads
+        /// from the part.</summary>
+        private static string BlockerText(float backoff)
+        {
+            if (blocker < 0)
+                return "something (a full hit buffer)";
+            var hit = SweepHits[blocker];
+            return hit.collider == null
+                ? "something"
+                : System.FormattableString.Invariant(
+                    $"{hit.collider.name} on layer {LayerMask.LayerToName(hit.collider.gameObject.layer)} {Mathf.Max(0f, hit.distance - backoff):0.000} m along the move"
+                );
         }
 
         // shortcut: the torso's capsule radius, 0.15 m when it has none; read a box or sphere if a rig ever lacks one.

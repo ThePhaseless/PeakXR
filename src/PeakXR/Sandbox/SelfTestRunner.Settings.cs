@@ -149,9 +149,23 @@ internal sealed partial class SelfTestRunner
         Plugin.Log.LogInfo(sb.ToString());
     }
 
+    /// <summary>The config file's bytes, or null when it cannot be read.</summary>
+    static byte[] ReadCfg()
+    {
+        try
+        {
+            return File.ReadAllBytes(Plugin.Settings.ConfigFilePath);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The run's one settings put-back: the whole snapshot from before any pin, with saving still off, then the
-    /// save switch as it was and one save when anything was written.</summary>
-    void RestoreRun(List<KeyValuePair<string, object>> snapshot, bool save)
+    /// save switch as it was. The file is left byte-identical (<see cref="ConfigSave.AfterRun"/>): a flat save would
+    /// strip the VR-only keys' descriptions.</summary>
+    void RestoreRun(List<KeyValuePair<string, object>> snapshot, bool save, byte[] cfgBytes)
     {
         Plugin.Settings.SaveOnConfigSet = false;
         var still = new List<string>();
@@ -175,13 +189,29 @@ internal sealed partial class SelfTestRunner
                 $"[selftest] restore: handler threw: {tap.First} ({tap.Count.ToString(CultureInfo.InvariantCulture)})"
             );
         Plugin.Settings.SaveOnConfigSet = save;
-        if (!save || writes == 0)
+        var putBack = ConfigSave.AfterRun(save, writes, still.Count == 0, cfgBytes, ReadCfg());
+        if (putBack == ConfigSave.PutBack.Leave)
             return;
         try
         {
-            Plugin.Settings.Save();
+            if (putBack == ConfigSave.PutBack.WriteBack)
+            {
+                // Through a temp file in the same folder, so a crash mid-write cannot leave half a cfg.
+                var path = Plugin.Settings.ConfigFilePath;
+                var temp = path + ".selftest.tmp";
+                File.WriteAllBytes(temp, cfgBytes);
+                if (File.Exists(path))
+                    File.Replace(temp, path, null);
+                else
+                    File.Move(temp, path);
+                Plugin.Log.LogInfo(
+                    "[selftest] the settings file changed during the run: wrote its start bytes back"
+                );
+            }
+            else
+                Plugin.Settings.Save();
         }
-        catch (IOException e)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Plugin.Log.LogError("[selftest] cannot save the restored settings: " + e.Message);
         }

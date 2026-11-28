@@ -211,6 +211,9 @@ internal sealed partial class SelfTestRunner
         outward = forward;
     }
 
+    /// <summary>Turns (deg) off the start's heading that vr.307 tries for its slope slab, in order.</summary>
+    static readonly float[] SlopeTurns = { 0f, 90f, -90f, 180f };
+
     /// <summary>The last <see cref="TestSlope"/> slab, null once destroyed.</summary>
     GameObject testSlab;
 
@@ -515,13 +518,48 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.fullyConscious && c.data.isGrounded, 8f);
 
         // A walkable slope: four 45 degree snaps with the head 0.1 m off. The slab starts 3 m further out, past the
-        // test ledge's far side (4 m ahead), so the two never overlap.
+        // test ledge's far side (4 m ahead), so the two never overlap. The start's heading can face ground or a rock
+        // over the slab (every filtered run skipped, every full run judged): the slab turns to either side and behind
+        // before the step gives up, and the skip names what lay on it. Turned, it clears the ledge's 3 m wide strip.
         ReleaseHead();
-        if (!TestSlope(start + ahead * 3f, ahead, 40f, out var slope))
-            notes.Add("I9-slope: skipped, something lies on the 40 degree test slab");
+        RaycastHit slope = default;
+        var slabDir = ahead;
+        bool onSlab = false;
+        var onTheSlab = new List<string>(SlopeTurns.Length);
+        foreach (float turn in SlopeTurns)
+        {
+            var dir = Quaternion.Euler(0f, turn, 0f) * ahead;
+            if (TestSlope(start + dir * 3f, dir, 40f, out slope))
+            {
+                onSlab = true;
+                slabDir = dir;
+                if (turn != 0f)
+                    notes.Add(
+                        F(
+                            $"I9-slope: the slab turned {turn:0} deg off the start's heading ({string.Join("; ", onTheSlab)})"
+                        )
+                    );
+                break;
+            }
+            onTheSlab.Add(
+                slope.collider != null
+                    ? F(
+                        $"{turn:0} deg: {slope.collider.name} {slope.point.y - start.y:0.00} m over the start's feet"
+                    )
+                    : F($"{turn:0} deg: the ray hit nothing")
+            );
+        }
+        if (!onSlab)
+            notes.Add(
+                "I9-slope: skipped, something lies on the 40 degree test slab: "
+                    + string.Join("; ", onTheSlab)
+            );
         else
         {
             yield return WarpStand(c, slope.point);
+            // A turned slab: face up it, so the lean and the snaps still run up the slope.
+            if (slabDir != ahead)
+                rig.RotateYaw(Vector3.SignedAngle(Flat(rig.Head.forward), slabDir, Vector3.up));
             yield return RecenterHead(rig);
             home = CaseHome(rig);
             level = LevelNow();
