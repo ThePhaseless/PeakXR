@@ -183,7 +183,7 @@ internal sealed class DrawnHands : MonoBehaviour
             item != null,
             pose.TwoHandHold,
             driver.ItemFrameOverridden,
-            item != null && (!isLeft || !item.rightHandOnly),
+            driver.HandWelded(isLeft, item),
             Interact.PhysicalInteraction.WorldGripHolds(isLeft)
         );
     }
