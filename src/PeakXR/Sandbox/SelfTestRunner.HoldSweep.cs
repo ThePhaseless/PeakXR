@@ -726,6 +726,15 @@ internal sealed partial class SelfTestRunner
                 sweepDroppedGrips.Add(
                     $"{prefab.name} {(left ? "left" : "right")}: {(moveDropped ? "move" : "jaw")}"
                 );
+            // A peer draws the item at game size, where the forearm sits deeper: the same grips must hold there.
+            if (
+                !left
+                && info.DropsAtGameSize(out bool moveDropped1, out bool jawDropped1)
+                && (moveDropped1 || jawDropped1)
+            )
+                sweepDroppedGrips.Add(
+                    $"{prefab.name} at game size: {(moveDropped1 ? "move" : "jaw")}"
+                );
             // One close shot a hand: the right always, the left where it is no plain mirror or did not pass, and both
             // in a run filtered to named items (-peakxr-sweep-items), for the side-by-side symmetry check.
             if (

@@ -339,6 +339,23 @@ internal sealed partial class SelfTestRunner
                 At(grip)
             );
         }
+        // A parasol's free hand takes the shaft on either side of the main hand (GripAlong SecondAbove): a hand
+        // 0.25 m along the shaft each way closes on its own side of the main fist.
+        if (GripAlong.TryGet(name, out var along) && along.SecondAbove)
+        {
+            var pivot = info.HoldPivot(to);
+            info.SecondSpotHold(to, pivot + 0.25f * u, out var above);
+            info.SecondSpotHold(to, pivot - 0.25f * u, out var below);
+            float ta = Vector3.Dot(above - pivot, u);
+            float tb = Vector3.Dot(below - pivot, u);
+            line += F($"; shaft spots {ta:0.000} / {tb:0.000} m along from the main fist");
+            if (!(ta > 0f && tb < 0f))
+                failures.Add(
+                    F(
+                        $"{item}: the free hand does not take the shaft on both sides of the main hand (spots {ta:0.000} / {tb:0.000} m along)"
+                    )
+                );
+        }
         yield return GripTo(left, 0f, 0.05f);
         FreeTurn(left);
         yield return MoveTrack(left, rest, 0.3f);
@@ -357,7 +374,7 @@ internal sealed partial class SelfTestRunner
         var info = new ItemHoldInfo();
         yield return WaitFor(() => info.Bind(world) && info.FitReady, 2f);
         var rightRig = HandRig.Built(false);
-        if (!info.FitReady || rightRig == null || !GripMove.TryGetAlt(world.name, out _))
+        if (!info.FitReady || rightRig == null || !GripMove.TryGetAlt(world.name, out var jaw))
         {
             failures.Add(item + ": no fit on the skull at rest");
             Discard(world);
@@ -374,6 +391,19 @@ internal sealed partial class SelfTestRunner
             Discard(world);
             yield break;
         }
+        // Independent of the fit: the palm-up controller on the jaw point puts the bone at the wrist offset from it,
+        // and the fit's tilt about the fist can turn that offset by at most its cap.
+        rightRig.ControllerToBone(out var lp, out _);
+        var plain = jaw.Point(info.BoundsMin.N(), info.BoundsMax.N()).U() + jaw.Rotation.U() * lp;
+        float seat = Vector3.Distance(jawBone, plain);
+        float seatMax =
+            2f * lp.magnitude * Mathf.Sin(0.5f * GripMove.TiltMaxDegrees * Mathf.Deg2Rad) + 0.002f;
+        if (seat > seatMax)
+            failures.Add(
+                F(
+                    $"{item}: the fitted jaw bone sits {seat:0.000} m off the jaw point's > {seatMax:0.000}"
+                )
+            );
         var target = world.transform.TransformPoint(
             info.HoldLocal(jawBone, left, primaryGrip: true)
         );

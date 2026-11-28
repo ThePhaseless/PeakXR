@@ -139,97 +139,164 @@ public class GripMoveTests
         TestUtil.Near(Y, R(q, GripFrame.ThumbSide));
     }
 
-    /// <summary>The forearm's depth into a ball under the fist, as HoldGuard samples the arm.</summary>
-    static float BallDepth(Quaternion grip, Vector3 fist, Vector3 ball, float radius)
+    /// <summary>The forearm's depth into balls (centre, radius) around the fist, as HoldGuard samples the arm.</summary>
+    static float BallDepth(Quaternion grip, params (Vector3 At, float R)[] balls)
     {
         var arm = new Vector3[HoldGuard.ForearmSamples];
-        HoldGuard.ForearmPoints(fist, R(grip, GripFrame.Forearm), arm);
+        HoldGuard.ForearmPoints(Vector3.Zero, R(grip, GripFrame.Forearm), arm);
         float least = float.PositiveInfinity;
         foreach (var p in arm)
-            least = MathF.Min(least, Vector3.Distance(p, ball) - radius);
+        {
+            foreach (var (at, r) in balls)
+                least = MathF.Min(least, Vector3.Distance(p, at) - r);
+        }
         return HoldGuard.ForearmRadius - least;
     }
 
-    [Fact]
-    public void ClearForearm_TiltsANeckGripOffABodyUnderTheFist_BySmallestStep()
-    {
-        // A bottle's body under the neck grip: the level forearm of a tube-up fist grazes its shoulder.
-        var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
-        var ball = new Vector3(0f, -0.17f, 0f);
-        const float radius = 0.1f;
-        const float limit = 0.01f;
-        Assert.True(BallDepth(neck, Vector3.Zero, ball, radius) > limit);
+    /// <summary>The guard's limit over a game hold that stays clear of the item.</summary>
+    static readonly float Limit = HoldGuard.Limit(0f);
 
-        var q = GripMove.ClearForearm(
-            neck,
-            g => BallDepth(g, Vector3.Zero, ball, radius),
-            limit,
-            out float degrees,
-            out bool met
+    static readonly Quaternion TubeUp = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
+
+    static Quaternion ClearMove(
+        Quaternion grip,
+        (Vector3, float)[] balls,
+        out float deg,
+        out bool met
+    ) =>
+        GripMove.ClearForearm(
+            grip,
+            g => BallDepth(g, balls),
+            Limit,
+            GripFrame.ThumbSide,
+            GripMove.MoveKeepDegrees,
+            out deg,
+            out met
         );
 
+    static float KeyAngle(Quaternion a, Quaternion b) =>
+        MathF.Acos(Math.Clamp(Vector3.Dot(R(a, Z), R(b, Z)), -1f, 1f)) * UnityQuat.Rad2Deg;
+
+    [Fact]
+    public void ClearForearm_Bottle_TiltsTheLevelForearmOffTheBodyUnderTheNeck_BySmallestStep()
+    {
+        // The body under the neck grip: the level forearm of a tube-up fist grazes its shoulder.
+        (Vector3, float)[] body = { (new Vector3(0f, -0.17f, 0f), 0.1f) };
+        Assert.True(BallDepth(TubeUp, body) > Limit);
+
+        var q = ClearMove(TubeUp, body, out float degrees, out bool met);
+
         Assert.True(met);
-        Assert.True(BallDepth(q, Vector3.Zero, ball, radius) <= limit);
-        Assert.InRange(degrees, GripMove.TiltStepDegrees, GripMove.TiltMaxDegrees);
-        TestUtil.Near(degrees, TestUtil.AngleDeg(neck, q), 0.05f);
+        Assert.True(BallDepth(q, body) <= Limit);
+        Assert.Equal(30f, degrees, 0.01f);
+        TestUtil.Near(degrees, TestUtil.AngleDeg(TubeUp, q), 0.05f);
+        // The opening stays toward the thumb within the keep, and the forearm rises off the body.
+        Assert.True(KeyAngle(TubeUp, q) <= GripMove.MoveKeepDegrees + 0.01f);
+        Assert.True(R(q, GripFrame.Forearm).Y > 0f);
         // One step less clears nothing: the tilt is the smallest that works.
         float less = (degrees - GripMove.TiltStepDegrees) * UnityQuat.Deg2Rad;
         foreach (var axis in new[] { Vector3.UnitX, -Vector3.UnitX, Z, -Z })
         {
-            var fewer = UnityQuat.Mul(neck, Quaternion.CreateFromAxisAngle(axis, less));
-            Assert.True(BallDepth(fewer, Vector3.Zero, ball, radius) > limit);
+            var fewer = UnityQuat.Mul(TubeUp, Quaternion.CreateFromAxisAngle(axis, less));
+            Assert.True(BallDepth(fewer, body) > Limit);
         }
-        // The forearm leaves the body: it rises away from the ball.
-        Assert.True(R(q, GripFrame.Forearm).Y > 0f);
     }
 
     [Fact]
-    public void ClearForearm_StopsAtItsCap()
+    public void ClearForearm_Balloon_TiltsTheForearmDownOffTheBalloonAboveTheKnot()
     {
-        var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
-        var ball = new Vector3(0f, -0.16f, 0f);
-        // This ball needs a 50-degree tilt; a 30-degree cap keeps the grip and says so.
-        var q = GripMove.ClearForearm(
-            neck,
-            g => BallDepth(g, Vector3.Zero, ball, 0.1f),
-            0.01f,
-            30f,
-            out float degrees,
-            out bool met
-        );
+        // The balloon floats above the knot on the thumb side.
+        (Vector3, float)[] balloon = { (new Vector3(0f, 0.17f, 0f), 0.1f) };
+        Assert.True(BallDepth(TubeUp, balloon) > Limit);
+
+        var q = ClearMove(TubeUp, balloon, out float degrees, out bool met);
+
+        Assert.True(met);
+        Assert.True(BallDepth(q, balloon) <= Limit);
+        Assert.InRange(degrees, GripMove.TiltStepDegrees, GripMove.MoveKeepDegrees);
+        Assert.True(KeyAngle(TubeUp, q) <= GripMove.MoveKeepDegrees + 0.01f);
+        Assert.True(R(q, GripFrame.Forearm).Y < 0f);
+    }
+
+    [Fact]
+    public void ClearForearm_Pawn_WhoseBodyOnlyAFlatForearmWouldMiss_DropsInsteadOfLyingDown()
+    {
+        // A wide base just under the neck and a head just over it: only a tilt that lays the pawn along the forearm
+        // would clear, which the key axis refuses, so the move drops (vr.504 fails) instead of showing it.
+        (Vector3, float)[] pawn =
+        {
+            (new Vector3(0f, -0.16f, 0f), 0.1f),
+            (new Vector3(0f, 0.12f, 0f), 0.06f),
+        };
+        Assert.True(BallDepth(TubeUp, pawn) > Limit);
+
+        var q = ClearMove(TubeUp, pawn, out float degrees, out bool met);
+
         Assert.False(met);
         Assert.Equal(0f, degrees);
-        TestUtil.SameRotation(neck, q);
+        TestUtil.SameRotation(TubeUp, q);
+    }
+
+    [Fact]
+    public void ClearForearm_TheKeepAxisRefusesATiltTheDepthAlone_WouldTake()
+    {
+        // This body needs a 50-degree tilt of the tube; within a 30-degree keep nothing clears.
+        (Vector3, float)[] body = { (new Vector3(0f, -0.16f, 0f), 0.1f) };
+        var q = ClearMove(TubeUp, body, out float degrees, out bool met);
+        Assert.False(met);
+        Assert.Equal(0f, degrees);
+        TestUtil.SameRotation(TubeUp, q);
     }
 
     [Fact]
     public void ClearForearm_AClearGrip_IsUnchanged()
     {
-        var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
-        var q = GripMove.ClearForearm(neck, _ => 0f, 0.01f, out float degrees, out bool met);
+        var q = GripMove.ClearForearm(
+            TubeUp,
+            _ => 0f,
+            Limit,
+            Z,
+            30f,
+            out float degrees,
+            out bool met
+        );
         Assert.True(met);
         Assert.Equal(0f, degrees);
-        TestUtil.SameRotation(neck, q);
+        TestUtil.SameRotation(TubeUp, q);
     }
 
     [Fact]
     public void ClearForearm_ANaNDepth_RefusesNothing()
     {
-        var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
-        var q = GripMove.ClearForearm(neck, _ => float.NaN, 0.01f, out float degrees, out bool met);
+        var q = GripMove.ClearForearm(
+            TubeUp,
+            _ => float.NaN,
+            Limit,
+            Z,
+            30f,
+            out float degrees,
+            out bool met
+        );
         Assert.True(met);
         Assert.Equal(0f, degrees);
-        TestUtil.SameRotation(neck, q);
+        TestUtil.SameRotation(TubeUp, q);
     }
 
     [Fact]
     public void ClearForearm_NoTiltClears_KeepsTheGripAndSaysSo()
     {
-        var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
-        var q = GripMove.ClearForearm(neck, _ => 1f, 0.01f, out float degrees, out bool met);
+        var q = GripMove.ClearForearm(
+            TubeUp,
+            _ => 1f,
+            Limit,
+            Z,
+            180f,
+            out float degrees,
+            out bool met
+        );
         Assert.False(met);
         Assert.Equal(0f, degrees);
-        TestUtil.SameRotation(neck, q);
+        TestUtil.SameRotation(TubeUp, q);
     }
 
     [Fact]

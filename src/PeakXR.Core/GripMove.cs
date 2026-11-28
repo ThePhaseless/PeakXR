@@ -81,8 +81,8 @@ public readonly struct JawGrip
     /// <summary>The share of the bounds' depth the palm sits ahead of their centre, toward the front.</summary>
     public const float FrontShare = 0.25f;
 
-    /// <summary>The most the jaw grip tilts off the forearm (<see cref="GripMove.ClearForearm"/>), degrees: a tilt
-    /// about the tube turns the palm off the skull's up by as much, and vr.596 holds the palm within 30.</summary>
+    /// <summary>The most the jaw grip's palm may turn off the skull's up as it tilts off the forearm
+    /// (<see cref="GripMove.ClearForearm"/>), degrees: vr.596 holds the palm within 30.</summary>
     public const float MaxTiltDegrees = 20f;
 
     public JawGrip(Vector3 front) => Front = front;
@@ -188,31 +188,29 @@ public static class GripMove
 
     /// <summary>The most <see cref="ClearForearm"/> tilts a grip, degrees: past it a bottle or pawn would lie along the
     /// forearm, and the guard dropping the move (vr.504 fails) is the better answer.</summary>
-    public const float TiltMaxDegrees = 45f;
+    public const float TiltMaxDegrees = 40f;
+
+    /// <summary>The most a moved grip's key axis (the opening, the balloon, the pawn's head, the lantern's bail: item
+    /// +y on the thumb side) may leave the thumb side, degrees: within it a bottle still opens toward the mouth and a
+    /// body still hangs below the fist.</summary>
+    public const float MoveKeepDegrees = 30f;
 
     /// <summary>
     /// <paramref name="grip"/> (a grip-frame rotation in the item frame) tilted by the smallest
-    /// <see cref="TiltStepDegrees"/> multiple about the palm axis (the tube leaning toward or from the forearm) or the
-    /// tube (the forearm swinging across the palm) that keeps <paramref name="depth"/> within
-    /// <paramref name="limit"/>; the least deep of a step's tilts wins. A grip already within it, or a NaN depth
-    /// (nothing to measure), is kept. <paramref name="met"/> is false, and the grip kept, when no tilt up to
-    /// <see cref="TiltMaxDegrees"/> clears: a moved fist whose level forearm runs into the item's body (#221).
+    /// <see cref="TiltStepDegrees"/> multiple, up to <see cref="TiltMaxDegrees"/>, about the palm axis (the tube leaning
+    /// toward or from the forearm) or the tube (the forearm swinging across the palm) that keeps
+    /// <paramref name="depth"/> within <paramref name="limit"/> and keeps the grip-frame <paramref name="keepAxis"/>
+    /// within <paramref name="keepDegrees"/> of where <paramref name="grip"/> puts it (the item's key axis: a tilt
+    /// that would show a wrong pose is refused); the least deep of a step's tilts wins. A grip already within the
+    /// limit, or a NaN depth (nothing to measure), is kept. <paramref name="met"/> is false, and the grip kept, when
+    /// no allowed tilt clears: the guard then drops the move (#221).
     /// </summary>
     public static Quaternion ClearForearm(
         Quaternion grip,
         Func<Quaternion, float> depth,
         float limit,
-        out float degrees,
-        out bool met
-    ) => ClearForearm(grip, depth, limit, TiltMaxDegrees, out degrees, out met);
-
-    /// <inheritdoc cref="ClearForearm(Quaternion, Func{Quaternion, float}, float, out float, out bool)"/>
-    /// <param name="maxDegrees">The most tilt tried (the skull's palm keeps within its own rule).</param>
-    public static Quaternion ClearForearm(
-        Quaternion grip,
-        Func<Quaternion, float> depth,
-        float limit,
-        float maxDegrees,
+        Vector3 keepAxis,
+        float keepDegrees,
         out float degrees,
         out bool met
     )
@@ -221,7 +219,9 @@ public static class GripMove
         met = true;
         if (!(depth(grip) > limit))
             return grip;
-        for (float a = TiltStepDegrees; a <= maxDegrees + 0.01f; a += TiltStepDegrees)
+        var key = UnityQuat.Rotate(grip, keepAxis);
+        float keepCos = MathF.Cos(keepDegrees * UnityQuat.Deg2Rad) - 1e-5f;
+        for (float a = TiltStepDegrees; a <= TiltMaxDegrees + 0.01f; a += TiltStepDegrees)
         {
             var best = grip;
             float bestDepth = float.PositiveInfinity;
@@ -233,6 +233,8 @@ public static class GripMove
                 var q = Quaternion.Normalize(
                     UnityQuat.Mul(grip, Quaternion.CreateFromAxisAngle(axis, angle))
                 );
+                if (Vector3.Dot(UnityQuat.Rotate(q, keepAxis), key) < keepCos)
+                    continue;
                 float d = depth(q);
                 // Negated: a NaN depth (nothing to measure) refuses nothing.
                 if (d > limit || (found && !(d < bestDepth)))

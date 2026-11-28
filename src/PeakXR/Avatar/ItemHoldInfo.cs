@@ -439,6 +439,19 @@ internal sealed class ItemHoldInfo
         return f.HasJaw;
     }
 
+    /// <summary>Self-test vr.504: whether the bound item's move or jaw grip drops at game size, as a peer draws the
+    /// item (measured fresh, not cached). False when the item has neither or cannot be fitted now.</summary>
+    internal bool DropsAtGameSize(out bool move, out bool jaw)
+    {
+        move = jaw = false;
+        if (item == null || !((hasMove && moveEntry.Moves) || hasAlt) || !CanFit())
+            return false;
+        var f = MeasureFit(1f);
+        move = hasMove && moveEntry.Moves && f.MoveDropped;
+        jaw = hasAlt && !f.HasJaw;
+        return true;
+    }
+
     /// <summary>The bound item names a jaw grip the fit refused (self-test vr.504: no alt may be dropped).</summary>
     internal bool JawDropped => item != null && hasAlt && FitReady && !Left().HasJaw;
 
@@ -1011,17 +1024,21 @@ internal sealed class ItemHoldInfo
             // Tilted off the forearm's way when the nominal turn lays a level forearm on the item's body (#221): the
             // guard (A9) below stays the judge.
             float limitR = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s));
+            // The key axis (opening, balloon, head, bail on the thumb side) stays within MoveKeepDegrees, so a tilt
+            // never shows a wrong pose: past it the move drops.
             tube = GripMove.ClearForearm(
                 tube,
                 q => MovedDepth(rightRig, gameR, q.U() * lr, s),
                 limitR,
+                GripFrame.ThumbSide,
+                GripMove.MoveKeepDegrees,
                 out float tilt,
                 out bool cleared
             );
             if (tilt > 0f || !cleared)
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar] grip move {item.name} x{s:0.00}: {(cleared ? $"tilted {tilt:0} deg off the forearm" : $"no tilt up to {GripMove.TiltMaxDegrees:0} deg clears the forearm")} (limit {limitR:0.000})"
+                        $"[avatar] grip move {item.name} x{s:0.00}: {(cleared ? $"tilted {tilt:0} deg off the forearm" : $"no tilt up to {GripMove.TiltMaxDegrees:0} deg with its key axis within {GripMove.MoveKeepDegrees:0} clears the forearm")} (limit {limitR:0.000})"
                     )
                 );
             rotR = tube.U() * lr;
@@ -1515,6 +1532,7 @@ internal sealed class ItemHoldInfo
             jaw.Rotation,
             q => JawDepth(q.U() * lr),
             limit,
+            GripFrame.Palm(false),
             JawGrip.MaxTiltDegrees,
             out float tilt,
             out _
@@ -1531,7 +1549,7 @@ internal sealed class ItemHoldInfo
         if (depthR > limit || depthL > limit)
         {
             Plugin.Log.LogInfo(
-                $"[avatar] grip choice {item.name} jaw dropped: forearm x{s:0.00} R {depthR:0.000} L {depthL:0.000} m against the limit {limit:0.000} (no tilt up to {JawGrip.MaxTiltDegrees:0} deg clears it, the jaw point's gap {Gap(point, out _):0.000} m); the cheek grip stays"
+                $"[avatar] grip choice {item.name} jaw dropped: forearm x{s:0.00} R {depthR:0.000} L {depthL:0.000} m against the limit {limit:0.000} (no tilt up to {GripMove.TiltMaxDegrees:0} deg with the palm within {JawGrip.MaxTiltDegrees:0} of up clears it, the jaw point's gap {Gap(point, out _):0.000} m); the cheek grip stays"
             );
             return;
         }
@@ -1574,13 +1592,25 @@ internal sealed class ItemHoldInfo
         return fist - Fist(rig, Vector3.zero, rot) - gameGrip;
     }
 
-    /// <summary>The right forearm's drawn depth with the moved fist on its target at bone rotation
+    /// <summary>The deeper of both forearms' drawn depths with the moved fist on its target at bone rotation
     /// <paramref name="rot"/> (<see cref="MoveShift"/>), as the move guard measures it.</summary>
     private float MovedDepth(HandRig rig, Vector3 gameGrip, Quaternion rot, float s)
     {
         var grip = gameGrip + MoveShift(rig, gameGrip, rot);
         HoldGuard.ForearmPoints(grip.N(), (rot * rig.ForearmInBone).N(), armScratch);
-        return DepthAt(armScratch, grip, s);
+        float right = DepthAt(armScratch, grip, s);
+        // The left hold's forearm too, mirrored across x = 0 where every move target lies (its plane and shift are
+        // fitted later; the guard judges those): A9 drops the move on either hand.
+        for (int i = 0; i < armScratch.Length; i++)
+            armScratch[i] = LeftHold.Reflect(armScratch[i], LeftPlane.Origin, NVector3.Zero);
+        float left = DepthAt(
+            armScratch,
+            LeftHold.Reflect(grip.N(), LeftPlane.Origin, NVector3.Zero).U(),
+            s
+        );
+        return float.IsNaN(right) ? left
+            : float.IsNaN(left) ? right
+            : Mathf.Max(right, left);
     }
 
     /// <summary>The close-in move of one grip (<see cref="GripFit.CloseInShift"/>): along the fist-to-nearest-collider
