@@ -71,3 +71,22 @@ public class TwistKnobTests
         Assert.Equal(0, k.Update(10f, 0.1f));
     }
 }
+
+public class TwistKnobHandTests
+{
+    static readonly Vector3 Forward = Vector3.UnitZ;
+
+    [Fact]
+    public void WristTwist_TheMirroredMotionInTheLeftHand_TurnsTheKnobTheSameWay()
+    {
+        // The same wrist turn in either hand (#254): in the left hand it is the mirror image, a turn the other way
+        // about the hand's forward axis.
+        var start = Quaternion.Identity;
+        var right = Quaternion.CreateFromAxisAngle(Forward, 30f * MathF.PI / 180f);
+        var left = Quaternion.CreateFromAxisAngle(Forward, -30f * MathF.PI / 180f);
+        float r = TwistKnob.WristTwist(start, right, Forward, left: false);
+        float l = TwistKnob.WristTwist(start, left, Forward, left: true);
+        Assert.Equal(30f, r, 0.01f);
+        Assert.Equal(r, l, 0.01f);
+    }
+}
