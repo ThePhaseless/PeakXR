@@ -133,8 +133,8 @@ public static class HoldSweep
     /// 0.008, the Torch's 0.007 against 0.045).</summary>
     public const float MirrorGap = 0.02f;
 
-    /// <summary>Most the left forearm's depth in the item, or the left wrist's gap to it, may differ from the right
-    /// hold's, metres (vr.504: the dagger's blade 0.077 into the right forearm and clear of the left one).</summary>
+    /// <summary>Most the left forearm may reach deeper into the item than the right one, or the left wrist's gap to it
+    /// differ from the right hold's, metres (vr.504: the knights 0.06 into the left forearm against 0.019).</summary>
     public const float MirrorDepth = 0.03f;
 
     /// <summary>Most the item's front may face the eyes more or less squarely in the left hold than in the right, as a
@@ -148,7 +148,12 @@ public static class HoldSweep
     {
         var why = new StringBuilder();
         Differ(right.Gap, left.Gap, MirrorGap, "fist off the item");
-        Differ(right.ForearmDepth, left.ForearmDepth, MirrorDepth, "item into the forearm");
+        // One-sided: a left forearm clearer of the item than the right one is no defect, a deeper one is.
+        if (left.ForearmDepth - right.ForearmDepth > MirrorDepth)
+            Add(
+                why,
+                $"item into the forearm L {left.ForearmDepth:0.000} R {right.ForearmDepth:0.000} m"
+            );
         Differ(right.Wrist, left.Wrist, MirrorDepth, "wrist off the item");
         // A front shown in one hand and turned away or side-on in the other: another side of the item (#254).
         Differ(right.Facing, left.Facing, MirrorFacing, "shows another side, front to the eyes");

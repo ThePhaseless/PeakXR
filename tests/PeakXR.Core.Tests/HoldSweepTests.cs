@@ -312,8 +312,20 @@ public class HoldSweepMirrorTests
         string why = HoldSweep.Unlike(Hold(0.008f, 0.077f, 0f), Hold(0.029f, 0.001f, 0.063f));
         Assert.NotNull(why);
         Assert.Contains("fist", why, StringComparison.Ordinal);
-        Assert.Contains("forearm", why, StringComparison.Ordinal);
         Assert.Contains("wrist", why, StringComparison.Ordinal);
+        // A forearm clearer than the right one is no defect: only a deeper one fails.
+        Assert.DoesNotContain("forearm", why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unlike_LeftForearmDeeper_Fails_ClearerDoesNot()
+    {
+        Assert.Contains(
+            "forearm",
+            HoldSweep.Unlike(Hold(0.01f, 0.019f, 0.05f), Hold(0.01f, 0.061f, 0.05f)),
+            StringComparison.Ordinal
+        );
+        Assert.Null(HoldSweep.Unlike(Hold(0.01f, 0.046f, 0.05f), Hold(0.01f, 0.008f, 0.05f)));
     }
 
     [Fact]
@@ -331,7 +343,7 @@ public class HoldSweepMirrorTests
 
     [Fact]
     public void Unlike_OneSideClear_TheOtherFarIn_IsUnlike() =>
-        // Depths below zero are clearance: an arm 0.05 clear and one 0.01 in differ by 0.06.
+        // Depths below zero are clearance: a right arm 0.05 clear and a left one 0.01 in differ by 0.06.
         Assert.NotNull(HoldSweep.Unlike(Hold(0.01f, -0.05f, 0.05f), Hold(0.01f, 0.01f, 0.05f)));
 }
 
