@@ -1228,7 +1228,7 @@ internal static class AvatarPatches
         /// item take the hip's, so the body above the feet turns as one piece. With each part on its own plane height
         /// a 180 on a 30 degree slope sheared the hands 0.3 m and each foot 0.24 m against its hip, with the leg's
         /// parts still in the old facing's shape, and the joints threw the hip up 0.05 m in one step (#195). Where the
-        /// feet's heights stand off the hip's (<see cref="BodyPivot.LegsSheared"/>) on a <paramref name="snap"/>'s step, the legs are booked for
+        /// feet's heights differ from the hip's on a <paramref name="snap"/>'s step, the legs are booked for
         /// <see cref="PoseLegs"/>; a smooth or head-follow turn and the body's own catch-up keep these heights and
         /// leave the legs to the game's follow. A body without a whole leg keeps every part on its own plane height.</summary>
         private static void TurnHeights(
@@ -1284,7 +1284,13 @@ internal static class AvatarPatches
             }
             turnFootL = legL.Foot.Rig;
             turnFootR = legR.Foot.Rig;
-            if (!snap || !BodyPivot.LegsSheared(turnHipHeight, legL.FootHeight, legR.FootHeight))
+            if (
+                !snap
+                || (
+                    Mathf.Abs(legL.FootHeight - turnHipHeight) < 1e-4f
+                    && Mathf.Abs(legR.FootHeight - turnHipHeight) < 1e-4f
+                )
+            )
                 return;
             legsTurnedAt = Time.fixedTime;
             legsDegrees = degrees;
@@ -1349,7 +1355,7 @@ internal static class AvatarPatches
         /// along uncounted): the hold summed the mass centre before this
         /// (<c>AvatarPoseDriver.HoldBody</c>, in the <c>ConfigureIK</c> postfix) and would pull the body back by the
         /// shift on the next step, and the drawn root is that centre (I15 read 0.010 m off the pieces after a 180 on
-        /// the 30 degree slab). Nothing on ground level enough that the feet stay within 0.005 m of the hip's height, and nothing for a
+        /// the 30 degree slab). Nothing on level ground, where the feet take the hip's height, and nothing for a
         /// step that is no snap. Once per turn: the second <c>CharacterRagdoll.FixedUpdate</c> of an equip's tick
         /// (CharacterItems.cs:606, :619) finds nothing booked.</summary>
         internal static void PoseLegs(Character c)

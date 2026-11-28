@@ -172,16 +172,6 @@ public static class BodyPivot
     /// setting: a 15 degree snap reads 14.9999 back from the rig's rotation.</summary>
     public static bool PosesLegs(float rigTurn) => MathF.Abs(rigTurn) >= BodyLean.SwingTrail - 0.5f;
 
-    /// <summary>How far (m) a foot's turn height must stand from the hip's for the legs to be posed. Under it the
-    /// ground is level for the legs: at 0.0001 m a test slab whose normal read 0.0 degrees of tilt still posed two
-    /// of four snaps, writing only the idle pose's own change between two steps.</summary>
-    public const float PoseHeight = 0.005f;
-
-    /// <summary>Whether a turn's heights pull a leg out of its shape: a foot's height
-    /// <see cref="PoseHeight"/> or more from the hip's.</summary>
-    public static bool LegsSheared(float hipHeight, float footL, float footR) =>
-        MathF.Max(MathF.Abs(footL - hipHeight), MathF.Abs(footR - hipHeight)) >= PoseHeight;
-
     /// <summary>The level offset every part takes after the legs' pose, so the parts' mass centre stays where the
     /// turn left it: minus the level <paramref name="moment"/> the pose gave the legs (each part's mass times its
     /// mass centre's move, summed) over the
