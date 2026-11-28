@@ -233,10 +233,7 @@ internal static class FireGestures
         bool left = ItemGestures.HoldLeft;
         var at = ItemGestures.FireBase(fire);
         if (!was)
-        {
-            Component tint = reason == DenyReason.CantUse ? item : fire;
-            Affordance.Deny(left, at, reason, default, tint);
-        }
+            Affordance.Deny(left, at, reason);
         Affordance.Hover(left, at, reason);
     }
 
@@ -298,20 +295,20 @@ internal static class FireGestures
 
     /// <summary>
     /// A flame touched to a fuse or ghost fire that no longer takes one (WS-W17): lit or burning (UsedUp), or a
-    /// rocket pack someone holds (Occupied, RocketFuse.cs:134-139). Refused once per touch, the fuse red.
+    /// rocket pack someone holds (Occupied, RocketFuse.cs:134-139). Refused once per touch.
     /// </summary>
     private static void RefuseTouch(Character c, Vector3 flame, IInteractible refused)
     {
         if (ReferenceEquals(refused, refusedTouch))
             return;
         refusedTouch = refused;
-        if (refused is not Component comp)
+        if (refused == null)
             return;
         var reason =
             refused is GhostFire || refused.IsInteractible(c)
                 ? DenyReason.UsedUp
                 : DenyReason.Occupied;
-        Affordance.Deny(ItemGestures.HoldLeft, flame, reason, default, comp);
+        Affordance.Deny(ItemGestures.HoldLeft, flame, reason);
     }
 
     /// <summary>

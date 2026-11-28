@@ -283,7 +283,7 @@ internal static class ItemGestures
     public static void WarpRefunded(Item item)
     {
         if (item != null && HandAim.IsLocalHeld(item))
-            Affordance.DenyAtHand(LocalHold.ItemInLeftHand, DenyReason.NeedsFriend, default, item);
+            Affordance.DenyAtHand(LocalHold.ItemInLeftHand, DenyReason.NeedsFriend);
     }
 
     private static void Bind(Item item)

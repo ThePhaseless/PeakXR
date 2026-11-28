@@ -245,7 +245,7 @@ KeepHolding is not about a timed hold released early. Its only raiser is the ham
 - The face-only trigger with the head untracked (Physical/HeldGestures.cs) is PeakXR's own refusal (`TriggerRefused`). A flat player would just use the item, so it stays KEEP, as NotNow, or as WouldPetrify when that applies, and loses its held-item tint.
 - A bare grip on a skeleton (`SocialHands.Skeleton`, CantUse) is CUT. The game gives no feedback there either (A/Skelleton.cs:58-63).
 - `PhysicalInteraction.PickupSwapped` stays a HappenedHere system notice.
-- NoPath also covers a pointed backpack hidden behind a low wall (Core/PackDrop.cs). It goes haptic-only along with R43.
+- NoPath also covers a pointed backpack hidden behind a low wall (Core/PackDrop.cs). It goes haptic-only along with R43, except at the pointed pack: an armed point takes the free hand's trigger from the held item, so PackStash keeps the hover and the press refusal for every verdict there (PackFull too). The hand-in-pack stash and the belt slot stay haptic-only for PackFull.
 - Morale boost. `MoraleBoostTextPatch` is deleted, so the game's MORALEBOOST word plays as in vanilla. `MoraleBoostPatch`, the controller pulse, stays.
 - Credits. The skip-ready moment gives one Contact on the off hand, plus the bell.
 - World notices (R53a) are removed. The statue touch keeps its Contact, and a lit cannon keeps its fuse progress ramp on the off hand.

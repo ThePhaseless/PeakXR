@@ -247,11 +247,18 @@ internal sealed class PackStash : IGripExtension
         {
             pointPick[h] = pick;
             PointVerdict = PointVerdictNow(c, h);
-            // Not gated on UI.ActionHints: the ring is the only sign the trigger is taken from the item.
+            // Not gated on UI.ActionHints or the cue budget: the ring is the only sign the trigger is taken from the
+            // item, whatever the verdict.
             if (PointVerdict == DenyReason.None)
                 Affordance.Mark(free, packAt, DenyHint.At(packAt), "Trigger to open");
             else
-                Affordance.Hover(free, packAt, PointVerdict, PointHint(c, PointVerdict));
+                Affordance.Hover(
+                    free,
+                    packAt,
+                    PointVerdict,
+                    PointHint(c, PointVerdict),
+                    keep: true
+                );
             if (t.Acquired)
                 Haptics.Play(free, HapticVocabulary.Tick);
         }
@@ -529,11 +536,10 @@ internal sealed class PackStash : IGripExtension
         if (!pointArmed[h] || !FreeHand(c, left) || !Live(p))
             return false;
         var reason = PointVerdictNow(c, h);
-        Component tint =
-            p.Ground != null ? p.Ground : p.Wearer.refs.backpackHandler.activeBackpackVisuals;
+        // Kept: the press was taken from the item's own use, so it must be seen.
         if (reason != DenyReason.None)
         {
-            Affordance.DenyAtHand(left, reason, PointHint(c, reason), tint);
+            Affordance.DenyKeptAtHand(left, reason, PointHint(c, reason));
             return true;
         }
         if (p.Ground != null)
@@ -546,7 +552,7 @@ internal sealed class PackStash : IGripExtension
             Haptics.Play(left, HapticVocabulary.Thunk());
         }
         else
-            Affordance.DenyAtHand(left, DenyReason.CantSwitch, default, tint);
+            Affordance.DenyKeptAtHand(left, DenyReason.CantSwitch);
         return true;
     }
 

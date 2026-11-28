@@ -287,10 +287,6 @@ internal sealed class LaserPointer
     private static bool IsLocked(Selectable s) =>
         s != null && s.isActiveAndEnabled && !s.IsInteractable();
 
-    /// <summary>What turns red on a locked control: its own target graphic, else any graphic on it.</summary>
-    internal static Component LockTint(Selectable s) =>
-        s.targetGraphic != null ? s.targetGraphic : s.GetComponent<Graphic>();
-
     private void SetLockedLook(bool value)
     {
         if (lockedLook == value)
@@ -368,15 +364,9 @@ internal sealed class LaserPointer
         // The blocker in front takes the press, as in vanilla; say why the control behind does not react.
         if (blocked)
             Affordance.DenyKept(hands.ActiveLeft, visualPoint, DenyReason.Blocked);
-        // A disabled control ignores the press in vanilla too; the cue says it is locked, on the control itself.
+        // A disabled control ignores the press in vanilla too: the buzz says so; the greyed beam already shows it.
         else if (lockedSelectable != null && IsLocked(lockedSelectable))
-            Affordance.Deny(
-                hands.ActiveLeft,
-                visualPoint,
-                DenyReason.Locked,
-                default,
-                LockTint(lockedSelectable)
-            );
+            Affordance.Deny(hands.ActiveLeft, visualPoint, DenyReason.Locked);
         if (over == null)
         {
             // Evidence for presses that did nothing (a pause menu near a wall ignored two clicks): log the miss.

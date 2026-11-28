@@ -632,8 +632,8 @@ internal sealed partial class SelfTestRunner
     /// Lets go of the held item within a few seconds, whatever it is, and says whether it went
     /// (<see cref="heldReleased"/>), never failing the step. A drop tap first; a sticky item (the cactus ball) aborts a
     /// drop below its throw charge (CharacterItems.cs:277-289), so it, or anything else still held, goes through the
-    /// game's own put-away, <c>EquipSlot(None)</c> (CharacterItems.cs:482-505, as climbing stows it: ClimbStow),
-    /// which pockets or drops it. The hotbar is emptied after so the next give finds a free slot.
+    /// game's own put-away, <c>EquipSlot(None)</c> (CharacterItems.cs:482-505, as climbing stows it:
+    /// CharacterClimbing.cs:584), which pockets or drops it. The hotbar is emptied after so the next give finds a free slot.
     /// </summary>
     IEnumerator ReleaseHeld()
     {

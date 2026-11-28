@@ -165,7 +165,7 @@ internal sealed class MenuPoke
             return;
         if (!target.IsInteractable())
         {
-            Affordance.Deny(left, tip, DenyReason.Locked, default, LaserPointer.LockTint(target));
+            Affordance.Deny(left, tip, DenyReason.Locked);
             return;
         }
         var cover = Blocker(target, root, tip, eye, out bool coverVisible);

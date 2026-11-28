@@ -144,9 +144,7 @@ internal sealed partial class SelfTestRunner
             Fail($"{feel} on the {(left ? "left" : "right")} hand within {within:0.0} s: {why}");
     }
 
-#pragma warning disable IDE0051 // Its callers land with the step updates of this change; remove this then.
     IEnumerator ExpectBuzz(bool left, DenyReason reason, float since, float within = 1f)
-#pragma warning restore IDE0051
     {
         RecordOnly("buzz from CueCapture");
         cueNote = null;

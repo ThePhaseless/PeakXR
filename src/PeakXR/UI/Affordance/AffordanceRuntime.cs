@@ -1050,7 +1050,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         link.SetPosition(1, spot);
         link.widthMultiplier =
             SpatialMath.SpanMeters(Vector3.Distance(spot, eye), cue.Degrees) * 0.06f;
-        // A cue at the hand (ClimbStow's hand-to-slot line) with the hand at the face: no bar across the view.
+        // A cue at the hand whose hint spot is on the body, with the hand at the face: no bar across the view.
         SetLine(
             link,
             !LaserLook.CrossesFace(cue.Position.N(), spot.N(), eye.N()),

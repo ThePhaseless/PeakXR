@@ -28,7 +28,6 @@ public sealed class UIMenuFeature : Feature
         Patch(typeof(LoadRejectedPatch));
         Patch(typeof(EnteringRoomWaitPatch));
         Patch(typeof(LoadingWaitPatch));
-        Patch(typeof(ModalBellPatch));
         Patch(typeof(SceneCutPatch));
         // The splash's own skip flag, set by its skip keys (A/Pretitle.cs:12, set at :61).
         var skipSplash = GameMember.Field<Pretitle, bool>("allowedToSwitch");

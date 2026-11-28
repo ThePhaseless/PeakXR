@@ -80,7 +80,7 @@ internal static class RespawnStatue
         if (!was)
         {
             if (reason == DenyReason.UsedUp)
-                Affordance.DenyAtHand(touchLeft, reason, default, statue);
+                Affordance.DenyAtHand(touchLeft, reason);
             else
                 Affordance.Contact(touchLeft);
         }

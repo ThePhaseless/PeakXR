@@ -7,7 +7,6 @@ using PeakXR.UI.Affordances;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
-using Zorro.UI.Modal;
 
 namespace PeakXR.UI.Menu;
 
@@ -79,27 +78,5 @@ internal static class LoadingWaitPatch
     {
         if (LoadingScreenHandler.loading)
             MenuWait.Refuse();
-    }
-}
-
-/// <summary>
-/// Retired (cue audit 2026-11-28): a game modal opening (A/Zorro.UI.Modal/Modal.cs:64-75 <c>Open</c>) used to ring
-/// the notice bell at its first button; the game's own modal is enough. Empty until ui.menu drops the patch and its
-/// <see cref="Tick"/> call.
-/// </summary>
-[HarmonyPatch]
-internal static class ModalBellPatch
-{
-    private static MethodBase TargetMethod() => GameMember.Method(typeof(Modal), "Open");
-
-    private static void Postfix()
-    {
-        // Nothing to do: the bell is gone.
-    }
-
-    /// <summary>Called every frame by ui.menu's runtime; does nothing.</summary>
-    public static void Tick()
-    {
-        // Nothing to do: the bell is gone.
     }
 }

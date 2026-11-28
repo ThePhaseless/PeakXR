@@ -21,7 +21,7 @@ internal enum EnvSource
 /// <see cref="EnvironmentFeel.Mix"/> so the sum never passes full. The mix (felt units, capped at
 /// <see cref="HapticVocabulary.Ceiling"/>) goes out every <see cref="SteadyRumble.Refresh"/>, or sooner when it moves
 /// by more than <see cref="Resend"/>, as an impulse that outlasts the refresh (<see cref="SteadyRumble.Seconds"/>),
-/// so there are no gaps, at <see cref="HapticPriority.Environment"/>: any other pulse (a cue, a heartbeat) takes the
+/// so there are no gaps, at <see cref="HapticPriority.Environment"/>: any other pulse (a cue) takes the
 /// hand and the rumble carries on after it. <c>Interaction.HapticStrength</c> scales it like every pulse.
 /// </summary>
 internal sealed class EnvironmentRumble : MonoBehaviour

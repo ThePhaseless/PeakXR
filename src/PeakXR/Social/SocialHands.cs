@@ -79,9 +79,6 @@ internal sealed class SocialHands : IGripExtension
     /// within one frame never shows in <c>carriedPlayer</c>.</summary>
     public static int CarryStarts;
 
-    /// <summary>The hand that last gripped a passed-out friend.</summary>
-    public bool CarryLeft { get; private set; }
-
     /// <summary>This hand's grip is on a passed-out friend to lift them (<see cref="GripToggle"/> latches it).</summary>
     public bool CarryGrip(bool left) => kinds[left ? 0 : 1] == SocialKind.Carry;
 
@@ -130,8 +127,6 @@ internal sealed class SocialHands : IGripExtension
         characters[h] = who;
         if (target is Item or Bugfix)
             PhysicalInteraction.ExpectItemIn(ctx.Left);
-        if (kind == SocialKind.Carry)
-            CarryLeft = ctx.Left;
         plucking[h] = target is ThornOnMe && SocialConfig.Instance.PullToPluck;
         if (plucking[h])
             pluckFrom[h] = Vector3.Distance(HandAt(ctx.Left, ctx.HandPosition), at);
