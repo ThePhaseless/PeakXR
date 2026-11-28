@@ -1673,6 +1673,10 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- vr.317
 
+    /// <summary>How far (m) past the walk's own step distance vr.317's walk home goes, clear of the step and inside
+    /// AtOnceFor's 0.20 m floor.</summary>
+    const float WalkHomePast = 0.03f;
+
     /// <summary>
     /// <c>vr.317-step-warning</c>: the step warning, read from <c>CueCapture</c> through I19, three times:
     /// as set, with <c>Interaction.Haptics</c> off, and with <c>Input.DominantHand</c> flipped (restored after). Until
@@ -1723,7 +1727,8 @@ internal sealed partial class SelfTestRunner
     /// of debt (<see cref="HeadForDebt"/>) with 0.01 m of noise for 5 s (toggled at most once); eased to 0.25 m and held
     /// until the push (ticks while held, silent within 0.05 s of the push); the walk home from 0.25 m (off hand only;
     /// a tick with no push fails unless the walk closed Blocked or Suppressed; silent within 0.05 s or a frame of its
-    /// push); a glance from 0.08 m of debt; the move to the 0.13 m hold (off hand only) and a 1 s stick walk from it (no
+    /// push; the head walks on past home when the 0.25 m walk rested short, so the step still comes); a glance from
+    /// 0.08 m of debt; the move to the 0.13 m hold (off hand only) and a 1 s stick walk from it (no
     /// tick). The walk home's no-push clause is the no-false-positive check: <see cref="StanceSettle"/> holds the head
     /// still and waits while the walk is owed, up to <see cref="StanceWaitMax"/>, so a walk still owed then is a step
     /// that never came, and a settle timeout fails it (a run pushed on all three walks home).
@@ -1897,6 +1902,18 @@ internal sealed partial class SelfTestRunner
         // The walk home from 0.25 m: its debt ticks, then walks.
         var home0 = StanceSampler.Open();
         yield return MoveHead(home, level, hands, forward * 0.25f, Vector3.zero, 0.6f);
+        // A 0.25 m walk that rests short leaves the body ahead of home: fix5's rested 0.078 m short, so home sat 0.145 m
+        // of debt from it, inside the 0.15 m step, and the warning ticked for a step that never came. Walk the head on
+        // back until the walk's own distance to the step is WalkHomePast past it, then call that spot home.
+        yield return null;
+        var walk0 = StanceSampler.Walk;
+        float shortOfStep = walk0 != null ? walk0.ToStep + WalkHomePast : 0f;
+        var homeEnd = Vector3.zero;
+        if (shortOfStep > 0f)
+        {
+            homeEnd = -forward * shortOfStep;
+            yield return MoveHead(home, level, hands, Vector3.zero, homeEnd, 0.3f);
+        }
         yield return StanceSettle();
         bool blockedAtClose =
             LocomotionInput.StanceBlocked
@@ -1915,13 +1932,15 @@ internal sealed partial class SelfTestRunner
                 && (home0.Ticks == 0 || home0.FirstTickCanStep)
                 && (!pushed || !(homeAfter > homeAllow)),
             F(
-                $"{run}: the walk home from 0.25 m, {home0.OffTicks} ticks on {off}, {home0.DominantTicks} on the dominant hand, {home0.Pushes} pushes, the last tick {homeAfter:0.00} s after the first push (allowed {homeAllow:0.00} s), debt at close {LevelOf(StanceSampler.Debt):0.000} m, blocked or suppressed at close {blockedAtClose}, settle timed out {timedOut}{(!pushed && home0.Ticks > 0 && blockedAtClose ? "; ticked with no push; the walk closed blocked or suppressed, the silence not judged" : "")}; {home0.TickNote}"
+                $"{run}: the walk home from 0.25 m, {home0.OffTicks} ticks on {off}, {home0.DominantTicks} on the dominant hand, {home0.Pushes} pushes, the last tick {homeAfter:0.00} s after the first push (allowed {homeAllow:0.00} s), debt at close {LevelOf(StanceSampler.Debt):0.000} m, blocked or suppressed at close {blockedAtClose}, settle timed out {timedOut}, walked on {Mathf.Max(0f, shortOfStep):0.000} m past home ({(walk0 != null ? walk0.ToStep : float.NaN):0.000} m to the step there){(!pushed && home0.Ticks > 0 && blockedAtClose ? "; ticked with no push; the walk closed blocked or suppressed, the silence not judged" : "")}; {home0.TickNote}"
             ),
             "off hand only, no tick without a push unless the walk closed blocked or suppressed, silent 0.05 s or a frame after its push, the gate open at the first tick",
             fails,
             notes,
             home0
         );
+        // The body now stands under the walked-on spot: every later hold is measured from it.
+        home += homeEnd;
 
         // A glance from 0.08 m of debt.
         var glanceAt = forward * HeadForDebt(0.08f);
