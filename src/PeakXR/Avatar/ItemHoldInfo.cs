@@ -508,6 +508,41 @@ internal sealed class ItemHoldInfo
                     );
             }
         }
+        // A mirror that puts the item into the left forearm past the limit (the knights on their mirrored plane, #254):
+        // the hold moves off the forearm, the plane kept, as far as the fist may go (Core LeftHold.Clear).
+        if (result.PlaneDepth > limit)
+        {
+            var mirror = result.Mirror;
+            var armMid = mirror.Reflect(armRight[HoldGuard.ForearmSamples / 2]) + result.Shift.N();
+            var off = armMid - centre;
+            if (off.LengthSquared() > 1e-8f)
+            {
+                var cleared = LeftHold.Clear(
+                    result.Shift.N(),
+                    NVector3.Normalize(off),
+                    v => DepthAcross(mirror, v.U()),
+                    v =>
+                        DrawnGap(
+                            mirror.Reflect(fistR.N()).U() + v.U(),
+                            mirror.Reflect(grip).U() + v.U(),
+                            s
+                        ),
+                    rightDrawn,
+                    limit,
+                    out bool met
+                );
+                Plugin.Log.LogInfo(
+                    System.FormattableString.Invariant(
+                        $"[avatar] left hold {item.name} x{s:0.00}: {result.Plane} reaches {result.PlaneDepth:0.000} m into the forearm (limit {limit:0.000}); {(met ? $"moved {(cleared - result.Shift.N()).Length():0.000} m off it" : $"no move up to {LeftHold.ClearMax:0.00} m keeps the fist on the item")}"
+                    )
+                );
+                if (met)
+                    (result.Shift, result.PlaneDepth) = (
+                        cleared.U(),
+                        DepthAcross(mirror, cleared.U())
+                    );
+            }
+        }
         // DIAG (hand-agnostic, not for commit): the kept plane, for the full-sweep gate.
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(

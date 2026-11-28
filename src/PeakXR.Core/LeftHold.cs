@@ -229,6 +229,50 @@ public static class LeftHold
         return z ? LeftPlane.CentreZ : LeftPlane.Origin;
     }
 
+    /// <summary>Farthest <see cref="Clear"/> moves a left hold off the forearm, metres.</summary>
+    public const float ClearMax = 0.08f;
+
+    /// <summary>The step <see cref="Clear"/> moves in, metres.</summary>
+    public const float ClearStep = 0.005f;
+
+    /// <summary>How much farther off the item than the right fist the left fist may end up when <see cref="Clear"/>
+    /// moves it, metres: the mirror judge's own gap limit (vr.504, <c>HoldSweep.MirrorGap</c>).</summary>
+    public const float ClearGapSlack = 0.02f;
+
+    /// <summary>
+    /// A left hold whose mirror plane puts the item into the forearm (a knight on its mirrored plane, 0.062 m against the
+    /// right hand's 0.017, #254): <paramref name="shift"/> moved along <paramref name="away"/> (unit, the item frame's
+    /// way from the item to the forearm) by the least distance, in <see cref="ClearStep"/> steps up to
+    /// <see cref="ClearMax"/>, that brings <paramref name="depthAt"/> within <paramref name="limit"/> while
+    /// <paramref name="gapAt"/> stays within <see cref="ClearGapSlack"/> of <paramref name="rightGap"/>. The plane
+    /// stays, so the item still looks mirrored. <paramref name="met"/> false and <paramref name="shift"/> back when
+    /// none does.
+    /// </summary>
+    public static Vector3 Clear(
+        Vector3 shift,
+        Vector3 away,
+        Func<Vector3, float> depthAt,
+        Func<Vector3, float> gapAt,
+        float rightGap,
+        float limit,
+        out bool met
+    )
+    {
+        for (float d = ClearStep; d <= ClearMax + 1e-5f; d += ClearStep)
+        {
+            var v = shift + away * d;
+            if (gapAt(v) > rightGap + ClearGapSlack)
+                continue;
+            if (!(depthAt(v) > limit))
+            {
+                met = true;
+                return v;
+            }
+        }
+        met = false;
+        return shift;
+    }
+
     /// <summary>Degrees between the normals the first pass of <see cref="BestPlane"/> tries.</summary>
     public const float PlaneStep = 22.5f;
 

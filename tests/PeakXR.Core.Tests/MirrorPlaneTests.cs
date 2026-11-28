@@ -146,3 +146,41 @@ public class MirrorPlaneSearchTests
         Assert.True(found.KeepsFront);
     }
 }
+
+public class LeftHoldClearTests
+{
+    [Fact]
+    public void Clear_MovesTheHoldOffTheForearm_TheLeastThatReachesTheLimit()
+    {
+        // A knight 0.062 m into the left forearm against a limit of 0.038 (#254): depth falls 1:1 as the hold moves
+        // away from the forearm, the fist's gap grows half as fast.
+        var away = Vector3.UnitX;
+        var shift = LeftHold.Clear(
+            Vector3.Zero,
+            away,
+            v => 0.062f - Vector3.Dot(v, away),
+            v => 0.03f + 0.5f * Vector3.Dot(v, away),
+            0.03f,
+            0.038f,
+            out bool met
+        );
+        Assert.True(met);
+        Assert.InRange(Vector3.Dot(shift, away), 0.024f, 0.031f);
+    }
+
+    [Fact]
+    public void Clear_NeverTakesTheFistFurtherOffThanTheMirrorAllows()
+    {
+        var away = Vector3.UnitX;
+        LeftHold.Clear(
+            Vector3.Zero,
+            away,
+            v => 0.062f - Vector3.Dot(v, away),
+            v => 0.03f + 2f * Vector3.Dot(v, away),
+            0.03f,
+            0.038f,
+            out bool met
+        );
+        Assert.False(met);
+    }
+}
