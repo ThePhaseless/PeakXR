@@ -186,8 +186,9 @@ public static class GripMove
     /// <summary>The tilt step <see cref="ClearForearm"/> tries, degrees.</summary>
     public const float TiltStepDegrees = 10f;
 
-    /// <summary>The most <see cref="ClearForearm"/> tilts a grip, degrees.</summary>
-    public const float TiltMaxDegrees = 80f;
+    /// <summary>The most <see cref="ClearForearm"/> tilts a grip, degrees: past it a bottle or pawn would lie along the
+    /// forearm, and the guard dropping the move (vr.504 fails) is the better answer.</summary>
+    public const float TiltMaxDegrees = 45f;
 
     /// <summary>
     /// <paramref name="grip"/> (a grip-frame rotation in the item frame) tilted by the smallest

@@ -65,7 +65,10 @@ internal sealed partial class SelfTestRunner
                 bool left = h == 1;
                 yield return GiveAndHold(pick);
                 if (!stepOk)
+                {
+                    AbortNote(failures);
                     yield break;
+                }
                 LocalHold.ItemInLeftHand = left;
                 LocalHold.TwoHand = false;
                 yield return Wait(0.8f);

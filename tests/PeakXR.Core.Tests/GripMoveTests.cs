@@ -155,7 +155,7 @@ public class GripMoveTests
     {
         // A bottle's body under the neck grip: the level forearm of a tube-up fist grazes its shoulder.
         var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
-        var ball = new Vector3(0f, -0.16f, 0f);
+        var ball = new Vector3(0f, -0.17f, 0f);
         const float radius = 0.1f;
         const float limit = 0.01f;
         Assert.True(BallDepth(neck, Vector3.Zero, ball, radius) > limit);
@@ -188,7 +188,7 @@ public class GripMoveTests
     {
         var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
         var ball = new Vector3(0f, -0.16f, 0f);
-        // The uncapped search clears this ball at 50 degrees; a 30-degree cap keeps the grip and says so.
+        // This ball needs a 50-degree tilt; a 30-degree cap keeps the grip and says so.
         var q = GripMove.ClearForearm(
             neck,
             g => BallDepth(g, Vector3.Zero, ball, 0.1f),

@@ -111,15 +111,15 @@ internal sealed class ItemHoldInfo
         if (!hasAlong)
             return true;
         sbyte choice = Choice;
-        ref readonly var f = ref Left();
-        // The left hold takes the stick along u at the default grip too where its reflected walked line leaves u
-        // (a tilted named plane, FireWood): else the spot would swing at the first hand change (A5).
+        // The left hold takes the stick along u at the default grip too where its mirror turns u (a tilted named
+        // plane, FireWood): else the spot would swing at the first hand change (A5).
         if (
             choice == 0
             && !alongEntry.SecondAbove
-            && !(primaryLeft && f.LeftLineOff > LeftLineOffMax)
+            && !(primaryLeft && Left().LeftLineOff > LeftLineOffMax)
         )
             return true;
+        ref readonly var f = ref Left();
         var hull = primaryLeft ? f.HullL : f.HullR;
         if (!hull.Ok)
             return true;
@@ -423,8 +423,8 @@ internal sealed class ItemHoldInfo
         return f.Moved;
     }
 
-    /// <summary>Past this many degrees between the left hold's reflected walked line and u, the left default spot
-    /// follows u (<see cref="SecondSpotHold"/>).</summary>
+    /// <summary>Past this many degrees that the left hold's mirror turns u, the left default spot follows u
+    /// (<see cref="SecondSpotHold"/>).</summary>
     private const float LeftLineOffMax = 5f;
 
     /// <summary>The Cursed Skull's jaw grip as fitted: its hand bone (item frame, game size, right frame). False on an
@@ -743,7 +743,7 @@ internal sealed class ItemHoldInfo
         /// right-primary frame, game size; false when the guard refused it.</summary>
         public bool HasJaw;
 
-        /// <summary>Degrees the left hold's reflected walked second line leaves <see cref="MainU"/>.</summary>
+        /// <summary>Degrees the left hold's mirror turns <see cref="MainU"/> (its reflected walked line leaves u).</summary>
         public float LeftLineOff;
         public Vector3 JawBone;
         public Quaternion JawRot;
@@ -1232,18 +1232,21 @@ internal sealed class ItemHoldInfo
                 );
             }
         }
-        if (hasAlong && result.HasMain && result.LineB != result.LineA)
+        if (hasAlong && result.HasMain)
         {
-            // How far the left hold's reflected walked line leaves u: what the left default spot no longer follows.
+            // How far the left hold's mirror turns u, so the reflected walked line leaves the stick the hull follows:
+            // the reflection's own share, whatever the right line's angle to u.
             var mirror = result.Mirror;
-            var line = (mirror.Reflect(result.LineB.N()) - mirror.Reflect(result.LineA.N())).U();
-            float off = Vector3.Angle(line, result.MainU);
+            var turned = (mirror.Reflect(result.MainU.N()) - mirror.Reflect(NVector3.Zero)).U();
+            float off = Vector3.Angle(turned, result.MainU);
             result.LeftLineOff = Mathf.Min(off, 180f - off);
-            Plugin.Log.LogInfo(
-                System.FormattableString.Invariant(
-                    $"[avatar] stick line {item.name} x{s:0.00}: left walked line {result.LeftLineOff:0.0} deg off u ({result.Plane}){(result.LeftLineOff > LeftLineOffMax ? "; the left default spot follows u" : "")}"
-                )
+            var text = System.FormattableString.Invariant(
+                $"[avatar] stick line {item.name} x{s:0.00}: the left mirror ({result.Plane}) turns u {result.LeftLineOff:0.0} deg{(result.LeftLineOff > LeftLineOffMax ? "; the left default spot follows u" : "")}"
             );
+            if (result.LeftLineOff > LeftLineOffMax)
+                Plugin.Log.LogInfo(text);
+            else
+                Plugin.Log.LogDebug(text);
         }
         return result;
 
@@ -1504,6 +1507,9 @@ internal sealed class ItemHoldInfo
     {
         rig.ControllerToBone(out _, out var lr);
         var point = jaw.Point(BoundsMin.N(), BoundsMax.N()).U();
+        // Copies: a local function cannot read the ref parameter.
+        var mirror = result.Mirror;
+        var shift = result.Shift;
         // The palm-up grip tilted off the forearm's way, as a move is (Core GripMove.ClearForearm).
         var palm = GripMove.ClearForearm(
             jaw.Rotation,
@@ -1521,16 +1527,7 @@ internal sealed class ItemHoldInfo
             );
         var rot = palm.U() * lr;
         var bone = point - Fist(rig, Vector3.zero, rot);
-        float depthR = JawDepth(rot);
-        var mirror = result.Mirror;
-        var sh = result.Shift.N();
-        for (int i = 0; i < armScratch.Length; i++)
-            armScratch[i] = LeftHold.Reflect(armScratch[i], mirror) + sh;
-        float depthL = DepthAt(
-            armScratch,
-            LeftHold.Reflect(bone.N(), mirror).U() + result.Shift,
-            s
-        );
+        float depthR = JawDepthRL(rot, out float depthL);
         if (depthR > limit || depthL > limit)
         {
             Plugin.Log.LogInfo(
@@ -1542,11 +1539,25 @@ internal sealed class ItemHoldInfo
         result.JawBone = bone;
         result.JawRot = rot;
 
+        // The deeper of both hands' forearms: the left hold mirrors the jaw grip too, and either refuses it.
         float JawDepth(Quaternion r)
+        {
+            float right = JawDepthRL(r, out float left);
+            return float.IsNaN(right) ? left
+                : float.IsNaN(left) ? right
+                : Mathf.Max(right, left);
+        }
+
+        float JawDepthRL(Quaternion r, out float left)
         {
             var b = point - Fist(rig, Vector3.zero, r);
             HoldGuard.ForearmPoints(b.N(), (r * rig.ForearmInBone).N(), armScratch);
-            return DepthAt(armScratch, b, s);
+            float right = DepthAt(armScratch, b, s);
+            var sh = shift.N();
+            for (int i = 0; i < armScratch.Length; i++)
+                armScratch[i] = LeftHold.Reflect(armScratch[i], mirror) + sh;
+            left = DepthAt(armScratch, LeftHold.Reflect(b.N(), mirror).U() + shift, s);
+            return right;
         }
     }
 
