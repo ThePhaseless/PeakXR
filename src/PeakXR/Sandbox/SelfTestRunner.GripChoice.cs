@@ -64,6 +64,8 @@ internal sealed partial class SelfTestRunner
         var all = new List<Item>(SandboxActions.Items);
         var notes = new List<string>();
         var failures = new List<string>();
+        // Each pass's dropped copy is removed after it, so nothing but the next item sits at the hand spot.
+        SnapshotItems();
         foreach (var itemName in GripAlong.Items)
         {
             // Exact: a missing Glizzy must not resolve to Glizzy_CattailVariant.
@@ -80,17 +82,25 @@ internal sealed partial class SelfTestRunner
                 if (line.AtPickup)
                 {
                     yield return ChokeUpPass(pick, left, notes, failures);
+                    SweepNewItems();
                     if (!stepOk)
+                    {
+                        AbortNote(failures);
                         yield break;
+                    }
                 }
                 yield return GiveAndHold(pick);
                 if (!stepOk)
+                {
+                    AbortNote(failures);
                     yield break;
+                }
                 LocalHold.ItemInLeftHand = left;
                 LocalHold.TwoHand = false;
                 yield return Wait(0.8f);
                 yield return HandChangePass(itemName, left, ring, notes, failures);
                 yield return ReleaseHeld();
+                SweepNewItems();
                 yield return GripTo(false, 0f, 0.05f);
                 yield return GripTo(true, 0f, 0.05f);
             }
@@ -103,8 +113,12 @@ internal sealed partial class SelfTestRunner
             for (int h = 0; h < 2; h++)
             {
                 yield return JawPass(skull, h == 1, notes, failures);
+                SweepNewItems();
                 if (!stepOk)
+                {
+                    AbortNote(failures);
                     yield break;
+                }
             }
         }
         if (!ring)
@@ -130,6 +144,7 @@ internal sealed partial class SelfTestRunner
         if (!info.MainLine(left, out var u, out float lo, out float hi))
         {
             failures.Add(item + ": no main line on the item at rest");
+            Discard(world);
             yield break;
         }
         float a = 0.6f * (Mathf.Abs(hi) >= Mathf.Abs(lo) ? hi : lo);
@@ -138,6 +153,7 @@ internal sealed partial class SelfTestRunner
             failures.Add(
                 F($"{item}: main line {lo:0.000} to {hi:0.000} m leaves no room to choke up")
             );
+            Discard(world);
             yield break;
         }
         var grip = info.HoldLocal(info.GripLocal, left, primaryGrip: true);
@@ -145,6 +161,13 @@ internal sealed partial class SelfTestRunner
         yield return CloseBoneOn(left, world, target);
         if (!stepOk)
             yield break;
+        if (closeMiss != null)
+        {
+            failures.Add($"{item}: {closeMiss}");
+            Discard(world);
+            yield return GripTo(left, 0f, 0.05f);
+            yield break;
+        }
         // The bone where the grip closed, in the item's frame: what the choice must follow.
         var bone = world.transform.InverseTransformPoint(BoneNow(left));
         sbyte expected = GripAlong.ToWire(GripAlong.Along(bone.N(), grip.N(), u.N(), lo, hi));
@@ -156,6 +179,7 @@ internal sealed partial class SelfTestRunner
                 item + ": not in that hand after the grab; " + PhysicalInteraction.LastGripNote
             );
             yield return ReleaseHeld();
+            Discard(world);
             yield return GripTo(left, 0f, 0.05f);
             yield break;
         }
@@ -336,6 +360,7 @@ internal sealed partial class SelfTestRunner
         if (!info.FitReady || rightRig == null || !GripMove.TryGetAlt(world.name, out _))
         {
             failures.Add(item + ": no fit on the skull at rest");
+            Discard(world);
             yield break;
         }
         // The jaw grip's hand bone as ItemHoldInfo seats it (tilted off the forearm when it must be), in the right
@@ -346,6 +371,7 @@ internal sealed partial class SelfTestRunner
                 item
                     + ": the fit refused the jaw grip (see the [avatar] grip choice ... jaw dropped line)"
             );
+            Discard(world);
             yield break;
         }
         var target = world.transform.TransformPoint(
@@ -354,6 +380,13 @@ internal sealed partial class SelfTestRunner
         yield return CloseBoneOn(left, world, target);
         if (!stepOk)
             yield break;
+        if (closeMiss != null)
+        {
+            failures.Add($"{item}: {closeMiss}");
+            Discard(world);
+            yield return GripTo(left, 0f, 0.05f);
+            yield break;
+        }
         float press = Now;
         yield return WaitFor(() => Holding(prefab) && LocalHold.ItemInLeftHand == left, 1.5f);
         if (!Holding(prefab) || LocalHold.ItemInLeftHand != left)
@@ -362,6 +395,7 @@ internal sealed partial class SelfTestRunner
                 item + ": not in that hand after the grab; " + PhysicalInteraction.LastGripNote
             );
             yield return ReleaseHeld();
+            Discard(world);
             yield return GripTo(left, 0f, 0.05f);
             yield break;
         }
@@ -475,14 +509,34 @@ internal sealed partial class SelfTestRunner
             failures.Add(F($"{item}: the fist {read.Gap:0.000} m off the item > {limit:0.000}"));
     }
 
+    /// <summary>A step cut short by a harness failure keeps the pass failures recorded before it in its note.</summary>
+    void AbortNote(List<string> failures)
+    {
+        if (failures.Count > 0)
+            failNote += "; before it: " + string.Join("; ", failures);
+    }
+
+    /// <summary>Why the last <see cref="CloseBoneOn"/> with an item did not close on it (it never glowed), or null.</summary>
+    string closeMiss;
+
+    /// <summary>A held-still test item a pass did not take: removed, so the next one spawned at the same hand spot
+    /// glows alone (vr.596's Cattail glowed a leftover Glizzy).</summary>
+    static void Discard(Item world)
+    {
+        if (world != null && world.itemState == ItemState.Ground)
+            DespawnOne(world.gameObject);
+    }
+
     /// <summary>The <paramref name="left"/> hand, turned as it is, moved so its hand bone lands on
     /// <paramref name="bone"/>, then closed: with <paramref name="world"/> (an item at rest) once that item glows under
-    /// it, a pickup; without, on the held item. Fails the step when the item never glows.</summary>
+    /// it, a pickup; without, on the held item. When the item never glows it stays open and sets
+    /// <see cref="closeMiss"/>.</summary>
     IEnumerator CloseBoneOn(bool left, Item world, Vector3 bone)
     {
         HoldTurn(left, Script(left).Rotation);
         LookAtPoint(bone);
         yield return MoveTo(left, () => ControllerFor(left, bone), 0.4f);
+        closeMiss = null;
         if (world != null)
         {
             yield return WaitFor(
@@ -491,10 +545,9 @@ internal sealed partial class SelfTestRunner
             );
             if (!ReferenceEquals(PhysicalInteraction.GripPreview(left), world))
             {
-                Fail(
-                    F(
-                        $"{world.name} never glowed under the {(left ? "left" : "right")} hand, its bone {Vector3.Distance(BoneNow(left), bone):0.000} m from the aim: glow on {Label(PhysicalInteraction.GripPreview(left))}"
-                    )
+                // The pass's failure: the step goes on to the other items and hands.
+                closeMiss = F(
+                    $"never glowed under the {(left ? "left" : "right")} hand, its bone {Vector3.Distance(BoneNow(left), bone):0.000} m from the aim: glow on {Label(PhysicalInteraction.GripPreview(left))}"
                 );
                 yield break;
             }

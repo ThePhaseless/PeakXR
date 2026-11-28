@@ -48,6 +48,9 @@ internal sealed partial class SelfTestRunner
         var all = new List<Item>(SandboxActions.Items);
         var notes = new List<string>();
         var failures = new List<string>();
+        // Each pass's dropped copy is removed after it: a pile of launchers in front of the player can take a hand
+        // reaching a metre out (a Candidate) and refuse its join.
+        SnapshotItems();
         foreach (var launcher in ForeGrip.Items)
         {
             // Exact: a missing RopeShooter must not resolve to RopeShooterAnti.
@@ -68,6 +71,7 @@ internal sealed partial class SelfTestRunner
                 yield return Wait(0.8f);
                 yield return ForeGripPass(launcher, left, ring, notes, failures);
                 yield return ReleaseHeld();
+                SweepNewItems();
             }
         }
         if (!ring)
@@ -213,7 +217,9 @@ internal sealed partial class SelfTestRunner
                 $"; old Hand_L {fromLine:0.000} m off the fore line{(fromLine <= TwoHandPose.SecondGripReach ? " (within its reach)" : "")}, joined {LocalHold.TwoHand}"
             );
             if (!LocalHold.TwoHand)
-                failures.Add(item + ": a hand closing at the old Hand_L did not join");
+                failures.Add(
+                    $"{item}: a hand closing at the old Hand_L did not join ({PhysicalInteraction.LastGripNote})"
+                );
             yield return GripTo(free, 0f, 0.05f);
             yield return MoveTrack(free, rest, 0.3f);
         }
