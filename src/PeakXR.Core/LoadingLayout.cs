@@ -44,6 +44,20 @@ public readonly struct LoadingLayout
         CenterX = centerX;
     }
 
+    /// <summary>The same scale with canvas point (<paramref name="x"/>, <paramref name="y"/>) straight ahead at
+    /// <paramref name="eyeHeight"/>: the flight screen centres its globe, not its art, so the globe and the sky
+    /// behind it share one centre seen from the eye. No floor lift: that look has no floor.</summary>
+    public LoadingLayout CenteredOn(float x, float y, float eyeHeight)
+    {
+        var center = eyeHeight - y * MetersPerUnit;
+        return new LoadingLayout(
+            MetersPerUnit,
+            center,
+            ContentBottom + center - CenterHeight,
+            -x * MetersPerUnit
+        );
+    }
+
     /// <summary>
     /// Fits art spanning <paramref name="minX"/>..<paramref name="maxX"/>, <paramref name="minY"/>..
     /// <paramref name="maxY"/> (canvas units around the canvas centre). Never larger than the default scale

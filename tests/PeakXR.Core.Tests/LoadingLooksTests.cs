@@ -202,4 +202,58 @@ public class LoadingLooksTests
             Assert.InRange(p.Y, 0.4f - Eps, 2.6f + Eps);
         }
     }
+
+    [Fact]
+    public void StarPoint_FillsTheWholeSphere()
+    {
+        const int count = 160;
+        int below = 0,
+            behind = 0,
+            left = 0,
+            right = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var p = LoadingLooks.StarPoint(i, count);
+            Assert.InRange(p.Length(), 1f - Eps, 1f + Eps);
+            if (p.Y < -0.5f)
+                below++;
+            if (p.Z < -0.5f)
+                behind++;
+            if (p.X < -0.5f)
+                left++;
+            if (p.X > 0.5f)
+                right++;
+        }
+        // A cap past 60 degrees off an axis holds a quarter of the sphere: each must hold about that share.
+        foreach (var n in new[] { below, behind, left, right })
+            Assert.InRange(n, count / 5, count / 3);
+    }
+
+    [Fact]
+    public void StarPoint_NoTwoStarsClump()
+    {
+        const int count = 160;
+        var points = new System.Numerics.Vector3[count];
+        for (int i = 0; i < count; i++)
+            points[i] = LoadingLooks.StarPoint(i, count);
+        // An even spread of 160 points is about 16 degrees apart; jitter may halve that, never collapse it.
+        var minCos = MathF.Cos(6f * MathF.PI / 180f);
+        for (int i = 0; i < count; i++)
+        for (int j = i + 1; j < count; j++)
+            Assert.True(
+                System.Numerics.Vector3.Dot(points[i], points[j]) < minCos,
+                $"stars {i} and {j} clump"
+            );
+    }
+
+    [Fact]
+    public void StarPoint_IsStable() =>
+        Assert.Equal(LoadingLooks.StarPoint(7, 160), LoadingLooks.StarPoint(7, 160));
+
+    [Fact]
+    public void StarSize_StaysInItsRange()
+    {
+        for (int i = 0; i < 160; i++)
+            Assert.InRange(LoadingLooks.StarSize(i), 0.5f - Eps, 1.2f + Eps);
+    }
 }

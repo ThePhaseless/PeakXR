@@ -66,6 +66,23 @@ public class LoadingLayoutTests
     }
 
     [Fact]
+    public void CenteredOnPutsThePointStraightAheadAtTheEye()
+    {
+        // The flight screen: the globe (orbit pivot) sits off the art's middle; it goes in front of the eye.
+        var l = Fit(-1720f, 1720f, -2774f, 666f).CenteredOn(120f, -1800f, 1.45f);
+        TestUtil.Near(1.45f, l.CenterHeight + -1800f * l.MetersPerUnit);
+        TestUtil.Near(0f, l.CenterX + 120f * l.MetersPerUnit);
+        TestUtil.Near(l.CenterHeight + -2774f * l.MetersPerUnit, l.ContentBottom);
+    }
+
+    [Fact]
+    public void CenteredOnKeepsTheScale()
+    {
+        var fit = Fit(-1720f, 1720f, -2774f, 666f);
+        TestUtil.Near(fit.MetersPerUnit, fit.CenteredOn(0f, -1000f, 1.6f).MetersPerUnit);
+    }
+
+    [Fact]
     public void ContentIsNeverPushedBelowTheFloorMargin()
     {
         // A very low eye (seated on the floor): the art centred on it would dip under the margin.
