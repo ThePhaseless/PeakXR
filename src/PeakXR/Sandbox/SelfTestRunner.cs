@@ -68,6 +68,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     /// <summary>Set by a step that cannot run because the level lacks what it needs; recorded as SKIP, not FAIL.</summary>
     string stepSkip;
+
+    /// <summary>SKIP as could not set up: the step applies but its fixture could not be arranged (see also SetupFailed,
+    /// which FAILs offline).</summary>
+    void SetupSkip(string why) => stepSkip = SelfTestReport.CouldNotSetUp(why);
+
     bool finished;
 
     /// <summary>Puts back the player's settings that <see cref="PinScriptedInput"/> changed for the run.</summary>
@@ -102,6 +107,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         SelfTestInputPatch.BlockUse = false;
         SelfTestInputPatch.DropOnce = false;
         Interact.Binoculars.BinocularsConfig.ForceHold = false;
+        StopCoverage();
         RestoreScriptedInput();
         Application.logMessageReceived -= OnLog;
         PatchGuard.Caught -= OnGuarded;
@@ -171,6 +177,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     IEnumerator Script()
     {
         PinScriptedInput();
+        StartCoverage();
         bool hold = SelfTestFeature.Hold;
         // Hold mode keeps the real controllers; otherwise idle hands stay in view until a hand step drives them.
         if (VRRun && !hold)
@@ -226,6 +233,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             if (VRRun)
                 EndHands();
             ClosePause();
+            yield return VRStep("vr.176-slider-decimals", 30f, SliderDecimalsCheck());
+            ClosePause();
             yield return AirportScreenSteps();
         }
 
@@ -235,6 +244,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         StartLoadWatch();
         yield return Run("04-beach", 300f, Level());
         yield return VRStep("vr.05-loading-space", 5f, LoadingCheck());
+        yield return VRStep("vr.561-beach-wakeup", 35f, BeachWakeupCheck());
         if (Ready)
             yield return VRStep("vr.05b-loading-looks", 120f, LoadingLooksCheck());
         if (Ready && Singleton<MapHandler>.Instance != null)
@@ -288,12 +298,18 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.490-rebind-prompt-exit", 20f, RebindPromptExitCheck());
             // Use steps need run-only systems (achievements, item render features), so they run in the level.
             yield return Uses();
+            yield return ItemHandUses();
             yield return Mobs();
             yield return VRStep("vr.07-comfort", 100f, ComfortCheck());
             yield return VRStep("vr.235-ragdoll-vignette", 15f, RagdollVignetteCheck());
             yield return VRStep("vr.34-blind", 15f, BlindCheck());
+            yield return Restoring("vr.560-warp-fade", 30f, WarpFadeStep());
+            yield return WarpBack();
+            yield return Restoring("vr.562-portal-fade", 25f, PortalFadeStep());
             yield return HandSteps();
+            yield return EmotePlaySteps();
             yield return SpatialSteps();
+            yield return SettingsSweep();
             var warp = WarpCompass(out var warpTo);
             foreach (var segment in SandboxActions.Segments)
             {
@@ -317,6 +333,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 // Open desert with sky (TheKiln's spawn is indoors, so its frames all looked the same).
                 if (segment == Segment.Caldera)
                     yield return TimeSteps();
+                if (segment == Segment.Alpine)
+                    yield return SnowSteps();
             }
             // Each kills the solo player and revives them, so nothing after can trip over a death.
             yield return DeathSteps();
@@ -372,7 +390,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     }
 
     /// <summary>
-    /// Pause menu through <c>GUIManager.UpdatePaused</c> (GUIManager.cs:420, the Esc path), then its settings page
+    /// Pause menu through <c>GUIManager.UpdatePaused</c> (GUIManager.cs:446, the Esc path), then its settings page
     /// (PauseMenuSettingsMenuPage.cs:10 <c>sharedSettingsMenu</c>) and the ui.settings VR tab via <c>TABS.Select</c>.
     /// </summary>
     IEnumerator SettingsVR()
@@ -726,7 +744,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         {
             if (Now > end)
             {
-                Fail("could not drop " + HeldItem().name);
+                var body = Character.localCharacter;
+                Fail(
+                    $"could not drop {HeldItem().name} (grounded {body != null && body.data.isGrounded}, climbing {body != null && body.data.isClimbing}, item state {HeldItem().itemState}, using {HeldItem().isUsingPrimary})"
+                );
                 yield break;
             }
             SelfTestInputPatch.DropOnce = true;
@@ -883,8 +904,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             }
             if (!open)
             {
-                stepSkip = F(
-                    $"no open ground {ApproachStart:0} m off in any of {ApproachHeadings} headings with a clear line from the player"
+                SetupSkip(
+                    F(
+                        $"no open ground {ApproachStart:0} m off in any of {ApproachHeadings} headings with a clear line from the player"
+                    )
                 );
                 yield break;
             }
@@ -930,7 +953,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         || Comfort.ComfortEventsRuntime.HazeAlpha > ComfortPolicy.MaxWashAlpha + 0.001f;
 
     /// <summary>
-    /// vr.34: BLIND (Character.illegalStatusAction, Character.cs:189, handled by IllegalScreenEffect.AddStatus
+    /// vr.34: BLIND (Character.illegalStatusAction, Character.cs:191, handled by IllegalScreenEffect.AddStatus
     /// IllegalScreenEffect.cs:65) reads as blindness without washing the view out: the game's white quad is not
     /// drawn and the haze that replaces it peaks above zero but at most at the cap.
     /// </summary>
@@ -974,6 +997,23 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             Fail("no haze: blindness does not show");
         // The status runs the duration given above; wait out what is left of it.
         yield return WaitFor(() => !c.data.isBlind, GameTiming.Budget(blindFor - (Now - blindAt)));
+        // #170 item 11: the wait above was never judged; blindness, its haze and the game's wash must all be gone.
+        yield return WaitFor(
+            () =>
+                !c.data.isBlind
+                && Comfort.ComfortEventsRuntime.HazeAlpha <= 0.01f
+                && Comfort.ComfortEventsPatches.BlindWash.Strength <= 0.01f,
+            1f
+        );
+        var left = new List<string>();
+        if (c.data.isBlind)
+            left.Add("still blind");
+        if (Comfort.ComfortEventsRuntime.HazeAlpha > 0.01f)
+            left.Add(F($"haze {Comfort.ComfortEventsRuntime.HazeAlpha:0.00}"));
+        if (Comfort.ComfortEventsPatches.BlindWash.Strength > 0.01f)
+            left.Add(F($"game wash {Comfort.ComfortEventsPatches.BlindWash.Strength:0.00}"));
+        if (left.Count > 0)
+            Fail("blindness never cleared: " + string.Join(", ", left));
     }
 
     IEnumerator Jump(Segment segment, string shot = null)
@@ -1493,18 +1533,27 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     }
 
     /// <summary>A feature a guarded patch error degraded fails the run once, at its end, even when no step was
-    /// running to catch the error (scene loads, between steps).</summary>
+    /// running to catch the error (scene loads, between steps); so does one whose install failed (#170 item 8),
+    /// unless it is VR-only and vr.06-features already reported it.</summary>
     void ReportDegraded()
     {
         if (degradedReported)
             return;
         degradedReported = true;
+        bool featuresStep = false;
+        foreach (var s in report.Steps)
+            featuresStep |= s.Id == "vr.06-features" && !s.Skipped;
         foreach (var f in FeatureManager.Features)
         {
-            if (f.State != FeatureState.Active || f.FailureReason == null)
+            string note;
+            if (f.State == FeatureState.Active && f.FailureReason != null)
+                note = f.FailureReason;
+            else if (f.State == FeatureState.Failed && !(f.VROnly && featuresStep))
+                note = "install failed: " + f.FailureReason;
+            else
                 continue;
             report.Begin("compat." + f.Id, Now);
-            report.End(false, Now, f.FailureReason);
+            report.End(false, Now, note);
         }
     }
 
@@ -1536,21 +1585,26 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     /// <summary>
     /// The scripted hands assume these defaults, which no step pins or skips on: a player's Toggle grip latches every
     /// scripted release, hand-relative walking steers by wherever a step left the hand, and the Panel binoculars have
-    /// no eyepiece lens for vr.250. Pinned for the run and put back at its end (run 10: ui.05 read a player's
-    /// StaminaView, #18).
+    /// no eyepiece lens for vr.250. Every other setting goes to its default too (<see cref="PinDefaults"/>, not in hold
+    /// mode, where a person uses the settings). All of it is put back at the run's end from one snapshot taken before
+    /// any pin (run 10: ui.05 read a player's StaminaView, #18).
     /// </summary>
     void PinScriptedInput()
     {
         // Steps change settings in memory only: a run that crashes or is killed never leaves them in the player's file.
         bool save = Plugin.Settings.SaveOnConfigSet;
         Plugin.Settings.SaveOnConfigSet = false;
-        runRestore += () => Plugin.Settings.SaveOnConfigSet = save;
+        var runSnapshot = TakeSnapshot();
+        // Registered before any pin, so a throw in one still puts saving and the earlier pins back.
+        runRestore += () => RestoreRun(runSnapshot, save);
         Pin("Interaction", "GripMode", GripMode.Hold);
         Pin("Locomotion", "MoveRelativeTo", "Head");
         Pin("Interaction.Binoculars", "Mode", "Lens");
+        if (!SelfTestFeature.Hold)
+            PinDefaults();
     }
 
-    void Pin<T>(string section, string key, T value)
+    static void Pin<T>(string section, string key, T value)
     {
         if (!Plugin.Settings.TryGetEntry<T>(section, key, out var entry))
             return;
@@ -1558,15 +1612,15 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (EqualityComparer<T>.Default.Equals(was, value))
             return;
         Plugin.Log.LogInfo($"[selftest] {section}.{key} {was} -> {value} for the run");
+        // The run snapshot puts it back (RestoreRun).
         entry.Value = value;
-        runRestore += () => entry.Value = was;
     }
 
     void RestoreScriptedInput()
     {
         var restore = runRestore;
         runRestore = null;
-        // Pins restore after the save switch was set (multicast order), so the put-back values are saved too.
+        // One action (RestoreRun): the snapshot goes back with saving off, then the save switch, then one save.
         restore?.Invoke();
     }
 
@@ -1577,6 +1631,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             return;
         finished = true;
         Interact.PulseTrace.On = false;
+        // Before the put-back, which would otherwise count as changes.
+        StopCoverage();
         RestoreScriptedInput();
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
@@ -1587,17 +1643,23 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
         ReportDegraded();
         DrainModLog();
-        int skipped = report.Steps.Count - report.Passed - report.Failed;
+        string totals = report.Totals();
         var sb = new StringBuilder(Header()).Append('\n');
         for (int i = 0; i < report.Steps.Count; i++)
             sb.Append(report.Line(i)).Append('\n');
         sb.Append(
-            $"summary: {report.Passed} pass, {report.Failed} fail, {skipped} skip, {(filter != null ? $"{filteredIds.Count} filtered, " : "")}{Now:0}s\n"
+            $"summary: {totals}, {(filter != null ? $"{filteredIds.Count} filtered, " : "")}{Now:0}s\n"
         );
         // Which stance keys still only record (StanceJudges.Asserting); the pre-push matrix wants "none".
         string notAsserting = StanceJudges.NotAssertingLine();
         sb.Append(notAsserting).Append('\n');
         sb.Append(FramesSummary()).Append('\n');
+        if (coverage != null)
+        {
+            string covered = coverage.Summary();
+            sb.Append(covered).Append('\n');
+            Plugin.Log.LogInfo("[selftest] " + covered);
+        }
         foreach (var f in FeatureManager.Features)
         {
             var reason = f.FailureReason == null ? "" : $" ({f.FailureReason})";
@@ -1612,9 +1674,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             Plugin.Log.LogError("[selftest] cannot write the log: " + e.Message);
         }
         Plugin.Log.LogInfo(notAsserting);
-        Plugin.Log.LogInfo(
-            $"[selftest] done: {report.Passed} pass, {report.Failed} fail, {skipped} skip; quitting"
-        );
+        Plugin.Log.LogInfo($"[selftest] done: {totals}; quitting");
         StartCoroutine(Guard(AfterLog(), Now + 30f, _ => HoldOrQuit()));
     }
 

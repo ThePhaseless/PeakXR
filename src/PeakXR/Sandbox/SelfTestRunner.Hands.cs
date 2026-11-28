@@ -55,6 +55,8 @@ internal sealed partial class SelfTestRunner
             60f + SweepPerItem * SandboxActions.Items.Count,
             HoldSweepStep()
         );
+        // Restoring: the step builds a test prop, which must go after it.
+        yield return Restoring("vr.509-free-item-prop", 30f, FreeItemPropStep());
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
         yield return HandStep("vr.286-quick-release", 25f, QuickReleaseStep());
@@ -73,6 +75,8 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.15-climb", 40f, ClimbStep());
         yield return HandStep("vr.442-empty-trigger-no-climb", 10f, EmptyTriggerNoClimbStep());
         yield return HandStep("vr.16-snap-turn", 15f, SnapTurnStep());
+        // Restoring: it switches Comfort.TurnMode and timeScale, which go back after it.
+        yield return Restoring("vr.16b-smooth-turn", 25f, SmoothTurnStep());
         yield return HandStep("vr.17-move", 15f, MoveStep());
         yield return HandStep("vr.18-emote-wheel", 20f, EmoteStep());
         yield return HandStep("vr.19-laser", Budget(10f), LaserStep());
@@ -81,9 +85,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.450-throw-over-slot", 20f, ThrowOverSlotStep());
         yield return HandStep("vr.29-ground-backpack", 25f, GroundBackpackStep());
         yield return HandStep("vr.32-shoulder-stash", 30f, ShoulderStashStep());
-        yield return HandStep("vr.283-feed-friend", 20f, FeedFriendStep());
         yield return HandStep("vr.284-ground-pack-stash", 30f, GroundPackStashStep());
-        yield return HandStep("vr.285-friend-pack-stash", 20f, FriendPackStashStep());
         yield return Restoring("vr.430-point-pack-open", 40f, PointPackOpenStep());
         yield return HandStep("vr.431-point-pack-cancel", 25f, PointPackCancelStep());
         yield return Restoring("vr.432-point-pack-refusals", 60f, PointPackRefusalsStep());
@@ -1115,7 +1117,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.442 (issue #78, decision #31): with empty hands the dominant trigger held 0.6 s never reaches the
-    /// game's head-aimed wall climb: <c>sincePressClimb</c> (Character.cs:1196) stays at or above 0.1 s and no climb
+    /// game's head-aimed wall climb: <c>sincePressClimb</c> (Character.cs:1241) stays at or above 0.1 s and no climb
     /// starts.</summary>
     IEnumerator EmptyTriggerNoClimbStep()
     {
@@ -1234,7 +1236,7 @@ internal sealed partial class SelfTestRunner
         if (!c.data.isClimbing)
         {
             // Names the stage that refused: the grip's decision, the hand against the wall, the camera the game's
-            // climb ray starts from (CharacterClimbing.cs:541) against the torso, and the view root.
+            // climb ray starts from (CharacterClimbing.cs:556) against the torso, and the view root.
             var handPos = rig.Hand(left).position;
             var cam =
                 MainCamera.instance != null
@@ -1407,7 +1409,7 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>vr.17: the move stick held forward for 1 s walks the character (<c>Character.Center</c>, Character.cs:272).</summary>
+    /// <summary>vr.17: the move stick held forward for 1 s walks the character (<c>Character.Center</c>, Character.cs:274).</summary>
     IEnumerator MoveStep()
     {
         var c = Character.localCharacter;
@@ -2742,14 +2744,15 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// A step could not build its own fixture (a spawn, a hand emptied, a pose its script sets up). Offline the
     /// sandbox controls all of that, so it is a harness or product failure and FAILs as <c>setup failed: ...</c>
-    /// rather than hiding as a SKIP; online, where the room and the other player decide, it SKIPs.
+    /// rather than hiding as a SKIP; online, where the room and the other player decide, it SKIPs as
+    /// <c>could not set up: ...</c> (<see cref="SetupSkip"/>).
     /// </summary>
     void SetupFailed(string what)
     {
         if (Photon.Pun.PhotonNetwork.OfflineMode)
             Fail("setup failed: " + what);
         else
-            stepSkip = what;
+            SetupSkip(what);
     }
 
     /// <summary>Least rise (m) of the body or its climb point for <see cref="PullDown"/>'s 0.4 m arm pull: about 60% of
@@ -2765,7 +2768,7 @@ internal sealed partial class SelfTestRunner
         var home = c.Center;
         // Offline the sandbox's test wall comes first: the daily map can put the nearest face on a slab (PEAK 3.0.1,
         // 63-65 deg from up), where vanilla drops a climb that moves on any face flatter than 50 deg
-        // (CharacterClimbing.cs:458-470) and the pull tops out and slides back.
+        // (CharacterClimbing.cs:473-485) and the pull tops out and slides back.
         if (PhotonNetwork.OfflineMode && SandboxActions.PlaceWall() != null)
         {
             WallsFrom(home, home, headroom, ref best, ref wall, ref stand);

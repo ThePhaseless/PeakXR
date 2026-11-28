@@ -78,7 +78,7 @@ internal sealed class RenderDriver : MonoBehaviour
     private float wantedSince = -1f;
 
     /// <summary>The blink this driver started to land a step; cleared once it lands.</summary>
-    private static readonly object BlinkOwner = new();
+    private static readonly object BlinkOwner = new FadeOwner("render blink");
     private bool blinking;
 
     /// <summary>Pacing seen in the last adaptive window; logged when it changes.</summary>

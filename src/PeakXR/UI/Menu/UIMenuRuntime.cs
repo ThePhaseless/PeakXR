@@ -19,8 +19,8 @@ internal sealed class UIMenuRuntime : MonoBehaviour
 {
     private const float FadeTimeout = 2f;
 
-    private readonly object loadOwner = new();
-    private readonly object cutOwner = new();
+    private readonly object loadOwner = new FadeOwner("ui.menu load");
+    private readonly object cutOwner = new FadeOwner("ui.menu scene cut");
     private TitleStage stage;
     private LoadingSpace space;
     private UIMenuSettings cfg;
@@ -269,7 +269,7 @@ internal sealed class UIMenuRuntime : MonoBehaviour
     }
 
     /// <summary>A kick, ban or disconnect destroys the loading screen mid-load (KickedState.DisplayModal,
-    /// A/KickedState.cs:13; NetworkConnector.cs:130,134). That kills its process coroutine, so the loading
+    /// A/KickedState.cs:13; NetworkConnector.cs:130,137). That kills its process coroutine, so the loading
     /// routine never ends and <see cref="OnLoadingDone"/> never fires: leave the loading space here.</summary>
     public void OnLoadingScreenKilled()
     {

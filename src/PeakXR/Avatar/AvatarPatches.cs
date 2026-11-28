@@ -167,7 +167,7 @@ internal static class AvatarPatches
             try
             {
                 var d = Driver(itemsCharacter(__instance));
-                return d == null || !d.AttachToHoldingHand(item);
+                return d == null || !d.AttachAtEquip(item);
             }
             catch (System.Exception e)
             {
@@ -231,6 +231,38 @@ internal static class AvatarPatches
             {
                 PatchGuard.Fail<AvatarFeature>(e);
                 return true;
+            }
+        }
+    }
+
+    /// <summary>Basketball.Update (Basketball.cs:36-46) sets the private <c>dribbling</c> (:26) while the holder walks;
+    /// its DribbleRoutine (:53-85) then drags the drawn ball to the floor (:78) and moves <c>defaultPos.y</c> (:79)
+    /// while the tracked hand stays at the controller (#210). The coroutine resumes after <c>Update</c>, so clearing the
+    /// flag here stops new dribble cycles. Edge: the routine reads the flag only between cycles (:57-83), so a cycle
+    /// already under way when the hand carry starts (or one started in a frame where the carry was briefly off)
+    /// finishes, up to about 1 s. Registered behind its own guard: a game rename of <c>Update</c> or <c>dribbling</c>
+    /// logs one warning and keeps the vanilla dribble. Peers on vanilla clients still run their own routine.</summary>
+    [HarmonyPatch]
+    internal static class BasketballDribble
+    {
+        private static MethodBase TargetMethod() => GameMember.Method(typeof(Basketball), "Update");
+
+        private static void Postfix(Basketball __instance, ref bool ___dribbling)
+        {
+            try
+            {
+                var item = __instance.item;
+                if (
+                    item != null
+                    && item.itemState == ItemState.Held
+                    && item.holderCharacter != null
+                    && HandCarried(item.holderCharacter.refs.items, out _)
+                )
+                    ___dribbling = false;
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
             }
         }
     }
@@ -420,8 +452,6 @@ internal static class AvatarPatches
     {
         private static BodyTurn Turn => Pivot.Turn;
         private static float steppedAt = float.NaN;
-        private static System.Numerics.Vector2 appliedBefore;
-        private static System.Numerics.Vector2 turnBefore;
         private static float headingChangedAt = float.NegativeInfinity;
 
         /// <summary>The local body's heading (degrees), NaN while it keeps to the look. A rig turn since the last physics
@@ -433,6 +463,15 @@ internal static class AvatarPatches
         /// pivot carries the turn since.</summary>
         internal static float CountedRigYaw => Turn.RigYaw;
 
+        /// <summary>The heading the last physics step stood the ragdoll on (NaN while the body keeps to the look):
+        /// <see cref="Heading"/> less a rig turn the next step has not counted, which the parts have not taken yet.</summary>
+        internal static float StepHeading => Turn.Heading;
+
+        /// <summary><c>Time.unscaledTime</c> of the last physics step that changed the heading without the rigid turn
+        /// writing the pose (a closed gate, vanilla motion, a turn the sweep refused): the game swings the parts to
+        /// <see cref="StepHeading"/> over the next steps, so until then they do not stand on it (I4's reading).</summary>
+        internal static float UnturnedAt { get; private set; } = float.NegativeInfinity;
+
         /// <summary>P queued, not yet applied (level world metres).</summary>
         internal static Vector3 Pending => Pivot.Level(Pivot.Queue.Pending);
 
@@ -440,13 +479,12 @@ internal static class AvatarPatches
         internal static Vector3 Applied => Pivot.Level(Pivot.Queue.Applied);
 
         /// <summary><see cref="Applied"/> plus the rigid turns' shift of the parts-only mass centre
-        /// (<see cref="Pivot.TurnShift"/>), less what this physics step applied, which lands only when the step
-        /// simulates: what <see cref="BodyHold.Shift"/> moves the hold's anchor by on the step after. A rigid turn
-        /// writes the pose directly, so on its step the turn and its piece count at once.</summary>
-        internal static System.Numerics.Vector2 Landed =>
-            steppedAt == Time.fixedTime
-                ? appliedBefore + turnBefore
-                : Pivot.Queue.Applied + Pivot.TurnShift;
+        /// (<see cref="Pivot.TurnShift"/>): what <see cref="BodyHold.Shift"/> moves the hold's anchor by. This step's
+        /// piece counts at once: the mass centre the hold sums later in the same <c>CharacterRagdoll.FixedUpdate</c>
+        /// already holds it, for a <c>MovePosition</c> piece as for a direct-written turn. Handed over a step late, the
+        /// hold read every piece as 0.05 m of offset, pushed back at its cap, and after a re-anchor on that speed took
+        /// the last piece twice: the body crept one last piece on (vr.300: 0.03 m after a 45 degree snap, #205).</summary>
+        internal static System.Numerics.Vector2 Landed => Pivot.Queue.Applied + Pivot.TurnShift;
 
         /// <summary><c>Time.time</c> of the last applied piece or rigid turn: the feet moved (the shove's and the
         /// vertical rate's "a piece within 0.1 s").</summary>
@@ -498,8 +536,6 @@ internal static class AvatarPatches
                     return;
                 }
                 steppedAt = now;
-                appliedBefore = Pivot.Queue.Applied;
-                turnBefore = Pivot.TurnShift;
                 float rigTurn = Turn.TurnRig(RigYaw());
                 var d = c.data;
                 var flat = d.lookDirection_Flat;
@@ -522,13 +558,14 @@ internal static class AvatarPatches
                 inputs.Outside = false;
                 inputs.Shove = false;
                 float before = Turn.Heading;
+                bool free = HoldGate.Free(inputs);
                 Turn.Update(
                     BodyTurn.LookAt(
                         Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
                         Look.LookPatches.LookRigYaw,
                         RigYaw()
                     ),
-                    HoldGate.Free(inputs),
+                    free,
                     Time.fixedDeltaTime,
                     rigTurn
                 );
@@ -538,6 +575,7 @@ internal static class AvatarPatches
                 )
                     headingChangedAt = Time.time;
                 GateOpen = Pivot.Gate(c) == null;
+                var pendingBefore = Pivot.Queue.Pending;
                 // A snap during a stance push queues its pivot; its settle lets the pieces land (vr.300: a queue held
                 // through the settle landed 0.35 m at 2.5 m/s).
                 Pivot.Queue.Step(
@@ -555,20 +593,27 @@ internal static class AvatarPatches
                         : 0f;
                 if (Mathf.Abs(degrees) < 0.01f)
                     degrees = 0f;
+                // The body's own free turn under a still rig, nothing queued before or after the step: the controllers
+                // stand still in the world. Free caps the turn at Rate (2.4 degrees a step); a catch-up under move
+                // input runs at CatchUpRate, where the shift nears MaxPiece and the queue flips step to step, so the
+                // path would alternate and jolt the item (#169).
+                bool handsStill =
+                    free
+                    && Mathf.Abs(rigTurn) < 0.01f
+                    && pendingBefore == System.Numerics.Vector2.Zero
+                    && Pivot.Queue.Pending == System.Numerics.Vector2.Zero;
                 bool turned = false;
                 if (
                     (piece != System.Numerics.Vector2.Zero || degrees != 0f)
-                    && Pivot.Apply(c, piece, now, degrees, out turned)
+                    && Pivot.Apply(c, piece, now, degrees, handsStill, out turned)
                 )
                     LastPieceAt = Time.time;
-                // A direct-written turn and its piece stand where they land at once, and HoldBody reads them later in
-                // this same CharacterRagdoll.FixedUpdate (ConfigureIK, CharacterRagdoll.cs:170). Left for the next
-                // step, they would hold the parts back by the piece.
-                if (turned)
-                {
-                    appliedBefore = Pivot.Queue.Applied;
-                    turnBefore = Pivot.TurnShift;
-                }
+                if (
+                    !turned
+                    && !float.IsNaN(before)
+                    && Mathf.Abs(Mathf.DeltaAngle(before, Turn.Heading)) > 0.01f
+                )
+                    UnturnedAt = Time.unscaledTime;
                 c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Heading, 0f);
             }
             catch (System.Exception e)
@@ -664,8 +709,16 @@ internal static class AvatarPatches
 
         /// <summary>The rigid turns' cumulative level shift of the parts-only mass centre, which
         /// <see cref="BodyHold"/> holds: the turn keeps the parts-plus-item centre, so the parts' own centre moves when
-        /// an item is welded.</summary>
+        /// an item is welded, and a turn under still hands adds its shortfall when <see cref="BodyPivot.StillMove"/>
+        /// clamps the moved parts' shift.</summary>
         internal static System.Numerics.Vector2 TurnShift { get; private set; }
+
+        /// <summary>Physics steps the rigid turn wrote the pose on, and of them those that left the hands and the held
+        /// item in place (<see cref="TurnUnderHands"/>): the self-test's turn counts, which <see cref="TurnShift"/>
+        /// cannot give, as it moves only with a welded item.</summary>
+        internal static int RigidTurns { get; private set; }
+
+        internal static int StillTurns { get; private set; }
 
         /// <summary>The cumulative chord the ledge guard and the sweep refused (world level x, z): the stance walk
         /// rests on it, as the body cannot stand where the turn would have put it.</summary>
@@ -695,6 +748,8 @@ internal static class AvatarPatches
         /// held for a stance push lands no piece, so it is left as it is. While <c>RigDriver.TraceEveryStepUntil</c> is
         /// live, each call logs a <c>pivot-ground</c> line with the game's normal, the guard's hits and the heights the
         /// piece and the turn give the feet.</summary>
+        /// <param name="handsStill">The body's own free turn under still controllers (<see cref="BodyFacing"/>): with
+        /// the item on its controller, the turn leaves the hands and the item in place (<see cref="TurnUnderHands"/>).</param>
         /// <param name="turned">The rigid turn wrote the pose on this step, the piece with it.</param>
         /// <returns>Whether anything moved: the piece landed or the body turned.</returns>
         internal static bool Apply(
@@ -702,6 +757,7 @@ internal static class AvatarPatches
             System.Numerics.Vector2 piece,
             float now,
             float degrees,
+            bool handsStill,
             out bool turned
         )
         {
@@ -754,9 +810,26 @@ internal static class AvatarPatches
             }
             bool sweepHit = false;
             var turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
+            bool still = handsStill && ItemOnController(c, item);
             turned =
                 degrees != 0f
-                && TurnRigid(c, item, move, degrees, game, grounded, out sweepHit, out turnCentre);
+                && TurnRigid(
+                    c,
+                    item,
+                    move,
+                    degrees,
+                    game,
+                    grounded,
+                    still,
+                    out sweepHit,
+                    out turnCentre
+                );
+            if (turned)
+            {
+                RigidTurns++;
+                if (still)
+                    StillTurns++;
+            }
             if (sweepHit && landed)
             {
                 var refused0 = Queue.Refused;
@@ -831,12 +904,23 @@ internal static class AvatarPatches
             float degrees,
             System.Numerics.Vector3 groundNormal,
             bool grounded,
+            bool handsStill,
             out bool sweepHit,
             out System.Numerics.Vector2 turnCentre
         )
         {
             sweepHit = false;
             turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
+            if (handsStill)
+                return TurnUnderHands(
+                    c,
+                    item,
+                    move,
+                    degrees,
+                    groundNormal,
+                    grounded,
+                    out turnCentre
+                );
             var parts = c.refs.ragdoll.partList;
             var own = Vector3.zero;
             var momentum = Vector3.zero;
@@ -918,6 +1002,85 @@ internal static class AvatarPatches
             }
             if (item != null)
                 TurnBody(item, centre, q, vc, move, degrees, groundNormal, grounded);
+            return true;
+        }
+
+        /// <summary>The held item's frame comes from the tracked hands (<see cref="AvatarPoseDriver.ItemFrameOverridden"/>,
+        /// a one- or two-hand VR hold), so it and the hands belong to still controllers while the body alone turns. The
+        /// flag is the last tick's (<c>OnSaveAdditional</c> runs after <c>RotateCharacter</c>,
+        /// CharacterRagdoll.cs:165-176): a drop reads no item at once, and a swap or a ragdolled arm keeps the path for
+        /// one step at most, a free turn's <c>BodyTurn.Rate</c> x dt (2.4 degrees) that the next step's follow takes up.</summary>
+        private static bool ItemOnController(Character c, Rigidbody item) =>
+            item != null && Driver(c) is { ItemFrameOverridden: true };
+
+        /// <summary>The body's own turn under still controllers with an item in hand: the hands and the item keep
+        /// their place and the rest turns about its own mass centre, shifted by <see cref="BodyPivot.StillMove"/> so
+        /// the whole centre (with a welded item, <c>RigDriver.ViewRoot</c>) still travels the piece, up to
+        /// <see cref="BodyPivot.MaxPiece"/>. Turned with the
+        /// body, the item rode 0.08 m off its controller through a 90 degree turn at 120 deg/s and the arm pulled it
+        /// back after (vr.311, #169). <see cref="Pivot.TurnShift"/> takes the parts-only centre's extra travel, for
+        /// <see cref="BodyHold"/>. No sweep: nothing a controller holds moves.</summary>
+        private static bool TurnUnderHands(
+            Character c,
+            Rigidbody item,
+            Vector3 move,
+            float degrees,
+            System.Numerics.Vector3 groundNormal,
+            bool grounded,
+            out System.Numerics.Vector2 turnCentre
+        )
+        {
+            turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
+            var parts = c.refs.ragdoll.partList;
+            var ragdoll = c.refs.ragdoll.partDict;
+            var handL = PartBody(ragdoll, BodypartType.Hand_L);
+            var handR = PartBody(ragdoll, BodypartType.Hand_R);
+            var sum = Vector3.zero;
+            var momentum = Vector3.zero;
+            float movedMass = 0f;
+            float allMass = 0f;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var body = parts[i] != null ? parts[i].Rig : null;
+                if (body == null)
+                    continue;
+                allMass += body.mass;
+                if (body == handL || body == handR)
+                    continue;
+                sum += body.worldCenterOfMass * body.mass;
+                momentum += body.linearVelocity * body.mass;
+                movedMass += body.mass;
+            }
+            if (movedMass <= 0f)
+                return false;
+            float partsMass = allMass;
+            var welded = Rig.RigDriver.WeldedItem(c);
+            if (welded != null)
+                allMass += welded.mass;
+            var at = sum / movedMass;
+            var vc = momentum / movedMass;
+            var centre = new System.Numerics.Vector2(at.x, at.z);
+            turnCentre = centre;
+            var share = BodyPivot.StillMove(
+                new System.Numerics.Vector2(move.x, move.z),
+                allMass,
+                movedMass,
+                partsMass,
+                out var shift
+            );
+            TurnShift += shift;
+            var moved = new Vector3(
+                share.X,
+                grounded ? BodyPivot.SlopeY(share, groundNormal) : 0f,
+                share.Y
+            );
+            var q = Quaternion.Euler(0f, degrees, 0f);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var body = parts[i] != null ? parts[i].Rig : null;
+                if (body != null && body != handL && body != handR && body != item)
+                    TurnBody(body, centre, q, vc, moved, degrees, groundNormal, grounded);
+            }
             return true;
         }
 

@@ -2,75 +2,18 @@ using System.Collections;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Inventory;
-using PeakXR.Social;
 using PeakXR.VR;
 using UnityEngine;
 
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// Issue #14 steps: feeding another player by holding food at their mouth (vr.283), and letting a held item go into
-/// a backpack on the ground (vr.284) or on another player's back (vr.285). An offline run has no second player: the
-/// game feeds no bot (CharacterInteractible.cs:128) and bots wear no pack, so vr.283 and vr.285 skip there and the
-/// two-client test covers them.
+/// Issue #14 steps: letting a held item go into a backpack on the ground (vr.284). vr.283 (feed a friend) and vr.285
+/// (stash into a friend's pack) are retired: the single-player script runs offline only and has no second player;
+/// the two-client checkpoints <c>feed</c> and <c>vr.330-pack-stash</c> cover them.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Another player's character (no bot, alive, in the scene), or null offline.</summary>
-    static Character OtherPlayer(bool withPack)
-    {
-        var self = Character.localCharacter;
-        foreach (var ch in Character.AllCharacters)
-        {
-            if (
-                ch != null
-                && ch != self
-                && !ch.isBot
-                && !ch.data.dead
-                && ch.gameObject.activeInHierarchy
-                && (!withPack || SocialHands.WearsPack(ch))
-            )
-                return ch;
-        }
-        return null;
-    }
-
-    const string NoSecondPlayer =
-        "offline there is no second player: the game feeds no bot (CharacterInteractible.cs:128) and bots wear no "
-        + "pack; the two-client test covers it";
-
-    /// <summary>
-    /// vr.283: an Apple held at another player's mouth, trigger up, starts the game's use-on-friend
-    /// (Item.isUsingSecondary, Item.cs:977) within the mouth dwell plus 1 s, with that player as the feed target.
-    /// </summary>
-    IEnumerator FeedFriendStep()
-    {
-        var friend = OtherPlayer(false);
-        if (friend == null || friend.refs.ragdoll == null)
-        {
-            stepSkip = NoSecondPlayer;
-            yield break;
-        }
-        yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
-        if (!stepOk)
-            yield break;
-        bool left = LocalHold.ItemInLeftHand;
-        var head = friend.refs.ragdoll.partDict[BodypartType.Head].transform;
-        yield return MoveTo(left, () => head.position, 0.6f);
-        yield return Until(
-            () => HeldItem() == null || HeldItem().isUsingSecondary,
-            HandOver.MouthDwell + 1f,
-            "the feed did not start with the food held at their mouth"
-        );
-        if (!stepOk)
-            yield break;
-        stepNote =
-            SocialHands.Instance.FeedTarget != null
-            && SocialHands.Instance.FeedTarget.character == friend
-                ? "feeding started with the trigger up"
-                : "feeding started, feed target not that player";
-    }
-
     /// <summary>
     /// vr.284: an Apple in hand, the hand brought into a backpack lying ahead, shows the would-go-in pin
     /// (<see cref="PackStash.Over"/>, verdict None); opening the grip there stashes it (Backpack.Stash, Backpack.cs:119)
@@ -158,46 +101,5 @@ internal sealed partial class SelfTestRunner
             Fail($"the pin showed pocket {shown} and the Apple went into pocket {at}");
         else
             stepNote = $"stashed into pocket {at} of the ground pack, the one the pin showed";
-    }
-
-    /// <summary>
-    /// vr.285: an Apple let go at another player's worn pack goes into it (CharacterBackpackHandler.StashInBackpack,
-    /// CharacterBackpackHandler.cs:127).
-    /// </summary>
-    IEnumerator FriendPackStashStep()
-    {
-        var friend = OtherPlayer(true);
-        if (friend == null)
-        {
-            stepSkip = NoSecondPlayer;
-            yield break;
-        }
-        var apple = FindItem(SandboxActions.Items, AppleFragment);
-        yield return GiveAndHold(apple);
-        if (!stepOk)
-            yield break;
-        bool left = LocalHold.ItemInLeftHand;
-        var visuals = friend.refs.backpackHandler.activeBackpackVisuals.transform;
-        yield return GripTo(left, 1f, 0.1f);
-        yield return MoveTo(left, () => visuals.position, 0.6f);
-        yield return Until(
-            () => PackStash.Instance.Over && PackStash.Instance.Verdict == DenyReason.None,
-            1f,
-            $"no would-go-in cue at the pack (verdict {PackStash.Instance.Verdict})"
-        );
-        if (!stepOk)
-            yield break;
-        yield return GripTo(left, 0f, 0.3f);
-        yield return Until(() => HeldItem() == null, 2f, "the Apple stayed in hand on release");
-        if (!stepOk)
-            yield break;
-        yield return Wait(0.5f);
-        bool inPack = false;
-        foreach (var s in BackpackReference.GetFromEquippedBackpack(friend).GetData().itemSlots)
-            inPack |= s != null && !s.IsEmpty() && s.prefab.itemID == apple.itemID;
-        if (!inPack)
-            Fail("the Apple is not in their pack");
-        else
-            stepNote = "stashed into their worn pack";
     }
 }

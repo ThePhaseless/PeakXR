@@ -167,7 +167,7 @@ public sealed class BodyHold
         _lastIntegralPush = Vector2.Zero;
     }
 
-    /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on the last step: the anchor moves
+    /// <summary>A pivot piece moved the body by <paramref name="piece"/> (level, m) on this step, before the centre the next <see cref="Update"/> reads: the anchor moves
     /// with it, so the hold pulls none of it back. A nonzero shift (a landed piece, or a rigid turn with
     /// a welded item) also restarts the <see cref="BendSettleSeconds"/> window, holding or not: the step's own jolt is
     /// no outside kick, which would start the <see cref="Cooldown"/> and keep the hold from arming.</summary>
@@ -355,7 +355,7 @@ public struct HoldInputs
     public float WaterBlend;
     public bool Warping;
 
-    /// <summary>Seconds since the game's fall-slide (CharacterMovement.cs:915-919).</summary>
+    /// <summary>Seconds since the game's fall-slide (CharacterMovement.cs:914-917).</summary>
     public float SinceFallSlide;
 
     /// <summary>Seconds since a bounce surface launched the body (CollisionModifier.cs:108).</summary>
@@ -363,7 +363,7 @@ public struct HoldInputs
 
     public float SlopeDeg;
 
-    /// <summary>The game's walkable limit (<c>CharacterMovement.maxAngle</c>, CharacterMovement.cs:130).</summary>
+    /// <summary>The game's walkable limit (<c>CharacterMovement.maxAngle</c>, CharacterMovement.cs:132).</summary>
     public float MaxSlopeDeg;
 
     /// <summary>The game is moving the body from outside (<c>LocomotionInput.OutsideNow</c>): wind, a push or knockback, a

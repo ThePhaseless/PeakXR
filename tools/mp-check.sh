@@ -4,8 +4,8 @@
 #   tools/mp-check.sh [--modded-b] [mp-dir]   (default: $HOME/.var/app/com.valvesoftware.Steam/peakxr-mp)
 # Exit status: 0 when everything passed, 1 on any FAIL, 2 with no FAIL but a SKIP or UNTESTED (the run did not test
 # everything). N/A lines (a game-data absence) and INFO lines do not count.
-# UNTESTED: the step ran and passed, but this run never reached what the check is about (A boarded by shortcut, no
-# case opened, B's body never kept the food, A's arms off the tracked pose, A not hungry before eating).
+# UNTESTED: the step ran and passed, but this run never reached what the check is about (a flat A boarded by shortcut,
+# no case opened, B's body never kept the food, A's arms off the tracked pose, A not hungry before eating).
 # EXPECTED (space-separated checkpoint names) replaces the list of checkpoints A must write, for a fixture or a partial
 # run; unset or empty, every checkpoint MpScript writes is expected.
 # NA_OK (space-separated, default "scene-button kick-mode") names checkpoints whose SKIP is a game-data absence and
@@ -155,7 +155,7 @@ def moddedb:
 # Every checkpoint MpScript writes (SelfTestRunner.MpTest.cs); one A never wrote means its script stopped early.
 # EXPECTED replaces the list (a fixture, a partial run).
 def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "walk-to-host", "emote", "scene-button", "board", "regroup", "ping", "ping-seen", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "luggage", "grab",
-  "drop", "pickup", "throw", "eat", "holster", "climb", "two-hand", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach",
+  "drop", "pickup", "throw", "eat", "holster", "climb", "two-hand", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.424-reach-out-far",
   "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
@@ -174,6 +174,23 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
   def after($y): prevT($y) as $p | nextT($y) as $n | [$rpcs[] | select(.t > $p and .t < $n)];
   def from_a: select(.local | not);
   def prevcp($y): [$bcps[] | select(.t < $y.t)] | last;
+  # Where B sees A and what A holds, at a checkpoint B answered.
+  def placed($x; $y):
+    (if $x.pos == null or $y.pos == null then "FAIL \($x.name) position: missing"
+     else dist($x.pos; $y.pos) as $d
+       | "\(if $d <= $pos then "PASS" else "FAIL" end) \($x.name) position: \($d | r2) m apart" end),
+    (if $x.heldId == $y.itemId then "PASS \($x.name) held item: \($y.item // "none")"
+     else
+       # B can write its checkpoint before the equip RPC from A arrives: accept the first matching B sample within LAG_TOL.
+       ([$samples[] | select(.t >= $y.t and .t <= $y.t + $lag and .itemId == $x.heldId)] | first) as $late
+       | if $late != null then
+           "PASS \($x.name) held item: \($late.item // "none") after \(($late.t - $y.t) | r2) s (network lag)"
+         else "FAIL \($x.name) held item: A \($x.item // "none") (\($x.heldId)), B sees \($y.item // "none") (\($y.itemId)) for \($lag) s" end
+     end);
+  # B on the level of A: checked for a board A passed and for one it skipped (a VR A boarded by shortcut, #96).
+  def boardScene($x; $y):
+    if $y.scene != null and $y.scene != "Airport" and $y.scene == $x.scene then "PASS board: B is on \($y.scene) too"
+    else "FAIL board: A on \($x.scene), B on \($y.scene)" end;
   # One line per step-specific check, for a checkpoint A passed and B answered.
   def step($x; $y):
     if $x.name == "walk-to-host" or $x.name == "regroup" then
@@ -219,8 +236,7 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
           else "FAIL vr.306-glance-peer: A on B bent \($deg | max | r2) deg while A glanced, want \($glanceLean): the head is read off the look" end
       end
     elif $x.name == "board" then
-      (if $y.scene != null and $y.scene != "Airport" and $y.scene == $x.scene then "PASS board: B is on \($y.scene) too"
-       else "FAIL board: A on \($x.scene), B on \($y.scene)" end),
+      boardScene($x; $y),
       (if ($x.note // "") | test("shortcut") then "UNTESTED board: A did not board by hand: \($x.note)" else empty end)
     elif $x.name == "luggage" then
       ((($x.note // "") | capture("opened (?<n>[0-9]+)") | .n | tonumber) // 0) as $n
@@ -308,6 +324,11 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
        # CharacterGrabbing.Reach sets the helped client own sinceGrabFriend to 0 (:275); Web alone could be 0 untouched.
        elif $y.localSinceGrab > 5 then "FAIL reach: B was last grabbed \($y.localSinceGrab | r2) s before the checkpoint"
        else "PASS reach: the reach from A caught B \($y.localSinceGrab | r2) s before and freed it (Web \($y.localWeb | r2))" end)
+    # A passed only after its safety ended the hold; B itself says whether it died (Observer.cs localDead).
+    elif $x.name == "vr.586-cannibal-hold" then
+      (if $y.localDead == null then "FAIL vr.586-cannibal-hold: B wrote no localDead (old observer? mise run build-observer)"
+       elif $y.localDead then "FAIL vr.586-cannibal-hold: B is dead after the cannibal hold from A"
+       else "PASS vr.586-cannibal-hold: B was not eaten" end)
     # The no-catch reach-out steps: B stays webbed. Never an absolute localSinceGrab, which reads the earlier reach.
     elif $x.name == "vr.421-reach-out-cone" or $x.name == "vr.422-reach-out-idle" or $x.name == "vr.423-reach-out-hands-full" then
       (if $y.localWeb == null then "FAIL \($x.name): B logged no Web state (old observer?)"
@@ -503,40 +524,30 @@ def peers:
        else "FAIL A wrote no checkpoint for: \($missing | join(", "))" end),
     ($a[] | . as $x | $bcp[$x.name] as $y |
       if $x.status == "skip" and (naok | index($x.name)) then "N/A \($x.name): \($x.note)"
+      elif $x.status == "skip" and $x.name == "board" then
+        "SKIP board: \($x.note)", boardScene($x; $y), (if $y == null or ($y.remotePresent | not) or $y.t - $x.t > $hold then empty else placed($x; $y) end)
       elif $x.status == "skip" then "SKIP \($x.name): \($x.note)"
       elif $x.status != "pass" then "FAIL \($x.name): A step failed: \($x.note)"
       elif $y == null then "FAIL \($x.name): B logged no checkpoint"
       elif ($y.remotePresent | not) then "FAIL \($x.name): B saw no remote player"
       elif $y.t - $x.t > $hold then "FAIL \($x.name): B answered \(($y.t - $x.t) | r2) s late, after A moved on"
       else
-        (if $x.pos == null or $y.pos == null then "FAIL \($x.name) position: missing"
-         else dist($x.pos; $y.pos) as $d
-           | "\(if $d <= $pos then "PASS" else "FAIL" end) \($x.name) position: \($d | r2) m apart" end),
-        (if $x.heldId == $y.itemId then "PASS \($x.name) held item: \($y.item // "none")"
-         else
-           # B can write its checkpoint before the equip RPC from A arrives: accept the first matching B sample within LAG_TOL.
-           ([$samples[] | select(.t >= $y.t and .t <= $y.t + $lag and .itemId == $x.heldId)] | first) as $late
-           | if $late != null then
-               "PASS \($x.name) held item: \($late.item // "none") after \(($late.t - $y.t) | r2) s (network lag)"
-             else "FAIL \($x.name) held item: A \($x.item // "none") (\($x.heldId)), B sees \($y.item // "none") (\($y.itemId)) for \($lag) s" end
-         end),
+        placed($x; $y),
         (if $x.landing == null then empty
          elif ($y.groundItems // []) == [] then "FAIL \($x.name) landing: B sees no item \($x.itemId) on the ground"
          else ([$y.groundItems[] | dist(.; $x.landing)] | min) as $d
            | "\(if $d <= $land then "PASS" else "FAIL" end) \($x.name) landing: nearest item \($d | r2) m from where A saw it" end),
         step($x; $y)
       end),
-    # Emotes A played outside its emote step (a hand pose read as a gesture): a player would see them, so list them.
+    # Emotes A played outside its emote step (a hand pose read as a gesture, #146): no other step plays one on purpose,
+    # and every peer sees it, so each step with one FAILs, in run order.
     ($bcp["emote"] as $e
      | (if $e == null then [] else [seen($e)[] | .t] end) as $mine
      | [$rpcs[] | select((.local | not) and .name == "RPCA_PlayRemove" and (.t as $t | $mine | index($t) | not))
-        | .t as $t | {emote: (.args[0].s // "?"), step: ([$bcps[] | select(.t >= $t) | .name] | first // "the end")}] as $stray
-     | if $stray == [] then empty else
-         "INFO B saw \($stray | length) emote(s) from A outside the emote step: \($stray | map("\(.emote) in \(.step)") | join(", "))",
-         # Its fist is a reach past the thumbs-up limit (#146): no emote here is ever meant.
-         ($stray | map(select(.step == "vr.422-reach-out-idle") | .emote) as $reach
-          | if $reach == [] then empty else "FAIL vr.422-reach-out-idle: the reach played \($reach | join(", ")) for every peer" end)
-       end),
+        | .t as $t
+        | {emote: (.args[0].s // "?"), step: ([$bcps[] | select(.t >= $t) | .name] | first // "after the last checkpoint"), t: $t}]
+     | group_by(.step) | sort_by(map(.t) | min)[]
+     | "FAIL \(.[0].step): B saw A play \(map(.emote) | join(", ")) outside the emote step, and every peer sees it"),
     # The pictures B took: one of every checkpoint it answered, one for every shot request A wrote in this run.
     (if ($haveBShots | not) then "FAIL no b-shots.jsonl (old observer?)"
      else

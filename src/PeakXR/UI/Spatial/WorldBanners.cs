@@ -8,8 +8,8 @@ namespace PeakXR.UI.Spatial;
 
 /// <summary>
 /// U3: big announcements as a card in front of the head, like a menu's, drawn over everything. <c>SetHeroTitle</c>
-/// (A/GUIManager.cs:484) shows <c>heroObject</c> (:144) with the title render texture in <c>heroImage</c> (:152);
-/// <c>TheFogRises/TheLavaRises/TheGloomRises/TheGhostsRise</c> (:1195-1232) show <c>fogRises</c>... (:58-64) for 4 s;
+/// (A/GUIManager.cs:510) shows <c>heroObject</c> (:144) with the title render texture in <c>heroImage</c> (:152);
+/// <c>TheFogRises/TheLavaRises/TheGloomRises/TheGhostsRise</c> (:1221-1258) show <c>fogRises</c>... (:58-64) for 4 s;
 /// the ascent title (<c>AscentUI</c>, A/AscentUI.cs:5) and the endgame countdown, win and lose cards
 /// (<c>GUIManager.endgame</c>, :69; <c>EndgameCounter</c>, A/EndgameCounter.cs:7-11) get cards too. Each card is
 /// head-locked a few degrees above the gaze along the head's own up and faces the eye

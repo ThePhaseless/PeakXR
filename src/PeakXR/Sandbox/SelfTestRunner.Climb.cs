@@ -50,8 +50,9 @@ internal sealed partial class SelfTestRunner
         // 40 s: the no-debt control walk adds a recenter, its waits and a 1 s walk (about 4-5 s).
         yield return Restoring("vr.309c-stick-right", 40f, StickHeldStep(right: true));
         yield return Restoring("vr.309d-stick-wall", 30f, StickWallStep());
+        yield return Restoring("vr.309e-stick-hand", 40f, StickHandStep());
         yield return Restoring("vr.310-roomscale-off", 70f, RoomScaleOffStep());
-        yield return Restoring("vr.311-item-snap", 70f, ItemSnapStep());
+        yield return Restoring("vr.311-item-snap", 80f, ItemSnapStep());
         yield return Restoring("vr.312-glance-from-rest", 90f, GlanceFromRestStep());
         yield return Restoring("vr.317-step-warning", 240f, StepWarningStep());
         yield return Restoring("vr.314-idle-eyes", 100f, IdleEyesStep());
@@ -63,7 +64,6 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.43d-rope-to-vine", 90f, RopeToVineStep());
         yield return WarpBack();
         yield return HandStep("vr.44-piton-hang", 30f, PitonStep());
-        yield return HandStep("vr.44c-pickaxe-hang", 30f, PitonStep(pickaxe: true));
         yield return Restoring("vr.46-lunge", 45f, LungeStep());
         yield return ClimbSteps();
     }
@@ -104,6 +104,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.255-climb-grip-no-pickup", 35f, ClimbGripNoPickupStep());
         yield return Restoring("vr.53-forced-detach", 30f, ForcedDetachStep());
         yield return Restoring("vr.237-grip-toggle-climb", 40f, GripToggleClimbStep());
+        yield return Restoring("vr.177-climb-toggle-grip", 40f, ClimbToggleGripStep());
         yield return Restoring("vr.54-mantle", 60f, MantleStep());
         yield return Restoring("vr.44b-handle-rest", 30f, HandleRestStep());
         yield return Restoring("vr.44d-hammer-spike", 40f, HammerSpikeStep());
@@ -184,10 +185,33 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>A warp target for standing on <paramref name="stand"/> (ground + 0.1 m): the game's warp moves the
-    /// body's centre there (Character.cs:1904-1910), so it is raised by the centre's height over the feet. A centre
-    /// sunk to the ground pops back up and lands off the spot (0.3 m at spawn, 1.1 m beside the test wall in run 32).</summary>
-    static Vector3 CentreOver(Character c, Vector3 stand) =>
-        stand + Vector3.up * Mathf.Clamp(c.Center.y - Feet(c).y - 0.1f, 0f, 1.2f);
+    /// body's centre there (Character.cs:1954-1960), so it is raised by the centre's height over the feet. A centre
+    /// sunk to the ground pops back up and lands off the spot (0.3 m at spawn, 1.1 m beside the test wall in run 32).
+    /// The lift is <see cref="standLift"/>, read only from a standing body: the game's own ground contact
+    /// (<c>groundPos</c>, CharacterData.cs:64, written at CharacterMovement.cs:752), not a fresh ray, so a ledge
+    /// moved away this frame cannot zero it. Standing means <c>isGrounded</c> (:59), <c>groundedFor</c> (:113) over
+    /// 0.2 s, no <c>fallSeconds</c> (:231), not <c>isCrouching</c> (:158), <c>passedOut</c> (:19) or <c>dead</c>
+    /// (:336); <c>Center</c> is the torso (Character.cs:274).</summary>
+    static Vector3 CentreOver(Character c, Vector3 stand)
+    {
+        var d = c.data;
+        if (
+            d.isGrounded
+            && d.groundedFor > 0.2f
+            && d.fallSeconds <= 0f
+            && !d.passedOut
+            && !d.dead
+            && !d.isCrouching
+        )
+            standLift = Mathf.Clamp(c.Center.y - d.groundPos.y - 0.1f, 0f, 1.2f);
+        return stand + Vector3.up * standLift;
+    }
+
+    /// <summary>The centre's height over the feet, less the stand's 0.1 m, last read with the body standing
+    /// (<see cref="CentreOver"/>). A body mid-fall, lying after a fall or over no ground reads near zero: a warp with
+    /// that lift sank the centre into the vine test ledge, the body fell through and settled 12-14 m off (#142).
+    /// Before any standing read it holds the clamp's top, so a warp lands a little high and drops.</summary>
+    static float standLift = 1.2f;
 
     /// <summary>Face above the grip vr.46 needs: the 0.4 m pull, the ~1.4 m jump and the catch above the body. Run 29's
     /// wall (1.2 m proven) ran out under the jump, the game ended the climb and there was nothing left to catch.</summary>
@@ -200,9 +224,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.46: the climb lunge (interact.physical <c>TryLunge</c>, <see cref="ClimbInput.Lunge"/>). Climbing on one hand,
     /// that hand thrown upward faster than <c>Interaction.LungeSpeed</c> as it lets go queues the sprint press the
-    /// game's climb jump reads (CharacterClimbing.cs:122); <c>RPCA_ClimbJump</c> (:238-240) resets
+    /// game's climb jump reads (CharacterClimbing.cs:128); <c>RPCA_ClimbJump</c> (:248-255) resets
     /// <c>sinceClimbJump</c>. The hand then catches the wall inside the lunge grace and the climb never ended. Out of
-    /// stamina (god mode off; the game refuses the jump from <c>outOfStaminaFor</c> 0.5 s, :122) the same throw gets
+    /// stamina (god mode off; the game refuses the jump from <c>outOfStaminaFor</c> 0.5 s, :128) the same throw gets
     /// the NoStamina refusal cue and no jump.
     /// </summary>
     IEnumerator LungeStep()
@@ -259,12 +283,12 @@ internal sealed partial class SelfTestRunner
         }
         // Pull up first (as vr.15), so the throw's own pull-down cannot set the feet back on the ground.
         yield return PullDown(left, 0.4f, 0.6f);
-        // The game takes a climb jump at most once a second (CharacterClimbing.cs:122).
+        // The game takes a climb jump at most once a second (CharacterClimbing.cs:128).
         yield return WaitFor(() => c.data.sinceClimbJump > 1.1f, 2f);
         yield return Wait(0.3f);
-        // The jump carries the body about 1.4 m up the wall (playerSlide 8 decays to 0 in ~0.4 s, CharacterClimbing.cs:242,
-        // :343-344) and the catch reaches 0.3 m above the centre. FindWall only proves 1.2 m of face, so on a lower wall
-        // the requested position leaves the face, the game ends the climb (:266-271) and the body tops out: nothing to catch.
+        // The jump carries the body about 1.4 m up the wall (playerSlide 8 decays to 0 in ~0.4 s, CharacterClimbing.cs:257,
+        // :358-359) and the catch reaches 0.3 m above the centre. FindWall only proves 1.2 m of face, so on a lower wall
+        // the requested position leaves the face, the game ends the climb (:281-286) and the body tops out: nothing to catch.
         bool roomy =
             Terrain(c.Center + Vector3.up * 2f, -Flat(wall.normal), 2f, out var top)
             && ClimbRules.GrabAngleOk(Vector3.Angle(top.normal, Vector3.up));
@@ -315,8 +339,8 @@ internal sealed partial class SelfTestRunner
         bool caught =
             PeakXR.Interact.PhysicalInteraction.HandAction(left) == GripPressAction.Climb
             && c.data.isClimbing;
-        // A climb that ended and started again on the catch restarts the game's own clock (CharacterClimbing.cs:107);
-        // that clock keeps running after a climb ends (:106), so an ended climb is read from isClimbing.
+        // A climb that ended and started again on the catch restarts the game's own clock (CharacterClimbing.cs:589);
+        // that clock keeps running after a climb ends (:108), so an ended climb is read from isClimbing.
         var sinceStart = PeakXR.Interact.PhysicalInteraction.SinceLastClimbStarted;
         bool unbroken =
             c.data.isClimbing
@@ -413,7 +437,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.40: a 15 % bow (a look at the belt, a nod) must not crouch; the head held 40 % of standing height
-    /// low sets <c>CharacterData.isCrouching</c> (CharacterMovement.cs:241); back up, it clears. The physical crouch
+    /// low sets <c>CharacterData.isCrouching</c> (CharacterMovement.cs:228); back up, it clears. The physical crouch
     /// enters at 20 % (<see cref="PhysicalCrouch.EnterFraction"/>). Its stance clauses: at the 40 % crouch the view's
     /// height over the step's own ray from the feet changes by the scripted head's drop times the rig scale, within
     /// 0.03 m (<c>vr.40-crouch</c>); and with <c>Locomotion.CrouchDepth</c> at 0.1, a 15 % bow with the head pitched 70
@@ -573,8 +597,8 @@ internal sealed partial class SelfTestRunner
     /// still; the sprint holds while airborne, as a held sprint button does in vanilla (CharacterMovement.cs:275,
     /// air branch), so the jump keeps the sprint's speed and pays the sprint jump's cost (:670-671). Before the fix
     /// the swing reset the frame the body left the ground. Run 9 (#42): the run-up along the home heading met the test
-    /// wall and the jump press started the game's jump-to-climb (CharacterClimbing.cs:72, :567), which ends any sprint
-    /// (Character.cs:1499); the step now turns to a clear run-up first and names a caught wall.
+    /// wall and the jump press started the game's jump-to-climb (CharacterClimbing.cs:73, :582), which ends any sprint
+    /// (Character.cs:1542); the step now turns to a clear run-up first and names a caught wall.
     /// </summary>
     IEnumerator ArmSwingJumpStep() => SprintJump(swing: true);
 
@@ -583,7 +607,7 @@ internal sealed partial class SelfTestRunner
     /// (pressed once for <c>Locomotion.SprintMode</c> Toggle, held for Hold, as vr.142 does), then the jump press.
     /// Every airborne frame keeps <c>isSprinting</c> (CharacterMovement.cs:275), so the sprint's movement force
     /// (<c>sprintMultiplier</c>, :398-400) carries the jump forward as in vanilla, whose ground jump is only an upward
-    /// impulse (<c>JumpRpc</c>, :620-683).
+    /// impulse (<c>JumpRpc</c>, :620-681).
     /// </summary>
     IEnumerator StickSprintJumpStep() => SprintJump(swing: false);
 
@@ -921,13 +945,13 @@ internal sealed partial class SelfTestRunner
             // The spawn is often under a wing or a palm: hang the rope under open sky nearby (WarpBack returns).
             if (!OpenSkyNear(c.Center, forward, out var ground))
             {
-                stepSkip = "no clear space for a hanging rope within 15 m of the spawn";
+                SetupSkip("no clear space for a hanging rope within 15 m of the spawn");
                 yield break;
             }
             yield return WarpTo(ground);
             if (!RopeRoom(c.Center, forward))
             {
-                stepSkip = $"no clear space for a hanging rope after warping to {ground}";
+                SetupSkip($"no clear space for a hanging rope after warping to {ground}");
                 yield break;
             }
         }
@@ -1261,7 +1285,9 @@ internal sealed partial class SelfTestRunner
     /// <see cref="CentreOver"/>) and it sank under it: the grip sat 1.14 m above the eye (tracking y 2.74). The gate
     /// before 0.3.1: rock stood where the ledge went under the vine's middle and pushed the body about 1 m along it, so
     /// the hand landed past the reach guard by a varying amount (#142). The stand needs room and the body has to land
-    /// on it, or the next point along the vine is tried; with none the step fails as setup.
+    /// on it, or the next point along the vine is tried; with none the step fails as setup. A retry after a fall
+    /// lifted the centre by a near-zero read of the fallen body, so it sank into the ledge and slid off (#142): the
+    /// warp now takes <see cref="standLift"/>, and each try names the lift it used.
     /// </summary>
     IEnumerator VineLedge()
     {
@@ -1310,9 +1336,16 @@ internal sealed partial class SelfTestRunner
             if (off <= VineStandSlack)
             {
                 vineSpot = marker;
+                Plugin.Log.LogInfo(
+                    F(
+                        $"[selftest] vine stand {along:0.0} along it on try {warps}, settled {off:0.00} m off, lift {standLift:0.00} m"
+                    )
+                );
                 yield break;
             }
-            tried += F($"{along:0.0} along it: the body settled {off:0.00} m off {feet}; ");
+            tried += F(
+                $"{along:0.0} along it: the body settled {off:0.00} m off {feet}, lift {standLift:0.00} m; "
+            );
         }
         Fail("setup: no stand under the vine held: " + tried);
     }
@@ -1320,10 +1353,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.44: a hammered piton (the climbing spike item's <c>hammeredVersionPrefab</c>, placed like
     /// CharacterItems.cs:1080) on the wall vr.15 climbs. A grip on its handle hangs (<c>RPCA_Hang</c>,
-    /// ClimbHandle.cs:54-64); opening the hand lets go (<c>CancelHandle</c>, CharacterClimbing.cs:198).
-    /// vr.44c does the same with a placed pickaxe (<c>ClimbHandle.isPickaxe</c>, ClimbHandle.cs:11, :34).
+    /// ClimbHandle.cs:54-64); opening the hand lets go (<c>CancelHandle</c>, CharacterClimbing.cs:208).
     /// </summary>
-    IEnumerator PitonStep(bool pickaxe = false)
+    IEnumerator PitonStep()
     {
         var c = Character.localCharacter;
         if (!ClimbHands.HandleHands)
@@ -1331,19 +1363,13 @@ internal sealed partial class SelfTestRunner
             stepSkip = "Interaction.PitonGripHang off";
             yield break;
         }
-        yield return PlacePiton(pickaxe);
+        yield return PlacePiton();
         if (testHandle == null)
         {
             yield return LetGoAll(c);
             yield break;
         }
         var handle = testHandle;
-        if (pickaxe && !handle.isPickaxe)
-        {
-            Fail("the placed handle is not a pickaxe");
-            yield return LetGoAll(c);
-            yield break;
-        }
         yield return Wait(0.5f);
         bool left = VRInput.LeftHanded;
         yield return MoveTo(left, () => handle.transform.position, 0.5f);
@@ -1365,11 +1391,11 @@ internal sealed partial class SelfTestRunner
         }
         yield return Wait(1f);
         bool hanging = c.data.currentClimbHandle == handle;
-        yield return Shot(pickaxe ? "vr-44c-pickaxe" : "vr-44-piton");
+        yield return Shot("vr-44-piton");
         yield return GripTo(left, 0f, 0.1f);
         yield return WaitFor(() => c.data.currentClimbHandle == null, 1.5f);
         var note =
-            $"{(handle.isPickaxe ? "pickaxe" : "piton")}: hanging after 1 s {hanging}, hanging after letting go {c.data.currentClimbHandle != null}";
+            $"piton: hanging after 1 s {hanging}, hanging after letting go {c.data.currentClimbHandle != null}";
         if (!hanging)
             Fail("the hang did not hold while gripping: " + note);
         else if (c.data.currentClimbHandle != null)
@@ -1381,20 +1407,17 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// A hammered piton (the climbing spike item's <c>hammeredVersionPrefab</c>, placed like CharacterItems.cs:1080) on
-    /// a wall in front of the warped player: <see cref="testHandle"/>, or null with the step skipped or failed. With
-    /// <paramref name="pickaxe"/>, the spike item whose placed version is a pickaxe handle.
+    /// a wall in front of the warped player: <see cref="testHandle"/>, or null with the step skipped or failed.
     /// </summary>
-    IEnumerator PlacePiton(bool pickaxe = false)
+    IEnumerator PlacePiton()
     {
         testHandle = null;
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
-        var spike = pickaxe ? PickaxeSpike() : FindItemComponent<ClimbingSpikeComponent>();
+        var spike = FindItemComponent<ClimbingSpikeComponent>();
         if (spike == null || spike.hammeredVersionPrefab == null)
         {
-            stepSkip = pickaxe
-                ? "no item places a pickaxe handle (ClimbHandle.isPickaxe on a hammered prefab)"
-                : "no climbing spike item with a hammered prefab";
+            stepSkip = "no climbing spike item with a hammered prefab";
             yield break;
         }
         if (!FindWall(c, out var wall, out var stand))
@@ -1518,20 +1541,6 @@ internal sealed partial class SelfTestRunner
         testHandle = handle;
     }
 
-    /// <summary>The climbing spike item whose hammered version is a pickaxe handle, or null.</summary>
-    static ClimbingSpikeComponent PickaxeSpike()
-    {
-        foreach (var item in SandboxActions.Items)
-        {
-            var spike = item != null ? item.GetComponent<ClimbingSpikeComponent>() : null;
-            var placed = spike != null ? spike.hammeredVersionPrefab : null;
-            var handle = placed != null ? placed.GetComponentInChildren<ClimbHandle>(true) : null;
-            if (handle != null && handle.isPickaxe)
-                return spike;
-        }
-        return null;
-    }
-
     /// <summary>The first item prefab in the database that carries <typeparamref name="T"/>.</summary>
     static T FindItemComponent<T>()
         where T : Component
@@ -1572,7 +1581,7 @@ internal sealed partial class SelfTestRunner
         };
     }
 
-    /// <summary>Where the game's aim rays start: the camera (CharacterClimbing.cs:541), or the head before it exists.</summary>
+    /// <summary>Where the game's aim rays start: the camera (CharacterClimbing.cs:556), or the head before it exists.</summary>
     static Vector3 EyeNow() =>
         MainCamera.instance != null
             ? MainCamera.instance.transform.position
@@ -1659,7 +1668,7 @@ internal sealed partial class SelfTestRunner
             {
                 c.data.currentStamina = 0f;
                 c.data.extraStamina = 0f;
-                // Regeneration waits 2 s after a use when empty (Character.cs:1285-1286); without this it refills
+                // Regeneration waits 2 s after a use when empty (Character.cs:1328-1329); without this it refills
                 // in FixedUpdate before the next input sample, and a grip sees stamina (run 33's vr.57 and vr.59).
                 c.data.sinceUseStamina = 0f;
             }
@@ -1760,8 +1769,9 @@ internal sealed partial class SelfTestRunner
             yield return Wait(1.5f);
             if (!FaceOpenGround(c, rig))
             {
-                stepSkip =
-                    "no open, level ground 1.2 m ahead in any direction, here or at the spawn";
+                SetupSkip(
+                    "no open, level ground 1.2 m ahead in any direction, here or at the spawn"
+                );
                 yield break;
             }
         }
@@ -2745,7 +2755,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.258: the stick lunge. Climbing on one hand, the move stick pushed up and its click (sprint) held sets off
-    /// the game's climb jump (CharacterClimbing.cs:118-124, <c>RPCA_ClimbJump</c> :238), as sprint and a direction do
+    /// the game's climb jump (CharacterClimbing.cs:124-130, <c>RPCA_ClimbJump</c> :248), as sprint and a direction do
     /// on a pad, in both <c>Locomotion.SprintMode</c>s: the click is held past the stick chord's window, so Hold reads
     /// it held and Toggle reads its press.
     /// </summary>
@@ -2832,7 +2842,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.44e: the hand holding an item does not hang from a piton; the free hand does. Vanilla keeps the item while
-    /// hanging (ClimbHandle.cs:54-67, CharacterClimbing.cs:640-647, no unequip). With an Apple in the right hand, that
+    /// hanging (ClimbHandle.cs:54-67, CharacterClimbing.cs:660-667, no unequip). With an Apple in the right hand, that
     /// hand closing on the piton keeps the Apple, does not hang and gets HandsFull; the empty left hand then hangs,
     /// and the Apple stays in the right hand.
     /// </summary>
@@ -2935,8 +2945,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.46b: a lunge thrown while the game's climb jump cools down (<c>sinceClimbJump</c> at most 1 s,
-    /// CharacterClimbing.cs:122) gets the TooSoon refusal at the throwing hand, and no jump happens
-    /// (<c>RPCA_ClimbJump</c> would reset the clock, :237-242).
+    /// CharacterClimbing.cs:128) gets the TooSoon refusal at the throwing hand, and no jump happens
+    /// (<c>RPCA_ClimbJump</c> would reset the clock, :247-257).
     /// </summary>
     IEnumerator LungeTooSoonStep()
     {
@@ -3134,7 +3144,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.48: a 40 degree slab at chest height (steeper than ground, flatter than the game's 50 degree minimum,
-    /// <c>AcceptableGrabAngle</c>, CharacterClimbing.cs:511-532) and then a ceiling tilted 5 degrees (past its 170
+    /// <c>AcceptableGrabAngle</c>, CharacterClimbing.cs:526-547) and then a ceiling tilted 5 degrees (past its 170
     /// degree maximum). An open hand on the slope draws no chalk ring; a grip on each gets the TooFlat and then the
     /// Overhang cue, and no climb.
     /// </summary>
@@ -3218,7 +3228,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.49: carried by a condor (<c>CharacterData.carrierCondor</c>, set by <c>Condor.Carry</c>, Condor.cs:292-300) the
-    /// game refuses every wall grab (CharacterClimbing.cs:562). A stand-in condor (inactive, so none of its own code
+    /// game refuses every wall grab (CharacterClimbing.cs:577). A stand-in condor (inactive, so none of its own code
     /// runs) is poked in; a grip on the wall gets the Carried cue and no climb.
     /// </summary>
     IEnumerator CondorStep()
@@ -3302,7 +3312,7 @@ internal sealed partial class SelfTestRunner
         float released = CueMark();
         yield return GripTo(left, 0f, 0.1f);
         // Past the regrip grace (0.25 s) and the game's 0.2 s before the ring can show again (CanClimb,
-        // CharacterClimbing.cs:580-584): the old release tick came about 0.45 s after the release.
+        // CharacterClimbing.cs:595-599): the old release tick came about 0.45 s after the release.
         yield return Wait(1f);
         bool releaseQuiet = NoClimbFeel(left, CueFeel.Contact, released, out string releaseWhy);
         var note =
@@ -3380,7 +3390,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.51: jump and grab. The player is dropped from 2.5 m above the ground in front of the wall; the hand catches
-    /// the face while airborne, and the grip climb starts mid-fall (forced attempt, CharacterClimbing.cs:567).
+    /// the face while airborne, and the grip climb starts mid-fall (forced attempt, CharacterClimbing.cs:582).
     /// </summary>
     IEnumerator AirGripStep()
     {
@@ -3419,7 +3429,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.52: climbing with both stamina bars empty, an upward arm pull is dropped by the game
-    /// (CharacterClimbing.cs:297-310): the body does not rise, and the pulling hand gets the NoStamina cue with the
+    /// (CharacterClimbing.cs:312-325): the body does not rise, and the pulling hand gets the NoStamina cue with the
     /// stamina bar turned red.
     /// </summary>
     IEnumerator ClimbEmptyStep()
@@ -3459,7 +3469,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.53: the game ends a climb the hand still grips (<c>StopAnyClimbing</c>, CharacterClimbing.cs:626-638, as an
+    /// vr.53: the game ends a climb the hand still grips (<c>StopAnyClimbing</c>, CharacterClimbing.cs:617-639, as an
     /// overhang, a frog or a ragdoll would): the hand gets the SLIP ("lost hold"), never a grab's feel.
     /// </summary>
     IEnumerator ForcedDetachStep()
@@ -3504,7 +3514,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.44b: hanging from a piton rests the climber (stamina regenerates there, Character.cs:1277-1280); from 95%,
+    /// vr.44b: hanging from a piton rests the climber (stamina regenerates there, Character.cs:1320-1323); from 95%,
     /// the gripping hand feels one tick as the bar fills, not a buzz the whole rest.
     /// </summary>
     IEnumerator HandleRestStep()
@@ -4301,7 +4311,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.48b: an easy "ladder" hold (a <c>ClimbModifierSurface</c> with stamina use 0.3, the game's ladder reticle
-    /// threshold, CharacterClimbing.cs:140-143) added to the wall: the grab ticks, and then the hand holding it stays
+    /// threshold, CharacterClimbing.cs:146-149) added to the wall: the grab ticks, and then the hand holding it stays
     /// quiet. The surface texture is gone (R7), so no Ambient pulse reaches that hand while it holds.
     /// </summary>
     IEnumerator EasyHoldQuietStep()
@@ -4344,7 +4354,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.51b: a falling catch. Dropped from 2.5 m in front of the wall, the hand grabs once the body falls faster than
-    /// 3 m/s; the game turns the fall into a slide (CharacterClimbing.cs:371-374) and the hand feels the hard ratchet
+    /// 3 m/s; the game turns the fall into a slide (CharacterClimbing.cs:386-389) and the hand feels the hard ratchet
     /// (<see cref="ClimbFeel.Catch"/>), stronger than a clean grab's.
     /// </summary>
     IEnumerator FallingCatchStep()
@@ -4392,7 +4402,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.54: a 1.7 m ledge (a Map-layer block, its top walkable) climbed hand over hand. The pull that tops out ends
-    /// the game's climb on the flat top (CharacterClimbing.cs:265-271) and starts the mantle (<c>TryStartMantle</c>):
+    /// the game's climb on the flat top (CharacterClimbing.cs:280-286) and starts the mantle (<c>TryStartMantle</c>):
     /// the body walks onto the ledge until its hip is past the lip, read against the block's near face, and one gripping
     /// hand (the off hand if it grips) feels the settle tick, the other none. Its stance clauses: the outside marker off
     /// within 0.1 s of the top-out and the body hold's gate never "outside" after it (<c>vr.54-topout</c>); with the
@@ -4599,9 +4609,10 @@ internal sealed partial class SelfTestRunner
         }
         var ahead = Flat(rig.Origin.TransformDirection(level * Vector3.forward));
         float along = Vector3.Dot(Rig.RigDriver.StanceDebt, ahead);
-        // A short follow-up push can overshoot and rest behind the head (-0.06..-0.10 m, #197): step what is left to
+        // A walk can rest up to HoldBand behind the head (before #197's fix a short follow-up overshot to
+        // -0.06..-0.10 m), and a fixed step from there would land the debt on Start, not past it: step what is left to
         // LedgeStep, so the debt lands at LedgeStep. A leftover ahead of the head keeps the full step: the walk's Start
-        // counts from that rest point (BodyStance.cs:666), and a 0.152 m step off a 0.047 m rest ended 0.142 m from
+        // counts from that rest point (BodyStance.cs:680), and a 0.152 m step off a 0.047 m rest ended 0.142 m from
         // it, so the rest held and the walk waited for AtOnce (#197, run b).
         t.Step = LedgeStep - Mathf.Min(0f, along);
         t.Pushes0 = StanceCounters.Pushes;

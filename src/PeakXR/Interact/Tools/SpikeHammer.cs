@@ -23,7 +23,7 @@ internal static class SpikeHammer
     private static float elapsed;
     private static bool lastStrikeLeft;
 
-    /// <summary>A spike cast is running and being hammered (self-test vr.44c).</summary>
+    /// <summary>A spike cast is running and being hammered (self-test vr.44d).</summary>
     internal static bool Casting => casting;
 
     /// <summary>Strikes landed in the running cast.</summary>

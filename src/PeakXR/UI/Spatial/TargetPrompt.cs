@@ -13,14 +13,14 @@ using Zorro.Settings;
 namespace PeakXR.UI.Spatial;
 
 /// <summary>
-/// U1: the interact prompt at the thing it is about. <c>GUIManager.RefreshInteractablePrompt</c> (A/GUIManager.cs:1045)
+/// U1: the interact prompt at the thing it is about. <c>GUIManager.RefreshInteractablePrompt</c> (A/GUIManager.cs:1071)
 /// fills <c>interactName</c> and <c>interactPromptPrimary/Secondary/Hold</c> (A/GUIManager.cs:84-92) for
 /// <c>Interaction.currentHovered</c> (A/Interaction.cs:15); those groups move into a box posed just above the
 /// silhouette of <c>IInteractible.Center()</c> (A/IInteractible.cs:13) as you see it, at the depth of its front
 /// (<see cref="SpatialMath.TargetLabel"/>), so the text never crosses the object or a hand reaching into it; level,
 /// facing you, at a constant angular size, its small action prompts scaled up and their monitor backings hidden. Prompts
 /// that have no target sit above the acting hand instead: the piton prompt while climbing (SETPITON,
-/// A/GUIManager.cs:1080-1084), the lunge prompt (<c>interactPromptLunge</c>, :94, set at :371) and the web
+/// A/GUIManager.cs:1106-1110), the lunge prompt (<c>interactPromptLunge</c>, :94, set at :397) and the web
 /// struggle prompt (<c>strugglePrompt</c>, :100, shown from A/CharacterAfflictions.cs:803). The hold ring of a held
 /// interaction (ui.hand) goes just below the label through <see cref="TryRing"/>.
 /// D8: in VR the verb text (GRAB, CARRY, DROP, EAT, SETPITON, lunge, struggle) gives way to a glyph drawn where the
@@ -411,7 +411,7 @@ internal sealed class TargetPrompt
         return aim >= 0 ? aim == 0 : VRInput.LeftHanded;
     }
 
-    /// <summary>The game's prompt texts (GUIManager.cs:1049, :1065, :1083, the lunge and struggle prompts) through
+    /// <summary>The game's prompt texts (GUIManager.cs:1075, :1091, :1109, the lunge and struggle prompts) through
     /// the renderer alpha, so the game's own writes still land and <see cref="Release"/> shows them again.</summary>
     private void SetTextAlpha(float alpha) => SetAlpha(verbTexts, alpha);
 
@@ -488,7 +488,7 @@ internal sealed class TargetPrompt
             Affordance.Play(CueSound.Notice, hand.position, 0.6f);
     }
 
-    /// <summary>The game's branches in RefreshInteractablePrompt (GUIManager.cs:1054-1071) and
+    /// <summary>The game's branches in RefreshInteractablePrompt (GUIManager.cs:1080-1097) and
     /// CharacterInteractible.GetInteractionText (CharacterInteractible.cs:23-37), not its localized text.</summary>
     private PromptVerb PrimaryVerb()
     {

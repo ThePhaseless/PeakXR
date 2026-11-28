@@ -341,4 +341,142 @@ public class SelfTestReportTests
             new SelfTestReport().SummaryModLine()
         );
     }
+
+    static void Ended(SelfTestReport r, string id, bool passed, string note)
+    {
+        r.Begin(id, 0f);
+        r.End(passed, 1f, note);
+    }
+
+    [Fact]
+    public void Totals_SplitsSkipsAndCountsPartialPasses()
+    {
+        var r = new SelfTestReport();
+        Ended(r, "a", true, "ok");
+        Ended(
+            r,
+            "b",
+            true,
+            "TooSoon not tested: PointPinger.coolDown 0.50 s, a second ping at once goes out"
+        );
+        Ended(r, "c", false, "timeout");
+        r.Skip("d", "Interaction.ReleaseToDrop off");
+        r.Skip("e", "VR not active");
+        r.Skip("f", SelfTestReport.CouldNotSetUp("no reachable spot behind the host"));
+
+        Assert.Equal(
+            "2 pass, 1 fail, 3 skip (2 not applicable, 1 could not set up), 1 partial pass",
+            r.Totals()
+        );
+    }
+
+    [Fact]
+    public void Totals_AFailedStepIsNeverPartial_AndASkipAfterAPeakXRExceptionIsAFail()
+    {
+        var r = new SelfTestReport();
+        Ended(r, "a", false, "hand over hand not tested");
+        r.Begin("b", 0f);
+        r.Exception("NullReferenceException: boom\n  at PeakXR.Foo.Bar ()");
+        r.Skip("b", SelfTestReport.CouldNotSetUp("no host"));
+
+        Assert.Equal(
+            "0 pass, 2 fail, 0 skip (0 not applicable, 0 could not set up), 0 partial pass",
+            r.Totals()
+        );
+    }
+
+    [Fact]
+    public void Totals_AFocusLossAppendKeepsTheBucket()
+    {
+        var r = new SelfTestReport();
+        r.Skip("a", SelfTestReport.CouldNotSetUp("no host") + "; runtime focus lost (x)");
+        r.Skip("b", "Interaction.X off; runtime focus lost (x)");
+
+        Assert.Equal(
+            "0 pass, 0 fail, 2 skip (1 not applicable, 1 could not set up), 0 partial pass",
+            r.Totals()
+        );
+    }
+
+    [Fact]
+    public void CouldNotSetUp_PrefixesOnce()
+    {
+        var once = SelfTestReport.CouldNotSetUp("no host");
+
+        Assert.Equal("could not set up: no host", once);
+        Assert.Equal(once, SelfTestReport.CouldNotSetUp(once));
+    }
+
+    [Theory]
+    [InlineData("hand over hand not tried (the first pull ended the climb)", true)]
+    [InlineData("refusal not checked (UI.ActionHints off)", true)]
+    [InlineData("case opened; sunk-in grip skipped: the low grip's hold opened the case", true)]
+    [InlineData("NOT TESTED", true)]
+    [InlineData("feeding started with the trigger up", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsPartial_ReadsThePhaseWords(string note, bool partial) =>
+        Assert.Equal(partial, SelfTestReport.IsPartial(note));
+
+    [Fact]
+    public void Skipped_IsStepsLessPassedAndFailed()
+    {
+        var r = new SelfTestReport();
+        Ended(r, "a", true, null);
+        Ended(r, "b", false, null);
+        r.Skip("c", "VR not active");
+        r.Skip("d", SelfTestReport.CouldNotSetUp("no host"));
+
+        Assert.Equal(2, r.Skipped);
+    }
+
+    [Fact]
+    public void CurrentProblemsCountsEachModExceptionAndKeepsTheLast()
+    {
+        var r = new SelfTestReport();
+        r.Begin("set.Comfort", 0f);
+        Assert.Equal(0, r.CurrentProblems);
+        Assert.Null(r.CurrentLastProblem);
+
+        r.Exception(
+            "NullReferenceException: first\n  at PeakXR.Comfort.A ()",
+            "  at PeakXR.Comfort.A ()"
+        );
+        r.Exception(
+            "InvalidOperationException: second\n  at PeakXR.Comfort.B ()",
+            "  at PeakXR.Comfort.B ()"
+        );
+        Assert.Equal(2, r.CurrentProblems);
+        Assert.Equal("InvalidOperationException: second", r.CurrentLastProblem);
+    }
+
+    [Fact]
+    public void CurrentProblemsIgnoresVanillaExceptionsAndCountsModErrors()
+    {
+        var r = new SelfTestReport();
+        r.Begin("set.UI", 0f);
+        r.Exception("NullReferenceException: game", "  at ItemOptimizer.Update ()");
+        Assert.Equal(0, r.CurrentProblems);
+
+        r.ModError("[ui] one");
+        r.ModError("[ui] two\nmore");
+        Assert.Equal(2, r.CurrentProblems);
+        Assert.Equal("[ui] two", r.CurrentLastProblem);
+    }
+
+    [Fact]
+    public void CurrentProblemsReadZeroBetweenSteps()
+    {
+        var r = new SelfTestReport();
+        r.Begin("a", 0f);
+        r.ModError("boom");
+        r.End(true, 1f, null);
+        r.ModError("stray");
+        Assert.Equal(0, r.CurrentProblems);
+        Assert.Null(r.CurrentLastProblem);
+
+        r.Begin("b", 1f);
+        Assert.Equal(0, r.CurrentProblems);
+        Assert.Null(r.CurrentLastProblem);
+    }
 }

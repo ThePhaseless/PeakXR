@@ -95,6 +95,56 @@ public static class DrawnPixels
         || Math.Abs(a[i + 1] - b[i + 1]) >= ChannelStep
         || Math.Abs(a[i + 2] - b[i + 2]) >= ChannelStep;
 
+    /// <summary>Share of an eye's pixels a fade at its peak must leave black (issue #170 item 5): the fade sphere draws
+    /// last, so only something drawn above it shows through.</summary>
+    public const float FadeDark = 0.95f;
+
+    /// <summary>Highest red (of 255) that still counts as black under a full fade. The fade sphere draws before
+    /// post-processing, and the game's grade then lifts pure black to about (13, 0, 0): every pixel of a fully faded
+    /// eye read 12-14 red and 0-1 green and blue in two scenes (runs of 2026-11-25, RGBA32 readback). Twice that floor
+    /// still sits far under anything drawn over the fade.</summary>
+    public const int FadeDarkRed = 24;
+
+    /// <summary>Highest green and blue (of 255) that still count as black: the grade lifts red only, so a dim grey
+    /// under the red floor is something showing.</summary>
+    public const int FadeDarkOther = 4;
+
+    /// <summary>Share of pixels whose red is at most <paramref name="maxRed"/> and green and blue at most
+    /// <paramref name="maxOther"/> (bytes in RGBA order); 0 for an empty image.</summary>
+    public static float DarkShare(
+        byte[] rgba,
+        int maxRed = FadeDarkRed,
+        int maxOther = FadeDarkOther
+    )
+    {
+        if (rgba == null || rgba.Length < 4)
+            return 0f;
+        int dark = 0;
+        for (int i = 0; i + 3 < rgba.Length; i += 4)
+            if (rgba[i] <= maxRed && rgba[i + 1] <= maxOther && rgba[i + 2] <= maxOther)
+                dark++;
+        return dark / (rgba.Length / 4f);
+    }
+
+    /// <summary>Mean red, green and blue of an image, for a note that says what colour a dark eye was; zeros for an
+    /// empty image.</summary>
+    public static (int R, int G, int B) MeanColour(byte[] rgba)
+    {
+        if (rgba == null || rgba.Length < 4)
+            return (0, 0, 0);
+        long r = 0,
+            g = 0,
+            b = 0;
+        for (int i = 0; i + 3 < rgba.Length; i += 4)
+        {
+            r += rgba[i];
+            g += rgba[i + 1];
+            b += rgba[i + 2];
+        }
+        int count = rgba.Length / 4;
+        return ((int)(r / count), (int)(g / count), (int)(b / count));
+    }
+
     /// <summary>Whether a panel is in the eye: <paramref name="signal"/> is the share changed by hiding it,
     /// <paramref name="noise"/> the share changed by one more frame with it shown.</summary>
     public static bool PanelDrawn(float noise, float signal) => signal - noise >= MinShare;

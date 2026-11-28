@@ -25,7 +25,7 @@ internal static class PointerHitRule
         return result;
     }
 
-    private static bool Visible(Graphic g)
+    internal static bool Visible(Graphic g)
     {
         var renderer = g.canvasRenderer;
         if (g.color.a * renderer.GetAlpha() * renderer.GetInheritedAlpha() < MinAlpha)

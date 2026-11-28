@@ -88,4 +88,70 @@ public class DrawnPixelsTests
     [Fact]
     public void SteadyFramesFirstLookDoesNotMatchAnUnsetLast() =>
         Assert.Equal(0, new SteadyFrames().Feed(0));
+
+    [Fact]
+    public void DarkShareCountsPixelsWhoseColourChannelsAreAllAtMostTheLimit()
+    {
+        var img = Image(4, 0);
+        img[3] = 255; // alpha is ignored
+        img[4] = DrawnPixels.FadeDarkRed; // at the limit: still dark
+        img[9] = DrawnPixels.FadeDarkOther + 1; // third pixel, green just over it
+        img[14] = 200; // fourth pixel, blue
+        Assert.Equal(0.5f, DrawnPixels.DarkShare(img));
+        Assert.Equal(0.75f, DrawnPixels.DarkShare(img, maxOther: DrawnPixels.FadeDarkOther + 1));
+    }
+
+    [Fact]
+    public void DarkShareTakesTheGradedBlackTheGameDrawsUnderAFullFade()
+    {
+        // The four values a fully faded eye read in the 2026-11-25 runs, and a dim grey that is something showing.
+        var img = Image(5, 0);
+        byte[][] pixels =
+        [
+            [13, 0, 0],
+            [12, 0, 0],
+            [13, 1, 1],
+            [14, 1, 1],
+            [40, 40, 40],
+        ];
+        for (int p = 0; p < pixels.Length; p++)
+            pixels[p].CopyTo(img, p * 4);
+        Assert.Equal(0.8f, DrawnPixels.DarkShare(img));
+    }
+
+    [Fact]
+    public void DarkShareLeavesADimGreyOrADarkGreenUnderTheRedFloor()
+    {
+        // The grade lifts black in red only: green or blue over a few levels is something showing through the fade.
+        var img = Image(4, 0);
+        byte[][] pixels =
+        [
+            [13, 0, 0],
+            [20, 20, 20],
+            [0, 24, 0],
+            [0, 0, 5],
+        ];
+        for (int p = 0; p < pixels.Length; p++)
+            pixels[p].CopyTo(img, p * 4);
+        Assert.Equal(0.25f, DrawnPixels.DarkShare(img));
+    }
+
+    [Fact]
+    public void MeanColourAveragesEachChannelAndIgnoresAlpha()
+    {
+        var img = Image(2, 0);
+        byte[] a = [10, 20, 30, 255];
+        byte[] b = [20, 40, 60, 0];
+        a.CopyTo(img, 0);
+        b.CopyTo(img, 4);
+        Assert.Equal((15, 30, 45), DrawnPixels.MeanColour(img));
+        Assert.Equal((0, 0, 0), DrawnPixels.MeanColour([]));
+    }
+
+    [Fact]
+    public void DarkShareOfAnEmptyImageIsZero()
+    {
+        Assert.Equal(0f, DrawnPixels.DarkShare([]));
+        Assert.Equal(0f, DrawnPixels.DarkShare(null));
+    }
 }

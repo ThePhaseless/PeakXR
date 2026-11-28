@@ -217,6 +217,14 @@ internal sealed partial class SelfTestRunner
             var whole = StanceSampler.Open();
             var judged = StanceSampler.Open();
             float took = float.NaN;
+            // The turn's own root speed, from the stance the pivot reads before it starts.
+            var basis = RigDriver.Pivot;
+            float own = basis.Valid
+                ? Mathf.Min(
+                    BodyPivot.RigSpeed(rate, basis.Root, basis.Head, basis.Debt, basis.Start),
+                    StanceJudges.I15TurnArmMost * rate * Mathf.Deg2Rad
+                )
+                : float.NaN;
             if (rate <= 0f)
                 yield return Snap(c, rig, degrees, t => took = t, trace: false);
             else
@@ -247,12 +255,17 @@ internal sealed partial class SelfTestRunner
             }
             else
             {
-                float most = rate <= 60f ? 0.35f : 0.8f;
+                // A turn about the head moves the root at its arm times the rate, so the limit starts there (#205).
+                float most = own + StanceJudges.I15TurnSpeedMargin;
                 StanceJudges.Judge(
                     "I15",
                     judged.RootSpeedMost <= most,
-                    F($"{name}: the drawn root moved {judged.RootSpeedMost:0.00} m/s over 0.1 s"),
-                    F($"{most:0.00} m/s"),
+                    F(
+                        $"{name}: the drawn root moved {judged.RootSpeedMost:0.00} m/s over 0.1 s, the turn's own speed {own:0.00} m/s"
+                    ),
+                    F(
+                        $"{most:0.00} m/s ({StanceJudges.I15TurnSpeedMargin:0.0} over the turn's own, its arm at most {StanceJudges.I15TurnArmMost:0.0} m)"
+                    ),
                     fails,
                     notes,
                     judged
@@ -369,7 +382,7 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="HeadForDebt"/>) and hold it 6 s, inside the band (<c>vr.301-inside-band</c>: no push, no tick, I3),
     /// and back; step 0.3 m forward and hold (I6, I7, I3 at
     /// rest); step 0.6 m right at 0.6 m/s (I6, I7, the walk starting by the time the debt passes the at-once distance
-    /// as <c>vr.301-at-once</c>, I11 with the drawn eyes' lead and lag along the step, the torso and the legs, no tick,
+    /// as <c>vr.301-at-once</c>, I11 with the drawn eyes' lead and lag along the step and the torso, the legs' pace as a note, no tick,
     /// I3 at rest); and home, with the vignette's peak over both steps (<c>vr.301-vignette</c>). In this run the I6
     /// tally of vr.45 and vr.301 is judged when the step ends. C15, C16.
     /// </summary>
@@ -465,18 +478,20 @@ internal sealed partial class SelfTestRunner
             notes,
             walk
         );
+        // The legs' pace is a note here: over this step's 0.6 m (two or three stance phases, a sixth of it the coast
+        // after the push) the meter read 0.37-0.82 on healthy walks across some 50 runs of four builds, and 0.43-0.49
+        // on the walks #97 found broken, so no floor tells them apart. vr.396 judges the legs over its 1.2 m walk.
         float ratio = meter != null ? meter.Ratio : float.NaN;
         StanceJudges.Judge(
             "I11",
             walkLead <= MaxWalkLead
                 && walkLag <= MaxWalkLag
-                && !(walk.TorsoMost > StanceJudges.I11Torso)
-                && !(ratio < MinLegRatio),
+                && !(walk.TorsoMost > StanceJudges.I11Torso),
             F(
-                $"0.6 m step: drawn eyes led {walkLead:0.000} m and trailed {walkLag:0.000} m, torso {walk.TorsoMost:0.000} m forward of its baseline ({walk.TorsoNote}), legs {ratio:0.00} x the ground"
+                $"0.6 m step: drawn eyes led {walkLead:0.000} m and trailed {walkLag:0.000} m, torso {walk.TorsoMost:0.000} m forward of its baseline ({walk.TorsoNote}), {(meter != null ? meter.Note() : "no feet to read the legs from")}{(ratio < MinLegRatio ? F($", under vr.396's {MinLegRatio:0.0} floor") : "")} (note)"
             ),
             F(
-                $"lead {MaxWalkLead:0.00} m, lag {MaxWalkLag:0.0} m, torso {StanceJudges.I11Torso:0.000} m, legs {MinLegRatio:0.0}"
+                $"lead {MaxWalkLead:0.00} m, lag {MaxWalkLag:0.0} m, torso {StanceJudges.I11Torso:0.000} m"
             ),
             fails,
             notes,
@@ -1324,7 +1339,7 @@ internal sealed partial class SelfTestRunner
         }
         var note = "flat walk: " + meter.Note();
         if (meter.Ground < 0.5f)
-            stepSkip = "the walk was blocked: " + note;
+            SetupSkip("the walk was blocked: " + note);
         else if (meter.Ratio < MinLegRatio || meter.Ratio > MaxLegRatio)
             Fail(note);
         else

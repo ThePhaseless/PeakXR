@@ -12,6 +12,8 @@ using PeakXR.UI.Passport;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.UI;
 
 namespace PeakXR.Sandbox;
 
@@ -55,6 +57,15 @@ internal sealed partial class SelfTestRunner
         yield return ScreenHandStep("vr.131-modal-bell", 15f, ModalBellStep());
         if (Zorro.UI.Modal.Modal.IsOpen)
             Zorro.UI.Modal.Modal.CloseModal();
+        // #208: a pause menu a wall pulls into arm's reach takes a fingertip poke.
+        yield return ScreenHandStep("vr.208-poke-pause", 25f, PokePauseStep());
+        if (pokeWall != null)
+            Destroy(pokeWall);
+        if (GUIManager.InPauseMenu) // the filter can skip the step, leaving nothing open
+        {
+            ClosePause();
+            yield return Wait(0.3f);
+        }
         yield return VRStep("vr.132-guide-comms-rows", 25f, GuideCommsStep());
         if (guideStage != null)
             Destroy(guideStage);
@@ -729,8 +740,16 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             var rect = (RectTransform)button.transform;
-            AimLaser(left, rect.TransformPoint(rect.rect.center));
-            yield return Wait(0.3f);
+            // Aimed again until the beam is on the button: right after vr.130 the modal's panel was still settling into
+            // place, and the one aim taken 0.3 s before the click landed on the modal's Background.
+            for (int aim = 0; aim < 4; aim++)
+            {
+                AimLaser(left, rect.TransformPoint(rect.rect.center));
+                yield return Wait(0.3f);
+                var over = LaserPointer.Over;
+                if (over != null && over.transform.IsChildOf(button.transform))
+                    break;
+            }
             yield return LaserClick(left);
             yield return Until(
                 () => !Zorro.UI.Modal.Modal.IsOpen,
@@ -743,6 +762,13 @@ internal sealed partial class SelfTestRunner
             HeadFrame(out var head, out var forward, out _);
             AimLasers(VRRig.Instance.Origin.TransformPoint(head + forward - Vector3.up * 1.5f));
             yield return Wait(0.3f);
+            // The last modal's ring is captured every frame it shows, up to DenyFade.Duration: let both fade, or it
+            // reads as this modal's. The first rang the hand of the last laser press before this step (LaserPointer
+            // .PressLeft, false until a press), so a run filtered to this step saw it on the right.
+            yield return WaitFor(
+                () => CueMark() - Mathf.Max(LastRingAt(true), LastRingAt(false)) > 0.1f,
+                DenyFade.Duration
+            );
             float since = CueMark();
             Zorro.UI.Modal.Modal.TestModal();
             yield return Until(() => Zorro.UI.Modal.Modal.IsOpen, 1f, "modal did not reopen");
@@ -757,6 +783,134 @@ internal sealed partial class SelfTestRunner
                 yield break;
         }
         stepNote = string.Join("; ", notes);
+    }
+
+    static float LastRingAt(bool left) => CueLog.Capture.Hand(left).RingAt;
+
+    GameObject pokeWall;
+
+    /// <summary>
+    /// vr.208 (#208): a test wall 0.75 m ahead pulls the pause menu in to about 0.65 m (WorldCanvases.ClearWalls,
+    /// PanelMath.FitBeforeWall). One right-fingertip poke on Settings (PauseMenuMainPage.cs:18 m_settingsButton) opens
+    /// the settings page with exactly one onClick, through MenuPoke.
+    /// </summary>
+    IEnumerator PokePauseStep()
+    {
+        var ui = UIWorldFeature.Settings;
+        if (ui == null || !ui.PokeMenus.Value)
+        {
+            stepSkip = "UI.Pointer.PokeMenus is off";
+            yield break;
+        }
+        var gui = GUIManager.instance;
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (gui == null || c == null || rig == null || rig.Head == null)
+        {
+            Fail("no GUIManager, character or rig head");
+            yield break;
+        }
+        // World pose, not HeadFrame (tracking space). Face 0.75 m ahead: HasRoom needs face - 0.1 >= 0.6, so the menu
+        // opens straight ahead and FitBeforeWall puts it at 0.65 m.
+        var eye = rig.Head.position;
+        var ahead = Flat(rig.Head.forward);
+        pokeWall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        pokeWall.name = "PeakXR_TestPokeWall";
+        pokeWall.layer = LayerMask.NameToLayer("Map");
+        pokeWall.transform.SetPositionAndRotation(
+            eye + ahead * 0.8f,
+            Quaternion.LookRotation(ahead)
+        );
+        pokeWall.transform.localScale = new Vector3(3f, 2.5f, 0.1f);
+        Physics.SyncTransforms();
+        c.input.pauseWasPressed = true;
+        gui.UpdatePaused();
+        yield return Until(
+            () => GUIManager.InPauseMenu && FindAnyObjectByType<PauseMenuMainPage>() != null,
+            5f,
+            "pause menu did not open"
+        );
+        if (!stepOk)
+            yield break;
+        yield return Wait(1f); // placed, scaled in (SettleSeconds 0.6) and wall-tested
+        var page = FindAnyObjectByType<PauseMenuMainPage>();
+        var handler = FindAnyObjectByType<PauseMenuHandler>();
+        var root = RootCanvasOf(page);
+        // The analyzer cannot see the game assembly's private members; it exists (PauseMenuMainPage.cs:18).
+#pragma warning disable BHA0003
+        var button =
+            AccessTools.Field(typeof(PauseMenuMainPage), "m_settingsButton").GetValue(page)
+            as Button;
+#pragma warning restore BHA0003
+        if (button == null || root == null || !button.IsInteractable())
+        {
+            Fail("no interactable Settings button on the pause menu");
+            yield break;
+        }
+        var rect = (RectTransform)button.transform;
+        var centre = rect.TransformPoint(rect.rect.center);
+        float reach = Vector3.Distance(rig.Head.position, centre);
+        if (reach > PokeReach)
+        {
+            Fail($"pause menu not pulled in by the wall: Settings is {reach:0.00} m from the eyes");
+            yield break;
+        }
+        int fired = 0;
+        UnityAction count = () => fired++;
+        button.onClick.AddListener(count);
+        int clicks = MenuPoke.Clicks;
+        try
+        {
+            Script(false).Trigger = 0f;
+            yield return MeasureTip(
+                false,
+                Quaternion.Inverse(rig.Origin.rotation) * root.transform.rotation
+            );
+            float[] depths =
+            {
+                -0.05f,
+                -0.05f,
+                -0.05f,
+                -0.03f,
+                -0.01f,
+                0.005f,
+                0.015f,
+                0.015f,
+                -0.05f,
+                -0.05f,
+            };
+            foreach (var d in depths)
+            {
+                // +Z goes into the panel (it faces the eyes along -Z); re-read the button each step.
+                TipTo(rect.TransformPoint(rect.rect.center) + root.transform.forward * d);
+                yield return null;
+                yield return null;
+            }
+            CheckPokeReach(false, "pause Settings button");
+            yield return WaitFor(
+                () => handler != null && handler.currentPage is PauseMenuSettingsMenuPage,
+                1f
+            );
+        }
+        finally
+        {
+            if (button != null)
+                button.onClick.RemoveListener(count);
+        }
+        var shown =
+            handler != null && handler.currentPage != null ? handler.currentPage.name : "none";
+        int poked = MenuPoke.Clicks - clicks;
+        stepNote =
+            $"Settings {reach:0.00} m from the eyes; {fired} onClick, {poked} poke click(s); page '{shown}'";
+        if (!stepOk)
+            yield break;
+        if (fired != 1)
+            Fail($"Settings clicked {fired} times by one poke, expected 1: {stepNote}");
+        else if (poked != 1 || MenuPoke.LastClicked != button.gameObject || MenuPoke.LastLeft)
+            Fail($"the click did not come from the right-hand poke: {stepNote}");
+        else if (handler == null || handler.currentPage is not PauseMenuSettingsMenuPage)
+            Fail($"the settings page did not open: {stepNote}");
+        yield return ShotAt("vr-208-poke-pause", centre);
     }
 
     /// <summary>The guide rows added for review row 12, plus the eat demo's new trigger refusal.</summary>

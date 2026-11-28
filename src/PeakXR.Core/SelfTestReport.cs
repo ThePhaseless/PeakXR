@@ -12,7 +12,9 @@ namespace PeakXR.Core;
 /// is only reported, because the game logs harmless errors. PeakXR's own errors (<see cref="ModError"/>) fail the
 /// step like an exception, its warnings show in the step line. Whatever is logged while no step runs (a step's end
 /// shots, the housekeeping between steps) fails nothing but is counted, named by the step it followed
-/// (<see cref="SummaryModLine"/>), so no error goes unseen.
+/// (<see cref="SummaryModLine"/>), so no error goes unseen. A SKIP whose note starts with <see cref="SetupMark"/> means
+/// the step applies but could not arrange its fixture; every other SKIP means the step does not apply here. A partial
+/// pass is a PASS whose note says a phase did not run (<see cref="IsPartial"/>); it still counts as a pass.
 /// </summary>
 public sealed class SelfTestReport
 {
@@ -29,6 +31,8 @@ public sealed class SelfTestReport
         internal string ModError;
         internal int Warnings;
         internal string FirstWarning;
+        internal int Problems;
+        internal string LastProblem;
     }
 
     readonly List<StepResult> steps = new List<StepResult>();
@@ -40,6 +44,59 @@ public sealed class SelfTestReport
     public int Passed { get; private set; }
 
     public int Failed { get; private set; }
+
+    /// <summary>Steps recorded as SKIP: neither passed nor failed.</summary>
+    public int Skipped => steps.Count - Passed - Failed;
+
+    /// <summary>Leads a SKIP note when the step applies but its fixture could not be arranged (a walk, a clear spot,
+    /// a peer's answer); <see cref="Totals"/> counts those apart from steps that do not apply here.</summary>
+    public const string SetupMark = "could not set up: ";
+
+    static readonly string[] PartialWords = { "not tested", "not tried", "not checked", "skipped" };
+
+    /// <summary><paramref name="why"/> marked as a could-not-set-up SKIP, once.</summary>
+    public static string CouldNotSetUp(string why) =>
+        why != null && why.StartsWith(SetupMark, StringComparison.Ordinal) ? why : SetupMark + why;
+
+    /// <summary>Whether a PASS note says one of the step's phases did not run, which makes the pass partial.</summary>
+    public static bool IsPartial(string note)
+    {
+        if (note == null)
+            return false;
+        foreach (var word in PartialWords)
+            if (note.Contains(word, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
+
+    /// <summary><c>P pass, F fail, S skip (A not applicable, B could not set up), N partial pass</c> for the summary.</summary>
+    public string Totals()
+    {
+        int skipped = 0,
+            setup = 0,
+            partial = 0;
+        foreach (var s in steps)
+        {
+            if (s.Skipped)
+            {
+                skipped++;
+                if (s.Note != null && s.Note.StartsWith(SetupMark, StringComparison.Ordinal))
+                    setup++;
+            }
+            else if (s.Passed && IsPartial(s.Note))
+                partial++;
+        }
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            "{0} pass, {1} fail, {2} skip ({3} not applicable, {4} could not set up), {5} partial pass",
+            Passed,
+            Failed,
+            skipped,
+            skipped - setup,
+            setup,
+            partial
+        );
+    }
 
     /// <summary>Exceptions logged, in a step or between steps, whose stack has no PeakXR frame beyond the harness.</summary>
     public int VanillaExceptions { get; private set; }
@@ -72,6 +129,13 @@ public sealed class SelfTestReport
 
     /// <summary>The running step's id, or null between steps.</summary>
     public string CurrentId => current?.Id;
+
+    /// <summary>PeakXR exceptions and errors logged so far in the running step, each counted (the step verdict keeps
+    /// only the first): the setting sweep tells which key's flip caused one. 0 between steps.</summary>
+    public int CurrentProblems => current?.Problems ?? 0;
+
+    /// <summary>First line of the running step's latest counted problem, or null.</summary>
+    public string CurrentLastProblem => current?.LastProblem;
 
     /// <summary>
     /// Where a stack trace threw, for a one-line step note: the first frame that is not Unity's throw helper
@@ -127,6 +191,7 @@ public sealed class SelfTestReport
             return;
         }
         current.SawException = true;
+        CountProblem(message);
         Keep(message);
     }
 
@@ -202,6 +267,13 @@ public sealed class SelfTestReport
             return;
         }
         current.ModError ??= FirstLine(message);
+        CountProblem(message);
+    }
+
+    void CountProblem(string message)
+    {
+        current.Problems++;
+        current.LastProblem = FirstLine(message);
     }
 
     /// <summary><c>after &lt;step&gt;: &lt;first line&gt;</c>, the step a between-steps line followed.</summary>

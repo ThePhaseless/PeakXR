@@ -338,12 +338,7 @@ internal sealed partial class SelfTestRunner
         OnRestore(() =>
         {
             if (c != null)
-                c.photonView.RPC(
-                    "WarpPlayerRPC",
-                    RpcTarget.All,
-                    probeStart + (c.Center - Feet(c)),
-                    false
-                );
+                SandboxActions.Warp(c, probeStart + (c.Center - Feet(c)));
         });
         yield return StillStand(c, 3f);
         if (stepOk)
@@ -366,6 +361,20 @@ internal sealed partial class SelfTestRunner
 
         /// <summary>Cleared when the snap's window closes: only the decay marks are still taken.</summary>
         public bool Judging = true;
+
+        /// <summary>Each foot's height over the ground under it as the snap began, and on the last judged frame.</summary>
+        public float StandL;
+        public float StandR;
+        public float OverL;
+        public float OverR;
+
+        /// <summary>Each foot's greatest height over the ground in the judged window (the hop, #195), and the hip
+        /// body's up axis (world x, z) as the snap began and on the last judged frame: a pelvis that rolls to the
+        /// slope shows here.</summary>
+        public float PeakL;
+        public float PeakR;
+        public Vector2 HipUp0;
+        public Vector2 HipUp;
         public float ItemOff;
         public float GapOff = -1f;
         public float SnapGapOff = -1f;
@@ -514,11 +523,16 @@ internal sealed partial class SelfTestRunner
             var item = HeldItem();
             var hand = HoldingHand(c);
             var watch = new SnapWatch();
-            StartCoroutine(WatchSnap(c, item, hand, footL, footR, watch));
+            // The lower foot over the slab as this snap begins: a standing foot's height there, fresh each snap so a
+            // sink across snaps still reads.
+            float standing = Mathf.Min(FootOverGround(footL), FootOverGround(footR));
+            StartCoroutine(
+                WatchSnap(c, item, hand, footL, footR, watch, slope ? standing : float.NaN)
+            );
             var w = StanceSampler.Open();
             // The level and item snap 90 trace every physics step for its second: the bend against the lean offset
             // and the feet through the pieces (the sent head without P and the 0.122 m foot lift).
-            if (degrees == 90f && !slope && equip == null)
+            if ((degrees == 90f && equip == null) || slope || (equip != null && degrees >= 180f))
                 RigDriver.TraceEveryStepUntil = Time.unscaledTime + 1f;
             rig.RotateYaw(degrees);
             bool equipped = false;
@@ -543,7 +557,7 @@ internal sealed partial class SelfTestRunner
             watch.On = false;
             Plugin.Log.LogInfo(
                 F(
-                    $"[selftest] vr.315 real {at}: {w.Pieces} pieces ({w.PieceTravel:0.000} m), drawn root {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off the pieces, ledger dropped {w.Dropped:0.000} m, {w.LedgeRefusals} ledge and {w.SweepRefusals} sweep refusals, {w.HoldSteps} hold steps, repeats {w.PieceRepeats} pieces / {w.HoldRepeats} hold steps, item {watch.GapOff:0.000} m off its controller-held pose ({watch.SnapGapOff:0.000} m before {SnapItemGrace:0.00} s after the last piece; {watch.GapAt025:0.000} / {watch.GapAt05:0.000} / {watch.GapAt10:0.000} m at 0.25 / 0.5 / 1 s after it), {watch.ItemOff:0.000} m off its hand, feet {watch.Depth:0.000} m below their stand ({watch.DepthPeak:0.000} m during the pieces), queued {AvatarPatches.BodyFacing.Pending.magnitude:0.000} m"
+                    $"[selftest] vr.315 real {at}: {w.Pieces} pieces ({w.PieceTravel:0.000} m), drawn root {w.RootMost:0.000} m, {w.RootOffPieces:0.000} m off the pieces, ledger dropped {w.Dropped:0.000} m, {w.LedgeRefusals} ledge and {w.SweepRefusals} sweep refusals, {w.HoldSteps} hold steps, repeats {w.PieceRepeats} pieces / {w.HoldRepeats} hold steps, item {watch.GapOff:0.000} m off its controller-held pose ({watch.SnapGapOff:0.000} m before {SnapItemGrace:0.00} s after the last piece; {watch.GapAt025:0.000} / {watch.GapAt05:0.000} / {watch.GapAt10:0.000} m at 0.25 / 0.5 / 1 s after it), {watch.ItemOff:0.000} m off its hand, feet {watch.Depth:0.000} m below their stand ({watch.DepthPeak:0.000} m during the pieces; over the ground L {watch.StandL:0.000} R {watch.StandR:0.000} m before, L {watch.OverL:0.000} R {watch.OverR:0.000} m after, peak L {watch.PeakL:0.000} R {watch.PeakR:0.000} m; hip up ({watch.HipUp0.x:0.000},{watch.HipUp0.y:0.000}) before, ({watch.HipUp.x:0.000},{watch.HipUp.y:0.000}) after), queued {AvatarPatches.BodyFacing.Pending.magnitude:0.000} m"
                 )
             );
             bool hasItem = item != null && hand != null;
@@ -608,6 +622,28 @@ internal sealed partial class SelfTestRunner
                     w
                 );
             yield return StillStand(c, 3f);
+            if (slope)
+            {
+                // I5 on the slope (#195): the game's own stand on a cross slope leaves the downhill foot hovering,
+                // so the lift is read over both where the foot stood and where it comes to rest: the hop.
+                float restL = FootOverGround(footL);
+                float restR = FootOverGround(footR);
+                float hop = Mathf.Max(
+                    watch.PeakL - Mathf.Max(watch.StandL, restL),
+                    watch.PeakR - Mathf.Max(watch.StandR, restR)
+                );
+                StanceJudges.Judge(
+                    "I5@vr.315-pivot-probe",
+                    w.Pushes == 0 && hop < 0.02f,
+                    F(
+                        $"{at}: {w.Pushes} pushes, a foot hopped {hop:0.000} m over its stand and its rest (over the ground L {watch.StandL:0.000} R {watch.StandR:0.000} m before, peak L {watch.PeakL:0.000} R {watch.PeakR:0.000} m, at rest L {restL:0.000} R {restR:0.000} m)"
+                    ),
+                    "0 pushes, 0.02 m",
+                    fails,
+                    notes,
+                    w
+                );
+            }
         }
     }
 
@@ -687,7 +723,8 @@ internal sealed partial class SelfTestRunner
         Bodypart hand,
         Bodypart footL,
         Bodypart footR,
-        SnapWatch e
+        SnapWatch e,
+        float floor = float.NaN
     )
     {
         var local =
@@ -700,6 +737,15 @@ internal sealed partial class SelfTestRunner
         float t0 = Now;
         float snapAt = Time.time;
         e.Root0 = StanceSampler.Root;
+        e.StandL = standL;
+        e.StandR = standR;
+        e.PeakL = standL;
+        e.PeakR = standR;
+        e.HipUp0 = e.HipUp = HipUp(c);
+        // On a slope one foot may hover as the snap begins and stand after it: the depth is then read against the
+        // standing foot's height (floor), not the hover it left.
+        if (!float.IsNaN(floor))
+            standL = standR = floor;
         float landedAt = float.NaN;
         while (e.On && c != null && Now - t0 < 10f)
         {
@@ -719,10 +765,12 @@ internal sealed partial class SelfTestRunner
                             item.transform.position
                         )
                     );
-                float depth = Mathf.Max(
-                    standL - FootOverGround(footL),
-                    standR - FootOverGround(footR)
-                );
+                e.OverL = FootOverGround(footL);
+                e.OverR = FootOverGround(footR);
+                e.PeakL = Mathf.Max(e.PeakL, e.OverL);
+                e.PeakR = Mathf.Max(e.PeakR, e.OverR);
+                e.HipUp = HipUp(c);
+                float depth = Mathf.Max(standL - e.OverL, standR - e.OverR);
                 if (landed)
                     e.Depth = Mathf.Max(e.Depth, depth);
                 else
@@ -761,6 +809,16 @@ internal sealed partial class SelfTestRunner
         )
             ? hand
             : null;
+
+    /// <summary>The hip body's up axis, level part (world x, z): zero for an upright pelvis.</summary>
+    static Vector2 HipUp(Character c)
+    {
+        var hip = c != null && c.refs.hip != null ? c.refs.hip.Rig : null;
+        if (hip == null)
+            return Vector2.zero;
+        var up = hip.rotation * Vector3.up;
+        return new Vector2(up.x, up.z);
+    }
 
     /// <summary>A foot bone's height over the ground straight under it, 0 without one.</summary>
     static float FootOverGround(Bodypart foot)

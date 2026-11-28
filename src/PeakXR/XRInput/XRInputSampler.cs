@@ -123,6 +123,9 @@ internal static class XRInputSampler
     internal static string[] ControllerUsages(bool left) =>
         (left ? LeftReader : RightReader).Usages;
 
+    /// <summary>The <paramref name="left"/> controller's raw trackpad force, 0 with none (vr.505, #86).</summary>
+    internal static float PadForce(bool left) => (left ? LeftReader : RightReader).PadForce;
+
     private static void Sample()
     {
         if (Time.frameCount == lastFrame)

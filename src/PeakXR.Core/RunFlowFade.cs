@@ -116,7 +116,7 @@ public sealed class RunFlowFade
 /// The run-start wake-up on the beach in Fade mode: hidden (loading room, then black) while the body lies on the
 /// sand. One <see cref="Budget"/> from the spawn covers the room and the black hold together, so a body that
 /// stays down never keeps the player out longer. A body resting off the ground ends it early: the game drains
-/// its fall timer at only 0.2x there (A/Character.cs:1166-1175), up to ~35 s for Fall(7).
+/// its fall timer at only 0.2x there (A/Character.cs:1206-1216), up to ~35 s for Fall(7).
 /// </summary>
 public sealed class BeachWake
 {

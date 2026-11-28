@@ -34,7 +34,7 @@ public class ClimbInputTests
 
     [Fact]
     public void DownSpeed_IsThreeTimesTheBareWallSpeed() =>
-        // CharacterClimbing.cs:305: normalized * -3, with neither staminaMod nor the surface multiplier.
+        // CharacterClimbing.cs:320: normalized * -3, with neither staminaMod nor the surface multiplier.
         TestUtil.Near(3f * 4f * 1.5f * 0.4f / 1.4f, ClimbInput.DownSpeed(4f, 1.5f));
 
     [Fact]

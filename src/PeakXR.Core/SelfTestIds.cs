@@ -8,7 +8,7 @@ namespace PeakXR.Core;
 /// </summary>
 public static class SelfTestIds
 {
-    /// <summary>Ids built at run time: one per item, use, mob, segment jump and time of day.</summary>
+    /// <summary>Ids built at run time: one per item, use, mob, segment jump, time of day and settings section.</summary>
     public static readonly string[] DynamicPrefixes =
     {
         "item.",
@@ -16,6 +16,7 @@ public static class SelfTestIds
         "mob.",
         "06-segment-",
         "07-time-",
+        "set.",
     };
 
     /// <summary>Steps a filtered run keeps while a selected step is still to come: the title, the session, the solo start,
@@ -191,7 +192,6 @@ public static class SelfTestIds
         "vr.18-emote-wheel",
         "vr.185-menu-recenter",
         "vr.248-menu-follow-text",
-        "vr.186-cheer",
         "vr.187-passport-swipe",
         "vr.188-ptt-button",
         "vr.19-laser",
@@ -222,6 +222,7 @@ public static class SelfTestIds
         "vr.503-wrist-skin",
         "vr.504-hold-sweep",
         "vr.495b-kit-past-body",
+        "vr.495c-bandage-to-pack",
         "vr.23-parasol",
         "vr.230-stoop-reach",
         "vr.231-frame-budget",
@@ -267,9 +268,7 @@ public static class SelfTestIds
         "vr.253-climb-fist-no-piton",
         "vr.268-climb-hand-piton",
         "vr.275-revive-statue",
-        "vr.283-feed-friend",
         "vr.284-ground-pack-stash",
-        "vr.285-friend-pack-stash",
         "vr.330-pack-stash",
         "vr.430-point-pack-open",
         "vr.431-point-pack-cancel",
@@ -283,7 +282,6 @@ public static class SelfTestIds
         "vr.424-reach-out-far",
         "vr.450-throw-over-slot",
         "vr.451-slot-yields-to-item",
-        "vr.452-no-cheer-reaching",
         "vr.269-end-screen-head",
         "vr.270-banner-head-card",
         "vr.271-pause-head",
@@ -337,6 +335,7 @@ public static class SelfTestIds
         "vr.26-light-with-flame",
         "vr.27-warm-hands",
         "vr.28-use-while-pointing",
+        "vr.570-basketball-no-dribble",
         "vr.29-ground-backpack",
         "vr.30-guide",
         "vr.31-practice",
@@ -357,7 +356,6 @@ public static class SelfTestIds
         "vr.43d-rope-to-vine",
         "vr.44-piton-hang",
         "vr.44b-handle-rest",
-        "vr.44c-pickaxe-hang",
         "vr.44d-hammer-spike",
         "vr.44e-item-hand-no-hang",
         "vr.44f-spike-second-slot",
@@ -423,5 +421,29 @@ public static class SelfTestIds
         "vr.93b-summit-countdown",
         "vr.94-effigy-nobody-down",
         "walk-to-host",
+        "vr.164b-amulet-petrify",
+        "vr.208-poke-pause",
+        "vr.176-slider-decimals",
+        "vr.177-climb-toggle-grip",
+        "vr.509-free-item-prop",
+        "vr.580-snowball-roll",
+        "vr.581-snowball-too-heavy",
+        "vr.582-emote-arms",
+        "vr.583-backflip-fade",
+        "vr.584-book-carried-past",
+        "vr.585-amulet-raised",
+        "vr.586-cannibal-hold",
+        "vr.587-guidebook-at-hand",
+        "vr.560-warp-fade",
+        "vr.561-beach-wakeup",
+        "vr.562-portal-fade",
+        "vr.563-launches",
+        "vr.564-status-flash",
+        "vr.565-post-effect",
+        "vr.566-shake-rumble",
+        "vr.567-wind-vignette",
+        "vr.16b-smooth-turn",
+        "vr.309e-stick-hand",
+        "set.",
     };
 }

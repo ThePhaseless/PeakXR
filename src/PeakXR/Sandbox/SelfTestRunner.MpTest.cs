@@ -734,7 +734,9 @@ internal sealed partial class SelfTestRunner
         string skip =
             vr && !VRSession.Active ? "VR not active"
             : after != null && !StepPassed(after)
-                ? after + " did not pass, and this step carries on its item"
+                ? SelfTestReport.CouldNotSetUp(
+                    after + " did not pass, and this step carries on its item"
+                )
             : null;
         if (skip != null)
         {
@@ -1167,13 +1169,12 @@ internal sealed partial class SelfTestRunner
                 .Append("\":")
                 .Append(kv.Value);
         ReportDegraded();
-        int skipped = report.Steps.Count - report.Passed - report.Failed;
         var done = new JsonLine()
             .Num("t", Unix)
             .Str("reason", reason)
             .Num("pass", report.Passed)
             .Num("fail", report.Failed)
-            .Num("skip", skipped)
+            .Num("skip", report.Skipped)
             .Bool("vr", VRSession.Active)
             .Num("sent151", MpSendProbe.Sent.TryGetValue(151, out int n) ? n : 0)
             .Raw("sent", sent.Append('}').ToString());
@@ -1587,7 +1588,7 @@ internal sealed partial class SelfTestRunner
             )
         )
         {
-            stepSkip = "no open ground 3 m out in view of both players for the host to ping";
+            SetupSkip("no open ground 3 m out in view of both players for the host to ping");
             yield break;
         }
         Face(spot);
@@ -1639,7 +1640,9 @@ internal sealed partial class SelfTestRunner
     /// the pass's Start (BoardingPass.startGameButton, :111, :228), and AirportCheckInKiosk.StartGame (:117-122) asks
     /// the master to load the island (:135-152): the vanilla host by default, A itself under <c>-mprole a-host</c>,
     /// where the RPC to the master runs here and A loads the island for both. Without VR, or when the hand path does not
-    /// start the load, StartGame is called directly and the note names that shortcut.
+    /// start the load, StartGame is called directly and the note names that shortcut. A flat A still passes; a VR A
+    /// records a could-not-set-up SKIP, since the hand path went untested (#96), and the island still loads for the
+    /// steps after it.
     /// </summary>
     IEnumerator Board()
     {
@@ -1650,6 +1653,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         string shortcut = "no VR";
+        string untested = null;
         if (VRSession.Active)
         {
             // Inside the game's 2 m interact reach (Interaction.cs:7).
@@ -1658,8 +1662,13 @@ internal sealed partial class SelfTestRunner
         }
         if (!LoadingScreenHandler.loading)
         {
-            // shortcut: the island load is asked for directly; the note says which part of the hand path failed.
-            Note("shortcut: StartGame called directly, " + shortcut);
+            // The island load is asked for directly; the note says which part of the hand path failed. In VR the step
+            // stands for the hand path, so a shortcut there leaves it untested (#96): a SKIP once the island is up.
+            string why = "shortcut: StartGame called directly, " + shortcut;
+            if (VRSession.Active)
+                untested = why;
+            else
+                Note(why);
             kiosk.StartGame(0);
         }
         yield return Until(() => LoadingScreenHandler.loading, 30f, "level load did not start");
@@ -1681,7 +1690,10 @@ internal sealed partial class SelfTestRunner
         );
         yield return Wait(2f);
         string scene = "on " + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-        stepNote = stepNote != null ? scene + "; " + stepNote : scene;
+        if (untested != null)
+            SetupSkip(scene + "; " + untested + (stepNote != null ? "; " + stepNote : ""));
+        else
+            stepNote = stepNote != null ? scene + "; " + stepNote : scene;
     }
 
     /// <summary>The player's path through the kiosk (see <see cref="Board"/>): the free hand's grip opens the pass, the
@@ -2103,10 +2115,11 @@ internal sealed partial class SelfTestRunner
             Fail(letGoNote + F($" (the last of {tried} wall(s) tried)"));
             yield break;
         }
-        stepSkip =
+        SetupSkip(
             walls.Count == 0
                 ? $"no wall steep enough to climb ({MinWallAngle:0} deg from up or more from the hold to 1 m above) with walkable ground in front within {MpWallRange:0} m; online no test wall can be placed"
-                : $"none of the {tried} nearest climbable walls ({walls.Count} within {MpWallRange:0} m) was reachable on foot";
+                : $"none of the {tried} nearest climbable walls ({walls.Count} within {MpWallRange:0} m) was reachable on foot"
+        );
     }
 
     /// <summary>The last <see cref="ClimbWall"/> failed because the game ended the climb during the pull with stamina
@@ -2310,8 +2323,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// Food held at the host's mouth with the trigger up: after the mouth dwell (<see cref="HandOver.MouthDwell"/>, issue
-    /// #14) interact.social's feed (Social/SocialHands.cs UpdateFeed) holds use-secondary, the game's feed path runs (Item.SendFeedDataRPC, Item.cs:996; Character.FeedItem, Character.cs:1637 ->
-    /// GetFedItemRPC :1643 on the host, who needs to do nothing).
+    /// #14) interact.social's feed (Social/SocialHands.cs UpdateFeed) holds use-secondary, the game's feed path runs (Item.SendFeedDataRPC, Item.cs:996; Character.FeedItem, Character.cs:1680 ->
+    /// GetFedItemRPC :1686 on the host, who needs to do nothing).
     /// </summary>
     IEnumerator Feed()
     {
@@ -2712,7 +2725,7 @@ internal sealed partial class SelfTestRunner
         Face(HostPart(host, BodypartType.Head));
         if (Fed() || used)
         {
-            stepSkip = "the walk in fed the host, so the stance never came: " + Seen();
+            SetupSkip("the walk in fed the host, so the stance never came: " + Seen());
             yield break;
         }
         var grip = HeldGrip.Of(rig, Script(left), item);
@@ -3132,8 +3145,10 @@ internal sealed partial class SelfTestRunner
         if (missed != null)
             Fail(missed + $" (the last of {tried.Count} tried){spawnNote}");
         else
-            stepSkip = F(
-                $"no reachable item among {tried.Count} tried within {MpFetchRange:0} m of the host{(tried.Count > 0 ? $"; the last lay {lastFar:0.0} m off and the walk stopped {lastShort:0.0} m short" : "")}{(Now >= giveUp ? $"; gave up after {MpFetchSeconds:0} s" : "")}{spawnNote}"
+            SetupSkip(
+                F(
+                    $"no reachable item among {tried.Count} tried within {MpFetchRange:0} m of the host{(tried.Count > 0 ? $"; the last lay {lastFar:0.0} m off and the walk stopped {lastShort:0.0} m short" : "")}{(Now >= giveUp ? $"; gave up after {MpFetchSeconds:0} s" : "")}{spawnNote}"
+                )
             );
     }
 
@@ -3592,7 +3607,7 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- world queries
 
-    /// <summary>The other player: the first non-bot remote character (Character.cs:131 AllCharacters).</summary>
+    /// <summary>The other player: the first non-bot remote character (Character.cs:133 AllCharacters).</summary>
     static Character Host()
     {
         foreach (var c in Character.AllCharacters)
@@ -3723,6 +3738,7 @@ internal sealed partial class SelfTestRunner
         yield return MpStep("reach-deny", 40f, true, ReachDeny());
         yield return MpStep("reach-look", 60f, true, MpReachLook());
         yield return MpStep("reach", 50f, true, MpReach());
+        yield return MpStep("vr.586-cannibal-hold", 60f, true, CannibalHoldStep());
         // The reach-out (#70) from 3 m: the no-catch steps first, so one web lasts.
         yield return MpStep("vr.421-reach-out-cone", 50f, true, MpReachOutCone());
         yield return MpStep("vr.422-reach-out-idle", 50f, true, MpReachOutIdle());
@@ -3878,7 +3894,7 @@ internal sealed partial class SelfTestRunner
         askResult = result;
         askNote = note;
         if (result == AskResult.Refused && refusalSkips)
-            stepSkip = note;
+            SetupSkip(note);
         else if (optional)
             Plugin.Log.LogWarning("[mptest] " + note);
         else
@@ -3918,7 +3934,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The game's own wake for a character we own: statuses cleared, then the revive RPC
-    /// (RPCA_ReviveAtPosition, Character.cs:1799) where it lies.</summary>
+    /// (RPCA_ReviveAtPosition, Character.cs:1842) where it lies.</summary>
     static void Wake(Character c)
     {
         if (c == null || !(c.data.passedOut || c.data.dead))
@@ -3941,7 +3957,7 @@ internal sealed partial class SelfTestRunner
         // The host can leave mid-step (MP run 15, #104: B quit at its time limit and Face threw on a null host).
         if (Host() == null)
         {
-            stepSkip = "no host";
+            SetupSkip("no host");
             yield break;
         }
         yield return WalkTo(HostCenter, stop, true);
@@ -3950,7 +3966,7 @@ internal sealed partial class SelfTestRunner
         var host = Host();
         if (host == null)
         {
-            stepSkip = "no host";
+            SetupSkip("no host");
             yield break;
         }
         Face(host.Head);
@@ -4045,7 +4061,7 @@ internal sealed partial class SelfTestRunner
         float past = PastArm(left, Part());
         if (past > 0f)
         {
-            stepSkip = $"the host's hand is {past:0.00} m past a real arm's reach";
+            SetupSkip($"the host's hand is {past:0.00} m past a real arm's reach");
             yield break;
         }
         // On its feet and not sliding: a body sliding down ground too steep to stand carries the hand off the friend's
@@ -4058,8 +4074,10 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(Footed, 1.5f);
         if (!Footed())
         {
-            stepSkip = F(
-                $"A slides on ground too steep to stand, {c.Center.y - host.Center.y:0.00} m above the host"
+            SetupSkip(
+                F(
+                    $"A slides on ground too steep to stand, {c.Center.y - host.Center.y:0.00} m above the host"
+                )
             );
             yield break;
         }
@@ -4339,8 +4357,10 @@ internal sealed partial class SelfTestRunner
         // A clear margin past the game's cone, so the reach plainly cannot catch.
         if (off <= SocialIntent.ReachConeDegrees + 5f)
         {
-            stepSkip = F(
-                $"the turn left the look {off:0} deg off the host, too close to the game's {SocialIntent.ReachConeDegrees:0} deg cone for a clear test (wanted over {SocialIntent.ReachConeDegrees + 5f:0})"
+            SetupSkip(
+                F(
+                    $"the turn left the look {off:0} deg off the host, too close to the game's {SocialIntent.ReachConeDegrees:0} deg cone for a clear test (wanted over {SocialIntent.ReachConeDegrees + 5f:0})"
+                )
             );
             yield break;
         }
@@ -4393,7 +4413,7 @@ internal sealed partial class SelfTestRunner
             && c.data.sinceGrabFriend >= 0.3f
         )
         {
-            stepSkip = "B's own client caught the reach before the cue's dwell: " + lookNote;
+            SetupSkip("B's own client caught the reach before the cue's dwell: " + lookNote);
             yield break;
         }
         yield return ExpectCue(false, DenyReason.WrongAngle, gripMark, false, 2f);
@@ -4623,7 +4643,7 @@ internal sealed partial class SelfTestRunner
         var over = OverReach(true) ?? OverReach(false);
         if (over != null)
         {
-            stepSkip = "stooped to the lying host, " + over + "; " + stand;
+            SetupSkip("stooped to the lying host, " + over + "; " + stand);
             yield break;
         }
         Script(true).Grip = Script(false).Grip = 1f;
@@ -4768,7 +4788,7 @@ internal sealed partial class SelfTestRunner
         // invisible pack on a host who had none).
         if (visuals == null || !SocialHands.WearsPack(host))
         {
-            stepSkip = "the host wears no pack";
+            SetupSkip("the host wears no pack");
             yield break;
         }
         yield return FreeHands();
@@ -4778,7 +4798,7 @@ internal sealed partial class SelfTestRunner
         yield return BehindHost(host);
         if (!mpBehind)
         {
-            stepSkip = "no reachable spot behind the host";
+            SetupSkip("no reachable spot behind the host");
             yield break;
         }
         Face(visuals.transform.position);
@@ -4821,15 +4841,17 @@ internal sealed partial class SelfTestRunner
             // Within 110° vanilla takes the hold anyway, so a pass would not show the hand pick (SocialPatches.PackPick).
             if (off < 110f)
             {
-                stepSkip = F(
-                    $"the look is only {off:0}° off the pack's facing, which vanilla accepts ({Mathf.Abs(side):0}° off it facing the pack, then turned {turn * (MpPackBodyTurn + MpPackNeckTurn):+0;-0}°)"
+                SetupSkip(
+                    F(
+                        $"the look is only {off:0}° off the pack's facing, which vanilla accepts ({Mathf.Abs(side):0}° off it facing the pack, then turned {turn * (MpPackBodyTurn + MpPackNeckTurn):+0;-0}°)"
+                    )
                 );
                 yield break;
             }
             float past = PastArm(left, visuals.transform.position);
             if (past > 0f)
             {
-                stepSkip = F($"the host's pack is {past:0.00} m past a real arm's reach");
+                SetupSkip(F($"the host's pack is {past:0.00} m past a real arm's reach"));
                 yield break;
             }
             yield return MoveTo(left, () => visuals.transform.position, 0.6f);
@@ -4911,7 +4933,7 @@ internal sealed partial class SelfTestRunner
                 : null;
         if (visuals == null || !SocialHands.WearsPack(host))
         {
-            stepSkip = "the host wears no pack";
+            SetupSkip("the host wears no pack");
             yield break;
         }
         if (!Inventory.InventoryConfig.Instance.StashIntoPacks)
@@ -4945,7 +4967,7 @@ internal sealed partial class SelfTestRunner
         yield return BehindHost(host);
         if (!mpBehind)
         {
-            stepSkip = "no reachable spot behind the host";
+            SetupSkip("no reachable spot behind the host");
             yield break;
         }
         Face(visuals.transform.position);
@@ -4965,8 +4987,10 @@ internal sealed partial class SelfTestRunner
         float levelReach = SocialConfig.Instance.Reach + MpShoulderReach;
         if (past > 0f && (up >= 0f || level > levelReach))
         {
-            stepSkip = F(
-                $"the host's pack is {past:0.00} m past a real arm's reach ({level:0.00} m out, {up:+0.00;-0.00} m up from the shoulder)"
+            SetupSkip(
+                F(
+                    $"the host's pack is {past:0.00} m past a real arm's reach ({level:0.00} m out, {up:+0.00;-0.00} m up from the shoulder)"
+                )
             );
             yield break;
         }
@@ -5042,7 +5066,7 @@ internal sealed partial class SelfTestRunner
                 : null;
         if (visuals == null || !SocialHands.WearsPack(host))
         {
-            stepSkip = "the host wears no pack";
+            SetupSkip("the host wears no pack");
             yield break;
         }
         if (
@@ -5078,7 +5102,7 @@ internal sealed partial class SelfTestRunner
         yield return BehindHost(host);
         if (!mpBehind)
         {
-            stepSkip = "no reachable spot behind the host";
+            SetupSkip("no reachable spot behind the host");
             yield break;
         }
         var c = Character.localCharacter;
@@ -5339,7 +5363,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             // B's boost is the step: B's own JumpRpc(true) reaches A too and stamps sincePalJump on A's copy of B
-            // (CharacterMovement.cs:625-629, Character.cs:1238).
+            // (CharacterMovement.cs:625-629, Character.cs:1281).
             yield return Until(
                 () => host.data.sincePalJump < 1f,
                 1.5f,
@@ -5389,7 +5413,7 @@ internal sealed partial class SelfTestRunner
         }
         if (fire == null)
         {
-            stepSkip = $"no unlit campfire within {NearItems:0} m with the host away from it";
+            SetupSkip($"no unlit campfire within {NearItems:0} m with the host away from it");
             yield break;
         }
         yield return WalkTo(() => fire.transform.position, 1.2f, true);
@@ -5426,7 +5450,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (Host() == null)
         {
-            stepSkip = "no host";
+            SetupSkip("no host");
             yield break;
         }
         yield return FreeHands();

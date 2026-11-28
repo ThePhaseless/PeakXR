@@ -319,6 +319,65 @@ public class SelfUseDwellTests
         Assert.False(arm);
     }
 
+    /// <summary>The self-test's rest pose after a pull-away: 0.25 m to the side, 0.35 m under and 0.4 m ahead of the
+    /// eyes.</summary>
+    private static Vector3 FrontRest => Eyes + new Vector3(0.25f, -0.35f, 0.4f);
+
+    [Fact]
+    public void APressUnderWayEndsWhenTheHandIsLoweredToRestWithABigItemStillTouching()
+    {
+        // use.ClimbingChalk: the 0.28 m chalk box, pressed to the chest, then the hand back at its rest. The box still
+        // reached the torso or the other forearm, and the press rode on for 0.6 s and more.
+        const float ChalkReach = 0.35f;
+        bool touches =
+            BodyZones.TorsoDistance(FrontRest, Eyes, Vector3.UnitZ, TorsoRadius) - ChalkReach
+            <= Exit;
+        Assert.True(
+            touches,
+            "the item itself has to reach the torso from there, or this proves nothing"
+        );
+        bool near = BodyZones.HandNearTorso(FrontRest, Eyes, Vector3.UnitZ, TorsoRadius);
+        bool there = BodyZones.HandAtTorso(FrontRest, Eyes, Vector3.UnitZ, TorsoRadius);
+        Assert.False(BodyZones.PressContact(touches, underWay: true, there, near));
+    }
+
+    [Fact]
+    public void APressUnderWayRidesOutAHandJustPastWhereItCouldStart()
+    {
+        // A wrap's circling hand: a palm out from the chest plus a little more.
+        var wrap = Eyes + new Vector3(0f, -0.45f, 0.37f);
+        Assert.False(BodyZones.HandAtTorso(wrap, Eyes, Vector3.UnitZ, TorsoRadius));
+        Assert.True(BodyZones.HandNearTorso(wrap, Eyes, Vector3.UnitZ, TorsoRadius));
+        Assert.True(BodyZones.PressContact(true, underWay: true, handThere: false, handNear: true));
+        // Not to start one, and never without the item touching.
+        Assert.False(
+            BodyZones.PressContact(true, underWay: false, handThere: false, handNear: true)
+        );
+        Assert.False(
+            BodyZones.PressContact(false, underWay: true, handThere: true, handNear: true)
+        );
+    }
+
+    [Fact]
+    public void AWrapUnderWayHoldsWithTheHandAPalmPastTheOtherForearm()
+    {
+        const float Radius = 0.12f;
+        var other = new Vector3(0f, 1.1f, 0.4f);
+        var arm = other - Vector3.UnitZ * 0.17f;
+        var past = arm + Vector3.UnitX * 0.25f;
+        Assert.False(BodyZones.HandAtForearm(past, other, Vector3.UnitZ, Radius));
+        Assert.True(BodyZones.HandNearForearm(past, other, Vector3.UnitZ, Radius));
+        // Hands idling apart at the rest pose, 0.5 m: not near.
+        Assert.False(
+            BodyZones.HandNearForearm(
+                FrontRest,
+                FrontRest - Vector3.UnitX * 0.5f,
+                Vector3.UnitZ,
+                Radius
+            )
+        );
+    }
+
     [Fact]
     public void LosingContactStartsTheDwellOver()
     {
@@ -633,4 +692,109 @@ public class SelfUseDwellTests
             Assert.False(book.NeedsStill || book.Settling);
         }
     }
+
+    /// <summary>The eyes after a nod of <paramref name="pitch"/> degrees (down positive) about the fixed neck of
+    /// <see cref="Eyes"/>: they drop and come forward, the body stays.</summary>
+    private static (Vector3 Eyes, Quaternion Rot) Nodded(float pitch)
+    {
+        var rot = UnityQuat.Euler(pitch, 0f, 0f);
+        return (Neck - UnityQuat.Rotate(rot, BodySlotLayout.NeckFromHead), rot);
+    }
+
+    private static Vector3 Level(float pitch)
+    {
+        var (eyes, rot) = Nodded(pitch);
+        return BodyZones.LevelEyes(eyes, rot, Vector3.UnitZ, BodySlotLayout.NeckFromHead);
+    }
+
+    [Fact]
+    public void LevelEyesUndoesANodAboutTheNeck()
+    {
+        Assert.True(
+            Vector3.Distance(Nodded(40f).Eyes, Eyes) > 0.07f,
+            "the nod has to move the eyes"
+        );
+        Assert.True(Vector3.Distance(Level(40f), Eyes) < 1e-4f);
+        Assert.True(Vector3.Distance(Level(-25f), Eyes) < 1e-4f);
+        Assert.True(Vector3.Distance(Level(0f), Eyes) < 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(40f, 90f, 0f)]
+    [InlineData(40f, 180f, 0f)] // facing world -Z
+    [InlineData(-25f, -135f, 0f)]
+    [InlineData(30f, 0f, 20f)] // a tilt to one side
+    [InlineData(40f, 180f, -15f)]
+    [InlineData(-25f, 60f, 25f)]
+    public void LevelEyesUndoesANodAtAnyHeadingAndTilt(float pitch, float yaw, float roll)
+    {
+        var rot = UnityQuat.Euler(pitch, yaw, roll);
+        var offset = BodySlotLayout.NeckFromHead;
+        var eyes = Neck - UnityQuat.Rotate(rot, offset);
+        float rad = yaw * MathF.PI / 180f;
+        var flat = new Vector3(MathF.Sin(rad), 0f, MathF.Cos(rad));
+        TestUtil.Near(
+            Neck - UnityQuat.Rotate(UnityQuat.Euler(0f, yaw, 0f), offset),
+            BodyZones.LevelEyes(eyes, rot, flat, offset)
+        );
+    }
+
+    [Theory]
+    [InlineData(89f)] // just inside the head's horizontal forward
+    [InlineData(89.9f)] // just past it: the top of the head takes over
+    [InlineData(90f)]
+    [InlineData(-90f)] // head right back
+    [InlineData(-89.9f)]
+    [InlineData(45f)]
+    public void FlatForwardKeepsTheHeadingLookingStraightDown(float pitch)
+    {
+        // #147 review: the heading fell back to world +Z past ~89.4 degrees, so a player facing -Z who looked down at
+        // the chest had the torso swing 0.34 m round in that frame.
+        foreach (float yaw in new[] { 180f, 30f, -100f })
+        {
+            var rot = UnityQuat.Euler(pitch, yaw, 0f);
+            float rad = yaw * MathF.PI / 180f;
+            TestUtil.Near(
+                new Vector3(MathF.Sin(rad), 0f, MathF.Cos(rad)),
+                BodyZones.FlatForward(
+                    UnityQuat.Rotate(rot, Vector3.UnitZ),
+                    UnityQuat.Rotate(rot, Vector3.UnitY)
+                ),
+                1e-3f
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(-0.27f, 40f)] // upper chest, nodding down to watch the bandage
+    [InlineData(-0.68f, 40f)] // belly, nodding down
+    [InlineData(-0.27f, -25f)] // upper chest, looking up
+    [InlineData(-0.68f, -25f)] // belly, looking up
+    public void APressUnderWayRidesOutANodWithTheHandStill(float below, float pitch)
+    {
+        // #147 review: the band hung from the eyes, so a nod moved it 8 cm under a still hand and one frame off ended
+        // the press. It hangs from the neck now.
+        var hand = Eyes + new Vector3(0f, below, 0.12f);
+        Assert.True(BodyZones.HandAtTorso(hand, Eyes, Vector3.UnitZ, TorsoRadius));
+        Assert.True(BodyZones.HandAtTorso(hand, Level(pitch), Vector3.UnitZ, TorsoRadius));
+        Assert.True(BodyZones.HandNearTorso(hand, Level(pitch), Vector3.UnitZ, TorsoRadius));
+    }
+
+    [Fact]
+    public void APressUnderWayRidesOutAHandJustAboveOrBelowTheBand()
+    {
+        foreach (
+            float below in new[] { -BodyZones.TorsoTop + 0.04f, -BodyZones.TorsoBottom - 0.04f }
+        )
+        {
+            var hand = Eyes + new Vector3(0f, below, 0.12f);
+            Assert.False(BodyZones.HandAtTorso(hand, Eyes, Vector3.UnitZ, TorsoRadius));
+            Assert.True(BodyZones.HandNearTorso(hand, Eyes, Vector3.UnitZ, TorsoRadius));
+        }
+    }
+
+    [Fact]
+    public void APressUnderWayStillEndsWithTheArmHangingByTheHip() =>
+        // be075725: the slack must not reach a hand lowered to rest, nodding or not.
+        Assert.False(BodyZones.HandNearTorso(HipHang, Level(40f), Vector3.UnitZ, TorsoRadius));
 }

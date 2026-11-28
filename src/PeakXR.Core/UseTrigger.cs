@@ -4,7 +4,7 @@ namespace PeakXR.Core;
 /// Which trigger is the game's primary use and which the secondary. The holding hand's is primary; empty-handed the
 /// dominant hand's, like the mouse buttons. While exactly one hand holds the climber (a wall, rope, vine or handle) and
 /// nothing is held, that hand is primary, so the free hand is the secondary use (the empty-hand reach to a friend,
-/// Character.cs:1200). A piton from the pockets comes from a hand on the wall instead (<see cref="UseTrigger.Piton"/>).
+/// Character.cs:1243). A piton from the pockets comes from a hand on the wall instead (<see cref="UseTrigger.Piton"/>).
 /// </summary>
 public static class UseHands
 {

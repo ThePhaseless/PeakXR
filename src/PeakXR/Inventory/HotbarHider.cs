@@ -8,7 +8,7 @@ namespace PeakXR.Inventory;
 /// Hides the game's 2D hotbar (<c>GUIManager.items</c>, <c>backpack</c>, <c>temporaryItem</c>, A/GUIManager.cs:32-36)
 /// on the VR HUD while <see cref="SlotGhosts"/> draws the hotbar on the body, so the inventory reads as slots you
 /// reach for instead of numbered buttons. Each cell's row gets a <c>CanvasGroup</c> at alpha 0: the game keeps
-/// driving the cells (<c>UpdateItems</c>, A/GUIManager.cs:1109), nothing is moved, and removing the groups
+/// driving the cells (<c>UpdateItems</c>, A/GUIManager.cs:1135), nothing is moved, and removing the groups
 /// restores the hotbar exactly.
 /// </summary>
 internal static class HotbarHider
@@ -22,7 +22,7 @@ internal static class HotbarHider
     private static bool loggedOwnGroup;
 
     /// <summary>Hides or restores to match <paramref name="hide"/>; cheap to call every frame. While spectating the
-    /// 2D hotbar shows the friend's items (A/GUIManager.cs:1126); it hides only while ui.spatial draws those items
+    /// 2D hotbar shows the friend's items (A/GUIManager.cs:1152); it hides only while ui.spatial draws those items
     /// around the friend's belt instead.</summary>
     public static void Sync(bool hide)
     {

@@ -533,7 +533,9 @@ internal sealed partial class Observer : MonoBehaviour
                 )
                 .Num("localSinceGrab", local.data.sinceGrabFriend)
                 // Player.backpackSlot (Player.cs:21): still worn after A held it from behind.
-                .Bool("localPack", local.player != null && !local.player.backpackSlot.IsEmpty());
+                .Bool("localPack", local.player != null && !local.player.backpackSlot.IsEmpty())
+                // vr.586: B was not eaten by A's cannibal hold (GetEaten → DieInstantly, CharacterInteractible.cs:183-192).
+                .Bool("localDead", local.data.dead);
         }
         j.Bool("localFell", localFell)
             .Bool("localPalJumped", localPalJumped)

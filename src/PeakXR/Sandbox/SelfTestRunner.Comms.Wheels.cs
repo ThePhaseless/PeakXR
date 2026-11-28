@@ -27,7 +27,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.126: on a wall (the vr.15 grip), holding the emote binding keeps the wheel shut (GUIManager.UpdateEmoteWheel,
-    /// A/GUIManager.cs:563 tests isClimbing) and the opening hand gets NotWhileClimbing.
+    /// A/GUIManager.cs:589 tests isClimbing) and the opening hand gets NotWhileClimbing.
     /// </summary>
     IEnumerator WheelClimbingStep()
     {

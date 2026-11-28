@@ -12,7 +12,7 @@ namespace PeakXR.UI.Spatial;
 /// <summary>
 /// U2: a held item's prompts as labels beside the hand whose buttons do them. The game writes
 /// <c>itemPromptMain/Secondary/Scroll/Drop/Throw</c> (A/GUIManager.cs:102-110) in <c>UpdateItemPrompts</c>
-/// (A/GUIManager.cs:1170) from <c>Item.UIData</c>, localised and swapped at runtime (Lantern, A/Lantern.cs:150); the
+/// (A/GUIManager.cs:1196) from <c>Item.UIData</c>, localised and swapped at runtime (Lantern, A/Lantern.cs:150); the
 /// texts go to the hand <see cref="ControllerLabels"/> picks from the binding table, the item hand, the dominant hand
 /// and the drop-button setting, so they always say what your controller does. Each hand's labels stand in a column on
 /// its outer side, clear of the hand mesh as you see it (<see cref="SpatialMath.BesideHand"/>), ordered top to bottom

@@ -38,6 +38,31 @@ internal sealed partial class SelfTestRunner
     /// <summary>Live mode: the step was chosen by name, so someone outside drives the headset.</summary>
     bool HeadsetOffLive => filter != null && filter.Matches(HeadsetOffId);
 
+    /// <summary>
+    /// After the wait for focus and a clear view: false, with the step's SKIP or failure set, when there is nothing to
+    /// start from (#170 item 11: the wait used to be judged on focus alone). No focus, or a headset not worn whose
+    /// focus fade holds, is not applicable; a worn headset with focus whose view never cleared is a setup failure.
+    /// </summary>
+    bool ClearToStart()
+    {
+        if (!VRSession.HasFocus)
+        {
+            stepSkip = $"no runtime focus to start from ({XRBootstrapDriver.FocusSource})";
+            return false;
+        }
+        if (FadeView.Alpha < 0.01f)
+            return true;
+        if (XRBootstrapDriver.UserPresent == false || XRBootstrapDriver.TakenOff)
+            stepSkip = $"headset not worn to start from ({XRBootstrapDriver.FocusSource})";
+        else
+            SetupFailed(
+                F(
+                    $"view never cleared to start from (drawn {FadeView.Alpha:0.00}, target {VRFade.Target:0.00})"
+                )
+            );
+        return false;
+    }
+
     IEnumerator HeadsetOffCheck()
     {
         var fails = new List<string>();
@@ -55,11 +80,8 @@ internal sealed partial class SelfTestRunner
         static bool Off() => !VRSession.HasFocus || XRBootstrapDriver.UserPresent == false;
 
         yield return WaitFor(() => VRSession.HasFocus && FadeView.Alpha < 0.01f, 10f);
-        if (!VRSession.HasFocus)
-        {
-            stepSkip = $"no runtime focus to start from ({XRBootstrapDriver.FocusSource})";
+        if (!ClearToStart())
             yield break;
-        }
 
         int savedState = XRSessionState.OpenXRState;
         bool savedLost = XRSessionState.OpenVRFocusLost;
@@ -483,11 +505,8 @@ internal sealed partial class SelfTestRunner
     IEnumerator WearSensorCheck()
     {
         yield return WaitFor(() => VRSession.HasFocus && FadeView.Alpha < 0.01f, 10f);
-        if (!VRSession.HasFocus)
-        {
-            stepSkip = $"no runtime focus to start from ({XRBootstrapDriver.FocusSource})";
+        if (!ClearToStart())
             yield break;
-        }
         var fails = new List<string>();
         var notes = new List<string>();
         var seen = new List<string>();
@@ -598,7 +617,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.490: the game's rebinding prompt, opened in the pause menu on a throwaway action. A controller press leaves it
+    /// vr.490: first the pause menu's Controls page shows the VR note (#209) at its top, clear of every rebind button.
+    /// Then the game's rebinding prompt, opened in the pause menu on a throwaway action. A controller press leaves it
     /// up and gets the refusal on that hand with the text saying why and how out; the headset coming off and back on,
     /// through the session state or the wear sensor alone, leaves it up, a player reaching for the keyboard; a Menu tap and the dashboard each end it through the page's own cancel, the
     /// action enabled again and the pause menu still open on the Controls page.
@@ -644,8 +664,20 @@ internal sealed partial class SelfTestRunner
         bool savedIdle = XRSessionState.OpenVRIdle;
         action.Enable();
         var notes = new List<string>();
+        // Reported in finally, so a note regression does not hide the prompt checks below.
+        string noteProblem = null;
         try
         {
+            handler.TransistionToPage<PauseMenuControlsPage>();
+            yield return Wait(0.3f);
+            noteProblem = ControlsNoteProblem(
+                handler.GetPage<PauseMenuControlsPage>() as PauseMenuControlsPage
+            );
+            if (noteProblem == null)
+                notes.Add("Controls page VR note shown");
+            // On a FAIL too: the picture shows where the note landed.
+            yield return Shot("vr-490-controls-note");
+
             handler.TransistionToPage<PauseMenuRebindKeyPage>();
             yield return Wait(0.2f);
             if (PromptEnded(handler, action) is { } first)
@@ -742,6 +774,13 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
+            if (noteProblem != null)
+            {
+                if (stepOk)
+                    Fail(noteProblem);
+                else
+                    failNote += "; " + noteProblem;
+            }
             XRSessionState.OpenXRState = savedState;
             XRSessionState.OpenVRFocusLost = savedLost;
             XRSessionState.OpenVRIdle = savedIdle;
@@ -752,6 +791,135 @@ internal sealed partial class SelfTestRunner
             RebindPromptTarget(savedTarget);
             EndHands();
         }
+    }
+
+    /// <summary>vr.490 (#209): null when the Controls page shows the VR note under its Back button, active, saying
+    /// what its bindings are for and where the controller layout is, inside the page's visible rect, its text fitting,
+    /// and clear of every other shown graphic (a backdrop under the whole note drawn before it); else what is
+    /// wrong.</summary>
+    static string ControlsNoteProblem(PauseMenuControlsPage page)
+    {
+        var note = page != null ? page.transform.Find(UI.Settings.ControlsNote.Name) : null;
+        if (note == null || !note.gameObject.activeInHierarchy)
+            return "the Controls page shows no VR note";
+        var text = note.GetComponent<TMPro.TMP_Text>();
+        if (
+            text == null
+            || !text.text.Contains("keyboard and gamepad")
+            || !text.text.Contains("VR Guide")
+        )
+            return $"the Controls page note does not say what it should: '{(text != null ? text.text : null)}'";
+        var space = page.transform;
+        var noteRect = LocalRect(space, (RectTransform)note);
+        if (noteRect.height <= 0f)
+            return "the Controls page note has no height";
+        // Inset half a unit so buttons laid out flush against the note do not count.
+        var inner = new Rect(
+            noteRect.x + 0.5f,
+            noteRect.y + 0.5f,
+            noteRect.width - 1f,
+            noteRect.height - 1f
+        );
+        foreach (var b in new[] { page.backButton, page.restoreAllButton })
+        {
+            if (b != null && LocalRect(space, (RectTransform)b.transform).Overlaps(inner))
+                return F(
+                    $"the Controls page note overlaps the {b.name} button: note {noteRect}, button {LocalRect(space, (RectTransform)b.transform)}"
+                );
+        }
+        var visible = UI.Settings.ControlsNote.VisibleRect((RectTransform)space);
+        if (
+            noteRect.xMin < visible.xMin - 0.5f
+            || noteRect.xMax > visible.xMax + 0.5f
+            || noteRect.yMin < visible.yMin - 0.5f
+            || noteRect.yMax > visible.yMax + 0.5f
+        )
+            return F(
+                $"the Controls page note runs out of the page's visible rect: note {noteRect}, visible {visible}"
+            );
+        text.ForceMeshUpdate(true);
+        if (text.isTextOverflowing)
+            return F(
+                $"the Controls page note's text overflows its rect at {text.fontSize:0.0} pt: note {noteRect}"
+            );
+        var buttons = page.GetComponentsInChildren<PauseMenuRebindButton>();
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            var button = buttons[i];
+            var buttonRect = LocalRect(space, (RectTransform)button.transform);
+            if (buttonRect.Overlaps(inner))
+                return F(
+                    $"the Controls page note overlaps the rebind button {button.name} ({i + 1} of {buttons.Length} shown): note {noteRect} up through {Layout(note, space)}; button {buttonRect} up through {Layout(button.transform, space)}; in {space.name}'s space"
+                );
+        }
+        // Any other shown graphic (keyboard- or gamepad-only objects, labels): in hierarchy order, the order a canvas
+        // draws them, so a backdrop under the whole note must come before it.
+        bool noteDrawn = false;
+        foreach (var g in page.GetComponentsInChildren<UnityEngine.UI.Graphic>())
+        {
+            if (g.transform.IsChildOf(note))
+            {
+                noteDrawn = true;
+                continue;
+            }
+            if (!g.enabled || g.color.a < 0.01f || g.transform == space)
+                continue;
+            var r = LocalRect(space, g.rectTransform);
+            if (!r.Overlaps(inner))
+                continue;
+            bool under =
+                r.xMin <= noteRect.xMin
+                && r.xMax >= noteRect.xMax
+                && r.yMin <= noteRect.yMin
+                && r.yMax >= noteRect.yMax;
+            if (under && !noteDrawn)
+                continue;
+            return F(
+                $"the Controls page note {(under ? "is drawn under" : "overlaps")} {g.GetType().Name} '{g.name}': note {noteRect}, it {r} up through {Layout(g.transform, space)}"
+            );
+        }
+        return null;
+    }
+
+    /// <summary>vr.490's diagnosis: each level from <paramref name="t"/> up to <paramref name="top"/>, with its sibling
+    /// index and the layout components that place its children.</summary>
+    static string Layout(Transform t, Transform top)
+    {
+        var levels = new List<string>();
+        for (; t != null; t = t.parent)
+        {
+            var group = t.GetComponent<UnityEngine.UI.HorizontalOrVerticalLayoutGroup>();
+            var other = t.GetComponent<UnityEngine.UI.LayoutGroup>();
+            string layout =
+                group != null
+                    ? F(
+                        $"{group.GetType().Name}{(group.enabled ? "" : " off")} control w {group.childControlWidth} h {group.childControlHeight}"
+                    )
+                : other != null ? other.GetType().Name + (other.enabled ? "" : " off")
+                : "no group";
+            if (t.GetComponent<UnityEngine.UI.ContentSizeFitter>() != null)
+                layout += ", fitter";
+            levels.Add($"'{t.name}' #{t.GetSiblingIndex()} ({layout}, {t.childCount} children)");
+            if (t == top)
+                break;
+        }
+        return string.Join(" < ", levels);
+    }
+
+    /// <summary>The rect's world corners in <paramref name="space"/>'s local space, as one axis-aligned rect.</summary>
+    static Rect LocalRect(Transform space, RectTransform rect)
+    {
+        var corners = new Vector3[4];
+        rect.GetWorldCorners(corners);
+        Vector2 min = space.InverseTransformPoint(corners[0]),
+            max = min;
+        for (int i = 1; i < 4; i++)
+        {
+            Vector2 p = space.InverseTransformPoint(corners[i]);
+            min = Vector2.Min(min, p);
+            max = Vector2.Max(max, p);
+        }
+        return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
     }
 
     /// <summary>Null while the prompt is up, else what ended it before anything pressed: a completed rebind leaves its

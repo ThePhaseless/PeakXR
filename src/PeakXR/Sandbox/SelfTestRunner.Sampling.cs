@@ -2,7 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using PeakXR.Core;
 using PeakXR.VR;
+using PeakXR.XR;
 using PeakXR.XRInput;
 using UnityEngine;
 
@@ -15,6 +17,13 @@ namespace PeakXR.Sandbox;
 /// the device names (the interaction profile) logged. Chosen by name it also waits for a driver outside (SteamVrMcp,
 /// or a person): it logs <c>drive k/N &lt;what&gt;</c> for each input in turn, waits for the sampler to read it
 /// steady, and judges its value, that everything else stays at rest, and the controller pose moves as told.
+/// On OpenVR every run also fails a hand whose render model has no grip component, so it keeps the raw controller
+/// pose (#227), and notes each grip offset. The start pose read gives both hands in the head frame, to compare the
+/// grip across runtimes, and the menu drive goes to the hand the right controller's <see cref="ControllerLayout"/>
+/// reads the menu from (the right pad on an Index, the left menu button on Touch). The Index pad squeeze is then
+/// driven again with the right grip closed and must not read Menu (#86); it counts only once the menu drive's press is
+/// released (the <c>armed</c> line tells the driver), and skips on a controller without a force-read pad. A refused
+/// squeeze gets no cue, by decision.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -29,6 +38,7 @@ internal sealed partial class SelfTestRunner
         Secondary,
         StickClick,
         Menu,
+        GripPad,
         Start,
         Move,
         Turn,
@@ -69,6 +79,12 @@ internal sealed partial class SelfTestRunner
         ),
         (false, Drive.Turn, new(90f, 0f), "right set_controller_pose [0.15,1.65,-0.45] yaw 90"),
         (false, Drive.Menu, default, "right press_button trackpad"),
+        (
+            false,
+            Drive.GripPad,
+            new(0.9f, 0f),
+            "right release_button trackpad, wait for the armed line, then set_grip 0.90, then press_button trackpad (grip first, keep both)"
+        ),
         (false, Drive.Release, default, "release everything"),
     };
 
@@ -115,6 +131,18 @@ internal sealed partial class SelfTestRunner
                             missing.Add(usage);
                 if (missing.Count > 0)
                     fails.Add($"{Side(left)} lacks {string.Join(", ", missing)}");
+                if (VRSession.Running == VRRuntime.OpenVR)
+                {
+                    // Unity axes: grip reads about (0, -0.015, -0.130), handgrip (-0.004, 0.004, -0.076).
+                    if (OpenVRGrip.TryGet(left, out var gp, out var gr))
+                        notes.Add(
+                            $"{Side(left)} OpenVR grip offset {gp.ToString("F3", CultureInfo.InvariantCulture)} {gr.eulerAngles.ToString("F1", CultureInfo.InvariantCulture)}"
+                        );
+                    else
+                        fails.Add(
+                            $"{Side(left)} keeps the raw controller pose: no grip found (no device in its role, no render model name, or no openxr_grip, grip or handgrip component on the model) (#227)"
+                        );
+                }
             }
             int steady = 0;
             yield return WaitFor(
@@ -155,15 +183,58 @@ internal sealed partial class SelfTestRunner
         for (int i = 0; i < n; i++)
         {
             var (left, what, value, say) = SamplingDrives[i];
+            // The game's menu is the right pad when it sits beside face buttons (Index), else the left menu button
+            // (Touch); ControllerLayout, as ControllerReader reads it.
+            if (what == Drive.Menu)
+            {
+                var r = ControllerLayout.From(XRInputSampler.ControllerUsages(false));
+                if (!(r.PadMenuClick || r.PadMenuForce))
+                {
+                    left = true;
+                    say = "left press_button system (the Touch menu button through ALVR's mapping)";
+                }
+            }
             var label = $"{i + 1}/{n} {say}";
+            if (what == Drive.GripPad)
+            {
+                // The drive presses with force only, and only a force-read pad has the menu #86 is about.
+                var r = ControllerLayout.From(XRInputSampler.ControllerUsages(false));
+                if (!r.PadMenuForce)
+                {
+                    Plugin.Log.LogInfo(
+                        $"[selftest] {SamplingId}: drive {label} skipped: no pad force on this controller"
+                    );
+                    notes.Add($"{i + 1} skipped: no pad force");
+                    continue;
+                }
+            }
             HandState lastL = VRInput.Left,
                 lastR = VRInput.Right;
             var fromR = VRInput.Right;
             int steady = 0;
+            bool armed = false,
+                menuSeen = false;
             Plugin.Log.LogInfo($"[selftest] {SamplingId}: drive {label} (release the last first)");
             bool Seen()
             {
                 ref var hand = ref VRInput.Hand(left);
+                if (what == Drive.GripPad)
+                {
+                    // The menu drive's pad press is gone: from here a press is this drive's, and both latches re-armed.
+                    if (
+                        !armed
+                        && !hand.Menu
+                        && XRInputSampler.PadForce(left) <= ControllerMap.PadMenuForce
+                    )
+                    {
+                        armed = true;
+                        Plugin.Log.LogInfo(
+                            $"[selftest] {SamplingId}: drive {label} armed: set_grip then press the trackpad"
+                        );
+                    }
+                    if (armed)
+                        menuSeen |= hand.Menu;
+                }
                 bool on = what switch
                 {
                     Drive.Trigger => hand.Trigger > 0.1f,
@@ -173,6 +244,9 @@ internal sealed partial class SelfTestRunner
                     Drive.Secondary => hand.Secondary,
                     Drive.StickClick => hand.StickClick,
                     Drive.Menu => hand.Menu,
+                    Drive.GripPad => armed
+                        && hand.Grip > ControllerMap.PadMenuGrip
+                        && XRInputSampler.PadForce(left) > ControllerMap.PadMenuForce,
                     Drive.Start or Drive.Move => Vector3.Distance(hand.Position, fromR.Position)
                         > 0.05f,
                     Drive.Turn => Quaternion.Angle(hand.Rotation, fromR.Rotation) > 30f,
@@ -212,7 +286,7 @@ internal sealed partial class SelfTestRunner
                     break;
                 case Drive.Start:
                     startL = VRInput.Left.Position;
-                    read = $"L {startL} R {VRInput.Right.Position}";
+                    read = $"L {InHead(VRInput.Left)} R {InHead(VRInput.Right)} (head frame)";
                     break;
                 case Drive.Move:
                 {
@@ -245,6 +319,12 @@ internal sealed partial class SelfTestRunner
                         bad = read;
                     break;
                 }
+                case Drive.GripPad:
+                    read =
+                        $"grip {h.Grip:0.00}, pad force {XRInputSampler.PadForce(left):0.00}, menu {menuSeen}";
+                    if (menuSeen)
+                        bad = "a pad squeeze that started with the grip closed read as Menu";
+                    break;
                 case Drive.Release:
                     read = $"{Sampled(true)}; {Sampled(false)}";
                     break;
@@ -280,12 +360,20 @@ internal sealed partial class SelfTestRunner
 
     static string Side(bool left) => left ? "left" : "right";
 
+    /// <summary>A hand's pose in the head frame, which is the same point on both runtimes, so OpenXR and OpenVR
+    /// grips compare without their tracking origins (#227).</summary>
+    static string InHead(in HandState h)
+    {
+        var inv = Quaternion.Inverse(XRInputSampler.SampledHeadRotation);
+        return $"at {(inv * (h.Position - XRInputSampler.SampledHeadPosition)).ToString("F3", CultureInfo.InvariantCulture)} turned {(inv * h.Rotation).eulerAngles.ToString("F1", CultureInfo.InvariantCulture)}";
+    }
+
     /// <summary>Tracked, connected and nothing pressed but <paramref name="driven"/>; touches and poses are free.</summary>
     static bool HandAtRest(in HandState h, Drive? driven = null) =>
         h.Tracked
         && !h.Disconnected
         && (driven == Drive.Trigger || h.Trigger < SampledValueSlack)
-        && (driven == Drive.Grip || h.Grip < SampledValueSlack)
+        && (driven is Drive.Grip or Drive.GripPad || h.Grip < SampledValueSlack)
         && (driven == Drive.Stick || h.Stick.magnitude < 0.1f)
         && (driven == Drive.Primary || !h.Primary)
         && (driven == Drive.Secondary || !h.Secondary)

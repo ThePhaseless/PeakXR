@@ -2,7 +2,8 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// Emotes acted out with the hands instead of picked from the wheel (D5): a raised open hand swung side to side
-/// waves, both open hands held over the head cheer. Also the emote wheel's own gate, so a refused open gets a cue.
+/// waves, an empty fist held out in front with the thumb up is a thumbs-up. Also the emote wheel's own gate, so a
+/// refused open gets a cue.
 /// </summary>
 public static class EmoteGestures
 {
@@ -79,7 +80,7 @@ public static class EmoteGestures
     /// <summary>
     /// One hand is reaching for something, not gesturing: its grip took or started something, it is at rock it would
     /// climb, the climb ring shows under it (a ledge in or just past reach), or the grab glow shows what it would take
-    /// (a rope, vine, handle or item in reach). Open hands raised for a rope overhead read as a cheer (issue #84).
+    /// (a rope, vine, handle or item in reach). Open hands raised for a rope overhead read as a wave (issue #84).
     /// </summary>
     public static bool HandBusy(bool midGrab, bool atRock, bool climbRing, bool grabGlow) =>
         midGrab || atRock || climbRing || grabGlow;
@@ -116,7 +117,7 @@ public static class EmoteGestures
         forward >= ThumbReach && belowEyes <= ThumbDrop && stretch <= ThumbMaxStretch;
 
     /// <summary>
-    /// Why the game will not open the emote wheel (GUIManager.UpdateEmoteWheel, A/GUIManager.cs:561-569, and
+    /// Why the game will not open the emote wheel (GUIManager.UpdateEmoteWheel, A/GUIManager.cs:587-595, and
     /// canEmote :312-322), or <see cref="DenyReason.None"/> when it opens.
     /// </summary>
     public static DenyReason WheelRefusal(
@@ -218,7 +219,7 @@ public sealed class WaveGesture
     }
 }
 
-/// <summary>A pose held for <see cref="Dwell"/> seconds (both hands raised for a cheer, a thumbs-up). Fires once,
+/// <summary>A pose held for <see cref="Dwell"/> seconds (a thumbs-up). Fires once,
 /// then waits for the pose to break before it can fire again.</summary>
 public sealed class DwellGesture
 {
@@ -227,10 +228,10 @@ public sealed class DwellGesture
     private float held;
     private bool fired;
 
-    /// <returns>True on the frame the cheer completes.</returns>
-    public bool Update(bool bothRaised, float dt)
+    /// <returns>True on the frame the pose completes.</returns>
+    public bool Update(bool posed, float dt)
     {
-        if (!bothRaised)
+        if (!posed)
         {
             Reset();
             return false;

@@ -1,4 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>ThePhaseless/renovate-config"]
+  "extends": ["local>ThePhaseless/renovate-config"],
+  "packageRules": [
+    {
+      "description": "BepInEx 5 ships Mono.Cecil 0.10.4 and the preloader compiles against exactly that strong-named version; 0.11+ would bind to an assembly BepInEx does not load.",
+      "matchPackageNames": ["Mono.Cecil"],
+      "allowedVersions": "<0.11"
+    }
+  ]
 }

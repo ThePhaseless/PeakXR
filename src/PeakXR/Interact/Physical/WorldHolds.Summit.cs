@@ -32,7 +32,7 @@ internal static partial class WorldHolds
 {
     /// <summary>Amulet hand to its socket (<see cref="AltarSocket.Reach"/>) for the insert to run. The tracked grip,
     /// not the amulet: the held item hangs off the ragdoll arm and lags a raised hand (vr36: 0.89 m short).</summary>
-    private const float SocketReach = 0.15f;
+    internal const float SocketReach = 0.15f;
 
     /// <summary>How far the amulet hand is from offering it to <paramref name="socket"/> (0 when there): a reachable
     /// socket directly, the Peak altar's 2.7 m high ones held up over the head under them, as vanilla inserts from

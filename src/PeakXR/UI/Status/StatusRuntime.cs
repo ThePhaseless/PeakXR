@@ -92,7 +92,7 @@ internal sealed class StatusRuntime : MonoBehaviour
         );
     }
 
-    /// <summary>Passed out and waiting for help: the dying bar's colour (A/GUIManager.cs:578) at the edge of the view.</summary>
+    /// <summary>Passed out and waiting for help: the dying bar's colour (A/GUIManager.cs:604) at the edge of the view.</summary>
     private void AddDying()
     {
         var c = Character.localCharacter;

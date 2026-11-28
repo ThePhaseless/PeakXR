@@ -25,8 +25,9 @@ internal sealed class UIWorldRuntime : MonoBehaviour
     private readonly HudLayout hud = new();
     private readonly HudSplit split = new();
     private readonly BackdropProbe backdrop = new();
-    private readonly object fadeOwner = new();
+    private readonly object fadeOwner = new Core.FadeOwner("ui.world game transition");
     private LaserPointer pointer;
+    private readonly MenuPoke poke = new();
     private FadeSphere sphere;
     private VRRig sphereRig;
     private float rescanAt;
@@ -91,6 +92,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
                 OnTop.DestroyClones();
                 WorldCanvases.RevertAll();
                 pointer.Hide();
+                poke.Reset();
                 VRFade.Clear(fadeOwner);
                 // The game's shader transitions draw on the desktop again.
                 foreach (var renderer in transitionRenderers)
@@ -131,6 +133,8 @@ internal sealed class UIWorldRuntime : MonoBehaviour
         split.PoseWrist(rig, cfg);
         split.PoseTop(rig.Head, cfg, dt);
         split.PoseReticle(rig.Head, hud, cfg);
+        // Before the laser, so LaserPointer.Engaged sees this frame's poke. Wheels (ForceShow) are no menu to poke.
+        poke.Tick(interactive && Rig.DesktopMirror.Flat == null, cfg, rig);
         // No laser while the head camera draws the window: nobody aims with the headset off, the mouse has the panels.
         pointer.Process(
             (interactive || LaserPointer.ForceShow) && Rig.DesktopMirror.Flat == null,

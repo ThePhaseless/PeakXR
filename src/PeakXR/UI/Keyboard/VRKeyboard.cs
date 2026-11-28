@@ -294,6 +294,7 @@ internal sealed class VRKeyboard : MonoBehaviour
         CanvasRules.AddCustom(typeof(VRKeyboardPanel).FullName, KeyboardPlacement.Instance);
         go.SetActive(false);
         WorldCanvases.Track(canvas);
+        MenuPoke.OwnPoke(canvas);
     }
 
     /// <summary>

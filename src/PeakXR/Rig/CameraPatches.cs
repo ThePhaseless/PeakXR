@@ -23,7 +23,7 @@ internal static class CameraPatches
     /// MainCamera in Start (CharacterVoiceHandler.cs:143) and used for voice distance (:237).</summary>
     internal static AccessTools.FieldRef<CharacterVoiceHandler, AudioListener> VoiceListener;
 
-    /// <summary>Character.GetBodypart(BodypartType) (Character.cs:1298, internal).</summary>
+    /// <summary>Character.GetBodypart(BodypartType) (Character.cs:1341, internal).</summary>
     internal static Func<Character, BodypartType, Bodypart> GetBodypart;
 
     /// <summary>CharacterAnimations._idle (CharacterAnimations.cs:27, private; set at :458), the idle pose. Read by the

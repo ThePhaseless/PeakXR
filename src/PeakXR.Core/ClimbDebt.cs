@@ -8,7 +8,7 @@ namespace PeakXR.Core;
 /// through the game's own climb (<c>CharacterClimbing.GetRequestedPostition</c>), so the climber ends where the
 /// hands took it. A per-frame velocity-to-stick mapping lost distance three ways: a pull faster than the game's
 /// full-stick speed was clipped for good, a slow one fell in the dead zone, and any negative stick drops at
-/// 3 x climbSpeed (CharacterClimbing.cs:303-305), so a short push overshot several times. Here the stick runs at
+/// 3 x climbSpeed (CharacterClimbing.cs:318-320), so a short push overshot several times. Here the stick runs at
 /// up to full until the climber catches up (capped at <see cref="MaxOwed"/>), and the drop comes in whole game
 /// steps, each only once at least half a step is owed. Allocation-free: three floats of state.
 /// </summary>
@@ -59,7 +59,7 @@ public sealed class ClimbDebt
     /// </summary>
     /// <param name="speed">Wall travel at full stick, x and up (<see cref="ClimbInput.WallSpeed"/>).</param>
     /// <param name="downSpeed">Wall travel for any negative y (<see cref="ClimbInput.DownSpeed"/>).</param>
-    /// <param name="yMoves">The game moves along the wall's up this step (CharacterClimbing.cs:297-301: no
+    /// <param name="yMoves">The game moves along the wall's up this step (CharacterClimbing.cs:312-316: no
     /// slide-only surface, 0.5 s past a climb jump, stamina left). If not, the up debt is dropped, not banked.</param>
     public void Pay(Vector2 stick, float speed, float downSpeed, bool yMoves, float seconds)
     {

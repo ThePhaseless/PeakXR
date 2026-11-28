@@ -9,7 +9,6 @@ using PeakXR.Interact;
 using PeakXR.Interact.Lights;
 using PeakXR.Interact.Physical;
 using PeakXR.UI.Affordances;
-using PeakXR.UI.Common;
 using PeakXR.UI.RunFlow;
 using PeakXR.UI.World;
 using PeakXR.VR;
@@ -50,6 +49,7 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return HandStep("vr.84-book-of-bones", 30f, BookStep(usedUp: false));
         yield return HandStep("vr.84b-book-used-up", 30f, BookStep(usedUp: true));
+        yield return HandStep("vr.584-book-carried-past", 45f, HandCheckBookPastStep());
         // 55 s: FlameToFuse's stand check can step down up to four times, about 3.1 s per warp (#193).
         yield return ItemStep("vr.87-fuse-lit", "Torch", 55f, FuseLitStep);
         yield return WarpBack();
@@ -503,7 +503,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.84 / vr.84b: the Book of Bones held open just above a skeleton's hips (a local <c>Resources/Skeleton</c>,
-    /// as Character.cs:775 spawns one, with no owner so a finished hold revives nobody) starts the game's revive hold
+    /// as Character.cs:818 spawns one, with no owner so a finished hold revives nobody) starts the game's revive hold
     /// (<c>Skelleton.GetInteractTime</c>, Skelleton.cs:113) with the progress ramp on the book hand. With no uses left
     /// (Skelleton.cs:45-55) it is refused with UsedUp, the book red.
     /// </summary>
@@ -1129,17 +1129,17 @@ internal sealed partial class SelfTestRunner
     /// the held item leaves the hand's weld.</summary>
     static IEnumerator WatchWeld(AvatarPoseDriver driver, WeldWatch w)
     {
-        var shift = AvatarPatches.Pivot.TurnShift;
+        int turns = AvatarPatches.Pivot.RigidTurns;
         float lastTurnAt = float.NegativeInfinity;
         float t0 = Now;
         while (w.Running && driver != null && Now - t0 < 30f)
         {
             yield return null;
-            var now = AvatarPatches.Pivot.TurnShift;
-            if (now != shift)
+            int now = AvatarPatches.Pivot.RigidTurns;
+            if (now != turns)
             {
                 w.Turns++;
-                shift = now;
+                turns = now;
                 lastTurnAt = Time.time;
             }
             bool released = driver.HeldReleased;
@@ -1279,7 +1279,7 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>vr.94: a scout effigy held with nobody down (Character.PlayerIsDeadOrDown, Character.cs:1975) stays
+    /// <summary>vr.94: a scout effigy held with nobody down (Character.PlayerIsDeadOrDown, Character.cs:2025) stays
     /// unusable (ScoutEffigy.cs:8-21, guarded against Constructable.Update's overwrite): the trigger gets NotInTrouble
     /// ("nobody is down", UseDenial.Other) with the effigy red, and the effigy stays in the hand.</summary>
     IEnumerator EffigyStep()
@@ -1897,6 +1897,41 @@ internal sealed partial class SelfTestRunner
         var originBefore = rig.Origin.position;
         LookAtHand(left);
         yield return Wait(0.2f);
+        // The view can still move under the stoop: on the tilted copy the origin rose 0.6 m (origin-y 1.79 to 2.46
+        // with the stoop's rise at -0.40 to -0.69, fix3 runs) and left the scripted hand, still at its tracking-space
+        // pose, 0.35-0.58 m over the aimed point and on the lid. Wait for the origin to hold still (2 cm for 0.3 s, up
+        // to 2 s), then reach again from there and pin the hand on the point in world space through the grip.
+        var lastOrigin = rig.Origin.position;
+        float stillSince = Now;
+        float lowY = lastOrigin.y,
+            highY = lastOrigin.y;
+        for (float until = Now + 2f; Now < until && Now - stillSince < 0.3f; )
+        {
+            SetHand(left, rig.Origin.InverseTransformPoint(inside));
+            yield return null;
+            lowY = Mathf.Min(lowY, rig.Origin.position.y);
+            highY = Mathf.Max(highY, rig.Origin.position.y);
+            if (Vector3.Distance(rig.Origin.position, lastOrigin) > 0.02f)
+            {
+                lastOrigin = rig.Origin.position;
+                stillSince = Now;
+            }
+        }
+        if (Now - stillSince < 0.3f)
+        {
+            stepNote += F(
+                $"; sunk-in grip skipped: the view never held still for 0.3 s in 2 s under the stoop (origin y {lowY:0.00} to {highY:0.00})"
+            );
+            yield break;
+        }
+        yield return ReachDown(left, () => inside, 0.2f);
+        if (OverReach(left) is { } beyond)
+        {
+            stepNote += F(
+                $"; sunk-in grip skipped: the view moved {Vector3.Distance(originBefore, rig.Origin.position):0.00} m under the stoop and the point left reach ({beyond})"
+            );
+            yield break;
+        }
         var hoveredBefore =
             Interaction.instance != null ? Interaction.instance.currentHovered : null;
         var glowBefore = PhysicalInteraction.GripPreview(left);
@@ -1907,16 +1942,33 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"setup: the sunk hand is within the grab radius of {lug.name}'s {touched}, so the grip would not need SunkInto: hand {rig.Hand(left).position}, aimed {inside}"
+                    $"setup: the sunk hand is within the grab radius of {lug.name}'s {touched}, so the grip would not need SunkInto: hand {rig.Hand(left).position}, aimed {inside} ({Vector3.Distance(rig.Hand(left).position, inside):0.00} m off), view moved {originMoved:0.00} m through the look"
                 )
             );
             yield break;
         }
-        yield return GripTo(left, 1f, 0.1f);
-        yield return WaitFor(
-            () => ReferenceEquals(PhysicalInteraction.HandTarget(left), lug) || lug.IsOpen,
-            1f
-        );
+        // Pinned on the point while the grip closes and takes it; the touch is read every frame up to the take, so a
+        // hand that drifted onto a wall or the lid meanwhile cannot pass by plain overlap.
+        string touchedAtTake = null;
+        for (float gripStart = Now; Now - gripStart < 1.1f; )
+        {
+            SetHand(left, rig.Origin.InverseTransformPoint(inside));
+            Script(left).Grip = Mathf.Clamp01((Now - gripStart) / 0.1f);
+            yield return null;
+            touchedAtTake ??= GripTouch(lug, rig.Hand(left).position);
+            if (ReferenceEquals(PhysicalInteraction.HandTarget(left), lug) || lug.IsOpen)
+                break;
+        }
+        if (touchedAtTake != null)
+        {
+            yield return GripTo(left, 0f, 0.1f);
+            Fail(
+                F(
+                    $"setup: while the grip closed the sunk hand drifted within the grab radius of {lug.name}'s {touchedAtTake}: hand {rig.Hand(left).position}, aimed {inside}"
+                )
+            );
+            yield break;
+        }
         bool took = ReferenceEquals(PhysicalInteraction.HandTarget(left), lug) || lug.IsOpen;
         var sunkNote = F(
             $"before the grip: hovered {Label(hoveredBefore)}, glow on {Label(glowBefore)}, hand {handIn:0.00} m from the case, view moved {originMoved:0.00} m through the look, aim hand {PhysicalInteraction.AimHand}, {StanceNote()}; {PhysicalInteraction.LastGripNote}"
@@ -2493,7 +2545,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.92: a checkpoint flag planted by the hand-aimed use (CheckpointConstructable, CheckpointFlag.Initialize
-    /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:641, the call a death makes at :597) gives
+    /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:643, the call a death makes at :599) gives
     /// the notice at the flag after the warp (its contact tick on the off hand). The death itself is not staged:
     /// DeathSteps owns that.
     /// </summary>
@@ -2585,7 +2637,7 @@ internal sealed partial class SelfTestRunner
             : "; no chase view after TryCheckpoint";
         stepNote =
             F(
-                $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; {cueNote}; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:597) is not staged"
+                $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; {cueNote}; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:599) is not staged"
             ) + viewNote;
     }
 
@@ -2625,6 +2677,7 @@ internal sealed partial class SelfTestRunner
         "vr.89-to-peak",
         "vr.89-altar-full",
         "vr.89b-amulet-socket",
+        "vr.585-amulet-raised",
         "vr.90-soul-pillar",
         "vr.91-portal",
         "vr.93-summit-flare",
@@ -2635,8 +2688,20 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator EndOfRunSteps()
     {
-        if (!VRRun || !Ready || Singleton<MapHandler>.Instance == null)
+        // A flat run lists no VR step (VRStepRuns).
+        if (!VRRun)
             yield break;
+        if (!Ready || Singleton<MapHandler>.Instance == null)
+        {
+            var why = SelfTestReport.CouldNotSetUp(
+                !Ready
+                    ? "the level is not ready (loading, no character or not offline)"
+                    : "no MapHandler in this scene"
+            );
+            foreach (var id in EndOfRunIds)
+                Skip(id, why);
+            yield break;
+        }
         // These win the run, light a real campfire, summon the helicopter and visit the summit: never without the
         // self-test's progress guard, unless the user opts in to granting real progress.
         if (
@@ -2659,6 +2724,7 @@ internal sealed partial class SelfTestRunner
         // net drift at the 3 cm limit after the warp; vr.91's settle there needed a second warp).
         yield return PeakHandStep("vr.89-altar-full", 40f, AltarFullStep());
         yield return PeakHandStep("vr.89b-amulet-socket", 120f, AmuletSocketStep());
+        yield return PeakHandStep("vr.585-amulet-raised", 120f, HandCheckAmuletRaisedStep());
         // Without the scene object there is nothing to settle or jump for: skip before the setup.
         if (Object.FindFirstObjectByType<ScoutmasterSoulPillar>() == null)
             Skip("vr.90-soul-pillar", NoPillar());
@@ -2830,7 +2896,7 @@ internal sealed partial class SelfTestRunner
         var fire = UnlitCampfire(f => f.advanceToSegment > ahead, out var was);
         if (fire == null)
         {
-            stepSkip = "no campfire ahead of " + from;
+            SetupSkip("no campfire ahead of " + from);
             yield break;
         }
         stepNote = $"{fire.name} was {was}";
@@ -2882,37 +2948,103 @@ internal sealed partial class SelfTestRunner
         // its whole arm-and-hold (vr41 stopped looking when the index moved and saw no fade). The drawn fade
         // (FadeView.Alpha), not the requested target, and only once the swap armed, so a leftover warp fade from
         // the approach cannot pass for it.
-        float fade = 0f;
-        float target = 0f;
         bool armed = false;
         for (float end = Now + 3f; Now < end && !armed; )
         {
             armed = RunFlowRuntime.SegmentPending;
             yield return null;
         }
-        for (float until = Now + 60f; Now < until && RunFlowRuntime.SegmentPending; )
+        // #216: the whole fade frame by frame, from the arming until the view has been open 0.3 s, or 2.3 s (the
+        // judge's OpenWithin plus 0.5) after the swap's busy window ends. The swap (MapHandler.ActivateCurrentSegment,
+        // MapHandler.cs:675, called at :714) is the jump: the first sample after it must be black.
+        bool fadeOn = Setting("UI.RunFlow", "FadeOnSegmentChange", true);
+        var trace = new FadeTrace();
+        var proof = new DarkProof();
+        var fadeFails = new List<string>();
+        var fadeNotes = new List<string>();
+        var fadeHolders = new List<string>();
+        if (armed)
         {
-            fade = Mathf.Max(fade, FadeView.Alpha);
-            target = Mathf.Max(target, VRFade.Target);
-            yield return null;
+            int lastSwap = RunFlowRuntime.LastSegmentSwapFrame;
+            bool Swapped()
+            {
+                int f = RunFlowRuntime.LastSegmentSwapFrame;
+                bool j = f != lastSwap;
+                lastSwap = f;
+                return j;
+            }
+            float busyEnd = -1f;
+            float clearSince = -1f;
+            yield return SampleFade(
+                trace,
+                () => RunFlowRuntime.SegmentPending,
+                Swapped,
+                () =>
+                {
+                    if (fadeOn && !proof.Started && trace.BlackAt >= 0f)
+                    {
+                        proof.Started = true;
+                        StartCoroutine(
+                            Guard(
+                                FadeDarkProof(proof, fadeFails, "vr-85-black"),
+                                Now + EyeReadSeconds + 2f,
+                                ProofFault(proof)
+                            )
+                        );
+                    }
+                    if (RunFlowRuntime.SegmentPending)
+                    {
+                        busyEnd = -1f;
+                        clearSince = -1f;
+                        return false;
+                    }
+                    if (busyEnd < 0f)
+                        busyEnd = Now;
+                    clearSince =
+                        !FadeClear ? -1f
+                        : clearSince < 0f ? Now
+                        : clearSince;
+                    return (clearSince >= 0f && Now - clearSince >= 0.3f) || Now - busyEnd >= 2.3f;
+                },
+                60f,
+                fadeHolders
+            );
+            if (proof.Started)
+                yield return AwaitDarkProof(proof, fadeNotes);
+            fadeNotes.Add(HolderNote(fadeHolders));
         }
-        for (float t = Now + 1f; armed && Now < t; )
-        {
-            fade = Mathf.Max(fade, FadeView.Alpha);
-            target = Mathf.Max(target, VRFade.Target);
-            yield return null;
-        }
-        if (!armed && Setting("UI.RunFlow", "FadeOnSegmentChange", true))
+        if (!armed && fadeOn)
         {
             Fail($"run flow never armed its segment fade for {fire.name}");
             yield break;
         }
+        float fade = trace.Peak;
+        float target = trace.PeakTarget;
+        var judged = FadeJudge.Judge(
+            trace,
+            trace.FirstRiseAt,
+            new FadeLimits
+            {
+                Expected = true,
+                CloseWithin = 0.8f,
+                MinHold = 0.3f,
+                OpenWithin = 1.8f,
+                CoverJumps = true,
+            },
+            out var fadeNote
+        );
+        if (judged != null)
+            fadeFails.Insert(0, judged);
+        fadeNotes.Insert(0, fadeNote);
         var note =
-            $"{fire.name} (was {was}): {from} -> {map.GetCurrentSegment()}, fade peak {fade:0.00} drawn ({target:0.00} asked), eye-hand {eyeHand:0.00} m at the grip, stooped {headDrop:0.00} m";
+            $"{fire.name} (was {was}): {from} -> {map.GetCurrentSegment()}, fade peak {fade:0.00} drawn ({target:0.00} asked), eye-hand {eyeHand:0.00} m at the grip, stooped {headDrop:0.00} m; "
+            + string.Join("; ", fadeNotes);
         if (map.GetCurrentSegment() <= from)
             Fail("segment did not advance: " + note);
-        else if (Setting("UI.RunFlow", "FadeOnSegmentChange", true) && fade < 0.5f)
+        else if (fadeOn && fade < 0.5f)
             Fail("no fade over the segment swap: " + note);
+        else if (fadeOn && fadeFails.Count > 0)
+            Fail("segment fade: " + string.Join("; ", fadeFails) + " | " + note);
         else
             stepNote = note;
     }
@@ -3286,16 +3418,31 @@ internal sealed partial class SelfTestRunner
         yield return MoveTo(left, () => into, 0.4f);
         float progress = 0f;
         float end = Now + 2f;
+        // #216: with PortalFade on the fade follows the hold on every frame of it (RunFlowRuntime.PortalProgress).
+        bool portalFade = Setting("UI.RunFlow", "PortalFade", true);
+        float lag = 0f;
+        float lagAt = 0f;
         while (Now < end && progress < 0.3f)
         {
             if (interaction != null && ReferenceEquals(interaction.currentHeldInteractible, portal))
+            {
                 progress = interaction.constantInteractableProgress;
+                if (portalFade && progress - VRFade.Target > lag)
+                {
+                    lag = progress - VRFade.Target;
+                    lagAt = progress;
+                }
+            }
             fade = Mathf.Max(fade, VRFade.Target);
             yield return null;
         }
         HeadFrame(out var head, out var forward, out _);
         SetHand(left, head - forward * 0.1f + Vector3.down * 0.4f);
-        yield return Wait(0.5f);
+        float outAt = Now;
+        yield return WaitFor(() => VRFade.Target <= 0.01f, 0.5f);
+        float clearAfter = Now - outAt;
+        float leftFade = VRFade.Target;
+        yield return Wait(Mathf.Max(0f, 0.5f - clearAfter));
         if (progress <= 0f)
         {
             Fail("a hand in the portal did not start the hold");
@@ -3306,9 +3453,21 @@ internal sealed partial class SelfTestRunner
             Fail($"the run ended from a hold pulled out at {progress:0.00}");
             yield break;
         }
+        if (portalFade && lag > 0.05f)
+        {
+            Fail(F($"the portal fade fell {lag:0.00} behind the hold at {lagAt:0.00}"));
+            yield break;
+        }
+        if (portalFade && leftFade > 0.01f)
+        {
+            Fail(F($"the portal fade still {leftFade:0.00} 0.5 s after the hand came out"));
+            yield break;
+        }
         yield return ExpectFeel(left, CueFeel.Progress, mark, within: 0f);
         if (stepOk)
-            stepNote = $"hold {progress:0.00}, fade peak {fade:0.00}; {cueNote}";
+            stepNote = F(
+                $"hold {progress:0.00}, fade peak {fade:0.00}, most behind the hold {lag:0.00}, clear {clearAfter:0.00} s after the hand came out; {cueNote}"
+            );
     }
 
     /// <summary>
@@ -3444,7 +3603,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.93b: the summit countdown's last ten seconds tick on the wrist hand (interact.world's SummitCountdown on
     /// <c>PeakSequence.RPCUpdateTimer</c>, PeakSequence.cs:166). Driven by the game itself: with the helicopter
-    /// summoned (vr.93) and every player at the peak (<c>Character.CheckWinCondition</c>, Character.cs:943-958) the
+    /// summoned (vr.93) and every player at the peak (<c>Character.CheckWinCondition</c>, Character.cs:986-1001) the
     /// countdown jumps to its last <c>totalWinningSeconds</c> and ticks once per <c>lengthOfASecond</c>
     /// (PeakSequence.cs:98-150). The counter must show a value of 10 or less with a contact tick on the wrist hand;
     /// then the body steps off the peak before the count ends the run (EndGame at :144-148) and the counter must hide.
@@ -3462,7 +3621,7 @@ internal sealed partial class SelfTestRunner
             stepSkip =
                 !VRSession.Active ? "VR not active"
                 : peak == null || !peak.summonedHelicopter
-                    ? "the helicopter was not summoned (vr.93)"
+                    ? SelfTestReport.CouldNotSetUp("the helicopter was not summoned (vr.93)")
                 : "no endgame counter";
             yield break;
         }
@@ -3523,7 +3682,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.86: the run won (<c>RPCEndGame_ForceWin</c>, Character.cs:882) plays the end cutscene, then the end screen
+    /// vr.86: the run won (<c>RPCEndGame_ForceWin</c>, Character.cs:925) plays the end cutscene, then the end screen
     /// (EndScreen.cs:293-354). Next pressed by the laser (:286) starts the credits; a press in their first 20 s gets
     /// TooSoon, the moment skipping works both hands get a contact tick, and the next press returns to the airport
     /// (PeakHandler.cs:223-257). Last step of the run.
@@ -3537,7 +3696,62 @@ internal sealed partial class SelfTestRunner
             Fail("no end screen");
             yield break;
         }
+        // #216: the run-end fade (RunFlowRuntime.OnRunEnd from Character.RPCEndGame, Character.cs:933) sampled in the
+        // background from the RPC until 2 s after the end screen opens (EndScreen's MenuWindow.isOpen,
+        // MenuWindow.cs:27); the cut is the main camera switched off (PeakHandler.PrepareEndCutscene, PeakHandler.cs:77).
+        var trace = new FadeTrace();
+        var proof = new DarkProof();
+        var fadeFails = new List<string>();
+        var fadeNotes = new List<string>();
+        var fadeHolders = new List<string>();
+        bool sampleDone = false;
+        float endOpenAt = -1f;
+        float cutAt = -1f;
+        bool fadeExpected =
+            RunFlowFeature.Settings == null || RunFlowFeature.Settings.FadeOnRunEnd.Value;
+        float triggerAt = Time.unscaledTime;
         c.photonView.RPC("RPCEndGame_ForceWin", Photon.Pun.RpcTarget.All);
+        StartCoroutine(
+            Guard(
+                Flagged(
+                    SampleFade(
+                        trace,
+                        () => false,
+                        () => false,
+                        () =>
+                        {
+                            if (fadeExpected && !proof.Started && trace.BlackAt >= 0f)
+                            {
+                                proof.Started = true;
+                                StartCoroutine(
+                                    Guard(
+                                        FadeDarkProof(proof, fadeFails, "vr-86-black"),
+                                        Now + EyeReadSeconds + 2f,
+                                        ProofFault(proof)
+                                    )
+                                );
+                            }
+                            if (
+                                cutAt < 0f
+                                && (
+                                    MainCamera.instance == null
+                                    || !MainCamera.instance.gameObject.activeSelf
+                                )
+                            )
+                                cutAt = Time.unscaledTime;
+                            if (endOpenAt < 0f && end.isOpen)
+                                endOpenAt = Time.unscaledTime;
+                            return endOpenAt >= 0f && Time.unscaledTime - endOpenAt >= 2f;
+                        },
+                        60f,
+                        fadeHolders
+                    ),
+                    () => sampleDone = true
+                ),
+                Now + 62f,
+                _ => { }
+            )
+        );
         // The report holds on each unlock popup (a cosmetic, new ascents, a promotion) until its own Next is pressed
         // (EndScreen.cs:598-641, PopupNext :573); a forced win unlocks some, and vr34 waited on one for 150 s.
         int popups = 0;
@@ -3565,6 +3779,54 @@ internal sealed partial class SelfTestRunner
             Fail($"the end screen's Next did not show ({popups} unlock popups pressed)");
             yield break;
         }
+        yield return WaitFor(() => sampleDone, 62f);
+        if (proof.Started)
+            yield return AwaitDarkProof(proof, fadeNotes);
+        fadeNotes.Add(
+            F(
+                $"camera cut at {(cutAt < 0f ? "never" : F($"{cutAt - triggerAt:0.00} s"))}, end screen open at {(endOpenAt < 0f ? "never" : F($"{endOpenAt - triggerAt:0.00} s"))}; {HolderNote(fadeHolders)}"
+            )
+        );
+        bool inScene = Comfort.ComfortEventsConfig.Cutscene != Comfort.CutsceneView.Screen;
+        // In the scene the hold opens within 2.4 s of black (2.4 - MinHold past the hold); on the cinema screen,
+        // within 1.8 s of the end screen opening, judged below.
+        var fadeFail = FadeJudge.Judge(
+            trace,
+            triggerAt,
+            new FadeLimits
+            {
+                Expected = fadeExpected,
+                CloseWithin = 0.1f,
+                MinHold = 0.6f,
+                OpenWithin = inScene ? 1.8f : 60f,
+                // In the scene the trace runs on through the cutscene, where rig.camera blinks at each camera cut
+                // (6.4 s in, 0.7 s long, in the first runs): the run-end fade is judged on its own opening.
+                FirstOpen = inScene,
+            },
+            out var fadeNote
+        );
+        if (fadeFail != null)
+            fadeFails.Insert(0, fadeFail);
+        if (fadeExpected && !inScene)
+        {
+            if (endOpenAt < 0f)
+                fadeFails.Add("the end screen never opened while sampling");
+            else if (trace.OpenAt >= 0f && trace.OpenAt - endOpenAt > 1.8f)
+                fadeFails.Add(
+                    F($"opened {trace.OpenAt - endOpenAt:0.00} s after the end screen (limit 1.80)")
+                );
+        }
+        fadeNotes.Insert(
+            0,
+            F(
+                $"run-end fade (FadeOnRunEnd {fadeExpected}, cutscene {Comfort.ComfortEventsConfig.Cutscene}): {fadeNote}, cut {(cutAt < 0f ? "not seen" : trace.BlackAt >= 0f && cutAt >= trace.BlackAt && cutAt <= trace.BlackAt + (inScene ? trace.FirstBlack : trace.LongestBlack) ? "inside the hold" : "outside the hold")}"
+            )
+        );
+        // Noted now and judged at the end, so a fade fault does not cut the credits checks short.
+        stepExtras.Add(
+            (fadeFails.Count > 0 ? "run-end fade FAIL: " + string.Join("; ", fadeFails) + "; " : "")
+                + string.Join("; ", fadeNotes)
+        );
         yield return Wait(1f);
         yield return Shot("vr-86-end-screen");
         // Up to three presses: the panel may still be settling into place on the first (ui.world placement).
@@ -3643,6 +3905,8 @@ internal sealed partial class SelfTestRunner
         );
         if (stepOk)
             stepNote = credits;
+        if (fadeFails.Count > 0)
+            Fail("run-end fade: " + string.Join("; ", fadeFails));
     }
 
     /// <summary>A credits key press ends them once it has been held back this long (PeakHandler.cs:249).</summary>
@@ -3656,7 +3920,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Warps onto the ground <paramref name="distance"/> from <paramref name="target"/> on the side the player
     /// came from (or <paramref name="side"/>), centre over the spot (<see cref="CentreOver"/>, the warp moves the
-    /// body's centre, Character.cs:1904-1910), facing it, stepping further out while the eye lands in rock. Sets
+    /// body's centre, Character.cs:1954-1960), facing it, stepping further out while the eye lands in rock. Sets
     /// <see cref="warpedForProp"/>.</summary>
     IEnumerator WarpBeside(Vector3 target, float distance, Vector3 side = default)
     {

@@ -68,8 +68,8 @@ internal sealed class LaserPointer
 
     public static bool DotShown { get; private set; }
 
-    /// <summary>The laser is on a panel or its trigger is held (a slider drag can leave the panel): lazily following
-    /// menus stay put meanwhile (<see cref="Core.LazyFollow"/>).</summary>
+    /// <summary>The laser or a fingertip (<see cref="MenuPoke"/>) is on a panel or a trigger is held (a slider drag can
+    /// leave the panel): lazily following menus stay put meanwhile (<see cref="Core.LazyFollow"/>).</summary>
     public static bool Engaged { get; private set; }
 
     /// <summary>Laser clicks dropped so far: released off the control they pressed while it was still shown
@@ -176,6 +176,8 @@ internal sealed class LaserPointer
         if (!show || aim == null || system == null)
         {
             Hide();
+            // The other hand's fingertip can still be on a menu while this hand's aim is lost.
+            Engaged = MenuPoke.Engaged;
             return;
         }
         if (data == null || dataSystem != system)
@@ -206,7 +208,7 @@ internal sealed class LaserPointer
 
         Over = over;
         OverLeft = hands.ActiveLeft;
-        Engaged = over != null || hands.Held;
+        Engaged = over != null || hands.Held || MenuPoke.Engaged;
         HandleEnterExit(over);
         TickOnHover(over, cfg.HoverHaptics.Value > 0f);
         SetHoverLook(hoverSelectable != null && !blocked);
@@ -288,7 +290,7 @@ internal sealed class LaserPointer
         s != null && s.isActiveAndEnabled && !s.IsInteractable();
 
     /// <summary>What turns red on a locked control: its own target graphic, else any graphic on it.</summary>
-    private static Component LockTint(Selectable s) =>
+    internal static Component LockTint(Selectable s) =>
         s.targetGraphic != null ? s.targetGraphic : s.GetComponent<Graphic>();
 
     private void SetLockedLook(bool value)

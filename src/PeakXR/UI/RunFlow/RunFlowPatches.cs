@@ -12,8 +12,8 @@ namespace PeakXR.UI.RunFlow;
 
 /// <summary>Every teleport of the local character goes through one method: warp items
 /// (Action_WarpToRandomPlayer.cs:33 WarpPlayerRPC), segment jumps and biome warps
-/// (MapHandler.cs:1094), revives (Character.cs:1803), checkpoints (Character.cs:661), throw warps.
-/// Blink to black around it. A/Character.cs:1849 <c>internal void WarpPlayer(Vector3, bool)</c>.</summary>
+/// (MapHandler.cs:1094), revives (Character.cs:1846), checkpoints (Character.cs:663), throw warps.
+/// Blink to black around it. A/Character.cs:1899 <c>internal void WarpPlayer(Vector3, bool)</c>.</summary>
 [HarmonyPatch]
 internal static class WarpPlayerPatch
 {
@@ -90,9 +90,9 @@ internal static class SegmentTitlePatch
     private static void Postfix() => RunFlowRuntime.OnSegmentTitle();
 }
 
-/// <summary>Run end on every client, before MenuWindow.CloseAllWindows (L911) and the switch to the end
-/// screen or cutscene (L912-938); also reached through RPCEndGame_ForceWin (L882).
-/// A/Character.cs:890 <c>private void RPCEndGame()</c>.</summary>
+/// <summary>Run end on every client, before MenuWindow.CloseAllWindows (L954) and the switch to the end
+/// screen or cutscene (L955-981); also reached through RPCEndGame_ForceWin (L925).
+/// A/Character.cs:933 <c>private void RPCEndGame()</c>.</summary>
 [HarmonyPatch]
 internal static class EndGamePatch
 {
@@ -174,7 +174,7 @@ internal static class PortalPatch
 }
 
 /// <summary>Rising lava / gloom banners, shown together with <c>AddPerlinShake(5f, 3f)</c>
-/// (A/LavaRising.cs:185-191). A/GUIManager.cs:1206 <c>TheLavaRises()</c>, :1217 <c>TheGloomRises()</c>.</summary>
+/// (A/LavaRising.cs:185-191). A/GUIManager.cs:1232 <c>TheLavaRises()</c>, :1243 <c>TheGloomRises()</c>.</summary>
 [HarmonyPatch]
 internal static class RisingShakePatch
 {
@@ -222,8 +222,8 @@ internal static class SoulShakeOwnerPatch
 }
 
 /// <summary>Run-start wake-up on the beach: Fade mode holds black until the character is up, Skip
-/// mode drops the Fall(7) ragdoll the way the game's SkipWakeup tag does (L2032; Fall sends
-/// RPCA_Fall, so skipping it sends nothing new). A/Character.cs:2030
+/// mode drops the Fall(7) ragdoll the way the game's SkipWakeup tag does (L2082; Fall sends
+/// RPCA_Fall, so skipping it sends nothing new). A/Character.cs:2080
 /// <c>internal void StartPassedOutOnTheBeach()</c>, called for the local character only (CharacterSpawner.cs:249).</summary>
 [HarmonyPatch]
 internal static class BeachWakeupPatch
@@ -266,7 +266,7 @@ internal static class BeachWakeupPatch
     private static void Finalizer() => SkipFallOf = null;
 }
 
-/// <summary>Skip mode only: drop the beach Fall(7). A/Character.cs:1732
+/// <summary>Skip mode only: drop the beach Fall(7). A/Character.cs:1775
 /// <c>internal void Fall(float seconds, float screenShake = 0f)</c>.</summary>
 [HarmonyPatch]
 internal static class BeachFallPatch

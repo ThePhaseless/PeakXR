@@ -42,11 +42,13 @@ internal sealed class RunFlowRuntime : MonoBehaviour
             Fade = fade;
             Busy = busy;
         }
+
+        public override string ToString() => "ui.runflow " + Name;
     }
 
     private static RunFlowRuntime instance;
 
-    private readonly object portalOwner = new();
+    private readonly object portalOwner = new FadeOwner("ui.runflow portal");
     private readonly RunFlowRumble rumble = new();
     private readonly AnalogButton leftTrigger = new();
     private readonly AnalogButton rightTrigger = new();
@@ -91,6 +93,15 @@ internal sealed class RunFlowRuntime : MonoBehaviour
     /// <summary>A campfire segment swap is armed or holding its fade; the self-test watches the fade through it.</summary>
     internal static bool SegmentPending =>
         instance != null && (instance.segmentGate.Armed || instance.segmentBusy);
+
+    /// <summary>Frame of the last <see cref="OnSegmentSwap"/>, or -1 (self-test: the swap's view jump).</summary>
+    internal static int LastSegmentSwapFrame { get; private set; } = -1;
+
+    /// <summary>World-shake rumbles played (self-test).</summary>
+    internal static int WorldRumbles { get; private set; }
+
+    /// <summary>Unscaled time the last beach wake-up started, or -1 (self-test: seeds its copy of the wake rule).</summary>
+    internal static float WakeStartedAt { get; private set; } = -1f;
 
     private static bool? comfortViewpoint;
 
@@ -232,7 +243,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
 
     // ---- events reported by the patches ----
 
-    /// <summary>Character.WarpPlayer on the local character (Character.cs:1849).</summary>
+    /// <summary>Character.WarpPlayer on the local character (Character.cs:1899).</summary>
     public static void OnLocalWarp(Character character, Vector3 target)
     {
         if (instance == null || !VRSession.Active || !instance.cfg.FadeOnWarp.Value)
@@ -265,6 +276,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
     /// whose fade has not started goes black at once, so it never shows.</summary>
     public static void OnSegmentSwap()
     {
+        LastSegmentSwapFrame = Time.frameCount;
         if (instance != null && instance.segmentGate.Swap())
             instance.StartSegmentHold(snap: true);
     }
@@ -282,7 +294,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
             instance.segmentBusy = false;
     }
 
-    /// <summary>Character.RPCEndGame (Character.cs:890), before windows close and the mode switches.</summary>
+    /// <summary>Character.RPCEndGame (Character.cs:933), before windows close and the mode switches.</summary>
     public static void OnRunEnd()
     {
         if (instance == null || !VRSession.Active || !instance.cfg.FadeOnRunEnd.Value)
@@ -309,7 +321,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         Request(instance.credits, snap: false);
     }
 
-    /// <summary>Character.StartPassedOutOnTheBeach (Character.cs:2030) in Fade mode: hold black once loading ends.</summary>
+    /// <summary>Character.StartPassedOutOnTheBeach (Character.cs:2080) in Fade mode: hold black once loading ends.</summary>
     public static void OnBeachWakeup(Character character)
     {
         if (instance == null || !VRSession.Active)
@@ -317,6 +329,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         instance.beachCharacter = character;
         // One budget from the spawn for the room and the black hold together.
         instance.wake.Start();
+        WakeStartedAt = Time.unscaledTime;
         instance.beach.Fade.MaxHoldSeconds = BeachWake.Budget;
         // Inside a loading screen ui.menu's loading room is showing: it stays up while the body lies there.
         if (LoadingScreenHandler.loading)
@@ -497,10 +510,13 @@ internal sealed class RunFlowRuntime : MonoBehaviour
             return;
         rumbleArmed = false;
         if (cfg.ShakeHaptics.Value > 0f)
+        {
+            WorldRumbles++;
             Haptics.Play(
                 VRInput.OffHandLeft,
                 HapticVocabulary.Rumble(ComfortPulses.Felt * amplitude, HapticVocabulary.MaxBurst)
             );
+        }
     }
 
     private static IEnumerator DelayedRumble(float delay, float shakeAmount, float seconds)
@@ -562,7 +578,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
         return gui == null || gui.endScreen == null || !gui.endScreen.isOpen;
     }
 
-    /// <summary>Character lies on the sand: passedOutOnTheBeach (3 s) and the Fall(7) ragdoll (Character.cs:2034-2035).</summary>
+    /// <summary>Character lies on the sand: passedOutOnTheBeach (3 s) and the Fall(7) ragdoll (Character.cs:2084-2085).</summary>
     private bool BeachFalling() =>
         beachCharacter != null
         && (beachCharacter.data.passedOutOnTheBeach > 0f || beachCharacter.data.fallSeconds > 0f);

@@ -119,7 +119,7 @@ public class GuideTests
     [Fact]
     public void PingAndSpectateDemos_UseTheirControls()
     {
-        bool Pressed(GuideTrack track, System.Func<GuideKey, bool> test) =>
+        static bool Pressed(GuideTrack track, System.Func<GuideKey, bool> test) =>
             track != null && Array.Exists(track.Keys, k => test(k));
         var ping = GuideTable.Get(GuideTopic.Ping);
         // Ping is the off hand's upper button only; no hand squeezes a trigger for it.

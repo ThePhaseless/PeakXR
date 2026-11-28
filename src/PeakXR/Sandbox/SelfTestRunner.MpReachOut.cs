@@ -15,7 +15,7 @@ namespace PeakXR.Sandbox;
 /// <summary>
 /// The reach-out MP steps (#70): an open hand stretched toward the webbed or climbing host 2.5-3.5 m away, past
 /// touch range (<see cref="SocialConfig.Reach"/>) and the hand glow, arms the game's own reach
-/// (<see cref="SocialHands"/> UpdateReachOut). Bots never enter <c>Character.AllCharacters</c> (Character.cs:314-322),
+/// (<see cref="SocialHands"/> UpdateReachOut). Bots never enter <c>Character.AllCharacters</c> (Character.cs:316-324),
 /// so only the two-client test can show it.
 /// </summary>
 internal sealed partial class SelfTestRunner
@@ -54,7 +54,7 @@ internal sealed partial class SelfTestRunner
         var host = Host();
         if (host == null)
         {
-            stepSkip = "no host";
+            SetupSkip("no host");
             yield break;
         }
         var away = c.Center - host.Center;
@@ -78,8 +78,10 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         d = FlatDistance(c.Center, host.Center);
         if (d < ReachOutNear || d > ReachOutFar)
-            stepSkip = F(
-                $"A stood {d:0.00} m from the host after the walk out, not {ReachOutNear:0.0}-{ReachOutFar:0.0} m"
+            SetupSkip(
+                F(
+                    $"A stood {d:0.00} m from the host after the walk out, not {ReachOutNear:0.0}-{ReachOutFar:0.0} m"
+                )
             );
     }
 
@@ -197,8 +199,8 @@ internal sealed partial class SelfTestRunner
         float off = Vector3.Angle(c.data.lookDirection, host.Center - c.Center);
         if (off <= SocialIntent.ReachConeDegrees + 5f)
         {
-            stepSkip = F(
-                $"the turn left the look {off:0} deg off the host, inside the cone's margin"
+            SetupSkip(
+                F($"the turn left the look {off:0} deg off the host, inside the cone's margin")
             );
             VRRig.Instance.RotateYaw(100f);
             yield break;
@@ -328,13 +330,16 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (c.data.currentItem == null)
         {
-            stepSkip = "no item to hold";
+            SetupSkip("no item to hold");
             yield break;
         }
         yield return ReachOutStandOff(freeHands: false);
         if (stepSkip != null || !stepOk || c.data.currentItem == null)
         {
-            stepSkip ??= c.data.currentItem == null ? "the item left the hand on the walk" : null;
+            stepSkip ??=
+                c.data.currentItem == null
+                    ? SelfTestReport.CouldNotSetUp("the item left the hand on the walk")
+                    : null;
             yield return FreeHands();
             yield break;
         }
@@ -509,15 +514,19 @@ internal sealed partial class SelfTestRunner
         }
         if (tried.Count == 0)
         {
-            stepSkip = F(
-                $"no walkable lip over a {LedgeDropMin:0.0}-{LedgeDropMax:0.0} m steep drop within {LedgeRadius:0} m (1 m grid)"
+            SetupSkip(
+                F(
+                    $"no walkable lip over a {LedgeDropMin:0.0}-{LedgeDropMax:0.0} m steep drop within {LedgeRadius:0} m (1 m grid)"
+                )
             );
             yield break;
         }
         if (missed > 0.6f)
         {
-            stepSkip = F(
-                $"the walk stopped {missed:0.0} m short of the last of {tried.Count} lip(s) tried (a straight walkable line to it: {ledgeWalkable})"
+            SetupSkip(
+                F(
+                    $"the walk stopped {missed:0.0} m short of the last of {tried.Count} lip(s) tried (a straight walkable line to it: {ledgeWalkable})"
+                )
             );
             yield break;
         }
@@ -536,8 +545,10 @@ internal sealed partial class SelfTestRunner
         // higher next to it.
         if (atLip > LedgeStandBy || !SelfTestChecks.OnLip(c.Center.y - stand.y))
         {
-            stepSkip = F(
-                $"A stands {atLip:0.00} m from the spot {LedgeBack:0.0} m behind the lip ({c.Center.y - stand.y:0.00} m over the lip's ground), not at it (a straight walkable line to it: {ledgeWalkable})"
+            SetupSkip(
+                F(
+                    $"A stands {atLip:0.00} m from the spot {LedgeBack:0.0} m behind the lip ({c.Center.y - stand.y:0.00} m over the lip's ground), not at it (a straight walkable line to it: {ledgeWalkable})"
+                )
             );
             yield break;
         }
@@ -567,8 +578,10 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => host.data.isClimbing, 2f);
         if (!host.data.isClimbing || !CharacterGrabbing.TargetCanBeHelped(host, c))
         {
-            stepSkip = F(
-                $"the host is not climbing below (climbing {host.data.isClimbing}, {c.Center.y - host.Center.y:0.0} m below)"
+            SetupSkip(
+                F(
+                    $"the host is not climbing below (climbing {host.data.isClimbing}, {c.Center.y - host.Center.y:0.0} m below)"
+                )
             );
             yield return BringHostBack(c, host);
             yield break;

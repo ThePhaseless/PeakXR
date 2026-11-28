@@ -12,12 +12,12 @@ using UnityEngine;
 namespace PeakXR.Emotes;
 
 /// <summary>
-/// Gesture emotes (D5): wave a raised open hand side to side to play the game's wave emote, hold both open hands
-/// over your head to cheer, hold a fist out with the thumb up for the thumbs-up. They play through vanilla CharacterAnimations.PlayEmote (A/CharacterAnimations.cs:410,
+/// Gesture emotes (D5): wave a raised open hand side to side to play the game's wave emote, hold a fist out with the
+/// thumb up for the thumbs-up. They play through vanilla CharacterAnimations.PlayEmote (A/CharacterAnimations.cs:410,
 /// the call the emote wheel makes, EmoteWheel.cs:87), so every peer sees them. The emotes are found by name in the
 /// wheel's own data (EmoteWheel.data), so nothing new is hard-coded. Not tracked while climbing (rope and vine too),
 /// carrying a friend, passed out, dead, in a menu or with a wheel open, nor on a hand whose grip is busy (a climber's
-/// reaching hands look like a cheer, an ordinary grip like a thumbs-up). The thumbs-up also needs an empty-handed fist
+/// reaching hands look like a wave, an ordinary grip like a thumbs-up). The thumbs-up also needs an empty-handed fist
 /// held still out in front, its thumb just lifted off a button (EmoteGestures.ThumbIntent). Gestures track only on
 /// the ground and away from holds, so noise is never refused; a played emote is confirmed on the hand (HappenedHere).
 /// </summary>
@@ -26,12 +26,6 @@ internal sealed class GestureEmotes : MonoBehaviour
 {
     /// <summary>A wave counts from about chin height: 15 cm under the eyes.</summary>
     private const float WaveMargin = -0.15f;
-
-    /// <summary>A cheer needs both hands over the head.</summary>
-    private const float CheerMargin = 0.1f;
-
-    /// <summary>Seconds the cheer pose is held (DwellGesture's default).</summary>
-    private const float CheerDwell = 0.4f;
 
     /// <summary>An open hand: the grip let go.</summary>
     private const float OpenGrip = 0.3f;
@@ -43,7 +37,6 @@ internal sealed class GestureEmotes : MonoBehaviour
 
     private readonly WaveGesture leftWave = new();
     private readonly WaveGesture rightWave = new();
-    private readonly DwellGesture cheer = new() { Dwell = CheerDwell };
     private readonly DwellGesture leftThumb = new() { Dwell = EmoteGestures.ThumbDwell };
     private readonly DwellGesture rightThumb = new() { Dwell = EmoteGestures.ThumbDwell };
 
@@ -100,7 +93,6 @@ internal sealed class GestureEmotes : MonoBehaviour
 
     private GUIManager gui;
     private Emote wave,
-        cheerEmote,
         thumbsUp;
     private float nextAt;
 
@@ -115,9 +107,6 @@ internal sealed class GestureEmotes : MonoBehaviour
 
     /// <summary>The thumbs-up emote's animation found in the wheel data, or null.</summary>
     public static string ThumbsUpAnim { get; private set; }
-
-    /// <summary>The cheer emote's animation found in the wheel data, or null.</summary>
-    public static string CheerAnim { get; private set; }
 
     private struct Emote
     {
@@ -192,7 +181,7 @@ internal sealed class GestureEmotes : MonoBehaviour
         bool rightFree = !holding || (!LocalHold.TwoHand && LocalHold.ItemInLeftHand);
         // A grip that took or started something (a handle, a friend, a lid), or a hand reaching for something (rock
         // at it, the climb ring or the grab glow on it) is busy, not gesturing: reaching up a rock face or for a rope
-        // overhead looks like a cheer.
+        // overhead looks like a wave.
         bool leftBusy = HandBusy(true, rig.LeftHand.position);
         bool rightBusy = HandBusy(false, rig.RightHand.position);
         // The gesture thresholds (EmoteGestures, WaveGesture) are the player's real metres around the head.
@@ -203,13 +192,6 @@ internal sealed class GestureEmotes : MonoBehaviour
         bool rightOpen =
             rightFree && !rightBusy && VRInput.Right.Tracked && VRInput.Right.Grip < OpenGrip;
 
-        bool cheered = cheer.Update(
-            leftOpen
-                && EmoteGestures.Raised(l.y, head.y, CheerMargin)
-                && rightOpen
-                && EmoteGestures.Raised(r.y, head.y, CheerMargin),
-            dt
-        );
         bool wavedLeft = leftWave.Update(
             leftOpen && EmoteGestures.Raised(l.y, head.y, WaveMargin),
             Vector3.Dot(l - head, side),
@@ -238,16 +220,16 @@ internal sealed class GestureEmotes : MonoBehaviour
         if (Time.time < nextAt)
         {
             // A dwell gesture fires once per hold: one light notice that the cooldown held it back, never silence.
-            if (cheered || thumbLeft || thumbRight)
-            {
-                bool left = cheered ? VRInput.OffHandLeft : thumbLeft;
-                Affordance.Inform(left, rig.Hand(left).position, DenyReason.TooSoon, default);
-            }
+            if (thumbLeft || thumbRight)
+                Affordance.Inform(
+                    thumbLeft,
+                    rig.Hand(thumbLeft).position,
+                    DenyReason.TooSoon,
+                    default
+                );
             return;
         }
-        if (cheered)
-            Play(c, cheerEmote, VRInput.OffHandLeft, rig.Hand(VRInput.OffHandLeft));
-        else if (wavedLeft || wavedRight)
+        if (wavedLeft || wavedRight)
             Play(c, wave, wavedLeft, rig.Hand(wavedLeft));
         else if (thumbLeft || thumbRight)
             Play(c, thumbsUp, thumbLeft, rig.Hand(thumbLeft));
@@ -368,8 +350,8 @@ internal sealed class GestureEmotes : MonoBehaviour
 
     private void Find(GUIManager current)
     {
-        wave = cheerEmote = thumbsUp = default;
-        WaveAnim = ThumbsUpAnim = CheerAnim = null;
+        wave = thumbsUp = default;
+        WaveAnim = ThumbsUpAnim = null;
         var wheel =
             current.emoteWheel != null
                 ? current.emoteWheel.GetComponentInChildren<EmoteWheel>(true)
@@ -382,16 +364,13 @@ internal sealed class GestureEmotes : MonoBehaviour
                 continue;
             if (wave.Anim == null && Names(d, "wave"))
                 wave = new Emote { Anim = d.anim };
-            if (cheerEmote.Anim == null && Names(d, "cheer"))
-                cheerEmote = new Emote { Anim = d.anim };
             if (thumbsUp.Anim == null && Names(d, "thumb"))
                 thumbsUp = new Emote { Anim = d.anim };
         }
         WaveAnim = wave.Anim;
         ThumbsUpAnim = thumbsUp.Anim;
-        CheerAnim = cheerEmote.Anim;
         Plugin.Log.LogInfo(
-            $"[avatar.emotes] gesture emotes: wave '{wave.Anim ?? "none"}', cheer '{cheerEmote.Anim ?? "none"}', thumbs-up '{thumbsUp.Anim ?? "none"}'"
+            $"[avatar.emotes] gesture emotes: wave '{wave.Anim ?? "none"}', thumbs-up '{thumbsUp.Anim ?? "none"}'"
         );
     }
 
@@ -404,7 +383,6 @@ internal sealed class GestureEmotes : MonoBehaviour
         tracking = false;
         leftWave.Reset();
         rightWave.Reset();
-        cheer.Reset();
         leftThumb.Reset();
         rightThumb.Reset();
     }

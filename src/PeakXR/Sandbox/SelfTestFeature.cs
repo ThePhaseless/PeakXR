@@ -61,11 +61,25 @@ public sealed class SelfTestFeature : Feature
         Patch(typeof(SelfTestUseProbe));
         Patch(typeof(SelfTestEndGamePatch));
         Patch(typeof(SelfTestCampfirePatch));
+        Patch(typeof(SelfTestAfflictionPatch));
         SelfTestProgressGuard.PatchOnce();
         SelfTestProgressGuard.Arm(Id);
         SelfTestRunner.BingBongRef = GameMember.Field<BingBongForceAbilities, Transform>(
             "bingbong"
         );
+        // Item.castProgress (Item.cs:344) is an auto-property with a private setter: its compiler backing field.
+        // Missing in a game version, vr.566's per-frame case fails its setup instead of the whole self-test.
+        try
+        {
+            SelfTestRunner.CastProgressRef = GameMember.Field<Item, float>(
+                "<castProgress>k__BackingField"
+            );
+        }
+        // ArgumentException: the field exists with another type.
+        catch (Exception e) when (e is MissingFieldException or ArgumentException)
+        {
+            Plugin.Log.LogWarning("[selftest] Item.castProgress not writable: " + e.Message);
+        }
         SelfTestRunner.TornadoCaughtRef = GameMember.Field<Tornado, List<Character>>(
             "caughtCharacters"
         );
@@ -92,7 +106,7 @@ public sealed class SelfTestFeature : Feature
 /// guidebook and uses items, so the self-test blocks them itself for the whole run.
 /// <para>The player's quicksave (<c>quicksave.peak</c> in the persistent data path, Peak/Quicksave.cs:272-284) is
 /// kept too: a campfire light writes it (<c>SaveNow</c>, :352-366, from Campfire.cs:505) and the run's end deletes it
-/// (<c>DestroySaveData</c>, :459-469, from Character.cs:893). Both are skipped and logged; nothing in a test run loads
+/// (<c>DestroySaveData</c>, :459-469, from Character.cs:936). Both are skipped and logged; nothing in a test run loads
 /// the save back. <see cref="Arm"/> records the file's fingerprint so the run's last step can prove it unchanged.
 /// Used by <c>sandbox.selftest</c> and <c>sandbox.mptest</c>, by <c>sandbox.room</c> while the item room is open
 /// (<see cref="Room"/>), and by <c>sandbox</c> for a run that used any sandbox action
@@ -274,9 +288,71 @@ static class SelfTestCampfirePatch
 }
 
 /// <summary>
+/// Counts afflictions an item action gave the local character, by type, so a judge sees one that is gone the frame it
+/// lands: Chaos removes itself in its own <c>OnApplied</c> (Peak.Afflictions/Affliction_Chaos.cs:87), and a polled
+/// <c>HasAfflictionType</c> never sees it. Postfix on <c>CharacterAfflictions.AddAffliction(Affliction, bool)</c>
+/// (decomp Assembly-CSharp/CharacterAfflictions.cs:532), which drops a carried or remote character's (:534-548).
+/// Only adds with an <c>ItemActionBase</c> (ItemActionBase.cs:3) on the call stack count: an item's own
+/// <c>RunAction</c> (Action_ApplyAffliction.cs:18-24) or its mass RPC (Action_ApplyMassAffliction.cs:41-55), not a
+/// campfire, a scorpion or the weather giving the same type while a J4 window is open.
+/// </summary>
+[HarmonyPatch]
+static class SelfTestAfflictionPatch
+{
+    static readonly Dictionary<Peak.Afflictions.Affliction.AfflictionType, int> Added = new();
+    static readonly Dictionary<Peak.Afflictions.Affliction.AfflictionType, string> Sources = new();
+
+    /// <summary>How many times an item action gave <paramref name="type"/> to the local character since the game
+    /// started.</summary>
+    internal static int Count(Peak.Afflictions.Affliction.AfflictionType type) =>
+        Added.TryGetValue(type, out int n) ? n : 0;
+
+    /// <summary>The item action class whose code last gave <paramref name="type"/>, for the note; null when none has. A
+    /// subclass running its base's <c>RunAction</c> names the base (Action_SuperJumpAmulet: Action_ApplyAffliction).</summary>
+    internal static string Source(Peak.Afflictions.Affliction.AfflictionType type) =>
+        Sources.TryGetValue(type, out var s) ? s : null;
+
+    static MethodBase TargetMethod() =>
+        GameMember.Method(
+            typeof(CharacterAfflictions),
+            "AddAffliction",
+            new[] { typeof(Peak.Afflictions.Affliction), typeof(bool) }
+        );
+
+    static void Postfix(CharacterAfflictions __instance, Peak.Afflictions.Affliction affliction)
+    {
+        var c = __instance.character;
+        if (affliction == null || c == null || c != Character.localCharacter || c.data.isCarried)
+            return;
+        var action = ItemAction();
+        if (action == null)
+            return;
+        var type = affliction.GetAfflictionType();
+        Added[type] = Count(type) + 1;
+        Sources[type] = action.Name;
+    }
+
+    /// <summary>The nearest <c>ItemActionBase</c> type on the call stack; null when no item action is calling.
+    /// Self-test only, and an affliction lands a few times a minute, so the stack walk is fine.</summary>
+    static Type ItemAction()
+    {
+        var frames = new System.Diagnostics.StackTrace(false).GetFrames();
+        if (frames == null)
+            return null;
+        foreach (var f in frames)
+        {
+            var type = f.GetMethod()?.DeclaringType;
+            if (type != null && typeof(ItemActionBase).IsAssignableFrom(type))
+                return type;
+        }
+        return null;
+    }
+}
+
+/// <summary>
 /// Holds back the solo game over while a self-test death step runs. <c>Character.CheckEndGame</c> (decomp
-/// Assembly-CSharp/Character.cs:835) ends the run the moment every character is dead, which solo is the moment the
-/// step kills the player, and <c>RPCEndGame</c> (:890) then deletes the quicksave and opens the end screen for good.
+/// Assembly-CSharp/Character.cs:878) ends the run the moment every character is dead, which solo is the moment the
+/// step kills the player, and <c>RPCEndGame</c> (:933) then deletes the quicksave and opens the end screen for good.
 /// </summary>
 [HarmonyPatch]
 static class SelfTestEndGamePatch
@@ -317,6 +393,12 @@ static class SelfTestInputPatch
     /// <summary>One frame of the jump button. vr.274.</summary>
     internal static bool JumpOnce;
 
+    /// <summary>One frame of the use button pressed with no release after it (vr.177). A release would end a grip
+    /// climb at CharacterClimbing.cs:152 (<c>usePrimaryWasReleased &amp;&amp; !climbToggledOn</c>), and a held press
+    /// keeps <c>sincePressClimb</c> at 0 (Character.cs:1239-1241), restarting the game's head-aimed climb once the
+    /// grip opens. Cleared once written, so a step can wait for it.</summary>
+    internal static bool UsePressOnce;
+
     static readonly ButtonEdge primary = new();
 
     static MethodBase TargetMethod() =>
@@ -347,6 +429,12 @@ static class SelfTestInputPatch
             JumpOnce = false;
             __instance.jumpWasPressed = true;
             __instance.jumpIsPressed = true;
+        }
+        if (UsePressOnce)
+        {
+            UsePressOnce = false;
+            __instance.usePrimaryWasPressed = true;
+            __instance.usePrimaryIsPressed = true;
         }
 
         if (DropOnce)

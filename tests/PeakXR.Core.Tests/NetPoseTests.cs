@@ -158,7 +158,7 @@ public class PoseFrameTests
     public void KeepsFlagsSequenceAndFingers()
     {
         var p = WorldPose();
-        p.Flags |= PoseFlags.Fingers | PoseFlags.Seated;
+        p.Flags |= PoseFlags.Fingers | PoseFlags.Reserved4;
         p.Sequence = 77;
         p.LeftFingers = new FingerCurls(0.1f, 0.2f, 0.3f, 0.4f, 0.5f);
         var local = PoseFrame.ToLocal(p, Vector3.Zero, 30f, 30f);

@@ -56,7 +56,7 @@ public sealed class EmotesFeature : Feature
             s,
             "GestureEmotes",
             true,
-            "In VR, wave a raised open hand side to side to wave, hold both open hands over your head to cheer, "
+            "In VR, wave a raised open hand side to side to wave, "
                 + "or hold a fist out in front with the thumb up for a thumbs-up. "
                 + "They are the game's own emotes, so every player sees them, modded or not."
         );
@@ -141,6 +141,9 @@ internal sealed class EmoteState : MonoBehaviour
     private AvatarPoseDriver driver;
     private float startTime;
     private bool fading;
+
+    /// <summary>This emote holds the backflip fade now (the self-test tells it from other fade owners).</summary>
+    internal bool Fading => fading;
 
     public void Begin(Character owner, AvatarPoseDriver poseDriver, bool suspend, bool fade)
     {

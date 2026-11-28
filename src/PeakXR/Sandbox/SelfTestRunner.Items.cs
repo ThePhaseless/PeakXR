@@ -35,9 +35,18 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.22c-bandage-body-steps", "Bandage", 30f, BandageBodyStepsStep);
         yield return ItemStep("vr.495-bandage-past-body", "Bandage", 90f, BandagePastBodyStep);
         yield return ItemStep("vr.495b-kit-past-body", "FirstAidKit", 90f, BandagePastBodyStep);
+        yield return ItemStep("vr.495c-bandage-to-pack", "Bandage", 90f, BandageToPackStep);
         yield return ItemStep("vr.23-parasol", "Parasol", 25f, ParasolStep);
         // A bandage: food is eaten at the mouth, not on the trigger (Interaction.TriggerEats off).
         yield return ItemStep("vr.28-use-while-pointing", "Bandage", 25f, UsePointingStep);
+        // The walk moves the body; the warp back puts vr.24 at spawn again.
+        yield return ItemStep(
+            "vr.570-basketball-no-dribble",
+            "Basketball",
+            25f,
+            BasketballWalkStep
+        );
+        yield return WarpBack();
         yield return HandStep("vr.24-lift-lid", 40f, LiftLidStep());
         yield return WarpBack();
         // Light first: it needs the campfire unlit. Cooking then uses the fire it lit (or lights it when vr.26 failed).
@@ -57,6 +66,8 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.162-build-not-at-mouth", "Checkpoint Flag", 20f, NotAtMouthStep);
         yield return ItemStep("vr.163-build", "Checkpoint Flag", 30f, BuildStep);
         yield return ItemStep("vr.164-commune-guard", "Cursed Skull", 25f, CommuneGuardStep);
+        yield return Restoring("vr.164b-amulet-petrify", 60f, AmuletPetrifyStep());
+        yield return WarpBack();
         yield return ItemStep("vr.165-read-cancel", "Book of Bones", 20f, ReadCancelStep);
         yield return ItemStep("vr.166-eat-cancel", AppleFragment, 20f, EatCancelStep);
         yield return HandStep("vr.167-secondary-deny", 20f, SecondaryDenyStep());
@@ -1338,12 +1349,19 @@ internal sealed partial class SelfTestRunner
             if (c.data.currentItem != item)
                 break;
             progress = Mathf.Max(progress, item.castProgress);
+            // The product's torso: its heading and its hang from the neck (HeldGestures.UpdateBody).
+            var heading = BodyZones.FlatForward(rig.Head.forward.N(), rig.Head.up.N());
             nearestTorso = Mathf.Min(
                 nearestTorso,
                 BodyZones.TorsoDistance(
                     rig.Hand(left).position.N(),
-                    rig.Head.position.N(),
-                    Flat(rig.Head.forward).N(),
+                    BodyZones.LevelEyes(
+                        rig.Head.position.N(),
+                        rig.Head.rotation.N(),
+                        heading,
+                        HeadNeck.Offset
+                    ),
+                    heading,
                     BandageTorsoRadius
                 )
             );
@@ -1984,7 +2002,7 @@ internal sealed partial class SelfTestRunner
         if (fire == null || !Affordance.Enabled || !Setting("Interaction", "CookOverFire", true))
         {
             stepSkip =
-                fire == null ? "no lit campfire (vr.25/26 light it)"
+                fire == null ? SelfTestReport.CouldNotSetUp("no lit campfire (vr.25/26 light it)")
                 : !Affordance.Enabled ? "ui.affordance not installed"
                 : "Interaction.CookOverFire is off";
             yield break;
@@ -3911,7 +3929,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (c.data.isSkeleton)
         {
-            stepSkip = "the player is already a skeleton";
+            SetupSkip("the player is already a skeleton");
             yield break;
         }
         yield return GiveAndHold(prefab);
@@ -4350,8 +4368,9 @@ internal sealed partial class SelfTestRunner
         }
         if (!aimed)
         {
-            stepSkip =
-                $"no terrain within the shooter's {shooter.maxLength:0} m and elevation window here";
+            SetupSkip(
+                $"no terrain within the shooter's {shooter.maxLength:0} m and elevation window here"
+            );
             yield break;
         }
         var before = Ids<JungleVine>();

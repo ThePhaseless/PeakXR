@@ -5,6 +5,7 @@ using System.IO;
 using PeakXR.Core;
 using PeakXR.Render;
 using PeakXR.UI.Common;
+using PeakXR.UI.Menu;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using PeakXR.XR;
@@ -152,7 +153,7 @@ internal sealed partial class SelfTestRunner
             EndHands();
         }
         if (stepOk && aimed == 0)
-            stepSkip = "no spot on the panel past the miss length without a dot";
+            SetupSkip("no spot on the panel past the miss length without a dot");
     }
 
     /// <summary>Fails the step unless <paramref name="root"/> shows in every eye. Reads each eye with the panel on,
@@ -175,6 +176,15 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return WaitFor(() => ViewClear, 5f);
+        if (!ViewClear)
+        {
+            Fail(
+                F(
+                    $"the view never cleared to read the eyes (drawn {FadeView.Alpha:0.00}, loading room {LoadingSpace.RoomUp})"
+                )
+            );
+            yield break;
+        }
         yield return PanelSettled(root);
         if (!stepOk)
             yield break;
@@ -383,6 +393,9 @@ internal sealed partial class SelfTestRunner
         public int Pending;
         public string Problem;
 
+        /// <summary>The eye target's graphics format: says whether the bytes read are sRGB-encoded.</summary>
+        public string Format;
+
         /// <summary>The head camera and render scale at the read, for the saved image's manifest line.</summary>
         public string Cam;
         public float RenderScale;
@@ -399,29 +412,35 @@ internal sealed partial class SelfTestRunner
     /// <summary>One frame of every eye target, read when the render context ends: endCameraRendering fires after the
     /// first eye pass, with the second eye's target still holding an older frame. A frame under a fade is skipped: its
     /// blink would read as a change in whatever two reads compare (a red on #5 was one), and
-    /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>.</summary>
+    /// <see cref="EyeImages.Problem"/> names a fade that outlasts <paramref name="seconds"/>. With
+    /// <paramref name="faded"/> a frame under a fade is read too: the fade's own dark proof (#216).</summary>
     static IEnumerator ReadEyes(
         Camera cam,
         UnityEngine.XR.XRDisplaySubsystem display,
         EyeImages into,
-        float seconds = EyeReadSeconds
+        float seconds = EyeReadSeconds,
+        bool faded = false
     )
     {
         bool started = false;
-        float faded = 0f;
+        float fadedAt = 0f;
         Action<ScriptableRenderContext, List<Camera>> hook = null;
         hook = (_, cameras) =>
         {
-            if (!cameras.Contains(cam))
+            // A fade's proof reads whichever camera feeds the headset now: a cutscene swaps the rig's head camera
+            // (RigDriver's fallback), and vr.86's proof waited on the one switched off ("did not render").
+            var live = faded && VRRig.Instance != null ? VRRig.Instance.HeadCamera : null;
+            var eyeCam = live != null ? live : cam;
+            if (!cameras.Contains(eyeCam))
                 return;
-            if (FadeView.Alpha > FadedAbove)
+            if (!faded && FadeView.Alpha > FadedAbove)
             {
-                faded = FadeView.Alpha;
+                fadedAt = FadeView.Alpha;
                 return;
             }
             RenderPipelineManager.endContextRendering -= hook;
             started = true;
-            into.Cam = ShotWriter.Cam(cam);
+            into.Cam = ShotWriter.Cam(eyeCam);
             into.RenderScale = RenderDriver.CurrentScale;
             for (int i = 0; i < into.Pixels.Length; i++)
             {
@@ -438,6 +457,7 @@ internal sealed partial class SelfTestRunner
                 }
                 into.Width = target.width;
                 into.Height = target.height;
+                into.Format = target.graphicsFormat.ToString();
                 into.Pending++;
                 AsyncGPUReadback.Request(
                     target,
@@ -471,8 +491,8 @@ internal sealed partial class SelfTestRunner
         if (!started || into.Pending > 0)
             into.Problem ??=
                 started ? "eye readback never came back"
-                : faded > 0f
-                    ? F($"every frame for {seconds:0.0} s was inside a fade (drawn {faded:0.00})")
+                : fadedAt > 0f
+                    ? F($"every frame for {seconds:0.0} s was inside a fade (drawn {fadedAt:0.00})")
                 : "the head camera did not render";
     }
 

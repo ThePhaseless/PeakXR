@@ -440,8 +440,8 @@ internal static class AimPatches
         }
     }
 
-    /// <summary>GUIManager.RefreshInteractablePrompt (GUIManager.cs:1045): while climbing with pitons it shows SETPITON
-    /// as the secondary prompt (:1080-1084), the free hand's piton. That piton now comes from holding the trigger of a
+    /// <summary>GUIManager.RefreshInteractablePrompt (GUIManager.cs:1071): while climbing with pitons it shows SETPITON
+    /// as the secondary prompt (:1106-1110), the free hand's piton. That piton now comes from holding the trigger of a
     /// hand on the wall (Tools.HandPiton), so the prompt goes while that path is on.</summary>
     [HarmonyPatch]
     internal static class PitonPrompt

@@ -8,7 +8,7 @@ namespace PeakXR.UI.Spatial;
 /// What a free hand's grip would grab glows before the grip, through the game's own highlight: <c>HoverEnter</c> /
 /// <c>HoverExit</c> of the target (Item.cs:1145-1163: <c>_Interactable</c> on mainRenderer and addtlRenderers; Luggage,
 /// kiosks, fuses and FakeItem have their own). Vanilla lights only <c>Interaction.currentHovered</c>
-/// (GUIManager.OnInteractChange, GUIManager.cs:1031-1043), the head or pointing ray, so an item at the hand never lit.
+/// (GUIManager.OnInteractChange, GUIManager.cs:1057-1069), the head or pointing ray, so an item at the hand never lit.
 /// The target is <see cref="PhysicalInteraction.GripPreview"/>, the grip's own decision up to its press, so what glows is
 /// what the grip takes (issue #13). A target the game itself
 /// hovers stays the game's to turn off; when the game's hover moves off one of ours (its HoverExit), ours is lit

@@ -90,6 +90,9 @@ public class ItemFollowTests
         Assert.True(g.ProbesHeldBack(0.6f, equipSettled: true));
         // A hand within the rejoin distance of its controller has nothing to be held back from.
         Assert.False(g.ProbesHeldBack(g.Rejoin, equipSettled: true));
+        // #206: an item riding the weld's shift past a short arm moves with no hand lag at all.
+        Assert.True(g.ProbesHeldBack(0f, equipSettled: true, shifted: true));
+        Assert.False(g.ProbesHeldBack(0f, equipSettled: false, shifted: true));
     }
 
     [Fact]
@@ -497,5 +500,70 @@ public class ItemFollowTests
     {
         var v = ItemFollow.BodyDrag(new Vector3(1f, -2f, 0.5f), Vector3.Zero, 0.85f);
         Assert.Equal(new Vector3(0.85f, -1.7f, 0.425f), v);
+    }
+
+    [Fact]
+    public void LetGoReleasesAFreshWeld()
+    {
+        var g = new WeldGate();
+        g.LetGo();
+        Assert.True(g.Released);
+    }
+
+    [Fact]
+    public void ALetGoItemRejoinsOnceItHasArrived()
+    {
+        // #230: the hand change hands the item to the free carry; the rejoin rules weld it once it is on the hand.
+        var g = new WeldGate();
+        g.LetGo();
+        for (int i = 0; i < 3; i++)
+            Assert.True(g.Update(0.05f, 0.05f, 0.02f));
+        g.Update(0.05f, 0.05f, 0.02f);
+        Assert.False(g.Update(0.05f, 0.05f, 0.02f));
+    }
+
+    [Fact]
+    public void ALetGoItemStillOnItsWayStaysFree()
+    {
+        var g = new WeldGate();
+        g.LetGo();
+        for (int i = 0; i < 60; i++)
+            Assert.True(g.Update(0.05f, 0.5f, 0.02f));
+    }
+
+    [Fact]
+    public void TheWeldAfterALetGoSettles()
+    {
+        var g = new WeldGate();
+        g.LetGo();
+        for (int i = 0; i < 5; i++)
+            g.Update(0.05f, 0.05f, 0.02f);
+        Assert.False(g.Released);
+        for (int i = 0; i < 20; i++)
+            Assert.False(g.Update(0.5f, 0f, 0.02f));
+    }
+
+    [Fact]
+    public void LetGoClearsAPartlyRunReleaseTimer()
+    {
+        var g = new WeldGate();
+        for (int i = 0; i < 10; i++)
+            Assert.False(g.Update(0.5f, 0f, 0.02f));
+        g.LetGo();
+        for (int i = 0; i < 3; i++)
+            Assert.True(g.Update(0.05f, 0.05f, 0.02f));
+    }
+
+    [Fact]
+    public void LetGoEveryOtherTickKeepsTheItemFree()
+    {
+        // vr.509 holds the item free this way, as a probe gap did in #206.
+        var g = new WeldGate();
+        for (int i = 0; i < 60; i++)
+        {
+            if (i % 2 == 0)
+                g.LetGo();
+            Assert.True(g.Update(0.05f, 0.05f, 0.02f));
+        }
     }
 }

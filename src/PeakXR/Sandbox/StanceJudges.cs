@@ -51,6 +51,7 @@ internal static class StanceJudges
         "I15",
         "I17",
         "I15@vr.315-pivot-probe",
+        "I5@vr.315-pivot-probe",
         "vr.315-equip-once",
         // The #169 M0 decision keeps the sloped pieces (vr.315: sloped foot depth 0.000-0.001 m against 0.008 level).
         "vr.315-slope",
@@ -60,6 +61,7 @@ internal static class StanceJudges
         "I9a@vr.307-ledge-lean",
         "I9-slope@vr.307-ledge-lean",
         "vr.311",
+        "vr.311-walk-turn",
         "vr.310-snaps",
         "vr.310-far-180",
         "vr.305-no-pivot-on-impulse",
@@ -130,6 +132,15 @@ internal static class StanceJudges
     /// <summary>I15: the drawn root's travel past the pivot's applied pieces after a snap (m). I15's starting value; a
     /// still head's root drift is its floor (<see cref="StanceWindow.RootOffPieces"/>).</summary>
     internal const float I15OffPieces = 0.01f;
+
+    /// <summary>I15 on a smooth turn: how far over the turn's own root speed (<see cref="BodyPivot.RigSpeed"/>, the
+    /// root's arm from the head times the rate) the drawn root's fastest 0.1 s may read (m/s). On a level stand it
+    /// read 0.03-0.07 over (0.36 and 0.38 at 60 deg/s, 0.86-0.89 at 150, #205): the turn's steps are whole frames.</summary>
+    internal const float I15TurnSpeedMargin = 0.1f;
+
+    /// <summary>The longest root arm from the head (m) the smooth turn's own speed is taken from: the level stand reads
+    /// 0.314 m, so a stance that read longer (a debt, a stale pivot basis) cannot loosen I15 past this.</summary>
+    internal const float I15TurnArmMost = 0.4f;
 
     /// <summary>I15: the drawn root's travel through a 180 degree snap (m), its starting value.</summary>
     internal const float I15HalfTurn = 0.9f;
@@ -218,6 +229,7 @@ internal static class StanceJudges
             "vr.300-snap-turn-step",
             "vr.302-glance-still",
             "vr.311-item-snap",
+            "vr.315-pivot-probe",
         },
         ["I6"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
         ["I7"] = new[] { "vr.45-lean", "vr.273-look-down-step-back", "vr.301-room-step" },
@@ -363,18 +375,23 @@ internal static class StanceJudges
     /// <summary>
     /// I4's baseline, once per step before its first scripted motion: waits up to 3 s for a still stand (grounded,
     /// upright, no climb, rope, carry or takeover, the stick idle, the mass centre's level speed under 0.05 m/s for
-    /// 0.5 s), then records the physical torso's offset from the hip. Nothing outside a stance session.
+    /// 0.5 s), then records the physical torso's offset from the hip. Nothing outside a stance session. A step
+    /// that changes the standing pose before its judged part (vr.311 takes an item in hand, which moves the hands and
+    /// the torso 0.05 m with them) asks again with <paramref name="retake"/>, which drops the rest running then
+    /// (<see cref="StanceSampler.RestartRest"/>).
     /// </summary>
-    internal static IEnumerator Baseline()
+    internal static IEnumerator Baseline(bool retake = false)
     {
         if (Step == null)
             yield break;
-        if (baselineAsked)
+        if (baselineAsked && !retake)
         {
             stepNotes.Add("I4 baseline: a second call ignored");
             yield break;
         }
         baselineAsked = true;
+        if (retake)
+            StanceSampler.RestartRest();
         float t0 = Time.unscaledTime;
         float calmFrom = t0;
         var c = Character.localCharacter;

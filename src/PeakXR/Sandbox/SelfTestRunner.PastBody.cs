@@ -6,6 +6,7 @@ using PeakXR.Interact.Physical;
 using PeakXR.Inventory;
 using PeakXR.VR;
 using UnityEngine;
+using Zorro.Core;
 using Vector3 = UnityEngine.Vector3;
 
 namespace PeakXR.Sandbox;
@@ -98,7 +99,7 @@ internal sealed partial class SelfTestRunner
                         cast = Mathf.Max(cast, item.isUsingPrimary ? 1e-3f : 0f, item.castProgress);
                 }
                 // Only what could start a cast counts: the item on the body with the hand there too (HeldGestures.UpdateBody).
-                bool PressZone() => HeldGestures.AtBody && HeldGestures.HandAtBody;
+                static bool PressZone() => HeldGestures.AtBody && HeldGestures.HandAtBody;
                 void Sample()
                 {
                     SampleCast();
@@ -224,6 +225,416 @@ internal sealed partial class SelfTestRunner
         yield return BandageHeld(prefab, false, $"vr-495-{prefab.name}-chest");
         if (stepOk)
             stepNote = carries + stepNote;
+    }
+
+    /// <summary>
+    /// vr.495c (Bandages): with a backpack worn, the shoulder slot's reach overlaps the torso press zone behind the neck
+    /// (anchor about 0.22 m under the eyes, reach 1.25 x 0.2 m, the zone from 0.25 m). There the slot must win: it ends
+    /// a cast that arrives, starts none, and stows the item into a new pocket of the worn pack (#147).
+    /// </summary>
+    IEnumerator BandageToPackStep(Item prefab)
+    {
+        var inv = BodyInventory.Instance;
+        if (
+            !inv.Valid
+            || !InventoryConfig.Instance.HolsterOnRelease
+            || !InventoryConfig.Instance.BackpackOverShoulder
+            || !ItemGesturesConfig.Instance.PressToBody
+        )
+        {
+            stepSkip = "body slots, HolsterOnRelease, BackpackOverShoulder or PressToBody off";
+            yield break;
+        }
+        var c = Character.localCharacter;
+        Item packPrefab = null;
+        foreach (var it in SandboxActions.Items)
+        {
+            if (it is Backpack b && b.backpackType == BackpackSlot.BackpackType.Backpack)
+                packPrefab = it;
+        }
+        if (packPrefab == null)
+        {
+            Fail("no Backpack in the item database");
+            yield break;
+        }
+        if (!SandboxActions.SpawnItemAt(packPrefab, GroundAhead(PropSetOut)))
+        {
+            Fail(SandboxActions.LastMessage);
+            yield break;
+        }
+        spawned.Add(SandboxActions.LastSpawned);
+        var pack = SandboxActions.LastSpawned.GetComponent<Backpack>();
+        yield return Wait(0.5f);
+        try
+        {
+            pack.Wear(c);
+            yield return Until(
+                () => !c.player.backpackSlot.IsEmpty(),
+                3f,
+                "the backpack was not worn"
+            );
+            if (!stepOk)
+                yield break;
+            yield return BandageIntoWornPack(prefab);
+        }
+        finally
+        {
+            // Later steps expect no worn pack, as hands.unwear does (Player.EmptySlot, Player.cs:215).
+            var p = Character.localCharacter != null ? Character.localCharacter.player : null;
+            if (p != null && !p.backpackSlot.IsEmpty())
+                p.EmptySlot(Optionable<byte>.Some(3));
+        }
+    }
+
+    /// <summary>vr.495c with the pack on: Case A carries a cast from the chest into the overlap, Case B a fresh
+    /// Bandages slowly, around the torso's hand zone.</summary>
+    IEnumerator BandageIntoWornPack(Item prefab)
+    {
+        var inv = BodyInventory.Instance;
+        var c = Character.localCharacter;
+        yield return Until(
+            () => c.refs.backpackHandler.activeBackpackVisuals != null,
+            2f,
+            "setup: the worn pack shows no visuals"
+        );
+        if (!stepOk)
+            yield break;
+        var data = BackpackReference.GetFromEquippedBackpack(c).GetData();
+        int free = 0;
+        int pockets =
+            data == null
+                ? 0
+                : Mathf.Min(
+                    c.refs.backpackHandler.activeBackpackVisuals.slotCount,
+                    data.itemSlots.Length
+                );
+        for (int i = 0; i < pockets; i++)
+        {
+            if (data.itemSlots[i] != null && data.itemSlots[i].IsEmpty())
+                free++;
+        }
+        if (free < 2)
+        {
+            Fail($"setup: the worn pack has fewer than 2 empty pockets ({free})");
+            yield break;
+        }
+
+        bool left = !LocalHold.ItemInLeftHand;
+        HeadFrame(out var head, out var forward, out var right);
+        var side = left ? -right : right;
+        // The free hand hangs out of the way: its forearm counts as body too.
+        yield return MoveTrack(!left, head + Vector3.down * 0.85f - side * 0.35f, 0.3f);
+        var chestPoint = head + Vector3.down * 0.45f + forward * 0.08f + side * 0.05f;
+
+        // The shoulder slot on the holding side (BackLeft or BackRight); only the probe's start: "at the pack" is AtPack.
+        int packSlot = -1;
+        for (int i = 0; i < inv.Count; i++)
+        {
+            if (inv.Slot(i).GameSlot == 3 && Vector3.Dot(inv.Anchor(i) - head, side) > 0f)
+                packSlot = i;
+        }
+        if (packSlot < 0)
+        {
+            Fail("setup: no shoulder slot on the holding side");
+            yield break;
+        }
+
+        bool AtPack() => inv.HeldSlot(c, left) is int s && s >= 0 && inv.Slot(s).GameSlot == 3;
+        static bool PressZone() => HeldGestures.AtBody && HeldGestures.HandAtBody;
+        // Pockets of the worn pack holding a Bandages, one bit each.
+        int PackMask()
+        {
+            if (c.player.backpackSlot.IsEmpty())
+                return 0;
+            var slots = BackpackReference.GetFromEquippedBackpack(c).GetData()?.itemSlots;
+            int mask = 0;
+            for (int i = 0; slots != null && i < slots.Length; i++)
+            {
+                if (
+                    slots[i] != null
+                    && !slots[i].IsEmpty()
+                    && slots[i].prefab.itemID == prefab.itemID
+                )
+                    mask |= 1 << i;
+            }
+            return mask;
+        }
+        int pocket = -1;
+        IEnumerator StowedInPack(int before, string what)
+        {
+            yield return Until(
+                () => HeldItem() == null,
+                2f,
+                $"{what}: the Bandages stayed in hand on release"
+            );
+            if (!stepOk)
+                yield break;
+            // The stash goes through the game's StashInBackpack (BodyInventory.ReleaseAtShoulder), a frame or more.
+            yield return Until(
+                () => (PackMask() & ~before) != 0,
+                1f,
+                $"{what}: the bandage is not in a new pocket of the worn pack"
+            );
+            if (!stepOk)
+                yield break;
+            int added = PackMask() & ~before;
+            pocket = 0;
+            while ((added & (1 << pocket)) == 0)
+                pocket++;
+        }
+        // ExpectItemIn is one-shot, so it goes right before each give.
+        IEnumerator GiveAtChest()
+        {
+            yield return MoveTrack(left, chestPoint, 0.4f);
+            PhysicalInteraction.ExpectItemIn(left);
+            yield return GiveAndHold(prefab);
+            if (!stepOk)
+                yield break;
+            if (LocalHold.ItemInLeftHand != left)
+            {
+                Fail("given to the other hand, so the carry would move an empty hand");
+                yield break;
+            }
+            yield return GripTo(left, 1f, 0.1f);
+            yield return ExpectNoCast(left, "arriving in a resting hand on the chest");
+        }
+
+        // Case A: a cast started on the chest, carried to the pack slot.
+        yield return GiveAtChest();
+        if (!stepOk)
+            yield break;
+        float consumed = c.data.lastConsumedItem;
+        var item = HeldItem();
+
+        // Probe down from the slot's anchor for a point that is both at the pack and pressed to the torso. Under the
+        // dwell (at most 22 frames), and the pack rule ends any cast there anyway. The depth, not the world point, is
+        // kept: the anchors ride the body.
+        float restDrop = -1f;
+        string tried = "";
+        for (int k = 0; k <= 10 && restDrop < 0f; k++)
+        {
+            float d = k * 0.02f;
+            for (int f = 0; f < 2; f++)
+            {
+                SetHand(left, inv.Anchor(packSlot) + Vector3.down * d);
+                yield return null;
+            }
+            bool atPack = AtPack();
+            if (atPack && PressZone())
+                restDrop = d;
+            else
+                tried += F(
+                    $"{d:0.00} m: pack {atPack}, body {HeldGestures.AtBody}, hand {HeldGestures.HandAtBody}; "
+                );
+        }
+        if (restDrop < 0f)
+        {
+            Fail("setup: no point in the shoulder slot's reach counts as at the torso: " + tried);
+            yield break;
+        }
+        Vector3 RestPoint() => inv.Anchor(packSlot) + Vector3.down * restDrop;
+        string rest = F(
+            $"rest {restDrop:0.00} m under the slot, {head.y - RestPoint().y:0.00} m under the eyes"
+        );
+
+        float useTime = GameTiming.UseSeconds(item);
+        if (useTime < MinCancelSeconds)
+        {
+            Fail(F($"setup: the Bandages' use ({useTime:0.00} s) is too short to carry a cast"));
+            yield break;
+        }
+        yield return MoveTrack(left, chestPoint, 0.4f);
+        float end = Now + GameTiming.Budget(useTime, 2f);
+        while (item != null && item.castProgress < 0.25f && Now < end)
+            yield return null;
+        float started = item != null ? item.castProgress : 0f;
+        if (started < 0.25f)
+        {
+            Fail(F($"held on the chest, the cast only reached {started:0.00}"));
+            yield break;
+        }
+
+        int before = PackMask();
+        float prevCast = started;
+        bool anchored = false;
+        float anchorAt = 0f;
+        float castBefore = 0f;
+        bool anchorAtPack = false;
+        float zeroAt = -1f;
+        float castAfter = 0f;
+        float overlap = 0f;
+        float gap = float.PositiveInfinity;
+        // Read before the hand moves: TakesHeld is what UpdateBody read this frame (BodyInventory.cs:387).
+        void SampleA()
+        {
+            float cast = item != null ? item.castProgress : 0f;
+            if (!anchored && inv.TakesHeld(c, left))
+            {
+                anchored = true;
+                anchorAt = Now;
+                castBefore = prevCast;
+                anchorAtPack = AtPack();
+            }
+            if (anchored)
+            {
+                if (zeroAt < 0f && cast <= 0f)
+                    zeroAt = Now;
+                if (Now > anchorAt + 0.2f)
+                    castAfter = Mathf.Max(castAfter, cast);
+                if (AtPack() && PressZone())
+                    overlap += Time.unscaledDeltaTime;
+                gap = Mathf.Min(gap, HeldGestures.BodyGap);
+            }
+            prevCast = cast;
+        }
+        while (Vector3.Distance(Script(left).Position, RestPoint()) > 0.01f)
+        {
+            SampleA();
+            SetHand(left, ApproachAt(left, RestPoint(), CarryFast));
+            yield return null;
+        }
+        for (float start = Now; Now - start < 1f; )
+        {
+            SampleA();
+            SetHand(left, RestPoint());
+            yield return null;
+        }
+        Script(left).Grip = 0f;
+        var caseA = F(
+            $"cast carry: {started:0.00} on the chest, {castBefore:0.00} before the pack took it, 0 after {(zeroAt < 0f ? -1f : zeroAt - anchorAt):0.00} s, {overlap:0.00} s at the pack in the press zone, gap {gap:0.000} m"
+        );
+        if (!anchored)
+        {
+            Fail("void: the carry never reached a slot that would take the bandage: " + caseA);
+            yield break;
+        }
+        if (!anchorAtPack)
+        {
+            Fail("void: another slot took the bandage before the pack slot: " + caseA);
+            yield break;
+        }
+        if (castBefore <= 0f)
+        {
+            Fail(
+                "void: the cast ended on the way, before the pack slot, so the pack rule had nothing to end: "
+                    + caseA
+            );
+            yield break;
+        }
+        if (overlap < SelfUseDwell.BodyDwell)
+        {
+            Fail("void: the rest never met the press zone at the pack slot: " + caseA);
+            yield break;
+        }
+        if (zeroAt < 0f || zeroAt > anchorAt + 0.2f)
+        {
+            Fail("the pack slot did not end the cast within 0.2 s: " + caseA);
+            yield break;
+        }
+        if (castAfter > 0f)
+        {
+            Fail("the cast rose again at the pack slot: " + caseA);
+            yield break;
+        }
+        yield return StowedInPack(before, "cast carry");
+        if (!stepOk)
+            yield break;
+        // A finished use destroys the bandage, so reaching the pack proves none did; this checks nothing else was spent.
+        if (c.data.lastConsumedItem != consumed)
+        {
+            Fail("a use finished on the way to the pack: " + caseA);
+            yield break;
+        }
+        caseA += $", pocket {pocket}";
+
+        // Case B: a fresh Bandages carried slowly from a front hold, around the torso, into the overlap.
+        HeadFrame(out head, out forward, out right);
+        side = left ? -right : right;
+        chestPoint = head + Vector3.down * 0.45f + forward * 0.08f + side * 0.05f;
+        yield return GiveAtChest();
+        if (!stepOk)
+            yield break;
+        consumed = c.data.lastConsumedItem;
+        item = HeldItem();
+        yield return FrontHold(left, head, forward, side);
+        if (!stepOk)
+            yield break;
+        // HeadFrame's forward is level. A 0.1 m margin outside the torso's hand zone (0.42 m around the spine).
+        var spine = head - forward * BodyZones.SpineBack;
+        float clear = BandageTorsoRadius + BodyZones.HandOffTorso + 0.1f;
+        // Out in front on the holding side, under the torso's bottom; then beside the shoulder. The chord between them
+        // keeps 0.48 m from the axis.
+        var low =
+            spine
+            + (forward + side).normalized * clear
+            + Vector3.down * (BodyZones.TorsoBottom + 0.04f);
+        var beside = spine + side * clear + Vector3.down * 0.3f;
+
+        before = PackMask();
+        string startedAt = null;
+        string leg = "";
+        overlap = 0f;
+        void SampleB()
+        {
+            if (
+                startedAt == null
+                && item != null
+                && (item.castProgress > 0f || item.isUsingPrimary)
+            )
+                startedAt = leg;
+            if (AtPack() && PressZone())
+                overlap += Time.unscaledDeltaTime;
+        }
+        leg = "to the low point";
+        while (Vector3.Distance(Script(left).Position, low) > 0.01f)
+        {
+            SampleB();
+            SetHand(left, ApproachAt(left, low, CarrySlow));
+            yield return null;
+        }
+        leg = "up beside the shoulder";
+        while (Vector3.Distance(Script(left).Position, beside) > 0.01f)
+        {
+            SampleB();
+            SetHand(left, ApproachAt(left, beside, CarrySlow));
+            yield return null;
+        }
+        // Straight in: a corner inside the zone could read as a stop.
+        leg = "in to the pack";
+        while (Vector3.Distance(Script(left).Position, RestPoint()) > 0.01f)
+        {
+            SampleB();
+            SetHand(left, ApproachAt(left, RestPoint(), CarrySlow));
+            yield return null;
+        }
+        leg = "resting at the pack";
+        for (float start = Now; Now - start < 1f; )
+        {
+            SampleB();
+            SetHand(left, RestPoint());
+            yield return null;
+        }
+        Script(left).Grip = 0f;
+        var caseB = F($"slow carry: {overlap:0.00} s at the pack in the press zone");
+        if (startedAt != null)
+        {
+            Fail($"the slow carry to the pack slot started a use, {startedAt}: {caseB}");
+            yield break;
+        }
+        if (overlap < SelfUseDwell.BodyDwell)
+        {
+            Fail("void: the rest never met the press zone at the pack slot: " + caseB);
+            yield break;
+        }
+        yield return StowedInPack(before, "slow carry");
+        if (!stepOk)
+            yield break;
+        if (c.data.lastConsumedItem != consumed)
+        {
+            Fail("a use finished on the way to the pack: " + caseB);
+            yield break;
+        }
+        stepNote = $"{caseA}; {caseB}, pocket {pocket}; {rest}";
     }
 
     Vector3 ApproachAt(bool left, Vector3 goal, float speed) =>

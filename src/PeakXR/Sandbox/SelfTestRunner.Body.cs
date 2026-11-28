@@ -65,7 +65,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator MovementSteps()
     {
         yield return Restoring("vr.140-roomscale-blocked", Budget(16f), RoomScaleBlockedStep());
-        yield return HandStep("vr.141-forced-look-side", Budget(5f), ForcedLookSideStep());
+        yield return HandStep("vr.141-forced-look-side", Budget(6.5f), ForcedLookSideStep());
         // Four sprint cells of up to 4.5 s each, then the stamina part.
         yield return Restoring("vr.142-sprint-out", Budget(25f), SprintOutStep());
         yield return Restoring("vr.154-jump-out", Budget(4f), JumpOutStep());
@@ -81,6 +81,12 @@ internal sealed partial class SelfTestRunner
         yield return WarpBack();
         yield return HandStep("vr.148-ragdoll-getup", Budget(22f), GetUpStep());
         yield return HandStep("vr.149-knockback-side", Budget(16f), KnockbackSideStep());
+        // #217: three launches, each warped back home; the WarpBack after covers a launch cut off by the timeout.
+        yield return Restoring("vr.563-launches", Budget(70f), LaunchesStep());
+        yield return WarpBack();
+        yield return Restoring("vr.564-status-flash", Budget(20f), StatusFlashStep());
+        yield return Restoring("vr.565-post-effect", Budget(22f), PostEffectStep());
+        yield return Restoring("vr.566-shake-rumble", Budget(32f), ShakeRumbleStep());
         yield return HandStep("vr.150-pre-pass-out", Budget(16f), PrePassOutStep());
         yield return HandStep("vr.147-morale-glow", Budget(3f), MoraleGlowStep());
         yield return Restoring("vr.153-spectate-single", Budget(15f), SpectateSingleStep());
@@ -94,6 +100,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.210-heartbeat", Budget(12f), HeartbeatStep());
         yield return Restoring("vr.211-shiver", Budget(10f), ShiverStep());
         yield return Restoring("vr.151-wind-pressure", Budget(4f), WindPressureStep());
+        yield return Restoring("vr.567-wind-vignette", Budget(16f), WindVignetteStep());
         yield return Restoring("vr.212-tornado-brace", Budget(5f), TornadoBraceStep());
         yield return Restoring("vr.152-bounce", Budget(14f), BounceStep());
         yield return WarpBack();
@@ -373,8 +380,13 @@ internal sealed partial class SelfTestRunner
             Fail(stalledNote);
     }
 
+    /// <summary>Longest wait (s) from the last scripted look frame until player.look's override weight is under 0.1:
+    /// <see cref="LookOverride.HoldTime"/> 0.2 plus <see cref="LookOverride.BlendTime"/> 0.6 plus 0.3 of slack.</summary>
+    const float MaxBlendBack = 1.1f;
+
     /// <summary>vr.141: a scripted look 40 degrees to the right (what a frog tongue or the scoutmaster writes into
-    /// lookValues) takes the heading; the ForcedLook rumble is stronger on the right hand.</summary>
+    /// lookValues) takes the heading; the ForcedLook rumble is stronger on the right hand. Once the look stops, the
+    /// view blends back to the headset within <see cref="MaxBlendBack"/>.</summary>
     IEnumerator ForcedLookSideStep()
     {
         var c = Character.localCharacter;
@@ -396,13 +408,31 @@ internal sealed partial class SelfTestRunner
             weight = Mathf.Max(weight, LookPatches.ScriptedLookWeight);
             yield return null;
         }
-        yield return WaitFor(() => ComfortEventsRuntime.LastAt > at, 1f);
+        // Timed from the last forced frame, while the rumble wait (1 s) runs: the view hands back to the headset.
+        float released = Now;
+        float blended = -1f;
+        while (
+            (ComfortEventsRuntime.LastAt <= at && Now - released <= 1f)
+            || (blended < 0f && Now - released <= MaxBlendBack)
+        )
+        {
+            if (blended < 0f && LookPatches.ScriptedLookWeight < 0.1f)
+                blended = Now - released;
+            yield return null;
+        }
+        if (blended < 0f && LookPatches.ScriptedLookWeight < 0.1f)
+            blended = Now - released;
         float l = ComfortEventsRuntime.LastLeftAmplitude;
         float r = ComfortEventsRuntime.LastRightAmplitude;
-        var note = $"look weight {weight:0.00}, rumble left {l:0.00} right {r:0.00}";
+        var back = blended < 0f ? F($"over {MaxBlendBack:0.0}") : F($"{blended:0.00}");
+        var note = F(
+            $"look weight {weight:0.00}, rumble left {l:0.00} right {r:0.00}, blended back in {back} s"
+        );
         // The weight is player.look's verdict that the game's look took the heading: a rumble alone passed without it.
         if (ComfortEventsRuntime.LastAt <= at || !(r > l) || !(weight > 0.5f))
             Fail(note);
+        else if (blended < 0f)
+            Fail("the scripted look never blended back to the headset: " + note);
         else
             stepNote = note;
     }
@@ -541,7 +571,7 @@ internal sealed partial class SelfTestRunner
             .SetValue((SprintInputSetting.InputMode)mode);
 
     /// <summary>vr.259: god mode's overfilled bar (infiniteStam lets regen pass the max, CharacterData.cs:447-451) is
-    /// clamped back to the max (Character.cs:1608) the moment god mode goes off, so none of it reaches play without
+    /// clamped back to the max (Character.cs:1651) the moment god mode goes off, so none of it reaches play without
     /// it. Run with god mode back on after.</summary>
     IEnumerator GodOffClampStep()
     {
@@ -567,7 +597,7 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>vr.154: a jump that spends the last of the stamina (JumpRpc's UseStamina, CharacterMovement.cs:667)
+    /// <summary>vr.154: a jump that spends the last of the stamina (JumpRpc's UseStamina, CharacterMovement.cs:671)
     /// gives the same NoStamina cue at the wrist hand.</summary>
     IEnumerator JumpOutStep()
     {
@@ -579,7 +609,7 @@ internal sealed partial class SelfTestRunner
         }
         int before = BodyFeedback.TakeOffs;
         float since = CueMark();
-        // Resting regenerates (Character.cs:1286): a fresh spend keeps the bar at the set value until the jump.
+        // Resting regenerates (Character.cs:1329): a fresh spend keeps the bar at the set value until the jump.
         c.data.sinceUseStamina = 0f;
         yield return PressJump();
         float start = Now;
@@ -621,7 +651,7 @@ internal sealed partial class SelfTestRunner
             : HeightCalibration.DefaultStandingEyeHeight;
         if (!FaceOpen(c, rig, 6f, out string obstacle))
         {
-            stepSkip = "no heading with 6 m of open ground: " + obstacle;
+            SetupSkip("no heading with 6 m of open ground: " + obstacle);
             yield break;
         }
         yield return Wait(0.5f);
@@ -692,7 +722,7 @@ internal sealed partial class SelfTestRunner
             : HeightCalibration.DefaultStandingEyeHeight;
         if (!FaceOpen(c, rig, 6f, out string obstacle))
         {
-            stepSkip = "no heading with 6 m of open ground: " + obstacle;
+            SetupSkip("no heading with 6 m of open ground: " + obstacle);
             yield break;
         }
         yield return Wait(0.5f);
@@ -1038,7 +1068,7 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         if (Physics.Raycast(c.Center, Vector3.up, 13f, HelperFunctions.terrainMapMask))
         {
-            stepSkip = "no open sky above the spawn";
+            SetupSkip("no open sky above the spawn");
             yield break;
         }
         SandboxActions.SetGodMode(false);
@@ -1121,7 +1151,7 @@ internal sealed partial class SelfTestRunner
         float tilt = Vector3.Angle(Vector3.up, top.normal);
         float since = CueMark();
         warpedForProp = true;
-        // The warp moves Character.Center (about the hip) there (Character.cs:1904-1957): lifted by the standing hip
+        // The warp moves Character.Center (about the hip) there (Character.cs:1954-2007): lifted by the standing hip
         // height so the feet, not the hip, meet the slope and the hip ray finds it (run 34).
         float stand = Mathf.Clamp(c.Center.y - c.data.groundPos.y, 0.7f, 1.5f);
         SandboxActions.Warp(c, top.point + Vector3.up * stand);
@@ -1135,7 +1165,7 @@ internal sealed partial class SelfTestRunner
             && !CueLog.Capture.Fired(DomLeft, DenyReason.TooSteep, since, false, out _)
         )
         {
-            // Warping frames count too: the warp's settling wait (Character.cs:1957) lets physics run, and run 36's
+            // Warping frames count too: the warp's settling wait (Character.cs:2008) lets physics run, and run 36's
             // slide and cue both came then, while a gate on c.warping saw "0 slide frames" and failed a cue that fired.
             minSlide = Mathf.Min(minSlide, c.data.sinceFallSlide);
             if (c.data.sinceFallSlide < 0.1f)
@@ -1159,7 +1189,7 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.isGrounded, 4f);
     }
 
-    /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1749): when control returns past 0.9 the off hand gets
+    /// <summary>vr.148: a 2 s ragdoll (RPCA_Fall, Character.cs:1792): when control returns past 0.9 the off hand gets
     /// the footing tick, and the stick walks again. Its stance clause <c>vr.148-return</c>: no stance walk within 2 s of
     /// the return and the drawn eyes on the view (I3) within 6 s; the return being a placement behind black is the
     /// whole-step I2. The I4 baseline is taken standing before the fall; lying is never a rest.</summary>
@@ -1204,7 +1234,7 @@ internal sealed partial class SelfTestRunner
         Conclude(fails, notes);
     }
 
-    /// <summary>vr.149: knockbacks from the right (RPCA_AddForceAtPosition, Character.cs:458, applied locally) rumble
+    /// <summary>vr.149: knockbacks from the right (RPCA_AddForceAtPosition, Character.cs:460, applied locally) rumble
     /// the right hand harder than the left, and a harder push rumbles harder: a light 150 then a heavy 450 (vanilla
     /// hits run 200 to 500+). shortcut: the game's knockback RPC is called as a mob or bonk sends it; no attacker
     /// offline.</summary>
@@ -1261,7 +1291,7 @@ internal sealed partial class SelfTestRunner
             2.5f
         );
 
-    /// <summary>vr.150: statuses over the top (Injury 1) start passOutValue rising (Character.cs:1040): danger
+    /// <summary>vr.150: statuses over the top (Injury 1) start passOutValue rising (Character.cs:1091): danger
     /// pulses on the off hand before the pass-out. Cleared again before it completes.</summary>
     IEnumerator PrePassOutStep()
     {
@@ -1269,7 +1299,7 @@ internal sealed partial class SelfTestRunner
         float since = CueMark();
         if (!SandboxActions.AddStatus(STATUS.Injury, 1f))
         {
-            stepSkip = "the game refused the status (airport?)";
+            SetupSkip("the game refused the status (airport?)");
             yield break;
         }
         yield return ExpectFeelOff(CueFeel.Danger, since, 3f);
@@ -1287,7 +1317,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.147: the campfire morale boost (the game's MoraleBoost.SpawnMoraleBoost, MoraleBoost.cs:7, which
     /// Campfire.cs:191 and the Scoutmaster's bugle call; it reaches StaminaBar.PlayMoraleBoost, StaminaBar.cs:223,
-    /// through Character.MoraleBoost, Character.cs:1592) shows no MORALEBOOST word in VR; the rising chord plays at
+    /// through Character.MoraleBoost, Character.cs:1635) shows no MORALEBOOST word in VR; the rising chord plays at
     /// the wrist and the bar gains the boost's extra stamina. shortcut: the boost is spawned at the body instead of
     /// lighting a campfire (the run reaches one only at a segment's end); upgrade once a step lights one.</summary>
     IEnumerator MoraleGlowStep()
@@ -1307,7 +1337,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         var sound = CueLog.Capture.LastSound(CueSound.WouldWork);
         bool word = bar.moraleBoostText != null && bar.moraleBoostText.enabled;
-        // At the cap (1, Character.cs:1632) there is nothing left to add.
+        // At the cap (1, Character.cs:1675) there is nothing left to add.
         bool gained = c.data.extraStamina > extra + 0.05f || extra > 0.9f;
         var note =
             $"boost spawned {boosted}, handled {MoraleBoostTextPatch.Shown > shown}, word shown {word}, chord played {sound.Played && sound.At >= since}, extra stamina {extra:0.00} to {c.data.extraStamina:0.00}";
@@ -1589,7 +1619,7 @@ internal sealed partial class SelfTestRunner
         rig.RotateYaw(180f);
         yield return Wait(0.6f);
         SandboxActions.AddStatus(STATUS.Weight, 0.5f);
-        // Weight lowers the max (1 minus the status sum, Character.cs:1613), and the beat slows as the bar's fraction
+        // Weight lowers the max (1 minus the status sum, Character.cs:1656), and the beat slows as the bar's fraction
         // rises (BodyCues.Heartbeat): 0.25 of a 0.5 bar beat slower with no weight term at all. Same fraction, so
         // only the weight (period x1.5 at 0.5) can slow it.
         float max = c.GetMaxStamina();
@@ -1616,7 +1646,7 @@ internal sealed partial class SelfTestRunner
     /// <paramref name="seconds"/>, then stops and rests 1 s. Reports the first beat gap, which the first beat sets
     /// from the bar as the sprint starts (later gaps shorten as the sprint drains it, faster on a Weight-shrunk bar),
     /// whether the body sprinted and spent stamina, and a note on the sprint. Spent is counted from the first
-    /// sprinting frame: until then the bar regenerates (0.2 per s, Character.cs:1244, against the sprint's 0.025 per
+    /// sprinting frame: until then the bar regenerates (0.2 per s, Character.cs:1287, against the sprint's 0.025 per
     /// s), which ate a whole second's drain and read -0.005 to 0.000 (issue #67). A sprint that stops for 0.4 s
     /// between the two beats breaks the gap (the beat restarts when it resumes), so it does not count.</summary>
     IEnumerator Sprint(Character c, bool move, float seconds, Action<float, bool, string> result)
@@ -1669,7 +1699,7 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         if (!SandboxActions.AddStatus(STATUS.Cold, 0.2f))
         {
-            stepSkip = "the game refused Cold (airport?)";
+            SetupSkip("the game refused Cold (airport?)");
             yield break;
         }
         yield return Wait(1f);
@@ -1704,43 +1734,11 @@ internal sealed partial class SelfTestRunner
                 "ComfortEvents.WindPressure or Haptics off, or Interaction.HapticDetail not Full";
             yield break;
         }
-        var c = Character.localCharacter;
-        var rig = VRRig.Instance;
-        var host = new GameObject("PeakXR_TestWind");
-        host.SetActive(false);
-        bodyRestore = () =>
-        {
-            if (host != null)
-                UnityEngine.Object.Destroy(host);
-        };
+        var zone = TestWindZone();
         try
         {
-            var zone = host.AddComponent<WindChillZone>();
-            var right = Flat(rig.Head.right);
-            // Blowing from the right: the wind travels toward the left.
-            Framework.GameMember.Field<WindChillZone, Vector3>("currentWindDirection")(zone) =
-                -right;
-            zone.windPlayerFactor = 1f;
-            zone.useIntensityCurve = false;
-            zone.useRaycast = false;
-            var push = Framework.GameMember.Method(
-                typeof(WindChillZone),
-                "AddWindForceToCharacter",
-                new[] { typeof(Character), typeof(float) }
-            );
-            var args = new object[] { c, 1f };
-            IEnumerator Blow(float force)
-            {
-                zone.windForce = force;
-                float start = Now;
-                while (Now - start < 1f)
-                {
-                    push.Invoke(zone, args);
-                    yield return null;
-                }
-            }
             float at = ComfortEventsRuntime.PressureAt;
-            yield return Blow(15f);
+            yield return BlowWind(zone, 15f, 1f);
             if (ComfortEventsRuntime.PressureAt > at)
             {
                 Fail(
@@ -1748,7 +1746,7 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
-            yield return Blow(30f);
+            yield return BlowWind(zone, 30f, 1f);
             float l = ComfortEventsRuntime.PressureLeft;
             float r = ComfortEventsRuntime.PressureRight;
             var note = $"pressure left {l:0.000} right {r:0.000}";
@@ -1764,7 +1762,53 @@ internal sealed partial class SelfTestRunner
         }
         finally
         {
-            UnityEngine.Object.Destroy(host);
+            UnityEngine.Object.Destroy(zone.gameObject);
+        }
+    }
+
+    /// <summary>
+    /// The test zone of vr.151 and vr.567: a <c>WindChillZone</c> on an object that is never activated (so its Awake,
+    /// timers and RPCs never run), blowing from the head's right, unsheltered and at full intensity. The step's restore
+    /// destroys it too (<see cref="OnRestore"/>), so a timed-out step leaves no zone behind.
+    /// </summary>
+    WindChillZone TestWindZone()
+    {
+        var host = new GameObject("PeakXR_TestWind");
+        host.SetActive(false);
+        OnRestore(() =>
+        {
+            if (host != null)
+                UnityEngine.Object.Destroy(host);
+        });
+        var zone = host.AddComponent<WindChillZone>();
+        // Blowing from the right: the wind travels toward the left.
+        Framework.GameMember.Field<WindChillZone, Vector3>("currentWindDirection")(zone) = -Flat(
+            VRRig.Instance.Head.right
+        );
+        zone.windPlayerFactor = 1f;
+        zone.useIntensityCurve = false;
+        zone.useRaycast = false;
+        return zone;
+    }
+
+    /// <summary>Blows <paramref name="zone"/> at <paramref name="force"/> on the local body every frame for
+    /// <paramref name="seconds"/> through the game's own push (WindChillZone.cs:215), calling <paramref name="frame"/>
+    /// after each push.</summary>
+    static IEnumerator BlowWind(WindChillZone zone, float force, float seconds, Action frame = null)
+    {
+        var push = Framework.GameMember.Method(
+            typeof(WindChillZone),
+            "AddWindForceToCharacter",
+            new[] { typeof(Character), typeof(float) }
+        );
+        var args = new object[] { Character.localCharacter, 1f };
+        zone.windForce = force;
+        float start = Now;
+        while (Now - start < seconds)
+        {
+            push.Invoke(zone, args);
+            frame?.Invoke();
+            yield return null;
         }
     }
 
@@ -2075,16 +2119,16 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.215: holding the AUTOPARACHUTE item (tag Parachute, CharacterData.UpdateHasParachute, :736), a drop
-    /// from 40 m opens it the game's way after 1.5 s of falling (Character.cs:1122-1128, SetParachute): the opening
+    /// from 40 m opens it the game's way after 1.5 s of falling (Character.cs:1165-1171, SetParachute): the opening
     /// tugs the off hand, and the body lands under it (the note gives the fall speed; the game closes it on landing,
-    /// :1112). shortcut: the game's warp lifts the
+    /// :1155). shortcut: the game's warp lifts the
     /// body instead of a climb to a ledge (as vr.145).</summary>
     IEnumerator ParachuteStep()
     {
         var c = Character.localCharacter;
         if (Physics.Raycast(c.Center, Vector3.up, 41f, HelperFunctions.terrainMapMask))
         {
-            stepSkip = "no open sky above the spawn";
+            SetupSkip("no open sky above the spawn");
             yield break;
         }
         var chute = FindItem(SandboxActions.Items, "Parachute");

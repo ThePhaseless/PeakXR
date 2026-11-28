@@ -28,6 +28,9 @@ public sealed class ItemGesturesFeature : Feature
         ItemGestures.CampfireList = GameMember.StaticField<Campfire, List<Campfire>>(
             "ALL_CAMPFIRES"
         );
+        ItemGestures.BestCharacter = GameMember.Field<Interaction, CharacterInteractible>(
+            "bestCharacter"
+        );
         Patch(typeof(ItemGesturesPatches.Sample));
         Patch(typeof(ItemGesturesPatches.Tooting));
         Patch(typeof(ItemGesturesPatches.DoInteraction));

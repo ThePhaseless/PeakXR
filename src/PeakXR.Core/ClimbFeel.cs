@@ -16,7 +16,7 @@ public static class ClimbFeel
     public const float CleanCatch = 1.5f;
 
     /// <summary>
-    /// A falling catch: the game turns the fall into a slide down the wall (CharacterClimbing.cs:371-374), so the
+    /// A falling catch: the game turns the fall into a slide down the wall (CharacterClimbing.cs:386-389), so the
     /// hold pulse grows into a RUMBLE burst with the fall speed, felt 0.3 to 0.5 over 80 to 500 ms. No pulse
     /// (amplitude 0) for a clean grab, which keeps its grab feel.
     /// </summary>

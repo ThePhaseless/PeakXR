@@ -8,8 +8,8 @@ namespace PeakXR.UI.Spatial;
 
 /// <summary>
 /// Small status icons that would otherwise ride the body panel go on the wrist, just below the status bar: the
-/// quicksave toast (<c>GUIManager.quickSave</c>, A/GUIManager.cs:252, shown at :1267), the mute icon
-/// (<c>muteIcon</c>, :78, set at :381) and the voice indicators (<c>VoiceIndicatorUiHandler</c>,
+/// quicksave toast (<c>GUIManager.quickSave</c>, A/GUIManager.cs:252, shown at :1293), the mute icon
+/// (<c>muteIcon</c>, :78, set at :407) and the voice indicators (<c>VoiceIndicatorUiHandler</c>,
 /// A/Portningsbolaget/VoiceIndicatorUiHandler.cs). Only in wrist mode while the wrist is tracked; otherwise they
 /// stay on the body panel.
 /// </summary>

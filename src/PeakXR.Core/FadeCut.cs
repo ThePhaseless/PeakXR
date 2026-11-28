@@ -52,4 +52,30 @@ public sealed class FadeHolds
                 max = h.Alpha;
         return max;
     }
+
+    /// <summary>Every owner tied at the strongest live hold at <paramref name="now"/>, in no set order; none when
+    /// nothing holds. Lets a log or the self-test say who holds the view black, ties included.</summary>
+    public void Strongest(float now, ICollection<object> into)
+    {
+        into.Clear();
+        float max = Target(now);
+        if (max <= 0f)
+            return;
+        foreach (var pair in holds)
+            if (pair.Value.Until > now && pair.Value.Alpha >= max)
+                into.Add(pair.Key);
+    }
+}
+
+/// <summary>
+/// A <see cref="FadeHolds"/> key with a name for logs. Owners compare by reference: two equal strings are one key, so
+/// a recreated runtime or a second instance would clear the other's hold.
+/// </summary>
+public sealed class FadeOwner
+{
+    private readonly string name;
+
+    public FadeOwner(string name) => this.name = name;
+
+    public override string ToString() => name;
 }

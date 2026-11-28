@@ -117,6 +117,9 @@ internal sealed class UIWorldSettings
 
     public ConfigEntry<ReticleMode> Reticle;
     public ConfigEntry<PointerHandMode> PointerHand;
+
+    /// <summary><c>UI.Pointer.PokeMenus</c>: a fingertip presses controls of a menu within arm's reach (<see cref="MenuPoke"/>).</summary>
+    public ConfigEntry<bool> PokeMenus;
     public ConfigEntry<float> ScrollSpeed,
         HoverHaptics;
 
@@ -306,6 +309,14 @@ internal sealed class UIWorldSettings
                 "PointerHand",
                 PointerHandMode.LastUsed,
                 "Controller that points at menus. LastUsed follows the last trigger you pulled."
+            ),
+            PokeMenus = cfg.Bind(
+                pointer,
+                "PokeMenus",
+                true,
+                "Press menu buttons by touching them with your index fingertip when a menu is within arm's reach: a "
+                    + "menu pulled in by a wall, the check-in kiosk up close, the title buttons with UI.TitleReach "
+                    + "0.45. The laser works at any distance; sliders and scroll bars take the laser only."
             ),
             ScrollSpeed = cfg.Bind(
                 pointer,
