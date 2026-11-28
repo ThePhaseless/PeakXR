@@ -3220,40 +3220,30 @@ internal sealed partial class SelfTestRunner
         var into = Flat(statue.transform.position - socketAt);
         var aimAt = socketAt + (into.sqrMagnitude > 1e-4f ? into.normalized * 0.15f : Vector3.zero);
         // The game's Strange Gem rests on the statue's gemSpot at chest height (ScoutStatue.SpawnGem_Master,
-        // Peak/ScoutStatue.cs:78-89). From a stand a few centimetres farther back, the line from a chest-high hand to
-        // the socket meets the gem first, and the game's pick stops at the nearest hit (Interaction.cs:225-241), so
-        // the grip held nothing (#247). A player raises the hand over it: so does the step, up to 0.3 m.
-        float lift = float.NaN;
-        string blockedBy = "the statue";
-        for (int i = 0; i <= 3 && float.IsNaN(lift); i++)
-        {
-            // handAt and head are tracking space (HeadFrame), the ray world space.
-            var at = rig.Origin.TransformPoint(handAt + Vector3.up * (0.1f * i));
-            if (
-                !HandAim.FirstHit(
-                    me,
-                    at,
-                    (aimAt - at).normalized,
-                    Vector3.Distance(at, aimAt) + 0.3f,
-                    out var blocker
-                )
+        // Peak/ScoutStatue.cs:78-89): from a stand a few centimetres farther back the line from a chest-high hand to
+        // the socket meets it first. It is a pickable item, so the game's pick stops there (Interaction.cs:225-241), and
+        // the mod's one-held-item rule nulled that pick: the hold dropped at 0.00 (#247). The pick now looks past loose
+        // items to the statue (#251), so the hand stays at chest height; the note says what the level line met.
+        string blockedBy = "nothing";
+        // handAt and head are tracking space (HeadFrame), the ray world space.
+        var lineFrom = rig.Origin.TransformPoint(handAt);
+        if (
+            HandAim.FirstHit(
+                me,
+                lineFrom,
+                (aimAt - lineFrom).normalized,
+                Vector3.Distance(lineFrom, aimAt) + 0.3f,
+                out var blocker
             )
-            {
-                if (i == 0)
-                    blockedBy = "nothing";
-                continue;
-            }
-            if (blocker.collider.GetComponentInParent<ScoutStatue>() == statue)
-                lift = 0.1f * i;
-            else if (i == 0)
-                blockedBy = F($"{ColliderWho(blocker.collider)} at {blocker.distance:0.00} m");
-        }
+        )
+            blockedBy =
+                blocker.collider.GetComponentInParent<ScoutStatue>() == statue
+                    ? "the statue"
+                    : F($"{ColliderWho(blocker.collider)} at {blocker.distance:0.00} m");
         float headOff = Vector3.Angle(
             Flat(forward),
             Flat(rig.Origin.InverseTransformPoint(socketAt) - head)
         );
-        if (!float.IsNaN(lift))
-            handAt += Vector3.up * lift;
         void Aim()
         {
             var from = rig.Origin.TransformPoint(Script(free).Position);
@@ -3273,7 +3263,7 @@ internal sealed partial class SelfTestRunner
         float camToSocket = Vector3.Distance(MainCamera.instance.transform.position, socketAt);
         var where =
             $"socket {socketUp:0.00} m over the feet, {camToSocket:0.00} m from the camera (vanilla reach "
-            + $"{interaction.distance:0.0} m); pointing hand {fromEye:0.00} m from the eye, raised {(float.IsNaN(lift) ? "never clear of the statue's front" : F($"{lift:0.0} m"))} (level line met {blockedBy}), head {headOff:0} deg off the socket";
+            + $"{interaction.distance:0.0} m); pointing hand {fromEye:0.00} m from the eye, its line to the socket meets {blockedBy}, head {headOff:0} deg off the socket";
         if (fromEye > 1f)
         {
             Fail("reach guard: the pointing hand is out of arm's reach: " + where);
