@@ -189,6 +189,8 @@ public static class LeftHold
         z = zIn;
         if (origin && plainGap <= rightGap + Tolerance && plainGap >= rightGap - NearTolerance)
             return LeftPlane.Origin;
+        // A plain mirror whose fist sits too near keeps no tie preference: the shift only brings a far fist back (#254).
+        bool originTies = plainGap >= rightGap - NearTolerance;
         float best = float.PositiveInfinity;
         if (origin)
             best = asymOrigin;
@@ -196,54 +198,11 @@ public static class LeftHold
             best = Math.Min(best, asymX);
         if (z)
             best = Math.Min(best, asymZ);
-        if (origin && asymOrigin <= best + Margin)
+        if (origin && (originTies ? asymOrigin <= best + Margin : asymOrigin <= best))
             return LeftPlane.Origin;
         if (x && asymX <= best + Margin)
             return LeftPlane.CentreX;
         return z ? LeftPlane.CentreZ : LeftPlane.Origin;
-    }
-
-    /// <summary>Samples <see cref="SymmetryCentre"/> scans across the item, before it narrows on the best.</summary>
-    public const int CentreSamples = 20;
-
-    /// <summary>
-    /// The x across which the item, from <paramref name="min"/> to <paramref name="max"/> along its own x, is most
-    /// nearly even (<paramref name="asymmetryAt"/>, <see cref="Asymmetry"/> of a reflection across that x): the
-    /// mirror plane that makes a left hold the right one's mirror image. The drawn box's middle is not it on an item
-    /// lopsided sideways: the ritual dagger is drawn 0.029 m off its pivot one way and its blade sits even 0.013 m off
-    /// the other way (vr.504, #254). A tie keeps the drawn middle.
-    /// </summary>
-    public static float SymmetryCentre(float min, float max, Func<float, float> asymmetryAt)
-    {
-        float mid = 0.5f * (min + max);
-        float best = mid;
-        float bestA = asymmetryAt(mid);
-        float step = (max - min) / CentreSamples;
-        for (int i = 0; i <= CentreSamples; i++)
-        {
-            float x = min + step * i;
-            float a = asymmetryAt(x);
-            if (a < bestA - 1e-5f)
-                (best, bestA) = (x, a);
-        }
-        // Four halvings round the best sample: to a sixteenth of a sample's width.
-        for (int k = 0; k < 4; k++)
-        {
-            step *= 0.5f;
-            float at = best;
-            Try(at - step);
-            Try(at + step);
-        }
-        return best;
-
-        void Try(float x)
-        {
-            if (x < min || x > max)
-                return;
-            float a = asymmetryAt(x);
-            if (a < bestA - 1e-5f)
-                (best, bestA) = (x, a);
-        }
     }
 
     /// <summary>The longest side must be this many times the next for the item to have a far end worth keeping.</summary>
