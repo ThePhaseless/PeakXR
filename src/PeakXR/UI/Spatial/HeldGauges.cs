@@ -1,9 +1,8 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
-using PeakXR.Rig;
+using PeakXR.UI.Common;
 using PeakXR.VR;
 using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.UI;
 
 namespace PeakXR.UI.Spatial;
@@ -11,22 +10,24 @@ namespace PeakXR.UI.Spatial;
 /// <summary>
 /// U4: readouts that belong to the held item ride on it. The rope gauge (<c>UI_Rope</c>, A/UI_Rope.cs:5, shown by
 /// <c>GUIManager.UpdateRope</c>, A/GUIManager.cs:661, while a <c>RopeSpool</c> is held) moves next to the spool, and
-/// the item's fuel (<c>DataEntryKey.UseRemainingPercentage</c>, the value the hotbar fuel bar reads in
-/// <c>InventoryItemUI.TrySetFuel</c>, A/InventoryItemUI.cs:159) shows as an arc by the holding hand. The arc reuses
-/// the progress ring's sprite (A/UI_UseItemProgress.cs:7) and is redrawn only when the value changes. The throw
+/// the item's fuel or uses (<c>DataEntryKey.UseRemainingPercentage</c>, the value the hotbar fuel bar reads in
+/// <c>InventoryItemUI.TrySetFuel</c>, A/InventoryItemUI.cs:159-181) shows as a rimmed ring (<see cref="UsesRingView"/>)
+/// on the inner side of the holding hand, clear of the button labels on its outer side and the progress ring above
+/// it, once anything is spent (Core <see cref="UsesRing.ShowHeld"/>). It is redrawn only when the value changes. The throw
 /// charge bar (<c>throwGO</c>, A/GUIManager.cs:112, button fallback only) sits above the throwing hand.
 /// </summary>
 internal sealed class HeldGauges
 {
-    private const float FuelDegrees = 2.6f;
-    private const float FuelPixels = 100f;
+    /// <summary>The held ring's outer diameter, degrees: three times the old 2.6 degree arc, which read as a sliver.</summary>
+    internal const float FuelDegrees = 7.5f;
+
+    /// <summary>The labels' hand clearance (<see cref="ButtonLabels"/>), so the ring clears the hand as they do.</summary>
+    private const float HandRadius = 0.08f;
 
     private readonly SpatialBox rope = new("PeakXR_RopeGauge");
     private readonly SpatialBox throwBar = new("PeakXR_ThrowBar");
     private GameObject fuelRoot;
-    private Image fuelImage;
-    private GUIManager spriteFrom;
-    private float shownFuel = -1f;
+    private UsesRingView fuelRing;
     private bool fuelVisible,
         ropeShown;
     private int ropeCentre;
@@ -43,7 +44,7 @@ internal sealed class HeldGauges
         throwBar.Restore();
         if (throwPlate != null)
             throwPlate.gameObject.SetActive(false);
-        SetFuel(false);
+        SetFuel(-1f);
     }
 
     public void Forget()
@@ -51,7 +52,14 @@ internal sealed class HeldGauges
         ropeShown = false;
         rope.Forget();
         throwBar.Forget();
-        spriteFrom = null;
+    }
+
+    /// <summary>The held ring while drawn: its root (placed and scaled to the outer diameter) and value (self-test).</summary>
+    internal bool FuelDrawn(out Transform root, out float value)
+    {
+        root = fuelRoot != null ? fuelRoot.transform : null;
+        value = fuelRing != null ? fuelRing.Value : -1f;
+        return fuelVisible && fuelRing != null && fuelRing.Drawn;
     }
 
     public void Tick(GUIManager gui, RectTransform hudRoot, VRRig rig)
@@ -84,32 +92,20 @@ internal sealed class HeldGauges
             ropeCentre--;
             rope.Stack(0f);
         }
-        if (spriteFrom != gui)
-        {
-            spriteFrom = gui;
-            EnsureFuel(gui);
-        }
-
         var c = Character.localCharacter;
         var item = c != null ? c.data.currentItem : null;
-        float fuel = -1f;
-        if (
-            item != null
-            && item.data != null
-            && item.UIData != null
-            && !item.UIData.hideFuel
-            && item.data.TryGetDataEntry<FloatItemData>(
-                DataEntryKey.UseRemainingPercentage,
-                out var value
-            )
-        )
-            fuel = Mathf.Clamp01(value.Value);
-        SetFuel(fuel >= 0f && fuelImage != null);
-        if (fuelVisible && Mathf.Abs(fuel - shownFuel) > 0.002f)
-        {
-            shownFuel = fuel;
-            fuelImage.fillAmount = fuel;
-        }
+        float fuel =
+            item != null && item.data != null && item.UIData != null
+                ? UsesRing.Shown(
+                    item.data.TryGetDataEntry<FloatItemData>(
+                        DataEntryKey.UseRemainingPercentage,
+                        out var value
+                    ),
+                    item.UIData.hideFuel,
+                    value != null ? value.Value : 0f
+                )
+                : -1f;
+        SetFuel(UsesRing.ShowHeld(fuel) ? fuel : -1f);
         Pose(rig);
     }
 
@@ -178,67 +174,40 @@ internal sealed class HeldGauges
             var hand = rig.Hand(left);
             if (hand == null)
                 return;
-            // Outside the holding hand, below the ui.hand progress ring.
-            var p = hand.TransformPoint(
-                GripAxes.FromHand(new Vector3(left ? -0.06f : 0.06f, 0.02f, -0.02f))
-            );
+            // Beside the holding hand as you see it, on its inner side: the button labels take the outer side
+            // (ButtonLabels.Column) and the progress ring and throw bar the space above. Mirrors with the hand.
+            var p = SpatialMath
+                .BesideHand(
+                    eye.ToNumerics(),
+                    hand.position.ToNumerics(),
+                    HandRadius,
+                    left,
+                    FuelDegrees * 0.5f,
+                    0f
+                )
+                .ToUnity();
             var size = SpatialMath.SpanMeters(Vector3.Distance(p, eye), FuelDegrees);
             fuelRoot.transform.SetPositionAndRotation(p, SpatialRuntime.FaceEye(p, eye));
-            var s = size / FuelPixels;
-            fuelRoot.transform.localScale = new Vector3(s, s, s);
+            fuelRoot.transform.localScale = new Vector3(size, size, size);
         }
     }
 
-    private void SetFuel(bool visible)
+    /// <summary>Shows the held ring at <paramref name="fuel"/>, or hides it for a negative value.</summary>
+    private void SetFuel(float fuel)
     {
+        bool visible = fuel >= 0f;
+        if (visible && fuelRoot == null)
+        {
+            fuelRoot = new GameObject("PeakXR_FuelRing");
+            Object.DontDestroyOnLoad(fuelRoot);
+            fuelRing = new UsesRingView("Ring", fuelRoot.transform);
+        }
+        if (fuelRing != null)
+            fuelRing.Show(fuel);
         if (fuelVisible == visible)
             return;
         fuelVisible = visible;
-        shownFuel = -1f;
         if (fuelRoot != null)
             fuelRoot.SetActive(visible);
-    }
-
-    /// <summary>Builds the fuel arc once (a small world canvas of our own), taking the ring sprite and the fuel
-    /// colour from the current HUD.</summary>
-    private void EnsureFuel(GUIManager gui)
-    {
-        var ring = gui.hudCanvas.GetComponentInChildren<UI_UseItemProgress>(true);
-        var sprite = ring != null && ring.fill != null ? ring.fill.sprite : null;
-        if (sprite == null)
-            return;
-        if (fuelRoot == null)
-        {
-            fuelRoot = new GameObject("PeakXR_FuelArc", typeof(RectTransform), typeof(Canvas));
-            Object.DontDestroyOnLoad(fuelRoot);
-            var fuelCanvas = fuelRoot.GetComponent<Canvas>();
-            fuelCanvas.renderMode = RenderMode.WorldSpace;
-            // Hand UI (OnTop's rule): no depth test below, sorted after smoke and under the comfort overlays.
-            fuelCanvas.sortingOrder = DrawOrder.HandUi;
-            ((RectTransform)fuelRoot.transform).sizeDelta = new Vector2(FuelPixels, FuelPixels);
-            var go = new GameObject("Arc", typeof(RectTransform), typeof(Image));
-            go.transform.SetParent(fuelRoot.transform, false);
-            var rect = (RectTransform)go.transform;
-            rect.anchorMin = Vector2.zero;
-            rect.anchorMax = Vector2.one;
-            rect.sizeDelta = Vector2.zero;
-            fuelImage = go.GetComponent<Image>();
-            fuelImage.type = Image.Type.Filled;
-            fuelImage.fillMethod = Image.FillMethod.Radial360;
-            fuelImage.fillOrigin = (int)Image.Origin360.Top;
-            fuelImage.fillClockwise = false;
-            fuelImage.raycastTarget = false;
-            var material = new Material(fuelImage.material) { name = "PeakXR_FuelArc" };
-            material.SetInt("unity_GUIZTestMode", (int)CompareFunction.Always);
-            fuelImage.material = material;
-            fuelRoot.SetActive(fuelVisible);
-        }
-        fuelImage.sprite = sprite;
-        var bar =
-            gui.items != null && gui.items.Length > 0 && gui.items[0] != null
-                ? gui.items[0].fuelBarFill
-                : null;
-        fuelImage.color = bar != null ? bar.color : new Color(1f, 0.75f, 0.3f, 1f);
-        shownFuel = -1f;
     }
 }

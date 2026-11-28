@@ -11,7 +11,9 @@ namespace PeakXR.Inventory;
 /// is a ring with its item's icon on top, tilted up toward the eyes so it reads at a glance down; the ring lights
 /// up while a hand is in the slot. The shoulder (backpack) anchors show only while a hand comes near, since you
 /// cannot see them. Children of <see cref="VRRig.Origin"/>, placed at the tracking-space anchors of
-/// <see cref="BodyInventory"/>. Icons change only when a slot's item does.
+/// <see cref="BodyInventory"/>. Icons change only when a slot's item does. An item with fuel or uses left (the value
+/// the flat hotbar's fuel bar shows, A/InventoryItemUI.cs:159-181) gets a rimmed ring round its slot
+/// (<see cref="UsesRingView"/>), redrawn only when the value moves.
 /// </summary>
 internal sealed class SlotGhosts : MonoBehaviour
 {
@@ -30,6 +32,11 @@ internal sealed class SlotGhosts : MonoBehaviour
     private const float IconSize = 0.5f;
     private const float HoverScale = 1.15f;
 
+    /// <summary>The uses ring's outer diameter as a fraction of the catch diameter: its inner edge meets the slot
+    /// ring's outline (<see cref="SlotRing.OutlineRadius"/> of <see cref="RingSize"/>) and its outer edge the catch
+    /// circle, so it hides neither the slot ring nor the icon, and neighbours two radii apart never overlap.</summary>
+    internal const float UsesSize = 1f;
+
     /// <summary>Faces tilt back from flat by this much (degrees), toward the eyes above and behind them.</summary>
     private const float Tilt = 60f;
 
@@ -46,6 +53,17 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly Material[] ringMats = new Material[Max];
     private readonly Material[] iconMats = new Material[Max];
     private readonly Item[] shown = new Item[Max];
+    private readonly UsesRingView[] uses = new UsesRingView[Max];
+
+    /// <summary>Self-test: slot <paramref name="i"/>'s uses ring while drawn, with its value; else null.</summary>
+    internal static Transform UsesDrawn(int i, out float value)
+    {
+        value = -1f;
+        if (instance == null || i < 0 || i >= Max || !instance.uses[i].Drawn)
+            return null;
+        value = instance.uses[i].Value;
+        return instance.uses[i].Transform;
+    }
 
     /// <summary>Creates the slots under the rig origin once it exists; cheap to call every frame.</summary>
     public static void Ensure()
@@ -104,6 +122,9 @@ internal sealed class SlotGhosts : MonoBehaviour
             icons[i] = icon.GetComponent<Renderer>();
             // Hand-UI order (OnTop's rule): after smoke, under the comfort overlays.
             rings[i].sortingOrder = icons[i].sortingOrder = DrawOrder.HandUi;
+            uses[i] = new UsesRingView("Uses", root);
+            uses[i].Transform.localPosition = new Vector3(0f, 0f, -0.02f);
+            uses[i].Transform.localScale = new Vector3(UsesSize, UsesSize, 1f);
             root.gameObject.SetActive(false);
         }
     }
@@ -116,6 +137,7 @@ internal sealed class SlotGhosts : MonoBehaviour
                 Destroy(ringMats[i]);
             if (iconMats[i] != null)
                 Destroy(iconMats[i]);
+            uses[i]?.Destroy();
         }
         if (instance == this)
             instance = null;
@@ -148,6 +170,7 @@ internal sealed class SlotGhosts : MonoBehaviour
         bool hovered = inv.Hovered(i);
         float alpha = RingAlpha + (hovered ? HoverAlpha : 0f);
         Item item = null;
+        ItemSlot itemSlot = null;
         if (slot.GameSlot == BodySlotLayout.MaxHotbar)
         {
             // Shoulder anchor: behind you, so only a fading hint while a hand is near.
@@ -161,7 +184,7 @@ internal sealed class SlotGhosts : MonoBehaviour
         }
         else
         {
-            var itemSlot = c.player.GetItemSlot(slot.GameSlot);
+            itemSlot = c.player.GetItemSlot(slot.GameSlot);
             item = itemSlot != null && !itemSlot.IsEmpty() ? itemSlot.prefab : null;
         }
 
@@ -193,6 +216,21 @@ internal sealed class SlotGhosts : MonoBehaviour
             if (iconMats[i].color != tint)
                 iconMats[i].color = tint;
         }
+
+        // As the hotbar's fuel bar (InventoryItemUI.TrySetFuel): the slot's own instance data, unless the item hides it.
+        uses[i]
+            .Show(
+                item != null && itemSlot.data != null
+                    ? UsesRing.Shown(
+                        itemSlot.data.TryGetDataEntry<FloatItemData>(
+                            DataEntryKey.UseRemainingPercentage,
+                            out var left
+                        ),
+                        item.UIData.hideFuel,
+                        left != null ? left.Value : 0f
+                    )
+                    : -1f
+            );
 
         float size = slot.Radius * 2f * (hovered ? HoverScale : 1f);
         roots[i]
