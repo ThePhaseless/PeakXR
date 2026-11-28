@@ -502,6 +502,30 @@ internal sealed class ItemHoldInfo
                 s
             );
             float rDepth = GameDepth(rightRig, gripR, rotR, s);
+            // DIAG tilt scan: planes n.q = d with n the x axis turned up to 30 deg about y and z.
+            float tiltA = float.PositiveInfinity,
+                tiltY = 0f,
+                tiltZ = 0f,
+                tiltD = 0f;
+            for (int ay = -30; ay <= 30; ay += 5)
+            for (int az = -30; az <= 30; az += 5)
+            {
+                var nU = Quaternion.Euler(0f, ay, az) * Vector3.right;
+                var n = nU.N();
+                for (int k = 0; k <= 10; k++)
+                {
+                    var c = Vector3.Lerp(BoundsMin, BoundsMax, k / 10f);
+                    float d = Vector3.Dot(nU, c);
+                    for (int i = 0; i < probes.Length; i++)
+                    {
+                        var q = probes[i];
+                        reflectedGaps[i] = Gap((q - 2f * (NVector3.Dot(n, q) - d) * n).U(), out _);
+                    }
+                    float a = LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
+                    if (a < tiltA)
+                        (tiltA, tiltY, tiltZ, tiltD) = (a, ay, az, d);
+                }
+            }
             var sb = new System.Text.StringBuilder();
             float bestC = 0f,
                 bestA = float.PositiveInfinity;
@@ -521,7 +545,7 @@ internal sealed class ItemHoldInfo
             }
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar] DIAG left fit {item.name} x{s:0.00}: plane {result.Plane}, centre {cU}, box {BoundsMin} {BoundsMax}, gripR {gripR}, fistR {fistR}, gap game R {rightGap:0.000} plain drawn {plainDrawn:0.000} R drawn {rightDrawn:0.000}, drawn R {dR:0.000} O {dO:0.000} X {dX:0.000} Z {dZ:0.000}, asym O {Asym(LeftPlane.Origin):0.000} X {Asym(LeftPlane.CentreX):0.000} Z {asymZ:0.000}, depth R {rDepth:0.000} O {depthO:0.000} X {depthX:0.000} Z {depthZ:0.000} limit {limit:0.000}, shift O {shiftO} X {shiftX} Z {shiftZ}, front {result.Front}, long {result.LongAxis}, aimed {Aimed}; best c {bestC:0.000} asym {bestA:0.000}; scan{sb}"
+                    $"[avatar] DIAG left fit {item.name} x{s:0.00}: plane {result.Plane}, centre {cU}, box {BoundsMin} {BoundsMax}, gripR {gripR}, fistR {fistR}, gap game R {rightGap:0.000} plain drawn {plainDrawn:0.000} R drawn {rightDrawn:0.000}, drawn R {dR:0.000} O {dO:0.000} X {dX:0.000} Z {dZ:0.000}, asym O {Asym(LeftPlane.Origin):0.000} X {Asym(LeftPlane.CentreX):0.000} Z {asymZ:0.000}, depth R {rDepth:0.000} O {depthO:0.000} X {depthX:0.000} Z {depthZ:0.000} limit {limit:0.000}, shift O {shiftO} X {shiftX} Z {shiftZ}, front {result.Front}, long {result.LongAxis}, aimed {Aimed}; best c {bestC:0.000} asym {bestA:0.000}; tilt y {tiltY} z {tiltZ} d {tiltD:0.000} asym {tiltA:0.000}; scan{sb}"
                 )
             );
         }
