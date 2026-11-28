@@ -62,6 +62,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.27-warm-hands", 30f, WarmStep());
         yield return WarpBack();
         yield return HandStep("vr.160-use-routes", 40f, UseRoutesStep());
+        yield return HandStep("vr.595-dagger-both-hands", 45f, DaggerBothHandsStep());
         yield return ItemStep("vr.161-drink", "Antidote", 35f, DrinkStep);
         yield return ItemStep("vr.162-build-not-at-mouth", "Checkpoint Flag", 20f, NotAtMouthStep);
         yield return ItemStep("vr.163-build", "Checkpoint Flag", 30f, BuildStep);
@@ -3135,6 +3136,52 @@ internal sealed partial class SelfTestRunner
             stepSkip = "none of the route items exist: " + note;
         else
             stepNote = note;
+    }
+
+    /// <summary>vr.595: the ritual dagger (<c>rightHandOnly</c>, Item.cs:115) in each hand as the holding hand. The game
+    /// joins only its right hand to it (CharacterItems.cs:648, CharacterAnimations.cs:353); PeakXR's weld takes the
+    /// holding hand whichever it is. In each hand: a first-person shot of the hold for the side-by-side check, then the
+    /// bare trigger of that hand refused with the whole CantUse cue on that hand (3.1.0 gives the dagger no main use,
+    /// <c>Item.CanUsePrimary</c>, Item.cs:797-817), the dagger kept with nothing spent.</summary>
+    IEnumerator DaggerBothHandsStep()
+    {
+        var prefab = FindItem(new List<Item>(SandboxActions.Items), "RitualDagger");
+        if (prefab == null)
+        {
+            stepSkip = "no RitualDagger in this game version";
+            yield break;
+        }
+        var notes = new List<string>();
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 1;
+            yield return GiveAndHold(prefab);
+            if (!stepOk)
+                yield break;
+            LocalHold.ItemInLeftHand = left;
+            LocalHold.TwoHand = false;
+            // The weld moves to the new hand once the attach has settled (AvatarPoseDriver.ReconcileWeld), as vr.244.
+            yield return Wait(0.8f);
+            if (HeldItem() == null || LocalHold.ItemInLeftHand != left)
+            {
+                Fail($"the dagger is not in the {(left ? "left" : "right")} hand");
+                yield break;
+            }
+            LookAtHand(left);
+            yield return GlanceSettled(1f);
+            yield return ShotNow($"vr-595-dagger-{(left ? "left" : "right")}");
+            yield return PressAndExpect(left, DenyReason.CantUse);
+            if (!stepOk)
+            {
+                failNote = $"{(left ? "left" : "right")} hand: {failNote}";
+                yield break;
+            }
+            notes.Add($"{(left ? "left" : "right")}: {stepNote}");
+            yield return DropHeld();
+            if (!stepOk)
+                yield break;
+        }
+        stepNote = string.Join("; ", notes);
     }
 
     /// <summary>vr.160's lethal checks on <paramref name="held"/> (route item <paramref name="name"/>): the first breach,

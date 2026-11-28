@@ -55,6 +55,9 @@ public struct HoldReading
     /// <summary>The ragdoll hand off where its controller puts the hand bone, past what the arm cannot reach (the weld
     /// gate's own lag); NaN when not read. A weld made on an item still on its way leaves it far off (#230).</summary>
     public float HandLag;
+
+    /// <summary>The drawn hand bone (the wrist end of the fist) off the item's solid colliders.</summary>
+    public float Wrist;
 }
 
 /// <summary>A <see cref="HoldReading"/> judged: its class, every clause that put it there and a score that ranks
@@ -106,6 +109,33 @@ public static class HoldSweep
     /// hand, metres: a right hold reads the game's gap itself, so only the arm's lag and the left hold's mirror add to
     /// it (vr.244's <c>LeftHoldSlack</c>).</summary>
     public const float GapSlack = 0.02f;
+
+    /// <summary>Most the left hold's fist may sit nearer or farther off the item than the right hold's, metres: past it
+    /// the left hand no longer holds the item as the right does (vr.504: the ritual dagger's left fist 0.029 off against
+    /// 0.008, the Torch's 0.007 against 0.045).</summary>
+    public const float MirrorGap = 0.02f;
+
+    /// <summary>Most the left forearm's depth in the item, or the left wrist's gap to it, may differ from the right
+    /// hold's, metres (vr.504: the dagger's blade 0.077 into the right forearm and clear of the left one).</summary>
+    public const float MirrorDepth = 0.03f;
+
+    /// <summary>How the left hold <paramref name="left"/> differs from the right hold <paramref name="right"/> of the
+    /// same item, or null when it is the right one's mirror: the player's handedness must not change how an item sits.
+    /// Unmeasured (NaN) values compare nothing.</summary>
+    public static string Unlike(HoldReading right, HoldReading left)
+    {
+        var why = new StringBuilder();
+        Differ(right.Gap, left.Gap, MirrorGap, "fist off the item");
+        Differ(right.ForearmDepth, left.ForearmDepth, MirrorDepth, "item into the forearm");
+        Differ(right.Wrist, left.Wrist, MirrorDepth, "wrist off the item");
+        return why.Length > 0 ? why.ToString() : null;
+
+        void Differ(float r, float l, float limit, string what)
+        {
+            if (MathF.Abs(l - r) > limit)
+                Add(why, $"{what} L {l:0.000} R {r:0.000} m");
+        }
+    }
 
     /// <summary>Longest side over the next for an item to count as a stick whose axis the fist should follow.</summary>
     public const float StickRatio = 2f;

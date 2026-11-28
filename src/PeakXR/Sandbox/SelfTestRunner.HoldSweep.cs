@@ -364,9 +364,14 @@ internal sealed partial class SelfTestRunner
         int fail = 0,
             game = 0;
         var worst = new List<string>();
+        // The player's handedness must not change how an item sits: the left hold mirrors the right.
+        var unlike = new List<string>();
         for (int i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
+            string differs = row.HasLeft ? HoldSweep.Unlike(row.Right.R, row.Left.R) : null;
+            if (differs != null)
+                unlike.Add($"{row.Item}: {differs}");
             fail += row.Class == HoldClass.Fail ? 1 : 0;
             game += row.Class == HoldClass.Game ? 1 : 0;
             string line = F(
@@ -398,10 +403,21 @@ internal sealed partial class SelfTestRunner
             F($"[selftest] vr.504 off the ground ({offGround.Count}): ")
                 + (offGround.Count > 0 ? string.Join("; ", offGround) : "none")
         );
-        string tally = F(
-            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground"
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 left hold unlike the right ({unlike.Count}): ")
+                + (unlike.Count > 0 ? string.Join("; ", unlike) : "none")
         );
-        if (fail > 0 || lost.Count > 0 || atRest.Count > 0 || offGround.Count > 0 || died != null)
+        string tally = F(
+            $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground, {unlike.Count} left hold(s) unlike the right"
+        );
+        if (
+            fail > 0
+            || lost.Count > 0
+            || atRest.Count > 0
+            || offGround.Count > 0
+            || unlike.Count > 0
+            || died != null
+        )
             Fail(
                 (
                     died != null
@@ -415,6 +431,11 @@ internal sealed partial class SelfTestRunner
                     + (
                         offGround.Count > 0
                             ? "; off the ground: " + string.Join("; ", offGround)
+                            : ""
+                    )
+                    + (
+                        unlike.Count > 0
+                            ? "; left unlike the right: " + string.Join("; ", unlike)
                             : ""
                     )
             );
@@ -590,8 +611,14 @@ internal sealed partial class SelfTestRunner
             }
             else
                 row.Right = hold;
-            // One close shot a hand: the right always, the left where it is no plain mirror or did not pass.
-            if (!left || info.LeftPlaneUsed != LeftPlane.Origin || hold.V.Class != HoldClass.Ok)
+            // One close shot a hand: the right always, the left where it is no plain mirror or did not pass, and both
+            // in a run filtered to named items (-peakxr-sweep-items), for the side-by-side symmetry check.
+            if (
+                !left
+                || info.LeftPlaneUsed != LeftPlane.Origin
+                || hold.V.Class != HoldClass.Ok
+                || SweepOnly() != null
+            )
                 yield return ShotAt(
                     $"vr-504-{SweepFileName(prefab.name)}-{(left ? "left" : "right")}",
                     Vector3.Lerp(fist, mid, 0.5f),
@@ -700,6 +727,7 @@ internal sealed partial class SelfTestRunner
             HandLag = float.NaN,
             SecondGap = float.NaN,
             GameSecondGap = float.NaN,
+            Wrist = float.NaN,
         };
         var mid = (info.BoundsMin + info.BoundsMax) * 0.5f;
         middle = t.TransformPoint(mid);
@@ -765,6 +793,7 @@ internal sealed partial class SelfTestRunner
             : float.IsInfinity(gameClear) ? float.NaN
             : radius - gameClear;
         float wrist = ItemSolidGap(item, HeldItemScale.FromVisual(item, tip.position), out _) * s;
+        r.Wrist = wrist;
 
         // A stick's long axis against the fist's tube (the grip's +Z), and in the game's own right hold: Hand_R on the
         // hand bone, unturned (AvatarPoseDriver.ItemInController before the front and barrel turns, ArmDiag's preRot).

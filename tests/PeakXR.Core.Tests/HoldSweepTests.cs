@@ -289,3 +289,48 @@ public class HoldSweepTests
         TestUtil.Near(45f, HoldSweep.LineAngle(Vector3.UnitZ, new Vector3(1f, 0f, -1f)), 1e-3f);
     }
 }
+
+public class HoldSweepMirrorTests
+{
+    static HoldReading Hold(float gap, float depth, float wrist) =>
+        new()
+        {
+            Gap = gap,
+            ForearmDepth = depth,
+            Wrist = wrist,
+        };
+
+    [Fact]
+    public void Unlike_LeftMirrorsRight_IsNull() =>
+        Assert.Null(HoldSweep.Unlike(Hold(0.008f, 0.077f, 0f), Hold(0.012f, 0.070f, 0.01f)));
+
+    [Fact]
+    public void Unlike_RitualDaggerLeftOffItsBlade_NamesGapDepthAndWrist()
+    {
+        // vr.504 on 3.1.0: the left hold's fist 0.029 off against 0.008, the blade clear of the forearm (0.001
+        // against 0.077) and the wrist 0.063 off it.
+        string why = HoldSweep.Unlike(Hold(0.008f, 0.077f, 0f), Hold(0.029f, 0.001f, 0.063f));
+        Assert.NotNull(why);
+        Assert.Contains("fist", why, StringComparison.Ordinal);
+        Assert.Contains("forearm", why, StringComparison.Ordinal);
+        Assert.Contains("wrist", why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Unlike_LeftNearerTheItemThanRight_IsStillUnlike() =>
+        // The Torch: the left fist 0.007 off, the right 0.045. Nearer is not a mirror either.
+        Assert.NotNull(
+            HoldSweep.Unlike(Hold(0.045f, -0.041f, 0.1f), Hold(0.007f, -0.017f, 0.075f))
+        );
+
+    [Fact]
+    public void Unlike_NotMeasured_IsNull() =>
+        Assert.Null(
+            HoldSweep.Unlike(Hold(float.NaN, float.NaN, float.NaN), Hold(0.2f, 0.2f, 0.2f))
+        );
+
+    [Fact]
+    public void Unlike_OneSideClear_TheOtherFarIn_IsUnlike() =>
+        // Depths below zero are clearance: an arm 0.05 clear and one 0.01 in differ by 0.06.
+        Assert.NotNull(HoldSweep.Unlike(Hold(0.01f, -0.05f, 0.05f), Hold(0.01f, 0.01f, 0.05f)));
+}
