@@ -86,8 +86,9 @@ internal sealed partial class SelfTestRunner
         }
         yield return StandUp(left);
         // A cloud fungus breaks only while it falls faster than 1 m/s after 0.5 s alive (CloudFungus.cs:24-36); a near
-        // level 21 m/s hand throw lands about then (fix5 full run: landed, never broke). About 21 degrees up keeps it
-        // falling in the air for most of a second past that.
+        // level 21 m/s hand throw lands about then (fix5 full run: landed, never broke). A thrown item falls at about
+        // 23 m/s2 (flakes run 2: 8.1 to -5.3 m/s up in 0.57 s), so 9 degrees up lands near 0.54 s and 21 degrees near
+        // 0.85 s, 0.35 s after it arms.
         ThrowArc(
             left,
             out var windup,
