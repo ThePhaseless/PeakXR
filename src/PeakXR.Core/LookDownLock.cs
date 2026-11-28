@@ -42,14 +42,14 @@ public sealed class LookDownLock
     /// <summary>A held lock ends once the head pitch is under this.</summary>
     public const float ExitPitch = 25f;
 
-    // GroundReach and CliffDrop are world metres for an eye about 1.6 m over the feet. If the logged eye height is not
-    // about 1.6 m, scale both by eye / 1.6.
-
-    /// <summary>Farthest level distance to the ray's ground hit that counts as near the feet: a 35 degree look over flat
-    /// ground meets it 2.3 m ahead.</summary>
+    /// <summary>Farthest level distance to the ray's ground hit that counts as near the feet, world metres. PEAK's eye
+    /// stands 1.17-1.48 m over the feet (rig run 1), so a 35 degree look over flat ground meets it 1.7-2.1 m ahead, but
+    /// looks down the falling beach (vr.273, the vr.45c slope) took the lock at 2.31-2.49 m: keep the reach, do not
+    /// scale it by the eye.</summary>
     public const float GroundReach = 2.5f;
 
-    /// <summary>Deepest the hit may lie below the feet plane before it is a cliff or a ledge.</summary>
+    /// <summary>Deepest the hit may lie below the feet plane before it is a cliff or a ledge, world metres (a terrain
+    /// step, not eye-relative).</summary>
     public const float CliffDrop = 0.5f;
 
     /// <summary>The plugin's head ray length, metres.</summary>

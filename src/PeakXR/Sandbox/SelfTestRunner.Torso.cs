@@ -24,8 +24,8 @@ namespace PeakXR.Sandbox;
 /// onto the look; every case starts there and comes back to it. One-hand cases run with each hand in turn, and every
 /// look-down key prints the eye height, the ground and the drop of the head ray. The keys that assert a held lock fail
 /// on a stance push in their asserted span. A scripted pose is measured level from the neck in the case's start
-/// frame unless it says "from the eyes"; a hanging hand is 0.20 m to the side, 0.03 m ahead of the neck and 0.70 m
-/// under the eyes. Witnesses C36-C43.
+/// frame unless it says "from the eyes"; a hanging hand is 0.28 m to the side, 0.03 m ahead of the neck and 0.85 m
+/// under the eyes, clear of the hip slots however far the body steps back. Witnesses C36-C43.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -52,6 +52,10 @@ internal sealed partial class SelfTestRunner
         public int Changes;
         public int Pushing;
         public int InSlot;
+
+        /// <summary>Steps the model held the chest for a hand that reached into a body slot or closes its grip there
+        /// (<see cref="BodyTurn.Frozen"/>, <see cref="BodyInventory.HoldsChest"/>).</summary>
+        public int Frozen;
         public int Judged;
         public int Wrong;
 
@@ -80,7 +84,7 @@ internal sealed partial class SelfTestRunner
             T0 = T;
             H0 = H;
             TMost = HMost = StepMost = LookOffMost = TwistMost = 0f;
-            Steps = LockedSteps = Changes = Pushing = InSlot = Judged = Wrong = 0;
+            Steps = LockedSteps = Changes = Pushing = InSlot = Frozen = Judged = Wrong = 0;
             OffWhy = WrongWhy = null;
             FeetMost = 0f;
             feet0 = FeetOf(c, out footL0, out footR0);
@@ -108,6 +112,8 @@ internal sealed partial class SelfTestRunner
                 Pushing++;
             if (BodyInventory.Instance.HandInSlot(true) || BodyInventory.Instance.HandInSlot(false))
                 InSlot++;
+            if (AvatarPatches.Pivot.Turn.Frozen)
+                Frozen++;
             if (locked)
                 LockedSteps++;
             if (locked != lastLocked)
@@ -155,8 +161,12 @@ internal sealed partial class SelfTestRunner
         /// <summary>The lock's state over the span, for a value.</summary>
         public string Lock() =>
             F(
-                $"locked {LockedSteps}/{Steps} steps, {Changes} lock changes{(OffWhy != null ? " (off: " + OffWhy + ")" : "")}{(Want != null ? F($", {Wrong}/{Judged} steps not '{Want}'{(WrongWhy != null ? " (first: " + WrongWhy + ")" : "")}") : "")}{(Pushing > 0 ? F($", stance push on {Pushing} steps") : "")}{(InSlot > 0 ? F($", a hand in a body slot on {InSlot} steps") : "")}"
+                $"locked {LockedSteps}/{Steps} steps, {Changes} lock changes{(OffWhy != null ? " (off: " + OffWhy + ")" : "")}{(Want != null ? F($", {Wrong}/{Judged} steps not '{Want}'{(WrongWhy != null ? " (first: " + WrongWhy + ")" : "")}") : "")}{(Pushing > 0 ? F($", stance push on {Pushing} steps") : "")}, {Slots()}"
             );
+
+        /// <summary>The slots' hold on the chest over the span, for a value.</summary>
+        public string Slots() =>
+            F($"a hand in a body slot on {InSlot}/{Steps} steps, the chest frozen on {Frozen}");
     }
 
     static bool FeetOf(Character c, out Vector3 left, out Vector3 right)
@@ -303,10 +313,14 @@ internal sealed partial class SelfTestRunner
     /// <summary>Out to its own side at 80 degrees, 0.55 m from the neck: inside the shoulder line's full band.</summary>
     Vector3 TcSide(bool left, float under) => TcAt(left ? -80f : 80f, 0.55f, under);
 
+    /// <summary>A hand hanging at its side, under the hip slots' catch spheres: the slots sit 0.65-0.68 m under the
+    /// scripted eyes at any pitch and move level only (the body's step back for a look down, the slots' yaw), so 0.85 m
+    /// under the eyes clears 1.1 slot radii whatever the step back (rig run 1: at 0.20 m out and 0.70 m under, the step
+    /// back put the hand in a slot and froze the chest). 0.28 m out stays under <c>TorsoAxis.ExtendZero</c>.</summary>
     Vector3 TcHanging(bool left)
     {
-        var p = TcNeck + tcLevel * new Vector3(left ? -0.2f : 0.2f, 0f, 0.03f);
-        p.y = tcHome.y - 0.7f;
+        var p = TcNeck + tcLevel * new Vector3(left ? -0.28f : 0.28f, 0f, 0.03f);
+        p.y = tcHome.y - 0.85f;
         return p;
     }
 
@@ -499,7 +513,7 @@ internal sealed partial class SelfTestRunner
                 "vr.45c-glance-still",
                 tcWatch.HMost <= 1f && lower == 0 && tcWatch.FeetMost <= 0.02f && w.Pushes == 0,
                 F(
-                    $"{at}: the hips moved {tcWatch.HMost:0.00} deg with {lower} lower-body turns, the chest {tcWatch.TMost:0.0} deg, each foot at most {tcWatch.FeetMost:0.000} m, {w.Pushes} pushes"
+                    $"{at}: the hips moved {tcWatch.HMost:0.00} deg with {lower} lower-body turns, the chest {tcWatch.TMost:0.0} deg, each foot at most {tcWatch.FeetMost:0.000} m, {w.Pushes} pushes; {tcWatch.Slots()}"
                 ),
                 "1 deg, 0 lower-body turns, 0.02 m, 0 pushes",
                 fails,
@@ -528,7 +542,7 @@ internal sealed partial class SelfTestRunner
             "vr.45c-hands-down-60",
             tcWatch.TMost <= 2f && tcWatch.HMost <= 1f,
             F(
-                $"hands hanging, head 60 held 1 s: the chest moved {tcWatch.TMost:0.00} deg, the hips {tcWatch.HMost:0.00} deg"
+                $"hands hanging, head 60 held 1 s: the chest moved {tcWatch.TMost:0.00} deg, the hips {tcWatch.HMost:0.00} deg; {tcWatch.Slots()}"
             ),
             "2 deg, 1 deg",
             fails,
@@ -590,7 +604,9 @@ internal sealed partial class SelfTestRunner
             StanceJudges.Judge(
                 key,
                 tcWatch.TMost <= 3f,
-                F($"{where}, the other hanging, head 50: the chest moved {tcWatch.TMost:0.00} deg"),
+                F(
+                    $"{where}, the other hanging, head 50: the chest moved {tcWatch.TMost:0.00} deg; {tcWatch.Slots()}"
+                ),
                 "3 deg",
                 fails,
                 notes
@@ -638,7 +654,7 @@ internal sealed partial class SelfTestRunner
             "vr.45c-crossed",
             tcWatch.LookOffMost <= 90f && tcWatch.StepMost <= 20f && off <= 10f,
             F(
-                $"crossed hands, head and hands 30: the chest at most {tcWatch.LookOffMost:0.0} deg off the look, at most {tcWatch.StepMost:0.0} deg in a step, {off:0.0} deg off the pair's facing at the end"
+                $"crossed hands, head and hands 30: the chest at most {tcWatch.LookOffMost:0.0} deg off the look, at most {tcWatch.StepMost:0.0} deg in a step, {off:0.0} deg off the pair's facing at the end; {tcWatch.Slots()}"
             ),
             "90 deg, 20 deg, 10 deg",
             fails,
@@ -682,7 +698,7 @@ internal sealed partial class SelfTestRunner
                     && tcWatch.LookOffMost <= 76f
                     && tcWatch.TwistMost <= 41f,
                 F(
-                    $"{at}, held 1.5 s: the chest turned {toward:0.0} deg toward it, at most {tcWatch.LookOffMost:0.0} deg off the look and {tcWatch.TwistMost:0.0} deg off the hips"
+                    $"{at}, held 1.5 s: the chest turned {toward:0.0} deg toward it, at most {tcWatch.LookOffMost:0.0} deg off the look and {tcWatch.TwistMost:0.0} deg off the hips; {tcWatch.Slots()}"
                 ),
                 "45 ± 4 deg, 76 deg, 41 deg",
                 fails,
@@ -709,8 +725,9 @@ internal sealed partial class SelfTestRunner
     /// (0.4 s) with its yaw kept: under the lock's entry, and past <c>BodyYaw.LookDownPitch</c>. Then this hand sweeps
     /// out to its side at 80 degrees (0.5 s) and holds 1 s. The chest turns at least 15 degrees with it, unlocked,
     /// while the slots hold on master's rule: their yaw changes at most 1 degree and their mean anchor at most 0.02 m
-    /// level from the end of the pitch (the body offset's change printed beside it). Each hand in turn; SKIP without
-    /// body slots.</summary>
+    /// level from the end of the pitch (the body offset's change printed beside it). No hand is in a slot at the end of
+    /// the pitch or through the sweep and hold, so nothing freezes the chest. Each hand in turn; SKIP without body
+    /// slots.</summary>
     IEnumerator TcSlots32(List<string> fails, List<string> notes)
     {
         var inv = BodyInventory.Instance;
@@ -726,6 +743,7 @@ internal sealed partial class SelfTestRunner
             tcWatch.Begin();
             yield return TcHeadTo(0f, 32f, 0.4f);
             int lockedPitch = tcWatch.LockedSteps;
+            bool clear = !inv.HandInSlot(!left) && !inv.HandInSlot(left);
             float yaw0 = inv.SlotYaw;
             var anchor0 = MeanAnchor(inv);
             var view0 = RigDriver.BodyFromView;
@@ -740,14 +758,16 @@ internal sealed partial class SelfTestRunner
             StanceJudges.Judge(
                 "vr.45c-slots-32",
                 lockedPitch == 0
+                    && clear
                     && tcWatch.LockedSteps == 0
+                    && tcWatch.InSlot == 0
                     && toward >= 15f
                     && yawMoved <= 1f
                     && anchorMoved <= 0.02f,
                 F(
-                    $"{at}: the chest turned {toward:0.0} deg toward it, the slots' yaw {yawMoved:0.00} deg and their mean anchor {anchorMoved:0.000} m level (the body offset {viewMoved:0.000} m), locked {lockedPitch + tcWatch.LockedSteps} steps; {LookDownReadout()}"
+                    $"{at}: the chest turned {toward:0.0} deg toward it, the slots' yaw {yawMoved:0.00} deg and their mean anchor {anchorMoved:0.000} m level (the body offset {viewMoved:0.000} m); {(clear ? "no hand in a slot" : "a hand in a slot")} at the end of the pitch ({lockedPitch} locked steps there), through the sweep and hold {tcWatch.Lock()}; {LookDownReadout()}"
                 ),
-                "15 deg, 1 deg, 0.02 m, never locked",
+                "15 deg, 1 deg, 0.02 m, never locked, no hand in a slot",
                 fails,
                 notes
             );
@@ -831,7 +851,7 @@ internal sealed partial class SelfTestRunner
                 key,
                 entered && tMoved <= 1f && anchorMost <= 0.02f,
                 F(
-                    $"{at}: {(entered ? F($"in the slot for {inFor:0.00} s") : "never in the slot")}, the chest moved {tMoved:0.00} deg and the anchor {anchorMost:0.000} m"
+                    $"{at}: {(entered ? F($"in the slot for {inFor:0.00} s") : "never in the slot")}, the chest moved {tMoved:0.00} deg and the anchor {anchorMost:0.000} m; {tcWatch.Slots()}"
                 ),
                 "in the slot, 1 deg, 0.02 m",
                 fails,
@@ -1163,7 +1183,7 @@ internal sealed partial class SelfTestRunner
             "vr.45c-aim-down",
             aOk && bOk && bClean && cOk,
             F(
-                $"{HandName(hold)} aiming the RopeShooter {aimPitch:0.0} deg down at {ahead:0.00} m ahead, head 40: (a) finger on: {a}; (b) finger off: {(bOk ? F($"locked after {bAt:0.00} s") : "not locked (" + AvatarPatches.BodyFacing.LookDownWhy + ")")} ({readout}); (c) finger on again: {(cOk ? F($"off with '{tcWatch.OffWhy}' after {steps} steps") : F($"still locked or off with '{tcWatch.OffWhy}' after {steps} steps"))}"
+                $"{HandName(hold)} aiming the RopeShooter {aimPitch:0.0} deg down at {ahead:0.00} m ahead, head 40: (a) finger on: {a}; (b) finger off: {(bOk ? F($"locked after {bAt:0.00} s") : "not locked (" + AvatarPatches.BodyFacing.LookDownWhy + ")")} ({readout}); (c) finger on again: {(cOk ? F($"off with '{tcWatch.OffWhy}' after {steps} steps") : F($"still locked or off with '{tcWatch.OffWhy}' after {steps} steps"))}; {tcWatch.Slots()}"
             ),
             "never locked with 'aiming', locked within 0.1 s, off with 'aiming' within 3 steps",
             fails,
@@ -1250,7 +1270,7 @@ internal sealed partial class SelfTestRunner
             "vr.45c-slope",
             lockedB && tcWatch.Pushing == 0,
             F(
-                $"(b) downhill, head 70: {(lockedB ? "locked" : "not locked (" + whyB + ")")} at the end of the pitch, {tcWatch.Pushing} push steps; {LookDownReadout()}"
+                $"(b) downhill, head 70: {(lockedB ? "locked" : "not locked (" + whyB + ")")} at the end of the pitch, {tcWatch.Pushing} push steps; {tcWatch.Slots()}; {LookDownReadout()}"
             ),
             "locked before any push",
             fails,
@@ -1288,24 +1308,104 @@ internal sealed partial class SelfTestRunner
         yield return TcSettle();
     }
 
-    /// <summary><c>vr.45c-cliff</c>: at an edge as vr.307 stands (a map edge, else the climb test ledge; the feet
+    /// <summary>The look-down lock's arming ray (LookDownSense.cs:68-98: the eyes, <c>terrainMapMask</c>, the drop
+    /// along the ground normal) cast from the scripted eyes pitched 35-65 degrees down the case's heading, as the
+    /// case's pitches will. False when one meets ground near the feet (within <see cref="LookDownLock.GroundReach"/>
+    /// and at most <see cref="LookDownLock.CliffDrop"/> down), which would lock where the case needs a drop;
+    /// <paramref name="seen"/> names the collider the last ray met, with its distance and drop.</summary>
+    bool TcCliffClear(out string seen)
+    {
+        var rig = VRRig.Instance;
+        var d = tcC.data;
+        var pivot = tcHome - tcLevel * EyeOnNeck;
+        seen = "nothing";
+        foreach (float pitch in new[] { LookDownLock.EnterPitch, 45f, 55f, 65f })
+        {
+            var q = tcLevel * Quaternion.Euler(pitch, 0f, 0f);
+            // The eyes and look as TcHead puts them, carried from the scripted eyes at home into the world.
+            var eye =
+                rig.Head.position + rig.Origin.TransformVector(pivot + q * EyeOnNeck - tcHome);
+            if (
+                !Physics.Raycast(
+                    eye,
+                    rig.Origin.TransformDirection(q * Vector3.forward),
+                    out var hit,
+                    LookDownLock.RayLength,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+            )
+                continue;
+            var level = hit.point - eye;
+            level.y = 0f;
+            float drop = Vector3.Dot(d.groundPos - hit.point, d.groundNormal.normalized);
+            seen = F(
+                $"{(hit.collider != null ? hit.collider.name : "?")} {level.magnitude:0.00} m out and {drop:0.00} m down at {pitch:0}"
+            );
+            if (level.magnitude <= LookDownLock.GroundReach && drop <= LookDownLock.CliffDrop)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary><c>vr.45c-cliff</c>: at an edge as vr.307 stands (a map edge, else a 3 m test ledge; the feet
     /// <see cref="EdgeBack"/> short of it, facing out), hands hanging, the head pitched 45 and then 65 degrees, 0.5 s
     /// each: never locked, the lock refusing with <c>no ground near the feet</c> on every step of each hold (<c>not
     /// free</c> on a push's steps). <c>vr.45c-cliff-75</c> (records): the same at 75 degrees for 0.5 s, whether it
-    /// locked ("on the ledge top" with a drop of 0.5 m or less) and the readings. Warps back after.</summary>
+    /// locked ("on the ledge top" with a drop of 0.5 m or less) and the readings. Each stand is checked first with the
+    /// lock's own head ray (<see cref="TcCliffClear"/>): ground near the feet past the edge (rig run 1: the beach rising
+    /// behind the 1.7 m ledge, 2.35 m out and 0.24 m down) is no cliff, so the 3 m ledge is tried in each heading of
+    /// <see cref="SlopeTurns"/>, and the key SKIPs when none is clear. Warps back after.</summary>
     IEnumerator TcCliff(Vector3 start, List<string> fails, List<string> notes)
     {
         var rig = VRRig.Instance;
         var back = Flat(rig.Origin.TransformDirection(tcLevel * Vector3.forward));
-        string where;
-        if (FindEdge(tcC, out var stand, out var outward))
-            where = "an edge of the map";
-        else
+        var feet = Feet(tcC);
+        string where = null;
+        string seen = null;
+        bool clear = false;
+        if (FindEdge(tcC, out var edgeStand, out var edgeOut))
         {
-            TestLedge(tcC, back, out stand, out outward);
-            where = "the climb test ledge";
+            where = "an edge of the map";
+            yield return TcStandAt(edgeStand, edgeOut);
+            clear = TcCliffClear(out seen);
+            Plugin.Log.LogInfo(
+                "[selftest] vr.45c-cliff at " + where + ": the head ray met " + seen
+            );
         }
-        yield return TcStandAt(stand, outward);
+        foreach (float turn in SlopeTurns)
+        {
+            if (clear)
+                break;
+            var block = TestLedge(
+                feet,
+                Quaternion.Euler(0f, turn, 0f) * back,
+                3f,
+                out var stand,
+                out var outward
+            );
+            where = F($"the 3 m test ledge turned {turn:0} deg");
+            yield return TcStandAt(stand, outward);
+            clear = TcCliffClear(out seen);
+            Plugin.Log.LogInfo(
+                "[selftest] vr.45c-cliff at " + where + ": the head ray met " + seen
+            );
+            if (!clear)
+                UnityEngine.Object.DestroyImmediate(block);
+        }
+        if (!clear)
+        {
+            notes.Add(
+                "vr.45c-cliff and vr.45c-cliff-75: skipped, no stand without ground near the feet past the edge (last: "
+                    + where
+                    + ", the head ray met "
+                    + seen
+                    + ")"
+            );
+            yield return TcStandAt(start, back);
+            yield return TcSettle();
+            yield break;
+        }
         yield return TcBothHanging(0.4f);
         yield return Wait(0.5f);
         TcLog("at " + where);

@@ -631,7 +631,7 @@ internal static class AvatarPatches
                         Look = Pivot.LookYaw(d.lookDirection_Flat, RigYaw()),
                         Free = free,
                         RigTurn = rigTurn,
-                        Frozen = inventory.HandInSlot(true) || inventory.HandInSlot(false),
+                        Frozen = inventory.HoldsChest(true) || inventory.HoldsChest(false),
                         LookDown = Lock.Locked,
                         Left = Pivot.Hand(true, RigYaw()),
                         Right = Pivot.Hand(false, RigYaw()),

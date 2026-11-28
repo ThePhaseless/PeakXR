@@ -2,7 +2,8 @@ namespace PeakXR.Core.Tests;
 
 public class LookDownLockTests
 {
-    // A standing step with a 1.6 m eye: free, nothing used or aimed, the head ray's hit as given.
+    // A standing step: free, nothing used or aimed, the head ray's hit as given. Distances assume a 1.6 m eye, the
+    // tall end; PEAK's measured eye is 1.17-1.48 m over the feet (the rig cases below).
     static LookDownInputs Look(
         float pitch,
         float ground,
@@ -89,6 +90,25 @@ public class LookDownLockTests
     [Fact]
     public void Downhill30_DeepLook_Locks() =>
         AssertOn(new LookDownLock(), Look(70f, 0.74f, 0.01f));
+
+    // A short eye looks at nearer ground: 1.45 m at 35 degrees over flat ground meets it 2.07 m ahead.
+    [Fact]
+    public void EntryPitch_WithPeaksEye_Locks() =>
+        AssertOn(new LookDownLock(), Look(35f, 2.07f, 0f));
+
+    // Rig run 1, beach: looks down the falling beach (vr.45b, vr.273, the vr.45c slope) took the lock with the hit
+    // 2.31-2.49 m out, so the reach must not shrink with the eye height.
+    [Theory]
+    [InlineData(40.5f, 2.31f, 0f)]
+    [InlineData(41.5f, 2.49f, 0f)]
+    [InlineData(44.8f, 2.39f, 0f)]
+    [InlineData(50.6f, 2.42f, -0.19f)]
+    public void FallingBeachLook_FromTheRig_Locks(float pitch, float ground, float drop) =>
+        AssertOn(new LookDownLock(), Look(pitch, ground, drop));
+
+    [Fact]
+    public void GroundJustPastTheReach_IsFar() =>
+        AssertOff(new LookDownLock(), Look(45f, 2.6f, 0f), LookDownLock.Far);
 
     [Fact]
     public void NaNGround_IsFar() =>

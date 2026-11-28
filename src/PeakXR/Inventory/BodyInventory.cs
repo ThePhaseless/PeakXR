@@ -5,6 +5,7 @@ using PeakXR.Interact;
 using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using UnityEngine;
+using NQuaternion = System.Numerics.Quaternion;
 using NVector3 = System.Numerics.Vector3;
 
 namespace PeakXR.Inventory;
@@ -80,6 +81,19 @@ internal sealed class BodyInventory : IGripExtension
     private readonly bool[] leftDrawSlot = new bool[2];
     private readonly int[] nearSlot = { -1, -1 };
     private readonly NVector3[] wheelStart = new NVector3[2];
+    private readonly SlotIntent[] intent = { new(), new() };
+    private readonly NVector3[] lastHand = new NVector3[2];
+    private readonly bool[] lastHandOk = new bool[2];
+
+    // This frame's and the last frame's anchors and head level frame (the stance's neck, the head's yaw), for
+    // SlotIntent.ReachedIn: whether a hand entering a slot reached in or the slot came onto it.
+    private readonly NVector3[] lastAnchors = new NVector3[MaxSlots];
+    private bool anchorsOk;
+    private bool lastAnchorsOk;
+    private NVector3 headNeck;
+    private NVector3 lastHeadNeck;
+    private NQuaternion headYaw = NQuaternion.Identity;
+    private NQuaternion lastHeadYaw = NQuaternion.Identity;
 
     private int wheelHand = -1;
 
@@ -109,9 +123,13 @@ internal sealed class BodyInventory : IGripExtension
     /// <summary>A tracked hand is inside this slot.</summary>
     public bool Hovered(int i) => nearSlot[0] == i || nearSlot[1] == i;
 
-    /// <summary>This tracked hand is inside a slot (index 0 is the left hand, as in <see cref="UpdateHand"/>): the
-    /// torso model holds the chest so the slot stays on the shoulder or hip.</summary>
+    /// <summary>This tracked hand is inside a slot (index 0 is the left hand, as in <see cref="UpdateHand"/>), whether
+    /// it means to use it or only hangs there.</summary>
     internal bool HandInSlot(bool left) => Valid && nearSlot[left ? 0 : 1] >= 0;
+
+    /// <summary>This hand is in a slot and means to use it (<see cref="SlotIntent"/>: it reached in, or its grip is
+    /// closing): the torso model holds the chest so the slot stays on the shoulder or hip.</summary>
+    internal bool HoldsChest(bool left) => Valid && intent[left ? 0 : 1].Holds;
 
     /// <summary>The slots' tracking-space yaw (degrees), for the self-test.</summary>
     internal float SlotYaw => bodyYaw.Yaw;
@@ -160,13 +178,16 @@ internal sealed class BodyInventory : IGripExtension
             wheelTrigger = false;
             shoulderGrip[0] = shoulderGrip[1] = false;
             drawSlot[0] = drawSlot[1] = nearSlot[0] = nearSlot[1] = -1;
+            intent[0].Reset();
+            intent[1].Reset();
+            anchorsOk = lastHandOk[0] = lastHandOk[1] = false;
             bodyYaw.Reset();
             return;
         }
 
         UpdateAnchors(c, cfg, dt);
-        UpdateHand(c, 0);
-        UpdateHand(c, 1);
+        UpdateHand(c, 0, dt);
+        UpdateHand(c, 1, dt);
 
         // Hold the game's interact while the shoulder grip that opened the wheel stays closed: the wheel commits the
         // hovered pocket when interact is released (BackpackWheel.Update, BackpackWheel.cs:92).
@@ -189,6 +210,10 @@ internal sealed class BodyInventory : IGripExtension
     {
         // One belt slot per game hotbar slot (Player.itemSlots, Player.cs:17), capped at the keys DoSwitching reads.
         int hotbar = c.player != null ? c.player.itemSlots.Length : BodySlotLayout.MaxHotbar;
+        Array.Copy(anchors, lastAnchors, MaxSlots);
+        lastAnchorsOk = anchorsOk;
+        lastHeadNeck = headNeck;
+        lastHeadYaw = headYaw;
         if (revision != cfg.Revision || hotbar != hotbarCount)
         {
             revision = cfg.Revision;
@@ -196,6 +221,9 @@ internal sealed class BodyInventory : IGripExtension
             slots = BodySlotLayout.Create(cfg.Layout, hotbar, cfg.Radius, cfg.Height);
             // Indices into the old array mean nothing now.
             nearSlot[0] = nearSlot[1] = drawSlot[0] = drawSlot[1] = -1;
+            intent[0].Reset();
+            intent[1].Reset();
+            lastAnchorsOk = false;
         }
         var headPos = VRInput.HeadPosition.N();
         var headRot = VRInput.HeadRotation.N();
@@ -206,6 +234,8 @@ internal sealed class BodyInventory : IGripExtension
         );
         // The stance's neck, so neck + BodyFromView lands on the body's neck and the neck settings move the belt.
         neck = HeadNeck.Point(headPos, headRot, HeadNeck.Offset, 1f);
+        headNeck = neck;
+        headYaw = UnityQuat.YawOnly(headRot);
         // The slots sit on the body the player sees, which stands off the head while it steps back for a look down
         // or has not yet stepped under a turn or a lean (rig.camera's stance): tracking space, level.
         var rig = VRRig.Instance;
@@ -213,9 +243,10 @@ internal sealed class BodyInventory : IGripExtension
             neck += rig.Origin.InverseTransformVector(Rig.RigDriver.BodyFromView).N();
         for (int i = 0; i < slots.Length; i++)
             anchors[i] = BodySlotLayout.Anchor(neck, yaw, slots[i]);
+        anchorsOk = true;
     }
 
-    private void UpdateHand(Character c, int hand)
+    private void UpdateHand(Character c, int hand, float dt)
     {
         ref var state = ref VRInput.Hand(hand == 0);
         int near = -1;
@@ -238,6 +269,22 @@ internal sealed class BodyInventory : IGripExtension
             if (look is SlotLook.Filled or SlotLook.Full || (holds && look != SlotLook.Hidden))
                 Haptics.Play(hand == 0, HapticVocabulary.Tick);
         }
+        // Only a hand that reached in, or closes its grip, holds the chest: the slots step back for a look down and
+        // swing under a turn onto hands that only hang (vr.45b, vr.45c rig run 1).
+        var pos = state.Position.N();
+        bool reached =
+            near >= 0
+            && nearSlot[hand] < 0
+            && lastHandOk[hand]
+            && lastAnchorsOk
+            && SlotIntent.ReachedIn(
+                new SlotSample(lastHand[hand], lastAnchors[near], lastHeadNeck, lastHeadYaw),
+                new SlotSample(pos, anchors[near], headNeck, headYaw),
+                dt
+            );
+        intent[hand].Update(near >= 0, reached, state.Grip);
+        lastHand[hand] = pos;
+        lastHandOk[hand] = state.Tracked;
         nearSlot[hand] = near;
 
         // A drawn item may be holstered by the same grip only after the hand has left the slot once.

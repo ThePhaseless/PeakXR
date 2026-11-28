@@ -356,9 +356,10 @@ internal sealed partial class SelfTestRunner
     /// recording) through the turn; at the hold's end the chest within 6 degrees of the head and the hips within
     /// <c>BodyTurn.TwistLimit</c> + 1 of the chest (<c>vr.45b-facing</c>: the hands' axis brings the chest round, the
     /// hips step once it is twisted past the limit), and I3 there. The 40 is a twist the hips stand under: they stay
-    /// within 1 degree with no lower-body turn through its outward leg and hold (<c>vr.45b-feet-40</c>). No step
-    /// warning tick (the whole-step I19). The scripted hands' offsets from the neck are logged at the start. C5-C7
-    /// come from unjudged repeats at the end.
+    /// within 1 degree with no lower-body turn and each foot within 0.02 m level through its outward leg and hold
+    /// (<c>vr.45b-feet-40</c>). The facing and feet values print the steps a hand sat in a body slot and the chest
+    /// froze. No step warning tick (the whole-step I19). The scripted hands' offsets from the neck are logged at the
+    /// start. C5-C7 come from unjudged repeats at the end.
     /// </summary>
     IEnumerator HeadTurnStep()
     {
@@ -435,7 +436,7 @@ internal sealed partial class SelfTestRunner
                 "vr.45b-facing",
                 facing <= 6f && twist <= BodyTurn.TwistLimit + 1f,
                 F(
-                    $"{at}: the chest faces {facing:0.0} deg off the head and {twist:0.0} deg off the hips after the hold"
+                    $"{at}: the chest faces {facing:0.0} deg off the head and {twist:0.0} deg off the hips after the hold; through the turn and hold {torso.Slots()}"
                 ),
                 F($"6 deg, {BodyTurn.TwistLimit + 1f:0} deg"),
                 fails,
@@ -446,11 +447,11 @@ internal sealed partial class SelfTestRunner
                 int lower = AvatarPatches.Pivot.LowerTurns - lower0;
                 StanceJudges.Judge(
                     "vr.45b-feet-40",
-                    torso.HMost <= 1f && lower == 0,
+                    torso.HMost <= 1f && lower == 0 && torso.FeetMost <= 0.02f,
                     F(
-                        $"{at}: the hips moved {torso.HMost:0.00} deg with {lower} lower-body turns through the turn and its hold, the chest {torso.TMost:0.0} deg, twist {AvatarPatches.BodyFacing.Twist:0.0} deg"
+                        $"{at}: the hips moved {torso.HMost:0.00} deg with {lower} lower-body turns through the turn and its hold, each foot at most {torso.FeetMost:0.000} m, the chest {torso.TMost:0.0} deg, twist {AvatarPatches.BodyFacing.Twist:0.0} deg; {torso.Slots()}"
                     ),
-                    "1 deg, 0 lower-body turns",
+                    "1 deg, 0 lower-body turns, 0.02 m",
                     fails,
                     notes
                 );

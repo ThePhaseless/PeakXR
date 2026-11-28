@@ -188,11 +188,18 @@ internal sealed partial class SelfTestRunner
         return false;
     }
 
-    /// <summary>No edge near: the climb test ledge (vr.54's, #142), 1.7 m high, wider and deeper so the feet have room
-    /// on top. Its stand is <see cref="EdgeBack"/> short of its far edge, facing out. Removed after the step.</summary>
-    void TestLedge(Character c, Vector3 forward, out Vector3 stand, out Vector3 outward)
+    /// <summary>No edge near: the climb test ledge (vr.54's, #142), <paramref name="height"/> m over
+    /// <paramref name="feet"/> (1.7 for vr.307), wider and deeper so the feet have room on top; its foot stays 1.3 m
+    /// under the feet whatever the height. Its stand is <see cref="EdgeBack"/> short of its far edge, facing out.
+    /// Removed after the step; the block is returned for a caller that tries another.</summary>
+    GameObject TestLedge(
+        Vector3 feet,
+        Vector3 forward,
+        float height,
+        out Vector3 stand,
+        out Vector3 outward
+    )
     {
-        var feet = Feet(c);
         var block = GameObject.CreatePrimitive(PrimitiveType.Cube);
         block.name = "PeakXR_TestLedge";
         block.layer = LayerMask.NameToLayer("Map");
@@ -202,13 +209,15 @@ internal sealed partial class SelfTestRunner
                 UnityEngine.Object.Destroy(block);
         });
         var center = feet + forward * 2.75f;
-        center.y = feet.y + 1.7f - 1.5f;
+        float tall = height + 1.3f;
+        center.y = feet.y + height - tall / 2f;
         block.transform.SetPositionAndRotation(center, Quaternion.LookRotation(forward));
-        block.transform.localScale = new Vector3(3f, 3f, 2.5f);
+        block.transform.localScale = new Vector3(3f, tall, 2.5f);
         Physics.SyncTransforms();
         stand = feet + forward * (2.75f + 1.25f - EdgeBack);
-        stand.y = feet.y + 1.7f;
+        stand.y = feet.y + height;
         outward = forward;
+        return block;
     }
 
     /// <summary>Turns (deg) off the start's heading that vr.307 tries for its slope slab, in order.</summary>
@@ -355,7 +364,7 @@ internal sealed partial class SelfTestRunner
             where = "an edge of the map";
         else
         {
-            TestLedge(c, ahead, out stand, out outward);
+            _ = TestLedge(Feet(c), ahead, 1.7f, out stand, out outward);
             where = "the climb test ledge";
         }
         var edge = stand + outward * EdgeBack;

@@ -1318,7 +1318,7 @@ internal sealed class RigDriver : MonoBehaviour
         lastGoal = goal;
         lastRawGoal = rawGoal;
         haveLastGoal = true;
-        DrawPivot(goal, shownKind == ViewKind.FirstPerson && !snap);
+        DrawPivot(c, goal, shownKind == ViewKind.FirstPerson && !snap);
         // The stance walk or the pivot moves the feet under a still head, so the stride bob stays out of the view.
         bool feetMoving = RigMath.MovesTheFeet(
             StanceWalking,
@@ -1683,14 +1683,18 @@ internal sealed class RigDriver : MonoBehaviour
     private System.Numerics.Vector2 ledgerBooked;
     private Vector3 ledgerGoal;
     private bool haveLedgerGoal;
+    private Rigidbody ledgerItem;
+    private Vector3 ledgerItemShift;
 
     /// <summary>
     /// The pivot ledger's step, on the follow chain after the goal: the part of the root's drawn level travel
     /// along L becomes a rigid shift, so the view stays still however Unity draws a pivot piece; 0.1 s after the last
     /// piece what the body has not shown is dropped, with a line past 0.005 m. Off the body (<paramref name="draw"/>
-    /// false, a placement among them) the ledger books nothing and starts over.
+    /// false, a placement among them) the ledger books nothing and starts over. On a frame where the welded item
+    /// changes, the travel leaves the item out: the weld adding or dropping its mass moves the root with no body travel
+    /// (vr.315 I15: a 0.08 m grip snap booked and then dropped, #169).
     /// </summary>
-    private void DrawPivot(Vector3 goal, bool draw)
+    private void DrawPivot(Character c, Vector3 goal, bool draw)
     {
         var applied = AvatarPatches.BodyFacing.Applied;
         var total = new System.Numerics.Vector2(applied.x, applied.z);
@@ -1705,9 +1709,16 @@ internal sealed class RigDriver : MonoBehaviour
         {
             if (fresh != System.Numerics.Vector2.Zero)
                 ledger.Book(fresh, AvatarPatches.BodyFacing.LastPieceAt);
+            ViewRoot(c);
+            var itemShift = rootLatch.OnTorso ? Vector3.zero : rootItemShift;
             var travel = haveLedgerGoal ? goal - ledgerGoal : Vector3.zero;
+            // Identity, not Unity's ==: a destroyed item that leaves the weld is still a change.
+            if (haveLedgerGoal && !ReferenceEquals(rootItem, ledgerItem))
+                travel -= itemShift - ledgerItemShift;
             ledgerGoal = goal;
             haveLedgerGoal = true;
+            ledgerItem = rootItem;
+            ledgerItemShift = itemShift;
             var rigid = ledger.Draw(
                 new System.Numerics.Vector2(travel.x, travel.z),
                 Time.time,
@@ -2480,6 +2491,10 @@ internal sealed class RigDriver : MonoBehaviour
     private static int rootFrame = -1;
     private static Vector3 rootCached;
 
+    /// <summary>The welded item <see cref="ViewRoot"/> counted last, and how far its mass moved that root.</summary>
+    private static Rigidbody rootItem;
+    private static Vector3 rootItemShift;
+
     /// <summary>
     /// The point the first-person view rides: the ragdoll's level mass centre at hip height (<see cref="MassCentre"/>).
     /// Under control the parts are slippery (CharacterRagdoll.cs:93-100) and only pull on each other, with half of each
@@ -2500,7 +2515,13 @@ internal sealed class RigDriver : MonoBehaviour
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;
         var hip = c.refs.hip;
         if (parts == null || hip == null)
+        {
+            // No cache for the stand-in, so the item fields never speak for another character's cached root.
+            rootFrame = -1;
+            rootItem = null;
+            rootItemShift = Vector3.zero;
             return c.VirtualCenter;
+        }
         var centre = new MassCentre();
         for (int i = 0; i < parts.Count; i++)
         {
@@ -2510,9 +2531,12 @@ internal sealed class RigDriver : MonoBehaviour
             if (body != null)
                 centre.Add(DrawnCentre(body).N(), body.mass);
         }
+        var bare = centre.Root(0f);
         var itemBody = WeldedItem(c);
         if (itemBody != null)
             centre.Add(DrawnCentre(itemBody).N(), itemBody.mass);
+        rootItem = itemBody;
+        rootItemShift = (centre.Root(0f) - bare).U();
         rootCharacter = c;
         rootFrame = Time.frameCount;
         rootCached = centre.Root(hip.transform.position.y).U() + (c.VirtualCenter - c.Center);
