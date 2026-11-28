@@ -1909,8 +1909,8 @@ internal sealed partial class SelfTestRunner
         // of debt from it, inside the 0.15 m step, and the warning ticked for a step that never came. Walk the head on
         // back until the walk's own distance to the step is WalkHomePast past it, then call that spot home.
         yield return null;
-        var walk0 = StanceSampler.Walk;
-        float shortOfStep = walk0 != null ? walk0.ToStep + WalkHomePast : 0f;
+        float toStepHome = StanceSampler.Walk != null ? StanceSampler.Walk.ToStep : float.NaN;
+        float shortOfStep = float.IsNaN(toStepHome) ? 0f : toStepHome + WalkHomePast;
         var homeEnd = Vector3.zero;
         if (shortOfStep > 0f)
         {
@@ -1935,7 +1935,7 @@ internal sealed partial class SelfTestRunner
                 && (home0.Ticks == 0 || home0.FirstTickCanStep)
                 && (!pushed || !(homeAfter > homeAllow)),
             F(
-                $"{run}: the walk home from 0.25 m, {home0.OffTicks} ticks on {off}, {home0.DominantTicks} on the dominant hand, {home0.Pushes} pushes, the last tick {homeAfter:0.00} s after the first push (allowed {homeAllow:0.00} s), debt at close {LevelOf(StanceSampler.Debt):0.000} m, blocked or suppressed at close {blockedAtClose}, settle timed out {timedOut}, walked on {Mathf.Max(0f, shortOfStep):0.000} m past home ({(walk0 != null ? walk0.ToStep : float.NaN):0.000} m to the step there){(!pushed && home0.Ticks > 0 && blockedAtClose ? "; ticked with no push; the walk closed blocked or suppressed, the silence not judged" : "")}; {home0.TickNote}"
+                $"{run}: the walk home from 0.25 m, {home0.OffTicks} ticks on {off}, {home0.DominantTicks} on the dominant hand, {home0.Pushes} pushes, the last tick {homeAfter:0.00} s after the first push (allowed {homeAllow:0.00} s), debt at close {LevelOf(StanceSampler.Debt):0.000} m, blocked or suppressed at close {blockedAtClose}, settle timed out {timedOut}, walked on {Mathf.Max(0f, shortOfStep):0.000} m past home ({toStepHome:0.000} m to the step there){(!pushed && home0.Ticks > 0 && blockedAtClose ? "; ticked with no push; the walk closed blocked or suppressed, the silence not judged" : "")}; {home0.TickNote}"
             ),
             "off hand only, no tick without a push unless the walk closed blocked or suppressed, silent 0.05 s or a frame after its push, the gate open at the first tick",
             fails,
