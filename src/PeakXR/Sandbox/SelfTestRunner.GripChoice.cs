@@ -135,8 +135,18 @@ internal sealed partial class SelfTestRunner
         }
         // 60% toward the end of the line nearer the eyes that leaves room: the far end of a long line can sit past the
         // arm's reach, where nothing glows (the Cattail's left line, 0.30 m out, left the arm 0.08 m short).
+        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
+        if (world == null || head == null)
+        {
+            // Seen once: the held-still item gone (or no rig head) right after its line was read.
+            failures.Add(
+                $"{item}: {(world == null ? "the item at rest is gone" : "no rig head")} before the aim"
+            );
+            Discard(world);
+            yield break;
+        }
         var grip0 = info.HoldLocal(info.GripLocal, left, primaryGrip: true);
-        var eyes = world.transform.InverseTransformPoint(VRRig.Instance.Head.position);
+        var eyes = world.transform.InverseTransformPoint(head.position);
         float nearHi = (grip0 + hi * u - eyes).sqrMagnitude;
         float nearLo = (grip0 + lo * u - eyes).sqrMagnitude;
         float a =
