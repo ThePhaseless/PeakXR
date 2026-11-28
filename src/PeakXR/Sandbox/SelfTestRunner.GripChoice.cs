@@ -55,6 +55,14 @@ internal sealed partial class SelfTestRunner
         bool wasBlock = SelfTestInputPatch.BlockUse;
         OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
         SelfTestInputPatch.BlockUse = true;
+        // With the parasol runner on, a grounded free hand on a held parasol is the runner's grip, never a join
+        // (PhysicalInteraction.BothHandsInGame): off for the step, so the parasols' hand change can run.
+        if (Plugin.Settings.TryGetEntry<bool>("Interaction", "ParasolRunner", out var runner))
+        {
+            bool wasRunner = runner.Value;
+            OnRestore(() => runner.Value = wasRunner);
+            runner.Value = false;
+        }
         var all = new List<Item>(SandboxActions.Items);
         var notes = new List<string>();
         var failures = new List<string>();
