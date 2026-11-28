@@ -131,11 +131,11 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
 
     private void Pose(VRRig rig, HandWidgetsSettings cfg)
     {
+        RingAtTarget = false;
+        RingRect = ring.Holding ? ring.Item(0) : null;
         var head = rig.Head;
         if (head == null)
             return;
-        RingAtTarget = false;
-        RingRect = ring.Holding ? ring.Item(0) : null;
         if (ring.Holding)
         {
             var hand = rig.Hand(ringLeft);
@@ -198,6 +198,10 @@ internal sealed class HandWidgetsRuntime : MonoBehaviour
             return;
         // Layout containers can report zero width before their first row arrives.
         var pixels = item.rect.width >= 8f ? item.rect.width : 200f;
+        // Up is world up here, while the target label above takes the head's roll (SpatialRuntime.FaceEye with
+        // head.up), and TargetPrompt.TryRing hangs the ring along the label's up. With the head rolled the round ring
+        // turns about its own centre and still clears the text; vr.125 reads its top along the label's up with an
+        // unrolled scripted head.
         ring.Pose(position, Quaternion.LookRotation(to, Vector3.up), widthMeters / pixels);
     }
 

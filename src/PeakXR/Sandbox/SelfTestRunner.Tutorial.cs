@@ -505,7 +505,7 @@ internal sealed partial class SelfTestRunner
         yield return PromptDrawn("vr-125-hold-glyph-eye");
         yield return ShotAt("vr-125-hold-glyph", lug.Center());
         notes.Add($"progress {progress:0.00}, ring filled {fill:0.00}");
-        notes.Add(PromptTextSize(verbText, "OPEN text", fails));
+        notes.Add(PromptPartsSize(fails));
         // The game's progress ring (ui.hand), as posed, sits under the label at the target, clear of the OPEN text,
         // also looking down on it.
         var rig = VRRig.Instance;

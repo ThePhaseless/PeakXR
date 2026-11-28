@@ -119,8 +119,7 @@ internal sealed partial class SelfTestRunner
                     ? $"prompt '{gui.interactPromptText.text}'"
                     : "no prompt up";
             var small = new List<string>();
-            if (gui != null)
-                prompt += "; " + PromptTextSize(gui.interactPromptText, "prompt text", small);
+            prompt += "; " + PromptPartsSize(small);
             yield return GripTo(left, 0f, 0.1f);
             if (!stepOk)
                 yield break;
@@ -264,13 +263,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         var ramp = cueNote;
         yield return ShotAt("vr-275-statue-cast", statue.Center());
+        // Collected and failed at the end, so the cancel and cast checks still run.
         var small = new List<string>();
-        var touchSize = PromptTextSize(GUIManager.instance.interactPromptText, "touch text", small);
-        if (small.Count > 0)
-        {
-            Fail(string.Join("; ", small));
-            yield break;
-        }
+        var touchSize = PromptPartsSize(small);
         LiftPalm(left);
         yield return Wait(0.3f);
         bool held =
@@ -300,7 +295,9 @@ internal sealed partial class SelfTestRunner
         yield return ExpectBuzz(left, DenyReason.UsedUp, spentMark, 2f);
         yield return ShotAt("vr-275-statue-spent", statue.Center());
         LiftPalm(left);
-        if (stepOk)
+        if (stepOk && small.Count > 0)
+            Fail(string.Join("; ", small) + $"; {touchSize}");
+        else if (stepOk)
             stepNote =
                 $"{statue.name}: cast to {progress:0.00}, cancelled off the hand, finished on it; ramp {ramp}; {touchSize}; spent: {cueNote}";
     }

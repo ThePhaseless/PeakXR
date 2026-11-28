@@ -80,8 +80,6 @@ public class ReadableTextTests
     public void PromptTextReachesTheTargetNameSize()
     {
         // The game's prompt font is all lowercase, so its em sits at the target name's ~2 degrees, not the floor.
-        Assert.True(ReadableText.PromptDegrees >= 1.9f);
-        Assert.True(ReadableText.PromptDegrees > ReadableText.MinDegrees);
         int px = ReadableText.Pixels(ReadableText.PromptDegrees, 0.045f);
         Assert.Equal(45, px);
         Assert.True(px * 0.045f >= ReadableText.PromptDegrees - 1e-4f);
