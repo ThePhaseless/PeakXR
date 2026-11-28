@@ -115,13 +115,16 @@ public static class BodyZones
     /// wander while a press is under way: a wrap's circling hand rides it out, a hand lowered to rest ends it.</summary>
     public const float HandRideOut = 0.05f;
 
-    /// <summary>The hand is still near the torso for a press under way (<see cref="HandRideOut"/>).</summary>
+    /// <summary>The hand is still near the torso for a press under way (<see cref="HandRideOut"/>), out from it and
+    /// above or below it alike.</summary>
     public static bool HandNearTorso(
         Vector3 hand,
         Vector3 head,
         Vector3 flatForward,
         float radius
-    ) => HandAtTorso(hand, head, flatForward, radius + HandRideOut);
+    ) =>
+        TorsoDistance(hand, head, flatForward, radius + HandOffTorso + HandRideOut, HandRideOut)
+        <= 0f;
 
     /// <summary>The hand is still near the other forearm for a wrap under way (<see cref="HandRideOut"/>).</summary>
     public static bool HandNearForearm(
@@ -180,20 +183,42 @@ public static class BodyZones
         return MathF.Max(arm, 0f);
     }
 
+    /// <summary>Where the eyes would be with the head level on the same neck (<see cref="HeadNeck"/>): the torso hangs
+    /// from the neck, so a nod to watch a bandage on the chest must not move the zone under a still hand (#147). Feed
+    /// this as the <c>head</c> of the torso tests.</summary>
+    /// <param name="headRot">The head's full rotation, pitch and roll included.</param>
+    /// <param name="neckOffset">Head-local eyes-to-neck offset (<see cref="HeadNeck.Offset"/>).</param>
+    public static Vector3 LevelEyes(
+        Vector3 head,
+        Quaternion headRot,
+        Vector3 flatForward,
+        Vector3 neckOffset
+    )
+    {
+        var neck = HeadNeck.Point(head, headRot, neckOffset, 1f);
+        var right = new Vector3(flatForward.Z, 0f, -flatForward.X);
+        return neck
+            - right * neckOffset.X
+            - Vector3.UnitY * neckOffset.Y
+            - flatForward * neckOffset.Z;
+    }
+
     /// <param name="point">World point to test.</param>
     /// <param name="head">Tracked eye position.</param>
     /// <param name="flatForward">Head forward with the pitch removed (unit length, Y = 0).</param>
     /// <param name="radius">Torso radius around the spine, including the hand's own thickness.</param>
+    /// <param name="slack">How much taller (m) the torso is at each end.</param>
     public static float TorsoDistance(
         Vector3 point,
         Vector3 head,
         Vector3 flatForward,
-        float radius
+        float radius,
+        float slack = 0f
     )
     {
         var spine = head - flatForward * SpineBack;
         spine.Y -= TorsoBottom;
-        return HeatZone.Distance(point, spine, radius, 0f, TorsoBottom - TorsoTop);
+        return HeatZone.Distance(point, spine, radius, -slack, TorsoBottom - TorsoTop + slack);
     }
 
     /// <summary>Distance from <paramref name="point"/> to the forearm line behind a tracked hand.</summary>

@@ -1353,7 +1353,13 @@ internal sealed partial class SelfTestRunner
                 nearestTorso,
                 BodyZones.TorsoDistance(
                     rig.Hand(left).position.N(),
-                    rig.Head.position.N(),
+                    // The product's torso hangs from the neck (HeldGestures.UpdateBody).
+                    BodyZones.LevelEyes(
+                        rig.Head.position.N(),
+                        rig.Head.rotation.N(),
+                        Flat(rig.Head.forward).N(),
+                        HeadNeck.Offset
+                    ),
                     Flat(rig.Head.forward).N(),
                     BandageTorsoRadius
                 )

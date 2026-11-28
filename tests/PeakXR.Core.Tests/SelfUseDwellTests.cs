@@ -692,4 +692,63 @@ public class SelfUseDwellTests
             Assert.False(book.NeedsStill || book.Settling);
         }
     }
+
+    /// <summary>The eyes after a nod of <paramref name="pitch"/> degrees (down positive) about the fixed neck of
+    /// <see cref="Eyes"/>: they drop and come forward, the body stays.</summary>
+    private static (Vector3 Eyes, Quaternion Rot) Nodded(float pitch)
+    {
+        var rot = UnityQuat.Euler(pitch, 0f, 0f);
+        return (Neck - UnityQuat.Rotate(rot, BodySlotLayout.NeckFromHead), rot);
+    }
+
+    private static Vector3 Level(float pitch)
+    {
+        var (eyes, rot) = Nodded(pitch);
+        return BodyZones.LevelEyes(eyes, rot, Vector3.UnitZ, BodySlotLayout.NeckFromHead);
+    }
+
+    [Fact]
+    public void LevelEyesUndoesANodAboutTheNeck()
+    {
+        Assert.True(
+            Vector3.Distance(Nodded(40f).Eyes, Eyes) > 0.07f,
+            "the nod has to move the eyes"
+        );
+        Assert.True(Vector3.Distance(Level(40f), Eyes) < 1e-4f);
+        Assert.True(Vector3.Distance(Level(-25f), Eyes) < 1e-4f);
+        Assert.True(Vector3.Distance(Level(0f), Eyes) < 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(-0.27f, 40f)] // upper chest, nodding down to watch the bandage
+    [InlineData(-0.68f, 40f)] // belly, nodding down
+    [InlineData(-0.27f, -25f)] // upper chest, looking up
+    [InlineData(-0.68f, -25f)] // belly, looking up
+    public void APressUnderWayRidesOutANodWithTheHandStill(float below, float pitch)
+    {
+        // #147 review: the band hung from the eyes, so a nod moved it 8 cm under a still hand and one frame off ended
+        // the press. It hangs from the neck now.
+        var hand = Eyes + new Vector3(0f, below, 0.12f);
+        Assert.True(BodyZones.HandAtTorso(hand, Eyes, Vector3.UnitZ, TorsoRadius));
+        Assert.True(BodyZones.HandAtTorso(hand, Level(pitch), Vector3.UnitZ, TorsoRadius));
+        Assert.True(BodyZones.HandNearTorso(hand, Level(pitch), Vector3.UnitZ, TorsoRadius));
+    }
+
+    [Fact]
+    public void APressUnderWayRidesOutAHandJustAboveOrBelowTheBand()
+    {
+        foreach (
+            float below in new[] { -BodyZones.TorsoTop + 0.04f, -BodyZones.TorsoBottom - 0.04f }
+        )
+        {
+            var hand = Eyes + new Vector3(0f, below, 0.12f);
+            Assert.False(BodyZones.HandAtTorso(hand, Eyes, Vector3.UnitZ, TorsoRadius));
+            Assert.True(BodyZones.HandNearTorso(hand, Eyes, Vector3.UnitZ, TorsoRadius));
+        }
+    }
+
+    [Fact]
+    public void APressUnderWayStillEndsWithTheArmHangingByTheHip() =>
+        // be075725: the slack must not reach a hand lowered to rest, nodding or not.
+        Assert.False(BodyZones.HandNearTorso(HipHang, Level(40f), Vector3.UnitZ, TorsoRadius));
 }

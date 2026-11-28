@@ -395,6 +395,9 @@ internal static class HeldGestures
         // The hand or the item it holds against the body, whichever is nearer: a bandage roll is pressed with the item.
         // Your own chest and forearm: judged in real metres around the eyes (Camera.WorldScale).
         var eye = head.position;
+        // The torso hangs from the neck, not the eyes: a nod to watch the press must not move it under a still hand
+        // (#147). Real metres about the eyes, which RealScale leaves where they are.
+        var level = BodyZones.LevelEyes(eye.N(), head.rotation.N(), flat.N(), HeadNeck.Offset);
         var point = RealScale.Real(hand.position, eye).N();
         var chest = eye + Vector3.down * RealScale.World(ChestBelowEyes);
         var itemPoint = RealScale
@@ -404,8 +407,8 @@ internal static class HeldGestures
             )
             .N();
         float torso = Mathf.Min(
-            BodyZones.TorsoDistance(point, head.position.N(), flat.N(), TorsoRadius),
-            BodyZones.TorsoDistance(itemPoint, head.position.N(), flat.N(), TorsoRadius)
+            BodyZones.TorsoDistance(point, level, flat.N(), TorsoRadius),
+            BodyZones.TorsoDistance(itemPoint, level, flat.N(), TorsoRadius)
         );
 
         // The other forearm, unless both hands are on the item.
@@ -448,7 +451,7 @@ internal static class HeldGestures
         float distance = BodyZones.Rest(
             torso,
             arm,
-            BodyZones.HandAtTorso(point, head.position.N(), flat.N(), TorsoRadius),
+            BodyZones.HandAtTorso(point, level, flat.N(), TorsoRadius),
             handAtArm,
             out bool handThere,
             out bool onForearm
@@ -467,8 +470,7 @@ internal static class HeldGestures
                 Body.Update(distance, dt),
                 was,
                 handThere,
-                handNearArm
-                    || BodyZones.HandNearTorso(point, head.position.N(), flat.N(), TorsoRadius)
+                handNearArm || BodyZones.HandNearTorso(point, level, flat.N(), TorsoRadius)
             ),
             Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left),
             dt
