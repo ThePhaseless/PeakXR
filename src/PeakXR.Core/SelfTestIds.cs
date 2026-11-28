@@ -87,6 +87,8 @@ public static class SelfTestIds
         "ui.04-rope-gauge",
         "ui.05-wrist-hud",
         "ui.06-top-stamina",
+        "ui.07-uses-ring",
+        "ui.07b-uses-shots",
         "use.",
         "vr.00-session",
         "vr.01-rig",

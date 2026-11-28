@@ -82,8 +82,9 @@ internal sealed class SpatialSettings
                 ui,
                 "HeldItemGauges",
                 true,
-                "The rope length shows next to a held rope spool and item fuel as an arc by your hand. Off: rope "
-                    + "length stays on the HUD."
+                "The rope length shows next to a held rope spool, a held item's fuel or uses as a ring by your hand, "
+                    + "and a worn pack's fuel (Jetpack) as a ring by your stamina bar. Off: rope length stays on the "
+                    + "HUD and neither ring shows."
             ),
             SpectateOnPlayer = cfg.Bind(
                 ui,
