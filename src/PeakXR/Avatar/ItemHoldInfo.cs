@@ -487,7 +487,6 @@ internal sealed class ItemHoldInfo
         if (kept > LeftHold.Margin)
         {
             var front = result.Front;
-            float rightDepth = GameDepth(rightRig, gripR, rotR, s);
             var tilt = LeftHold.BestPlane(
                 BoundsMin.N(),
                 BoundsMax.N(),
@@ -501,13 +500,7 @@ internal sealed class ItemHoldInfo
             {
                 var shiftT = ShiftAcross(fistR, rightGap, tilt);
                 float depthT = DepthAcross(tilt, shiftT);
-                // Nor one that leaves the left forearm farther from the right hold's depth than the kept plane does:
-                // Amulet_Clone's leaning plane looked mirrored and read 0.038 m less alike in the forearm (#254).
-                float offT = Mathf.Abs(depthT - rightDepth),
-                    offKept = Mathf.Abs(result.PlaneDepth - rightDepth) + HoldGuard.DepthSlack;
-                // Unmeasured (NaN) depths compare nothing.
-                bool alike = float.IsNaN(offT) || float.IsNaN(offKept) || offT <= offKept;
-                if (!(depthT > limit) && alike)
+                if (!(depthT > limit))
                     (result.Plane, result.Tilt, result.Shift, result.PlaneDepth) = (
                         LeftPlane.Tilted,
                         tilt,

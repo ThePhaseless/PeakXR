@@ -150,6 +150,10 @@ public static class HoldSweep
                 "the mirrored knight reaches 0.066 m into the left forearm (right 0.019); no move clears it",
             ["C_Knight Variant"] =
                 "the mirrored knight reaches 0.066 m into the left forearm (right 0.019); no move clears it",
+            // Mirrored in the run-4 shots on its leaning plane; the right hold's medallion reaches the forearm, the
+            // left one's does not (vr.504 run 6: 0.046 against 0.008).
+            ["Amulet_Clone"] =
+                "looks mirrored; the right hold reaches the forearm 0.046 m, the left 0.008",
         };
 
     /// <summary>Why the left hold of <paramref name="item"/> (a prefab name) is known to differ from the right, or

@@ -341,6 +341,7 @@ public class HoldSweepKnownLeftTests
     [InlineData("C_Knight B")]
     [InlineData("C_Knight W")]
     [InlineData("C_Knight Variant")]
+    [InlineData("Amulet_Clone")]
     public void TheMeasuredExceptions_SayWhy(string item) =>
         Assert.False(string.IsNullOrEmpty(HoldSweep.KnownLeft(item)));
 
