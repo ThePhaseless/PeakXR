@@ -367,3 +367,191 @@ public class PoseAimTests
     public void ABufferTooSmallForTheAimEncodesNothing() =>
         Assert.Equal(0, PoseCodec.Encode(WithAim(), new byte[PoseCodec.SizeFor(WithAim().Flags)]));
 }
+
+/// <summary>Extension bit 2, the pack's hand (#257), against released decoders and the reserved bit 1.</summary>
+public class PosePackHandTests
+{
+    static PosePacket Pose(bool aim, byte pack) =>
+        new()
+        {
+            Flags =
+                PoseFlags.Head
+                | PoseFlags.LeftHand
+                | PoseFlags.RightHand
+                | PoseFlags.Fingers
+                | PoseFlags.VrActive
+                | PoseFlags.ItemInLeftHand,
+            Sequence = 0x1234,
+            HeadPosition = new Vector3(0.05f, 0.7f, 0.1f),
+            HeadRotation = UnityQuat.Euler(10f, 20f, 0f),
+            LeftHandPosition = new Vector3(-0.3f, 0.4f, 0.35f),
+            LeftHandRotation = UnityQuat.Euler(-30f, 45f, 0f),
+            RightHandPosition = new Vector3(0.3f, 0.45f, 0.3f),
+            RightHandRotation = UnityQuat.Euler(0f, 120f, 90f),
+            LeftFingers = new FingerCurls(0f, 0.25f, 0.5f, 0.75f, 1f),
+            RightFingers = new FingerCurls(1f, 0.8f, 0.6f, 0.4f, 0.2f),
+            HasAim = aim,
+            LeftAimInGrip = UnityQuat.Euler(52f, 3f, -1f),
+            RightAimInGrip = UnityQuat.Euler(41f, -2f, 4f),
+            PackHand = pack,
+        };
+
+    // Captured from the encoder before bit 2 existed.
+    const string GoldenNoAim =
+        "016F34123200BC026400F5F5E9E3D4FE90015E01472E3CD52C01C2012C01FFFEAB3B004080BFFFFFCC996633";
+    const string GoldenAim = GoldenNoAim + "01F24DC8F31CAEC7EF";
+
+    static byte[] Encoded(in PosePacket p)
+    {
+        var buf = new byte[PoseCodec.MaxEncodedSize];
+        int len = PoseCodec.Encode(p, buf);
+        Assert.NotEqual(0, len);
+        Array.Resize(ref buf, len);
+        return buf;
+    }
+
+    static int Parts => PoseCodec.SizeFor(Pose(false, 0).Flags);
+
+    /// <summary>The 0.1.0+ aim read: bit 0 and the whole aim present, rotations at fixed offsets after the flags byte.</summary>
+    static bool ReleasedHasAim(byte[] d, int length, int o) =>
+        length >= o + PoseCodec.AimSize && (d[o] & 1) != 0;
+
+    /// <summary>A packet with the parts, then <paramref name="ext"/> bytes as the extension.</summary>
+    static byte[] WithExtension(params byte[] ext)
+    {
+        var parts = Encoded(Pose(false, 0));
+        var d = new byte[parts.Length + ext.Length];
+        parts.CopyTo(d, 0);
+        ext.CopyTo(d, parts.Length);
+        return d;
+    }
+
+    [Fact]
+    public void WithoutAPack_TheBytesAreTheOnesReleasedBuildsSend()
+    {
+        Assert.Equal(GoldenNoAim, Convert.ToHexString(Encoded(Pose(false, 0))));
+        Assert.Equal(GoldenAim, Convert.ToHexString(Encoded(Pose(true, 0))));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void AimAndPack_RoundTrip(byte hand)
+    {
+        var p = Pose(true, hand);
+        var d = Encoded(p);
+        Assert.Equal(Parts + PoseCodec.AimSize + PoseCodec.PackSize, d.Length);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.True(r.HasAim);
+        TestUtil.SameRotation(p.RightAimInGrip, r.RightAimInGrip, 0.5f);
+        Assert.Equal(hand, r.PackHand);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void PackOnly_RoundTripsInTwoBytes(byte hand)
+    {
+        var d = Encoded(Pose(false, hand));
+        Assert.Equal(Parts + 1 + PoseCodec.PackSize, d.Length);
+        Assert.Equal(PoseCodec.PackBit, d[Parts]);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.False(r.HasAim);
+        Assert.Equal(Quaternion.Identity, r.LeftAimInGrip);
+        Assert.Equal(hand, r.PackHand);
+    }
+
+    [Fact]
+    public void AReleasedDecoder_ReadsTheSameAimBesideAPack_AndNoAimFromAPackAlone()
+    {
+        var withPack = Encoded(Pose(true, 2));
+        var aimOnly = Encoded(Pose(true, 0));
+        Assert.True(withPack.Length <= PoseCodec.MaxPacketSize);
+        Assert.True(ReleasedHasAim(withPack, withPack.Length, Parts));
+        Assert.Equal(
+            aimOnly.AsSpan(Parts + 1, 8).ToArray(),
+            withPack.AsSpan(Parts + 1, 8).ToArray()
+        );
+        Assert.Equal(aimOnly.AsSpan(0, Parts).ToArray(), withPack.AsSpan(0, Parts).ToArray());
+
+        var packOnly = Encoded(Pose(false, 1));
+        Assert.False(ReleasedHasAim(packOnly, packOnly.Length, Parts));
+    }
+
+    [Fact]
+    public void Bits0To2_ThePackByteFollowsTheAimAndTheBit1Byte()
+    {
+        var ext = new byte[1 + 8 + 2];
+        ext[0] = 1 | 2 | 4;
+        Encoded(Pose(true, 0)).AsSpan(Parts + 1, 8).CopyTo(ext.AsSpan(1));
+        ext[9] = 0x7E; // the bit-1 byte, unknown to this build
+        ext[10] = 2;
+        var d = WithExtension(ext);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.True(r.HasAim);
+        Assert.Equal(2, r.PackHand);
+    }
+
+    [Fact]
+    public void Bit1AndBit2_ThePackByteIsTheSecond()
+    {
+        var d = WithExtension(2 | 4, 1, 2);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.False(r.HasAim);
+        Assert.Equal(2, r.PackHand);
+    }
+
+    [Fact]
+    public void Bit2WithItsByteMissing_GivesNoPack()
+    {
+        var d = Encoded(Pose(true, 1));
+        Assert.True(PoseCodec.Decode(d, d.Length - 1, out var r));
+        Assert.True(r.HasAim);
+        Assert.Equal(0, r.PackHand);
+
+        var bare = WithExtension(2 | 4, 1);
+        Assert.True(PoseCodec.Decode(bare, bare.Length, out r));
+        Assert.Equal(0, r.PackHand);
+    }
+
+    [Fact]
+    public void ACutShortAim_EndsTheExtension()
+    {
+        var d = WithExtension(1 | 4, 0, 0, 0, 1);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.False(r.HasAim);
+        Assert.Equal(Quaternion.Identity, r.RightAimInGrip);
+        Assert.Equal(0, r.PackHand);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(128)]
+    [InlineData(255)]
+    public void APackValueOtherThan1Or2_DecodesAs0(byte value)
+    {
+        var d = WithExtension(4, value);
+        Assert.True(PoseCodec.Decode(d, d.Length, out var r));
+        Assert.Equal(0, r.PackHand);
+    }
+
+    [Fact]
+    public void TheLongestPacketFitsTheReceiveLimit()
+    {
+        Assert.True(PoseCodec.MaxEncodedSize <= PoseCodec.MaxPacketSize);
+        Assert.Equal(PoseCodec.MaxEncodedSize, Encoded(Pose(true, 1)).Length);
+    }
+
+    [Fact]
+    public void DecodeNeverThrowsOnAnyPrefix()
+    {
+        var d = Encoded(Pose(true, 2));
+        for (int len = 0; len <= PoseCodec.MaxEncodedSize; len++)
+        {
+            var ex = Record.Exception(() => PoseCodec.Decode(d, len, out _));
+            Assert.Null(ex);
+        }
+    }
+}

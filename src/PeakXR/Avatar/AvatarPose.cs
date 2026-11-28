@@ -37,4 +37,8 @@ public struct AvatarPose
 
     public Quaternion LeftAimInGrip;
     public Quaternion RightAimInGrip;
+
+    /// <summary>The worn pack is carried in a hand beside the held item (#257): 0 none, 1 left, 2 right. Modded peers
+    /// draw it there (<c>PackPeerView</c>); vanilla peers keep seeing it worn.</summary>
+    public byte PackHand;
 }

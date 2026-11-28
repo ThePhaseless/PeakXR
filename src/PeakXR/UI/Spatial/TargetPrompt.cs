@@ -508,7 +508,8 @@ internal sealed class TargetPrompt
         var kind = target switch
         {
             null => PromptTarget.None,
-            Backpack => PromptTarget.Container,
+            // With the pocket panel a ground pack's interact picks it up (Inventory.InventoryPatches.GroundPackPickup).
+            Backpack => Inventory.PackHold.PanelOn ? PromptTarget.Item : PromptTarget.Container,
             Item => PromptTarget.Item,
             Luggage => PromptTarget.Container,
             _ => PromptTarget.Other,

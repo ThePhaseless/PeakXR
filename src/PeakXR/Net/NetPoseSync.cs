@@ -108,6 +108,8 @@ internal sealed class NetPoseSync
 
     void Update()
     {
+        // Before the room check: a peer that left or respawned mid-carry must not leave its pack drawn.
+        PackPeerView.Sweep();
         if (!PhotonNetwork.InRoom)
             return;
         double now = Time.realtimeSinceStartupAsDouble;
@@ -334,6 +336,7 @@ internal sealed class NetPoseSync
         p.HasAim = pose.HasAim;
         p.LeftAimInGrip = pose.LeftAimInGrip.N();
         p.RightAimInGrip = pose.RightAimInGrip.N();
+        p.PackHand = pose.PackHand;
         return p;
     }
 
@@ -461,7 +464,10 @@ internal sealed class NetPoseSync
             if (remote.Driver == null || remote.Driver.gameObject != character.gameObject)
                 remote.Driver = AvatarPoseDriver.For(character);
             var world = PoseFrame.ToWorld(local, root, playbackYaw, yaw);
-            remote.Driver.SetPose(ToAvatarPose(world), root.U());
+            var avatar = ToAvatarPose(world);
+            // The newest packet's, not the delayed sample's: the pack follows the sender's slot switch (PackPeerView).
+            avatar.PackHand = remote.Stream.LatestPackHand;
+            remote.Driver.SetPose(avatar, root.U());
         }
     }
 
@@ -484,6 +490,7 @@ internal sealed class NetPoseSync
             HasAim = p.HasAim,
             LeftAimInGrip = p.LeftAimInGrip.U(),
             RightAimInGrip = p.RightAimInGrip.U(),
+            PackHand = p.PackHand,
         };
 
     /// <summary>

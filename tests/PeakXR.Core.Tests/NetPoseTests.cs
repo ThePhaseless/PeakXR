@@ -981,3 +981,86 @@ public class PoseSignatureTests
         Assert.True(PoseCodec.MaxPacketSize > PoseCodec.MaxSize);
     }
 }
+
+/// <summary>The pack's hand (#257) through the frame, the blend, the send gate and the receive stream.</summary>
+public class PosePackHandFlowTests
+{
+    static PosePacket Hand(byte pack) =>
+        new()
+        {
+            Flags = PoseFlags.RightHand | PoseFlags.VrActive,
+            RightHandPosition = new Vector3(0.2f, 0.3f, 0.4f),
+            RightHandRotation = Quaternion.Identity,
+            PackHand = pack,
+        };
+
+    static byte[] Encoded(ushort seq, byte pack)
+    {
+        var p = Hand(pack);
+        p.Sequence = seq;
+        var buf = new byte[PoseCodec.MaxEncodedSize];
+        int len = PoseCodec.Encode(p, buf);
+        Array.Resize(ref buf, len);
+        return buf;
+    }
+
+    [Fact]
+    public void TheFrameConversionsKeepThePackHand()
+    {
+        var root = new Vector3(1f, 2f, 3f);
+        var local = PoseFrame.ToLocal(Hand(1), root, 40f, 10f);
+        Assert.Equal(1, local.PackHand);
+        Assert.Equal(1, PoseFrame.ToWorld(local, root, 40f, 10f).PackHand);
+        Assert.Equal(1, PoseFrame.ToWorld(local, root, 40f).PackHand);
+    }
+
+    [Fact]
+    public void LerpSwitchesThePackHandAtHalfway()
+    {
+        Assert.Equal(1, PoseBlend.Lerp(Hand(1), Hand(2), 0.25f).PackHand);
+        Assert.Equal(2, PoseBlend.Lerp(Hand(1), Hand(2), 0.75f).PackHand);
+    }
+
+    [Fact]
+    public void APackHandChangeAloneIsWorthSending() =>
+        Assert.True(PoseBlend.Differs(Hand(0), Hand(2), 0.005f, 1f, 0.02f));
+
+    [Fact]
+    public void LatestPackHand_IsZeroBeforeAnyPacket() =>
+        Assert.Equal(0, new RemotePoseStream().LatestPackHand);
+
+    [Fact]
+    public void LatestPackHand_FollowsTheNewestAcceptedPacket()
+    {
+        var s = new RemotePoseStream();
+        var a = Encoded(1, 2);
+        Assert.Equal(PoseAccept.Accepted, s.Accept(a, a.Length, 1.0));
+        Assert.Equal(2, s.LatestPackHand);
+        var b = Encoded(2, 0);
+        Assert.Equal(PoseAccept.Accepted, s.Accept(b, b.Length, 1.03));
+        Assert.Equal(0, s.LatestPackHand);
+    }
+
+    [Fact]
+    public void LatestPackHand_IgnoresMalformedAndOutOfOrderPackets()
+    {
+        var s = new RemotePoseStream();
+        var a = Encoded(5, 1);
+        Assert.Equal(PoseAccept.Accepted, s.Accept(a, a.Length, 1.0));
+
+        var old = Encoded(4, 2);
+        Assert.Equal(PoseAccept.OutOfOrder, s.Accept(old, old.Length, 1.03));
+        Assert.Equal(1, s.LatestPackHand);
+
+        var bad = Encoded(6, 2);
+        bad[0] = 99;
+        Assert.Equal(PoseAccept.Malformed, s.Accept(bad, bad.Length, 1.06));
+        var noVr = Hand(2);
+        noVr.Flags &= ~PoseFlags.VrActive;
+        noVr.Sequence = 7;
+        var buf = new byte[PoseCodec.MaxEncodedSize];
+        int len = PoseCodec.Encode(noVr, buf);
+        Assert.Equal(PoseAccept.Malformed, s.Accept(buf, len, 1.09));
+        Assert.Equal(1, s.LatestPackHand);
+    }
+}

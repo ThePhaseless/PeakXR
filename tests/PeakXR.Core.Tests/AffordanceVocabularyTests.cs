@@ -19,6 +19,7 @@ public class AffordanceVocabularyTests
     [InlineData(DenyReason.CantHolster, CueGlyph.Bar)]
     [InlineData(DenyReason.PackFull, CueGlyph.Bar)]
     [InlineData(DenyReason.PocketsFull, CueGlyph.Bar)]
+    [InlineData(DenyReason.PocketFull, CueGlyph.Bar)]
     [InlineData(DenyReason.HandsFull, CueGlyph.Bar)]
     [InlineData(DenyReason.WrongAngle, CueGlyph.Slash)]
     [InlineData(DenyReason.KeepHolding, CueGlyph.Wait)]
@@ -74,7 +75,15 @@ public class AffordanceVocabularyTests
         Assert.Equal(DenyReason.NothingHeld + 1, DenyReason.CantDrop);
         Assert.Equal(DenyReason.CantDrop + 1, DenyReason.WouldPetrify);
         Assert.Equal(DenyReason.WouldPetrify + 1, DenyReason.InTheWay);
-        Assert.Equal(DenyReason.InTheWay + 1, DenyReason.Count);
+        Assert.Equal(DenyReason.InTheWay + 1, DenyReason.PocketFull);
+        Assert.Equal(DenyReason.PocketFull + 1, DenyReason.Count);
+    }
+
+    [Fact]
+    public void PocketFull_PointsAtAnEmptyPocket()
+    {
+        Assert.Equal("Pocket full", DenyText.Label(DenyReason.PocketFull));
+        Assert.Equal("Pick an empty pocket", DenyText.Hint(DenyReason.PocketFull));
     }
 
     [Fact]

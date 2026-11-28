@@ -135,6 +135,11 @@ public sealed class RemotePoseStream
 
     public double LastAcceptTime { get; private set; } = double.NegativeInfinity;
 
+    /// <summary><see cref="PosePacket.PackHand"/> of the newest accepted packet. The pack's hand is read from here, not
+    /// from the delayed <see cref="Buffer"/> sample, so it follows the sender's slot switch within one send interval;
+    /// a rejected or out-of-order packet leaves it as it was.</summary>
+    public byte LatestPackHand { get; private set; }
+
     public PoseAccept Accept(byte[] data, int length, double now)
     {
         if (!bucket.TryTake(now))
@@ -148,6 +153,7 @@ public sealed class RemotePoseStream
         if (!Buffer.Push(pose, now))
             return PoseAccept.OutOfOrder;
         LastAcceptTime = now;
+        LatestPackHand = pose.PackHand;
         return PoseAccept.Accepted;
     }
 

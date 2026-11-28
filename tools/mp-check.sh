@@ -157,7 +157,7 @@ def moddedb:
 def expected: if $expectedEnv != "" then $expectedEnv | split(" ") | map(select(. != "")) else ["join", "walk-to-host", "emote", "scene-button", "board", "regroup", "ping", "ping-seen", "vr.306-glance-peer", "vr.316-peer-stance", "vr.314-idle-eyes", "luggage", "grab",
   "drop", "pickup", "throw", "eat", "holster", "climb", "two-hand", "feed", "feed-fetch-front", "feed-held-ahead", "feed-refuse", "reach-deny", "reach-look", "reach", "vr.586-cannibal-hold",
   "vr.421-reach-out-cone", "vr.422-reach-out-idle", "vr.423-reach-out-hands-full", "vr.424-reach-out-far",
-  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
+  "kick-mode", "carry", "pack", "vr.330-pack-stash", "vr.434-point-friend-pack", "vr.592-mp-pack-carry", "vr.593-mp-pack-two-held", "pal-jump", "vr.420-reach-out-ledge", "campfire-far", "spectate",
   "save-untouched"] end;
 def naok: $naOk | split(" ") | map(select(. != ""));
 # A field this observer writes, or a FAIL naming it for an older observer.
@@ -350,19 +350,71 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
          elif $p != null and $p.localPack == false
            and ([$b[] | select(.type == "request" and .t > $p.t and .t <= $y.t and .ack.do == "wear-pack" and .ack.ok)] | length) == 0
          then "FAIL pack: B wore no pack before the step and was not asked to put one on, so A held nothing"
-         elif ($y.localPack | not) then "FAIL pack: B lost its pack to the hold from A"
+         elif ($y.localPack | not) then "FAIL pack: B lost its pack to the grip from A"
          # seen, not after: the window after pack holds the deliberate stash of vr.330-pack-stash.
          elif any(seen($y)[]; .name == "RPCAddItemToCharacterBackpack")
          then "FAIL pack: an item went into the pack of B from a plain hold"
-         else "PASS pack: B still wears its pack and nothing went in" end)
+         else "PASS pack: B still wears its pack and nothing went in (the grip from A opens its pocket panel on A)" end)
     elif $x.name == "vr.330-pack-stash" then
       (if any(seen($y)[]; .name == "RPCAddItemToCharacterBackpack")
-       then "PASS vr.330-pack-stash: B got RPCAddItemToCharacterBackpack, the item A let go went into its pack"
-       else "FAIL vr.330-pack-stash: B got no RPCAddItemToCharacterBackpack from the stash of A" end)
+       then "PASS vr.330-pack-stash: B got RPCAddItemToCharacterBackpack, the item A let go over a pocket of its panel went into its pack"
+       else "FAIL vr.330-pack-stash: B got no RPCAddItemToCharacterBackpack from the put of A through the panel" end)
     elif $x.name == "vr.434-point-friend-pack" then
       (if any(seen($y)[]; .name == "RPCAddItemToCharacterBackpack")
-       then "PASS vr.434-point-friend-pack: B got RPCAddItemToCharacterBackpack, the item A pointed in went into its pack"
-       else "FAIL vr.434-point-friend-pack: B got no RPCAddItemToCharacterBackpack from the trigger-opened wheel of A" end)
+       then "PASS vr.434-point-friend-pack: B got RPCAddItemToCharacterBackpack, the item A took out by pointing went back into its pack"
+       else "FAIL vr.434-point-friend-pack: B got no RPCAddItemToCharacterBackpack from the put back of A on the pointed panel" end)
+    # The pack carry (#257). Held: the take-off is the held pack of the game (EquipSlotRpc 3), the drop in front the
+    # DropItemRpc of slot 3 of the game, the ground grip a RequestPickup (only the master gets it, so only a hosting B sees it), into the hand
+    # again (EquipSlotRpc 3) and on the back (EquipSlotRpc -1), in that order.
+    elif $x.name == "vr.592-mp-pack-carry" then
+      seen($y) as $r
+      | ([$r[] | from_a | select(.name == "EquipSlotRpc" and .args[0] == 3) | .t] | min) as $t1
+      | (if $t1 == null then null else [$r[] | from_a | select(.name == "DropItemRpc" and .args[1] == 3 and .t >= $t1) | .t] | min end) as $t2
+      | (if $t2 == null then null
+         elif ($x.aHosts // false) then $t2
+         else [$r[] | select(.name == "RequestPickup" and (if $x.packItem != null then .on == $x.packItem else (.on // "") | test("Backpack") end) and .t >= $t2) | .t] | min end) as $t3
+      | (if $t3 == null then null else [$r[] | from_a | select(.name == "EquipSlotRpc" and .args[0] == 3 and .t > $t2 and .t >= $t3) | .t] | min end) as $t4
+      | (if $t4 == null then null else [$r[] | from_a | select(.name == "EquipSlotRpc" and .args[0] == -1 and .t >= $t4) | .t] | min end) as $t5
+      | if $t1 == null then "FAIL vr.592-mp-pack-carry: B saw no EquipSlotRpc 3 from A (the take-off into the hand)"
+        elif $t2 == null then "FAIL vr.592-mp-pack-carry: B saw no DropItemRpc of slot 3 from A after the take-off"
+        elif $t3 == null then "FAIL vr.592-mp-pack-carry: B got no RequestPickup on a Backpack after the drop"
+        elif $t4 == null then "FAIL vr.592-mp-pack-carry: B saw no EquipSlotRpc 3 from A after the ground grip"
+        elif $t5 == null then "FAIL vr.592-mp-pack-carry: B saw no EquipSlotRpc -1 from A (the pack put on) after the pickup"
+        else "PASS vr.592-mp-pack-carry: B saw the take-off, the drop, \(if ($x.aHosts // false) then "(A hosts: its own pickup)" else "the pickup" end), the pack into the hand and back on, in that order" end
+    # Worn: the take-off beside an item sends nothing; the put is the stash of the game (RPCAddItemToCharacterBackpack, then
+    # its own EquipSlot(None), CharacterBackpackHandler.cs:133), then the switch to Held (EquipSlotRpc 3) within 2.5 s of the
+    # put; nothing dropped. windowStart is the clock of A after the setup equips.
+    elif $x.name == "vr.593-mp-pack-two-held" then
+      seen($y) as $r
+      | ($x.windowStart // prevT($y)) as $w0
+      | ([$r[] | select(.name == "RPCAddItemToCharacterBackpack" and .t >= $w0) | .t] | min) as $put
+      | (if $put == null then "FAIL vr.593-mp-pack-two-held: B got no RPCAddItemToCharacterBackpack from the put of A"
+         else
+           ([$r[] | from_a | select(.name == "EquipSlotRpc" and .t >= $w0 and .t < $put)] | length) as $early
+           | ([$r[] | from_a | select(.name == "EquipSlotRpc" and .args[0] == -1 and .t >= $put) | .t] | min) as $none
+           | (if $none == null then null else [$r[] | from_a | select(.name == "EquipSlotRpc" and .args[0] == 3 and .t >= $none) | .t] | min end) as $held
+           | ([$r[] | from_a | select((.name == "DropItemRpc" or .name == "DropItemFromSlotRPC") and .t >= $w0)] | length) as $drops
+           | if $early > 0 then "FAIL vr.593-mp-pack-two-held: A sent \($early) EquipSlotRpc before the put, the Worn take-off must send none"
+             elif $none == null then "FAIL vr.593-mp-pack-two-held: B saw no EquipSlotRpc -1 after the put (the own EquipSlot(None) of the stash)"
+             elif $held == null then "FAIL vr.593-mp-pack-two-held: B saw no EquipSlotRpc 3 after the put (the switch to Held)"
+             elif $held - $put > 2.5 + $lag then "FAIL vr.593-mp-pack-two-held: the switch to Held came \(($held - $put) | r2) s after the put (most 2.5)"
+             elif $drops > 0 then "FAIL vr.593-mp-pack-two-held: B saw \($drops) drop(s) from A in the Worn carry"
+             else "PASS vr.593-mp-pack-two-held: nothing sent on the Worn take-off, then the put, its EquipSlot(None) and Held \(($held - $put) | r2) s after the put, nothing dropped" end
+         end),
+      (if $x.packHandWorn == null then "FAIL vr.593 pose byte: A wrote no packHandWorn (older A build?)"
+       elif $x.packHandWorn != 0 and $x.packHandHeld == 0 then "PASS vr.593 pose byte: A sent packHand \($x.packHandWorn) while Worn and 0 once Held"
+       else "FAIL vr.593 pose byte: A sent packHand \($x.packHandWorn) while Worn and \($x.packHandHeld) once Held" end),
+      # --modded-b: the pack hand B decoded (AvatarPose.PackHand, which PackPeerView reads) in its samples of the Worn
+      # window, padded by the pose delay at both ends, and 0 at its checkpoint once A is Held.
+      (if ($modded | not) then empty
+       elif $x.wornFrom == null or $x.wornTo == null then "FAIL vr.593 decoded pack hand: A wrote no Worn window (older A build?)"
+       elif $y.packHand == null then "FAIL vr.593 decoded pack hand: B wrote no packHand (old observer? mise run build-observer)"
+       else ([$samples[] | select(.t >= $x.wornFrom + $poseDelay and .t <= $x.wornTo) | .packHand]) as $worn
+         | if $worn == [] then "FAIL vr.593 decoded pack hand: B took no sample in the Worn window (\(($x.wornTo - $x.wornFrom) | r2) s)"
+           elif any($worn[]; . != $x.packHandWorn) then "FAIL vr.593 decoded pack hand: B read \($worn | unique | map(tostring) | join(", ")) in the Worn window, A sent \($x.packHandWorn)"
+           elif $y.packHand != 0 then "FAIL vr.593 decoded pack hand: B read \($y.packHand) at the checkpoint, after the switch to Held (want 0)"
+           else "PASS vr.593 decoded pack hand: B read \($x.packHandWorn) in all \($worn | length) samples of the Worn window and 0 once Held" end
+       end)
     elif $x.name == "kick-mode" then
       (if any(seen($y)[]; .name == "RPCA_Fall" and .local) then "PASS kick-mode: the shove knocked B down"
        else "FAIL kick-mode: B logged no RPCA_Fall from the shove" end),

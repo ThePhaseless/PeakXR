@@ -50,6 +50,11 @@ public struct PosePacket
     public Quaternion LeftAimInGrip;
     public Quaternion RightAimInGrip;
 
+    /// <summary>Extension bit 2: the hand carrying the wearer's own pack beside a held item (0 none, 1 left, 2 right), so
+    /// a modded peer draws the pack at that hand while vanilla peers keep seeing it on the back (#257). A decoder
+    /// turns any other value into 0.</summary>
+    public byte PackHand;
+
     public bool HasHead => (Flags & PoseFlags.Head) != 0;
     public bool HasLeftHand => (Flags & PoseFlags.LeftHand) != 0;
     public bool HasRightHand => (Flags & PoseFlags.RightHand) != 0;
@@ -79,6 +84,11 @@ public struct PosePacket
 /// <para>Extension byte bit 0 (<see cref="AimSize"/>): the left then right aim-in-grip rotations, 4 bytes each. Every
 /// released build (0.1.0 on) reads only the parts and accepts the longer packet, so no minor bump is needed: a
 /// minor bump would split this build from the released ones, which compare all 16 handshake bits.</para>
+/// <para>Bit order rule: the extension flags byte is followed by the bytes of each set bit, in bit order. Bit 0 carries 8
+/// bytes; every bit above 0 carries exactly one byte, so a decoder skips the byte of a set bit it does not know and
+/// still finds the later ones. Bit 1 is reserved (one byte, the grip choice on the grip-points branch). Bit 2
+/// (<see cref="PackSize"/>) is <see cref="PosePacket.PackHand"/>. A released decoder checks only bit 0 and a length of
+/// at least <see cref="AimSize"/>, so a pack-only extension reads as no aim and an aim+pack one as the same aim.</para>
 /// </remarks>
 public static class PoseCodec
 {
@@ -90,11 +100,22 @@ public static class PoseCodec
 
     const byte AimBit = 1;
 
-    /// <summary>Trailing bytes the aim offsets take: the extension flags byte and two rotations.</summary>
-    public const int AimSize = 1 + 2 * 4;
+    /// <summary>Extension bit 1, reserved: one byte this build skips (see the remarks).</summary>
+    const byte ReservedBit1 = 2;
 
-    /// <summary>Longest packet this build encodes: every part and the aim offsets.</summary>
-    public const int MaxEncodedSize = MaxSize + AimSize;
+    /// <summary>Extension bit 2: <see cref="PosePacket.PackHand"/>.</summary>
+    public const byte PackBit = 4;
+
+    /// <summary>Trailing bytes the aim offsets take: the extension flags byte and two rotations.</summary>
+    public const int AimSize = 1 + AimBytes;
+
+    const int AimBytes = 2 * 4;
+
+    /// <summary>Bytes <see cref="PosePacket.PackHand"/> adds after the extension flags byte.</summary>
+    public const int PackSize = 1;
+
+    /// <summary>Longest packet this build encodes: every part, the aim offsets and the pack hand.</summary>
+    public const int MaxEncodedSize = MaxSize + AimSize + PackSize;
 
     /// <summary>Largest packet a receiver accepts: <see cref="MaxSize"/> plus room for trailing extension data.</summary>
     public const int MaxPacketSize = 128;
@@ -106,7 +127,10 @@ public static class PoseCodec
     /// <summary>Encodes into <paramref name="buffer"/> at index 0. Returns the length, or 0 if the buffer is too small.</summary>
     public static int Encode(in PosePacket p, byte[] buffer)
     {
-        int size = SizeFor(p.Flags) + (p.HasAim ? AimSize : 0);
+        bool hasPack = p.PackHand != 0;
+        bool ext = p.HasAim || hasPack;
+        int size =
+            SizeFor(p.Flags) + (ext ? 1 : 0) + (p.HasAim ? AimBytes : 0) + (hasPack ? PackSize : 0);
         if (buffer == null || buffer.Length < size)
             return 0;
 
@@ -125,13 +149,17 @@ public static class PoseCodec
             o = WriteFingers(buffer, o, p.LeftFingers);
             o = WriteFingers(buffer, o, p.RightFingers);
         }
+        if (!ext)
+            return o;
+        buffer[o++] = (byte)((p.HasAim ? AimBit : 0) | (hasPack ? PackBit : 0));
         if (p.HasAim)
         {
-            buffer[o] = AimBit;
-            WriteU32(buffer, o + 1, PackRotation(p.LeftAimInGrip));
-            WriteU32(buffer, o + 5, PackRotation(p.RightAimInGrip));
-            o += AimSize;
+            WriteU32(buffer, o, PackRotation(p.LeftAimInGrip));
+            WriteU32(buffer, o + 4, PackRotation(p.RightAimInGrip));
+            o += AimBytes;
         }
+        if (hasPack)
+            buffer[o++] = p.PackHand;
         return o;
     }
 
@@ -146,6 +174,8 @@ public static class PoseCodec
             HeadRotation = Quaternion.Identity,
             LeftHandRotation = Quaternion.Identity,
             RightHandRotation = Quaternion.Identity,
+            LeftAimInGrip = Quaternion.Identity,
+            RightAimInGrip = Quaternion.Identity,
         };
         if (data == null || length < HeaderSize || length > data.Length || data[0] != Version)
             return false;
@@ -168,10 +198,29 @@ public static class PoseCodec
             o = ReadFingers(data, o, out p.LeftFingers);
             o = ReadFingers(data, o, out p.RightFingers);
         }
-        p.HasAim = length >= o + AimSize && (data[o] & AimBit) != 0;
-        p.LeftAimInGrip = p.HasAim ? UnpackRotation(ReadU32(data, o + 1)) : Quaternion.Identity;
-        p.RightAimInGrip = p.HasAim ? UnpackRotation(ReadU32(data, o + 5)) : Quaternion.Identity;
+        if (length > o)
+            ReadExtension(data, length, o, ref p);
         return true;
+    }
+
+    /// <summary>Reads the trailing extension at <paramref name="o"/> by the bit order rule; a part cut short ends it.</summary>
+    static void ReadExtension(byte[] data, int length, int o, ref PosePacket p)
+    {
+        int ext = data[o];
+        int q = o + 1;
+        if ((ext & AimBit) != 0)
+        {
+            if (length < o + AimSize)
+                return;
+            p.HasAim = true;
+            p.LeftAimInGrip = UnpackRotation(ReadU32(data, q));
+            p.RightAimInGrip = UnpackRotation(ReadU32(data, q + 4));
+            q += AimBytes;
+        }
+        if ((ext & ReservedBit1) != 0)
+            q++;
+        if ((ext & PackBit) != 0 && length > q && data[q] is 1 or 2)
+            p.PackHand = data[q];
     }
 
     /// <summary>True when sequence <paramref name="a"/> is newer than <paramref name="b"/>, allowing for wraparound.</summary>

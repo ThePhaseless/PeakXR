@@ -117,4 +117,17 @@ public class ItemHoldTableTests
                 ItemHoldTable.Classify("BingBong(Clone)", ItemTraits.None).Handedness
             )
         );
+
+    [Theory]
+    [InlineData("Backpack Backpack(Clone)")]
+    [InlineData("Fanny Pack Fannypack(Clone)")]
+    [InlineData("Jetpack Jetpack")]
+    [InlineData("Rocket Pack Rocketpack(Clone)")]
+    public void Packs_HangFromOneFistByTheStrap(string name)
+    {
+        // #257: a pack is carried in one hand by its top strap (Core PackStrap), even one long enough to read as a pole.
+        var p = ItemHoldTable.Classify(name, ItemTraits.Backpack | ItemTraits.Elongated);
+        Assert.Equal(new HoldProfile(Handedness.OneHand, GripPreset.Cylinder), p);
+        Assert.Equal(p, ItemHoldTable.Infer(ItemTraits.Backpack));
+    }
 }

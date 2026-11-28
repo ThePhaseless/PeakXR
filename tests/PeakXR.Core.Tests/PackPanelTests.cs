@@ -1,0 +1,459 @@
+namespace PeakXR.Core.Tests;
+
+/// <summary>The pocket panel (#257): its rows and laser pick, its two poses, the take/put verdicts and which pointed
+/// pack is open.</summary>
+public class PackPanelTests
+{
+    const float T0 = 3000f;
+    static readonly Vector3 Eye = new(0f, 1.6f, 0f);
+
+    // ---- Layout ----
+
+    [Fact]
+    public void Size_IsRowsTallPlusPadding_AndAFixedNumberOfRowsWide()
+    {
+        var s = PackPanelLayout.Size(4, 0.02f);
+        TestUtil.Near(PackPanelLayout.WidthRows * 0.02f, s.X);
+        TestUtil.Near((4 + 2f * PackPanelLayout.PadRows) * 0.02f, s.Y);
+    }
+
+    [Fact]
+    public void RowCentres_RunTopDown_OneRowApart_AroundTheMiddle()
+    {
+        var top = PackPanelLayout.RowCentre(0, 3, 0.02f);
+        var mid = PackPanelLayout.RowCentre(1, 3, 0.02f);
+        var bottom = PackPanelLayout.RowCentre(2, 3, 0.02f);
+        TestUtil.Near(0.02f, top.Y);
+        TestUtil.Near(0f, mid.Y);
+        TestUtil.Near(-0.02f, bottom.Y);
+        TestUtil.Near(0f, top.X);
+    }
+
+    [Fact]
+    public void RowHeight_SpansRowDegrees_AndGrowsWithTextScale()
+    {
+        foreach (float d in new[] { 0.5f, 2f })
+        {
+            TestUtil.Near(
+                PackPanelLayout.RowDegrees,
+                ReadableText.Degrees(PackPanelLayout.RowHeight(d, 1f), d),
+                1e-3f
+            );
+            TestUtil.Near(
+                PackPanelLayout.RowDegrees * 1.5f,
+                ReadableText.Degrees(PackPanelLayout.RowHeight(d, 1.5f), d),
+                1e-3f
+            );
+        }
+        // The name text fills EmFraction of a row: at least the shared reading floor.
+        Assert.True(
+            PackPanelLayout.RowDegrees * PackPanelLayout.EmFraction
+                >= ReadableText.MinDegrees - 1e-4f
+        );
+    }
+
+    /// <summary>A 3-row panel 1 m ahead of the origin, facing back at it (canvas +Z away from the eye).</summary>
+    static int PickAt(float x, float y, int keep, out bool hit, out float distance) =>
+        PackPanelLayout.Pick(
+            Vector3.Zero,
+            Vector3.Normalize(new Vector3(x, y, 1f)),
+            new Vector3(0f, 0f, 1f),
+            Quaternion.Identity,
+            3,
+            0.1f,
+            keep,
+            out hit,
+            out distance
+        );
+
+    [Fact]
+    public void Pick_FindsTheRowUnderTheRay()
+    {
+        Assert.Equal(0, PickAt(0f, 0.1f, -1, out bool hit, out float d));
+        Assert.True(hit);
+        TestUtil.Near(new Vector3(0f, 0.1f, 1f).Length(), d, 1e-4f);
+        Assert.Equal(1, PickAt(0.2f, 0f, -1, out _, out _));
+        Assert.Equal(2, PickAt(-0.3f, -0.1f, -1, out _, out _));
+    }
+
+    [Fact]
+    public void Pick_RowEdges_AndTheKeepMargin()
+    {
+        // Rows split at y = +-0.05. Just under the edge is row 1.
+        Assert.Equal(1, PickAt(0f, 0.045f, -1, out _, out _));
+        Assert.Equal(0, PickAt(0f, 0.055f, -1, out _, out _));
+        // Row 0 kept: within 10% of a row past its edge it holds; further it lets go.
+        Assert.Equal(0, PickAt(0f, 0.045f, 0, out _, out _));
+        Assert.Equal(1, PickAt(0f, 0.035f, 0, out _, out _));
+        // A kept row that is not under the ray at all gives way.
+        Assert.Equal(2, PickAt(0f, -0.1f, 0, out _, out _));
+    }
+
+    [Fact]
+    public void Pick_ThePaddingIsOnThePanelButOnNoRow()
+    {
+        // Top padding: 0.15 to 0.175.
+        Assert.Equal(-1, PickAt(0f, 0.16f, -1, out bool hit, out _));
+        Assert.True(hit);
+    }
+
+    [Fact]
+    public void Pick_MissesBesideAndBehind()
+    {
+        // Half width is 0.35.
+        Assert.Equal(-1, PickAt(0.4f, 0f, -1, out bool hit, out _));
+        Assert.False(hit);
+        // The panel behind the hand.
+        int row = PackPanelLayout.Pick(
+            Vector3.Zero,
+            new Vector3(0f, 0f, -1f),
+            new Vector3(0f, 0f, 1f),
+            Quaternion.Identity,
+            3,
+            0.1f,
+            -1,
+            out hit,
+            out _
+        );
+        Assert.Equal(-1, row);
+        Assert.False(hit);
+        // Along the panel's plane.
+        row = PackPanelLayout.Pick(
+            Vector3.Zero,
+            Vector3.UnitX,
+            new Vector3(0f, 0f, 1f),
+            Quaternion.Identity,
+            3,
+            0.1f,
+            -1,
+            out hit,
+            out _
+        );
+        Assert.Equal(-1, row);
+        Assert.False(hit);
+    }
+
+    [Fact]
+    public void Pick_FollowsThePanelsRotation()
+    {
+        // The panel 1 m to the right, facing back at the origin.
+        var centre = new Vector3(1f, 0f, 0f);
+        var rot = UnityQuat.LookRotation(centre, Vector3.UnitY);
+        Assert.Equal(
+            0,
+            PackPanelLayout.Pick(
+                Vector3.Zero,
+                Vector3.Normalize(new Vector3(1f, 0.1f, 0f)),
+                centre,
+                rot,
+                3,
+                0.1f,
+                -1,
+                out bool hit,
+                out _
+            )
+        );
+        Assert.True(hit);
+    }
+
+    // ---- Poses ----
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Held_SitsAboveTheHand_TowardTheFreeSide_FacingTheEyes(bool left)
+    {
+        var hand = Eye + new Vector3(0f, -0.5f, 0.4f);
+        PackPanelPose.Held(
+            hand,
+            Eye,
+            Vector3.UnitZ,
+            left,
+            4,
+            1f,
+            out var pos,
+            out var rot,
+            out float scale
+        );
+        var size = PackPanelLayout.Size(4, scale);
+        // Lower edge clear of the hand.
+        Assert.True(pos.Y - size.Y / 2f >= hand.Y + BookPose.HandClearance - 1e-4f);
+        // The left hand's panel extends right (+X), the right hand's left.
+        Assert.True(left ? pos.X > hand.X : pos.X < hand.X, pos.ToString());
+        // Facing: canvas +Z points from the eye through the panel.
+        var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
+        Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
+        // Rows a constant 2 degrees tall where it ends up.
+        TestUtil.Near(
+            PackPanelLayout.RowDegrees,
+            ReadableText.Degrees(scale, Vector3.Distance(pos, Eye)),
+            0.05f
+        );
+    }
+
+    [Fact]
+    public void Held_AHandAtTheChin_StillReads()
+    {
+        var hand = Eye + new Vector3(0.05f, -0.2f, 0.05f);
+        PackPanelPose.Held(hand, Eye, Vector3.UnitZ, false, 3, 1f, out var pos, out _, out _);
+        var flat = new Vector2(pos.X - Eye.X, pos.Z - Eye.Z);
+        Assert.True(flat.Length() >= BookPose.MinReach - 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(0.5f)]
+    [InlineData(2f)]
+    public void AtPack_RowsSpan2Degrees_AtAnyDistance(float far)
+    {
+        var top = new Vector3(0f, 0.6f, far);
+        PackPanelPose.AtPack(top, Eye, 4, 1f, out var pos, out var rot, out float scale);
+        float dist = Vector3.Distance(pos, Eye);
+        TestUtil.Near(PackPanelLayout.RowDegrees, ReadableText.Degrees(scale, dist), 0.05f);
+        // Above the pack's top, pulled toward the eye.
+        var size = PackPanelLayout.Size(4, scale);
+        Assert.True(pos.Y - size.Y / 2f >= top.Y + PackPanelPose.TopGap - 1e-4f);
+        TestUtil.Near(far - PackPanelPose.TowardEye, pos.Z, 1e-4f);
+        var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
+        Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
+    }
+
+    [Fact]
+    public void AtPack_TextScaleGrowsTheRows()
+    {
+        var top = new Vector3(0f, 0.6f, 1.5f);
+        PackPanelPose.AtPack(top, Eye, 4, 1.5f, out var pos, out _, out float scale);
+        TestUtil.Near(
+            PackPanelLayout.RowDegrees * 1.5f,
+            ReadableText.Degrees(scale, Vector3.Distance(pos, Eye)),
+            0.05f
+        );
+    }
+
+    // ---- Rules ----
+
+    [Fact]
+    public void Put_AnEmptyPocket_TakesTheItem() =>
+        Assert.Equal(
+            DenyReason.None,
+            PackPanelRules.Put(false, DenyReason.TooSoon, true, true, 1, pocketFilled: false)
+        );
+
+    [Fact]
+    public void Put_TheVerdictOrder()
+    {
+        // The switch gate first.
+        Assert.Equal(
+            DenyReason.TooSoon,
+            PackPanelRules.Put(true, DenyReason.TooSoon, false, false, -1, true, fromBehind: false)
+        );
+        // A friend's pack from the front.
+        Assert.Equal(
+            DenyReason.WrongAngle,
+            PackPanelRules.Put(false, DenyReason.TooSoon, false, true, -1, true, fromBehind: false)
+        );
+        // An item the wheel refuses, or no selected slot.
+        Assert.Equal(
+            DenyReason.CantHolster,
+            PackPanelRules.Put(false, DenyReason.TooSoon, false, true, -1, true)
+        );
+        Assert.Equal(
+            DenyReason.CantHolster,
+            PackPanelRules.Put(false, DenyReason.TooSoon, true, false, -1, true)
+        );
+        // No pocket free at all: the pack is full, whichever row.
+        Assert.Equal(
+            DenyReason.PackFull,
+            PackPanelRules.Put(false, DenyReason.TooSoon, true, true, -1, true)
+        );
+        // This pocket is filled, another is free.
+        Assert.Equal(
+            DenyReason.PocketFull,
+            PackPanelRules.Put(false, DenyReason.TooSoon, true, true, 2, true)
+        );
+    }
+
+    [Fact]
+    public void Fuel_NeedsOnlyAHeldItemInASelectedSlot()
+    {
+        Assert.Equal(DenyReason.None, PackPanelRules.Fuel(true, true));
+        Assert.Equal(DenyReason.CantHolster, PackPanelRules.Fuel(true, false));
+        Assert.Equal(DenyReason.CantHolster, PackPanelRules.Fuel(false, true));
+    }
+
+    [Fact]
+    public void Take_AFreeRoom_TakesTheItem() =>
+        Assert.Equal(
+            DenyReason.None,
+            PackPanelRules.Take(false, DenyReason.TooSoon, false, true, false, true, true, false)
+        );
+
+    [Fact]
+    public void Take_TheVerdictOrder()
+    {
+        Assert.Equal(
+            DenyReason.CantSwitch,
+            PackPanelRules.Take(true, DenyReason.CantSwitch, true, false, true, false, false, true)
+        );
+        // A non-pocketable item while climbing.
+        Assert.Equal(
+            DenyReason.NotWhileClimbing,
+            PackPanelRules.Take(false, DenyReason.CantSwitch, true, false, true, false, false, true)
+        );
+        Assert.Equal(
+            DenyReason.None,
+            PackPanelRules.Take(false, DenyReason.CantSwitch, true, true, false, true, true, false)
+        );
+        // The other hand holds an item and no hotbar pocket is free.
+        Assert.Equal(
+            DenyReason.PocketsFull,
+            PackPanelRules.Take(false, DenyReason.CantSwitch, false, true, true, false, true, true)
+        );
+        // An empty other hand takes it into slot 250 when the hotbar is full.
+        Assert.Equal(
+            DenyReason.None,
+            PackPanelRules.Take(
+                false,
+                DenyReason.CantSwitch,
+                false,
+                true,
+                false,
+                false,
+                true,
+                false
+            )
+        );
+        // Nowhere at all.
+        Assert.Equal(
+            DenyReason.PocketsFull,
+            PackPanelRules.Take(false, DenyReason.CantSwitch, false, true, false, true, false, true)
+        );
+        // A pointed pack's item not spawned yet, or the equip cooldown.
+        Assert.Equal(
+            DenyReason.TooSoon,
+            PackPanelRules.Take(false, DenyReason.CantSwitch, false, true, false, true, true, true)
+        );
+    }
+
+    [Fact]
+    public void FreePocket_IsTheFirstEmptyOfTheUsedPockets()
+    {
+        Assert.Equal(1, PackPanelRules.FreePocket(new[] { true, false, false }, 3));
+        Assert.Equal(-1, PackPanelRules.FreePocket(new[] { true, true, true }, 3));
+        // A fanny pack uses 2 of the data's 4 slots.
+        Assert.Equal(-1, PackPanelRules.FreePocket(new[] { true, true, false, false }, 2));
+        Assert.Equal(-1, PackPanelRules.FreePocket(new[] { true }, 4));
+        Assert.Equal(-1, PackPanelRules.FreePocket(Array.Empty<bool>(), 4));
+    }
+
+    // ---- Focus ----
+
+    static FocusHand Points(int pack, float distance = 1.5f, bool allowed = true) =>
+        new(pack, distance, allowed, onPanel: false);
+
+    static readonly FocusHand OnPanel = new(-1, 0f, false, onPanel: true);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Focus_OpensAPackPointedAtInReach_ForThatHand(bool left)
+    {
+        var f = new PackPanelFocus();
+        Assert.Equal(-1, f.Open);
+        var p = Points(7);
+        f.Step(left ? p : FocusHand.None, left ? FocusHand.None : p, 1.5f, true, T0);
+        Assert.Equal(7, f.Open);
+        Assert.Equal(left ? 0 : 1, f.Owner);
+    }
+
+    [Fact]
+    public void Focus_PackId0_IsAPack_AndNoneIsNot()
+    {
+        var f = new PackPanelFocus();
+        f.Step(FocusHand.None, FocusHand.None, 0f, true, T0);
+        Assert.Equal(-1, f.Open);
+        f.Step(Points(0), FocusHand.None, 1f, true, T0);
+        Assert.Equal(0, f.Open);
+    }
+
+    [Fact]
+    public void Focus_OutOfReachOrNotAllowed_OpensNothing()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3, 2.1f), FocusHand.None, 2.1f, true, T0);
+        Assert.Equal(-1, f.Open);
+        f.Step(Points(3, 1f, allowed: false), FocusHand.None, 1f, true, T0);
+        Assert.Equal(-1, f.Open);
+    }
+
+    [Fact]
+    public void Focus_ReachHysteresis_OpensAt2_ClosesPast2_2()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3, 2f), FocusHand.None, 2f, true, T0);
+        Assert.Equal(3, f.Open);
+        f.Step(Points(3, 2.15f), FocusHand.None, 2.15f, true, T0 + 0.1f);
+        Assert.Equal(3, f.Open);
+        f.Step(Points(3, 2.25f), FocusHand.None, 2.25f, true, T0 + 0.2f);
+        Assert.Equal(-1, f.Open);
+        Assert.Equal(-1, f.Owner);
+    }
+
+    [Fact]
+    public void Focus_StaysForTheGrace_AfterTheRayLeaves()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
+        f.Step(FocusHand.None, FocusHand.None, 1.5f, true, T0 + 0.2f);
+        Assert.Equal(3, f.Open);
+        f.Step(FocusHand.None, FocusHand.None, 1.5f, true, T0 + 0.2f + ReachOut.Grace + 0.01f);
+        Assert.Equal(-1, f.Open);
+    }
+
+    [Fact]
+    public void Focus_ARayOnThePanel_KeepsItOpen_AndHandsItOver()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
+        Assert.Equal(0, f.Owner);
+        for (float t = 0.1f; t < 2f; t += 0.1f)
+            f.Step(FocusHand.None, OnPanel, 1.5f, true, T0 + t);
+        Assert.Equal(3, f.Open);
+        Assert.Equal(1, f.Owner);
+        // Both on it: the owner stays.
+        f.Step(OnPanel, OnPanel, 1.5f, true, T0 + 2f);
+        Assert.Equal(1, f.Owner);
+    }
+
+    [Fact]
+    public void Focus_APackGoneOrTurnedAway_Closes()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
+        f.Step(Points(3), FocusHand.None, 1.5f, false, T0 + 0.1f);
+        Assert.Equal(-1, f.Open);
+    }
+
+    [Fact]
+    public void Focus_AnotherPackPointedAt_TakesOverOnceTheOpenOneHasNoRay()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
+        // The right hand points at pack 5 while the left still holds 3: 3 stays.
+        f.Step(Points(3), Points(5), 1.5f, true, T0 + 0.1f);
+        Assert.Equal(3, f.Open);
+        // Nothing on 3 any more: 5 opens at once, without waiting out the grace.
+        f.Step(FocusHand.None, Points(5), 1.5f, true, T0 + 0.2f);
+        Assert.Equal(5, f.Open);
+        Assert.Equal(1, f.Owner);
+    }
+
+    [Fact]
+    public void Focus_Reset_ClosesIt()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
+        f.Reset();
+        Assert.Equal(-1, f.Open);
+        Assert.Equal(-1, f.Owner);
+    }
+}

@@ -136,6 +136,10 @@ public enum DenyReason : byte
     /// before the scout statue's socket, #251): one item in hand at a time, so the grip does nothing there.</summary>
     InTheWay,
 
+    /// <summary>A pack's pocket that already holds an item while another pocket is free: the put goes into an empty
+    /// one (the pocket panel, #257). <see cref="PackFull"/> when none is free.</summary>
+    PocketFull,
+
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
 }
@@ -259,6 +263,7 @@ public static class DenyText
             DenyReason.CantDrop => "Can't drop this",
             DenyReason.WouldPetrify => "Would petrify you",
             DenyReason.InTheWay => "Something in the way",
+            DenyReason.PocketFull => "Pocket full",
             _ => "",
         };
 
@@ -314,6 +319,7 @@ public static class DenyText
             DenyReason.CantDrop => "It stays in your hand",
             DenyReason.WouldPetrify => "A campfire lowers it",
             DenyReason.InTheWay => "Aim past it",
+            DenyReason.PocketFull => "Pick an empty pocket",
             _ => "",
         };
 

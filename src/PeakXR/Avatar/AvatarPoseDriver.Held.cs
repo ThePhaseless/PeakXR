@@ -1434,7 +1434,8 @@ public partial class AvatarPoseDriver
     /// <summary>
     /// Item pose in a controller's frame: the right hand puts the item's <c>Hand_R</c> grip on its hand bone;
     /// the left hand holds the mirror image of that about the item's left-hold plane (vanilla clients keep showing it
-    /// in the right hand). An item with a front then turns about the controller origin (ItemFront.Turn).
+    /// in the right hand). An item with a front then turns about the controller origin (ItemFront.Turn). A pack hangs
+    /// by its strap instead (<see cref="StrapInController"/>).
     /// </summary>
     private bool ItemInController(HandRig rig, out Vector3 pos, out Quaternion rot)
     {
@@ -1443,6 +1444,13 @@ public partial class AvatarPoseDriver
         var item = Owner.data.currentItem;
         if (item == null)
             return false;
+        lastAimTilt = 0f;
+        if (hold.Strap)
+        {
+            // A pack hangs from the fist by its top (#257): no left-hold plane, front turn or barrel.
+            StrapInController(rig.IsLeft, hold.GripLocal, hold.Front, out pos, out rot);
+            return true;
+        }
 
         // Same convention as CharacterItems.GetItemPosRight/GetItemRotRight (CharacterItems.cs:879-894), on the
         // effective grip: the game's Hand_R plus its close-in shift on the few items whose grip is off (Core GripFit).
@@ -1492,7 +1500,6 @@ public partial class AvatarPoseDriver
             // Only as much of the turn as keeps the item out of the drawn forearm (Core HoldGuard, #221).
             hold.LimitFrontTurn(rig, HeldItemScale.Factor(item), pos0, rot0, ref pos, ref rot);
         }
-        lastAimTilt = 0f;
         if (hold.Barrel && AvatarConfig.Instance.AimHoldAlignment)
         {
             // Its barrel or blade along the hand's aim, turned about the fist (Core GripMath.AlongAim): the game's
@@ -1509,6 +1516,55 @@ public partial class AvatarPoseDriver
             // Then forward along the aim, the fist kept on the item, as far as clears the drawn forearm (#221).
             hold.SlideBarrel(rig, HeldItemScale.Factor(item), aim, ref pos, ref rot);
         }
+        return true;
+    }
+
+    /// <summary>A pack's strap hold in the <paramref name="left"/> controller's frame (Core PackStrap): its item-frame
+    /// <paramref name="top"/> under the right hand bone, front outward; the left hand the plain mirror.</summary>
+    private void StrapInController(
+        bool left,
+        Vector3 top,
+        Vector3 front,
+        out Vector3 pos,
+        out Quaternion rot
+    )
+    {
+        rightRig.ControllerToBone(out var bone, out _);
+        PackStrap.InController(bone.N(), top.N(), front.N(), out var p, out var r);
+        if (left)
+            GripMath.MirrorX(ref p, ref r);
+        pos = p.U();
+        rot = r.U();
+    }
+
+    private Backpack strapPrefab;
+    private Vector3 strapPrefabTop;
+    private Vector3 strapPrefabFront;
+
+    /// <summary>
+    /// Where the <paramref name="left"/> hand of this driver's pose holds a pack like <paramref name="prefab"/> by its
+    /// strap, in world: the pose the held pack takes (<see cref="ItemInController"/>), so a stand-in drawn there (the
+    /// local Worn carry, a modded peer's) matches it. False without that hand's pose or the rig.
+    /// </summary>
+    internal bool PackWorldPose(bool left, Backpack prefab, out Vector3 pos, out Quaternion rot)
+    {
+        pos = default;
+        rot = Quaternion.identity;
+        var pose = Pose;
+        if (prefab == null || (left ? !pose.HasLeftHand : !pose.HasRightHand) || !EnsureRig())
+            return false;
+        if (prefab != strapPrefab)
+        {
+            // Unity's name getter allocates: read the prefab's top and front once per prefab, not per frame.
+            ItemFront.TryGet(prefab.name, out var front);
+            strapPrefab = prefab;
+            strapPrefabTop = ItemHoldInfo.PackTop(prefab);
+            strapPrefabFront = front.U();
+        }
+        StrapInController(left, strapPrefabTop, strapPrefabFront, out var xPos, out var xRot);
+        var ctrlRot = left ? pose.LeftHandRotation : pose.RightHandRotation;
+        rot = ctrlRot * xRot;
+        pos = (left ? pose.LeftHandPosition : pose.RightHandPosition) + ctrlRot * xPos;
         return true;
     }
 

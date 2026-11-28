@@ -90,7 +90,6 @@ public static class ItemHoldTable
         ("ropespool", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.Cylinder)),
         ("rescuehook", new HoldProfile(Handedness.TwoHanded, GripPreset.TwoHandPole)),
         ("rescueclaw", new HoldProfile(Handedness.TwoHanded, GripPreset.TwoHandPole)),
-        ("backpack", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm)),
         ("guidebook", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm)),
         ("book", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm)),
         ("passport", new HoldProfile(Handedness.OneHand, GripPreset.FlatPalm)),
@@ -146,10 +145,11 @@ public static class ItemHoldTable
         // A long item is held like a pole, but the game needs no second hand for any item (it only joins one when
         // the item is not rightHandOnly, CharacterItems.cs:641-651): one hand still uses it. Only the named
         // two-handed tools above require both.
+        // A pack hangs from one fist by its top strap (Core PackStrap), whatever its size: the Backpack is 0.92 m wide.
+        if (has(ItemTraits.Backpack))
+            return new HoldProfile(Handedness.OneHand, GripPreset.Cylinder);
         if (has(ItemTraits.Elongated))
             return new HoldProfile(Handedness.OptionalTwoHand, GripPreset.TwoHandPole);
-        if (has(ItemTraits.Backpack))
-            return new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm);
         if (has(ItemTraits.Shooter))
             return new HoldProfile(Handedness.OptionalTwoHand, GripPreset.Cylinder);
 

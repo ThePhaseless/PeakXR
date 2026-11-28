@@ -1143,7 +1143,9 @@ internal sealed partial class SelfTestRunner
         // A's own client shows, since a held item follows the controller free of a hand that cannot reach it.
         bool item = c.data.currentItem != null;
         j.Bool("holdL", item && (driver.Pose.TwoHandHold || driver.Pose.ItemInLeftHand))
-            .Bool("holdR", item && (driver.Pose.TwoHandHold || !driver.Pose.ItemInLeftHand));
+            .Bool("holdR", item && (driver.Pose.TwoHandHold || !driver.Pose.ItemInLeftHand))
+            // The hand a Worn pack carry draws the pack at (#257): 0 none, 1 left, 2 right, as the pose byte sends it.
+            .Num("packHand", driver.Pose.PackHand);
     }
 
     void Extra(string key, Vector3 v) =>
@@ -3756,6 +3758,13 @@ internal sealed partial class SelfTestRunner
             true,
             MpPointFriendPack()
         );
+        yield return MpStep("vr.592-mp-pack-carry", 90f, true, MpPackCarry());
+        yield return MpStep("vr.593-mp-pack-two-held", 90f, true, MpPackTwoHeld());
+        // The later steps start with A's back empty, as before vr.592 (the shoulder anchor would take grips): dropped
+        // by the game's own call, which B sees as an ordinary drop, after vr.593's window and its lag (mp-check's
+        // LAG_TOL, 1 s), where a drop would fail it.
+        yield return Wait(1.5f);
+        Safe("mp.pack-off", MpPackOff);
         yield return MpStep("pal-jump", 40f, true, PalJump());
         // A timed-out step is dropped without its finally: put the head back from the crouch dip.
         if (VRSession.Active && VRInput.TestOverride != null)
@@ -4773,7 +4782,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>pack: the host's worn pack, gripped from behind while A looks away; the hold starts
-    /// (BackpackOnBackVisuals.IsConstantlyInteractable, :152) because the look check follows the hand.</summary>
+    /// (BackpackOnBackVisuals.IsConstantlyInteractable, :152) because the look check follows the hand. With
+    /// <c>Inventory.PackPanel</c> on, the finished hold (<c>Interact_CastFinished</c>, :162) opens A's pointed panel on
+    /// the host's pack (<see cref="Inventory.PackPanel.OpenFor"/>): nothing comes off the host and A's wheel never
+    /// opens. mp-check: B still wears its pack and nothing went in.</summary>
     IEnumerator MpPack()
     {
         yield return HostWearsPack();
@@ -4863,6 +4875,36 @@ internal sealed partial class SelfTestRunner
                 2f,
                 "the pack hold did not start"
             );
+            if (stepOk && Inventory.PackHold.PanelOn)
+            {
+                // The hold runs out (the pack's interact time) and opens the panel; the wheel never does.
+                var panel = Panels.Panel(Inventory.PackPanel.PointedPanel);
+                bool wheel = false;
+                float end = Now + visuals.GetInteractTime(c) + 2f;
+                while (Now < end && !(panel.Open && panel.Wearer == host))
+                {
+                    wheel |= c.data.usingBackpackWheel;
+                    yield return null;
+                }
+                bool opened = panel.Open && panel.Wearer == host;
+                Script(left).Grip = 0f;
+                for (float until = Now + 0.5f; Now < until; )
+                {
+                    wheel |= c.data.usingBackpackWheel;
+                    yield return null;
+                }
+                if (!opened)
+                    Fail("the hold on the host's pack opened no panel on it: " + PackNote());
+                else if (wheel)
+                    Fail("the hold on the host's pack opened A's backpack wheel");
+                else if (!SocialHands.WearsPack(host))
+                    Fail("the host lost its pack to the hold");
+                else
+                    stepNote = F(
+                        $"host's pack held from behind by the {(left ? "left" : "right")} hand, looking {off:0}° off its facing, opened its panel"
+                    );
+                yield break;
+            }
             Script(left).Grip = 0f;
             if (stepOk)
                 stepNote = F(
@@ -4916,10 +4958,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.330-pack-stash (issues #46, #47): a small item A holds, brought into the host's worn pack from behind, shows
-    /// the would-go-in pin (<see cref="Inventory.PackStash.Verdict"/> None) and goes in when the grip opens, through the
-    /// game's own stash (CharacterBackpackHandler.StashInBackpack, CharacterBackpackHandler.cs:127-136), into the free
-    /// pocket nearest the hand. A sees the item in that pocket; mp-check expects RPCAddItemToCharacterBackpack on B.
+    /// vr.330-pack-stash (issues #46, #47, #257): A holds a small item packs take and stands behind the host. The item
+    /// hand points at the host's worn pack, which opens its panel from behind; its laser on an empty pocket and a slow
+    /// release put the item in through the game's own stash (CharacterBackpackHandler.StashInBackpack,
+    /// CharacterBackpackHandler.cs:127-136), into the pocket the laser showed (#105). mp-check expects
+    /// RPCAddItemToCharacterBackpack on B.
     /// </summary>
     IEnumerator MpPackStash()
     {
@@ -4936,9 +4979,9 @@ internal sealed partial class SelfTestRunner
             SetupSkip("the host wears no pack");
             yield break;
         }
-        if (!Inventory.InventoryConfig.Instance.StashIntoPacks)
+        if (!Inventory.PackHold.PanelOn)
         {
-            stepSkip = "Inventory.StashIntoPacks is off";
+            stepSkip = "Inventory.PackPanel is off";
             yield break;
         }
         yield return FreeHands();
@@ -4961,8 +5004,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         var item = HeldItem();
         cpItemId = item.itemID;
-        // Carried back first: held at rest ahead, the food ended the walk at the host's mouth and the mouth dwell fed them
-        // (GetFedItemRPC, 1.1 s in the zone, #100), and the hand reached for the pack with nothing in it.
+        // Carried back first: held at rest ahead, the food ended the walk at the host's mouth and the mouth dwell fed
+        // them (GetFedItemRPC, 1.1 s in the zone, #100).
         yield return CarryFoodBack(LocalHold.ItemInLeftHand);
         yield return BehindHost(host);
         if (!mpBehind)
@@ -4971,88 +5014,52 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         Face(visuals.transform.position);
+        yield return WaitStanceQuiet();
         bool left = LocalHold.ItemInLeftHand;
-        // MP run 13: the spot behind left the pack 0.06 m past reach.
-        yield return StepInToReach(
-            left,
-            () => visuals.transform.position,
-            () => visuals.transform.position
-        );
-        LookAtHand(left);
-        yield return Wait(0.3f);
-        float past = PastArm(left, visuals.transform.position);
-        ShoulderGap(left, visuals.transform.position, out float level, out float up);
-        // A pack below the shoulder is reached by bending, as a player does (ReachDown stoops): only one past reach on
-        // the level is out of reach (MP run 17: 0.65 m out and 0.69 m under the shoulder skipped as 0.00 m past).
-        float levelReach = SocialConfig.Instance.Reach + MpShoulderReach;
-        if (past > 0f && (up >= 0f || level > levelReach))
-        {
-            SetupSkip(
-                F(
-                    $"the host's pack is {past:0.00} m past a real arm's reach ({level:0.00} m out, {up:+0.00;-0.00} m up from the shoulder)"
-                )
-            );
-            yield break;
-        }
-        // The stash destroys the held instance, and a destroyed object's name throws (MP run 14, #100).
+        // The put destroys the held instance, and a destroyed object's name throws (MP run 14, #100).
         string itemName = item.name;
         ushort itemId = item.itemID;
-        var stash = Inventory.PackStash.Instance;
-        if (past > 0f)
-            yield return ReachDown(left, () => visuals.transform.position, 0.6f);
-        else
-            yield return MoveTo(left, () => visuals.transform.position, 0.6f);
-        yield return Until(
-            () => stash.Over && stash.Verdict == DenyReason.None,
-            1.5f,
-            "no would-go-in pin with the item in the host's pack"
-        );
+        yield return PointAtPack(left, () => visuals.transform.position, visuals, 3f);
         if (!stepOk)
+            yield break;
+        const int pointed = Inventory.PackPanel.PointedPanel;
+        var slots = BackpackReference.GetFromEquippedBackpack(host).GetData();
+        int pocket = EmptyPocket(slots, Panels.Panel(pointed).Pockets);
+        if (pocket < 0)
         {
-            stepNote = F(
-                $"over {stash.Over}, verdict {stash.Verdict}, in hand {(HeldItem() != null ? HeldItem().name : "nothing")}"
-            );
+            SetupSkip("the host's pack has no empty pocket");
             yield break;
         }
-        int pocket = stash.Pocket;
-        yield return GripTo(left, 0f, 0.3f);
-        yield return Until(() => HeldItem() == null, 2f, "the item stayed in hand on release");
+        yield return AimRow(left, pointed, pocket, Inventory.RowAct.Put, 2f);
+        if (!stepOk)
+            yield break;
+        yield return ReleaseOnRow(left, pointed, pocket);
+        yield return UntilPack(
+            () => HeldItem() == null,
+            2f,
+            "the item stayed in hand over the empty pocket"
+        );
         if (!stepOk)
             yield break;
         yield return Wait(0.5f);
-        var slots = BackpackReference.GetFromEquippedBackpack(host).GetData().itemSlots;
-        // The release must stash where the pin showed (#105: the pin said pocket 2, the item went into pocket 3).
-        int sent = stash.StashedPocket;
-        bool inPocket =
-            pocket >= 0
-            && pocket < slots.Length
-            && slots[pocket] != null
-            && !slots[pocket].IsEmpty()
-            && slots[pocket].prefab.itemID == itemId;
-        if (sent != pocket)
+        int at = PocketOf(BackpackReference.GetFromEquippedBackpack(host).GetData(), itemId);
+        if (Panels.LastPut != pocket || at != pocket)
             Fail(
                 F(
-                    $"the pin showed pocket {pocket} and the release stashed {itemName} into pocket {sent}"
+                    $"the laser showed pocket {pocket}, the put went to {Panels.LastPut} and {itemName} is in pocket {at} of the host's pack"
                 )
             );
-        else if (!inPocket)
-            Fail(F($"{itemName} is not in pocket {pocket} of the host's pack"));
         else
             stepNote = F(
-                $"{itemName} let go in the host's pack from behind went into pocket {pocket}, the one nearest the hand{(headDrop > 0f ? F($", stooped {headDrop:0.00} m") : "")}"
+                $"{itemName} let go over pocket {pocket} of the host's pack from behind went into it"
             );
-        // Up again from a stoop to a low pack: a passed step's rest (MpRest) keeps the head where it is.
-        if (headDrop > 0f)
-            yield return StandUp(left);
     }
 
     /// <summary>
-    /// vr.434-point-friend-pack (#71): A holds a small item packs take and stands behind the host. The free hand points
-    /// at the host's worn pack: the pick arms with nothing refusing. The
-    /// trigger opens the pack's wheel (BackpackOnBackVisuals.Interact_CastFinished, :162), the free hand picks a
-    /// pocket and the release stashes into it (CharacterBackpackHandler.StashInBackpack). mp-check expects
-    /// RPCAddItemToCharacterBackpack on B. Then, from the host's front, the pick shows WrongAngle and the pull opens
-    /// no wheel.
+    /// vr.434-point-friend-pack (#71, #100, #144, #257): with both hands free behind the host, one hand points at the
+    /// host's worn pack and its grip on a filled pocket takes that item into the hand (the game's pickup,
+    /// <c>Item.Interact</c>); its laser moved to an empty pocket and a slow release put it back in. mp-check expects
+    /// RPCAddItemToCharacterBackpack on B.
     /// </summary>
     IEnumerator MpPointFriendPack()
     {
@@ -5069,16 +5076,236 @@ internal sealed partial class SelfTestRunner
             SetupSkip("the host wears no pack");
             yield break;
         }
-        if (
-            !Inventory.InventoryConfig.Instance.PointToOpenPack
-            || !Inventory.BodyInventory.Instance.Valid
-        )
+        if (!Inventory.PackHold.PanelOn)
         {
-            stepSkip = "Inventory.PointToOpenPack or Inventory.BodySlots is off";
+            stepSkip = "Inventory.PackPanel is off";
             yield break;
         }
         yield return FreeHands();
         if (!stepOk)
+            yield break;
+        const int pointed = Inventory.PackPanel.PointedPanel;
+        var data = BackpackReference.GetFromEquippedBackpack(host).GetData();
+        int from = -1;
+        for (int i = 0; data != null && i < data.itemSlots.Length && from < 0; i++)
+        {
+            var s = data.itemSlots[i];
+            if (s != null && !s.IsEmpty() && s.prefab.UIData.canPocket)
+                from = i;
+        }
+        if (from < 0)
+        {
+            SetupSkip("nothing in the host's pack to take (vr.330 put nothing in)");
+            yield break;
+        }
+        ushort itemId = data.itemSlots[from].prefab.itemID;
+        cpItemId = itemId;
+        yield return BehindHost(host);
+        if (!mpBehind)
+        {
+            SetupSkip("no reachable spot behind the host");
+            yield break;
+        }
+        Face(visuals.transform.position);
+        yield return WaitStanceQuiet();
+        bool left = !VRInput.LeftHanded;
+        yield return PointAtPack(left, () => visuals.transform.position, visuals, 3f);
+        if (!stepOk)
+            yield break;
+        yield return AimRow(left, pointed, from, Inventory.RowAct.Take, 2f);
+        if (!stepOk)
+            yield break;
+        yield return GripTo(left, 1f, 0.1f);
+        yield return UntilPack(
+            () =>
+                HeldItem() != null
+                && HeldItem().itemID == itemId
+                && LocalHold.ItemInLeftHand == left,
+            4f,
+            F($"the grip on pocket {from} of the host's pack did not bring its item into the hand")
+        );
+        if (!stepOk)
+            yield break;
+        string itemName = HeldItem().name;
+        int to = -1;
+        data = BackpackReference.GetFromEquippedBackpack(host).GetData();
+        for (
+            int i = 0;
+            data != null
+                && i < Mathf.Min(Panels.Panel(pointed).Pockets, data.itemSlots.Length)
+                && to < 0;
+            i++
+        )
+        {
+            if (i != from && data.itemSlots[i] != null && data.itemSlots[i].IsEmpty())
+                to = i;
+        }
+        if (to < 0)
+        {
+            SetupSkip("no other empty pocket to put it back into");
+            yield break;
+        }
+        yield return AimRow(left, pointed, to, Inventory.RowAct.Put, 2f);
+        if (!stepOk)
+            yield break;
+        yield return ReleaseOnRow(left, pointed, to);
+        yield return UntilPack(
+            () => HeldItem() == null,
+            2f,
+            "the item stayed in hand over the empty pocket"
+        );
+        if (!stepOk)
+            yield break;
+        yield return Wait(0.5f);
+        int at = PocketOf(BackpackReference.GetFromEquippedBackpack(host).GetData(), itemId);
+        if (at != to)
+            Fail(F($"{itemName} is in pocket {at} of the host's pack, the laser was on {to}"));
+        else
+            stepNote = F(
+                $"{itemName} taken from pocket {from} of the host's pack by pointing from behind and put back into pocket {to}"
+            );
+    }
+
+    /// <summary>A pack on A's own back for the carry steps: asked of B (or spawned by A under a-host) beside A and
+    /// put on by the game's pickup (<c>Backpack.Wear</c>, Backpack.cs:51-54).</summary>
+    IEnumerator MpWearOwnPack()
+    {
+        var c = Character.localCharacter;
+        if (BackFilled(c))
+            yield break;
+        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        if (prefab == null)
+        {
+            Fail("setup failed: no Backpack item");
+            yield break;
+        }
+        string prefabName = prefab.gameObject.name;
+        if (MpAHosts)
+            askResult = MpSpawnItem(prefabName, SpawnSide(c), out askNote)
+                ? AskResult.Ok
+                : AskResult.Refused;
+        else
+            yield return Ask(MpRequest.SpawnItem, 5f, SpawnSide(c), prefabName, optional: true);
+        if (AskFailed)
+        {
+            SetupSkip("no pack for A to carry: " + askNote);
+            yield break;
+        }
+        Backpack pack = null;
+        for (float until = Now + 3f; pack == null && Now < until; )
+        {
+            pack = GroundPackNear(c.Center, 3f);
+            yield return null;
+        }
+        if (pack == null)
+        {
+            SetupSkip("the spawned pack did not show within 3 m");
+            yield break;
+        }
+        pack.Wear(c);
+        yield return WaitFor(() => BackFilled(c), 3f);
+        if (!BackFilled(c))
+            Fail("setup failed: A could not put on the spawned pack");
+        yield return Wait(0.5f);
+    }
+
+    /// <summary>
+    /// vr.592-mp-pack-carry (#257, Held): A's grip over the shoulder takes its pack into the hand (the game's held
+    /// pack, <c>EquipSlot(3)</c>), A walks 1 m sideways, opens the hand in front (the game's drop,
+    /// <c>DropItemRpc</c> slot 3), grips the pack on the ground (<c>RequestPickup</c>, then <c>EquipSlot(3)</c> into
+    /// the hand) and opens behind the shoulder (<c>EquipSlot(None)</c>). mp-check: B saw those RPCs in that order.
+    /// </summary>
+    IEnumerator MpPackCarry()
+    {
+        var c = Character.localCharacter;
+        if (!Inventory.PackHold.PanelOn || PackBodySlot() < 0)
+        {
+            stepSkip = "Inventory.PackPanel or Inventory.BodySlots is off";
+            yield break;
+        }
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        yield return MpWearOwnPack();
+        if (!stepOk || stepSkip != null)
+            yield break;
+        // Under a-host the ground grip's RequestPickup goes to A, the master: mp-check does not wait for it on B.
+        Extra("aHosts", MpAHosts);
+        bool left = !VRInput.LeftHanded;
+        yield return ShoulderGrip(left);
+        yield return UntilPack(() => HeldCarry(c, left), 2f, "the take-off is not Held");
+        if (!stepOk)
+            yield break;
+        var side = Vector3.Cross(Vector3.up, Flat(VRRig.Instance.Head.forward));
+        var goal = c.Center + side * 1f;
+        yield return MpWalkBounded(() => goal, 0.3f, 6f);
+        if (!HeldCarry(c, left))
+        {
+            Fail("the Held carry ended on the walk: " + PackNote());
+            yield break;
+        }
+        yield return SlowOpenAt(left, () => ChestFront());
+        yield return UntilPack(
+            () => !BackFilled(c),
+            2f,
+            "the Held pack opened in front did not drop"
+        );
+        if (!stepOk)
+            yield break;
+        yield return Wait(1f);
+        var dropped = GroundPackNear(VRRig.Instance.Hand(left).position, 1.5f);
+        if (dropped == null)
+        {
+            Fail("no pack on the ground within 1.5 m of the hand after the drop");
+            yield break;
+        }
+        // The name B logs the pickup on (a networked copy's name is the same on every client).
+        Extra("packItem", dropped.gameObject.name);
+        yield return GroundGrip(left, dropped);
+        yield return UntilPack(
+            () => HeldCarry(c, left),
+            3f,
+            "the ground grip did not take the pack into the hand"
+        );
+        if (!stepOk)
+            yield break;
+        yield return SlowOpenAt(left, ShoulderWorld);
+        yield return UntilPack(
+            () => !Carrier.Active && BackFilled(c) && !PackInHand(c),
+            2f,
+            "the release behind the shoulder did not put the pack on"
+        );
+        if (!stepOk)
+            yield break;
+        yield return StandUp(left);
+        yield return Wait(1f);
+        stepNote =
+            $"{Side(left)} hand: took the pack off (Held), carried it 1 m sideways, dropped it in front, picked it up and put it on behind the shoulder";
+    }
+
+    /// <summary>
+    /// vr.593-mp-pack-two-held (#257, Worn): an item in one hand, the other's grip over the shoulder carries A's pack
+    /// Worn (nothing sent: the pack stays on A's back for B). The item put into an empty pocket of the carried panel
+    /// is the game's <c>StashInBackpack</c> (<c>RPCAddItemToCharacterBackpack</c>, then its <c>EquipSlot(None)</c>,
+    /// CharacterBackpackHandler.cs:133); with the item hand empty the carry goes Held (<c>EquipSlot(3)</c>) within
+    /// 2.5 s. The checkpoint carries <c>windowStart</c> (A's clock, after the setup's equips) and the pose byte's
+    /// <c>packHandWorn</c> and <c>packHandHeld</c>, and the Worn window <c>wornFrom</c>-<c>wornTo</c> in which a modded
+    /// B's samples must carry the decoded pack hand (its checkpoint, once Held, 0). B's peer shots 1 s after the
+    /// take-off and 0.5 s after the switch show the pack at A's hand, then in it as a held item (modded B).
+    /// </summary>
+    IEnumerator MpPackTwoHeld()
+    {
+        var c = Character.localCharacter;
+        if (!Inventory.PackHold.PanelOn || PackBodySlot() < 0)
+        {
+            stepSkip = "Inventory.PackPanel or Inventory.BodySlots is off";
+            yield break;
+        }
+        yield return FreeHands();
+        if (!stepOk)
+            yield break;
+        yield return MpWearOwnPack();
+        if (!stepOk || stepSkip != null)
             yield break;
         var info = new ItemHoldInfo();
         yield return GrabReachable(
@@ -5096,148 +5323,89 @@ internal sealed partial class SelfTestRunner
         if (!stepOk || stepSkip != null)
             yield break;
         var item = HeldItem();
-        cpItemId = item.itemID;
-        // As in vr.330: food held ahead ends the walk at the host's mouth.
-        yield return CarryFoodBack(LocalHold.ItemInLeftHand);
-        yield return BehindHost(host);
-        if (!mpBehind)
-        {
-            SetupSkip("no reachable spot behind the host");
-            yield break;
-        }
-        var c = Character.localCharacter;
-        Face(visuals.transform.position);
-        bool free = !LocalHold.ItemInLeftHand;
-        yield return GripTo(!free, 1f, 0.1f);
-        // The fetch leaves the holding hand low and ahead, close enough to the pack's low transform to count as in it
-        // (PackStash.Reach), and a held item in a pack turns the free hand's point off (TickPoint; #144).
-        yield return CarryFoodBack(!free);
-        yield return WaitStanceQuiet();
-        // Aimed anew every frame: the pack can lie nearly under the eye, where a stance push of 0.3 m is past the hold angle
-        // of an aim set once (#100, modded B: the hand 15 deg off straight down, nothing armed).
-        bool Armed(DenyReason verdict)
-        {
-            PointAt(free, visuals.transform.position);
-            return Points(free, visuals, verdict);
-        }
-        yield return Until(
-            () => Armed(DenyReason.None),
-            1.5f,
-            "the host's pack pointed at from behind did not arm"
-        );
-        if (!stepOk)
-        {
-            stepNote = PointState();
-            yield break;
-        }
-        // shortcut: no reach-out yield check here, the host stands so the reach-out has no one to pick; it needs a
-        // webbed host (vr.421) whose pose may change the pack's angle, add it once a headset run shows that works.
-        Script(free).Trigger = 1f;
-        yield return Until(
-            () => c.data.usingBackpackWheel,
-            0.5f,
-            "the trigger did not open the host's pack"
-        );
-        if (!stepOk)
-            yield break;
-        yield return Wait(0.1f);
-        var wheel = GUIManager.instance.backpackWheel;
-        var start = Script(free).Position;
-        for (int deg = 0; deg < 360 && !PocketChosen(wheel); deg += 30)
-        {
-            float a = deg * Mathf.Deg2Rad;
-            SetHand(
-                free,
-                start + VRInput.HeadRotation * new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * 0.15f
-            );
-            yield return Wait(0.15f);
-        }
-        if (!PocketChosen(wheel))
-        {
-            Script(free).Trigger = 0f;
-            Fail("no pocket of the host's pack offered the stash");
-            yield break;
-        }
-        byte pocket = wheel.chosenSlice.Value.slotID;
-        // The stash destroys the held instance, and a destroyed object's name throws (MP run 14, #100).
-        string itemName = item.name;
         ushort itemId = item.itemID;
-        Script(free).Trigger = 0f;
-        yield return Until(
-            () => !c.data.usingBackpackWheel && HeldItem() == null,
-            2f,
-            "the trigger's release did not stash into the host's pack"
-        );
-        if (!stepOk)
-            yield break;
+        string itemName = item.name;
+        cpItemId = itemId;
+        bool hold = LocalHold.ItemInLeftHand;
+        bool carry = !hold;
+        yield return CarryFoodBack(hold);
         yield return Wait(0.5f);
-        var slots = BackpackReference.GetFromEquippedBackpack(host).GetData().itemSlots;
-        if (
-            pocket >= slots.Length
-            || slots[pocket] == null
-            || slots[pocket].IsEmpty()
-            || slots[pocket].prefab.itemID != itemId
-        )
-        {
-            Fail(F($"{itemName} is not in pocket {pocket} of the host's pack"));
-            yield break;
-        }
-        string stashed = F($"{itemName} went into pocket {pocket} of the host's pack");
-        // From the front: WrongAngle, and the pull opens nothing. Not food: the walk to the front can stop against the
-        // host, the mouth dwell then feeds them (no gaze rule, #119) and an empty hand arms no pack (#100).
-        yield return GrabReachable(
-            i => i.UIData.canBackpack && i is not Backpack && !i.canUseOnFriend,
-            null,
-            NearItems,
-            5,
-            spawn: MpPlainItem
-        );
-        if (!stepOk || stepSkip != null)
-        {
-            stepSkip = null;
-            stepNote = stashed + "; no second item for the front check";
-            yield break;
-        }
-        free = !LocalHold.ItemInLeftHand;
-        // Carried back first: held ahead, the item met the host on the walk, and the body keep and the stance push that
-        // followed took the aim off (#100, modded B: 0.66 m from the host, the item pressed on them).
-        yield return CarryFoodBack(!free);
-        var front = host.Center + host.data.lookDirection_Flat.normalized * 1f;
-        yield return MpWalkBounded(() => front, 0.3f, MpPackWalkSeconds);
-        yield return MpStandOff(host);
-        Face(visuals.transform.position);
-        free = !LocalHold.ItemInLeftHand;
-        yield return CarryFoodBack(!free);
-        yield return WaitStanceQuiet();
-        yield return Until(
-            () => Armed(DenyReason.WrongAngle),
-            1.5f,
-            "from the host's front the pack did not show WrongAngle"
+        cpExtra["windowStart"] = Unix.ToString("0.###", CultureInfo.InvariantCulture);
+        yield return ShoulderGrip(carry);
+        yield return UntilPack(
+            () => WornCarry(c, carry) && HeldItem() != null && HeldItem().itemID == itemId,
+            2f,
+            "the take-off beside the item is not Worn"
         );
         if (!stepOk)
+            yield break;
+        // The carrying hand in front, where a player holds the pack while the other points at its panel.
+        yield return MoveTo(carry, () => HandFront(carry), 0.5f);
+        byte wornHand = LocalHold.PackHand;
+        // The Worn window on A's clock, at least 1 s: a modded B's 0.5 s samples in it carry the pack hand it decoded.
+        cpExtra["wornFrom"] = Unix.ToString("0.###", CultureInfo.InvariantCulture);
+        yield return Wait(1f);
+        yield return PeerShot("vr593-worn");
+        const int carried = Inventory.PackPanel.CarriedPanel;
+        int row = EmptyPocket(WornData(c), Panels.Panel(carried).Pockets);
+        if (row < 0)
         {
-            stepNote = F(
-                $"{stashed}; {PointState()}; in hand {(HeldItem() != null ? HeldItem().name : "nothing")}; A {FlatDistance(c.Center, host.Center):0.00} m from the host, the stance waited {stanceWaited:0.00} s"
+            SetupSkip("A's pack has no empty pocket");
+            yield break;
+        }
+        yield return AimRow(hold, carried, row, Inventory.RowAct.Put, 2f);
+        if (!stepOk)
+            yield break;
+        cpExtra["wornTo"] = Unix.ToString("0.###", CultureInfo.InvariantCulture);
+        yield return ReleaseOnRow(hold, carried, row);
+        yield return UntilPack(
+            () => PocketOf(WornData(c), itemId) == row,
+            2f,
+            F($"{itemName} did not go into pocket {row}")
+        );
+        if (!stepOk)
+            yield break;
+        yield return UntilPack(
+            () => HeldCarry(c, carry),
+            2.5f,
+            "the carry did not go Held within 2.5 s of the put"
+        );
+        if (!stepOk)
+            yield break;
+        byte heldHand = LocalHold.PackHand;
+        yield return Wait(0.5f);
+        yield return PeerShot("vr593-held");
+        cpExtra["packHandWorn"] = wornHand.ToString(CultureInfo.InvariantCulture);
+        cpExtra["packHandHeld"] = heldHand.ToString(CultureInfo.InvariantCulture);
+        if (wornHand != (carry ? 1 : 2) || heldHand != 0)
+        {
+            Fail(
+                F(
+                    $"the pose byte read {wornHand} in Worn (want {(carry ? 1 : 2)}) and {heldHand} in Held (want 0)"
+                )
             );
             yield break;
         }
-        LookAtHand(free);
-        yield return Wait(0.3f);
-        float mark = CueMark();
-        Script(free).Trigger = 1f;
-        yield return ExpectCue(free, DenyReason.WrongAngle, mark);
-        Script(free).Trigger = 0f;
-        EndGlance();
-        if (stepOk && c.data.usingBackpackWheel)
-            Fail("from the front the pull opened the wheel");
-        else if (stepOk)
-            stepNote = stashed + "; from the front WrongAngle refused the pull";
-        // The next steps start empty-handed, as vr.330 leaves A. Clean-up, not part of the verdict (MP run 17, #100:
-        // DropHeld's 3 s ran out on the front check's TrailMix, which left the hand later, and failed a step whose
-        // stash and refusal had both worked).
-        yield return MpDropHeld();
-        if (HeldItem() != null)
-            stepNote += "; still holding " + HeldItem().name + " after the clean-up drop";
+        yield return Wait(2f);
+        stepNote = F(
+            $"{Side(carry)} hand carried the pack Worn beside {itemName}, which went into pocket {row}; Held again after the put"
+        );
+    }
+
+    /// <summary>After vr.593: A's pack comes off, as the game drops one (<c>DropItemFromSlotRPC(3)</c>), so the later
+    /// steps start with A's back empty.</summary>
+    static void MpPackOff()
+    {
+        var c = Character.localCharacter;
+        if (c == null || c.player == null || !BackFilled(c))
+            return;
+        if (PackInHand(c))
+            c.refs.items.EquipSlot(Optionable<byte>.None);
+        Carrier.End();
+        Inventory.PackHold.DropFromSlot(
+            c,
+            c.Center + c.data.lookDirection_Flat * 0.6f + Vector3.up * 0.25f
+        );
     }
 
     /// <summary>Body and neck turn (degrees) of the pack step: 120° in all, past vanilla's 110° (BackpackOnBackVisuals.cs:102).</summary>

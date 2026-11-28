@@ -1,0 +1,1135 @@
+using System.Collections.Generic;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Interact;
+using PeakXR.Social;
+using PeakXR.UI.Affordances;
+using PeakXR.UI.Spatial;
+using PeakXR.VR;
+using UnityEngine;
+
+namespace PeakXR.Inventory;
+
+/// <summary>What the row under a hand's laser would do.</summary>
+internal enum RowAct
+{
+    None,
+    Take,
+    Put,
+    Fuel,
+}
+
+/// <summary>One pocket panel (#257): the pack it lists, where it hangs this frame, and its rows (one per pocket, then
+/// a jetpack's Fuel row).</summary>
+internal sealed class PackPanelState
+{
+    public bool Open;
+
+    /// <summary>Your own pack, carried in a hand (<see cref="PackHold"/>): its panel is always open.</summary>
+    public bool Carried;
+
+    /// <summary>A pack on the ground, or null for a worn one.</summary>
+    public Backpack Ground;
+
+    /// <summary>The character wearing the pack (a friend, or you for your carried pack), or null for a ground one.</summary>
+    public Character Wearer;
+
+    /// <summary>The visuals that spawn the pocket items: the ground pack's own, or the wearer's worn view.</summary>
+    public BackpackVisuals Visuals;
+
+    public int Pockets;
+    public bool Fuel;
+    public Vector3 Position;
+    public Quaternion Rotation = Quaternion.identity;
+
+    /// <summary>Row height in metres where the panel hangs.</summary>
+    public float Scale;
+
+    public int Rows => Pockets + (Fuel ? 1 : 0);
+
+    public bool IsFuelRow(int row) => Fuel && row == Pockets;
+
+    /// <summary>The pack's pockets: the ground item's own data, or the wearer's back slot (BackpackReference.GetData's
+    /// equipped path, BackpackReference.cs:70-80, without its GetComponent calls).</summary>
+    public BackpackData Data
+    {
+        get
+        {
+            if (Ground != null)
+                return Ground.GetData<BackpackData>(DataEntryKey.BackpackData);
+            if (Wearer == null || Wearer.player == null)
+                return null;
+            var slot = Wearer.player.backpackSlot.data;
+            if (slot == null)
+                return null;
+            return slot.TryGetDataEntry(DataEntryKey.BackpackData, out BackpackData data)
+                ? data
+                : slot.RegisterNewEntry<BackpackData>(DataEntryKey.BackpackData);
+        }
+    }
+
+    /// <summary>A jetpack's fuel, 0 to 1: <c>Backpack.GetFuel</c> (Backpack.cs:66-69) on the ground, the back slot's
+    /// <c>Fuel</c> entry when worn.</summary>
+    public float FuelValue
+    {
+        get
+        {
+            if (Ground != null)
+                return Ground.GetFuel();
+            var slot =
+                Wearer != null && Wearer.player != null ? Wearer.player.backpackSlot.data : null;
+            return slot != null && slot.TryGetDataEntry(DataEntryKey.Fuel, out FloatItemData fuel)
+                ? fuel.Value / 100f
+                : 0f;
+        }
+    }
+
+    /// <summary>The pack the cues tint: the ground item or the worn view.</summary>
+    public Component Tint => Ground != null ? Ground : Visuals;
+
+    /// <summary>World centre of <paramref name="row"/>.</summary>
+    public Vector3 RowWorld(int row)
+    {
+        var c = PackPanelLayout.RowCentre(row, Rows, Scale);
+        return Position + Rotation * new Vector3(c.X, c.Y, 0f);
+    }
+
+    public void Close()
+    {
+        Open = false;
+        Ground = null;
+        Wearer = null;
+        Visuals = null;
+        Pockets = 0;
+        Fuel = false;
+    }
+}
+
+/// <summary>
+/// The pocket panels of #257, in place of the game's backpack wheel in VR: your carried pack's panel (always open
+/// while <see cref="PackHold"/> carries it) and at most one pointed panel, on a pack lying on the ground or worn by a
+/// friend seen from behind, within 2 m. Each hand that carries nothing of the world has its own laser on them
+/// (<see cref="PackPanelView"/> draws it). A free hand's grip on a filled pocket takes its item through the game's own
+/// pickup (<c>Item.Interact</c>, as the wheel does, BackpackWheel.cs:144-147); a holding hand opened slowly over an
+/// empty pocket puts the item in (<c>Backpack.Stash</c>, Backpack.cs:119; <c>StashInBackpack</c>,
+/// CharacterBackpackHandler.cs:127); a release over a jetpack's Fuel row fuels it (<c>AddFuel</c>, Backpack.cs:71;
+/// <c>AddFuelToJetpack</c>, CharacterBackpackHandler.cs:138). Refusals come only on an attempt, through the shared
+/// deny cue at the row; hovering one only turns the laser's dot red. The pointing walk (ray hit first, else the
+/// smallest angle, with <see cref="ReachOutTracker"/> and vanilla's occlusion) is the point-to-open one (#71).
+/// </summary>
+internal sealed class PackPanel : IGripExtension
+{
+    public static readonly PackPanel Instance = new();
+
+    /// <summary>Most pockets a pack has (<c>BackpackData</c>, BackpackData.cs:5-80).</summary>
+    internal const int MaxPockets = 4;
+
+    /// <summary>The pockets and a jetpack's Fuel row.</summary>
+    internal const int MaxRows = MaxPockets + 1;
+
+    internal const int CarriedPanel = 0;
+    internal const int PointedPanel = 1;
+
+    /// <summary>A take from the carried pack waits this long for the pack to go back on and its item to spawn.</summary>
+    private const float TakeWait = 3f;
+
+    /// <summary>A friend's pack opened through the social hold (<see cref="OpenFor"/>) stays open this long before
+    /// it needs a hand's laser on it (shortcut: a fixed hold; tie it to the social hold's hand if it closes too soon).</summary>
+    private const float ForcedHold = 1.5f;
+
+    /// <summary>The game's pickup cooldown after a slot switch (Item.cs:580).</summary>
+    private const float EquipCooldown = 0.25f;
+
+    private const byte PackSlot = 3;
+
+    /// <summary>A pack's top above its pivot (m): under the Backpack box's 0.45 m from centre to top
+    /// (Core <see cref="ItemDrawnBox"/>), so it stays on the pack as it lies or is worn.</summary>
+    internal const float PackTopRise = 0.4f;
+
+    private readonly PackPanelState[] panels =
+    {
+        new() { Carried = true },
+        new(),
+    };
+    private readonly PackPanelFocus focus = new();
+
+    // Per hand (0 left, 1 right): the panel and row under its laser, how far along the ray, and what the row does.
+    private readonly int[] handPanel = { -1, -1 };
+    private readonly int[] handRow = { -1, -1 };
+    private readonly float[] handDistance = new float[2];
+    private readonly RowAct[] handAct = new RowAct[2];
+    private readonly DenyReason[] handVerdict = new DenyReason[2];
+    private readonly bool[] handLaser = new bool[2];
+
+    /// <summary>The row this hand's grip took from, until its laser leaves it: opening there keeps the item.</summary>
+    private readonly int[] takeRow = { -1, -1 };
+
+    // The queued take from your carried pack (2.1): it fires once the pack is worn and its item spawned.
+    private int queuedPocket = -1;
+    private bool queuedLeft;
+    private float queuedUntil;
+
+    /// <summary>A pack the hands can point at: on the ground, or worn by <see cref="Wearer"/>. <see cref="Id"/> is
+    /// its PhotonView id (the item's, or the wearer's), unique in a room; -1 none.</summary>
+    private struct Pick
+    {
+        public Backpack Ground;
+        public Character Wearer;
+        public Vector3 At;
+        public int Id;
+
+        /// <summary>Terrain before the pack's pivot (<see cref="Occluded"/>).</summary>
+        public bool Blocked;
+    }
+
+    private static readonly Pick NoPick = new() { Id = -1 };
+
+    private readonly ReachOutTracker[] point = { NewPoint(), NewPoint() };
+    private readonly Pick[] pointPick = { NoPick, NoPick };
+    private Pick openPick = NoPick;
+    private Pick forcedPick = NoPick;
+    private float forcedUntil = float.NegativeInfinity;
+
+    // The walk's smallest-angle pack, and the tracker's current pick (which hysteresis may keep over a nearer angle).
+    private Pick walkBest,
+        walkHeld;
+    private float walkBestAngle;
+    private int walkRayId;
+    private readonly Collider[] rayCollider = new Collider[2];
+    private readonly IInteractible[] rayTarget = new IInteractible[2];
+
+    /// <summary>This walk has cast its aim ray: only once a pack is in range, so a walk with none nearby skips it.</summary>
+    private bool rayCast;
+
+    /// <summary>Every non-rocket pack in <c>Item.ALL_ITEMS</c>, any state, rebuilt every <see cref="PacksEvery"/>:
+    /// the walk reads it each frame instead of every item. Readers keep their live state checks.</summary>
+    private readonly List<Backpack> packs = new(16);
+    private float packsAt = float.NegativeInfinity;
+
+    // shortcut: a newly dropped or spawned pack joins up to 0.25 s late; rebuild on Item spawn if a test flakes.
+    private const float PacksEvery = 0.25f;
+
+    /// <summary>The ground pack whose visuals are cached in <see cref="groundVisuals"/>.</summary>
+    private Backpack visualsOf;
+    private BackpackVisuals groundVisuals;
+
+    private static ReachOutTracker NewPoint() =>
+        new(PackDrop.PointAcquire, PackDrop.PointHold, PackDrop.PointDwell, ReachOut.Grace);
+
+    /// <summary>Panel <see cref="CarriedPanel"/> or <see cref="PointedPanel"/>.</summary>
+    public PackPanelState Panel(int i) => panels[i];
+
+    /// <summary>The hand that owns the pointed panel (0 left, 1 right), -1 none: the reach-out yields on it
+    /// (SocialHands).</summary>
+    public int PointHand => panels[PointedPanel].Open ? focus.Owner : -1;
+
+    /// <summary>The pointed pack (self-test): the ground <c>Backpack</c>, or the wearer's worn view; null none.</summary>
+    public Object PointedPack =>
+        !panels[PointedPanel].Open ? null
+        : panels[PointedPanel].Ground != null ? panels[PointedPanel].Ground
+        : panels[PointedPanel].Visuals;
+
+    /// <summary>This hand's laser is on a row of an open panel.</summary>
+    public bool OnRow(bool left) => handRow[Index(left)] >= 0;
+
+    /// <summary>This hand's laser is drawn this frame (it crosses an open panel).</summary>
+    public bool LaserShown(bool left) => handLaser[Index(left)];
+
+    /// <summary>The panel (index) and row under this hand's laser, -1 none.</summary>
+    public int HandPanel(bool left) => handPanel[Index(left)];
+
+    public int HandRow(bool left) => handRow[Index(left)];
+
+    /// <summary>Metres along this hand's aim ray to the panel it crosses.</summary>
+    public float HandDistance(bool left) => handDistance[Index(left)];
+
+    /// <summary>What the row under this hand's laser would do, and its refusal (None when it would act).</summary>
+    public RowAct HandAct(bool left) => handAct[Index(left)];
+
+    public DenyReason HandVerdict(bool left) => handVerdict[Index(left)];
+
+    /// <summary>Self-test readouts: the last pocket a put went into (-1 none) and the last refusal at a row.</summary>
+    public int LastPut { get; private set; } = -1;
+
+    public DenyReason LastRefusal { get; private set; }
+
+    /// <summary>A take from the carried pack waits (self-test).</summary>
+    public bool TakeQueued => queuedPocket >= 0;
+
+    /// <summary>Opening this holding hand's grip puts the item in or fuels: its laser is on such a row and nothing but
+    /// the item's own cast refuses it. BodyInventory's holster gives way (a use under way must still be carried into
+    /// a pocket, #147).</summary>
+    public bool WouldPut(bool left)
+    {
+        int h = Index(left);
+        var c = Character.localCharacter;
+        if (handRow[h] < 0 || c == null || handAct[h] is not (RowAct.Put or RowAct.Fuel))
+            return false;
+        return Verdict(c, panels[handPanel[h]], handRow[h], left, true, out _) == DenyReason.None;
+    }
+
+    /// <summary>A friend's worn pack finished the game's hold to open it (<c>Interact_CastFinished</c>, reached by
+    /// the social hold): its panel opens, or <see cref="DenyReason.Occupied"/> when it is drawn in their hand on this
+    /// client (its worn view hidden, PackPeerView).</summary>
+    public void OpenFor(BackpackOnBackVisuals visuals, Character interactor)
+    {
+        var wearer = visuals != null ? visuals.character : null;
+        if (wearer == null || interactor == null || wearer == interactor)
+            return;
+        bool left = NearerHand(visuals.transform.position);
+        if (visuals.view == null || !visuals.view.activeSelf)
+        {
+            LastRefusal = DenyReason.Occupied;
+            Affordance.DenyAtHand(left, DenyReason.Occupied, default, visuals);
+            return;
+        }
+        forcedPick = new Pick
+        {
+            Wearer = wearer,
+            At = visuals.transform.position,
+            Id = wearer.refs.view.ViewID,
+        };
+        forcedUntil = Time.unscaledTime + ForcedHold;
+    }
+
+    // ------------------------------------------------------------------ grip hooks
+
+    public bool ClaimPress(in GripHookContext ctx)
+    {
+        // Only a free hand with its laser on a filled pocket: a grab target or rock at the hand keeps its grab.
+        int h = Index(ctx.Left);
+        return PackHold.PanelOn
+            && ctx.Character == Character.localCharacter
+            && !ctx.ThisHandHolds
+            && !ctx.TargetAtHand
+            && !ctx.HandBusy
+            && !PackHold.Instance.Carrying(ctx.Left)
+            && handRow[h] >= 0
+            && handAct[h] == RowAct.Take;
+    }
+
+    public void BeginPress(in GripHookContext ctx)
+    {
+        if (ctx.Preview)
+            return;
+        var c = ctx.Character;
+        int h = Index(ctx.Left);
+        int row = handRow[h];
+        if (row < 0 || handPanel[h] < 0)
+            return;
+        var p = panels[handPanel[h]];
+        var why = Verdict(c, p, row, ctx.Left, false, out var act);
+        if (act != RowAct.Take)
+            return;
+        if (why != DenyReason.None)
+        {
+            Refuse(ctx.Left, p, row, why);
+            return;
+        }
+        takeRow[h] = row;
+        if (p.Carried)
+        {
+            // Your own pack: it goes back on first (PackCarry row 10), then its pocket item spawns.
+            queuedPocket = row;
+            queuedLeft = ctx.Left;
+            queuedUntil = Time.time + TakeWait;
+            PackHold.Instance.TakePending = true;
+            return;
+        }
+        if (p.Visuals != null && p.Visuals.TryGetSpawnedItem((byte)row, out var item))
+            PhysicalInteraction.ExpectPickup(ctx.Left, item, OtherHolds(c));
+    }
+
+    /// <summary>A take's grip opened. If the hand now holds the item and its laser moved to another row, the release
+    /// is a put there; elsewhere false lets the hand's own release keep, drop or throw it, as a belt draw's.</summary>
+    public bool EndPress(in GripHookContext ctx)
+    {
+        int h = Index(ctx.Left);
+        bool onTakeRow = takeRow[h] >= 0 && takeRow[h] == handRow[h];
+        takeRow[h] = -1;
+        if (!ctx.ThisHandHolds)
+            return true;
+        return !onTakeRow && TryHeldRelease(ctx);
+    }
+
+    public bool TryHeldRelease(in GripHookContext ctx)
+    {
+        var c = ctx.Character;
+        int h = Index(ctx.Left);
+        int row = handRow[h];
+        if (
+            !PackHold.PanelOn
+            || !ctx.ThisHandHolds
+            || c != Character.localCharacter
+            || row < 0
+            || handPanel[h] < 0
+        )
+            return false;
+        var p = panels[handPanel[h]];
+        if (!p.Open)
+            return false;
+        var why = Verdict(c, p, row, ctx.Left, false, out var act);
+        if (act is not (RowAct.Put or RowAct.Fuel))
+            return false;
+        if (why != DenyReason.None)
+        {
+            // The item stays in hand.
+            Refuse(ctx.Left, p, row, why);
+            return true;
+        }
+        if (act == RowAct.Fuel)
+        {
+            if (p.Ground != null)
+                p.Ground.AddFuel(c);
+            else
+                p.Wearer.refs.backpackHandler.AddFuelToJetpack(c);
+        }
+        else
+        {
+            LastPut = row;
+            if (p.Ground != null)
+                p.Ground.Stash(c, (byte)row);
+            else
+                p.Wearer.refs.backpackHandler.StashInBackpack(c, (byte)row);
+        }
+        Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
+        return true;
+    }
+
+    // ------------------------------------------------------------------ per frame
+
+    /// <summary>Per frame from the <c>CharacterInput.Sample</c> postfix, after <see cref="PackHold"/>: which panels
+    /// are open, the pointing walk, and the queued take.</summary>
+    public void Tick(Character c)
+    {
+        if (!PackHold.PanelOn || c != Character.localCharacter || c.player == null)
+        {
+            Reset();
+            return;
+        }
+        TickCarried(c);
+        TickPoint(c);
+        TickQueuedTake(c);
+    }
+
+    /// <summary>Everything closes and forgets (VR off, the setting off, no character).</summary>
+    public void Reset()
+    {
+        panels[CarriedPanel].Close();
+        panels[PointedPanel].Close();
+        focus.Reset();
+        openPick = forcedPick = NoPick;
+        for (int h = 0; h < 2; h++)
+        {
+            point[h].Reset();
+            pointPick[h] = NoPick;
+            ClearHand(h);
+            takeRow[h] = -1;
+        }
+        ClearQueue();
+        PackHold.Instance.OtherOnPanel = false;
+    }
+
+    private void TickCarried(Character c)
+    {
+        var p = panels[CarriedPanel];
+        var slot = c.player.backpackSlot;
+        var visuals =
+            c.refs.backpackHandler != null ? c.refs.backpackHandler.activeBackpackVisuals : null;
+        // A rocket pack has no pockets: its worn interact lights it (BackpackOnBackVisuals.cs:162-167).
+        if (
+            !PackHold.Instance.Active
+            || slot.IsEmpty()
+            || visuals == null
+            || slot.backpackType
+                is BackpackSlot.BackpackType.None
+                    or BackpackSlot.BackpackType.Rocketpack
+        )
+        {
+            p.Close();
+            return;
+        }
+        p.Open = true;
+        p.Ground = null;
+        p.Wearer = c;
+        p.Visuals = visuals;
+        p.Fuel = slot.backpackType == BackpackSlot.BackpackType.Jetpack;
+        p.Pockets = Pockets(visuals.slotCount, p.Data);
+    }
+
+    private void TickQueuedTake(Character c)
+    {
+        if (queuedPocket < 0)
+            return;
+        var hold = PackHold.Instance;
+        if (!hold.Active || hold.Carrying(queuedLeft))
+        {
+            ClearQueue();
+            return;
+        }
+        var visuals =
+            c.refs.backpackHandler != null ? c.refs.backpackHandler.activeBackpackVisuals : null;
+        if (Time.time > queuedUntil)
+        {
+            var p = panels[CarriedPanel];
+            Refuse(queuedLeft, p, p.Open ? queuedPocket : -1, DenyReason.TooSoon);
+            ClearQueue();
+            return;
+        }
+        if (
+            Selected(c, PackSlot)
+            || visuals == null
+            || c.refs.items.lastEquippedSlotTime + EquipCooldown > Time.time
+            || !visuals.TryGetSpawnedItem((byte)queuedPocket, out var item)
+        )
+            return;
+        bool left = queuedLeft;
+        int pocket = queuedPocket;
+        ClearQueue();
+        // The row's verdict again, up to 3 s after the grip's: a last free hotbar pocket filled meanwhile (the other
+        // hand's pickup) makes Item.Interact return before any RPC (Item.cs:578-581), a take with no cue.
+        var carried = panels[CarriedPanel];
+        var why = Verdict(c, carried, pocket, left, false, out var act);
+        if (act == RowAct.Take && why != DenyReason.None)
+        {
+            Refuse(left, carried, carried.Open ? pocket : -1, why);
+            return;
+        }
+        PhysicalInteraction.ExpectPickup(left, item, OtherHolds(c));
+    }
+
+    private void ClearQueue()
+    {
+        queuedPocket = -1;
+        PackHold.Instance.TakePending = false;
+    }
+
+    /// <summary>The pointing walk for each hand that may point, then which pointed pack's panel is open.</summary>
+    private void TickPoint(Character c)
+    {
+        var rig = VRRig.Instance;
+        float now = Time.unscaledTime;
+        var left = FocusHand.None;
+        var right = FocusHand.None;
+        for (int h = 0; h < 2; h++)
+        {
+            bool l = h == 0;
+            var aim = rig != null ? rig.Aim(l) : null;
+            var t = point[h];
+            if (aim == null || !CanPoint(c, l))
+            {
+                t.Reset();
+                pointPick[h] = NoPick;
+                continue;
+            }
+            t.Begin();
+            WalkPoint(c, h, t, aim.position, aim.forward);
+            // Laser rule: the pack the ray hits wins over a held pick still inside its hold angle (re-dwells).
+            if (walkRayId >= 0 && walkRayId == walkBest.Id && walkRayId != t.Friend)
+            {
+                t.Reset();
+                t.Begin();
+                t.Offer(walkBest.Id, 0f, true);
+            }
+            t.Step(1f, 0f, true, now); // the pick's dwell, in real seconds
+            var pick =
+                t.Friend >= 0 && t.Friend == walkBest.Id ? walkBest
+                : t.Friend >= 0 && t.Friend == walkHeld.Id ? walkHeld
+                : NoPick;
+            if (pick.Id >= 0 && t.ArmedFriend == t.Friend)
+                pointPick[h] = pick;
+            // The tracker's grace keeps the last armed pick a moment after the ray slips off.
+            int armed =
+                t.ArmedFriend >= 0 && t.ArmedFriend == pointPick[h].Id ? pointPick[h].Id : -1;
+            var fh =
+                armed < 0
+                    ? new FocusHand(-1, 0f, false, OnPointed(h))
+                    : new FocusHand(
+                        armed,
+                        Vector3.Distance(c.Head, pointPick[h].At),
+                        !pointPick[h].Blocked && Allowed(c, pointPick[h]),
+                        OnPointed(h)
+                    );
+            if (l)
+                left = fh;
+            else
+                right = fh;
+        }
+        // A friend's pack opened through the social hold: offered as the nearer hand's pick for a moment.
+        if (now < forcedUntil && Live(forcedPick))
+        {
+            forcedPick.At = PickAt(forcedPick);
+            bool l = NearerHand(forcedPick.At);
+            pointPick[l ? 0 : 1] = forcedPick;
+            var fh = new FocusHand(
+                forcedPick.Id,
+                Vector3.Distance(c.Head, forcedPick.At),
+                Allowed(c, forcedPick),
+                OnPointed(l ? 0 : 1)
+            );
+            if (l)
+                left = fh;
+            else
+                right = fh;
+        }
+        bool openLive = openPick.Id >= 0 && openPick.Id == focus.Open && Allowed(c, openPick);
+        float openDistance = openLive ? Vector3.Distance(c.Head, PickAt(openPick)) : 0f;
+        focus.Step(in left, in right, openDistance, openLive, now);
+        if (focus.Open < 0)
+        {
+            openPick = NoPick;
+            panels[PointedPanel].Close();
+            return;
+        }
+        if (openPick.Id != focus.Open)
+            openPick =
+                pointPick[0].Id == focus.Open ? pointPick[0]
+                : pointPick[1].Id == focus.Open ? pointPick[1]
+                : forcedPick.Id == focus.Open ? forcedPick
+                : NoPick;
+        Load(panels[PointedPanel], openPick);
+    }
+
+    /// <summary>The pointed panel lists <paramref name="pick"/>'s pack.</summary>
+    private void Load(PackPanelState p, Pick pick)
+    {
+        if (pick.Id < 0 || !Live(pick))
+        {
+            p.Close();
+            return;
+        }
+        p.Open = true;
+        p.Ground = pick.Ground;
+        p.Wearer = pick.Wearer;
+        if (pick.Ground != null)
+        {
+            if (!ReferenceEquals(visualsOf, pick.Ground))
+            {
+                visualsOf = pick.Ground;
+                groundVisuals = pick.Ground.GetComponent<BackpackVisuals>();
+            }
+            p.Visuals = groundVisuals;
+            p.Fuel = pick.Ground.backpackType == BackpackSlot.BackpackType.Jetpack;
+            p.Pockets = Pockets(pick.Ground.slotCount, p.Data);
+        }
+        else
+        {
+            var visuals = pick.Wearer.refs.backpackHandler.activeBackpackVisuals;
+            p.Visuals = visuals;
+            p.Fuel = visuals.backpackType == BackpackSlot.BackpackType.Jetpack;
+            p.Pockets = Pockets(visuals.slotCount, p.Data);
+        }
+    }
+
+    /// <summary>
+    /// Per frame from <see cref="PackPanelView"/>'s LateUpdate, after the hands have moved: where each open panel
+    /// hangs, the row under each hand's laser and what it would do. The grips read the result on their next edge.
+    /// </summary>
+    public void Pose(Character c)
+    {
+        var rig = VRRig.Instance;
+        if (rig == null || rig.Head == null || c == null)
+        {
+            ClearHand(0);
+            ClearHand(1);
+            return;
+        }
+        var eye = rig.Head.position;
+        float textScale = SpatialRuntime.TextScale;
+        var carried = panels[CarriedPanel];
+        if (carried.Open)
+        {
+            bool left = PackHold.Instance.CarryLeft;
+            var hand = rig.Hand(left);
+            if (hand == null)
+                carried.Close();
+            else
+            {
+                PackPanelPose.Held(
+                    hand.position.N(),
+                    eye.N(),
+                    rig.Head.forward.N(),
+                    left,
+                    carried.Rows,
+                    textScale,
+                    out var pos,
+                    out var rot,
+                    out carried.Scale
+                );
+                carried.Position = pos.U();
+                carried.Rotation = rot.U();
+            }
+        }
+        var pointed = panels[PointedPanel];
+        // A pointed pack destroyed since the last Tick (picked up, despawned) closes now.
+        if (
+            pointed.Open
+            && pointed.Ground == null
+            && (pointed.Wearer == null || pointed.Visuals == null)
+        )
+            pointed.Close();
+        if (pointed.Open)
+        {
+            var top =
+                (
+                    pointed.Ground != null
+                        ? pointed.Ground.Center()
+                        : pointed.Visuals.transform.position
+                ) + (Vector3.up * PackTopRise);
+            PackPanelPose.AtPack(
+                top.N(),
+                eye.N(),
+                pointed.Rows,
+                textScale,
+                out var pos,
+                out var rot,
+                out pointed.Scale
+            );
+            pointed.Position = pos.U();
+            pointed.Rotation = rot.U();
+        }
+        for (int h = 0; h < 2; h++)
+            PickRow(c, rig, h);
+        int other = PackHold.Instance.Active ? (PackHold.Instance.CarryLeft ? 1 : 0) : -1;
+        PackHold.Instance.OtherOnPanel = other >= 0 && handPanel[other] == CarriedPanel;
+    }
+
+    private void PickRow(Character c, VRRig rig, int h)
+    {
+        bool left = h == 0;
+        var aim = rig.Aim(left);
+        int was = handRow[h];
+        int wasPanel = handPanel[h];
+        bool wasActs = was >= 0 && handAct[h] != RowAct.None && handVerdict[h] == DenyReason.None;
+        ClearHand(h);
+        if (aim == null || !CanPoint(c, left))
+        {
+            takeRow[h] = -1;
+            return;
+        }
+        float best = float.MaxValue;
+        for (int i = 0; i < panels.Length; i++)
+        {
+            var p = panels[i];
+            if (!p.Open || p.Rows <= 0 || p.Scale <= 0f)
+                continue;
+            int row = PackPanelLayout.Pick(
+                aim.position.N(),
+                aim.forward.N(),
+                p.Position.N(),
+                p.Rotation.N(),
+                p.Rows,
+                p.Scale,
+                wasPanel == i ? was : -1,
+                out bool hit,
+                out float distance
+            );
+            if (!hit || distance >= best)
+                continue;
+            best = distance;
+            handPanel[h] = i;
+            handRow[h] = row;
+            handDistance[h] = distance;
+            handLaser[h] = true;
+        }
+        if (handRow[h] >= 0)
+            handVerdict[h] = Verdict(
+                c,
+                panels[handPanel[h]],
+                handRow[h],
+                left,
+                false,
+                out handAct[h]
+            );
+        if (takeRow[h] >= 0 && takeRow[h] != handRow[h])
+            takeRow[h] = -1;
+        // One tick as the laser enters a row that would act.
+        bool acts =
+            handRow[h] >= 0 && handAct[h] != RowAct.None && handVerdict[h] == DenyReason.None;
+        if (acts && (!wasActs || was != handRow[h] || wasPanel != handPanel[h]))
+            Haptics.Play(left, HapticVocabulary.Tick);
+    }
+
+    /// <summary>No laser on any panel this frame (the panels are hidden under a menu).</summary>
+    public void ClearHands()
+    {
+        ClearHand(0);
+        ClearHand(1);
+    }
+
+    private void ClearHand(int h)
+    {
+        handPanel[h] = -1;
+        handRow[h] = -1;
+        handDistance[h] = 0f;
+        handAct[h] = RowAct.None;
+        handVerdict[h] = DenyReason.None;
+        handLaser[h] = false;
+    }
+
+    // ------------------------------------------------------------------ verdicts
+
+    /// <summary>What <paramref name="row"/> would do for the <paramref name="left"/> hand, and why not (decision 10).
+    /// <paramref name="pastCast"/>: only what stays after the held item's own cast (<see cref="WouldPut"/>).</summary>
+    private static DenyReason Verdict(
+        Character c,
+        PackPanelState p,
+        int row,
+        bool left,
+        bool pastCast,
+        out RowAct act
+    )
+    {
+        act = RowAct.None;
+        var item = c.data.currentItem;
+        bool carryPack = PackHold.Instance.IsHeldCarry(item);
+        bool holds = item != null && !carryPack && LocalHold.ItemInLeftHand == left;
+        var selected = c.refs.items.currentSelectedSlot;
+        bool blocked = pastCast
+            ? BodyInventory.SwitchBlockedBeyondCast(c)
+            : BodyInventory.SwitchBlocked(c);
+        var blockReason =
+            !blocked ? DenyReason.None
+            : pastCast ? DenyReason.CantSwitch
+            : BodyInventory.BlockReason(c);
+        if (p.IsFuelRow(row))
+        {
+            if (!holds)
+                return DenyReason.None;
+            act = RowAct.Fuel;
+            return PackPanelRules.Fuel(true, selected.IsSome);
+        }
+        var data = p.Data;
+        if (data == null || row >= data.itemSlots.Length)
+            return DenyReason.None;
+        var slot = data.itemSlots[row];
+        bool filled = slot != null && !slot.IsEmpty();
+        if (holds)
+        {
+            act = RowAct.Put;
+            return PackPanelRules.Put(
+                blocked,
+                blockReason,
+                item.UIData.canBackpack,
+                selected.IsSome,
+                FreePocket(data, p.Pockets),
+                filled
+            );
+        }
+        if (!filled)
+            return DenyReason.None;
+        act = RowAct.Take;
+        var prefab = slot.prefab;
+        bool spawned =
+            p.Carried || (p.Visuals != null && p.Visuals.TryGetSpawnedItem((byte)row, out _));
+        bool cooling = !p.Carried && c.refs.items.lastEquippedSlotTime + EquipCooldown > Time.time;
+        bool switchBlocked = BodyInventory.SwitchBlockedBeyondCast(c);
+        return PackPanelRules.Take(
+            switchBlocked,
+            switchBlocked ? BodyInventory.BlockReason(c) : DenyReason.None,
+            c.data.isClimbing,
+            prefab.UIData.canPocket,
+            OtherHolds(c),
+            HotbarFree(c.player),
+            c.player.HasEmptySlot(prefab.itemID),
+            !spawned || cooling
+        );
+    }
+
+    /// <summary>The other hand holds an item that is not the Held carry pack: a take pockets (KeepHeldOnPocket).</summary>
+    private static bool OtherHolds(Character c) =>
+        c.data.currentItem != null && !PackHold.Instance.IsHeldCarry(c.data.currentItem);
+
+    /// <summary>A hotbar pocket is empty (<c>Player.itemSlots</c>, Player.cs:17); the temporary slot does not count.</summary>
+    private static bool HotbarFree(Player p)
+    {
+        foreach (var slot in p.itemSlots)
+        {
+            if (slot != null && slot.IsEmpty())
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>First empty pocket among the pack's first <paramref name="count"/>, or -1.</summary>
+    internal static int FreePocket(BackpackData data, int count)
+    {
+        if (data == null)
+            return -1;
+        int n = Mathf.Min(Mathf.Min(count, data.itemSlots.Length), MaxPockets);
+        System.Span<bool> filled = stackalloc bool[MaxPockets];
+        for (int i = 0; i < n; i++)
+            filled[i] = data.itemSlots[i] == null || !data.itemSlots[i].IsEmpty();
+        return PackPanelRules.FreePocket(filled, n);
+    }
+
+    private static int Pockets(int slotCount, BackpackData data) =>
+        data == null ? 0 : Mathf.Clamp(Mathf.Min(slotCount, data.itemSlots.Length), 0, MaxPockets);
+
+    private void Refuse(bool left, PackPanelState p, int row, DenyReason why)
+    {
+        LastRefusal = why;
+        if (p != null && p.Open && row >= 0 && row < p.Rows)
+            Affordance.Deny(left, p.RowWorld(row), why, default, p.Tint);
+        else
+            Affordance.DenyAtHand(left, why);
+    }
+
+    // ------------------------------------------------------------------ pointing
+
+    /// <summary>This hand may point: tracked, carrying no pack, holding no wall or rope, with nothing blocking input
+    /// (decision 7).</summary>
+    private static bool CanPoint(Character c, bool left)
+    {
+        ref var s = ref VRInput.Hand(left);
+        return s.Tracked
+            && !PackHold.Instance.Carrying(left)
+            && !PhysicalInteraction.WorldGripHolds(left)
+            && !c.data.usingWheel
+            && BodyInventory.CanDoInput != null
+            && BodyInventory.CanDoInput(c);
+    }
+
+    /// <summary>The ray of hand <paramref name="h"/> crossed the pointed panel last frame.</summary>
+    private bool OnPointed(int h) => handPanel[h] == PointedPanel;
+
+    /// <summary>The pick may open: still live, and a friend's pack seen from behind
+    /// (<see cref="PackDrop.FromBehind"/>, as BackpackOnBackVisuals.IsInteractible, :99-104).</summary>
+    private static bool Allowed(Character c, Pick p)
+    {
+        if (!Live(p))
+            return false;
+        if (p.Wearer == null)
+            return true;
+        var visuals = p.Wearer.refs.backpackHandler.activeBackpackVisuals;
+        return PackDrop.FromBehind(
+            c.Head.N(),
+            visuals.transform.position.N(),
+            visuals.transform.forward.N()
+        );
+    }
+
+    /// <summary>The stored pick is still a pack to open: a ground pack still lying there, or a wearer still wearing
+    /// one whose worn view shows on this client (a modded client hides it while the pack is drawn in their hand).</summary>
+    private static bool Live(Pick p)
+    {
+        if (p.Id < 0)
+            return false;
+        if (p.Ground != null)
+            return p.Ground.itemState == ItemState.Ground;
+        if (
+            p.Wearer == null
+            || p.Wearer.refs.backpackHandler == null
+            || !SocialHands.WearsPack(p.Wearer)
+        )
+            return false;
+        var visuals = p.Wearer.refs.backpackHandler.activeBackpackVisuals;
+        return visuals != null
+            && visuals.isActiveAndEnabled
+            && visuals.view != null
+            && visuals.view.activeSelf;
+    }
+
+    private static Vector3 PickAt(Pick p) =>
+        p.Ground != null
+            ? p.Ground.Center()
+            : p.Wearer.refs.backpackHandler.activeBackpackVisuals.transform.position;
+
+    /// <summary>Offers every pack within <see cref="PackDrop.PointSearch"/> of the eye and the hold angle of the aim,
+    /// not hidden behind terrain, to <paramref name="t"/>; keeps the smallest-angle one and the tracker's current
+    /// pick. A ground pack also passes the game's own interact gate.</summary>
+    private void WalkPoint(Character c, int h, ReachOutTracker t, Vector3 from, Vector3 dir)
+    {
+        walkBest = walkHeld = NoPick;
+        walkBestAngle = float.MaxValue;
+        walkRayId = -1;
+        rayCast = false;
+        var eye = c.Head;
+        var items = Packs();
+        for (int i = 0; i < items.Count; i++)
+        {
+            var pack = items[i];
+            if (pack == null || pack.itemState != ItemState.Ground || !pack.IsInteractible(c))
+                continue;
+            Offer(
+                c,
+                h,
+                t,
+                from,
+                dir,
+                eye,
+                pack,
+                new Pick
+                {
+                    Ground = pack,
+                    At = pack.Center(),
+                    Id = pack.photonView.ViewID,
+                }
+            );
+        }
+        var all = Character.AllCharacters;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var ch = all[i];
+            if (
+                ch == null
+                || ch == c
+                || ch.refs.backpackHandler == null
+                || !SocialHands.WearsPack(ch)
+                || ch.player.backpackSlot.backpackType == BackpackSlot.BackpackType.Rocketpack
+            )
+                continue;
+            var visuals = ch.refs.backpackHandler.activeBackpackVisuals;
+            if (
+                visuals == null
+                || !visuals.isActiveAndEnabled
+                || visuals.view == null
+                || !visuals.view.activeSelf
+            )
+                continue;
+            Offer(
+                c,
+                h,
+                t,
+                from,
+                dir,
+                eye,
+                visuals,
+                new Pick
+                {
+                    Wearer = ch,
+                    At = visuals.transform.position,
+                    Id = ch.refs.view.ViewID,
+                }
+            );
+        }
+        if (!rayCast)
+        {
+            rayCollider[h] = null;
+            rayTarget[h] = null;
+        }
+    }
+
+    /// <summary>The aim ray, once per walk: past the player's own arm, which the ray starts in; a friend's worn pack
+    /// still counts and your own is no target.</summary>
+    private void CastRay(Character c, int h, Vector3 from, Vector3 dir)
+    {
+        rayCast = true;
+        // shortcut: one ray against solid colliders; a worn pack with only trigger colliders falls back to its angle.
+        if (
+            HandAim.FirstHit(
+                c,
+                from,
+                dir,
+                PackDrop.PointSearch + 1f,
+                out var hit,
+                QueryTriggerInteraction.Ignore
+            )
+        )
+        {
+            if (!ReferenceEquals(hit.collider, rayCollider[h]))
+            {
+                rayCollider[h] = hit.collider;
+                rayTarget[h] = hit.collider.GetComponentInParent<IInteractible>();
+            }
+        }
+        else
+        {
+            rayCollider[h] = null;
+            rayTarget[h] = null;
+        }
+    }
+
+    /// <summary>The cached pack list (<see cref="packs"/>), rebuilt when it is <see cref="PacksEvery"/> old: a
+    /// backpack, alive, not a rocket pack.</summary>
+    private List<Backpack> Packs()
+    {
+        if (Time.unscaledTime - packsAt < PacksEvery)
+            return packs;
+        packsAt = Time.unscaledTime;
+        packs.Clear();
+        var items = Item.ALL_ITEMS;
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (
+                items[i] is Backpack pack
+                && pack != null
+                && pack.backpackType != BackpackSlot.BackpackType.Rocketpack
+            )
+                packs.Add(pack);
+        }
+        return packs;
+    }
+
+    private void Offer(
+        Character c,
+        int h,
+        ReachOutTracker t,
+        Vector3 from,
+        Vector3 dir,
+        Vector3 eye,
+        IInteractible target,
+        Pick pick
+    )
+    {
+        if ((pick.At - eye).sqrMagnitude > PackDrop.PointSearch * PackDrop.PointSearch)
+            return;
+        if (!rayCast)
+            CastRay(c, h, from, dir);
+        // The pack the ray hits is the pick whatever its centre's angle (a big pack seen close).
+        bool onRay = ReferenceEquals(rayTarget[h], target);
+        float angle = onRay ? 0f : ReachOut.AimDegrees(from.N(), (from + dir).N(), pick.At.N());
+        if (angle > PackDrop.PointHold)
+            return;
+        // A pack with the way open beats one behind rock; one the eye cannot see by its pivot or its top is no pick.
+        pick.Blocked = !onRay && Occluded(from, pick.At, target);
+        if (
+            pick.Blocked
+            && Occluded(eye, pick.At, target)
+            && Occluded(eye, pick.At + (Vector3.up * PackTopRise), target)
+        )
+            return;
+        t.Offer(pick.Id, angle, !pick.Blocked);
+        if (onRay)
+            walkRayId = pick.Id;
+        if (pick.Id == t.Friend)
+            walkHeld = pick;
+        if (angle < walkBestAngle)
+        {
+            walkBestAngle = angle;
+            walkBest = pick;
+        }
+    }
+
+    /// <summary>Vanilla's occlusion test (Interaction.cs:257): terrain or map between, unless the hit is the pack.</summary>
+    private static bool Occluded(Vector3 from, Vector3 to, IInteractible target)
+    {
+        var hit = HelperFunctions.LineCheck(
+            from,
+            to,
+            HelperFunctions.LayerType.TerrainMap,
+            0f,
+            QueryTriggerInteraction.Collide
+        );
+        return hit.collider != null
+            && !ReferenceEquals(hit.collider.GetComponentInParent<IInteractible>(), target);
+    }
+
+    private static bool NearerHand(Vector3 at)
+    {
+        var rig = VRRig.Instance;
+        return rig != null
+            && rig.LeftHand != null
+            && rig.RightHand != null
+            && (rig.LeftHand.position - at).sqrMagnitude
+                < (rig.RightHand.position - at).sqrMagnitude;
+    }
+
+    private static bool Selected(Character c, byte slot)
+    {
+        var s = c.refs.items.currentSelectedSlot;
+        return s.IsSome && s.Value == slot;
+    }
+
+    private static int Index(bool left) => left ? 0 : 1;
+}

@@ -95,17 +95,17 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.265-hand-reticle", 31f, HandReticleStep());
         yield return HandStep("vr.20-holster", 30f, HolsterStep());
         yield return HandStep("vr.450-throw-over-slot", 20f, ThrowOverSlotStep());
-        yield return HandStep("vr.29-ground-backpack", 25f, GroundBackpackStep());
-        yield return HandStep("vr.32-shoulder-stash", 30f, ShoulderStashStep());
-        yield return HandStep("vr.284-ground-pack-stash", 30f, GroundPackStashStep());
-        yield return Restoring("vr.430-point-pack-open", 40f, PointPackOpenStep());
-        yield return HandStep("vr.431-point-pack-cancel", 25f, PointPackCancelStep());
-        yield return Restoring("vr.432-point-pack-refusals", 60f, PointPackRefusalsStep());
-        yield return HandStep(
-            "vr.433-point-pack-secondary-kept",
-            30f,
-            PointPackSecondaryKeptStep()
-        );
+        // The pack carry and its panels (#257), each hand in turn. Restoring: vr.29 and vr.32 turn
+        // Interaction.ReleaseToDrop off and vr.29 GripMode to Toggle for a part; vr.588 stops VR; vr.590 changes an
+        // item's canBackpack and may pass out. They go back after each step.
+        yield return Restoring("vr.29-ground-backpack", 90f, GroundBackpackStep());
+        yield return Restoring("vr.32-shoulder-stash", 70f, ShoulderStashStep());
+        yield return HandStep("vr.284-ground-pack-stash", 35f, GroundPackStashStep());
+        yield return Restoring("vr.588-pack-carried-panel", 150f, CarriedPanelStep());
+        yield return HandStep("vr.589-pack-ground-panel", 120f, GroundPanelStep());
+        yield return Restoring("vr.590-pack-panel-refusals", 260f, PanelRefusalsStep());
+        yield return HandStep("vr.591-pack-swap", 50f, PackSwapStep());
+        yield return HandStep("vr.594-pack-strap-hold", 120f, StrapHoldStep());
         // Later steps expect no worn pack (the over-the-shoulder slot would claim grips); Player.EmptySlot(3) takes
         // it off (Player.cs:215, GetItemSlot :254).
         Safe(
@@ -1477,257 +1477,6 @@ internal sealed partial class SelfTestRunner
     const float MaxWalkClear = 45f;
 
     /// <summary>
-    /// vr.29: a grip on a ground backpack opens its wheel (<c>Backpack.Interact</c>, Backpack.cs:34) and the wheel stays
-    /// open every frame while the grip stays closed (it closes on interact up, BackpackWheel.cs:96); opening the grip
-    /// closes it, and the move stick walks again afterwards.
-    /// </summary>
-    IEnumerator GroundBackpackStep()
-    {
-        var c = Character.localCharacter;
-        Item prefab = null;
-        foreach (var it in SandboxActions.Items)
-        {
-            if (it is Backpack b && b.backpackType == BackpackSlot.BackpackType.Backpack)
-                prefab = it;
-        }
-        if (prefab == null)
-        {
-            Fail("no Backpack item");
-            yield break;
-        }
-        // Run 29: after vr.15 the view faced the crashed plane, and the pack spawned in its hull landed 2.4 m up, out
-        // of reach. Face open ground first, as vr.45 does.
-        var rig = VRRig.Instance;
-        if (!ClearHeading(c, rig, out float turn, out string obstacle))
-        {
-            Fail("no open ground to drop the pack on in any heading: " + obstacle);
-            yield break;
-        }
-        rig.RotateYaw(turn);
-        yield return Wait(0.5f);
-        var head = rig.Head;
-        var spot = Flat(head.forward) * 0.6f + head.position;
-        spot.y = c.Center.y;
-        if (!SandboxActions.SpawnItemAt(prefab, spot))
-        {
-            Fail(SandboxActions.LastMessage);
-            yield break;
-        }
-        var go = SandboxActions.LastSpawned;
-        spawned.Add(go);
-        var pack = go != null ? go.GetComponent<Item>() : null;
-        yield return Wait(0.6f);
-        if (pack == null)
-        {
-            Fail("spawned Backpack has no Item");
-            yield break;
-        }
-        bool left = !VRInput.LeftHanded;
-        var at = pack.Center();
-        yield return ReachDown(left, () => at, 0.6f);
-        if (OverReach(left) is { } far)
-        {
-            Fail(far);
-            yield break;
-        }
-        yield return GripTo(left, 1f, 0.1f);
-        // The pack's own hold before its wheel opens (openRadialMenuTime, Backpack.cs:14, :262).
-        float openTime = pack is Backpack bp ? bp.GetInteractTime(c) : 0f;
-        yield return Until(
-            () => c.data.usingBackpackWheel,
-            GameTiming.Budget(openTime, 1f),
-            "the backpack wheel did not open"
-        );
-        if (!stepOk)
-        {
-            stepNote = F(
-                $"grip {PhysicalInteraction.HandAction(left)} on {Label(PhysicalInteraction.HandTarget(left))}, pack {at - head.position} from the head"
-            );
-            yield break;
-        }
-        // The hand stays still, so DriveWheel hovers no pocket and the release commits nothing.
-        int closed = 0;
-        for (float until = Now + 1f; Now < until; )
-        {
-            if (!c.data.usingBackpackWheel)
-                closed++;
-            yield return null;
-        }
-        var groundWheel = GUIManager.instance.backpackWheel;
-        var covered = WheelCovered(groundWheel);
-        yield return ShotAt("vr-29-ground-backpack", WheelAim(groundWheel));
-        yield return GripTo(left, 0f, 0.1f);
-        yield return Until(
-            () => !c.data.usingBackpackWheel,
-            1f,
-            "the wheel stayed open after the grip opened"
-        );
-        if (!stepOk)
-            yield break;
-        yield return StandUp(left);
-        // Turn away first, so the walk does not run into the pack.
-        rig.RotateYaw(180f);
-        yield return Wait(0.3f);
-        // The open heading's back may face what the first turn avoided; take the nearest clear one from there.
-        if (ClearHeading(c, rig, out turn, out _))
-        {
-            rig.RotateYaw(turn);
-            yield return Wait(0.3f);
-        }
-        bool hand = !VRInput.LeftHanded;
-        var from = c.Center;
-        Script(hand).Stick = Vector2.up;
-        yield return Wait(1f);
-        Script(hand).Stick = Vector2.zero;
-        yield return Wait(0.3f);
-        var to = c.Center;
-        float moved = Vector2.Distance(new Vector2(from.x, from.z), new Vector2(to.x, to.z));
-        var note =
-            $"wheel closed on {closed} frame(s) of 1 s with the grip shut, walked {moved:0.00} m after";
-        if (closed > 0)
-            Fail("the wheel flickered: " + note);
-        else if (covered != null)
-            Fail(covered + ": " + note);
-        else if (moved < 0.5f)
-            Fail("could not walk after the wheel: " + note);
-        else
-            stepNote = note;
-    }
-
-    /// <summary>
-    /// vr.32: with a backpack worn and an Apple grabbed in one hand whose grip stays closed, the other hand's grip over
-    /// the shoulder opens the worn pack's wheel (BodyInventory.BeginShoulder), a hand move hovers a pocket, and opening
-    /// that grip commits the stash and closes the wheel (BackpackWheel.cs:96-99, TryStash :166). The closed item grip
-    /// must not keep the wheel open.
-    /// </summary>
-    IEnumerator ShoulderStashStep()
-    {
-        var c = Character.localCharacter;
-        var gui = GUIManager.instance;
-        var inv = BodyInventory.Instance;
-        var all = new List<Item>(SandboxActions.Items);
-        Item packPrefab = null;
-        foreach (var it in all)
-        {
-            if (it is Backpack b && b.backpackType == BackpackSlot.BackpackType.Backpack)
-                packPrefab = it;
-        }
-        var apple = FindItem(all, AppleFragment);
-        if (packPrefab == null || apple == null || gui == null || !inv.Valid)
-        {
-            Fail($"needs a Backpack and an Apple item and body slots (valid {inv.Valid})");
-            yield break;
-        }
-        var spot = GroundAhead(PropSetOut);
-
-        // Wear a pack: the wheel's Wear slice calls Backpack.Wear (BackpackWheel.cs:133), the plain pickup into
-        // Player.backpackSlot (Player.cs:278).
-        if (!SandboxActions.SpawnItemAt(packPrefab, spot))
-        {
-            Fail(SandboxActions.LastMessage);
-            yield break;
-        }
-        spawned.Add(SandboxActions.LastSpawned);
-        var pack = SandboxActions.LastSpawned.GetComponent<Backpack>();
-        yield return Wait(0.5f);
-        pack.Wear(c);
-        yield return Until(() => !c.player.backpackSlot.IsEmpty(), 3f, "the backpack was not worn");
-        if (!stepOk)
-            yield break;
-
-        bool hold = !VRInput.LeftHanded;
-        bool reach = !hold;
-        if (!SandboxActions.SpawnItemAt(apple, spot))
-        {
-            Fail(SandboxActions.LastMessage);
-            yield break;
-        }
-        spawned.Add(SandboxActions.LastSpawned);
-        var world = SandboxActions.LastSpawned.GetComponent<Item>();
-        // The apple drops from chest height and, after vr.29's walk, can land on a slope and roll: let it settle
-        // (up to 2 s), then follow it every frame like GrabStep so the grip closes at the apple, not where it was.
-        yield return Wait(0.4f);
-        yield return RestWithinReach(world, spot);
-        var at = world != null ? world.Center() : spot;
-        Vector3 Apple() => world != null ? at = world.Center() : at;
-        yield return ReachDown(hold, Apple, 0.6f);
-        if (OverReach(hold) is { } far)
-        {
-            Fail(far);
-            yield break;
-        }
-        yield return GripTo(hold, 1f, 0.1f);
-        for (float pickEnd = Now + 3f; !Holding(apple) && Now < pickEnd; )
-            yield return null;
-        if (!Holding(apple))
-        {
-            var hand = VRRig.Instance.Hand(hold);
-            Fail(
-                $"Apple not picked up: hand {(hand != null ? Vector3.Distance(hand.position, Apple()) : -1f):0.00} m from it"
-            );
-            yield break;
-        }
-        yield return StandUp(hold);
-
-        int slot = -1;
-        for (int i = 0; i < inv.Count; i++)
-        {
-            if (inv.Slot(i).GameSlot == 3)
-                slot = i;
-        }
-        if (slot < 0)
-        {
-            Fail("no body slot for the backpack");
-            yield break;
-        }
-        var rig = VRRig.Instance;
-        yield return MoveTo(reach, () => rig.Origin.TransformPoint(inv.Anchor(slot)), 0.6f);
-        yield return GripTo(reach, 1f, 0.1f);
-        yield return Until(() => c.data.usingBackpackWheel, 2f, "the shoulder wheel did not open");
-        if (!stepOk)
-            yield break;
-
-        // Sweep the hand round the wheel (BodyInventory.DriveWheel reads it head-relative) until a pocket offers the stash.
-        var wheel = gui.backpackWheel;
-        var start = Script(reach).Position;
-        for (int deg = 0; deg < 360 && !PocketChosen(wheel); deg += 30)
-        {
-            float a = deg * Mathf.Deg2Rad;
-            SetHand(
-                reach,
-                start + VRInput.HeadRotation * new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * 0.15f
-            );
-            yield return Wait(0.15f);
-        }
-        if (!PocketChosen(wheel))
-        {
-            Fail("no wheel pocket offered the stash");
-            yield break;
-        }
-        var covered = WheelCovered(wheel);
-        yield return ShotAt("vr-32-shoulder-stash", WheelAim(wheel));
-        yield return GripTo(reach, 0f, 0.1f);
-        yield return Until(
-            () => !c.data.usingBackpackWheel && HeldItem() == null,
-            2f,
-            "the wheel did not commit and close with the item grip still closed"
-        );
-        if (!stepOk)
-            yield break;
-        bool inPack = false;
-        foreach (var s in BackpackReference.GetFromEquippedBackpack(c).GetData().itemSlots)
-            inPack |= s != null && !s.IsEmpty() && s.prefab.itemID == apple.itemID;
-        var note =
-            $"stashed with the {(hold ? "left" : "right")} grip still closed, Apple in the pack {inPack}";
-        if (!inPack)
-            Fail("the Apple is not in the pack: " + note);
-        else if (covered != null)
-            Fail(covered + ": " + note);
-        else
-            stepNote = note;
-    }
-
-    /// <summary>
     /// vr.18: holding the emote binding (off hand, upper button) opens the game's wheel (<c>GUIManager.emoteWheel</c>,
     /// GUIManager.cs:48), the hand moved up hovers a slice (<c>EmoteWheel.selectedEmoteName</c>) and releasing plays
     /// it (<c>CharacterAnimations.RPCA_PlayRemove</c> sets the private <c>emoting</c>, CharacterAnimations.cs:117/:432;
@@ -2042,7 +1791,7 @@ internal sealed partial class SelfTestRunner
         }
         Script(left).Grip = 0f;
         string at = F(
-            $"hand {Vector3.Distance(VRInput.Hand(left).Position, inv.Anchor(slot)):0.00} m from body slot {slot} (radius {inv.Slot(slot).Radius:0.00}), the slot moved {Vector3.Distance(arrived, inv.Anchor(slot)):0.00} m since the hand arrived, in a pack {PackStash.Instance.Over}, grip {PhysicalInteraction.HandAction(left)}"
+            $"hand {Vector3.Distance(VRInput.Hand(left).Position, inv.Anchor(slot)):0.00} m from body slot {slot} (radius {inv.Slot(slot).Radius:0.00}), the slot moved {Vector3.Distance(arrived, inv.Anchor(slot)):0.00} m since the hand arrived, laser on a pocket row {Inventory.PackPanel.Instance.OnRow(left)}, grip {PhysicalInteraction.HandAction(left)}"
         );
         yield return Until(() => HeldItem() == null, 2f, "not holstered on release: " + at);
         if (!stepOk)

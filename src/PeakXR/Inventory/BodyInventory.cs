@@ -29,7 +29,9 @@ internal enum SlotLook
 /// snap turns or looking down. Draws and holsters are fed to the game as one-frame hotbar key presses
 /// (<c>CharacterInput.SelectSlotWasPressed</c>), so <c>CharacterItems.DoSwitching</c> applies every vanilla gate and
 /// calls the networked <c>EquipSlot</c>. Grips arrive through <see cref="IGripExtension"/> from
-/// <c>interact.physical</c>.
+/// <c>interact.physical</c>. With <c>Inventory.PackPanel</c> on, the shoulder's free-hand grip belongs to
+/// <see cref="PackHold"/> (the pack into that hand); here it only drops a carried friend, and a held item's release
+/// there still stashes or puts the held pack back on.
 /// </summary>
 internal sealed class BodyInventory : IGripExtension
 {
@@ -41,15 +43,10 @@ internal sealed class BodyInventory : IGripExtension
     /// <summary><c>Character.CanDoInput</c> (Character.cs:1754, internal).</summary>
     public static Func<Character, bool> CanDoInput;
 
-    /// <summary><c>BackpackWheel.TestSelectSliceGamepad</c> (BackpackWheel.cs:253, protected): hovers the slice
-    /// nearest a direction.</summary>
-    public static Action<BackpackWheel, Vector2> SelectWheelSlice;
-
     /// <summary>Most anchors a layout has: the hotbar keys plus the two shoulder anchors.</summary>
     public const int MaxSlots = BodySlotLayout.MaxHotbar + 2;
     private const byte PackSlot = 3;
     private const byte OverflowSlot = 250;
-    private const float WheelDeadzone = 0.06f;
 
     /// <summary>A release finds a slot this much past its radius.</summary>
     private const float ReleaseReach = 1.25f;
@@ -79,24 +76,12 @@ internal sealed class BodyInventory : IGripExtension
     private readonly int[] drawSlot = { -1, -1 };
     private readonly bool[] leftDrawSlot = new bool[2];
     private readonly int[] nearSlot = { -1, -1 };
-    private readonly NVector3[] wheelStart = new NVector3[2];
 
     private int wheelHand = -1;
 
-    /// <summary>The wheel <see cref="wheelHand"/> holds was opened by that hand's trigger, not its grip.</summary>
-    private bool wheelTrigger;
-    private bool wheelWasOpen;
-
-    /// <summary>The hand holding the open backpack wheel (0 left, 1 right), -1 none: it places and drives it.</summary>
+    /// <summary>The hand whose shoulder grip opened the backpack wheel (0 left, 1 right), -1 none: the wheel is placed
+    /// at it (<c>Inventory.PackPanel</c> off; the stick or the laser picks the pocket).</summary>
     internal int WheelHand => wheelHand;
-
-    /// <summary>A pack pointed at opened its wheel with this hand's trigger (<see cref="PackStash"/>): the trigger holds
-    /// it, and its release commits the pocket.</summary>
-    internal void HoldWheelByTrigger(bool left)
-    {
-        wheelHand = HandIndex(left);
-        wheelTrigger = true;
-    }
 
     /// <summary>Anchors are valid for this frame (VR active, head tracked, feature on).</summary>
     public bool Valid { get; private set; }
@@ -150,7 +135,6 @@ internal sealed class BodyInventory : IGripExtension
         if (!Valid)
         {
             wheelHand = -1;
-            wheelTrigger = false;
             shoulderGrip[0] = shoulderGrip[1] = false;
             drawSlot[0] = drawSlot[1] = nearSlot[0] = nearSlot[1] = -1;
             bodyYaw.Reset();
@@ -166,16 +150,10 @@ internal sealed class BodyInventory : IGripExtension
         if (wheelHand >= 0)
         {
             if (!c.data.usingBackpackWheel)
-            {
                 wheelHand = -1;
-                wheelTrigger = false;
-            }
-            // A trigger-opened wheel (PackStash) commits when that trigger opens (AnalogButton(0.6f, 0.4f) release);
-            // wheelHand stays set through that frame, so DriveWheel below steers by the trigger hand.
-            else if (!wheelTrigger || VRInput.Hand(wheelHand == 0).Trigger >= 0.4f)
+            else
                 input.interactIsPressed = true;
         }
-        DriveWheel(c, cfg);
     }
 
     private void UpdateAnchors(Character c, InventoryConfig cfg, float dt)
@@ -305,7 +283,9 @@ internal sealed class BodyInventory : IGripExtension
             // A holding hand at the shoulder keeps its own grip: opening it there stashes (TryHeldRelease).
             if (!InventoryConfig.Instance.BackpackOverShoulder || ctx.ThisHandHolds)
                 return false;
-            return c.data.carriedPlayer != null || !c.player.backpackSlot.IsEmpty();
+            // With the panel the pack goes into the hand (PackHold, asked first): only the friend drop stays here.
+            return c.data.carriedPlayer != null
+                || (!PackHold.PanelOn && !c.player.backpackSlot.IsEmpty());
         }
         var look = Look(c, i);
         // Drawing needs a filled slot whose item is not already in a hand; reaching to an empty slot stays free for
@@ -347,18 +327,18 @@ internal sealed class BodyInventory : IGripExtension
         if (shoulderGrip[hand])
         {
             shoulderGrip[hand] = false;
-            // A trigger-held wheel (point to open) commits on its trigger's release, not this grip's.
-            if (wheelHand == hand && !wheelTrigger)
-            {
+            if (wheelHand == hand)
                 wheelHand = -1;
-                wheelTrigger = false;
-            }
             return true;
         }
         int drawn = drawSlot[hand];
         bool leftSlot = leftDrawSlot[hand];
         drawSlot[hand] = -1;
         if (!ctx.ThisHandHolds)
+            return true;
+        // A drawn item let go with its laser on a pocket row goes in there (PackPanel): this grip is ours, so the
+        // held-release hooks are never offered it.
+        if (PackPanel.Instance.TryHeldRelease(ctx))
             return true;
         // Changed your mind: the drawn item goes back if the grip opens over a slot after leaving it.
         if (drawn >= 0 && leftSlot && TryHeldRelease(ctx))
@@ -381,11 +361,11 @@ internal sealed class BodyInventory : IGripExtension
     }
 
     /// <summary>Opening this hand's grip here answers for the held item: a body slot (<see cref="TryHeldRelease"/>) or a
-    /// pack that would take it. Such a place wins over any use the hand would start by resting here, even when the slot
+    /// pocket panel row under its laser that would take it (<see cref="PackPanel.WouldPut"/>). Such a place wins over any use the hand would start by resting here, even when the slot
     /// then refuses the item, whose refusal comes on release: the player reached for the belt, and the item stays theirs
     /// (#147).</summary>
     internal bool TakesHeld(Character c, bool left) =>
-        PackStash.Instance.WouldTake || HeldSlot(c, left) >= 0;
+        PackPanel.Instance.WouldPut(left) || HeldSlot(c, left) >= 0;
 
     /// <summary>The slot a release of this holding hand would answer at, -1 for none. None either while something other
     /// than the item's own cast blocks switching (a climb, a rope): a stow would be refused, so the slot gives way and a
@@ -473,7 +453,7 @@ internal sealed class BodyInventory : IGripExtension
             if (SwitchBlocked(c))
                 Refuse(left, BlockReason(c));
             else
-                PressKey(PackSlot, left);
+                WearHeldPack(left);
             return true;
         }
         if (c.player.backpackSlot.IsEmpty())
@@ -519,13 +499,6 @@ internal sealed class BodyInventory : IGripExtension
         if (c.player.backpackSlot.IsEmpty())
             return;
 
-        if (shoulderGrip[1 - hand])
-        {
-            // Both hands over the shoulders: take the pack off into the hands (slot 4, IC-25).
-            TakePackOff(c, left);
-            return;
-        }
-
         var visuals = c.refs.backpackHandler.activeBackpackVisuals;
         var type = c.player.backpackSlot.backpackType;
         // A worn rocket pack has no pockets: its interact lights it. Never light it by reaching over the shoulder.
@@ -545,7 +518,6 @@ internal sealed class BodyInventory : IGripExtension
         if (c.data.usingBackpackWheel)
         {
             wheelHand = hand;
-            wheelTrigger = false;
             Haptics.Play(left, HapticVocabulary.Thunk());
         }
     }
@@ -555,72 +527,31 @@ internal sealed class BodyInventory : IGripExtension
         var visuals = c.refs.backpackHandler.activeBackpackVisuals;
         return visuals == null
             ? -1
-            : PackStash.FreePocket(
+            : PackPanel.FreePocket(
                 BackpackReference.GetFromEquippedBackpack(c).GetData(),
                 visuals.slotCount
             );
     }
 
-    /// <summary>Hovers wheel pockets by hand movement while any backpack wheel is open and a grip is held.</summary>
-    private void TakePackOff(Character c, bool left)
+    /// <summary>The <paramref name="left"/> hand is at the shoulder pack anchor, as far out as a release there answers
+    /// (<see cref="ReleaseReach"/>): where <see cref="PackHold"/> takes the pack off and puts it back on. Not gated by
+    /// <c>Inventory.BackpackOverShoulder</c>: a carried pack always goes back on there.</summary>
+    internal bool AtPackAnchor(bool left)
     {
-        wheelHand = -1;
-        wheelTrigger = false;
-        if (c.data.usingBackpackWheel && GUIManager.instance != null)
-            GUIManager.instance.CloseBackpackWheel();
-        if (SwitchBlocked(c))
-        {
-            Refuse(left, BlockReason(c));
-            return;
-        }
-        PressKey(PackSlot, left);
-        PhysicalInteraction.ExpectItemIn(left);
-        Haptics.Play(left, HapticVocabulary.Thunk());
+        var c = Character.localCharacter;
+        if (c == null || !Ready(c))
+            return false;
+        int i = Find(VRInput.Hand(left).Position.N(), ReleaseReach);
+        return i >= 0 && slots[i].GameSlot == PackSlot;
     }
 
-    private void DriveWheel(Character c, InventoryConfig cfg)
-    {
-        var gui = GUIManager.instance;
-        var wheel = gui != null ? gui.backpackWheel : null;
-        bool open = wheel != null && c.data.usingBackpackWheel && wheel.gameObject.activeSelf;
-        if (open && !wheelWasOpen)
-        {
-            wheelStart[0] = VRInput.Left.Position.N();
-            wheelStart[1] = VRInput.Right.Position.N();
-        }
-        wheelWasOpen = open;
-        if (!open || !cfg.WheelByHand || SelectWheelSlice == null)
-            return;
+    /// <summary>The pack held in hand (slot 3 selected) goes back on: hotbar 4 again, vanilla <c>EquipSlot(None)</c>
+    /// (CharacterItems.cs:794). The caller checks <see cref="SwitchBlocked"/> and says no itself.</summary>
+    internal void WearHeldPack(bool left) => PressPackKey(left);
 
-        int hand = wheelHand;
-        if (hand < 0)
-        {
-            float best = WheelDeadzone * WheelDeadzone;
-            for (int h = 0; h < 2; h++)
-            {
-                ref var s = ref VRInput.Hand(h == 0);
-                if (!s.Tracked || s.Grip < 0.5f)
-                    continue;
-                float d = NVector3.DistanceSquared(s.Position.N(), wheelStart[h]);
-                if (d > best)
-                {
-                    best = d;
-                    hand = h;
-                }
-            }
-        }
-        if (hand < 0)
-            return;
-        ref var state = ref VRInput.Hand(hand == 0);
-        if (!state.Tracked)
-            return;
-        var local =
-            Quaternion.Inverse(VRInput.HeadRotation) * (state.Position - wheelStart[hand].U());
-        var dir = new Vector2(local.x, local.y);
-        if (dir.sqrMagnitude < WheelDeadzone * WheelDeadzone)
-            return;
-        SelectWheelSlice(wheel, dir.normalized);
-    }
+    /// <summary>Hotbar 4 for the pack carry's switches (<see cref="PackHold"/>): <c>EquipSlot(3)</c> into the hand or
+    /// <c>EquipSlot(None)</c> back on.</summary>
+    internal void PressPackKey(bool left) => PressKey(PackSlot, left);
 
     // ------------------------------------------------------------------ helpers
 
@@ -683,7 +614,7 @@ internal sealed class BodyInventory : IGripExtension
 
     /// <summary>The body slots' "no": the shared denied cue with its reason when ui.affordance runs, else one long
     /// pulse at Alert (no pattern runtime without it, and a double pulse would read as an ALARM pair).</summary>
-    private static void Refuse(bool left, DenyReason reason)
+    internal static void Refuse(bool left, DenyReason reason)
     {
         if (Affordance.Enabled)
         {

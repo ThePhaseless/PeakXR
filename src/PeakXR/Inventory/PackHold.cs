@@ -1,0 +1,389 @@
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Interact;
+using PeakXR.VR;
+using Photon.Pun;
+using UnityEngine;
+
+namespace PeakXR.Inventory;
+
+/// <summary>
+/// Your own pack carried in one VR hand (#257), beside an item in the other. The pack never leaves
+/// <c>backpackSlot</c>, so weight, jetpack, reconnect and death read it as vanilla does: the carry is Held (slot 3
+/// selected, the pack the game's held item, in the carrying hand) or Worn (the pack stays worn, the other hand holds
+/// an item, a <see cref="PackStandIn"/> is drawn at the carrying hand). Core <see cref="PackCarry"/> decides each frame;
+/// this sends the vanilla calls: hotbar 4 for the switches and the wear, <c>DropItemFromSlotRPC(3)</c> for a Worn drop.
+/// A carry starts over the shoulder (this extension's grip), on a ground pack's pickup (<see cref="PickedUp"/>), or on
+/// held X (slot 3 selected by the player).
+/// </summary>
+internal sealed class PackHold : IGripExtension
+{
+    public static readonly PackHold Instance = new();
+
+    private const byte PackSlot = 3;
+    private const byte TempSlot = 250;
+
+    /// <summary>After a wear the game still shows slot 3 selected for a frame or two: held X does not start a carry
+    /// again in that time.</summary>
+    private const float RestartGuard = 0.5f;
+
+    private readonly PackCarry carry = new();
+    private readonly PackStandIn standIn = new("PeakXR_PackStandIn");
+    private bool packWasSelected;
+    private float suppressStartUntil = float.NegativeInfinity;
+    private Vector3 lastStandIn;
+
+    /// <summary>VR is on and <c>Inventory.PackPanel</c> is on: the carry and the panel replace the wheel.</summary>
+    public static bool PanelOn => VRSession.Active && InventoryConfig.Instance.PackPanel;
+
+    /// <summary>A carry runs.</summary>
+    public bool Active => carry.Active;
+
+    /// <summary>The carrying hand is the left one (only while <see cref="Active"/>).</summary>
+    public bool CarryLeft => carry.Left;
+
+    /// <summary>The carrying hand: 0 left, 1 right, -1 no carry.</summary>
+    public int CarryHand => carry.Hand;
+
+    /// <summary>A carry may start outside the shoulder grip: it can only go back on at the shoulder anchor, which
+    /// needs the body slots. Without them a ground pack is simply worn and held X stays vanilla.</summary>
+    private static bool CanCarry => PanelOn && InventoryConfig.Instance.BodySlots;
+
+    /// <summary>This hand carries the pack, Held or Worn: <c>GripToggle</c> latches it.</summary>
+    public bool Carrying(bool left) => carry.Active && carry.Left == left;
+
+    /// <summary>The carried pack's prefab, or null.</summary>
+    public Backpack CarryPrefab
+    {
+        get
+        {
+            var c = Character.localCharacter;
+            return carry.Active && c != null && c.player != null
+                ? c.player.backpackSlot.prefab as Backpack
+                : null;
+        }
+    }
+
+    /// <summary>A take from the carried panel waits for the pack to go Worn and its item to spawn (PackPanel).</summary>
+    public bool TakePending
+    {
+        get => carry.TakePending;
+        set => carry.TakePending = value;
+    }
+
+    /// <summary>The other hand's laser is on the carried pack's panel (PackPanel): the pack stays Worn.</summary>
+    public bool OtherOnPanel { get; set; }
+
+    /// <summary>Self-test readouts: the last act, the last refusal and the hotbar-4 presses the carry sent.</summary>
+    public CarryAct LastAct { get; private set; }
+
+    public DenyReason LastRefusal { get; private set; }
+    public int Presses { get; private set; }
+
+    /// <summary>The Held carry's pack: a carry runs, slot 3 is selected and <paramref name="item"/> is that pack. Not a
+    /// held item a second item must be pocketed beside: the other hand's pickup goes into that hand (decision 5).</summary>
+    public bool IsHeldCarry(Item item)
+    {
+        var c = Character.localCharacter;
+        return carry.Active
+            && item != null
+            && item is Backpack
+            && c != null
+            && item == c.data.currentItem
+            && Selected(c, PackSlot);
+    }
+
+    /// <summary>During a carry the pack itself lands in the carrying hand and anything else in the other one, whatever
+    /// the pending hand says (an item grabbed beside a Held pack replaces it as the held item).</summary>
+    public void ArrivalHand(Item item, ref bool left)
+    {
+        var c = Character.localCharacter;
+        if (!carry.Active || item == null || c == null)
+            return;
+        left = item is Backpack && Selected(c, PackSlot) ? carry.Left : !carry.Left;
+    }
+
+    /// <summary>The carried pack arrived in the carrying hand with that grip closed since the carry began (a Worn
+    /// carry switched to Held, <see cref="CarryAct.PressToHeld"/>): its release drops or throws it.</summary>
+    public bool ArmsArrival(Item item, bool left) =>
+        Carrying(left) && carry.GripSeen && item is Backpack;
+
+    /// <summary>The master accepted a pickup into slot 3 (<c>OnPickupAccepted(3)</c>) that the <paramref name="left"/>
+    /// hand asked for: the carry starts in that hand if its grip is still closed on it and it holds nothing.</summary>
+    public void PickedUp(bool left)
+    {
+        var c = Character.localCharacter;
+        if (
+            !CanCarry
+            || carry.Active
+            || c == null
+            || c.data.isClimbingAnything
+            || !PhysicalInteraction.StillGrabbing(left)
+            || (c.data.currentItem != null && LocalHold.ItemInLeftHand == left)
+        )
+            return;
+        Start(left, true, c.data.currentItem == null);
+    }
+
+    /// <summary>A pass-out in Worn armed the pack's drop within 10 s (<c>DropAllItems</c> prefix); consumes it.</summary>
+    public bool ConsumePassOutDrop(out Vector3 at)
+    {
+        at = lastStandIn + (Vector3.up * 0.25f);
+        return carry.PassOutDrop(Time.time);
+    }
+
+    /// <summary>Ends the carry with nothing sent and drops a pass-out arm (VR stop).</summary>
+    public void End() => End(false);
+
+    /// <summary>Ends the carry with nothing sent; <paramref name="wore"/>: a held release put the pack back on, so held
+    /// X cannot restart a carry before that key lands.</summary>
+    public void End(bool wore)
+    {
+        carry.End();
+        carry.Disarm();
+        if (wore)
+            suppressStartUntil = Time.time + RestartGuard;
+        Cleanup();
+    }
+
+    // ------------------------------------------------------------------ grip hooks
+
+    public bool ClaimPress(in GripHookContext ctx)
+    {
+        // Only a free hand at the shoulder pack anchor, previews included (its open-hand hint): a ground pack's glow
+        // stays the normal pickup's.
+        var c = ctx.Character;
+        var cfg = InventoryConfig.Instance;
+        return PanelOn
+            && !carry.Active
+            && !ctx.ThisHandHolds
+            && cfg.BackpackOverShoulder
+            && cfg.BodySlots
+            && c == Character.localCharacter
+            && c.player != null
+            && !c.player.backpackSlot.IsEmpty()
+            && c.data.carriedPlayer == null
+            && BodyInventory.Instance.AtPackAnchor(ctx.Left);
+    }
+
+    public void BeginPress(in GripHookContext ctx)
+    {
+        if (ctx.Preview)
+            return;
+        var c = ctx.Character;
+        var why = PackCarryRules.Start(
+            c.data.isClimbingAnything,
+            BodyInventory.SwitchBlocked(c),
+            BodyInventory.BlockReason(c)
+        );
+        if (why != DenyReason.None)
+        {
+            Refuse(ctx.Left, why);
+            return;
+        }
+        Start(ctx.Left, true, c.data.currentItem == null);
+        Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
+    }
+
+    /// <summary>The shoulder grip opened. Its Held release never reaches <see cref="TryHeldRelease"/> (the hand's
+    /// action stays Extension, PhysicalInteraction offers held-release hooks only to other grips), so the zone wear is
+    /// here; elsewhere false lets the hand's own release drop or throw the pack. Worn: <see cref="Tick"/> answers.</summary>
+    public bool EndPress(in GripHookContext ctx)
+    {
+        // The carry already ended with the grip still closed (pass-out, a climb, put away, the slot emptied): the
+        // claim just lets go.
+        if (!Carrying(ctx.Left))
+            return true;
+        var c = ctx.Character;
+        if (!PackSelected(c))
+            return true;
+        if (!ctx.ThisHandHolds || !IsHeldCarry(ctx.HeldItem))
+            return false;
+        return BodyInventory.Instance.AtPackAnchor(ctx.Left) && WearInZone(c, ctx.Left);
+    }
+
+    /// <summary>A grab-held (ground pickup, held X, regrip) Held carry opened at the shoulder: it goes back on.</summary>
+    public bool TryHeldRelease(in GripHookContext ctx) =>
+        Carrying(ctx.Left)
+        && ctx.ThisHandHolds
+        && IsHeldCarry(ctx.HeldItem)
+        && BodyInventory.Instance.AtPackAnchor(ctx.Left)
+        && WearInZone(ctx.Character, ctx.Left);
+
+    private bool WearInZone(Character c, bool left)
+    {
+        if (BodyInventory.SwitchBlocked(c))
+        {
+            // The pack stays in hand and the carry with it.
+            Refuse(left, BodyInventory.BlockReason(c));
+            return true;
+        }
+        BodyInventory.Instance.WearHeldPack(left);
+        Presses++;
+        Haptics.Play(left, HapticVocabulary.Thunk());
+        LastAct = CarryAct.Wear;
+        End(wore: true);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ per frame
+
+    /// <summary>Per frame in VR, after <see cref="BodyInventory"/> (the <c>CharacterInput.Sample</c> postfix).</summary>
+    public void Tick(Character c)
+    {
+        if (c.player == null)
+            return;
+        bool packSelected = PackSelected(c);
+        float now = Time.time;
+        // Held X: the player selected slot 3 with no carry running, the pack comes into the hand as a Held carry.
+        // Only on the edge, so a pack a release kept (its carry never ended) or one just worn does not start again.
+        if (
+            !carry.Active
+            && packSelected
+            && !packWasSelected
+            && now >= suppressStartUntil
+            && CanCarry
+        )
+        {
+            bool left = LocalHold.ItemInLeftHand;
+            Start(left, PhysicalInteraction.GripClosed(left), true);
+        }
+        packWasSelected = packSelected;
+        if (!carry.Active)
+        {
+            if (LocalHold.PackHand != 0 || standIn.Showing)
+                Cleanup();
+            return;
+        }
+
+        bool left0 = carry.Left;
+        var slot = c.player.backpackSlot;
+        var ui = slot.prefab != null ? slot.prefab.UIData : null;
+        var selected = c.refs.items.currentSelectedSlot;
+        var move = c.refs.movement;
+        var frame = new CarryFrame
+        {
+            SlotFilled = !slot.IsEmpty(),
+            PackSelected = packSelected,
+            SelectedNone = selected.IsNone,
+            OtherHolds = c.data.currentItem != null && !packSelected,
+            TempBusy = Selected(c, TempSlot) || !c.player.GetItemSlot(TempSlot).IsEmpty(),
+            GripClosed = PhysicalInteraction.GripClosed(left0),
+            InZone = BodyInventory.Instance.AtPackAnchor(left0),
+            OtherOnPanel = OtherOnPanel,
+            Climbing = c.data.isClimbingAnything,
+            CarryingFriend = c.data.carriedPlayer != null,
+            Conscious = c.data.fullyConscious,
+            Gate = PanelOn,
+            SwitchBlocked = BodyInventory.SwitchBlocked(c) || move.rocketLit || move.rocketActive,
+            CanDrop = ui == null || ui.canDrop,
+            CanPocket = ui == null || ui.canPocket,
+            ReleaseToDrop = InteractConfig.Instance.ReleaseToDrop,
+            Now = now,
+        };
+        var act = carry.Step(in frame);
+        if (act != CarryAct.None)
+            LastAct = act;
+        switch (act)
+        {
+            case CarryAct.Wear:
+                Haptics.Play(left0, HapticVocabulary.Thunk());
+                break;
+            case CarryAct.Drop:
+                DropFromSlot(c, lastStandIn + (Vector3.up * 0.25f));
+                break;
+            case CarryAct.DropBelow:
+                DropFromSlot(c, lastStandIn - (Vector3.up * 0.2f));
+                break;
+            case CarryAct.RefuseDrop:
+                Refuse(left0, DenyReason.CantDrop);
+                break;
+            case CarryAct.PressToWorn:
+                BodyInventory.Instance.PressPackKey(left0);
+                Presses++;
+                break;
+            case CarryAct.PressToHeld:
+                BodyInventory.Instance.PressPackKey(left0);
+                PhysicalInteraction.ExpectItemIn(left0);
+                Presses++;
+                break;
+            case CarryAct.None:
+            case CarryAct.End:
+            default:
+                break;
+        }
+        if (!carry.Active)
+        {
+            Cleanup();
+            return;
+        }
+        LocalHold.PackHand = !packSelected ? (byte)(left0 ? 1 : 2) : (byte)0;
+    }
+
+    /// <summary>Per frame from <see cref="PackPanelView"/>'s LateUpdate, before it poses the carried panel, so the two
+    /// move in the same frame: the local stand-in at the carrying hand in Worn; hidden in Held, where the real pack is
+    /// drawn. Remembers where it is for a drop.</summary>
+    internal void PoseStandIn(Character c)
+    {
+        if (!carry.Active || c == null || c.player == null)
+        {
+            standIn.Hide();
+            return;
+        }
+        bool left = carry.Left;
+        var prefab = c.player.backpackSlot.prefab as Backpack;
+        var driver = AvatarPoseDriver.Of(c);
+        if (
+            !PackSelected(c)
+            && prefab != null
+            && driver != null
+            && driver.PackWorldPose(left, prefab, out var pos, out var rot)
+        )
+        {
+            standIn.Show(prefab, pos, rot);
+            lastStandIn = pos;
+            return;
+        }
+        standIn.Hide();
+        var rig = VRRig.Instance;
+        var hand = rig != null ? rig.Hand(left) : null;
+        if (hand != null)
+            lastStandIn = hand.position;
+    }
+
+    private void Start(bool left, bool gripClosed, bool otherEmpty)
+    {
+        carry.Begin(left, Time.time, gripClosed, otherEmpty);
+        LastRefusal = DenyReason.None;
+        var rig = VRRig.Instance;
+        var hand = rig != null ? rig.Hand(left) : null;
+        if (hand != null)
+            lastStandIn = hand.position;
+    }
+
+    private void Cleanup()
+    {
+        LocalHold.PackHand = 0;
+        standIn.Hide();
+    }
+
+    private void Refuse(bool left, DenyReason why)
+    {
+        LastRefusal = why;
+        BodyInventory.Refuse(left, why);
+    }
+
+    /// <summary>A Worn pack let go: <c>DropItemFromSlotRPC(3)</c> to All (CharacterItems.cs:349-369), as
+    /// <c>DropAllItems</c> sends it.</summary>
+    internal static void DropFromSlot(Character c, Vector3 at) =>
+        c.refs.items.photonView.RPC("DropItemFromSlotRPC", RpcTarget.All, PackSlot, at);
+
+    private static bool PackSelected(Character c) =>
+        Selected(c, PackSlot) && c.data.currentItem is Backpack;
+
+    private static bool Selected(Character c, byte slot)
+    {
+        var s = c.refs.items.currentSelectedSlot;
+        return s.IsSome && s.Value == slot;
+    }
+}

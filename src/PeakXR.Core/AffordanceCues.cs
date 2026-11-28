@@ -52,6 +52,7 @@ public static class DenyGlyph
         {
             DenyReason.PocketsFull
             or DenyReason.PackFull
+            or DenyReason.PocketFull
             or DenyReason.HandsFull
             or DenyReason.CantHolster
             or DenyReason.UseOtherHand => CueGlyph.Bar,

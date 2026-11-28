@@ -201,6 +201,7 @@ internal sealed class LocalAvatar : MonoBehaviour
         {
             ItemInLeftHand = LocalHold.ItemInLeftHand,
             TwoHandHold = LocalHold.TwoHand,
+            PackHand = LocalHold.PackHand,
         };
         if (VRInput.HeadTracked)
         {

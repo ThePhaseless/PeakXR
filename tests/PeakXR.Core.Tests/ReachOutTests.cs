@@ -387,7 +387,7 @@ public class ReachOutTests
     }
 
     /// <summary>The point-to-open laser rule (#71) relies on this: a held pick inside its hold angle keeps the pick
-    /// over a 0-degree one, so PackStash resets the tracker and offers only the ray-hit pack, which re-dwells.</summary>
+    /// over a 0-degree one, so PackPanel resets the tracker and offers only the ray-hit pack, which re-dwells.</summary>
     [Fact]
     public void Tracker_HoldKeepsAHeldPick_AResetHandsItToTheRayHit()
     {
