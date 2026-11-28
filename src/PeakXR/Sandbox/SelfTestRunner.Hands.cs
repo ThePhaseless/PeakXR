@@ -87,7 +87,7 @@ internal sealed partial class SelfTestRunner
         // Restoring: it turns Interaction.RequireTwoHands and UI.ActionHints on, which go back after it.
         yield return Restoring("vr.597-fore-grip", 300f, ForeGripStep());
         // Restoring: it turns UI.ActionHints and the use block on, which go back after it.
-        yield return Restoring("vr.596-grip-choice", 420f, GripChoiceStep());
+        yield return Restoring("vr.596-grip-choice", 450f, GripChoiceStep());
         yield return HandStep("vr.15-climb", 40f, ClimbStep());
         yield return HandStep("vr.442-empty-trigger-no-climb", 10f, EmptyTriggerNoClimbStep());
         yield return HandStep("vr.16-snap-turn", 15f, SnapTurnStep());

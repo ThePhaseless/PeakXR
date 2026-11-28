@@ -26,6 +26,20 @@ internal sealed partial class SelfTestRunner
     /// <summary>How far the wire choice may be off the one the test measured, centimetres (rounding).</summary>
     const int ChoiceSlackCm = 1;
 
+    /// <summary>The skewer also grabbed with the hand swaying (<see cref="ChokeUpPass"/>, moving).</summary>
+    const string MovingChokeItem = "Glizzy_CattailVariant";
+
+    /// <summary>Half the moving grab's sway along the stick, metres, and its angular rate: a 0.12 m sway peaking at
+    /// 0.5 m/s.</summary>
+    const float SwayAmplitude = 0.06f;
+    const float SwayRate = 0.5f / SwayAmplitude;
+
+    /// <summary>While true, <see cref="Sway"/> keeps the hand moving.</summary>
+    bool swaying;
+
+    /// <summary>The swaying hand bone each frame, in the grabbed item's frame.</summary>
+    readonly List<(int Frame, Vector3 Bone)> swayBones = new();
+
     /// <summary>
     /// vr.596, with <c>UI.ActionHints</c> on (put back after) and no use reaching the game
     /// (<see cref="SelfTestInputPatch.BlockUse"/>). In the right hand, then the left:
@@ -33,6 +47,11 @@ internal sealed partial class SelfTestRunner
     /// <item>each <see cref="GripAlong"/> skewer (<c>AtPickup</c>), held still in the air, grabbed with the hand bone
     /// 60% of the way along its main line toward its farther end: within 3 s <see cref="LocalHold.GripChoice"/> is the
     /// centimetres the test measured from that bone (±1), and the held hand passes <see cref="GripChoiceHold"/>;</item>
+    /// <item><see cref="MovingChokeItem"/> grabbed the same way with the hand swaying along the stick through the grab
+    /// and until the line lands: the choice is the bone where the grip took it (the frame
+    /// <see cref="PhysicalInteraction.GrabFrame"/>, ±1 frame, ±1 cm), and the hand passes
+    /// <see cref="GripChoiceHold"/>. Both kinds note the frames and seconds the choice took after the press, each with
+    /// the fits forgotten first so the main line is walked after the pickup (ItemHoldInfo.MainWalk);</item>
     /// <item>each of the eight items given and held naturally, the free hand closing at the middle of its second-grip
     /// line and the main hand opening (the hand change, HoldHands): the choice is the joined grip's centimetres from
     /// the new hand's default (±1), and the new hand passes <see cref="GripChoiceHold"/>. The old hand then comes back
@@ -52,6 +71,7 @@ internal sealed partial class SelfTestRunner
             OnRestore(() => hints.Value = wasHints);
             hints.Value = true;
         }
+        OnRestore(() => swaying = false);
         bool wasBlock = SelfTestInputPatch.BlockUse;
         OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
         SelfTestInputPatch.BlockUse = true;
@@ -83,8 +103,13 @@ internal sealed partial class SelfTestRunner
                 bool left = h == 1;
                 if (line.AtPickup)
                 {
-                    yield return ChokeUpPass(pick, left, notes, failures);
+                    yield return ChokeUpPass(pick, left, false, notes, failures);
                     SweepNewItems();
+                    if (stepOk && itemName == MovingChokeItem)
+                    {
+                        yield return ChokeUpPass(pick, left, true, notes, failures);
+                        SweepNewItems();
+                    }
                     if (!stepOk)
                     {
                         AbortNote(failures);
@@ -121,10 +146,18 @@ internal sealed partial class SelfTestRunner
             $"{item}: no main line for the {(left ? "left" : "right")} hand ({lo:0.000} to {hi:0.000} m; a run under {TwoHandPose.LineMinLength:0.00} m is logged on its [avatar] main line)"
         );
 
-    /// <summary>A skewer held still before the <paramref name="left"/> hand, grabbed choked up.</summary>
-    IEnumerator ChokeUpPass(Item prefab, bool left, List<string> notes, List<string> failures)
+    /// <summary>A skewer held still before the <paramref name="left"/> hand, grabbed choked up, the hand still or
+    /// <paramref name="moving"/> along the stick.</summary>
+    IEnumerator ChokeUpPass(
+        Item prefab,
+        bool left,
+        bool moving,
+        List<string> notes,
+        List<string> failures
+    )
     {
-        string item = prefab.name + (left ? " left" : " right") + " choke-up";
+        string item =
+            prefab.name + (left ? " left" : " right") + (moving ? " moving choke-up" : " choke-up");
         var world = SpawnTestItem(prefab.name, HandSpot(left));
         if (world == null)
             yield break;
@@ -174,12 +207,30 @@ internal sealed partial class SelfTestRunner
         // The game destroys the ground instance when the pickup lands, which can be inside the grip's ramp: the item's
         // frame is read now (it is kinematic, so it stays put until then).
         var toItem = world.transform.worldToLocalMatrix;
-        yield return CloseBoneOn(left, world, target);
-        if (!stepOk)
-            yield break;
-        if (closeMiss != null)
+        // The line is walked again after the pickup, as on a first pickup in play.
+        ItemHoldInfo.ForgetFits();
+        swayBones.Clear();
+        int grabbed = PhysicalInteraction.GrabFrame;
+        Coroutine sway = null;
+        if (moving)
         {
-            failures.Add($"{item}: {closeMiss}");
+            swaying = true;
+            sway = StartCoroutine(
+                Sway(
+                    left,
+                    target,
+                    world.transform.TransformDirection(u).normalized,
+                    toItem,
+                    Now + CloseApproach + 0.05f
+                )
+            );
+        }
+        yield return CloseBoneOn(left, world, target);
+        if (!stepOk || closeMiss != null)
+        {
+            StopSway(sway);
+            if (closeMiss != null)
+                failures.Add($"{item}: {closeMiss}");
             Discard(world);
             yield return GripTo(left, 0f, 0.05f);
             yield break;
@@ -188,9 +239,11 @@ internal sealed partial class SelfTestRunner
         var bone = toItem.MultiplyPoint3x4(BoneNow(left));
         sbyte expected = GripAlong.ToWire(GripAlong.Along(bone.N(), grip.N(), u.N(), lo, hi));
         float press = Now;
+        int pressFrame = Time.frameCount;
         yield return WaitFor(() => Holding(prefab) && LocalHold.ItemInLeftHand == left, 1.5f);
         if (!Holding(prefab) || LocalHold.ItemInLeftHand != left)
         {
+            StopSway(sway);
             failures.Add(
                 item + ": not in that hand after the grab; " + PhysicalInteraction.LastGripNote
             );
@@ -199,18 +252,58 @@ internal sealed partial class SelfTestRunner
             yield return GripTo(left, 0f, 0.05f);
             yield break;
         }
-        yield return WaitFor(() => LocalHold.GripChoice != 0, 3f - (Now - press));
-        float landed = Now - press;
-        var line = F(
-            $"{item}: aimed {a:0.000} m along, closed {GripAlong.FromWire(expected):0.00} m, choice {LocalHold.GripChoice} cm {landed:0.00} s after the press"
+        // Landed: the walk is done and the choice is in (ItemHoldInfo.MainWalk, PhysicalInteraction.ApplyGrabChoice).
+        var held = new ItemHoldInfo();
+        yield return WaitFor(
+            () =>
+                LocalHold.GripChoice != 0
+                && held.Bind(HeldItem())
+                && held.FitReady
+                && !held.MainLinePending,
+            3f - (Now - press)
         );
-        if (expected == 0)
+        float landed = Now - press;
+        int frames = Time.frameCount - pressFrame;
+        StopSway(sway);
+        int lowest = expected,
+            highest = expected;
+        if (moving)
+        {
+            // The bone of the frame the grab took its point, a frame either side for the order of updates.
+            lowest = sbyte.MaxValue;
+            highest = sbyte.MinValue;
+            foreach (var (frame, b) in swayBones)
+            {
+                if (
+                    PhysicalInteraction.GrabFrame == grabbed
+                    || Mathf.Abs(frame - PhysicalInteraction.GrabFrame) > 1
+                )
+                    continue;
+                int c = GripAlong.ToWire(GripAlong.Along(b.N(), grip.N(), u.N(), lo, hi));
+                lowest = Mathf.Min(lowest, c);
+                highest = Mathf.Max(highest, c);
+            }
+        }
+        var line = F(
+            $"{item}: aimed {a:0.000} m along, closed {GripAlong.FromWire(expected):0.00} m, choice {LocalHold.GripChoice} cm {landed:0.00} s, {frames} frames after the press"
+        );
+        if (moving && lowest > highest)
+            failures.Add("no swaying bone read at the grab's frame: " + line);
+        else if (!moving && expected == 0)
             failures.Add("hand not posed off the default grip: " + line);
-        else if (Mathf.Abs(LocalHold.GripChoice - expected) > ChoiceSlackCm)
-            failures.Add(F($"{line}, expected {expected} cm"));
+        else if (
+            LocalHold.GripChoice == 0
+            || LocalHold.GripChoice < lowest - ChoiceSlackCm
+            || LocalHold.GripChoice > highest + ChoiceSlackCm
+        )
+            failures.Add(
+                moving
+                    ? F($"{line}, expected {lowest} to {highest} cm (the grab's frame ±1)")
+                    : F($"{line}, expected {expected} cm")
+            );
         yield return GripChoiceHold(item, left, failures, s => line += s);
         yield return ShotAt(
-            $"vr-596-{SweepFileName(prefab.name)}-{(left ? "L" : "R")}-choke",
+            $"vr-596-{SweepFileName(prefab.name)}-{(left ? "L" : "R")}-{(moving ? "choke-moving" : "choke")}",
             HeldItem() != null ? HeldItem().Center() : target
         );
         Plugin.Log.LogInfo("[selftest] vr.596 " + line);
@@ -480,6 +573,33 @@ internal sealed partial class SelfTestRunner
             DespawnOne(world.gameObject);
     }
 
+    /// <summary>Sways the <paramref name="left"/> hand bone along <paramref name="dir"/> about
+    /// <paramref name="centre"/> (world) from <paramref name="begin"/> (once the close's approach has ended) while
+    /// <see cref="swaying"/>, and keeps each frame's bone in the item frame <paramref name="toItem"/>.</summary>
+    IEnumerator Sway(bool left, Vector3 centre, Vector3 dir, Matrix4x4 toItem, float begin)
+    {
+        while (swaying)
+        {
+            swayBones.Add((Time.frameCount, toItem.MultiplyPoint3x4(BoneNow(left))));
+            if (Now >= begin)
+            {
+                var at = centre + dir * (SwayAmplitude * Mathf.Sin((Now - begin) * SwayRate));
+                SetHand(left, VRRig.Instance.Origin.InverseTransformPoint(ControllerFor(left, at)));
+            }
+            yield return null;
+        }
+    }
+
+    void StopSway(Coroutine sway)
+    {
+        swaying = false;
+        if (sway != null)
+            StopCoroutine(sway);
+    }
+
+    /// <summary>Seconds <see cref="CloseBoneOn"/> takes to bring the hand onto its point.</summary>
+    const float CloseApproach = 0.4f;
+
     /// <summary>The <paramref name="left"/> hand, turned as it is, moved so its hand bone lands on
     /// <paramref name="bone"/>, then closed: with <paramref name="world"/> (an item at rest) once that item glows under
     /// it, a pickup; without, on the held item. When the item never glows it stays open and sets
@@ -488,7 +608,7 @@ internal sealed partial class SelfTestRunner
     {
         HoldTurn(left, Script(left).Rotation);
         LookAtPoint(bone);
-        yield return MoveTo(left, () => ControllerFor(left, bone), 0.4f);
+        yield return MoveTo(left, () => ControllerFor(left, bone), CloseApproach);
         closeMiss = null;
         if (world != null)
         {

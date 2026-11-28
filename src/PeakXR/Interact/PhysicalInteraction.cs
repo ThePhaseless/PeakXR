@@ -1244,7 +1244,11 @@ internal static class PhysicalInteraction
         grabItem = item;
         grabLeft = left;
         grabTime = now;
+        GrabFrame = Time.frameCount;
     }
+
+    /// <summary>Self-test vr.596: the frame the last pickup choice point was taken (<see cref="NoteGrab"/>).</summary>
+    internal static int GrabFrame { get; private set; } = -1;
 
     /// <summary>
     /// Once the grabbed item is in the hand that grabbed it and its fit and main line are in, its main grip goes where that hand
