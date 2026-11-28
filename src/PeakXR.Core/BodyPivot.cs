@@ -98,6 +98,30 @@ public static class BodyPivot
     }
 
     /// <summary>
+    /// The game's floor lean (<paramref name="lean"/>: right, forward) after the body turns
+    /// <paramref name="degrees"/>. Each value is the sine of the ground's slope along that body axis, so the slopes
+    /// themselves (the tangents) are the ground's gradient in the body's frame, which turns against the body. The
+    /// game eases these values over 0.2 s; the rigid turn writes the parts at once, and <c>Stand</c> then lifted the
+    /// body toward the old facing's head height for that time (#195). A non-finite angle changes nothing.
+    /// </summary>
+    public static Vector2 LeanTurn(Vector2 lean, float degrees)
+    {
+        if (!float.IsFinite(degrees))
+            return lean;
+        var slope = YawMath.Rotate(new Vector2(Tangent(lean.X), Tangent(lean.Y)), -degrees);
+        return new Vector2(Sine(slope.X), Sine(slope.Y));
+    }
+
+    // A sine at or past 1 (a wall, or the game's water term on the forward value) has no finite slope.
+    static float Tangent(float sine)
+    {
+        float s = Math.Clamp(sine, -0.999f, 0.999f);
+        return s / MathF.Sqrt(1f - s * s);
+    }
+
+    static float Sine(float tangent) => tangent / MathF.Sqrt(1f + tangent * tangent);
+
+    /// <summary>
     /// The shift for the parts that move when some of the body's mass stays where it is (the hands and a held item
     /// on still controllers through the body's own turn): <paramref name="piece"/> scaled by
     /// <paramref name="allMass"/> over <paramref name="movedMass"/>, so the whole mass centre, the stance's root,

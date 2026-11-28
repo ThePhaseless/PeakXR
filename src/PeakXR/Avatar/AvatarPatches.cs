@@ -608,6 +608,8 @@ internal static class AvatarPatches
                     && Pivot.Apply(c, piece, now, degrees, handsStill, out turned)
                 )
                     LastPieceAt = Time.time;
+                if (turned)
+                    Pivot.TurnLean(c, degrees);
                 if (
                     !turned
                     && !float.IsNaN(before)
@@ -719,6 +721,61 @@ internal static class AvatarPatches
         internal static int RigidTurns { get; private set; }
 
         internal static int StillTurns { get; private set; }
+
+        private static readonly int LeanForward = Animator.StringToHash("Floor Lean Forward");
+        private static readonly int LeanRight = Animator.StringToHash("Floor Lean Right");
+        private static Animator leanOf;
+        private static bool hasLean;
+
+        /// <summary>The rigid turn's share of the game's floor lean: the two animator values turn with the body on
+        /// the step it turns (<see cref="BodyPivot.LeanTurn"/>), before that step's pose is evaluated and saved
+        /// (CharacterRagdoll.cs:167-174). The game eases them over 0.2 s (CharacterAnimations.cs:253-254), so after a
+        /// snap on a slope the parts stood on the new facing while their targets and <c>targetHeadHeight</c>
+        /// (CharacterRagdoll.cs:213-218) still held the old one's: <c>Stand</c> (CharacterMovement.cs:711-720) lifted
+        /// the body 0.05-0.08 m toward the old head height and let it down as the values arrived (vr.315's slab, #195).
+        /// <see cref="FloorLean"/> feeds the game the same heading, so its easing finds them where it aims. Without
+        /// both values (a renamed parameter) the game's easing stands, with one warning.</summary>
+        internal static void TurnLean(Character c, float degrees)
+        {
+            var animator = c.refs.animator;
+            if (!HasLean(animator))
+                return;
+            var lean = BodyPivot.LeanTurn(
+                new System.Numerics.Vector2(
+                    animator.GetFloat(LeanRight),
+                    animator.GetFloat(LeanForward)
+                ),
+                degrees
+            );
+            animator.SetFloat(LeanRight, lean.X);
+            animator.SetFloat(LeanForward, lean.Y);
+        }
+
+        // Looked up once per animator: Animator.parameters allocates.
+        private static bool HasLean(Animator animator)
+        {
+            if (animator == null)
+                return false;
+            if (animator == leanOf)
+                return hasLean;
+            leanOf = animator;
+            hasLean = HasFloat(animator, LeanForward) && HasFloat(animator, LeanRight);
+            if (!hasLean)
+                Plugin.Log.LogWarning(
+                    "[avatar.local] the animator has no floor lean values: a turn on a slope keeps the game's 0.2 s lean"
+                );
+            return hasLean;
+        }
+
+        private static bool HasFloat(Animator animator, int hash)
+        {
+            foreach (var p in animator.parameters)
+            {
+                if (p.nameHash == hash && p.type == AnimatorControllerParameterType.Float)
+                    return true;
+            }
+            return false;
+        }
 
         /// <summary>The cumulative chord the ledge guard and the sweep refused (world level x, z): the stance walk
         /// rests on it, as the body cannot stand where the turn would have put it.</summary>
@@ -874,7 +931,7 @@ internal static class AvatarPatches
                     : "turn-y -";
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] pivot-ground t{Time.unscaledTime:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} piece ({piece.X:0.000},{piece.Y:0.000}) deg {degrees:0.00} grounded {grounded} landed {landed} turned {turned} game-normal ({game.X:0.000},{game.Y:0.000},{game.Z:0.000}) tilt {Tilt(game):0.0} feet-y {feet.y:0.000} {guard} piece-y game {BodyPivot.SlopeY(piece, game):0.0000} {turnY}"
+                        $"[avatar.local] pivot-ground t{Time.unscaledTime:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} piece ({piece.X:0.000},{piece.Y:0.000}) deg {degrees:0.00} grounded {grounded} landed {landed} turned {turned} game-normal ({game.X:0.000},{game.Y:0.000},{game.Z:0.000}) tilt {Tilt(game):0.0} feet-y {feet.y:0.000} {guard} piece-y game {BodyPivot.SlopeY(piece, game):0.0000} {turnY} floor-lean {LeanText(c)}"
                     )
                 );
             }
@@ -1268,6 +1325,17 @@ internal static class AvatarPatches
             return text.ToString();
         }
 
+        /// <summary>The animator's floor lean values before this step's turn, for the trace.</summary>
+        private static string LeanText(Character c)
+        {
+            var animator = c.refs.animator;
+            return HasLean(animator)
+                ? System.FormattableString.Invariant(
+                    $"f{animator.GetFloat(LeanForward):0.000} r{animator.GetFloat(LeanRight):0.000}"
+                )
+                : "-";
+        }
+
         /// <summary>The slope of <paramref name="n"/> from level, in degrees, for the trace.</summary>
         private static float Tilt(System.Numerics.Vector3 n) =>
             Mathf.Acos(Mathf.Clamp(n.Y / n.Length(), -1f, 1f)) * Mathf.Rad2Deg;
@@ -1411,7 +1479,9 @@ internal static class AvatarPatches
     /// CharacterAnimations.Update (CharacterAnimations.cs:253-254) leans the pose for the ground's slope along
     /// <c>data.groundedForward</c> and <c>groundedRight</c>, which the look sets (Character.cs:1325-1330) and nothing else
     /// reads. Under <see cref="BodyFacing"/> the slope that counts is along the body's heading: on the look's, a glance on
-    /// a beach bends the standing body, which rocks 0.05 m out and back over its feet (vr.302).
+    /// a beach bends the standing body, which rocks 0.05 m out and back over its feet (vr.302). The heading is the one
+    /// the last physics step stood the ragdoll on: <see cref="Pivot.TurnLean"/> turns the values on the step that
+    /// turns the parts, and with a rig turn that step has not counted the game would ease them toward it first.
     /// </summary>
     [HarmonyPatch]
     internal static class FloorLean
@@ -1424,12 +1494,12 @@ internal static class AvatarPatches
             try
             {
                 var c = animationsCharacter(__instance);
-                if (c == null || !c.IsLocal || float.IsNaN(BodyFacing.Heading))
+                if (c == null || !c.IsLocal || float.IsNaN(BodyFacing.StepHeading))
                     return;
                 var d = c.data;
                 if (d.sinceGrounded >= 0.2f)
                     return;
-                var turn = Quaternion.Euler(0f, BodyFacing.Heading, 0f);
+                var turn = Quaternion.Euler(0f, BodyFacing.StepHeading, 0f);
                 // HelperFunctions.GroundDirection (HelperFunctions.cs:213), internal.
                 d.groundedForward = -Vector3.Cross(turn * Vector3.left, d.groundNormal);
                 d.groundedRight = -Vector3.Cross(turn * Vector3.forward, d.groundNormal);
