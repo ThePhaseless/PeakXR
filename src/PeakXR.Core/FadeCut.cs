@@ -53,8 +53,6 @@ public sealed class FadeHolds
         return max;
     }
 
-    /// <summary>The owner of the strongest live hold at <paramref name="now"/>, null when none: lets a log or the
-    /// self-test say who holds the view black.</summary>
     /// <summary>Every owner tied at the strongest live hold at <paramref name="now"/>, in no set order; none when
     /// nothing holds. Lets a log or the self-test say who holds the view black, ties included.</summary>
     public void Strongest(float now, ICollection<object> into)

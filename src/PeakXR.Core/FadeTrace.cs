@@ -175,8 +175,9 @@ public struct FadeLimits
     /// <summary>Longest from the later of the busy end and the hold's end to the view open.</summary>
     public float OpenWithin;
 
-    /// <summary>Judge <see cref="OpenWithin"/> on the first opening (<see cref="FadeTrace.FirstOpenAt"/>): for a fade
-    /// whose trace runs on into other owners' fades. The view must still end open.</summary>
+    /// <summary>Judge <see cref="OpenWithin"/> on the first opening (<see cref="FadeTrace.FirstOpenAt"/>) and
+    /// <see cref="MinHold"/> on the first black run (<see cref="FadeTrace.FirstBlack"/>), which must not open before
+    /// it: for a fade whose trace runs on into other owners' fades. The view must still end open.</summary>
     public bool FirstOpen;
 
     /// <summary>Every jump frame must be black, and there must be one.</summary>
