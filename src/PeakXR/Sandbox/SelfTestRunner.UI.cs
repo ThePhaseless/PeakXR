@@ -1077,7 +1077,7 @@ internal sealed partial class SelfTestRunner
             }
             size[pass * 2] = EmDegrees(nameText);
             Affordance.ResetGate();
-            if (!Affordance.DenyAtHand(false, DenyReason.Locked))
+            if (!Affordance.DenyKeptAtHand(false, DenyReason.Locked))
             {
                 Fail("Locked refusal not accepted");
                 yield break;

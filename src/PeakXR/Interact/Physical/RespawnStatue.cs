@@ -13,9 +13,8 @@ namespace PeakXR.Interact.Physical;
 /// holds the game's own interact on it (the vanilla cast, timeToOpen; nothing new on the network) while it stays
 /// there; taking the hand off cancels, and a grip that took the statue holds the cast at 0 once the hand is off it
 /// (<see cref="StatueTouch.HoldsAtZero"/>). The touching hand gets the hold ring and the progress ramp, a contact tick
-/// on touch and at the end. A spent statue is refused at the hand (UsedUp, statue red); someone down in a run without
-/// revives gets the NoRevive notice as the cast starts, since it then only gives items. A statue that revived someone
-/// gives the Revived notice. With nobody down the cast gives items, as in the flat game (RespawnChest.cs:56-60).
+/// on touch and at the end. A spent statue is refused at the hand (UsedUp, one buzz). Whether it revives or only gives
+/// items is the game's own business, as in the flat game (RespawnChest.cs:51-60).
 /// </summary>
 internal static class RespawnStatue
 {
@@ -40,7 +39,6 @@ internal static class RespawnStatue
     private static int touchFrame = -10;
     private static bool touchLeft;
     private static bool casting;
-    private static bool revives;
 
     /// <summary>The statue a hand is on this frame, for the self-test (vr.275).</summary>
     internal static RespawnChest Touched => Touch.Active ? statue : null;
@@ -84,11 +82,7 @@ internal static class RespawnStatue
             if (reason == DenyReason.UsedUp)
                 Affordance.DenyAtHand(touchLeft, reason, default, statue);
             else
-            {
                 Affordance.Contact(touchLeft);
-                if (reason == DenyReason.NoRevive)
-                    Affordance.Inform(touchLeft, statue.Center(), reason, default);
-            }
         }
         if (reason == DenyReason.UsedUp)
             return;
@@ -97,7 +91,6 @@ internal static class RespawnStatue
         if (interaction != null && ReferenceEquals(interaction.currentHeldInteractible, statue))
         {
             casting = true;
-            revives = down && Ascents.canReviveDead;
             Affordance.Progress(touchLeft, Mathf.Clamp01(interaction.constantInteractableProgress));
         }
     }
@@ -145,8 +138,7 @@ internal static class RespawnStatue
         Touch.Reset();
     }
 
-    /// <summary>The cast ran out on the statue (it is spent now): a contact tick, and Revived when it brought
-    /// someone back (RespawnChest.cs:51-55).</summary>
+    /// <summary>The cast ran out on the statue (it is spent now): a contact tick.</summary>
     private static void Finished()
     {
         if (!casting || statue == null)
@@ -159,8 +151,6 @@ internal static class RespawnStatue
         {
             casting = false;
             Affordance.Contact(touchLeft);
-            if (revives)
-                Affordance.Inform(touchLeft, statue.Center(), DenyReason.Revived, default);
         }
         else if (
             interaction == null

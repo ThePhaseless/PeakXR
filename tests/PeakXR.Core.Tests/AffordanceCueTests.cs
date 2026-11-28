@@ -50,9 +50,27 @@ public class AffordanceCueTests
     public void Glyphs_DistinguishCategories()
     {
         Assert.Equal(CueGlyph.Slash, DenyGlyph.For(DenyReason.OutOfReach));
-        Assert.Equal(CueGlyph.Bar, DenyGlyph.For(DenyReason.PocketsFull));
-        Assert.Equal(CueGlyph.Wait, DenyGlyph.For(DenyReason.KeepHolding));
-        Assert.Equal(CueGlyph.Pin, DenyGlyph.For(DenyReason.Dropped));
+        Assert.Equal(CueGlyph.None, DenyGlyph.For(DenyReason.PocketsFull));
+        Assert.Equal(CueGlyph.None, DenyGlyph.For(DenyReason.KeepHolding));
+        Assert.Equal(CueGlyph.None, DenyGlyph.For(DenyReason.Dropped));
+        Assert.Equal(CueGlyph.Flame, DenyGlyph.For(DenyReason.NotLit));
+    }
+
+    [Fact]
+    public void Flame_IsOneClosedTeardrop_InsideTheRing()
+    {
+        var a = GlyphShape.Stroke(CueGlyph.Flame, 0);
+        Assert.InRange(a.Length, 4, GlyphShape.MaxPoints);
+        Assert.Equal(a[0], a[^1]);
+        Assert.Empty(GlyphShape.Stroke(CueGlyph.Flame, 1));
+        foreach (var p in a)
+            Assert.True(p.Length() <= 0.85f, $"flame leaves the ring at {p}");
+        // Pointed at the top, round at the bottom: the highest point is the tip on the centre line.
+        var top = a[0];
+        foreach (var p in a)
+            if (p.Y > top.Y)
+                top = p;
+        Assert.Equal(0f, top.X, 3);
     }
 
     [Fact]

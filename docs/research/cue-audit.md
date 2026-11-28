@@ -39,7 +39,7 @@ Drop the ring, glyph, label, hint line, teal spot, sounds and tint. Whether the 
 | R9 | UsedUp | Item at 0 uses, spent statue or book, empty rope shooter, no pitons (UseDenial.cs:71, :79, :426; Physical/RespawnStatue.cs:85; Physical/WorldHolds.cs:219; Physical/FireGestures.cs:306; Tools/HandPiton.cs:132) | CUT | Hotbar uses and fuel, TRIGGER label gone (A/GUIManager.cs:1205); a spent statue stands open and is not interactible (A/RespawnChest.cs:12, :89); a spent fire is not interactible (A/Campfire.cs:359-362) | Haptic only on the press |
 | R10 | CantHolster | Shoulder or body-slot holster refused (Inventory/BodyInventory.cs:690; Core/PackDrop.cs:54) | KEEP | The body slot is a VR gesture | Haptic and ring, no hint line |
 | R11 | WrongAngle | Feed angle, kick cone, reach-out, pack drop angle (ParityFeedback.cs:50; SocialHands.cs:586, :948, :1303, :1493; Inventory/PackStash.cs:689) | KEEP | Angle from the head while the hand points elsewhere | Keep the teal stand spot |
-| R12 | KeepHolding | Timed hold released early (ParityFeedback.cs:52) | CLARIFY | Needed, but it's not a refusal | Show the unfilled hold ring (prompt Hold glyph), no red ring or Wait arc |
+| R12 | KeepHolding | Timed hold released early (ParityFeedback.cs:52); corrected below: every hammer strike in while the cast still fills | CLARIFY | Needed, but it's not a refusal | Show the unfilled hold ring (prompt Hold glyph), no red ring or Wait arc; done as a silent white hold ring (see Implemented) |
 | R13 | MovedAway | Piton preview left range during the hold (Tools/SpikeCue.cs:87) | KEEP | Hand range | none |
 | R14 | NotWhileClimbing | Pick up a non-pocketable item while climbing (PhysicalInteraction.cs:1234) | CUT | Game rule, flat equally silent (A/Item.cs:583-587) | Haptic only |
 | R15 | HandsFull | Item hand grips a handle, friend or reach-out (PhysicalInteraction.cs:1013; SocialHands.cs:120, :816, :993) | CLARIFY | A VR hand state | Merge with R49 into one "this hand is holding something" cue: slash and a teal ring on the free hand |
@@ -50,7 +50,7 @@ Drop the ring, glyph, label, hint line, teal spot, sounds and tint. Whether the 
 | R18a | CantSwitch (spectate) | Point-to-spectate at nobody or yourself (Locomotion/LocomotionInput.cs:1094, :1115, :1219) | KEEP | VR gesture | none |
 | R18b | CantSwitch (game) | Stick switch, put-away or pack wheel the game ignores (LocomotionInput.cs:1182; BodyInventory.cs:690; PackStash.cs:555) | CUT | `CharacterItems.DoSwitching` rules, flat silent | Haptic only |
 | R19 | NeedsGround | Rope or vine shooter in the air; emote on a greyed slice (UseDenial.cs:69; UI/Wheels/RadialWheels.cs:361) | CUT | Label hidden (A/GUIManager.cs:1205); slice greyed (A/EmoteWheelSlice.cs:31-39) | Haptic only |
-| R20 | AimLower / AimHigher (vine) | Vine shooter aimed outside its pitch window (UseDenial.cs:118; Aim/AimReticle.cs:102) | CLARIFY | Aim from the hand, keep | Labels are inverted ("Too steep down" for Aim higher); say "Aim higher"/"Aim lower"; arrows clash with the Lunge and Drop prompt glyphs (G7) |
+| R20 | AimLower / AimHigher (vine) | Vine shooter aimed outside its pitch window (UseDenial.cs:118; Aim/AimReticle.cs:102) | CLARIFY | Aim from the hand, keep | Labels are inverted ("Too steep down" for Aim higher); say "Aim higher"/"Aim lower"; arrows clash with the Lunge and Drop prompt glyphs (G7). Corrected below: the vine mapping was right, the label fit only the vine |
 | R21 | AimHigher (lid, altar) | Low grip on a case lid; which altar socket (Physical/LidGesture.cs:176, :177; Physical/WorldHolds.Summit.cs:187) | CLARIFY | VR gesture, keep | One Mark only (the lid fires Inform and Mark in the same frame); teal ring where the hand should go, no arrow |
 | R22 | FriendsFar | Light or cook at a fire with friends out of range (Physical/FireGestures.cs:441) | CUT | Game prompt lists who is missing and how far (A/Campfire.cs:404-420) | Show the game's prompt text in VR (finding 1) |
 | R23 | PocketsFull | Grip or pickup with full pockets, up to three times per pickup (PhysicalInteraction.cs:945, :1161, :1232, :1328; InteractPatches.cs:422) | CUT | Wrist hotbar shows full slots; flat is silent (A/Item.cs:580) | Haptic once per attempt; also fixes #162 |
@@ -206,3 +206,54 @@ Three reasons (TooHeavy, CantCook, FuseLit) have no production raiser. Only one 
 - Reasons picked inside Core helpers (`StowRefusal`, `CookCheck`, `BlockReason`, `WheelRefusal`, the PackStash verdicts, `TraversalRefusal`, `SocialIntent`) are filed under the reason they return, not listed per helper.
 - U rows cite the file that draws each surface; their trigger conditions are in each file's header comment, not given line by line.
 - Two facts behind the CUT verdicts were read in code: TargetPrompt sets all prompt text to alpha 0 in VR with `UI.ActionHintText` off (UI/Spatial/TargetPrompt.cs:239-240), and a button label shows only while the game's prompt object is active (UI/Spatial/ButtonLabels.cs:176-178), for a while after it changes and while the player looks at the controller (Core/SpatialUI.cs:199-203). The credits' 20 s is the game's rule (A/PeakHandler.cs:231).
+
+## Implemented on feat/cue-trim
+
+Built on master `c16ad599`. Both open questions above were answered yes: a CUT reason keeps the bare DENY haptic, once per attempt, and the VR prompt shows the game's own text. What changed, by area:
+
+- One budget in Core. `CueBudget` (Core/Affordance.cs) holds the rules. `HapticOnly` lists every CUT reason, the retired ones and eight partial reasons (CantUse, TooSoon, PackFull, CantSwitch, Blocked, Locked, NotNow, NeedsFriend). The few KEEP sites with a partial reason opt in through `Affordance.DenyKept`, `DenyKeptAtHand` and `keep: true` on `Hover` and `Inform`. A site that was missed therefore falls back to fewer cues. `Tints` is true only for InTheWay, and `SoundFor` gives a coaching mark no sound. Placement ghosts keep their own red path.
+- What a haptic-only refusal does. It plays the DENY triple (or SLIP, per `DenyHaptics.For`) once per attempt and writes a capture and a log line. It draws no ring, plays no sound, and shows no label, hint, tint or teal spot. Hovers, informs and marks of such a reason do nothing. NoStamina also pulses the wrist bar (`StatusAlerts.Raise`).
+- Coaching marks get their own reason, `DenyReason.Coach`: a teal ring with no glyph. `Affordance.Mark(left, pos, hint, text)` draws it each frame it is called, with no haptic. A one-shot `Inform` with Coach adds one TICK, with no bell and no pin. A Coach cue with no text draws no label and leaves its first-time bit unset.
+- Nothing is renumbered. ItemWouldDrop, Stowed, Dropped, PackWouldDrop, TooHeavy, CantCook, FuseLit, UseOtherHand and Revived keep their slots. Nothing raises them, and they have no label, hint or glyph. FriendsFar and NoRevive stay as Core return values with no cue. `CueGlyph` gains `None` (no strokes) and `Flame` (NotLit). Glyphs that no reason maps to any more keep their index and strokes.
+- Runtime. Hovers are silent. No would-work note follows a refusal. The held item and UI graphics are no longer tinted. The cancel sound is one soft 1200 Hz click. SLIP is one 0.23 s buzz fading from 0.5 to 0.22. Danger at the feet (falling, the bridge, passing out) is the ALARM train alone.
+- Prompt (U11, U12). In VR, `TargetPrompt` shows the game's prompt text, and the Hold ring is the only glyph left. A plain pickup with its name hidden stays glow-only. The verb glyphs, the wrist struggle glyphs, the new-target tick and the campfire text patch are gone. The struggle prompt gives one Contact per hand.
+- Removed. The world notices (R53a: cannon shot, flag, checkpoint, countdown ticks, emote played), the heartbeat and climb ALARM beats (H8; StatusAlerts now ticks while climbing too), the amulet pips (U19), `MoraleBoostTextPatch` (the game's MORALEBOOST word shows again), the render-scale notice, the cooking danger train and the FriendsFar friend marks.
+- Self-test. Steps judge a haptic-only refusal with `ExpectBuzz` (`CueCapture.Buzzed`). Hovers and marks are read with `AffordanceRuntime.HoverDrawn`. The amulet-pips and heartbeat steps are gone. `docs/testing.md` has the details.
+
+### Correction to R20
+
+The audit said the vine labels were inverted. They are not. The game accepts a shot only while the vertical part of the aim lies between -0.7 and 0.5 (A/VineShooter.cs:82-87). `UseDenial.Why` (UseDenial.cs:98-118) returns AimLower above 0.5 and AimHigher below -0.7, which is correct. The confusion came from AimHigher having three meanings:
+
+1. Vine and chain shooter: it points too steeply down, so raise it.
+2. A low grip on a closed suitcase (LidGesture.cs:176-177): grip higher, on the lid edge.
+3. The summit altar (WorldHolds.Summit.cs:187-191): reach up to the higher socket.
+
+Its first-time label, "Too steep down", fitted only the shooter. Now the lid and the altar draw a Coach mark, a teal ring where the hand should go. The arrows and the aim text belong to the shooter alone: AimHigher reads "Aimed too low" / "Point the shooter higher", and AimLower reads "Aimed too high" / "Point the shooter lower".
+
+### Correction to R12
+
+KeepHolding is not about a timed hold released early. Its only raiser is the hammer (Tools/SpikeHammer.cs:99-100): every strike is in, and the cast still fills at the capped pace. It is neither a refusal nor a cancel. `ParityFeedback` now draws it as a `Hover` each frame it is reported. That is a white ring (the prompt hold ring's colour) with the dark rim and no glyph. It plays no sound and no haptic, and it goes once the spike is in. The hover's "Keep holding" label still shows. `vr.44d-hammer-spike` checks it with `HoverDrawn` and checks that the hand stays quiet.
+
+### Assumptions made while implementing
+
+- TooSoon keeps the Wait glyph. Its only kept raiser, a bug report still being written, is a real wait. NotNow shares the glyph.
+- HandsFull (R15, R49). The merged cue is HandsFull with a slash and `DenyHint.OtherHand(left)`, a teal spot on the free hand. UseOtherHand is retired, and HandsFull reads "This hand is busy" / "Use your other hand".
+- NeedsTwoHands while holding an item. The refused hand gets DENY and the free hand gets the Contact TICK, once per attempt. The visible part is the second-grip ring, which the refusal forces on for the refusal's fade. When the item has no second-grip spot, a Coach mark sits at the item centre for that fade. With the laser shown or `UI.ActionHints` off, only the buzz and the tick remain.
+- NeedsTwoHands at the give-up chord (Social/SocialHands.cs, one grip closed while passed out) stays haptic-only and was not edited. No item is held there, so no second-grip ring can show. The DENY on the gripping hand and the TICK on the other hand already say "both hands", and the give-up ring is the visible part. This settles R6's "needs a cue" as "the other hand's tick is the cue". If players miss it in the headset, a Coach `Inform` on the free hand, as the carry nudge has, is a one-line follow-up.
+- Carry nudge (`SocialHands.NudgeCarry`). The other hand gets a Coach `Inform` at the spot it should grip, with no refusal.
+- The wrong piton slot (Tools/SpikeCue.cs) is a VR hold mismatch, so it stays KEEP: the hover is kept, and so is the press refusal with its ring at the slot that works, with no tint.
+- The face-only trigger with the head untracked (Physical/HeldGestures.cs) is PeakXR's own refusal (`TriggerRefused`). A flat player would just use the item, so it stays KEEP, as NotNow, or as WouldPetrify when that applies, and loses its held-item tint.
+- A bare grip on a skeleton (`SocialHands.Skeleton`, CantUse) is CUT. The game gives no feedback there either (A/Skelleton.cs:58-63).
+- `PhysicalInteraction.PickupSwapped` stays a HappenedHere system notice.
+- NoPath also covers a pointed backpack hidden behind a low wall (Core/PackDrop.cs). It goes haptic-only along with R43.
+- Morale boost. `MoraleBoostTextPatch` is deleted, so the game's MORALEBOOST word plays as in vanilla. `MoraleBoostPatch`, the controller pulse, stays.
+- Credits. The skip-ready moment gives one Contact on the off hand, plus the bell.
+- World notices (R53a) are removed. The statue touch keeps its Contact, and a lit cannon keeps its fuse progress ramp on the off hand.
+- Amulet pips (U19) are removed rather than made opt-in.
+- #162. The one-cue fix is already on master (`4adf816f`). This change also makes the PocketsFull reports a single buzz.
+- Keyboard (R17b). `VRKeyboard.Press` returns whether the key took effect, and a poke ticks only on an accepted key. A refused key gets its kept PackFull cue and no tick.
+- CantSwitch has no hint line. The lone-spectate refusal fires when there is nobody to point at, so its first-time label alone covers the spectate sites.
+
+### Known gap
+
+The NotHere hint, "Start it from the title", fits the practice row. It is wrong for the two other NotHere raisers: the rope pump on someone else's rope (Climb/ClimbHands.cs) and the invite kiosk online (UI/Lobby/InviteNote.cs). The gap predates this branch. The hint stays so the practice test (`PracticeTests`) holds. A per-site hint text is the fix.

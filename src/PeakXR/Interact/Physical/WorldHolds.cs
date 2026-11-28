@@ -17,11 +17,10 @@ namespace PeakXR.Interact.Physical;
 /// <summary>
 /// <c>interact.world</c>: world props the hands act on beyond the item gestures. Hold the open Book of Bones still over a
 /// skeleton to revive it; bring an amulet to its altar socket, lay both palms on the soul pillar, push a hand into
-/// the summit portal; notices for a cannon shot that left you behind, a checkpoint that saved you and a summoned
-/// helicopter, and the summit countdown's last seconds on the wrist; local guards for two vanilla wastes (D11: an amulet put into a full altar, an effigy used
-/// with nobody down) that refuse with the usual cue instead; a scene button only the host can press refuses for
-/// everyone else; the campfire's "can't light" name list stays opt-in text. Every action still ends in the game's own
-/// interact hold or use, and nothing new goes over the network.
+/// the summit portal; a lit cannon's fuse felt on the off hand; local guards for two vanilla wastes (D11: an amulet put
+/// into a full altar, an effigy used with nobody down) that refuse with the usual cue instead; a scene button only the
+/// host can press refuses for everyone else. Every action still ends in the game's own interact hold or use, and
+/// nothing new goes over the network.
 /// </summary>
 public sealed class WorldHoldsFeature : Feature
 {
@@ -83,22 +82,17 @@ public sealed class WorldHoldsFeature : Feature
         Patch(typeof(WorldHolds.PortalSeen));
         Patch(typeof(WorldHolds.StatueHoldStart));
         Patch(typeof(WorldHolds.CannonLit));
-        Patch(typeof(WorldHolds.CannonLaunch));
-        Patch(typeof(WorldHolds.CheckpointUsed));
-        Patch(typeof(WorldHolds.FlareSummon));
-        Patch(typeof(WorldHolds.SummitCountdown));
         Patch(typeof(WorldHolds.Sample));
         Patch(typeof(WorldHolds.SkeletonSeen));
         Patch(typeof(WorldHolds.AltarFull));
         Patch(typeof(WorldHolds.EffigyNobodyDown));
         Patch(typeof(WorldHolds.HostButton));
-        Patch(typeof(WorldHolds.CampfireText));
     }
 }
 
 /// <summary>Per-frame state and patch bodies of <see cref="WorldHoldsFeature"/>. Local VR player only. The summit
-/// props (altar socket, soul pillar, portal) live in <c>WorldHolds.Summit.cs</c>, the notices (cannon, checkpoint,
-/// flare) in <c>WorldHolds.Notices.cs</c>.</summary>
+/// props (altar socket, soul pillar, portal) live in <c>WorldHolds.Summit.cs</c>, the cannon's fuse ramp
+/// (<see cref="TickCannon"/>) in its own part.</summary>
 internal static partial class WorldHolds
 {
     /// <summary>The book hand above the skeleton's hips (<c>Skelleton.Center</c>, Skelleton.cs:87): radius and height
@@ -148,7 +142,7 @@ internal static partial class WorldHolds
         TickStatuePoint(c, on);
         TickPillar(c, on);
         TickPortal(on);
-        TickNotices(c);
+        TickCannon(c);
     }
 
     private static void TickBook(Character c, bool active)
@@ -201,13 +195,7 @@ internal static partial class WorldHolds
         // Until it starts, the rule of a use on your own body (HeldGestures) says what it takes, at the book hand.
         if (uses && (Book.Settling || Book.NeedsStill))
         {
-            Affordance.Mark(
-                left,
-                bookPoint,
-                DenyReason.HappenedHere,
-                DenyHint.At(bookPoint),
-                "Hold still"
-            );
+            Affordance.Mark(left, bookPoint, DenyHint.At(bookPoint), "Hold still");
             if (Book.Settling)
                 Affordance.Progress(left, Book.Fraction);
         }
@@ -361,31 +349,6 @@ internal static partial class WorldHolds
                 default,
                 __instance
             );
-        }
-    }
-
-    /// <summary>
-    /// Campfire.GetInteractionText (Campfire.cs:272-287): an unlit fire with friends away lists every missing name and
-    /// distance. In VR that list is opt-in text (<c>UI.ActionHintText</c>); the refusal cue shows who is missing.
-    /// </summary>
-    [HarmonyPatch]
-    internal static class CampfireText
-    {
-        private static MethodBase TargetMethod() =>
-            GameMember.Method(typeof(Campfire), "GetInteractionText");
-
-        private static void Postfix(Campfire __instance, ref string __result)
-        {
-            if (
-                !VRSession.Active
-                || __instance.Lit
-                || AffordanceFeature.ActionHintText == null
-                || AffordanceFeature.ActionHintText.Value
-                || __result == null
-                || __result.IndexOf('\n') < 0
-            )
-                return;
-            __result = LocalizedText.GetText("CANTLIGHT");
         }
     }
 }

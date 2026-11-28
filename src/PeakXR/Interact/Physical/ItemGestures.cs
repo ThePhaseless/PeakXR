@@ -88,7 +88,6 @@ internal static class ItemGestures
         // Body, face and bugle contacts are the player's dwells, in real seconds (Speedy Mode, GameUtils.cs:84).
         HeldGestures.Tick(rig, cfg, Time.unscaledDeltaTime);
         ParasolRunner.Instance.Tick(input, cfg, dt);
-        CookWarning();
     }
 
     /// <summary>Patched before Item.CancelUsePrimary/CancelUseSecondary: a cast of the local VR player's held
@@ -287,43 +286,6 @@ internal static class ItemGestures
             Affordance.DenyAtHand(LocalHold.ItemInLeftHand, DenyReason.NeedsFriend, default, item);
     }
 
-    private static ItemCooking cooking;
-    private static int explodeAt;
-
-    /// <summary>
-    /// Danger while the held item cooks toward harm (<see cref="CookRisk"/>): the campfire hold (cook gesture or grip,
-    /// Campfire.cs:312-349) is under way and finishing it would burn, wreck or blow up the item. Urgency follows the
-    /// hold, so the warning speeds up as the cook nears done.
-    /// </summary>
-    private static void CookWarning()
-    {
-        var interaction = Interaction.instance;
-        if (
-            cooking == null
-            || !cooking.canBeCooked
-            || interaction == null
-            || interaction.currentHeldInteractible is not Campfire
-            || interaction.currentConstantInteractableTime <= 0f
-        )
-            return;
-        if (
-            Held.data == null
-            || !Held.data.TryGetDataEntry<IntItemData>(DataEntryKey.CookedAmount, out var cooked)
-            || !CookRisk.NextHarms(
-                cooked.Value,
-                cooking.wreckWhenCooked,
-                explodeAt,
-                !cooking.ignoreDefaultCookBehavior
-            )
-        )
-            return;
-        Affordance.Danger(
-            HoldLeft,
-            Held.transform.position,
-            Mathf.Clamp01(interaction.constantInteractableProgress)
-        );
-    }
-
     private static void Bind(Item item)
     {
         ItemChanged = !ReferenceEquals(item, boundItem);
@@ -334,19 +296,6 @@ internal static class ItemGestures
         Bugle = item != null ? item.GetComponent<BugleSFX>() : null;
         Parasol = item != null ? item.GetComponent<Parasol>() : null;
         Use = UseOf(item);
-        cooking = item != null ? item.GetComponent<ItemCooking>() : null;
-        explodeAt = 0;
-        if (cooking != null)
-        {
-            foreach (var behaviour in cooking.additionalCookingBehaviors)
-            {
-                if (
-                    behaviour is CookingBehavior_Explode
-                    && (explodeAt == 0 || behaviour.cookedAmountToTrigger < explodeAt)
-                )
-                    explodeAt = behaviour.cookedAmountToTrigger;
-            }
-        }
     }
 
     /// <summary>Skeletons farther than this from the held book are ignored, metres.</summary>

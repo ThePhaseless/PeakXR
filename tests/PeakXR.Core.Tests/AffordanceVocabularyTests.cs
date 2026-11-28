@@ -6,60 +6,64 @@ public class AffordanceVocabularyTests
     const int Rate = 44100;
 
     [Theory]
-    [InlineData(DenyReason.OutOfReach, CueGlyph.Slash)]
-    [InlineData(DenyReason.NoWall, CueGlyph.Slash)]
-    [InlineData(DenyReason.Overhang, CueGlyph.Slash)]
-    [InlineData(DenyReason.TooFlat, CueGlyph.Slash)]
-    [InlineData(DenyReason.TooSteep, CueGlyph.Slash)]
-    [InlineData(DenyReason.NoStamina, CueGlyph.Stamina)]
-    [InlineData(DenyReason.NeedsTwoHands, CueGlyph.TwoHands)]
-    [InlineData(DenyReason.CantThrow, CueGlyph.Slash)]
-    [InlineData(DenyReason.CantUse, CueGlyph.Slash)]
-    [InlineData(DenyReason.UsedUp, CueGlyph.Empty)]
-    [InlineData(DenyReason.CantHolster, CueGlyph.Bar)]
-    [InlineData(DenyReason.PackFull, CueGlyph.Bar)]
-    [InlineData(DenyReason.PocketsFull, CueGlyph.Bar)]
-    [InlineData(DenyReason.HandsFull, CueGlyph.Bar)]
-    [InlineData(DenyReason.WrongAngle, CueGlyph.Slash)]
-    [InlineData(DenyReason.KeepHolding, CueGlyph.Wait)]
     [InlineData(DenyReason.TooSoon, CueGlyph.Wait)]
-    [InlineData(DenyReason.CantSwitch, CueGlyph.Wait)]
-    [InlineData(DenyReason.MovedAway, CueGlyph.Slash)]
-    [InlineData(DenyReason.NotWhileClimbing, CueGlyph.Slash)]
-    [InlineData(DenyReason.NeedsGround, CueGlyph.Ground)]
-    [InlineData(DenyReason.AimLower, CueGlyph.ArrowDown)]
-    [InlineData(DenyReason.AimHigher, CueGlyph.ArrowUp)]
-    [InlineData(DenyReason.FriendsFar, CueGlyph.People)]
-    [InlineData(DenyReason.StuckToHand, CueGlyph.Slash)]
-    [InlineData(DenyReason.ItemWouldDrop, CueGlyph.Slash)]
-    [InlineData(DenyReason.PackWouldDrop, CueGlyph.Slash)]
-    [InlineData(DenyReason.NotHere, CueGlyph.Padlock)]
-    [InlineData(DenyReason.Stowed, CueGlyph.Pin)]
-    [InlineData(DenyReason.Dropped, CueGlyph.Pin)]
-    [InlineData(DenyReason.NotLit, CueGlyph.Empty)]
-    [InlineData(DenyReason.Blocked, CueGlyph.Padlock)]
-    [InlineData(DenyReason.Locked, CueGlyph.Padlock)]
-    [InlineData(DenyReason.Occupied, CueGlyph.Slash)]
-    [InlineData(DenyReason.Unanchored, CueGlyph.Wait)]
-    [InlineData(DenyReason.Carried, CueGlyph.Slash)]
-    [InlineData(DenyReason.NotInTrouble, CueGlyph.Slash)]
     [InlineData(DenyReason.NotNow, CueGlyph.Wait)]
-    [InlineData(DenyReason.TooHeavy, CueGlyph.Weight)]
-    [InlineData(DenyReason.Spoiled, CueGlyph.Wavy)]
-    [InlineData(DenyReason.CantCook, CueGlyph.Slash)]
-    [InlineData(DenyReason.NeedsFriend, CueGlyph.People)]
-    [InlineData(DenyReason.NoPath, CueGlyph.Slash)]
-    [InlineData(DenyReason.CantClone, CueGlyph.Slash)]
-    [InlineData(DenyReason.Petrified, CueGlyph.Padlock)]
-    [InlineData(DenyReason.FuseLit, CueGlyph.Danger)]
+    [InlineData(DenyReason.AimHigher, CueGlyph.ArrowUp)]
+    [InlineData(DenyReason.AimLower, CueGlyph.ArrowDown)]
+    [InlineData(DenyReason.NotHere, CueGlyph.Padlock)]
+    [InlineData(DenyReason.Locked, CueGlyph.Padlock)]
+    [InlineData(DenyReason.NotLit, CueGlyph.Flame)]
     [InlineData(DenyReason.DangerSoon, CueGlyph.Danger)]
     [InlineData(DenyReason.WouldPetrify, CueGlyph.Danger)]
+    [InlineData(DenyReason.OutOfReach, CueGlyph.Slash)]
+    [InlineData(DenyReason.WrongAngle, CueGlyph.Slash)]
+    [InlineData(DenyReason.HandsFull, CueGlyph.Slash)]
+    [InlineData(DenyReason.CantHolster, CueGlyph.Slash)]
+    [InlineData(DenyReason.PackFull, CueGlyph.Slash)]
+    [InlineData(DenyReason.CantSwitch, CueGlyph.Slash)]
+    [InlineData(DenyReason.Blocked, CueGlyph.Slash)]
+    [InlineData(DenyReason.InTheWay, CueGlyph.Slash)]
+    [InlineData(DenyReason.CantUse, CueGlyph.Slash)]
+    [InlineData(DenyReason.NoWall, CueGlyph.Slash)]
+    [InlineData(DenyReason.MovedAway, CueGlyph.Slash)]
+    [InlineData(DenyReason.CantThrow, CueGlyph.Slash)]
+    [InlineData(DenyReason.StuckToHand, CueGlyph.Slash)]
+    [InlineData(DenyReason.NothingHeld, CueGlyph.Slash)]
+    [InlineData(DenyReason.CantDrop, CueGlyph.Slash)]
     [InlineData(DenyReason.MicAlwaysOn, CueGlyph.Slash)]
-    [InlineData(DenyReason.UseOtherHand, CueGlyph.Bar)]
-    [InlineData(DenyReason.Stuck, CueGlyph.Wait)]
-    [InlineData(DenyReason.Revived, CueGlyph.Pin)]
-    [InlineData(DenyReason.NoRevive, CueGlyph.People)]
-    [InlineData(DenyReason.HappenedHere, CueGlyph.Pin)]
+    [InlineData(DenyReason.Overhang, CueGlyph.Slash)]
+    [InlineData(DenyReason.TooFlat, CueGlyph.Slash)]
+    [InlineData(DenyReason.Coach, CueGlyph.None)]
+    [InlineData(DenyReason.HappenedHere, CueGlyph.None)]
+    [InlineData(DenyReason.KeepHolding, CueGlyph.None)]
+    [InlineData(DenyReason.NoStamina, CueGlyph.None)]
+    [InlineData(DenyReason.NeedsTwoHands, CueGlyph.None)]
+    [InlineData(DenyReason.UsedUp, CueGlyph.None)]
+    [InlineData(DenyReason.NotWhileClimbing, CueGlyph.None)]
+    [InlineData(DenyReason.NeedsGround, CueGlyph.None)]
+    [InlineData(DenyReason.FriendsFar, CueGlyph.None)]
+    [InlineData(DenyReason.PocketsFull, CueGlyph.None)]
+    [InlineData(DenyReason.Occupied, CueGlyph.None)]
+    [InlineData(DenyReason.Unanchored, CueGlyph.None)]
+    [InlineData(DenyReason.Carried, CueGlyph.None)]
+    [InlineData(DenyReason.NotInTrouble, CueGlyph.None)]
+    [InlineData(DenyReason.TooSteep, CueGlyph.None)]
+    [InlineData(DenyReason.Spoiled, CueGlyph.None)]
+    [InlineData(DenyReason.NoPath, CueGlyph.None)]
+    [InlineData(DenyReason.CantClone, CueGlyph.None)]
+    [InlineData(DenyReason.Petrified, CueGlyph.None)]
+    [InlineData(DenyReason.Stuck, CueGlyph.None)]
+    [InlineData(DenyReason.NoRevive, CueGlyph.None)]
+    [InlineData(DenyReason.NeedsFriend, CueGlyph.None)]
+    [InlineData(DenyReason.ItemWouldDrop, CueGlyph.None)]
+    [InlineData(DenyReason.Stowed, CueGlyph.None)]
+    [InlineData(DenyReason.Dropped, CueGlyph.None)]
+    [InlineData(DenyReason.PackWouldDrop, CueGlyph.None)]
+    [InlineData(DenyReason.TooHeavy, CueGlyph.None)]
+    [InlineData(DenyReason.CantCook, CueGlyph.None)]
+    [InlineData(DenyReason.FuseLit, CueGlyph.None)]
+    [InlineData(DenyReason.UseOtherHand, CueGlyph.None)]
+    [InlineData(DenyReason.Revived, CueGlyph.None)]
     public void Glyph_FollowsTheCueTable(DenyReason reason, CueGlyph glyph) =>
         Assert.Equal(glyph, DenyGlyph.For(reason));
 
@@ -74,15 +78,75 @@ public class AffordanceVocabularyTests
         Assert.Equal(DenyReason.NothingHeld + 1, DenyReason.CantDrop);
         Assert.Equal(DenyReason.CantDrop + 1, DenyReason.WouldPetrify);
         Assert.Equal(DenyReason.WouldPetrify + 1, DenyReason.InTheWay);
-        Assert.Equal(DenyReason.InTheWay + 1, DenyReason.Count);
+        Assert.Equal(DenyReason.InTheWay + 1, DenyReason.Coach);
+        Assert.Equal(DenyReason.Coach + 1, DenyReason.Count);
     }
 
     [Fact]
     public void WouldPetrify_SaysItPetrifies()
     {
         Assert.Equal("Would petrify you", DenyText.Label(DenyReason.WouldPetrify));
-        Assert.Equal("A campfire lowers it", DenyText.Hint(DenyReason.WouldPetrify));
+        Assert.Equal("", DenyText.Hint(DenyReason.WouldPetrify));
     }
+
+    [Fact]
+    public void Aim_NamesTheShooterAndTheWayToTurnIt()
+    {
+        // The vine shooter's window (VineShooter.cs:82-87): AimHigher means it points too far down.
+        Assert.Equal("Aimed too low", DenyText.Label(DenyReason.AimHigher));
+        Assert.Equal("Point the shooter higher", DenyText.Hint(DenyReason.AimHigher));
+        Assert.Equal("Aimed too high", DenyText.Label(DenyReason.AimLower));
+        Assert.Equal("Point the shooter lower", DenyText.Hint(DenyReason.AimLower));
+    }
+
+    [Fact]
+    public void HandsFull_PointsAtTheOtherHand()
+    {
+        Assert.Equal("This hand is busy", DenyText.Label(DenyReason.HandsFull));
+        Assert.Equal("Use your other hand", DenyText.Hint(DenyReason.HandsFull));
+    }
+
+    [Fact]
+    public void LabelsAndHints_FitTheirBoxes()
+    {
+        for (var r = DenyReason.None + 1; r < DenyReason.Count; r++)
+        {
+            Assert.True(DenyText.Label(r).Length <= 20, $"{r}: label '{DenyText.Label(r)}'");
+            Assert.True(DenyText.Hint(r).Length <= 24, $"{r}: hint '{DenyText.Hint(r)}'");
+        }
+    }
+
+    [Theory]
+    [InlineData(DenyReason.Coach)]
+    [InlineData(DenyReason.ItemWouldDrop)]
+    [InlineData(DenyReason.Stowed)]
+    [InlineData(DenyReason.Dropped)]
+    [InlineData(DenyReason.PackWouldDrop)]
+    [InlineData(DenyReason.TooHeavy)]
+    [InlineData(DenyReason.CantCook)]
+    [InlineData(DenyReason.FuseLit)]
+    [InlineData(DenyReason.UseOtherHand)]
+    [InlineData(DenyReason.Revived)]
+    public void CoachAndRetired_HaveNoText(DenyReason reason)
+    {
+        Assert.Equal("", DenyText.Label(reason));
+        Assert.Equal("", DenyText.Hint(reason));
+        Assert.Equal(CueGlyph.None, DenyGlyph.For(reason));
+    }
+
+    [Theory]
+    // D7: only kept refusals name a next step; these say no more than their label.
+    [InlineData(DenyReason.CantHolster)]
+    [InlineData(DenyReason.Locked)]
+    [InlineData(DenyReason.NotNow)]
+    [InlineData(DenyReason.PackFull)]
+    [InlineData(DenyReason.KeepHolding)]
+    [InlineData(DenyReason.NeedsTwoHands)]
+    [InlineData(DenyReason.CantSwitch)]
+    [InlineData(DenyReason.NoStamina)]
+    [InlineData(DenyReason.PocketsFull)]
+    public void TrimmedReasons_HaveNoHint(DenyReason reason) =>
+        Assert.Equal("", DenyText.Hint(reason));
 
     [Fact]
     public void CantDrop_SaysItStays()
@@ -98,22 +162,8 @@ public class AffordanceVocabularyTests
         Assert.Equal("Ping on the other hand", DenyText.Hint(DenyReason.NothingHeld));
     }
 
-    [Fact]
-    public void SpotSet_HoldsUpToCapacityInOrder_AndDropsTheRest()
-    {
-        var s = default(SpotSet);
-        Assert.Equal(0, s.Count);
-        for (int i = 0; i < 6; i++)
-            s = s.And(new Vector3(i, 0f, 0f));
-        Assert.Equal(SpotSet.Capacity, s.Count);
-        for (int i = 0; i < s.Count; i++)
-            Assert.Equal(i, s[i].X);
-        Assert.Equal(Vector3.Zero, s[7]);
-    }
-
     [Theory]
     [InlineData(DenyReason.TooSteep)]
-    [InlineData(DenyReason.TooHeavy)]
     public void SurfacesAndWeight_Slip(DenyReason reason) =>
         Assert.Same(DenyHaptics.Slip, DenyHaptics.For(reason));
 
@@ -152,10 +202,11 @@ public class AffordanceVocabularyTests
         {
             var g = DenyGlyph.For(r);
             Assert.True(Enum.IsDefined(g), $"{r}: glyph {g} undefined");
-            // Wait is drawn by the runtime's sweeping arc; every other glyph needs a stroke of its own.
+            // Wait is drawn by the runtime's sweeping arc and None is the bare ring; every other glyph needs a stroke.
             int points = GlyphShape.Stroke(g, 0).Length;
             Assert.True(
-                g == CueGlyph.Wait || (points >= 2 && points <= GlyphShape.MaxPoints),
+                g is CueGlyph.Wait or CueGlyph.None
+                    || (points >= 2 && points <= GlyphShape.MaxPoints),
                 $"{r}: glyph {g} has no stroke to draw"
             );
         }
@@ -169,10 +220,11 @@ public class AffordanceVocabularyTests
             var a = GlyphShape.Stroke(g, 0);
             var b = GlyphShape.Stroke(g, 1);
             Assert.True(GlyphShape.MaxPoints >= a.Length && GlyphShape.MaxPoints >= b.Length);
-            if (g == CueGlyph.Wait)
+            if (g is CueGlyph.Wait or CueGlyph.None)
             {
-                // The runtime sweeps its arc; no fixed stroke.
+                // Wait's arc is swept by the runtime; None is the bare ring.
                 Assert.Empty(a);
+                Assert.Empty(b);
                 continue;
             }
             Assert.True(a.Length >= 2, g.ToString());
@@ -193,7 +245,10 @@ public class AffordanceVocabularyTests
         for (int i = 0; i < all.Length; i++)
         for (int j = i + 1; j < all.Length; j++)
         {
-            if (all[i] == CueGlyph.Wait || all[j] == CueGlyph.Wait)
+            if (
+                all[i] is CueGlyph.Wait or CueGlyph.None
+                || all[j] is CueGlyph.Wait or CueGlyph.None
+            )
                 continue;
             bool same =
                 Same(GlyphShape.Stroke(all[i], 0), GlyphShape.Stroke(all[j], 0))
@@ -212,7 +267,6 @@ public class AffordanceVocabularyTests
 
     [Theory]
     [InlineData(CueSound.Transmit)]
-    [InlineData(CueSound.Cancel)]
     [InlineData(CueSound.EndStop)]
     [InlineData(CueSound.Danger)]
     public void NewTones_AreShortQuietAndClickFree(CueSound sound)
@@ -224,6 +278,26 @@ public class AffordanceVocabularyTests
             peak = Math.Max(peak, Math.Abs(v));
         Assert.True(peak <= CueTones.Peak + 1e-4f);
         Assert.True(peak > 0.05f);
+        Assert.True(Math.Abs(s[0]) < 0.01f && Math.Abs(s[^1]) < 0.01f, "edges must be silent");
+    }
+
+    [Fact]
+    public void Cancel_IsOneSoftShortClick()
+    {
+        var s = CueTones.Make(CueSound.Cancel, Rate);
+        Assert.Equal((int)(Rate * 0.015f), s.Length);
+        float peak = 0f;
+        int crossings = 0;
+        for (int i = 0; i < s.Length; i++)
+        {
+            peak = Math.Max(peak, Math.Abs(s[i]));
+            if (i > 0 && (s[i - 1] < 0f) != (s[i] < 0f))
+                crossings++;
+        }
+        // Half the gain of the other cues.
+        Assert.InRange(peak, CueTones.Peak * 0.4f, CueTones.Peak * 0.5f + 1e-4f);
+        // One 1200 Hz note: about 2 x 1200 x 0.015 = 36 sign changes.
+        Assert.InRange(crossings, 32, 38);
         Assert.True(Math.Abs(s[0]) < 0.01f && Math.Abs(s[^1]) < 0.01f, "edges must be silent");
     }
 

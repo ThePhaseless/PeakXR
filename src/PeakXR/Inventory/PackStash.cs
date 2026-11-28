@@ -183,7 +183,7 @@ internal sealed class PackStash : IGripExtension
         Pocket = pocket;
         shownOn = ground != null ? ground : wearer;
         if (Verdict == DenyReason.None)
-            Affordance.Mark(left, cueAt, DenyReason.HappenedHere, DenyHint.At(cueAt));
+            Affordance.Mark(left, cueAt, DenyHint.At(cueAt));
         else
             Affordance.Hover(left, packAt, Verdict, Hint(Verdict));
         if (!wasOver)
@@ -249,13 +249,7 @@ internal sealed class PackStash : IGripExtension
             PointVerdict = PointVerdictNow(c, h);
             // Not gated on UI.ActionHints: the ring is the only sign the trigger is taken from the item.
             if (PointVerdict == DenyReason.None)
-                Affordance.Mark(
-                    free,
-                    packAt,
-                    DenyReason.HappenedHere,
-                    DenyHint.At(packAt),
-                    "Trigger to open"
-                );
+                Affordance.Mark(free, packAt, DenyHint.At(packAt), "Trigger to open");
             else
                 Affordance.Hover(free, packAt, PointVerdict, PointHint(c, PointVerdict));
             if (t.Acquired)

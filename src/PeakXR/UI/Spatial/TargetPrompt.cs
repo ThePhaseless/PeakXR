@@ -23,14 +23,14 @@ namespace PeakXR.UI.Spatial;
 /// A/GUIManager.cs:1106-1110), the lunge prompt (<c>interactPromptLunge</c>, :94, set at :397) and the web
 /// struggle prompt (<c>strugglePrompt</c>, :100, shown from A/CharacterAfflictions.cs:803). The hold ring of a held
 /// interaction (ui.hand) goes just below the label through <see cref="TryRing"/>.
-/// D8: in VR the verb text (GRAB, CARRY, DROP, EAT, SETPITON, lunge, struggle) gives way to a glyph drawn where the
-/// text was (<see cref="PromptGlyph"/>), the struggle glyph on both wrists, with a tick (and for lunge and struggle a
-/// notice) when a hand prompt appears. <c>UI.ActionHintText</c> brings the verb text back. The item or object name
-/// shows only with <c>UI.TargetNames</c> (or an item in colour-blind mode, <c>UI.ColorBlindNames</c>); without it a plain pickup has no grab glyph either, only the game's glow
-/// on what the hand would grab (<see cref="GripGlow"/>).
+/// D10 (cue audit): in VR the game's own prompt text shows, as on a flat screen; a hand prompt that appears gives its
+/// hand a contact tick (lunge and struggle also a notice). The item or object name shows only with
+/// <c>UI.TargetNames</c> (or an item in colour-blind mode, <c>UI.ColorBlindNames</c>); without it a plain pickup shows
+/// no PICKUP text either, only the game's glow on what the hand would grab (<see cref="GripGlow"/>). A target that
+/// takes a held interaction gets a hold ring beside its prompt (<see cref="PromptGlyph"/>).
 /// P2-6: the label draws over smoke and particles, but when rock (<c>HelperFunctions.terrainMapMask</c>,
 /// A/HelperFunctions.cs:27) stands between the eye and it, short of the target's own surface
-/// (<see cref="PromptOcclusion"/>), it and its glyphs ease to 30% alpha, checked a few times a second.
+/// (<see cref="PromptOcclusion"/>), it and its hold ring ease to 30% alpha, checked a few times a second.
 /// </summary>
 internal sealed class TargetPrompt
 {
@@ -48,21 +48,12 @@ internal sealed class TargetPrompt
     /// <summary>Frames to keep measuring after a target change: the game writes the new name a frame later.</summary>
     private const int RestackFrames = 3;
 
-    /// <summary>Angular size of a verb glyph: a touch above the text line it replaces.</summary>
+    /// <summary>Angular size of the hold ring: a touch above the text line it sits beside.</summary>
     private const float GlyphDegrees = 1.8f;
-    private const float WristGlyphDegrees = 2.4f;
-
-    /// <summary>Glyph slots: primary, secondary, lunge (in place of their text), struggle on the left and right wrist,
-    /// and the hold ring beside the primary glyph.</summary>
-    private const int Glyphs = 6;
-
-    private const int HoldSlot = 5;
 
     /// <summary>Points of the hold ring's fill (<see cref="PromptGlyph.HoldFill"/>).</summary>
     private const int HoldPoints = 17;
 
-    /// <summary>The part whose text each in-place glyph slot replaces.</summary>
-    private static readonly int[] GlyphPart = { 1, 2, 4 };
     private static readonly Color GlyphColor = new(1f, 1f, 1f, 0.9f);
     private static readonly Color GlyphRim = new(0.06f, 0.05f, 0.05f, 0.6f);
 
@@ -87,35 +78,34 @@ internal sealed class TargetPrompt
         nextOcclusionCheck;
     private bool occluded;
 
-    private sealed class GlyphView
+    /// <summary>The hold ring: a thin track on its dark rim, and a bold fill over it.</summary>
+    private sealed class HoldView
     {
         public Transform Root;
-        public LineRenderer First,
-            Second,
-            FirstRim,
-            SecondRim;
-        public PromptVerb Verb;
+        public LineRenderer Fill,
+            Track,
+            Rim;
     }
 
-    private readonly List<CanvasRenderer> verbTexts = new();
+    /// <summary>The primary prompt (PICKUP), hidden in VR for a plain pickup whose name is hidden.</summary>
+    private readonly List<CanvasRenderer> primaryTexts = new();
 
     /// <summary>The target's name (<c>interactName</c>), hidden in VR unless <c>UI.TargetNames</c>.</summary>
     private readonly List<CanvasRenderer> nameTexts = new();
     private readonly GripGlow glow = new();
-    private readonly Vector3[] partCentre = new Vector3[Parts];
-    private readonly GlyphView[] views = new GlyphView[Glyphs];
-    private readonly PromptVerb[] verbs = new PromptVerb[Glyphs];
+
+    /// <summary>Box-local right end of the primary prompt's text, where the hold ring goes.</summary>
+    private Vector2 primaryEnd;
+    private HoldView hold;
+    private bool holdOn;
     private readonly System.Numerics.Vector2[] holdPoints = new System.Numerics.Vector2[HoldPoints];
     private float holdProgress,
         holdDrawn = -1f;
     private GameObject glyphRoot;
-    private bool textHidden,
-        nameHidden,
+    private bool nameHidden,
         lungeShown,
-        pitonShown;
-
-    /// <summary>For the self-test: the prompt's verb text is hidden now (VR, <c>UI.ActionHintText</c> off).</summary>
-    public static bool TextHidden => current != null && current.textHidden;
+        pitonShown,
+        struggleShown;
 
     /// <summary>For the self-test: the target's name is hidden now (VR, <c>UI.TargetNames</c> off).</summary>
     public static bool NameHidden => current != null && current.nameHidden;
@@ -131,7 +121,8 @@ internal sealed class TargetPrompt
 
     public static float LastRadius { get; private set; }
 
-    /// <summary>For the self-test: a glyph for <paramref name="verb"/> is drawn now.</summary>
+    /// <summary>For the self-test: a glyph for <paramref name="verb"/> is drawn now; only <see cref="PromptVerb.Hold"/>
+    /// ever is.</summary>
     public static bool Drawn(PromptVerb verb) => DrawnRoot(verb) != null;
 
     /// <summary>For the self-test: the posed root of the glyph drawn now for <paramref name="verb"/> (its strokes
@@ -139,14 +130,10 @@ internal sealed class TargetPrompt
     public static Transform DrawnRoot(PromptVerb verb)
     {
         var prompt = current;
-        if (prompt == null || verb == PromptVerb.None)
+        if (prompt == null || verb != PromptVerb.Hold || prompt.glyphRoot == null)
             return null;
-        foreach (var v in prompt.views)
-        {
-            if (v != null && v.Verb == verb && (v.First.enabled || v.FirstRim.enabled))
-                return v.Root;
-        }
-        return null;
+        var v = prompt.hold;
+        return v.Track.enabled || v.Rim.enabled ? v.Root : null;
     }
 
     /// <summary>For the self-test: how full the drawn hold ring is (0..1), or -1 when none is drawn.</summary>
@@ -180,7 +167,7 @@ internal sealed class TargetPrompt
         box.SetAlpha(1f);
         SetAlpha(nameTexts, 1f);
         glow.Release();
-        verbTexts.Clear();
+        primaryTexts.Clear();
         nameTexts.Clear();
         ClearGlyphs();
         box.Restore();
@@ -192,7 +179,7 @@ internal sealed class TargetPrompt
     public void Forget()
     {
         glow.Release();
-        verbTexts.Clear();
+        primaryTexts.Clear();
         nameTexts.Clear();
         ClearGlyphs();
         box.Forget();
@@ -228,16 +215,14 @@ internal sealed class TargetPrompt
         {
             height = box.Stack(Spacing);
             restack = changed ? RestackFrames : restack - 1;
-            foreach (int p in GlyphPart)
+            if (parts[1] != null && parts[1].transform is RectTransform rect)
             {
-                if (parts[p] != null && parts[p].transform is RectTransform rect)
-                    partCentre[p] = box.ContentBounds(rect).center;
+                var b = box.ContentBounds(rect);
+                primaryEnd = new Vector2(b.xMax, b.center.y);
             }
         }
 
         box.SetVisible(target != null || anyShown);
-        textHidden = VRSession.Active && !(AffordanceFeature.ActionHintText?.Value ?? false);
-        SetTextAlpha(textHidden ? 0f : 1f);
         var cfg = SpatialFeature.Settings;
         nameHidden =
             VRSession.Active
@@ -248,14 +233,16 @@ internal sealed class TargetPrompt
                 target is Item
             );
         SetAlpha(nameTexts, nameHidden ? 0f : 1f);
+        // Names off: a plain pickup is shown by its glow alone (GripGlow), not its PICKUP text.
+        SetTextAlpha(nameHidden && target is Item and not Backpack ? 0f : 1f);
         glow.Tick();
-        PickVerbs(rig);
+        PickCues(rig);
         Pose(rig);
         Occlusion(rig);
     }
 
     /// <summary>P2-6: one terrain ray from the eye to the label every <see cref="PromptOcclusion.CheckSeconds"/>
-    /// (a new target at once); the label and its in-place glyphs ease toward the result. Allocation-free.</summary>
+    /// (a new target at once); the label and its hold ring ease toward the result. Allocation-free.</summary>
     private void Occlusion(VRRig rig)
     {
         if (!VRSession.Active || target == null || box.Rect == null)
@@ -292,7 +279,7 @@ internal sealed class TargetPrompt
     public void Pose(VRRig rig)
     {
         PoseBox(rig);
-        PoseGlyphs(rig);
+        PoseHold(rig);
     }
 
     private void PoseBox(VRRig rig)
@@ -340,7 +327,7 @@ internal sealed class TargetPrompt
         return colorblind != null && colorblind.Value == OffOnMode.ON;
     }
 
-    /// <summary>Follows this frame's hovered target; a new one gets measured and one soft tick.</summary>
+    /// <summary>Follows this frame's hovered target; a new one gets measured.</summary>
     private void Resolve()
     {
         if (resolvedFrame == Time.frameCount)
@@ -365,9 +352,6 @@ internal sealed class TargetPrompt
         nextOcclusionCheck = 0f;
         radius = target is Component comp ? Radius(comp) : 0.1f;
         restack = RestackFrames;
-        var aim = PhysicalInteraction.AimHand;
-        if (aim >= 0)
-            UIHaptics.Play(aim == 0, HapticVocabulary.Tick);
     }
 
     private bool TargetPose(VRRig rig, out Vector3 position, out float mpp, out float distance)
@@ -411,9 +395,9 @@ internal sealed class TargetPrompt
         return aim >= 0 ? aim == 0 : VRInput.LeftHanded;
     }
 
-    /// <summary>The game's prompt texts (GUIManager.cs:1075, :1091, :1109, the lunge and struggle prompts) through
-    /// the renderer alpha, so the game's own writes still land and <see cref="Release"/> shows them again.</summary>
-    private void SetTextAlpha(float alpha) => SetAlpha(verbTexts, alpha);
+    /// <summary>The game's primary prompt text (GUIManager.cs:1075) through the renderer alpha, so the game's own
+    /// writes still land and <see cref="Release"/> shows it again.</summary>
+    private void SetTextAlpha(float alpha) => SetAlpha(primaryTexts, alpha);
 
     private static void SetAlpha(List<CanvasRenderer> list, float alpha)
     {
@@ -424,39 +408,30 @@ internal sealed class TargetPrompt
         }
     }
 
-    /// <summary>This frame's glyph per slot, from what the game shows. A hand prompt that just appeared ticks its
-    /// hand; lunge and struggle also play the notice.</summary>
-    private void PickVerbs(VRRig rig)
+    /// <summary>A hand prompt that just appeared ticks its hand; lunge and struggle also play the notice. The hold
+    /// ring shows while the hovered target takes a held interaction.</summary>
+    private void PickCues(VRRig rig)
     {
         var c = Character.localCharacter;
         bool vr = VRSession.Active && c != null;
-        bool inPlace = vr && textHidden;
         bool piton = vr && shown[2] && c.data.isClimbing && c.data.climbingSpikeCount > 0;
         bool lunge = vr && shown[4];
-        var struggle = vr && shown[5] ? PromptVerb.Struggle : PromptVerb.None;
+        bool struggle = vr && shown[5];
 
         bool acting = ActingLeft(piton);
         if (piton && !pitonShown)
             Affordance.Contact(acting);
         if (lunge && !lungeShown)
             Appeared(acting, rig);
-        if (struggle != PromptVerb.None && verbs[3] == PromptVerb.None)
+        if (struggle && !struggleShown)
         {
             Appeared(true, rig);
             Affordance.Contact(false);
         }
         pitonShown = piton;
         lungeShown = lunge;
-        var primary = inPlace && shown[1] ? PrimaryVerb() : PromptVerb.None;
-        // Names off: a plain pickup is shown by its glow alone (GripGlow), not a grab glyph.
-        verbs[0] = PromptGlyph.InPlace(primary, !nameHidden) ? primary : PromptVerb.None;
-        verbs[1] = inPlace && shown[2] ? PromptGlyph.Secondary(piton) : PromptVerb.None;
-        verbs[2] = inPlace && lunge ? PromptVerb.Lunge : PromptVerb.None;
-        verbs[3] = verbs[4] = struggle;
-        verbs[HoldSlot] =
-            inPlace && shown[1] && HoldTarget(c, out holdProgress)
-                ? PromptVerb.Hold
-                : PromptVerb.None;
+        struggleShown = struggle;
+        holdOn = vr && shown[1] && HoldTarget(c, out holdProgress);
     }
 
     /// <summary>
@@ -488,159 +463,53 @@ internal sealed class TargetPrompt
             Affordance.Play(CueSound.Notice, hand.position, 0.6f);
     }
 
-    /// <summary>The game's branches in RefreshInteractablePrompt (GUIManager.cs:1080-1097) and
-    /// CharacterInteractible.GetInteractionText (CharacterInteractible.cs:23-37), not its localized text.</summary>
-    private PromptVerb PrimaryVerb()
+    private void PoseHold(VRRig rig)
     {
-        if (target is CharacterInteractible ci)
+        if (!holdOn || rig == null || rig.Head == null || !box.Holding)
         {
-            var ch = ci.character;
-            if (ch == null)
-                return PromptVerb.None;
-            bool carried = ch.data.carrier != null;
-            return PromptGlyph.Primary(
-                PromptTarget.Character,
-                carried && ch.data.carrier == Character.localCharacter,
-                !ch.isBot && ch.refs.customization.isCannibalizable,
-                !ch.isBot && ch.data.fullyPassedOut && !ch.data.dead && !carried
-            );
-        }
-        var kind = target switch
-        {
-            null => PromptTarget.None,
-            Backpack => PromptTarget.Container,
-            Item => PromptTarget.Item,
-            Luggage => PromptTarget.Container,
-            _ => PromptTarget.Other,
-        };
-        return PromptGlyph.Primary(kind, false, false, false);
-    }
-
-    private void PoseGlyphs(VRRig rig)
-    {
-        bool any = false;
-        foreach (var v in verbs)
-            any |= v != PromptVerb.None;
-        if (!any || rig == null || rig.Head == null || !box.Holding)
-        {
-            HideGlyphs();
+            HideHold();
             return;
         }
-        BuildGlyphs();
-        TintGlyphs();
+        BuildHold();
+        TintHold();
         var eye = rig.Head.position;
-        for (int i = 0; i < Glyphs; i++)
-        {
-            var verb = verbs[i];
-            bool wrist = i is 3 or 4;
-            Transform hand = wrist ? rig.Hand(i == 3) : null;
-            if (verb == PromptVerb.None || (wrist && hand == null))
-            {
-                Show(views[i], PromptVerb.None, default, default, 0f);
-                continue;
-            }
-            if (i == HoldSlot)
-            {
-                // Beside the primary glyph, on the side away from the name: a ring that fills while you hold.
-                var primary = box.Rect.TransformPoint(partCentre[GlyphPart[0]]);
-                float hr =
-                    SpatialMath.SpanMeters(
-                        Vector3.Distance(primary, eye),
-                        GlyphDegrees * SpatialRuntime.TextScale
-                    ) * 0.5f;
-                var facing = SpatialRuntime.FaceEye(primary, eye);
-                ShowHold(views[i], primary + facing * Vector3.right * (hr * 2.6f), facing, hr);
-                continue;
-            }
-            // In place of the text it replaces, or (struggle) just above each wrist.
-            var at =
-                hand != null
-                    ? hand.position + Vector3.up * 0.09f
-                    : box.Rect.TransformPoint(partCentre[GlyphPart[i]]);
-            float degrees =
-                (hand != null ? WristGlyphDegrees : GlyphDegrees) * SpatialRuntime.TextScale;
-            float r = SpatialMath.SpanMeters(Vector3.Distance(at, eye), degrees) * 0.5f;
-            Show(views[i], verb, at, SpatialRuntime.FaceEye(at, eye), r);
-        }
-    }
-
-    private static void Show(
-        GlyphView view,
-        PromptVerb verb,
-        Vector3 at,
-        Quaternion facing,
-        float r
-    )
-    {
-        bool on = verb != PromptVerb.None;
-        if (on && view.Verb != verb)
-        {
-            Stroke(view.First, view.FirstRim, PromptGlyph.Stroke(verb, 0));
-            Stroke(view.Second, view.SecondRim, PromptGlyph.Stroke(verb, 1));
-        }
-        view.Verb = verb;
-        if (on)
-        {
-            view.Root.SetPositionAndRotation(at, facing);
-            view.Root.localScale = new Vector3(r, r, r);
-            view.First.widthMultiplier = view.Second.widthMultiplier = r * 0.16f;
-            view.FirstRim.widthMultiplier = view.SecondRim.widthMultiplier = r * 0.3f;
-        }
-        bool first = on && view.First.positionCount > 1;
-        bool second = on && view.Second.positionCount > 1;
-        Enable(view.First, first);
-        Enable(view.FirstRim, first);
-        Enable(view.Second, second);
-        Enable(view.SecondRim, second);
-    }
-
-    /// <summary>The hold glyph: a thin white track ring on its dark rim, and a bold white fill over it from the top,
-    /// clockwise, as far as the hold has gone. The fill is re-stroked only when it moves.</summary>
-    private void ShowHold(GlyphView view, Vector3 at, Quaternion facing, float r)
-    {
-        if (view.Verb != PromptVerb.Hold)
-        {
-            var ring = PromptGlyph.Stroke(PromptVerb.Hold, 0);
-            Stroke(view.Second, view.FirstRim, ring);
-            view.Verb = PromptVerb.Hold;
-            holdDrawn = -1f;
-        }
+        // Just past the end of the primary prompt's text (OPEN), along the label's line.
+        var end = box.Rect.TransformPoint(primaryEnd);
+        float r =
+            SpatialMath.SpanMeters(
+                Vector3.Distance(end, eye),
+                GlyphDegrees * SpatialRuntime.TextScale
+            ) * 0.5f;
+        var at = end + box.Rect.right * (r * 1.6f);
+        var v = hold;
         if (holdProgress != holdDrawn)
         {
             int n = PromptGlyph.HoldFill(holdProgress, holdPoints);
-            view.First.positionCount = n;
+            v.Fill.positionCount = n;
             for (int i = 0; i < n; i++)
-                view.First.SetPosition(i, new Vector3(holdPoints[i].X, holdPoints[i].Y, 0f));
+                v.Fill.SetPosition(i, new Vector3(holdPoints[i].X, holdPoints[i].Y, 0f));
             holdDrawn = holdProgress;
         }
-        view.Root.SetPositionAndRotation(at, facing);
-        view.Root.localScale = new Vector3(r, r, r);
-        view.First.widthMultiplier = r * 0.16f;
-        view.Second.widthMultiplier = r * 0.05f;
-        view.FirstRim.widthMultiplier = r * 0.3f;
-        Enable(view.FirstRim, true);
-        Enable(view.Second, true);
-        Enable(view.First, view.First.positionCount > 1);
-        Enable(view.SecondRim, false);
+        v.Root.SetPositionAndRotation(at, SpatialRuntime.FaceEye(at, eye));
+        v.Root.localScale = new Vector3(r, r, r);
+        v.Fill.widthMultiplier = r * 0.16f;
+        v.Track.widthMultiplier = r * 0.05f;
+        v.Rim.widthMultiplier = r * 0.3f;
+        Enable(v.Rim, true);
+        Enable(v.Track, true);
+        Enable(v.Fill, v.Fill.positionCount > 1);
     }
 
-    /// <summary>The label's occlusion dim on the glyphs drawn on it; the wrist glyphs stay full.</summary>
-    private void TintGlyphs()
+    /// <summary>The label's occlusion dim on the hold ring.</summary>
+    private void TintHold()
     {
         if (glyphTint == dim)
             return;
         glyphTint = dim;
         var c = new Color(1f, 1f, 1f, dim);
-        for (int i = 0; i < Glyphs; i++)
-        {
-            if (i is 3 or 4)
-                continue;
-            var v = views[i];
-            v.First.startColor = v.First.endColor = c;
-            v.Second.startColor = v.Second.endColor = c;
-            v.FirstRim.startColor = v.FirstRim.endColor = c;
-            v.SecondRim.startColor = v.SecondRim.endColor = c;
-        }
+        hold.Fill.startColor = hold.Fill.endColor = c;
+        hold.Track.startColor = hold.Track.endColor = c;
+        hold.Rim.startColor = hold.Rim.endColor = c;
     }
 
     private static void Enable(LineRenderer line, bool on)
@@ -664,47 +533,41 @@ internal sealed class TargetPrompt
         }
     }
 
-    private void HideGlyphs()
+    private void HideHold()
     {
         // At quit Unity may destroy the glyph root first; its line renderers are gone then (#181).
         if (glyphRoot == null)
             return;
-        foreach (var v in views)
-        {
-            if (v != null && v.Verb != PromptVerb.None)
-                Show(v, PromptVerb.None, default, default, 0f);
-        }
+        Enable(hold.Fill, false);
+        Enable(hold.Track, false);
+        Enable(hold.Rim, false);
     }
 
     /// <summary>Lets go of the prompt state too, so the next hand prompt ticks again.</summary>
     private void ClearGlyphs()
     {
-        lungeShown = pitonShown = false;
-        System.Array.Clear(verbs, 0, verbs.Length);
-        HideGlyphs();
+        lungeShown = pitonShown = struggleShown = holdOn = false;
+        HideHold();
     }
 
-    private void BuildGlyphs()
+    private void BuildHold()
     {
         if (glyphRoot != null)
             return;
         glyphRoot = new GameObject("PeakXR_PromptGlyphs");
         glyphTint = 1f;
         Object.DontDestroyOnLoad(glyphRoot);
-        for (int i = 0; i < Glyphs; i++)
+        var root = new GameObject("Hold").transform;
+        root.SetParent(glyphRoot.transform, false);
+        // The rim earlier in the queue, so the white strokes draw over its dark edge.
+        hold = new HoldView
         {
-            var root = new GameObject("Glyph" + i).transform;
-            root.SetParent(glyphRoot.transform, false);
-            // Rims earlier in the queue, so the white stroke draws over its dark edge.
-            views[i] = new GlyphView
-            {
-                Root = root,
-                FirstRim = Line(root, GlyphRim, 3299),
-                SecondRim = Line(root, GlyphRim, 3299),
-                First = Line(root, GlyphColor, 3300),
-                Second = Line(root, GlyphColor, 3300),
-            };
-        }
+            Root = root,
+            Rim = Line(root, GlyphRim, 3299),
+            Track = Line(root, GlyphColor, 3300),
+            Fill = Line(root, GlyphColor, 3300),
+        };
+        Stroke(hold.Track, hold.Rim, PromptGlyph.HoldRing);
     }
 
     private static LineRenderer Line(Transform parent, Color color, int queue)
@@ -726,7 +589,7 @@ internal sealed class TargetPrompt
 
     private void Grab(GUIManager gui, RectTransform hudRoot)
     {
-        verbTexts.Clear();
+        primaryTexts.Clear();
         nameTexts.Clear();
         // Stack order, top to bottom.
         parts[0] = gui.interactName;
@@ -746,11 +609,14 @@ internal sealed class TargetPrompt
                 // hold progress shows as ui.hand's ring under the label.
                 if (i <= 3)
                     box.HideBackings(parts[i].transform);
-                // Every part but the name carries a verb (D8).
-                parts[i].GetComponentsInChildren(true, texts);
-                foreach (var t in texts)
-                    (i > 0 ? verbTexts : nameTexts).Add(t.canvasRenderer);
-                texts.Clear();
+                // The name and the primary prompt hide for a plain pickup with names off.
+                if (i <= 1)
+                {
+                    parts[i].GetComponentsInChildren(true, texts);
+                    foreach (var t in texts)
+                        (i == 1 ? primaryTexts : nameTexts).Add(t.canvasRenderer);
+                    texts.Clear();
+                }
             }
         }
         if (

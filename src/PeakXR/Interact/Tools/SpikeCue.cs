@@ -161,9 +161,9 @@ internal static class SpikeCue
                 ? DenyHint.At(slotAt)
                 : default;
             if (!attempt)
-                Affordance.Hover(left, wall.point, DenyReason.CantUse, slotHint);
+                Affordance.Hover(left, wall.point, DenyReason.CantUse, slotHint, keep: true);
             else
-                Affordance.Deny(left, wall.point, DenyReason.CantUse, slotHint, held);
+                Affordance.DenyKept(left, wall.point, DenyReason.CantUse, slotHint);
             return;
         }
         if (attempt ? hit && wall.distance <= range : within)

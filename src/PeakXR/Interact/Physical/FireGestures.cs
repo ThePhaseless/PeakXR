@@ -146,8 +146,14 @@ internal static class FireGestures
         if (ReferenceEquals(fire, farFire))
             return;
         farFire = fire;
+        // An unlit fire lights only with every living scout within moraleBoostRadius (Campfire.cs:334, EveryoneInRange
+        // :384); otherwise the hold ends in nothing. One buzz; the game's own prompt lists who is missing.
         if (!fire.EveryoneInRange())
-            WarnFriendsFar(fire, WorldHolds.HandOn(fire, ItemGestures.HoldLeft));
+            Affordance.Deny(
+                WorldHolds.HandOn(fire, ItemGestures.HoldLeft),
+                ItemGestures.FireBase(fire),
+                DenyReason.FriendsFar
+            );
     }
 
     private static void UpdateCook(Character c, ItemGesturesConfig cfg, float dt)
@@ -389,66 +395,6 @@ internal static class FireGestures
         else
             Plugin.Log.LogDebug(line);
     }
-
-    /// <summary>
-    /// An unlit campfire lights only with every living scout within <c>moraleBoostRadius</c> of it
-    /// (Campfire.cs:334, EveryoneInRange :387-398, distances from the fire to <c>Center</c> :376); otherwise the
-    /// whole hold ends in nothing. The logs turn red. The farthest missing friend gets the teal ring, joined to the
-    /// fire, if in sight; out of sight, the ring sits a hand's length from the hand in their direction. Every other
-    /// missing friend in sight gets a teal ring of their own.
-    /// </summary>
-    private static void WarnFriendsFar(Campfire fire, bool left)
-    {
-        var at = fire.transform.position;
-        float radius = fire.moraleBoostRadius;
-        Character far = null;
-        float farthest = radius;
-        foreach (var ch in PlayerHandler.GetAllPlayerCharacters())
-        {
-            if (ch == null || ch.data.dead)
-                continue;
-            float d = Vector3.Distance(at, ch.Center);
-            if (d > farthest)
-            {
-                farthest = d;
-                far = ch;
-            }
-        }
-        if (far == null)
-            return;
-        // The friend's ring only when you can see them: a ring through a cliff would read as the wrong place.
-        var cam = MainCamera.instance;
-        var rig = VRRig.Instance;
-        var hand = rig != null ? rig.Hand(left) : null;
-        var hint =
-            InSight(cam, far) ? DenyHint.At(far.Center)
-            : hand != null
-                ? DenyHint.At(FriendBearing.Spot(hand.position.N(), far.Center.N(), 0.25f).U())
-            : default;
-        // Every other missing friend in sight gets a ring too (up to SpotSet.Capacity), so the cue shows who is
-        // missing, not only the farthest.
-        foreach (var ch in PlayerHandler.GetAllPlayerCharacters())
-        {
-            if (
-                ch != null
-                && ch != far
-                && !ch.data.dead
-                && Vector3.Distance(at, ch.Center) > radius
-                && InSight(cam, ch)
-            )
-                hint = hint.And(ch.Center);
-        }
-        Affordance.Deny(left, ItemGestures.FireBase(fire), DenyReason.FriendsFar, hint, fire);
-    }
-
-    private static bool InSight(MainCamera cam, Character ch) =>
-        cam != null
-        && !Physics.Linecast(
-            cam.transform.position,
-            ch.Center,
-            HelperFunctions.terrainMapMask,
-            QueryTriggerInteraction.Ignore
-        );
 
     private static void BindFlame(Item item)
     {

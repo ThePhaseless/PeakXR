@@ -7,7 +7,6 @@ using PeakXR.UI.Affordances;
 using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
-using UnityEngine.UI;
 using Zorro.UI.Modal;
 
 namespace PeakXR.UI.Menu;
@@ -84,57 +83,23 @@ internal static class LoadingWaitPatch
 }
 
 /// <summary>
-/// A game modal opening (A/Zorro.UI.Modal/Modal.cs:64-75 <c>Open</c>, behind every <c>OpenModal</c>) rings the notice
-/// bell once the panel stands in the world, with the would-work ring on its first button, so a question that pops
-/// up beside or behind the player is heard and found.
+/// Retired (cue audit 2026-11-28): a game modal opening (A/Zorro.UI.Modal/Modal.cs:64-75 <c>Open</c>) used to ring
+/// the notice bell at its first button; the game's own modal is enough. Empty until ui.menu drops the patch and its
+/// <see cref="Tick"/> call.
 /// </summary>
 [HarmonyPatch]
 internal static class ModalBellPatch
 {
-    private static Modal pending;
-    private static int openedFrame;
-
-    // A modal not placed by ui.world within this many frames rings where it is.
-    private const int PlaceFrames = 30;
-
     private static MethodBase TargetMethod() => GameMember.Method(typeof(Modal), "Open");
 
-    private static void Postfix(Modal __instance)
+    private static void Postfix()
     {
-        if (!VRSession.Active)
-            return;
-        pending = __instance;
-        openedFrame = Time.frameCount;
+        // Nothing to do: the bell is gone.
     }
 
-    /// <summary>Called every frame by ui.menu's runtime; does nothing unless a modal just opened.</summary>
+    /// <summary>Called every frame by ui.menu's runtime; does nothing.</summary>
     public static void Tick()
     {
-        // Open's ClearChildren destroys the previous modal's buttons only at frame end (Zorro.Core
-        // TransformExtensions.cs:56-61), and ui.world places the panel after this runs, so wait a frame.
-        if (pending == null || Time.frameCount == openedFrame)
-            return;
-        var canvas = pending.GetComponentInChildren<Canvas>(true);
-        if (canvas == null)
-            canvas = pending.GetComponentInParent<Canvas>();
-        if (
-            canvas != null
-            && !WorldCanvases.IsConverted(canvas.rootCanvas)
-            && Time.frameCount - openedFrame < PlaceFrames
-        )
-            return;
-        var button =
-            pending.bodyParent != null ? pending.bodyParent.GetComponentInChildren<Button>() : null;
-        var at =
-            button != null ? button.transform.position
-            : pending.headerParent != null ? pending.headerParent.position
-            : pending.transform.position;
-        pending = null;
-        Affordance.Inform(
-            LaserPointer.PressLeft,
-            at,
-            DenyReason.NotNow,
-            button != null ? DenyHint.On(button.transform) : default
-        );
+        // Nothing to do: the bell is gone.
     }
 }

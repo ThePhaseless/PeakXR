@@ -115,6 +115,7 @@ internal static class UseDenial
             if (okUp <= 0.5f && okUp >= -0.7f)
                 hint = DenyHint.At(okHit.point);
         }
+        // R20: aimed too high (up past the window) asks to point lower; too low asks to point higher.
         return up > 0.5f ? DenyReason.AimLower : DenyReason.AimHigher;
     }
 

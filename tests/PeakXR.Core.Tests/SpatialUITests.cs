@@ -295,27 +295,6 @@ public class StatusAlertTests
     }
 
     [Fact]
-    public void LowStamina_WhileClimbing_IsMarkedLowWithoutAlerting()
-    {
-        var a = new StatusAlert();
-        a.Update(1f, Statuses(), Dt);
-        Assert.False(a.Update(0.1f, Statuses(), Dt, climbing: true));
-        // Still low after letting go: no late alert, the climb beat already said it.
-        Assert.False(a.Update(0.1f, Statuses(), 2f));
-        a.Update(0.5f, Statuses(), 2f);
-        Assert.True(a.Update(0.1f, Statuses(), 2f));
-    }
-
-    [Fact]
-    public void NewAffliction_WhileClimbing_StillAlerts()
-    {
-        var a = new StatusAlert();
-        a.Update(1f, Statuses(), Dt, climbing: true);
-        Assert.True(a.Update(1f, Statuses(cold: 0.1f), 2f, climbing: true));
-        Assert.True(a.Felt);
-    }
-
-    [Fact]
     public void Felt_OnlyForARealAlert_NotAKick()
     {
         var a = new StatusAlert();

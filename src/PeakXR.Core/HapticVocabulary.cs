@@ -12,8 +12,9 @@ namespace PeakXR.Core;
 /// <item><term>TICK</term><description>"here", a detent, a light notice: 1 × 25 ms at 0.2. Cue.</description></item>
 /// <item><term>THUNK</term><description>"got it", done, hit a stop: 1 × 50 ms at 0.4 (<see cref="EndStop"/> 0.45 ×
 /// 35 ms). Cue.</description></item>
-/// <item><term>DENY / SLIP</term><description>"no" / "lost hold": three pulses 70 ms apart, DENY 0.5 × 30 ms, SLIP
-/// fading 0.5, 0.375, 0.25 × 40 ms; once per attempt. Alert.</description></item>
+/// <item><term>DENY / SLIP</term><description>"no" / "lost hold": DENY three pulses 70 ms apart at 0.5 × 30 ms;
+/// SLIP one long fading buzz, five 50 ms pulses 45 ms apart fading 0.5 to 0.22 (0.23 s); once per attempt.
+/// Alert.</description></item>
 /// <item><term>RAMP</term><description>"keep going": <see cref="RampTrain"/>, 25 ms ticks speeding up from 0.2 to
 /// 0.1 s apart, 0.12 to 0.25. Cue, no duck tail.</description></item>
 /// <item><term>ALARM</term><description>"harm soon": <see cref="AlarmTrain"/> lub-dub pairs, or one
@@ -57,11 +58,15 @@ public static class HapticVocabulary
         new(0.14f, 0.5f, 0.03f),
     };
 
+    /// <summary>Overlapping on purpose: an OpenXR impulse replaces the one playing, so the pulses run together into
+    /// one buzz that fades, unlike DENY's three knocks (#172).</summary>
     public static readonly HapticPulse[] Slip =
     {
-        new(0f, 0.5f, 0.04f),
-        new(0.07f, 0.375f, 0.04f),
-        new(0.14f, 0.25f, 0.04f),
+        new(0f, 0.5f, 0.05f),
+        new(0.045f, 0.43f, 0.05f),
+        new(0.09f, 0.36f, 0.05f),
+        new(0.135f, 0.29f, 0.05f),
+        new(0.18f, 0.22f, 0.05f),
     };
 
     /// <summary>A THUNK at <paramref name="felt"/> (clamped to <see cref="Floor"/>..<see cref="Ceiling"/>), 50 ms.</summary>

@@ -77,7 +77,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.80: a bare-hand grip on an unlit campfire's logs with a scout outside <c>moraleBoostRadius</c>
-    /// (Campfire.cs:327-338, EveryoneInRange :387-398) is refused (FriendsFar, logs red) and the fire stays unlit.
+    /// (Campfire.cs:327-338, EveryoneInRange :387-398) is refused with the FriendsFar buzz alone (no ring, no tint: the
+    /// game's own prompt names who is away, Campfire.cs:273-280) and the fire stays unlit.
     /// Solo, the radius is shrunk for the step so the player counts as the one away (a named shortcut: the real case,
     /// another scout outside the radius, needs a second player and is the MP fire step's). The hand grips the near
     /// side of the log pile with the head stooped, as a player kneels at a fire (<see cref="GripLogs"/>).
@@ -107,8 +108,14 @@ internal sealed partial class SelfTestRunner
                 VRRig.Instance.Head.position,
                 VRRig.Instance.Hand(left).position
             );
-            yield return ExpectCue(left, DenyReason.FriendsFar, mark, tint: true, within: 2f);
+            yield return ExpectBuzz(left, DenyReason.FriendsFar, mark, 2f);
             var cue = cueNote;
+            // The game's prompt for it (GUIManager.cs:1075), noted for the rig run: the head may not be on the fire.
+            var gui = GUIManager.instance;
+            string prompt =
+                gui != null && gui.interactName.activeInHierarchy
+                    ? $"prompt '{gui.interactPromptText.text}'"
+                    : "no prompt up";
             yield return GripTo(left, 0f, 0.1f);
             if (!stepOk)
                 yield break;
@@ -116,7 +123,7 @@ internal sealed partial class SelfTestRunner
                 Fail($"{fire.name} changed to {fire.state} with a scout away");
             else
                 stepNote = F(
-                    $"{fire.name}: {cue}; eye-hand {eyeHand:0.00} m, stooped {headDrop:0.00} m; shortcut: moraleBoostRadius shrunk to 0.05 m so the lone player counts as the scout away"
+                    $"{fire.name}: {cue}; {prompt}; eye-hand {eyeHand:0.00} m, stooped {headDrop:0.00} m; shortcut: moraleBoostRadius shrunk to 0.05 m so the lone player counts as the scout away"
                 );
         }
         finally
@@ -200,7 +207,7 @@ internal sealed partial class SelfTestRunner
     /// vr.275: an open palm laid on the nearest closed revival statue (<c>RespawnChest</c>, RespawnChest.cs:6) runs
     /// the game's interact cast with the progress ramp on that hand; taken off, the cast cancels; laid back on, it
     /// finishes and the statue is spent (with nobody down it gives items, RespawnChest.cs:56-60). A palm laid on the
-    /// spent statue then gets UsedUp at the hand, the statue red.
+    /// spent statue then gets the UsedUp buzz at the hand (no ring, no tint).
     /// </summary>
     IEnumerator StatueStep()
     {
@@ -275,7 +282,7 @@ internal sealed partial class SelfTestRunner
         Affordance.ResetGate();
         float spentMark = CueMark();
         yield return LayPalm(left, cols);
-        yield return ExpectCue(left, DenyReason.UsedUp, spentMark, tint: true, within: 2f);
+        yield return ExpectBuzz(left, DenyReason.UsedUp, spentMark, 2f);
         LiftPalm(left);
         if (stepOk)
             stepNote =
@@ -390,7 +397,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.83: an item that cannot cook (<c>ItemCooking.canBeCooked</c> false) held in the heat column of a
-    /// lit campfire is refused with CantUse, the item red (Campfire.cs:353-368). Lights the fire without the segment
+    /// lit campfire is refused with the CantUse buzz alone, no ring (Campfire.cs:353-368). Lights the fire without the segment
     /// advance first when needed (<c>LightWithoutReveal</c>, Campfire.cs:468).</summary>
     IEnumerator CookCantUseStep()
     {
@@ -435,8 +442,8 @@ internal sealed partial class SelfTestRunner
         return null;
     }
 
-    /// <summary>vr.83b: food held where the heat column of an unlit campfire would be is refused with NotLit, the
-    /// fire red, and does not cook.</summary>
+    /// <summary>vr.83b: food held where the heat column of an unlit campfire would be is refused with NotLit (ring,
+    /// no tint), and does not cook.</summary>
     IEnumerator CookNotLitStep(Item food)
     {
         var fire = UnlitCampfire(_ => true, out var was);
@@ -460,7 +467,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Holds <paramref name="prefab"/> in the near side of the heat column over <paramref name="fireBase"/>
-    /// and expects the <paramref name="reason"/> cue with the red preview. The goal is 0.45 m out and 0.85 m up, inside
+    /// and expects the <paramref name="reason"/> cue: its whole cue, or the buzz alone for a haptic-only reason
+    /// (FireGestures raises both with a plain Deny, so the budget decides). The goal is 0.45 m out and 0.85 m up, inside
     /// FireGestures' column (0.6 m around the base, 0.2-1 m up): about waist height half an arm ahead, where a
     /// standing player holds food over a fire. The old 0.55 m-up goal was some 1.1 m from a standing shoulder.</summary>
     IEnumerator HoldInHeat(Item prefab, Vector3 fireBase, DenyReason reason)
@@ -483,7 +491,16 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         float end = Now + 4f;
         BeginCarry();
-        while (Now < end && item != null && !CueLog.Capture.Fired(left, reason, mark, true, out _))
+        bool buzz = CueBudget.HapticOnly(reason);
+        while (
+            Now < end
+            && item != null
+            && !(
+                buzz
+                    ? CueLog.Capture.Buzzed(left, reason, mark, out _)
+                    : CueLog.Capture.Fired(left, reason, mark, out _)
+            )
+        )
         {
             CarryToward(left, item.Center(), goal);
             yield return null;
@@ -494,7 +511,10 @@ internal sealed partial class SelfTestRunner
             Fail($"{far}: {trace}");
             yield break;
         }
-        yield return ExpectCue(left, reason, mark, tint: true, within: 0.5f);
+        if (buzz)
+            yield return ExpectBuzz(left, reason, mark, 0.5f);
+        else
+            yield return ExpectCue(left, reason, mark, within: 0.5f);
         if (stepOk)
             stepNote = $"{prefab.name}: {cueNote}";
         else
@@ -505,7 +525,7 @@ internal sealed partial class SelfTestRunner
     /// vr.84 / vr.84b: the Book of Bones held open just above a skeleton's hips (a local <c>Resources/Skeleton</c>,
     /// as Character.cs:818 spawns one, with no owner so a finished hold revives nobody) starts the game's revive hold
     /// (<c>Skelleton.GetInteractTime</c>, Skelleton.cs:113) with the progress ramp on the book hand. With no uses left
-    /// (Skelleton.cs:45-55) it is refused with UsedUp, the book red.
+    /// (Skelleton.cs:45-55) it is refused with the UsedUp buzz (no ring, no tint).
     /// </summary>
     IEnumerator BookStep(bool usedUp)
     {
@@ -599,14 +619,14 @@ internal sealed partial class SelfTestRunner
                         holdMark = CueMark();
                     progress = Mathf.Max(progress, interaction.constantInteractableProgress);
                 }
-                if (usedUp && CueLog.Capture.Fired(left, DenyReason.UsedUp, mark, true, out _))
+                if (usedUp && CueLog.Capture.Buzzed(left, DenyReason.UsedUp, mark, out _))
                     break;
                 yield return null;
             }
             float above = (rig.Hand(left).position - skeleton.Center()).y;
             if (usedUp)
             {
-                yield return ExpectCue(left, DenyReason.UsedUp, mark, tint: true, within: 0.5f);
+                yield return ExpectBuzz(left, DenyReason.UsedUp, mark, 0.5f);
                 if (stepOk && progress > 0f)
                     Fail($"a used-up book ran the revive hold to {progress:0.00}");
                 if (stepOk)
@@ -645,7 +665,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.87: a lit torch touched to a fuse or ghost fire that no longer takes a flame (a lit cannon fuse,
     /// ScoutCannonFuse.cs:104; a lit ghost fire, GhostFire.cs:139; a burning or held rocket pack, RocketFuse.cs:113-139)
-    /// is refused, the fuse red. Skips when the loaded map has none.
+    /// is refused with the UsedUp or Occupied buzz (no ring, no tint). Skips when the loaded map has none.
     /// </summary>
     IEnumerator FuseLitStep(Item torchPrefab)
     {
@@ -1192,12 +1212,12 @@ internal sealed partial class SelfTestRunner
         yield return FlameToFuse(
             torchPrefab,
             fuse,
-            () => CueLog.Capture.Fired(torchLeft, reason, carryMark, true, out _),
+            () => CueLog.Capture.Buzzed(torchLeft, reason, carryMark, out _),
             6f
         );
         if (!stepOk)
             yield break;
-        if (!CueLog.Capture.Fired(torchLeft, reason, carryMark, true, out var why))
+        if (!CueLog.Capture.Buzzed(torchLeft, reason, carryMark, out var why))
         {
             var cannon = fuse.GetComponentInParent<ScoutCannon>();
             var held = HeldItem();
@@ -1206,14 +1226,14 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return ExpectCue(torchLeft, reason, carryMark, tint: true, within: 0.5f);
+        yield return ExpectBuzz(torchLeft, reason, carryMark, 0.5f);
         if (stepOk)
             stepNote = $"{fuse.name}: {cueNote}; {flameNote}";
     }
 
     /// <summary>
     /// vr.89: an amulet carried up to a socket of a full scout statue altar (every <c>hasAmulets</c> slot set,
-    /// Peak/ScoutStatue.cs:10) is refused with Occupied, the statue red; a vanilla hold finishing there
+    /// Peak/ScoutStatue.cs:10) is refused with the Occupied buzz (no ring, no tint); a vanilla hold finishing there
     /// (Interact_CastFinished, :302-310) is refused too, and the amulet stays in the hand instead of being consumed.
     /// The slots are filled locally for the step and restored. Peak segment only.
     /// </summary>
@@ -1263,7 +1283,7 @@ internal sealed partial class SelfTestRunner
             LookAtHand(left);
             float mark = CueMark();
             yield return MoveTo(left, () => AmuletOffer(socketAt), 0.6f);
-            yield return ExpectCue(left, DenyReason.Occupied, mark, tint: true, within: 2f);
+            yield return ExpectBuzz(left, DenyReason.Occupied, mark, 2f);
             var cue = cueNote;
             if (!stepOk)
                 yield break;
@@ -1271,7 +1291,7 @@ internal sealed partial class SelfTestRunner
             Affordance.ResetGate();
             float guardMark = CueMark();
             statue.Interact_CastFinished(Character.localCharacter);
-            yield return ExpectCue(left, DenyReason.Occupied, guardMark, tint: true);
+            yield return ExpectBuzz(left, DenyReason.Occupied, guardMark);
             yield return Wait(1f);
             if (stepOk && !ReferenceEquals(HeldItem(), held))
                 Fail("the amulet left the hand at a full altar");
@@ -1285,8 +1305,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.94: a scout effigy held with nobody down (Character.PlayerIsDeadOrDown, Character.cs:2025) stays
-    /// unusable (ScoutEffigy.cs:8-21, guarded against Constructable.Update's overwrite): the trigger gets NotInTrouble
-    /// ("nobody is down", UseDenial.Other) with the effigy red, and the effigy stays in the hand.</summary>
+    /// unusable (ScoutEffigy.cs:8-21, guarded against Constructable.Update's overwrite): the trigger gets the NotInTrouble
+    /// buzz ("nobody is down", UseDenial.Other; no ring, no tint), and the effigy stays in the hand.</summary>
     IEnumerator EffigyStep()
     {
         if (!Setting("Interaction", "GuardWastedItems", true))
@@ -1310,7 +1330,7 @@ internal sealed partial class SelfTestRunner
             Fail("effigy usable with nobody down");
             yield break;
         }
-        yield return PressAndExpect(LocalHold.ItemInLeftHand, DenyReason.NotInTrouble);
+        yield return PressAndExpect(LocalHold.ItemInLeftHand, DenyReason.NotInTrouble, buzz: true);
         if (stepOk && !ReferenceEquals(HeldItem(), held))
             Fail("effigy left the hand");
     }
@@ -1604,9 +1624,10 @@ internal sealed partial class SelfTestRunner
         );
 
     /// <summary>vr.82b: a grip low on a closed slow suitcase (open time at least <see cref="LidGesture.LowGripMinOpen"/>)
-    /// keeps the vanilla hold and, after 0.5 s, gets the "grab the lid" notice (AimHigher, ring on the lid edge above the
-    /// hand). A would-work hint: needs UI.ActionHints. The step brings its own case (<see cref="SpawnSlowCase"/>), since
-    /// the level rolls by date and Level_90's beach has no slow one (#54): once on the level turned about its up, so its
+    /// keeps the vanilla hold and, after 0.5 s, gets the "grab the lid" coaching mark (a teal ring on the lid edge above
+    /// the hand, read with <see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason, out Vector3)"/>). A would-work
+    /// hint: needs UI.ActionHints. The step brings its own case (<see cref="SpawnSlowCase"/>), since the level rolls by
+    /// date and Level_90's beach has no slow one (#54): once on the level turned about its up, so its
     /// world box has corners past the walls, and once with its near side tipped down, as a LuggageClown lies on a rock
     /// (#127), by less than that rock's 21 degrees, which on a 3 m case left the far side past any reach.</summary>
     IEnumerator LidLowGripStep()
@@ -1773,7 +1794,6 @@ internal sealed partial class SelfTestRunner
         }
         Affordance.ResetGate();
         LookAtHand(left);
-        float mark = CueMark();
         yield return GripTo(left, 1f, 0.1f);
         var interaction0 = Interaction.instance;
         yield return WaitFor(
@@ -1805,12 +1825,30 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float gripY = rig.Hand(left).position.y;
-        yield return ExpectCue(left, DenyReason.AimHigher, mark, tint: false, within: 2f);
-        var cue = cueNote;
+        // The coaching ring is a mark (a hover), which never reaches CueLog: read it as drawn.
+        float lowFrom = Now;
+        yield return WaitFor(
+            () => AffordanceRuntime.HoverDrawn(left, out var r, out _) && r == DenyReason.Coach,
+            2f
+        );
+        // Read once more after the wait: the ring stays while the low grip does.
+        bool ringShown =
+            AffordanceRuntime.HoverDrawn(left, out var ringReason, out var ringCenter)
+            && ringReason == DenyReason.Coach;
+        if (!ringShown)
+        {
+            yield return GripTo(left, 0f, 0.1f);
+            Fail(
+                F(
+                    $"no coaching ring on {lug.name}'s lid within 2 s of the low grip (the hand's hover shows {ringReason}); {LidGesture.LastGrab}"
+                )
+            );
+            yield break;
+        }
+        var cue = F($"coaching ring {Now - lowFrom:0.00} s after the low grip");
         // The ring the player is sent to: it must sit where a hand takes the lid.
         float ringAbove =
-            Vector3.Dot(CueLog.Capture.Hand(left).RingCenter.U(), lug.transform.up)
-            - LidGesture.LidFace(lug, out _);
+            Vector3.Dot(ringCenter, lug.transform.up) - LidGesture.LidFace(lug, out _);
         var interaction = Interaction.instance;
         // Kept: still held, or the plain vanilla hold already finished and opened it.
         bool holding =
@@ -1831,7 +1869,7 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"the AimHigher ring on {lug.name} is {ringAbove:+0.00;-0.00} m from the lid's lower face along the case's up, out of a hand's reach of the lid; {cue}"
+                    $"the coaching ring on {lug.name} is {ringAbove:+0.00;-0.00} m from the lid's lower face along the case's up, out of a hand's reach of the lid; {cue}"
                 )
             );
             yield break;
@@ -2419,8 +2457,8 @@ internal sealed partial class SelfTestRunner
     /// vr.88: an unlit scout cannon's fuse lit by a held flame (<see cref="FlameToFuse"/>: the light gesture holds
     /// interact on the fuse, whose finished hold calls <c>ScoutCannon.Light</c>, ScoutCannonFuse.cs:48-51, :99-102).
     /// Standing beside the fuse, away from the entry's 1 m pull (ScoutCannon.cs:66-110), within interact.world's 4 m:
-    /// the countdown is felt as a rising progress ramp on the off hand (the body channel), and the shot that leaves you
-    /// behind gives the notice (contact tick on the off hand, notice note).
+    /// the countdown is felt as a rising progress ramp on the off hand (the body channel). The shot itself is the game's
+    /// to tell: no notice follows it (cue audit R53a).
     /// </summary>
     IEnumerator CannonStep(Item torchPrefab)
     {
@@ -2503,7 +2541,6 @@ internal sealed partial class SelfTestRunner
     )
     {
         var c = Character.localCharacter;
-        int before = WorldHolds.Notices;
         yield return FlameToFuse(
             torchPrefab,
             fuse,
@@ -2529,30 +2566,24 @@ internal sealed partial class SelfTestRunner
         // Pull the torch back off the fuse, as a player steps back from a lit cannon.
         yield return StandUp(torchLeft);
         yield return ExpectFeel(off, CueFeel.Progress, mark, within: 1.5f);
+        if (!stepOk)
+            yield break;
         var ramp = cueNote;
-        if (!stepOk)
-            yield break;
-        yield return Until(
-            () => WorldHolds.Notices > before,
-            cannon.fireTime + 3f,
-            "no notice after the shot"
+        // The shot is the game's (ScoutCannon.cs:170-187): wait it out so it does not land in the next step.
+        yield return WaitFor(
+            () => !cannon.lit,
+            GameTiming.Budget(cannon.fireTime + cannon.fallFor, 3f)
         );
-        if (!stepOk)
-            yield break;
-        yield return ExpectFeel(off, CueFeel.Contact, mark, within: 0f);
-        if (stepOk && CueLog.Capture.LastSound(CueSound.Notice).At < mark)
-            Fail("no notice note after the shot");
-        if (stepOk)
-            stepNote = F(
-                $"{cannon.name} lit by the flame ({flameNote}), body {fromEntry:0.00} m from the entry: {ramp}; {cueNote}"
-            );
+        stepNote = F(
+            $"{cannon.name} lit by the flame ({flameNote}), body {fromEntry:0.00} m from the entry: {ramp}; {(cannon.lit ? "still lit after its fire time" : "fired and reset")}"
+        );
     }
 
     /// <summary>
     /// vr.92: a checkpoint flag planted by the hand-aimed use (CheckpointConstructable, CheckpointFlag.Initialize
-    /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:643, the call a death makes at :599) gives
-    /// the notice at the flag after the warp (its contact tick on the off hand). The death itself is not staged:
-    /// DeathSteps owns that.
+    /// :25-41) and then used (<c>Character.TryCheckpoint</c>, Character.cs:643, the call a death makes at :599) is
+    /// taken, and the step notes the chase view the warp shows. The warp is the game's to tell: no notice follows it
+    /// (cue audit R53a). The death itself is not staged: DeathSteps owns that.
     /// </summary>
     IEnumerator CheckpointStep()
     {
@@ -2602,8 +2633,6 @@ internal sealed partial class SelfTestRunner
         }
         var flag = c.data.checkpointFlags[c.data.checkpointFlags.Count - 1];
         var at = flag.transform.position;
-        int before = WorldHolds.Notices;
-        float mark = CueMark();
         if (!c.TryCheckpoint())
         {
             Fail("TryCheckpoint did not use the flag");
@@ -2612,23 +2641,15 @@ internal sealed partial class SelfTestRunner
         float checkpointAt = Now;
         static bool FirstPerson() => Rig.RigDriver.ViewOnBody && !Rig.RigDriver.ViewDetached;
         bool chased = !FirstPerson();
-        yield return Until(
+        // The chase view can start a few frames after the call: watch for it through the warp's fade.
+        yield return WaitFor(
             () =>
             {
                 chased |= !FirstPerson();
-                return WorldHolds.Notices > before;
+                return chased;
             },
-            3f,
-            "no notice after the checkpoint"
+            1f
         );
-        if (!stepOk)
-            yield break;
-        yield return ExpectFeel(VRInput.OffHandLeft, CueFeel.Contact, mark, within: 0f);
-        var sound = CueLog.Capture.LastSound(CueSound.Notice);
-        if (stepOk && (sound.At < mark || Vector3.Distance(sound.Position.U(), at) > 0.5f))
-            Fail("no notice note at the flag");
-        if (!stepOk)
-            yield break;
         // TryCheckpoint drops ragdoll control to 0 (Character.cs:661), so Camera.DetachOnRagdoll shows the chase
         // view for a while: wait for first person so the end eye shot shows the head view (#180).
         chased |= !FirstPerson();
@@ -2642,7 +2663,7 @@ internal sealed partial class SelfTestRunner
             : "; no chase view after TryCheckpoint";
         stepNote =
             F(
-                $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; {cueNote}; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:599) is not staged"
+                $"flag at {at}, body {Vector3.Distance(c.Center, at):0.0} m from it; shortcut: Character.TryCheckpoint called directly, the death that calls it (Character.cs:599) is not staged"
             ) + viewNote;
     }
 
@@ -2951,13 +2972,13 @@ internal sealed partial class SelfTestRunner
         RestoreFire(fire, was);
         if (!stepOk)
             yield break;
-        if (CueLog.Capture.Fired(left, DenyReason.FriendsFar, mark, out _))
+        // Any refusal on the lighting hand is wrong, FriendsFar most of all (notices are fine).
+        var grip = CueLog.Capture.Hand(left);
+        if (grip.ReasonAt >= mark && grip.Reason == DenyReason.FriendsFar)
         {
             Fail("FriendsFar fired with everyone in range");
             yield break;
         }
-        // Any refusal on the lighting hand is wrong, not only FriendsFar (notices are fine).
-        var grip = CueLog.Capture.Hand(left);
         if (grip.ReasonAt >= mark && !grip.Notice)
         {
             Fail($"{grip.Reason} refused the grip that lit {fire.name}");
@@ -3676,7 +3697,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.93: a lit flare held at the peak summons the helicopter by itself (Flare.Update, Flare.cs:36-39: holder
     /// <c>IsAtPeak</c>, MountainProgressHandler.cs:198-205, and no Nadir required, Ascents.cs:48), and its
-    /// TriggerHelicopter (PeakHandler.SummonHelicopter :58-62) gives the notice at the flare. The body first stands on
+    /// TriggerHelicopter (PeakHandler.SummonHelicopter :58-62) sets <c>summonedHelicopter</c>; the summon is the game's
+    /// to tell, so no notice follows it (cue audit R53a). The body first stands on
     /// the summit just past the last progress point (<see cref="SummitSide"/>): the Peak jump lands short of it (vr43
     /// to vr46 "not at the peak"). Only when the flare's own call still does not come is it sent, as a named shortcut.
     /// Afterwards the body steps back off the peak, so the summit countdown cannot end the run before vr.86.
@@ -3704,8 +3726,6 @@ internal sealed partial class SelfTestRunner
         var held = HeldItem();
         bool left = LocalHold.ItemInLeftHand;
         yield return GripForUse(left);
-        int before = WorldHolds.Notices;
-        float mark = CueMark();
         Script(left).Trigger = 1f;
         yield return WaitFor(
             () => HandLights.IsLit(held),
@@ -3725,19 +3745,15 @@ internal sealed partial class SelfTestRunner
             flareNow.item.photonView.RPC("TriggerHelicopter", Photon.Pun.RpcTarget.AllBuffered);
         }
         yield return Until(
-            () => WorldHolds.Notices > before,
+            () => peak.summonedHelicopter,
             3f,
-            $"no notice for the summon (helicopter summoned {peak.summonedHelicopter}, flare in hand {(flareNow != null ? flareNow.name : "none")}, {sent ?? "summoned by the flare"})"
+            $"the helicopter was not summoned (flare in hand {(flareNow != null ? flareNow.name : "none")}, {sent ?? "lit at the peak"})"
         );
         if (!stepOk)
             yield break;
-        yield return ExpectFeel(left, CueFeel.Contact, mark, within: 0f);
-        var feel = cueNote;
-        if (stepOk && CueLog.Capture.LastSound(CueSound.Notice).At < mark)
-            Fail("no notice note at the flare");
         yield return SummitSide(past: false);
         if (stepOk)
-            stepNote = (sent ?? "summoned by the flare held at the peak") + "; " + feel;
+            stepNote = sent ?? "summoned by the flare held at the peak";
     }
 
     /// <summary>Metres past (or short of) the last progress point's z that <see cref="SummitSide"/> tries.</summary>
@@ -3804,12 +3820,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.93b: the summit countdown's last ten seconds tick on the wrist hand (interact.world's SummitCountdown on
-    /// <c>PeakSequence.RPCUpdateTimer</c>, PeakSequence.cs:166). Driven by the game itself: with the helicopter
+    /// vr.93b: the summit countdown (<c>PeakSequence.RPCUpdateTimer</c>, PeakSequence.cs:166) shows its last ten seconds
+    /// on the game's own counter, with no tick from the mod (cue audit R53a). Driven by the game itself: with the helicopter
     /// summoned (vr.93) and every player at the peak (<c>Character.CheckWinCondition</c>, Character.cs:986-1001) the
     /// countdown jumps to its last <c>totalWinningSeconds</c> and ticks once per <c>lengthOfASecond</c>
-    /// (PeakSequence.cs:98-150). The counter must show a value of 10 or less with a contact tick on the wrist hand;
-    /// then the body steps off the peak before the count ends the run (EndGame at :144-148) and the counter must hide.
+    /// (PeakSequence.cs:98-150). The counter must show a value of 10 or less; then the body steps off the peak before the count ends the run (EndGame at :144-148) and the counter must hide.
     /// </summary>
     IEnumerator SummitCountdownStep()
     {
@@ -3833,13 +3848,10 @@ internal sealed partial class SelfTestRunner
             Fail("the summit sequence is not running after the summon");
             yield break;
         }
-        var ui = PeakXR.UI.World.UIWorldFeature.Settings;
-        bool wrist = ui == null || ui.WristLeft;
         Recover();
         yield return SummitSide(past: true);
         if (!stepOk)
             yield break;
-        float mark = CueMark();
         int shown = -1;
         yield return WaitFor(
             () =>
@@ -3872,22 +3884,17 @@ internal sealed partial class SelfTestRunner
             Fail($"the countdown showed {shown}, not its last ten seconds");
             yield break;
         }
-        yield return ExpectFeel(wrist, CueFeel.Contact, mark, within: 0f);
-        if (!stepOk)
-            yield break;
-        var tick = cueNote;
         yield return WaitFor(() => !endgame.counterGroup.gameObject.activeSelf, 3f);
         if (endgame.counterGroup.gameObject.activeSelf)
             Fail("the countdown kept running after the body left the peak");
         else
-            stepNote =
-                $"counter at {shown}, {(wrist ? "left" : "right")} wrist hand {tick}; stopped off the peak";
+            stepNote = $"counter at {shown}; stopped off the peak";
     }
 
     /// <summary>
     /// vr.86: the run won (<c>RPCEndGame_ForceWin</c>, Character.cs:925) plays the end cutscene, then the end screen
     /// (EndScreen.cs:293-354). Next pressed by the laser (:286) starts the credits; a press in their first 20 s gets
-    /// TooSoon, the moment skipping works both hands get a contact tick, and the next press returns to the airport
+    /// the TooSoon buzz, the moment skipping works the off hand gets one contact tick (the other none), and the next press returns to the airport
     /// (PeakHandler.cs:223-257). Last step of the run.
     /// </summary>
     IEnumerator EndScreenStep()
@@ -4066,7 +4073,7 @@ internal sealed partial class SelfTestRunner
         Affordance.ResetGate();
         float early = CueMark();
         yield return Press(false);
-        yield return ExpectCue(false, DenyReason.TooSoon, early, tint: false);
+        yield return ExpectBuzz(false, DenyReason.TooSoon, early);
         if (!stepOk)
             yield break;
         var tooSoon = cueNote;
@@ -4078,10 +4085,15 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
             yield break;
-        yield return ExpectFeel(true, CueFeel.Contact, ready, within: 0f);
-        yield return ExpectFeel(false, CueFeel.Contact, ready, within: 0f);
+        bool off = VRInput.OffHandLeft;
+        yield return ExpectFeel(off, CueFeel.Contact, ready, within: 0f);
         if (!stepOk)
             yield break;
+        if (CueLog.Capture.Felt(!off, CueFeel.Contact, ready, out _))
+        {
+            Fail("the skip-ready tick also reached the main hand: " + cueNote);
+            yield break;
+        }
         var credits = $"early press {tooSoon}; skippable {cueNote}";
         yield return Wait(0.6f);
         float pressedAt = Now;
@@ -4211,7 +4223,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// mp.scene-button (body only; the yield goes in SelfTestRunner.MpTest.cs): a scene button (TriggerOnInteract)
     /// whose PhotonView the host owns, gripped by this non-host client, does nothing in vanilla
-    /// (TriggerEvent.cs:46-53) and gets the Blocked refusal, the button red.
+    /// (TriggerEvent.cs:46-53) and gets the Blocked buzz (no ring, no tint).
     /// </summary>
     IEnumerator MpSceneButton()
     {
@@ -4234,7 +4246,7 @@ internal sealed partial class SelfTestRunner
         Affordance.ResetGate();
         float mark = CueMark();
         yield return GripTo(left, 1f, 0.1f);
-        yield return ExpectCue(left, DenyReason.Blocked, mark, tint: true, within: 2f);
+        yield return ExpectBuzz(left, DenyReason.Blocked, mark, 2f);
         yield return GripTo(left, 0f, 0.1f);
         if (stepOk)
             stepNote = $"{button.name}: {cueNote}";

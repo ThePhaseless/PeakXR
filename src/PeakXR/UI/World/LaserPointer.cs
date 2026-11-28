@@ -204,7 +204,7 @@ internal sealed class LaserPointer
         SetBlocked(pick.Blocked);
         visualPoint = shown;
         if (blocked)
-            Affordance.Hover(hands.ActiveLeft, shown, DenyReason.Blocked);
+            Affordance.Hover(hands.ActiveLeft, shown, DenyReason.Blocked, keep: true);
 
         Over = over;
         OverLeft = hands.ActiveLeft;
@@ -214,8 +214,6 @@ internal sealed class LaserPointer
         SetHoverLook(hoverSelectable != null && !blocked);
         bool locked = lockedSelectable != null && !blocked && IsLocked(lockedSelectable);
         SetLockedLook(locked);
-        if (locked)
-            Affordance.Hover(hands.ActiveLeft, shown, DenyReason.Locked);
         if (hands.Pressed)
             Press(system, over, aim);
         if (hands.Held)
@@ -369,7 +367,7 @@ internal sealed class LaserPointer
         PressedControl = over != null ? over.GetComponentInParent<Selectable>() : null;
         // The blocker in front takes the press, as in vanilla; say why the control behind does not react.
         if (blocked)
-            Affordance.Deny(hands.ActiveLeft, visualPoint, DenyReason.Blocked);
+            Affordance.DenyKept(hands.ActiveLeft, visualPoint, DenyReason.Blocked);
         // A disabled control ignores the press in vanilla too; the cue says it is locked, on the control itself.
         else if (lockedSelectable != null && IsLocked(lockedSelectable))
             Affordance.Deny(

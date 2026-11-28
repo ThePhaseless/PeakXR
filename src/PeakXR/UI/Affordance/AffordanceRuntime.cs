@@ -38,6 +38,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>The thin dark edge on both sides of a "can't" stroke, so the red reads on red rock, snow and sky.</summary>
     private static readonly Color RimColor = new(0.06f, 0.03f, 0.03f, 0.6f);
 
+    /// <summary>The KeepHolding ring: the prompt hold ring's white (TargetPrompt.GlyphColor), neither a refusal's red
+    /// nor a notice's teal, since every strike is in and only the cast is still filling.</summary>
+    private static readonly Color HoldColor = new(1f, 1f, 1f, 0.9f);
+
     /// <summary>The second-grip ring's size, degrees: the 2.5 degree hover ring alone was lost on a patterned sleeve
     /// once its line, chevron and label went (vr.14c run 4), so it is larger, opaque and rimmed.</summary>
     private const float GripRingDegrees = 4f;
@@ -85,8 +89,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             InnerRim;
         public LineRenderer Chevron;
 
-        /// <summary>Rings at the hint's extra spots (<see cref="DenyHint.Marks"/>); the refusal cue only.</summary>
-        public LineRenderer[] Marks;
         public CueGlyph Glyph;
         public Vector3 Position;
         public DenyReason Reason;
@@ -135,16 +137,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     private static AffordanceRuntime instance;
     private const int ArcPoints = 9;
-    private const float WouldWorkDelay = 0.15f;
-    private const float HoverVolume = 0.6f;
-
-    /// <summary>Sounds for hovers, which start and stop at will: one per reason and hand per 0.9 s.</summary>
-    private readonly DenyGate hoverSounds = new();
-
-    // The would-work note follows the refused one by a moment, at the valid spot.
-    private float pendingAt = -1f;
-    private Vector3 pendingPos;
-    private float pendingVolume;
 
     private readonly HapticPatternPlayer leftBuzz = new();
     private readonly HapticPatternPlayer rightBuzz = new();
@@ -321,36 +313,36 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         bool continues = start == d.At && d.Reason == reason && self.firstLabel == d;
         if (start != d.At)
             d.Drawn = false;
-        ulong seen = Seen;
-        bool first =
-            FirstRefusalLabel.Show(
-                false,
-                AffordanceFeature.FirstTimeRefusalLabels.Value,
-                ref seen,
-                reason
-            ) || continues;
-        // In memory now; the config file is saved later (FlushSeen), never in the middle of a refusal.
-        if (seen != Seen)
-            Seen = seen;
+        // A cue with nothing to say (a coaching ring with no text) has no label, so it uses up no first-time label.
+        bool first = false;
+        if (HasText(reason, text))
+        {
+            ulong seen = Seen;
+            first =
+                FirstRefusalLabel.Show(
+                    false,
+                    AffordanceFeature.FirstTimeRefusalLabels.Value,
+                    ref seen,
+                    reason
+                ) || continues;
+            // In memory now; the config file is saved later (FlushSeen), never in the middle of a refusal.
+            if (seen != Seen)
+                Seen = seen;
+        }
         self.firstLabel = first || (forceText && text != null) ? d : null;
         d.Notice = notice;
         d.Glyph = DenyGlyph.For(reason);
         d.Text = text;
-        self.PlayCue(notice, pos, hint, 1f);
+        PlayCue(reason, notice, pos, hint);
         // The source decides, not distance: a refusal of the hand's own action (Affordance.DenyAtHand) rides the hand
         // and is about the item in it; a world target 30 cm away stays a world cue.
         d.AtHand = atHand;
         var held =
             Character.localCharacter != null ? Character.localCharacter.data.currentItem : null;
         bool carrying = held != null && LocalHold.ItemInLeftHand == left;
-        // The red preview: the held item. A placement ghost or tint target comes from the caller (ClaimTint). This
-        // hand's new refusal ends its own old preview, never the other hand's.
-        if (!notice && atHand && carrying)
-        {
-            DenyTint.HeldItem(held);
-            self.tintOwner = d;
-        }
-        else if (self.tintOwner == d || self.tintOwner == null || !DenyTint.Active)
+        // A placement ghost or tint target comes from the caller (ClaimTint). This hand's new refusal ends its own old
+        // preview, never the other hand's.
+        if (self.tintOwner == d || self.tintOwner == null || !DenyTint.Active)
         {
             DenyTint.Clear();
             self.tintOwner = null;
@@ -399,28 +391,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 if (cue.Hint.enabled || cue.Link.enabled || cue.Chevron.enabled)
                     return true;
             }
-            return MarksDrawn > 0;
-        }
-    }
-
-    /// <summary>How many extra hint rings (<see cref="DenyHint.Marks"/>) are drawn now, for the self-test.</summary>
-    public static int MarksDrawn
-    {
-        get
-        {
-            var self = instance;
-            if (self == null || !self.built)
-                return 0;
-            int n = 0;
-            foreach (var d in self.denials)
-            {
-                foreach (var ring in d.Marks)
-                {
-                    if (ring.enabled)
-                        n++;
-                }
-            }
-            return n;
+            return false;
         }
     }
 
@@ -488,15 +459,37 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         return h.Deny.enabled || h.Hint.enabled || h.Link.enabled || h.Chevron.enabled;
     }
 
-    /// <param name="silent">No sound on a new hover (a danger warning plays its own).</param>
+    /// <summary>The <paramref name="left"/> hand's hover or mark ring as drawn now, for the self-test: true while its
+    /// refused ring (else its teal valid-spot ring) is enabled and clearly visible. <paramref name="reason"/> is the
+    /// hover's reason, <paramref name="center"/> that ring's centre. Hovers never reach <see cref="CueLog"/>, so this
+    /// is how a step sees them.</summary>
+    public static bool HoverDrawn(bool left, out DenyReason reason, out Vector3 center)
+    {
+        reason = DenyReason.None;
+        center = default;
+        var self = instance;
+        if (self == null || !self.built)
+            return false;
+        var h = self.hovers[left ? 0 : 1];
+        reason = h.Reason;
+        var ring =
+            h.Deny.enabled ? h.Deny
+            : h.Hint.enabled ? h.Hint
+            : null;
+        if (ring == null)
+            return false;
+        center = ring.transform.position;
+        return ring.sharedMaterial.color.a > 0.3f;
+    }
+
+    /// <summary>Per frame while it holds; silent (a refusal that follows sounds once, with its own ring).</summary>
     public static void Hover(
         bool left,
         Vector3 pos,
         DenyReason reason,
         DenyHint hint,
         bool notice = false,
-        string text = null,
-        bool silent = false
+        string text = null
     )
     {
         var self = instance;
@@ -505,12 +498,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         var h = self.hovers[left ? 0 : 1];
         var now = Time.unscaledTime;
         if (h.Reason != reason || h.Frame < Time.frameCount - 1)
-        {
             h.Since = now;
-            // A new hover sounds once, softer than a refusal; a hover that flickers on and off stays quiet.
-            if (!silent && self.hoverSounds.Allow(reason, left, now))
-                self.PlayCue(notice, pos, hint, HoverVolume);
-        }
         h.Glyph = DenyGlyph.For(reason);
         h.Position = pos;
         h.Reason = reason;
@@ -540,30 +528,30 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         var now = Time.unscaledTime;
         Buzz(leftBuzz, true, now);
         Buzz(rightBuzz, false, now);
-        if (pendingAt >= 0f && now >= pendingAt)
-        {
-            pendingAt = -1f;
-            CueAudio.Play(CueSound.WouldWork, pendingPos, pendingVolume);
-        }
     }
 
-    /// <summary>Refused (or notice) at the spot; if there is a valid spot, the would-work note there a moment later.</summary>
-    private void PlayCue(bool notice, Vector3 pos, DenyHint hint, float volume)
+    /// <summary>The one sound a shown cue plays (<see cref="CueBudget.SoundFor"/>): refused at the spot, a notice's
+    /// bell at its valid spot when the hints show one, nothing for a coaching ring.</summary>
+    private static void PlayCue(DenyReason reason, bool notice, Vector3 pos, DenyHint hint)
     {
-        // The valid spot and its rising note are hints (UI.ActionHints); without them it all sounds at the spot.
-        bool spot = Affordance.Hints && hint.HasSpot && (hint.SpotNow - pos).sqrMagnitude > 1e-4f;
-        if (notice)
-        {
-            CueAudio.Play(CueSound.Notice, spot ? hint.SpotNow : pos, volume);
+        if (!CueBudget.SoundFor(reason, notice, out var sound))
             return;
-        }
-        CueAudio.Play(CueSound.Refused, pos, volume);
-        if (!spot)
-            return;
-        pendingAt = Time.unscaledTime + WouldWorkDelay;
-        pendingPos = hint.SpotNow;
-        pendingVolume = volume;
+        bool spot =
+            notice && Affordance.Hints && hint.HasSpot && (hint.SpotNow - pos).sqrMagnitude > 1e-4f;
+        CueAudio.Play(sound, spot ? hint.SpotNow : pos, 1f);
     }
+
+    /// <summary>The cue has a label to show: its own text, else the reason's label or hint. Allocation-free.</summary>
+    private static bool HasText(DenyReason reason, string text) =>
+        text != null
+            ? text.Length > 0
+            : DenyText.Label(reason).Length > 0 || DenyText.Hint(reason).Length > 0;
+
+    /// <summary>A cue's stroke colour: the hold ring's white for KeepHolding, teal for a notice, red for a refusal.</summary>
+    private static Color ColorOf(DenyReason reason, bool notice) =>
+        reason == DenyReason.KeepHolding ? HoldColor
+        : notice ? Affordance.HintColor
+        : Affordance.DenyColor;
 
     /// <summary>Only the denied haptic, for a new attempt at a refusal whose ring and sound are still rate-limited
     /// (<see cref="DenyGate.NewAttempt"/>).</summary>
@@ -823,7 +811,12 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                 labelOwner >= 0
                     ? labelOwner != i && HoverAlpha(hovers[labelOwner], now) > 0f
                     : denyAlpha > 0f;
-            if (alpha > 0f && now - h.Since >= HoverLabelAfter && !ownerLive)
+            if (
+                alpha > 0f
+                && now - h.Since >= HoverLabelAfter
+                && !ownerLive
+                && HasText(h.Reason, h.Text)
+            )
                 SetLabel(i, h.Reason, h.Spot.Meters, h.Text);
         }
         for (int i = 0; i < 2; i++)
@@ -900,7 +893,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                     now
                 );
         }
-        var color = d.Notice ? Affordance.HintColor : Affordance.DenyColor;
+        var color = ColorOf(d.Reason, d.Notice);
         SetLine(d.Pointer, shown, alpha, color);
         SetLine(d.PointerRim, shown, alpha, RimColor);
     }
@@ -966,7 +959,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             // The real spot is out of view: the label goes with the edge copy, or it would say nothing in view.
             atEdge = denied.EdgeOn && denied.Edge != null;
         }
-        if (alpha <= 0.001f)
+        // Nothing to say (a coaching ring with no text): no label at all.
+        if (alpha <= 0.001f || string.IsNullOrEmpty(label.text))
         {
             if (labelRoot.activeSelf)
                 labelRoot.SetActive(false);
@@ -1015,7 +1009,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         labelRoot.transform.SetPositionAndRotation(p, SpatialRuntime.FaceEye(p, eye, rig.Head.up));
         labelRoot.transform.localScale = new Vector3(mpp, mpp, mpp);
         bool notice = labelOwner < 0 ? denied.Notice : hovers[labelOwner].Notice;
-        var tc = notice ? Affordance.HintColor : Affordance.DenyColor;
+        var tc = ColorOf(reason, notice);
         tc.a = alpha;
         label.color = tc;
     }
@@ -1030,7 +1024,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         bool shown = alpha > 0.001f;
         // A notice has no refused spot: with no separate hint, its own spot is the teal one (with a pin).
         bool refusedRing = shown && !(cue.Notice && hint);
-        var color = cue.Notice ? Affordance.HintColor : Affordance.DenyColor;
+        var color = ColorOf(cue.Reason, cue.Notice);
         PoseRing(cue.Deny, cue.Position, eye, refusedRing ? alpha : 0f, color, cue.Degrees);
         cue.RingRim.widthMultiplier = cue.Deny.widthMultiplier * RimWidth;
         SetLine(cue.RingRim, refusedRing && cue.Deny.enabled, alpha, RimColor);
@@ -1045,7 +1039,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         );
         cue.Inner.widthMultiplier = cue.Hint.widthMultiplier;
         SetLine(cue.Inner, hint && shown, alpha, Affordance.HintColor);
-        PoseMarks(cue, eye, hint ? alpha : 0f, now);
         var link = cue.Link;
         if (!hint || !shown)
         {
@@ -1065,27 +1058,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             Affordance.HintColor
         );
         PoseChevron(cue, spot, eye, alpha, now);
-    }
-
-    /// <summary>The hint's extra spots (<see cref="DenyHint.Marks"/>, each missing friend): a teal ring at each,
-    /// breathing a little out of step with the main one so they read as a set. Refusals only; hovers have none.</summary>
-    private static void PoseMarks(Cue cue, Vector3 eye, float alpha, float now)
-    {
-        if (cue.Marks == null)
-            return;
-        var marks = cue.Spot.Marks;
-        for (int i = 0; i < cue.Marks.Length; i++)
-        {
-            bool on = i < marks.Count;
-            PoseRing(
-                cue.Marks[i],
-                on ? marks[i].U() : Vector3.zero,
-                eye,
-                on ? alpha : 0f,
-                Affordance.HintColor,
-                cue.Degrees * CueMotion.Breathe(now + 0.25f * (i + 1))
-            );
-        }
     }
 
     /// <summary>The refused ring's inner shape (<see cref="GlyphShape"/>): a slash (no), a bar (full), a sweeping arc
@@ -1282,11 +1254,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             cue.Inner.enabled =
             cue.Chevron.enabled =
                 false;
-        if (cue.Marks != null)
-        {
-            foreach (var ring in cue.Marks)
-                ring.enabled = false;
-        }
         if (cue.HintRim != null)
             cue.HintRim.enabled = cue.InnerRim.enabled = false;
         if (cue.Edge != null)
@@ -1308,7 +1275,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             // The second-grip ring sits on the held item, right behind the free hand reaching for it, which hid it
             // depth-tested (run 3, the torch): drawn on top like a refusal, with its dark rims.
             bool grip = cue == grips[0] || cue == grips[1];
-            BuildCue(cue, top || grip, marks: top);
+            BuildCue(cue, top || grip);
             if (grip)
             {
                 cue.Degrees = GripRingDegrees;
@@ -1334,7 +1301,7 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             if (top)
             {
                 cue.Edge = new Cue();
-                BuildCue(cue.Edge, true, marks: false);
+                BuildCue(cue.Edge, true);
                 cue.PointerRim = Line("EdgePointerRim", 3, false, RimColor, true, null, 3190);
                 cue.PointerRim.useWorldSpace = true;
                 cue.Pointer = Line("EdgePointer", 3, false, Affordance.DenyColor, true);
@@ -1349,8 +1316,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     }
 
     /// <summary>One cue's lines: the refused ring with its glyph and rims, the would-work double ring, link and
-    /// chevron, and with <paramref name="marks"/> the extra hint rings.</summary>
-    private void BuildCue(Cue cue, bool top, bool marks)
+    /// chevron.</summary>
+    private void BuildCue(Cue cue, bool top)
     {
         cue.Degrees = top ? CueLayout.DenyDegrees : CueLayout.HoverDegrees;
         cue.Deny = Line("DenyRing", RingPoints, true, Affordance.DenyColor, top);
@@ -1370,12 +1337,6 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             cue.Hint.transform
         );
         cue.Inner.transform.localScale = new Vector3(0.55f, 0.55f, 0.55f);
-        if (marks)
-        {
-            cue.Marks = new LineRenderer[SpotSet.Capacity];
-            for (int i = 0; i < cue.Marks.Length; i++)
-                cue.Marks[i] = Line("HintMark", RingPoints, true, Affordance.HintColor, top);
-        }
         cue.Link = Line("HintLink", 2, false, Affordance.HintColor, top);
         cue.Link.useWorldSpace = true;
         cue.Chevron = Line("Chevron", 3, false, Affordance.HintColor, top);

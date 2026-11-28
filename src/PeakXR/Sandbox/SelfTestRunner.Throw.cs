@@ -440,7 +440,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.170: food held on the trigger until its cast is under way (Item.progress above 0, Item.cs:346), then
     /// swung and let go like vr.13. The game ignores a throw mid-cast (CharacterItems.DoDropping,
-    /// CharacterItems.cs:254-258), so the release gets TooSoon with the item red, the item stays in the hand and no
+    /// CharacterItems.cs:254-258), so the release gets the TooSoon buzz (no ring, no tint), the item stays in the hand and no
     /// throw is counted. The trigger lets go after, so the cast stops unfinished.</summary>
     IEnumerator ThrowMidCastStep(Item prefab)
     {
@@ -482,7 +482,7 @@ internal sealed partial class SelfTestRunner
         LookAtHand(left);
         float mark = CueMark();
         yield return SwingRelease(left, windup, release);
-        yield return ExpectCue(left, DenyReason.TooSoon, mark, tint: true);
+        yield return ExpectBuzz(left, DenyReason.TooSoon, mark);
         var cue = cueNote;
         Script(left).Trigger = 0f;
         Script(left).TriggerTouch = false;
