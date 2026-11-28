@@ -180,10 +180,11 @@ internal static class InteractPatches
                 State.ReportTooFar(__instance, c, __state);
             // One held item at a time: the free hand's fallback grip pockets a second item, as its grab would, the frame
             // DoInteraction acts on it (Interaction.cs:108-125), or nothing (a refusal cue when pockets are full, or
-            // when the grip aimed at a taker). An item taker behind the item comes first: the game's pick stops at the
-            // nearest hit (Interaction.cs:225-241), and the Strange Gem on the scout statue's gemSpot
-            // (Peak/ScoutStatue.cs:78-89, pickable by Item.IsInteractible, Item.cs:690-704) hid the socket the hand
-            // pointed at, so the hold dropped a frame after it started, without a cue (#251).
+            // when the grip aimed at a taker). For a grip aimed at a taker an item taker behind the item comes first:
+            // the game's pick stops at the nearest hit (Interaction.cs:225-241), and the Strange Gem on the scout
+            // statue's gemSpot (Peak/ScoutStatue.cs:78-89, pickable by Item.IsInteractible, Item.cs:690-704) hid the
+            // socket the hand pointed at, so the hold dropped a frame after it started, without a cue (#251). A plain
+            // fallback grip at the item still pockets it, even with a full altar behind it.
             if (
                 PhysicalInteraction.GripInteractActive
                 && c.data.currentItem != null
@@ -193,7 +194,7 @@ internal static class InteractPatches
             {
                 var mc = MainCamera.instance; // still at the aiming hand, the ray already shortened (Prefix)
                 var taker =
-                    mc != null
+                    mc != null && PhysicalInteraction.InteractAimedAtTaker
                         ? PhysicalInteraction.TakerPast(
                             c,
                             mc.transform.position,

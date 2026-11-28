@@ -619,7 +619,13 @@ internal static class PhysicalInteraction
         if (interaction != null && (AimHand == (left ? 0 : 1) || AimHand < 0))
         {
             var picked = Classify(interaction.currentHovered, c);
-            if (picked != AimedTarget.None)
+            // A hovered loose item with one held falls through to this hand's own ray, which looks past it (#251):
+            // the hover is the raw pick before the press, the Strange Gem in front of the statue's socket.
+            bool lookPast =
+                picked == AimedTarget.Other
+                && interaction.currentHovered is Item
+                && c.data.currentItem != null;
+            if (picked != AimedTarget.None && !lookPast)
             {
                 aimed = interaction.currentHovered;
                 return picked;
@@ -700,6 +706,18 @@ internal static class PhysicalInteraction
         return taker;
     }
 
+    /// <summary>A grip pressing the game's interact was aimed at an item taker (<see cref="GripContext.PointedAtTaker"/>):
+    /// the deliberate aim for which the pick looks past loose items (InteractPatches.Raycasts, #251).</summary>
+    internal static bool InteractAimedAtTaker =>
+        (LeftHand.Action == GripPressAction.Interact && LeftHand.Injected && LeftHand.AimedTaker)
+        || (
+            RightHand.Action == GripPressAction.Interact
+            && RightHand.Injected
+            && RightHand.AimedTaker
+        );
+
+    // ScoutStatue.IsInteractible boxes its tag enum through HasFlag (Peak/ScoutStatue.cs:288-295), once a frame
+    // while pointed at the statue; vanilla's own hover pays the same.
     private static AimedTarget Classify(IInteractible target, Character c)
     {
         if (
@@ -1222,7 +1240,7 @@ internal static class PhysicalInteraction
             if (hand.AimedTaker)
             {
                 Affordance.Deny(hand.Left, item.Center(), DenyReason.InTheWay, default, item);
-                continue;
+                return false;
             }
             if (!PocketFree(c.player))
             {
@@ -3167,29 +3185,35 @@ internal static class PhysicalInteraction
 
     private static void UpdateAim(InteractConfig cfg)
     {
+        int was = AimHand;
         AimHand = -1;
         if (!cfg.HandAimedInteract)
             return;
-        var lc = LocalAvatar.ControllerCurls(true);
-        var rc = LocalAvatar.ControllerCurls(false);
-        bool l = VRInput.Left.Tracked && GripIntent.IsPointing(lc);
-        bool r = VRInput.Right.Tracked && GripIntent.IsPointing(rc);
+        // A hold a grip's interact runs keeps the aim it started on, head or hand: a switch moves the game's pick and
+        // drops the hold (Interaction.cs:128-132). The grip presses at 0.6 and holds down to 0.4 while IsPointing wants
+        // the curls over 0.6, so the point can come or go under a closed grip (#251).
+        var held =
+            Interaction.instance != null ? Interaction.instance.currentHeldInteractible : null;
+        if (
+            held is Object live
+            && live != null
+            && (
+                (LeftHand.Action == GripPressAction.Interact && LeftHand.Injected)
+                || (RightHand.Action == GripPressAction.Interact && RightHand.Injected)
+            )
+        )
+        {
+            AimHand = was;
+            return;
+        }
+        bool l = VRInput.Left.Tracked && GripIntent.IsPointing(LocalAvatar.ControllerCurls(true));
+        bool r = VRInput.Right.Tracked && GripIntent.IsPointing(LocalAvatar.ControllerCurls(false));
         // The hand whose grip runs the interact aims it, whichever side: a hand holding an item with its finger off
         // the trigger also reads as pointing, and took the aim from the left's pointed grip (vr58: the amulet hand
-        // aimed, the statue went unhovered). Its closed grip is the middle and ring, so the straight index is enough:
-        // the grip presses at 0.6 and holds down to 0.4 while IsPointing wants the curls over 0.6, so a closed grip
-        // could read as unpointed and hand the aim back to the head mid-hold (#251).
-        if (
-            VRInput.Left.Tracked
-            && LeftHand.Action == GripPressAction.Interact
-            && lc.Index < GripIntent.PointedIndex
-        )
+        // aimed, the statue went unhovered).
+        if (l && LeftHand.Action == GripPressAction.Interact)
             AimHand = 0;
-        else if (
-            VRInput.Right.Tracked
-            && RightHand.Action == GripPressAction.Interact
-            && rc.Index < GripIntent.PointedIndex
-        )
+        else if (r && RightHand.Action == GripPressAction.Interact)
             AimHand = 1;
         // Both pointing: the dominant hand aims (Input.DominantHand mirrors the layout, docs/controls.md).
         else if (l && (!r || VRInput.LeftHanded))
