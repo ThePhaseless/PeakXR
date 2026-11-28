@@ -8,7 +8,7 @@ namespace PeakXR.Core;
 /// The left-hold mirror plane of items whose colliders pick the wrong one (<see cref="LeftHold"/>). The fit reads
 /// symmetry from collider probes, and on these items the colliders look even across z where the drawn mesh is not:
 /// the half turn then showed the player a different item in the left hand (vr.504 shots, #254: a knight's muzzle on the
-/// other side, the checkpoint flag's cloth edge-on, a Glizzy curled the other way). Decided per name from those shots;
+/// other side). Decided per name from those shots;
 /// an item not listed keeps the collider rule.
 /// </summary>
 public static class ItemMirror
@@ -23,9 +23,6 @@ public static class ItemMirror
         ["C_Knight B"] = (LeftPlane.CentreX, false),
         ["C_Knight W"] = (LeftPlane.CentreX, false),
         ["C_Knight Variant"] = (LeftPlane.CentreX, false),
-        ["Flag_Plantable_Checkpoint"] = (LeftPlane.CentreX, true),
-        ["Glizzy"] = (LeftPlane.CentreX, true),
-        ["Glizzy_CattailVariant"] = (LeftPlane.CentreX, true),
     };
 
     /// <summary>The listed plane of the item named <paramref name="name"/> (an instance or prefab name).</summary>

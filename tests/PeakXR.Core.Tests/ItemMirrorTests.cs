@@ -14,19 +14,6 @@ public class ItemMirrorTests
         Assert.False(throughGrip);
     }
 
-    [Theory]
-    [InlineData("Flag_Plantable_Checkpoint")]
-    [InlineData("Glizzy(Clone)")]
-    [InlineData("Glizzy_CattailVariant")]
-    public void StickItems_MirrorAcrossTheirStick(string name)
-    {
-        // The flag's cloth turned edge-on and the Glizzy's sausage curled the other way under the half turn: the
-        // mirror of an item on a stick is across the stick, which runs through the fist.
-        Assert.True(ItemMirror.TryGet(name, out var plane, out bool throughGrip));
-        Assert.Equal(LeftPlane.CentreX, plane);
-        Assert.True(throughGrip);
-    }
-
     [Fact]
     public void AnItemNotListed_IsLeftToTheColliders() =>
         Assert.False(ItemMirror.TryGet("Compass", out _, out _));
