@@ -367,3 +367,135 @@ public class PoseAimTests
     public void ABufferTooSmallForTheAimEncodesNothing() =>
         Assert.Equal(0, PoseCodec.Encode(WithAim(), new byte[PoseCodec.SizeFor(WithAim().Flags)]));
 }
+
+public class PoseGripChoiceTests
+{
+    static PosePacket Hands(bool aim, sbyte grip) =>
+        new()
+        {
+            Flags = PoseFlags.LeftHand | PoseFlags.RightHand | PoseFlags.VrActive,
+            Sequence = 12,
+            LeftHandPosition = new Vector3(0.1f, 0.2f, 0.3f),
+            LeftHandRotation = Quaternion.Identity,
+            RightHandPosition = new Vector3(-0.1f, 0.2f, 0.3f),
+            RightHandRotation = Quaternion.Identity,
+            HasAim = aim,
+            LeftAimInGrip = aim ? UnityQuat.Euler(52f, 3f, -1f) : Quaternion.Identity,
+            RightAimInGrip = aim ? UnityQuat.Euler(41f, -2f, 4f) : Quaternion.Identity,
+            GripChoice = grip,
+        };
+
+    /// <summary>The aim read of the build before the grip choice (PoseCodec.Decode as released): the extension byte at
+    /// SizeFor, bit 0, then 8 aim bytes; it never looks for bit 1.</summary>
+    static bool AimOnlyReader(byte[] data, int length, PoseFlags flags, out byte[] aim)
+    {
+        int o = PoseCodec.SizeFor(flags);
+        bool has = length >= o + PoseCodec.AimSize && (data[o] & 1) != 0;
+        aim = has ? data[(o + 1)..(o + PoseCodec.AimSize)] : [];
+        return has;
+    }
+
+    static (int Len, byte[] Buf) Encode(in PosePacket p)
+    {
+        var buf = new byte[PoseCodec.MaxEncodedSize];
+        return (PoseCodec.Encode(p, buf), buf);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 17)]
+    [InlineData(true, -23)]
+    [InlineData(false, sbyte.MinValue)]
+    [InlineData(true, sbyte.MaxValue)]
+    public void RoundTrips_WithAimGripBothOrNeither(bool aim, sbyte grip)
+    {
+        var p = Hands(aim, grip);
+        var (len, buf) = Encode(p);
+        int expected =
+            PoseCodec.SizeFor(p.Flags)
+            + (aim || grip != 0 ? 1 : 0)
+            + (aim ? 8 : 0)
+            + (grip != 0 ? PoseCodec.GripSize : 0);
+        Assert.Equal(expected, len);
+        Assert.True(PoseCodec.Decode(buf, len, out var d));
+        Assert.Equal(aim, d.HasAim);
+        Assert.Equal(grip, d.GripChoice);
+        if (aim)
+            TestUtil.SameRotation(p.RightAimInGrip, d.RightAimInGrip, 0.5f);
+        Assert.Equal(p.RightHandPosition, d.RightHandPosition);
+    }
+
+    [Fact]
+    public void AGripOnlyPacket_IsTwoBytesLong_AndTheAimOnlyReaderSeesNoAim()
+    {
+        var p = Hands(aim: false, grip: 5);
+        var (len, buf) = Encode(p);
+        Assert.Equal(PoseCodec.SizeFor(p.Flags) + 2, len);
+        Assert.False(AimOnlyReader(buf, len, p.Flags, out _));
+    }
+
+    [Fact]
+    public void WithAimAndGrip_TheAimOnlyReaderReadsTheRightAim()
+    {
+        var both = Hands(aim: true, grip: -4);
+        var (len, buf) = Encode(both);
+        var (aimLen, aimBuf) = Encode(Hands(aim: true, grip: 0));
+        Assert.True(AimOnlyReader(buf, len, both.Flags, out var aim));
+        Assert.True(AimOnlyReader(aimBuf, aimLen, both.Flags, out var aimOnly));
+        Assert.Equal(aimOnly, aim);
+    }
+
+    [Fact]
+    public void APreAimPacket_DecodesNoChoice()
+    {
+        var p = Hands(aim: false, grip: 9);
+        var (_, buf) = Encode(p);
+        Assert.True(PoseCodec.Decode(buf, PoseCodec.SizeFor(p.Flags), out var d));
+        Assert.Equal(0, d.GripChoice);
+        Assert.False(d.HasAim);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACutShortGripByte_DecodesNoChoice(bool aim)
+    {
+        var p = Hands(aim, grip: 9);
+        var (len, buf) = Encode(p);
+        Assert.True(PoseCodec.Decode(buf, len - 1, out var d));
+        Assert.Equal(0, d.GripChoice);
+        Assert.Equal(aim, d.HasAim);
+    }
+
+    [Fact]
+    public void ACutShortAim_DropsTheAimAndTheChoice()
+    {
+        var p = Hands(aim: true, grip: 9);
+        var (_, buf) = Encode(p);
+        // Long enough for the grip byte at o + 1 if the aim were skipped, too short for the aim itself.
+        Assert.True(PoseCodec.Decode(buf, PoseCodec.SizeFor(p.Flags) + 4, out var d));
+        Assert.False(d.HasAim);
+        Assert.Equal(0, d.GripChoice);
+    }
+
+    [Fact]
+    public void TheLongestPacket_FitsWhatReceiversAccept()
+    {
+        Assert.Equal(
+            PoseCodec.MaxSize + PoseCodec.AimSize + PoseCodec.GripSize,
+            PoseCodec.MaxEncodedSize
+        );
+        Assert.True(PoseCodec.MaxEncodedSize <= PoseCodec.MaxPacketSize);
+        var p = Hands(aim: true, grip: 1);
+        p.Flags |= PoseFlags.Head | PoseFlags.Fingers;
+        Assert.Equal(PoseCodec.MaxEncodedSize, Encode(p).Len);
+    }
+
+    [Fact]
+    public void ABufferTooSmallForTheGripEncodesNothing()
+    {
+        var p = Hands(aim: false, grip: 3);
+        Assert.Equal(0, PoseCodec.Encode(p, new byte[PoseCodec.SizeFor(p.Flags) + 1]));
+    }
+}

@@ -50,6 +50,11 @@ public struct PosePacket
     public Quaternion LeftAimInGrip;
     public Quaternion RightAimInGrip;
 
+    /// <summary>Trailing extension bit 1 (<see cref="PoseCodec.GripSize"/> byte): the main grip the holder chose, in
+    /// centimetres along the item's grip line from its default grip (on the Cursed Skull, 1 is the jaw). 0 is the default
+    /// grip and sends no byte. It comes off the network, so receivers clamp it to the item's own range.</summary>
+    public sbyte GripChoice;
+
     public bool HasHead => (Flags & PoseFlags.Head) != 0;
     public bool HasLeftHand => (Flags & PoseFlags.LeftHand) != 0;
     public bool HasRightHand => (Flags & PoseFlags.RightHand) != 0;
@@ -79,6 +84,9 @@ public struct PosePacket
 /// <para>Extension byte bit 0 (<see cref="AimSize"/>): the left then right aim-in-grip rotations, 4 bytes each. Every
 /// released build (0.1.0 on) reads only the parts and accepts the longer packet, so no minor bump is needed: a
 /// minor bump would split this build from the released ones, which compare all 16 handshake bits.</para>
+/// <para>Extension byte bit 1 (<see cref="GripSize"/>): the chosen grip, one signed byte after the aim (or straight after
+/// the extension byte when bit 0 is clear). A grip-only packet is two bytes longer than the parts, too short for the aim,
+/// so a build that reads only bit 0 sees no aim in it and reads the aim from a packet with both; no minor bump either.</para>
 /// </remarks>
 public static class PoseCodec
 {
@@ -89,12 +97,16 @@ public static class PoseCodec
     public const int MaxSize = HeaderSize + 3 * PartSize + FingersSize;
 
     const byte AimBit = 1;
+    const byte GripBit = 2;
 
     /// <summary>Trailing bytes the aim offsets take: the extension flags byte and two rotations.</summary>
     public const int AimSize = 1 + 2 * 4;
 
-    /// <summary>Longest packet this build encodes: every part and the aim offsets.</summary>
-    public const int MaxEncodedSize = MaxSize + AimSize;
+    /// <summary>Trailing bytes the chosen grip takes after the extension byte and any aim.</summary>
+    public const int GripSize = 1;
+
+    /// <summary>Longest packet this build encodes: every part, the aim offsets and the chosen grip.</summary>
+    public const int MaxEncodedSize = MaxSize + AimSize + GripSize;
 
     /// <summary>Largest packet a receiver accepts: <see cref="MaxSize"/> plus room for trailing extension data.</summary>
     public const int MaxPacketSize = 128;
@@ -106,7 +118,10 @@ public static class PoseCodec
     /// <summary>Encodes into <paramref name="buffer"/> at index 0. Returns the length, or 0 if the buffer is too small.</summary>
     public static int Encode(in PosePacket p, byte[] buffer)
     {
-        int size = SizeFor(p.Flags) + (p.HasAim ? AimSize : 0);
+        bool grip = p.GripChoice != 0;
+        bool ext = p.HasAim || grip;
+        int size =
+            SizeFor(p.Flags) + (ext ? 1 : 0) + (p.HasAim ? AimSize - 1 : 0) + (grip ? GripSize : 0);
         if (buffer == null || buffer.Length < size)
             return 0;
 
@@ -125,13 +140,16 @@ public static class PoseCodec
             o = WriteFingers(buffer, o, p.LeftFingers);
             o = WriteFingers(buffer, o, p.RightFingers);
         }
+        if (ext)
+            buffer[o++] = (byte)((p.HasAim ? AimBit : 0) | (grip ? GripBit : 0));
         if (p.HasAim)
         {
-            buffer[o] = AimBit;
-            WriteU32(buffer, o + 1, PackRotation(p.LeftAimInGrip));
-            WriteU32(buffer, o + 5, PackRotation(p.RightAimInGrip));
-            o += AimSize;
+            WriteU32(buffer, o, PackRotation(p.LeftAimInGrip));
+            WriteU32(buffer, o + 4, PackRotation(p.RightAimInGrip));
+            o += AimSize - 1;
         }
+        if (grip)
+            buffer[o++] = (byte)p.GripChoice;
         return o;
     }
 
@@ -168,9 +186,15 @@ public static class PoseCodec
             o = ReadFingers(data, o, out p.LeftFingers);
             o = ReadFingers(data, o, out p.RightFingers);
         }
-        p.HasAim = length >= o + AimSize && (data[o] & AimBit) != 0;
+        int ext = length > o ? data[o] : 0;
+        p.HasAim = (ext & AimBit) != 0 && length >= o + AimSize;
         p.LeftAimInGrip = p.HasAim ? UnpackRotation(ReadU32(data, o + 1)) : Quaternion.Identity;
         p.RightAimInGrip = p.HasAim ? UnpackRotation(ReadU32(data, o + 5)) : Quaternion.Identity;
+        // A cut-short aim drops the choice too: its byte's place is unknown.
+        int g = o + (p.HasAim ? AimSize : 1);
+        bool grip =
+            (ext & GripBit) != 0 && ((ext & AimBit) == 0 || p.HasAim) && length >= g + GripSize;
+        p.GripChoice = grip ? (sbyte)data[g] : (sbyte)0;
         return true;
     }
 

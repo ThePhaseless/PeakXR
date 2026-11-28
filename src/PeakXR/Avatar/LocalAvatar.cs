@@ -201,6 +201,7 @@ internal sealed class LocalAvatar : MonoBehaviour
         {
             ItemInLeftHand = LocalHold.ItemInLeftHand,
             TwoHandHold = LocalHold.TwoHand,
+            GripChoice = LocalHold.GripChoice,
         };
         if (VRInput.HeadTracked)
         {
@@ -274,7 +275,10 @@ internal sealed class LocalAvatar : MonoBehaviour
         }
 
         if (!holding)
+        {
             pose.ItemInLeftHand = pose.TwoHandHold = false;
+            pose.GripChoice = 0;
+        }
         HoldHandsOnBody(ref pose);
         // On the body the pose is this frame's, built on the interpolated hip (the step's eye above, the rig riding
         // ViewRoot); detached it is rebuilt on the physical hip, as the IK pass reads it. The look and heading it was

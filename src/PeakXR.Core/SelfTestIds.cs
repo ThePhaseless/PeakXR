@@ -160,6 +160,8 @@ public static class SelfTestIds
         "vr.14b-two-hand-between",
         "vr.14c-second-grip-ring",
         "vr.14d-grip-ring-shots",
+        "vr.597-fore-grip",
+        "vr.596-grip-choice",
         "vr.15-climb",
         "vr.442-empty-trigger-no-climb",
         "vr.150-pre-pass-out",

@@ -130,6 +130,8 @@ public partial class AvatarPoseDriver : MonoBehaviour
     )
     {
         Pose = pose;
+        // The chosen grip reaches this driver's hold only through its pose: a peer's cannot be derived.
+        hold.SetPoseChoice(pose.GripChoice);
         PoseHip = builtOnHip;
         PoseLookYaw = lookYaw;
         PoseHeading = heading;

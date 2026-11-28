@@ -105,7 +105,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.152-bounce", Budget(14f), BounceStep());
         yield return WarpBack();
         yield return Restoring("vr.213-lava-sting", Budget(7f), LavaStingStep());
-        yield return HandStep("vr.214-balloon", Budget(22f), BalloonTieStep());
+        yield return HandStep("vr.214-balloon", Budget(52f), BalloonTieStep());
         yield return HandStep("vr.215-parachute", Budget(36f), ParachuteStep());
         yield return HandStep("vr.216-sugar-crash", Budget(6f), SugarCrashStep());
         yield return HandStep("vr.217-float-end", Budget(10f), FloatEndStep());
@@ -2052,19 +2052,59 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.214: a held Balloon used with the trigger (its Action_Balloon ties it, CharacterBalloons.TieNewBalloon,
     /// CharacterBalloons.cs:99) gives a lift tick on the hand holding it and none on the other; the tied balloon then
-    /// pops on its own timer (TiedBalloon.popTime, TiedBalloon.cs:83), a tick on the off hand only.</summary>
+    /// pops on its own timer (TiedBalloon.popTime, TiedBalloon.cs:83), a tick on the off hand only. In the right hand,
+    /// then the left.</summary>
+    IEnumerator BalloonTieStep()
+    {
+        var notes = new List<string>();
+        for (int h = 0; h < 2; h++)
+        {
+            if (h > 0)
+            {
+                yield return ReleaseHeld();
+                BeginHands();
+                // The right pass's balloon must be gone, or the left pass would find it as its own tie.
+                yield return WaitFor(
+                    () => UnityEngine.Object.FindFirstObjectByType<TiedBalloon>() == null,
+                    2f
+                );
+                if (UnityEngine.Object.FindFirstObjectByType<TiedBalloon>() != null)
+                {
+                    Fail("the right pass's tied balloon is still there: " + notes[0]);
+                    yield break;
+                }
+                yield return Wait(0.3f);
+            }
+            yield return BalloonTiePass(h == 1, notes);
+            if (!stepOk)
+            {
+                if (notes.Count > 0)
+                    failNote += "; passed before: " + notes[0];
+                yield break;
+            }
+        }
+        stepNote = string.Join("; ", notes);
+    }
+
     /// <summary>Longest vr.214 waits for the tied balloon's own pop timer (s).</summary>
     const float PopWait = 12f;
 
-    IEnumerator BalloonTieStep()
+    /// <summary>One <see cref="BalloonTieStep"/> pass, the balloon given and moved to the asked hand.</summary>
+    IEnumerator BalloonTiePass(bool hand, List<string> notes)
     {
         var c = Character.localCharacter;
         var balloon = FindItem(SandboxActions.Items, "Balloon");
         yield return GiveAndHold(balloon);
         if (!stepOk)
             yield break;
+        if (LocalHold.ItemInLeftHand != hand)
+        {
+            // The hand change moves no hand, as vr.504's does: an arrival there, like the give.
+            LocalHold.ItemInLeftHand = hand;
+            Interact.PhysicalInteraction.ItemArrived(hand);
+            yield return Wait(0.8f);
+        }
         var item = HeldItem();
-        bool hand = LocalHold.ItemInLeftHand;
         yield return GripForUse(hand);
         float since = CueMark();
         Script(hand).TriggerTouch = true;
@@ -2113,8 +2153,9 @@ internal sealed partial class SelfTestRunner
         }
         yield return ExpectFeelOff(CueFeel.Contact, since, 0.5f);
         if (stepOk)
-            stepNote =
-                $"tie on the {(hand ? "left" : "right")} hand: {tie}; pop {popWay}: {cueNote}";
+            notes.Add(
+                $"tie on the {(hand ? "left" : "right")} hand: {tie}; pop {popWay}: {cueNote}"
+            );
         yield return WaitFor(() => c.data.isGrounded, 3f);
     }
 

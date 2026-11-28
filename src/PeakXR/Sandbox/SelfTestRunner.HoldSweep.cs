@@ -824,20 +824,22 @@ internal sealed partial class SelfTestRunner
         float poseAngle = Quaternion.Angle(t.rotation, rot);
 
         // The second hand's fist on its grip (the left hand bone there, as the game's left IK puts it): on the hold's
-        // effective second grip, and on the game's own Hand_L in its right hold. A rightHandOnly item offers no second
-        // grip (vanilla never joins a left hand to it), so both stay NaN.
+        // effective second grip (its point and rotation, which GripMove may take from a mirrored Hand_R), and on the
+        // game's own Hand_L in its right hold. A rightHandOnly item offers no second grip (vanilla never joins a left
+        // hand to it), so both stay NaN.
         var leftRig = driver.HandRigOf(true);
-        if (info.GripLeft != null && leftRig != null && !item.rightHandOnly)
+        if (info.HasSecondGrip && leftRig != null)
         {
             // The second bone sits on its grip as drawn (AvatarPoseDriver.JoinTwoHand), so the grip itself is the pivot.
-            var gripL = info.GripLeft.localPosition;
-            r.GameSecondGap = DrawnGap(item, FistOnGrip(t, info.GripLeft, leftRig), gripL, s);
+            if (info.GripLeft != null)
+                r.GameSecondGap = DrawnGap(
+                    item,
+                    FistOnGrip(t, info.GripLeft, leftRig),
+                    info.GripLeft.localPosition,
+                    s
+                );
             var effL = info.SecondGripLocal;
-            var second = FistOnGrip(
-                effL,
-                Quaternion.Inverse(t.rotation) * info.GripLeft.rotation,
-                leftRig
-            );
+            var second = FistOnGrip(effL, info.SecondGripRotLocal, leftRig);
             r.SecondGap = DrawnGap(
                 item,
                 info.HoldLocal(second, left, primaryGrip: false),
@@ -869,18 +871,25 @@ internal sealed partial class SelfTestRunner
         var nearLocal = t.InverseTransformPoint(near);
         var eff = info.GripLocal;
         var gameR = info.GripRight != null ? info.GripRight.localPosition : Vector3.zero;
-        float shiftL = info.HasSecondGrip
-            ? Vector3.Distance(info.SecondGripLocal, info.GripLeft.localPosition)
-            : float.NaN;
+        float shiftL = info.HasSecondGrip ? info.LeftGripShift.magnitude : float.NaN;
+        string moved =
+            info.MovedGrip(out var moveAt, out float moveTurn, out bool moveDropped)
+                ? F($"({moveAt.x:0.000}, {moveAt.y:0.000}, {moveAt.z:0.000}) turn {moveTurn:0} deg")
+            : moveDropped ? "dropped"
+            : "none";
         if (!driver.HeldGuard(left, out float share, out float slide, out float modelDepth))
             share = slide = modelDepth = float.NaN;
-        float line = info.SecondLine(out var lineA, out var lineB)
-            ? Vector3.Distance(lineA, lineB)
-            : float.NaN;
+        bool hasLine = info.SecondLineHold(left, out var lineA, out var lineB, out bool foreLine);
+        float line = hasLine ? Vector3.Distance(lineA, lineB) : float.NaN;
+        string lineKind =
+            !hasLine ? "none"
+            : foreLine ? "fore"
+            : line > 0f ? "walked"
+            : "point";
         return Judged(
             r,
             F(
-                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {line:0.000} m, rho {item.rightHandOnly}, planes out {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}"
+                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {lineKind} {line:0.000} m ({lineA.x:0.000}, {lineA.y:0.000}, {lineA.z:0.000}) to ({lineB.x:0.000}, {lineB.y:0.000}, {lineB.z:0.000}), rho {item.rightHandOnly}, planes out {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}, move {moved}, second grip {info.SecondKind}"
             )
         );
     }
@@ -905,7 +914,7 @@ internal sealed partial class SelfTestRunner
         FistOnGrip(grip.localPosition, Quaternion.Inverse(item.rotation) * grip.rotation, rig);
 
     /// <summary>Where a hand closes on a grip at <paramref name="gripPos"/> with <paramref name="gripRot"/> (item
-    /// frame): the effective grips keep the game's rotation and move only their position.</summary>
+    /// frame): an effective grip's rotation is the game's unless GripMove turns it.</summary>
     static Vector3 FistOnGrip(Vector3 gripPos, Quaternion gripRot, HandRig rig)
     {
         rig.ControllerToBone(out var lp, out var lr);

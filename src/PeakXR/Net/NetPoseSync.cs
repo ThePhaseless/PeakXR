@@ -269,6 +269,9 @@ internal sealed class NetPoseSync
         var world = FromAvatarPose(localDriver.Pose);
         // The aim offsets only matter to a held barrel: sent while something is in hand.
         world.HasAim &= character.data.currentItem != null;
+        // So is the chosen grip.
+        if (character.data.currentItem == null)
+            world.GripChoice = 0;
         // The pose was built on the rendered (interpolated) hip: convert from that, or peers get its 0.05-0.1 m
         // gap to the physics hip as a walking lean (#97).
         var frame = localDriver.PoseHip is { } built ? built.N() : root;
@@ -334,6 +337,7 @@ internal sealed class NetPoseSync
         p.HasAim = pose.HasAim;
         p.LeftAimInGrip = pose.LeftAimInGrip.N();
         p.RightAimInGrip = pose.RightAimInGrip.N();
+        p.GripChoice = pose.GripChoice;
         return p;
     }
 
@@ -484,6 +488,7 @@ internal sealed class NetPoseSync
             HasAim = p.HasAim,
             LeftAimInGrip = p.LeftAimInGrip.U(),
             RightAimInGrip = p.RightAimInGrip.U(),
+            GripChoice = p.GripChoice,
         };
 
     /// <summary>
