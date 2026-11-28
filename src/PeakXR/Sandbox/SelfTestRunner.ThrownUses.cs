@@ -176,6 +176,8 @@ internal sealed partial class SelfTestRunner
         var tick = new WaitForFixedUpdate();
         float g = -Physics.gravity.y;
         float speed = 0f;
+        float rise = 0f;
+        float lastVy = 0f;
         float prevVy = float.NaN;
         float bestAccel = float.NegativeInfinity;
         int liftRun = 0;
@@ -199,9 +201,13 @@ internal sealed partial class SelfTestRunner
             var rb = thrown.rig;
             if (rb != null)
             {
-                if (n < 5)
-                    speed = Mathf.Max(speed, rb.linearVelocity.magnitude);
                 float vy = rb.linearVelocity.y;
+                if (n < 5 && rb.linearVelocity.magnitude > speed)
+                {
+                    speed = rb.linearVelocity.magnitude;
+                    rise = Mathf.Asin(Mathf.Clamp(vy / speed, -1f, 1f)) * Mathf.Rad2Deg;
+                }
+                lastVy = vy;
                 // Frisbee lift: vertical acceleration above -0.8 g while aloft; a run of frames, so a single
                 // collision's halved velocity (Frisbee.cs:53) does not count.
                 if (!float.IsNaN(prevVy) && !Terrain(at, Vector3.down, TouchdownHeight, out _))
@@ -222,7 +228,7 @@ internal sealed partial class SelfTestRunner
         // 7. A short hand throw is not read as a broken mechanic.
         float distance = FlatDistance(releasePoint, landPoint);
         string note = F(
-            $"{facing}; release {speed:0.0} m/s, landed {distance:0.0} m from the release {(gone ? goneAt : landedAt) - releasedAt:0.00} s after it{(landing == null ? (gone ? " (gone in the air)" : " (no touchdown seen)") : "")}; {UseRowComponents(item)}"
+            $"{facing}; release {speed:0.0} m/s, {rise:0} deg up, landed {distance:0.0} m from the release {(gone ? goneAt : landedAt) - releasedAt:0.00} s after it at {lastVy:0.0} m/s up{(landing == null ? (gone ? " (gone in the air)" : " (no touchdown seen)") : "")}; {UseRowComponents(item)}"
         );
         if (distance < MinThrowDistance)
         {
