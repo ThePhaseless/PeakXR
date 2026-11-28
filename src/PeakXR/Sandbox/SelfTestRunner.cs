@@ -75,6 +75,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     /// which FAILs offline).</summary>
     void SetupSkip(string why) => stepSkip = SelfTestReport.CouldNotSetUp(why);
 
+    /// <summary>Set with <see cref="stepSkip"/> by a stance step that ran most of its parts before one could not:
+    /// its whole-step judges still run, and a failure there wins over the skip.</summary>
+    bool stepSkipJudged;
+
     bool finished;
 
     /// <summary>Puts back the player's settings that <see cref="PinScriptedInput"/> changed for the run.</summary>
@@ -1186,6 +1190,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         stepNote = null;
         failNote = null;
         stepSkip = null;
+        stepSkipJudged = false;
         recordOnly.Clear();
         stepExtras.Clear();
         // PeakXR lines logged since the last step belong to none.
@@ -1205,10 +1210,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         // vr.504 blocks every use while it runs; a sweep that failed or ran out of time must not leave it on.
         SelfTestInputPatch.BlockUse = false;
         // Before the verdict, so a step that timed out or threw still gets its whole-step verdicts and stops the
-        // sampler; a skipped step writes none.
+        // sampler; a skipped step writes none unless it set stepSkipJudged.
         if (stance)
         {
-            var v = StanceJudges.End(stepSkip == null || !stepOk);
+            var v = StanceJudges.End(stepSkip == null || !stepOk || stepSkipJudged);
             if (v.Fails != null)
             {
                 if (stepOk)
@@ -1217,7 +1222,12 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                     failNote += "; " + v.Fails;
             }
             if (v.Notes != null)
+            {
                 stepNote = stepNote == null ? v.Notes : stepNote + "; " + v.Notes;
+                // A judged skip records only stepSkip, so it carries the verdicts' notes too.
+                if (stepSkipJudged && stepSkip != null)
+                    stepSkip += "; " + v.Notes;
+            }
         }
         LogStepFrames(id);
         if (
