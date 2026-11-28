@@ -3129,6 +3129,14 @@ internal sealed partial class SelfTestRunner
                 if (!stepOk)
                     yield break;
             }
+            for (int i = 0; i < slots.Length; i++)
+                slots[i] = -1;
+            yield return DropHeld();
+            if (!stepOk)
+                yield break;
+            yield return PointPastGem(statue, amulet, notes);
+            if (!stepOk)
+                yield break;
             stepNote = string.Join(" | ", notes);
         }
         finally
@@ -3160,9 +3168,9 @@ internal sealed partial class SelfTestRunner
         return outward.sqrMagnitude > 1e-4f ? outward.normalized : default;
     }
 
-    /// <summary>One vr.89b stand: <paramref name="back"/> metres from the socket's foot, the amulet in one hand, the
-    /// free hand pointed at the socket from within arm's reach, gripping until the statue's hold puts it in.</summary>
-    IEnumerator PointInsert(ScoutStatue statue, AmuletBase amulet, float back, List<string> notes)
+    /// <summary>A vr.89b stand: the amulet given and gripped 2.5 m out, then carried to <paramref name="back"/> metres
+    /// from its socket's foot, the socket picked.</summary>
+    IEnumerator CarryAmuletTo(ScoutStatue statue, AmuletBase amulet, float back)
     {
         // Stand beside the socket it will fill (an empty altar: its own type's, AltarSocket), not the statue's
         // root: vr34 stood by the root and ended 2.16 m short.
@@ -3202,8 +3210,18 @@ internal sealed partial class SelfTestRunner
             2f,
             $"no socket picked for {amulet.name} (index {amulet.amuletIndex}, statue enabled {statue.isActiveAndEnabled}, {statue.amuletObjects.Length} sockets)"
         );
+    }
+
+    /// <summary>One vr.89b stand: <paramref name="back"/> metres from the socket's foot, the amulet in one hand, the
+    /// free hand pointed at the socket from within arm's reach, gripping until the statue's hold puts it in.</summary>
+    IEnumerator PointInsert(ScoutStatue statue, AmuletBase amulet, float back, List<string> notes)
+    {
+        yield return CarryAmuletTo(statue, amulet, back);
         if (!stepOk)
             yield break;
+        var me = Character.localCharacter;
+        var held = HeldItem();
+        bool left = LocalHold.ItemInLeftHand;
         var socketAt = WorldHolds.SocketCenter(statue.amuletObjects[WorldHolds.SocketTarget]);
         float socketUp = socketAt.y - Feet(Character.localCharacter).y;
         var rig = VRRig.Instance;
@@ -3347,6 +3365,117 @@ internal sealed partial class SelfTestRunner
             notes.Add(
                 $"{back:0.0} m back, pointed at socket {WorldHolds.SocketTarget}: hold {progress:0.00}, amulet {(ReferenceEquals(HeldItem(), held) ? "still held" : "inserted")}; {where}; at the grip {rayAtGrip}; {cueNote}"
             );
+    }
+
+    /// <summary>
+    /// vr.89b's refusal (#251): the head on the socket, the free hand pointed at the game's Strange Gem along a line
+    /// that finds no taker behind it. The grip was aimed at the statue (the head's hover), so it must not pocket the gem
+    /// or start the statue's hold, and must give InTheWay at the gem. A stand with no such line is noted, not failed.
+    /// </summary>
+    IEnumerator PointPastGem(ScoutStatue statue, AmuletBase amulet, List<string> notes)
+    {
+        yield return CarryAmuletTo(statue, amulet, 1.3f);
+        if (!stepOk)
+            yield break;
+        var me = Character.localCharacter;
+        var held = HeldItem();
+        bool free = !LocalHold.ItemInLeftHand;
+        Item gem = null;
+        if (statue.gemSpot != null)
+            foreach (var col in Physics.OverlapSphere(statue.gemSpot.position, 0.4f))
+            {
+                var it = col.GetComponentInParent<Item>();
+                if (it != null && it != held && it.itemState == ItemState.Ground)
+                {
+                    gem = it;
+                    break;
+                }
+            }
+        if (gem == null)
+        {
+            notes.Add("in the way: no loose item on the gemSpot, not run");
+            yield break;
+        }
+        var rig = VRRig.Instance;
+        var interaction = Interaction.instance;
+        var cam = MainCamera.instance.transform;
+        var gemAt = gem.Center();
+        HeadFrame(out var head, out var forward, out var right);
+        // From beside the head, across the gem: its first hit must be the gem, and nothing past it may take the amulet.
+        Vector3? handAt = null;
+        foreach (float side in new[] { -0.5f, 0.5f, -0.35f, 0.35f })
+        {
+            var at = head + forward * 0.3f + right * side + Vector3.down * 0.15f;
+            var from = rig.Origin.TransformPoint(at);
+            var dir = (gemAt - from).normalized;
+            float reach = interaction.distance - Vector3.Distance(cam.position, from);
+            if (
+                reach > Vector3.Distance(from, gemAt)
+                && HandAim.FirstHit(me, from, dir, reach, out var first)
+                && first.collider.GetComponentInParent<Item>() == gem
+                && PhysicalInteraction.TakerPast(me, from, dir, reach) == null
+            )
+            {
+                handAt = at;
+                break;
+            }
+        }
+        if (handAt == null)
+        {
+            notes.Add(
+                F(
+                    $"in the way: every line from beside the head to {gem.name} finds the statue behind it, not run"
+                )
+            );
+            yield break;
+        }
+        Script(free).TriggerTouch = false;
+        Script(free).StickTouch = true;
+        Script(free).Trigger = 0f;
+        yield return MoveTrack(free, handAt.Value, 0.4f);
+        Script(free).Rotation = HandLook(
+            rig.Origin.InverseTransformDirection(gemAt - rig.Origin.TransformPoint(handAt.Value)),
+            Vector3.up
+        );
+        var socketAt = WorldHolds.SocketCenter(statue.amuletObjects[WorldHolds.SocketTarget]);
+        LookAtPoint(socketAt);
+        yield return Wait(0.4f);
+        if (!ReferenceEquals(interaction.currentHovered, statue))
+        {
+            notes.Add(
+                F(
+                    $"in the way: the head hovered {Label(interaction.currentHovered)}, not the statue, not run"
+                )
+            );
+            Script(free).TriggerTouch = true;
+            Script(free).StickTouch = false;
+            yield break;
+        }
+        float mark = CueMark();
+        int holdsBefore = WorldHolds.StatueHolds;
+        yield return GripTo(free, 1f, 0.1f);
+        yield return ExpectCue(free, DenyReason.InTheWay, mark, tint: true, within: 1f);
+        bool cued = stepOk;
+        string why = cued ? cueNote : null;
+        yield return GripTo(free, 0f, 0.1f);
+        Script(free).TriggerTouch = true;
+        Script(free).StickTouch = false;
+        if (!cued)
+        {
+            // ExpectCue failed the step; say what the grip did instead.
+            failNote += F(
+                $" (in the way, pointed across the gem: {PhysicalInteraction.LastGripNote}; statue holds {WorldHolds.StatueHolds - holdsBefore}, gem {(gem == null ? "taken" : gem.itemState.ToString())}, amulet {(ReferenceEquals(HeldItem(), held) ? "held" : "gone")})"
+            );
+            yield break;
+        }
+        if (gem == null || gem.itemState != ItemState.Ground)
+            Fail(
+                F($"in the way: the refused grip still took {(gem == null ? "the gem" : gem.name)}")
+            );
+        else if (WorldHolds.StatueHolds > holdsBefore || !ReferenceEquals(HeldItem(), held))
+            Fail("in the way: the refused grip started the statue's hold");
+        else
+            notes.Add(F($"in the way: pointed across {gem.name}, refused; {why}"));
     }
 
     /// <summary>What the aiming hand's ray meets within vanilla's reach less the hand's offset (InteractPatches), and
