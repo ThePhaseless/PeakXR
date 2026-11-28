@@ -127,9 +127,16 @@ internal sealed partial class SelfTestRunner
             drawn = AffordanceRuntime.GripRingDrawn(free, out var centre, out alpha);
             off = drawn ? Vector3.Distance(centre, Target()) : 0f;
         }
-        void Expect(string phase, bool want)
+        // The hand must land where the phase means it to (min..max m from the point), or the phase proves nothing.
+        void Expect(string phase, bool want, float min = 0f, float max = float.PositiveInfinity)
         {
-            line += F($"; {phase} {gap:0.00} m: ring {(drawn ? F($"{alpha:0.00}") : "off")}");
+            line += F($"; {phase} {gap:0.000} m: ring {(drawn ? F($"{alpha:0.00}") : "off")}");
+            if (gap < min || gap > max)
+                failures.Add(
+                    F(
+                        $"{item} {phase}: the hand landed {gap:0.000} m off, outside {min:0.00}-{max:0.00} m"
+                    )
+                );
             if (drawn != want)
                 failures.Add(
                     F($"{item} {phase}: ring {(drawn ? "drawn" : "missing")} at {gap:0.00} m")
@@ -138,12 +145,12 @@ internal sealed partial class SelfTestRunner
 
         float band = (SecondGripRing.ShowWithin + SecondGripRing.HideBeyond) * 0.5f;
         yield return At(0.6f);
-        Expect("far", false);
+        Expect("far", false, SecondGripRing.HideBeyond);
         yield return ShotAt("vr-14c-" + item + "-far", Target());
         yield return At(band);
-        Expect("edge from outside", false);
+        Expect("edge from outside", false, SecondGripRing.ShowWithin, SecondGripRing.HideBeyond);
         yield return At(0.2f);
-        Expect("near", true);
+        Expect("near", true, 0f, SecondGripRing.ShowWithin);
         bool hover = AffordanceRuntime.HoverDrawn(free);
         bool label = AffordanceRuntime.LabelShown;
         line += F($" ({off:0.000} m off the point, hover {hover}, label {label})");
@@ -155,9 +162,9 @@ internal sealed partial class SelfTestRunner
             failures.Add($"{item} near: more than the ring (hover parts {hover}, label {label})");
         yield return ShotAt("vr-14c-" + item + "-near", Target());
         yield return At(band);
-        Expect("edge from inside", true);
+        Expect("edge from inside", true, SecondGripRing.ShowWithin, SecondGripRing.HideBeyond);
         yield return At(0.6f);
-        Expect("far again", false);
+        Expect("far again", false, SecondGripRing.HideBeyond);
 
         yield return At(0f);
         yield return GripTo(free, 1f, 0.1f);
