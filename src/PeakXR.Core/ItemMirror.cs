@@ -6,10 +6,13 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// The left-hold mirror plane of items whose colliders pick the wrong one, by name (<see cref="LeftHold"/>). The fit
-/// reads symmetry from collider probes, which cannot see a blade's lean or a knight's muzzle. These planes were
+/// reads symmetry from collider probes, which cannot see a blade's lean or a knight's muzzle. Most planes were
 /// measured from collider probes over every plane normal in the vr.504 sweeps (#254, run 5) and kept only where the
-/// right shot and the flipped left shot match; the knights take an x plane through their middle. Item frame, game size; the
-/// same for every drawn scale. An item not listed keeps the collider rule, with no search at runtime.
+/// right shot and the flipped left shot match; the knights take an x plane through their middle. The rest come from
+/// the drawn meshes (UnityPy, docs/research/item-left-meshes.csv): the plane the mesh is even about, where the
+/// collider plane put the hand on another part or showed the item turned. Shell Big, a spiral, has no such plane: its
+/// plane keeps the shell's point the way it faces in the right hand. Item frame, game size; the same for every
+/// drawn scale. An item not listed keeps the collider rule, with no search at runtime.
 /// </summary>
 public static class ItemMirror
 {
@@ -37,7 +40,20 @@ public static class ItemMirror
         ["C_Knight B"] = KnightMesh,
         ["C_Knight W"] = KnightMesh,
         ["C_Knight Variant"] = KnightMesh,
+        // From the drawn mesh (item-left-meshes.csv). Amulet_Clone: the plain mirror put the wrist 0.06 m off the
+        // medallion against 0.006 in the right hand; its face's normal lies in this plane.
+        ["Amulet_Clone"] = new(new Vector3(0.699f, 0.460f, 0.547f), 0.156f),
+        // The plain mirror sank the fist into the pepper and turned its curve round.
+        ["Pepper Berry"] = new(new Vector3(0.142f, -0.263f, 0.954f), 0.013f),
+        // The half turn showed the cluster from behind and brought the forearm 0.03 m nearer the caps.
+        ["Mushroom Glow"] = new(new Vector3(-0.838f, -0.086f, 0.539f), 0.024f),
+        // A spiral shell has no mirror plane: this one keeps its point the way it faces in the right hand, the x plane
+        // pointed it back.
+        ["Shell Big"] = new(new Vector3(-0.170f, 0.859f, 0.482f), 0.146f),
     };
+
+    /// <summary>The prefab names that have a listed plane.</summary>
+    public static IReadOnlyCollection<string> Names => Planes.Keys;
 
     /// <summary>The listed plane of the item named <paramref name="name"/> (an instance or prefab name).</summary>
     public static bool TryGet(string name, out MirrorPlane plane)
