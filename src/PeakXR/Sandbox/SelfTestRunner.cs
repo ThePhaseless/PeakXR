@@ -754,15 +754,43 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         );
     }
 
+    /// <summary>The last <see cref="DropHeld"/> took an undroppable item out of the game instead of dropping it.</summary>
+    bool heldRemoved;
+
     IEnumerator DropHeld()
     {
         float end = Now + 3f;
+        heldRemoved = false;
         // The game never drops an item with canDrop off, for a player either (CharacterItems.cs:259;
-        // RescueHook_Infinite, #235): it leaves the hand as a spent item does (Item.Consume, Item.cs:1096-1121),
-        // with no action run.
+        // RescueHook_Infinite, #235). Removed quietly instead: the slot emptied and re-equipped as Item.Consume does
+        // (Item.cs:1109-1117), without its RPC, which would count an eaten item (lastConsumedItem, TriggerItemConsumed,
+        // the "Consumed Item" animator bool) and leave an inactive networked copy behind.
         var kept = HeldItem();
         if (kept != null && !kept.UIData.canDrop)
-            kept.StartCoroutine(kept.ConsumeDelayed(ignoreActions: true));
+        {
+            var holder = kept.holderCharacter;
+            var view = kept.photonView;
+            if (holder == null || holder.player == null)
+            {
+                Fail($"could not remove {kept.name} (canDrop off): it has no holder character");
+                yield break;
+            }
+            if (view == null || !(view.IsMine || PhotonNetwork.IsMasterClient))
+            {
+                Fail($"could not remove {kept.name} (canDrop off): its PhotonView is not ours");
+                yield break;
+            }
+            var slot = holder.refs.items.currentSelectedSlot;
+            holder.player.EmptySlot(slot);
+            Plugin.Log.LogInfo(
+                $"[selftest] removed {kept.name} from the hand: canDrop is off, so no drop"
+            );
+            PhotonNetwork.Destroy(kept.gameObject);
+            // A frame later the destroyed item reads null, so the equip neither drops it nor respawns the slot.
+            yield return null;
+            holder.refs.items.EquipSlot(slot);
+            heldRemoved = true;
+        }
         while (HeldItem() != null)
         {
             if (Now > end)

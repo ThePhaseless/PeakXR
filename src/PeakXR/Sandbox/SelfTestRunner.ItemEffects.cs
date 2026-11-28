@@ -86,7 +86,7 @@ internal sealed partial class SelfTestRunner
         }
         var c = Character.localCharacter;
         var afflictions = c.refs.afflictions;
-        SeedUses(held);
+        bool usesSeeded = SeedUses(held);
         // No use to make: it acts while held.
         if (held.GetComponentInChildren<BingBongShieldWhileHolding>(true) != null)
         {
@@ -115,6 +115,8 @@ internal sealed partial class SelfTestRunner
         // Said in the row: the hand cannot let go of it (ui.affordance cues CantDrop on the try).
         if (!held.UIData.canDrop)
             wayText += " (the game never drops this item: UIData.canDrop is off)";
+        if (usesSeeded)
+            wayText += F($" (use count {held.totalUses} seeded by the harness, #248)");
 
         // The judges, chosen before the use.
         var checks = new List<EffectCheck>();
@@ -391,6 +393,12 @@ internal sealed partial class SelfTestRunner
         if (hook != null && c != null)
             yield return WaitFor(() => c.data.isGrounded && c.data.groundedFor > 0.3f, 5f);
         yield return DropHeld();
+        const string Removed =
+            "; the harness then removed it from the hand (canDrop off: never dropped)";
+        if (heldRemoved && stepOk)
+            stepNote += Removed;
+        else if (heldRemoved)
+            failNote += Removed;
     }
 
     /// <summary>
@@ -412,13 +420,19 @@ internal sealed partial class SelfTestRunner
         bool held = Shielded();
         float heldAfter = Now - from;
         yield return DropHeld();
+        // An undroppable item is removed, not dropped (DropHeld): the drop half of the judge never ran.
+        string left = heldRemoved
+            ? "removed by the harness (canDrop off, never dropped)"
+            : "dropped";
         from = Now;
         yield return WaitFor(() => !Shielded(), 4f);
         bool ended = !Shielded();
         var note = F(
-            $"held: shield {(held ? F($"on after {heldAfter:0.0} s") : "never on in 2.5 s")}; dropped: shield {(ended ? F($"off after {Now - from:0.0} s") : "still on after 4 s")}; components: {UseRowComponents(item)}"
+            $"held: shield {(held ? F($"on after {heldAfter:0.0} s") : "never on in 2.5 s")}; {left}: shield {(ended ? F($"off after {Now - from:0.0} s") : "still on after 4 s")}; components: {UseRowComponents(item)}"
         );
-        if (!held)
+        if (heldRemoved)
+            Fail("J13 cannot judge the drop: the game never drops this item: " + note);
+        else if (!held)
             Fail("J13 the held item gave no shield: " + note);
         else if (!ended)
             Fail("J13 the shield outlived the drop: " + note);
@@ -445,7 +459,8 @@ internal sealed partial class SelfTestRunner
         foreach (var action in held.GetComponentsInChildren<ItemAction>(true))
         {
             // The Mandrake's Curse cure, off until a cook turns it on (CookingBehavior_EnableScripts.cs:9-19), #235.
-            if (!action.enabled)
+            // Said only for an action that would hook a use: a disabled bookkeeping one is noise.
+            if (!action.enabled && EffectHooked(action))
                 notes.Add(
                     $"{action.GetType().Name} is disabled on the item (a cook may enable it): it does not run"
                 );
@@ -686,24 +701,27 @@ internal sealed partial class SelfTestRunner
     /// count 0.5 s after the give): <c>CanUsePrimary</c> registers an empty entry (Item.cs:807, :1238), the game's
     /// prompt calls it every LateUpdate (GUIManager.cs:1186), and <c>Start</c> skips an entry that exists
     /// (Item.cs:460-469). Such an item never spends a use, so J1 never saw the Cure-All eaten (#235). Set here as
-    /// <c>Start</c> sets it.
+    /// <c>Start</c> sets it. True when it set the count, which the row says.
     /// </summary>
-    static void SeedUses(Item item)
+    static bool SeedUses(Item item)
     {
         var uses = item.GetData<OptionableIntItemData>(DataEntryKey.ItemUses);
         if (uses.HasData || item.totalUses == -1)
-            return;
+            return false;
         uses.HasData = true;
         uses.Value = item.totalUses;
         if (item.totalUses > 0)
             item.SetUseRemainingPercentage(1f);
+        return true;
     }
 
     /// <summary>The action runs on a normal use: Subscribe hooks only these (ItemAction.cs:31-78). A release cancels
     /// the use, which runs OnCancelled (CharacterItems.cs:209-211, Item.cs:918-923); OnReleased is never hooked. A
     /// disabled action hooks nothing: it subscribes in OnEnable and Start (ItemActionBase.cs:13-23).</summary>
-    static bool EffectFires(ItemAction a) =>
-        a.enabled && (a.OnPressed || a.OnHeld || a.OnCastFinished || a.OnCancelled || a.OnConsumed);
+    static bool EffectFires(ItemAction a) => a.enabled && EffectHooked(a);
+
+    static bool EffectHooked(ItemAction a) =>
+        a.OnPressed || a.OnHeld || a.OnCastFinished || a.OnCancelled || a.OnConsumed;
 
     static void EffectAdd(Dictionary<STATUS, float> into, STATUS status, float change) =>
         into[status] = (into.TryGetValue(status, out var was) ? was : 0f) + change;

@@ -216,8 +216,9 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.587-guidebook-at-hand", 30f, HandCheckGuidebookStep());
     }
 
-    IEnumerator UseRowBody(Item item, UseRowShape shape) =>
-        shape switch
+    IEnumerator UseRowBody(Item item, UseRowShape shape)
+    {
+        yield return shape switch
         {
             UseRowShape.Build => EffectBuild(item),
             UseRowShape.Thrown => ThrownUse(item),
@@ -226,6 +227,15 @@ internal sealed partial class SelfTestRunner
             UseRowShape.Rocket => WornRocket(item),
             _ => EffectUse(item),
         };
+        // Said in the row: an action that is off until a cook (EffectFires) can move an item from Effect to Thrown.
+        string row = $"{shape} row";
+        if (!stepOk)
+            failNote = $"{row}: {failNote}";
+        else if (stepSkip != null)
+            stepSkip = $"{row}: {stepSkip}";
+        else
+            stepNote = stepNote == null ? row : $"{row}: {stepNote}";
+    }
 
     /// <summary>The row's timeout: its shape's scripted setup (HandSetup's settle included, up to about 6 s) plus
     /// the game's own times for the item.</summary>
