@@ -596,7 +596,7 @@ internal static class PhysicalInteraction
     /// for <see cref="GripContext.Aimed"/>. Item takers are an explicit allow-list of targets that take the interact
     /// only because of the held item: the scout statue with an amulet (Peak/ScoutStatue.cs:251-295) and a skeleton
     /// with the Book of Bones (Skelleton.cs:44-63, :104-107). Everything else is <see cref="AimedTarget.Other"/>, so an
-    /// ordinary grip keeps its candidate, climb and fallback order. One raycast per pointing grip press.
+    /// ordinary grip keeps its candidate, climb and fallback order. One game pick per pointing grip press.
     /// </summary>
     private static AimedTarget AimedAt(
         bool left,
@@ -610,37 +610,32 @@ internal static class PhysicalInteraction
         aimed = null;
         if (!cfg.HandAimedInteract || !pointing)
             return AimedTarget.None;
-        // What the game's own interact ray picked last frame from this hand's aim, or the head's while no hand aims
-        // (InteractPatches swaps the camera
-        // to the aiming hand; vanilla's line check plus its sphere-cast fallback, Interaction.cs:196-260): the same
-        // pick the press will get. A single raycast of our own met the statue's rock first when standing against it
-        // (vr56: 0.7 m back, hovered statue, not classified).
+        // The game's own pick, run from this hand's aim pose with the hand-aimed reach (vanilla's line check plus its
+        // sphere-cast fallback, Interaction.cs:196-260): the pick this hand's press gets once it aims. Never the last
+        // hover, which before the press is the head's: a glance at the statue while the hand pointed at the gem to
+        // take it read as aimed at the statue and refused the pocketing (#251). A raycast of our own met the statue's
+        // rock where the game's pick took the statue (vr56: 0.7 m back). The override distance keeps the mod's own
+        // Raycasts patches out of this call, as for the clone staff's pick (UseDenial.CloneRefused).
         var interaction = Interaction.instance;
-        if (interaction != null && (AimHand == (left ? 0 : 1) || AimHand < 0))
-        {
-            var picked = Classify(interaction.currentHovered, c);
-            // A hovered loose item with one held falls through to this hand's own ray, which looks past it (#251):
-            // the hover is the raw pick before the press, the Strange Gem in front of the statue's socket.
-            bool lookPast =
-                picked == AimedTarget.Other
-                && interaction.currentHovered is Item
-                && c.data.currentItem != null;
-            if (picked != AimedTarget.None && !lookPast)
-            {
-                aimed = interaction.currentHovered;
-                return picked;
-            }
-        }
         var aim = rig.Aim(left);
         var cam = MainCamera.instance;
         if (aim == null || cam == null || interaction == null)
             return AimedTarget.None;
         float reach = interaction.distance - Vector3.Distance(cam.transform.position, aim.position);
-        if (reach <= 0f || !HandAim.FirstHit(c, aim.position, aim.forward, reach, out var hit))
+        if (reach <= 0f)
             return AimedTarget.None;
-        var target = hit.collider.GetComponentInParent<IInteractible>();
+        IInteractible target;
+        var swap = CameraSwap.Begin(aim.position, aim.rotation);
+        try
+        {
+            interaction.DoInteractableRaycasts(out target, reach);
+        }
+        finally
+        {
+            CameraSwap.Restore(null, swap);
+        }
         var kind = Classify(target, c);
-        // A loose item in front of a taker is looked past, as the game's pick is (InteractPatches.Raycasts, #251).
+        // A loose item in front of a taker is looked past, as the game's pick is for this grip (InteractPatches.Raycasts).
         if (
             kind == AimedTarget.Other
             && target is Item
@@ -3194,8 +3189,11 @@ internal static class PhysicalInteraction
         // the curls over 0.6, so the point can come or go under a closed grip (#251).
         var held =
             Interaction.instance != null ? Interaction.instance.currentHeldInteractible : null;
+        // A hand's aim only while that hand is tracked: a lost hand gives the hold back to the normal pick.
+        bool tracked = was < 0 || (was == 0 ? VRInput.Left.Tracked : VRInput.Right.Tracked);
         if (
-            held is Object live
+            tracked
+            && held is Object live
             && live != null
             && (
                 (LeftHand.Action == GripPressAction.Interact && LeftHand.Injected)
