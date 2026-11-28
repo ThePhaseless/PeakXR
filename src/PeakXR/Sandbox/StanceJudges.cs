@@ -115,7 +115,7 @@ internal static class StanceJudges
         // still stands, so neither starts a walk.
         "vr.314-item-switch",
         // #183/#169 torso model: the hands drive the chest, the neck limits it, a look down at the body holds it.
-        "vr.45b-feet-40",
+        "vr.45b-feet-twist",
         "vr.45b-eyes-twist",
         "vr.45c-glance-still",
         "vr.45c-point-self",

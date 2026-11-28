@@ -365,15 +365,26 @@ public class BodyTurnTests
     }
 
     [Fact]
-    public void Vr45b_A40DegreeTurn_TwistsTheChestAndLeavesTheFeet()
+    public void Vr45b_ATurnUnderTheTwistLimit_TwistsTheChestAndLeavesTheFeet()
     {
         var turn = Rest();
-        Leg(turn, 0f, 40f, 0.6f, 4f);
+        Leg(turn, 0f, 24f, 0.6f, 4f);
         Assert.Equal(0f, turn.Hips, 0.5f);
-        Assert.InRange(MathF.Abs(Delta(turn.Heading, 40f)), 0f, 6f);
-        Leg(turn, 40f, 0f, 0.6f, 4f);
+        Assert.InRange(MathF.Abs(Delta(turn.Heading, 24f)), 0f, 6f);
+        Leg(turn, 24f, 0f, 0.6f, 4f);
         Assert.Equal(0f, turn.Hips, 0.5f);
         Assert.InRange(MathF.Abs(turn.Heading), 0f, 6f);
+    }
+
+    [Fact]
+    public void A40DegreeTurn_StepsTheHipsTo25UnderTheChest()
+    {
+        // The scout's shoulders swing 0.17 m off the view at a 40 degree twist; at 25 the lean can still bring them
+        // back with about a 10 degree tilt (#183), so the feet step from there.
+        var turn = Rest();
+        Leg(turn, 0f, 40f, 0.6f, 4f);
+        Assert.Equal(25f, turn.Twist, 0.5f);
+        Assert.Equal(turn.Heading - 25f, turn.Hips, 0.5f);
     }
 
     [Theory]

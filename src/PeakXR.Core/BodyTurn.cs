@@ -45,8 +45,10 @@ public sealed class BodyTurn
     /// <summary>The neck's anatomical end (degrees), taken while a hand is in a body slot.</summary>
     public const float NeckMax = 90f;
 
-    /// <summary>How far the chest twists over the hips (degrees) before the feet step.</summary>
-    public const float TwistLimit = 40f;
+    /// <summary>How far the chest twists over the hips (degrees) before the feet step. A person's waist gives about
+    /// 40, but the scout's shoulders swing out from under the view with the twist (0.17 m at 40), and the lean brings
+    /// them back only so far (<see cref="BodyLean.TwistBack"/>): at 25 it is about a 10 degree tilt (#183).</summary>
+    public const float TwistLimit = 25f;
 
     /// <summary>The most the chest leads the hips (degrees), while the feet trail a fast turn at <see cref="Rate"/>.</summary>
     public const float TwistMax = 90f;

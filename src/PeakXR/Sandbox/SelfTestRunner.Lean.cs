@@ -350,14 +350,14 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.45b-head-turn</c>: the scripted head and hands turn on the neck in the room (no snap turn) by 40, 90
+    /// <c>vr.45b-head-turn</c>: the scripted head and hands turn on the neck in the room (no snap turn) by 24, 90
     /// and 180 degrees and by 70 at 20 deg/s, each held 4 s and back, then held until the body rests (I4). Each turn:
     /// I5 through it, I16's glance clause, I17 and the hip's drag off the mass centre (<c>vr.45b-arm-drag</c>, #183,
     /// recording) through the turn; at the hold's end the chest within 6 degrees of the head and the hips within
     /// <c>BodyTurn.TwistLimit</c> + 1 of the chest (<c>vr.45b-facing</c>: the hands' axis brings the chest round, the
-    /// hips step once it is twisted past the limit), and I3 there. The 40 is a twist the hips stand under: they stay
+    /// hips step once it is twisted past the limit), and I3 there. The 24 (a degree under the limit) is a twist the hips stand under: they stay
     /// within 1 degree with no lower-body turn and each foot within 0.02 m level through its outward leg and hold
-    /// (<c>vr.45b-feet-40</c>). The facing and feet values print the steps a hand sat in a body slot and the chest
+    /// (<c>vr.45b-feet-twist</c>). The facing and feet values print the steps a hand sat in a body slot and the chest
     /// froze. No step warning tick (the whole-step I19). The scripted hands' offsets from the neck are logged at the
     /// start. C5-C7 come from unjudged repeats at the end.
     /// </summary>
@@ -397,9 +397,11 @@ internal sealed partial class SelfTestRunner
         StartCoroutine(WatchTorso(torso));
         var fails = new List<string>();
         var notes = new List<string>();
-        foreach (var (to, rate) in new[] { (40f, 0f), (90f, 0f), (180f, 0f), (70f, 20f) })
+        // The first turn stops a degree under the twist limit: the chest alone, the feet in place.
+        float under = BodyTurn.TwistLimit - 1f;
+        foreach (var (to, rate) in new[] { (under, 0f), (90f, 0f), (180f, 0f), (70f, 20f) })
         {
-            bool feet = to == 40f && rate == 0f;
+            bool feet = to == under && rate == 0f;
             int lower0 = AvatarPatches.Pivot.LowerTurns;
             torso.Begin();
             string at = rate > 0f ? F($"turn {to:0} at {rate:0} deg/s") : F($"turn {to:0}");
@@ -446,7 +448,7 @@ internal sealed partial class SelfTestRunner
             {
                 int lower = AvatarPatches.Pivot.LowerTurns - lower0;
                 StanceJudges.Judge(
-                    "vr.45b-feet-40",
+                    "vr.45b-feet-twist",
                     torso.HMost <= 1f && lower == 0 && torso.FeetMost <= 0.02f,
                     F(
                         $"{at}: the hips moved {torso.HMost:0.00} deg with {lower} lower-body turns through the turn and its hold, each foot at most {torso.FeetMost:0.000} m, the chest {torso.TMost:0.0} deg, twist {AvatarPatches.BodyFacing.Twist:0.0} deg; {torso.Slots()}"
@@ -456,7 +458,7 @@ internal sealed partial class SelfTestRunner
                     notes
                 );
                 // The lean bends the chest back by the twist's swing of the neck point (ApplyTorsoTwist), so the held
-                // twist leaves the drawn eyes and shoulders under the view: without it the eyes read 0.166 m (#183).
+                // twist leaves the drawn eyes and shoulders under the view: without it the eyes read 0.166 m at 40 degrees (#183).
                 float eyesOff = StanceJudges.EyesOff(c, out _);
                 var view = rig.Head.position;
                 var hipAt = c.refs.hip.Rig.position;
@@ -473,11 +475,11 @@ internal sealed partial class SelfTestRunner
                         : float.NaN;
                 StanceJudges.Judge(
                     "vr.45b-eyes-twist",
-                    eyesOff <= 0.10f,
+                    eyesOff <= 0.05f,
                     F(
                         $"{at}: the drawn eyes {eyesOff:0.000} m off the view under the held {AvatarPatches.BodyFacing.Twist:0.0} deg twist, the shoulders' middle {shoulders:0.000} m to the chest's right of the view; lean {driver.LeanDegrees:0.0} deg (gate {driver.LeanGate ?? "open"}), eye shift {driver.EyeLeanShift.magnitude:0.000} m, leg shift {driver.LegShiftNow.magnitude:0.000} m, the hip ({hipAt.x:0.000},{hipAt.z:0.000}), the view ({view.x:0.000},{view.z:0.000}), the debt {RigDriver.HeadOffBodyDebt:0.000} m"
                     ),
-                    "0.10 m",
+                    "0.05 m",
                     fails,
                     notes
                 );

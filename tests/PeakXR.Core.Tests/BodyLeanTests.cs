@@ -341,4 +341,39 @@ public class BodyLeanHeldHeadTests
         if (forward <= 0f)
             Assert.True(angle <= BodyLean.MaxSideDeg + 0.5f, $"bent {angle:0.0}");
     }
+
+    // The scout's neck point stands 0.243 m ahead of its spine joint (vr.303); the head joint 0.56 m over it.
+    static readonly Vector2 NeckAhead = new(0f, 0.243f);
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(-25f)]
+    [InlineData(10f)]
+    public void TwistBack_OpposesTheNeckPointsSwing_ByTheShare(float twist)
+    {
+        var spine = new Vector2(3f, -2f);
+        var swing = BodyPivot.TurnAbout(spine + NeckAhead, spine, twist);
+        var back = BodyLean.TwistBack(spine + NeckAhead, spine, twist);
+        TestUtil.Near(-BodyLean.TwistShare * swing.X, back.X, 1e-5f);
+        TestUtil.Near(-BodyLean.TwistShare * swing.Y, back.Y, 1e-5f);
+    }
+
+    [Fact]
+    public void TwistBack_AtTheTwistLimit_TiltsTheSpineAboutTenDegrees_AndLeavesUnderFourCentimetres()
+    {
+        float back = BodyLean.TwistBack(NeckAhead, Vector2.Zero, BodyTurn.TwistLimit).Length();
+        float swing = BodyPivot.TurnAbout(NeckAhead, Vector2.Zero, BodyTurn.TwistLimit).Length();
+        // The lean moves the eyes by its want less the deadband, and its leg shift takes the hip back by 0.30 of that
+        // (vr.45 forward lean: want 0.183, eye shift 0.163, leg shift 0.049 m).
+        float eyes = back - BodyLean.WantDeadband;
+        float tilt = MathF.Asin(eyes / 0.56f) * 180f / MathF.PI;
+        Assert.InRange(tilt, 8f, 12f);
+        Assert.InRange(swing - 0.70f * eyes, -0.04f, 0.04f);
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(float.NaN)]
+    public void TwistBack_OfNoTwist_IsZero(float twist) =>
+        Assert.Equal(Vector2.Zero, BodyLean.TwistBack(NeckAhead, Vector2.Zero, twist));
 }

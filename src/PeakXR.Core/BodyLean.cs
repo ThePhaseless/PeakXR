@@ -92,6 +92,22 @@ public static class BodyLean
             && Vector3.Dot(head - pivot, up) > 1e-4f;
     }
 
+    /// <summary>How much of the twist's swing the lean aims back (<see cref="TwistBack"/>): over 1, as the lean loses its
+    /// deadband and its leg shift takes the hip back by 0.30 of the eyes' move (vr.45 forward lean: want 0.183, eye
+    /// shift 0.163, leg shift 0.049 m). At the 25 degree twist limit this tilts the spine about 10 degrees and leaves
+    /// under 0.04 m.</summary>
+    public const float TwistShare = 1.25f;
+
+    /// <summary>
+    /// What the lean's target stands back by under a chest twist of <paramref name="degrees"/> (level x, z): against
+    /// the swing of the <paramref name="neck"/> point (the eyes less the neck offset) round the vertical through the
+    /// spine joint <paramref name="pivot"/>, times <see cref="TwistShare"/>. The scout's neck point stands 0.24 m ahead
+    /// of its upright spine, so a twisted chest carries the shoulders out from under a view that turned in place
+    /// (0.17 m at 40 degrees, #183); the feet stay, so the spine bends back. Zero for a twist that is 0 or not finite.
+    /// </summary>
+    public static Vector2 TwistBack(Vector2 neck, Vector2 pivot, float degrees) =>
+        -TwistShare * BodyPivot.TurnAbout(neck, pivot, degrees);
+
     /// <summary>
     /// Horizontal shift of the legs' animated pose (relative to the hip) that keeps the mass centre over the
     /// planted feet while the upper body bends. The ragdoll pulls every part toward hip + its animated offset

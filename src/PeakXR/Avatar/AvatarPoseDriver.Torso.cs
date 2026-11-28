@@ -14,7 +14,8 @@ namespace PeakXR.Avatar;
 /// the stance keeps the tracked neck on) stands 0.24 m ahead of the upright spine (vr.303), so the yaw swings it
 /// <c>2·0.24·sin(twist/2)</c> round the hips, 0.17 m at 40 degrees, and the shoulders with it, while the player's view
 /// turns in place (vr.45b-eyes-twist, #183). The feet stay (<see cref="BodyPivot.HeldTwist"/>), so the spine takes it:
-/// the lean bends back by <see cref="twistNeckShift"/>, and its leg shift keeps the mass centre the stance stands on.
+/// the lean bends back by <see cref="twistBack"/>, about 10 degrees at <see cref="BodyTurn.TwistLimit"/>, and its leg
+/// shift keeps the mass centre the stance stands on.
 /// With the lean closed (the setting, untracked arms) the swing stays.</para>
 /// Peers and flat players get no twist.
 /// </summary>
@@ -24,9 +25,9 @@ public partial class AvatarPoseDriver
     /// 0 at <see cref="BodyTurn.TorsoRate"/>, so a halt does not snap the chest round.</summary>
     private float torsoTwist;
 
-    /// <summary>How far this tick's twist swung the neck point round the spine (level, animated pose): the lean's target
-    /// stands back by it (<see cref="ApplyLean"/>). Zero without a twist.</summary>
-    private Vector3 twistNeckShift;
+    /// <summary>What the lean's target stands back by for this tick's twist (<see cref="BodyLean.TwistBack"/>, level,
+    /// animated pose; <see cref="ApplyLean"/>). Zero without a twist.</summary>
+    private Vector3 twistBack;
 
     /// <summary>Yaws the animated spine by <see cref="AvatarPatches.BodyFacing.Twist"/> for the local VR body (the
     /// physics step's own values), and fades the last twist out otherwise. Runs in <c>OnConfigureIK</c> right before
@@ -40,7 +41,7 @@ public partial class AvatarPoseDriver
         torsoTwist = float.IsNaN(target)
             ? Mathf.MoveTowards(torsoTwist, 0f, BodyTurn.TorsoRate * tickDt)
             : target;
-        twistNeckShift = Vector3.zero;
+        twistBack = Vector3.zero;
         if (spine == null || torsoTwist == 0f)
             return;
         if (head != null && haveEyeInHead)
@@ -53,12 +54,12 @@ public partial class AvatarPoseDriver
                 head.transform.TransformPoint(eyeInHead)
                 + forward.normalized * (HeadNeck.Offset.Z * (rig != null ? rig.Scale : 1f));
             var pivot = spine.transform.position;
-            var swing = BodyPivot.TurnAbout(
+            var back = BodyLean.TwistBack(
                 new System.Numerics.Vector2(neck.x, neck.z),
                 new System.Numerics.Vector2(pivot.x, pivot.z),
                 torsoTwist
             );
-            twistNeckShift = new Vector3(swing.X, 0f, swing.Y);
+            twistBack = new Vector3(back.X, 0f, back.Y);
         }
         spine.transform.rotation =
             Quaternion.AngleAxis(torsoTwist, Vector3.up) * spine.transform.rotation;
