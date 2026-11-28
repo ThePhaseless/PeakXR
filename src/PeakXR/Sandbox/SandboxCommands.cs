@@ -103,8 +103,8 @@ public static class SandboxCommands
     public static void Room()
     {
         // With the sandbox off only the console answers: Toggle's refusal would play a cue in flat play, which a
-        // console-unlock mod could reach (#260). The VR tab's button keeps its refusal cue.
-        if (!SandboxActions.Enabled)
+        // console-unlock mod could reach (#260). An open room can still be left. The VR tab's button keeps its cue.
+        if (!SandboxActions.Enabled && ItemRoom.Current == null)
         {
             SandboxActions.Say("Sandbox is disabled (config Sandbox.Enabled).");
             return;

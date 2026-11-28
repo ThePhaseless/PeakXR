@@ -195,7 +195,8 @@ internal sealed class ItemRoom : MonoBehaviour
     // ---- entering and leaving ----
 
     /// <summary>The VR tab's "Item room" button and <c>Sandbox.Room</c>: opens the room from the title or the solo
-    /// airport, or leaves an open one. A refusal always shows, sounds and buzzes at <paramref name="at"/>.</summary>
+    /// airport, or leaves an open one. A refusal always shows, sounds and buzzes at <paramref name="at"/>;
+    /// <c>Sandbox.Room</c> answers a sandbox that is off in the console instead, before it gets here.</summary>
     public static void Toggle(Vector3 at, bool left)
     {
         if (Current != null)
