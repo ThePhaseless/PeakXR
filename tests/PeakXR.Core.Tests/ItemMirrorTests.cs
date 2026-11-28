@@ -28,13 +28,13 @@ public class ItemMirrorTests
     [InlineData("C_Knight B")]
     [InlineData("C_Knight W")]
     [InlineData("C_Knight Variant")]
-    public void Knights_TakeThePlainKnightsPlane(string name)
+    public void Knights_MirrorAcrossAnXPlaneThroughTheirMiddle(string name)
     {
-        // The half turn showed their muzzle the other way; the plain C_Knight's x plane (0.035) mirrors with its
-        // forearm clear (L 0.035 R 0.034, run 5).
+        // The half turn showed their muzzle the other way. The plain C_Knight's x plane (0.035) put their left forearm
+        // 0.087 m into them (run 7); their own middle's (0.018) 0.060-0.061 (run 5).
         Assert.True(ItemMirror.TryGet(name, out var plane));
         TestUtil.Near(Vector3.UnitX, plane.Normal, 1e-5f);
-        Assert.Equal(0.035f, plane.Offset, 1e-4f);
+        Assert.Equal(0.018f, plane.Offset, 1e-4f);
     }
 
     [Theory]
