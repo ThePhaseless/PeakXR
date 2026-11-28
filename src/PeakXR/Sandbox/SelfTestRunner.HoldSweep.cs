@@ -274,12 +274,19 @@ internal sealed partial class SelfTestRunner
             );
         }
         yield return Wait(0.5f);
-        // The body's stance under the head moves both elbows and so every forearm depth (#221): read it once.
-        Plugin.Log.LogInfo(
-            F(
-                $"[selftest] vr.504 stance: lean-offset f{Vector3.Dot(Rig.RigDriver.LeanOffset, forward):0.000} r{Vector3.Dot(Rig.RigDriver.LeanOffset, right):0.000}, body-view f{Vector3.Dot(Rig.RigDriver.BodyFromView, forward):0.000} r{Vector3.Dot(Rig.RigDriver.BodyFromView, right):0.000}, head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m"
-            )
-        );
+        // The body's stance under the head moves both elbows and so every forearm depth (#221): read it once. The
+        // offsets are level world vectors, the heading tracking space: turned into the world by the rig first.
+        var stanceRig = VRRig.Instance;
+        if (stanceRig != null)
+        {
+            var worldForward = Flat(stanceRig.Origin.TransformDirection(forward));
+            var worldRight = Flat(stanceRig.Origin.TransformDirection(right));
+            Plugin.Log.LogInfo(
+                F(
+                    $"[selftest] vr.504 stance: lean-offset f{Vector3.Dot(Rig.RigDriver.LeanOffset, worldForward):0.000} r{Vector3.Dot(Rig.RigDriver.LeanOffset, worldRight):0.000}, body-view f{Vector3.Dot(Rig.RigDriver.BodyFromView, worldForward):0.000} r{Vector3.Dot(Rig.RigDriver.BodyFromView, worldRight):0.000}, head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m"
+                )
+            );
+        }
 
         var rows = new List<SweepRow>();
         var lost = new List<string>();

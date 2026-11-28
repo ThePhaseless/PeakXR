@@ -658,8 +658,8 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.isGrounded, wait);
         // Judged once the body has come to rest, not on a touch-down mid slide or tumble (run 61: grounded for a
         // frame while falling 11 m/s, the view still in the fall view), and has stayed at rest a moment: run 10's
-        // vr.86 read the touch-down frame of PeakGround's 0.9 m drop (moving -0.7 m/s, the head bone 0.9 m off the
-        // eye; every settled landing reads 0.45-0.5 m).
+        // vr.86 read the touch-down frame of the 0.9 m drop PeakGround's warp then left under the feet, before #246
+        // (moving -0.7 m/s, the head bone 0.9 m off the eye; every settled landing reads 0.45-0.5 m).
         float restSince = float.PositiveInfinity;
         yield return WaitFor(
             () =>
