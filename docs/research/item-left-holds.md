@@ -21,18 +21,18 @@ For each item:
 3. Look: the left-held item mirrored back into the right hand's frame, `S(q - shift)`, compared with the right-held item. The table gives the mean and the 90th percentile of the distance from 2,500 surface samples to the surface.
 4. Mesh planes: each candidate plane comes from a scan of 300 normals, refined by ICP on mirror pairs. Candidates are fitted twice: to the whole mesh, and to the region within 0.10 m of the hand. Each candidate is read as in step 2, with the runtime's shift and clear, the way a named plane would be.
 
-An item changed only when all three of these held:
+An item changed only when all of these held:
 
 - its left hold failed on the mesh: the forearm deeper than the right's by over 0.02 m, the fist gap off by over 0.02 m or the wrist gap by over 0.03 m, or an axis render showing the item turned;
 - a candidate passed the same tests and every vr.504 clause on the colliders (gap, forearm, wrist, the forearm limit, the far end, and the front within the plane);
 - axis renders of the right hold and the flipped-back left hold looked alike;
-- in game, vr.504 and vr.244 passed it, and the right shot matched the flipped left shot better than the master run's left shot did.
+- in game, vr.504 and vr.244 passed it, and the right shot matched the flipped left shot better than the master run's left shot did (Pepper Berry had no master left shot; its before is the offline render).
 
 The look number alone did not decide anything. It is an area average, so a knight's head or a parasol's hook barely moves it. On the knights, the mesh's best plane scored better than today's plane while it visibly turned the head.
 
 ## Changed
 
-In game (vr.504, run on b85228bb) every changed item's left hold reads like its right one, and the numbers match the offline model to within 0.008 m. Amulet_Clone: gap 0.001 against 0.006, wrist 0.014 against 0.009, forearm 0.043 against 0.046. Mushroom Glow: gap 0.058 against 0.067, forearm 0.016 against 0.024. Pepper Berry: forearm -0.001 against -0.005, wrist 0.056 against 0.057. Shell Big: forearm 0.077 against 0.063. Next to the master run's shots, the left holds of Amulet_Clone (side-on before), Shell Big (its spiky end at the eyes before) and Mushroom Glow now look like the right ones. Pepper Berry had no left shot on master; its pair now matches.
+In game (vr.504, run on b85228bb) every changed item's left hold reads like its right one, and the numbers match the offline model to within 0.009 m. Amulet_Clone: gap 0.001 against 0.006, wrist 0.014 against 0.009, forearm 0.043 against 0.046. Mushroom Glow: gap 0.058 against 0.067, forearm 0.016 against 0.024. Pepper Berry: forearm -0.001 against -0.005, wrist 0.056 against 0.057. Shell Big: forearm 0.077 against 0.063, wrist 0.005 against 0.009. Against master's vr.504 left hold: Amulet_Clone's wrist 0.024 -> 0.014 and forearm 0.035 -> 0.043 (right 0.009 and 0.046); Mushroom Glow's gap 0.074 -> 0.058 and forearm 0.032 -> 0.016 (right 0.067 and 0.024); Shell Big's wrist 0.021 -> 0.005 (right 0.009) while its forearm went 0.063 -> 0.077 (right 0.063, within vr.504's 0.03). Shell Big is closer, not mirrored: in vr.244 its far end sits lower in the left hand (up -0.63 against -0.34). Next to the master run's shots, the left holds of Amulet_Clone (side-on before), Shell Big (its spiky end at the eyes before) and Mushroom Glow now look like the right ones. Pepper Berry had no left shot on master; its pair now matches.
 
 | Item | Before (left hand) | After |
 | --- | --- | --- |
