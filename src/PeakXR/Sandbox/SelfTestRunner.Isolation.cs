@@ -771,7 +771,10 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        SandboxActions.Warp(c, hit.point + Vector3.up * 0.5f);
+        // The warp moves the centre, which stands about 1 m over the feet: 0.5 m over the ground put the feet into
+        // the Splitmesh, where the body stood on a lower surface with its hips 0.35 m under the ground and popped
+        // out 3 s later, after vr.86's landing had run out (#246).
+        SandboxActions.Warp(c, CentreOver(c, hit.point + Vector3.up * 0.1f));
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         Note(
