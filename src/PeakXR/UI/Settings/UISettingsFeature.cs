@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.VR;
 using UnityEngine;
@@ -10,8 +11,8 @@ namespace PeakXR.UI.Settings;
 
 /// <summary>
 /// ui.settings: a "VR" tab in the game's own settings menu (title and pause), generated from every
-/// PeakXR config entry, plus the feature compatibility report. Runs in flat mode too, so the report
-/// and the settings are reachable without a headset.
+/// PeakXR config entry, plus the feature compatibility report. VR-only: a flat launch keeps the game's menu
+/// untouched (#260); its report goes to the startup log and the bug report.
 /// </summary>
 public sealed class UISettingsFeature : Feature
 {
@@ -19,10 +20,15 @@ public sealed class UISettingsFeature : Feature
 
     public override int Order => 60;
 
-    public override bool VROnly => false;
-
     internal static AccessTools.FieldRef<SharedSettingsMenu, SettingsTABS> TabsRef;
     internal static AccessTools.FieldRef<SharedSettingsMenu, List<SettingsUICell>> CellsRef;
+
+    /// <summary>A forced start keeps the tab even when VR never rendered, so its report and settings
+    /// stay reachable.</summary>
+    internal static bool ShowsTab => VRSession.Active || VRSession.Start == XRStartReason.Forced;
+
+    /// <summary>Set once the tab button was cloned into a settings menu.</summary>
+    internal static bool TabAdded;
 
     protected internal override void Install()
     {
@@ -78,7 +84,7 @@ internal static class SettingsMenuEnablePatch
 
     private static void Prefix(SharedSettingsMenu __instance)
     {
-        // Flat players too: a throw here would leave the game's settings menu half set up.
+        // A throw here would leave the game's settings menu half set up.
         try
         {
             AddTab(__instance);
@@ -91,6 +97,8 @@ internal static class SettingsMenuEnablePatch
 
     private static void AddTab(SharedSettingsMenu __instance)
     {
+        if (!UISettingsFeature.ShowsTab)
+            return;
         var tabs = UISettingsFeature.TabsRef(__instance);
         if (tabs == null)
             return;
@@ -105,6 +113,7 @@ internal static class SettingsMenuEnablePatch
         var clone = Object.Instantiate(source, source.transform.parent);
         clone.name = "PeakXR_VRTab";
         clone.category = VRTab.Category;
+        UISettingsFeature.TabAdded = true;
         clone.Deselect();
         var label = clone.text != null ? clone.text.GetComponent<LocalizedText>() : null;
         if (label != null)
@@ -147,6 +156,10 @@ internal static class ShowSettingsPatch
 
     private static void Fill(SharedSettingsMenu __instance, SettingsCategory category)
     {
+        // A VR session keeps restripping the game's rows even when the tab was never added; a session that added the
+        // tab and lost VR still clears its grid.
+        if (!UISettingsFeature.TabAdded && !VRSession.Active)
+            return;
         foreach (var spawned in UISettingsFeature.CellsRef(__instance))
             World.RowStripReport.Born(spawned);
         // Every tab switch spawns new rows into the open page; their row backings would stay drawn until the
@@ -163,7 +176,8 @@ internal static class ShowSettingsPatch
             && VRTabGrid.TryShow(__instance)
         )
             return;
-        // Flat play and the VR fallback: one column paged to the window, which does not scroll.
+        // A forced start that is not rendering, and the VR fallback: one column paged to the window, which
+        // does not scroll.
         VRTab.PageRows = VRTabGrid.FallbackRows(__instance);
         var first = true;
         foreach (var setting in VRTab.BuildRows())

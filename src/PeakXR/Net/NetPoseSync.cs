@@ -133,6 +133,9 @@ internal sealed class NetPoseSync
 
     void PublishHandshake()
     {
+        // A flat client that hides VR peers adds nothing to the room; once published, Started/Stopped keep it current.
+        if (publishedValue == -1 && !VRSession.Active && !NetPoseFeature.ShowRemotePoses.Value)
+            return;
         var local = PhotonNetwork.LocalPlayer;
         if (local == null)
             return;

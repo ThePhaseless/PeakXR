@@ -72,7 +72,7 @@ internal static class ConfigMigration
         );
     }
 
-    /// <summary>A migration set a marker or removed a key this launch, so the startup save must run even in flat
+    /// <summary>A migration set a marker or removed a key this launch; the startup save persists it once, also in flat
     /// (<see cref="ConfigSave.AtStartup"/>).</summary>
     public static bool Changed { get; private set; }
 
@@ -190,16 +190,6 @@ internal static class ConfigMigration
             && entries.TryGetValue(new ConfigDefinition(section, key), out var text)
             ? text
             : null;
-    }
-
-    /// <summary>How many keys <paramref name="file"/> holds that nothing has bound (<see cref="SavedText"/>); 0 when
-    /// BepInEx hides them, which keeps the old always-save behaviour.</summary>
-    public static int Unbound(ConfigFile file)
-    {
-        orphans ??= HarmonyLib.AccessTools.PropertyGetter(typeof(ConfigFile), "OrphanedEntries");
-        return orphans?.Invoke(file, null) is Dictionary<ConfigDefinition, string> entries
-            ? entries.Count
-            : 0;
     }
 
     /// <summary>

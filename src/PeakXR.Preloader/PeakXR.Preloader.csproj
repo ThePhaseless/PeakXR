@@ -33,5 +33,6 @@
   <ItemGroup>
     <Compile Include="../PeakXR.Core/UserPath.cs" Link="Core/UserPath.cs" />
     <Compile Include="../PeakXR.Core/IncrementalGc.cs" Link="Core/IncrementalGc.cs" />
+    <Compile Include="../PeakXR.Core/XRStartDecision.cs" Link="Core/XRStartDecision.cs" />
   </ItemGroup>
 </Project>

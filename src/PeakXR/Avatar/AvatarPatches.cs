@@ -1882,10 +1882,11 @@ internal static class AvatarPatches
     }
 
     /// <summary>CharacterCustomization.SetRandomIdle (CharacterCustomization.cs:565-571), run from its Start
-    /// (:106-110): while VR is requested the local character sends the game's buffered SetCharacterIdle_RPC
+    /// (:106-110): while VR is active the local character sends the game's buffered SetCharacterIdle_RPC
     /// (:705-708) with one idle, so its eye model stands on the same pose every spawn and every client plays it.
     /// Start often runs before VR is active, so <see cref="Send"/> also runs once on <see cref="VRSession.Started"/>.
-    /// Nothing is sent when VR stops: the idle stays until the next character.</summary>
+    /// Flat play keeps the game's random idle. Nothing is sent when VR stops: the idle stays until the next
+    /// character.</summary>
     [HarmonyPatch]
     internal static class FixedIdle
     {
@@ -1899,17 +1900,16 @@ internal static class AvatarPatches
         private static bool Prefix(CharacterCustomization __instance)
         {
             var c = Character.localCharacter;
-            // Requested, not Active: Start usually runs before VR is up. A VR start that fails keeps idle 7 on
-            // purpose; the idle is cosmetic for a flat player.
-            if (
-                VRSession.Requested == VRRuntime.Disabled
-                || c == null
-                || c.refs.customization != __instance
-            )
+            // Active only: flat play keeps the vanilla random idle. A Start that runs before VR is up gets idle 7
+            // from Send on VRSession.Started instead.
+            if (!VRSession.Active || c == null || c.refs.customization != __instance)
                 return true;
             Send();
             return false;
         }
+
+        /// <summary>How many fixed idles this process sent; the flat self-test expects 0.</summary>
+        internal static int Sends;
 
         internal static void Send()
         {
@@ -1917,7 +1917,10 @@ internal static class AvatarPatches
             {
                 var c = Character.localCharacter;
                 if (c != null && c.refs.view != null && c.refs.view.IsMine)
+                {
                     c.refs.view.RPC("SetCharacterIdle_RPC", RpcTarget.AllBuffered, Index);
+                    Sends++;
+                }
             }
             catch (System.Exception e)
             {
@@ -1926,7 +1929,9 @@ internal static class AvatarPatches
         }
     }
 
-    /// <summary>Character.Start (Character.cs:494): attach the local pose builder to the local character.</summary>
+    /// <summary>Character.Start (Character.cs:496): attach the local pose builder to the local character while VR is
+    /// active. A character that started before VR came up gets it from <see cref="AddToLocal"/> on
+    /// <see cref="VRSession.Started"/>; flat play never adds it.</summary>
     [HarmonyPatch]
     internal static class CharacterStart
     {
@@ -1934,15 +1939,24 @@ internal static class AvatarPatches
 
         private static void Postfix(Character __instance)
         {
-            if (
-                VRSession.Requested != VRRuntime.Disabled
-                && __instance.IsLocal
-                && __instance.GetComponent<LocalAvatar>() == null
-            )
-            {
-                __instance.gameObject.AddComponent<LocalAvatar>();
-                __instance.gameObject.AddComponent<DrawnHands>();
-            }
+            if (VRSession.Active && __instance.IsLocal)
+                Add(__instance);
+        }
+
+        /// <summary>Adds the pose builder and drawn hands to <see cref="Character.localCharacter"/> when it has none.</summary>
+        internal static void AddToLocal()
+        {
+            var c = Character.localCharacter;
+            if (c != null)
+                Add(c);
+        }
+
+        private static void Add(Character c)
+        {
+            if (c.GetComponent<LocalAvatar>() == null)
+                c.gameObject.AddComponent<LocalAvatar>();
+            if (c.GetComponent<DrawnHands>() == null)
+                c.gameObject.AddComponent<DrawnHands>();
         }
     }
 }

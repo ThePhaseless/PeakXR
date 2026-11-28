@@ -35,13 +35,14 @@ public class Plugin : BaseUnityPlugin
 #pragma warning restore CA2000
 
         VRSession.Requested = VRSession.ReadRequestedRuntime();
+        VRSession.Start = VRSession.ReadStart();
         VRSession.CompatProbe = System.Array.IndexOf(args, "-peakxr-compat") >= 0;
-        // Crash-loop guard (test and compat launches skip it).
+        // Crash-loop guard (test and compat launches skip it). It keeps Start: the launch still came from that reason.
         if (VRSession.Requested != VRRuntime.Disabled && XR.XRStartSentinel.StartFlat())
             VRSession.Requested = VRRuntime.Disabled;
         Log.LogInfo(
             $"{MyPluginInfo.PLUGIN_NAME} {MyPluginInfo.PLUGIN_VERSION}, game {UnityEngine.Application.version}, "
-                + $"Unity {UnityEngine.Application.unityVersion}, runtime {VRSession.Requested}"
+                + $"Unity {UnityEngine.Application.unityVersion}, runtime {VRSession.Requested}, start {VRSession.Start}"
                 + (VRSession.CompatProbe ? ", compat probe (XR is not started)" : "")
         );
 
