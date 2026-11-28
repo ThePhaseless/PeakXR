@@ -251,10 +251,6 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.504: moved grips (GripMove) the forearm guard refused, so the game's grip stays.</summary>
     readonly List<string> sweepDroppedGrips = new();
 
-    /// <summary>vr.504 fails when one left-hold fit takes longer than this, milliseconds: a fit runs on the frame an
-    /// item is first held at a grip pose.</summary>
-    const float SweepFitBudget = 5f;
-
     IEnumerator HoldSweepStep()
     {
         var c = Character.localCharacter;
@@ -488,7 +484,7 @@ internal sealed partial class SelfTestRunner
             || staleKnown.Count > 0
             || sweepNamedProblems.Count > 0
             || sweepDroppedGrips.Count > 0
-            || ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
+            || ItemHoldInfo.FitsOverBudget.Count > 0
             || died != null
         )
             Fail(
@@ -530,10 +526,9 @@ internal sealed partial class SelfTestRunner
                             : ""
                     )
                     + (
-                        ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
-                            ? F(
-                                $"; a left-hold fit took {ItemHoldInfo.FitMillisecondsMax:0.00} ms ({ItemHoldInfo.FitLongest}; budget {SweepFitBudget:0} ms)"
-                            )
+                        ItemHoldInfo.FitsOverBudget.Count > 0
+                            ? "; left-hold fits over their budget (HoldSweep.FitBudget): "
+                                + string.Join("; ", ItemHoldInfo.FitsOverBudget)
                             : ""
                     )
             );

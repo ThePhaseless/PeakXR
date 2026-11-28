@@ -132,4 +132,9 @@ public static class GripAlong
             ? Vector3.Zero
             : sign * Vector3.Normalize(pick);
     }
+
+    /// <summary><paramref name="v"/> in cells of <paramref name="step"/> metres, rounded per axis: a key that one
+    /// grip pose keeps under small numeric drift.</summary>
+    public static (int, int, int) Cell(Vector3 v, float step) =>
+        ((int)MathF.Round(v.X / step), (int)MathF.Round(v.Y / step), (int)MathF.Round(v.Z / step));
 }

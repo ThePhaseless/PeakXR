@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Text;
 
@@ -189,6 +190,25 @@ public static class HoldSweep
 
     /// <summary>The knights' measured 0.061 m plus 0.01 m.</summary>
     private const float KnightDepth = 0.071f;
+
+    /// <summary>vr.504's budget for one left-hold fit, milliseconds: a fit runs on the frame an item is first held at
+    /// a grip pose (#254).</summary>
+    public const float FitBudgetMs = 5f;
+
+    /// <summary>Items whose fit is known to take longer, with the budget they get, milliseconds: a long stick line
+    /// walked on mesh colliders (#221).</summary>
+    private static readonly Dictionary<string, float> SlowFits = new(StringComparer.Ordinal)
+    {
+        // Its main line runs 0.72 m along a mesh collider: 11.7 ms measured on the rig (2026-11-28, vr.504 x0.75).
+        ["FireWood"] = 14f,
+    };
+
+    /// <summary>The fit budget of the item named <paramref name="item"/> (an instance or prefab name).</summary>
+    public static float FitBudget(string item)
+    {
+        var key = ItemFront.Key(item);
+        return key != null && SlowFits.TryGetValue(key, out float ms) ? ms : FitBudgetMs;
+    }
 
     /// <summary>The known difference of the left hold of <paramref name="item"/> (a prefab name), or null when it is
     /// judged in full.</summary>

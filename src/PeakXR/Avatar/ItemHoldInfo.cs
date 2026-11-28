@@ -873,6 +873,54 @@ internal sealed class ItemHoldInfo
     {
         fits.Clear();
         keyStates.Clear();
+        mainLines.Clear();
+        FitsOverBudget.Clear();
+    }
+
+    /// <summary>Self-test vr.504: fits that took longer than their item's budget (Core HoldSweep.FitBudget).</summary>
+    internal static readonly List<string> FitsOverBudget = new();
+
+    /// <summary>How finely the shared main lines tell grips, mirrors and shifts apart, metres.</summary>
+    private const float MainCellStep = 0.01f;
+
+    /// <summary>Main lines walked at game size, shared by every drawn size of the same grip, mirror and shifts.</summary>
+    private static readonly Dictionary<
+        (int, (int, int, int), LeftPlane, (int, int, int), (int, int, int), bool),
+        SharedLine
+    > mainLines = new();
+
+    /// <summary>What <see cref="WalkMain"/> writes into a fit.</summary>
+    private readonly struct SharedLine
+    {
+        private readonly bool hasMain;
+        private readonly Vector3 u;
+        private readonly Vector3 fist;
+        private readonly float loR,
+            hiR,
+            loL,
+            hiL;
+        private readonly StickHull hullR,
+            hullL;
+
+        private SharedLine(in Fit f)
+        {
+            hasMain = f.HasMain;
+            u = f.MainU;
+            fist = f.MainFist;
+            (loR, hiR, loL, hiL) = (f.MainLoR, f.MainHiR, f.MainLoL, f.MainHiL);
+            (hullR, hullL) = (f.HullR, f.HullL);
+        }
+
+        public static SharedLine Of(in Fit f) => new(in f);
+
+        public void Apply(ref Fit f)
+        {
+            f.HasMain = hasMain;
+            f.MainU = u;
+            f.MainFist = fist;
+            (f.MainLoR, f.MainHiR, f.MainLoL, f.MainHiL) = (loR, hiR, loL, hiL);
+            (f.HullR, f.HullL) = (hullR, hullL);
+        }
     }
 
     /// <summary>Per item instance: the key its fit is read under and how long its grip has held still.</summary>
@@ -917,6 +965,12 @@ internal sealed class ItemHoldInfo
         FitCount++;
         if (ms > FitMillisecondsMax)
             FitLongest = item.name;
+        if (ms > HoldSweep.FitBudget(item.name))
+            FitsOverBudget.Add(
+                System.FormattableString.Invariant(
+                    $"{item.name} {ms:0.00} ms (budget {HoldSweep.FitBudget(item.name):0})"
+                )
+            );
         FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
         FitMilliseconds += ms;
         fits[key] = fit;
@@ -1205,7 +1259,30 @@ internal sealed class ItemHoldInfo
         bool takesSecond =
             second && ItemHoldTable.AcceptsSecondHand(Profile.Handedness, !item.rightHandOnly);
         if (hasAlong)
-            WalkMain(ref result, size, gripR, gripL, fistR, fistL, takesSecond, limit, s);
+        {
+            // The main line is walked once at game size and shared by every drawn size (#221: FireWood's walk on its mesh
+            // collider took 12 ms). At game size the forearm reads deeper than drawn, so a drawn hold gets a range no
+            // wider than its own walk would give.
+            var mainKey = (
+                item.itemID,
+                GripAlong.Cell(gripR.N(), MainCellStep),
+                result.Plane,
+                GripAlong.Cell(result.Shift.N(), MainCellStep),
+                GripAlong.Cell(result.SecondShift.N(), MainCellStep),
+                takesSecond
+            );
+            if (mainLines.TryGetValue(mainKey, out var line))
+                line.Apply(ref result);
+            else
+            {
+                float limit1 =
+                    s == 1f ? limit : HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, 1f));
+                WalkMain(ref result, size, gripR, gripL, fistR, fistL, takesSecond, limit1, 1f);
+                if (mainLines.Count > 256)
+                    mainLines.Clear();
+                mainLines[mainKey] = SharedLine.Of(in result);
+            }
+        }
 
         if (second && ItemHoldTable.AcceptsSecondHand(Profile.Handedness, !item.rightHandOnly))
         {

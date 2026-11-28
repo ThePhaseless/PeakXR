@@ -451,3 +451,44 @@ public class HoldSweepFacingTests
         Assert.Null(HoldSweep.Unlike(right, left));
     }
 }
+
+public class HoldSweepFitBudgetTests
+{
+    [Fact]
+    public void FitBudget_IsTheCommonBudget_ForAnItemWithNoException() =>
+        Assert.Equal(HoldSweep.FitBudgetMs, HoldSweep.FitBudget("Apple"));
+
+    [Theory]
+    [InlineData("FireWood")]
+    [InlineData("FireWood(Clone)")]
+    public void FitBudget_GivesALongStickItsMeasuredException(string name)
+    {
+        float budget = HoldSweep.FitBudget(name);
+        Assert.True(budget > HoldSweep.FitBudgetMs);
+        // The exception is the measured worst plus headroom, not a blank cheque.
+        Assert.True(budget <= 3f * HoldSweep.FitBudgetMs);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void FitBudget_AMissingName_GetsTheCommonBudget(string name) =>
+        Assert.Equal(HoldSweep.FitBudgetMs, HoldSweep.FitBudget(name));
+}
+
+public class GripCellTests
+{
+    [Fact]
+    public void Cell_RoundsEachAxisToItsStep()
+    {
+        Assert.Equal((1, -2, 0), GripAlong.Cell(new Vector3(0.011f, -0.019f, 0.004f), 0.01f));
+        Assert.Equal((0, 0, 0), GripAlong.Cell(Vector3.Zero, 0.01f));
+    }
+
+    [Fact]
+    public void Cell_PointsInOneCellShareIt() =>
+        Assert.Equal(
+            GripAlong.Cell(new Vector3(0.101f, 0.2f, -0.3f), 0.01f),
+            GripAlong.Cell(new Vector3(0.099f, 0.2004f, -0.3003f), 0.01f)
+        );
+}
