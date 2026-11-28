@@ -617,6 +617,8 @@ internal static class AvatarPatches
                 )
                     UnturnedAt = Time.unscaledTime;
                 c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Heading, 0f);
+                if (Time.unscaledTime < Rig.RigDriver.TraceEveryStepUntil)
+                    Pivot.TraceLegs(c, degrees);
             }
             catch (System.Exception e)
             {
@@ -1328,6 +1330,57 @@ internal static class AvatarPatches
                 );
             }
             return text.ToString();
+        }
+
+        private static HarmonyLib.AccessTools.FieldRef<Bodypart, Vector3> targetOffset;
+        private static bool targetOffsetLooked;
+
+        /// <summary>One <c>pivot-legs</c> line per physics step while tracing, after the step's turn and piece: the
+        /// hip and each foot (height, upward speed, and how far its animated target sits over it:
+        /// <c>Bodypart.targetOffsetRelativeToHip</c>, Bodypart.cs:39, :130, as the last step saved it), the game's
+        /// head height against its target (the sign of <c>Stand</c>, CharacterMovement.cs:711-720) and the floor lean
+        /// values. It tells a lift by <c>Stand</c> from one by the legs' targets (#195).</summary>
+        internal static void TraceLegs(Character c, float degrees)
+        {
+            if (!targetOffsetLooked)
+            {
+                targetOffsetLooked = true;
+                var field = typeof(Bodypart).GetField(
+                    "targetOffsetRelativeToHip",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                );
+                if (field != null && field.FieldType == typeof(Vector3))
+                    targetOffset = HarmonyLib.AccessTools.FieldRefAccess<Bodypart, Vector3>(field);
+            }
+            var d = c.data;
+            var hip = c.refs.hip != null ? c.refs.hip.Rig : null;
+            if (hip == null)
+                return;
+            var parts = c.refs.ragdoll.partDict;
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] pivot-legs fixed {Time.fixedTime:0.000} deg {degrees:0.00} hip y {hip.position.y:0.000} vy {hip.linearVelocity.y:0.00} {FootText("L", parts, BodypartType.Foot_L, hip)} {FootText("R", parts, BodypartType.Foot_R, hip)} head-height {d.currentHeadHeight:0.000} target {d.targetHeadHeight:0.000} grounded {d.isGrounded} ground-y {d.groundPos.y:0.000} floor-lean {LeanText(c)}"
+                )
+            );
+        }
+
+        private static string FootText(
+            string name,
+            System.Collections.Generic.Dictionary<BodypartType, Bodypart> parts,
+            BodypartType type,
+            Rigidbody hip
+        )
+        {
+            if (!parts.TryGetValue(type, out var part) || part == null || part.Rig == null)
+                return name + " -";
+            var foot = part.Rig;
+            float over =
+                targetOffset != null
+                    ? hip.position.y + targetOffset(part).y - foot.position.y
+                    : float.NaN;
+            return System.FormattableString.Invariant(
+                $"{name} y {foot.position.y:0.000} vy {foot.linearVelocity.y:0.00} target-over {over:0.000}"
+            );
         }
 
         /// <summary>The animator's floor lean values before this step's turn, for the trace.</summary>
