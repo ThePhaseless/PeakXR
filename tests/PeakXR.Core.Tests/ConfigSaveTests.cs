@@ -5,20 +5,19 @@ public class ConfigSaveTests
     private static readonly byte[] Start = { 1, 2, 3 };
 
     [Fact]
-    public void StartupSavesInVrEvenWithUnboundKeys() =>
-        Assert.True(ConfigSave.AtStartup(true, 5, false));
+    public void StartupSavesInVr() => Assert.True(ConfigSave.AtStartup(true, true, false));
 
     [Fact]
-    public void StartupSavesFlatWhenEveryKeyIsBound() =>
-        Assert.True(ConfigSave.AtStartup(false, 0, false));
+    public void StartupLeavesAnExistingFlatFile() =>
+        Assert.False(ConfigSave.AtStartup(false, true, false));
 
     [Fact]
-    public void StartupLeavesFlatFileWithUnboundKeys() =>
-        Assert.False(ConfigSave.AtStartup(false, 3, false));
+    public void StartupCreatesAMissingFlatFile() =>
+        Assert.True(ConfigSave.AtStartup(false, false, false));
 
     [Fact]
-    public void StartupSavesFlatFileWithUnboundKeysWhenAMigrationRan() =>
-        Assert.True(ConfigSave.AtStartup(false, 3, true));
+    public void StartupSavesAnExistingFlatFileWhenAMigrationRan() =>
+        Assert.True(ConfigSave.AtStartup(false, true, true));
 
     [Fact]
     public void RunLeavesTheFileWhenSavingWasOff() =>

@@ -24,7 +24,8 @@ public enum IncrementalGcStep
 /// <summary>
 /// The rules behind <c>Render.IncrementalGC</c>: Unity reads <c>gc-max-time-slice</c> from boot.config (or the launch
 /// argument of the same name) before Mono starts, and nothing can switch the collector later (#6). So PeakXR adds the
-/// line and restarts the game once. Also compiled into the preloader, which cannot reference Core.
+/// line and restarts the game once. A flat launch takes PeakXR's line out and never adds it, so flat play keeps the
+/// game's own collector (#260). Also compiled into the preloader, which cannot reference Core.
 /// </summary>
 public static class IncrementalGc
 {
@@ -42,24 +43,30 @@ public static class IncrementalGc
     /// <summary>Test launches leave boot.config alone unless this asks for the player's path.</summary>
     public const string TestArg = "-peakxr-incgc-test";
 
-    /// <param name="setting">The setting as written (<see cref="Choice"/>); a value it cannot read changes nothing.</param>
-    /// <param name="vr">False when PeakXR starts the game flat: a flat game is left as it is.</param>
+    /// <param name="setting">The setting as written (<see cref="Choice"/>); a value it cannot read changes nothing on
+    /// a VR launch.</param>
+    /// <param name="vr">False when PeakXR starts the game flat: flat takes PeakXR's line out and never adds it,
+    /// whatever the setting says.</param>
     public static IncrementalGcStep Decide(string setting, bool incremental, bool vr, string[] args)
     {
         string choice = Choice(setting);
-        if (choice == null)
-            return IncrementalGcStep.None;
         if (choice == "Off")
             return IncrementalGcStep.Remove;
-        if (incremental)
-            return IncrementalGcStep.None;
-        if (Has(args, RelaunchedArg))
-            return IncrementalGcStep.StillOff;
         bool test =
             Has(args, "-peakxr-selftest")
             || Has(args, "-peakxr-mptest")
             || Has(args, "-peakxr-compat");
-        if ((!vr || test) && !Has(args, TestArg))
+        // Before the incremental check: a collector that runs incremental because of PeakXR's line still loses it.
+        // Before the unreadable-value check too: removing only PeakXR's line never restarts the game.
+        if (!vr)
+            return test && !Has(args, TestArg) ? IncrementalGcStep.None : IncrementalGcStep.Remove;
+        if (choice == null)
+            return IncrementalGcStep.None;
+        if (incremental)
+            return IncrementalGcStep.None;
+        if (Has(args, RelaunchedArg))
+            return IncrementalGcStep.StillOff;
+        if (test && !Has(args, TestArg))
             return IncrementalGcStep.None;
         // The argument is there and the collector still is not incremental: a restart would add nothing.
         return choice == "NoRestart" || Has(args, LaunchArg)
@@ -70,7 +77,8 @@ public static class IncrementalGc
     /// <summary>
     /// <c>Render.IncrementalGC</c> as one of the plugin's choices, read in any case: <c>Auto</c> for no saved value,
     /// <c>NoRestart</c> (also <c>no restart</c>), <c>Off</c> for an off word (off, false, no, none, disabled), and null
-    /// for anything else. Null changes nothing: a mistyped opt-out must not edit boot.config or restart the game.
+    /// for anything else. Null changes nothing on a VR launch: a mistyped opt-out must not add the line or restart
+    /// the game.
     /// </summary>
     public static string Choice(string saved)
     {

@@ -9,7 +9,8 @@ namespace PeakXR.Sandbox;
 /// <summary>
 /// sandbox.room: the item room (<see cref="ItemRoom"/>), every item of the game laid out in the solo airport so they
 /// can be tried one after another from the headset. Part of the sandbox, so it needs <c>Sandbox.Enabled</c>; it opens
-/// from the "Item room" button under that switch in the VR tab, or <c>Sandbox.Room</c> in the console.
+/// from <c>Sandbox.Room</c> in the console, or from the "Item room" button under that switch in the VR tab while VR
+/// is on (flat play has no VR tab).
 /// </summary>
 public sealed class ItemRoomFeature : Feature
 {
@@ -65,7 +66,9 @@ public sealed class ItemRoomFeature : Feature
 /// (decomp Assembly-CSharp/Peak/ItemOptimizer.cs:9-14), which runs <c>OnDisable</c> (:21-24), and that calls
 /// <c>ItemOptimizationManager.DeregisterItem(null)</c>: <c>Dictionary.Remove(null)</c> throws
 /// (Peak/ItemOptimizationManager.cs:46-49). Spawning every item in the room (VR run of 3a1b2f9) hit it. An optimizer
-/// with no item never registered, so there is nothing to deregister: skipped only then.
+/// with no item never registered, so there is nothing to deregister: skipped only then, and only while PeakXR spawned
+/// it (a self-test, the item room or a sandbox run); otherwise the game runs as vanilla. That optimizer disables
+/// inside its own OnEnable, so its OnDisable runs at spawn, while the guard holds.
 /// </summary>
 [HarmonyPatch]
 static class ItemOptimizerNullItemPatch
@@ -73,6 +76,12 @@ static class ItemOptimizerNullItemPatch
     static MethodBase TargetMethod() =>
         GameMember.Method(typeof(Peak.ItemOptimizer), "OnDisable", Type.EmptyTypes);
 
-    // Only a field never set: an item destroyed after it registered must still be removed from the manager.
-    static bool Prefix(Peak.ItemOptimizer __instance) => !ReferenceEquals(__instance.item, null);
+    // The terms of SelfTestProgressGuard.Blocking (SelfTestFeature.cs:140), which is private there. Only a field never
+    // set: an item destroyed after it registered must still be removed from the manager.
+    static bool Prefix(Peak.ItemOptimizer __instance) =>
+        !(
+            SelfTestProgressGuard.Active
+            || SelfTestProgressGuard.Room
+            || SandboxActions.RunMark.Marked
+        ) || !ReferenceEquals(__instance.item, null);
 }

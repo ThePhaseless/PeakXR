@@ -182,7 +182,8 @@ internal static class SocialPatches
     /// never hovers a thorn, but a hand pick does: GUIManager.OnInteractChange (GUIManager.cs:1057-1069) then throws in
     /// HoverExit before it takes the new hover, and repeats every frame, which stops the rest of GUIManager.LateUpdate
     /// (prompts, wheels, wrist readouts). Creates the block the way <c>AddPropertyBlock</c> does before either runs;
-    /// with no renderer at all there is nothing to highlight, so the call is skipped.
+    /// with no renderer at all there is nothing to highlight, so the call is skipped. Outside VR the game runs as
+    /// vanilla.
     /// </summary>
     [HarmonyPatch]
     internal static class ThornHover
@@ -202,6 +203,8 @@ internal static class SocialPatches
 
         private static bool Prefix(ThornOnMe __instance)
         {
+            if (!VRSession.Active)
+                return true;
             if (Block(__instance) != null)
                 return true;
             if (__instance.mainRenderer == null)
