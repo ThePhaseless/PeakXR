@@ -454,13 +454,15 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     }
 
     /// <summary>Any part of the <paramref name="left"/> hand's hover cue (rings, glyph, line, chevron) is drawn now,
-    /// for the self-test.</summary>
-    public static bool HoverDrawn(bool left)
+    /// and for which reason, for the self-test.</summary>
+    public static bool HoverDrawn(bool left, out DenyReason reason)
     {
+        reason = DenyReason.None;
         var self = instance;
         if (self == null || !self.built)
             return false;
         var h = self.hovers[left ? 0 : 1];
+        reason = h.Reason;
         return h.Deny.enabled || h.Hint.enabled || h.Link.enabled || h.Chevron.enabled;
     }
 

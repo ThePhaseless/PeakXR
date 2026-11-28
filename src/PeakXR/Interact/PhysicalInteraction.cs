@@ -1759,7 +1759,7 @@ internal static class PhysicalInteraction
             free.Left != gripRingLeft
             || t == null
             || !Holding(c, out var item)
-            || !Hold.SecondLineWorld(LocalHold.ItemInLeftHand, out var a, out var b)
+            || !SecondGripSpot(t.position, out var spot)
         )
         {
             GripRing.Reset();
@@ -1775,7 +1775,6 @@ internal static class PhysicalInteraction
             BothHandsInGame(c, item)
         );
         var hand = t.position;
-        var spot = TwoHandPose.NearestOnLine(hand.N(), a.N(), b.N()).U();
         float alpha = GripRing.Step(
             Affordance.Hints && SecondGripRing.Eligible(takes, handFree, LocalHold.TwoHand),
             Vector3.Distance(hand, spot),
@@ -1815,11 +1814,23 @@ internal static class PhysicalInteraction
         <= radius / HeldItemScale.Factor(item);
 
     /// <summary>The free (secondary) hand is at the held item's grip for it: <c>Hand_L</c> under a right-primary
-    /// hold, its mirror under a left-primary one (ItemHoldInfo.SecondGrip), never the primary's own grip. Items
-    /// without <c>Hand_L</c> have no second grip point.</summary>
+    /// hold, its mirror under a left-primary one, never the primary's own grip; on a stick or pole anywhere along its
+    /// second-grip line (<see cref="SecondGripSpot"/>), where the ring shows and the join closes. Items without
+    /// <c>Hand_L</c> have no second grip point.</summary>
     private static bool AtSecondGrip(Vector3 pos, float reach = SecondGripReach) =>
-        Hold.SecondGrip(LocalHold.ItemInLeftHand, out var grip)
-        && (grip - pos).sqrMagnitude <= reach * reach;
+        SecondGripSpot(pos, out var grip) && (grip - pos).sqrMagnitude <= reach * reach;
+
+    /// <summary>Where a hand at <paramref name="pos"/> would close on the held item's second grip: the nearest point
+    /// of its line as drawn (ItemHoldInfo.SecondLineWorld, Core <see cref="TwoHandPose.NearestOnLine"/>, as
+    /// AvatarPoseDriver.JoinTwoHand places it), the single grip on most items. False without a second grip.</summary>
+    private static bool SecondGripSpot(Vector3 pos, out Vector3 spot)
+    {
+        spot = default;
+        if (!Hold.SecondLineWorld(LocalHold.ItemInLeftHand, out var a, out var b))
+            return false;
+        spot = TwoHandPose.NearestOnLine(pos.N(), a.N(), b.N()).U();
+        return true;
+    }
 
     /// <summary>Where the game's own aim rays start: the camera, or the tracked head before it exists. While the head
     /// is inside a wall, rig.camera keeps the camera on the body's side of it (RigDriver.CheckHeadInWall), so these
@@ -3498,14 +3509,16 @@ internal static class PhysicalInteraction
             input.useSecondaryWasPressed = input.useSecondaryIsPressed = false;
             input.usePrimaryWasReleased = input.useSecondaryWasReleased = !useBlocked && wasUsing;
             useBlocked = true;
-            // Show where the free hand goes: the item's own grip for it (Hand_L/Hand_R), else its centre.
+            // Show where the free hand goes: the point of the item's second grip nearest that hand (the ring's
+            // spot), else the item's centre.
             if (PrimaryEdge.Pressed || SecondaryEdge.Pressed)
             {
                 bool left = LocalHold.ItemInLeftHand;
+                var freeHand = VRRig.Instance != null ? VRRig.Instance.Hand(!left) : null;
                 Affordance.DenyAtHand(
                     left,
                     DenyReason.NeedsTwoHands,
-                    Hold.SecondGrip(left, out var grip)
+                    freeHand != null && SecondGripSpot(freeHand.position, out var grip)
                         ? DenyHint.At(grip)
                         : DenyHint.On(c.data.currentItem.transform)
                 );

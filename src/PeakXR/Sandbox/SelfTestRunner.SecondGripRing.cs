@@ -12,20 +12,34 @@ namespace PeakXR.Sandbox;
 /// <see cref="SecondGripRing"/>).</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Items vr.14c tries: one with a single second grip, one with a second-grip line (the torch's
-    /// <c>Hand_L</c> slid along its stick, ItemHoldInfo.SecondLine).</summary>
-    static readonly string[] RingItems = { "BingBong", "Torch" };
+    /// <summary>Items vr.14c tries, each with its main hand: a single second grip (BingBong) and a second-grip line
+    /// (the torch's <c>Hand_L</c> slid along its stick, ItemHoldInfo.SecondLine), in the right hand and the mirrored
+    /// left, then a TwoHandPole line from grip to grip (the checkpoint flag) in the right, when the database has
+    /// it.</summary>
+    static readonly (string Item, bool PrimaryLeft, bool Optional)[] RingPasses =
+    {
+        ("BingBong", false, false),
+        ("BingBong", true, false),
+        ("Torch", false, false),
+        ("Torch", true, false),
+        ("Checkpoint", false, true),
+    };
 
     /// <summary>How far (m) the drawn ring may sit from the point it marks: PoseRing lifts it toward the eye by
     /// its radius, at least 0.03 m.</summary>
     const float RingSpotSlack = 0.06f;
 
+    /// <summary>The edge-band phases place the hand this far (m) inside the band's ends, re-placing it when it lands
+    /// outside.</summary>
+    const float RingBandMargin = 0.01f;
+
     /// <summary>
-    /// vr.14c: with the item in the right hand held naturally, the free left hand comes in square to the item's
-    /// second grip (on the torch, to a point of its line away from <c>Hand_L</c>): 0.60 m off, no ring; 0.375 m
-    /// (inside the edge band) from outside, still none; 0.20 m, the ring alone at the point, faded in, with no hover
-    /// line, chevron or label though <c>UI.ActionHintText</c> is on; back to 0.375 m, it stays; 0.60 m, gone; then
-    /// the hand closes on the grip and joins, and the ring is gone. Shots far, near and joined per item.
+    /// vr.14c: with the item held naturally, the free hand comes in square to the item's second grip (on a line, to a
+    /// point of it away from <c>Hand_L</c>): 0.60 m off, no ring; in the 0.35-0.40 m edge band from outside, still
+    /// none; 0.20 m, the ring alone at the point, faded in, with no second-grip hover (line, chevron) or its label
+    /// though <c>UI.ActionHintText</c> is on; back in the band, it stays; 0.60 m, gone; a closed (busy) hand brought
+    /// to 0.20 m, none, and it comes back once the hand opens; <c>UI.ActionHints</c> off, none; then the hand closes
+    /// on the point and joins, and the ring is gone. Shots far, near and joined per pass.
     /// </summary>
     IEnumerator SecondGripRingStep()
     {
@@ -49,21 +63,25 @@ internal sealed partial class SelfTestRunner
         var all = new List<Item>(SandboxActions.Items);
         var notes = new List<string>();
         var failures = new List<string>();
-        foreach (var itemName in RingItems)
+        foreach (var (itemName, primaryLeft, optional) in RingPasses)
         {
             var pick = FindItem(all, itemName);
             if (pick == null)
             {
-                failures.Add(itemName + " not in the database");
+                if (optional)
+                    notes.Add(itemName + " not in the database, skipped");
+                else
+                    failures.Add(itemName + " not in the database");
                 continue;
             }
             yield return GiveAndHold(pick);
             if (!stepOk)
                 yield break;
-            LocalHold.ItemInLeftHand = false;
+            LocalHold.ItemInLeftHand = primaryLeft;
             LocalHold.TwoHand = false;
             yield return Wait(0.8f);
-            yield return RingPass(notes, failures);
+            yield return RingPass(primaryLeft, hints, notes, failures);
+            hints.Value = true;
             yield return ReleaseHeld();
         }
         if (failures.Count > 0)
@@ -72,44 +90,52 @@ internal sealed partial class SelfTestRunner
             stepNote = string.Join("; ", notes);
     }
 
-    IEnumerator RingPass(List<string> notes, List<string> failures)
+    IEnumerator RingPass(
+        bool primaryLeft,
+        BepInEx.Configuration.ConfigEntry<bool> hints,
+        List<string> notes,
+        List<string> failures
+    )
     {
-        const bool free = true;
+        bool free = !primaryLeft;
         var rig = VRRig.Instance;
         var held = HeldItem();
         var info = new ItemHoldInfo();
-        if (held == null || !info.Bind(held) || !info.SecondLineWorld(false, out _, out _))
+        if (held == null || !info.Bind(held) || !info.SecondLineWorld(primaryLeft, out _, out _))
         {
-            failures.Add("nothing with a second grip in the right hand");
+            failures.Add(
+                F($"nothing with a second grip in the {(primaryLeft ? "left" : "right")} hand")
+            );
             yield break;
         }
-        string item = held.name;
+        string item = held.name + (primaryLeft ? " left" : " right");
+        string shot = "vr-14c-" + held.name + (primaryLeft ? "-L-" : "-R-");
         var rest = Script(free).Position;
         yield return GripTo(free, 0f, 0.05f);
-        yield return GripTo(false, 1f, 0.1f);
-        yield return HoldNaturally(false);
+        yield return GripTo(primaryLeft, 1f, 0.1f);
+        yield return HoldNaturally(primaryLeft);
         // A point of the line 0.8 of the way from one end (the grip itself on a single-grip item), approached square
         // to the line from the side the free hand rests on, so that point stays the nearest one all the way in.
-        float along = 0.8f;
+        const float along = 0.8f;
         Vector3 Target()
         {
-            info.SecondLineWorld(false, out var a, out var b);
+            info.SecondLineWorld(primaryLeft, out var a, out var b);
             return a + (b - a) * along;
         }
         Vector3 Approach(float d)
         {
-            info.SecondLineWorld(false, out var a, out var b);
+            info.SecondLineWorld(primaryLeft, out var a, out var b);
             var p = Target();
             var axis = b - a;
             var dir = rig.Origin.TransformPoint(rest) - p;
             if (axis.sqrMagnitude > 1e-6f)
                 dir -= Vector3.Project(dir, axis);
             if (dir.sqrMagnitude < 1e-6f)
-                dir = -rig.Head.right;
+                dir = primaryLeft ? rig.Head.right : -rig.Head.right;
             return p + dir.normalized * d;
         }
-        info.SecondLineWorld(false, out var la, out var lb);
-        info.SecondGrip(false, out var handL);
+        info.SecondLineWorld(primaryLeft, out var la, out var lb);
+        info.SecondGrip(primaryLeft, out var handL);
         string line = F(
             $"{item}: line {Vector3.Distance(la, lb):0.00} m, marked point {Vector3.Distance(Target(), handL):0.00} m from Hand_L"
         );
@@ -123,9 +149,31 @@ internal sealed partial class SelfTestRunner
         {
             yield return MoveTo(free, () => Approach(d), 0.3f);
             yield return Wait(0.5f);
+            Read();
+        }
+        void Read()
+        {
             gap = Vector3.Distance(rig.Hand(free).position, Target());
             drawn = AffordanceRuntime.GripRingDrawn(free, out var centre, out alpha);
             off = drawn ? Vector3.Distance(centre, Target()) : 0f;
+        }
+        // Into the edge band, re-placed by what the real hand missed by until it sits inside the margin.
+        float band = (SecondGripRing.ShowWithin + SecondGripRing.HideBeyond) * 0.5f;
+        IEnumerator InBand()
+        {
+            float d = band;
+            yield return At(d);
+            for (
+                int i = 0;
+                i < 3
+                    && System.Math.Abs(gap - band)
+                        > band - SecondGripRing.ShowWithin - RingBandMargin;
+                i++
+            )
+            {
+                d += band - gap;
+                yield return At(d);
+            }
         }
         // The hand must land where the phase means it to (min..max m from the point), or the phase proves nothing.
         void Expect(string phase, bool want, float min = 0f, float max = float.PositiveInfinity)
@@ -142,29 +190,60 @@ internal sealed partial class SelfTestRunner
                     F($"{item} {phase}: ring {(drawn ? "drawn" : "missing")} at {gap:0.00} m")
                 );
         }
+        float bandLo = SecondGripRing.ShowWithin + RingBandMargin;
+        float bandHi = SecondGripRing.HideBeyond - RingBandMargin;
 
-        float band = (SecondGripRing.ShowWithin + SecondGripRing.HideBeyond) * 0.5f;
         yield return At(0.6f);
         Expect("far", false, SecondGripRing.HideBeyond);
-        yield return ShotAt("vr-14c-" + item + "-far", Target());
-        yield return At(band);
-        Expect("edge from outside", false, SecondGripRing.ShowWithin, SecondGripRing.HideBeyond);
+        yield return ShotAt(shot + "far", Target());
+        yield return InBand();
+        Expect("edge from outside", false, bandLo, bandHi);
         yield return At(0.2f);
         Expect("near", true, 0f, SecondGripRing.ShowWithin);
-        bool hover = AffordanceRuntime.HoverDrawn(free);
-        bool label = AffordanceRuntime.LabelShown;
-        line += F($" ({off:0.000} m off the point, hover {hover}, label {label})");
+        // The old second-grip cue was a NeedsTwoHands hover with its label; a climb hover from rock nearby is not it.
+        bool hover = AffordanceRuntime.HoverDrawn(free, out var reason);
+        string label = AffordanceRuntime.LabelShown ? AffordanceRuntime.LabelText : null;
+        line += F(
+            $" ({off:0.000} m off the point, hover {(hover ? reason.ToString() : "none")}, label {label ?? "none"})"
+        );
         if (drawn && alpha < 0.99f)
             failures.Add(F($"{item} near: ring faded in only to {alpha:0.00}"));
         if (drawn && off > RingSpotSlack)
             failures.Add(F($"{item} near: ring {off:0.000} m off the nearest grip point"));
-        if (hover || label)
-            failures.Add($"{item} near: more than the ring (hover parts {hover}, label {label})");
-        yield return ShotAt("vr-14c-" + item + "-near", Target());
-        yield return At(band);
-        Expect("edge from inside", true, SecondGripRing.ShowWithin, SecondGripRing.HideBeyond);
+        string twoHands = DenyText.Label(DenyReason.NeedsTwoHands);
+        if (
+            (hover && reason == DenyReason.NeedsTwoHands)
+            || (label != null && label.Contains(twoHands, System.StringComparison.Ordinal))
+        )
+            failures.Add($"{item} near: more than the ring (hover {reason}, label '{label}')");
+        yield return ShotAt(shot + "near", Target());
+        yield return InBand();
+        Expect("edge from inside", true, bandLo, bandHi);
         yield return At(0.6f);
         Expect("far again", false, SecondGripRing.HideBeyond);
+
+        // Busy: a hand closed at its rest, clear of the item (BingBong is big enough to be joined from 0.6 m), and
+        // brought in shows nothing; open, it is free again.
+        yield return MoveTrack(free, rest, 0.3f);
+        yield return GripTo(free, 1f, 0.1f);
+        yield return At(0.2f);
+        bool sameItem = HeldItem() == held;
+        Expect("closed hand", false, 0f, SecondGripRing.ShowWithin);
+        if (!sameItem || LocalHold.TwoHand)
+            failures.Add(
+                F(
+                    $"{item} closed hand: took something (same item {sameItem}, joined {LocalHold.TwoHand})"
+                )
+            );
+        yield return GripTo(free, 0f, 0.05f);
+        yield return Wait(0.5f);
+        Read();
+        Expect("opened", true, 0f, SecondGripRing.ShowWithin);
+        hints.Value = false;
+        yield return Wait(0.5f);
+        Read();
+        Expect("UI.ActionHints off", false, 0f, SecondGripRing.ShowWithin);
+        hints.Value = true;
 
         yield return At(0f);
         yield return GripTo(free, 1f, 0.1f);
@@ -172,10 +251,9 @@ internal sealed partial class SelfTestRunner
         if (!LocalHold.TwoHand)
             failures.Add(item + ": the free hand did not join");
         yield return Wait(0.4f);
-        drawn = AffordanceRuntime.GripRingDrawn(free, out _, out alpha);
-        gap = 0f;
+        Read();
         Expect("joined", false);
-        yield return ShotAt("vr-14c-" + item + "-joined", Target());
+        yield return ShotAt(shot + "joined", Target());
         yield return GripTo(free, 0f, 0.05f);
         yield return MoveTrack(free, rest, 0.3f);
         Plugin.Log.LogInfo("[selftest] vr.14c " + line);
