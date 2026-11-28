@@ -36,9 +36,6 @@ public static class UsesRing
     /// <summary>A shown value moves less than this: no redraw (a hundredth of a segment).</summary>
     public const float RedrawStep = 0.002f;
 
-    /// <summary>At or above this, the held item counts as full.</summary>
-    public const float FullAt = 0.999f;
-
     /// <summary>Grey <paramref name="value"/> and <paramref name="alpha"/> across the band, <paramref name="u"/> 0 at the
     /// inner edge and 1 at the outer. Vertex colour tints it: the band takes the colour, the rims stay dark.</summary>
     public static void Texel(float u, out float value, out float alpha)
@@ -74,11 +71,6 @@ public static class UsesRing
     /// hide its fuel (<c>UIData.hideFuel</c>).</summary>
     public static float Shown(bool hasEntry, bool hideFuel, float value) =>
         hasEntry && !hideFuel ? Math.Clamp(value, 0f, 1f) : -1f;
-
-    /// <summary>By the holding hand the ring shows only once something is spent: every item that carries the value
-    /// starts full, and a full ring would sit in the busiest spot of the view (button labels, progress ring, second
-    /// grip) telling nothing new; the belt still shows it, as the hotbar does.</summary>
-    public static bool ShowHeld(float fraction) => fraction >= 0f && fraction < FullAt;
 
     /// <summary>The drawn ring is out of date: shown or hidden changed, the value moved visibly, or it just reached
     /// empty or full, which must read exactly.</summary>

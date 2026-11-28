@@ -17,12 +17,14 @@ internal sealed partial class SelfTestRunner
     const float OldFuelDegrees = 2.6f;
 
     /// <summary>
-    /// ui.07: a Lantern held in the natural hold, left hand then right, at 40%, 0% and full: at 40% and 0% the ring by
-    /// the hand is drawn with that value, about <see cref="HeldGauges.FuelDegrees"/> across as the eye sees it (at
-    /// least three times the old arc), on the hand's inner side and clear of every shown button label's plate; full,
-    /// it is hidden (Core <see cref="UsesRing.ShowHeld"/>). Then the belt with a Lantern at 40%, an Apple and Bandages:
-    /// each slot's ring follows the hotbar's rule (<see cref="UsesRing.Shown"/>) and no ring reaches a neighbour's.
-    /// Then a worn Jetpack at 50%: its ring on the wrist reads 0.5, past the status bar's end (wrist HUD only).
+    /// ui.07: a Lantern held in the natural hold, left hand then right, at 40%, 0% and full: the ring by the hand reads
+    /// that value, about <see cref="HeldGauges.FuelDegrees"/> across as the eye sees it (at least three times the old
+    /// arc), on the hand's inner side and clear of every shown button label's plate. Then the belt with a Lantern at
+    /// 40%, an Apple and Bandages: each slot's ring matches the game's own hidden hotbar cell (its fuel bar shown or
+    /// not, and its fill, InventoryItemUI.TrySetFuel, A/InventoryItemUI.cs:159-181), and no ring reaches a
+    /// neighbour's. Then a worn Jetpack at 50% (only with nothing worn already): with the stamina bar on the wrist and
+    /// then at the top of view, its ring reads what the game's backpack cell does and sits just past the bar frame's
+    /// left end; it goes when the pack comes off.
     /// </summary>
     IEnumerator UsesRingStep()
     {
@@ -43,6 +45,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var rig = VRRig.Instance;
+        var gui = GUIManager.instance;
         var fails = new List<string>();
         var notes = new List<string>();
 
@@ -70,34 +73,25 @@ internal sealed partial class SelfTestRunner
                 SetUses(held.data, level, lamp.startingFuel);
                 yield return Wait(0.5f);
                 var gauges = SpatialRuntime.Gauges;
-                bool drawn = gauges != null && gauges.FuelDrawn(out _, out _);
                 string at = $"{hand} {level:0%}";
-                if (!UsesRing.ShowHeld(level))
-                {
-                    if (drawn)
-                        fails.Add($"{at}: a ring by the hand at full");
-                    continue;
-                }
-                if (!drawn)
+                if (gauges == null || !gauges.FuelDrawn(out var root, out float value))
                 {
                     fails.Add($"{at}: no ring by the hand");
                     continue;
                 }
-                gauges.FuelDrawn(out var root, out float value);
                 var eye = rig.Head.position;
                 var handPos = rig.Hand(left).position;
                 var toRing = root.position - eye;
                 float degrees =
                     2f * Mathf.Atan2(root.lossyScale.x * 0.5f, toRing.magnitude) * Mathf.Rad2Deg;
                 // Inner side as seen: toward the viewer's right of a left hand, left of a right hand.
-                var toHand = handPos - eye;
-                var viewRight = Vector3.Cross(Vector3.up, toHand).normalized;
+                var viewRight = Vector3.Cross(Vector3.up, handPos - eye).normalized;
                 float side = Vector3.Dot(root.position - handPos, viewRight);
                 bool inner = left ? side > 0f : side < 0f;
-                string clash = LabelClash(eye, root.position, degrees * 0.5f);
+                string clash = LabelClash(eye, root.position, degrees * 0.5f, out int labels);
                 notes.Add(
                     F(
-                        $"{at}: value {value:0.00}, {degrees:0.0} deg across, {side:+0.00;-0.00} m to the view right of the hand{(clash != null ? ", " + clash : "")}"
+                        $"{at}: value {value:0.00}, {degrees:0.0} deg across, {side:+0.00;-0.00} m to the view right of the hand, {labels} label(s) checked{(clash != null ? ", " + clash : "")}"
                     )
                 );
                 if (Mathf.Abs(value - level) > 0.01f)
@@ -106,6 +100,8 @@ internal sealed partial class SelfTestRunner
                     fails.Add(F($"{at}: ring {degrees:0.0} deg across"));
                 if (!inner)
                     fails.Add($"{at}: ring on the hand's outer side, where the labels go");
+                if (labels == 0)
+                    fails.Add($"{at}: no button label shown to check the ring against");
                 if (clash != null)
                     fails.Add($"{at}: {clash}");
             }
@@ -114,7 +110,7 @@ internal sealed partial class SelfTestRunner
             EmptyHotbar(c);
         }
 
-        // The belt: the hotbar's rule per slot, and room between neighbours.
+        // The belt, judged against the game's own hotbar cells, which it keeps driving while hidden.
         foreach (var item in new[] { lantern, apple, bandages })
         {
             if (!c.player.AddItem(item.itemID, null, out var slot) || slot == null)
@@ -135,53 +131,44 @@ internal sealed partial class SelfTestRunner
             );
         else
         {
-            Vector3? last = null;
-            float lastSize = 0f;
+            Transform last = null;
             for (int i = 0; i < inv.Count; i++)
             {
                 int game = inv.Slot(i).GameSlot;
-                if (game >= BodySlotLayout.MaxHotbar)
+                if (
+                    game >= BodySlotLayout.MaxHotbar
+                    || gui.items == null
+                    || game >= gui.items.Length
+                )
                     continue;
+                var cell = gui.items[game];
                 var itemSlot = c.player.GetItemSlot((byte)game);
-                var prefab = itemSlot != null && !itemSlot.IsEmpty() ? itemSlot.prefab : null;
+                string what =
+                    itemSlot != null && !itemSlot.IsEmpty() ? itemSlot.prefab.name : "empty";
                 float want =
-                    prefab != null
-                        ? UsesRing.Shown(
-                            itemSlot.data.TryGetDataEntry<FloatItemData>(
-                                DataEntryKey.UseRemainingPercentage,
-                                out var entry
-                            ),
-                            prefab.UIData.hideFuel,
-                            entry != null ? entry.Value : 0f
-                        )
+                    cell.fuelBar != null && cell.fuelBar.activeSelf
+                        ? cell.fuelBarFill.fillAmount
                         : -1f;
                 var ring = SlotGhosts.UsesDrawn(i, out float value);
-                string what = prefab != null ? prefab.name : "empty";
-                notes.Add(
-                    F(
-                        $"slot {game} {what}: ring {(ring != null ? value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : "none")} (hotbar {want:0.00})"
-                    )
-                );
+                string shown = ring != null ? F($"{value:0.00}") : "none";
+                notes.Add(F($"slot {game} {what}: ring {shown} (hotbar bar {want:0.00})"));
                 if (
                     (ring != null) != (want >= 0f)
                     || (ring != null && Mathf.Abs(value - want) > 0.01f)
                 )
-                    fails.Add(
-                        F(
-                            $"slot {game} {what}: ring {(ring != null ? value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : "none")}, hotbar shows {want:0.00}"
-                        )
-                    );
+                    fails.Add(F($"slot {game} {what}: ring {shown}, the hotbar's bar {want:0.00}"));
                 var ghost = SlotGhosts.Drawn(i);
                 if (ghost == null)
                     continue;
-                float size = ghost.lossyScale.x * SlotGhosts.UsesSize;
+                // Rings as drawn, hover included; a millimetre of tolerance.
                 if (
-                    last.HasValue
-                    && Vector3.Distance(last.Value, ghost.position) < (size + lastSize) * 0.5f
+                    last != null
+                    && Vector3.Distance(last.position, ghost.position)
+                        < (ghost.lossyScale.x + last.lossyScale.x) * SlotGhosts.UsesSize * 0.5f
+                            - 0.001f
                 )
                     fails.Add($"slot {game}'s ring reaches its neighbour's");
-                last = ghost.position;
-                lastSize = size;
+                last = ghost;
             }
             var middle = SlotGhosts.Drawn(1);
             if (middle != null)
@@ -189,7 +176,15 @@ internal sealed partial class SelfTestRunner
         }
         EmptyHotbar(c);
 
-        // A worn Jetpack at 50% on the wrist.
+        // A worn Jetpack at 50%, by the stamina bar wherever it is drawn.
+        if (!c.player.backpackSlot.IsEmpty())
+        {
+            notes.Add(
+                $"a {c.player.backpackSlot.backpackType} is already worn: the pack ring not checked"
+            );
+            Conclude(fails, notes);
+            yield break;
+        }
         if (!c.player.AddItem(jetpack.itemID, null, out var pack) || pack == null)
         {
             Fail("the Jetpack did not go on the back: " + SandboxActions.LastMessage);
@@ -198,67 +193,84 @@ internal sealed partial class SelfTestRunner
         OnRestore(() => c.player.EmptySlot(Optionable<byte>.Some(3)));
         SetUses(pack.data, 0.5f, 100f);
         var cfg = UI.World.UIWorldFeature.Settings;
-        // The status bar on the wrist, as ui.05: a player's TopOfView leaves the wrist without it.
-        if (cfg != null)
-        {
-            var view = cfg.StaminaView.Value;
-            cfg.StaminaView.Value = UI.World.StaminaView.Wrist;
-            OnRestore(() => cfg.StaminaView.Value = view);
-        }
         if (cfg == null || cfg.Hud.Value != UI.World.HudMode.Wrist)
-            notes.Add("UI.HUD.HudMode is not Wrist: the pack ring not checked");
-        else
+            notes.Add("UI.HUD.HudMode is not Wrist: the pack ring checked by the bar where it is");
+        var view = cfg != null ? cfg.StaminaView.Value : UI.World.StaminaView.Wrist;
+        if (cfg != null)
+            OnRestore(() => cfg.StaminaView.Value = view);
+        foreach (var where in new[] { UI.World.StaminaView.Wrist, UI.World.StaminaView.TopOfView })
         {
-            bool wl = cfg.WristLeft;
-            yield return MoveTo(
-                wl,
-                () => rig.Head.position + Flat(rig.Head.forward) * 0.35f + Vector3.up * 0.05f,
-                0.5f
-            );
-            var away = Flat(Script(wl).Position - VRInput.HeadPosition);
-            Script(wl).Rotation = HandLook(
-                Vector3.up,
-                Vector3.Cross(away * (wl ? -1f : 1f), Vector3.up)
-            );
-            LookAtPoint(UI.World.HudSplit.WristPosition);
-            yield return Wait(1f);
-            var wrist = SpatialRuntime.Wrist;
-            if (wrist == null || !wrist.PackDrawn(out var root, out float value))
-                fails.Add("no jetpack ring on the wrist");
-            else
+            if (cfg != null)
+                cfg.StaminaView.Value = where;
+            bool wrist =
+                cfg != null
+                && cfg.Hud.Value == UI.World.HudMode.Wrist
+                && where == UI.World.StaminaView.Wrist;
+            if (wrist)
             {
-                var centre = UI.World.HudSplit.WristPosition;
-                var rot = UI.World.HudSplit.WristRotation;
-                float along = Mathf.Abs(Vector3.Dot(root.position - centre, rot * Vector3.right));
-                float clear =
-                    along - root.lossyScale.x * 0.5f - UI.World.HudSplit.WristWidthMeters * 0.5f;
-                float eye = Vector3.Distance(root.position, rig.Head.position);
-                float degrees = 2f * Mathf.Atan2(root.lossyScale.x * 0.5f, eye) * Mathf.Rad2Deg;
-                notes.Add(
-                    F(
-                        $"jetpack ring {value:0.00}, {degrees:0.0} deg across, {clear * 100f:0.0} cm past the bar's end"
-                    )
+                bool wl = cfg.WristLeft;
+                yield return MoveTo(
+                    wl,
+                    () => rig.Head.position + Flat(rig.Head.forward) * 0.35f + Vector3.up * 0.05f,
+                    0.5f
                 );
-                if (Mathf.Abs(value - 0.5f) > 0.01f)
-                    fails.Add(F($"jetpack ring reads {value:0.00}"));
-                if (clear < 0f)
-                    fails.Add(F($"jetpack ring overlaps the bar by {-clear * 100f:0.0} cm"));
-                if (degrees < WristExtras.PackDegrees * 0.8f)
-                    fails.Add(F($"jetpack ring {degrees:0.0} deg across"));
-                yield return ShotAt("ui-07-wrist", centre);
+                var away = Flat(Script(wl).Position - VRInput.HeadPosition);
+                Script(wl).Rotation = HandLook(
+                    Vector3.up,
+                    Vector3.Cross(away * (wl ? -1f : 1f), Vector3.up)
+                );
             }
+            yield return Wait(1f);
+            float want =
+                gui.backpack != null
+                && gui.backpack.fuelBar != null
+                && gui.backpack.fuelBar.activeSelf
+                    ? gui.backpack.fuelBarFill.fillAmount
+                    : -1f;
+            var gauges = SpatialRuntime.Gauges;
+            if (gauges == null || !gauges.PackDrawn(out var root, out float value, out var frame))
+            {
+                fails.Add(F($"{where}: no jetpack ring (the backpack cell's bar {want:0.00})"));
+                continue;
+            }
+            var corners = new Vector3[4];
+            frame.GetWorldCorners(corners);
+            var leftEnd = (corners[0] + corners[1]) * 0.5f;
+            var right = (corners[3] - corners[0]).normalized;
+            float radius = root.lossyScale.x * 0.5f;
+            // Past the left end, toward the bar's own left, and no farther than a ring from it.
+            float clear = -Vector3.Dot(root.position - leftEnd, right) - radius;
+            float off = Vector3.Distance(root.position, leftEnd) - radius;
+            float eye = Vector3.Distance(root.position, rig.Head.position);
+            float degrees = 2f * Mathf.Atan2(radius, eye) * Mathf.Rad2Deg;
+            notes.Add(
+                F(
+                    $"{where}: jetpack ring {value:0.00} (backpack cell {want:0.00}), {degrees:0.0} deg across, {clear * 100f:0.0} cm clear of the bar's left end"
+                )
+            );
+            if (want < 0f || Mathf.Abs(value - want) > 0.01f)
+                fails.Add(
+                    F($"{where}: jetpack ring reads {value:0.00}, the backpack cell {want:0.00}")
+                );
+            if (clear < 0f)
+                fails.Add(F($"{where}: jetpack ring overlaps the bar by {-clear * 100f:0.0} cm"));
+            if (off > radius * 2f)
+                fails.Add(F($"{where}: jetpack ring {off * 100f:0.0} cm from the bar's end"));
+            yield return ShotAt($"ui-07-pack-{where}", root.position);
         }
         c.player.EmptySlot(Optionable<byte>.Some(3));
         yield return Wait(0.3f);
-        if (SpatialRuntime.Wrist != null && SpatialRuntime.Wrist.PackDrawn(out _, out _))
+        if (SpatialRuntime.Gauges != null && SpatialRuntime.Gauges.PackDrawn(out _, out _, out _))
             fails.Add("the jetpack ring stayed after the pack came off");
         Conclude(fails, notes);
     }
 
     /// <summary>The first shown button label whose plate comes within <paramref name="radiusDegrees"/> of
-    /// <paramref name="centre"/> as seen from <paramref name="eye"/>, or null.</summary>
-    static string LabelClash(Vector3 eye, Vector3 centre, float radiusDegrees)
+    /// <paramref name="centre"/> as seen from <paramref name="eye"/>, or null; <paramref name="checkedCount"/> counts
+    /// the shown plates.</summary>
+    static string LabelClash(Vector3 eye, Vector3 centre, float radiusDegrees, out int checkedCount)
     {
+        checkedCount = 0;
         var dir = centre - eye;
         foreach (ItemPrompt prompt in System.Enum.GetValues(typeof(ItemPrompt)))
         {
@@ -267,6 +279,7 @@ internal sealed partial class SelfTestRunner
                 || !plate.gameObject.activeInHierarchy
             )
                 continue;
+            checkedCount++;
             var rt = plate.rectTransform;
             // Where the eye's line to the ring crosses the plate's plane, clamped into the plate.
             var plane = new Plane(rt.forward, rt.position);

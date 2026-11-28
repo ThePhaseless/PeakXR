@@ -13,7 +13,12 @@ namespace PeakXR.UI.Spatial;
 /// the item's fuel or uses (<c>DataEntryKey.UseRemainingPercentage</c>, the value the hotbar fuel bar reads in
 /// <c>InventoryItemUI.TrySetFuel</c>, A/InventoryItemUI.cs:159-181) shows as a rimmed ring (<see cref="UsesRingView"/>)
 /// on the inner side of the holding hand, clear of the button labels on its outer side and the progress ring above
-/// it, once anything is spent (Core <see cref="UsesRing.ShowHeld"/>). It is redrawn only when the value changes. The throw
+/// it, full ones too, as the hotbar shows a full bar; not for a rope spool, whose length gauge already says it. A worn
+/// pack with fuel (the Jetpack: the back slot's <c>UseRemainingPercentage</c>, kept by CharacterMovement.TryJetpack,
+/// A/CharacterMovement.cs:448-457, and RPCAddFuelToJetpack, A/CharacterBackpackHandler.cs:166-178) shows the same
+/// ring just past the stamina bar's left end, wherever that bar is drawn (wrist, top of view, body panel), as the
+/// hotbar's backpack cell shows its fuel bar (A/InventoryItemUI.cs:110, :159-181). Rings hide while a menu or the
+/// laser is up. Each is redrawn only when its value changes. The throw
 /// charge bar (<c>throwGO</c>, A/GUIManager.cs:112, button fallback only) sits above the throwing hand.
 /// </summary>
 internal sealed class HeldGauges
@@ -28,6 +33,16 @@ internal sealed class HeldGauges
     private readonly SpatialBox throwBar = new("PeakXR_ThrowBar");
     private GameObject fuelRoot;
     private UsesRingView fuelRing;
+
+    /// <summary>The pack ring's outer diameter over the stamina bar frame's height, and the gap to the frame's end.</summary>
+    internal const float PackSize = 2.8f;
+
+    private const float PackGap = 0.3f;
+    private GameObject packRoot;
+    private UsesRingView packRing;
+    private float packFuel = -1f;
+    private RectTransform staminaFrame;
+    private readonly Vector3[] frameCorners = new Vector3[4];
     private bool fuelVisible,
         ropeShown;
     private int ropeCentre;
@@ -45,6 +60,7 @@ internal sealed class HeldGauges
         if (throwPlate != null)
             throwPlate.gameObject.SetActive(false);
         SetFuel(-1f);
+        ShowPack(-1f);
     }
 
     public void Forget()
@@ -60,6 +76,16 @@ internal sealed class HeldGauges
         root = fuelRoot != null ? fuelRoot.transform : null;
         value = fuelRing != null ? fuelRing.Value : -1f;
         return fuelVisible && fuelRing != null && fuelRing.Drawn;
+    }
+
+    /// <summary>The worn pack's ring while drawn: its root (placed and scaled to the outer diameter), value, and the
+    /// stamina bar frame it sits by (self-test).</summary>
+    internal bool PackDrawn(out Transform root, out float value, out RectTransform frame)
+    {
+        root = packRoot != null ? packRoot.transform : null;
+        value = packRing != null ? packRing.Value : -1f;
+        frame = staminaFrame;
+        return packRing != null && packRing.Drawn;
     }
 
     public void Tick(GUIManager gui, RectTransform hudRoot, VRRig rig)
@@ -105,7 +131,10 @@ internal sealed class HeldGauges
                     value != null ? value.Value : 0f
                 )
                 : -1f;
-        SetFuel(UsesRing.ShowHeld(fuel) ? fuel : -1f);
+        bool menu = UsesRingView.MenuOpen;
+        SetFuel(menu || ropeOn ? -1f : fuel);
+        staminaFrame = gui.bar != null ? gui.bar.staminaBarOutline : null;
+        ShowPack(menu ? -1f : PackFuel(c));
         Pose(rig);
     }
 
@@ -130,6 +159,7 @@ internal sealed class HeldGauges
 
     public void Pose(VRRig rig)
     {
+        PosePack();
         var c = Character.localCharacter;
         var item = c != null ? c.data.currentItem : null;
         if (item == null)
@@ -209,5 +239,60 @@ internal sealed class HeldGauges
         fuelVisible = visible;
         if (fuelRoot != null)
             fuelRoot.SetActive(visible);
+    }
+
+    /// <summary>The back slot's fuel as the hotbar's backpack cell reads it (only a pack that carries the value and
+    /// shows it), or -1.</summary>
+    private static float PackFuel(Character c)
+    {
+        var slot = c != null ? c.player.backpackSlot : null;
+        if (slot == null || slot.IsEmpty() || slot.prefab == null || slot.data == null)
+            return -1f;
+        return UsesRing.Shown(
+            slot.data.TryGetDataEntry<FloatItemData>(
+                DataEntryKey.UseRemainingPercentage,
+                out var left
+            ),
+            slot.prefab.UIData.hideFuel,
+            left != null ? left.Value : 0f
+        );
+    }
+
+    private void ShowPack(float fuel)
+    {
+        packFuel = fuel;
+        if (fuel >= 0f && packRoot == null)
+        {
+            packRoot = new GameObject("PeakXR_PackFuel");
+            Object.DontDestroyOnLoad(packRoot);
+            packRing = new UsesRingView("Ring", packRoot.transform);
+        }
+        packRing?.Show(fuel);
+    }
+
+    /// <summary>Just past the stamina bar frame's left end, in its plane and turned as it is, sized to its height:
+    /// wherever ui.world draws the bar (A/StaminaBar.cs:22, the frame whose left end stays put as afflictions widen it,
+    /// :135). Hidden while the frame is not drawn.</summary>
+    private void PosePack()
+    {
+        if (packRoot == null)
+            return;
+        var frame = staminaFrame;
+        bool on = packFuel >= 0f && frame != null && frame.gameObject.activeInHierarchy;
+        if (packRoot.activeSelf != on)
+            packRoot.SetActive(on);
+        if (!on)
+            return;
+        frame.GetWorldCorners(frameCorners);
+        // Corners: bottom-left, top-left, top-right, bottom-right.
+        var up = frameCorners[1] - frameCorners[0];
+        float height = up.magnitude;
+        var along = frameCorners[3] - frameCorners[0];
+        var right = along.sqrMagnitude > 1e-12f ? along.normalized : frame.right;
+        float size = height * PackSize;
+        var p =
+            (frameCorners[0] + frameCorners[1]) * 0.5f - right * (height * PackGap + size * 0.5f);
+        packRoot.transform.SetPositionAndRotation(p, frame.rotation);
+        packRoot.transform.localScale = new Vector3(size, size, size);
     }
 }

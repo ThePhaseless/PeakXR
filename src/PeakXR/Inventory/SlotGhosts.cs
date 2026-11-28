@@ -32,10 +32,14 @@ internal sealed class SlotGhosts : MonoBehaviour
     private const float IconSize = 0.5f;
     private const float HoverScale = 1.15f;
 
-    /// <summary>The uses ring's outer diameter as a fraction of the catch diameter: its inner edge meets the slot
-    /// ring's outline (<see cref="SlotRing.OutlineRadius"/> of <see cref="RingSize"/>) and its outer edge the catch
-    /// circle, so it hides neither the slot ring nor the icon, and neighbours two radii apart never overlap.</summary>
-    internal const float UsesSize = 1f;
+    /// <summary>The uses ring's outer diameter as a fraction of the catch diameter. Its inner edge (Core
+    /// <see cref="UsesRing.Inner"/> of it) lies under the slot ring's outer half, which is drawn over it, so the white
+    /// slot ring and its state colour stay whole; its outer edge stops short of the catch circle, so neighbours two
+    /// radii apart keep a gap even with one of them hovered (<see cref="HoverScale"/>).</summary>
+    internal const float UsesSize = 0.9f;
+
+    /// <summary>The uses ring's opacity while its item is out in a hand, as the icon fades (0.35 of 0.95).</summary>
+    private const float SelectedUsesAlpha = 0.4f;
 
     /// <summary>Faces tilt back from flat by this much (degrees), toward the eyes above and behind them.</summary>
     private const float Tilt = 60f;
@@ -54,6 +58,7 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly Material[] iconMats = new Material[Max];
     private readonly Item[] shown = new Item[Max];
     private readonly UsesRingView[] uses = new UsesRingView[Max];
+    private bool menu;
 
     /// <summary>Self-test: slot <paramref name="i"/>'s uses ring while drawn, with its value; else null.</summary>
     internal static Transform UsesDrawn(int i, out float value)
@@ -122,7 +127,9 @@ internal sealed class SlotGhosts : MonoBehaviour
             icons[i] = icon.GetComponent<Renderer>();
             // Hand-UI order (OnTop's rule): after smoke, under the comfort overlays.
             rings[i].sortingOrder = icons[i].sortingOrder = DrawOrder.HandUi;
-            uses[i] = new UsesRingView("Uses", root);
+            // One rank under the slot ring, so the ring's white band stays on top (the controller ghost's rank,
+            // which never sits at the belt).
+            uses[i] = new UsesRingView("Uses", root, DrawOrder.HandUi - 1);
             uses[i].Transform.localPosition = new Vector3(0f, 0f, -0.02f);
             uses[i].Transform.localScale = new Vector3(UsesSize, UsesSize, 1f);
             root.gameObject.SetActive(false);
@@ -149,6 +156,7 @@ internal sealed class SlotGhosts : MonoBehaviour
         var c = Character.localCharacter;
         bool show = inv.Valid && Showing && VRSession.Active && c != null && c.data.fullyConscious;
         int count = show ? inv.Count : 0;
+        menu = UsesRingView.MenuOpen;
         for (int i = 0; i < Max; i++)
         {
             var look = i < count ? inv.Look(c, i) : SlotLook.Hidden;
@@ -218,9 +226,10 @@ internal sealed class SlotGhosts : MonoBehaviour
         }
 
         // As the hotbar's fuel bar (InventoryItemUI.TrySetFuel): the slot's own instance data, unless the item hides it.
+        // Faded with the icon while the item is out in a hand; hidden under a menu or the laser.
         uses[i]
             .Show(
-                item != null && itemSlot.data != null
+                item != null && itemSlot.data != null && !menu
                     ? UsesRing.Shown(
                         itemSlot.data.TryGetDataEntry<FloatItemData>(
                             DataEntryKey.UseRemainingPercentage,
@@ -229,7 +238,8 @@ internal sealed class SlotGhosts : MonoBehaviour
                         item.UIData.hideFuel,
                         left != null ? left.Value : 0f
                     )
-                    : -1f
+                    : -1f,
+                look == SlotLook.Selected ? SelectedUsesAlpha : 1f
             );
 
         float size = slot.Radius * 2f * (hovered ? HoverScale : 1f);

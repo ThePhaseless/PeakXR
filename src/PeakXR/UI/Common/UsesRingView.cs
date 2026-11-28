@@ -1,4 +1,5 @@
 using PeakXR.Core;
+using PeakXR.UI.World;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -20,16 +21,22 @@ internal sealed class UsesRingView
 
     private static Texture2D profile;
     private static Material material;
-    private static Color32 fill;
-    private static bool fillResolved;
+    private static Color32 fill = FallbackFill;
+
+    /// <summary>Bumped when the HUD's fuel colour is read, so a ring drawn with the fallback redraws.</summary>
+    private static int fillVersion;
 
     private readonly GameObject go;
     private readonly Mesh mesh;
     private readonly Vector3[] vertices = new Vector3[UsesRing.Boundaries * 2];
     private readonly Color32[] colors = new Color32[UsesRing.Boundaries * 2];
     private float shown = -1f;
+    private float shownAlpha = 1f;
+    private int drawnFill = -1;
 
-    public UsesRingView(string name, Transform parent)
+    /// <summary>A ring under <paramref name="parent"/>, sorted at <paramref name="order"/> among the hand UI (the belt
+    /// draws it under its slot ring).</summary>
+    public UsesRingView(string name, Transform parent, int order = DrawOrder.HandUi)
     {
         EnsureShared();
         mesh = new Mesh { name = name };
@@ -58,7 +65,7 @@ internal sealed class UsesRingView
         mesh.bounds = new Bounds(Vector3.zero, new Vector3(1f, 1f, 0.01f));
         go = UIMaterials.MeshObject(name, mesh, material, parent);
         // Hand-UI order (OnTop's rule): after smoke, under the comfort overlays.
-        go.GetComponent<Renderer>().sortingOrder = DrawOrder.HandUi;
+        go.GetComponent<Renderer>().sortingOrder = order;
         go.SetActive(false);
     }
 
@@ -70,19 +77,43 @@ internal sealed class UsesRingView
     /// <summary>The value drawn, or -1 for none.</summary>
     public float Value => shown;
 
-    /// <summary>Shows <paramref name="fraction"/> (0 to 1), or hides the ring for a negative value.</summary>
-    public void Show(float fraction)
+    /// <summary>A menu or the laser pointer is up (as the second-grip ring, #252): rings drawn over everything
+    /// would sit on the menu, so they hide.</summary>
+    public static bool MenuOpen
+    {
+        get
+        {
+            var gui = GUIManager.instance;
+            return LaserPointer.Showing
+                || (gui != null && (gui.windowBlockingInput || gui.wheelActive));
+        }
+    }
+
+    /// <summary>Shows <paramref name="fraction"/> (0 to 1) at <paramref name="alpha"/>, or hides the ring for a
+    /// negative value.</summary>
+    public void Show(float fraction, float alpha = 1f)
     {
         if (go == null)
             return;
         bool on = fraction >= 0f;
         if (go.activeSelf != on)
             go.SetActive(on);
-        if (!UsesRing.NeedsRedraw(shown, fraction))
+        if (!on)
+        {
+            shown = -1f;
             return;
-        shown = on ? fraction : -1f;
-        if (on)
-            Rebuild(fraction);
+        }
+        Fill();
+        if (
+            !UsesRing.NeedsRedraw(shown, fraction)
+            && Mathf.Abs(alpha - shownAlpha) < 0.01f
+            && drawnFill == fillVersion
+        )
+            return;
+        shown = fraction;
+        shownAlpha = alpha;
+        drawnFill = fillVersion;
+        Rebuild(fraction, alpha);
     }
 
     public void Destroy()
@@ -93,9 +124,12 @@ internal sealed class UsesRingView
             Object.Destroy(mesh);
     }
 
-    private void Rebuild(float fraction)
+    private void Rebuild(float fraction, float alpha)
     {
-        var fillColor = Fill();
+        var fillColor = fill;
+        var track = TrackColor;
+        fillColor.a = (byte)(fillColor.a * alpha);
+        track.a = (byte)(track.a * alpha);
         for (int b = 0; b < UsesRing.Boundaries; b++)
         {
             float a = UsesRing.Turn(b, fraction) * 2f * Mathf.PI;
@@ -103,29 +137,29 @@ internal sealed class UsesRingView
             var dir = new Vector3(Mathf.Sin(a), Mathf.Cos(a), 0f) * 0.5f;
             vertices[2 * b] = dir * UsesRing.Inner;
             vertices[2 * b + 1] = dir;
-            var c = UsesRing.IsFill(b, fraction) ? fillColor : TrackColor;
+            var c = UsesRing.IsFill(b, fraction) ? fillColor : track;
             colors[2 * b] = colors[2 * b + 1] = c;
         }
         mesh.vertices = vertices;
         mesh.colors32 = colors;
     }
 
-    /// <summary>The flat hotbar's fuel bar colour (<c>InventoryItemUI.fuelBarFill</c>), read once a HUD exists.</summary>
-    private static Color32 Fill()
+    /// <summary>The flat hotbar's fuel bar colour (<c>InventoryItemUI.fuelBarFill</c>), read once a HUD exists; until
+    /// then <see cref="FallbackFill"/>, and the rings drawn with it redraw once it is read.</summary>
+    private static void Fill()
     {
-        if (fillResolved)
-            return fill;
+        if (fillVersion > 0)
+            return;
         var gui = GUIManager.instance;
         var bar =
             gui != null && gui.items != null && gui.items.Length > 0 && gui.items[0] != null
                 ? gui.items[0].fuelBarFill
                 : null;
         if (bar == null)
-            return FallbackFill;
+            return;
         var c = bar.color;
         fill = new Color(c.r, c.g, c.b, 1f);
-        fillResolved = true;
-        return fill;
+        fillVersion = 1;
     }
 
     /// <summary>The band profile texture and the one material every ring shares: alpha-blended, vertex-coloured

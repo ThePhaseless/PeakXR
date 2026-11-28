@@ -76,14 +76,6 @@ public class UsesRingTests
     ) => Assert.Equal(expected, UsesRing.Shown(hasEntry, hideFuel, value), 5);
 
     [Theory]
-    [InlineData(-1f, false)]
-    [InlineData(0f, true)]
-    [InlineData(0.4f, true)]
-    [InlineData(1f, false)]
-    public void HeldRing_ShowsEmptyAndPartial_NotNothingOrFull(float fraction, bool expected) =>
-        Assert.Equal(expected, UsesRing.ShowHeld(fraction));
-
-    [Theory]
     [InlineData(-1f, 0.5f, true)]
     [InlineData(0.5f, -1f, true)]
     [InlineData(0.5f, 0.5005f, false)]
