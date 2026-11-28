@@ -745,4 +745,83 @@ public class BodyPivotTests
         Assert.Equal(lean, BodyPivot.LeanTurn(lean, Slab, float.NaN, 30f));
         Assert.Equal(lean, BodyPivot.LeanTurn(lean, Slab, 0f, float.PositiveInfinity));
     }
+
+    static Vector3 Turned(Vector3 v, float degrees)
+    {
+        var level = YawMath.Rotate(new Vector2(v.X, v.Z), degrees);
+        return new Vector3(level.X, v.Y, level.Y);
+    }
+
+    static void Near(Vector3 expected, Vector3 actual, float tol) =>
+        Assert.True((expected - actual).Length() <= tol, $"expected {expected}, got {actual}");
+
+    [Fact]
+    public void APoseChange_IsZeroForAPoseThatOnlyTurned()
+    {
+        var before = new Vector3(0.12f, -0.45f, 0.06f);
+        Near(Vector3.Zero, BodyPivot.PoseChange(before, Turned(before, 30f), 30f), 1e-6f);
+        Near(Vector3.Zero, BodyPivot.PoseChange(before, Turned(before, 180f), 180f), 1e-6f);
+    }
+
+    [Fact]
+    public void APoseChange_IsWhatThePoseMovedThePartBesideTheTurn()
+    {
+        var before = new Vector3(0.12f, -0.45f, 0.06f);
+        var moved = new Vector3(0.01f, -0.24f, 0.03f);
+        Near(moved, BodyPivot.PoseChange(before, Turned(before, 180f) + moved, 180f), 1e-6f);
+    }
+
+    [Fact]
+    public void APoseChange_ByNoFiniteAngle_IsZero() =>
+        Assert.Equal(
+            Vector3.Zero,
+            BodyPivot.PoseChange(
+                new Vector3(0.1f, -0.4f, 0f),
+                new Vector3(0.3f, -0.2f, 0f),
+                float.NaN
+            )
+        );
+
+    [Fact]
+    public void ALegJoint_AtTheFoot_LandsWhereTheTurnWroteTheFoot()
+    {
+        // The foot keeps its own height on the ground: 0.24 m under the hip's, where the pose has it 0.2 m under.
+        var footPose = new Vector3(0.02f, -0.2f, -0.01f);
+        var residual = BodyPivot.FootResidual(-0.26f, -0.02f, footPose);
+        Near(new Vector3(0f, -0.24f, 0f), BodyPivot.LegJoint(footPose, residual, 1f), 1e-6f);
+    }
+
+    [Fact]
+    public void ALegJoint_AtTheHip_MovesOnlyAsThePoseDoes()
+    {
+        var residual = BodyPivot.FootResidual(0.2f, 0f, new Vector3(0f, 0.1f, 0f));
+        var thighPose = new Vector3(0.001f, 0.002f, 0f);
+        Assert.Equal(thighPose, BodyPivot.LegJoint(thighPose, residual, 0f));
+    }
+
+    [Fact]
+    public void ALegJoint_OnLevelGroundWithAnUnchangedPose_DoesNotMove()
+    {
+        var residual = BodyPivot.FootResidual(0f, 0f, Vector3.Zero);
+        Assert.Equal(Vector3.Zero, BodyPivot.LegJoint(Vector3.Zero, residual, 0.5f));
+    }
+
+    [Fact]
+    public void TheKneeShare_IsTheThighsPartOfTheLeg()
+    {
+        var hipJoint = new Vector3(0.1f, -0.05f, 0f);
+        var knee = hipJoint + new Vector3(0f, -0.3f, 0.05f);
+        var foot = knee + new Vector3(0f, -0.3f, -0.05f);
+        Assert.Equal(0.5f, BodyPivot.KneeShare(hipJoint, knee, foot), 4);
+        Assert.Equal(
+            0.25f,
+            BodyPivot.KneeShare(
+                Vector3.Zero,
+                new Vector3(0f, -0.1f, 0f),
+                new Vector3(0f, -0.4f, 0f)
+            ),
+            4
+        );
+        Assert.Equal(0.5f, BodyPivot.KneeShare(hipJoint, hipJoint, hipJoint));
+    }
 }
