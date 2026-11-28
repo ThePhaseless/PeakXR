@@ -1325,6 +1325,10 @@ internal sealed partial class SelfTestRunner
         // The word stays up about 2.5 s (StaminaBar.cs:230-251).
         yield return Wait(0.5f);
         bool word = bar.moraleBoostText != null && bar.moraleBoostText.enabled;
+        yield return ShotAt(
+            "vr-147-morale",
+            (bar.moraleBoostText != null ? bar.moraleBoostText.transform : bar.transform).position
+        );
         // At the cap (1, Character.cs:1675) there is nothing left to add.
         bool gained = c.data.extraStamina > extra + 0.05f || extra > 0.9f;
         var note =

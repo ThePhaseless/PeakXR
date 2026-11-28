@@ -648,6 +648,7 @@ internal sealed partial class SelfTestRunner
         Script(free).Trigger = 1f;
         // PackStash keeps every pointed refusal (the trigger was taken from the item), whatever the budget says.
         yield return ExpectCue(free, reason, mark);
+        yield return ShotAt("vr-432-point-" + reason, pack.Center());
         yield return PointWait(0.3f);
         Script(free).Trigger = 0f;
         EndGlance();

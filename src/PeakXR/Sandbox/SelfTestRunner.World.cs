@@ -110,6 +110,7 @@ internal sealed partial class SelfTestRunner
             );
             yield return ExpectBuzz(left, DenyReason.FriendsFar, mark, 2f);
             var cue = cueNote;
+            yield return ShotAt("vr-80-campfire-far", VRRig.Instance.Hand(left).position);
             // The game's prompt for it (GUIManager.cs:1075), noted for the rig run: the head may not be on the fire.
             var gui = GUIManager.instance;
             string prompt =
@@ -256,6 +257,7 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
         var ramp = cueNote;
+        yield return ShotAt("vr-275-statue-cast", statue.Center());
         LiftPalm(left);
         yield return Wait(0.3f);
         bool held =
@@ -283,6 +285,7 @@ internal sealed partial class SelfTestRunner
         float spentMark = CueMark();
         yield return LayPalm(left, cols);
         yield return ExpectBuzz(left, DenyReason.UsedUp, spentMark, 2f);
+        yield return ShotAt("vr-275-statue-spent", statue.Center());
         LiftPalm(left);
         if (stepOk)
             stepNote =
@@ -515,8 +518,10 @@ internal sealed partial class SelfTestRunner
             yield return ExpectBuzz(left, reason, mark, 0.5f);
         else
             yield return ExpectCue(left, reason, mark, within: 0.5f);
+        var note = cueNote;
+        yield return ShotAt("vr-83-heat-" + reason, item != null ? item.Center() : goal);
         if (stepOk)
-            stepNote = $"{prefab.name}: {cueNote}";
+            stepNote = $"{prefab.name}: {note}";
         else
             stepNote = trace;
     }
