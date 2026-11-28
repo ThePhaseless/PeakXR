@@ -506,14 +506,20 @@ internal sealed partial class SelfTestRunner
         yield return ShotAt("vr-125-hold-glyph", lug.Center());
         notes.Add($"progress {progress:0.00}, ring filled {fill:0.00}");
         notes.Add(PromptTextSize(verbText, "OPEN text", fails));
-        // The game's progress ring (ui.hand) sits under the label, clear of the OPEN text, also looking down on it.
+        // The game's progress ring (ui.hand), as posed, sits under the label at the target, clear of the OPEN text,
+        // also looking down on it.
         var rig = VRRig.Instance;
+        var ringRect = UI.HandWidgets.HandWidgetsRuntime.RingRect;
         if (
-            TargetPrompt.TryRing(rig, out var ringAt, out var ringWidth)
+            UI.HandWidgets.HandWidgetsRuntime.RingAtTarget
+            && ringRect != null
             && TargetPrompt.LabelFrame(rig, out var labelAt, out var labelUp, out var half)
         )
         {
-            float gap = Vector3.Dot(labelAt - ringAt, labelUp) - ringWidth * 0.5f - half;
+            var corners = new Vector3[4];
+            ringRect.GetWorldCorners(corners);
+            var ringTop = (corners[1] + corners[2]) * 0.5f;
+            float gap = Vector3.Dot(labelAt - ringTop, labelUp) - half;
             notes.Add(F($"progress ring top {gap * 100f:0.0} cm under the label"));
             if (gap < 0f)
                 fails.Add(
@@ -521,7 +527,11 @@ internal sealed partial class SelfTestRunner
                 );
         }
         else if (!lug.IsOpen)
-            fails.Add("no progress ring under the label while the open is held");
+            fails.Add(
+                F(
+                    $"the progress ring is not under the label while the open is held (at the target {UI.HandWidgets.HandWidgetsRuntime.RingAtTarget}, posed {ringRect != null})"
+                )
+            );
         if (progress > 0.05f && (fill <= 0f || Mathf.Abs(fill - progress) > 0.1f))
             fails.Add("the ring does not follow the hold's progress");
         yield return ExpectFeel(left, CueFeel.Progress, mark);
