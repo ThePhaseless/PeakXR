@@ -34,6 +34,12 @@ public static class LeftHold
     /// put the plain mirror's hand inside the ball (vr.244, measured at the palm: 0.000 m left, 0.121 m right).</summary>
     public const float DeepTolerance = 0.06f;
 
+    /// <summary>A left fist this much nearer the item than the right one still keeps the plain mirror, metres. The
+    /// caller measures both at the drawn size the player sees. Nearer by more, the left hand holds the item otherwise
+    /// than the right (vr.504, #254: the Torch's left fist 0.007 m off against 0.045, the Healing Amulet's in it
+    /// against 0.024): the hold takes the plane the item is even about instead.</summary>
+    public const float NearTolerance = 0.02f;
+
     /// <summary>A plane earlier in the order wins while its asymmetry is within this of the best (share of the
     /// item's longest side).</summary>
     public const float Margin = 0.02f;
@@ -97,7 +103,7 @@ public static class LeftHold
 
     /// <summary>
     /// The plane for an item: the plain mirror while its fist stays on the item (<paramref name="plainGap"/>
-    /// within <see cref="Tolerance"/> above and <see cref="DeepTolerance"/> below <paramref name="rightGap"/>) and it
+    /// within <see cref="Tolerance"/> above and <see cref="NearTolerance"/> below <paramref name="rightGap"/>, both at the drawn size) and it
     /// keeps the far end's side, else the plane it is most symmetric about
     /// (asymmetries from <see cref="Asymmetry"/>), in the order Origin, CentreX, CentreZ within
     /// <see cref="Margin"/>. <paramref name="keepForward"/> (a launcher's barrel, an item with a front: <see cref="HasFront"/>) rules out the z plane, and a plane
@@ -181,7 +187,7 @@ public static class LeftHold
         origin = originIn;
         x = xIn;
         z = zIn;
-        if (origin && plainGap <= rightGap + Tolerance && plainGap >= rightGap - DeepTolerance)
+        if (origin && plainGap <= rightGap + Tolerance && plainGap >= rightGap - NearTolerance)
             return LeftPlane.Origin;
         float best = float.PositiveInfinity;
         if (origin)
@@ -195,6 +201,49 @@ public static class LeftHold
         if (x && asymX <= best + Margin)
             return LeftPlane.CentreX;
         return z ? LeftPlane.CentreZ : LeftPlane.Origin;
+    }
+
+    /// <summary>Samples <see cref="SymmetryCentre"/> scans across the item, before it narrows on the best.</summary>
+    public const int CentreSamples = 20;
+
+    /// <summary>
+    /// The x across which the item, from <paramref name="min"/> to <paramref name="max"/> along its own x, is most
+    /// nearly even (<paramref name="asymmetryAt"/>, <see cref="Asymmetry"/> of a reflection across that x): the
+    /// mirror plane that makes a left hold the right one's mirror image. The drawn box's middle is not it on an item
+    /// lopsided sideways: the ritual dagger is drawn 0.029 m off its pivot one way and its blade sits even 0.013 m off
+    /// the other way (vr.504, #254). A tie keeps the drawn middle.
+    /// </summary>
+    public static float SymmetryCentre(float min, float max, Func<float, float> asymmetryAt)
+    {
+        float mid = 0.5f * (min + max);
+        float best = mid;
+        float bestA = asymmetryAt(mid);
+        float step = (max - min) / CentreSamples;
+        for (int i = 0; i <= CentreSamples; i++)
+        {
+            float x = min + step * i;
+            float a = asymmetryAt(x);
+            if (a < bestA - 1e-5f)
+                (best, bestA) = (x, a);
+        }
+        // Four halvings round the best sample: to a sixteenth of a sample's width.
+        for (int k = 0; k < 4; k++)
+        {
+            step *= 0.5f;
+            float at = best;
+            Try(at - step);
+            Try(at + step);
+        }
+        return best;
+
+        void Try(float x)
+        {
+            if (x < min || x > max)
+                return;
+            float a = asymmetryAt(x);
+            if (a < bestA - 1e-5f)
+                (best, bestA) = (x, a);
+        }
     }
 
     /// <summary>The longest side must be this many times the next for the item to have a far end worth keeping.</summary>

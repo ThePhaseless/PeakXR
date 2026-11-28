@@ -388,11 +388,24 @@ internal sealed class ItemHoldInfo
         var centre = ((BoundsMin + BoundsMax) * 0.5f).N();
         var fistR = Fist(rightRig, gripR, rotR);
         float rightGap = Gap(fistR, out _);
-        float plainGap = Gap(LeftHold.Reflect(fistR.N(), LeftPlane.Origin, centre).U(), out _);
+        // The plain mirror is judged at the drawn size the player sees, where vr.504 judges it (#254: the dagger's
+        // left fist read on the blade at game size and 0.029 m off it drawn, against the right's 0.008).
+        float rightDrawn = DrawnGap(fistR, gripR, s);
+        float plainDrawn = DrawnGap(
+            LeftHold.Reflect(fistR.N(), LeftPlane.Origin, centre).U(),
+            LeftHold.Reflect(gripR.N(), LeftPlane.Origin, centre).U(),
+            s
+        );
 
         LeftHold.Probes(BoundsMin.N(), BoundsMax.N(), probes);
         for (int i = 0; i < probes.Length; i++)
             probeGaps[i] = Gap(probes[i].U(), out _);
+        // The x plane goes through the x the item is even about, not the drawn box's middle: the dagger is drawn off its
+        // pivot one way and its blade sits even the other way (#254). A launcher or a piton keeps its box middle: its
+        // muzzle or blade is on its x = 0 (docs/research/item-grab-shapes.md).
+        var centreX = centre;
+        if (!Barrel)
+            centreX.X = LeftHold.SymmetryCentre(BoundsMin.x, BoundsMax.x, AsymAcrossX);
         // The far end along the longest side, away from the grip: a plane that turns it round is out (vr.244: the
         // colliders read the checkpoint flag nearly as even across x as across z, and the x plane put its pole's far
         // end behind the fist).
@@ -419,14 +432,15 @@ internal sealed class ItemHoldInfo
         float depthX = PlaneDepth(LeftPlane.CentreX, shiftX);
         float depthZ = PlaneDepth(LeftPlane.CentreZ, shiftZ);
         result.Plane = LeftHold.Choose(
-            rightGap,
-            plainGap,
+            rightDrawn,
+            plainDrawn,
             Asym(LeftPlane.Origin),
             Asym(LeftPlane.CentreX),
             asymZ,
-            Aimed || result.Front,
+            // A barrel or a blade along +Z (a launcher, the piton) never takes the half turn: it would point back.
+            Barrel || result.Front,
             result.LongAxis && LeftHold.TurnsEnd(LeftPlane.Origin, centre, grip, end),
-            result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreX, centre, grip, end),
+            result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreX, centreX, grip, end),
             result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreZ, centre, grip, end),
             limit,
             depthO,
@@ -434,11 +448,56 @@ internal sealed class ItemHoldInfo
             depthZ,
             out result.PlanesOut
         );
-        result.Centre = centre.U();
+        result.Centre = CentreOf(result.Plane).U();
         (result.Shift, result.PlaneDepth) =
             result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
             : result.Plane == LeftPlane.CentreZ ? (shiftZ, depthZ)
             : (shiftO, depthO);
+        // DIAG (hand-agnostic, not for commit): per-plane fit numbers, game size and drawn.
+#pragma warning disable S1199 // DIAG only
+        {
+            var cU = centre.U();
+            float dR = DrawnGap(fistR, gripR, s);
+            float dO = DrawnGap(
+                LeftHold.Reflect(fistR.N(), LeftPlane.Origin, centre).U() + shiftO,
+                LeftHold.Reflect(grip, LeftPlane.Origin, centre).U() + shiftO,
+                s
+            );
+            float dX = DrawnGap(
+                LeftHold.Reflect(fistR.N(), LeftPlane.CentreX, centre).U() + shiftX,
+                LeftHold.Reflect(grip, LeftPlane.CentreX, centre).U() + shiftX,
+                s
+            );
+            float dZ = DrawnGap(
+                LeftHold.Reflect(fistR.N(), LeftPlane.CentreZ, centre).U() + shiftZ,
+                LeftHold.Reflect(grip, LeftPlane.CentreZ, centre).U() + shiftZ,
+                s
+            );
+            float rDepth = GameDepth(rightRig, gripR, rotR, s);
+            var sb = new System.Text.StringBuilder();
+            float bestC = 0f,
+                bestA = float.PositiveInfinity;
+            for (int k = 0; k <= 20; k++)
+            {
+                float cx = Mathf.Lerp(BoundsMin.x, BoundsMax.x, k / 20f);
+                var cc = new NVector3(cx, centre.Y, centre.Z);
+                for (int i = 0; i < probes.Length; i++)
+                    reflectedGaps[i] = Gap(
+                        LeftHold.Reflect(probes[i], LeftPlane.CentreX, cc).U(),
+                        out _
+                    );
+                float a = LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
+                sb.Append(System.FormattableString.Invariant($" {cx:0.000}:{a:0.000}"));
+                if (a < bestA)
+                    (bestA, bestC) = (a, cx);
+            }
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar] DIAG left fit {item.name} x{s:0.00}: plane {result.Plane}, centre {cU}, box {BoundsMin} {BoundsMax}, gripR {gripR}, fistR {fistR}, gap game R {rightGap:0.000} plain drawn {plainDrawn:0.000} R drawn {rightDrawn:0.000}, centreX {centreX.X:0.000}, drawn R {dR:0.000} O {dO:0.000} X {dX:0.000} Z {dZ:0.000}, asym O {Asym(LeftPlane.Origin):0.000} X {Asym(LeftPlane.CentreX):0.000} Z {asymZ:0.000}, depth R {rDepth:0.000} O {depthO:0.000} X {depthX:0.000} Z {depthZ:0.000} limit {limit:0.000}, shift O {shiftO} X {shiftX} Z {shiftZ}, front {result.Front}, long {result.LongAxis}, aimed {Aimed}; best c {bestC:0.000} asym {bestA:0.000}; scan{sb}"
+                )
+            );
+        }
+#pragma warning restore S1199
         // A plane shallower than the kept one was barred by the gap rules (a far end turned round, a front, a barrel).
         if (result.PlanesOut)
             Plugin.Log.LogInfo(
@@ -459,13 +518,16 @@ internal sealed class ItemHoldInfo
         float Asym(LeftPlane plane)
         {
             for (int i = 0; i < probes.Length; i++)
-                reflectedGaps[i] = Gap(LeftHold.Reflect(probes[i], plane, centre).U(), out _);
+                reflectedGaps[i] = Gap(
+                    LeftHold.Reflect(probes[i], plane, CentreOf(plane)).U(),
+                    out _
+                );
             return LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
         }
 
         Vector3 ShiftFor(Vector3 rightFist, float gap, LeftPlane plane)
         {
-            var leftFist = LeftHold.Reflect(rightFist.N(), plane, centre).U();
+            var leftFist = LeftHold.Reflect(rightFist.N(), plane, CentreOf(plane)).U();
             Gap(leftFist, out var closest);
             return LeftHold.Shift(gap, leftFist.N(), closest.N()).U();
         }
@@ -474,8 +536,25 @@ internal sealed class ItemHoldInfo
         {
             var sh = shift.N();
             for (int i = 0; i < armRight.Length; i++)
-                armScratch[i] = LeftHold.Reflect(armRight[i], plane, centre) + sh;
-            return DepthAt(armScratch, LeftHold.Reflect(grip, plane, centre).U() + shift, s);
+                armScratch[i] = LeftHold.Reflect(armRight[i], plane, CentreOf(plane)) + sh;
+            return DepthAt(
+                armScratch,
+                LeftHold.Reflect(grip, plane, CentreOf(plane)).U() + shift,
+                s
+            );
+        }
+
+        NVector3 CentreOf(LeftPlane plane) => plane == LeftPlane.CentreX ? centreX : centre;
+
+        float AsymAcrossX(float x)
+        {
+            var at = new NVector3(x, centre.Y, centre.Z);
+            for (int i = 0; i < probes.Length; i++)
+                reflectedGaps[i] = Gap(
+                    LeftHold.Reflect(probes[i], LeftPlane.CentreX, at).U(),
+                    out _
+                );
+            return LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
         }
     }
 
