@@ -184,6 +184,25 @@ public class GripMoveTests
     }
 
     [Fact]
+    public void ClearForearm_StopsAtItsCap()
+    {
+        var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);
+        var ball = new Vector3(0f, -0.16f, 0f);
+        // The uncapped search clears this ball at 50 degrees; a 30-degree cap keeps the grip and says so.
+        var q = GripMove.ClearForearm(
+            neck,
+            g => BallDepth(g, Vector3.Zero, ball, 0.1f),
+            0.01f,
+            30f,
+            out float degrees,
+            out bool met
+        );
+        Assert.False(met);
+        Assert.Equal(0f, degrees);
+        TestUtil.SameRotation(neck, q);
+    }
+
+    [Fact]
     public void ClearForearm_AClearGrip_IsUnchanged()
     {
         var neck = GripMove.Orient(Quaternion.Identity, Y, Vector3.Zero);

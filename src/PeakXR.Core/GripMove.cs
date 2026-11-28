@@ -81,6 +81,10 @@ public readonly struct JawGrip
     /// <summary>The share of the bounds' depth the palm sits ahead of their centre, toward the front.</summary>
     public const float FrontShare = 0.25f;
 
+    /// <summary>The most the jaw grip tilts off the forearm (<see cref="GripMove.ClearForearm"/>), degrees: a tilt
+    /// about the tube turns the palm off the skull's up by as much, and vr.596 holds the palm within 30.</summary>
+    public const float MaxTiltDegrees = 20f;
+
     public JawGrip(Vector3 front) => Front = front;
 
     /// <summary>The item-frame front the fingers point along (<see cref="ItemFront"/>).</summary>
@@ -199,13 +203,24 @@ public static class GripMove
         float limit,
         out float degrees,
         out bool met
+    ) => ClearForearm(grip, depth, limit, TiltMaxDegrees, out degrees, out met);
+
+    /// <inheritdoc cref="ClearForearm(Quaternion, Func{Quaternion, float}, float, out float, out bool)"/>
+    /// <param name="maxDegrees">The most tilt tried (the skull's palm keeps within its own rule).</param>
+    public static Quaternion ClearForearm(
+        Quaternion grip,
+        Func<Quaternion, float> depth,
+        float limit,
+        float maxDegrees,
+        out float degrees,
+        out bool met
     )
     {
         degrees = 0f;
         met = true;
         if (!(depth(grip) > limit))
             return grip;
-        for (float a = TiltStepDegrees; a <= TiltMaxDegrees + 0.01f; a += TiltStepDegrees)
+        for (float a = TiltStepDegrees; a <= maxDegrees + 0.01f; a += TiltStepDegrees)
         {
             var best = grip;
             float bestDepth = float.PositiveInfinity;

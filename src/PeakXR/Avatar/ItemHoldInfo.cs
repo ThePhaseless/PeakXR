@@ -111,11 +111,15 @@ internal sealed class ItemHoldInfo
         if (!hasAlong)
             return true;
         sbyte choice = Choice;
-        // The left hold takes the stick along u at the default grip too: on a tilted named plane the walked line,
-        // reflected, leaves u (FireWood), and the spot would swing at the first hand change (A5).
-        if (choice == 0 && !alongEntry.SecondAbove && !primaryLeft)
-            return true;
         ref readonly var f = ref Left();
+        // The left hold takes the stick along u at the default grip too where its reflected walked line leaves u
+        // (a tilted named plane, FireWood): else the spot would swing at the first hand change (A5).
+        if (
+            choice == 0
+            && !alongEntry.SecondAbove
+            && !(primaryLeft && f.LeftLineOff > LeftLineOffMax)
+        )
+            return true;
         var hull = primaryLeft ? f.HullL : f.HullR;
         if (!hull.Ok)
             return true;
@@ -418,6 +422,10 @@ internal sealed class ItemHoldInfo
         dropped = f.MoveDropped;
         return f.Moved;
     }
+
+    /// <summary>Past this many degrees between the left hold's reflected walked line and u, the left default spot
+    /// follows u (<see cref="SecondSpotHold"/>).</summary>
+    private const float LeftLineOffMax = 5f;
 
     /// <summary>The Cursed Skull's jaw grip as fitted: its hand bone (item frame, game size, right frame). False on an
     /// item with no jaw, before the fit, or when the forearm guard refused it.</summary>
@@ -734,6 +742,9 @@ internal sealed class ItemHoldInfo
         /// <summary>The Cursed Skull's jaw grip (Core <see cref="JawGrip"/>): its hand bone and rotation,
         /// right-primary frame, game size; false when the guard refused it.</summary>
         public bool HasJaw;
+
+        /// <summary>Degrees the left hold's reflected walked second line leaves <see cref="MainU"/>.</summary>
+        public float LeftLineOff;
         public Vector3 JawBone;
         public Quaternion JawRot;
 
@@ -1227,9 +1238,10 @@ internal sealed class ItemHoldInfo
             var mirror = result.Mirror;
             var line = (mirror.Reflect(result.LineB.N()) - mirror.Reflect(result.LineA.N())).U();
             float off = Vector3.Angle(line, result.MainU);
+            result.LeftLineOff = Mathf.Min(off, 180f - off);
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar] stick line {item.name} x{s:0.00}: left walked line {Mathf.Min(off, 180f - off):0.0} deg off u ({result.Plane})"
+                    $"[avatar] stick line {item.name} x{s:0.00}: left walked line {result.LeftLineOff:0.0} deg off u ({result.Plane}){(result.LeftLineOff > LeftLineOffMax ? "; the left default spot follows u" : "")}"
                 )
             );
         }
@@ -1497,6 +1509,7 @@ internal sealed class ItemHoldInfo
             jaw.Rotation,
             q => JawDepth(q.U() * lr),
             limit,
+            JawGrip.MaxTiltDegrees,
             out float tilt,
             out _
         );
@@ -1521,7 +1534,7 @@ internal sealed class ItemHoldInfo
         if (depthR > limit || depthL > limit)
         {
             Plugin.Log.LogInfo(
-                $"[avatar] grip choice {item.name} jaw dropped: forearm x{s:0.00} R {depthR:0.000} L {depthL:0.000} m against the limit {limit:0.000}; the cheek grip stays"
+                $"[avatar] grip choice {item.name} jaw dropped: forearm x{s:0.00} R {depthR:0.000} L {depthL:0.000} m against the limit {limit:0.000} (no tilt up to {JawGrip.MaxTiltDegrees:0} deg clears it, the jaw point's gap {Gap(point, out _):0.000} m); the cheek grip stays"
             );
             return;
         }
