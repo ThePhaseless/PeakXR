@@ -3129,6 +3129,14 @@ internal sealed partial class SelfTestRunner
                 if (!stepOk)
                     yield break;
             }
+            for (int i = 0; i < slots.Length; i++)
+                slots[i] = -1;
+            yield return DropHeld();
+            if (!stepOk)
+                yield break;
+            yield return GlancePocket(statue, amulet, notes);
+            if (!stepOk)
+                yield break;
             stepNote = string.Join(" | ", notes);
         }
         finally
@@ -3160,9 +3168,9 @@ internal sealed partial class SelfTestRunner
         return outward.sqrMagnitude > 1e-4f ? outward.normalized : default;
     }
 
-    /// <summary>One vr.89b stand: <paramref name="back"/> metres from the socket's foot, the amulet in one hand, the
-    /// free hand pointed at the socket from within arm's reach, gripping until the statue's hold puts it in.</summary>
-    IEnumerator PointInsert(ScoutStatue statue, AmuletBase amulet, float back, List<string> notes)
+    /// <summary>A vr.89b stand: the amulet given and gripped 2.5 m out, then carried to <paramref name="back"/> metres
+    /// from its socket's foot, the socket picked.</summary>
+    IEnumerator CarryAmuletTo(ScoutStatue statue, AmuletBase amulet, float back)
     {
         // Stand beside the socket it will fill (an empty altar: its own type's, AltarSocket), not the statue's
         // root: vr34 stood by the root and ended 2.16 m short.
@@ -3202,8 +3210,18 @@ internal sealed partial class SelfTestRunner
             2f,
             $"no socket picked for {amulet.name} (index {amulet.amuletIndex}, statue enabled {statue.isActiveAndEnabled}, {statue.amuletObjects.Length} sockets)"
         );
+    }
+
+    /// <summary>One vr.89b stand: <paramref name="back"/> metres from the socket's foot, the amulet in one hand, the
+    /// free hand pointed at the socket from within arm's reach, gripping until the statue's hold puts it in.</summary>
+    IEnumerator PointInsert(ScoutStatue statue, AmuletBase amulet, float back, List<string> notes)
+    {
+        yield return CarryAmuletTo(statue, amulet, back);
         if (!stepOk)
             yield break;
+        var me = Character.localCharacter;
+        var held = HeldItem();
+        bool left = LocalHold.ItemInLeftHand;
         var socketAt = WorldHolds.SocketCenter(statue.amuletObjects[WorldHolds.SocketTarget]);
         float socketUp = socketAt.y - Feet(Character.localCharacter).y;
         var rig = VRRig.Instance;
@@ -3219,6 +3237,39 @@ internal sealed partial class SelfTestRunner
         // where a ray grazing off it for one frame drops the game's hold (Interaction.cs:128-132).
         var into = Flat(statue.transform.position - socketAt);
         var aimAt = socketAt + (into.sqrMagnitude > 1e-4f ? into.normalized * 0.15f : Vector3.zero);
+        // The game's Strange Gem rests on the statue's gemSpot at chest height (ScoutStatue.SpawnGem_Master,
+        // Peak/ScoutStatue.cs:78-89): from a stand a few centimetres farther back the line from a chest-high hand to
+        // the socket meets it first. It is a pickable item, so the game's pick stops there (Interaction.cs:225-241), and
+        // the mod's one-held-item rule nulled that pick: the hold dropped at 0.00 (#247). The pick now looks past loose
+        // items to the statue (#251), so the hand stays at chest height; the note says what the level line met.
+        string blockedBy = "nothing";
+        // handAt and head are tracking space (HeadFrame), the ray world space.
+        var lineFrom = rig.Origin.TransformPoint(handAt);
+        if (
+            HandAim.FirstHit(
+                me,
+                lineFrom,
+                (aimAt - lineFrom).normalized,
+                Vector3.Distance(lineFrom, aimAt) + 0.3f,
+                out var blocker
+            )
+        )
+            blockedBy =
+                blocker.collider.GetComponentInParent<ScoutStatue>() == statue
+                    ? "the statue"
+                    : F($"{ColliderWho(blocker.collider)} at {blocker.distance:0.00} m");
+        // What the pick finds past loose items on that line (#251): the statue, or nothing when the line misses it.
+        var pastTaker = PhysicalInteraction.TakerPast(
+            me,
+            lineFrom,
+            (aimAt - lineFrom).normalized,
+            Vector3.Distance(lineFrom, aimAt) + 0.3f
+        );
+        string past = ReferenceEquals(pastTaker, statue) ? "the statue" : Label(pastTaker);
+        float headOff = Vector3.Angle(
+            Flat(forward),
+            Flat(rig.Origin.InverseTransformPoint(socketAt) - head)
+        );
         void Aim()
         {
             var from = rig.Origin.TransformPoint(Script(free).Position);
@@ -3238,7 +3289,7 @@ internal sealed partial class SelfTestRunner
         float camToSocket = Vector3.Distance(MainCamera.instance.transform.position, socketAt);
         var where =
             $"socket {socketUp:0.00} m over the feet, {camToSocket:0.00} m from the camera (vanilla reach "
-            + $"{interaction.distance:0.0} m); pointing hand {fromEye:0.00} m from the eye";
+            + $"{interaction.distance:0.0} m); pointing hand {fromEye:0.00} m from the eye, its line to the socket meets {blockedBy} (past loose items: {past}), head {headOff:0} deg off the socket";
         if (fromEye > 1f)
         {
             Fail("reach guard: the pointing hand is out of arm's reach: " + where);
@@ -3257,14 +3308,19 @@ internal sealed partial class SelfTestRunner
         yield return GripTo(free, 1f, 0.1f);
         yield return Wait(0.15f);
         var hoveredAtGrip = interaction.currentHovered;
+        string rayAtGrip = HandRayNote(free, interaction, socketAt);
         float end =
             Now
             + GameTiming.Budget(GameTiming.InteractSeconds(statue, Character.localCharacter), 3f);
+        // The first frame the game's pick is not the statue: what the aiming hand's own ray meets then (#247).
+        string lost = null;
         while (Now < end && held != null && ReferenceEquals(HeldItem(), held))
         {
             Aim();
             if (ReferenceEquals(interaction.currentHeldInteractible, statue))
                 progress = Mathf.Max(progress, interaction.constantInteractableProgress);
+            else if (lost == null && !ReferenceEquals(interaction.currentHovered, statue))
+                lost = HandRayNote(free, interaction, socketAt);
             yield return null;
         }
         yield return GripTo(free, 0f, 0.1f);
@@ -3276,7 +3332,7 @@ internal sealed partial class SelfTestRunner
         if (!inserted && WorldHolds.StatueHolds > holdsBefore)
         {
             Fail(
-                $"the statue's hold started at {back:0.0} m back but ended without the amulet going in (hold {progress:0.00}; {PhysicalInteraction.LastGripNote}): {where}"
+                $"the statue's hold started at {back:0.0} m back but ended without the amulet going in (hold {progress:0.00}; {PhysicalInteraction.LastGripNote}; at the grip {rayAtGrip}; first frame off the statue: {lost ?? "none"}): {where}"
             );
             yield break;
         }
@@ -3307,8 +3363,135 @@ internal sealed partial class SelfTestRunner
             yield return ExpectFeel(free, CueFeel.Progress, mark, within: CueMark() - mark + 1f);
         if (stepOk)
             notes.Add(
-                $"{back:0.0} m back, pointed at socket {WorldHolds.SocketTarget}: hold {progress:0.00}, amulet {(ReferenceEquals(HeldItem(), held) ? "still held" : "inserted")}; {where}; {cueNote}"
+                $"{back:0.0} m back, pointed at socket {WorldHolds.SocketTarget}: hold {progress:0.00}, amulet {(ReferenceEquals(HeldItem(), held) ? "still held" : "inserted")}; {where}; at the grip {rayAtGrip}; {cueNote}"
             );
+    }
+
+    /// <summary>
+    /// vr.89b's glance (#251): the head on the socket, so the game hovers the statue, while the free hand points at a
+    /// loose item whose line finds no taker behind it. The hand's own line decides what the grip aims at, so the press
+    /// is not aimed at a taker: the grip pockets the item, starts no statue hold and gives no InTheWay. A stand where
+    /// no such line or hover can be set up says "NOT RUN" in the note.
+    /// </summary>
+    IEnumerator GlancePocket(ScoutStatue statue, AmuletBase amulet, List<string> notes)
+    {
+        yield return CarryAmuletTo(statue, amulet, 1.3f);
+        if (!stepOk)
+            yield break;
+        var me = Character.localCharacter;
+        var held = HeldItem();
+        bool free = !LocalHold.ItemInLeftHand;
+        var rig = VRRig.Instance;
+        var interaction = Interaction.instance;
+        var cam = MainCamera.instance.transform;
+        HeadFrame(out var head, out var forward, out var right);
+        var side = free ? -right : right;
+        var handAt = head + forward * 0.35f + side * 0.15f + Vector3.down * 0.2f;
+        var from = rig.Origin.TransformPoint(handAt);
+        float reach = interaction.distance - Vector3.Distance(cam.position, from);
+        // Down and out to the free hand's side, away from the statue: past the item the line meets the ground.
+        var itemAt =
+            from
+            + rig.Origin.TransformDirection(
+                Flat(side + forward * 0.5f) - Vector3.up * 0.8f
+            ).normalized * 0.7f;
+        var apple = SpawnTestItem(AppleFragment, itemAt);
+        if (apple == null)
+            yield break;
+        yield return null;
+        var dir = (apple.Center() - from).normalized;
+        if (
+            reach <= Vector3.Distance(from, apple.Center())
+            || !HandAim.FirstHit(me, from, dir, reach, out var first)
+            || first.collider.GetComponentInParent<Item>() != apple
+            || PhysicalInteraction.TakerPast(me, from, dir, reach) != null
+        )
+        {
+            notes.Add(
+                "glance: NOT RUN, no line from the hand to a loose item without a taker behind it"
+            );
+            yield break;
+        }
+        Script(free).TriggerTouch = false;
+        Script(free).StickTouch = true;
+        Script(free).Trigger = 0f;
+        yield return MoveTrack(free, handAt, 0.4f);
+        Script(free).Rotation = HandLook(rig.Origin.InverseTransformDirection(dir), Vector3.up);
+        LookAtPoint(WorldHolds.SocketCenter(statue.amuletObjects[WorldHolds.SocketTarget]));
+        yield return Wait(0.4f);
+        if (!ReferenceEquals(interaction.currentHovered, statue))
+        {
+            notes.Add(
+                F(
+                    $"glance: NOT RUN, the head hovered {Label(interaction.currentHovered)}, not the statue"
+                )
+            );
+            Script(free).TriggerTouch = true;
+            Script(free).StickTouch = false;
+            yield break;
+        }
+        float mark = CueMark();
+        int holdsBefore = WorldHolds.StatueHolds;
+        yield return GripTo(free, 1f, 0.1f);
+        yield return WaitFor(() => apple == null || apple.itemState != ItemState.Ground, 1.5f);
+        string press = PhysicalInteraction.LastGripNote;
+        bool refused = CueLog.Capture.Fired(free, DenyReason.InTheWay, mark, false, out _);
+        yield return GripTo(free, 0f, 0.1f);
+        Script(free).TriggerTouch = true;
+        Script(free).StickTouch = false;
+        bool pocketed = apple == null || apple.itemState != ItemState.Ground;
+        if (
+            refused
+            || !pocketed
+            || WorldHolds.StatueHolds > holdsBefore
+            || !ReferenceEquals(HeldItem(), held)
+        )
+            Fail(
+                F(
+                    $"glance: the grip pointed at a loose item while the head hovered the statue: InTheWay {refused}, item pocketed {pocketed}, statue holds {WorldHolds.StatueHolds - holdsBefore}, amulet {(ReferenceEquals(HeldItem(), held) ? "held" : "gone")}; the press: {press}"
+                )
+            );
+        else
+            notes.Add("glance: the hand's line took the loose item past the statue's hover");
+    }
+
+    /// <summary>What the aiming hand's ray meets within vanilla's reach less the hand's offset (InteractPatches), and
+    /// how far that ray passes from the socket: tells a ray blocked on the way from one aimed past the statue.</summary>
+    static string HandRayNote(bool left, Interaction interaction, Vector3 socketAt)
+    {
+        var aim = VRRig.Instance != null ? VRRig.Instance.Aim(left) : null;
+        var cam = MainCamera.instance;
+        if (aim == null || cam == null)
+            return "no aim";
+        float reach = interaction.distance - Vector3.Distance(cam.transform.position, aim.position);
+        var toSocket = socketAt - aim.position;
+        float miss = Vector3.Cross(aim.forward, toSocket).magnitude;
+        string hit = HandAim.FirstHit(
+            Character.localCharacter,
+            aim.position,
+            aim.forward,
+            Mathf.Max(0f, reach),
+            out var first
+        )
+            ? F(
+                $"{first.collider.name}{(first.collider.isTrigger ? " (trigger)" : "")} at {first.distance:0.00} m ({ColliderWho(first.collider)}), statue {first.collider.GetComponentInParent<ScoutStatue>() != null}"
+            )
+            : "nothing";
+        return F(
+            $"hovered {Label(interaction.currentHovered)}, aiming hand {(PhysicalInteraction.AimHand == 0 ? "L" : PhysicalInteraction.AimHand == 1 ? "R" : "none")}, its ray meets {hit} within {reach:0.00} m, passes {miss:0.00} m from the socket {toSocket.magnitude:0.00} m out"
+        );
+    }
+
+    /// <summary>Where a collider sits in the scene and whether a player sees it: parents, layer, renderer, bounds.</summary>
+    static string ColliderWho(Collider col)
+    {
+        var path = col.name;
+        for (var t = col.transform.parent; t != null && path.Length < 120; t = t.parent)
+            path = t.name + "/" + path;
+        var r = col.GetComponent<Renderer>();
+        return F(
+            $"{path}, layer {LayerMask.LayerToName(col.gameObject.layer)}, renderer {(r == null ? "none" : r.enabled && r.gameObject.activeInHierarchy ? "shown" : "hidden")}, bounds {col.bounds.center} size {col.bounds.size}"
+        );
     }
 
     static IEnumerator Landed(Character me) =>

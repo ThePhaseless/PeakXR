@@ -73,7 +73,8 @@ public class AffordanceVocabularyTests
         Assert.Equal(DenyReason.HappenedHere + 1, DenyReason.NothingHeld);
         Assert.Equal(DenyReason.NothingHeld + 1, DenyReason.CantDrop);
         Assert.Equal(DenyReason.CantDrop + 1, DenyReason.WouldPetrify);
-        Assert.Equal(DenyReason.WouldPetrify + 1, DenyReason.Count);
+        Assert.Equal(DenyReason.WouldPetrify + 1, DenyReason.InTheWay);
+        Assert.Equal(DenyReason.InTheWay + 1, DenyReason.Count);
     }
 
     [Fact]

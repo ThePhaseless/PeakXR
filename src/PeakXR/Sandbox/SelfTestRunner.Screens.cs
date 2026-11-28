@@ -1301,7 +1301,8 @@ internal sealed partial class SelfTestRunner
         {
             // Not WarpTo: its ground ray starts 3 m up, which can be above the airport roof.
             warpedForProp = true;
-            SandboxActions.Warp(c, stand.Value + Vector3.up * 0.1f);
+            // The centre, not the feet, over the floor (#246).
+            SandboxActions.Warp(c, CentreOver(c, stand.Value + Vector3.up * 0.1f));
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1.5f);
@@ -1425,10 +1426,12 @@ internal sealed partial class SelfTestRunner
                 break;
             // Not WarpTo: its ground ray starts 3 m up, which can be above the airport roof (as ToKiosk).
             var to = c.Center + gap.normalized * step;
-            if (Terrain(to, Vector3.down, 3f, out var floor))
-                to = floor.point;
+            // The centre, not the feet, over the floor (#246); with no floor found it stays at the centre's height.
+            to = Terrain(to, Vector3.down, 3f, out var floor)
+                ? CentreOver(c, floor.point + Vector3.up * 0.1f)
+                : to + Vector3.up * 0.1f;
             warpedForProp = true;
-            SandboxActions.Warp(c, to + Vector3.up * 0.1f);
+            SandboxActions.Warp(c, to);
             yield return Wait(0.5f);
             yield return WaitFor(() => !c.warping, 3f);
             yield return Wait(1f);

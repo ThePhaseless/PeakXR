@@ -658,8 +658,8 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => c.data.isGrounded, wait);
         // Judged once the body has come to rest, not on a touch-down mid slide or tumble (run 61: grounded for a
         // frame while falling 11 m/s, the view still in the fall view), and has stayed at rest a moment: run 10's
-        // vr.86 read the touch-down frame of PeakGround's 0.9 m drop (moving -0.7 m/s, the head bone 0.9 m off the
-        // eye; every settled landing reads 0.45-0.5 m).
+        // vr.86 read the touch-down frame of the 0.9 m drop PeakGround's warp then left under the feet, before #246
+        // (moving -0.7 m/s, the head bone 0.9 m off the eye; every settled landing reads 0.45-0.5 m).
         float restSince = float.PositiveInfinity;
         yield return WaitFor(
             () =>
@@ -771,7 +771,10 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        SandboxActions.Warp(c, hit.point + Vector3.up * 0.5f);
+        // The warp moves the centre, which stands about 1 m over the feet: 0.5 m over the ground put the feet into
+        // the Splitmesh, where the body stood on a lower surface with its hips 0.35 m under the ground and popped
+        // out 3 s later, after vr.86's landing had run out (#246).
+        SandboxActions.Warp(c, CentreOver(c, hit.point + Vector3.up * 0.1f));
         yield return Wait(0.5f);
         yield return WaitFor(() => !c.warping, 3f);
         Note(
