@@ -1580,12 +1580,18 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- vr.312
 
+    /// <summary>vr.312 (b)'s drawn-eye limit (m) after a walk that closed, the closed-walk spread of #123 read from the
+    /// lean-view traces: the debt, which drifts a little past HoldBand after the close (0.047-0.055 m), the idle-sway
+    /// view hold (0.010-0.014 m) and the renderers off the eye model (0.020-0.025 m), up to 0.094 m, plus margin. I3's
+    /// own 0.07 m leaves out the view hold and the drift (fix5: 0.075 m). Past this is a report, not a wider limit.</summary>
+    const float GlanceClosedEyes = 0.10f;
+
     /// <summary>
     /// <c>vr.312-glance-from-rest</c>: (a) the head forward to about 0.08 m of debt
     /// (<see cref="HeadForDebt"/>) and held, a 70 degree glance out and back 0.5 s in, hold 3 s: no push and the mass
     /// centre within 0.02 m, then I3 at rest; (b) the head 0.25 m forward and held until its walk rests, the same glance
-    /// within 0.3 s of the rest, hold 3 s: no second push, then I3 at the rest band
-    /// whether the walk closed or rested short. Both under <c>vr.312</c>; no step warning tick in
+    /// within 0.3 s of the rest, hold 3 s: no second push, then I3 (<see cref="GlanceClosedEyes"/> after a walk that
+    /// closed, the rest band after one that rested short). Both under <c>vr.312</c>; no step warning tick in
     /// either glance.
     /// </summary>
     IEnumerator GlanceFromRestStep()
@@ -1653,9 +1659,15 @@ internal sealed partial class SelfTestRunner
         StanceJudges.NoTick("(b) a glance as the walk rested", b, fails, notes);
         yield return StanceRest(7f);
         // The mass centre is only reported: the body still drifts 0.01-0.02 m after the walk declares its rest. I3
-        // here guards the glance: the drawn eyes get the band every rest promises in both branches. How close a closed walk brings them (0.07 m) is vr.301's and vr.45's clause (#123): judged here it
-        // failed fix5 at 0.075 m on a 0.047 m debt, 0.010 m of view hold and 0.020 m of renderer spread.
-        StanceJudges.I3(c, "(b) after the glance, " + rest, false, fails, notes);
+        // after the glance: the rest band (0.17 m) when the walk rested short, GlanceClosedEyes when it closed.
+        StanceJudges.I3(
+            c,
+            "(b) after the glance, " + rest,
+            closed,
+            fails,
+            notes,
+            closed ? GlanceClosedEyes : StanceJudges.EyesLimit(false)
+        );
         yield return MoveHead(home, level, hands, held, Vector3.zero, 0.6f);
         yield return StanceSettle();
         ReleaseHead();

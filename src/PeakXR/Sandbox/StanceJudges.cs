@@ -760,15 +760,19 @@ internal static class StanceJudges
     internal static float EyesLimit(bool closed) => closed ? 0.07f : 0.17f;
 
     /// <summary>I3: looking level with the body facing within 6 degrees of the look, the drawn eyes within 0.17 m
-    /// level of the view, 0.07 m after a walk that closed (<paramref name="closed"/>).</summary>
+    /// level of the view, 0.07 m after a walk that closed (<paramref name="closed"/>); <paramref name="most"/>, when
+    /// given, replaces that limit.</summary>
     internal static void I3(
         Character c,
         string at,
         bool closed,
         List<string> fails,
-        List<string> notes
+        List<string> notes,
+        float most = float.NaN
     )
     {
+        if (float.IsNaN(most))
+            most = EyesLimit(closed);
         float off = EyesOff(c, out float facing);
         if (float.IsNaN(off))
         {
@@ -784,7 +788,6 @@ internal static class StanceJudges
             );
             return;
         }
-        float most = EyesLimit(closed);
         Judge(
             "I3",
             off <= most,
