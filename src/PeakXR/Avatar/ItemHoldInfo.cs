@@ -149,6 +149,9 @@ internal sealed class ItemHoldInfo
     /// notes).</summary>
     internal bool LeftHasFront => item != null && Left().Front;
 
+    /// <summary>What the bound item's named left plane breaks (its far end, the forearm limit), or null (vr.504).</summary>
+    internal string LeftNamedProblem => item != null ? Left().NamedProblem : null;
+
     /// <summary>The left hold's plane shows the player the same side of the item as the right hold, within a right
     /// angle (<see cref="MirrorPlane.KeepsFront"/>): false for the half turn and a plane leaning like it.</summary>
     internal bool LeftKeepsFront => item == null || Left().Mirror.KeepsFront;
@@ -261,6 +264,9 @@ internal sealed class ItemHoldInfo
         /// <summary>The plane of a <see cref="LeftPlane.Named"/> fit (Core <see cref="ItemMirror"/>).</summary>
         public MirrorPlane Named;
 
+        /// <summary>What a named plane breaks that the collider rules keep (its far end, the forearm limit), or null.</summary>
+        public string NamedProblem;
+
         /// <summary>The plane the left hold mirrors across: the axis plane, or the named one.</summary>
         public readonly MirrorPlane Mirror =>
             Plane == LeftPlane.Named ? Named : MirrorPlane.Of(Plane, Centre.N());
@@ -282,12 +288,6 @@ internal sealed class ItemHoldInfo
     /// drawn at <c>Interaction.HeldItemScale</c>, a peer's view of it at game size, and an item's own animation can move
     /// its <c>Hand_R</c>.</summary>
     private static readonly Dictionary<(int, int, int, int), Fit> fits = new();
-
-    /// <summary>The key this holder's last fit was read under: kept until the grip moves more than
-    /// <see cref="FitGripHold"/> cells from it, so a grip resting on a cell's edge does not flip between two fits, and an
-    /// item's stab or swing (the dagger's moves <c>Hand_R</c> 0.25 m along the hilt) refits only once it has moved
-    /// well off.</summary>
-    private (int, int, int, int) lastKey = (-1, 0, 0, 0);
 
     /// <summary>Self-test vr.504: fits measured, their total and longest time, milliseconds. A fit runs on the frame an
     /// item is first held at a grip pose, so it must stay short (#254).</summary>
@@ -317,16 +317,64 @@ internal sealed class ItemHoldInfo
         s = HeldItemScale.Factor(item);
         int idScale = item.itemID * 64 + Mathf.Clamp(Mathf.RoundToInt(s / 0.05f), 1, 63);
         // The grip's pose in 2 cm cells: the ritual dagger's idle clip holds Hand_R 0.05 m off the prefab's pose (#254).
-        var g = GripRight != null ? GripRight.localPosition / FitGripStep : Vector3.zero;
-        if (
-            lastKey.Item1 == idScale
-            && Mathf.Abs(g.x - lastKey.Item2) <= FitGripHold
-            && Mathf.Abs(g.y - lastKey.Item3) <= FitGripHold
-            && Mathf.Abs(g.z - lastKey.Item4) <= FitGripHold
-        )
-            return lastKey;
-        return (idScale, Mathf.RoundToInt(g.x), Mathf.RoundToInt(g.y), Mathf.RoundToInt(g.z));
+        var grip = GripRight != null ? GripRight.localPosition : Vector3.zero;
+        int id = item.GetInstanceID();
+        if (keyStates.Count > 512)
+            keyStates.Clear();
+        keyStates.TryGetValue(id, out var st);
+        if (st.Frame != Time.frameCount)
+        {
+            st.Still =
+                (grip - st.Grip).sqrMagnitude < FitGripStill * FitGripStill ? st.Still + 1 : 0;
+            st.Grip = grip;
+            st.Frame = Time.frameCount;
+        }
+        var g = grip / FitGripStep;
+        // The item instance keeps its key (every holder of it reads one fit) while it is in use (a stab in progress),
+        // while its grip is still moving (a clip blending in), and while the grip stays within FitGripHold cells.
+        bool keep =
+            st.Key.Item1 == idScale
+            && (
+                item.isUsingPrimary
+                || item.isUsingSecondary
+                || item.castProgress > 0f
+                || st.Still < FitStillFrames
+                || (
+                    Mathf.Abs(g.x - st.Key.Item2) <= FitGripHold
+                    && Mathf.Abs(g.y - st.Key.Item3) <= FitGripHold
+                    && Mathf.Abs(g.z - st.Key.Item4) <= FitGripHold
+                )
+            );
+        if (!keep)
+            st.Key = (idScale, Mathf.RoundToInt(g.x), Mathf.RoundToInt(g.y), Mathf.RoundToInt(g.z));
+        keyStates[id] = st;
+        return st.Key;
     }
+
+    /// <summary>Self-test vr.504: forgets every fit, so the sweep measures and times each item's fit itself.</summary>
+    internal static void ForgetFits()
+    {
+        fits.Clear();
+        keyStates.Clear();
+    }
+
+    /// <summary>Per item instance: the key its fit is read under and how long its grip has held still.</summary>
+    private struct KeyState
+    {
+        public (int, int, int, int) Key;
+        public Vector3 Grip;
+        public int Still;
+        public int Frame;
+    }
+
+    private static readonly Dictionary<int, KeyState> keyStates = new();
+
+    /// <summary>A grip that moves less than this in a frame is still, metres.</summary>
+    private const float FitGripStill = 0.002f;
+
+    /// <summary>Frames the grip must hold still before the key moves to its new cell: a clip blending in is fitted at
+    /// its rest, not on the way.</summary>
+    private const int FitStillFrames = 3;
 
     /// <summary>How finely the fit cache tells grip poses apart, metres.</summary>
     private const float FitGripStep = 0.02f;
@@ -339,7 +387,6 @@ internal sealed class ItemHoldInfo
     private ref readonly Fit Left()
     {
         var key = FitKey(out float s);
-        lastKey = key;
         if (fits.TryGetValue(key, out fit))
             return ref fit;
         if (!CanFit())
@@ -537,6 +584,22 @@ internal sealed class ItemHoldInfo
                         cleared.U(),
                         DepthAcross(mirror, cleared.U())
                     );
+            }
+        }
+        // A named plane skips the rules the collider planes pass (Choose's far end and depth): check them, so a game update
+        // that moves an item's grip or mesh off its listed plane shows (vr.504 fails on it, #254).
+        if (listed)
+        {
+            bool turns = result.LongAxis && LeftHold.TurnsEnd(namedPlane, grip, end);
+            bool deep = result.PlaneDepth > limit;
+            if (turns || deep)
+            {
+                result.NamedProblem = System.FormattableString.Invariant(
+                    $"{(turns ? "turns its far end round" : "")}{(turns && deep ? ", " : "")}{(deep ? $"reaches {result.PlaneDepth:0.000} m into the forearm (limit {limit:0.000})" : "")}"
+                );
+                Plugin.Log.LogInfo(
+                    $"[avatar] left hold {item.name} x{s:0.00}: its named plane {result.NamedProblem}"
+                );
             }
         }
         // A plane shallower than the kept one was barred by the gap rules (a far end turned round, a front, a barrel).

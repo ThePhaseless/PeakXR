@@ -46,3 +46,48 @@ public class ItemMirrorTests
         // Their leaning planes showed the profile or hid the leaf in the left hand (review sheets, #254).
         Assert.False(ItemMirror.TryGet(name, out _));
 }
+
+public class ItemMirrorRulesTests
+{
+    /// <summary>Box and Hand_R from the vr.504 runs (item frame, game size).</summary>
+    [Theory]
+    [InlineData("RitualDagger", -0.22f, -0.35f, -0.31f, 0.16f, 1.09f, 0.13f, 0.15f, 0.23f, -0.04f)]
+    [InlineData("FireWood", -0.20f, -0.45f, -0.17f, 0.34f, 0.47f, 0.12f, 0.20f, 0.08f, -0.08f)]
+    [InlineData(
+        "Flag_Plantable_Checkpoint",
+        -0.25f,
+        -0.29f,
+        -0.07f,
+        1.30f,
+        0.73f,
+        0.24f,
+        0.19f,
+        0.19f,
+        -0.09f
+    )]
+    public void NamedPlanes_KeepTheFarEnd_AsChooseWould(
+        string name,
+        float x0,
+        float y0,
+        float z0,
+        float x1,
+        float y1,
+        float z1,
+        float gx,
+        float gy,
+        float gz
+    )
+    {
+        var min = new Vector3(x0, y0, z0);
+        var max = new Vector3(x1, y1, z1);
+        var grip = new Vector3(gx, gy, gz);
+        Assert.True(ItemMirror.TryGet(name, out var plane));
+        if (LeftHold.HasLongAxis(max - min))
+            Assert.False(LeftHold.TurnsEnd(plane, grip, HeldItemShape.FarEnd(min, max, grip)));
+    }
+
+    [Fact]
+    public void TheDagger_KeepsItsFrontSide() =>
+        // Its blade is +Z out from the fist (item-fronts.csv: "blade out from the fist").
+        Assert.True(ItemMirror.TryGet("RitualDagger", out var plane) && plane.KeepsFront);
+}

@@ -245,6 +245,13 @@ internal sealed partial class SelfTestRunner
             HasLeft && Left.V.Class > Right.V.Class ? Left.V.Class : Right.V.Class;
     }
 
+    /// <summary>vr.504: named left planes that broke a rule the collider planes keep.</summary>
+    readonly List<string> sweepNamedProblems = new();
+
+    /// <summary>vr.504 fails when one left-hold fit takes longer than this, milliseconds: a fit runs on the frame an
+    /// item is first held at a grip pose.</summary>
+    const float SweepFitBudget = 5f;
+
     IEnumerator HoldSweepStep()
     {
         var c = Character.localCharacter;
@@ -289,11 +296,14 @@ internal sealed partial class SelfTestRunner
         // Nothing the resting hold asks for reaches the game; what asked is read and listed (atRest).
         SelfTestInputPatch.BlockUse = true;
         sweepSampling = true;
+        // Every item fitted and timed here, also those an earlier step fitted.
+        ItemHoldInfo.ForgetFits();
         (ItemHoldInfo.FitCount, ItemHoldInfo.FitMilliseconds, ItemHoldInfo.FitMillisecondsMax) = (
             0,
             0f,
             0f
         );
+        sweepNamedProblems.Clear();
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
@@ -459,6 +469,8 @@ internal sealed partial class SelfTestRunner
             || offGround.Count > 0
             || unlike.Count > 0
             || staleKnown.Count > 0
+            || sweepNamedProblems.Count > 0
+            || ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
             || died != null
         )
             Fail(
@@ -485,6 +497,19 @@ internal sealed partial class SelfTestRunner
                         staleKnown.Count > 0
                             ? "; a known left hold no longer differs (drop its HoldSweep.KnownLeft entry): "
                                 + string.Join("; ", staleKnown)
+                            : ""
+                    )
+                    + (
+                        sweepNamedProblems.Count > 0
+                            ? "; a named left plane breaks a rule: "
+                                + string.Join("; ", sweepNamedProblems)
+                            : ""
+                    )
+                    + (
+                        ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
+                            ? F(
+                                $"; a left-hold fit took {ItemHoldInfo.FitMillisecondsMax:0.00} ms (budget {SweepFitBudget:0} ms)"
+                            )
                             : ""
                     )
             );
@@ -657,6 +682,17 @@ internal sealed partial class SelfTestRunner
             {
                 row.Left = hold;
                 row.HasLeft = true;
+                // A named plane that breaks the far end or the forearm limit (ItemHoldInfo.LeftNamedProblem): a game
+                // update moved the item off its listed plane. The known knights' depth is vr.504's own bounded clause.
+                string named = info.LeftNamedProblem;
+                if (
+                    named != null
+                    && !(
+                        HoldSweep.KnownLeft(prefab.name) != null
+                        && !named.Contains("far end", StringComparison.Ordinal)
+                    )
+                )
+                    sweepNamedProblems.Add($"{prefab.name}: {named}");
             }
             else
                 row.Right = hold;
