@@ -1017,13 +1017,9 @@ internal sealed class ItemHoldInfo
             {
                 do more = w.Steps.MoveNext();
                 while (more && sliceTicks + (Stopwatch.GetTimestamp() - t0) < SliceTicks);
-                if (!more)
-                    Finish(w);
             }
             catch (System.Exception e)
             {
-                sliceTicks += Stopwatch.GetTimestamp() - t0;
-                walks.RemoveAt(i);
                 if (faulted.Count > 256)
                     faulted.Clear();
                 if (faulted.Add(w.Key))
@@ -1032,14 +1028,16 @@ internal sealed class ItemHoldInfo
                     );
                 // Dropping the fits would measure and throw again every frame: no line, shared, ends it.
                 w.Result = default;
-                Finish(w);
-                continue;
+                more = false;
             }
             long spent = Stopwatch.GetTimestamp() - t0;
             sliceTicks += spent;
             w.Ticks += spent;
             if (!more)
+            {
                 walks.RemoveAt(i);
+                Finish(w);
+            }
             float ms = sliceTicks * 1000f / Stopwatch.Frequency;
             if (!sliceJudged && ms > HoldSweep.FitBudgetMs)
             {
