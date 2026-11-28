@@ -2807,7 +2807,10 @@ internal sealed partial class SelfTestRunner
             int id = canvas.GetInstanceID();
             // A screen-space-camera canvas whose camera draws into a texture is not on screen: the texture is shown
             // elsewhere (Canvas_Hero draws the biome title through heroCamera into heroImage, GUIManager.cs:144-160,
-            // which ui.spatial places as a world sign). That texture's RawImage is checked below where it is shown.
+            // which ui.spatial places as a world sign). That texture's RawImage is checked below where it is shown. A
+            // disabled camera draws nothing of its own: the guidebook's Book/Camera renders only by hand
+            // (Guidebook.cs:243), and once the hold sweep's pages destroyed its shared texture (Guidebook.cs:122) its
+            // canvas read as flat with nothing drawing it (fix5 full run, flakes run 8).
             if (
                 !canvas.isActiveAndEnabled
                 || !canvas.isRootCanvas
@@ -2815,7 +2818,7 @@ internal sealed partial class SelfTestRunner
                 || (
                     canvas.renderMode == RenderMode.ScreenSpaceCamera
                     && canvas.worldCamera != null
-                    && canvas.worldCamera.targetTexture != null
+                    && (canvas.worldCamera.targetTexture != null || !canvas.worldCamera.enabled)
                 )
             )
             {
