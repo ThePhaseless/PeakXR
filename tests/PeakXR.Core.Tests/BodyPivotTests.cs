@@ -672,60 +672,77 @@ public class BodyPivotTests
         );
     }
 
-    /// <summary>The game's two floor lean values for a body heading on ground with this normal
-    /// (CharacterAnimations.cs:253-254 over HelperFunctions.GroundDirection, HelperFunctions.cs:213-216), as
-    /// (right, forward).</summary>
-    static Vector2 GameLean(Vector3 normal, float headingDeg)
+    static readonly Vector3 Slab = new(0f, 0.866f, -0.5f);
+
+    [Fact]
+    public void TheLean_OnThe30DegreeSlab_IsHalfUphillAndFallsToTheRightAfterARightTurn()
     {
-        var f = Forward(headingDeg);
-        var forward = new Vector3(f.X, 0f, f.Y);
-        var left = new Vector3(-f.Y, 0f, f.X);
-        var alongForward = Vector3.Normalize(-Vector3.Cross(left, normal));
-        var alongRight = Vector3.Normalize(-Vector3.Cross(forward, normal));
-        return new Vector2(alongRight.Y, alongForward.Y);
+        Near(new Vector2(0f, 0.5f), BodyPivot.Lean(Slab, 0f), 1e-3f);
+        Near(new Vector2(0f, -0.5f), BodyPivot.Lean(Slab, 180f), 1e-3f);
+        Near(new Vector2(-0.5f, 0f), BodyPivot.Lean(Slab, 90f), 1e-3f);
+        Assert.True(BodyPivot.Lean(Slab, 30f).X < -0.2f);
     }
 
     [Fact]
-    public void TheGameLean_OnThe30DegreeSlab_IsHalfUphillAndFallsToTheRightAfterARightTurn()
+    public void TheLean_OnLevelGroundOrWithNoNormal_IsZero()
     {
-        var slab = new Vector3(0f, 0.866f, -0.5f);
-        Near(new Vector2(0f, 0.5f), GameLean(slab, 0f), 1e-3f);
-        Assert.True(GameLean(slab, 30f).X < -0.2f);
+        Assert.Equal(Vector2.Zero, BodyPivot.Lean(Vector3.UnitY, 40f));
+        Assert.Equal(Vector2.Zero, BodyPivot.Lean(Vector3.Zero, 40f));
     }
 
     [Theory]
     [InlineData(0f, 0.866f, -0.5f)]
     [InlineData(0.2468f, 0.9694f, 0f)]
     [InlineData(-0.3f, 0.8f, 0.52f)]
-    public void ALeanTurn_GivesTheLeanOfTheTurnedHeading(float nx, float ny, float nz)
+    public void ALeanTurn_OfSettledValues_GivesTheTurnedHeadingsLean(float nx, float ny, float nz)
     {
         var normal = Vector3.Normalize(new Vector3(nx, ny, nz));
         foreach (float heading in new[] { 0f, 75f, -140f })
         foreach (float turn in new[] { 2.4f, 30f, -45f, 90f, 180f })
+        {
+            var turned = BodyPivot.LeanTurn(
+                BodyPivot.Lean(normal, heading),
+                normal,
+                heading,
+                heading + turn
+            );
             Near(
-                GameLean(normal, heading + turn),
-                BodyPivot.LeanTurn(GameLean(normal, heading), turn),
-                1e-4f,
+                BodyPivot.Lean(normal, heading + turn),
+                turned,
+                1e-5f,
                 $"heading {heading} turn {turn}"
             );
+            Assert.InRange(turned.Length(), 0f, 1f);
+        }
     }
 
     [Fact]
-    public void ALeanTurn_OnLevelGroundOrByNoFiniteAngle_ChangesNothing()
+    public void ALeanTurn_KeepsTheWaterTermOnTheForwardValue()
     {
-        Assert.Equal(Vector2.Zero, BodyPivot.LeanTurn(Vector2.Zero, 90f));
+        // Just out of water the forward value still holds most of the game's -(1 - inWater), eased over 0.2 s.
+        var water = new Vector2(0f, -0.7f);
+        var turned = BodyPivot.LeanTurn(BodyPivot.Lean(Slab, 0f) + water, Slab, 0f, 90f);
+        Near(BodyPivot.Lean(Slab, 90f) + water, turned, 1e-5f);
+    }
+
+    [Fact]
+    public void ALeanTurn_KeepsAGapTheEasingHasNotClosed()
+    {
+        var gap = new Vector2(0.05f, -0.08f);
+        var settled = BodyPivot.LeanTurn(BodyPivot.Lean(Slab, 20f), Slab, 20f, 50f);
+        Near(
+            settled + gap,
+            BodyPivot.LeanTurn(BodyPivot.Lean(Slab, 20f) + gap, Slab, 20f, 50f),
+            1e-5f
+        );
+    }
+
+    [Fact]
+    public void ALeanTurn_OnLevelGroundOrByNoFiniteHeading_ChangesNothing()
+    {
         var lean = new Vector2(-0.2f, 0.4f);
-        Assert.Equal(lean, BodyPivot.LeanTurn(lean, float.NaN));
-        Assert.Equal(lean, BodyPivot.LeanTurn(lean, float.PositiveInfinity));
-    }
-
-    [Fact]
-    public void ALeanTurn_OfAValuePastASlope_StaysFiniteAndInRange()
-    {
-        // In water the game takes up to 1 off the forward value (CharacterAnimations.cs:253), so it can read -1.5.
-        var turned = BodyPivot.LeanTurn(new Vector2(0.3f, -1.5f), 90f);
-        Assert.True(float.IsFinite(turned.X) && float.IsFinite(turned.Y));
-        Assert.InRange(turned.X, -1f, 1f);
-        Assert.InRange(turned.Y, -1f, 1f);
+        Assert.Equal(lean, BodyPivot.LeanTurn(lean, Vector3.UnitY, 10f, 100f));
+        Assert.Equal(lean, BodyPivot.LeanTurn(lean, Slab, float.NaN, 30f));
+        Assert.Equal(lean, BodyPivot.LeanTurn(lean, Slab, 0f, float.PositiveInfinity));
     }
 }

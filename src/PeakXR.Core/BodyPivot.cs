@@ -98,28 +98,43 @@ public static class BodyPivot
     }
 
     /// <summary>
-    /// The game's floor lean (<paramref name="lean"/>: right, forward) after the body turns
-    /// <paramref name="degrees"/>. Each value is the sine of the ground's slope along that body axis, so the slopes
-    /// themselves (the tangents) are the ground's gradient in the body's frame, which turns against the body. The
-    /// game eases these values over 0.2 s; the rigid turn writes the parts at once, and <c>Stand</c> then lifted the
-    /// body toward the old facing's head height for that time (#195). A non-finite angle changes nothing.
+    /// The game's two floor lean values (right, forward) for a body heading on ground with this normal: the upward
+    /// share of the ground's direction along each body axis (CharacterAnimations.cs:253-254 over
+    /// <c>HelperFunctions.GroundDirection</c>, HelperFunctions.cs:213-216). Zero along an axis the normal gives no
+    /// direction for.
     /// </summary>
-    public static Vector2 LeanTurn(Vector2 lean, float degrees)
+    public static Vector2 Lean(Vector3 groundNormal, float headingDeg)
     {
-        if (!float.IsFinite(degrees))
-            return lean;
-        var slope = YawMath.Rotate(new Vector2(Tangent(lean.X), Tangent(lean.Y)), -degrees);
-        return new Vector2(Sine(slope.X), Sine(slope.Y));
+        var f = YawMath.Rotate(new Vector2(0f, 1f), headingDeg);
+        // GroundDirection(n, side) = -(side x n): along forward for the left side, along right for forward.
+        var alongForward = -Vector3.Cross(new Vector3(-f.Y, 0f, f.X), groundNormal);
+        var alongRight = -Vector3.Cross(new Vector3(f.X, 0f, f.Y), groundNormal);
+        return new Vector2(UpShare(alongRight), UpShare(alongForward));
     }
 
-    // A sine at or past 1 (a wall, or the game's water term on the forward value) has no finite slope.
-    static float Tangent(float sine)
-    {
-        float s = Math.Clamp(sine, -0.999f, 0.999f);
-        return s / MathF.Sqrt(1f - s * s);
-    }
+    /// <summary>
+    /// The floor lean values <paramref name="lean"/> (right, forward) after the body turns from
+    /// <paramref name="headingBefore"/> to <paramref name="headingAfter"/>: moved by the change of what the game aims
+    /// them at (<see cref="Lean"/>). The game eases them over 0.2 s; the rigid turn writes the parts at once, and the
+    /// pose then held the old facing's legs and head height for that time (#195). Only the slope's share turns: what
+    /// else the values hold stays where it is, the game's water term on the forward value (up to -1, eased as well)
+    /// and a gap the easing has not closed yet. A non-finite heading changes nothing.
+    /// </summary>
+    public static Vector2 LeanTurn(
+        Vector2 lean,
+        Vector3 groundNormal,
+        float headingBefore,
+        float headingAfter
+    ) =>
+        float.IsFinite(headingBefore) && float.IsFinite(headingAfter)
+            ? lean + Lean(groundNormal, headingAfter) - Lean(groundNormal, headingBefore)
+            : lean;
 
-    static float Sine(float tangent) => tangent / MathF.Sqrt(1f + tangent * tangent);
+    static float UpShare(Vector3 v)
+    {
+        float length = v.Length();
+        return length > 1e-6f ? v.Y / length : 0f;
+    }
 
     /// <summary>
     /// The shift for the parts that move when some of the body's mass stays where it is (the hands and a held item

@@ -609,7 +609,7 @@ internal static class AvatarPatches
                 )
                     LastPieceAt = Time.time;
                 if (turned)
-                    Pivot.TurnLean(c, degrees);
+                    Pivot.TurnLean(c, before, Turn.Heading);
                 if (
                     !turned
                     && !float.IsNaN(before)
@@ -727,25 +727,30 @@ internal static class AvatarPatches
         private static Animator leanOf;
         private static bool hasLean;
 
-        /// <summary>The rigid turn's share of the game's floor lean: the two animator values turn with the body on
+        /// <summary>The rigid turn's share of the game's floor lean: the two animator values move with the body on
         /// the step it turns (<see cref="BodyPivot.LeanTurn"/>), before that step's pose is evaluated and saved
         /// (CharacterRagdoll.cs:167-174). The game eases them over 0.2 s (CharacterAnimations.cs:253-254), so after a
         /// snap on a slope the parts stood on the new facing while their targets and <c>targetHeadHeight</c>
-        /// (CharacterRagdoll.cs:213-218) still held the old one's: <c>Stand</c> (CharacterMovement.cs:711-720) lifted
-        /// the body 0.05-0.08 m toward the old head height and let it down as the values arrived (vr.315's slab, #195).
-        /// <see cref="FloorLean"/> feeds the game the same heading, so its easing finds them where it aims. Without
-        /// both values (a renamed parameter) the game's easing stands, with one warning.</summary>
-        internal static void TurnLean(Character c, float degrees)
+        /// (CharacterRagdoll.cs:213-218) still held the old one's: the body rose 0.05-0.08 m toward the old pose and
+        /// came down as the values arrived (vr.315's slab, #195). <see cref="FloorLean"/> feeds the game the same
+        /// heading, so its easing finds them where it aims. Past 0.2 s off the ground the game and
+        /// <see cref="FloorLean"/> hold their aim where it was, so a turn in the last 0.05 s of the gate's ground
+        /// grace leaves the values with it. Without both values (a renamed parameter) the game's easing stands, with
+        /// one warning.</summary>
+        internal static void TurnLean(Character c, float before, float heading)
         {
+            var d = c.data;
             var animator = c.refs.animator;
-            if (!HasLean(animator))
+            if (d.sinceGrounded >= 0.2f || !HasLean(animator))
                 return;
             var lean = BodyPivot.LeanTurn(
                 new System.Numerics.Vector2(
                     animator.GetFloat(LeanRight),
                     animator.GetFloat(LeanForward)
                 ),
-                degrees
+                d.groundNormal.N(),
+                before,
+                heading
             );
             animator.SetFloat(LeanRight, lean.X);
             animator.SetFloat(LeanForward, lean.Y);
@@ -1477,7 +1482,7 @@ internal static class AvatarPatches
 
     /// <summary>
     /// CharacterAnimations.Update (CharacterAnimations.cs:253-254) leans the pose for the ground's slope along
-    /// <c>data.groundedForward</c> and <c>groundedRight</c>, which the look sets (Character.cs:1325-1330) and nothing else
+    /// <c>data.groundedForward</c> and <c>groundedRight</c>, which the look sets (Character.cs:1364-1374) and nothing else
     /// reads. Under <see cref="BodyFacing"/> the slope that counts is along the body's heading: on the look's, a glance on
     /// a beach bends the standing body, which rocks 0.05 m out and back over its feet (vr.302). The heading is the one
     /// the last physics step stood the ragdoll on: <see cref="Pivot.TurnLean"/> turns the values on the step that
