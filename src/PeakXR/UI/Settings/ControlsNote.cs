@@ -9,16 +9,16 @@ using UnityEngine.UI;
 namespace PeakXR.UI.Settings;
 
 /// <summary>
-/// Shows <see cref="ControlsNote"/> each time the pause menu's Controls page opens (#209). That page
-/// (A/PauseMenuControlsPage.cs:9) lists the game's keyboard and gamepad rebinds under its public
-/// <c>controlsMenuButtonsParent</c> (:17). <c>OnEnable</c> (:38-44) ends in a layout rebuild (:86), so the postfix
-/// sees the page laid out and rebuilds once more after adding the note.
+/// Shows <see cref="ControlsNote"/> each time the pause menu's Controls page (A/PauseMenuControlsPage.cs:9) lays out
+/// its rows: the private <c>OnDeviceChange</c> (:52-87) swaps <c>keyboardOnlyObjects</c> and
+/// <c>controllerOnlyObjects</c> (:21-23) and ends in a layout rebuild (:86). It runs from <c>OnEnable</c> (:43) and on
+/// every input-scheme change while the page is open (:42), so the postfix sees each layout and places the note again.
 /// </summary>
 [HarmonyPatch]
 internal static class ControlsNotePatch
 {
     private static MethodBase TargetMethod() =>
-        GameMember.Method(typeof(PauseMenuControlsPage), "OnEnable");
+        GameMember.Method(typeof(PauseMenuControlsPage), "OnDeviceChange");
 
     private static void Postfix(PauseMenuControlsPage __instance)
     {
@@ -39,7 +39,7 @@ internal static class ControlsNotePatch
 /// controllers, and the controller layout lives in the VR Guide. No button and no <see cref="Selectable"/>, so the
 /// page's first selection (PauseMenuControlsPage.cs:126-139) and its rebind list stay the game's own.
 /// <para>
-/// Placed by hand each time the page opens. <c>controlsMenuButtonsParent</c> is the page itself, which has no layout
+/// Placed by hand each time the page lays out (on open and on an input-scheme change). <c>controlsMenuButtonsParent</c> is the page itself, which has no layout
 /// group (the rows sit in list children with their own), so a note added to it kept a new rect's default place at the
 /// page's centre, on top of the Crouch row (#209, vr.490).
 /// </para>
@@ -63,35 +63,62 @@ internal static class ControlsNote
         }
         if (note == null)
             note = Build(page, parent);
-        // The rows must be in place before the note measures the column they leave free.
-        LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)page.transform);
+        // Active while placed, so the text's mesh update measures it.
+        note.gameObject.SetActive(true);
         note.gameObject.SetActive(Place(page, (RectTransform)note));
     }
 
-    /// <summary>Gap (page units) between the note and the Back button above it.</summary>
+    /// <summary>Gap (page units) between the note and the Back button above it, or anything drawn below it.</summary>
     private const float Gap = 12f;
 
     /// <summary>Puts the note under the Back and Restore buttons, as wide as they are and down to the lowest rebind
-    /// row. False when the page has no such column (a layout this was not written for): the note then stays hidden
-    /// instead of landing on a row.</summary>
+    /// row, ending above anything else drawn in that column and inside the page's visible rect. False when there is no
+    /// such room (a layout this was not written for) or the text does not fit it at its smallest size: the note then
+    /// stays hidden instead of landing on a row or running off the page.</summary>
     private static bool Place(PauseMenuControlsPage page, RectTransform note)
     {
         if (page.backButton == null || page.restoreAllButton == null)
             return false;
         var space = (RectTransform)page.transform;
+        var visible = VisibleRect(space);
         var back = LocalRect(space, (RectTransform)page.backButton.transform);
         var restore = LocalRect(space, (RectTransform)page.restoreAllButton.transform);
-        float left = Mathf.Min(back.xMin, restore.xMin);
-        float right = Mathf.Max(back.xMax, restore.xMax);
-        float top = Mathf.Min(back.yMin, restore.yMin) - Gap;
+        float left = Mathf.Max(Mathf.Min(back.xMin, restore.xMin), visible.xMin);
+        float right = Mathf.Min(Mathf.Max(back.xMax, restore.xMax), visible.xMax);
+        float top = Mathf.Min(Mathf.Min(back.yMin, restore.yMin) - Gap, visible.yMax);
         float bottom = top;
         foreach (var row in page.GetComponentsInChildren<PauseMenuRebindButton>())
+            bottom = Mathf.Min(bottom, LocalRect(space, (RectTransform)row.transform).yMin);
+        bottom = Mathf.Max(bottom, visible.yMin);
+        var column = Rect.MinMaxRect(left, bottom, right, top);
+        // Every shown graphic in the column, rows and the scheme's keyboard- or gamepad-only objects alike: the note
+        // ends above it. One reaching the column's top leaves no room. A backdrop under the whole column is drawn
+        // first (the note is the page's last child).
+        foreach (var g in page.GetComponentsInChildren<Graphic>())
         {
-            var rect = LocalRect(space, (RectTransform)row.transform);
-            bottom = Mathf.Min(bottom, rect.yMin);
-            // A row under the buttons' column: no free column here.
-            if (rect.xMin < right && rect.xMax > left && rect.yMin < top)
+            var t = g.transform;
+            if (
+                !g.enabled
+                || g.color.a < 0.01f
+                || t == space
+                || t.IsChildOf(note)
+                || t.IsChildOf(page.backButton.transform)
+                || t.IsChildOf(page.restoreAllButton.transform)
+            )
+                continue;
+            var r = LocalRect(space, g.rectTransform);
+            if (!r.Overlaps(column))
+                continue;
+            if (
+                r.xMin <= column.xMin
+                && r.xMax >= column.xMax
+                && r.yMin <= column.yMin
+                && r.yMax >= column.yMax
+            )
+                continue;
+            if (r.yMax >= top)
                 return false;
+            bottom = Mathf.Max(bottom, r.yMax + Gap);
         }
         if (right - left < 1f || top - bottom < 1f)
             return false;
@@ -99,11 +126,38 @@ internal static class ControlsNote
         note.pivot = new Vector2(0f, 1f);
         note.sizeDelta = new Vector2(right - left, top - bottom);
         note.anchoredPosition = new Vector2(left, top) - space.rect.center;
-        return true;
+        // Auto-size runs on the mesh update: still overflowing at the smallest size means the column is too short.
+        var text = note.GetComponent<TMP_Text>();
+        text.ForceMeshUpdate(true);
+        return !text.isTextOverflowing;
+    }
+
+    /// <summary>The part of <paramref name="space"/>'s rect left visible by every mask above it and by the root
+    /// canvas, in its own units; empty (negative size) when none is.</summary>
+    internal static Rect VisibleRect(RectTransform space)
+    {
+        var r = space.rect;
+        for (var t = space; t != null; t = t.parent as RectTransform)
+        {
+            var canvas = t.GetComponent<Canvas>();
+            bool root = canvas != null && canvas.isRootCanvas;
+            if (!root && t.GetComponent<RectMask2D>() == null && t.GetComponent<Mask>() == null)
+                continue;
+            var m = LocalRect(space, t);
+            r = Rect.MinMaxRect(
+                Mathf.Max(r.xMin, m.xMin),
+                Mathf.Max(r.yMin, m.yMin),
+                Mathf.Min(r.xMax, m.xMax),
+                Mathf.Min(r.yMax, m.yMax)
+            );
+            if (root)
+                break;
+        }
+        return r;
     }
 
     /// <summary>A rect's bounds in <paramref name="space"/>'s local units.</summary>
-    private static Rect LocalRect(Transform space, RectTransform rect)
+    internal static Rect LocalRect(Transform space, RectTransform rect)
     {
         rect.GetWorldCorners(Corners);
         Vector2 min = space.InverseTransformPoint(Corners[0]),
@@ -130,7 +184,8 @@ internal static class ControlsNote
             source = FirstFont(page.transform);
         var go = new GameObject(Name, typeof(RectTransform));
         go.transform.SetParent(parent, false);
-        go.transform.SetAsFirstSibling();
+        // Last: drawn over any backdrop the page has.
+        go.transform.SetAsLastSibling();
         var text = go.AddComponent<TextMeshProUGUI>();
         if (source != null)
         {
