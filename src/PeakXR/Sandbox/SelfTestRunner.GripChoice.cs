@@ -118,7 +118,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>The note for a hand whose main line is shorter than <see cref="TwoHandPose.LineMinLength"/>.</summary>
     static string NoMainLine(string item, bool left, float lo, float hi) =>
         F(
-            $"{item}: no main line for the {(left ? "left" : "right")} hand (measured {lo:0.000} to {hi:0.000} m)"
+            $"{item}: no main line for the {(left ? "left" : "right")} hand ({lo:0.000} to {hi:0.000} m; a run under {TwoHandPose.LineMinLength:0.00} m is logged on its [avatar] main line)"
         );
 
     /// <summary>A skewer held still before the <paramref name="left"/> hand, grabbed choked up.</summary>

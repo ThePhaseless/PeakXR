@@ -1540,6 +1540,7 @@ internal sealed class ItemHoldInfo
         var plane = result.Mirror;
         var shift = result.Shift;
         var second = result.SecondShift;
+        string shortRuns = "";
         Extent(fistR, gripR, false, out float loR, out float hiR);
         Extent(
             LeftHold.Reflect(fistR.N(), plane).U() + shift,
@@ -1557,7 +1558,7 @@ internal sealed class ItemHoldInfo
             );
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar] main line {item.name} x{s:0.00}: {how}, R {loR:0.000} to {hiR:0.000} m, L {loL:0.000} to {hiL:0.000} m{(result.HasMain ? "" : " (none: shorter than the minimum or past the forearm limit)")}"
+                $"[avatar] main line {item.name} x{s:0.00}: {how}, R {loR:0.000} to {hiR:0.000} m, L {loL:0.000} to {hiL:0.000} m{shortRuns}{(result.HasMain ? "" : " (none: shorter than the minimum or past the forearm limit)")}"
             )
         );
         result.MainU = u;
@@ -1615,9 +1616,15 @@ internal sealed class ItemHoldInfo
                 out lo,
                 out hi
             );
-            // Too short to slide along: the default grip only.
+            // Too short to slide along: the default grip only, its run logged (vr.596's note points here).
             if (hi - lo < TwoHandPose.LineMinLength)
+            {
+                if (hi > lo)
+                    shortRuns += System.FormattableString.Invariant(
+                        $", {(mirrored ? "L" : "R")} ran only {lo:0.000} to {hi:0.000} m"
+                    );
                 lo = hi = 0f;
+            }
 
             float ArmDepth(float t)
             {
