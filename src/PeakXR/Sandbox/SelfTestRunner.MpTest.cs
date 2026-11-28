@@ -199,7 +199,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.306-glance-peer</c>: A glances 70 degrees, holding each under <see cref="BodyTurn.QuietSeconds"/> so its body
+    /// <c>vr.306-glance-peer</c>: A glances 70 degrees, holding each under <see cref="BodyTurn.NeckLimit"/> so its body
     /// stays on its heading, and names when it held in the checkpoint's <c>glances</c> (Unix seconds, from once the pose
     /// buffer has caught up). A modded B logs the bend of A's copy, which faces the look (CharacterSyncer.cs:33-55), and
     /// mp-check judges it there: read on the look, the head asks that copy for 0.27 m. Each whole glance, 0 to 1.05 s,

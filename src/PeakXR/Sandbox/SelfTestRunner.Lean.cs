@@ -350,11 +350,15 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.45b-head-turn</c>: the scripted head turns on its neck in the room (no snap turn) by 40, 90
+    /// <c>vr.45b-head-turn</c>: the scripted head and hands turn on the neck in the room (no snap turn) by 40, 90
     /// and 180 degrees and by 70 at 20 deg/s, each held 4 s and back, then held until the body rests (I4). Each turn:
-    /// I5 through it, I16's glance clause and I17 through the turn, the body facing within 6 degrees of the head at the
-    /// hold's end (<c>vr.45b-facing</c>, once <c>BodyTurn</c> has brought it round) and I3 there. No step warning tick
-    /// (the whole-step I19). C5-C7 come from unjudged repeats at the end.
+    /// I5 through it, I16's glance clause, I17 and the hip's drag off the mass centre (<c>vr.45b-arm-drag</c>, #183,
+    /// recording) through the turn; at the hold's end the chest within 6 degrees of the head and the hips within
+    /// <c>BodyTurn.TwistLimit</c> + 1 of the chest (<c>vr.45b-facing</c>: the hands' axis brings the chest round, the
+    /// hips step once it is twisted past the limit), and I3 there. The 40 is a twist the hips stand under: they stay
+    /// within 1 degree with no lower-body turn through its outward leg and hold (<c>vr.45b-feet-40</c>). No step
+    /// warning tick (the whole-step I19). The scripted hands' offsets from the neck are logged at the start. C5-C7
+    /// come from unjudged repeats at the end.
     /// </summary>
     IEnumerator HeadTurnStep()
     {
@@ -379,14 +383,24 @@ internal sealed partial class SelfTestRunner
 
         var home = CaseHome(rig);
         var level = Quaternion.LookRotation(Flat(VRInput.HeadRotation * Vector3.forward));
-        bodyRestore = ReleaseHead;
+        var torso = new TorsoWatch(c);
+        bodyRestore = () =>
+        {
+            ReleaseHead();
+            torso.On = false;
+        };
         ScriptHead(home, level);
         var hands = HandsNow();
         yield return StanceJudges.Baseline();
+        Plugin.Log.LogInfo("[selftest] vr.45b " + TorsoHandsLine());
+        StartCoroutine(WatchTorso(torso));
         var fails = new List<string>();
         var notes = new List<string>();
         foreach (var (to, rate) in new[] { (40f, 0f), (90f, 0f), (180f, 0f), (70f, 20f) })
         {
+            bool feet = to == 40f && rate == 0f;
+            int lower0 = AvatarPatches.Pivot.LowerTurns;
+            torso.Begin();
             string at = rate > 0f ? F($"turn {to:0} at {rate:0} deg/s") : F($"turn {to:0}");
             var whole = StanceSampler.Open();
             var motion = StanceSampler.Open();
@@ -416,14 +430,31 @@ internal sealed partial class SelfTestRunner
             float facing = Mathf.Abs(
                 Mathf.DeltaAngle(RigDriver.BodyHeading(c, 0f), RigDriver.LookHeading(c, 0f))
             );
+            float twist = Mathf.Abs(AvatarPatches.BodyFacing.Twist);
             StanceJudges.Judge(
                 "vr.45b-facing",
-                facing <= 6f,
-                F($"{at}: the body faces {facing:0} deg off the head after the hold"),
-                "6 deg",
+                facing <= 6f && twist <= BodyTurn.TwistLimit + 1f,
+                F(
+                    $"{at}: the chest faces {facing:0.0} deg off the head and {twist:0.0} deg off the hips after the hold"
+                ),
+                F($"6 deg, {BodyTurn.TwistLimit + 1f:0} deg"),
                 fails,
                 notes
             );
+            if (feet)
+            {
+                int lower = AvatarPatches.Pivot.LowerTurns - lower0;
+                StanceJudges.Judge(
+                    "vr.45b-feet-40",
+                    torso.HMost <= 1f && lower == 0,
+                    F(
+                        $"{at}: the hips moved {torso.HMost:0.00} deg with {lower} lower-body turns through the turn and its hold, the chest {torso.TMost:0.0} deg, twist {AvatarPatches.BodyFacing.Twist:0.0} deg"
+                    ),
+                    "1 deg, 0 lower-body turns",
+                    fails,
+                    notes
+                );
+            }
             StanceJudges.I3(c, at + " held", false, fails, notes);
             if (traceLegs)
                 RigDriver.TraceEveryStepUntil = Time.unscaledTime + 2.5f;
@@ -431,6 +462,17 @@ internal sealed partial class SelfTestRunner
             StanceSampler.Close(whole);
             StanceJudges.I5(at, whole, fails, notes);
             StanceJudges.I17(at, whole, fails, notes);
+            StanceJudges.Judge(
+                "vr.45b-arm-drag",
+                whole.HipDragMost <= StanceJudges.ArmDragMost,
+                F(
+                    $"{at}: the hip moved {whole.HipDragMost:0.000} m off the mass centre in the body's frame"
+                ),
+                F($"{StanceJudges.ArmDragMost:0.000} m"),
+                fails,
+                notes,
+                whole
+            );
             yield return StanceRest(7f);
         }
 
@@ -449,6 +491,7 @@ internal sealed partial class SelfTestRunner
         yield return Witness("C7-slow-turn-60");
         yield return TurnHead(home, level, hands, 60f, 0f, 20f);
         yield return StanceSettle();
+        torso.On = false;
         ReleaseHead();
         Conclude(fails, notes);
     }

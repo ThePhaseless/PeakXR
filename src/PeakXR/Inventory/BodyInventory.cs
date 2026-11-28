@@ -109,6 +109,13 @@ internal sealed class BodyInventory : IGripExtension
     /// <summary>A tracked hand is inside this slot.</summary>
     public bool Hovered(int i) => nearSlot[0] == i || nearSlot[1] == i;
 
+    /// <summary>This tracked hand is inside a slot (index 0 is the left hand, as in <see cref="UpdateHand"/>): the
+    /// torso model holds the chest so the slot stays on the shoulder or hip.</summary>
+    internal bool HandInSlot(bool left) => Valid && nearSlot[left ? 0 : 1] >= 0;
+
+    /// <summary>The slots' tracking-space yaw (degrees), for the self-test.</summary>
+    internal float SlotYaw => bodyYaw.Yaw;
+
     /// <summary>Tracking-space heading the slot faces out along: body yaw plus its place on the arc.</summary>
     public Quaternion Facing(int i) => Quaternion.Euler(0f, bodyYaw.Yaw + slots[i].Heading, 0f);
 

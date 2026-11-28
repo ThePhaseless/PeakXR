@@ -35,6 +35,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.475-stick-sprint-jump", 20f, StickSprintJumpStep());
         yield return Restoring("vr.45-lean", 180f, LeanStep());
         yield return Restoring("vr.45b-head-turn", 130f, HeadTurnStep());
+        yield return Restoring("vr.45c-torso-cases", 280f, TorsoCasesStep());
         yield return Restoring("vr.273-look-down-step-back", 100f, LookDownStep());
         yield return Restoring("vr.300-snap-turn-step", 130f, SnapTurnStepStep());
         yield return Restoring("vr.301-room-step", 120f, RoomStepStep());

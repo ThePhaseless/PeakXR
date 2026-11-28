@@ -547,6 +547,7 @@ public partial class AvatarPoseDriver
             UnleanedEye = null;
             ShiftLegs(Vector3.zero);
             leanWeight = 0f;
+            torsoTwist = 0f;
             LeanGate = "stale pose";
             SpreadTwist(true, false);
             SpreadTwist(false, false);
@@ -578,6 +579,7 @@ public partial class AvatarPoseDriver
         // emote's bow would linger in the low-pass).
         if (cfg.ArmIK && !ArmsSuspended && w > 0f)
             MeasureEyeDepth();
+        ApplyTorsoTwist();
         bool leaned = ApplyLean(w);
         if (Owner.IsLocal)
             HoldBody();
@@ -704,7 +706,8 @@ public partial class AvatarPoseDriver
             return false;
         }
         var c = Owner;
-        var forward = bodyFrame.forward;
+        // The chest's forward: the hips' frame turned by the twist the spine just took (T for the local VR body).
+        var forward = Quaternion.AngleAxis(torsoTwist, Vector3.up) * bodyFrame.forward;
         forward.y = 0f;
         var eye = head.transform.TransformPoint(eyeInHead);
         UnleanedEye = eye - hip.transform.position;

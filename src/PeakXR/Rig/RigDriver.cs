@@ -793,6 +793,8 @@ internal sealed class RigDriver : MonoBehaviour
             // Past BodyTurn's band a turn is due: within it the body stands on its own heading, which the sample uses.
             || Mathf.Abs(Mathf.DeltaAngle(BodyHeading(c, 0f), LookHeading(c, 0f)))
                 > BodyTurn.HeadSlack
+            // A chest twisted over the hips skews the torso the sample is taken in (NaN while off: no twist).
+            || Mathf.Abs(AvatarPatches.BodyFacing.Twist) > BodyTurn.HeadSlack
             // A pivot on its way moves the body under the eyes, and a heading that just turned has not settled.
             || PivotOwed.sqrMagnitude > 1e-6f
             || AvatarPatches.BodyFacing.HeadingStillSeconds < 0.6f
@@ -2442,17 +2444,18 @@ internal sealed class RigDriver : MonoBehaviour
             : RigMath.EyeAnchor(ViewRoot(c).N(), yaw, massEyes.Offset).U();
 
     /// <summary>The heading the body faces, the frame the eyes are measured in (<see cref="UpdateEyeOffset"/>): the local
-    /// VR body's own (<see cref="Avatar.AvatarPatches.BodyFacing"/>), else its flat look (Character.cs:1393), or
-    /// <paramref name="fallback"/> without one.</summary>
+    /// VR body's chest heading (T, <see cref="Avatar.AvatarPatches.BodyFacing.Heading"/>), else its flat look
+    /// (Character.cs:1393), or <paramref name="fallback"/> without one.</summary>
     internal static float BodyHeading(Character c, float fallback)
     {
         float own = c.IsLocal ? Avatar.AvatarPatches.BodyFacing.Heading : float.NaN;
         return float.IsNaN(own) ? LookHeading(c, fallback) : own;
     }
 
-    /// <summary>What a tracking-space <see cref="BodyYaw"/> (the belt, a friend reach's shoulders) follows: looking level
-    /// the heading the avatar's hips stand on, so a glance turns neither off them; looking down, or with the body on the
-    /// look, the head as ever.</summary>
+    /// <summary>What a tracking-space <see cref="BodyYaw"/> (the belt, a friend reach's shoulders) follows: looking level,
+    /// the chest heading (T, <see cref="Avatar.AvatarPatches.BodyFacing.Heading"/>) the eyes and the pose stand on, so a
+    /// glance turns neither off it; looking down (from <paramref name="lookDownPitch"/>) or without a heading, the head,
+    /// which <see cref="BodyYaw"/> then holds.</summary>
     internal static float BodyYawInput(System.Numerics.Quaternion headRot, float lookDownPitch)
     {
         float head = BodySlotLayout.HeadYawDeg(headRot);

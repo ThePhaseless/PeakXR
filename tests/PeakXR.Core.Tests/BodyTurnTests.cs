@@ -4,238 +4,455 @@ public class BodyTurnTests
 {
     const float Dt = 0.02f;
 
-    /// <summary>vr.302's glance: 70 degrees out in 0.35 s, 0.3 s there, back in 0.35 s.</summary>
-    static float Glance(float t)
+    static float Delta(float from, float to) => BodySlotLayout.DeltaAngle(from, to);
+
+    static float Smooth(float k)
     {
-        float k =
-            t < 0.35f ? t / 0.35f
-            : t < 0.65f ? 1f
-            : t < 1f ? 1f - (t - 0.65f) / 0.35f
-            : 0f;
-        return 70f * k * k * (3f - 2f * k);
+        k = Math.Clamp(k, 0f, 1f);
+        return k * k * (3f - 2f * k);
     }
 
-    static float Run(BodyTurn turn, float look, float seconds, bool free = true)
+    static TorsoHand Hanging(float frame, float side) => TorsoAxisTests.Hanging(frame, side);
+
+    /// <summary>vr.45b's scripted hand: about 0.25 m lateral, 0.40 m ahead and 0.30 m under the eyes, so 0.49 m ahead of
+    /// the neck, in the frame of <paramref name="frame"/>. The carry pose is the same hand.</summary>
+    static TorsoHand Extended(float frame, float side) =>
+        TorsoAxisTests.Hand(frame, 0.25f * side, 0.49f, -0.3f);
+
+    /// <summary>A hand out to its side at 80 degrees off <paramref name="frame"/>: 0.55 m from the neck, 0.25 m under the
+    /// eyes.</summary>
+    static TorsoHand Side(float frame, float side) =>
+        TorsoAxisTests.At(frame + 80f * side, 0.55f, -0.25f);
+
+    static TurnInputs In(
+        float look,
+        TorsoHand left,
+        TorsoHand right,
+        bool free = true,
+        float rigTurn = 0f,
+        bool frozen = false,
+        bool lookDown = false
+    ) =>
+        new()
+        {
+            Look = look,
+            Free = free,
+            RigTurn = rigTurn,
+            Frozen = frozen,
+            LookDown = lookDown,
+            Left = left,
+            Right = right,
+        };
+
+    static TurnInputs Down(float look, bool free = true, float rigTurn = 0f) =>
+        In(look, Hanging(0f, -1f), Hanging(0f, 1f), free, rigTurn);
+
+    static BodyTurn Standing(float heading = 0f)
     {
-        for (float t = 0f; t < seconds; t += Dt)
-            turn.Update(look, free, Dt);
-        return turn.Heading;
+        var turn = new BodyTurn();
+        turn.Update(Down(heading), Dt);
+        return turn;
+    }
+
+    static void Hold(BodyTurn turn, in TurnInputs inputs, float seconds, float dt = Dt)
+    {
+        for (float t = 0f; t < seconds - 1e-4f; t += dt)
+            turn.Update(inputs, dt);
     }
 
     [Fact]
-    public void TheFirstUpdate_StandsOnTheLook()
+    public void TheFirstUpdate_StandsBothHeadingsOnTheLook()
     {
         var turn = new BodyTurn();
         Assert.True(float.IsNaN(turn.Heading));
-        turn.Update(40f, true, Dt);
+        Assert.True(float.IsNaN(turn.Hips));
+        turn.Update(Down(40f), Dt);
         Assert.Equal(40f, turn.Heading);
+        Assert.Equal(40f, turn.Hips);
+        Assert.Equal(0f, turn.Twist);
+    }
+
+    [Theory]
+    [InlineData(100f, 25f)]
+    [InlineData(-100f, -25f)]
+    [InlineData(90f, 15f)]
+    public void TheNeck_DragsTheChestByExactlyTheExcess(float look, float chest)
+    {
+        var turn = Standing();
+        turn.Update(Down(look), Dt);
+        Assert.Equal(chest, turn.Heading, 3);
+        Assert.Equal(0f, turn.Hips);
     }
 
     [Fact]
-    public void AGlance_LeavesTheBodyWhereItStands()
+    public void InsideTheNeckLimit_TheChestHolds()
     {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        for (float t = 0f; t < 1f; t += Dt)
-            Assert.Equal(0f, turn.Update(Glance(t), true, Dt));
-        Assert.Equal(0f, Run(turn, 0f, 3f));
+        var turn = Standing();
+        Hold(turn, Down(70f), 2f);
+        Assert.Equal(0f, turn.Heading);
+        Assert.Equal(0f, turn.Hips);
     }
 
     [Fact]
-    public void AGlance_AfterALongStillStand_StartsNoTurn()
+    public void HandsDown_AHeadTurned60_TurnsNothing()
     {
-        // Quiet for long, the first degrees of a glance must not read as the head settling: run W, 41 deg/s of body turn
-        // armed BodyHold at every glance.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 0f, 3f);
-        for (float t = 0f; t < 1f; t += Dt)
-            Assert.Equal(0f, turn.Update(Glance(t), true, Dt));
-    }
-
-    [Fact]
-    public void ASmallLook_LeavesTheBodyWhereItStands()
-    {
-        // A real head never holds still: a body chasing it would never have its feet at rest.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 0f, 3f);
-        Assert.Equal(0f, Run(turn, turn.QuietDegrees - 1f, 3f));
-    }
-
-    [Fact]
-    public void AGlanceRepeating_NeverTurnsTheBody()
-    {
-        // vr.305 repeats the glance through 4 s of wind.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        for (float t = 0f; t < 6f; t += Dt)
-            Assert.Equal(0f, turn.Update(Glance(t % 1f), true, Dt));
-    }
-
-    [Fact]
-    public void AHeadHeldTurned_BringsTheBodyAfterTheQuietSeconds()
-    {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Assert.Equal(0f, Run(turn, 60f, turn.QuietSeconds - 2f * Dt));
-        float heading = Run(turn, 60f, 0.25f);
-        Assert.InRange(heading, 1f, 59f);
-        Assert.Equal(60f, Run(turn, 60f, 60f / turn.Rate));
-    }
-
-    [Fact]
-    public void TheBody_TurnsNoFasterThanItsRate()
-    {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 60f, turn.QuietSeconds + Dt);
-        float before = turn.Heading;
-        turn.Update(60f, true, Dt);
-        Assert.InRange(turn.Heading - before, 0f, turn.Rate * Dt + 1e-3f);
-    }
-
-    [Fact]
-    public void ASlowDrift_CountsAsQuiet_AtAnyFrameRate()
-    {
-        // Measured over a band, not per step: at 25 fps a physics step carries a frame or nothing.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        float look = 0f;
-        for (float t = 0f; t < 4f; t += Dt)
+        // No comfort pull: with the hands down the chest holds until the neck limit.
+        var turn = Standing();
+        for (float t = 0f; t < 2.6f; t += Dt)
         {
-            if ((int)(t / Dt) % 2 == 0)
-                look += 3f * 2f * Dt;
-            turn.Update(look, true, Dt);
+            float look = 60f * Smooth(t / 0.6f);
+            turn.Update(In(look, Hanging(0f, -1f), Hanging(0f, 1f)), Dt);
         }
-        // The body followed the 12 degree drift from rest to rest and stands within the quiet band of its end.
-        Assert.InRange(look - turn.Heading, 0f, turn.QuietDegrees);
+        Assert.Equal(0f, turn.Heading, 2);
+        Assert.Equal(0f, turn.Hips, 2);
     }
 
-    [Fact]
-    public void ALookMovingAgain_StopsTheBodyWhereItIs()
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(-1f)]
+    public void OneHandOutToTheSide_TurnsTheChestTo45(float side)
     {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        float heading = Run(turn, 60f, turn.QuietSeconds + 0.2f);
-        Assert.True(heading > 0f);
-        Assert.Equal(heading, turn.Update(40f, true, Dt));
+        var turn = Standing();
+        var reach = Side(0f, side);
+        var hang = Hanging(0f, -side);
+        var inputs = side > 0f ? In(0f, hang, reach) : In(0f, reach, hang);
+        Hold(turn, inputs, 1f);
+        Assert.Equal(45f * side, turn.Heading, 1f);
+        Hold(turn, inputs, 1f);
+        Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistLimit + 1f);
+        Assert.InRange(turn.AxisWeight, 0.49f, 0.51f);
     }
 
-    [Fact]
-    public void PastTheNeck_TheBodyTurnsAtOnce_UntilBackWithinIt()
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(-1f)]
+    public void OneHandAtTheCarryPose_LeavesTheChestAfterAGlance(float side)
     {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Assert.Equal(turn.Rate * Dt, turn.Update(180f - 1f, true, Dt), 3);
-        float heading = Run(turn, 179f, 0.9f);
-        Assert.Equal(179f - heading, turn.MaxOff, turn.Rate * Dt);
+        // 27 degrees off the chest, inside the reach's slack: a one-hand carry does not leave the chest resting off.
+        var turn = Standing();
+        var carry = Extended(0f, side);
+        var hang = Hanging(0f, -side);
+        for (float t = 0f; t < 2.5f; t += Dt)
+        {
+            float look =
+                30f
+                * (
+                    t < 0.6f ? Smooth(t / 0.6f)
+                    : t < 1.1f ? 1f
+                    : 1f - Smooth((t - 1.1f) / 0.6f)
+                );
+            turn.Update(side > 0f ? In(look, hang, carry) : In(look, carry, hang), Dt);
+        }
+        Assert.Equal(0f, turn.Heading, 0.5f);
     }
 
     [Fact]
-    public void TheShortWayRound_AcrossTheWrap()
+    public void LookingDown_TheHandsTurnNothing_UntilTheHeadComesUp()
     {
-        var turn = new BodyTurn();
-        turn.Update(170f, true, Dt);
-        Run(turn, -170f, turn.QuietSeconds + 1f);
-        Assert.Equal(0f, BodySlotLayout.DeltaAngle(turn.Heading, -170f), 3);
+        var turn = Standing();
+        var hang = Hanging(0f, -1f);
+        var reach = Side(0f, 1f);
+        Hold(turn, In(0f, hang, reach, lookDown: true), 1f);
+        Assert.Equal(0f, turn.Heading);
+        Assert.Equal(0f, turn.AxisWeight);
+        Hold(turn, In(0f, hang, reach), 1f);
+        Assert.Equal(45f, turn.Heading, 1f);
     }
 
     [Fact]
-    public void NotFree_CatchesUpFast()
+    public void LookingDown_TheNeckStillDragsAt75()
+    {
+        var turn = Standing();
+        turn.Update(In(85f, Hanging(0f, -1f), Hanging(0f, 1f), lookDown: true), Dt);
+        Assert.Equal(10f, turn.Heading, 3);
+    }
+
+    [Fact]
+    public void LookingDownWithAHandInASlot_TheNeckWidensTo90()
+    {
+        var turn = Standing();
+        turn.Update(In(85f, Hanging(0f, -1f), Hanging(0f, 1f), frozen: true, lookDown: true), Dt);
+        Assert.Equal(0f, turn.Heading);
+        turn.Update(In(100f, Hanging(0f, -1f), Hanging(0f, 1f), frozen: true, lookDown: true), Dt);
+        Assert.Equal(10f, turn.Heading, 3);
+    }
+
+    [Fact]
+    public void AHandInASlot_FreezesTheChest_AndTheNeckDrainsBackAfter()
+    {
+        var turn = Standing();
+        var hang = Hanging(0f, -1f);
+        // The reaching hand would turn the chest 45 degrees; in a slot it turns nothing, and the neck takes 90.
+        Hold(turn, In(90f, hang, Side(0f, 1f), frozen: true), 0.5f);
+        Assert.Equal(0f, turn.Heading);
+        Assert.True(turn.Frozen);
+        // Out of the slot with the hands down, the 15 degrees over the neck limit drain at TorsoRate, not at once.
+        turn.Update(In(90f, hang, Hanging(0f, 1f)), Dt);
+        Assert.False(turn.Frozen);
+        Assert.Equal(BodyTurn.TorsoRate * Dt, turn.Heading, 3);
+        Hold(turn, In(90f, hang, Hanging(0f, 1f)), 0.2f);
+        Assert.Equal(15f, turn.Heading, 3);
+    }
+
+    [Fact]
+    public void ARigTurn_TurnsBothHeadings()
+    {
+        var turn = Standing();
+        turn.Update(Down(100f), Dt);
+        Assert.Equal(25f, turn.Heading, 3);
+        turn.Update(Down(145f, rigTurn: 45f), Dt);
+        Assert.Equal(70f, turn.Heading, 3);
+        Assert.Equal(45f, turn.Hips, 3);
+    }
+
+    [Fact]
+    public void NotFree_CatchesBothUpFast_AndIgnoresTheLookDown()
     {
         // The stick or a walk moves the body along its look, and the air has no feet to load.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Assert.Equal(0f, Run(turn, 70f, 0.1f));
-        Assert.Equal(70f, Run(turn, 70f, 70f / turn.CatchUpRate + 2f * Dt, free: false));
+        var turn = Standing();
+        var inputs = In(70f, Hanging(0f, -1f), Hanging(0f, 1f), free: false, lookDown: true);
+        float t = turn.Heading,
+            h = turn.Hips;
+        for (int i = 0; i < 6; i++)
+        {
+            turn.Update(inputs, Dt);
+            Assert.InRange(turn.Heading - t, 0f, turn.CatchUpRate * Dt + 1e-3f);
+            Assert.InRange(turn.Hips - h, 0f, turn.CatchUpRate * Dt + 1e-3f);
+            t = turn.Heading;
+            h = turn.Hips;
+        }
+        Assert.Equal(70f, turn.Heading, 3);
+        Assert.Equal(70f, turn.Hips, 3);
     }
 
     [Fact]
-    public void ARigTurn_TurnsTheBodyWithIt_AtOnce()
+    public void TheHips_TurnAtRate_AndTheChestStaysWithinTwistMax()
     {
-        // A snap or smooth turn is the player turning the whole body, with the hands: a body left behind has its arms
-        // swung across it, and creeps 0.1 m over its feet (vr.300).
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Assert.Equal(45f, turn.Update(45f, true, Dt, 45f));
-        Assert.Equal(45f, Run(turn, 45f, 2f));
+        var turn = Standing();
+        float hips = turn.Hips;
+        for (int i = 0; i < 100; i++)
+        {
+            turn.Update(Down(170f), Dt);
+            Assert.InRange(MathF.Abs(Delta(hips, turn.Hips)), 0f, turn.Rate * Dt + 1e-3f);
+            Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistMax + 1e-3f);
+            hips = turn.Hips;
+        }
+        // The neck limit brought the chest to 95, the clamp held it to 90 until the hips came.
+        Assert.Equal(95f, turn.Heading, 3);
+        Assert.Equal(95f - BodyTurn.TwistLimit, turn.Hips, 3);
     }
 
     [Fact]
-    public void ARigTurn_UnderATurnedHead_KeepsTheHeadTurned()
+    public void TheTwistClamp_HoldsTheChestOverTheHips()
     {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        turn.Update(60f, true, Dt);
-        Assert.Equal(45f, turn.Update(105f, true, Dt, 45f));
-    }
-
-    [Fact]
-    public void ARigTurnsLaggingLook_LeavesNoGapOnceSettled()
-    {
-        // The look follows the rig a physics step late, so the body reads a gap under the band for that step. Left there,
-        // smooth 180's drawn eyes read 0.076-0.097 m off the view (run Y).
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 0f, 3f);
-        turn.Update(0f, true, Dt, 45f);
-        turn.Update(45f, true, Dt);
-        Assert.Equal(45f, Run(turn, 45f, turn.QuietSeconds + 1f));
+        var turn = Standing();
+        turn.Update(Down(170f), Dt);
+        Assert.Equal(BodyTurn.TwistMax, turn.Twist, 3);
     }
 
     [Theory]
     [InlineData(60f)]
-    [InlineData(150f)]
-    public void ARigTurn_FromASettledBody_NeverTurnsItBack(float rate)
+    [InlineData(100f)]
+    public void AGlance_UnderStillHands_LeavesTheHips(float angle)
     {
-        // The rest spot turns with the room: left behind, a settled body turned back 2-5 degrees at the start of every
-        // smooth turn (vr.300-heading).
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 0f, 3f);
-        float look = 0f;
-        for (float t = 0f; t < 2f; t += Dt)
+        // vr.45b's hands fixed ahead while the head glances: the neck may take the chest, the feet stay.
+        var turn = Standing();
+        var left = Extended(0f, -1f);
+        var right = Extended(0f, 1f);
+        for (float t = 0f; t < 1.7f + 2f; t += Dt)
         {
-            look += rate * Dt;
-            turn.Update(look, true, Dt, rate * Dt);
-            Assert.InRange(BodySlotLayout.DeltaAngle(turn.Heading, look), -0.5f, 0.5f);
+            float k =
+                t < 0.6f ? Smooth(t / 0.6f)
+                : t < 1.1f ? 1f
+                : 1f - Smooth((t - 1.1f) / 0.6f);
+            turn.Update(In(angle * k, left, right), Dt);
+            Assert.InRange(MathF.Abs(turn.Hips), 0f, 0.5f);
         }
     }
 
     [Fact]
-    public void ASnapCountedBeforeTheLookCatchesUp_KeepsTheSnap()
+    public void ANaNLook_HoldsBothHeadings_ButTheRigStillTurnsThem()
     {
-        // The step counts the rig's snap while the look still holds last frame's value: a rest spot left behind turned the
-        // body back 4.8 degrees in two steps (vr.300-heading).
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 0f, 3f);
-        turn.Update(0f, true, Dt, 30f);
-        turn.Update(0f, true, Dt);
-        turn.Update(30f, true, Dt);
-        Assert.Equal(30f, turn.Heading, 0.01f);
-        Assert.Equal(30f, Run(turn, 30f, 2f), 0.01f);
+        var turn = Standing();
+        turn.Update(Down(100f), Dt);
+        Hold(turn, Down(float.NaN), 0.5f);
+        Assert.Equal(25f, turn.Heading, 3);
+        Assert.Equal(0f, turn.Hips);
+        turn.Update(Down(float.NaN, rigTurn: 30f), Dt);
+        Assert.Equal(55f, turn.Heading, 3);
+        Assert.Equal(30f, turn.Hips, 3);
+
+        var fresh = new BodyTurn();
+        fresh.Update(Down(float.NaN), Dt);
+        Assert.True(float.IsNaN(fresh.Heading));
     }
 
     [Fact]
-    public void RebaseRig_CountsNoTurn_TheHeadingStays()
+    public void Reset_StandsOnTheNextLook()
+    {
+        var turn = Standing();
+        turn.Update(Down(100f), Dt);
+        turn.Reset();
+        Assert.True(float.IsNaN(turn.Heading));
+        Assert.True(float.IsNaN(turn.Hips));
+        Assert.True(float.IsNaN(turn.Twist));
+        turn.Update(Down(90f), Dt);
+        Assert.Equal(90f, turn.Heading);
+        Assert.Equal(90f, turn.Hips);
+    }
+
+    [Fact]
+    public void Reset_DropsAWidenedNeck()
+    {
+        var turn = Standing();
+        turn.Update(In(0f, Hanging(0f, -1f), Hanging(0f, 1f), frozen: true), Dt);
+        turn.Reset();
+        turn.Update(Down(0f), Dt);
+        turn.Update(Down(90f), Dt);
+        Assert.Equal(15f, turn.Heading, 3);
+    }
+
+    [Fact]
+    public void AZeroStep_ChangesNothing()
+    {
+        var turn = Standing();
+        turn.Update(Down(179f, free: false), 0f);
+        Assert.Equal(0f, turn.Heading);
+        Assert.Equal(0f, turn.Hips);
+    }
+
+    // vr.45b: the head eased over 0.6 s (SmoothStep) or turned at 20 deg/s, the hands at the logged offsets turned with
+    // the head about the neck, each turn held 4 s, then back.
+
+    sealed class Trace
+    {
+        public float MaxHipsStep;
+        public float MaxTwist;
+        public float MaxHipsRate;
+        public float ChestAtHipsStart = float.NaN;
+    }
+
+    static Trace Leg(BodyTurn turn, float from, float to, float seconds, float hold, float dt = Dt)
+    {
+        var trace = new Trace();
+        for (float t = 0f; t < seconds + hold - 1e-4f; t += dt)
+        {
+            float look = from + (to - from) * Smooth((t + dt) / seconds);
+            Step(turn, look, dt, trace);
+        }
+        return trace;
+    }
+
+    static void Step(BodyTurn turn, float look, float dt, Trace trace)
+    {
+        float hips = turn.Hips;
+        turn.Update(In(look, Extended(look, -1f), Extended(look, 1f)), dt);
+        float step = MathF.Abs(Delta(hips, turn.Hips));
+        trace.MaxHipsStep = MathF.Max(trace.MaxHipsStep, step);
+        trace.MaxHipsRate = MathF.Max(trace.MaxHipsRate, step / dt);
+        trace.MaxTwist = MathF.Max(trace.MaxTwist, MathF.Abs(turn.Twist));
+        if (step > 1e-4f && float.IsNaN(trace.ChestAtHipsStart))
+            trace.ChestAtHipsStart = MathF.Abs(Delta(hips, turn.Heading));
+    }
+
+    static BodyTurn Rest(float dt = Dt)
+    {
+        var turn = new BodyTurn();
+        var trace = new Trace();
+        for (int i = 0; i < 10; i++)
+            Step(turn, 0f, dt, trace);
+        return turn;
+    }
+
+    [Fact]
+    public void Vr45b_A40DegreeTurn_TwistsTheChestAndLeavesTheFeet()
+    {
+        var turn = Rest();
+        Leg(turn, 0f, 40f, 0.6f, 4f);
+        Assert.Equal(0f, turn.Hips, 0.5f);
+        Assert.InRange(MathF.Abs(Delta(turn.Heading, 40f)), 0f, 6f);
+        Leg(turn, 40f, 0f, 0.6f, 4f);
+        Assert.Equal(0f, turn.Hips, 0.5f);
+        Assert.InRange(MathF.Abs(turn.Heading), 0f, 6f);
+    }
+
+    [Theory]
+    [InlineData(90f)]
+    [InlineData(180f)]
+    public void Vr45b_ABigTurn_StepsTheFeetAtRate(float angle)
+    {
+        var turn = Rest();
+        foreach (var (from, to) in new[] { (0f, angle), (angle, 0f) })
+        {
+            var trace = Leg(turn, from, to, 0.6f, 4f);
+            Assert.InRange(trace.MaxHipsStep, 0f, turn.Rate * Dt + 1e-3f);
+            Assert.InRange(trace.MaxTwist, 0f, BodyTurn.TwistMax + 1e-3f);
+            Assert.InRange(MathF.Abs(Delta(turn.Heading, to)), 0f, 6f);
+            Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistLimit + 1f);
+        }
+    }
+
+    [Fact]
+    public void Vr45b_ASlow70_StartsTheFeetOnlyPastTheTwistLimit()
+    {
+        var turn = Rest();
+        var trace = new Trace();
+        for (float look = 20f * Dt; look <= 70f + 1e-3f; look += 20f * Dt)
+            Step(turn, look, Dt, trace);
+        for (float t = 0f; t < 4f; t += Dt)
+            Step(turn, 70f, Dt, trace);
+        Assert.InRange(trace.ChestAtHipsStart, BodyTurn.TwistLimit, BodyTurn.TwistLimit + 1f);
+        Assert.InRange(trace.MaxHipsRate, 0f, 21f);
+        Assert.InRange(MathF.Abs(Delta(turn.Heading, 70f)), 0f, 6f);
+
+        var back = new Trace();
+        for (float look = 70f - 20f * Dt; look >= -1e-3f; look -= 20f * Dt)
+            Step(turn, look, Dt, back);
+        for (float t = 0f; t < 4f; t += Dt)
+            Step(turn, 0f, Dt, back);
+        Assert.InRange(back.MaxHipsRate, 0f, 21f);
+        Assert.InRange(MathF.Abs(turn.Heading), 0f, 6f);
+        Assert.InRange(MathF.Abs(turn.Twist), 0f, BodyTurn.TwistLimit + 1f);
+    }
+
+    [Fact]
+    public void TheModel_ReadsTheSameAtAnyStep()
+    {
+        var fine = Rest(0.01f);
+        var coarse = Rest(0.02f);
+        Leg(fine, 0f, 90f, 0.6f, 1f, 0.01f);
+        Leg(coarse, 0f, 90f, 0.6f, 1f, 0.02f);
+        Assert.InRange(MathF.Abs(Delta(fine.Heading, coarse.Heading)), 0f, 1f);
+        Assert.InRange(MathF.Abs(Delta(fine.Hips, coarse.Hips)), 0f, 1f);
+
+        var a = Standing();
+        var b = Standing();
+        Hold(a, In(0f, Hanging(0f, -1f), Side(0f, 1f)), 0.3f, 0.01f);
+        Hold(b, In(0f, Hanging(0f, -1f), Side(0f, 1f)), 0.3f, 0.02f);
+        Assert.InRange(MathF.Abs(Delta(a.Heading, b.Heading)), 0f, 1f);
+        Assert.InRange(MathF.Abs(Delta(a.Hips, b.Hips)), 0f, 1f);
+    }
+
+    [Fact]
+    public void RebaseRig_CountsNoTurn_TheHeadingsStay()
     {
         // A recenter, a takeover's restore or a static view writes the rig's yaw: no player turn.
         var turn = new BodyTurn();
-        turn.Update(0f, true, Dt, turn.TurnRig(10f));
+        turn.Update(Down(0f, rigTurn: turn.TurnRig(10f)), Dt);
         turn.RebaseRig(10f, 70f);
         Assert.Equal(0f, turn.TurnRig(70f));
         Assert.Equal(0f, turn.Heading);
+        Assert.Equal(0f, turn.Hips);
     }
 
     [Fact]
-    public void RebaseRig_KeepsATurnNotYetCounted()
+    public void RebaseRig_KeepsATurnNotYetCounted_OnBothHeadings()
     {
         var turn = new BodyTurn();
-        turn.Update(0f, true, Dt, turn.TurnRig(10f));
+        turn.Update(Down(0f, rigTurn: turn.TurnRig(10f)), Dt);
         turn.RebaseRig(40f, 70f);
         Assert.Equal(30f, turn.Heading, 3);
+        Assert.Equal(30f, turn.Hips, 3);
         Assert.Equal(0f, turn.TurnRig(70f));
     }
 
@@ -248,94 +465,18 @@ public class BodyTurnTests
     }
 
     [Fact]
-    public void Reset_StandsOnTheNextLook()
-    {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        turn.Reset();
-        Assert.True(float.IsNaN(turn.Heading));
-        turn.Update(90f, true, Dt);
-        Assert.Equal(90f, turn.Heading);
-    }
-
-    [Fact]
-    public void AZeroStep_ChangesNothing()
-    {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Assert.Equal(0f, turn.Update(179f, false, 0f));
-    }
-
-    [Fact]
-    public void NotFree_EndsOnTheLook_NotOnTheSpotTheHeadRested()
-    {
-        // The stick walks along the look, inside the band too: a body left on the rest spot walks up to 5 degrees sideways.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 0f, turn.QuietSeconds + Dt);
-        Assert.Equal(4f, turn.Update(4f, false, Dt));
-    }
-
-    [Fact]
-    public void FreeAgain_AfterACatchUp_StaysWhereItCaughtUp()
-    {
-        // A rest spot from before the catch-up would turn a standing body back to it, for no move of the head.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 0f, turn.QuietSeconds + Dt);
-        Run(turn, 4f, 2f * Dt, free: false);
-        Assert.Equal(4f, Run(turn, 4f, 1f));
-    }
-
-    [Fact]
-    public void AStillHead_JitteringAcrossTheWrap_IsQuiet()
-    {
-        // +179 to -179 is 2 degrees, not 358: read as a move, the head never comes to rest and the body stops 80 short.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        bool plus = false;
-        for (float t = 0f; t < 3f; t += Dt, plus = !plus)
-            turn.Update(plus ? 179f : -179f, true, Dt);
-        Assert.InRange(MathF.Abs(BodySlotLayout.DeltaAngle(turn.Heading, 180f)), 0f, 1.1f);
-    }
-
-    [Theory]
-    [InlineData(0.01f)]
-    [InlineData(0.04f)]
-    public void TheQuietClock_ReadsSeconds_AtAnyStep(float dt)
-    {
-        var turn = new BodyTurn();
-        turn.Update(0f, true, dt);
-        for (float t = 0f; t < turn.QuietSeconds - 2f * dt; t += dt)
-            Assert.Equal(0f, turn.Update(60f, true, dt));
-        for (float t = 0f; t < 0.2f; t += dt)
-            turn.Update(60f, true, dt);
-        Assert.InRange(turn.Heading, 1f, 59f);
-    }
-
-    [Fact]
-    public void AStickStart_UnderATurnedHead_FacesTheLookWithinAStride()
-    {
-        // The game walks along the look: a stick pressed mid glance must not walk the body sideways for long.
-        var turn = new BodyTurn();
-        turn.Update(0f, true, Dt);
-        Run(turn, 70f, 0.5f);
-        Assert.Equal(0f, turn.Heading);
-        Assert.Equal(70f, Run(turn, 70f, 0.11f, free: false));
-    }
-
-    [Fact]
     public void TheRigsYaw_TurnsTheBodyOnce_AndNowBetweenSteps()
     {
         // The heading changes on a physics step and the pose reads it on every frame: read late, a 45 degree snap reads as
         // a 17 degree lean (run U2). Counted twice, the body ends past the look.
         var turn = new BodyTurn();
-        turn.Update(0f, true, Dt, turn.TurnRig(10f));
+        turn.Update(Down(0f, rigTurn: turn.TurnRig(10f)), Dt);
         Assert.Equal(40f, turn.HeadingAt(50f));
-        turn.Update(40f, true, Dt, turn.TurnRig(50f));
+        turn.Update(Down(40f, rigTurn: turn.TurnRig(50f)), Dt);
         Assert.Equal(40f, turn.Heading);
         Assert.Equal(40f, turn.HeadingAt(50f));
         Assert.Equal(25f, turn.HeadingAt(35f));
+        Assert.Equal(50f, turn.RigYaw);
     }
 
     [Fact]
@@ -343,11 +484,11 @@ public class BodyTurnTests
     {
         // Climbing leaves the heading unset while the rig still turns: the first step back must not take that for a turn.
         var turn = new BodyTurn();
-        turn.Update(0f, true, Dt, turn.TurnRig(0f));
+        turn.Update(Down(0f, rigTurn: turn.TurnRig(0f)), Dt);
         turn.Reset();
         Assert.True(float.IsNaN(turn.HeadingAt(90f)));
         turn.TurnRig(90f);
-        turn.Update(90f, true, Dt, turn.TurnRig(90f));
+        turn.Update(Down(90f, rigTurn: turn.TurnRig(90f)), Dt);
         Assert.Equal(90f, turn.HeadingAt(90f));
     }
 
