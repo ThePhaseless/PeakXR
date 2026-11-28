@@ -631,8 +631,12 @@ internal sealed partial class SelfTestRunner
         ReleaseHead();
         Conclude(fails, notes);
         // A cluttered slab is no product fault but leaves I9-slope unjudged: a SKIP, not a PASS, unless a part failed.
+        // The whole-step judges still read the parts that ran, and their failure fails the step.
         if (!onSlab && fails.Count == 0)
+        {
             SetupSkip(stepNote);
+            stepSkipJudged = true;
+        }
     }
 
     // ---------------------------------------------------------------- vr.308
