@@ -26,7 +26,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.126: on a wall (the vr.15 grip), holding the emote binding keeps the wheel shut (GUIManager.UpdateEmoteWheel,
-    /// A/GUIManager.cs:589 tests isClimbing) and the opening hand gets NotWhileClimbing.
+    /// A/GUIManager.cs:589 tests isClimbing) and the opening hand gets the NotWhileClimbing buzz (no ring).
     /// </summary>
     IEnumerator WheelClimbingStep()
     {
@@ -54,13 +54,7 @@ internal sealed partial class SelfTestRunner
             bool hand = RadialWheels.OpeningHandLeft(VRAction.Emote);
             float mark = CueMark();
             Script(hand).Secondary = true;
-            yield return ExpectCue(
-                hand,
-                DenyReason.NotWhileClimbing,
-                mark,
-                EmoteOpenSeconds,
-                seen: false
-            );
+            yield return ExpectBuzz(hand, DenyReason.NotWhileClimbing, mark, EmoteOpenSeconds);
             bool opened = gui.emoteWheel.activeInHierarchy;
             Script(hand).Secondary = false;
             if (stepOk && opened)
@@ -201,10 +195,11 @@ internal sealed partial class SelfTestRunner
             Fail($"the held pose played {played} emotes, not 1");
             yield break;
         }
-        yield return ExpectCue(hand, DenyReason.HappenedHere, mark);
+        // The emote is the answer: no PeakXR cue on that hand.
+        yield return ExpectNoCue(hand, mark, 0f);
         if (!stepOk)
             yield break;
-        notes.Add($"thumbs up: played {GestureEmotes.LastPlayed} once, confirmed: {cueNote}");
+        notes.Add($"thumbs up: played {GestureEmotes.LastPlayed} once, no cue");
 
         // Further out, as many players hold it, still a thumbs-up: past vr.127's cooldown (2 s), on the longer dwell.
         yield return Wait(2.2f);
@@ -277,7 +272,7 @@ internal sealed partial class SelfTestRunner
     /// vr.447 (issue #82): a thumbs-up made inside the 2 s emote cooldown plays nothing, so it never stamped the hand
     /// and its fist pressed the head-aimed interact at GripAt + 1.2 s. One thumbs-up plays, the hand opens, a second
     /// one is made at once and held past the 1.2 s cap: it must not play, the grip's interact
-    /// (PhysicalInteraction.GripInteractActive) must never press, and the hand gets the light TooSoon notice.
+    /// (PhysicalInteraction.GripInteractActive) must never press, and the hand gets one TooSoon buzz (no ring).
     /// </summary>
     IEnumerator ThumbsUpCooldownStep()
     {
@@ -332,7 +327,7 @@ internal sealed partial class SelfTestRunner
             Fail("the cooldown-blocked thumbs-up's fist pressed the head-aimed interact: " + note);
         if (!stepOk)
             yield break;
-        yield return ExpectCue(hand, DenyReason.TooSoon, mark, within: 0f);
+        yield return ExpectBuzz(hand, DenyReason.TooSoon, mark, 0f);
         if (stepOk)
             Note(note + "; " + cueNote);
         yield return Wait(0.3f);

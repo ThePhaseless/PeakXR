@@ -31,15 +31,17 @@ public enum DenyReason : byte
     FriendsFar,
     PocketsFull,
     StuckToHand,
+
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     ItemWouldDrop,
 
     /// <summary>The VR practice was started online or in a run; it runs only from the title or the solo airport.</summary>
     NotHere,
 
-    /// <summary>A notice, not a refusal: the held item went to its belt slot when a climb started.</summary>
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     Stowed,
 
-    /// <summary>A notice: the held item fell when a climb or carry started; marks where it lies.</summary>
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     Dropped,
 
     /// <summary>A held torch, lantern, candle or flare is not lit, so touching it to a fire or fuse does nothing.</summary>
@@ -63,7 +65,7 @@ public enum DenyReason : byte
     /// nobody is down at all (an effigy).</summary>
     NotInTrouble,
 
-    /// <summary>Climbing or this action would drop the worn backpack.</summary>
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     PackWouldDrop,
 
     /// <summary>A control or door that is locked for now.</summary>
@@ -75,13 +77,13 @@ public enum DenyReason : byte
     /// <summary>A wall, or ground to build on, too steep: the hand slides off, the build will not stand.</summary>
     TooSteep,
 
-    /// <summary>Too heavy to lift or carry this way (the big snowball).</summary>
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     TooHeavy,
 
     /// <summary>Food that went bad or was wrecked by cooking.</summary>
     Spoiled,
 
-    /// <summary>Held over a fire, but it does not cook (or the fire is spent).</summary>
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     CantCook,
 
     /// <summary>The use needs a friend in front of the item (feeding, bandaging another).</summary>
@@ -96,7 +98,7 @@ public enum DenyReason : byte
     /// <summary>You are turned to stone: nothing can be used.</summary>
     Petrified,
 
-    /// <summary>Its fuse is lit: it cannot be put away or switched.</summary>
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     FuseLit,
 
     /// <summary>A warning, not a refusal: about to burn, explode or hurt (over-cooking, a lethal item). Drawn by
@@ -106,20 +108,20 @@ public enum DenyReason : byte
     /// <summary>Push to talk tried while the game's mic mode is Voice Activation: the mic is always open.</summary>
     MicAlwaysOn,
 
-    /// <summary>This hand's item has no use for the gesture: the other (free) hand does it.</summary>
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     UseOtherHand,
 
     /// <summary>Stuck fast for now (a thorn that will not come out while you are caught).</summary>
     Stuck,
 
-    /// <summary>A notice: the chest or bones brought fallen friends back.</summary>
+    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
     Revived,
 
     /// <summary>A notice: this ascent allows no revives, so the chest only gives items.</summary>
     NoRevive,
 
-    /// <summary>A notice: something happened here on its own (a cannon about to fire, a checkpoint saved, the
-    /// helicopter summoned). Pin glyph, teal ring at the spot, the notice bell.</summary>
+    /// <summary>A notice: something happened here on its own, or a system note (an item swapped on pickup). Teal
+    /// ring at the spot, the notice bell.</summary>
     HappenedHere,
 
     /// <summary>The drop button with nothing in hand: on the upper button, where the other hand's pings, so a player
@@ -136,67 +138,15 @@ public enum DenyReason : byte
     /// before the scout statue's socket, #251): one item in hand at a time, so the grip does nothing there.</summary>
     InTheWay,
 
+    /// <summary>A coaching mark, not a refusal: where the hand should go or the gesture to make.</summary>
+    Coach,
+
     /// <summary>A pack's pocket that already holds an item while another pocket is free: the put goes into an empty
     /// one (the pocket panel, #257). <see cref="PackFull"/> when none is free.</summary>
     PocketFull,
 
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
-}
-
-/// <summary>
-/// Up to <see cref="Capacity"/> extra spots a cue marks besides its main one (each missing friend), held in
-/// fields so a hint carrying them never allocates. Spots past the capacity are dropped.
-/// </summary>
-public readonly struct SpotSet
-{
-    public const int Capacity = 4;
-
-    private readonly System.Numerics.Vector3 a,
-        b,
-        c,
-        d;
-
-    public int Count { get; }
-
-    private SpotSet(
-        System.Numerics.Vector3 a,
-        System.Numerics.Vector3 b,
-        System.Numerics.Vector3 c,
-        System.Numerics.Vector3 d,
-        int count
-    )
-    {
-        this.a = a;
-        this.b = b;
-        this.c = c;
-        this.d = d;
-        Count = count;
-    }
-
-    /// <summary>This set with <paramref name="spot"/> added at the end; unchanged when full.</summary>
-    public SpotSet And(System.Numerics.Vector3 spot) =>
-        Count switch
-        {
-            0 => new SpotSet(spot, b, c, d, 1),
-            1 => new SpotSet(a, spot, c, d, 2),
-            2 => new SpotSet(a, b, spot, d, 3),
-            3 => new SpotSet(a, b, c, spot, 4),
-            _ => this,
-        };
-
-    /// <summary>Spot <paramref name="i"/>; zero outside 0..Count-1.</summary>
-    public System.Numerics.Vector3 this[int i] =>
-        i >= Count
-            ? default
-            : i switch
-            {
-                0 => a,
-                1 => b,
-                2 => c,
-                3 => d,
-                _ => default,
-            };
 }
 
 /// <summary>Short English labels (20 characters at most) shown by the hand or target.</summary>
@@ -220,43 +170,34 @@ public static class DenyText
             DenyReason.KeepHolding => "Keep holding",
             DenyReason.MovedAway => "Moved too far",
             DenyReason.NotWhileClimbing => "Not while climbing",
-            DenyReason.HandsFull => "Hands full",
+            DenyReason.HandsFull => "This hand is busy",
             DenyReason.TooSoon => "Too soon",
             DenyReason.PackFull => "Backpack full",
             DenyReason.CantSwitch => "Can't switch now",
             DenyReason.NeedsGround => "Feet on the ground",
-            DenyReason.AimLower => "Too steep up",
-            DenyReason.AimHigher => "Too steep down",
+            DenyReason.AimLower => "Aimed too high",
+            DenyReason.AimHigher => "Aimed too low",
             DenyReason.FriendsFar => "Friends too far",
             DenyReason.PocketsFull => "Pockets full",
             DenyReason.StuckToHand => "Stuck to your hand",
-            DenyReason.ItemWouldDrop => "Climbing drops it",
             DenyReason.NotHere => "Not here",
-            DenyReason.Stowed => "Stowed on your belt",
-            DenyReason.Dropped => "Your item fell here",
             DenyReason.NotLit => "Not lit",
             DenyReason.Blocked => "Blocked",
             DenyReason.Occupied => "In use",
             DenyReason.Unanchored => "Not tied off",
             DenyReason.Carried => "Being carried",
             DenyReason.NotInTrouble => "Nobody needs help",
-            DenyReason.PackWouldDrop => "Drops your backpack",
             DenyReason.Locked => "Locked",
             DenyReason.NotNow => "Not now",
             DenyReason.TooSteep => "Too steep",
-            DenyReason.TooHeavy => "Too heavy",
             DenyReason.Spoiled => "Spoiled",
-            DenyReason.CantCook => "Won't cook",
             DenyReason.NeedsFriend => "Needs a friend",
             DenyReason.NoPath => "No way through",
             DenyReason.CantClone => "Can't copy that",
             DenyReason.Petrified => "Turned to stone",
-            DenyReason.FuseLit => "Fuse is lit",
             DenyReason.DangerSoon => "Careful",
             DenyReason.MicAlwaysOn => "Mic is always on",
-            DenyReason.UseOtherHand => "This hand is busy",
             DenyReason.Stuck => "Stuck fast",
-            DenyReason.Revived => "Friends revived",
             DenyReason.NoRevive => "No revive this climb",
             DenyReason.HappenedHere => "Here",
             DenyReason.NothingHeld => "Nothing to drop",
@@ -267,7 +208,8 @@ public static class DenyText
             _ => "",
         };
 
-    /// <summary>What would work instead: the next step, so a refusal teaches the rule (24 characters at most).</summary>
+    /// <summary>What would work instead, for a kept refusal whose next step the game does not show (24 characters at
+    /// most). Empty for the rest: the player knows PEAK, so a cue never teaches its rules.</summary>
     public static string Hint(DenyReason reason) =>
         reason switch
         {
@@ -275,49 +217,21 @@ public static class DenyText
             DenyReason.NoWall => "Aim at a closer wall",
             DenyReason.Overhang => "Grip the side instead",
             DenyReason.TooFlat => "Walk up it",
-            DenyReason.NoStamina => "Rest to recover",
-            DenyReason.NeedsTwoHands => "Grip with the other hand",
             DenyReason.CantThrow => "Open slowly to drop it",
-            DenyReason.CantHolster => "Carry or drop it",
-            DenyReason.PackFull => "Free a pocket first",
-            DenyReason.CantSwitch => "Finish what you're doing",
-            DenyReason.NeedsGround => "Stand on solid ground",
-            DenyReason.AimLower => "Aim lower",
-            DenyReason.AimHigher => "Aim higher",
-            DenyReason.FriendsFar => "Gather everyone here",
-            DenyReason.PocketsFull => "Drop or stash an item",
+            DenyReason.AimLower => "Point the shooter lower",
+            DenyReason.AimHigher => "Point the shooter higher",
             DenyReason.StuckToHand => "Swing hard to throw it",
-            DenyReason.ItemWouldDrop => "Put it down first",
             DenyReason.NotHere => "Start it from the title",
-            DenyReason.Dropped => "Pick it up at the ring",
             DenyReason.WrongAngle => "Face them from the ring",
-            DenyReason.KeepHolding => "Hold the trigger",
             DenyReason.MovedAway => "Stay by the piton",
-            DenyReason.NotWhileClimbing => "Stand on the ground",
-            DenyReason.HandsFull => "Put your item away",
+            DenyReason.HandsFull => "Use your other hand",
             DenyReason.TooSoon => "Wait a moment",
             DenyReason.NotLit => "Pull trigger to light it",
             DenyReason.Blocked => "Use the window in front",
-            DenyReason.Occupied => "Wait until it's free",
-            DenyReason.Unanchored => "Tie it off first",
-            DenyReason.Carried => "Grab a hold first",
-            DenyReason.PackWouldDrop => "Take the pack off first",
-            DenyReason.Locked => "Open it another way",
-            DenyReason.NotNow => "Close the menu first",
-            DenyReason.TooSteep => "Find a flatter spot",
-            DenyReason.TooHeavy => "Push or roll it",
-            DenyReason.CantCook => "Try another food",
-            DenyReason.NeedsFriend => "Bring it to a friend",
-            DenyReason.NoPath => "Aim at open ground",
-            DenyReason.FuseLit => "Let it go off first",
             DenyReason.DangerSoon => "Pull it away now",
             DenyReason.MicAlwaysOn => "Just talk",
-            DenyReason.UseOtherHand => "Use your other hand",
-            DenyReason.Stuck => "Get free first",
-            DenyReason.NoRevive => "Keep them safe instead",
             DenyReason.NothingHeld => "Ping on the other hand",
             DenyReason.CantDrop => "It stays in your hand",
-            DenyReason.WouldPetrify => "A campfire lowers it",
             DenyReason.InTheWay => "Aim past it",
             DenyReason.PocketFull => "Pick an empty pocket",
             _ => "",
@@ -340,6 +254,71 @@ public static class DenyText
         return hint.Length == 0
             ? label
             : label + "\n<size=72%><color=#d8f4ee>" + hint + "</color></size>";
+    }
+}
+
+/// <summary>
+/// How much of a cue each reason gets (cue audit 2026-11-28). A player who knows PEAK reads most refusals from the
+/// game itself, so those get only the press haptic; the rest keep the ring, sound and label. One table for every
+/// entry point and the self-test, so they never disagree.
+/// </summary>
+public static class CueBudget
+{
+    /// <summary>
+    /// Only the press haptic by default: no ring, sound, label, tint or hint. The partial reasons (CantUse, TooSoon,
+    /// PackFull, CantSwitch, Blocked, Locked, NotNow, NeedsFriend) are kept by the few call sites that opt in, so a
+    /// missed site falls back to fewer cues. NeedsTwoHands is here because its caller draws the second-grip ring.
+    /// </summary>
+    public static bool HapticOnly(DenyReason reason) =>
+        reason
+            is DenyReason.NoStamina
+                or DenyReason.NeedsTwoHands
+                or DenyReason.UsedUp
+                or DenyReason.NotWhileClimbing
+                or DenyReason.NeedsGround
+                or DenyReason.FriendsFar
+                or DenyReason.PocketsFull
+                or DenyReason.Occupied
+                or DenyReason.Unanchored
+                or DenyReason.Carried
+                or DenyReason.NotInTrouble
+                or DenyReason.TooSteep
+                or DenyReason.Spoiled
+                or DenyReason.NoPath
+                or DenyReason.CantClone
+                or DenyReason.Petrified
+                or DenyReason.Stuck
+                or DenyReason.NoRevive
+                // Partial: kept where a call site opts in.
+                or DenyReason.CantUse
+                or DenyReason.TooSoon
+                or DenyReason.PackFull
+                or DenyReason.CantSwitch
+                or DenyReason.Blocked
+                or DenyReason.Locked
+                or DenyReason.NotNow
+                or DenyReason.NeedsFriend
+                // Retired: nothing raises them.
+                or DenyReason.ItemWouldDrop
+                or DenyReason.Stowed
+                or DenyReason.Dropped
+                or DenyReason.PackWouldDrop
+                or DenyReason.TooHeavy
+                or DenyReason.CantCook
+                or DenyReason.FuseLit
+                or DenyReason.UseOtherHand
+                or DenyReason.Revived;
+
+    /// <summary>The refused thing turns red only for an item in the way, the one case the ring alone cannot point
+    /// at. Placement ghosts keep their own red preview.</summary>
+    public static bool Tints(DenyReason reason) => reason == DenyReason.InTheWay;
+
+    /// <summary>The sound a shown cue plays: none for a coaching mark or the hold ring, the bell for a notice,
+    /// refused otherwise.</summary>
+    public static bool SoundFor(DenyReason reason, bool notice, out CueSound sound)
+    {
+        sound = notice ? CueSound.Notice : CueSound.Refused;
+        return reason is not (DenyReason.Coach or DenyReason.KeepHolding);
     }
 }
 
@@ -422,8 +401,8 @@ public readonly struct HapticPulse
 
 /// <summary>
 /// The "denied" feel: three firm, quick ticks (<see cref="HapticVocabulary.Deny"/>). Success cues are single pulses
-/// and the hazard hold an ALARM pair, so a triple never reads as either. <see cref="Slip"/> fades out, for a hand
-/// sliding off a surface it cannot hold. A refusal is Alert priority and, at 0.5 felt, the strongest thing the hand
+/// and the hazard hold an ALARM pair, so a triple never reads as either. <see cref="Slip"/> is one long fading buzz,
+/// for a hand sliding off a surface it cannot hold. A refusal is Alert priority and, at 0.5 felt, the strongest thing the hand
 /// feels (<see cref="HapticVocabulary.Ceiling"/>).
 /// </summary>
 public static class DenyHaptics
@@ -433,13 +412,7 @@ public static class DenyHaptics
     public static readonly HapticPulse[] Slip = HapticVocabulary.Slip;
 
     public static HapticPulse[] For(DenyReason reason) =>
-        reason
-            is DenyReason.Overhang
-                or DenyReason.TooFlat
-                or DenyReason.TooSteep
-                or DenyReason.TooHeavy
-            ? Slip
-            : Deny;
+        reason is DenyReason.Overhang or DenyReason.TooFlat or DenyReason.TooSteep ? Slip : Deny;
 }
 
 /// <summary>
@@ -447,7 +420,7 @@ public static class DenyHaptics
 /// <see cref="Contact"/> is one TICK as the hand meets a thing, <see cref="Cancel"/> marks an attempt called off
 /// (sound only, no pulse), <see cref="EndStop"/> one hard thunk at a gesture's limit, <see cref="Danger"/> an ALARM as
 /// harm nears, <see cref="StepWarn"/> faint RAMP ticks on the off hand as a lean nears the point where the body steps
-/// after the head and <see cref="Slip"/> the fading triple of a hand torn off what it held. Appended only.
+/// after the head and <see cref="Slip"/> the long fading buzz of a hand torn off what it held. Appended only.
 /// </summary>
 public enum CueFeel : byte
 {

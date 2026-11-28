@@ -84,9 +84,6 @@ internal sealed class PackPanelState
         }
     }
 
-    /// <summary>The pack the cues tint: the ground item or the worn view.</summary>
-    public Component Tint => Ground != null ? Ground : Visuals;
-
     /// <summary>World centre of <paramref name="row"/>.</summary>
     public Vector3 RowWorld(int row)
     {
@@ -280,7 +277,8 @@ internal sealed class PackPanel : IGripExtension
         if (visuals.view == null || !visuals.view.activeSelf)
         {
             LastRefusal = DenyReason.Occupied;
-            Affordance.DenyAtHand(left, DenyReason.Occupied, default, visuals);
+            // Kept: the finished cast opened nothing (vanilla's wheel is skipped).
+            Affordance.DenyKeptAtHand(left, DenyReason.Occupied);
             return;
         }
         forcedPick = new Pick
@@ -866,13 +864,15 @@ internal sealed class PackPanel : IGripExtension
     private static int Pockets(int slotCount, BackpackData data) =>
         data == null ? 0 : Mathf.Clamp(Mathf.Min(slotCount, data.itemSlots.Length), 0, MaxPockets);
 
+    // Kept whatever the cue budget says: the panel took the grip or release from the item's own use, so its
+    // refusal must be seen (cue audit, the pointed-pack rule).
     private void Refuse(bool left, PackPanelState p, int row, DenyReason why)
     {
         LastRefusal = why;
         if (p != null && p.Open && row >= 0 && row < p.Rows)
-            Affordance.Deny(left, p.RowWorld(row), why, default, p.Tint);
+            Affordance.DenyKept(left, p.RowWorld(row), why);
         else
-            Affordance.DenyAtHand(left, why);
+            Affordance.DenyKeptAtHand(left, why);
     }
 
     // ------------------------------------------------------------------ pointing

@@ -12,6 +12,8 @@ namespace PeakXR.Core;
 /// <item><see cref="Feel"/>: record a non-refusal haptic (<see cref="CueFeel"/>); kept apart from refusals.</item>
 /// <item><see cref="Fired(bool, DenyReason, float, out string)"/>: every channel fired for that reason on that hand
 /// since a time; the overload with <c>tint</c> also needs the red preview seen.</item>
+/// <item><see cref="Buzzed"/>: a haptic-only refusal (<see cref="CueBudget.HapticOnly"/>) reached that hand with no
+/// ring.</item>
 /// <item><see cref="Felt"/>: that feel reached that hand since a time.</item>
 /// <item><see cref="Quiet"/>: no refusal channel fired on that hand since a time (feels do not count).</item>
 /// <item><see cref="Hand"/>, <see cref="LastSound"/>: the raw records, for notes.</item>
@@ -134,7 +136,8 @@ public sealed class CueCapture
     /// <summary>
     /// True when, since <paramref name="since"/>, <paramref name="reason"/> was reported for this hand and its ring was
     /// drawn at a readable size (<see cref="CueLayout.MinDegrees"/>), its sound played (refused, or the notice bell for
-    /// a notice) and a haptic pulse reached the hand (or was muted by the setting). <paramref name="why"/> names the
+    /// a notice, none for a coaching mark, per <see cref="CueBudget.SoundFor"/>) and a haptic pulse reached the hand
+    /// (or was muted by the setting). <paramref name="why"/> names the
     /// first missing channel, or describes the cue.
     /// </summary>
     public bool Fired(bool isLeft, DenyReason reason, float since, out string why) =>
@@ -168,14 +171,14 @@ public sealed class CueCapture
             why = $"no red preview on the refused thing for {reason}";
             return false;
         }
-        var kind = h.Notice ? CueSound.Notice : CueSound.Refused;
+        bool audible = CueBudget.SoundFor(reason, h.Notice, out var kind);
         var s = sounds[(int)kind];
-        if (s.At < since)
+        if (audible && s.At < since)
         {
             why = $"no sound ({kind})";
             return false;
         }
-        if (!s.Played)
+        if (audible && !s.Played)
         {
             why = $"sound {kind} not played (no SFX player)";
             return false;
@@ -191,7 +194,49 @@ public sealed class CueCapture
             return false;
         }
         why =
-            $"{reason}: ring {h.Glyph} {h.RingDegrees:0.0} deg{(h.TintAt >= since ? " tinted" : "")}, sound {kind}, "
+            $"{reason}: ring {h.Glyph} {h.RingDegrees:0.0} deg{(h.TintAt >= since ? " tinted" : "")}, "
+            + (audible ? $"sound {kind}, " : "silent, ")
+            + (
+                h.Muted
+                    ? "pulse muted (Interaction.Haptics off)"
+                    : $"pulse {h.Amplitude:0.00} x {h.Seconds:0.00} s"
+            );
+        return true;
+    }
+
+    /// <summary>
+    /// True when, since <paramref name="since"/>, <paramref name="reason"/> was reported for this hand, a refusal pulse
+    /// reached it (or was muted by the setting) and no ring for that reason was drawn: the haptic-only cue. A ring left
+    /// by another reason does not count against it. <paramref name="why"/> names what is missing or extra.
+    /// </summary>
+    public bool Buzzed(bool isLeft, DenyReason reason, float since, out string why)
+    {
+        ref var h = ref Hand(isLeft);
+        string hand = isLeft ? "left" : "right";
+        if (h.ReasonAt < since || h.Reason != reason)
+        {
+            why =
+                $"no reason {reason} on the {hand} hand"
+                + (h.ReasonAt >= since ? $" (got {h.Reason})" : "");
+            return false;
+        }
+        if (h.RingAt >= since && h.RingReason == reason)
+        {
+            why = $"ring drawn for {reason}: it should only buzz";
+            return false;
+        }
+        if (h.PulseAt < since)
+        {
+            why = "no haptic pulse";
+            return false;
+        }
+        if (!h.Delivered && !h.Muted)
+        {
+            why = "haptic pulse not delivered (no device or no impulse support)";
+            return false;
+        }
+        why =
+            $"{reason}: buzz only, "
             + (
                 h.Muted
                     ? "pulse muted (Interaction.Haptics off)"

@@ -1366,7 +1366,7 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.8f);
             float mark = CueMark();
             yield return FallbackGrip(a, pack3);
-            yield return ExpectCue(a, DenyReason.PocketsFull, mark, 1.5f, seen: false);
+            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
             EndGlance();
             Script(a).Grip = 0f;
             if (!stepOk)
@@ -1563,7 +1563,7 @@ internal sealed partial class SelfTestRunner
             var at = ground.Center();
             yield return ReachDown(a, () => at, 0.6f);
             yield return GripTo(a, 1f, 0.1f);
-            yield return ExpectCue(a, DenyReason.PocketsFull, mark, 1.5f, seen: false);
+            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
             Script(a).Grip = 0f;
             if (!stepOk)
                 yield break;
@@ -1759,7 +1759,7 @@ internal sealed partial class SelfTestRunner
             float climbMark = CueMark();
             yield return MoveTo(a, ShoulderWorld, 0.5f);
             yield return GripTo(a, 1f, 0.1f);
-            yield return ExpectCue(a, DenyReason.NotWhileClimbing, climbMark, 1.5f, seen: false);
+            yield return ExpectBuzz(a, DenyReason.NotWhileClimbing, climbMark, 1.5f);
             Script(a).Grip = 0f;
             yield return LetGoAll(c);
             if (!stepOk)
@@ -1881,7 +1881,7 @@ internal sealed partial class SelfTestRunner
             var at = other.Center();
             yield return ReachDown(a, () => at, 0.6f);
             yield return GripTo(a, 1f, 0.1f);
-            yield return ExpectCue(a, DenyReason.PocketsFull, mark, 1.5f, seen: false);
+            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
             Script(a).Grip = 0f;
             if (!stepOk)
                 yield break;

@@ -14,7 +14,8 @@ namespace PeakXR.UI.Spatial;
 [DefaultExecutionOrder(31200)]
 internal sealed class SpatialRuntime : MonoBehaviour
 {
-    /// <summary>Never smaller than this per canvas pixel: 30 px HUD text stays about 1.35 degrees tall.</summary>
+    /// <summary>Never smaller than this per canvas pixel: TargetPrompt's 45 px prompt text stays about 2 degrees em
+    /// (<c>ReadableText.PromptDegrees</c>), and 30 px text about 1.35 degrees.</summary>
     internal const float MinDegreesPerPixel = 0.045f;
 
     /// <summary>Angular size of one HUD pixel for world-placed parts: the body panel's, or the floor above, grown by

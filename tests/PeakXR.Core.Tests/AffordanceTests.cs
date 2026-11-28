@@ -124,6 +124,11 @@ public class AffordanceTests
         for (var r = DenyReason.None + 1; r < DenyReason.Count; r++)
         {
             var text = DenyText.Label(r);
+            if (r == DenyReason.Coach || Array.IndexOf(Retired, r) >= 0)
+            {
+                Assert.Equal("", text);
+                continue;
+            }
             Assert.False(string.IsNullOrEmpty(text), r.ToString());
             Assert.True(text.Length <= 20, $"{r}: '{text}' is longer than 20 characters");
         }
@@ -134,31 +139,38 @@ public class AffordanceTests
     [InlineData(DenyReason.Overhang, true)]
     [InlineData(DenyReason.TooFlat, true)]
     [InlineData(DenyReason.OutOfReach, false)]
+    [InlineData(DenyReason.TooHeavy, false)]
     public void SurfaceReasonsSlip(DenyReason reason, bool slip) =>
         Assert.Equal(slip, DenyHaptics.For(reason) == DenyHaptics.Slip);
 
     [Fact]
     public void Patterns_AreSoftMultiPulse_UnlikeSingleSuccessTicks()
     {
-        foreach (var p in new[] { DenyHaptics.Deny, DenyHaptics.Slip })
+        var p = DenyHaptics.Deny;
+        Assert.True(p.Length >= 3);
+        for (int i = 0; i < p.Length; i++)
         {
-            Assert.True(p.Length >= 3);
-            for (int i = 0; i < p.Length; i++)
-            {
-                Assert.InRange(p[i].Amplitude, HapticVocabulary.Floor, HapticVocabulary.Ceiling);
-                Assert.InRange(p[i].Seconds, 0.01f, 0.05f);
-                if (i > 0)
-                    Assert.True(
-                        p[i].At - p[i - 1].At >= p[i - 1].Seconds + 0.02f,
-                        "pulses must be felt apart"
-                    );
-            }
-            Assert.True(p[p.Length - 1].At <= 0.3f, "the whole pattern stays short");
+            Assert.InRange(p[i].Amplitude, HapticVocabulary.Floor, HapticVocabulary.Ceiling);
+            Assert.InRange(p[i].Seconds, 0.01f, 0.05f);
+            if (i > 0)
+                Assert.True(
+                    p[i].At - p[i - 1].At >= p[i - 1].Seconds + 0.02f,
+                    "pulses must be felt apart"
+                );
         }
-        // Slip fades out, so it reads as sliding off rather than a knock.
-        Assert.True(
-            DenyHaptics.Slip[0].Amplitude > DenyHaptics.Slip[DenyHaptics.Slip.Length - 1].Amplitude
-        );
+        Assert.True(p[p.Length - 1].At <= 0.3f, "the whole pattern stays short");
+
+        // Slip is one long fading buzz: its pulses overlap on purpose, each above a UI tick.
+        var s = DenyHaptics.Slip;
+        Assert.Equal(5, s.Length);
+        for (int i = 0; i < s.Length; i++)
+        {
+            Assert.True(s[i].Amplitude > HapticVocabulary.Tick.Amplitude, $"slip {i}");
+            Assert.True(s[i].Amplitude <= HapticVocabulary.Ceiling, $"slip {i}");
+            if (i > 0)
+                Assert.True(s[i].Amplitude < s[i - 1].Amplitude, "slip fades out");
+        }
+        Assert.True(s[s.Length - 1].At + s[s.Length - 1].Seconds <= 0.3f, "slip stays short");
     }
 
     [Fact]
@@ -195,12 +207,14 @@ public class AffordanceTests
     public void Player_CanStartPastTheFirstPulse()
     {
         // The facade sends a feel pattern's first pulse itself; the runtime plays the rest.
+        var s = DenyHaptics.Slip;
         var player = new HapticPatternPlayer();
-        player.Start(DenyHaptics.Slip, 0f, first: 1);
-        Assert.False(player.TryNext(0.0625f, out _));
-        Assert.True(player.TryNext(0.07f, out var p));
-        Assert.Equal(DenyHaptics.Slip[1].Amplitude, p.Amplitude);
-        Assert.True(player.TryNext(0.14f, out _));
+        player.Start(s, 0f, first: 1);
+        Assert.False(player.TryNext(s[1].At - 0.01f, out _));
+        Assert.True(player.TryNext(s[1].At + 0.001f, out var p));
+        Assert.Equal(s[1].Amplitude, p.Amplitude);
+        for (int i = 2; i < s.Length; i++)
+            Assert.True(player.TryNext(s[i].At + 0.001f * i, out _), $"slip {i}");
         Assert.False(player.Playing);
     }
 
@@ -319,7 +333,7 @@ public class AffordanceTests
     {
         Assert.Equal("Not lit", DenyText.Label(DenyReason.NotLit));
         Assert.Contains("trigger", DenyText.Hint(DenyReason.NotLit));
-        Assert.Equal(CueGlyph.Empty, DenyGlyph.For(DenyReason.NotLit));
+        Assert.Equal(CueGlyph.Flame, DenyGlyph.For(DenyReason.NotLit));
     }
 
     [Fact]
@@ -327,7 +341,7 @@ public class AffordanceTests
     {
         Assert.Equal("Blocked", DenyText.Label(DenyReason.Blocked));
         Assert.Contains("window", DenyText.Hint(DenyReason.Blocked));
-        Assert.Equal(CueGlyph.Padlock, DenyGlyph.For(DenyReason.Blocked));
+        Assert.Equal(CueGlyph.Slash, DenyGlyph.For(DenyReason.Blocked));
     }
 
     [Fact]
@@ -344,11 +358,122 @@ public class AffordanceTests
         var reach = DenyText.Compose(DenyReason.OutOfReach, 0.43f);
         Assert.StartsWith("Too far\n", reach);
         Assert.Contains("Move 0.4 m closer", reach);
-        Assert.Contains(
-            "Grip with the other hand",
-            DenyText.Compose(DenyReason.NeedsTwoHands, 0.5f)
-        );
+        Assert.Equal("", DenyText.Hint(DenyReason.NeedsTwoHands));
         Assert.Contains("Move closer", DenyText.Compose(DenyReason.OutOfReach, 0f));
+    }
+
+    /// <summary>Reasons nothing raises any more (cue audit 2026-11-28); their slots stay.</summary>
+    static readonly DenyReason[] Retired =
+    {
+        DenyReason.ItemWouldDrop,
+        DenyReason.Stowed,
+        DenyReason.Dropped,
+        DenyReason.PackWouldDrop,
+        DenyReason.TooHeavy,
+        DenyReason.CantCook,
+        DenyReason.FuseLit,
+        DenyReason.UseOtherHand,
+        DenyReason.Revived,
+    };
+
+    [Theory]
+    // Cut outright.
+    [InlineData(DenyReason.NoStamina)]
+    [InlineData(DenyReason.NeedsTwoHands)]
+    [InlineData(DenyReason.UsedUp)]
+    [InlineData(DenyReason.NotWhileClimbing)]
+    [InlineData(DenyReason.NeedsGround)]
+    [InlineData(DenyReason.FriendsFar)]
+    [InlineData(DenyReason.PocketsFull)]
+    [InlineData(DenyReason.Occupied)]
+    [InlineData(DenyReason.Unanchored)]
+    [InlineData(DenyReason.Carried)]
+    [InlineData(DenyReason.NotInTrouble)]
+    [InlineData(DenyReason.TooSteep)]
+    [InlineData(DenyReason.Spoiled)]
+    [InlineData(DenyReason.NoPath)]
+    [InlineData(DenyReason.CantClone)]
+    [InlineData(DenyReason.Petrified)]
+    [InlineData(DenyReason.Stuck)]
+    [InlineData(DenyReason.NoRevive)]
+    // Partial: haptic-only unless the call site keeps the cue.
+    [InlineData(DenyReason.CantUse)]
+    [InlineData(DenyReason.TooSoon)]
+    [InlineData(DenyReason.PackFull)]
+    [InlineData(DenyReason.CantSwitch)]
+    [InlineData(DenyReason.Blocked)]
+    [InlineData(DenyReason.Locked)]
+    [InlineData(DenyReason.NotNow)]
+    [InlineData(DenyReason.NeedsFriend)]
+    // Retired.
+    [InlineData(DenyReason.ItemWouldDrop)]
+    [InlineData(DenyReason.Stowed)]
+    [InlineData(DenyReason.Dropped)]
+    [InlineData(DenyReason.PackWouldDrop)]
+    [InlineData(DenyReason.TooHeavy)]
+    [InlineData(DenyReason.CantCook)]
+    [InlineData(DenyReason.FuseLit)]
+    [InlineData(DenyReason.UseOtherHand)]
+    [InlineData(DenyReason.Revived)]
+    public void Budget_HapticOnly(DenyReason reason) => Assert.True(CueBudget.HapticOnly(reason));
+
+    [Theory]
+    [InlineData(DenyReason.None)]
+    [InlineData(DenyReason.NotHere)]
+    [InlineData(DenyReason.HappenedHere)]
+    [InlineData(DenyReason.Coach)]
+    [InlineData(DenyReason.KeepHolding)]
+    [InlineData(DenyReason.OutOfReach)]
+    [InlineData(DenyReason.NoWall)]
+    [InlineData(DenyReason.AimHigher)]
+    [InlineData(DenyReason.AimLower)]
+    [InlineData(DenyReason.CantHolster)]
+    [InlineData(DenyReason.WrongAngle)]
+    [InlineData(DenyReason.HandsFull)]
+    [InlineData(DenyReason.NotLit)]
+    [InlineData(DenyReason.DangerSoon)]
+    [InlineData(DenyReason.WouldPetrify)]
+    [InlineData(DenyReason.InTheWay)]
+    [InlineData(DenyReason.PocketFull)]
+    public void Budget_KeepsTheFullCue(DenyReason reason) =>
+        Assert.False(CueBudget.HapticOnly(reason));
+
+    [Fact]
+    public void Budget_HapticOnlyCount_IsTheAuditList()
+    {
+        int n = 0;
+        for (var r = DenyReason.None; r < DenyReason.Count; r++)
+            if (CueBudget.HapticOnly(r))
+                n++;
+        Assert.Equal(35, n);
+        Assert.False(CueBudget.HapticOnly(DenyReason.Count));
+    }
+
+    [Fact]
+    public void Budget_OnlyInTheWayTints()
+    {
+        for (var r = DenyReason.None; r <= DenyReason.Count; r++)
+            Assert.Equal(r == DenyReason.InTheWay, CueBudget.Tints(r));
+    }
+
+    [Theory]
+    [InlineData(DenyReason.Coach, false)]
+    [InlineData(DenyReason.Coach, true)]
+    [InlineData(DenyReason.KeepHolding, false)]
+    [InlineData(DenyReason.KeepHolding, true)]
+    public void Budget_CoachAndKeepHolding_PlayNoSound(DenyReason reason, bool notice) =>
+        Assert.False(CueBudget.SoundFor(reason, notice, out _));
+
+    [Theory]
+    [InlineData(DenyReason.HappenedHere, true, CueSound.Notice)]
+    [InlineData(DenyReason.NotHere, true, CueSound.Notice)]
+    [InlineData(DenyReason.OutOfReach, false, CueSound.Refused)]
+    [InlineData(DenyReason.NotLit, false, CueSound.Refused)]
+    [InlineData(DenyReason.CantUse, false, CueSound.Refused)]
+    public void Budget_NoticeBell_ElseRefused(DenyReason reason, bool notice, CueSound sound)
+    {
+        Assert.True(CueBudget.SoundFor(reason, notice, out var s));
+        Assert.Equal(sound, s);
     }
 
     [Fact]

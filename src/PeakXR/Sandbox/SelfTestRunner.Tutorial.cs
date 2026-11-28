@@ -439,9 +439,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.125: a hand on the lid of the nearest closed suitcase starts its held open (Luggage is an
-    /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). With <c>UI.ActionHintText</c> off the OPEN text is hidden
-    /// and the hold glyph (a ring) is drawn beside the open glyph; raising the lid halfway fills the ring as far as the
-    /// game's own timer (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the progress ramp.
+    /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). The game's OPEN text shows (cue audit D10) and the hold
+    /// glyph (a ring) is drawn beside it; raising the lid halfway fills the ring as far as the game's own timer
+    /// (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the progress ramp.
     /// </summary>
     IEnumerator HoldGlyphStep()
     {
@@ -453,17 +453,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var interaction = Interaction.instance;
-        var hintText = AffordanceFeature.ActionHintText;
-        bool hintWas = hintText != null && hintText.Value;
+        var verbText = GUIManager.instance.interactPromptText;
         bool left = VRInput.LeftHanded;
         var notes = new List<string>();
         var fails = new List<string>();
-        // Put back after the step, a timeout too (Restoring): Guard never runs a dropped step's finally.
-        if (hintText != null)
-        {
-            hintText.Value = false;
-            bodyRestore += () => hintText.Value = hintWas;
-        }
         yield return WarpFacing(lug.Center(), 0.8f);
         var top = LidPoint(lug);
         yield return MoveTo(left, () => top, 0.5f);
@@ -479,7 +472,9 @@ internal sealed partial class SelfTestRunner
         }
         yield return WaitFor(() => TargetPrompt.Drawn(PromptVerb.Hold), 1f);
         bool ring = TargetPrompt.Drawn(PromptVerb.Hold);
-        bool hidden = TargetPrompt.TextHidden;
+        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
+        bool text =
+            verbText.gameObject.activeInHierarchy && verbText.canvasRenderer.GetAlpha() >= 0.99f;
         // Read as the player does, looking at the suitcase they hold open.
         string read = GlyphReadable(
             "hold ring",
@@ -487,11 +482,11 @@ internal sealed partial class SelfTestRunner
             lug.Center() - VRRig.Instance.Head.position,
             fails
         );
-        notes.Add($"hold ring {ring}, text hidden {hidden}, {read}");
+        notes.Add($"hold ring {ring}, OPEN text shown {text}, {read}");
         if (!ring)
             fails.Add("no hold ring while the suitcase's open is held");
-        if (!hidden)
-            fails.Add("the prompt text still shows with UI.ActionHintText off");
+        if (!text)
+            fails.Add("the game's OPEN text is hidden");
 
         // Half the lid's open time (Luggage timeToOpen, Luggage.cs:214); the lift gesture caps the timer at the
         // height reached, so half the lift height.
@@ -510,6 +505,33 @@ internal sealed partial class SelfTestRunner
         yield return PromptDrawn("vr-125-hold-glyph-eye");
         yield return ShotAt("vr-125-hold-glyph", lug.Center());
         notes.Add($"progress {progress:0.00}, ring filled {fill:0.00}");
+        notes.Add(PromptPartsSize(fails));
+        // The game's progress ring (ui.hand), as posed, sits under the label at the target, clear of the OPEN text,
+        // also looking down on it.
+        var rig = VRRig.Instance;
+        var ringRect = UI.HandWidgets.HandWidgetsRuntime.RingRect;
+        if (
+            UI.HandWidgets.HandWidgetsRuntime.RingAtTarget
+            && ringRect != null
+            && TargetPrompt.LabelFrame(rig, out var labelAt, out var labelUp, out var half)
+        )
+        {
+            var corners = new Vector3[4];
+            ringRect.GetWorldCorners(corners);
+            var ringTop = (corners[1] + corners[2]) * 0.5f;
+            float gap = Vector3.Dot(labelAt - ringTop, labelUp) - half;
+            notes.Add(F($"progress ring top {gap * 100f:0.0} cm under the label"));
+            if (gap < 0f)
+                fails.Add(
+                    F($"the progress ring overlaps the label's text by {-gap * 100f:0.0} cm")
+                );
+        }
+        else if (!lug.IsOpen)
+            fails.Add(
+                F(
+                    $"the progress ring is not under the label while the open is held (at the target {UI.HandWidgets.HandWidgetsRuntime.RingAtTarget}, posed {ringRect != null})"
+                )
+            );
         if (progress > 0.05f && (fill <= 0f || Mathf.Abs(fill - progress) > 0.1f))
             fails.Add("the ring does not follow the hold's progress");
         yield return ExpectFeel(left, CueFeel.Progress, mark);
@@ -521,11 +543,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.121 (D8): an Apple on the head's interact ray (<c>Interaction.currentHovered</c>, Interaction.cs:15), with
-    /// the defaults (<c>UI.TargetNames</c> and <c>UI.ActionHintText</c> off), shows neither the PICKUP text
-    /// (Item.cs:680, GUIManager.cs:1075) nor its name nor a grab glyph: only the game's glow (<c>_Interactable</c> 1,
-    /// Item.cs:1147). <c>UI.ActionHintText</c> brings the text back. Then a web (CharacterAfflictions.cs:803,
-    /// the struggle prompt) draws the shake glyph on both wrists with a contact tick on each hand.
+    /// vr.121 (cue audit D10): an Apple on the head's interact ray (<c>Interaction.currentHovered</c>,
+    /// Interaction.cs:15) with <c>UI.TargetNames</c> off (the default) shows neither the PICKUP text (Item.cs:680,
+    /// GUIManager.cs:1075) nor its name: only the game's glow (<c>_Interactable</c> 1, Item.cs:1147). With names on,
+    /// the game's PICKUP text and the name show. No verb glyph is drawn either way. Then a web
+    /// (CharacterAfflictions.cs:803) shows the game's struggle prompt, with no glyph and one contact tick on each hand,
+    /// and no more ticks while the web stays.
     /// </summary>
     IEnumerator PromptGlyphStep()
     {
@@ -535,18 +558,14 @@ internal sealed partial class SelfTestRunner
         if (world == null)
             yield break;
         var gui = GUIManager.instance;
-        var verbText = gui.interactPromptText.canvasRenderer;
+        var verbText = gui.interactPromptText;
         var fails = new List<string>();
         var notes = new List<string>();
-        var hintText = AffordanceFeature.ActionHintText;
-        bool hintWas = hintText != null && hintText.Value;
-        // Off until the step ends, the struggle check included (its glyph stands in for the text only with the
-        // text off); put back after the step, a timeout too (Restoring).
-        if (hintText != null)
-        {
-            hintText.Value = false;
-            bodyRestore += () => hintText.Value = hintWas;
-        }
+        var names = SpatialFeature.Settings.TargetNames;
+        bool namesWas = names.Value;
+        // Put back after the step, a timeout too (Restoring): Guard never runs a dropped step's finally.
+        names.Value = false;
+        bodyRestore += () => names.Value = namesWas;
         float until = Now + 5f;
         while (Now < until && !ReferenceEquals(Interaction.instance.currentHovered, world))
         {
@@ -563,89 +582,86 @@ internal sealed partial class SelfTestRunner
             HoldOnHeadRay(world, head);
             yield return null;
         }
-        bool hidden = TargetPrompt.TextHidden && verbText.GetAlpha() <= 0.001f;
-        bool grab = TargetPrompt.Drawn(PromptVerb.Grab);
-        bool namesOn = SpatialFeature.Settings.TargetNames.Value;
+        bool hidden =
+            !verbText.gameObject.activeInHierarchy || verbText.canvasRenderer.GetAlpha() <= 0.001f;
         bool named = NameShown(gui);
         float glow = Glow(world);
-        notes.Add(
-            $"text hidden {hidden}, grab glyph {grab}, name shown {named} (UI.TargetNames {namesOn}), glow {glow:0.##}"
-        );
+        notes.Add($"names off: PICKUP text hidden {hidden}, name shown {named}, glow {glow:0.##}");
         if (!hidden)
-            fails.Add("PICKUP text still drawn with UI.ActionHintText off");
-        if (grab != namesOn)
-            fails.Add(
-                namesOn
-                    ? "no grab glyph with UI.TargetNames on"
-                    : "grab glyph drawn with UI.TargetNames off"
-            );
-        if (named != namesOn)
-            fails.Add(
-                namesOn
-                    ? "the Apple's name is gone"
-                    : "the Apple's name shows with UI.TargetNames off"
-            );
+            fails.Add("PICKUP text drawn for a plain pickup with UI.TargetNames off");
+        if (named)
+            fails.Add("the Apple's name shows with UI.TargetNames off");
         if (glow < 0.5f)
             fails.Add("the hovered Apple does not glow (_Interactable 0)");
+        if (TargetPrompt.Drawn(PromptVerb.Grab))
+            fails.Add("a grab glyph is drawn");
         yield return PromptDrawn("vr-121-prompt-glyphs-eye");
         yield return ShotAt("vr-121-prompt-glyphs", world.Center());
 
-        // The grab glyph shows only beside the name (PromptGlyph.InPlace): with names on, it must read from the eye.
-        var names = SpatialFeature.Settings.TargetNames;
-        bool namesWas = names.Value;
-        if (!namesWas)
-        {
-            names.Value = true;
-            bodyRestore += () => names.Value = namesWas;
-        }
+        names.Value = true;
         for (float t = Now + 0.3f; Now < t; )
         {
             HoldOnHeadRay(world, head);
             yield return null;
         }
-        // The Apple sits on the head's ray, so the gaze is the view.
-        notes.Add(GlyphReadable("grab glyph", PromptVerb.Grab, head.forward, fails));
+        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
+        bool text =
+            verbText.gameObject.activeInHierarchy && verbText.canvasRenderer.GetAlpha() >= 0.99f;
+        named = NameShown(gui);
+        notes.Add($"names on: PICKUP text shown {text}, name shown {named}");
+        if (!text)
+            fails.Add("the game's PICKUP text is hidden with UI.TargetNames on");
+        if (!named)
+            fails.Add("the Apple's name is gone with UI.TargetNames on");
+        if (TargetPrompt.Drawn(PromptVerb.Grab))
+            fails.Add("a grab glyph is drawn over the PICKUP text");
         names.Value = namesWas;
-
-        if (hintText != null)
-        {
-            hintText.Value = true;
-            for (float t = Now + 0.3f; Now < t; )
-            {
-                HoldOnHeadRay(world, head);
-                yield return null;
-            }
-            bool back = !TargetPrompt.TextHidden && verbText.GetAlpha() >= 0.99f;
-            notes.Add(
-                $"with ActionHintText: text back {back}, glyph {TargetPrompt.Drawn(PromptVerb.Grab)}"
-            );
-            if (!back)
-                fails.Add("UI.ActionHintText on did not bring the PICKUP text back");
-            if (TargetPrompt.Drawn(PromptVerb.Grab))
-                fails.Add("grab glyph drawn over the PICKUP text");
-            hintText.Value = false;
-        }
 
         // Struggle: the game shows its prompt only for a web added from zero (CharacterAfflictions.cs:799-806).
         SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Web);
         yield return Wait(0.2f);
+        var struggle = gui.strugglePrompt;
         float mark = CueMark();
         if (!SandboxActions.AddStatus(CharacterAfflictions.STATUSTYPE.Web, 0.3f))
             fails.Add("the game refused a web: " + SandboxActions.LastMessage);
         else
         {
-            yield return WaitFor(() => TargetPrompt.Drawn(PromptVerb.Struggle), 2f);
-            bool shake = TargetPrompt.Drawn(PromptVerb.Struggle);
-            notes.Add($"struggle glyph {shake}");
-            if (!shake)
-                fails.Add("no shake glyph on the wrists while webbed");
+            // The game fades it in from 0 (CharacterAfflictions.cs:803-805).
+            bool Up() =>
+                struggle != null && struggle.gameObject.activeInHierarchy && struggle.alpha > 0f;
+            yield return WaitFor(Up, 2f);
+            bool shown = Up();
+            bool glyph = TargetPrompt.Drawn(PromptVerb.Struggle);
+            notes.Add($"struggle prompt shown {shown}, glyph {glyph}");
+            if (!shown)
+                fails.Add("the game's struggle prompt never showed while webbed");
+            if (glyph)
+                fails.Add("a struggle glyph is drawn");
             yield return ExpectFeel(true, CueFeel.Contact, mark);
             if (stepOk)
                 yield return ExpectFeel(false, CueFeel.Contact, mark);
-            SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Web);
             if (!stepOk)
+            {
+                SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Web);
                 yield break;
+            }
             notes.Add(cueNote);
+            // One tick per prompt: none more for 1 s while the web and its prompt stay.
+            yield return null;
+            float again = CueMark();
+            yield return Wait(1f);
+            bool stayed = Up();
+            bool leftAgain = CueLog.Capture.Felt(true, CueFeel.Contact, again, out _);
+            bool rightAgain = CueLog.Capture.Felt(false, CueFeel.Contact, again, out _);
+            notes.Add(
+                $"after 1 s: prompt still up {stayed}, contact again left {leftAgain}, right {rightAgain}"
+            );
+            if (stayed && (leftAgain || rightAgain))
+                fails.Add(
+                    "a Contact tick within 1 s while the struggle prompt stayed up (the prompt ticking again, "
+                        + "or any other Contact source on that hand)"
+                );
+            SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Web);
         }
         Conclude(fails, notes);
     }
@@ -751,7 +767,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.121, vr.125: the glyph for <paramref name="verb"/> is drawn where a player looking along
+    /// vr.125: the glyph for <paramref name="verb"/> is drawn where a player looking along
     /// <paramref name="gaze"/> can make it out (<see cref="Readable(string, Vector3, Vector3, float, float, Vector3, List{string})"/>):
     /// its stroke points' larger span as its size, its white stroke's opacity. <c>Drawn</c> alone passes a glyph posed
     /// off-screen or at zero size.

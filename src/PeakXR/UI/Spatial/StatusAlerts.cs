@@ -38,12 +38,7 @@ internal sealed class StatusAlerts
             raise = false;
             alert.Kick();
         }
-        bool fire = alert.Update(
-            c.data.currentStamina,
-            c.refs.afflictions.currentStatuses,
-            dt,
-            c.data.isClimbingAnything
-        );
+        bool fire = alert.Update(c.data.currentStamina, c.refs.afflictions.currentStatuses, dt);
         HudSplit.WristPulse = alert.Pulse;
         if (fire && alert.Felt)
             StatusHaptics.Play(HapticVocabulary.Tick);

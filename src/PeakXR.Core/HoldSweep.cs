@@ -174,16 +174,18 @@ public static class HoldSweep
         KnownLeftHold
     > KnownLeftHolds = new(StringComparer.Ordinal)
     {
-        // Mirrored at last (the half turn showed the muzzle the other way), the knight's bulk reaches 0.060-0.061 m
+        // Mirrored at last (the half turn showed the muzzle the other way), the knight's collider reaches 0.060-0.061 m
         // into the left forearm in vr.504 (0.066 by the fit's straight forearm) against the right hold's 0.019, and
-        // LeftHold.Clear finds no move that keeps the fist within the mirror gap.
+        // LeftHold.Clear finds no move that keeps the fist within the mirror gap. The drawn knight does not: its mesh
+        // reaches 0.038 m into the left forearm against 0.028 in the right (item-left-meshes.csv). The convex collider
+        // fills the gap under the horse's head, and the mesh's own leaning plane turns the head (#254).
         ["C_Knight B"] = new(Knight, KnightDepth),
         ["C_Knight W"] = new(Knight, KnightDepth),
         ["C_Knight Variant"] = new(Knight, KnightDepth),
     };
 
     private const string Knight =
-        "the mirrored knight reaches about 0.06 m into the left forearm (right 0.019); no move within the mirror gap clears it";
+        "the mirrored knight's collider reaches about 0.06 m into the left forearm (right 0.019), its drawn mesh 0.038 (right 0.028); no move within the mirror gap clears it";
 
     /// <summary>The knights' measured 0.061 m plus 0.01 m.</summary>
     private const float KnightDepth = 0.071f;

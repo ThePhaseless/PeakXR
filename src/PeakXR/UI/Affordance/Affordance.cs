@@ -20,32 +20,16 @@ internal readonly struct DenyHint
     /// <summary>When set, the spot moves with this transform (a grip on a held item, the wrist status bar).</summary>
     public readonly Transform Follow;
 
-    /// <summary>More spots that would work, each a teal ring (every missing friend in sight). No line or chevron:
-    /// those lead to the main spot only.</summary>
-    public readonly SpotSet Marks;
-
-    private DenyHint(
-        bool hasSpot,
-        Vector3 spot,
-        float meters,
-        Transform follow = null,
-        SpotSet marks = default
-    )
+    private DenyHint(bool hasSpot, Vector3 spot, float meters, Transform follow = null)
     {
         HasSpot = hasSpot;
         Spot = spot;
         Meters = meters;
         Follow = follow;
-        Marks = marks;
     }
 
     /// <summary>Where the spot is this frame.</summary>
     public Vector3 SpotNow => Follow != null ? Follow.position : Spot;
-
-    /// <summary>This hint with one more marked spot (up to <see cref="SpotSet.Capacity"/>; more are dropped).
-    /// Allocation-free. On a hint with no main spot, the first mark becomes the main spot.</summary>
-    public DenyHint And(Vector3 spot) =>
-        HasSpot ? new(true, Spot, Meters, Follow, Marks.And(spot.N())) : At(spot);
 
     /// <summary>The action works at <paramref name="spot"/>.</summary>
     public static DenyHint At(Vector3 spot) => new(true, spot, 0f);
@@ -64,6 +48,13 @@ internal readonly struct DenyHint
         return On(rig.Hand(ui.WristLeft));
     }
 
+    /// <summary>The other hand, which moves: "use your other hand" points at it. No rig gives no spot.</summary>
+    public static DenyHint OtherHand(bool left)
+    {
+        var rig = VRRig.Instance;
+        return rig != null ? On(rig.Hand(!left)) : default;
+    }
+
     /// <summary>A range ends at <paramref name="limit"/>, <paramref name="meters"/> short of the refused spot.</summary>
     public static DenyHint Closer(Vector3 limit, float meters) => new(true, limit, meters);
 
@@ -77,9 +68,11 @@ internal readonly struct DenyHint
 }
 
 /// <summary>
-/// The one place a VR refusal or limit is reported, so every one gets the same multi-sense cue: the red preview of
-/// the refused thing, a ring with the reason's glyph, the refused note and the denied haptic (text only with
-/// <c>UI.ActionHintText</c>). <see cref="Deny"/> is for an attempt that just failed (a grip, a trigger press, a
+/// The one place a VR refusal or limit is reported. How much of a cue each reason gets is
+/// <see cref="CueBudget"/>'s call: most refusals the game already shows get only the denied haptic; the rest get a
+/// ring with the reason's glyph, the refused note and the denied haptic (text only with <c>UI.ActionHintText</c>),
+/// and an item in the way turns red. The few call sites that need a haptic-only reason seen opt in
+/// (<see cref="DenyKept"/>, <c>keep</c>). <see cref="Deny"/> is for an attempt that just failed (a grip, a trigger press, a
 /// release); <see cref="Hover"/> is the pre-emptive "can't" state, called every frame while it holds.
 /// <see cref="Progress"/>, <see cref="Contact"/>, <see cref="Cancel"/>, <see cref="EndStop"/>, <see cref="Danger"/>,
 /// <see cref="Slip"/> and <see cref="Alarm"/> are the non-refusal feels, each a pattern of
@@ -134,8 +127,9 @@ internal static class Affordance
         DenyCore(left, worldPos, reason, hint, false, null);
 
     /// <summary>As above, with the refused thing to turn red while the cue shows (<see cref="DenyTint.Target"/>):
-    /// an <see cref="Item"/>, a UI <c>Graphic</c> or any component whose renderers to tint. A part of a character is
-    /// never tinted (D10: ring only). Null gives no tint.</summary>
+    /// an <see cref="Item"/>, a UI <c>Graphic</c> or any component whose renderers to tint. Only a reason that
+    /// <see cref="CueBudget.Tints"/> tints it; a part of a character never is (D10: ring only). Null gives no
+    /// tint.</summary>
     public static bool Deny(
         bool left,
         Vector3 worldPos,
@@ -144,16 +138,40 @@ internal static class Affordance
         Component tint
     ) => DenyCore(left, worldPos, reason, hint, false, tint);
 
-    /// <summary>A stamina refusal at the hand: NoStamina, the stamina bar turned red, the wrist raised (the status
-    /// alert's pulse) and the bar as the would-work spot.</summary>
-    public static bool DenyStamina(bool left) =>
-        RaiseWrist(DenyAtHand(left, DenyReason.NoStamina, DenyHint.Wrist(), StaminaBar()));
+    /// <summary>A stamina refusal at the hand: the denied haptic and the wrist raised (the status alert's pulse),
+    /// once per attempt. The game's own bar shows the rest.</summary>
+    public static void DenyStamina(bool left) => DenyStamina(left, HandPosition(left));
 
     /// <summary>As <see cref="DenyStamina(bool)"/>, for an attempt at a spot in the world (a wall grab).</summary>
-    public static bool DenyStamina(bool left, Vector3 worldPos) =>
-        RaiseWrist(
-            DenyCore(left, worldPos, DenyReason.NoStamina, DenyHint.Wrist(), false, StaminaBar())
-        );
+    public static void DenyStamina(bool left, Vector3 worldPos)
+    {
+        if (Enabled && BuzzAttempt(left, worldPos, DenyReason.NoStamina))
+            PeakXR.UI.Spatial.StatusAlerts.Raise();
+    }
+
+    /// <summary>As <see cref="Deny(bool, Vector3, DenyReason, DenyHint)"/>, for one of the few call sites whose
+    /// refusal must be seen even though its reason is haptic-only elsewhere (<see cref="CueBudget.HapticOnly"/>).
+    /// A non-null <paramref name="text"/> shows in place of the label, as <see cref="DenyWithText"/> does.</summary>
+    public static bool DenyKept(
+        bool left,
+        Vector3 worldPos,
+        DenyReason reason,
+        DenyHint hint = default,
+        string text = null
+    ) => DenyCore(left, worldPos, reason, hint, false, null, text, keep: true);
+
+    /// <summary>As <see cref="DenyKept"/>, at the hand itself.</summary>
+    public static bool DenyKeptAtHand(bool left, DenyReason reason, DenyHint hint = default)
+    {
+        var rig = VRRig.Instance;
+        var hand = rig != null ? rig.Hand(left) : null;
+        return hand != null && DenyCore(left, hand.position, reason, hint, true, null, keep: true);
+    }
+
+    /// <summary>The reason a refusal at the <paramref name="left"/> hand comes out as there (<see cref="ReasonContext"/>),
+    /// which may also move <paramref name="hint"/>; None means it is silenced.</summary>
+    public static DenyReason InContext(bool left, DenyReason reason, ref DenyHint hint) =>
+        ReasonContext?.Invoke(left, reason, ref hint) ?? reason;
 
     /// <summary>Set by a feature that knows a hand's context (interact.social's hand-over at a friend's mouth): maps a
     /// refusal at that hand (left, reason) to the one the player needs. Null: reasons pass unchanged.</summary>
@@ -176,18 +194,26 @@ internal static class Affordance
         DenyHint hint,
         bool atHand,
         Component tint,
-        string text = null
+        string text = null,
+        bool keep = false
     )
     {
         if (!Enabled)
             return false;
         // The context a hand is in can name the refusal better than the item's own use (interact.social: a held item
         // at a friend's mouth says CantUse, not its placement's NoWall).
-        if (ReasonContext != null)
-            reason = ReasonContext(left, reason, ref hint);
+        var mapped = InContext(left, reason, ref hint);
         // The context can also silence a refusal that does not apply there (an own-mouth eat try while feeding a friend).
-        if (reason == DenyReason.None)
+        if (mapped == DenyReason.None)
             return false;
+        // A site keeps the reason it named, not one the context swapped in.
+        keep &= mapped == reason;
+        reason = mapped;
+        if (CueBudget.HapticOnly(reason) && !keep)
+        {
+            BuzzAttempt(left, worldPos, reason);
+            return false;
+        }
         // Every report counts toward the attempt, so a refusal reported each frame is felt once at its start.
         bool buzz = Gate.NewAttempt(reason, left, Time.unscaledTime);
         if (!Gate.Allow(reason, left, Time.unscaledTime))
@@ -216,7 +242,7 @@ internal static class Affordance
             forceText: text != null,
             buzz: buzz
         );
-        if (tint != null)
+        if (tint != null && CueBudget.Tints(reason))
         {
             DenyTint.Target(tint);
             AffordanceRuntime.ClaimTint();
@@ -227,25 +253,34 @@ internal static class Affordance
         return true;
     }
 
+    /// <summary>A haptic-only refusal (<see cref="CueBudget.HapticOnly"/>): recorded every report, felt once per
+    /// attempt, nothing seen or heard. True when this report started a new attempt (it was felt).</summary>
+    private static bool BuzzAttempt(bool left, Vector3 worldPos, DenyReason reason)
+    {
+        float now = Time.unscaledTime;
+        bool buzz = Gate.NewAttempt(reason, left, now);
+        CueLog.Capture.Reason(left, reason, notice: false, now);
+        if (!buzz)
+            return false;
+        Count++;
+        LastReason = reason;
+        LastLeft = left;
+        LastPosition = worldPos;
+        Diagnostics.DebugLog.Refusal(left, reason, worldPos);
+        Plugin.Log.LogDebug(
+            $"[ui.affordance] buzzed {reason} ({(left ? "left" : "right")} hand) at {worldPos}"
+        );
+        AffordanceRuntime.BuzzOnly(left, reason);
+        // Both hands are needed: the free one feels it.
+        if (reason == DenyReason.NeedsTwoHands)
+            Feel(!left, CueFeel.Contact, CueHaptics.Contact);
+        return true;
+    }
+
     private static Vector3 HandPosition(bool left)
     {
         var hand = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
         return hand != null ? hand.position : Vector3.zero;
-    }
-
-    /// <summary>The game's stamina bar backing (StaminaBar.cs:10), which vanilla itself flashes when out of
-    /// stamina (OutOfStaminaPulse, :188).</summary>
-    private static Component StaminaBar()
-    {
-        var gui = GUIManager.instance;
-        return gui != null && gui.bar != null ? gui.bar.backing : null;
-    }
-
-    private static bool RaiseWrist(bool shown)
-    {
-        if (shown)
-            PeakXR.UI.Spatial.StatusAlerts.Raise();
-        return shown;
     }
 
     /// <summary>Per frame while an action fills (a hold, a pull, a charge): a RAMP tick at its own pace, faster and
@@ -328,9 +363,10 @@ internal static class Affordance
     /// Per frame while harm nears (food about to burn, a lit fuse, a lethal item): ALARM pairs that come closer and
     /// stronger with <paramref name="urgency"/> (0..1), a trembling note now and then, and a red ring with the "!" glyph
     /// at <paramref name="worldPos"/>. A warning, not a refusal. Its pulses yield while a held pattern (a refusal, a
-    /// SLIP) plays on that hand.
+    /// SLIP) plays on that hand. <paramref name="hapticOnly"/>: the ALARM train alone, for harm the game already
+    /// shows (passing out, a fall).
     /// </summary>
-    public static void Danger(bool left, Vector3 worldPos, float urgency)
+    public static void Danger(bool left, Vector3 worldPos, float urgency, bool hapticOnly = false)
     {
         if (!Enabled)
             return;
@@ -339,13 +375,14 @@ internal static class Affordance
         {
             if (!Haptics.Held(left))
                 Feel(left, CueFeel.Danger, p);
-            if (now - dangerSoundAt >= DangerSoundRepeat)
+            if (!hapticOnly && now - dangerSoundAt >= DangerSoundRepeat)
             {
                 dangerSoundAt = now;
                 CueAudio.Play(CueSound.Danger, worldPos, 1f);
             }
         }
-        AffordanceRuntime.Hover(left, worldPos, DenyReason.DangerSoon, default, silent: true);
+        if (!hapticOnly)
+            AffordanceRuntime.Hover(left, worldPos, DenyReason.DangerSoon, default);
     }
 
     /// <summary>Plays a cue sound at <paramref name="worldPos"/> (<see cref="CueSound.Transmit"/> for a ping or
@@ -370,7 +407,9 @@ internal static class Affordance
     /// Not a refusal but something the game did on its own that the hands did not show (the held item stowed when a
     /// climb started): a single TICK, a teal ring at <paramref name="hint"/>'s spot and the label. Same rate limit.
     /// <paramref name="forceText"/> shows <paramref name="text"/> even with <c>UI.ActionHintText</c> off, for a
-    /// confirmation the player asked for (a saved bug report).
+    /// confirmation the player asked for (a saved bug report). <see cref="DenyReason.Coach"/> is a one-shot coaching
+    /// ring: the TICK, no bell. A haptic-only reason (<see cref="CueBudget.HapticOnly"/>) shows nothing unless
+    /// <paramref name="keep"/>.
     /// </summary>
     public static bool Inform(
         bool left,
@@ -378,12 +417,14 @@ internal static class Affordance
         DenyReason reason,
         DenyHint hint,
         string text = null,
-        bool forceText = false
+        bool forceText = false,
+        bool keep = false
     )
     {
         // A refusal on show at this hand keeps it; the caller tells again later (false: not shown).
         if (
             !Enabled
+            || (CueBudget.HapticOnly(reason) && !keep)
             || AffordanceRuntime.RefusalShowing(left)
             || !Gate.Allow(reason, left, Time.unscaledTime)
         )
@@ -418,8 +459,8 @@ internal static class Affordance
     public static bool DenyAtHand(bool left, DenyReason reason, DenyHint hint = default) =>
         DenyAtHand(left, reason, hint, null);
 
-    /// <summary>As above, with the refused thing to turn red (see the tint <see cref="Deny"/> overload); without one,
-    /// the item in that hand turns red.</summary>
+    /// <summary>As above, with the refused thing to turn red (see the tint <see cref="Deny"/> overload), for a reason
+    /// that <see cref="CueBudget.Tints"/>.</summary>
     public static bool DenyAtHand(bool left, DenyReason reason, DenyHint hint, Component tint)
     {
         var rig = VRRig.Instance;
@@ -429,32 +470,29 @@ internal static class Affordance
 
     /// <summary>
     /// This frame the <paramref name="left"/> hand points or aims at <paramref name="worldPos"/>, where the game would
-    /// refuse. Shows a red ring there while called; after a steady moment, the reason too. No haptic.
+    /// refuse. Shows a red ring there while called; after a steady moment, the reason too. No haptic, no sound. A
+    /// haptic-only reason (<see cref="CueBudget.HapticOnly"/>) shows nothing unless <paramref name="keep"/>.
     /// </summary>
     public static void Hover(
         bool left,
         Vector3 worldPos,
         DenyReason reason,
         DenyHint hint = default,
-        string text = null
+        string text = null,
+        bool keep = false
     )
     {
-        if (Enabled)
+        if (Enabled && (keep || !CueBudget.HapticOnly(reason)))
             AffordanceRuntime.Hover(left, worldPos, reason, hint, notice: false, text);
     }
 
-    /// <summary>A lasting notice while called every frame (where a dropped item lies): teal ring at the hint's spot,
-    /// no red ring, no haptic; <paramref name="text"/> replaces the reason's label when set.</summary>
-    public static void Mark(
-        bool left,
-        Vector3 worldPos,
-        DenyReason reason,
-        DenyHint hint,
-        string text = null
-    )
+    /// <summary>A coaching mark while called every frame (<see cref="DenyReason.Coach"/>): a teal ring where the hand
+    /// should go (<paramref name="hint"/>'s spot, else <paramref name="worldPos"/>), no haptic, no sound;
+    /// <paramref name="text"/> is its label when set, else it has none.</summary>
+    public static void Mark(bool left, Vector3 worldPos, DenyHint hint, string text = null)
     {
         if (Enabled)
-            AffordanceRuntime.Hover(left, worldPos, reason, hint, notice: true, text);
+            AffordanceRuntime.Hover(left, worldPos, DenyReason.Coach, hint, notice: true, text);
     }
 
     /// <summary>Colour of the "this would work" part of a cue (the valid spot, the end of the real range).</summary>

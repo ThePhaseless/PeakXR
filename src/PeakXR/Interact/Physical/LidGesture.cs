@@ -149,8 +149,8 @@ internal static class LidGesture
 
     /// <summary>
     /// A grip low on a closed case keeps the plain hold, but lifting the lid is the faster, physical way (WS-W8): held
-    /// for 0.5 s, it gets a teal "higher" ring (ArrowUp) on the lid edge above the hand, once as a notice and then
-    /// while the grip stays. A "would work" hint, so only with <c>UI.ActionHints</c>.
+    /// for 0.5 s, it gets a teal coaching ring on the lid edge above the hand while the grip stays. A "would work" hint,
+    /// so only with <c>UI.ActionHints</c>.
     /// </summary>
     private static void LowGrip(VRRig rig, int h)
     {
@@ -162,7 +162,6 @@ internal static class LidGesture
             && Affordance.Hints
             && Character.localCharacter != null
             && lug.GetInteractTime(Character.localCharacter) >= LowGripMinOpen;
-        bool was = Low[h].Active;
         // The low grip's dwell is the player's, in real seconds (Speedy Mode, GameUtils.cs:84).
         if (!Low[h].Update(low ? 0f : 1f, Time.unscaledDeltaTime))
             return;
@@ -172,9 +171,7 @@ internal static class LidGesture
             return;
         var up = CaseUp[h];
         var lid = hand.position + up * (Face[h] + LidEdgeUp - Vector3.Dot(hand.position, up));
-        if (!was)
-            Affordance.Inform(left, hand.position, DenyReason.AimHigher, DenyHint.At(lid));
-        Affordance.Mark(left, hand.position, DenyReason.AimHigher, DenyHint.At(lid));
+        Affordance.Mark(left, hand.position, DenyHint.At(lid));
     }
 
     private static readonly System.Collections.Generic.List<BoxCollider> Boxes = new();
