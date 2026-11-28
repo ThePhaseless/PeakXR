@@ -439,6 +439,7 @@ public static class SelfTestIds
         "vr.585-amulet-raised",
         "vr.586-cannibal-hold",
         "vr.587-guidebook-at-hand",
+        "vr.595-dagger-both-hands",
         "vr.560-warp-fade",
         "vr.561-beach-wakeup",
         "vr.562-portal-fade",

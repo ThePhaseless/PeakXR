@@ -47,6 +47,9 @@ internal sealed class AvatarConfig
     public float HandScale => handScale?.Value ?? Core.HandScale.Default;
     public ConfigEntry<float> HandScaleEntry => handScale;
 
+    /// <summary>The setting itself, for the self-test (vr.595).</summary>
+    internal ConfigEntry<bool> ArmIKEntry => armIK;
+
     /// <summary>The game's props are sized for a flat camera between two hands (an apple 0.42 m across, the rope
     /// shooter 1.3 m long); three quarters keeps them recognisable while they stop filling the view.</summary>
     public const float DefaultHeldItemScale = 0.75f;

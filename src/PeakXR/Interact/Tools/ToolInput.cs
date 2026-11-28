@@ -246,7 +246,8 @@ internal static class ToolInput
             knob.HasPrevious = true;
             return 0;
         }
-        float angle = TwistKnob.TwistAngle(knob.Previous.N(), rotation.N(), TwistAxis);
+        // Mirrored in the left hand: the same wrist turn pays out or reels in either hand (#254).
+        float angle = TwistKnob.WristTwist(knob.Previous.N(), rotation.N(), TwistAxis, left);
         knob.Previous = rotation;
         // A jump no wrist makes in one frame (tracking regained, a recentre, a scripted pose): not a twist.
         if (Mathf.Abs(angle) > MaxFrameTwist)

@@ -126,6 +126,18 @@ public partial class AvatarPoseDriver
     /// <summary>This driver's own weld holds <paramref name="item"/> (the game's are FixedJoints on the hands).</summary>
     internal bool Welds(Rigidbody item) => itemJoint != null && itemJoint.connectedBody == item;
 
+    /// <summary>A weld ties the <paramref name="left"/> hand to <paramref name="item"/> now: this driver's own (the
+    /// holding hand's, whichever it is) or the game's FixedJoint (CharacterItems.cs:647-651, the left one skipped for a
+    /// <c>rightHandOnly</c> item). Read from the joints, not from the hand's side, so a left-held dagger is welded to
+    /// its left hand (#254).</summary>
+    internal bool HandWelded(bool left, Item item) =>
+        item != null
+        && item.rig != null
+        && (
+            (Welds(item.rig) && itemJointLeft == left)
+            || GameWeld(left ? BodypartType.Hand_L : BodypartType.Hand_R, item.rig, false)
+        );
+
     /// <summary>Self-test (vr.504): the ragdoll hand off where its controller puts the hand bone, past the arm's
     /// shortfall, as the weld gate read it on its last tick.</summary>
     internal float HeldHandLag => weldLag;
