@@ -1166,12 +1166,75 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.589
 
     /// <summary>
+    /// vr.589's prompt part: with the panel on, a ground pack on the head's interact ray reads the game's PICKUP
+    /// (InventoryPatches.PickupText) and, as any plain pickup (vr.121), that text hides with <c>UI.TargetNames</c> off
+    /// (TargetPrompt) and shows with it on.
+    /// </summary>
+    IEnumerator GroundPackPromptPart(Backpack prefab, List<string> notes)
+    {
+        ClearGroundPacks();
+        var head = VRRig.Instance.Head;
+        var pack = SpawnPack(prefab, 0.8f);
+        if (pack == null)
+            yield break;
+        var verbText = GUIManager.instance.interactPromptText;
+        var names = UI.Spatial.SpatialFeature.Settings.TargetNames;
+        bool namesWas = names.Value;
+        // Put back after the step, a timeout too (Restoring): Guard never runs a dropped step's finally.
+        names.Value = false;
+        bodyRestore += () => names.Value = namesWas;
+        float until = Now + 5f;
+        while (Now < until && !ReferenceEquals(Interaction.instance.currentHovered, pack))
+        {
+            HoldOnHeadRay(pack, head);
+            yield return null;
+        }
+        if (!ReferenceEquals(Interaction.instance.currentHovered, pack))
+        {
+            Fail("the ground pack never became the hovered target");
+            yield break;
+        }
+        for (float t = Now + 0.4f; Now < t; )
+        {
+            HoldOnHeadRay(pack, head);
+            yield return null;
+        }
+        bool hidden =
+            !verbText.gameObject.activeInHierarchy || verbText.canvasRenderer.GetAlpha() <= 0.001f;
+        names.Value = true;
+        for (float t = Now + 0.3f; Now < t; )
+        {
+            HoldOnHeadRay(pack, head);
+            yield return null;
+        }
+        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
+        bool shown =
+            verbText.gameObject.activeInHierarchy && verbText.canvasRenderer.GetAlpha() >= 0.99f;
+        string text = verbText.text;
+        names.Value = namesWas;
+        notes.Add(
+            $"ground pack prompt: names off hidden {hidden}, names on shown {shown} '{text}'"
+        );
+        if (!hidden)
+            Fail("a ground pack's PICKUP text is drawn with UI.TargetNames off and the panel on");
+        else if (
+            !shown
+            || !string.Equals(text, LocalizedText.GetText("PICKUP"), StringComparison.Ordinal)
+        )
+            Fail(
+                $"a ground pack's prompt with UI.TargetNames on reads '{text}' (shown {shown}), not PICKUP"
+            );
+        ClearGroundPacks();
+    }
+
+    /// <summary>
     /// vr.589, in each hand: a ground Backpack with an Apple pointed at from 1.5 m opens its panel; an empty hand
     /// takes into itself, and with the other hand holding an item the take goes to the belt. At 3 m no panel opens.
     /// A fallback interact on a ground pack with both hands empty picks it up and never opens the wheel. #253: with an
     /// Apple in the other hand and the back empty, the fallback interact carries the pack Worn in the gripping hand;
     /// the Apple dropped, the carry goes Held with the grip still closed, and a release in front drops the pack. With a
-    /// pack already worn the fallback interact refuses with PocketsFull and the ground pack stays.
+    /// pack already worn the fallback interact refuses with the PocketsFull buzz and the ground pack stays. First,
+    /// <see cref="GroundPackPromptPart"/>.
     /// </summary>
     IEnumerator GroundPanelStep()
     {
@@ -1192,6 +1255,9 @@ internal sealed partial class SelfTestRunner
         const int pointed = Inventory.PackPanel.PointedPanel;
         var rig = VRRig.Instance;
         var notes = new List<string>();
+        yield return GroundPackPromptPart(prefab, notes);
+        if (!stepOk)
+            yield break;
         foreach (bool a in new[] { true, false })
         {
             bool b = !a;
