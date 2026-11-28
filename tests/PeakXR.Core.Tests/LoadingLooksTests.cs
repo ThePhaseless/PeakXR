@@ -256,4 +256,32 @@ public class LoadingLooksTests
         for (int i = 0; i < 160; i++)
             Assert.InRange(LoadingLooks.StarSize(i), 0.5f - Eps, 1.2f + Eps);
     }
+
+    [Theory]
+    [InlineData(4f, -4f, 200f, -0.85f, 0.85f)]
+    [InlineData(-3f, -5f, 90f, 1f, 1f)]
+    [InlineData(2f, -6f, 0f, -1f, 1f)]
+    public void LocalOffset_LandsOnTheSameParentOffset(
+        float px,
+        float py,
+        float turn,
+        float sx,
+        float sy
+    )
+    {
+        // The south land is a turned, mirrored copy: its shadow must still fall the way the original's does.
+        var local = LoadingLooks.LocalOffset(new System.Numerics.Vector2(px, py), turn, sx, sy);
+        var a = turn * MathF.PI / 180f;
+        float x = local.X * sx,
+            y = local.Y * sy;
+        TestUtil.Near(px, x * MathF.Cos(a) - y * MathF.Sin(a));
+        TestUtil.Near(py, x * MathF.Sin(a) + y * MathF.Cos(a));
+    }
+
+    [Fact]
+    public void LocalOffset_IsZeroForAZeroScale() =>
+        Assert.Equal(
+            System.Numerics.Vector2.Zero,
+            LoadingLooks.LocalOffset(new System.Numerics.Vector2(1f, 1f), 30f, 0f, 1f)
+        );
 }

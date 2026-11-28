@@ -61,6 +61,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private const float MoteTint = 0.6f;
     private const float MoteAlpha = 0.5f;
 
+    // The flight screen's star sphere round the player: count; it hangs as far out as the grid sky.
+    private const int StarCount = 160;
+
     // The leaving label: canvas pixels and metres per pixel.
     private const float LabelScale = 0.002f;
 
@@ -102,6 +105,8 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private readonly Vector3[] moteBase = new Vector3[MoteCount];
     private bool moteSprite;
     private bool moteSpriteTried;
+    private GameObject starSphere;
+    private readonly Image[] starImages = new Image[StarCount];
     private static bool lookNamesLogged;
 
     private LoadingLook look = LoadingLook.Simple;
@@ -129,6 +134,10 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     // Where the screen floats: scaled and lifted so its art fits the view and stays above the floor.
     private LoadingLayout layout = new(PanelWidth / 1920f, EyeHeight, EyeHeight);
+
+    // Eye height the current screen is laid out for: the head's at adoption on the flight screen, whose globe and
+    // sky share one centre only seen from there; the standard 1.6 m elsewhere.
+    private float eyeHeight = EyeHeight;
     private float canvasWidth = 1920f;
     private Rgba? destination;
     private Rgba? airportKey;
@@ -155,6 +164,31 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     internal bool FloorShown => floor.activeInHierarchy;
 
     internal bool MotesShown => motes.activeInHierarchy;
+
+    /// <summary>The point the flight screen is laid out from: the head at adoption over where it stood (self-test).</summary>
+    internal Vector3 EyePoint => origin.TransformPoint(anchor + Vector3.up * eyeHeight);
+
+    /// <summary>Stars of the flight screen's sphere shown more than 30 degrees under the eye and behind it
+    /// (self-test); 0 and 0 while hidden.</summary>
+    internal (int Below, int Behind) StarSpread()
+    {
+        if (!starSphere.activeInHierarchy)
+            return (0, 0);
+        var eye = EyePoint;
+        var forward = origin.rotation * facing * Vector3.forward;
+        var cut = 0.5f * LoadingPlanetarium.SkyMeters;
+        int below = 0,
+            behind = 0;
+        foreach (var star in starImages)
+        {
+            var d = star.transform.position - eye;
+            if (d.y < -cut)
+                below++;
+            if (Vector3.Dot(d, forward) < -cut)
+                behind++;
+        }
+        return (below, behind);
+    }
 
     /// <summary>The leaving void is up (scene cut).</summary>
     internal bool Leaving => look == LoadingLook.Leaving && Shown;
@@ -290,6 +324,10 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         if (showMotes)
             PlaceMotes();
         motes.SetActive(showMotes);
+        var showStars = look == LoadingLook.Plane && planetarium.StarStyle != null;
+        if (showStars)
+            PlaceStars();
+        starSphere.SetActive(showStars);
     }
 
     /// <summary>Puts the current screen back as the game made it (VR stopped); screens are adopted again on
@@ -455,8 +493,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             InkLightArt();
         else
             InkDarkArt(target);
+        eyeHeight = EyeHeight;
         if (look == LoadingLook.Plane)
+        {
             planetarium.Find(canvas, kept);
+            if (VRInput.HeadTracked)
+                eyeHeight = Mathf.Clamp(VRInput.HeadPosition.y, 0.5f, 2.2f);
+        }
         // Fit once to know the scale, grow the text against it, then fit again so the grown text is inside the
         // bounds (the second fit may shrink a little: the text then lands just under the minimum, never over the art).
         Fit(root);
@@ -464,7 +507,10 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             Fit(root);
         if (look == LoadingLook.Plane)
         {
-            planetarium.Adopt(root, layout, PanelDistance, EyeHeight);
+            // The globe, not the art's middle, straight ahead at the eye: the sky centres on the same line.
+            if (planetarium.GlobeCenter(root) is { } globe)
+                layout = layout.CenteredOn(globe.x, globe.y, eyeHeight);
+            planetarium.Adopt(root, layout, PanelDistance, eyeHeight);
             Spread(canvas, PlaneLayerStep, PlaneLayerSpread);
         }
         else
@@ -788,6 +834,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         BuildSkipRing();
         BuildLabel();
         BuildMotes();
+        BuildStars();
         ApplyPalette(LoadingPalette.Default);
         space.SetActive(false);
     }
@@ -928,6 +975,45 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         }
     }
 
+    private void BuildStars()
+    {
+        var canvas = WorldCanvas("Stars", new Vector2(100f, 100f), 0.01f);
+        // Under the flight screen's canvas: the globe and the grid draw over any star behind them.
+        canvas.sortingOrder = RoomOrder;
+        starSphere = canvas.gameObject;
+        for (int i = 0; i < StarCount; i++)
+            starImages[i] = UIBuild.Child<Image>(canvas.transform, "Star");
+        starSphere.SetActive(false);
+    }
+
+    /// <summary>The game's stars (on the grid sky, ahead) copied over a whole sphere round the eye at the sky's
+    /// distance (Core <see cref="LoadingLooks.StarPoint"/>), so the void is starry all round and below too, each
+    /// in the game's sprite and colour at about the game's size, facing the eye. World-locked: placed once per
+    /// show or screen.</summary>
+    private void PlaceStars()
+    {
+        var style = planetarium.StarStyle;
+        var eye = anchor + Vector3.up * eyeHeight;
+        // Canvas units are centimetres (WorldCanvas at 0.01 m per unit).
+        var size = planetarium.StarAngle * LoadingPlanetarium.SkyMeters * 100f;
+        for (int i = 0; i < StarCount; i++)
+        {
+            var image = starImages[i];
+            image.sprite = style.sprite;
+            image.material = style.material;
+            image.color = style.color;
+            image.preserveAspect = true;
+            var s = size * LoadingLooks.StarSize(i);
+            image.rectTransform.sizeDelta = new Vector2(s, s);
+            var p = LoadingLooks.StarPoint(i, StarCount);
+            var dir = facing * new Vector3(p.X, p.Y, p.Z);
+            image.transform.SetPositionAndRotation(
+                origin.TransformPoint(eye + dir * LoadingPlanetarium.SkyMeters),
+                origin.rotation * Quaternion.LookRotation(dir) * Quaternion.Euler(0f, 0f, i * 47f)
+            );
+        }
+    }
+
     /// <summary>Each mote bobs on its own (6-9 s, its own phase): no shared drift, so no sense of moving.
     /// Transforms only.</summary>
     private void BobMotes()
@@ -1045,7 +1131,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             canvasWidth,
             PanelWidth,
             PanelDistance,
-            EyeHeight
+            eyeHeight
         );
     }
 

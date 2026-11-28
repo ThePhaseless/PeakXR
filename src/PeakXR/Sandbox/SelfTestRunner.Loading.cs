@@ -386,6 +386,29 @@ internal sealed partial class SelfTestRunner
                 fails.Add($"{type}: no plane pivot");
             else if (Mathf.Abs(tilt - LoadingPlanetarium.OrbitTilt) > 3f)
                 fails.Add(F($"{type}: orbit tilt {tilt:0.0}"));
+            if (pivot != null && sky.SkyDistance > 0f)
+            {
+                // One centre: from the eye the globe as drawn (the Earth, risen to the orbit pivot within the first
+                // second) and the sky disc's centre lie on one line.
+                var eye = space.EyePoint;
+                var globe = sky.Earth != null ? sky.Earth.position : pivot.position;
+                float apart = Vector3.Angle(globe - eye, sky.SkyCentre - eye);
+                float headOff = Vector3.Distance(eye, space.Camera.transform.position);
+                line.Append(
+                    F(
+                        $", globe {apart:0.0} deg off the sky centre (eye {headOff:0.00} m from the head)"
+                    )
+                );
+                if (at >= 2f && apart > 1f)
+                    fails.Add(F($"{type}: globe {apart:0.0} deg off the sky centre"));
+            }
+            line.Append($", south land {sky?.HasSouthLand ?? false}");
+            if (sky != null && !sky.HasSouthLand)
+                fails.Add($"{type}: no land on the globe's south");
+            var (below, behind) = space.StarSpread();
+            line.Append(F($", stars {below} below and {behind} behind"));
+            if (below < 10 || behind < 10)
+                fails.Add(F($"{type}: stars {below} below and {behind} behind the eye"));
             // The plane must show on its arc: the old tilt faded it out over the whole flight.
             var plane = sky != null ? sky.PlaneGraphic : null;
             if (plane == null)

@@ -188,6 +188,36 @@ public static class LoadingLooks
         return Vector3.Normalize(p);
     }
 
+    /// <summary>Turn of the flight globe's southern land, a copy of the game's land art (which covers only the top
+    /// the flat screen shows), in degrees: a half turn puts it on the bottom, the extra 20 keeps it from reading as
+    /// a mirror image of the north.</summary>
+    public const float SouthLandTurn = 200f;
+
+    /// <summary>The southern land's size against the northern, and its centre in globe radii from the globe's.</summary>
+    public const float SouthLandScale = 0.85f;
+
+    public const float SouthLandX = 0.06f;
+    public const float SouthLandY = -0.2f;
+
+    /// <summary>The local offset that a child turned by <paramref name="turnDeg"/> and scaled by
+    /// (<paramref name="scaleX"/>, <paramref name="scaleY"/>) needs to move by <paramref name="parentOffset"/> in its
+    /// parent: a UI shadow is offset in local space, so a turned copy keeps its shadow falling the original's way.
+    /// Zero for a zero scale.</summary>
+    public static Vector2 LocalOffset(
+        Vector2 parentOffset,
+        float turnDeg,
+        float scaleX,
+        float scaleY
+    )
+    {
+        if (scaleX == 0f || scaleY == 0f)
+            return Vector2.Zero;
+        var a = -turnDeg * DegToRad;
+        var x = parentOffset.X * MathF.Cos(a) - parentOffset.Y * MathF.Sin(a);
+        var y = parentOffset.X * MathF.Sin(a) + parentOffset.Y * MathF.Cos(a);
+        return new Vector2(x / scaleX, y / scaleY);
+    }
+
     /// <summary>Size of star <paramref name="i"/> against the game's own star, 0.5 to 1.2.</summary>
     public static float StarSize(int i) => 0.5f + 0.7f * Frac(i * 0.381966f + 0.13f);
 
