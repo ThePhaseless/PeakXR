@@ -102,26 +102,8 @@ internal sealed class HudPlate
         }
         if (any)
             GroupsSize = bounds.size;
-        // Layout and scale follow the stamina bar's frame (A/StaminaBar.cs:135), the bar the player reads, so the
-        // width setting is its width and the anchor its centre, and nothing jumps when a part shows. The groups'
-        // rects also hold the frame's 1214 px stencil mask (Bar/OutlineMask): the bar came out half as wide, off-centre.
-        // Measured at rest: afflictions past full (statusSum > 1) widen the frame (A/StaminaBar.cs:135), and a measure
-        // taken then kept the bar short and off the anchor once they ebbed (VR run 7: 614 px drawn on a 659 px scale).
-        if (frame != null && frame.gameObject.activeInHierarchy && frame.IsChildOf(box))
-        {
-            var r = frame.rect;
-            var (lo, hi) = WristHud.FrameAtRest(
-                r.xMin,
-                r.xMax,
-                frame.pivot.x,
-                restWidth > 0f ? frame.sizeDelta.x - restWidth : 0f
-            );
-            Vector2 a = box.InverseTransformPoint(frame.TransformPoint(new Vector3(lo, r.yMin)));
-            Vector2 b = box.InverseTransformPoint(frame.TransformPoint(new Vector3(hi, r.yMax)));
-            Center = (a + b) * 0.5f;
-            Span = Mathf.Max(1f, Mathf.Abs(b.x - a.x));
-        }
-        else if (any)
+        layoutFrame = frame;
+        if (!Layout(box, restWidth) && any)
         {
             // No bar in the box (spectating moves it to the friend's nameplate): the hotbar groups set the layout.
             Center = bounds.center;
@@ -135,6 +117,39 @@ internal sealed class HudPlate
         signature = 0;
         pollAt = 0f;
         Fit(box);
+    }
+
+    /// <summary>The stamina bar's frame (A/StaminaBar.cs:135) that <see cref="Layout"/> follows.</summary>
+    private RectTransform layoutFrame;
+
+    /// <summary>Sets <see cref="Center"/> and <see cref="Span"/> from the stamina bar's frame, the bar the player
+    /// reads, so the width setting is its width and the anchor its centre, and nothing jumps when a part shows. Call
+    /// it every frame: the game's BarGroup is a VerticalLayoutGroup (LowerLeft, spacing 7) that lifts the bar 52 px
+    /// while ExtraStaminaBar shows (A/StaminaBar.cs:146) and drops it when that bar hides (:176-177, :197). That is
+    /// no group of the box showing or hiding, so a centre kept from <see cref="Measure"/> left the bar 9 mm under
+    /// the wrist anchor (ui.05). The groups' rects also hold the frame's 1214 px stencil mask (Bar/OutlineMask),
+    /// which drew the bar half as wide and off-centre, so the frame alone sets the layout. Measured at rest:
+    /// afflictions past full (statusSum &gt; 1) widen the frame (A/StaminaBar.cs:135), which kept the bar short and
+    /// off the anchor once they ebbed (VR run 7). <paramref name="restWidth"/> is the frame's sizeDelta width with
+    /// no affliction overflow, 0 for as drawn. False, leaving the layout as it was, when the frame is not shown in
+    /// the box.</summary>
+    public bool Layout(RectTransform box, float restWidth)
+    {
+        var frame = layoutFrame;
+        if (frame == null || !frame.gameObject.activeInHierarchy || !frame.IsChildOf(box))
+            return false;
+        var r = frame.rect;
+        var (lo, hi) = WristHud.FrameAtRest(
+            r.xMin,
+            r.xMax,
+            frame.pivot.x,
+            restWidth > 0f ? frame.sizeDelta.x - restWidth : 0f
+        );
+        Vector2 a = box.InverseTransformPoint(frame.TransformPoint(new Vector3(lo, r.yMin)));
+        Vector2 b = box.InverseTransformPoint(frame.TransformPoint(new Vector3(hi, r.yMax)));
+        Center = (a + b) * 0.5f;
+        Span = Mathf.Max(1f, Mathf.Abs(b.x - a.x));
+        return true;
     }
 
     /// <summary>Fits the plate to the graphics drawn now. Each frame folds their visibility, size and local position
