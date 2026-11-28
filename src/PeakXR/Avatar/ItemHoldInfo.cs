@@ -1414,9 +1414,25 @@ internal sealed class ItemHoldInfo
         // and the box's own axes are tried, and the longest seat wins.
         if (hi1 - lo1 < TwoHandPose.LineMinLength)
         {
-            TrySeed(toward.normalized, ref seed, ref lo1, ref hi1);
-            TrySeed(HoldSweep.StickAxis(size.N()).U(), ref seed, ref lo1, ref hi1);
-            TrySeed(GripAlong.BoxDiagonal(size.N(), toward.N()).U(), ref seed, ref lo1, ref hi1);
+            // The fist's seat to the collider surface nearest the far end first: on a straight stick that is the stick.
+            Gap(fistR, out var seat);
+            Gap(gripR + toward, out var tip);
+            var along = tip - seat;
+            foreach (
+                var dir in new[]
+                {
+                    along.sqrMagnitude > 1e-6f ? along.normalized : Vector3.zero,
+                    toward.normalized,
+                    HoldSweep.StickAxis(size.N()).U(),
+                    GripAlong.BoxDiagonal(size.N(), toward.N()).U(),
+                }
+            )
+            {
+                TrySeed(dir, ref seed, ref lo1, ref hi1);
+                // The first long enough wins: each seat pass reads the colliders, and the fit runs on the first held frame.
+                if (hi1 - lo1 >= TwoHandPose.LineMinLength)
+                    break;
+            }
         }
         if (seed == Vector3.zero)
         {

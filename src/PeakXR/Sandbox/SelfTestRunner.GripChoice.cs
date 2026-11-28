@@ -125,7 +125,16 @@ internal sealed partial class SelfTestRunner
             Discard(world);
             yield break;
         }
-        float a = 0.6f * (Mathf.Abs(hi) >= Mathf.Abs(lo) ? hi : lo);
+        // 60% toward the end of the line nearer the eyes that leaves room: the far end of a long line can sit past the
+        // arm's reach, where nothing glows (the Cattail's left line, 0.30 m out, left the arm 0.08 m short).
+        var grip0 = info.HoldLocal(info.GripLocal, left, primaryGrip: true);
+        var eyes = world.transform.InverseTransformPoint(VRRig.Instance.Head.position);
+        float nearHi = (grip0 + hi * u - eyes).sqrMagnitude;
+        float nearLo = (grip0 + lo * u - eyes).sqrMagnitude;
+        float a =
+            Mathf.Abs(hi) >= 0.05f && Mathf.Abs(lo) >= 0.05f
+                ? 0.6f * (nearHi <= nearLo ? hi : lo)
+                : 0.6f * (Mathf.Abs(hi) >= Mathf.Abs(lo) ? hi : lo);
         if (Mathf.Abs(a) < 0.03f)
         {
             failures.Add(
