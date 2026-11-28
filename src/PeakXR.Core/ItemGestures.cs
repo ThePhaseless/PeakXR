@@ -183,6 +183,21 @@ public static class BodyZones
         return MathF.Max(arm, 0f);
     }
 
+    /// <summary>The head's level heading (unit, Y = 0) for <see cref="LevelEyes"/> and the torso tests. Looking straight
+    /// down or up leaves no horizontal forward, so the top of the head (<paramref name="up"/>) gives it: a world
+    /// fallback would swing the torso round in that frame (#147).</summary>
+    /// <param name="forward">The head's forward (unit).</param>
+    /// <param name="up">The head's up (unit).</param>
+    public static Vector3 FlatForward(Vector3 forward, Vector3 up)
+    {
+        var flat = new Vector3(forward.X, 0f, forward.Z);
+        if (flat.LengthSquared() > 1e-4f)
+            return Vector3.Normalize(flat);
+        // Head down, its top faces ahead; head back, its top faces behind.
+        flat = forward.Y > 0f ? new Vector3(-up.X, 0f, -up.Z) : new Vector3(up.X, 0f, up.Z);
+        return Vector3.Normalize(flat);
+    }
+
     /// <summary>Where the eyes would be with the head level on the same neck (<see cref="HeadNeck"/>): the torso hangs
     /// from the neck, so a nod to watch a bandage on the chest must not move the zone under a still hand (#147). Feed
     /// this as the <c>head</c> of the torso tests.</summary>

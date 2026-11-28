@@ -389,17 +389,15 @@ internal static class HeldGestures
             return;
         }
         var head = rig.Head;
-        var flat = head.forward;
-        flat.y = 0f;
-        flat = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
+        var flat = BodyZones.FlatForward(head.forward.N(), head.up.N());
         // The hand or the item it holds against the body, whichever is nearer: a bandage roll is pressed with the item.
         // Your own chest and forearm: judged in real metres around the eyes (Camera.WorldScale).
         var eye = head.position;
         // The torso hangs from the neck, not the eyes: a nod to watch the press must not move it under a still hand
         // (#147). Real metres about the eyes, which RealScale leaves where they are.
-        var level = BodyZones.LevelEyes(eye.N(), head.rotation.N(), flat.N(), HeadNeck.Offset);
+        var level = BodyZones.LevelEyes(eye.N(), head.rotation.N(), flat, HeadNeck.Offset);
         var point = RealScale.Real(hand.position, eye).N();
-        var chest = eye + Vector3.down * RealScale.World(ChestBelowEyes);
+        var chest = RealScale.World(level.U() + Vector3.down * ChestBelowEyes, eye);
         var itemPoint = RealScale
             .Real(
                 HeldItemPoints.Nearest(ItemGestures.Held, hand, ItemGestures.HoldLeft, chest),
@@ -407,8 +405,8 @@ internal static class HeldGestures
             )
             .N();
         float torso = Mathf.Min(
-            BodyZones.TorsoDistance(point, level, flat.N(), TorsoRadius),
-            BodyZones.TorsoDistance(itemPoint, level, flat.N(), TorsoRadius)
+            BodyZones.TorsoDistance(point, level, flat, TorsoRadius),
+            BodyZones.TorsoDistance(itemPoint, level, flat, TorsoRadius)
         );
 
         // The other forearm, unless both hands are on the item.
@@ -451,7 +449,7 @@ internal static class HeldGestures
         float distance = BodyZones.Rest(
             torso,
             arm,
-            BodyZones.HandAtTorso(point, level, flat.N(), TorsoRadius),
+            BodyZones.HandAtTorso(point, level, flat, TorsoRadius),
             handAtArm,
             out bool handThere,
             out bool onForearm
@@ -470,7 +468,7 @@ internal static class HeldGestures
                 Body.Update(distance, dt),
                 was,
                 handThere,
-                handNearArm || BodyZones.HandNearTorso(point, level, flat.N(), TorsoRadius)
+                handNearArm || BodyZones.HandNearTorso(point, level, flat, TorsoRadius)
             ),
             Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left),
             dt

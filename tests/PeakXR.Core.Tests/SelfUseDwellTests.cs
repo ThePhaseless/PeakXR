@@ -720,6 +720,52 @@ public class SelfUseDwellTests
     }
 
     [Theory]
+    [InlineData(40f, 90f, 0f)]
+    [InlineData(40f, 180f, 0f)] // facing world -Z
+    [InlineData(-25f, -135f, 0f)]
+    [InlineData(30f, 0f, 20f)] // a tilt to one side
+    [InlineData(40f, 180f, -15f)]
+    [InlineData(-25f, 60f, 25f)]
+    public void LevelEyesUndoesANodAtAnyHeadingAndTilt(float pitch, float yaw, float roll)
+    {
+        var rot = UnityQuat.Euler(pitch, yaw, roll);
+        var offset = BodySlotLayout.NeckFromHead;
+        var eyes = Neck - UnityQuat.Rotate(rot, offset);
+        float rad = yaw * MathF.PI / 180f;
+        var flat = new Vector3(MathF.Sin(rad), 0f, MathF.Cos(rad));
+        TestUtil.Near(
+            Neck - UnityQuat.Rotate(UnityQuat.Euler(0f, yaw, 0f), offset),
+            BodyZones.LevelEyes(eyes, rot, flat, offset)
+        );
+    }
+
+    [Theory]
+    [InlineData(89f)] // just inside the head's horizontal forward
+    [InlineData(89.9f)] // just past it: the top of the head takes over
+    [InlineData(90f)]
+    [InlineData(-90f)] // head right back
+    [InlineData(-89.9f)]
+    [InlineData(45f)]
+    public void FlatForwardKeepsTheHeadingLookingStraightDown(float pitch)
+    {
+        // #147 review: the heading fell back to world +Z past ~89.4 degrees, so a player facing -Z who looked down at
+        // the chest had the torso swing 0.34 m round in that frame.
+        foreach (float yaw in new[] { 180f, 30f, -100f })
+        {
+            var rot = UnityQuat.Euler(pitch, yaw, 0f);
+            float rad = yaw * MathF.PI / 180f;
+            TestUtil.Near(
+                new Vector3(MathF.Sin(rad), 0f, MathF.Cos(rad)),
+                BodyZones.FlatForward(
+                    UnityQuat.Rotate(rot, Vector3.UnitZ),
+                    UnityQuat.Rotate(rot, Vector3.UnitY)
+                ),
+                1e-3f
+            );
+        }
+    }
+
+    [Theory]
     [InlineData(-0.27f, 40f)] // upper chest, nodding down to watch the bandage
     [InlineData(-0.68f, 40f)] // belly, nodding down
     [InlineData(-0.27f, -25f)] // upper chest, looking up

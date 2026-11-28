@@ -1349,18 +1349,19 @@ internal sealed partial class SelfTestRunner
             if (c.data.currentItem != item)
                 break;
             progress = Mathf.Max(progress, item.castProgress);
+            // The product's torso: its heading and its hang from the neck (HeldGestures.UpdateBody).
+            var heading = BodyZones.FlatForward(rig.Head.forward.N(), rig.Head.up.N());
             nearestTorso = Mathf.Min(
                 nearestTorso,
                 BodyZones.TorsoDistance(
                     rig.Hand(left).position.N(),
-                    // The product's torso hangs from the neck (HeldGestures.UpdateBody).
                     BodyZones.LevelEyes(
                         rig.Head.position.N(),
                         rig.Head.rotation.N(),
-                        Flat(rig.Head.forward).N(),
+                        heading,
                         HeadNeck.Offset
                     ),
-                    Flat(rig.Head.forward).N(),
+                    heading,
                     BandageTorsoRadius
                 )
             );
