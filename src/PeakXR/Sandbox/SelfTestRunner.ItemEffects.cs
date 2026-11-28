@@ -921,12 +921,22 @@ internal sealed partial class SelfTestRunner
             Values = () =>
             {
                 bool now = afflictions.HasAfflictionType(type, out _);
-                string state =
-                    $"{type} {(before ? "present" : "absent")} before the use, {(now ? "present" : "absent")} now";
                 if (source != null)
-                    return $"as an item-action add from {source} code ({SelfTestAfflictionPatch.Count(type) - given} adds); "
-                        + (now ? state : "not present after: it acts once and is removed");
-                return appeared ? $"as {state}" : $"{state}, no item-action add";
+                {
+                    int adds = SelfTestAfflictionPatch.Count(type) - given;
+                    // The source is the class whose code ran: a base for a subclass calling it (Action_SuperJumpAmulet.cs:13).
+                    string from =
+                        source == action ? $"by {action}" : $"in {source} code, run for {action}";
+                    return $"as an item-action add {from} ({(adds == 1 ? "once" : $"{adds} times")}); "
+                        + (
+                            now
+                                ? $"{type} {(before ? "present" : "absent")} before the use, present now"
+                                : "not present after: it acts once and is removed"
+                        );
+                }
+                if (appeared)
+                    return $"as {type} appearing after the use, absent before it{(now ? "" : "; gone again by the end of the row")}";
+                return $"{type} {(before ? "present" : "absent")} before the use, {(now ? "present" : "absent")} now, no item-action add";
             },
         };
     }
