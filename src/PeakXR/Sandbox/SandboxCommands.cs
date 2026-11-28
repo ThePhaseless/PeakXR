@@ -100,11 +100,20 @@ public static class SandboxCommands
 
     /// <summary>Open the item room (from the title or the solo airport), or leave it.</summary>
     [ConsoleCommand]
-    public static void Room() =>
+    public static void Room()
+    {
+        // With the sandbox off only the console answers: Toggle's refusal would play a cue in flat play, which a
+        // console-unlock mod could reach (#260). The VR tab's button keeps its refusal cue.
+        if (!SandboxActions.Enabled)
+        {
+            SandboxActions.Say("Sandbox is disabled (config Sandbox.Enabled).");
+            return;
+        }
         ItemRoom.Toggle(
             Character.localCharacter != null ? Character.localCharacter.Center : Vector3.zero,
             false
         );
+    }
 
     /// <summary>Put every item of the open item room back on its table.</summary>
     [ConsoleCommand]
