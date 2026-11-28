@@ -837,6 +837,8 @@ public class BodyPivotTests
 
     [Theory]
     [InlineData(15f)]
+    // A 15 degree snap read back from the rig's rotation.
+    [InlineData(14.9999f)]
     [InlineData(-20f)]
     [InlineData(30f)]
     [InlineData(-45f)]

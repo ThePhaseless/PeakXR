@@ -1351,7 +1351,8 @@ internal static class AvatarPatches
         /// parts turn by the pose's change of their rotation. The parts' positions are the leg's joints, so the leg
         /// stands in the new facing's shape where the foot was written, within that leftover. The moved parts' level
         /// mass moment is then taken back from every part and the held item, along the ground
-        /// (<see cref="BodyPivot.Recentre"/>): the hold summed the mass centre before this
+        /// (<see cref="BodyPivot.Recentre"/>; the parts' own centre, as the hold sums it, so a welded item rides
+        /// along uncounted): the hold summed the mass centre before this
         /// (<c>AvatarPoseDriver.HoldBody</c>, in the <c>ConfigureIK</c> postfix) and would pull the body back by the
         /// shift on the next step, and the drawn root is that centre (I15 read 0.010 m off the pieces after a 180 on
         /// the 30 degree slab). Nothing on level ground, where the feet take the hip's height, and nothing for a
@@ -1368,7 +1369,8 @@ internal static class AvatarPatches
             for (int i = 0; i < parts.Count; i++)
             {
                 var body = parts[i] != null ? parts[i].Rig : null;
-                if (body != null)
+                // As the offset below: a kinematic part does not take it, so it is not in the centre it keeps.
+                if (body != null && !body.isKinematic)
                     mass += body.mass;
             }
             var back = BodyPivot.Recentre(moment, mass);
