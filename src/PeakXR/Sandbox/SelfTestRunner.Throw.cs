@@ -29,11 +29,19 @@ internal sealed partial class SelfTestRunner
     /// with the eyes and let go 0.9 m ahead, about 1 m from the shoulder: the item appeared clear of the arm and body
     /// a real release has to clear.
     /// </summary>
-    static void ThrowArc(bool left, out Vector3 windup, out Vector3 release)
+    /// <param name="left">The throwing hand.</param>
+    /// <param name="windup">Where the swing starts.</param>
+    /// <param name="release">Where the swing lets go.</param>
+    /// <param name="lift">Extra rise (m): the hand cocks half of it lower and lets go half of it higher, a steeper arc.</param>
+    static void ThrowArc(bool left, out Vector3 windup, out Vector3 release, float lift = 0f)
     {
         HeadFrame(out var head, out var forward, out var right);
-        windup = head + (left ? -right : right) * 0.25f + Vector3.down * 0.15f - forward * 0.3f;
-        release = windup + forward * 0.9f + Vector3.up * 0.15f;
+        windup =
+            head
+            + (left ? -right : right) * 0.25f
+            + Vector3.down * (0.15f + lift * 0.5f)
+            - forward * 0.3f;
+        release = windup + forward * 0.9f + Vector3.up * (0.15f + lift);
     }
 
     /// <summary>Clear flight (m) a heading needs for the throw: past the step's 2 m landing check with room to fall.</summary>

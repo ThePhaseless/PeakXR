@@ -23,6 +23,9 @@ internal sealed partial class SelfTestRunner
     /// broken, planted) before its judge runs. Dynamite.cs:56-117 (fuse, RPC_Explode), Frisbee.cs:40-49 (lift),
     /// MagicBean.cs:21-68 (planting), CloudFungus.cs:24-46 and Breakable.cs:61-124 (break and spawn).
     /// </summary>
+    /// <summary>ThrowArc's extra rise (m) for a cloud fungus: about 21 degrees up instead of 9.</summary>
+    const float FungusLift = 0.2f;
+
     IEnumerator ThrownUse(Item item)
     {
         var c = Character.localCharacter;
@@ -82,7 +85,15 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return StandUp(left);
-        ThrowArc(left, out var windup, out var release);
+        // A cloud fungus breaks only while it falls faster than 1 m/s after 0.5 s alive (CloudFungus.cs:24-36); a near
+        // level 21 m/s hand throw lands about then (fix5 full run: landed, never broke). About 21 degrees up keeps it
+        // falling in the air for most of a second past that.
+        ThrowArc(
+            left,
+            out var windup,
+            out var release,
+            item.GetComponentInChildren<CloudFungus>(true) != null ? FungusLift : 0f
+        );
         yield return MoveTrack(left, windup, 0.4f);
 
         // A disc flies on its lift only when its up is near world up (Frisbee.cs:45-47): roll the hand until it is.
@@ -211,7 +222,7 @@ internal sealed partial class SelfTestRunner
         // 7. A short hand throw is not read as a broken mechanic.
         float distance = FlatDistance(releasePoint, landPoint);
         string note = F(
-            $"{facing}; release {speed:0.0} m/s, landed {distance:0.0} m from the release{(landing == null ? (gone ? " (gone in the air)" : " (no touchdown seen)") : "")}; {UseRowComponents(item)}"
+            $"{facing}; release {speed:0.0} m/s, landed {distance:0.0} m from the release {(gone ? goneAt : landedAt) - releasedAt:0.00} s after it{(landing == null ? (gone ? " (gone in the air)" : " (no touchdown seen)") : "")}; {UseRowComponents(item)}"
         );
         if (distance < MinThrowDistance)
         {
