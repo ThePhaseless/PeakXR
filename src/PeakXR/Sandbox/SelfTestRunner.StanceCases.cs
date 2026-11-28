@@ -252,30 +252,36 @@ internal sealed partial class SelfTestRunner
             && slope.collider.gameObject == slab;
     }
 
-    /// <summary>How far round the slab's top middle vr.307's snaps need it clear (m, along the top): the snaps carry
-    /// the feet up to 0.67 m round the head, and the ledge guard's corner rays and the torso sweep reach past them.</summary>
+    /// <summary>How far round the stand vr.307's snaps need the slab clear (m, level, each way): the snaps carry the
+    /// feet up to 0.67 m round the head, and the ledge guard's corner rays and the torso sweep reach past them.</summary>
     const float SlabClearHalf = 1f;
 
     static readonly Collider[] SlabOverlap = new Collider[8];
 
-    /// <summary>The first collider but the slab in the 2 m a standing body takes over <see cref="testSlab"/>'s top
-    /// (from 0.02 m: a bump of about 0.07 m tips the guard's corner plane past 50 degrees)
-    /// within <see cref="SlabClearHalf"/> of <paramref name="slope"/>, on the sweep's mask, which holds the guard's; null
-    /// when clear. <see cref="TestSlope"/> checks only the middle's ray: on 11-28 something 0.3-0.6 m off it refused a
-    /// snap's 0.05 m piece in two full runs, through the sweep once and the guard's corner plane once (#240).</summary>
+    /// <summary>The first collider but the slab in the 2 m a standing body takes over <see cref="testSlab"/>'s top,
+    /// level and upright within <see cref="SlabClearHalf"/> of <paramref name="slope"/> (<see cref="SlopeClearance"/>:
+    /// from 0.02 m over the surface, since a bump of about 0.07 m tips the guard's corner plane past 50 degrees, to 2 m
+    /// over it), on the sweep's mask, which holds the guard's; null when clear. <see cref="TestSlope"/> checks only the
+    /// middle's ray: on 11-28 something 0.3-0.6 m off it refused a snap's 0.05 m piece in two full runs, through the
+    /// sweep once and the guard's corner plane once (#240).</summary>
     Collider OnSlabTop(RaycastHit slope)
     {
-        int count = Physics.OverlapBoxNonAlloc(
-            slope.point + slope.normal * 1.02f,
-            new Vector3(SlabClearHalf, 1f, SlabClearHalf),
-            SlabOverlap,
-            testSlab.transform.rotation,
-            HelperFunctions.AllPhysicalExceptCharacter,
-            QueryTriggerInteraction.Ignore
-        );
-        for (int i = 0; i < count; i++)
-            if (SlabOverlap[i].gameObject != testSlab)
-                return SlabOverlap[i];
+        var yaw = Quaternion.LookRotation(-Flat(slope.normal));
+        float angle = Vector3.Angle(slope.normal, Vector3.up);
+        foreach (var b in SlopeClearance.Boxes(angle, SlabClearHalf, 2f, 0.02f))
+        {
+            int count = Physics.OverlapBoxNonAlloc(
+                slope.point + yaw * new Vector3(b.Centre.X, b.Centre.Y, b.Centre.Z),
+                new Vector3(b.Half.X, b.Half.Y, b.Half.Z),
+                SlabOverlap,
+                yaw * Quaternion.Euler(-b.Pitch, 0f, 0f),
+                HelperFunctions.AllPhysicalExceptCharacter,
+                QueryTriggerInteraction.Ignore
+            );
+            for (int i = 0; i < count; i++)
+                if (SlabOverlap[i].gameObject != testSlab)
+                    return SlabOverlap[i];
+        }
         return null;
     }
 
@@ -582,8 +588,10 @@ internal sealed partial class SelfTestRunner
                 : F($"{turn:0} deg: the ray hit nothing")
             );
         }
+        // First, so the skip's record leads with it.
         if (!onSlab)
-            notes.Add(
+            notes.Insert(
+                0,
                 "I9-slope: skipped, something lies on the 40 degree test slab: "
                     + string.Join("; ", onTheSlab)
             );
@@ -622,6 +630,9 @@ internal sealed partial class SelfTestRunner
         }
         ReleaseHead();
         Conclude(fails, notes);
+        // A cluttered slab is no product fault but leaves I9-slope unjudged: a SKIP, not a PASS, unless a part failed.
+        if (!onSlab && fails.Count == 0)
+            SetupSkip(stepNote);
     }
 
     // ---------------------------------------------------------------- vr.308
