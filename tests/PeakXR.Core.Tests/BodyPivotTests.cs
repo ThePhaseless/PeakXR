@@ -671,4 +671,196 @@ public class BodyPivotTests
             )
         );
     }
+
+    static readonly Vector3 Slab = new(0f, 0.866f, -0.5f);
+
+    [Fact]
+    public void TheLean_OnThe30DegreeSlab_IsHalfUphillAndFallsToTheRightAfterARightTurn()
+    {
+        Near(new Vector2(0f, 0.5f), BodyPivot.Lean(Slab, 0f), 1e-3f);
+        Near(new Vector2(0f, -0.5f), BodyPivot.Lean(Slab, 180f), 1e-3f);
+        Near(new Vector2(-0.5f, 0f), BodyPivot.Lean(Slab, 90f), 1e-3f);
+        Assert.True(BodyPivot.Lean(Slab, 30f).X < -0.2f);
+    }
+
+    [Fact]
+    public void TheLean_OnLevelGroundOrWithNoNormal_IsZero()
+    {
+        Assert.Equal(Vector2.Zero, BodyPivot.Lean(Vector3.UnitY, 40f));
+        Assert.Equal(Vector2.Zero, BodyPivot.Lean(Vector3.Zero, 40f));
+    }
+
+    [Theory]
+    [InlineData(0f, 0.866f, -0.5f)]
+    [InlineData(0.2468f, 0.9694f, 0f)]
+    [InlineData(-0.3f, 0.8f, 0.52f)]
+    public void ALeanTurn_OfSettledValues_GivesTheTurnedHeadingsLean(float nx, float ny, float nz)
+    {
+        var normal = Vector3.Normalize(new Vector3(nx, ny, nz));
+        foreach (float heading in new[] { 0f, 75f, -140f })
+        foreach (float turn in new[] { 2.4f, 30f, -45f, 90f, 180f })
+        {
+            var turned = BodyPivot.LeanTurn(
+                BodyPivot.Lean(normal, heading),
+                normal,
+                heading,
+                heading + turn
+            );
+            Near(
+                BodyPivot.Lean(normal, heading + turn),
+                turned,
+                1e-5f,
+                $"heading {heading} turn {turn}"
+            );
+            Assert.InRange(turned.Length(), 0f, 1f);
+        }
+    }
+
+    [Fact]
+    public void ALeanTurn_KeepsTheWaterTermOnTheForwardValue()
+    {
+        // Just out of water the forward value still holds most of the game's -(1 - inWater), eased over 0.2 s.
+        var water = new Vector2(0f, -0.7f);
+        var turned = BodyPivot.LeanTurn(BodyPivot.Lean(Slab, 0f) + water, Slab, 0f, 90f);
+        Near(BodyPivot.Lean(Slab, 90f) + water, turned, 1e-5f);
+    }
+
+    [Fact]
+    public void ALeanTurn_KeepsAGapTheEasingHasNotClosed()
+    {
+        var gap = new Vector2(0.05f, -0.08f);
+        var settled = BodyPivot.LeanTurn(BodyPivot.Lean(Slab, 20f), Slab, 20f, 50f);
+        Near(
+            settled + gap,
+            BodyPivot.LeanTurn(BodyPivot.Lean(Slab, 20f) + gap, Slab, 20f, 50f),
+            1e-5f
+        );
+    }
+
+    [Fact]
+    public void ALeanTurn_OnLevelGroundOrByNoFiniteHeading_ChangesNothing()
+    {
+        var lean = new Vector2(-0.2f, 0.4f);
+        Assert.Equal(lean, BodyPivot.LeanTurn(lean, Vector3.UnitY, 10f, 100f));
+        Assert.Equal(lean, BodyPivot.LeanTurn(lean, Slab, float.NaN, 30f));
+        Assert.Equal(lean, BodyPivot.LeanTurn(lean, Slab, 0f, float.PositiveInfinity));
+    }
+
+    static Vector3 Turned(Vector3 v, float degrees)
+    {
+        var level = YawMath.Rotate(new Vector2(v.X, v.Z), degrees);
+        return new Vector3(level.X, v.Y, level.Y);
+    }
+
+    static void Near(Vector3 expected, Vector3 actual, float tol) =>
+        Assert.True((expected - actual).Length() <= tol, $"expected {expected}, got {actual}");
+
+    [Fact]
+    public void APoseChange_IsZeroForAPoseThatOnlyTurned()
+    {
+        var before = new Vector3(0.12f, -0.45f, 0.06f);
+        Near(Vector3.Zero, BodyPivot.PoseChange(before, Turned(before, 30f), 30f), 1e-6f);
+        Near(Vector3.Zero, BodyPivot.PoseChange(before, Turned(before, 180f), 180f), 1e-6f);
+    }
+
+    [Fact]
+    public void APoseChange_IsWhatThePoseMovedThePartBesideTheTurn()
+    {
+        var before = new Vector3(0.12f, -0.45f, 0.06f);
+        var moved = new Vector3(0.01f, -0.24f, 0.03f);
+        Near(moved, BodyPivot.PoseChange(before, Turned(before, 180f) + moved, 180f), 1e-6f);
+    }
+
+    [Fact]
+    public void APoseChange_ByNoFiniteAngle_IsZero() =>
+        Assert.Equal(
+            Vector3.Zero,
+            BodyPivot.PoseChange(
+                new Vector3(0.1f, -0.4f, 0f),
+                new Vector3(0.3f, -0.2f, 0f),
+                float.NaN
+            )
+        );
+
+    [Fact]
+    public void ALegJoint_AtTheFoot_LandsWhereTheTurnWroteTheFoot()
+    {
+        // The foot keeps its own height on the ground: 0.24 m under the hip's, where the pose has it 0.2 m under.
+        var footPose = new Vector3(0.02f, -0.2f, -0.01f);
+        var residual = BodyPivot.FootResidual(-0.26f, -0.02f, footPose);
+        Near(new Vector3(0f, -0.24f, 0f), BodyPivot.LegJoint(footPose, residual, 1f), 1e-6f);
+    }
+
+    [Fact]
+    public void ALegJoint_AtTheHip_MovesOnlyAsThePoseDoes()
+    {
+        var residual = BodyPivot.FootResidual(0.2f, 0f, new Vector3(0f, 0.1f, 0f));
+        var thighPose = new Vector3(0.001f, 0.002f, 0f);
+        Assert.Equal(thighPose, BodyPivot.LegJoint(thighPose, residual, 0f));
+    }
+
+    [Fact]
+    public void ALegJoint_OnLevelGroundWithAnUnchangedPose_DoesNotMove()
+    {
+        var residual = BodyPivot.FootResidual(0f, 0f, Vector3.Zero);
+        Assert.Equal(Vector3.Zero, BodyPivot.LegJoint(Vector3.Zero, residual, 0.5f));
+    }
+
+    [Fact]
+    public void TheKneeShare_IsTheThighsPartOfTheLeg()
+    {
+        var hipJoint = new Vector3(0.1f, -0.05f, 0f);
+        var knee = hipJoint + new Vector3(0f, -0.3f, 0.05f);
+        var foot = knee + new Vector3(0f, -0.3f, -0.05f);
+        Assert.Equal(0.5f, BodyPivot.KneeShare(hipJoint, knee, foot), 4);
+        Assert.Equal(
+            0.25f,
+            BodyPivot.KneeShare(
+                Vector3.Zero,
+                new Vector3(0f, -0.1f, 0f),
+                new Vector3(0f, -0.4f, 0f)
+            ),
+            4
+        );
+        Assert.Equal(0.5f, BodyPivot.KneeShare(hipJoint, hipJoint, hipJoint));
+    }
+
+    [Fact]
+    public void ASmoothRigTurnsStep_PosesNoLegs()
+    {
+        // The fastest smooth turn setting (360 deg/s) on a 60 Hz physics step, and a whole 30 fps frame of it on one.
+        Assert.False(BodyPivot.PosesLegs(360f / 60f));
+        Assert.False(BodyPivot.PosesLegs(-360f / 30f));
+        Assert.False(BodyPivot.PosesLegs(0f));
+        Assert.False(BodyPivot.PosesLegs(float.NaN));
+    }
+
+    [Theory]
+    [InlineData(15f)]
+    // A 15 degree snap read back from the rig's rotation.
+    [InlineData(14.9999f)]
+    [InlineData(-20f)]
+    [InlineData(30f)]
+    [InlineData(-45f)]
+    [InlineData(90f)]
+    [InlineData(180f)]
+    public void ASnapsStep_PosesTheLegs(float rigTurn) => Assert.True(BodyPivot.PosesLegs(rigTurn));
+
+    [Fact]
+    public void TheRecentre_TakesBackWhatTheLegsMoveTheMassCentre()
+    {
+        // Two knees of 4 kg in a 60 kg body, moved level by the pose.
+        var moves = new[] { new Vector2(0.06f, -0.02f), new Vector2(0.05f, 0.03f) };
+        const float KneeMass = 4f;
+        const float BodyMass = 60f;
+        var moment = (moves[0] + moves[1]) * KneeMass;
+        var back = BodyPivot.Recentre(moment, BodyMass);
+        // Every part takes the offset, so the centre moves by the knees' share plus the offset: nothing.
+        Near(Vector2.Zero, moment / BodyMass + back, 1e-7f);
+        Assert.True(back.Length() > 0.005f);
+    }
+
+    [Fact]
+    public void TheRecentre_WithNoMass_IsZero() =>
+        Assert.Equal(Vector2.Zero, BodyPivot.Recentre(new Vector2(0.1f, 0.2f), 0f));
 }

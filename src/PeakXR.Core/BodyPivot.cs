@@ -98,6 +98,104 @@ public static class BodyPivot
     }
 
     /// <summary>
+    /// The game's two floor lean values (right, forward) for a body heading on ground with this normal: the upward
+    /// share of the ground's direction along each body axis (CharacterAnimations.cs:253-254 over
+    /// <c>HelperFunctions.GroundDirection</c>, HelperFunctions.cs:213-216). Zero along an axis the normal gives no
+    /// direction for.
+    /// </summary>
+    public static Vector2 Lean(Vector3 groundNormal, float headingDeg)
+    {
+        var f = YawMath.Rotate(new Vector2(0f, 1f), headingDeg);
+        // GroundDirection(n, side) = -(side x n): along forward for the left side, along right for forward.
+        var alongForward = -Vector3.Cross(new Vector3(-f.Y, 0f, f.X), groundNormal);
+        var alongRight = -Vector3.Cross(new Vector3(f.X, 0f, f.Y), groundNormal);
+        return new Vector2(UpShare(alongRight), UpShare(alongForward));
+    }
+
+    /// <summary>
+    /// The floor lean values <paramref name="lean"/> (right, forward) after the body turns from
+    /// <paramref name="headingBefore"/> to <paramref name="headingAfter"/>: moved by the change of what the game aims
+    /// them at (<see cref="Lean"/>). The game eases them over 0.2 s; the rigid turn writes the parts at once, and the
+    /// pose then held the old facing's legs and head height for that time (#195). Only the slope's share turns: what
+    /// else the values hold stays where it is, the game's water term on the forward value (up to -1, eased as well)
+    /// and a gap the easing has not closed yet. A non-finite heading changes nothing.
+    /// </summary>
+    public static Vector2 LeanTurn(
+        Vector2 lean,
+        Vector3 groundNormal,
+        float headingBefore,
+        float headingAfter
+    ) =>
+        float.IsFinite(headingBefore) && float.IsFinite(headingAfter)
+            ? lean + Lean(groundNormal, headingAfter) - Lean(groundNormal, headingBefore)
+            : lean;
+
+    /// <summary>
+    /// What the animated pose moved a part's offset from the hip by through a turn of <paramref name="degrees"/>:
+    /// <paramref name="offsetNow"/> less <paramref name="offsetBefore"/> turned. Zero for a pose that only turned
+    /// (level ground), and for a non-finite angle, as in <see cref="TurnAbout"/>.
+    /// </summary>
+    public static Vector3 PoseChange(Vector3 offsetBefore, Vector3 offsetNow, float degrees)
+    {
+        if (!float.IsFinite(degrees))
+            return Vector3.Zero;
+        var level = YawMath.Rotate(new Vector2(offsetBefore.X, offsetBefore.Z), degrees);
+        return offsetNow - new Vector3(level.X, offsetBefore.Y, level.Y);
+    }
+
+    /// <summary>
+    /// How far the turn's write leaves a foot from where the new facing's pose has it against the hip: the foot
+    /// keeps its own height on the ground's plane (<paramref name="footHeight"/>, the hip
+    /// <paramref name="hipHeight"/>), the pose moved it <paramref name="footPoseChange"/>.
+    /// </summary>
+    public static Vector3 FootResidual(float footHeight, float hipHeight, Vector3 footPoseChange) =>
+        new Vector3(0f, footHeight - hipHeight, 0f) - footPoseChange;
+
+    /// <summary>
+    /// A leg joint's move on top of the rigid turn at the hip's height: what the pose moved it
+    /// (<see cref="PoseChange"/>) plus its <paramref name="share"/> of the foot's residual (0 at the hip joint, 1 at
+    /// the foot, where the sum is the foot's own height over the hip's). The parts' positions are the leg's joints
+    /// (Bodypart.cs:121-124), so heights on the ground's plane for each of them, with the old facing's rotations, pull
+    /// the leg out of its joints: a 180 on a 30 degree slope moved each foot 0.24 m against its hip, and the solver
+    /// threw the hip up 0.05 m in one step (#195).
+    /// </summary>
+    public static Vector3 LegJoint(Vector3 poseChange, Vector3 footResidual, float share) =>
+        poseChange + footResidual * share;
+
+    /// <summary>Whether a physics step on which the rig turned <paramref name="rigTurn"/> degrees poses the legs
+    /// (<see cref="LegJoint"/>): a snap, from the smallest setting up (<see cref="BodyLean.SwingTrail"/>, 15 degrees).
+    /// The pose's change between two steps also holds the walk cycle's and the lean's leg motion, which is written
+    /// with it, so only a snap takes it. The body's own turn is no rig turn: 2 degrees a step standing and 12 catching
+    /// up under the stick, at the 60 Hz physics step. A smooth rig turn steps under 3 degrees at the presets' speeds (45 to 150 deg/s) and 6 at the
+    /// setting's limit (360 deg/s); it reaches 15 only when a whole frame of 0.1 s or longer at 150 deg/s (0.04 s at
+    /// 360) lands on one step. Half a degree under the
+    /// setting: a 15 degree snap reads 14.9999 back from the rig's rotation.</summary>
+    public static bool PosesLegs(float rigTurn) => MathF.Abs(rigTurn) >= BodyLean.SwingTrail - 0.5f;
+
+    /// <summary>The level offset every part takes after the legs' pose, so the parts' mass centre stays where the
+    /// turn left it: minus the level <paramref name="moment"/> the pose gave the legs (each part's mass times its
+    /// mass centre's move, summed) over the
+    /// parts' <paramref name="mass"/>. The hold reads that centre before the pose (#205's creep), and the drawn
+    /// root is it but for a welded item's share. Zero without mass.</summary>
+    public static Vector2 Recentre(Vector2 moment, float mass) =>
+        mass > 0f ? -moment / mass : Vector2.Zero;
+
+    /// <summary>The knee's share of the foot's residual: the thigh's length over the leg's, 0.5 for a leg with no
+    /// length.</summary>
+    public static float KneeShare(Vector3 hipJoint, Vector3 knee, Vector3 foot)
+    {
+        float thigh = (knee - hipJoint).Length();
+        float leg = thigh + (foot - knee).Length();
+        return leg > 1e-6f ? thigh / leg : 0.5f;
+    }
+
+    static float UpShare(Vector3 v)
+    {
+        float length = v.Length();
+        return length > 1e-6f ? v.Y / length : 0f;
+    }
+
+    /// <summary>
     /// The shift for the parts that move when some of the body's mass stays where it is (the hands and a held item
     /// on still controllers through the body's own turn): <paramref name="piece"/> scaled by
     /// <paramref name="allMass"/> over <paramref name="movedMass"/>, so the whole mass centre, the stance's root,
