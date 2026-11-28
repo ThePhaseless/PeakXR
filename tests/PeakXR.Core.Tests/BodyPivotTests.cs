@@ -863,4 +863,38 @@ public class BodyPivotTests
     [Fact]
     public void TheRecentre_WithNoMass_IsZero() =>
         Assert.Equal(Vector2.Zero, BodyPivot.Recentre(new Vector2(0.1f, 0.2f), 0f));
+
+    /// <summary>A foot 0.15 m to the side of the turn's centre, turned <paramref name="degrees"/> on ground tilted
+    /// <paramref name="tilt"/> degrees: its height on the plane.</summary>
+    static float FootHeight(float tilt, float degrees)
+    {
+        float r = tilt * MathF.PI / 180f;
+        var normal = new Vector3(0f, MathF.Cos(r), -MathF.Sin(r));
+        return BodyPivot
+            .PartTurn(new Vector3(0.106f, 0f, 0.106f), Vector2.Zero, degrees, normal, true)
+            .Y;
+    }
+
+    [Theory]
+    // The level test slab: its normal read 0.0 degrees of tilt and still posed two of four snaps at a 0.0001 m gate.
+    [InlineData(0.03f, 180f)]
+    [InlineData(3f, 30f)]
+    [InlineData(1f, 90f)]
+    public void FeetWithinMillimetresOfTheHipsHeight_PoseNoLegs(float tilt, float degrees)
+    {
+        float foot = FootHeight(tilt, degrees);
+        Assert.False(BodyPivot.LegsSheared(0f, foot, -foot));
+    }
+
+    [Theory]
+    [InlineData(30f, 15f)]
+    [InlineData(30f, 180f)]
+    [InlineData(14.2f, 30f)]
+    [InlineData(5f, 90f)]
+    public void FeetOnASlope_PoseTheLegs(float tilt, float degrees)
+    {
+        float foot = FootHeight(tilt, degrees);
+        Assert.True(BodyPivot.LegsSheared(0f, foot, -foot));
+        Assert.True(BodyPivot.LegsSheared(0.2f, 0.2f + foot, 0.2f));
+    }
 }
