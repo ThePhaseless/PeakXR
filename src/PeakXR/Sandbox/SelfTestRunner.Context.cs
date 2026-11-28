@@ -329,7 +329,8 @@ internal sealed partial class SelfTestRunner
                 )
                     break;
                 warpedForProp = true;
-                SandboxActions.Warp(c, ground.point + Vector3.up * 0.1f);
+                // The centre, not the feet, over the ground (#246).
+                SandboxActions.Warp(c, CentreOver(c, ground.point + Vector3.up * 0.1f));
                 yield return Wait(0.5f);
                 yield return WaitFor(() => !c.warping, 3f);
                 yield return Wait(1f);
