@@ -341,4 +341,52 @@ public class BodyLeanHeldHeadTests
         if (forward <= 0f)
             Assert.True(angle <= BodyLean.MaxSideDeg + 0.5f, $"bent {angle:0.0}");
     }
+
+    // The scout's head joint stands about 0.25 m ahead of its spine joint and 0.45 m above it.
+    static readonly Vector3 Spine = new(0f, 0.45f, 0.25f);
+
+    static float Heading(Vector3 v) => MathF.Atan2(v.X, v.Z) * 180f / MathF.PI;
+
+    [Theory]
+    [InlineData(40f)]
+    [InlineData(-40f)]
+    [InlineData(90f)]
+    [InlineData(-5f)]
+    public void SpineTwist_LeavesTheNeckAndTurnsTheChestByTheTwist(float twist)
+    {
+        var q = BodyLean.SpineTwist(Spine, twist, Up);
+        // The neck is on the axis: a twist about the vertical through the spine joint swung it 0.17 m at 40 degrees.
+        TestUtil.Near(Spine, Vector3.Transform(Spine, q), 1e-4f);
+        Assert.Equal(twist, Heading(Vector3.Transform(Forward, q)), 2);
+    }
+
+    [Fact]
+    public void SpineTwist_OfAnUprightSpine_IsAYaw() =>
+        TestUtil.SameRotation(
+            Quaternion.CreateFromAxisAngle(Up, 40f * MathF.PI / 180f),
+            BodyLean.SpineTwist(new Vector3(0f, 0.5f, 0f), 40f, Up)
+        );
+
+    [Fact]
+    public void SpineTwist_LeaningSideways_StillTurnsTheChestByTheTwist()
+    {
+        var spine = new Vector3(0.15f, 0.45f, 0.2f);
+        var q = BodyLean.SpineTwist(spine, 30f, Up);
+        var level = Vector3.Normalize(new Vector3(spine.X, 0f, spine.Z));
+        TestUtil.Near(spine, Vector3.Transform(spine, q), 1e-4f);
+        Assert.Equal(30f, Heading(Vector3.Transform(level, q)) - Heading(level), 2);
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(float.NaN)]
+    public void SpineTwist_OfNoTwist_IsNoRotation(float twist) =>
+        Assert.Equal(Quaternion.Identity, BodyLean.SpineTwist(Spine, twist, Up));
+
+    [Fact]
+    public void SpineTwist_WithNoSpineAbove_IsAYaw() =>
+        TestUtil.SameRotation(
+            Quaternion.CreateFromAxisAngle(Up, 40f * MathF.PI / 180f),
+            BodyLean.SpineTwist(new Vector3(0f, -0.1f, 0.3f), 40f, Up)
+        );
 }

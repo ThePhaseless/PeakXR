@@ -452,8 +452,8 @@ internal static class AvatarPatches
     /// CharacterRagdoll, on <c>lookValues</c>).
     /// <para>The pivot keeps the body where each turn puts it. A rig turn carries the body round the head by its eye
     /// term and the debt up to the band; a hips change turns it about its own neck under a still head. The chest
-    /// turning alone moves no piece, so a glance leaves the feet in place: the stance takes its neck's chord out of the
-    /// debt (<see cref="BodyPivot.HeldTwist"/>). So no turn makes a debt or swings the body on idle legs. The shift
+    /// turning alone moves no piece, so a glance leaves the feet in place: the spine twists about its own line
+    /// through the neck (<see cref="BodyLean.SpineTwist"/>). So no turn makes a debt or swings the body on idle legs. The shift
     /// waits in <see cref="PivotQueue"/> and lands at most <see cref="BodyPivot.MaxPiece"/> a step, sloped along the
     /// game's ground normal (<c>data.groundNormal</c>), through <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272-285), with the held item moved as
     /// <c>WarpPlayer</c> moves it (Character.cs:1959-1975), collisions on. The ledge guard and a sweep refuse a piece;
@@ -656,7 +656,7 @@ internal static class AvatarPatches
                 GateOpen = Pivot.Gate(c) == null;
                 // A snap during a stance push queues its pivot; its settle lets the pieces land (vr.300: a queue held
                 // through the settle landed 0.35 m at 2.5 m/s). The pieces follow the hips (H, the feet): the chest's
-                // own turn queues nothing, the stance holds its neck's chord out of the debt (BodyPivot.HeldTwist).
+                // own turn queues nothing, as the spine twists about its own line through the neck (BodyLean.SpineTwist).
                 Pivot.Queue.Step(
                     now,
                     Pivot.Shift(rigTurn, hipsBefore, Turn.Hips),

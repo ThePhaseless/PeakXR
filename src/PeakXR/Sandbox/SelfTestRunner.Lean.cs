@@ -455,13 +455,20 @@ internal sealed partial class SelfTestRunner
                     fails,
                     notes
                 );
-                // The lean bends for D0, which holds the twist's neck chord out: the drawn eyes keep that much off
-                // the head under a held twist (accepted, #183/#169). Records, beside I3 below.
-                float held = AvatarPatches.BodyFacing.Twist;
-                notes.Add(
+                // The spine twists about its own line through the neck (BodyLean.SpineTwist), so the held twist leaves
+                // the drawn eyes on the view: a yaw about the vertical through the spine joint read 0.169 m (#183).
+                float eyesOff = StanceJudges.EyesOff(c, out _);
+                var drawnHead = c.refs.head != null ? c.refs.head.transform.position : Vector3.zero;
+                var view = rig.Head.position;
+                StanceJudges.Judge(
+                    "vr.45b-eyes-twist",
+                    eyesOff <= 0.10f,
                     F(
-                        $"vr.45b-eyes-twist {at}: the drawn eyes {StanceJudges.EyesOff(c, out _):0.000} m off the view under the held {held:0.0} deg twist, its neck chord 2E·sin(twist/2) {2f * RigDriver.Pivot.EyeLessNeck * Mathf.Abs(Mathf.Sin(held * 0.5f * Mathf.Deg2Rad)):0.000} m (records)"
-                    )
+                        $"{at}: the drawn eyes {eyesOff:0.000} m off the view under the held {AvatarPatches.BodyFacing.Twist:0.0} deg twist; the head joint ({drawnHead.x:0.000},{drawnHead.z:0.000}), the view ({view.x:0.000},{view.z:0.000}), the body offset {RigDriver.BodyFromView.magnitude:0.000} m, the hip ({c.refs.hip.transform.position.x:0.000},{c.refs.hip.transform.position.z:0.000}), the debt {RigDriver.HeadOffBodyDebt:0.000} m, lean {RigDriver.LeanOffset.magnitude:0.000} m"
+                    ),
+                    "0.10 m",
+                    fails,
+                    notes
                 );
             }
             StanceJudges.I3(c, at + " held", false, fails, notes);
