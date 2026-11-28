@@ -10,8 +10,8 @@ from runtime import Item, Plane, axis_plane, turns_end
 from planes import best_planes, asym
 
 repo, data, out = sys.argv[1], sys.argv[2], sys.argv[3]
-hp = {r["name"]: r for r in csv.DictReader(open(repo + "/docs/research/hold-points.csv"))}
-fr = {r["name"]: r for r in csv.DictReader(open(repo + "/docs/research/item-fronts.csv"))}
+hp = {r["name"]: r for r in csv.DictReader(open(repo + "/docs/research/hold-points.csv", encoding="utf-8"))}
+fr = {r["name"]: r for r in csv.DictReader(open(repo + "/docs/research/item-fronts.csv", encoding="utf-8"))}
 names = sys.argv[4:] or sorted(hp)
 REGION = 0.10
 
@@ -64,7 +64,7 @@ def one(name):
 
 
 if __name__ == "__main__":
-    with Pool(min(14, os.cpu_count())) as pool, open(out, "w") as fh:
+    with Pool(min(14, os.cpu_count())) as pool, open(out, "w", encoding="utf-8") as fh:
         for r in pool.imap_unordered(one, names):
             fh.write(json.dumps(r, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)) + "\n")
             fh.flush()

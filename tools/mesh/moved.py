@@ -74,7 +74,7 @@ for name in sys.argv[1:] or list(NECK) + ["Cursed Skull"]:
     gm, gc, gf = depths(it, gfist, gameGrip)
     if name == "Cursed Skull":
         import csv
-        fr = {r["name"]: r for r in csv.DictReader(open(REPO + "/docs/research/item-fronts.csv"))}["Cursed Skull"]
+        fr = {r["name"]: r for r in csv.DictReader(open(REPO + "/docs/research/item-fronts.csv", encoding="utf-8"))}["Cursed Skull"]
         F = np.array([float(fr["front_x"]), float(fr["front_y"]), float(fr["front_z"])])
         ahead = -0.25 if F[2] < 0 else 0.25
         fist = np.array([0.0, it.lo[1] + 0.05, (it.lo[2] + it.hi[2]) / 2 + ahead * (it.hi[2] - it.lo[2])])

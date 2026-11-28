@@ -4,8 +4,8 @@ from paths import REPO, DATA, ITEMS  # noqa: E402
 import csv, json, numpy as np
 from runtime import Item, Plane
 repo = REPO; data = ITEMS
-hp = {r["name"]: r for r in csv.DictReader(open(repo + "/docs/research/hold-points.csv"))}
-fr = {r["name"]: r for r in csv.DictReader(open(repo + "/docs/research/item-fronts.csv"))}
+hp = {r["name"]: r for r in csv.DictReader(open(repo + "/docs/research/hold-points.csv", encoding="utf-8"))}
+fr = {r["name"]: r for r in csv.DictReader(open(repo + "/docs/research/item-fronts.csv", encoding="utf-8"))}
 def mk(n):
     f = fr[n]; F = np.array([float(f["front_x"]), float(f["front_y"]), float(f["front_z"])]) if f["kind"] == "front" else None
     it = Item(data, n, float(hp[n]["drawn_scale"]), F, hp[n]["family"] == "launcher" or n == "ClimbingSpike"); it.fit(); return it

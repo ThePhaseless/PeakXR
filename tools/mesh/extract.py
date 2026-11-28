@@ -6,7 +6,7 @@ import UnityPy
 from UnityPy.helpers.MeshHelper import MeshHandler
 
 peak, names_csv, out = sys.argv[1], sys.argv[2], sys.argv[3]
-names = {r["name"] for r in csv.DictReader(open(names_csv))}
+names = {r["name"] for r in csv.DictReader(open(names_csv, encoding="utf-8"))}
 env = UnityPy.load(peak + "/PEAK_Data/resources.assets")
 
 
@@ -151,5 +151,5 @@ for o in env.objects:
         part_sizes=np.array([len(p[1]) for p in acc["parts"]]),
     )
     json.dump({"name": go.m_Name, "parts": [p[0] for p in acc["parts"]], "colliders": acc["colliders"], "grips": acc["grips"], "flags": sorted(acc["flags"]), "bounds": [np.vstack(acc["bounds"]).min(0).tolist(), np.vstack(acc["bounds"]).max(0).tolist()] if acc["bounds"] else None},
-              open(os.path.join(out, safe + ".json"), "w"))
+              open(os.path.join(out, safe + ".json"), "w", encoding="utf-8"))
 print(len(found), "items;", "missing:", sorted(names - found))

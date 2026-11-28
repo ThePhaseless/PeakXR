@@ -2,7 +2,7 @@
 
 These scripts read the game's item prefabs (drawn meshes, colliders, grips) offline and compare PeakXR's holds against what the player sees. They produced `docs/research/item-left-meshes.csv` and `docs/research/item-left-holds.md` (#254). The drawn-surface table in #261 will build on them.
 
-The game files are only ever read. Extracted data goes to a scratch folder outside the repo: `$PEAKXR_MESH_DATA`, default `/tmp/peakxr-mesh`. Commit only derived numbers (planes, depths, axes), never meshes or game data.
+The game files are only ever read. Extracted data goes to a scratch folder outside the repo: `$PEAKXR_MESH_DATA`, by default `peakxr-mesh` in the system temp folder (`/tmp/peakxr-mesh` on Linux). Commit only derived numbers (planes, depths, axes), never meshes or game data.
 
 ## Running
 
@@ -20,6 +20,13 @@ py check_extract.py ../.. /tmp/peakxr-mesh/items        # grips and bounds again
 OMP_NUM_THREADS=1 py analyze.py ../.. /tmp/peakxr-mesh/items /tmp/peakxr-mesh/all.jsonl
 OMP_NUM_THREADS=1 py cmp_all.py > /tmp/peakxr-mesh/cmp_all.txt
 py summarize.py /tmp/peakxr-mesh/all.jsonl              # items whose left hold fails on the mesh
+
+# 3. For each item you change, read its plane against today's: the second line becomes the CSV's new_* columns.
+py cmp.py "Amulet_Clone" "1 0 0 0" "0.699 0.460 0.547 0.156" > /tmp/peakxr-mesh/fin_Amulet_Clone.txt
+
+# 4. Rebuild the CSV. The decisions (CHANGED, OPEN, CANDIDATE, MOVED) are hand-checked tables in make_csv.py:
+#    edit them first. Every CHANGED item needs its fin_<name>.txt from step 3.
+py make_csv.py ../../docs/research/item-left-meshes.csv
 ```
 
 `OMP_NUM_THREADS=1` keeps numpy from starting one thread per core in every worker process.

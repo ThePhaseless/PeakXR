@@ -3,7 +3,7 @@ sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(_
 from paths import REPO, DATA, ITEMS  # noqa: E402
 import numpy as np, json
 z = np.load(f"{ITEMS}/{sys.argv[1]}.npz"); V = z["V"]
-j = json.load(open(f"{ITEMS}/{sys.argv[1]}.json"))
+j = json.load(open(f"{ITEMS}/{sys.argv[1]}.json", encoding="utf-8"))
 grip = np.array(j["grips"]["Hand_R"]["pos"])
 c = V.mean(0); U, S, Vt = np.linalg.svd(V - c, full_matrices=False); ax = Vt[0]
 t = (V - c) @ ax

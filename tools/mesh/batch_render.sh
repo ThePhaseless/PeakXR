@@ -1,10 +1,10 @@
 #!/bin/bash
 # usage: batch_render.sh name...  (renders today's plane and the best mesh planes from $PEAKXR_MESH_DATA/all.jsonl)
-DATA=${PEAKXR_MESH_DATA:-/tmp/peakxr-mesh}
+DATA=${PEAKXR_MESH_DATA:-${TMPDIR:-/tmp}/peakxr-mesh}
 cd "$(dirname "$0")"
 export DATA
 for n in "$@"; do
-  specs=$(python3 - "$n" <<'PY'
+  specs=$(python3 -I - "$n" <<'PY'
 import json, sys
 import os
 for l in open(os.environ["DATA"] + "/all.jsonl"):

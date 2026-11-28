@@ -10,7 +10,8 @@ namespace PeakXR.Core;
 /// measured from collider probes over every plane normal in the vr.504 sweeps (#254, run 5) and kept only where the
 /// right shot and the flipped left shot match; the knights take an x plane through their middle. The rest come from
 /// the drawn meshes (UnityPy, docs/research/item-left-meshes.csv): the plane the mesh is even about, where the
-/// collider plane put the hand on another part or showed the item turned. Item frame, game size; the same for every
+/// collider plane put the hand on another part or showed the item turned. Shell Big, a spiral, has no such plane: its
+/// plane keeps the shell's point the way it faces in the right hand. Item frame, game size; the same for every
 /// drawn scale. An item not listed keeps the collider rule, with no search at runtime.
 /// </summary>
 public static class ItemMirror

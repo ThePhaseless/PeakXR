@@ -2,7 +2,7 @@
 them. Usage: summarize.py <all.jsonl> [--csv out.csv]"""
 import json, sys, csv
 
-rows = [json.loads(l) for l in open(sys.argv[1])]
+rows = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8")]
 rows.sort(key=lambda r: r["name"])
 
 CLIP = 0.02      # left forearm deeper into the mesh than the right by more than this: clips more
@@ -66,7 +66,7 @@ for r in rows:
 
 if "--csv" in sys.argv:
     path = sys.argv[sys.argv.index("--csv") + 1]
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["name", "today_plane", "today_normal", "today_offset", "mesh_plane_normal", "mesh_plane_offset", "mesh_plane_from",
                     "asym_today", "asym_mesh", "grip_asym_today", "grip_asym_mesh",

@@ -1,5 +1,5 @@
 import json, sys
-for l in open(sys.argv[1]):
+for l in open(sys.argv[1], encoding="utf-8"):
     r = json.loads(l)
     if len(sys.argv) > 2 and r["name"] not in sys.argv[2:]: continue
     if "skip" in r: print(r["name"], "SKIP", r["skip"]); continue

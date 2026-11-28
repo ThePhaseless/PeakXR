@@ -4,10 +4,10 @@ import sys, json, csv, re, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from paths import DATA  # noqa: E402
 
-rows = {json.loads(l)["name"]: json.loads(l) for l in open(DATA + "/all.jsonl")}
+rows = {json.loads(l)["name"]: json.loads(l) for l in open(DATA + "/all.jsonl", encoding="utf-8")}
 look = {}
 cur = None
-for line in open(DATA + "/cmp_all.txt"):
+for line in open(DATA + "/cmp_all.txt", encoding="utf-8"):
     if not line.startswith("  "):
         cur = line.split("  R ")[0].strip()
         continue
@@ -21,6 +21,9 @@ CHANGED = {
     "Pepper Berry": ((0.142, -0.263, 0.954), 0.013),
     "Mushroom Glow": ((-0.838, -0.086, 0.539), 0.024),
     "Shell Big": ((-0.170, 0.859, 0.482), 0.146),
+}
+CHANGED_NOTE = {
+    "Shell Big": "a spiral shell has no mirror plane: this plane keeps the shell's point the way it faces in the right hand (the x plane aimed it back); closer, not mirrored",
 }
 OPEN = {
     "C_Knight B": "collider hull reaches the left forearm (vr.504 0.061 against 0.019); the mesh does not (0.038 against 0.028); today's plane is the mirror, the mesh's own plane turns the head",
@@ -58,7 +61,7 @@ MOVED = {
 }
 f3 = lambda v: "" if v is None else f"{v:.3f}"
 vec = lambda p: " ".join(f"{x:.3f}" for x in p)
-with open(sys.argv[1], "w", newline="") as fh:
+with open(sys.argv[1], "w", newline="", encoding="utf-8") as fh:
     w = csv.writer(fh)
     w.writerow(["name", "today_plane", "today_normal", "today_offset", "mesh_normal", "mesh_offset",
                 "look_today", "look_today_p90", "look_mesh", "look_mesh_p90",
@@ -76,6 +79,7 @@ with open(sys.argv[1], "w", newline="") as fh:
         status, note, new = "ok", "", None
         if name in CHANGED:
             status, new = "changed", CHANGED[name]
+            note = CHANGED_NOTE.get(name, "")
         elif name in OPEN:
             status, note = "open", OPEN[name]
         elif name in CANDIDATE:
@@ -83,7 +87,7 @@ with open(sys.argv[1], "w", newline="") as fh:
         nr = None
         if new:
             # the chosen plane's readings, from cmp.py (fin_<name>.txt, second plane line)
-            line = [l for l in open(f"{DATA}/fin_{name}.txt") if l.startswith("  (")][1]
+            line = [l for l in open(f"{DATA}/fin_{name}.txt", encoding="utf-8") if l.startswith("  (")][1]
             g = lambda k: float(re.search(k + r" ([-0-9.]+)", line).group(1))
             nr = dict(fist=g("fist"), wrist=g(" wrist"), depth=g(" depth"), cdepth=g("cdepth"))
         w.writerow([name, r["today_kind"], vec(t["plane"][:3]), f3(t["plane"][3]),

@@ -126,7 +126,7 @@ def choose(rightGap, plainGap, aO, aX, aZ, keepFwd, oT, xT, zT, lim, dO, dX, dZ)
 
 class Item:
     def __init__(self, data, name, scale, front, barrel):
-        j = json.load(open(f"{data}/{name}.json"))
+        j = json.load(open(f"{data}/{name}.json", encoding="utf-8"))
         z = np.load(f"{data}/{name}.npz")
         self.name, self.s, self.front, self.barrel = name, scale, front, barrel
         self.mesh = Mesh(z["V"], z["T"]) if len(z["T"]) else None

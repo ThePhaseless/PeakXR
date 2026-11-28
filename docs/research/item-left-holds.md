@@ -4,7 +4,7 @@
 
 ## Method
 
-The meshes come from `resources.assets`, read with UnityPy (read-only). The rules are those of `item-grab-shapes.md`: active objects only, no preview hands, and bones posed for skinned meshes. Everything is in the item root's frame at game size. The repo holds only the derived numbers, not the scripts or any mesh.
+The meshes come from `resources.assets`, read with UnityPy (read-only). The rules are those of `item-grab-shapes.md`: active objects only, no preview hands, and bones posed for skinned meshes. Everything is in the item root's frame at game size. The scripts are in `tools/mesh` (see its README); the repo holds no mesh, only the derived numbers.
 
 For each item:
 

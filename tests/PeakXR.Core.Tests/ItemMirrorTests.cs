@@ -67,6 +67,7 @@ public class ItemMirrorTests
     // Its mesh plane through the stem and hook moved vr.244's far-end box point across the hand, and no shot showed the
     // hook (item-left-holds.md).
     [InlineData("Parasol")]
+    [InlineData("Parasol_Roots Variant")]
     public void ItemsALeanShowedOtherwise_AreLeftToTheColliders(string name) =>
         // Their collider-measured leaning planes showed the profile or hid the leaf in the left hand (review sheets,
         // #254); Amulet_Clone now has its mesh plane, which holds its face in the plane.
@@ -79,10 +80,9 @@ public class ItemMirrorRulesTests
     [Theory]
     [InlineData("RitualDagger", -0.22f, -0.35f, -0.31f, 0.16f, 1.09f, 0.13f, 0.15f, 0.23f, -0.04f)]
     [InlineData("FireWood", -0.20f, -0.45f, -0.17f, 0.34f, 0.47f, 0.12f, 0.20f, 0.08f, -0.08f)]
-    // The mesh-measured planes, with the prefab's drawn box and Hand_R (UnityPy, item-left-meshes.csv).
+    // The mesh-measured planes, with the prefab's drawn box and Hand_R from the UnityPy extraction (tools/mesh/extract.py;
+    // item-grab-shapes.csv has the same Hand_R and the vertex bounds).
     [InlineData("Pepper Berry", -0.23f, -0.61f, -0.34f, 0.28f, 0.14f, 0.22f, 0.14f, -0.34f, -0.27f)]
-    [InlineData("Shell Big", -0.63f, -0.63f, -0.52f, 0.81f, 0.77f, 0.94f, 0.49f, 0.12f, -0.03f)]
-    [InlineData("Amulet_Clone", -0.32f, -0.15f, -0.12f, 0.34f, 0.39f, 0.47f, 0.11f, -0.05f, -0.03f)]
     [InlineData(
         "Mushroom Glow",
         -0.17f,
@@ -126,6 +126,25 @@ public class ItemMirrorRulesTests
         Assert.True(ItemMirror.TryGet(name, out var plane));
         if (LeftHold.HasLongAxis(max - min))
             Assert.False(LeftHold.TurnsEnd(plane, grip, HeldItemShape.FarEnd(min, max, grip)));
+    }
+
+    [Theory]
+    // Drawn boxes from the UnityPy extraction (tools/mesh/extract.py): no side clearly leads, so the far end means
+    // nothing and the named plane may face either way along it.
+    [InlineData("Shell Big", -0.63f, -0.63f, -0.52f, 0.81f, 0.77f, 0.94f)]
+    [InlineData("Amulet_Clone", -0.32f, -0.15f, -0.12f, 0.34f, 0.39f, 0.47f)]
+    public void RoundNamedItems_HaveNoFarEnd(
+        string name,
+        float x0,
+        float y0,
+        float z0,
+        float x1,
+        float y1,
+        float z1
+    )
+    {
+        Assert.True(ItemMirror.TryGet(name, out _));
+        Assert.False(LeftHold.HasLongAxis(new Vector3(x1 - x0, y1 - y0, z1 - z0)));
     }
 
     [Fact]

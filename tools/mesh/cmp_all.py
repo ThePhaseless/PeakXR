@@ -1,6 +1,6 @@
 """Look (flipped-back left item against the right one: mean and p90 of the mirror error, shift included) for every
 candidate plane of the named items, beside the hold readings already in all.jsonl."""
-import sys, json
+import sys, json, os
 sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
 from paths import REPO, DATA, ITEMS  # noqa: E402
 import numpy as np
@@ -10,7 +10,7 @@ from runtime import Plane
 from planes import nn_dist
 
 ROWS = {}
-for l in open(DATA + "/all.jsonl"):
+for l in open(DATA + "/all.jsonl", encoding="utf-8"):
     r = json.loads(l)
     ROWS[r["name"]] = r
 
@@ -38,6 +38,6 @@ def one(name):
 
 
 if __name__ == "__main__":
-    with Pool(14) as p:
+    with Pool(min(14, os.cpu_count() or 1)) as p:
         for s in p.map(one, [n for n in (sys.argv[1:] or sorted(ROWS)) if n in ROWS and "skip" not in ROWS[n]]):
             print(s)
