@@ -676,13 +676,18 @@ internal static class PhysicalInteraction
         {
             var hit = PastHits[i];
             PastDistance[i] = hit.distance;
+            if (!HandAim.Counts(c, hit))
+            {
+                PastKind[i] = PastHit.Skip;
+                continue;
+            }
+            // An item by the game's collider map or by the parent the pick itself reads (Interaction.cs:243).
+            var target = hit.collider.GetComponentInParent<IInteractible>();
             PastKind[i] =
-                !HandAim.Counts(c, hit) ? PastHit.Skip
-                : Item.TryGetItemFromCollider(hit.collider, out var item) && item != null
+                target is Item
+                || (Item.TryGetItemFromCollider(hit.collider, out var item) && item != null)
                     ? PastHit.Item
-                : Classify(hit.collider.GetComponentInParent<IInteractible>(), c)
-                == AimedTarget.ItemTaker
-                    ? PastHit.Taker
+                : Classify(target, c) == AimedTarget.ItemTaker ? PastHit.Taker
                 : PastHit.Other;
         }
         int pick = PickPast.Taker(
@@ -3172,8 +3177,8 @@ internal static class PhysicalInteraction
         // The hand whose grip runs the interact aims it, whichever side: a hand holding an item with its finger off
         // the trigger also reads as pointing, and took the aim from the left's pointed grip (vr58: the amulet hand
         // aimed, the statue went unhovered). Its closed grip is the middle and ring, so the straight index is enough:
-        // the grip presses at 0.6 and holds down to 0.4 while IsPointing wants the curls over 0.6, and a press read
-        // as unpointed took the head's hover, then the hand's aim took over a frame later and dropped the hold (#251).
+        // the grip presses at 0.6 and holds down to 0.4 while IsPointing wants the curls over 0.6, so a closed grip
+        // could read as unpointed and hand the aim back to the head mid-hold (#251).
         if (
             VRInput.Left.Tracked
             && LeftHand.Action == GripPressAction.Interact
