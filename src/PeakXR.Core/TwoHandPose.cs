@@ -164,26 +164,17 @@ public static class TwoHandPose
         Vector3 a,
         Vector3 b,
         float reach
-    )
+    ) => SecondGrip(hand, hasGrip, NearestOnLine(hand, a, b), reach);
+
+    /// <summary>The point of the segment [<paramref name="a"/>, <paramref name="b"/>] nearest <paramref name="p"/>:
+    /// where a hand closing at <paramref name="p"/> takes a second-grip line.</summary>
+    public static Vector3 NearestOnLine(Vector3 p, Vector3 a, Vector3 b)
     {
         var ab = b - a;
         var len2 = ab.LengthSquared();
-        var t = len2 > 1e-12f ? Math.Clamp(Vector3.Dot(hand - a, ab) / len2, 0f, 1f) : 0f;
-        return SecondGrip(hand, hasGrip, a + t * ab, reach);
+        var t = len2 > 1e-12f ? Math.Clamp(Vector3.Dot(p - a, ab) / len2, 0f, 1f) : 0f;
+        return a + t * ab;
     }
-
-    /// <summary>How near (metres) the free hand comes to a held item's second grip before the grip shows its
-    /// "would work here" ring: a short reach past where the grip takes it (<see cref="SecondGripReach"/>).</summary>
-    public const float CueReach = 0.45f;
-
-    /// <summary>The second grip shows its ring: the item takes a second hand, the other hand is open and doing
-    /// nothing, has not joined yet and is within <see cref="CueReach"/> of the grip.</summary>
-    public static bool ShowSecondGrip(
-        bool takesSecondHand,
-        bool handFree,
-        bool joined,
-        float distance
-    ) => takesSecondHand && handFree && !joined && distance <= CueReach;
 
     /// <summary>How far the item has gone from its one-hand pose to the two-hand one, <paramref name="since"/> seconds
     /// after the join: eased over <see cref="HoldHands.EaseSeconds"/>, 0 before it.</summary>

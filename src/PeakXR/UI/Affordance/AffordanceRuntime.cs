@@ -153,6 +153,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>The refusal whose red preview <see cref="DenyTint"/> shows (one at a time).</summary>
     private Cue tintOwner;
     private readonly Cue[] hovers = { new(), new() };
+
+    /// <summary>Per hand, the ring alone at a held item's second grip (<see cref="GripRing"/>): only its
+    /// <see cref="Cue.Hint"/> double ring is drawn, at <see cref="Cue.Position"/> and <see cref="Cue.Alpha"/>.</summary>
+    private readonly Cue[] grips = { new(), new() };
     private LineRenderer ray;
     private GameObject labelRoot;
     private TextMeshProUGUI label;
@@ -412,8 +416,53 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>The reach ray is drawn now, for the self-test.</summary>
     public static bool RayShown => instance != null && instance.built && instance.ray.enabled;
 
-    private Cue[] All => all ??= new[] { denials[0], denials[1], hovers[0], hovers[1] };
+    private Cue[] All =>
+        all ??= new[] { denials[0], denials[1], hovers[0], hovers[1], grips[0], grips[1] };
     private Cue[] all;
+
+    /// <summary>
+    /// The free hand's ring at the held item's second grip: the hover's teal double ring at <paramref name="spot"/>
+    /// and nothing more (no line, chevron, label or sound), at <paramref name="alpha"/>, which the caller fades
+    /// (Core <see cref="SecondGripRing"/>). Call every frame it shows; a frame without a call hides it.
+    /// </summary>
+    public static void GripRing(bool left, Vector3 spot, float alpha)
+    {
+        var self = instance;
+        if (self == null)
+            return;
+        var g = self.grips[left ? 0 : 1];
+        g.Position = spot;
+        g.Alpha = alpha;
+        g.Frame = Time.frameCount;
+    }
+
+    /// <summary>The <paramref name="left"/> hand's second-grip ring is drawn now, where and how opaque, for the
+    /// self-test.</summary>
+    public static bool GripRingDrawn(bool left, out Vector3 center, out float alpha)
+    {
+        center = default;
+        alpha = 0f;
+        var self = instance;
+        if (self == null || !self.built)
+            return false;
+        var g = self.grips[left ? 0 : 1];
+        if (!g.Hint.enabled)
+            return false;
+        center = g.Hint.transform.position;
+        alpha = GripAlpha(g);
+        return true;
+    }
+
+    /// <summary>Any part of the <paramref name="left"/> hand's hover cue (rings, glyph, line, chevron) is drawn now,
+    /// for the self-test.</summary>
+    public static bool HoverDrawn(bool left)
+    {
+        var self = instance;
+        if (self == null || !self.built)
+            return false;
+        var h = self.hovers[left ? 0 : 1];
+        return h.Deny.enabled || h.Hint.enabled || h.Link.enabled || h.Chevron.enabled;
+    }
 
     /// <param name="silent">No sound on a new hover (a danger warning plays its own).</param>
     public static void Hover(
@@ -687,7 +736,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             && Idle(denials[0], now)
             && Idle(denials[1], now)
             && HoverAlpha(hovers[0], now) <= 0f
-            && HoverAlpha(hovers[1], now) <= 0f;
+            && HoverAlpha(hovers[1], now) <= 0f
+            && GripAlpha(grips[0]) <= 0f
+            && GripAlpha(grips[1]) <= 0f;
         if (idle)
         {
             if (idlePosed)
@@ -750,6 +801,21 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                     : denyAlpha > 0f;
             if (alpha > 0f && now - h.Since >= HoverLabelAfter && !ownerLive)
                 SetLabel(i, h.Reason, h.Spot.Meters, h.Text);
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            var g = grips[i];
+            float alpha = GripAlpha(g);
+            PoseRing(
+                g.Hint,
+                g.Position,
+                eye,
+                alpha,
+                Affordance.HintColor,
+                g.Degrees * CueMotion.Breathe(now)
+            );
+            g.Inner.widthMultiplier = g.Hint.widthMultiplier;
+            SetLine(g.Inner, alpha > 0.001f, alpha, Affordance.HintColor);
         }
 
         PoseLabel(rig, eye, now, denyAlpha);
@@ -844,6 +910,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>A refusal draws nothing now: not held, faded out (the same alpha <see cref="Pose"/> computes).</summary>
     private static bool Idle(Cue d, float now) =>
         !d.Holding && DenyFade.Alpha(now - d.At, d.HeldUntil - d.At) <= 0f;
+
+    /// <summary>A second-grip ring's opacity: what its caller set this frame or the last, else 0.</summary>
+    private static float GripAlpha(Cue g) => g.Frame >= Time.frameCount - 1 ? g.Alpha : 0f;
 
     private static float HoverAlpha(Cue h, float now)
     {
@@ -1171,6 +1240,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         Hide(denials[1]);
         Hide(hovers[0]);
         Hide(hovers[1]);
+        Hide(grips[0]);
+        Hide(grips[1]);
         ray.enabled = false;
         if (labelRoot != null && labelRoot.activeSelf)
             labelRoot.SetActive(false);

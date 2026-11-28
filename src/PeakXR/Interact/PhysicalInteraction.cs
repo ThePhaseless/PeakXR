@@ -321,6 +321,7 @@ internal static class PhysicalInteraction
             climbInput = Vector2.zero;
             lastItem = null;
             LocalHold.Reset();
+            GripRing.Reset();
             AimHand = -1;
             lungePending = false;
             Climb.ClimbHover.Hide(true, Time.time);
@@ -1738,20 +1739,33 @@ internal static class PhysicalInteraction
             && !c.data.isClimbing
         );
 
+    /// <summary>The second-grip ring's fade and edge latch (<see cref="SecondGripCue"/>), and the hand it is for.</summary>
+    private static readonly SecondGripRing GripRing = new();
+    private static bool gripRingLeft;
+
     /// <summary>
-    /// The free hand near a held item it can join: the teal "would work here" double ring at the item's second grip,
-    /// a chevron from the hand toward it (UI.ActionHints), silent, and gone once that hand grips or moves away
-    /// (Core <see cref="TwoHandPose.ShowSecondGrip"/>). Items without a <c>Hand_L</c> grip show nothing: the hand
-    /// joins them anywhere on the body.
+    /// The free hand near a held item it can join: the small teal ring alone where that hand would close
+    /// (Core <see cref="SecondGripRing"/>), at the nearest point of the item's second-grip line
+    /// (ItemHoldInfo.SecondLineWorld, a single point on most items). Shown within 0.35 m, kept to 0.40 m, faded in
+    /// and out; gone while that hand grips, climbs or is claimed, and once it joins. No line, chevron, label or sound
+    /// (the user asked for the ring only). Items without a <c>Hand_L</c> grip show nothing: the hand joins them
+    /// anywhere on the body. UI.ActionHints off hides it.
     /// </summary>
     private static void SecondGripCue(Character c, VRRig rig)
     {
-        if (!Affordance.Hints || !Holding(c, out var item))
-            return;
         var free = LocalHold.ItemInLeftHand ? RightHand : LeftHand;
         var t = rig.Hand(free.Left);
-        if (t == null || !Hold.SecondGrip(LocalHold.ItemInLeftHand, out var grip))
+        if (
+            free.Left != gripRingLeft
+            || t == null
+            || !Holding(c, out var item)
+            || !Hold.SecondLineWorld(LocalHold.ItemInLeftHand, out var a, out var b)
+        )
+        {
+            GripRing.Reset();
+            gripRingLeft = free.Left;
             return;
+        }
         bool handFree =
             VRInput.Hand(free.Left).Tracked
             && !free.Grip.Held
@@ -1760,22 +1774,15 @@ internal static class PhysicalInteraction
             Hold.Profile.Handedness,
             BothHandsInGame(c, item)
         );
-        if (
-            TwoHandPose.ShowSecondGrip(
-                takes,
-                handFree,
-                LocalHold.TwoHand,
-                Vector3.Distance(t.position, grip)
-            )
-        )
-            AffordanceRuntime.Hover(
-                free.Left,
-                t.position,
-                DenyReason.NeedsTwoHands,
-                DenyHint.At(grip),
-                notice: true,
-                silent: true
-            );
+        var hand = t.position;
+        var spot = TwoHandPose.NearestOnLine(hand.N(), a.N(), b.N()).U();
+        float alpha = GripRing.Step(
+            Affordance.Hints && SecondGripRing.Eligible(takes, handFree, LocalHold.TwoHand),
+            Vector3.Distance(hand, spot),
+            Time.unscaledDeltaTime
+        );
+        if (alpha > 0f)
+            AffordanceRuntime.GripRing(free.Left, spot, alpha);
     }
 
     /// <summary>A two-handed item counts as held in both hands: the free hand joined it.</summary>
