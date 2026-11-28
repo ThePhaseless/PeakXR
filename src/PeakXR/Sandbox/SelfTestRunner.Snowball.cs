@@ -24,6 +24,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator SnowSteps()
     {
         yield return HandStep("vr.580-snowball-roll", 60f, SnowRollStep());
+        yield return HandStep("vr.580b-grip-ring-shots-snow", 60f, GripRingShotsStep("snow"));
         yield return WarpBack();
     }
 

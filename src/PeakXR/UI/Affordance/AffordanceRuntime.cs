@@ -37,6 +37,18 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     /// <summary>The thin dark edge on both sides of a "can't" stroke, so the red reads on red rock, snow and sky.</summary>
     private static readonly Color RimColor = new(0.06f, 0.03f, 0.03f, 0.6f);
+
+    /// <summary>The second-grip ring's size, degrees: the 2.5 degree hover ring alone was lost on a patterned sleeve
+    /// once its line, chevron and label went (vr.14c run 4), so it is larger, opaque and rimmed.</summary>
+    private const float GripRingDegrees = 4f;
+
+    /// <summary>The second-grip ring's teal at full opacity.</summary>
+    private static readonly Color GripColor = new(
+        Affordance.HintColor.r,
+        Affordance.HintColor.g,
+        Affordance.HintColor.b,
+        1f
+    );
     private static readonly RaycastHit[] RayHits = new RaycastHit[16];
 
     /// <summary>Labels that ride on a hand stay at least this far from the eye, a comfortable focus distance.</summary>
@@ -61,6 +73,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
         /// <summary>Child of <see cref="Hint"/>: the inner ring that makes it a double ring.</summary>
         public LineRenderer Inner;
+
+        /// <summary>Second-grip ring only: dark rims under <see cref="Hint"/> and <see cref="Inner"/>.</summary>
+        public LineRenderer HintRim,
+            InnerRim;
         public LineRenderer Chevron;
 
         /// <summary>Rings at the hint's extra spots (<see cref="DenyHint.Marks"/>); the refusal cue only.</summary>
@@ -808,16 +824,14 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         {
             var g = grips[i];
             float alpha = GripAlpha(g);
-            PoseRing(
-                g.Hint,
-                g.Position,
-                eye,
-                alpha,
-                Affordance.HintColor,
-                g.Degrees * CueMotion.Breathe(now)
-            );
+            PoseRing(g.Hint, g.Position, eye, alpha, GripColor, g.Degrees * CueMotion.Breathe(now));
+            bool on = alpha > 0.001f;
             g.Inner.widthMultiplier = g.Hint.widthMultiplier;
-            SetLine(g.Inner, alpha > 0.001f, alpha, Affordance.HintColor);
+            SetLine(g.Inner, on, alpha, GripColor);
+            g.HintRim.widthMultiplier = g.InnerRim.widthMultiplier =
+                g.Hint.widthMultiplier * RimWidth;
+            SetLine(g.HintRim, on, alpha, RimColor);
+            SetLine(g.InnerRim, on, alpha, RimColor);
         }
 
         PoseLabel(rig, eye, now, denyAlpha);
@@ -1267,6 +1281,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             foreach (var ring in cue.Marks)
                 ring.enabled = false;
         }
+        if (cue.HintRim != null)
+            cue.HintRim.enabled = cue.InnerRim.enabled = false;
         if (cue.Edge != null)
         {
             Hide(cue.Edge);
@@ -1284,11 +1300,31 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             // Hovers stay depth-tested, so a "can't" ring behind a rock stays behind it.
             bool top = cue == denials[0] || cue == denials[1];
             // The second-grip ring sits on the held item, right behind the free hand reaching for it, which hid it
-            // depth-tested (run 3, the torch): drawn on top like a refusal, at the hover's small size.
+            // depth-tested (run 3, the torch): drawn on top like a refusal, with its dark rims.
             bool grip = cue == grips[0] || cue == grips[1];
             BuildCue(cue, top || grip, marks: top);
             if (grip)
-                cue.Degrees = CueLayout.HoverDegrees;
+            {
+                cue.Degrees = GripRingDegrees;
+                cue.HintRim = Line(
+                    "GripRim",
+                    RingPoints,
+                    true,
+                    RimColor,
+                    true,
+                    cue.Hint.transform,
+                    3190
+                );
+                cue.InnerRim = Line(
+                    "GripInnerRim",
+                    RingPoints,
+                    true,
+                    RimColor,
+                    true,
+                    cue.Inner.transform,
+                    3190
+                );
+            }
             if (top)
             {
                 cue.Edge = new Cue();
