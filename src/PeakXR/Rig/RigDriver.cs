@@ -1340,6 +1340,8 @@ internal sealed class RigDriver : MonoBehaviour
             ).U();
             // The height rides the ground, not the hip, while only PeakXR moves the body (#10, run 14).
             held.y = viewHeight.Update(held.y, GroundUnder(c), ViewHeightOpen(c), dt);
+            if (viewHeight.Jump != 0f)
+                LogGroundJump();
             viewGoal = held + extra;
             ViewHeld = viewGoal - goal;
         }
@@ -2368,6 +2370,25 @@ internal sealed class RigDriver : MonoBehaviour
             ? hit.point.y
             : float.NaN;
         return groundY;
+    }
+
+    private int groundJumpsUnlogged;
+    private float groundJumpLoggedAt = float.NegativeInfinity;
+
+    /// <summary>A ground ray jump that released <see cref="ViewHeight"/> (#242), at most twice a second with how many
+    /// went since: a ray on a ledge's edge can flicker every frame.</summary>
+    private void LogGroundJump()
+    {
+        groundJumpsUnlogged++;
+        if (Time.time - groundJumpLoggedAt < 0.5f)
+            return;
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[rig.camera] view height released f{Time.frameCount}: the ground under the feet moved {viewHeight.Jump:0.000} m in one frame, to {groundY:0.000} m ({groundJumpsUnlogged} since the last line)"
+            )
+        );
+        groundJumpLoggedAt = Time.time;
+        groundJumpsUnlogged = 0;
     }
 
     /// <summary><see cref="ViewHeight"/>'s gate: the body is free as for the lean (grounded, upright, not carried,
