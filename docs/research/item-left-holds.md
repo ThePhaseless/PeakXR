@@ -25,17 +25,19 @@ An item changed only when all three of these held:
 
 - its left hold failed on the mesh: the forearm deeper than the right's by over 0.02 m, the fist gap off by over 0.02 m or the wrist gap by over 0.03 m, or an axis render showing the item turned;
 - a candidate passed the same tests and every vr.504 clause on the colliders (gap, forearm, wrist, the forearm limit, the far end, and the front within the plane);
-- axis renders of the right hold and the flipped-back left hold looked alike.
+- axis renders of the right hold and the flipped-back left hold looked alike;
+- in game, vr.504 and vr.244 passed it, and the right shot matched the flipped left shot better than the master run's left shot did.
 
 The look number alone did not decide anything. It is an area average, so a knight's head or a parasol's hook barely moves it. On the knights, the mesh's best plane scored better than today's plane while it visibly turned the head.
 
 ## Changed
 
+In game (vr.504, run on b85228bb) every changed item's left hold reads like its right one, and the numbers match the offline model to within 0.008 m. Amulet_Clone: gap 0.001 against 0.006, wrist 0.014 against 0.009, forearm 0.043 against 0.046. Mushroom Glow: gap 0.058 against 0.067, forearm 0.016 against 0.024. Pepper Berry: forearm -0.001 against -0.005, wrist 0.056 against 0.057. Shell Big: forearm 0.077 against 0.063. Next to the master run's shots, the left holds of Amulet_Clone (side-on before), Shell Big (its spiky end at the eyes before) and Mushroom Glow now look like the right ones. Pepper Berry had no left shot on master; its pair now matches.
+
 | Item | Before (left hand) | After |
 | --- | --- | --- |
 | Amulet_Clone | wrist 0.062 m off the medallion against 0.006 in the right: the hand on another part, the figure turned | wrist 0.013, forearm 0.048 against 0.053; the face's normal lies in the plane |
 | Pepper Berry | fist inside the pepper (0 against 0.062), the curve turned round | fist 0.048, look 0.049 -> 0.015 |
-| Parasol, Parasol_Roots Variant | the hook curled the other way (look p90 0.138) | the plane through the stem and the hook: holds equal to 1 mm, look p90 0.013 |
 | Mushroom Glow | seen from behind, forearm 0.027 nearer the caps | forearm and fist within 0.005 of the right |
 | Shell Big | the shell's point aimed back | the point aims as in the right hand; no plane mirrors a spiral shell exactly |
 
@@ -47,6 +49,7 @@ The look number alone did not decide anything. It is an area average, so a knigh
 - FireWood, Mandrake: the planes that fix the forearm turn the branch or show the root's back.
 - AncientIdol: the game's right hold is already inside the idol.
 - CactusBall: the plane is right; the fist gap differs because of the spikes under it.
+- Parasol, Parasol_Roots Variant: the plain mirror curls the hook the other way, and the plane through the stem and the hook, (-0.056, 0.297, 0.953) at 0.040, mirrors the mesh to 1 mm with the same fist gap in game (0.022 in both hands). But it fails vr.244: its far end is the centre of a bounding-box face, which lies about 0.2 m off the tilted stem and so off the plane, and it moves across the hand (-0.12 to 0.09). No shot showed the hook. Parked until vr.244 reads the real far end without losing its half-turn guard on the flag and FireWood.
 - Candidates, where a mesh plane looks closer but the hold passes today: Glizzy and its Cattail variant, Marshmallow, the Berrynana peels, Dynamite, Bandages, AloeVera, WarpFungus, BingBong. They stay unchanged until an in-game shot shows today's hold is wrong. #254 records the Glizzy as right under today's half turn.
 
 ## Limits
