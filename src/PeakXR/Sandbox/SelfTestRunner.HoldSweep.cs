@@ -558,9 +558,6 @@ internal sealed partial class SelfTestRunner
             while (
                 item != null && Now - from < SweepLand && !SweepLanded(c, driver, item, info, left)
             );
-            // DIAG (hand-agnostic, not for commit): the fit read again at the landed, animated pose.
-            if (!left && item != null && SweepOnly() != null)
-                info.RefitForDiag();
             if (item == null)
             {
                 lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");

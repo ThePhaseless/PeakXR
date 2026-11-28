@@ -325,15 +325,6 @@ internal sealed class ItemHoldInfo
         return ref fit;
     }
 
-    /// <summary>DIAG (hand-agnostic, not for commit): measure the bound item's fit again at its pose now.</summary>
-    internal void RefitForDiag()
-    {
-        if (item == null)
-            return;
-        fits.Remove(FitKey(item, out _));
-        _ = Left();
-    }
-
     /// <summary>How far an item's own animation may move its <c>Hand_R</c> before the fit is measured again, metres:
     /// the ritual dagger's idle clip moves it 0.05 m from the prefab's pose and its stab 0.25 m along the hilt, and a
     /// fit from the prefab's pose put the left fist off the blade (#254).</summary>
@@ -446,11 +437,8 @@ internal sealed class ItemHoldInfo
         // Only an item with a long axis has a far end to keep: a ball or a plush as wide as it is tall has none (vr.244:
         // the CactusBall's "far end" swung round across x and nothing a player sees changed).
         var grip = gripR.N();
-        // The items whose colliders pick the wrong plane, by name (Core ItemMirror, #254): its plane, through the stick
-        // for an item on a stick.
-        bool listed = ItemMirror.TryGet(item.name, out var listedPlane, out bool throughGrip);
-        if (listed)
-            centre = ItemMirror.Centre(centre, grip, throughGrip);
+        // The items whose colliders pick the wrong plane, by name (Core ItemMirror, #254).
+        bool listed = ItemMirror.TryGet(item.name, out var listedPlane);
         var end = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip);
         result.LongAxis = LeftHold.HasLongAxis(size.N());
         float asymZ = Asym(LeftPlane.CentreZ);
@@ -523,75 +511,12 @@ internal sealed class ItemHoldInfo
                     );
             }
         }
-        // DIAG (hand-agnostic, not for commit): per-plane fit numbers, game size and drawn.
-#pragma warning disable S1199 // DIAG only
-        {
-            var cU = centre.U();
-            float dR = DrawnGap(fistR, gripR, s);
-            float dO = DrawnGap(
-                LeftHold.Reflect(fistR.N(), LeftPlane.Origin, centre).U() + shiftO,
-                LeftHold.Reflect(grip, LeftPlane.Origin, centre).U() + shiftO,
-                s
-            );
-            float dX = DrawnGap(
-                LeftHold.Reflect(fistR.N(), LeftPlane.CentreX, centre).U() + shiftX,
-                LeftHold.Reflect(grip, LeftPlane.CentreX, centre).U() + shiftX,
-                s
-            );
-            float dZ = DrawnGap(
-                LeftHold.Reflect(fistR.N(), LeftPlane.CentreZ, centre).U() + shiftZ,
-                LeftHold.Reflect(grip, LeftPlane.CentreZ, centre).U() + shiftZ,
-                s
-            );
-            float rDepth = GameDepth(rightRig, gripR, rotR, s);
-            // DIAG tilt scan: planes n.q = d with n the x axis turned up to 30 deg about y and z.
-            float tiltA = float.PositiveInfinity,
-                tiltY = 0f,
-                tiltZ = 0f,
-                tiltD = 0f;
-            for (int ay = -30; ay <= 30; ay += 5)
-            for (int az = -30; az <= 30; az += 5)
-            {
-                var nU = Quaternion.Euler(0f, ay, az) * Vector3.right;
-                var n = nU.N();
-                for (int k = 0; k <= 10; k++)
-                {
-                    var c = Vector3.Lerp(BoundsMin, BoundsMax, k / 10f);
-                    float d = Vector3.Dot(nU, c);
-                    for (int i = 0; i < probes.Length; i++)
-                    {
-                        var q = probes[i];
-                        reflectedGaps[i] = Gap((q - 2f * (NVector3.Dot(n, q) - d) * n).U(), out _);
-                    }
-                    float a = LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
-                    if (a < tiltA)
-                        (tiltA, tiltY, tiltZ, tiltD) = (a, ay, az, d);
-                }
-            }
-            var sb = new System.Text.StringBuilder();
-            float bestC = 0f,
-                bestA = float.PositiveInfinity;
-            for (int k = 0; k <= 20; k++)
-            {
-                float cx = Mathf.Lerp(BoundsMin.x, BoundsMax.x, k / 20f);
-                var cc = new NVector3(cx, centre.Y, centre.Z);
-                for (int i = 0; i < probes.Length; i++)
-                    reflectedGaps[i] = Gap(
-                        LeftHold.Reflect(probes[i], LeftPlane.CentreX, cc).U(),
-                        out _
-                    );
-                float a = LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
-                sb.Append(System.FormattableString.Invariant($" {cx:0.000}:{a:0.000}"));
-                if (a < bestA)
-                    (bestA, bestC) = (a, cx);
-            }
-            Plugin.Log.LogInfo(
-                System.FormattableString.Invariant(
-                    $"[avatar] DIAG left fit {item.name} x{s:0.00}: plane {result.Plane}, centre {cU}, box {BoundsMin} {BoundsMax}, gripR {gripR}, fistR {fistR}, gap game R {rightGap:0.000} plain drawn {plainDrawn:0.000} R drawn {rightDrawn:0.000}, drawn R {dR:0.000} O {dO:0.000} X {dX:0.000} Z {dZ:0.000}, asym O {Asym(LeftPlane.Origin):0.000} X {Asym(LeftPlane.CentreX):0.000} Z {asymZ:0.000}, depth R {rDepth:0.000} O {depthO:0.000} X {depthX:0.000} Z {depthZ:0.000} limit {limit:0.000}, shift O {shiftO} X {shiftX} Z {shiftZ}, front {result.Front}, long {result.LongAxis}, aimed {Aimed}; best c {bestC:0.000} asym {bestA:0.000}; tilt y {tiltY} z {tiltZ} d {tiltD:0.000} asym {tiltA:0.000}; scan{sb}"
-                )
-            );
-        }
-#pragma warning restore S1199
+        // DIAG (hand-agnostic, not for commit): the kept plane, for the full-sweep gate.
+        Plugin.Log.LogInfo(
+            System.FormattableString.Invariant(
+                $"[avatar] DIAG left fit {item.name} x{s:0.00}: plane {result.Plane}, normal {result.Mirror.Normal}, offset {result.Mirror.Offset:0.000}, asym {AsymOf(result.Mirror):0.000} (O {Asym(LeftPlane.Origin):0.000} X {Asym(LeftPlane.CentreX):0.000} Z {asymZ:0.000}), shift {result.Shift.magnitude:0.000}, gripR {gripR}, listed {listed}"
+            )
+        );
         // A plane shallower than the kept one was barred by the gap rules (a far end turned round, a front, a barrel).
         if (result.PlanesOut)
             Plugin.Log.LogInfo(
