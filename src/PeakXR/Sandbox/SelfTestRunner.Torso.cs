@@ -555,7 +555,8 @@ internal sealed partial class SelfTestRunner
         yield return TcSettle();
     }
 
-    /// <summary>C40: head and hands turned 40 degrees and held, the chest twisted over hips that have not turned.
+    /// <summary>C40: head and hands turned 40 degrees and held, the chest twisted over hips that have not turned; a
+    /// witness, then an eye shot looking down (C40-look-down) to see the neck and shoulders against the view.
     /// Unjudged.</summary>
     IEnumerator TcTwistWitness()
     {
@@ -563,6 +564,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(1f);
         TcLog("C40 twisted 40");
         yield return Witness("C40-twisted-40-hips-unturned");
+        yield return LookDownShot("C40-look-down");
         yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
         yield return TcSettle();
     }

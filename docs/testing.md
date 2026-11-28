@@ -553,7 +553,7 @@ The stance steps take the checkpoints C1-C27 and C36-C43 through the shot API (`
 | C37 | `vr.45c`, the same with the left hand at the mouth | The head turned on the neck; chest, hips and feet unturned. |
 | C38 | `vr.45c`, head and hands turned 120 degrees, the left hand in its back anchor over the shoulder | The hand behind the left shoulder on its back anchor, the chest facing the turned head. |
 | C39 | `vr.45c`, the hands crossed, head and hands turned 30 degrees and held 1.5 s | The arms crossed in front, the chest square to the hands' line on the head's side, the hips unturned. |
-| C40 | `vr.45c`, head and hands turned 40 degrees and held 1 s | The chest turned 40 degrees with the hands, the hips and feet unturned: a twist at the waist. |
+| C40 | `vr.45c`, head and hands turned 40 degrees and held 1 s | The chest turned 40 degrees with the hands, the hips and feet unturned: a twist at the waist. The look-down eye shot after it (`C40-look-down`) shows the neck and shoulders under the view, not beside it. |
 | C41 | `vr.45c`, the left hand out to its side at 80 degrees, the other hanging, the head level, held 1.5 s | The chest turned about 45 degrees toward the hand, the head facing ahead on the neck, the hips within 40 degrees of the chest. |
 | C42 | `vr.45c`, the head 40 degrees down (locked), the left hand swept out at its side under the belt and held 1 s | The chest unturned by the hand, the head pitched down at the belt. |
 | C43 | `vr.45c`, the head 40 degrees down (locked), head and hands turned 120 degrees and held 1 s | The chest 75 degrees behind the look (the neck limit), the hips within 40 degrees of the chest, the head pitched down. |
