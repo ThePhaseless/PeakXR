@@ -94,59 +94,6 @@ public class MirrorPlaneTests
     }
 }
 
-public class MirrorPlaneSearchTests
-{
-    static readonly Vector3 Min = new(-0.22f, -0.35f, -0.31f);
-    static readonly Vector3 Max = new(0.16f, 1.09f, 0.13f);
-
-    /// <summary>How far a plane is from <paramref name="target"/>: the gap between their reflections of the box's
-    /// corners, as a collider probe set would read an item even only about the target.</summary>
-    static float Unlike(MirrorPlane plane, MirrorPlane target)
-    {
-        float sum = 0f;
-        for (int i = 0; i < 8; i++)
-        {
-            var c = new Vector3(
-                (i & 1) == 0 ? Min.X : Max.X,
-                (i & 2) == 0 ? Min.Y : Max.Y,
-                (i & 4) == 0 ? Min.Z : Max.Z
-            );
-            sum += Vector3.Distance(plane.Reflect(c), target.Reflect(c));
-        }
-        return sum / 8f;
-    }
-
-    [Fact]
-    public void FindsATiltedPlane_TheItemIsEvenAbout()
-    {
-        // The ritual dagger: even about the x axis turned 30 degrees about y, through x = -0.03 (run 3).
-        var target = MirrorPlane.Through(
-            UnityQuat.Rotate(UnityQuat.Euler(0f, 30f, 0f), Vector3.UnitX),
-            new Vector3(-0.03f, 0.37f, -0.09f)
-        );
-        var found = LeftHold.BestPlane(Min, Max, p => Unlike(p, target), _ => true, out float asym);
-        Assert.True(asym < 0.01f, $"asym {asym}");
-        Assert.True(MathF.Abs(Vector3.Dot(found.Normal, target.Normal)) > 0.995f);
-    }
-
-    [Fact]
-    public void FindsAPlaneAlongY_ForAnItemEvenOnlyAcrossItsUpAxis()
-    {
-        var target = MirrorPlane.Through(Vector3.UnitY, new Vector3(0f, 0.2f, 0f));
-        var found = LeftHold.BestPlane(Min, Max, p => Unlike(p, target), _ => true, out float asym);
-        Assert.True(asym < 0.01f, $"asym {asym}");
-        Assert.True(MathF.Abs(found.Normal.Y) > 0.995f);
-    }
-
-    [Fact]
-    public void KeepsToTheAllowedPlanes()
-    {
-        var target = MirrorPlane.Through(Vector3.UnitZ, Vector3.Zero);
-        var found = LeftHold.BestPlane(Min, Max, p => Unlike(p, target), p => p.KeepsFront, out _);
-        Assert.True(found.KeepsFront);
-    }
-}
-
 public class LeftHoldClearTests
 {
     [Fact]

@@ -16,9 +16,9 @@ public enum LeftPlane
     /// sideways but even front to back (a flag on its pole, a skewered marshmallow).</summary>
     CentreZ,
 
-    /// <summary>A plane leaning off the item's axes (<see cref="MirrorPlane"/>, <see cref="LeftHold.BestPlane"/>): an
-    /// item whose own symmetry plane leans (the ritual dagger's blade). The fit keeps the plane itself.</summary>
-    Tilted,
+    /// <summary>A plane listed by name (<see cref="ItemMirror"/>): leaning off the item's axes (the ritual dagger's
+    /// blade) or set off its drawn middle (the knights). The fit keeps the plane itself.</summary>
+    Named,
 }
 
 /// <summary>
@@ -271,79 +271,6 @@ public static class LeftHold
         }
         met = false;
         return shift;
-    }
-
-    /// <summary>Degrees between the normals the first pass of <see cref="BestPlane"/> tries.</summary>
-    public const float PlaneStep = 22.5f;
-
-    /// <summary>
-    /// The plane (any normal, any offset across the item's box <paramref name="min"/>-<paramref name="max"/>) the item
-    /// is most nearly even about, by <paramref name="asymmetry"/> (<see cref="Asymmetry"/> of the probes reflected across
-    /// it), among the planes <paramref name="allowed"/> takes: a grid of normals over the half sphere, then halving
-    /// steps round the best. For an item whose own symmetry plane leans off its axes (the ritual dagger's blade, #254).
-    /// About 650 evaluations; run once per fit, not per frame.
-    /// </summary>
-    public static MirrorPlane BestPlane(
-        Vector3 min,
-        Vector3 max,
-        Func<MirrorPlane, float> asymmetry,
-        Func<MirrorPlane, bool> allowed,
-        out float asym
-    )
-    {
-        var best = new MirrorPlane(Vector3.UnitX, 0.5f * (min.X + max.X));
-        float bestAsym = float.PositiveInfinity;
-        float bestYaw = 0f,
-            bestPitch = 0f,
-            bestT = 0.5f;
-        const int offsets = 6;
-        for (float yaw = -90f; yaw < 90f; yaw += PlaneStep)
-        for (float pitch = -90f; pitch <= 90f; pitch += PlaneStep)
-        for (int k = 0; k <= offsets; k++)
-            Try(yaw, pitch, (float)k / offsets);
-        float step = PlaneStep * 0.5f,
-            tStep = 0.5f / offsets;
-        for (int pass = 0; pass < 5; pass++, step *= 0.5f, tStep *= 0.5f)
-        {
-            float y0 = bestYaw,
-                p0 = bestPitch,
-                t0 = bestT;
-            for (int dy = -1; dy <= 1; dy++)
-            for (int dp = -1; dp <= 1; dp++)
-            for (int dt = -1; dt <= 1; dt++)
-                Try(y0 + dy * step, p0 + dp * step, Math.Clamp(t0 + dt * tStep, 0f, 1f));
-        }
-        asym = bestAsym;
-        return best;
-
-        void Try(float yaw, float pitch, float t)
-        {
-            var n = UnityQuat.Rotate(UnityQuat.Euler(0f, yaw, pitch), Vector3.UnitX);
-            Span(n, out float lo, out float hi);
-            var plane = new MirrorPlane(n, lo + (hi - lo) * t);
-            if (!allowed(plane))
-                return;
-            float a = asymmetry(plane);
-            if (a < bestAsym)
-                (bestAsym, best, bestYaw, bestPitch, bestT) = (a, plane, yaw, pitch, t);
-        }
-
-        void Span(Vector3 n, out float lo, out float hi)
-        {
-            lo = float.PositiveInfinity;
-            hi = float.NegativeInfinity;
-            for (int i = 0; i < 8; i++)
-            {
-                var c = new Vector3(
-                    (i & 1) == 0 ? min.X : max.X,
-                    (i & 2) == 0 ? min.Y : max.Y,
-                    (i & 4) == 0 ? min.Z : max.Z
-                );
-                float d = Vector3.Dot(n, c);
-                lo = Math.Min(lo, d);
-                hi = Math.Max(hi, d);
-            }
-        }
     }
 
     /// <summary>Whether mirroring across <paramref name="plane"/> puts the item's far end on the grip's other side

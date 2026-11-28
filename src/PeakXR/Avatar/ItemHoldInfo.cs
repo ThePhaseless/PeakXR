@@ -258,12 +258,12 @@ internal sealed class ItemHoldInfo
         public LeftPlane Plane;
         public Vector3 Centre;
 
-        /// <summary>The leaning plane of a <see cref="LeftPlane.Tilted"/> fit (<see cref="LeftHold.BestPlane"/>).</summary>
-        public MirrorPlane Tilt;
+        /// <summary>The plane of a <see cref="LeftPlane.Named"/> fit (Core <see cref="ItemMirror"/>).</summary>
+        public MirrorPlane Named;
 
-        /// <summary>The plane the left hold mirrors across: the axis plane, or the leaning one.</summary>
+        /// <summary>The plane the left hold mirrors across: the axis plane, or the named one.</summary>
         public readonly MirrorPlane Mirror =>
-            Plane == LeftPlane.Tilted ? Tilt : MirrorPlane.Of(Plane, Centre.N());
+            Plane == LeftPlane.Named ? Named : MirrorPlane.Of(Plane, Centre.N());
         public Vector3 Shift;
         public Vector3 SecondShift;
 
@@ -283,9 +283,20 @@ internal sealed class ItemHoldInfo
     /// its <c>Hand_R</c>.</summary>
     private static readonly Dictionary<(int, int, int, int), Fit> fits = new();
 
-    /// <summary>The key this holder's last fit was read under: an item in use keeps it, so a stab or swing in progress
-    /// (the dagger's moves <c>Hand_R</c> 0.25 m along the hilt) neither refits nor changes plane mid-motion.</summary>
+    /// <summary>The key this holder's last fit was read under: kept until the grip moves more than
+    /// <see cref="FitGripHold"/> cells from it, so a grip resting on a cell's edge does not flip between two fits, and an
+    /// item's stab or swing (the dagger's moves <c>Hand_R</c> 0.25 m along the hilt) refits only once it has moved
+    /// well off.</summary>
     private (int, int, int, int) lastKey = (-1, 0, 0, 0);
+
+    /// <summary>Self-test vr.504: fits measured, their total and longest time, milliseconds. A fit runs on the frame an
+    /// item is first held at a grip pose, so it must stay short (#254).</summary>
+    internal static int FitCount;
+    internal static float FitMilliseconds;
+    internal static float FitMillisecondsMax;
+
+    /// <summary>How far, in cells, the grip moves from the last key's cell before the key changes.</summary>
+    private const float FitGripHold = 1.5f;
     private static readonly HashSet<int> slideLogged = new();
     private static readonly List<MeshFilter> filters = new();
     private static readonly List<SkinnedMeshRenderer> skins = new();
@@ -305,14 +316,15 @@ internal sealed class ItemHoldInfo
     {
         s = HeldItemScale.Factor(item);
         int idScale = item.itemID * 64 + Mathf.Clamp(Mathf.RoundToInt(s / 0.05f), 1, 63);
+        // The grip's pose in 2 cm cells: the ritual dagger's idle clip holds Hand_R 0.05 m off the prefab's pose (#254).
+        var g = GripRight != null ? GripRight.localPosition / FitGripStep : Vector3.zero;
         if (
             lastKey.Item1 == idScale
-            && (item.isUsingPrimary || item.isUsingSecondary || item.castProgress > 0f)
+            && Mathf.Abs(g.x - lastKey.Item2) <= FitGripHold
+            && Mathf.Abs(g.y - lastKey.Item3) <= FitGripHold
+            && Mathf.Abs(g.z - lastKey.Item4) <= FitGripHold
         )
             return lastKey;
-        // The grip's pose to the nearest 2 cm: the ritual dagger's idle clip holds Hand_R 0.05 m off the prefab's
-        // pose, and a fit from the prefab's pose put the left fist off the blade (#254).
-        var g = GripRight != null ? GripRight.localPosition / FitGripStep : Vector3.zero;
         return (idScale, Mathf.RoundToInt(g.x), Mathf.RoundToInt(g.y), Mathf.RoundToInt(g.z));
     }
 
@@ -332,7 +344,15 @@ internal sealed class ItemHoldInfo
             return ref fit;
         if (!CanFit())
             return ref Unmeasured;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         fit = MeasureFit(s);
+        float ms =
+            (System.Diagnostics.Stopwatch.GetTimestamp() - t0)
+            * 1000f
+            / System.Diagnostics.Stopwatch.Frequency;
+        FitCount++;
+        FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
+        FitMilliseconds += ms;
         fits[key] = fit;
         Plugin.Log.LogDebug(
             $"[avatar] left hold {item.name} x{s:0.00}: mirror {fit.Plane}, shift {fit.Shift.magnitude:0.000} m, second {fit.SecondShift.magnitude:0.000} m; grip shift R {fit.RightShift.magnitude:0.000} m L {fit.LeftGripShift.magnitude:0.000} m; line {Vector3.Distance(fit.LineA, fit.LineB):0.000} m"
@@ -435,7 +455,7 @@ internal sealed class ItemHoldInfo
         // the CactusBall's "far end" swung round across x and nothing a player sees changed).
         var grip = gripR.N();
         // The items whose colliders pick the wrong plane, by name (Core ItemMirror, #254).
-        bool listed = ItemMirror.TryGet(item.name, out var listedPlane);
+        bool listed = ItemMirror.TryGet(item.name, out var namedPlane);
         var end = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip);
         result.LongAxis = LeftHold.HasLongAxis(size.N());
         float asymZ = Asym(LeftPlane.CentreZ);
@@ -473,42 +493,17 @@ internal sealed class ItemHoldInfo
             out result.PlanesOut
         );
         if (listed)
-            (result.Plane, result.PlanesOut) = (listedPlane, false);
-        result.Centre = centre.U();
-        (result.Shift, result.PlaneDepth) =
-            result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
-            : result.Plane == LeftPlane.CentreZ ? (shiftZ, depthZ)
-            : (shiftO, depthO);
-        // An item even only about a plane leaning off its axes (the ritual dagger's blade, #254): that plane, when it is
-        // clearly more even than the axis plane the rules kept. Not a barrel or blade along +Z (its aim would turn), not a
-        // plane that turns a front away or a far end round, and not deeper into the forearm than the limit.
-        float kept = listed || Barrel ? 0f : AsymOf(result.Mirror);
-        // Only where it can win: the kept plane is not already within the margin of even.
-        if (kept > LeftHold.Margin)
         {
-            var front = result.Front;
-            var tilt = LeftHold.BestPlane(
-                BoundsMin.N(),
-                BoundsMax.N(),
-                AsymOf,
-                p =>
-                    (!front || p.KeepsFront)
-                    && !(result.LongAxis && LeftHold.TurnsEnd(p, grip, end)),
-                out float tiltAsym
-            );
-            if (tiltAsym + LeftHold.Margin < kept)
-            {
-                var shiftT = ShiftAcross(fistR, rightGap, tilt);
-                float depthT = DepthAcross(tilt, shiftT);
-                if (!(depthT > limit))
-                    (result.Plane, result.Tilt, result.Shift, result.PlaneDepth) = (
-                        LeftPlane.Tilted,
-                        tilt,
-                        shiftT,
-                        depthT
-                    );
-            }
+            (result.Plane, result.Named, result.PlanesOut) = (LeftPlane.Named, namedPlane, false);
+            result.Shift = ShiftAcross(fistR, rightGap, namedPlane);
+            result.PlaneDepth = DepthAcross(namedPlane, result.Shift);
         }
+        result.Centre = centre.U();
+        if (!listed)
+            (result.Shift, result.PlaneDepth) =
+                result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
+                : result.Plane == LeftPlane.CentreZ ? (shiftZ, depthZ)
+                : (shiftO, depthO);
         // A mirror that puts the item into the left forearm past the limit (the knights on their mirrored plane, #254):
         // the hold moves off the forearm, the plane kept, as far as the fist may go (Core LeftHold.Clear).
         if (result.PlaneDepth > limit)
