@@ -482,10 +482,12 @@ internal sealed class ItemHoldInfo
         // An item even only about a plane leaning off its axes (the ritual dagger's blade, #254): that plane, when it is
         // clearly more even than the axis plane the rules kept. Not a barrel or blade along +Z (its aim would turn), not a
         // plane that turns a front away or a far end round, and not deeper into the forearm than the limit.
-        if (!listed && !Barrel)
+        float kept = listed || Barrel ? 0f : AsymOf(result.Mirror);
+        // Only where it can win: the kept plane is not already within the margin of even.
+        if (kept > LeftHold.Margin)
         {
-            float kept = AsymOf(result.Mirror);
             var front = result.Front;
+            float rightDepth = GameDepth(rightRig, gripR, rotR, s);
             var tilt = LeftHold.BestPlane(
                 BoundsMin.N(),
                 BoundsMax.N(),
@@ -499,7 +501,13 @@ internal sealed class ItemHoldInfo
             {
                 var shiftT = ShiftAcross(fistR, rightGap, tilt);
                 float depthT = DepthAcross(tilt, shiftT);
-                if (!(depthT > limit))
+                // Nor one that leaves the left forearm farther from the right hold's depth than the kept plane does:
+                // Amulet_Clone's leaning plane looked mirrored and read 0.038 m less alike in the forearm (#254).
+                float offT = Mathf.Abs(depthT - rightDepth),
+                    offKept = Mathf.Abs(result.PlaneDepth - rightDepth) + HoldGuard.DepthSlack;
+                // Unmeasured (NaN) depths compare nothing.
+                bool alike = float.IsNaN(offT) || float.IsNaN(offKept) || offT <= offKept;
+                if (!(depthT > limit) && alike)
                     (result.Plane, result.Tilt, result.Shift, result.PlaneDepth) = (
                         LeftPlane.Tilted,
                         tilt,

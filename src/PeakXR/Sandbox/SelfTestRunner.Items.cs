@@ -62,7 +62,8 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.27-warm-hands", 30f, WarmStep());
         yield return WarpBack();
         yield return HandStep("vr.160-use-routes", 40f, UseRoutesStep());
-        yield return HandStep("vr.595-dagger-both-hands", 45f, DaggerBothHandsStep());
+        // Restoring: a timeout mid-step must not leave Avatar.ArmIK off (DaggerArmIkOff).
+        yield return Restoring("vr.595-dagger-both-hands", 45f, DaggerBothHandsStep());
         yield return ItemStep("vr.161-drink", "Antidote", 35f, DrinkStep);
         yield return ItemStep("vr.162-build-not-at-mouth", "Checkpoint Flag", 20f, NotAtMouthStep);
         yield return ItemStep("vr.163-build", "Checkpoint Flag", 30f, BuildStep);
@@ -3227,6 +3228,7 @@ internal sealed partial class SelfTestRunner
         }
         bool was = entry.Value;
         entry.Value = false;
+        OnRestore(() => entry.Value = was);
         yield return Wait(0.6f);
         yield return new WaitForEndOfFrame();
         var item = HeldItem();
