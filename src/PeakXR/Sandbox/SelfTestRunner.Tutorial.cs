@@ -505,6 +505,22 @@ internal sealed partial class SelfTestRunner
         yield return PromptDrawn("vr-125-hold-glyph-eye");
         yield return ShotAt("vr-125-hold-glyph", lug.Center());
         notes.Add($"progress {progress:0.00}, ring filled {fill:0.00}");
+        // The game's progress ring (ui.hand) sits under the label, clear of the OPEN text, also looking down on it.
+        var rig = VRRig.Instance;
+        if (
+            TargetPrompt.TryRing(rig, out var ringAt, out var ringWidth)
+            && TargetPrompt.LabelFrame(rig, out var labelAt, out var labelUp, out var half)
+        )
+        {
+            float gap = Vector3.Dot(labelAt - ringAt, labelUp) - ringWidth * 0.5f - half;
+            notes.Add(F($"progress ring top {gap * 100f:0.0} cm under the label"));
+            if (gap < 0f)
+                fails.Add(
+                    F($"the progress ring overlaps the label's text by {-gap * 100f:0.0} cm")
+                );
+        }
+        else if (!lug.IsOpen)
+            fails.Add("no progress ring under the label while the open is held");
         if (progress > 0.05f && (fill <= 0f || Mathf.Abs(fill - progress) > 0.1f))
             fails.Add("the ring does not follow the hold's progress");
         yield return ExpectFeel(left, CueFeel.Progress, mark);

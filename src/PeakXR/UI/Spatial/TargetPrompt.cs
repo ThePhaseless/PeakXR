@@ -155,7 +155,32 @@ internal sealed class TargetPrompt
         if (prompt.target == null || !prompt.TargetPose(rig, out var p, out var mpp, out var d))
             return false;
         width = SpatialMath.SpanMeters(d, RingDegrees);
-        position = p + Vector3.down * (prompt.height * 0.5f * mpp + width * 0.7f);
+        // Down along the label's own face, which faces the eye: world down shrinks to nothing when you look down on
+        // a target, and the ring then sat on the text (OPEN over a suitcase at your feet).
+        var down = -(SpatialRuntime.FaceEye(p, rig.Head.position, rig.Head.up) * Vector3.up);
+        position = p + down * (prompt.height * 0.5f * mpp + width * 0.7f);
+        return true;
+    }
+
+    /// <summary>For the self-test: this frame's label centre, its up axis (square to the eye's line) and half its
+    /// height in metres, so a step can check that the hold ring sits clear under the text.</summary>
+    public static bool LabelFrame(
+        VRRig rig,
+        out Vector3 center,
+        out Vector3 up,
+        out float halfHeight
+    )
+    {
+        center = up = default;
+        halfHeight = 0f;
+        var prompt = current;
+        if (prompt == null || !prompt.box.Holding || rig == null || rig.Head == null)
+            return false;
+        prompt.Resolve();
+        if (prompt.target == null || !prompt.TargetPose(rig, out center, out var mpp, out _))
+            return false;
+        up = SpatialRuntime.FaceEye(center, rig.Head.position, rig.Head.up) * Vector3.up;
+        halfHeight = prompt.height * 0.5f * mpp;
         return true;
     }
 
