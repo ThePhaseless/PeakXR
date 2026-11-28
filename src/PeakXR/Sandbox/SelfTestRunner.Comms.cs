@@ -316,7 +316,7 @@ internal sealed partial class SelfTestRunner
             Affordance.ResetGate();
             mark = CueMark();
             yield return TapDrop();
-            yield return ExpectCue(hold, DenyReason.CantDrop, mark, tint: true);
+            yield return ExpectCue(hold, DenyReason.CantDrop, mark);
         }
         finally
         {
@@ -416,7 +416,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.114: the emote binding held while the pause menu blocks input (GUIManager.cs:591, windowBlockingInput :438)
-    /// keeps the wheel shut and gives the opening hand NotNow. Then, unpaused, the wheel opens and a release with the
+    /// keeps the wheel shut and gives the opening hand the NotNow buzz (no ring). Then, unpaused, the wheel opens and a release with the
     /// hand still in its empty centre plays nothing and gives a Cancel tick, no refusal.
     /// </summary>
     IEnumerator EmoteRefusedStep()
@@ -437,7 +437,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         float mark = CueMark();
         Script(hand).Secondary = true;
-        yield return ExpectCue(hand, DenyReason.NotNow, mark, EmoteOpenSeconds);
+        yield return ExpectBuzz(hand, DenyReason.NotNow, mark, EmoteOpenSeconds);
         bool openedPaused = gui.emoteWheel.activeInHierarchy;
         Script(hand).Secondary = false;
         if (!stepOk)
@@ -479,8 +479,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.115: an open hand raised to the side of the head and swung side to side (WaveGesture) plays the game's wave
-    /// emote through CharacterAnimations.PlayEmote (CharacterAnimations.cs:410; emoting :432), confirmed on that hand
-    /// by the notice (HappenedHere: tick, bell, pin ring), no refusal.
+    /// emote through CharacterAnimations.PlayEmote (CharacterAnimations.cs:410; emoting :432); the emote itself is the
+    /// answer, so that hand gets no PeakXR cue.
     /// </summary>
     IEnumerator GestureEmoteStep()
     {
@@ -525,14 +525,14 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return ExpectCue(hand, DenyReason.HappenedHere, mark);
+        yield return ExpectNoCue(hand, mark, 0f);
         if (stepOk)
-            stepNote = $"waved: played {GestureEmotes.LastPlayed}; confirmed: {cueNote}";
+            stepNote = $"waved: played {GestureEmotes.LastPlayed}, no cue";
     }
 
     /// <summary>
     /// vr.117: a menu tap while the emote wheel is open is refused by the game (GUIManager.cs:450); the hand that
-    /// pressed it gets NotNow and the pause menu stays shut. With the wheel closed the same tap pauses, so the refusal
+    /// pressed it gets the NotNow buzz (no ring) and the pause menu stays shut. With the wheel closed the same tap pauses, so the refusal
     /// is the wheel's and not a dead menu button.
     /// </summary>
     IEnumerator PauseRefusedStep()
@@ -554,7 +554,7 @@ internal sealed partial class SelfTestRunner
         Script(true).Menu = true;
         yield return Wait(0.15f);
         Script(true).Menu = false;
-        yield return ExpectCue(true, DenyReason.NotNow, mark, 1f);
+        yield return ExpectBuzz(true, DenyReason.NotNow, mark, 1f);
         // A few frames for a pause that would open late.
         yield return Wait(0.3f);
         bool paused = GUIManager.InPauseMenu;
@@ -780,8 +780,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.111: pings the game drops silently get a cue. The sky (TryGetPingHit misses, PointPinger.cs:68) gives NoWall
-    /// at the ray end with the red marker; a second ping inside <c>PointPinger.coolDown</c> (a prefab value, read here)
-    /// gives TooSoon. Both are button taps from the layout's ping hand.
+    /// at the ray end (ring, no tint); a second ping inside <c>PointPinger.coolDown</c> (a prefab value, read here)
+    /// gives the TooSoon buzz. Both are button taps from the layout's ping hand.
     /// </summary>
     IEnumerator PingRefusedStep()
     {
@@ -811,7 +811,7 @@ internal sealed partial class SelfTestRunner
         Affordance.ResetGate();
         float mark = CueMark();
         yield return ButtonTap(left, sky);
-        yield return ExpectCue(left, DenyReason.NoWall, mark, tint: true);
+        yield return ExpectCue(left, DenyReason.NoWall, mark);
         if (!stepOk)
             yield break;
         notes.Add("sky: " + cueNote);
@@ -851,7 +851,7 @@ internal sealed partial class SelfTestRunner
         else
         {
             yield return ButtonTap(left, ground);
-            yield return ExpectCue(left, DenyReason.TooSoon, mark);
+            yield return ExpectBuzz(left, DenyReason.TooSoon, mark);
             if (!stepOk)
                 yield break;
             notes.Add($"cooldown {pinger.coolDown:0.00} s: " + cueNote);
@@ -1178,7 +1178,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The index curls onto the trigger and squeezes, then lifts back off it to point; the grip stays
     /// closed. An index left resting on the trigger with the thumb lifted is the thumbs-up fist, and held still for
-    /// <c>EmoteGestures.ThumbDwell</c> it plays the emote (run 11's vr.461 got its HappenedHere).</summary>
+    /// <c>EmoteGestures.ThumbDwell</c> it plays the emote (run 11's vr.461 played it).</summary>
     IEnumerator PointSqueeze(bool left, Vector3 world)
     {
         var rig = VRRig.Instance;

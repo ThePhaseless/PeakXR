@@ -360,7 +360,6 @@ internal static class PhysicalInteraction
         UpdateHover(LeftHand, c, rig, cfg, now);
         UpdateHover(RightHand, c, rig, cfg, now);
         SecondGripCue(c, rig, active);
-        ClimbStow.Tick(c, rig, cfg);
         UpdateAim(cfg);
         UpdateClimb(c, rig, cfg, active, dt, now);
         Climb.ClimbHands.Update(c, rig, cfg, active, dt);
@@ -1095,13 +1094,13 @@ internal static class PhysicalInteraction
                 break;
             case GripPressAction.Regrip:
                 Haptics.Play(hand.Left, HapticVocabulary.Tick);
-                // The item hand closed on a piton or handle: it keeps its item and does not hang. Say so, and show
-                // the handle as the free hand's (HandsFull, the held item red).
-                if (ctx.CandidateIsHandle && target is ClimbHandle handle)
+                // The item hand closed on a piton or handle: it keeps its item and does not hang. Say so, and point
+                // at the other hand, which is free to take it (HandsFull).
+                if (ctx.CandidateIsHandle && target is ClimbHandle)
                     Affordance.DenyAtHand(
                         hand.Left,
                         DenyReason.HandsFull,
-                        Affordance.Hints ? DenyHint.On(handle.transform) : default
+                        Affordance.Hints ? DenyHint.OtherHand(hand.Left) : default
                     );
                 break;
             case GripPressAction.Interact:
@@ -1904,6 +1903,10 @@ internal static class PhysicalInteraction
     private static readonly SecondGripRing GripRing = new();
     private static bool gripRingLeft;
 
+    /// <summary>When a two-handed use was last refused (unscaled clock): the second-grip cue shows for the refusal's
+    /// fade whatever the free hand's distance.</summary>
+    private static float twoHandsAskedAt = float.NegativeInfinity;
+
     /// <summary>
     /// The free hand near a held item it can join: the small teal ring alone where that hand would close
     /// (Core <see cref="SecondGripRing"/>), at the point <see cref="SecondGripSpot"/> gives
@@ -1912,23 +1915,31 @@ internal static class PhysicalInteraction
     /// chevron, label or sound (the user asked for the ring only). Items without a <c>Hand_L</c> grip show nothing: the
     /// hand joins them anywhere on the body. UI.ActionHints off hides it. It is drawn over the world, so a window that blocks input
     /// (the pause menu, a wheel: <paramref name="active"/> false, Character.CanDoInput, Character.cs:1754) or the
-    /// menu laser hides it at once.
+    /// menu laser hides it at once. Right after a refused two-handed use the ring shows at full whatever the
+    /// distance; an item with no second grip gets a coaching ring on it instead, both for the refusal's fade.
     /// </summary>
     private static void SecondGripCue(Character c, VRRig rig, bool active)
     {
         var free = LocalHold.ItemInLeftHand ? RightHand : LeftHand;
         var t = rig.Hand(free.Left);
+        bool asked = Time.unscaledTime - twoHandsAskedAt < DenyFade.Duration;
         if (
             !active
             || UI.World.LaserPointer.Showing
             || free.Left != gripRingLeft
             || t == null
             || !Holding(c, out var item)
-            || !SecondGripSpot(t.position, out var spot)
         )
         {
             GripRing.Reset();
             gripRingLeft = free.Left;
+            return;
+        }
+        if (!SecondGripSpot(t.position, out var spot))
+        {
+            if (asked && Affordance.Hints)
+                Affordance.Mark(free.Left, item.Center(), DenyHint.On(item.transform));
+            GripRing.Reset();
             return;
         }
         bool handFree =
@@ -1941,8 +1952,9 @@ internal static class PhysicalInteraction
         );
         var hand = t.position;
         float alpha = GripRing.Step(
-            Affordance.Hints && SecondGripRing.Eligible(takes, handFree, LocalHold.TwoHand),
-            Vector3.Distance(hand, spot),
+            Affordance.Hints
+                && (asked || SecondGripRing.Eligible(takes, handFree, LocalHold.TwoHand)),
+            asked ? 0f : Vector3.Distance(hand, spot),
             Time.unscaledDeltaTime
         );
         if (alpha > 0f)
@@ -2628,17 +2640,6 @@ internal static class PhysicalInteraction
     private static bool OnHeld(in RaycastHit hit, Item held) =>
         held != null && hit.collider.GetComponentInParent<Item>() == held;
 
-    /// <summary>A grip of this hand would start or hold a climb right now (<see cref="ProbeHold"/>), for cues that
-    /// warn before it does (<see cref="ClimbStow"/>).</summary>
-    internal static bool WouldCatch(Character c, bool left)
-    {
-        var rig = VRRig.Instance;
-        var t = rig != null ? rig.Hand(left) : null;
-        return t != null
-            && ProbeHold(c, rig, t.position, t, InteractConfig.Instance, c.data.currentItem).Verdict
-                == HoldVerdict.Grab;
-    }
-
     /// <summary>
     /// Something nearer than a friend takes this hand's grip now, so interact.social's reach-out must neither ring
     /// nor claim it: a grip already owned, a free fall (the wall catch), a grab target the glow found, a climbable
@@ -3017,8 +3018,9 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>
-    /// Climb stamina on one gripping hand (<see cref="StaminaHaptics"/>): the ALARM below 15%, yielding to a pattern
-    /// that holds the hand; a slide as one SLIP at its start (played without ui.affordance), then a TICK every 0.3 s.
+    /// Climb stamina on one gripping hand (<see cref="StaminaHaptics"/>): a slide as one SLIP at its start (played
+    /// without ui.affordance), then a TICK every 0.3 s. Low stamina plays nothing here: the wrist alert covers it
+    /// (StatusAlerts).
     /// </summary>
     private static void StaminaFeel(
         Character c,
@@ -3049,9 +3051,6 @@ internal static class PhysicalInteraction
                 Affordance.Slip(hand);
                 break;
             case StaminaCue.SlideTick:
-                Haptics.Play(hand, p, StaminaBeat.Priority);
-                break;
-            case StaminaCue.Alarm when !Haptics.Held(hand):
                 Haptics.Play(hand, p, StaminaBeat.Priority);
                 break;
         }
@@ -3095,17 +3094,11 @@ internal static class PhysicalInteraction
             HoldPulse(left, kind);
     }
 
-    /// <summary>
-    /// The pickup really happened: the success tick in hand, or for a free hand's grab the game pocketed, the Stowed
-    /// notice at that hand (pin glyph, notice bell, light tick), so the item never vanishes silently.
-    /// </summary>
+    /// <summary>The pickup really happened: the success tick in hand. A grab the game pocketed shows in the hotbar,
+    /// as it does for a flat player, so it plays nothing.</summary>
     private static void PickupDone(Hand hand)
     {
-        var rig = VRRig.Instance;
-        var t = rig != null ? rig.Hand(hand.Left) : null;
-        if (hand.Pocketing && t != null)
-            Affordance.Inform(hand.Left, t.position, DenyReason.Stowed, default);
-        else
+        if (!hand.Pocketing)
             Haptics.Play(hand.Left, HapticVocabulary.Thunk());
     }
 
@@ -3543,7 +3536,7 @@ internal static class PhysicalInteraction
                 Affordance.Inform(
                     hand.Left,
                     rig.Hand(hand.Left).position,
-                    DenyReason.HappenedHere,
+                    DenyReason.Coach,
                     DenyHint.At(Climb.ClimbHover.Position(hand.Left)),
                     "Grip to climb",
                     forceText: true
@@ -3551,8 +3544,8 @@ internal static class PhysicalInteraction
             if (hand.Use.ClimbPress && holding && c.data.climbingSpikeCount <= 0)
                 Affordance.DenyAtHand(
                     hand.Left,
-                    DenyReason.UseOtherHand,
-                    DenyHint.On(rig.Hand(!hand.Left))
+                    DenyReason.HandsFull,
+                    DenyHint.OtherHand(hand.Left)
                 );
         }
         Tools.HandPiton.Update(
@@ -3696,19 +3689,11 @@ internal static class PhysicalInteraction
             input.useSecondaryWasPressed = input.useSecondaryIsPressed = false;
             input.usePrimaryWasReleased = input.useSecondaryWasReleased = !useBlocked && wasUsing;
             useBlocked = true;
-            // Show where the free hand goes: the point of the item's second grip nearest that hand (the ring's
-            // spot), else the item's centre.
+            // A buzz on this hand and a tick on the free one; SecondGripCue then shows where the free hand goes.
             if (PrimaryEdge.Pressed || SecondaryEdge.Pressed)
             {
-                bool left = LocalHold.ItemInLeftHand;
-                var freeHand = VRRig.Instance != null ? VRRig.Instance.Hand(!left) : null;
-                Affordance.DenyAtHand(
-                    left,
-                    DenyReason.NeedsTwoHands,
-                    freeHand != null && SecondGripSpot(freeHand.position, out var grip)
-                        ? DenyHint.At(grip)
-                        : DenyHint.On(c.data.currentItem.transform)
-                );
+                twoHandsAskedAt = Time.unscaledTime;
+                Affordance.DenyAtHand(LocalHold.ItemInLeftHand, DenyReason.NeedsTwoHands);
             }
         }
         else

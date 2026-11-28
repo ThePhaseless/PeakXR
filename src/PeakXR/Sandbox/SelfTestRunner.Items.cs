@@ -636,8 +636,8 @@ internal sealed partial class SelfTestRunner
     /// Lets go of the held item within a few seconds, whatever it is, and says whether it went
     /// (<see cref="heldReleased"/>), never failing the step. A drop tap first; a sticky item (the cactus ball) aborts a
     /// drop below its throw charge (CharacterItems.cs:277-289), so it, or anything else still held, goes through the
-    /// game's own put-away, <c>EquipSlot(None)</c> (CharacterItems.cs:482-505, as climbing stows it: ClimbStow),
-    /// which pockets or drops it. The hotbar is emptied after so the next give finds a free slot.
+    /// game's own put-away, <c>EquipSlot(None)</c> (CharacterItems.cs:482-505, as climbing stows it:
+    /// CharacterClimbing.cs:584), which pockets or drops it. The hotbar is emptied after so the next give finds a free slot.
     /// </summary>
     IEnumerator ReleaseHeld()
     {
@@ -2000,8 +2000,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.25b: food already cooked twice (CookedAmount 2, so one more burns it: CookRisk, ItemCooking.cs:174-257)
-    /// held over the fire lit by vr.25/26. While the game's cook hold runs, the food hand gets the Danger feel; the
-    /// hand then pulls back out of the heat before the hold ends, so the food stays unburnt.</summary>
+    /// held over the fire lit by vr.25/26. The game's cook hold runs to half way with no PeakXR Danger feel on the
+    /// food hand (the cook warning is cut by the cue audit: the game shows the cooking); the hand then pulls back out of
+    /// the heat before the hold ends, so the food stays unburnt.</summary>
     IEnumerator CookDangerStep(Item foodPrefab)
     {
         var c = Character.localCharacter;
@@ -2034,34 +2035,34 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         float end = Now + GameTiming.Budget(cookTime * 0.8f, 3f);
         var interaction = Interaction.instance;
-        // The danger has to come from the cook hold (ItemGestures.CookWarning), not a fall or pass-out cue.
+        // Half the game's cook hold is where the old warning had long played; past that the food would burn.
         bool holding = false;
+        float progress = 0f;
         BeginCarry();
-        while (
-            Now < end
-            && food != null
-            && Cooked(food) == 2
-            && !CueLog.Capture.Felt(left, CueFeel.Danger, mark, out _)
-        )
+        while (Now < end && food != null && Cooked(food) == 2 && progress < 0.5f)
         {
             CarryToward(left, food.Center(), goal);
             HoldInReach(left);
             yield return null;
-            holding |=
+            bool onFire =
                 interaction != null && ReferenceEquals(interaction.currentHeldInteractible, fire);
+            holding |= onFire;
+            if (onFire)
+                progress = Mathf.Max(progress, interaction.constantInteractableProgress);
         }
         var back = c.Center + Flat(c.Center - fireBase) * 0.3f + Vector3.up * 0.3f;
         yield return MoveTo(left, () => back, 0.3f);
-        yield return ExpectFeel(left, CueFeel.Danger, mark, within: 0f);
-        if (!stepOk)
-            yield break;
+        bool danger = CueLog.Capture.Felt(left, CueFeel.Danger, mark, out _);
         int after = food != null ? Cooked(food) : -1;
-        var note =
-            $"{foodPrefab.name} at cook level 2 over {fire.name}: {cueNote}; game cook hold seen {holding}; cooked after {after}; {ReachNote()}";
+        var note = F(
+            $"{foodPrefab.name} at cook level 2 over {fire.name}: game cook hold seen {holding} to {progress:0.00}; Danger felt {danger}; cooked after {after}; {ReachNote()}"
+        );
         if (!holding)
-            Fail("the danger came without the game's cook hold on the fire: " + note);
+            Fail("the game's cook hold never ran on the fire: " + note);
+        else if (danger)
+            Fail("a Danger feel came with the cook hold: " + note);
         else if (after != 2)
-            Fail("the danger came too late to pull the food back: " + note);
+            Fail("the food burnt before the hand pulled back: " + note);
         else
             Note(note);
     }
@@ -3315,7 +3316,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// Food or drink held at rest, away from the mouth, and the trigger squeezed: with <c>Interaction.TriggerEats</c>
     /// off (the default) it is not eaten (no cast: <c>Item.isUsingPrimary</c>, Item.cs:849-855) and the hand gets the
-    /// NotHere refusal with the item red and the would-work ring at the mouth (HeldGestures.MouthHint). With the
+    /// coaching ring at the mouth (Coach: one tick, no bell, no tint; HeldGestures.MouthHint). With the
     /// setting on, nothing is checked here. Sets <see cref="mouthTriggerNote"/>.
     /// </summary>
     IEnumerator TriggerAwayFromMouth(Item item, bool left)
@@ -3339,14 +3340,14 @@ internal sealed partial class SelfTestRunner
             cast |= item != null && (item.isUsingPrimary || item.castProgress > 0f);
             yield return null;
         }
-        yield return ExpectCue(left, DenyReason.NotHere, mark, tint: true);
+        yield return ExpectCue(left, DenyReason.Coach, mark);
         string cue = cueNote;
         Script(left).Trigger = 0f;
         Script(left).TriggerTouch = false;
-        // The refusal ring fades on its own: the caller's next phase marks its quiet window after it is gone
-        // (vr56: vr.161's ExpectNoCue saw this ring still drawn).
+        // The coaching ring fades on its own: the caller's next phase marks its quiet window after it is gone
+        // (vr56: vr.161's ExpectNoCue saw the old ring still drawn). Captured every frame it shows, red or teal.
         float fadeEnd = Now + 4f;
-        while (Now < fadeEnd && UI.Affordances.AffordanceRuntime.DeniedRing(left, out _, out _))
+        while (Now < fadeEnd && CueMark() - CueLog.Capture.Hand(left).RingAt < 0.1f)
             yield return null;
         yield return Wait(0.3f);
         Affordance.ResetGate();
@@ -3914,7 +3915,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.163: a Checkpoint Flag aimed with the holding hand at open sky is refused on the trigger
-    /// (OutOfReach, its red preview on the item: <c>Constructable.CurrentHitIsValid</c>, Constructable.cs:137-148,
+    /// (OutOfReach, ring only: <c>Constructable.CurrentHitIsValid</c>, Constructable.cs:137-148,
     /// measured along the hand aim); aimed at ground in reach, where the game's preview check passes
     /// (<c>overrideUsability</c>, Constructable.cs:62-69), holding the trigger through its use time builds a flag
     /// (<c>FinishConstruction</c>, Constructable.cs:158-191; <c>CheckpointFlag.Initialize</c>,
@@ -4048,7 +4049,7 @@ internal sealed partial class SelfTestRunner
             yield return null;
         bool castOnTrigger = Casting();
         Script(left).Trigger = 0f;
-        yield return ExpectCue(left, DenyReason.DangerSoon, mark, tint: true, within: 0f);
+        yield return ExpectCue(left, DenyReason.DangerSoon, mark, within: 0f);
         string triggerCue = cueNote ?? "no cue";
         yield return Wait(0.3f);
         if (castOnTrigger)
@@ -4230,7 +4231,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.167: food that must be fed to a friend (<c>canUseOnFriend</c> and <c>mustUseOnFriend</c>,
     /// Item.cs:260-262) held with nobody in front (<c>Interaction.hasValidTargetCharacter</c>, Interaction.cs:71):
     /// the off-hand trigger (the game's secondary use, refused by <c>Item.CanUseSecondary</c>, Item.cs:819-845)
-    /// gets the NeedsFriend cue on the off hand with the item red, and starts no cast.</summary>
+    /// gets the NeedsFriend buzz on the off hand (no ring, no tint), and starts no cast.</summary>
     IEnumerator SecondaryDenyStep()
     {
         if (!Affordance.Enabled)
@@ -4260,7 +4261,7 @@ internal sealed partial class SelfTestRunner
         float mark = CueMark();
         Script(off).TriggerTouch = true;
         Script(off).Trigger = 1f;
-        yield return ExpectCue(off, DenyReason.NeedsFriend, mark, tint: true);
+        yield return ExpectBuzz(off, DenyReason.NeedsFriend, mark);
         // A moment longer with the trigger held: the refused press must still start nothing.
         bool cast = false;
         float until = Now + 0.3f;
@@ -4512,7 +4513,7 @@ internal sealed partial class SelfTestRunner
     /// VineShooter.cs:71-92) but every path try fails (:49-69). The body turns round looking for terrain that refuses
     /// every hang itself (<see cref="NoVinePath"/>); only when none is in view are the tries forced to fail
     /// (<c>AimPatches.SelfTestNoPath</c>), a shortcut the note names. The vanilla cast ends with nothing built; VR gets
-    /// NoPath with the shooter red, and no vine appears.</summary>
+    /// the NoPath buzz (no ring, no tint), and no vine appears.</summary>
     IEnumerator VineNoPathStep()
     {
         if (!Affordance.Enabled)
@@ -4572,12 +4573,12 @@ internal sealed partial class SelfTestRunner
         Script(left).TriggerTouch = true;
         Script(left).Trigger = 1f;
         float end = Now + GameTiming.Budget(GameTiming.UseSeconds(item), 1f);
-        while (Now < end && !CueLog.Capture.Fired(left, DenyReason.NoPath, mark, true, out _))
+        while (Now < end && !CueLog.Capture.Buzzed(left, DenyReason.NoPath, mark, out _))
             yield return null;
         Script(left).Trigger = 0f;
         Script(left).TriggerTouch = false;
         AimPatches.SelfTestNoPath = false;
-        yield return ExpectCue(left, DenyReason.NoPath, mark, tint: true, within: 0.5f);
+        yield return ExpectBuzz(left, DenyReason.NoPath, mark, 0.5f);
         var cue = cueNote;
         var vine = Fresh<JungleVine>(before);
         if (vine != null)
@@ -4627,7 +4628,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.172: the warp compass (Action_WarpToRandomPlayer) used with nobody alive farther than its
     /// <c>minimumDistance</c>: RunAction gives the use back (IncreaseUsesRPC, Action_WarpToRandomPlayer.cs:27-31)
-    /// after its warp sound. VR gets NeedsFriend at the hand with the compass red; the player does not move.
+    /// after its warp sound. VR gets the NeedsFriend buzz at the hand (no ring, no tint); the player does not move.
     /// SKIP when someone is far enough to warp to.</summary>
     IEnumerator WarpRefundStep()
     {
@@ -4667,11 +4668,11 @@ internal sealed partial class SelfTestRunner
         Script(left).TriggerTouch = true;
         Script(left).Trigger = 1f;
         float end = Now + GameTiming.Budget(GameTiming.UseSeconds(item), 1f);
-        while (Now < end && !CueLog.Capture.Fired(left, DenyReason.NeedsFriend, mark, true, out _))
+        while (Now < end && !CueLog.Capture.Buzzed(left, DenyReason.NeedsFriend, mark, out _))
             yield return null;
         Script(left).Trigger = 0f;
         Script(left).TriggerTouch = false;
-        yield return ExpectCue(left, DenyReason.NeedsFriend, mark, tint: true, within: 0.5f);
+        yield return ExpectBuzz(left, DenyReason.NeedsFriend, mark, 0.5f);
         var cue = cueNote;
         float moved = Vector3.Distance(from, c.Center);
         if (!stepOk)

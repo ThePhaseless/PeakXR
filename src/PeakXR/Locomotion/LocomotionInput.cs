@@ -992,7 +992,8 @@ internal static class LocomotionInput
             VRInput.OffHandLeft,
             feet,
             DenyReason.NotNow,
-            DenyHint.At(feet)
+            DenyHint.At(feet),
+            keep: true
         );
         float now = Time.time;
         Plugin.Log.LogInfo(
@@ -1054,7 +1055,7 @@ internal static class LocomotionInput
         var feet = c.data.isGrounded ? c.data.groundPos : c.Center;
         // One hand, and not one busy with its own action (BodyFeedback.BodyHand): one refusal ring shows at a time.
         if (BodyFeedback.BodyHand(VRInput.LeftHanded, out bool hand))
-            Affordance.Deny(hand, feet, DenyReason.NotNow, DenyHint.At(feet));
+            Affordance.DenyKept(hand, feet, DenyReason.NotNow, DenyHint.At(feet));
     }
 
     /// <summary>Widest angle (degrees) between the pointing hand and a teammate it picks.</summary>
@@ -1091,7 +1092,7 @@ internal static class LocomotionInput
             watchLeft = pressedLeft && pressedRight ? dominantLeft : pressedLeft;
             var pick = PointedTeammate(c, watchLeft);
             if (pick == null)
-                Affordance.DenyAtHand(watchLeft, DenyReason.CantSwitch);
+                Affordance.DenyKeptAtHand(watchLeft, DenyReason.CantSwitch);
             else if (pick == spec)
                 Affordance.Contact(watchLeft);
             else
@@ -1112,7 +1113,7 @@ internal static class LocomotionInput
         // Your own body cannot be switched away from (MainCameraMovement.cs:189).
         if (!watchGoal.data.canBeSpectated || watchPressesLeft <= 0 || spec == c)
         {
-            Affordance.DenyAtHand(watchLeft, DenyReason.CantSwitch);
+            Affordance.DenyKeptAtHand(watchLeft, DenyReason.CantSwitch);
             watchGoal = null;
             return;
         }
@@ -1216,7 +1217,7 @@ internal static class LocomotionInput
         }
         if (other)
             return;
-        Affordance.DenyAtHand(ActionLeft(action, dominantLeft), DenyReason.CantSwitch);
+        Affordance.DenyKeptAtHand(ActionLeft(action, dominantLeft), DenyReason.CantSwitch);
     }
 
     /// <summary>

@@ -21,7 +21,6 @@ public static class SettingsGrid
     /// <summary>Feel-only settings outside the Haptics-named keys: they change nothing but vibration.</summary>
     private static readonly string[] FeelKeys =
     {
-        "Heartbeat",
         "WallTouch",
         "WindPressure",
         "PalJumpFeel",

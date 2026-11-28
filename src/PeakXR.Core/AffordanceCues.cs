@@ -4,11 +4,11 @@ using System.Numerics;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The shape drawn inside a cue's ring, so a cue reads without colour or text: a slash for "no", a bar for "full",
-/// a sweeping arc for "wait", a pin for a notice ("here it is"), and a picture for the common causes (a bolt for
-/// stamina, two inward chevrons for both hands, arrows for aim, a person for friends, a padlock, an empty cup, a
-/// weight, wavy lines for spoiled, "!" for danger). The valid spot of a hint is always a double ring with a chevron
-/// travelling toward it, a shape none of these use. Appended only.
+/// The shape drawn inside a cue's ring, so a cue reads without colour or text: a slash for "no", a sweeping arc for
+/// "wait", arrows for aim, a padlock, a flame for "not lit", "!" for danger, and <see cref="None"/> (the bare ring)
+/// for notices and coaching marks. Bar, Pin, Stamina, TwoHands, Ground, People, Empty, Weight and Wavy no longer
+/// show (cue audit 2026-11-28) but keep their slot and strokes. The valid spot of a hint is always a double ring
+/// with a chevron travelling toward it, a shape none of these use. Appended only.
 /// </summary>
 public enum CueGlyph : byte
 {
@@ -27,11 +27,17 @@ public enum CueGlyph : byte
     Weight,
     Wavy,
     Danger,
+
+    /// <summary>No glyph: the ring alone.</summary>
+    None,
+
+    /// <summary>A teardrop flame: a held light that is not lit.</summary>
+    Flame,
 }
 
 /// <summary>
 /// Which sound a cue plays: refused (falling two notes), would-work (rising two notes), notice (one soft bell),
-/// transmit (two quick high blips: a ping or call went out), cancel (a soft, small fall: called off, not refused),
+/// transmit (two quick high blips: a ping or call went out), cancel (one soft click: called off, not refused),
 /// end stop (a dull low knock at a limit), danger (a trembling note: harm is near). Appended only.
 /// </summary>
 public enum CueSound : byte
@@ -50,43 +56,40 @@ public static class DenyGlyph
     public static CueGlyph For(DenyReason reason) =>
         reason switch
         {
-            DenyReason.PocketsFull
-            or DenyReason.PackFull
-            or DenyReason.HandsFull
-            or DenyReason.CantHolster
-            or DenyReason.UseOtherHand => CueGlyph.Bar,
-            DenyReason.TooSoon
-            or DenyReason.KeepHolding
-            or DenyReason.CantSwitch
-            or DenyReason.Unanchored
-            or DenyReason.NotNow
-            or DenyReason.Stuck => CueGlyph.Wait,
-            DenyReason.Stowed
-            or DenyReason.Dropped
-            or DenyReason.Revived
-            or DenyReason.HappenedHere => CueGlyph.Pin,
-            DenyReason.NoStamina => CueGlyph.Stamina,
-            DenyReason.NeedsTwoHands => CueGlyph.TwoHands,
+            DenyReason.TooSoon or DenyReason.NotNow => CueGlyph.Wait,
             DenyReason.AimHigher => CueGlyph.ArrowUp,
             DenyReason.AimLower => CueGlyph.ArrowDown,
-            DenyReason.NeedsGround => CueGlyph.Ground,
-            DenyReason.FriendsFar or DenyReason.NeedsFriend or DenyReason.NoRevive =>
-                CueGlyph.People,
-            DenyReason.NotHere or DenyReason.Blocked or DenyReason.Locked or DenyReason.Petrified =>
-                CueGlyph.Padlock,
-            DenyReason.UsedUp or DenyReason.NotLit => CueGlyph.Empty,
-            DenyReason.TooHeavy => CueGlyph.Weight,
-            DenyReason.Spoiled => CueGlyph.Wavy,
-            DenyReason.FuseLit or DenyReason.DangerSoon or DenyReason.WouldPetrify =>
-                CueGlyph.Danger,
-            _ => CueGlyph.Slash,
+            DenyReason.NotHere or DenyReason.Locked => CueGlyph.Padlock,
+            DenyReason.NotLit => CueGlyph.Flame,
+            DenyReason.DangerSoon or DenyReason.WouldPetrify => CueGlyph.Danger,
+            DenyReason.OutOfReach
+            or DenyReason.WrongAngle
+            or DenyReason.HandsFull
+            or DenyReason.CantHolster
+            or DenyReason.PackFull
+            or DenyReason.CantSwitch
+            or DenyReason.Blocked
+            or DenyReason.InTheWay
+            or DenyReason.CantUse
+            or DenyReason.NoWall
+            or DenyReason.MovedAway
+            or DenyReason.CantThrow
+            or DenyReason.StuckToHand
+            or DenyReason.NothingHeld
+            or DenyReason.CantDrop
+            or DenyReason.MicAlwaysOn
+            or DenyReason.Overhang
+            or DenyReason.TooFlat => CueGlyph.Slash,
+            // Coaching, notices, haptic-only and retired reasons: the bare ring.
+            _ => CueGlyph.None,
         };
 }
 
 /// <summary>
 /// The strokes of each glyph, in units of the ring's radius (x right, y up, ring centre at 0). At most two
 /// polylines, so the runtime draws any glyph with two line renderers and no allocation. <see cref="CueGlyph.Wait"/>
-/// has none: its arc sweeps (<see cref="CueMotion.Sweep"/>). The pin stands above the ring.
+/// has none: its arc sweeps (<see cref="CueMotion.Sweep"/>); <see cref="CueGlyph.None"/> has none either. The pin
+/// stands above the ring.
 /// </summary>
 public static class GlyphShape
 {
@@ -149,6 +152,21 @@ public static class GlyphShape
         Wave(0.22f),
         // Danger: the "!" stem.
         new Vector2[] { new(0f, 0.6f), new(0f, -0.15f) },
+        // None: the bare ring.
+        None,
+        // Flame: a teardrop, tip up, closed.
+        new Vector2[]
+        {
+            new(0f, 0.62f),
+            new(0.22f, 0.2f),
+            new(0.3f, -0.12f),
+            new(0.2f, -0.42f),
+            new(0f, -0.52f),
+            new(-0.2f, -0.42f),
+            new(-0.3f, -0.12f),
+            new(-0.22f, 0.2f),
+            new(0f, 0.62f),
+        },
     };
 
     private static readonly Vector2[][] Second =
@@ -174,6 +192,8 @@ public static class GlyphShape
         Wave(-0.22f),
         // Danger: the "!" dot.
         new Vector2[] { new(0f, -0.42f), new(0f, -0.55f) },
+        None,
+        None,
     };
 
     /// <summary>Stroke <paramref name="index"/> (0 or 1) of <paramref name="glyph"/>; empty when it has none.
@@ -243,7 +263,7 @@ public static class CueTones
             CueSound.Refused => TwoNotes(sampleRate, 520f, 390f, 0.07f, 0.03f),
             CueSound.WouldWork => TwoNotes(sampleRate, 523f, 784f, 0.06f, 0.025f),
             CueSound.Transmit => TwoNotes(sampleRate, 1175f, 1175f, 0.035f, 0.02f),
-            CueSound.Cancel => Soft(TwoNotes(sampleRate, 440f, 392f, 0.05f, 0.015f), 0.6f),
+            CueSound.Cancel => Soft(OneNote(sampleRate, 1200f, 0.015f), 0.5f),
             CueSound.EndStop => Knock(sampleRate, 170f, 0.05f),
             CueSound.Danger => Tremble(sampleRate, 660f, 0.2f),
             _ => Bell(sampleRate, 880f, 0.22f),
@@ -286,6 +306,13 @@ public static class CueTones
             float trem = 0.6f + 0.4f * MathF.Sin(2f * MathF.PI * 18f * t);
             samples[i] = Peak * env * trem * MathF.Sin(2f * MathF.PI * hz * t);
         }
+        return samples;
+    }
+
+    private static float[] OneNote(int rate, float hz, float seconds)
+    {
+        var samples = new float[(int)(rate * seconds)];
+        Tone(samples, 0, samples.Length, hz, rate);
         return samples;
     }
 

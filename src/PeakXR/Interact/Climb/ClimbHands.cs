@@ -67,7 +67,6 @@ internal static class ClimbHands
     private static readonly Hand RightHand = new(false);
     private static readonly ArmLocomotion Arms = new();
     private static readonly ClimbGrace Grace = new();
-    private static readonly StaminaHaptics StaminaBeat = new();
 
     private static ConfigEntry<bool> ropeHands;
     private static ConfigEntry<bool> handleHands;
@@ -286,24 +285,6 @@ internal static class ClimbHands
         }
         else if (mode == Mode.Vine && !frozen)
             VineSlide(c, cfg, l, r);
-
-        // The stamina ALARM on one gripping hand (no slide on a line); it yields to a pattern holding that hand.
-        if (
-            cfg.StaminaHaptics
-            && (l || r)
-            && StaminaBeat.Update(
-                c.GetTotalStamina(),
-                c.data.outOfStaminaFor > 0f,
-                0f,
-                Time.unscaledTime,
-                out var beat
-            ) == StaminaCue.Alarm
-        )
-        {
-            bool hand = HandPick.One(l, r, VRInput.OffHandLeft);
-            if (!Haptics.Held(hand))
-                Haptics.Play(hand, beat, StaminaBeat.Priority);
-        }
     }
 
     private static Mode Current(Character c, out UnityEngine.Object obj)
@@ -355,7 +336,6 @@ internal static class ClimbHands
         breakable = next == Mode.Rope ? Breakable(obj as Rope) : null;
         Arms.Reset();
         Grace.Reset();
-        StaminaBeat.Reset();
         resting = false;
         if (mode == Mode.None)
             return;

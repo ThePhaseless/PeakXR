@@ -9,10 +9,11 @@ using Zorro.Core;
 namespace PeakXR.Interact;
 
 /// <summary>
-/// Watches the local VR player's put-aways that drop the held item (a climb, rope, vine or carry start, ClimbStow), so
-/// PeakXR's own equips (a hand grab's pickup, a belt draw) wait for the put-away's delayed <c>EquipSlotRpc</c> instead of
-/// being stashed by it (<see cref="PutAwayWindow"/>). Both patches only observe: the game runs exactly as before, and
-/// flat players are never touched.
+/// Watches the local VR player's put-aways that drop the held item (a climb, rope, vine or carry start:
+/// <c>EquipSlot(None)</c>, CharacterClimbing.cs:584 and others), so PeakXR's own equips (a hand grab's pickup, a belt
+/// draw) wait for the put-away's delayed <c>EquipSlotRpc</c> instead of being stashed by it
+/// (<see cref="PutAwayWindow"/>). Both patches only observe: the game runs exactly as before, and flat players are
+/// never touched.
 /// </summary>
 internal static class PutAwayGuard
 {

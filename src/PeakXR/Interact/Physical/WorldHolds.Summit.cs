@@ -21,7 +21,8 @@ namespace PeakXR.Interact.Physical;
 /// <c>Interaction.distance</c> (field default 2 m, Interaction.cs:7, used at :203; the scene sets 2.5 m, read at
 /// runtime, vr50), a grip pointed at the statue within that reach runs the
 /// same hold (interact.physical's hand-aimed interact). Pointing at it with an amulet shows the socket it fills
-/// (teal ring); a full altar is refused as the hold starts; a pointed grip without an amulet gets CantUse.</item>
+/// (a teal coaching ring); a full altar is refused as the hold starts; a pointed grip without an amulet gets
+/// CantUse.</item>
 /// <item>Soul pillar (WS-W15): both open palms laid on it hold interact (2 s, ScoutmasterSoulPillar.cs:94).</item>
 /// <item>Summit portal (WS-W16): a hand pushed into it holds interact (2 s, Peak/PeakGatePortal.cs:71); pulling it
 /// out is the vanilla cancel, and run flow's fade follows the hold.</item>
@@ -184,12 +185,7 @@ internal static partial class WorldHolds
             && interaction != null
             && ReferenceEquals(interaction.currentHovered, statue)
         )
-            Affordance.Mark(
-                left,
-                centers[socket],
-                AboveReach(centers[socket]) ? DenyReason.AimHigher : DenyReason.Dropped,
-                DenyHint.At(centers[socket])
-            );
+            Affordance.Mark(left, centers[socket], DenyHint.At(centers[socket]));
         // The pointed hold feels the same ramp, on the pointing hand (or the amulet hand for a head-aimed grip).
         if (heldNow && !Socket.Active)
         {
@@ -218,14 +214,6 @@ internal static partial class WorldHolds
     /// finish between two of its samples (vr60).</summary>
     internal static int StatueHolds { get; private set; }
     private static readonly bool[] PointGrip = new bool[2];
-
-    /// <summary>A socket higher than a raised hand reaches directly (<see cref="AltarSocket.RaisedReach"/> over
-    /// the head).</summary>
-    private static bool AboveReach(Vector3 socket)
-    {
-        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
-        return head != null && socket.y > head.position.y + AltarSocket.RaisedReach;
-    }
 
     /// <summary>
     /// A grip pointed at the scout statue within vanilla's interact reach (<c>Interaction.distance</c> from the

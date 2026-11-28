@@ -67,7 +67,7 @@ internal static class EnvironmentCues
 
     /// <summary>Per frame from <see cref="LocomotionDriver"/>: the bridge tremor (BM-D10). Breaking counts down
     /// 2.5-7.5 s (:186-189), then the bridge shakes for <c>fallTime</c> (:195) and falls (:250): an ALARM on the off
-    /// hand, ring at the feet, that grows from the countdown into the shake, while the body is still on it.</summary>
+    /// hand, haptic only, that grows from the countdown into the shake, while the body is still on it.</summary>
     public static void Tick(Character c)
     {
         if (bridge == null || c == null || !Affordance.Enabled)
@@ -88,7 +88,7 @@ internal static class EnvironmentCues
             return;
         float u = bridge.isShaking ? 0.8f : 0.35f;
         var feet = c.data.isGrounded ? c.data.groundPos : c.Center;
-        Affordance.Danger(VRInput.OffHandLeft, feet, u);
+        Affordance.Danger(VRInput.OffHandLeft, feet, u, hapticOnly: true);
     }
 
     /// <summary>

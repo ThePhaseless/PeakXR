@@ -10,7 +10,6 @@ using PeakXR.Locomotion;
 using PeakXR.Look;
 using PeakXR.Rig;
 using PeakXR.UI.Affordances;
-using PeakXR.UI.Status;
 using PeakXR.VR;
 using PeakXR.XR;
 using Photon.Pun;
@@ -96,8 +95,6 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.239-seated-floor-reach", Budget(10f), SeatedReachStep());
         yield return Restoring("vr.219-spectate-comfort", Budget(18f), SpectateComfortStep());
         yield return Restoring("vr.156-head-near-wall", Budget(5f), HeadNearWallStep());
-        yield return Restoring("vr.159-amulet-pips", Budget(7f), AmuletStep());
-        yield return Restoring("vr.210-heartbeat", Budget(12f), HeartbeatStep());
         yield return Restoring("vr.211-shiver", Budget(10f), ShiverStep());
         yield return Restoring("vr.151-wind-pressure", Budget(4f), WindPressureStep());
         yield return Restoring("vr.567-wind-vignette", Budget(16f), WindVignetteStep());
@@ -439,8 +436,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.142: stick sprint latches in PeakXR's SprintMode Toggle and stops on release in Hold, under both of
     /// the game's Sprint input settings (3.1.0, CharacterMovement.cs:257-279; one pass on older games). Then, in the
-    /// player's own mode, the bar emptied mid-sprint stops it (:263) and the wrist hand gets NoStamina with the bar
-    /// turned red.</summary>
+    /// player's own mode, the bar emptied mid-sprint stops it (:263) and the wrist hand feels the NoStamina buzz, with
+    /// no ring (the game's bar shows the rest).</summary>
     IEnumerator SprintOutStep()
     {
         var c = Character.localCharacter;
@@ -513,7 +510,7 @@ internal sealed partial class SelfTestRunner
             Fail($"sprinted {sprinted} at {speed:0.0} m/s, stopped when empty {stopped}");
             yield break;
         }
-        yield return ExpectCue(move, DenyReason.NoStamina, since, true, 1.5f, seen: false);
+        yield return ExpectBuzz(move, DenyReason.NoStamina, since, 1.5f);
         Script(move).Stick = Vector2.zero;
         Script(move).StickClick = false;
         if (stepOk)
@@ -598,7 +595,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.154: a jump that spends the last of the stamina (JumpRpc's UseStamina, CharacterMovement.cs:671)
-    /// gives the same NoStamina cue at the wrist hand.</summary>
+    /// gives the same NoStamina buzz at the wrist hand.</summary>
     IEnumerator JumpOutStep()
     {
         var c = Character.localCharacter;
@@ -623,7 +620,7 @@ internal sealed partial class SelfTestRunner
             Fail("the jump press did not take off");
             yield break;
         }
-        yield return ExpectCue(OffLeft, DenyReason.NoStamina, since, true, 1.5f, seen: false);
+        yield return ExpectBuzz(OffLeft, DenyReason.NoStamina, since, 1.5f);
         if (stepOk)
             stepNote = $"stamina {c.data.currentStamina:0.000} after the jump: {cueNote}";
     }
@@ -697,7 +694,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.241: crouch-walking past the long-crouch wait (shortened to 1 s here, 10 s in play) shows one
-    /// HappenedHere notice with the recenter hint on the off hand; walking on in the same crouch shows no second.</summary>
+    /// coaching ring (Coach) with the recenter hint on the off hand; walking on in the same crouch shows no second.</summary>
     IEnumerator LongCrouchHintStep()
     {
         var c = Character.localCharacter;
@@ -747,13 +744,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        yield return ExpectCue(
-            VRInput.OffHandLeft,
-            DenyReason.HappenedHere,
-            since,
-            3f,
-            seen: false
-        );
+        yield return ExpectCue(VRInput.OffHandLeft, DenyReason.Coach, since, 3f, seen: false);
         if (!stepOk)
             yield break;
         var note = cueNote;
@@ -830,7 +821,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.144: the jump button takes off within 0.3 s with no take-off tick; pressed again before the game
-    /// allows another (sinceJump under 0.3 s, CharacterMovement.cs:412), it refuses with TooSoon at the feet.</summary>
+    /// allows another (sinceJump under 0.3 s, CharacterMovement.cs:412), it refuses with the TooSoon buzz, no ring.</summary>
     IEnumerator JumpStep()
     {
         var c = Character.localCharacter;
@@ -857,7 +848,7 @@ internal sealed partial class SelfTestRunner
         int airborne = BodyFeedback.TakeOffs;
         since = CueMark();
         yield return PressJump();
-        yield return ExpectCue(DomLeft, DenyReason.TooSoon, since, false, 1f, seen: false);
+        yield return ExpectBuzz(DomLeft, DenyReason.TooSoon, since, 1f);
         if (stepOk && BodyFeedback.TakeOffs != airborne)
             Fail("the second press jumped again");
         else if (stepOk)
@@ -1110,7 +1101,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.146: a body on ground steeper than the game's max angle (CharacterMovement.maxAngle, :130) slides: the
     /// game resets sinceFallSlide from its hip ray (:900-919), the body leaves the ground and moves down, and the
-    /// dominant hand gets TooSteep once (BodyFeedback, <see cref="SlideCue"/>). The slope is a placed slab on the Map
+    /// dominant hand feels the TooSteep buzz once, no ring (BodyFeedback, <see cref="SlideCue"/>). The slope is a placed slab on the Map
     /// layer 6 degrees past the limit, so the slide is the game's own and nothing lodges the body (run 35: the plane
     /// hull's 52 degree face registered the flag but held the body still). The note says what the body did.
     /// </summary>
@@ -1161,8 +1152,7 @@ internal sealed partial class SelfTestRunner
             airborne = 0;
         float start = Now;
         while (
-            Now - start < 4f
-            && !CueLog.Capture.Fired(DomLeft, DenyReason.TooSteep, since, false, out _)
+            Now - start < 4f && !CueLog.Capture.Buzzed(DomLeft, DenyReason.TooSteep, since, out _)
         )
         {
             // Warping frames count too: the warp's settling wait (Character.cs:2008) lets physics run, and run 36's
@@ -1180,7 +1170,7 @@ internal sealed partial class SelfTestRunner
         string where =
             $"slope {tilt:0} degrees (limit {limit:0}), slide started {minSlide < 0.1f}, "
             + $"off the ground {airborne} of {frames} slide frames, down up to {maxDown:0.0} m/s";
-        yield return ExpectCue(DomLeft, DenyReason.TooSteep, since, false, 0.5f, seen: false);
+        yield return ExpectBuzz(DomLeft, DenyReason.TooSteep, since, 0.5f);
         if (stepOk)
             stepNote = $"{where}: {cueNote}";
         else
@@ -1317,9 +1307,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.147: the campfire morale boost (the game's MoraleBoost.SpawnMoraleBoost, MoraleBoost.cs:7, which
     /// Campfire.cs:191 and the Scoutmaster's bugle call; it reaches StaminaBar.PlayMoraleBoost, StaminaBar.cs:223,
-    /// through Character.MoraleBoost, Character.cs:1635) shows no MORALEBOOST word in VR; the rising chord plays at
-    /// the wrist and the bar gains the boost's extra stamina. shortcut: the boost is spawned at the body instead of
-    /// lighting a campfire (the run reaches one only at a segment's end); upgrade once a step lights one.</summary>
+    /// through Character.MoraleBoost, Character.cs:1635) shows the game's own MORALEBOOST word in VR, as in flat play,
+    /// and the bar gains the boost's extra stamina. shortcut: the boost is spawned at the body instead of lighting a
+    /// campfire (the run reaches one only at a segment's end); upgrade once a step lights one.</summary>
     IEnumerator MoraleGlowStep()
     {
         var c = Character.localCharacter;
@@ -1330,27 +1320,29 @@ internal sealed partial class SelfTestRunner
             stepSkip = "no stamina bar";
             yield break;
         }
-        int shown = MoraleBoostTextPatch.Shown;
         float extra = c.data.extraStamina;
-        float since = CueMark();
         bool boosted = MoraleBoost.SpawnMoraleBoost(c.Center, 5f, 0.1f, 0f);
+        // The word stays up about 2.5 s (StaminaBar.cs:230-251).
         yield return Wait(0.5f);
-        var sound = CueLog.Capture.LastSound(CueSound.WouldWork);
         bool word = bar.moraleBoostText != null && bar.moraleBoostText.enabled;
+        yield return ShotAt(
+            "vr-147-morale",
+            (bar.moraleBoostText != null ? bar.moraleBoostText.transform : bar.transform).position
+        );
         // At the cap (1, Character.cs:1675) there is nothing left to add.
         bool gained = c.data.extraStamina > extra + 0.05f || extra > 0.9f;
         var note =
-            $"boost spawned {boosted}, handled {MoraleBoostTextPatch.Shown > shown}, word shown {word}, chord played {sound.Played && sound.At >= since}, extra stamina {extra:0.00} to {c.data.extraStamina:0.00}";
-        if (
-            !boosted
-            || MoraleBoostTextPatch.Shown == shown
-            || word
-            || !(sound.Played && sound.At >= since)
-            || !gained
-        )
+            $"boost spawned {boosted}, word shown {word}, extra stamina {extra:0.00} to {c.data.extraStamina:0.00}";
+        if (!boosted || !word || !gained)
             Fail(note);
         else
             stepNote = note;
+        // The word types in a letter at a time (StaminaBar.cs:237-245); whole by about 0.6 s, gone at 2.5 s.
+        yield return Wait(0.6f);
+        yield return ShotAt(
+            "vr-147-morale-full",
+            (bar.moraleBoostText != null ? bar.moraleBoostText.transform : bar.transform).position
+        );
     }
 
     /// <summary>vr.153: passed out solo, the only body to watch is your own: a spectate flick refuses with
@@ -1534,160 +1526,6 @@ internal sealed partial class SelfTestRunner
             stepNote = note + ": " + cueNote;
         else
             Note(note);
-    }
-
-    /// <summary>vr.159: two amulet charges show two lit beads on the wrist; an air jump spends one (a thump on the
-    /// off hand) and its bead dims.</summary>
-    IEnumerator AmuletStep()
-    {
-        var c = Character.localCharacter;
-        var a = c.refs.afflictions;
-        int total = a.totalExtraJumps;
-        bodyRestore = () =>
-        {
-            a.totalExtraJumps = total;
-            c.data.extraJumps = Mathf.Min(c.data.extraJumps, total);
-        };
-        a.totalExtraJumps = 2;
-        c.data.extraJumps = 2;
-        yield return Wait(0.3f);
-        int shown = AmuletPips.Shown;
-        int lit = AmuletPips.LitCount;
-        int air = BodyFeedback.AirJumps;
-        int before = BodyFeedback.TakeOffs;
-        yield return PressJump();
-        yield return WaitFor(() => BodyFeedback.TakeOffs > before && !c.data.chargingJump, 1f);
-        yield return Wait(0.35f);
-        float since = CueMark();
-        yield return PressJump();
-        yield return WaitFor(() => BodyFeedback.AirJumps > air, 1f);
-        yield return Wait(0.1f);
-        int litAfter = AmuletPips.LitCount;
-        var note =
-            $"beads {shown}, lit {lit}, after the air jump lit {litAfter}, air jumps {BodyFeedback.AirJumps - air}";
-        if (shown != 2 || lit != 2 || BodyFeedback.AirJumps == air || litAfter != 1)
-        {
-            Fail(note);
-            yield break;
-        }
-        yield return ExpectFeelOff(CueFeel.Contact, since, 0.5f);
-        a.totalExtraJumps = total;
-        c.data.extraJumps = Mathf.Min(c.data.extraJumps, total);
-        yield return WaitFor(() => c.data.isGrounded, 3f);
-        if (stepOk)
-            stepNote = note;
-    }
-
-    /// <summary>vr.210: sprinting with the move stick low on the bar (the game's sprint drain, CharacterMovement.cs:266)
-    /// beats a heartbeat on the off hand only; under the Weight status the beat is slower (and heavier).</summary>
-    IEnumerator HeartbeatStep()
-    {
-        var c = Character.localCharacter;
-        if (!Interact.Haptics.Detailed)
-        {
-            stepSkip = "Interaction.HapticDetail not Full";
-            yield break;
-        }
-        bool move = OffLeft;
-        bodyRestore = () =>
-        {
-            Script(move).Stick = Vector2.zero;
-            Script(move).StickClick = false;
-        };
-        if (!SandboxActions.SetStamina(0.25f, 0f))
-        {
-            stepSkip = "sandbox stamina control unavailable (online?)";
-            yield break;
-        }
-        float mark = CueMark();
-        float light = 0f,
-            heavy = 0f;
-        string lightRun = null,
-            heavyRun = null;
-        bool ran = true;
-        // Issue #67: from wherever the last step left it, the sprint ran into the rocks (TooSteep at the hand), broke
-        // off and beat again on resuming. Start facing open ground, and sprint the second time back over the ground
-        // the first just crossed.
-        var rig = VRRig.Instance;
-        FaceOpenGround(c, rig);
-        yield return Sprint(
-            c,
-            move,
-            3f,
-            (p, ok, run) => (light, ran, lightRun) = (p, ran && ok, run)
-        );
-        rig.RotateYaw(180f);
-        yield return Wait(0.6f);
-        SandboxActions.AddStatus(STATUS.Weight, 0.5f);
-        // Weight lowers the max (1 minus the status sum, Character.cs:1656), and the beat slows as the bar's fraction
-        // rises (BodyCues.Heartbeat): 0.25 of a 0.5 bar beat slower with no weight term at all. Same fraction, so
-        // only the weight (period x1.5 at 0.5) can slow it.
-        float max = c.GetMaxStamina();
-        SandboxActions.SetStamina(0.25f * max, 0f);
-        yield return Sprint(
-            c,
-            move,
-            4f,
-            (p, ok, run) => (heavy, ran, heavyRun) = (p, ran && ok, run)
-        );
-        SandboxActions.ClearStatus(STATUS.Weight);
-        bool off = VRInput.OffHandLeft;
-        bool onOff = Interact.Haptics.LastSent(off, HapticPriority.Ambient) >= mark;
-        bool onOther = Interact.Haptics.LastSent(!off, HapticPriority.Ambient) >= mark;
-        var note =
-            $"beat every {light:0.00} s at 0.25 of the bar ({lightRun}), with Weight 0.5 (max {max:0.00}) every {heavy:0.00} s ({heavyRun}), felt on the off hand {onOff}, on the other {onOther}";
-        if (!ran || !(light > 0f) || !(heavy > light * 1.2f) || !onOff || onOther)
-            Fail(note);
-        else
-            stepNote = note;
-    }
-
-    /// <summary>Sprints with the move stick and its click (as vr.142) until the second beat or
-    /// <paramref name="seconds"/>, then stops and rests 1 s. Reports the first beat gap, which the first beat sets
-    /// from the bar as the sprint starts (later gaps shorten as the sprint drains it, faster on a Weight-shrunk bar),
-    /// whether the body sprinted and spent stamina, and a note on the sprint. Spent is counted from the first
-    /// sprinting frame: until then the bar regenerates (0.2 per s, Character.cs:1287, against the sprint's 0.025 per
-    /// s), which ate a whole second's drain and read -0.005 to 0.000 (issue #67). A sprint that stops for 0.4 s
-    /// between the two beats breaks the gap (the beat restarts when it resumes), so it does not count.</summary>
-    IEnumerator Sprint(Character c, bool move, float seconds, Action<float, bool, string> result)
-    {
-        int beats = BodyFeedback.Beats;
-        float before = float.NaN;
-        float sprintFor = 0f,
-            stoppedFor = 0f,
-            longestStop = 0f;
-        Script(move).Stick = new Vector2(0f, 1f);
-        Script(move).StickClick = true;
-        float start = Now;
-        while (Now - start < seconds && BodyFeedback.Beats - beats < 2)
-        {
-            if (LocomotionConfig.SprintToggle && Now - start > 0.15f)
-                Script(move).StickClick = false;
-            if (c.data.isSprinting)
-            {
-                if (float.IsNaN(before))
-                    before = c.data.currentStamina;
-                sprintFor += Time.deltaTime;
-                stoppedFor = 0f;
-            }
-            else if (!float.IsNaN(before))
-            {
-                stoppedFor += Time.deltaTime;
-                longestStop = Mathf.Max(longestStop, stoppedFor);
-            }
-            yield return null;
-        }
-        Script(move).Stick = Vector2.zero;
-        Script(move).StickClick = false;
-        float spent = float.IsNaN(before) ? 0f : before - c.data.currentStamina;
-        result(
-            BodyFeedback.Beats - beats >= 2 ? BodyFeedback.LastBeatPeriod : 0f,
-            sprintFor > 0f && spent > 0f && longestStop < 0.4f,
-            F(
-                $"sprinting {sprintFor:0.0} of {Now - start:0.0} s, longest stop {longestStop:0.0} s, spent {spent:0.000}"
-            )
-        );
-        yield return Wait(1f);
     }
 
     /// <summary>vr.211: cold no longer rumbles (R1): Cold on the bar sends no Environment pulse to either hand

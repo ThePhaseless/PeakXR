@@ -14,6 +14,11 @@ public static class ReadableText
     /// legibility floor for headset text.</summary>
     public const float MinDegrees = 1.3f;
 
+    /// <summary>Em height in degrees of the game's interact prompt text in VR (OPEN, the campfire's friends-missing
+    /// line), the size the target name already has. PEAK's prompt font is all lowercase, so at
+    /// <see cref="MinDegrees"/> its x-height is only about 0.6 degrees: legible, not readable at a glance.</summary>
+    public const float PromptDegrees = 2f;
+
     /// <summary>Smallest em height in degrees of a game menu's regular text (settings rows, buttons), the low end of
     /// published VR reading sizes: in distance-independent mm (1 dmm = 1 mm at 1 m, 17.5 dmm a degree) Google's
     /// Daydream guidelines size titles at 32 dmm and Dingler et al. 2018 found 41 +- 14 dmm preferred, both as cited
@@ -37,8 +42,12 @@ public static class ReadableText
 
     /// <summary>Smallest whole font size, in pixels of <paramref name="degreesPerPixel"/>, that meets
     /// <see cref="MinDegrees"/>.</summary>
-    public static int MinPixels(float degreesPerPixel) =>
-        (int)MathF.Ceiling(MinDegrees / MathF.Max(degreesPerPixel, 1e-4f) - 1e-4f);
+    public static int MinPixels(float degreesPerPixel) => Pixels(MinDegrees, degreesPerPixel);
+
+    /// <summary>Smallest whole font size, in pixels of <paramref name="degreesPerPixel"/>, whose em spans
+    /// <paramref name="degrees"/>.</summary>
+    public static int Pixels(float degrees, float degreesPerPixel) =>
+        (int)MathF.Ceiling(degrees / MathF.Max(degreesPerPixel, 1e-4f) - 1e-4f);
 
     /// <summary>Angle in degrees that <paramref name="height"/> metres spans at <paramref name="distance"/>;
     /// 180 when the eye is on it.</summary>

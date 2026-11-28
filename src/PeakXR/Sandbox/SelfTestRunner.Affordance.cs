@@ -11,7 +11,7 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// The <c>vr.6x</c> steps: ui.affordance. Scripted hands try things the game refuses and each step proves the whole
-/// cue (<see cref="ExpectCue(bool, DenyReason, float, bool, float, bool)"/>: reason, ring, sound, haptic, red preview),
+/// cue (<see cref="ExpectCue(bool, DenyReason, float, bool, float, bool)"/>: reason, ring, sound, haptic; or the buzz alone),
 /// not just that the action failed.
 /// </summary>
 internal sealed partial class SelfTestRunner
@@ -84,7 +84,7 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>The ambient beat the haptic-mixer steps ask for every frame (heartbeat-like, felt 0.15 × 50 ms).</summary>
+    /// <summary>The ambient beat the haptic-mixer steps ask for every frame (a wind gust or texture, felt 0.15 × 50 ms).</summary>
     static readonly HapticPulse AmbientBeat = new(0f, 0.15f, 0.05f);
 
     /// <summary>vr.233: <c>Interaction.HapticDetail</c> Essential drops the ambient feel in the one haptic mixer
@@ -132,7 +132,7 @@ internal sealed partial class SelfTestRunner
             yield return Wait(0.1f);
             Affordance.ResetGate();
             float denyMark = CueMark();
-            Affordance.DenyAtHand(left, DenyReason.NotNow);
+            Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
             yield return ExpectCue(left, DenyReason.NotNow, denyMark, seen: false);
             note =
                 $"Essential: {sent} ambient pulses sent in 0.5 s, cue pulse {(cue ? "sent" : "dropped")}; refusal: {cueNote}";
@@ -174,7 +174,7 @@ internal sealed partial class SelfTestRunner
         float end = mark + 1.5f;
         while (CueMark() < end)
         {
-            Affordance.DenyAtHand(left, DenyReason.NotNow);
+            Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
             float at = CueLog.Capture.Hand(left).PulseAt;
             if (at != lastPulse)
             {
@@ -191,7 +191,7 @@ internal sealed partial class SelfTestRunner
         // Then a gap past AttemptGap, and one retry.
         yield return Wait(0.3f);
         float retry = CueMark();
-        Affordance.DenyAtHand(left, DenyReason.NotNow);
+        Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
         yield return Wait(0.25f);
         float felt = CueLog.Capture.Hand(left).PulseAt;
         string retried = felt >= retry ? F($"felt {felt - retry:0.00} s after it") : "not felt";
@@ -221,7 +221,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         Affordance.ResetGate();
         float mark = CueMark();
-        Affordance.DenyAtHand(left, DenyReason.NotNow);
+        Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
         // The head stays put: the hand is behind it, and the edge copy is what must show.
         yield return ExpectCue(left, DenyReason.NotNow, mark, within: 1f, seen: false);
         if (!stepOk)
@@ -243,7 +243,7 @@ internal sealed partial class SelfTestRunner
             stepNote = cueNote + view;
     }
 
-    /// <summary>vr.66: an ambient beat (heartbeat, wind, texture) asking for the right hand every frame must not cut a
+    /// <summary>vr.66: an ambient beat (wind, texture) asking for the right hand every frame must not cut a
     /// refusal there: the whole triple tick goes out, and no ambient pulse slips in until it ends and the duck tail
     /// passes (Interact.Haptics priority channel). The beat is played here, so the step needs no exertion or wind.</summary>
     IEnumerator RefusalOverAmbientStep()
@@ -270,7 +270,7 @@ internal sealed partial class SelfTestRunner
         float length = pattern[pattern.Length - 1].At + pattern[pattern.Length - 1].Seconds;
         Affordance.ResetGate();
         float mark = CueMark();
-        Affordance.DenyAtHand(left, DenyReason.NotNow);
+        Affordance.DenyKeptAtHand(left, DenyReason.NotNow);
         int pulses = 0;
         float lastPulse = float.NegativeInfinity;
         string cut = null;
@@ -334,7 +334,7 @@ internal sealed partial class SelfTestRunner
                 CueAudio.ForceFallback = fallback;
                 Affordance.ResetGate();
                 float mark = CueMark();
-                if (!Affordance.DenyAtHand(false, DenyReason.NotNow))
+                if (!Affordance.DenyKeptAtHand(false, DenyReason.NotNow))
                 {
                     Fail("NotNow refusal not accepted in the pause menu");
                     break;
@@ -354,9 +354,10 @@ internal sealed partial class SelfTestRunner
             stepNote = note;
     }
 
-    /// <summary>vr.65: with <c>UI.ActionHints</c> off a refusal still gets its whole cue (the two-handed item held
-    /// in one hand: ring, sound, haptic, red item) but none of the teal "would work" parts (no valid-spot ring, no
-    /// rising note, no reach ray), and with <c>UI.ActionHintText</c> off no label.</summary>
+    /// <summary>vr.65: with <c>UI.ActionHints</c> off a refusal still gets its cue (the two-handed item held in one
+    /// hand: the NeedsTwoHands buzz on that hand, the other hand's tick) but none of the teal "would work" parts (no
+    /// second-grip or valid-spot ring, no rising note, no reach ray), and with <c>UI.ActionHintText</c> off no
+    /// label.</summary>
     IEnumerator HintsOffStep()
     {
         var hook = FindItem(SandboxActions.Items, "RescueHook");
@@ -383,8 +384,11 @@ internal sealed partial class SelfTestRunner
             float mark = CueMark();
             Script(left).TriggerTouch = true;
             Script(left).Trigger = 1f;
-            yield return ExpectCue(left, DenyReason.NeedsTwoHands, mark, tint: true);
+            yield return ExpectBuzz(left, DenyReason.NeedsTwoHands, mark);
             string note = cueNote;
+            if (stepOk)
+                yield return ExpectFeel(!left, CueFeel.Contact, mark);
+            note += "; other hand: " + cueNote;
             // Past the would-work delay: the rising note would have played by now.
             yield return Wait(0.4f);
             string extra =
@@ -431,7 +435,7 @@ internal sealed partial class SelfTestRunner
             AffordanceFeature.FirstTimeRefusalLabels.Value = true;
             AffordanceRuntime.Seen = seen & ~(1ul << (int)reason);
             Affordance.ResetGate();
-            if (!Affordance.DenyAtHand(false, reason))
+            if (!Affordance.DenyKeptAtHand(false, reason))
             {
                 Fail("Locked refusal not accepted");
                 yield break;
@@ -471,7 +475,7 @@ internal sealed partial class SelfTestRunner
             Affordance.ResetGate();
             LookAtHand(false);
             float mark = CueMark();
-            if (!Affordance.DenyAtHand(false, reason))
+            if (!Affordance.DenyKeptAtHand(false, reason))
             {
                 Fail("second Locked refusal not accepted");
                 yield break;
@@ -548,7 +552,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         // The player looks where the spike points, at the empty sky the refusal is about (run 48: 70 deg off).
-        yield return PressAndExpect(left, DenyReason.NoWall, along: true);
+        yield return PressAndExpect(left, DenyReason.NoWall, along: true, tint: true);
         if (!stepOk)
             yield break;
         string sky = "open sky: " + stepNote;
@@ -624,7 +628,7 @@ internal sealed partial class SelfTestRunner
         // controller and still moves after the wall is measured (run 1: slid to 3.50 m, measured 3.42 m 0.15 s later,
         // ring 0.71 m off that earlier point), so the check takes the aim of the refused frame too.
         StartCoroutine(TrackPressAim(rig, left, Affordance.Count));
-        yield return PressAndExpect(left, DenyReason.NoWall);
+        yield return PressAndExpect(left, DenyReason.NoWall, tint: true);
         if (!stepOk)
             yield break;
         var moved = F(
@@ -679,8 +683,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.61: a two-handed item (rescue hook, <see cref="ItemHoldTable"/>) held in one hand. interact.physical
-    /// blocks its use and denies it as <see cref="DenyReason.NeedsTwoHands"/>, with the free hand's grip as the
-    /// hint.</summary>
+    /// blocks its use with the <see cref="DenyReason.NeedsTwoHands"/> buzz on that hand (no refusal ring: the
+    /// second-grip ring is its visible part) and one tick on the free hand.</summary>
     IEnumerator DenyTwoHandStep()
     {
         var hook = FindItem(SandboxActions.Items, "RescueHook");
@@ -692,12 +696,20 @@ internal sealed partial class SelfTestRunner
         yield return GiveAndHold(hook);
         if (!stepOk)
             yield break;
-        yield return PressAndExpect(LocalHold.ItemInLeftHand, DenyReason.NeedsTwoHands);
+        bool left = LocalHold.ItemInLeftHand;
+        float mark = CueMark();
+        yield return PressAndExpect(left, DenyReason.NeedsTwoHands, buzz: true);
+        if (!stepOk || stepSkip != null)
+            yield break;
+        string note = stepNote;
+        yield return ExpectFeel(!left, CueFeel.Contact, mark);
+        if (stepOk)
+            stepNote = note + "; free hand: " + cueNote;
     }
 
     /// <summary>vr.62: an Apple the game will not use (<c>Item.overrideUsability</c> false, read first by
-    /// <c>CanUsePrimary</c>, Item.cs:797-802). The trigger press gets <see cref="DenyReason.CantUse"/> instead of
-    /// the success tick, and starts no use cast (<c>Item.StartUsePrimary</c>, counted by
+    /// <c>CanUsePrimary</c>, Item.cs:797-802). The trigger press gets the <see cref="DenyReason.CantUse"/> buzz (no
+    /// ring) instead of the success tick, and starts no use cast (<c>Item.StartUsePrimary</c>, counted by
     /// <see cref="SelfTestUseProbe.Starts"/>). Set directly, named as a shortcut: the game sets the same field on a
     /// spent biome warp (Action_WarpToBiome.cs:10), whose use would warp the run away, and every other unusable item
     /// has its own reason (UseDenial.Why), covered by vr.94 and the vr.16x steps.</summary>
@@ -710,7 +722,7 @@ internal sealed partial class SelfTestRunner
         var usability = GameMember.Field<Item, Optionable<bool>>("overrideUsability");
         usability(HeldItem()) = Optionable<bool>.Some(false);
         int starts = SelfTestUseProbe.Starts;
-        yield return PressAndExpect(LocalHold.ItemInLeftHand, DenyReason.CantUse);
+        yield return PressAndExpect(LocalHold.ItemInLeftHand, DenyReason.CantUse, buzz: true);
         if (HeldItem() != null)
             usability(HeldItem()) = Optionable<bool>.None;
         if (!stepOk)
@@ -750,14 +762,14 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        // A gentle drop stays stuck, as in vanilla (InteractPatches.Dropping): the StuckToHand cue with the item red.
+        // A gentle drop stays stuck, as in vanilla (InteractPatches.Dropping): the StuckToHand cue (ring only).
         // A drop button tap is the gentle drop that reaches DoDropping by default. A slow grip open only does with
         // Interaction.ReleaseToDrop on; off (the default) it keeps any item, so it is no refusal (VR run 31).
         Affordance.ResetGate();
         LookAtHand(left);
         float mark = CueMark();
         yield return TapDrop();
-        yield return ExpectCue(left, DenyReason.StuckToHand, mark, tint: true, within: 1.5f);
+        yield return ExpectCue(left, DenyReason.StuckToHand, mark, within: 1.5f);
         string gentle = cueNote;
         if (!stepOk)
             yield break;
@@ -786,11 +798,18 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Presses the trigger of <paramref name="left"/> and waits up to 1 s for the cue of
-    /// <paramref name="expected"/> on that hand on every channel, the held item's red preview included
-    /// (<see cref="ExpectCue(bool, DenyReason, float, bool, float, bool)"/>); other denials meanwhile do not end the
-    /// wait. The held item must also stay in the hand with its uses unspent: a cue over a use that went through
-    /// is no refusal.</summary>
-    IEnumerator PressAndExpect(bool left, DenyReason expected, bool along = false)
+    /// <paramref name="expected"/> on that hand on every channel
+    /// (<see cref="ExpectCue(bool, DenyReason, float, bool, float, bool)"/>), with <paramref name="tint"/> the red
+    /// placement ghost too; with <paramref name="buzz"/> a haptic-only refusal (<see cref="ExpectBuzz"/>: the pulse
+    /// and no ring). Other denials meanwhile do not end the wait. The held item must also stay in the hand with its
+    /// uses unspent: a cue over a use that went through is no refusal.</summary>
+    IEnumerator PressAndExpect(
+        bool left,
+        DenyReason expected,
+        bool along = false,
+        bool tint = false,
+        bool buzz = false
+    )
     {
         if (!Affordance.Enabled)
         {
@@ -811,14 +830,19 @@ internal sealed partial class SelfTestRunner
             Affordance.Count > before
             && Affordance.LastReason == expected
             && Affordance.LastLeft == left;
-        // Reason, readable ring, refused sound, a haptic pulse on that hand and the red preview (item or ghost).
-        yield return ExpectCue(left, expected, mark, tint: true);
+        // Reason, readable ring, refused sound, a haptic pulse on that hand and, with tint, the red ghost; or the
+        // buzz alone.
+        if (buzz)
+            yield return ExpectBuzz(left, expected, mark);
+        else
+            yield return ExpectCue(left, expected, mark, tint);
         // Keep holding past the one-shot fade: the cue must stay for as long as the attempt is held.
         if (Got())
             yield return Wait(DenyFade.Duration + 0.3f);
-        string cue = CueCheck();
+        string cue = buzz ? null : CueCheck();
         var tinted = DenyTint.Tinted.ToArray();
-        cue ??= TintCheck(tinted);
+        if (tint)
+            cue ??= TintCheck(tinted);
         // Shot while the trigger is still held, so the red preview and the reason label are up, aimed at the denial.
         var hand = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
         yield return ShotAt(

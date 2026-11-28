@@ -239,7 +239,6 @@ internal sealed class UIMenuRuntime : MonoBehaviour
             return;
         stage.ApplyOrigin(VRRig.Instance);
         dashboardPause.Tick(cfg.PauseOnDashboard.Value);
-        ModalBellPatch.Tick();
         if (splash)
             UpdateSplashSkip();
     }

@@ -30,13 +30,10 @@ internal static class BodyGestures
     private static ConfigEntry<float> crouchDepth;
     private static ConfigEntry<bool> armSwingSprint;
     private static ConfigEntry<bool> hopToJump;
-    private static ConfigEntry<bool> heartbeat;
     private static ConfigEntry<bool> wallTouch;
 
-    /// <summary>Body feels in <see cref="BodyFeedback"/> folded into <c>Interaction.HapticDetail</c>: each plays only
-    /// at Full and while its own hidden key is on (all also need Interaction.Haptics).</summary>
-    internal static bool HeartbeatOn => (heartbeat?.Value ?? true) && Interact.Haptics.Detailed;
-
+    /// <summary>A body feel in <see cref="BodyFeedback"/> folded into <c>Interaction.HapticDetail</c>: it plays only
+    /// at Full and while its own hidden key is on (it also needs Interaction.Haptics).</summary>
     internal static bool WallTouchOn => (wallTouch?.Value ?? true) && Interact.Haptics.Detailed;
     private static float standAbove;
     private static bool haveStand;
@@ -101,17 +98,6 @@ internal static class BodyGestures
                 + "can kill. The jump button keeps working."
         );
         // Folded into Interaction.HapticDetail and kept out of the VR tab; a saved false still turns the cue off.
-        heartbeat = file.Bind(
-            s,
-            "Heartbeat",
-            true,
-            new ConfigDescription(
-                "Feel a heartbeat in the off hand while you spend stamina low on the bar, slower and heavier when "
-                    + "weighed down. Plays only with Interaction.HapticDetail at Full.",
-                null,
-                UI.Settings.VRTab.HiddenTag
-            )
-        );
         wallTouch = file.Bind(
             s,
             "WallTouch",
@@ -131,6 +117,11 @@ internal static class BodyGestures
         if (had)
             Plugin.Log.LogInfo(
                 "[config] Locomotion.Shiver, Heat and HazardZones are removed: heat, cold and hazard rumbles no longer play"
+            );
+        // The off-hand stamina beat is gone (cue audit: the game's stamina bar already shows it).
+        if (Framework.ConfigMigration.Removed(file, s, "Heartbeat") != null)
+            Plugin.Log.LogInfo(
+                "[config] Locomotion.Heartbeat is removed: the heartbeat no longer plays"
             );
     }
 
@@ -203,8 +194,8 @@ internal static class BodyGestures
             input.jumpWasPressed = true;
     }
 
-    /// <summary>Sat down mid-run and forgot: a notice at the wrist says the body is still crouched and how to get
-    /// the standing height back (stand, or recenter). Once per crouch episode, so the string is fine.</summary>
+    /// <summary>Sat down mid-run and forgot: a coaching mark at the wrist says the body is still crouched and how to
+    /// get the standing height back (stand, or recenter). Once per crouch episode, so the string is fine.</summary>
     private static void ShowLongCrouchHint(VRRig rig)
     {
         LongCrouchHints++;
@@ -217,7 +208,7 @@ internal static class BodyGestures
             Affordance.Inform(
                 left,
                 hand.position,
-                DenyReason.HappenedHere,
+                DenyReason.Coach,
                 DenyHint.Wrist(),
                 System.FormattableString.Invariant(
                     $"Still crouched: stand up, or hold both sticks in for {CameraFeature.RecenterSeconds:0.#} s to recenter"

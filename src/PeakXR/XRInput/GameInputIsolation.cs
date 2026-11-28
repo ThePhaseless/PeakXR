@@ -195,10 +195,11 @@ internal static class RebindPromptPatch
     private static void Refuse(bool left)
     {
         var hand = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
-        Affordance.DenyWithText(
+        Affordance.DenyKept(
             left,
             hand != null ? hand.position : Vector3.zero,
             DenyReason.Locked,
+            default,
             Why
         );
     }
