@@ -1511,10 +1511,13 @@ public partial class AvatarPoseDriver
 
     /// <summary>
     /// The game aims the arm IK at the item's <c>Hand_R</c> and <c>Hand_L</c> for a right-hand hold
-    /// (CharacterAnimations.ConfigureIK, CharacterAnimations.cs:390-401). In a left-primary hold the hand carries, the
-    /// left arm reaches for where the left hold puts its hand and the right arm for the mirrored second grip, so the
-    /// arms the game's IK still moves (blending in, or <c>Avatar.ArmIK</c> off) never cross to the right-hand targets
-    /// (#254). A <c>rightHandOnly</c> item has no second grip; its free arm's weight is 0 (<see cref="OnHandleIK"/>).
+    /// (CharacterAnimations.ConfigureIK, CharacterAnimations.cs:390-401). In a one-hand left-primary hold the hand
+    /// carries, the left arm reaches for where the left hold puts its hand (position and rotation) and the right arm for
+    /// the mirrored second grip (position only: it keeps the game's right-hand rotation on <c>Hand_R</c>), so the arms
+    /// the game's IK still moves (blending in, or <c>Avatar.ArmIK</c> off) never cross to the right-hand targets (#254).
+    /// A <c>rightHandOnly</c> item has no second grip; its free arm's weight is 0 (<see cref="OnHandleIK"/>). A two-hand
+    /// hold keeps the game's targets: with ArmIK on, its own grips drive both arms (<see cref="TwoHandGrip"/>); with
+    /// ArmIK off, a two-hand hold held left is not mirrored (a known gap, #254).
     /// </summary>
     private void MirrorItemTargets()
     {

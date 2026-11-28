@@ -90,3 +90,29 @@ public class TwistKnobHandTests
         Assert.Equal(r, l, 0.01f);
     }
 }
+
+public class TwistKnobMirrorTests
+{
+    [Theory]
+    [InlineData(30f)]
+    [InlineData(-45f)]
+    public void TheLeftHandsMirrorImage_OfARightTwist_ReadsTheSame(float degrees)
+    {
+        // The left wrist's motion is the right one's mirror image (GripMath.MirrorX, the same mirror the left hold
+        // uses), whatever sign the self-test's scripted hand gives it: the knob must read the same value (#254).
+        var p = Vector3.Zero;
+        var start = UnityQuat.Euler(10f, 20f, 5f);
+        var right = UnityQuat.Mul(
+            start,
+            Quaternion.CreateFromAxisAngle(GripFrame.Fingers, degrees * MathF.PI / 180f)
+        );
+        var leftStart = start;
+        var left = right;
+        GripMath.MirrorX(ref p, ref leftStart);
+        GripMath.MirrorX(ref p, ref left);
+        float r = TwistKnob.WristTwist(start, right, GripFrame.Fingers, left: false);
+        float l = TwistKnob.WristTwist(leftStart, left, GripFrame.Fingers, left: true);
+        Assert.Equal(degrees, r, 0.05f);
+        Assert.Equal(r, l, 0.05f);
+    }
+}

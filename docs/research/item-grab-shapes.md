@@ -62,6 +62,8 @@ Findings:
 - The functional transforms off the mirror plane are small: the Bugle's bell particles 0.10, the Pepper Berry's 0.08, the AntiZooka's 0.06 and the Rocketpack's worn exhausts. None is a barrel. Every launcher's muzzle is on its x = 0 plane, as `HandAim.TryBarrel` already noted.
 - EarlyWorm is left out: its ground mesh sits 0.3 m from both of the game's own grips.
 
+`item-left-holds.csv` predates game 3.1.0 and the planes of #254 (leaning and named planes, `ItemMirror`); treat it as history, and the vr.504 log as the current data.
+
 The rule (Core `LeftHold`, cached per item id by `ItemHoldInfo`):
 
 1. A plane is ruled out if it puts the item's far end on the other side of the grip, unless the item is even across that plane. The far end is the end of the longest side away from the grip. Ruling it out keeps a flag's pole pointing past the fist, not back along the arm. Only an item with a long axis has a far end: its longest side must be at least 1.15 times the next. 65 items have none, such as the CactusBall, BingBong and Shell Big, and for them this rule is skipped.
