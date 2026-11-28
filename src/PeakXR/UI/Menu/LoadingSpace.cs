@@ -138,10 +138,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     // Eye height the current screen is laid out for: the head's at adoption on the flight screen, whose globe and
     // sky share one centre only seen from there; the standard 1.6 m elsewhere.
     private float eyeHeight = EyeHeight;
-
-    // The kept art's bounds (canvas units round the canvas centre) from the last fit.
-    private Vector2 artMin;
-    private Vector2 artMax;
     private float canvasWidth = 1920f;
     private Rgba? destination;
     private Rgba? airportKey;
@@ -172,17 +168,45 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     /// <summary>The point the flight screen is laid out from: the head at adoption over where it stood (self-test).</summary>
     internal Vector3 EyePoint => origin.TransformPoint(anchor + Vector3.up * eyeHeight);
 
-    /// <summary>How far up and down the fitted art reaches from the eye at the panel distance, in degrees, before
-    /// the layers spread back (self-test).</summary>
-    internal (float Up, float Down) ArtAngles()
+    /// <summary>How far the screen's art reaches from the eye now, in degrees up, down and to the side, measured on
+    /// the drawn rects of the shown kept graphics, and the smallest text's height in degrees (self-test).</summary>
+    internal (float Up, float Down, float Side, float Text) ArtAngles()
     {
-        var mpu = layout.MetersPerUnit;
-        var up = layout.CenterHeight + artMax.y * mpu - eyeHeight;
-        var down = eyeHeight - (layout.CenterHeight + artMin.y * mpu);
-        return (
-            Mathf.Atan2(up, PanelDistance) * Mathf.Rad2Deg,
-            Mathf.Atan2(down, PanelDistance) * Mathf.Rad2Deg
-        );
+        var eye = EyePoint;
+        var rotation = origin.rotation * facing;
+        float up = 0f,
+            down = 0f,
+            side = 0f,
+            text = float.MaxValue;
+        foreach (var g in kept)
+        {
+            if (g == null || !g.isActiveAndEnabled)
+                continue;
+            var rt = g.rectTransform;
+            if (g is TMPro.TMP_Text tmp)
+            {
+                var h = tmp.fontSize * Mathf.Abs(rt.lossyScale.y);
+                var d = Vector3.Distance(eye, rt.position);
+                if (d > 1e-3f)
+                    text = Mathf.Min(text, 2f * Mathf.Atan(h * 0.5f / d) * Mathf.Rad2Deg);
+            }
+            var r = Drawn(g, rt.rect, rt.pivot);
+            Corners[0] = new Vector3(r.xMin, r.yMin);
+            Corners[1] = new Vector3(r.xMin, r.yMax);
+            Corners[2] = new Vector3(r.xMax, r.yMin);
+            Corners[3] = new Vector3(r.xMax, r.yMax);
+            for (int i = 0; i < 4; i++)
+            {
+                var v = Quaternion.Inverse(rotation) * (rt.TransformPoint(Corners[i]) - eye);
+                if (v.z < 1e-3f)
+                    continue;
+                var a = Mathf.Atan2(v.y, v.z) * Mathf.Rad2Deg;
+                up = Mathf.Max(up, a);
+                down = Mathf.Max(down, -a);
+                side = Mathf.Max(side, Mathf.Abs(Mathf.Atan2(v.x, v.z) * Mathf.Rad2Deg));
+            }
+        }
+        return (up, down, side, text == float.MaxValue ? 0f : text);
     }
 
     /// <summary>Stars of the flight screen's sphere shown more than 30 degrees under the eye and behind it, and the
@@ -534,19 +558,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             Fit(root);
         if (look == LoadingLook.Plane)
         {
-            // The globe, not the art's middle, straight ahead at the eye: the sky centres on the same line. The floor
-            // lift is dropped on purpose (the flight screen has no floor), so the art may reach under floor level.
-            if (planetarium.GlobeCenter(root) is { } globe)
-                layout = layout.CenteredOn(
-                    globe.x,
-                    globe.y,
-                    artMin.x,
-                    artMax.x,
-                    artMin.y,
-                    artMax.y,
-                    PanelDistance,
-                    eyeHeight
-                );
             planetarium.Adopt(root, layout, PanelDistance, eyeHeight);
             Spread(canvas, PlaneLayerStep, PlaneLayerSpread);
         }
@@ -1153,9 +1164,11 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             Corners[1] = new Vector3(r.xMin, r.yMax);
             Corners[2] = new Vector3(r.xMax, r.yMin);
             Corners[3] = new Vector3(r.xMax, r.yMax);
+            var rise = look == LoadingLook.Plane ? planetarium.RiseLeft(rt) : 0f;
             for (int i = 0; i < 4; i++)
             {
                 Vector2 p = root.InverseTransformPoint(rt.TransformPoint(Corners[i]));
+                p.y += rise;
                 minX = Mathf.Min(minX, p.x);
                 maxX = Mathf.Max(maxX, p.x);
                 minY = Mathf.Min(minY, p.y);
@@ -1164,8 +1177,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         }
         if (minX > maxX)
             minX = maxX = minY = maxY = 0f;
-        artMin = new Vector2(minX, minY);
-        artMax = new Vector2(maxX, maxY);
         layout = LoadingLayout.Fit(
             minX,
             maxX,
@@ -1176,6 +1187,20 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
             PanelDistance,
             eyeHeight
         );
+        // The flight screen: the globe, not the art's middle, straight ahead at the eye, so the sky centres on the
+        // same line. The floor lift is dropped on purpose (that look has no floor): the art may reach under floor
+        // level.
+        if (look == LoadingLook.Plane && planetarium.GlobeCenter(root) is { } globe)
+            layout = layout.CenteredOn(
+                globe.x,
+                globe.y,
+                minX,
+                maxX,
+                minY,
+                maxY,
+                PanelDistance,
+                eyeHeight
+            );
     }
 
     /// <summary>The part of the rect an aspect-preserving image really draws (the plane screen's grid rect is

@@ -50,6 +50,7 @@ internal sealed class LoadingPlanetarium
     private Vector3 planeScaleSet;
     private LoadingScreenAnimation animation;
     private readonly List<GameObject> southLand = new();
+    private Transform bar;
     private readonly List<Image> southImages = new();
     private Image landImage;
 
@@ -96,6 +97,7 @@ internal sealed class LoadingPlanetarium
         var root = canvas.transform;
         grid = root.Find("Grid");
         Earth = root.Find("Earth");
+        bar = root.Find("Bar");
         animation = canvas.GetComponentInChildren<LoadingScreenAnimation>(true);
         Pivot = animation != null ? animation.planeRotation : null;
         questionMarks = Pivot != null ? Pivot.Find("QuestionMarks") : null;
@@ -106,6 +108,23 @@ internal sealed class LoadingPlanetarium
             );
         if (grid != null)
             kept.RemoveAll(g => g == null || g.transform.IsChildOf(grid));
+    }
+
+    /// <summary>How far <paramref name="g"/> still has to rise to its resting place, in its canvas root's units: the
+    /// Animator brings the Earth and the progress ring (Bar) up about 600 units to the orbit pivot in the screen's
+    /// first second, so a fit at adoption would size the screen for an edge that is gone a second later. Zero for
+    /// anything else.</summary>
+    public float RiseLeft(Transform g)
+    {
+        if (Pivot == null)
+            return 0f;
+        // shortcut: both are taken to rest on the pivot (the Earth settles within 20 units, the ring about 55
+        // under); measure their rest if the art changes.
+        if (Earth != null && g.IsChildOf(Earth))
+            return Pivot.localPosition.y - Earth.localPosition.y;
+        if (bar != null && g.IsChildOf(bar))
+            return Pivot.localPosition.y - bar.localPosition.y;
+        return 0f;
     }
 
     /// <summary>The globe's centre in <paramref name="root"/>'s units: the plane's orbit pivot (PlanePivot), the one
@@ -220,7 +239,8 @@ internal sealed class LoadingPlanetarium
         if (
             land == null
             || land.parent is not RectTransform water
-            || !(water.TryGetComponent<Mask>(out _) || water.TryGetComponent<RectMask2D>(out _))
+            // A Mask clips to the round water sprite; a RectMask2D would clip to its square.
+            || !water.TryGetComponent<Mask>(out _)
             || !land.TryGetComponent(out landImage)
         )
         {
@@ -366,9 +386,9 @@ internal sealed class LoadingPlanetarium
         foreach (var land in southLand)
             if (land != null)
             {
-                // Inactive at once: Destroy waits for the frame's end, and a screen adopted again this frame must
-                // not scan the copies.
-                land.SetActive(false);
+                // Out of the screen at once: Destroy waits for the frame's end, and a screen adopted again this frame
+                // scans inactive children too.
+                land.transform.SetParent(null, false);
                 Object.Destroy(land);
             }
         southLand.Clear();
@@ -379,6 +399,7 @@ internal sealed class LoadingPlanetarium
         StarStyle = null;
         StarAngle = 0f;
         Earth = null;
+        bar = null;
         planeK = 1f;
         stars.Clear();
         starZ.Clear();

@@ -415,13 +415,26 @@ internal sealed partial class SelfTestRunner
                 fails.Add(F($"{type}: stars {below} below and {behind} behind the eye"));
             if (starWidth <= 0f || starAlpha < 0.2f)
                 fails.Add(F($"{type}: a star {starWidth:0.0} cm wide at alpha {starAlpha:0.00}"));
-            var (artUp, artDown) = space.ArtAngles();
-            line.Append(F($", art {artUp:0.0} deg up and {artDown:0.0} down"));
+            // Measured live on the drawn art, after the Earth and the ring have risen.
+            var (artUp, artDown, artSide, textDeg) = space.ArtAngles();
+            line.Append(
+                F(
+                    $", art {artUp:0.0} deg up, {artDown:0.0} down, {artSide:0.0} aside, text {textDeg:0.00} deg"
+                )
+            );
             if (
-                artUp > LoadingLayout.MaxHalfAngleV + 0.5f
-                || artDown > LoadingLayout.MaxHalfAngleV + 0.5f
+                at >= 2f
+                && (
+                    artUp > LoadingLayout.MaxHalfAngleV + 0.5f
+                    || artDown > LoadingLayout.MaxHalfAngleV + 0.5f
+                    || artSide > LoadingLayout.MaxHalfAngleH + 0.5f
+                )
             )
-                fails.Add(F($"{type}: art {artUp:0.0} deg up and {artDown:0.0} down"));
+                fails.Add(
+                    F($"{type}: art {artUp:0.0} deg up, {artDown:0.0} down, {artSide:0.0} aside")
+                );
+            if (textDeg < ReadableText.MinDegrees * 0.9f)
+                fails.Add(F($"{type}: text {textDeg:0.00} deg high"));
             // The plane must show on its arc: the old tilt faded it out over the whole flight.
             var plane = sky != null ? sky.PlaneGraphic : null;
             if (plane == null)
