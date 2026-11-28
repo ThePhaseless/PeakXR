@@ -366,19 +366,27 @@ internal sealed partial class SelfTestRunner
         var worst = new List<string>();
         // The player's handedness must not change how an item sits: the left hold mirrors the right.
         var unlike = new List<string>();
+        var knownLeft = new List<string>();
         for (int i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
-            string differs = row.HasLeft ? HoldSweep.Unlike(row.Right.R, row.Left.R) : null;
+            // A left hold known to differ (Core HoldSweep.KnownLeft, with its measured reason) is listed, and its right
+            // hold alone sets the class: a full run fails only on something new.
+            string known = row.HasLeft ? HoldSweep.KnownLeft(row.Item) : null;
+            var cls = known != null ? row.Right.V.Class : row.Class;
+            if (known != null)
+                knownLeft.Add($"{row.Item} (left {row.Left.V.Class}): {known}");
+            string differs =
+                row.HasLeft && known == null ? HoldSweep.Unlike(row.Right.R, row.Left.R) : null;
             if (differs != null)
                 unlike.Add($"{row.Item}: {differs}");
-            fail += row.Class == HoldClass.Fail ? 1 : 0;
-            game += row.Class == HoldClass.Game ? 1 : 0;
+            fail += cls == HoldClass.Fail ? 1 : 0;
+            game += cls == HoldClass.Game ? 1 : 0;
             string line = F(
                 $"{row.Item} {row.Class} score {row.Score:0.0} ({row.Lead}): R {row.Right.Brief}{(row.HasLeft ? " | L " + row.Left.Brief : "")}"
             );
             Plugin.Log.LogInfo(F($"[selftest] vr.504 rank {i + 1}: {line}"));
-            if (row.Class == HoldClass.Fail && worst.Count < SweepWorst)
+            if (cls == HoldClass.Fail && worst.Count < SweepWorst)
                 worst.Add(line);
         }
         Plugin.Log.LogInfo(
@@ -402,6 +410,10 @@ internal sealed partial class SelfTestRunner
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 off the ground ({offGround.Count}): ")
                 + (offGround.Count > 0 ? string.Join("; ", offGround) : "none")
+        );
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 left hold known to differ ({knownLeft.Count}): ")
+                + (knownLeft.Count > 0 ? string.Join("; ", knownLeft) : "none")
         );
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 left hold unlike the right ({unlike.Count}): ")

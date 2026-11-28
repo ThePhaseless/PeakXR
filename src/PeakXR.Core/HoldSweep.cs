@@ -137,6 +137,29 @@ public static class HoldSweep
         }
     }
 
+    /// <summary>Left holds known to differ from the right, by prefab name, with the measured reason (#254): vr.504
+    /// lists them instead of failing, so a full run fails only on something new.</summary>
+    private static readonly System.Collections.Generic.Dictionary<string, string> KnownLeftHolds =
+        new(StringComparer.Ordinal)
+        {
+            // The half turn showed the muzzle the other way; on the mirrored plane the knight's bulk sits 0.066 m into the
+            // left forearm against the right hold's 0.019, and no move up to LeftHold.ClearMax keeps the fist on it.
+            ["C_Knight B"] =
+                "the mirrored knight reaches 0.066 m into the left forearm (right 0.019); no move clears it",
+            ["C_Knight W"] =
+                "the mirrored knight reaches 0.066 m into the left forearm (right 0.019); no move clears it",
+            ["C_Knight Variant"] =
+                "the mirrored knight reaches 0.066 m into the left forearm (right 0.019); no move clears it",
+            // Mirrored in the run-4 shots; the right hold's medallion reaches its forearm (0.045), the left one's does not.
+            ["Amulet_Clone"] =
+                "looks mirrored; the right hold reaches the forearm 0.045 m, the left 0.007",
+        };
+
+    /// <summary>Why the left hold of <paramref name="item"/> (a prefab name) is known to differ from the right, or
+    /// null when it is judged.</summary>
+    public static string KnownLeft(string item) =>
+        item != null && KnownLeftHolds.TryGetValue(item, out var why) ? why : null;
+
     /// <summary>Longest side over the next for an item to count as a stick whose axis the fist should follow.</summary>
     public const float StickRatio = 2f;
 

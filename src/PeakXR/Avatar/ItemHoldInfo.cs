@@ -543,12 +543,6 @@ internal sealed class ItemHoldInfo
                     );
             }
         }
-        // DIAG (hand-agnostic, not for commit): the kept plane, for the full-sweep gate.
-        Plugin.Log.LogInfo(
-            System.FormattableString.Invariant(
-                $"[avatar] DIAG left fit {item.name} x{s:0.00}: plane {result.Plane}, normal {result.Mirror.Normal}, offset {result.Mirror.Offset:0.000}, asym {AsymOf(result.Mirror):0.000} (O {Asym(LeftPlane.Origin):0.000} X {Asym(LeftPlane.CentreX):0.000} Z {asymZ:0.000}), shift {result.Shift.magnitude:0.000}, gripR {gripR}, listed {listed}"
-            )
-        );
         // A plane shallower than the kept one was barred by the gap rules (a far end turned round, a front, a barrel).
         if (result.PlanesOut)
             Plugin.Log.LogInfo(

@@ -334,3 +334,17 @@ public class HoldSweepMirrorTests
         // Depths below zero are clearance: an arm 0.05 clear and one 0.01 in differ by 0.06.
         Assert.NotNull(HoldSweep.Unlike(Hold(0.01f, -0.05f, 0.05f), Hold(0.01f, 0.01f, 0.05f)));
 }
+
+public class HoldSweepKnownLeftTests
+{
+    [Theory]
+    [InlineData("C_Knight B")]
+    [InlineData("C_Knight W")]
+    [InlineData("C_Knight Variant")]
+    [InlineData("Amulet_Clone")]
+    public void TheMeasuredExceptions_SayWhy(string item) =>
+        Assert.False(string.IsNullOrEmpty(HoldSweep.KnownLeft(item)));
+
+    [Fact]
+    public void AnyOtherItem_IsJudged() => Assert.Null(HoldSweep.KnownLeft("RitualDagger"));
+}
