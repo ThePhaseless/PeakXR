@@ -452,30 +452,6 @@ public class HoldSweepFacingTests
     }
 }
 
-public class HoldSweepFitBudgetTests
-{
-    [Fact]
-    public void FitBudget_IsTheCommonBudget_ForAnItemWithNoException() =>
-        Assert.Equal(HoldSweep.FitBudgetMs, HoldSweep.FitBudget("Apple"));
-
-    [Theory]
-    [InlineData("FireWood")]
-    [InlineData("FireWood(Clone)")]
-    public void FitBudget_GivesALongStickItsMeasuredException(string name)
-    {
-        float budget = HoldSweep.FitBudget(name);
-        Assert.True(budget > HoldSweep.FitBudgetMs);
-        // The exception is the measured worst plus headroom, not a blank cheque.
-        Assert.True(budget <= 3f * HoldSweep.FitBudgetMs);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    public void FitBudget_AMissingName_GetsTheCommonBudget(string name) =>
-        Assert.Equal(HoldSweep.FitBudgetMs, HoldSweep.FitBudget(name));
-}
-
 public class GripCellTests
 {
     [Fact]

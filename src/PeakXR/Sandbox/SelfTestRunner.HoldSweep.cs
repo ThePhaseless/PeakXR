@@ -31,6 +31,10 @@ internal sealed partial class SelfTestRunner
     /// anyway (vr.244's hands landed within 0.03 s in run 21).</summary>
     const float SweepLand = 2f;
 
+    /// <summary>Seconds past the settle a stick's main line gets to finish its walk (ItemHoldInfo.MainWalk: FireWood's
+    /// 11.7 ms at about 1 ms a frame is some 12 frames).</summary>
+    const float SweepWalkWait = 3f;
+
     /// <summary>Seconds one item may take, give to release, before the sweep records it and moves on.</summary>
     const float SweepItemBudget = 15f;
 
@@ -627,6 +631,18 @@ internal sealed partial class SelfTestRunner
                 PhysicalInteraction.ItemArrived(true);
             SweepGestureReset();
             yield return Wait(SweepSettle);
+            // A stick's main line is walked over the frames after its fit (ItemHoldInfo.MainWalk): the hold, its second
+            // hand's line and spot are read with the line in.
+            yield return WaitFor(
+                () => item == null || !info.Bind(item) || !info.MainLinePending,
+                SweepWalkWait
+            );
+            if (item != null && info.MainLinePending)
+                lost.Add(
+                    F(
+                        $"{prefab.name}: main line still walking {SweepWalkWait:0} s after the settle"
+                    )
+                );
             // Nothing solid to measure the fist against (EarlyWorm: its drawn body has no collider, in the game's own
             // hold too): no levitation or forearm clause can be read, so it is listed, not ranked. Read once the
             // equip has settled: a just-given item's colliders are not solid yet.

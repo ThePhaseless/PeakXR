@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace PeakXR.Core;
@@ -152,6 +153,46 @@ public static class TwoHandPose
             hi = i * LineStep;
         for (var i = 1; i <= steps && ok(-i * LineStep); i++)
             lo = -i * LineStep;
+    }
+
+    /// <summary>Where <see cref="LineExtentSteps"/> leaves its run: <see cref="Lo"/> &lt;= 0 &lt;= <see cref="Hi"/>,
+    /// metres.</summary>
+    public sealed class LineRun
+    {
+        public float Lo;
+        public float Hi;
+    }
+
+    /// <summary>
+    /// <see cref="LineExtent"/> one probe at a time, so a long walk can be spread over frames: each step that
+    /// <c>MoveNext</c> reports runs one <paramref name="ok"/> call, in the same order, and once it reports none
+    /// <paramref name="run"/> holds the same ends.
+    /// </summary>
+    public static IEnumerator<int> LineExtentSteps(Func<float, bool> ok, LineRun run)
+    {
+        run.Lo = 0f;
+        run.Hi = 0f;
+        bool pass = ok(0f);
+        yield return 0;
+        if (!pass)
+            yield break;
+        var steps = (int)MathF.Round(LineMaxRun / LineStep);
+        for (var i = 1; i <= steps; i++)
+        {
+            pass = ok(i * LineStep);
+            yield return i;
+            if (!pass)
+                break;
+            run.Hi = i * LineStep;
+        }
+        for (var i = 1; i <= steps; i++)
+        {
+            pass = ok(-i * LineStep);
+            yield return -i;
+            if (!pass)
+                break;
+            run.Lo = -i * LineStep;
+        }
     }
 
     /// <summary>Where the second hand holds the item (item frame) when its grip is the segment

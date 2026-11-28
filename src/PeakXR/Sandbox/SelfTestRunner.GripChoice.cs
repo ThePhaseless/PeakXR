@@ -129,20 +129,25 @@ internal sealed partial class SelfTestRunner
         if (world == null)
             yield break;
         var info = new ItemHoldInfo();
-        yield return WaitFor(
-            () => info.Bind(world) && info.MainLine(left, out _, out _, out _),
-            2f
-        );
+        // The fit is in at once and its main line some frames later (ItemHoldInfo.MainWalk, about 1 ms a frame).
+        yield return WaitFor(() => info.Bind(world) && info.FitReady && !info.MainLinePending, 3f);
         if (
             !info.MainLine(left, out var u, out float lo, out float hi)
             || hi - lo < TwoHandPose.LineMinLength
         )
         {
             // A measured line too short for this hand is the walk's answer, not a broken step (#221).
-            if (info.FitReady)
+            if (info.FitReady && !info.MainLinePending)
                 notes.Add(NoMainLine(item, left, lo, hi));
             else
-                failures.Add(item + ": no main line on the item at rest");
+                failures.Add(
+                    item
+                        + (
+                            info.MainLinePending
+                                ? ": main line still walking after 3 s"
+                                : ": no main line on the item at rest"
+                        )
+                );
             Discard(world);
             yield break;
         }
@@ -241,13 +246,20 @@ internal sealed partial class SelfTestRunner
         yield return GripTo(to, 0f, 0.05f);
         yield return GripTo(left, 1f, 0.1f);
         yield return HoldNaturally(left);
-        yield return WaitFor(() => info.MainLine(to, out _, out _, out _), 2f);
+        yield return WaitFor(() => info.FitReady && !info.MainLinePending, 3f);
         if (!info.MainLine(to, out var u, out float lo, out float hi))
         {
-            if (info.FitReady)
+            if (info.FitReady && !info.MainLinePending)
                 notes.Add(NoMainLine(item, to, lo, hi));
             else
-                failures.Add(item + ": no main line");
+                failures.Add(
+                    item
+                        + (
+                            info.MainLinePending
+                                ? ": main line still walking after 3 s"
+                                : ": no main line"
+                        )
+                );
             yield break;
         }
         // The middle of the line the free hand takes; an item without one, half way out along the main line.

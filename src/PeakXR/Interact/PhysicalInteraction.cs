@@ -1247,7 +1247,7 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>
-    /// Once the grabbed item is in the hand that grabbed it and its fit is in, its main grip goes where that hand
+    /// Once the grabbed item is in the hand that grabbed it and its fit and main line are in, its main grip goes where that hand
     /// closed (<see cref="ItemHoldInfo.ChoiceAt"/>), within <see cref="PendingSeconds"/> of the grab; past that the
     /// default grip stays, logged once.
     /// </summary>
@@ -1273,7 +1273,8 @@ internal static class PhysicalInteraction
             grabItem = null;
             return;
         }
-        if (!Hold.Bind(item) || !Hold.FitReady)
+        // The main line is walked over the frames after the fit (ItemHoldInfo.MainWalk): until then every choice is 0.
+        if (!Hold.Bind(item) || !Hold.FitReady || Hold.MainLinePending)
             return;
         LocalHold.GripChoice = Hold.ChoiceAt(grabPoint, grabLeft);
         grabItem = null;
