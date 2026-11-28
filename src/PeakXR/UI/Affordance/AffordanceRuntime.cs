@@ -1283,7 +1283,12 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             // A refused attempt draws over the world: the hand that tried, the item it holds or a rock would hide it.
             // Hovers stay depth-tested, so a "can't" ring behind a rock stays behind it.
             bool top = cue == denials[0] || cue == denials[1];
-            BuildCue(cue, top, marks: top);
+            // The second-grip ring sits on the held item, right behind the free hand reaching for it, which hid it
+            // depth-tested (run 3, the torch): drawn on top like a refusal, at the hover's small size.
+            bool grip = cue == grips[0] || cue == grips[1];
+            BuildCue(cue, top || grip, marks: top);
+            if (grip)
+                cue.Degrees = CueLayout.HoverDegrees;
             if (top)
             {
                 cue.Edge = new Cue();

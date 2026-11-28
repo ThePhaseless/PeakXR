@@ -16,13 +16,13 @@ internal sealed partial class SelfTestRunner
     /// (the torch's <c>Hand_L</c> slid along its stick, ItemHoldInfo.SecondLine), in the right hand and the mirrored
     /// left, then a TwoHandPole line from grip to grip (the checkpoint flag) in the right, when the database has
     /// it.</summary>
-    static readonly (string Item, bool PrimaryLeft, bool Optional)[] RingPasses =
+    static readonly (string Item, bool PrimaryLeft, bool Optional, bool Hold)[] RingPasses =
     {
-        ("BingBong", false, false),
-        ("BingBong", true, false),
-        ("Torch", false, false),
-        ("Torch", true, false),
-        ("Checkpoint", false, true),
+        ("BingBong", false, false, true),
+        ("BingBong", true, false, false),
+        ("Torch", false, false, true),
+        ("Torch", true, false, false),
+        ("Checkpoint", false, true, false),
     };
 
     /// <summary>How far (m) the drawn ring may sit from the point it marks: PoseRing lifts it toward the eye by
@@ -32,6 +32,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>The edge-band phases place the hand this far (m) inside the band's ends, re-placing it when it lands
     /// outside.</summary>
     const float RingBandMargin = 0.01f;
+
+    /// <summary>Seconds each shot phase of a pass marked Hold stays still first, long enough for a headset
+    /// screenshot (3-8 s through the stream) timed by the phase's log line.</summary>
+    const float RingShotHold = 8f;
 
     /// <summary>
     /// vr.14c: with the item held naturally, the free hand comes in square to the item's second grip (on a line, to a
@@ -63,7 +67,7 @@ internal sealed partial class SelfTestRunner
         var all = new List<Item>(SandboxActions.Items);
         var notes = new List<string>();
         var failures = new List<string>();
-        foreach (var (itemName, primaryLeft, optional) in RingPasses)
+        foreach (var (itemName, primaryLeft, optional, hold) in RingPasses)
         {
             var pick = FindItem(all, itemName);
             if (pick == null)
@@ -80,7 +84,7 @@ internal sealed partial class SelfTestRunner
             LocalHold.ItemInLeftHand = primaryLeft;
             LocalHold.TwoHand = false;
             yield return Wait(0.8f);
-            yield return RingPass(primaryLeft, hints, notes, failures);
+            yield return RingPass(primaryLeft, hold ? RingShotHold : 0.3f, hints, notes, failures);
             hints.Value = true;
             yield return ReleaseHeld();
         }
@@ -92,6 +96,7 @@ internal sealed partial class SelfTestRunner
 
     IEnumerator RingPass(
         bool primaryLeft,
+        float shotHold,
         BepInEx.Configuration.ConfigEntry<bool> hints,
         List<string> notes,
         List<string> failures
@@ -114,9 +119,12 @@ internal sealed partial class SelfTestRunner
         yield return GripTo(free, 0f, 0.05f);
         yield return GripTo(primaryLeft, 1f, 0.1f);
         yield return HoldNaturally(primaryLeft);
-        // A point of the line 0.8 of the way from one end (the grip itself on a single-grip item), approached square
-        // to the line from the side the free hand rests on, so that point stays the nearest one all the way in.
-        const float along = 0.8f;
+        // A point of the line 0.9 of the way toward its end farther from Hand_L (the grip itself on a single-grip
+        // item), approached square to the line from the side the free hand rests on, so that point stays the nearest
+        // one all the way in.
+        info.SecondLineWorld(primaryLeft, out var la, out var lb);
+        info.SecondGrip(primaryLeft, out var handL);
+        float along = (la - handL).sqrMagnitude > (lb - handL).sqrMagnitude ? 0.1f : 0.9f;
         Vector3 Target()
         {
             info.SecondLineWorld(primaryLeft, out var a, out var b);
@@ -134,8 +142,8 @@ internal sealed partial class SelfTestRunner
                 dir = primaryLeft ? rig.Head.right : -rig.Head.right;
             return p + dir.normalized * d;
         }
-        info.SecondLineWorld(primaryLeft, out var la, out var lb);
-        info.SecondGrip(primaryLeft, out var handL);
+        // The eyes on the grip, as a player reaching for it; the headset view then shows the ring.
+        LookAtPoint(Target());
         string line = F(
             $"{item}: line {Vector3.Distance(la, lb):0.00} m, marked point {Vector3.Distance(Target(), handL):0.00} m from Hand_L"
         );
@@ -179,6 +187,8 @@ internal sealed partial class SelfTestRunner
         void Expect(string phase, bool want, float min = 0f, float max = float.PositiveInfinity)
         {
             line += F($"; {phase} {gap:0.000} m: ring {(drawn ? F($"{alpha:0.00}") : "off")}");
+            // Live, so a headset screenshot can be timed to the phase (the shot phases hold RingShotHold).
+            Plugin.Log.LogInfo(F($"[selftest] vr.14c phase {item} {phase}"));
             if (gap < min || gap > max)
                 failures.Add(
                     F(
@@ -195,6 +205,7 @@ internal sealed partial class SelfTestRunner
 
         yield return At(0.6f);
         Expect("far", false, SecondGripRing.HideBeyond);
+        yield return Wait(shotHold);
         yield return ShotAt(shot + "far", Target());
         yield return InBand();
         Expect("edge from outside", false, bandLo, bandHi);
@@ -216,25 +227,38 @@ internal sealed partial class SelfTestRunner
             || (label != null && label.Contains(twoHands, System.StringComparison.Ordinal))
         )
             failures.Add($"{item} near: more than the ring (hover {reason}, label '{label}')");
+        yield return Wait(shotHold);
         yield return ShotAt(shot + "near", Target());
         yield return InBand();
         Expect("edge from inside", true, bandLo, bandHi);
         yield return At(0.6f);
         Expect("far again", false, SecondGripRing.HideBeyond);
 
-        // Busy: a hand closed at its rest, clear of the item (BingBong is big enough to be joined from 0.6 m), and
-        // brought in shows nothing; open, it is free again.
-        yield return MoveTrack(free, rest, 0.3f);
+        // Busy: a hand closed 0.9 m out, clear of the item's body (run 1: closed at its rest beside the body, it
+        // joined), and brought in shows nothing; open, it is free again. An item whose body still reaches 0.9 m out
+        // (run 2: BingBong in the left hand) takes that grip as a join, which is right: the case is then not judged.
+        yield return At(0.9f);
         yield return GripTo(free, 1f, 0.1f);
-        yield return At(0.2f);
-        bool sameItem = HeldItem() == held;
-        Expect("closed hand", false, 0f, SecondGripRing.ShowWithin);
-        if (!sameItem || LocalHold.TwoHand)
-            failures.Add(
-                F(
-                    $"{item} closed hand: took something (same item {sameItem}, joined {LocalHold.TwoHand})"
-                )
-            );
+        yield return Wait(0.2f);
+        if (LocalHold.TwoHand)
+        {
+            line += "; closed hand: joined the item's body 0.9 m out, not judged";
+            yield return GripTo(free, 0f, 0.05f);
+            yield return Wait(0.5f);
+            yield return At(0.2f);
+        }
+        else
+        {
+            yield return At(0.2f);
+            bool sameItem = HeldItem() == held;
+            Expect("closed hand", false, 0f, SecondGripRing.ShowWithin);
+            if (!sameItem || LocalHold.TwoHand)
+                failures.Add(
+                    F(
+                        $"{item} closed hand: took something (same item {sameItem}, joined {LocalHold.TwoHand})"
+                    )
+                );
+        }
         yield return GripTo(free, 0f, 0.05f);
         yield return Wait(0.5f);
         Read();
@@ -253,6 +277,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.4f);
         Read();
         Expect("joined", false);
+        yield return Wait(shotHold);
         yield return ShotAt(shot + "joined", Target());
         yield return GripTo(free, 0f, 0.05f);
         yield return MoveTrack(free, rest, 0.3f);

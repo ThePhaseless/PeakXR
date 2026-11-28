@@ -73,7 +73,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.14-two-hand", 25f, TwoHandStep());
         yield return HandStep("vr.14b-two-hand-between", 45f, TwoHandBetweenStep());
         // Restoring: it turns UI.ActionHints and UI.ActionHintText on, which go back after it.
-        yield return Restoring("vr.14c-second-grip-ring", 150f, SecondGripRingStep());
+        yield return Restoring("vr.14c-second-grip-ring", 200f, SecondGripRingStep());
         yield return HandStep("vr.15-climb", 40f, ClimbStep());
         yield return HandStep("vr.442-empty-trigger-no-climb", 10f, EmptyTriggerNoClimbStep());
         yield return HandStep("vr.16-snap-turn", 15f, SnapTurnStep());
