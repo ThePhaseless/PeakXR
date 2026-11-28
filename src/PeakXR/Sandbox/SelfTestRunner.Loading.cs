@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
@@ -25,6 +26,10 @@ internal sealed partial class SelfTestRunner
     // Clip times of the splash shots: before, during and after Logo Combine's burst.
     static readonly float[] SplashShotTimes = { 3f, 4f, 6f };
     static readonly float[] ShortHoldShots = { 2.5f };
+
+    // The flight globe's width from the eye on master a6181135: 2000 units at 0.000906 m per unit, 3.40 m away
+    // (the Earth's layer pushed 0.36 m back, risen 0.54 m above the eye), about 29.8 degrees.
+    const float MasterGlobeDegrees = 29.5f;
     static readonly float[] PlaneHoldShots = { 2f, 5f, 6.5f };
     static readonly string[] SplashShotTags =
     {
@@ -402,9 +407,26 @@ internal sealed partial class SelfTestRunner
                 if (at >= 2f && apart > 1f)
                     fails.Add(F($"{type}: globe {apart:0.0} deg off the sky centre"));
             }
-            line.Append($", south land {sky?.HasSouthLand ?? false}");
-            if (sky != null && !sky.HasSouthLand)
-                fails.Add($"{type}: no land on the globe's south");
+            int thirds = sky != null ? sky.LandThirds() : 0;
+            float globeDeg = sky != null ? sky.GlobeDegrees(space.EyePoint) : 0f;
+            line.Append(
+                F(
+                    $", added land {sky?.HasExtraLand ?? false}, land thirds {Convert.ToString(thirds, 2)}, globe {globeDeg:0.0} deg wide"
+                )
+            );
+            if (sky != null && !sky.HasExtraLand)
+                fails.Add($"{type}: the globe's added land is missing");
+            if (thirds != 0b111)
+                fails.Add(
+                    F($"{type}: land only in thirds {Convert.ToString(thirds, 2)} of the globe")
+                );
+            // Never smaller than master's planetarium showed it (a6181135, before the globe was centred).
+            if (at >= 2f && globeDeg < MasterGlobeDegrees)
+                fails.Add(
+                    F(
+                        $"{type}: globe {globeDeg:0.0} deg wide, under master's {MasterGlobeDegrees:0.0}"
+                    )
+                );
             var (below, behind, starWidth, starAlpha) = space.StarSpread();
             line.Append(
                 F(
@@ -433,7 +455,8 @@ internal sealed partial class SelfTestRunner
                 fails.Add(
                     F($"{type}: art {artUp:0.0} deg up, {artDown:0.0} down, {artSide:0.0} aside")
                 );
-            if (textDeg < ReadableText.MinDegrees * 0.9f)
+            // The second fit may leave the grown text a hair under the minimum, never more.
+            if (textDeg < ReadableText.MinDegrees * 0.95f)
                 fails.Add(F($"{type}: text {textDeg:0.00} deg high"));
             // The plane must show on its arc: the old tilt faded it out over the whole flight.
             var plane = sky != null ? sky.PlaneGraphic : null;

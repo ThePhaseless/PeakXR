@@ -49,10 +49,11 @@ internal sealed class LoadingPlanetarium
     private Vector3 planeScale;
     private Vector3 planeScaleSet;
     private LoadingScreenAnimation animation;
-    private readonly List<GameObject> southLand = new();
+    private readonly List<GameObject> extraLand = new();
     private Transform bar;
-    private readonly List<Image> southImages = new();
+    private readonly List<Image> extraImages = new();
     private Image landImage;
+    private RectTransform globeWater;
 
     /// <summary>How far ahead the grid sky hangs (self-test): 0 until it is hung.</summary>
     internal float SkyDistance => skySet ? SkyMeters : 0f;
@@ -67,12 +68,45 @@ internal sealed class LoadingPlanetarium
     /// above 0.</summary>
     internal Vector3 SkyCentre => grid != null ? grid.TransformPoint(skyCentre) : Vector3.zero;
 
+    /// <summary>Which thirds of the globe have land now, from the game's land and the added patches (self-test):
+    /// bit 0 bottom, bit 1 middle, bit 2 top.</summary>
+    internal int LandThirds()
+    {
+        if (globeWater == null || landImage == null)
+            return 0;
+        var radius = globeWater.rect.width * 0.5f;
+        if (radius < 1e-3f)
+            return 0;
+        var mask = ThirdBit(landImage.transform, radius);
+        foreach (var land in extraLand)
+            if (land != null)
+                mask |= ThirdBit(land.transform, radius);
+        return mask;
+    }
+
+    private static int ThirdBit(Transform t, float radius)
+    {
+        var p = t.localPosition / radius;
+        var land = LoadingLooks.LandPoint(p.x, p.y, t.localEulerAngles.z, t.localScale.y);
+        return 1 << (LoadingLooks.LandThird(land.Y) + 1);
+    }
+
+    /// <summary>The globe's width seen from <paramref name="eye"/>, in degrees (self-test); 0 without one.</summary>
+    internal float GlobeDegrees(Vector3 eye)
+    {
+        if (globeWater == null)
+            return 0f;
+        var half = globeWater.rect.width * 0.5f * Mathf.Abs(globeWater.lossyScale.x);
+        var d = Vector3.Distance(eye, globeWater.position);
+        return d > 1e-3f ? 2f * Mathf.Atan(half / d) * Mathf.Rad2Deg : 0f;
+    }
+
     /// <summary>The globe as drawn (self-test): the game's Earth, which its Animator brings up to the pivot.</summary>
     internal Transform Earth { get; private set; }
 
-    /// <summary>Whether the globe's southern land is up (self-test).</summary>
-    internal bool HasSouthLand =>
-        southLand.Count > 0 && southLand[0] != null && southLand[0].activeInHierarchy;
+    /// <summary>Whether all the globe's added land is up (self-test).</summary>
+    internal bool HasExtraLand =>
+        extraLand.Count > 0 && extraLand[0] != null && extraLand[0].activeInHierarchy;
 
     /// <summary>The grid sky (self-test), null outside the flight screen.</summary>
     internal Transform Grid => grid;
@@ -137,7 +171,7 @@ internal sealed class LoadingPlanetarium
     /// graphics. Runs once, after the globe is fitted (<paramref name="layout"/>).</summary>
     public void Adopt(Transform root, LoadingLayout layout, float panelDistance, float eyeHeight)
     {
-        AddSouthLand(root);
+        AddExtraLand(root);
         var mpu = layout.MetersPerUnit;
         if (mpu <= 0f)
             return;
@@ -229,10 +263,10 @@ internal sealed class LoadingPlanetarium
 
     /// <summary>The flat screen only ever shows the globe's top, so the game's land art (Earth/Water/Land, mirrored,
     /// over the upper part) leaves the bottom bare water. Turned, smaller copies (Core
-    /// <see cref="LoadingLooks.SouthLand"/>) go under the same mask (Earth/Water's Mask clips them to the globe) as
+    /// <see cref="LoadingLooks.ExtraLand"/>) go under the same mask (Earth/Water's Mask clips them to the globe) as
     /// the southern land, their shadows still falling the original's way. Added beside the original under a new
     /// name: nothing the Animator binds moves.</summary>
-    private void AddSouthLand(Transform root)
+    private void AddExtraLand(Transform root)
     {
         var land = root.Find("Earth/Water/Land");
         // Without the globe's mask a copy would hang off the globe instead of being clipped to it.
@@ -245,20 +279,21 @@ internal sealed class LoadingPlanetarium
         )
         {
             Plugin.Log.LogInfo(
-                "[ui.menu] planetarium: no masked Earth/Water/Land image; the globe's south stays water"
+                "[ui.menu] planetarium: no masked Earth/Water/Land image; only the globe's top has land"
             );
             return;
         }
+        globeWater = water;
         var radius = water.rect.width * 0.5f;
         var index = land.GetSiblingIndex();
-        foreach (var patch in LoadingLooks.SouthLand)
+        foreach (var patch in LoadingLooks.ExtraLand)
         {
             var copy = Object.Instantiate(land.gameObject, water, false);
-            copy.name = "Land (south)";
+            copy.name = "Land (PeakXR)";
             // Right after the original, so anything drawn over the land still draws over these.
             copy.transform.SetSiblingIndex(++index);
-            southLand.Add(copy);
-            southImages.Add(copy.GetComponent<Image>());
+            extraLand.Add(copy);
+            extraImages.Add(copy.GetComponent<Image>());
             var t = copy.transform;
             var mirror = patch.FlipMirror ? -1f : 1f;
             t.SetLocalPositionAndRotation(
@@ -316,9 +351,9 @@ internal sealed class LoadingPlanetarium
         {
             var c = landImage.color;
             var a = landImage.canvasRenderer.GetAlpha();
-            for (int i = 0; i < southImages.Count; i++)
+            for (int i = 0; i < extraImages.Count; i++)
             {
-                var image = southImages[i];
+                var image = extraImages[i];
                 if (image == null)
                     continue;
                 if (image.color != c)
@@ -383,7 +418,7 @@ internal sealed class LoadingPlanetarium
         }
         if (plane != null && plane.localScale == planeScaleSet)
             plane.localScale = planeScale;
-        foreach (var land in southLand)
+        foreach (var land in extraLand)
             if (land != null)
             {
                 // Out of the screen at once: Destroy waits for the frame's end, and a screen adopted again this frame
@@ -391,9 +426,10 @@ internal sealed class LoadingPlanetarium
                 land.transform.SetParent(null, false);
                 Object.Destroy(land);
             }
-        southLand.Clear();
-        southImages.Clear();
+        extraLand.Clear();
+        extraImages.Clear();
         landImage = null;
+        globeWater = null;
         plane = null;
         PlaneGraphic = null;
         StarStyle = null;

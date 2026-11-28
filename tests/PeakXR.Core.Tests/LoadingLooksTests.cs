@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace PeakXR.Core.Tests;
 
 public class LoadingLooksTests
@@ -286,26 +288,48 @@ public class LoadingLooksTests
         );
 
     [Fact]
-    public void SouthLand_EveryPatchPointsDownInsideTheLowerHalf()
+    public void ExtraLand_EveryPatchLandsOnTheGlobe()
     {
-        foreach (var patch in LoadingLooks.SouthLand)
+        foreach (var p in LoadingLooks.ExtraLand)
         {
-            // The art's land sits about 0.35 radii above its rect's centre at full scale.
-            var land =
-                new System.Numerics.Vector2(patch.X, patch.Y)
-                + 0.35f * patch.Scale * LoadingLooks.LandDirection(patch.TurnDeg);
-            Assert.True(LoadingLooks.LandDirection(patch.TurnDeg).Y < -0.5f, $"patch {patch}");
-            Assert.InRange(land.Y, -1f, -0.3f);
-            Assert.True(land.Length() < 1f, $"patch {patch} lands off the globe");
+            var land = LoadingLooks.LandPoint(p.X, p.Y, p.TurnDeg, p.Scale);
+            Assert.True(land.Length() < 0.95f, $"patch {p} lands at {land}");
+            Assert.True(land.Y < 1f / 3f, $"patch {p} lands on the top the game already covers");
         }
     }
 
     [Fact]
-    public void SouthLand_PatchesDiffer()
+    public void ExtraLand_WithTheGamesOwnLandCoversEveryThird()
     {
-        var a = LoadingLooks.SouthLand[0];
-        var b = LoadingLooks.SouthLand[1];
-        Assert.NotEqual(a.FlipMirror, b.FlipMirror);
-        Assert.True(MathF.Sign(a.X) != MathF.Sign(b.X));
+        // The game's land: 252 of 1000 units up, unturned, full size.
+        var thirds = new HashSet<int>
+        {
+            LoadingLooks.LandThird(LoadingLooks.LandPoint(0f, 0.252f, 0f, 1f).Y),
+        };
+        foreach (var p in LoadingLooks.ExtraLand)
+            thirds.Add(
+                LoadingLooks.LandThird(LoadingLooks.LandPoint(p.X, p.Y, p.TurnDeg, p.Scale).Y)
+            );
+        Assert.Equal(new HashSet<int> { -1, 0, 1 }, thirds);
     }
+
+    [Fact]
+    public void ExtraLand_PatchesDiffer()
+    {
+        // No two patches share a turn, and both mirror ways and both sides are used: none reads as a copy.
+        var turns = new HashSet<float>();
+        foreach (var p in LoadingLooks.ExtraLand)
+            Assert.True(turns.Add(p.TurnDeg));
+        Assert.Contains(LoadingLooks.ExtraLand, p => p.FlipMirror);
+        Assert.Contains(LoadingLooks.ExtraLand, p => !p.FlipMirror);
+        Assert.Contains(LoadingLooks.ExtraLand, p => p.X < 0f);
+        Assert.Contains(LoadingLooks.ExtraLand, p => p.X > 0f);
+    }
+
+    [Theory]
+    [InlineData(0.5f, 1)]
+    [InlineData(0f, 0)]
+    [InlineData(-0.5f, -1)]
+    public void LandThird_SplitsTheGlobeInThree(float y, int third) =>
+        Assert.Equal(third, LoadingLooks.LandThird(y));
 }

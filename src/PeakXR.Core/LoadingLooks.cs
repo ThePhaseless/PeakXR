@@ -3,8 +3,8 @@ using System.Numerics;
 
 namespace PeakXR.Core;
 
-/// <summary>One patch of the flight globe's southern land (<see cref="LoadingLooks.SouthLand"/>).</summary>
-public readonly record struct SouthLandPatch(
+/// <summary>One patch of land added to the flight globe (<see cref="LoadingLooks.ExtraLand"/>).</summary>
+public readonly record struct LandPatch(
     float TurnDeg,
     float Scale,
     float X,
@@ -202,15 +202,22 @@ public static class LoadingLooks
         return Vector3.Normalize(p);
     }
 
-    /// <summary>The flight globe's southern land: patches cut from the game's land art (which covers only the top the
-    /// flat screen shows), each turned to point down, shrunk and placed apart, one mirrored the other way, so the
-    /// south does not read as a copy of the north. Turn in degrees (counter-clockwise), scale against the original,
-    /// centre in globe radii from the globe's.</summary>
-    public static readonly SouthLandPatch[] SouthLand =
+    /// <summary>Land added to the flight globe, whose own land art (Earth/Water/Land) covers only the top the flat
+    /// screen shows: patches cut from that art, each turned so its land points where it should go, shrunk, placed
+    /// apart and mirrored differently, so the globe reads as a whole planet and no patch as a copy. Two in the south,
+    /// two smaller ones either side of the middle band (the plane's orbit passes over the top only). Turn in degrees
+    /// (counter-clockwise), scale against the original, centre in globe radii from the globe's.</summary>
+    public static readonly LandPatch[] ExtraLand =
     {
         new(200f, 0.7f, -0.36f, -0.44f, false),
         new(160f, 0.55f, 0.39f, -0.46f, true),
+        new(95f, 0.45f, -0.42f, 0.04f, true),
+        new(268f, 0.4f, 0.45f, -0.06f, false),
     };
+
+    /// <summary>How far the land in the game's land art sits from its rect's centre, in globe radii at scale 1 (the
+    /// original, 252 units up on a 1000-unit globe, shows its land at about 0.6).</summary>
+    public const float LandReach = 0.35f;
 
     /// <summary>Where the land in a patch ends up from the patch's centre, as a unit direction: the art's land sits
     /// toward the top of its own rect, so it is that direction turned by the patch.</summary>
@@ -219,6 +226,16 @@ public static class LoadingLooks
         var a = turnDeg * DegToRad;
         return new Vector2(-MathF.Sin(a), MathF.Cos(a));
     }
+
+    /// <summary>Where a land image's land sits on the globe, in globe radii from its centre.</summary>
+    public static Vector2 LandPoint(float x, float y, float turnDeg, float scale) =>
+        new Vector2(x, y) + LandReach * MathF.Abs(scale) * LandDirection(turnDeg);
+
+    /// <summary>The globe third a point (globe radii) falls in: 1 top, 0 middle, -1 bottom.</summary>
+    public static int LandThird(float y) =>
+        y > 1f / 3f ? 1
+        : y < -1f / 3f ? -1
+        : 0;
 
     /// <summary>The local offset that a child turned by <paramref name="turnDeg"/> and scaled by
     /// (<paramref name="scaleX"/>, <paramref name="scaleY"/>) needs to move by <paramref name="parentOffset"/> in its
