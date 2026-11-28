@@ -333,15 +333,21 @@ internal sealed partial class SelfTestRunner
         var info = new ItemHoldInfo();
         yield return WaitFor(() => info.Bind(world) && info.FitReady, 2f);
         var rightRig = HandRig.Built(false);
-        if (!info.FitReady || rightRig == null || !GripMove.TryGetAlt(world.name, out var jaw))
+        if (!info.FitReady || rightRig == null || !GripMove.TryGetAlt(world.name, out _))
         {
             failures.Add(item + ": no fit on the skull at rest");
             yield break;
         }
-        // The jaw grip's hand bone as ItemHoldInfo seats it: the palm-up controller on the jaw point, the bone at the
-        // wrist offset from it, in the right frame, then this hand's hold.
-        rightRig.ControllerToBone(out var lp, out _);
-        var jawBone = jaw.Point(info.BoundsMin.N(), info.BoundsMax.N()).U() + jaw.Rotation.U() * lp;
+        // The jaw grip's hand bone as ItemHoldInfo seats it (tilted off the forearm when it must be), in the right
+        // frame, then this hand's hold.
+        if (!info.JawBone(out var jawBone))
+        {
+            failures.Add(
+                item
+                    + ": the fit refused the jaw grip (see the [avatar] grip choice ... jaw dropped line)"
+            );
+            yield break;
+        }
         var target = world.transform.TransformPoint(
             info.HoldLocal(jawBone, left, primaryGrip: true)
         );

@@ -248,6 +248,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.504: named left planes that broke a rule the collider planes keep.</summary>
     readonly List<string> sweepNamedProblems = new();
 
+    /// <summary>vr.504: moved grips (GripMove) and jaw grips the forearm guard refused, so the game's grip stays.</summary>
+    readonly List<string> sweepDroppedGrips = new();
+
     /// <summary>vr.504 fails when one left-hold fit takes longer than this, milliseconds: a fit runs on the frame an
     /// item is first held at a grip pose.</summary>
     const float SweepFitBudget = 5f;
@@ -317,6 +320,7 @@ internal sealed partial class SelfTestRunner
             0f
         );
         sweepNamedProblems.Clear();
+        sweepDroppedGrips.Clear();
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
@@ -483,6 +487,7 @@ internal sealed partial class SelfTestRunner
             || unlike.Count > 0
             || staleKnown.Count > 0
             || sweepNamedProblems.Count > 0
+            || sweepDroppedGrips.Count > 0
             || ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
             || died != null
         )
@@ -516,6 +521,12 @@ internal sealed partial class SelfTestRunner
                         sweepNamedProblems.Count > 0
                             ? "; a named left plane breaks a rule: "
                                 + string.Join("; ", sweepNamedProblems)
+                            : ""
+                    )
+                    + (
+                        sweepDroppedGrips.Count > 0
+                            ? "; a moved or chosen grip the forearm guard dropped: "
+                                + string.Join("; ", sweepDroppedGrips)
                             : ""
                     )
                     + (
@@ -709,6 +720,12 @@ internal sealed partial class SelfTestRunner
             }
             else
                 row.Right = hold;
+            // A grip move or a jaw grip the guard refused leaves the game's grip in place, which no other clause sees.
+            info.MovedGrip(out _, out _, out bool moveDropped);
+            if (moveDropped || info.JawDropped)
+                sweepDroppedGrips.Add(
+                    $"{prefab.name} {(left ? "left" : "right")}: {(moveDropped ? "move" : "jaw")}"
+                );
             // One close shot a hand: the right always, the left where it is no plain mirror or did not pass, and both
             // in a run filtered to named items (-peakxr-sweep-items), for the side-by-side symmetry check.
             if (

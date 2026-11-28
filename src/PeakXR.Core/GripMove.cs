@@ -117,13 +117,14 @@ public static class GripMove
         ["Cure-All"] = Neck(new Vector3(0f, 0.19f, 0.18f)),
         ["Balloon"] = Neck(new Vector3(0f, -0.40f, 0f)),
         ["BalloonBunch"] = Neck(new Vector3(0f, -0.30f, 0.04f)),
-        // The bail runs across x: the fist takes it like a bucket handle, the body hanging below.
+        // The fist on the bail's top with the bail above the thumb: the body hangs below the fist like the
+        // Lantern's in a level, thumb-up hold (a forearm along +y laid it on its side).
         ["Lantern_Faerie"] = new(
             true,
             new Vector3(0f, 0.50f, 0f),
-            Vector3.UnitX,
-            true,
             Up,
+            false,
+            Vector3.Zero,
             SecondGripKind.MirroredHandR
         ),
         ["C_Pawn B"] = Neck(new Vector3(0f, -0.155f, 0.015f)),
@@ -176,6 +177,60 @@ public static class GripMove
         var now = UnityQuat.Rotate(q, GripFrame.Forearm);
         var angle = MathF.Atan2(Vector3.Dot(Vector3.Cross(now, hint), t), Vector3.Dot(now, hint));
         return Quaternion.Normalize(UnityQuat.Mul(Quaternion.CreateFromAxisAngle(t, angle), q));
+    }
+
+    /// <summary>The tilt step <see cref="ClearForearm"/> tries, degrees.</summary>
+    public const float TiltStepDegrees = 10f;
+
+    /// <summary>The most <see cref="ClearForearm"/> tilts a grip, degrees.</summary>
+    public const float TiltMaxDegrees = 80f;
+
+    /// <summary>
+    /// <paramref name="grip"/> (a grip-frame rotation in the item frame) tilted by the smallest
+    /// <see cref="TiltStepDegrees"/> multiple about the palm axis (the tube leaning toward or from the forearm) or the
+    /// tube (the forearm swinging across the palm) that keeps <paramref name="depth"/> within
+    /// <paramref name="limit"/>; the least deep of a step's tilts wins. A grip already within it, or a NaN depth
+    /// (nothing to measure), is kept. <paramref name="met"/> is false, and the grip kept, when no tilt up to
+    /// <see cref="TiltMaxDegrees"/> clears: a moved fist whose level forearm runs into the item's body (#221).
+    /// </summary>
+    public static Quaternion ClearForearm(
+        Quaternion grip,
+        Func<Quaternion, float> depth,
+        float limit,
+        out float degrees,
+        out bool met
+    )
+    {
+        degrees = 0f;
+        met = true;
+        if (!(depth(grip) > limit))
+            return grip;
+        for (float a = TiltStepDegrees; a <= TiltMaxDegrees + 0.01f; a += TiltStepDegrees)
+        {
+            var best = grip;
+            float bestDepth = float.PositiveInfinity;
+            bool found = false;
+            for (int i = 0; i < 4; i++)
+            {
+                var axis = i < 2 ? Vector3.UnitX : GripFrame.ThumbSide;
+                float angle = (i % 2 == 0 ? a : -a) * UnityQuat.Deg2Rad;
+                var q = Quaternion.Normalize(
+                    UnityQuat.Mul(grip, Quaternion.CreateFromAxisAngle(axis, angle))
+                );
+                float d = depth(q);
+                // Negated: a NaN depth (nothing to measure) refuses nothing.
+                if (d > limit || (found && !(d < bestDepth)))
+                    continue;
+                (best, bestDepth, found) = (q, float.IsNaN(d) ? float.NegativeInfinity : d, true);
+            }
+            if (found)
+            {
+                degrees = a;
+                return best;
+            }
+        }
+        met = false;
+        return grip;
     }
 
     /// <summary>A right-hand grip with the palm facing item +y and the fingers along <paramref name="front"/>'s level
