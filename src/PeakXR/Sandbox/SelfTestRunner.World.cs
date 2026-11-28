@@ -111,6 +111,7 @@ internal sealed partial class SelfTestRunner
             yield return ExpectBuzz(left, DenyReason.FriendsFar, mark, 2f);
             var cue = cueNote;
             yield return ShotAt("vr-80-campfire-far", VRRig.Instance.Hand(left).position);
+            yield return ShotAt("vr-80-campfire-prompt", fire.Center());
             // The game's prompt for it (GUIManager.cs:1075), noted for the rig run: the head may not be on the fire.
             var gui = GUIManager.instance;
             string prompt =
