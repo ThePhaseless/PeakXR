@@ -284,4 +284,28 @@ public class LoadingLooksTests
             System.Numerics.Vector2.Zero,
             LoadingLooks.LocalOffset(new System.Numerics.Vector2(1f, 1f), 30f, 0f, 1f)
         );
+
+    [Fact]
+    public void SouthLand_EveryPatchPointsDownInsideTheLowerHalf()
+    {
+        foreach (var patch in LoadingLooks.SouthLand)
+        {
+            // The art's land sits about 0.35 radii above its rect's centre at full scale.
+            var land =
+                new System.Numerics.Vector2(patch.X, patch.Y)
+                + 0.35f * patch.Scale * LoadingLooks.LandDirection(patch.TurnDeg);
+            Assert.True(LoadingLooks.LandDirection(patch.TurnDeg).Y < -0.5f, $"patch {patch}");
+            Assert.InRange(land.Y, -1f, -0.3f);
+            Assert.True(land.Length() < 1f, $"patch {patch} lands off the globe");
+        }
+    }
+
+    [Fact]
+    public void SouthLand_PatchesDiffer()
+    {
+        var a = LoadingLooks.SouthLand[0];
+        var b = LoadingLooks.SouthLand[1];
+        Assert.NotEqual(a.FlipMirror, b.FlipMirror);
+        Assert.True(MathF.Sign(a.X) != MathF.Sign(b.X));
+    }
 }

@@ -49,7 +49,7 @@ internal sealed class LoadingPlanetarium
     private Vector3 planeScale;
     private Vector3 planeScaleSet;
     private LoadingScreenAnimation animation;
-    private GameObject southLand;
+    private readonly List<GameObject> southLand = new();
 
     /// <summary>How far ahead the grid sky hangs (self-test): 0 until it is hung.</summary>
     internal float SkyDistance => skySet ? SkyMeters : 0f;
@@ -68,7 +68,8 @@ internal sealed class LoadingPlanetarium
     internal Transform Earth { get; private set; }
 
     /// <summary>Whether the globe's southern land is up (self-test).</summary>
-    internal bool HasSouthLand => southLand != null && southLand.activeInHierarchy;
+    internal bool HasSouthLand =>
+        southLand.Count > 0 && southLand[0] != null && southLand[0].activeInHierarchy;
 
     /// <summary>The grid sky (self-test), null outside the flight screen.</summary>
     internal Transform Grid => grid;
@@ -202,9 +203,10 @@ internal sealed class LoadingPlanetarium
     }
 
     /// <summary>The flat screen only ever shows the globe's top, so the game's land art (Earth/Water/Land, mirrored,
-    /// over the upper part) leaves the bottom bare water. A turned, smaller copy goes under the same mask
-    /// (Earth/Water's Mask clips it to the globe) as the southern land, with its shadow still falling the original's
-    /// way. Added beside the original under a new name: nothing the Animator binds moves.</summary>
+    /// over the upper part) leaves the bottom bare water. Turned, smaller copies (Core
+    /// <see cref="LoadingLooks.SouthLand"/>) go under the same mask (Earth/Water's Mask clips them to the globe) as
+    /// the southern land, their shadows still falling the original's way. Added beside the original under a new
+    /// name: nothing the Animator binds moves.</summary>
     private void AddSouthLand(Transform root)
     {
         var land = root.Find("Earth/Water/Land");
@@ -215,32 +217,36 @@ internal sealed class LoadingPlanetarium
             );
             return;
         }
-        southLand = Object.Instantiate(land.gameObject, water, false);
-        southLand.name = "Land (south)";
-        var t = southLand.transform;
         var radius = water.rect.width * 0.5f;
-        var s = LoadingLooks.SouthLandScale;
-        t.SetLocalPositionAndRotation(
-            new Vector3(
-                LoadingLooks.SouthLandX * radius,
-                LoadingLooks.SouthLandY * radius,
-                land.localPosition.z
-            ),
-            Quaternion.Euler(0f, 0f, land.localEulerAngles.z + LoadingLooks.SouthLandTurn)
-        );
-        t.localScale = new Vector3(land.localScale.x * s, land.localScale.y * s, land.localScale.z);
-        foreach (var shadow in southLand.GetComponents<Shadow>())
+        foreach (var patch in LoadingLooks.SouthLand)
         {
-            var d = shadow.effectDistance;
-            Vector2 parent =
-                land.localRotation * Vector3.Scale(land.localScale, new Vector3(d.x, d.y));
-            var local = LoadingLooks.LocalOffset(
-                new System.Numerics.Vector2(parent.x, parent.y),
-                t.localEulerAngles.z,
-                t.localScale.x,
-                t.localScale.y
+            var copy = Object.Instantiate(land.gameObject, water, false);
+            copy.name = "Land (south)";
+            southLand.Add(copy);
+            var t = copy.transform;
+            var mirror = patch.FlipMirror ? -1f : 1f;
+            t.SetLocalPositionAndRotation(
+                new Vector3(patch.X * radius, patch.Y * radius, land.localPosition.z),
+                Quaternion.Euler(0f, 0f, land.localEulerAngles.z + patch.TurnDeg)
             );
-            shadow.effectDistance = new Vector2(local.X, local.Y);
+            t.localScale = new Vector3(
+                land.localScale.x * patch.Scale * mirror,
+                land.localScale.y * patch.Scale,
+                land.localScale.z
+            );
+            foreach (var shadow in copy.GetComponents<Shadow>())
+            {
+                var d = shadow.effectDistance;
+                Vector2 parent =
+                    land.localRotation * Vector3.Scale(land.localScale, new Vector3(d.x, d.y));
+                var local = LoadingLooks.LocalOffset(
+                    new System.Numerics.Vector2(parent.x, parent.y),
+                    t.localEulerAngles.z,
+                    t.localScale.x,
+                    t.localScale.y
+                );
+                shadow.effectDistance = new Vector2(local.X, local.Y);
+            }
         }
     }
 
@@ -322,9 +328,10 @@ internal sealed class LoadingPlanetarium
         }
         if (plane != null && plane.localScale == planeScaleSet)
             plane.localScale = planeScale;
-        if (southLand != null)
-            Object.Destroy(southLand);
-        southLand = null;
+        foreach (var land in southLand)
+            if (land != null)
+                Object.Destroy(land);
+        southLand.Clear();
         plane = null;
         PlaneGraphic = null;
         StarStyle = null;

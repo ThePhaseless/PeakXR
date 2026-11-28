@@ -3,6 +3,15 @@ using System.Numerics;
 
 namespace PeakXR.Core;
 
+/// <summary>One patch of the flight globe's southern land (<see cref="LoadingLooks.SouthLand"/>).</summary>
+public readonly record struct SouthLandPatch(
+    float TurnDeg,
+    float Scale,
+    float X,
+    float Y,
+    bool FlipMirror
+);
+
 /// <summary>How the VR loading space presents one loading screen, so each kind keeps its own look.</summary>
 public enum LoadingLook
 {
@@ -188,16 +197,23 @@ public static class LoadingLooks
         return Vector3.Normalize(p);
     }
 
-    /// <summary>Turn of the flight globe's southern land, a copy of the game's land art (which covers only the top
-    /// the flat screen shows), in degrees: a half turn puts it on the bottom, the extra 20 keeps it from reading as
-    /// a mirror image of the north.</summary>
-    public const float SouthLandTurn = 200f;
+    /// <summary>The flight globe's southern land: patches cut from the game's land art (which covers only the top the
+    /// flat screen shows), each turned to point down, shrunk and placed apart, one mirrored the other way, so the
+    /// south does not read as a copy of the north. Turn in degrees (counter-clockwise), scale against the original,
+    /// centre in globe radii from the globe's.</summary>
+    public static readonly SouthLandPatch[] SouthLand =
+    {
+        new(200f, 0.7f, -0.36f, -0.44f, false),
+        new(160f, 0.55f, 0.39f, -0.46f, true),
+    };
 
-    /// <summary>The southern land's size against the northern, and its centre in globe radii from the globe's.</summary>
-    public const float SouthLandScale = 0.85f;
-
-    public const float SouthLandX = 0.06f;
-    public const float SouthLandY = -0.2f;
+    /// <summary>Where the land in a patch ends up from the patch's centre, as a unit direction: the art's land sits
+    /// toward the top of its own rect, so it is that direction turned by the patch.</summary>
+    public static Vector2 LandDirection(float turnDeg)
+    {
+        var a = turnDeg * DegToRad;
+        return new Vector2(-MathF.Sin(a), MathF.Cos(a));
+    }
 
     /// <summary>The local offset that a child turned by <paramref name="turnDeg"/> and scaled by
     /// (<paramref name="scaleX"/>, <paramref name="scaleY"/>) needs to move by <paramref name="parentOffset"/> in its
