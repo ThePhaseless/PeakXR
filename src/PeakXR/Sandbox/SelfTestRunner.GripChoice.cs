@@ -106,7 +106,11 @@ internal sealed partial class SelfTestRunner
             }
         }
         var skull = FindItem(all, "Cursed Skull");
-        if (skull == null || !GripMove.TryGetAlt(skull.name, out _))
+        if (skull != null && GripMove.JawParked && GripMove.TryGetJaw(skull.name, out _))
+            notes.Add(
+                "Cursed Skull: the jaw grip is parked (GripMove.JawParked, #221), not judged"
+            );
+        else if (skull == null || !GripMove.TryGetAlt(skull.name, out _))
             failures.Add("Cursed Skull not in the database or has no jaw grip");
         else
         {

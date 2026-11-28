@@ -146,11 +146,47 @@ public static class GripMove
     {
         move = default;
         var key = ItemFront.Key(name);
+        return key != null && !ParkedNames.Contains(key) && Moves.TryGetValue(key, out move);
+    }
+
+    /// <summary>The table entry of the item named <paramref name="name"/>, parked or not (tests, tools).</summary>
+    public static bool TryGetEntry(string name, out GripMoveEntry move)
+    {
+        move = default;
+        var key = ItemFront.Key(name);
         return key != null && Moves.TryGetValue(key, out move);
     }
 
-    /// <summary>The second main grip the player may choose on the item named <paramref name="name"/>.</summary>
-    public static bool TryGetAlt(string name, out JawGrip alt)
+    /// <summary>
+    /// Moves kept in the table but not used: against the item's convex collider hull the forearm guard reads every
+    /// neck and knot grip as deep in the item, whatever the drawn mesh shows (#221). The items keep the game's grips
+    /// until the forearm depth is measured on the drawn meshes.
+    /// </summary>
+    // shortcut: parked by name; replace with per-item allowances measured on the drawn meshes, or delete the moves.
+    public static IReadOnlyCollection<string> Parked => ParkedNames;
+
+    private static readonly HashSet<string> ParkedNames = new(StringComparer.Ordinal)
+    {
+        "Antidote",
+        "Cure-All",
+        "Balloon",
+        "BalloonBunch",
+        "C_Pawn B",
+        "C_Pawn W",
+        "C_Pawn_m Variant",
+    };
+
+    /// <summary>The Cursed Skull's jaw grip is parked with the neck moves: the guard refuses it on the collider hull
+    /// (#221).</summary>
+    public const bool JawParked = true;
+
+    /// <summary>The second main grip the player may choose on the item named <paramref name="name"/>; none while
+    /// <see cref="JawParked"/>.</summary>
+    public static bool TryGetAlt(string name, out JawGrip alt) =>
+        TryGetJaw(name, out alt) && !JawParked;
+
+    /// <summary>The Cursed Skull's jaw grip, parked or not (tests, tools).</summary>
+    public static bool TryGetJaw(string name, out JawGrip alt)
     {
         alt = default;
         if (!string.Equals(ItemFront.Key(name), "Cursed Skull", StringComparison.Ordinal))

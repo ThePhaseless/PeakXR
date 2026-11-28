@@ -27,7 +27,7 @@ public class GripMoveTests
         float z
     )
     {
-        Assert.True(GripMove.TryGet(name, out var move));
+        Assert.True(GripMove.TryGetEntry(name, out var move));
         Assert.True(move.Moves);
         TestUtil.Near(new Vector3(x, y, z), move.Fist, 1e-6f);
     }
@@ -39,7 +39,7 @@ public class GripMoveTests
     [InlineData("Anti-Rope Spool(Clone)", SecondGripKind.OppositeRim)]
     public void TryGet_CarriesTheSecondGripKind(string name, SecondGripKind kind)
     {
-        Assert.True(GripMove.TryGet(name, out var move));
+        Assert.True(GripMove.TryGetEntry(name, out var move));
         Assert.Equal(kind, move.Second);
     }
 
@@ -72,7 +72,7 @@ public class GripMoveTests
         // its negative where either sign is taken), are the same grip in either hand.
         foreach (var name in GripMove.Items)
         {
-            Assert.True(GripMove.TryGet(name, out var m));
+            Assert.True(GripMove.TryGetEntry(name, out var m));
             Assert.Equal(0f, m.Fist.X);
             Assert.Equal(0f, m.Forearm.X);
             var mirrored = new Vector3(-m.Tube.X, m.Tube.Y, m.Tube.Z);
@@ -302,7 +302,7 @@ public class GripMoveTests
     [Fact]
     public void Bottle_TubeIsUp_WhicheverWayTheGameHeldIt()
     {
-        Assert.True(GripMove.TryGet("Antidote", out var m));
+        Assert.True(GripMove.TryGetEntry("Antidote", out var m));
         Assert.False(m.EitherSign);
         var q = m.Rotation(UnityQuat.Euler(0f, 180f, 0f)); // the game's tube points down -z
         TestUtil.Near(Y, R(q, GripFrame.ThumbSide));
@@ -336,7 +336,7 @@ public class GripMoveTests
     [Fact]
     public void SkullJaw_SitsAboveTheBottom_AQuarterDepthTowardTheFront_OnTheMirrorPlane()
     {
-        Assert.True(GripMove.TryGetAlt("Cursed Skull(Clone)", out var jaw));
+        Assert.True(GripMove.TryGetJaw("Cursed Skull(Clone)", out var jaw));
         var min = new Vector3(-0.30f, -0.20f, -0.40f);
         var max = new Vector3(0.32f, 0.36f, 0.20f);
         // The skull's front is -z, so the jaw is a quarter of the 0.60 depth ahead of the centre z -0.10.
@@ -360,7 +360,31 @@ public class GripMoveTests
     [InlineData("Antidote")]
     [InlineData(null)]
     public void TryGetAlt_OnlyTheCursedSkull(string name) =>
-        Assert.False(GripMove.TryGetAlt(name, out _));
+        Assert.False(GripMove.TryGetJaw(name, out _));
+
+    [Theory]
+    [InlineData("Antidote")]
+    [InlineData("Cure-All(Clone)")]
+    [InlineData("Balloon")]
+    [InlineData("BalloonBunch")]
+    [InlineData("C_Pawn B")]
+    [InlineData("C_Pawn W")]
+    [InlineData("C_Pawn_m Variant(Clone)")]
+    public void ParkedMoves_KeepTheGameGrips_TheirEntryKept(string name)
+    {
+        Assert.False(GripMove.TryGet(name, out _));
+        Assert.True(GripMove.TryGetEntry(name, out var entry));
+        Assert.True(entry.Moves);
+    }
+
+    [Theory]
+    [InlineData("Lantern_Faerie")]
+    [InlineData("RopeSpool")]
+    [InlineData("Anti-Rope Spool")]
+    public void UnparkedEntries_StayInUse(string name) => Assert.True(GripMove.TryGet(name, out _));
+
+    [Fact]
+    public void TheJaw_IsParked() => Assert.False(GripMove.TryGetAlt("Cursed Skull", out _));
 
     [Fact]
     public void MirrorAcross_PlusX_ThroughTheOrigin_EqualsMirrorX()
