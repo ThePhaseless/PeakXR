@@ -776,7 +776,8 @@ public class RigMathTests
     [Theory]
     // A 0.07 m goal drop in one frame on a 0.04 m lag at 30 fps.
     [InlineData(-0.04f, -0.07f, 0.033f)]
-    // vr.307-ledge-lean (full VR runs): the lag the follow started from and the frame's dt.
+    // vr.307-ledge-lean (full VR runs): the logged lag the follow started from and dt; the split of that lag into
+    // last frame's lag and this frame's drop is assumed.
     [InlineData(-0.04f, -0.0645f, 0.0347f)]
     [InlineData(-0.05f, -0.0904f, 0.0177f)]
     [InlineData(-0.05f, -0.0823f, 0.0259f)]
