@@ -25,7 +25,7 @@ internal sealed class UIWorldRuntime : MonoBehaviour
     private readonly HudLayout hud = new();
     private readonly HudSplit split = new();
     private readonly BackdropProbe backdrop = new();
-    private readonly object fadeOwner = "ui.world game transition";
+    private readonly object fadeOwner = new Core.FadeOwner("ui.world game transition");
     private LaserPointer pointer;
     private readonly MenuPoke poke = new();
     private FadeSphere sphere;

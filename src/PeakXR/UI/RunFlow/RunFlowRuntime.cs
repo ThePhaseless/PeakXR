@@ -48,7 +48,7 @@ internal sealed class RunFlowRuntime : MonoBehaviour
 
     private static RunFlowRuntime instance;
 
-    private readonly object portalOwner = "ui.runflow portal";
+    private readonly object portalOwner = new FadeOwner("ui.runflow portal");
     private readonly RunFlowRumble rumble = new();
     private readonly AnalogButton leftTrigger = new();
     private readonly AnalogButton rightTrigger = new();

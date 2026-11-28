@@ -146,7 +146,7 @@ internal static class LocomotionInput
     private static NVector2 testPush;
     private static float testPushUntil = float.NegativeInfinity;
     private static readonly RecenterFade Fade = new();
-    private static readonly object FadeOwner = "player.locomotion recenter";
+    private static readonly object FadeOwner = new FadeOwner("player.locomotion recenter");
 
     /// <summary>interact.physical is installed and handles interact, use and drop.</summary>
     public static bool PhysicalOwnsHands;

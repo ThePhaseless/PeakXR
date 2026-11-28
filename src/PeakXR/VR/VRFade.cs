@@ -25,13 +25,27 @@ public static class VRFade
 
     public static void Clear(object owner) => holds.Clear(owner);
 
-    /// <summary>Who asks for the strongest fade right now, for logs and the self-test: the owner's text when it is a
-    /// string, else its type name; "none" when nothing holds.</summary>
-    public static string Holder =>
-        holds.Strongest(Time.unscaledTime) switch
+    /// <summary>Who asks for the strongest fade right now, for logs and the self-test: each owner tied at the top by
+    /// its text (a Unity object by its type name), sorted and joined by " + "; "none" when nothing holds.</summary>
+    public static string Holder
+    {
+        get
         {
-            null => "none",
-            string name => name,
-            var owner => owner is Object ? owner.GetType().Name : owner.ToString(),
-        };
+            holds.Strongest(Time.unscaledTime, holderScratch);
+            if (holderScratch.Count == 0)
+                return "none";
+            if (holderScratch.Count == 1)
+                return Name(holderScratch[0]);
+            var names = new string[holderScratch.Count];
+            for (int i = 0; i < names.Length; i++)
+                names[i] = Name(holderScratch[i]);
+            System.Array.Sort(names, System.StringComparer.Ordinal);
+            return string.Join(" + ", names);
+        }
+    }
+
+    private static readonly System.Collections.Generic.List<object> holderScratch = new();
+
+    private static string Name(object owner) =>
+        owner is Object ? owner.GetType().Name : owner.ToString();
 }

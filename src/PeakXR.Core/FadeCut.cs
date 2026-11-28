@@ -55,16 +55,29 @@ public sealed class FadeHolds
 
     /// <summary>The owner of the strongest live hold at <paramref name="now"/>, null when none: lets a log or the
     /// self-test say who holds the view black.</summary>
-    public object Strongest(float now)
+    /// <summary>Every owner tied at the strongest live hold at <paramref name="now"/>, in no set order; none when
+    /// nothing holds. Lets a log or the self-test say who holds the view black, ties included.</summary>
+    public void Strongest(float now, ICollection<object> into)
     {
-        object owner = null;
-        float max = 0f;
+        into.Clear();
+        float max = Target(now);
+        if (max <= 0f)
+            return;
         foreach (var pair in holds)
-            if (pair.Value.Until > now && pair.Value.Alpha > max)
-            {
-                max = pair.Value.Alpha;
-                owner = pair.Key;
-            }
-        return owner;
+            if (pair.Value.Until > now && pair.Value.Alpha >= max)
+                into.Add(pair.Key);
     }
+}
+
+/// <summary>
+/// A <see cref="FadeHolds"/> key with a name for logs. Owners compare by reference: two equal strings are one key, so
+/// a recreated runtime or a second instance would clear the other's hold.
+/// </summary>
+public sealed class FadeOwner
+{
+    private readonly string name;
+
+    public FadeOwner(string name) => this.name = name;
+
+    public override string ToString() => name;
 }

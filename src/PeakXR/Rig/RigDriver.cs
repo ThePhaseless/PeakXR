@@ -302,7 +302,7 @@ internal sealed class RigDriver : MonoBehaviour
     // Cameras kept out of the headset while the fallback renders, with the eye mask each had.
     private readonly List<(Camera Cam, StereoTargetEyeMask Eye)> silencedCameras = new();
     private readonly List<AudioListener> mutedListeners = new();
-    private readonly object wallFadeOwner = "rig.camera wall or eye guard";
+    private readonly object wallFadeOwner = new FadeOwner("rig.camera wall or eye guard");
     private Camera[] cameraBuffer = new Camera[16];
 
     private VRRig rig;
