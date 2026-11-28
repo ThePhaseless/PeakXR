@@ -33,8 +33,9 @@ internal sealed class SlotGhosts : MonoBehaviour
     private const float HoverScale = 1.15f;
 
     /// <summary>The uses ring's outer diameter as a fraction of the catch diameter. Its inner edge (Core
-    /// <see cref="UsesRing.Inner"/> of it) lies under the slot ring's outer half, which is drawn over it, so the white
-    /// slot ring and its state colour stay whole; its outer edge stops short of the catch circle, so neighbours two
+    /// <see cref="UsesRing.Inner"/> of it) lies under the slot ring's outer half; the slot ring is drawn over it, but
+    /// at rest that ring is faint (<see cref="RingAlpha"/>), so over the uses ring's dark rim it reads dimmer and its
+    /// state colour shows mostly on its inner half. The outer edge stops short of the catch circle, so neighbours two
     /// radii apart keep a gap even with one of them hovered (<see cref="HoverScale"/>).</summary>
     internal const float UsesSize = 0.9f;
 

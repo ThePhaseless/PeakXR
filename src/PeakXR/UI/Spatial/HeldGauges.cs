@@ -43,6 +43,7 @@ internal sealed class HeldGauges
     private float packFuel = -1f;
     private RectTransform staminaFrame;
     private RectTransform shownFrame;
+    private CanvasGroup staminaGroup;
     private CanvasRenderer frameRenderer;
     private Canvas frameCanvas;
     private readonly Vector3[] frameCorners = new Vector3[4];
@@ -137,6 +138,7 @@ internal sealed class HeldGauges
         bool menu = UsesRingView.MenuOpen;
         SetFuel(menu || ropeOn ? -1f : fuel);
         staminaFrame = gui.bar != null ? gui.bar.staminaBarOutline : null;
+        staminaGroup = gui.staminaCanvasGroup;
         ShowPack(menu ? -1f : PackFuel(c));
         Pose(rig);
     }
@@ -302,10 +304,13 @@ internal sealed class HeldGauges
         packRoot.transform.localScale = new Vector3(size, size, size);
     }
 
-    /// <summary>The stamina bar frame is drawn: active, its canvas on, and not faded out by a CanvasGroup.</summary>
+    /// <summary>The stamina bar frame is drawn: active, its canvas on, and not faded out by a CanvasGroup, numbness's
+    /// fade of <c>staminaCanvasGroup</c> included (A/GUIManager.cs:1277), wherever ui.world moved the bar.</summary>
     private bool FrameDrawn(RectTransform frame)
     {
         if (frame == null || !frame.gameObject.activeInHierarchy)
+            return false;
+        if (staminaGroup != null && staminaGroup.alpha <= 0.01f)
             return false;
         if (frame != shownFrame)
         {

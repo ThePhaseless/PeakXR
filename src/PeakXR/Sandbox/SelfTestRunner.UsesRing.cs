@@ -46,6 +46,12 @@ internal sealed partial class SelfTestRunner
         }
         var rig = VRRig.Instance;
         var gui = GUIManager.instance;
+        // The label clearance needs the labels shown, as a player who uses them has them.
+        if (!s.ButtonLabels.Value)
+        {
+            s.ButtonLabels.Value = true;
+            OnRestore(() => s.ButtonLabels.Value = false);
+        }
         var fails = new List<string>();
         var notes = new List<string>();
 
