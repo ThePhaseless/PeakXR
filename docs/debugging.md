@@ -65,7 +65,7 @@ With `Mode = Auto` (the default), the preloader checks once, before the game sta
   - `NoServer`: SteamVR was not running. Under Proton with state `-1` no VR DLL is loaded at all, and the note says `Proton state -1`.
   - `NotInstalled`: no SteamVR is registered (`no OpenVR runtime registered`), or the package lacks the DLL (`openvr_api.dll not packaged`).
   - `Failed`: the init or a call after it failed. The note has OpenVR's error name or the cause. `last probe did not finish` means the previous launch died inside the check; this launch skipped it and plays flat, and the next launch checks again.
-  - `TimedOut`: no answer in time (`no answer`, or `Proton still initialising`). Proton's helper gets up to 5 s, then the OpenVR check gets what is left of those 5 s, but at least 3 s. A timeout also ends as `NoHeadset Disabled`.
+  - `TimedOut`: no answer in time (`no answer`, or `Proton still initialising`). Proton's helper gets up to 5 s, then the OpenVR check gets its own 4 s, so the launch waits at most 9 s. A timeout also ends as `NoHeadset Disabled`.
 - `missing export <name>` in the note means the `openvr_api.dll` in `BepInEx/patchers/PeakXR/RuntimeDeps/OpenVR` lacks a function PeakXR calls. SteamVR may be fine: the file is damaged or replaced, or PeakXR has a bug. Reinstall PeakXR, and report it if the line stays.
 - `OpenXR runtime` is the active OpenXR runtime's kind (`SteamVR`, `Wine` for Proton's bridge, `Other`, `Unreadable` or `None`) and its manifest path. With a headset, `SteamVR` and `Wine` start OpenXR, and the rest start OpenVR.
 - The end is the verdict: `Detected OpenXR`, `Detected OpenVR` or `NoHeadset Disabled`.

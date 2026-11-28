@@ -370,3 +370,21 @@ public class XRStartDecisionTests
         Assert.Equal(1, XRStartDecision.ConfigVersion);
     }
 }
+
+public class XRStartDecisionBudgetTests
+{
+    // #260: under Proton a running headset's Background init took 2133-2185 ms, after a 1.8-3.5 s Proton wait.
+    [Fact]
+    public void OpenVRWait_IsItsOwn_WithRoomForASlowerInit() =>
+        Assert.True(XRStartDecision.OpenVRWait >= TimeSpan.FromSeconds(4));
+
+    [Fact]
+    public void DetectLimit_IsTheProtonWaitPlusTheOpenVRWait_AndStaysBounded()
+    {
+        Assert.Equal(
+            XRStartDecision.ProtonWait + XRStartDecision.OpenVRWait,
+            XRStartDecision.DetectLimit
+        );
+        Assert.True(XRStartDecision.DetectLimit <= TimeSpan.FromSeconds(10));
+    }
+}

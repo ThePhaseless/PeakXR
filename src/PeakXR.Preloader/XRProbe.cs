@@ -19,13 +19,6 @@ namespace PeakXR.Preloader;
 /// </summary>
 internal static class XRProbe
 {
-    /// <summary>The Proton poll's limit; the OpenVR probe gets what is left of it, but never less than
-    /// <see cref="OpenVRFloor"/>.</summary>
-    private static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
-
-    /// <summary>A slow Proton helper must not leave a running headset too little time to answer (about 2 s).</summary>
-    private static readonly TimeSpan OpenVRFloor = TimeSpan.FromSeconds(3);
-
     /// <summary>The probe's own log, appended line by line before each call into Valve's DLL: BepInEx writes
     /// LogOutput.log only after the preloader, so a crash in the probe would leave nothing there.</summary>
     public const string ProbeLogName = "PeakXR-probe.log";
@@ -72,7 +65,7 @@ internal static class XRProbe
             int? first = ProtonState();
             int? state = first;
             // 0: the helper's own init still runs, and any OpenVR or OpenXR load would block until it ends.
-            while (state == 0 && clock.Elapsed < Budget)
+            while (state == 0 && clock.Elapsed < XRStartDecision.ProtonWait)
             {
                 Thread.Sleep(ProtonPoll);
                 state = ProtonState();
@@ -101,10 +94,11 @@ internal static class XRProbe
             else
             {
                 var started = clock.ElapsedMilliseconds;
-                var remaining = Budget - clock.Elapsed;
-                if (remaining < OpenVRFloor)
-                    remaining = OpenVRFloor;
-                openVR = RunOpenVR(Path.Combine(openVRDepsDir, OpenVRDll), remaining, log);
+                openVR = RunOpenVR(
+                    Path.Combine(openVRDepsDir, OpenVRDll),
+                    XRStartDecision.OpenVRWait,
+                    log
+                );
                 openVRMs = clock.ElapsedMilliseconds - started;
             }
         }
@@ -141,7 +135,7 @@ internal static class XRProbe
     /// <summary>Runs the probe on its own thread so a hung server cannot hold the launch past the budget. After a
     /// timeout the thread is abandoned with the DLL loaded and the marker in place; the verdict then never picks a
     /// runtime.</summary>
-    private static OpenVRResult RunOpenVR(string dllPath, TimeSpan remaining, ManualLogSource log)
+    private static OpenVRResult RunOpenVR(string dllPath, TimeSpan wait, ManualLogSource log)
     {
         if (!File.Exists(dllPath))
             return new OpenVRResult(OpenVRProbe.NotInstalled, $"{OpenVRDll} not packaged");
@@ -158,9 +152,7 @@ internal static class XRProbe
         var run = new OpenVRRun(dllPath, log);
         var thread = new Thread(run.Execute) { IsBackground = true, Name = "PeakXR.OpenVRProbe" };
         thread.Start();
-        return thread.Join(remaining)
-            ? run.Result
-            : new OpenVRResult(OpenVRProbe.TimedOut, "no answer");
+        return thread.Join(wait) ? run.Result : new OpenVRResult(OpenVRProbe.TimedOut, "no answer");
     }
 
     private static string ProbeLogPath => Path.Combine(Paths.BepInExRootPath, ProbeLogName);

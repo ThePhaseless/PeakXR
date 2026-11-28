@@ -83,6 +83,16 @@ public static class XRStartDecision
     /// <summary>The cfg's <c>Runtime.Version</c> once <see cref="Migrate"/> has run.</summary>
     public const int ConfigVersion = 1;
 
+    /// <summary>How long Auto waits for Proton's helper to leave <c>state</c> 0 (docs/research/xr-availability.md).</summary>
+    public static readonly TimeSpan ProtonWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>The OpenVR probe's own time, never shared with <see cref="ProtonWait"/>: on Proton a running headset
+    /// answered in 2.1-2.2 s after a 1.8-3.5 s Proton wait, so a shared 5 s left a slow PC flat with SteamVR up (#260).</summary>
+    public static readonly TimeSpan OpenVRWait = TimeSpan.FromSeconds(4);
+
+    /// <summary>The longest Auto can hold the launch. A launch with SteamVR stopped settles in milliseconds.</summary>
+    public static TimeSpan DetectLimit => ProtonWait + OpenVRWait;
+
     private const string NoVRArg = "-peakxr-novr";
     private const string OpenXRArg = "-peakxr-openxr";
     private const string OpenVRArg = "-peakxr-openvr";
