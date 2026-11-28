@@ -149,3 +149,23 @@ public class HoldHandsTests
         // vr.14b judged each frame as at least a physics step long: the spread snap fit that bound.
         Assert.False(InterpolatedJump(0.09f, 1f / 144f, 2, 0.06f, judgeDt: Tick));
 }
+
+public class HoldHandsIkTests
+{
+    [Fact]
+    public void ArmIk_RightPrimary_KeepsTheGamesWeights()
+    {
+        // The dagger in the right hand: the game's own right 1, left 0 (CharacterAnimations.cs:352-353).
+        HoldHands.ArmIk(0f, 1f, itemInLeft: false, out float l, out float r);
+        Assert.Equal((0f, 1f), (l, r));
+    }
+
+    [Fact]
+    public void ArmIk_LeftPrimary_TheHoldingArmGetsTheHoldingWeight()
+    {
+        // The dagger in the left hand (#254): the left arm holds it as the game's right arm does, the right arm is
+        // the free one the game leaves off.
+        HoldHands.ArmIk(0f, 1f, itemInLeft: true, out float l, out float r);
+        Assert.Equal((1f, 0f), (l, r));
+    }
+}
