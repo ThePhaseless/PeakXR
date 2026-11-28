@@ -75,8 +75,9 @@ public static class UsesRing
     public static float Shown(bool hasEntry, bool hideFuel, float value) =>
         hasEntry && !hideFuel ? Math.Clamp(value, 0f, 1f) : -1f;
 
-    /// <summary>By the holding hand the ring shows only once something is spent: a fresh item (most of them, and every
-    /// single-use one) would put a full ring in the busiest spot of the view for nothing; the belt still shows it.</summary>
+    /// <summary>By the holding hand the ring shows only once something is spent: every item that carries the value
+    /// starts full, and a full ring would sit in the busiest spot of the view (button labels, progress ring, second
+    /// grip) telling nothing new; the belt still shows it, as the hotbar does.</summary>
     public static bool ShowHeld(float fraction) => fraction >= 0f && fraction < FullAt;
 
     /// <summary>The drawn ring is out of date: shown or hidden changed, the value moved visibly, or it just reached
