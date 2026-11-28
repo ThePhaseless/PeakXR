@@ -162,6 +162,16 @@ public static class BodyPivot
     public static Vector3 LegJoint(Vector3 poseChange, Vector3 footResidual, float share) =>
         poseChange + footResidual * share;
 
+    /// <summary>A turn step past this (degrees) poses the legs (<see cref="LegJoint"/>). It sits over the largest
+    /// step that is no snap, the catch-up under the stick (<see cref="BodyTurn.CatchUpRate"/>, 14.4 degrees at 50
+    /// Hz): the pose's change between two steps also holds the walk cycle's and the lean's leg motion, which a
+    /// turning walk would then write into the legs on every step. The smallest snap (15 degrees) stays under it; its
+    /// legs shift half as far as a 30 degree snap's, which rests within 0.008 m of its stand without the pose.</summary>
+    public const float PoseStep = 20f;
+
+    /// <summary>Whether a turn step of <paramref name="degrees"/> poses the legs: past <see cref="PoseStep"/>.</summary>
+    public static bool PosesLegs(float degrees) => MathF.Abs(degrees) > PoseStep;
+
     /// <summary>The knee's share of the foot's residual: the thigh's length over the leg's, 0.5 for a leg with no
     /// length.</summary>
     public static float KneeShare(Vector3 hipJoint, Vector3 knee, Vector3 foot)

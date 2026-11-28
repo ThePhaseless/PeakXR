@@ -1200,7 +1200,9 @@ internal static class AvatarPatches
         /// item take the hip's, so the body above the feet turns as one piece. With each part on its own plane height
         /// a 180 on a 30 degree slope sheared the hands 0.3 m and each foot 0.24 m against its hip, with the leg's
         /// parts still in the old facing's shape, and the joints threw the hip up 0.05 m in one step (#195). Where the
-        /// feet's heights differ from the hip's, the legs are booked for <see cref="PoseLegs"/>.</summary>
+        /// feet's heights differ from the hip's on a snap-size step (<see cref="BodyPivot.PosesLegs"/>), the legs are
+        /// booked for <see cref="PoseLegs"/>; a smooth, head-follow or catch-up turn's small steps keep these heights
+        /// and leave the legs to the game's follow.</summary>
         private static void TurnHeights(
             Character c,
             System.Numerics.Vector2 centre,
@@ -1249,8 +1251,11 @@ internal static class AvatarPatches
             turnFootL = legL.Foot.Rig;
             turnFootR = legR.Foot.Rig;
             if (
-                Mathf.Abs(legL.FootHeight - turnHipHeight) < 1e-4f
-                && Mathf.Abs(legR.FootHeight - turnHipHeight) < 1e-4f
+                !BodyPivot.PosesLegs(degrees)
+                || (
+                    Mathf.Abs(legL.FootHeight - turnHipHeight) < 1e-4f
+                    && Mathf.Abs(legR.FootHeight - turnHipHeight) < 1e-4f
+                )
             )
                 return;
             legsTurnedAt = Time.fixedTime;
@@ -1311,7 +1316,7 @@ internal static class AvatarPatches
         /// between the foot's height on the ground and the pose's (<see cref="BodyPivot.LegJoint"/>), and all three
         /// parts turn by the pose's change of their rotation. The parts' positions are the leg's joints, so the leg
         /// stands in the new facing's shape where the foot was written, within that leftover. Nothing on level ground,
-        /// where the feet take the hip's height. Once per turn: the second
+        /// where the feet take the hip's height, and nothing for a step that is no snap. Once per turn: the second
         /// <c>CharacterRagdoll.FixedUpdate</c> of an equip's tick (CharacterItems.cs:606, :619) finds nothing booked.</summary>
         // shortcut: the knees' level move shifts the mass centre by millimetres that TurnShift does not count; add it there if I15 reads it.
         internal static void PoseLegs(Character c)

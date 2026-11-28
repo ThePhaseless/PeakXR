@@ -824,4 +824,25 @@ public class BodyPivotTests
         );
         Assert.Equal(0.5f, BodyPivot.KneeShare(hipJoint, hipJoint, hipJoint));
     }
+
+    [Fact]
+    public void ASmoothOrCatchUpTurnStep_PosesNoLegs()
+    {
+        var turn = new BodyTurn();
+        // The standing body's own turn, 2.4 degrees a step, and the catch-up under the stick, 14.4.
+        Assert.False(BodyPivot.PosesLegs(turn.Rate * Step));
+        Assert.False(BodyPivot.PosesLegs(-turn.Rate * Step));
+        Assert.False(BodyPivot.PosesLegs(turn.CatchUpRate * Step));
+        Assert.False(BodyPivot.PosesLegs(-turn.CatchUpRate * Step));
+        Assert.False(BodyPivot.PosesLegs(0f));
+        Assert.False(BodyPivot.PosesLegs(float.NaN));
+    }
+
+    [Theory]
+    [InlineData(30f)]
+    [InlineData(-45f)]
+    [InlineData(90f)]
+    [InlineData(180f)]
+    public void ASnapTurnStep_PosesTheLegs(float degrees) =>
+        Assert.True(BodyPivot.PosesLegs(degrees));
 }
