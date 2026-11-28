@@ -115,6 +115,12 @@ internal sealed partial class SelfTestRunner
             stepNote = string.Join("; ", notes);
     }
 
+    /// <summary>The note for a hand whose main line is shorter than <see cref="TwoHandPose.LineMinLength"/>.</summary>
+    static string NoMainLine(string item, bool left, float lo, float hi) =>
+        F(
+            $"{item}: no main line for the {(left ? "left" : "right")} hand (measured {lo:0.000} to {hi:0.000} m)"
+        );
+
     /// <summary>A skewer held still before the <paramref name="left"/> hand, grabbed choked up.</summary>
     IEnumerator ChokeUpPass(Item prefab, bool left, List<string> notes, List<string> failures)
     {
@@ -127,26 +133,23 @@ internal sealed partial class SelfTestRunner
             () => info.Bind(world) && info.MainLine(left, out _, out _, out _),
             2f
         );
-        if (!info.MainLine(left, out var u, out float lo, out float hi))
+        if (
+            !info.MainLine(left, out var u, out float lo, out float hi)
+            || hi - lo < TwoHandPose.LineMinLength
+        )
         {
-            failures.Add(item + ": no main line on the item at rest");
+            // A measured line too short for this hand is the walk's answer, not a broken step (#221).
+            if (info.FitReady)
+                notes.Add(NoMainLine(item, left, lo, hi));
+            else
+                failures.Add(item + ": no main line on the item at rest");
             Discard(world);
             yield break;
         }
         // 60% toward the end of the line nearer the eyes that leaves room: the far end of a long line can sit past the
         // arm's reach, where nothing glows (the Cattail's left line, 0.30 m out, left the arm 0.08 m short).
-        var head = VRRig.Instance != null ? VRRig.Instance.Head : null;
-        if (world == null || head == null)
-        {
-            // Seen once: the held-still item gone (or no rig head) right after its line was read.
-            failures.Add(
-                $"{item}: {(world == null ? "the item at rest is gone" : "no rig head")} before the aim"
-            );
-            Discard(world);
-            yield break;
-        }
         var grip0 = info.HoldLocal(info.GripLocal, left, primaryGrip: true);
-        var eyes = world.transform.InverseTransformPoint(head.position);
+        var eyes = world.transform.InverseTransformPoint(VRRig.Instance.Head.position);
         float nearHi = (grip0 + hi * u - eyes).sqrMagnitude;
         float nearLo = (grip0 + lo * u - eyes).sqrMagnitude;
         float a =
@@ -241,7 +244,10 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => info.MainLine(to, out _, out _, out _), 2f);
         if (!info.MainLine(to, out var u, out float lo, out float hi))
         {
-            failures.Add(item + ": no main line");
+            if (info.FitReady)
+                notes.Add(NoMainLine(item, to, lo, hi));
+            else
+                failures.Add(item + ": no main line");
             yield break;
         }
         // The middle of the line the free hand takes; an item without one, half way out along the main line.
