@@ -826,23 +826,39 @@ public class BodyPivotTests
     }
 
     [Fact]
-    public void ASmoothOrCatchUpTurnStep_PosesNoLegs()
+    public void ASmoothRigTurnsStep_PosesNoLegs()
     {
-        var turn = new BodyTurn();
-        // The standing body's own turn, 2.4 degrees a step, and the catch-up under the stick, 14.4.
-        Assert.False(BodyPivot.PosesLegs(turn.Rate * Step));
-        Assert.False(BodyPivot.PosesLegs(-turn.Rate * Step));
-        Assert.False(BodyPivot.PosesLegs(turn.CatchUpRate * Step));
-        Assert.False(BodyPivot.PosesLegs(-turn.CatchUpRate * Step));
+        // The fastest smooth turn setting (360 deg/s) on a 60 Hz physics step, and a whole 30 fps frame of it on one.
+        Assert.False(BodyPivot.PosesLegs(360f / 60f));
+        Assert.False(BodyPivot.PosesLegs(-360f / 30f));
         Assert.False(BodyPivot.PosesLegs(0f));
         Assert.False(BodyPivot.PosesLegs(float.NaN));
     }
 
     [Theory]
+    [InlineData(15f)]
+    [InlineData(-20f)]
     [InlineData(30f)]
     [InlineData(-45f)]
     [InlineData(90f)]
     [InlineData(180f)]
-    public void ASnapTurnStep_PosesTheLegs(float degrees) =>
-        Assert.True(BodyPivot.PosesLegs(degrees));
+    public void ASnapsStep_PosesTheLegs(float rigTurn) => Assert.True(BodyPivot.PosesLegs(rigTurn));
+
+    [Fact]
+    public void TheRecentre_TakesBackWhatTheLegsMoveTheMassCentre()
+    {
+        // Two knees of 4 kg in a 60 kg body, moved level by the pose.
+        var moves = new[] { new Vector2(0.06f, -0.02f), new Vector2(0.05f, 0.03f) };
+        const float KneeMass = 4f;
+        const float BodyMass = 60f;
+        var moment = (moves[0] + moves[1]) * KneeMass;
+        var back = BodyPivot.Recentre(moment, BodyMass);
+        // Every part takes the offset, so the centre moves by the knees' share plus the offset: nothing.
+        Near(Vector2.Zero, moment / BodyMass + back, 1e-7f);
+        Assert.True(back.Length() > 0.005f);
+    }
+
+    [Fact]
+    public void TheRecentre_WithNoMass_IsZero() =>
+        Assert.Equal(Vector2.Zero, BodyPivot.Recentre(new Vector2(0.1f, 0.2f), 0f));
 }

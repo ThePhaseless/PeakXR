@@ -162,15 +162,20 @@ public static class BodyPivot
     public static Vector3 LegJoint(Vector3 poseChange, Vector3 footResidual, float share) =>
         poseChange + footResidual * share;
 
-    /// <summary>A turn step past this (degrees) poses the legs (<see cref="LegJoint"/>). It sits over the largest
-    /// step that is no snap, the catch-up under the stick (<see cref="BodyTurn.CatchUpRate"/>, 14.4 degrees at 50
-    /// Hz): the pose's change between two steps also holds the walk cycle's and the lean's leg motion, which a
-    /// turning walk would then write into the legs on every step. The smallest snap (15 degrees) stays under it; its
-    /// legs shift half as far as a 30 degree snap's, which rests within 0.008 m of its stand without the pose.</summary>
-    public const float PoseStep = 20f;
+    /// <summary>Whether a physics step on which the rig turned <paramref name="rigTurn"/> degrees poses the legs
+    /// (<see cref="LegJoint"/>): a snap, from the smallest setting up (<see cref="BodyLean.SwingTrail"/>, 15 degrees).
+    /// The pose's change between two steps also holds the walk cycle's and the lean's leg motion, which is written
+    /// with it, so only a snap takes it. The body's own turn is no rig turn: 2 degrees a step standing and 12 catching
+    /// up under the stick, at the 60 Hz physics step. A smooth rig turn steps 6 degrees at the fastest setting (360
+    /// deg/s) and reaches 15 only when a frame longer than 0.04 s lands on one step.</summary>
+    public static bool PosesLegs(float rigTurn) => MathF.Abs(rigTurn) >= BodyLean.SwingTrail;
 
-    /// <summary>Whether a turn step of <paramref name="degrees"/> poses the legs: past <see cref="PoseStep"/>.</summary>
-    public static bool PosesLegs(float degrees) => MathF.Abs(degrees) > PoseStep;
+    /// <summary>The level offset every part takes after the legs' pose, so the mass centre stays where the turn
+    /// left it: minus the moved parts' level <paramref name="moment"/> (mass times move, summed) over the body's
+    /// <paramref name="mass"/>. The hold reads the centre before the pose (#205's creep), and the drawn root is that
+    /// centre (I15). Zero without mass.</summary>
+    public static Vector2 Recentre(Vector2 moment, float mass) =>
+        mass > 0f ? -moment / mass : Vector2.Zero;
 
     /// <summary>The knee's share of the foot's residual: the thigh's length over the leg's, 0.5 for a leg with no
     /// length.</summary>

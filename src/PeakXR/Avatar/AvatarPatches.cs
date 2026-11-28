@@ -121,12 +121,20 @@ internal static class AvatarPatches
         {
             try
             {
+                var d = Driver(ragdollCharacter(__instance));
+                if (d != null)
+                    d.OnSaveAdditional();
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+            }
+            // On its own: a throw in the held item's frame must not leave a snap's legs unposed, nor the other way.
+            try
+            {
                 var c = ragdollCharacter(__instance);
                 if (c != null && c.IsLocal)
                     Pivot.PoseLegs(c);
-                var d = Driver(c);
-                if (d != null)
-                    d.OnSaveAdditional();
             }
             catch (System.Exception e)
             {
@@ -618,7 +626,15 @@ internal static class AvatarPatches
                 bool turned = false;
                 if (
                     (piece != System.Numerics.Vector2.Zero || degrees != 0f)
-                    && Pivot.Apply(c, piece, now, degrees, handsStill, out turned)
+                    && Pivot.Apply(
+                        c,
+                        piece,
+                        now,
+                        degrees,
+                        handsStill,
+                        BodyPivot.PosesLegs(rigTurn),
+                        out turned
+                    )
                 )
                     LastPieceAt = Time.time;
                 if (turned)
@@ -829,6 +845,8 @@ internal static class AvatarPatches
         /// piece and the turn give the feet.</summary>
         /// <param name="handsStill">The body's own free turn under still controllers (<see cref="BodyFacing"/>): with
         /// the item on its controller, the turn leaves the hands and the item in place (<see cref="TurnUnderHands"/>).</param>
+        /// <param name="snap">The rig snapped on this step (<see cref="BodyPivot.PosesLegs"/>): on a slope the legs
+        /// take the new facing's shape.</param>
         /// <param name="turned">The rigid turn wrote the pose on this step, the piece with it.</param>
         /// <returns>Whether anything moved: the piece landed or the body turned.</returns>
         internal static bool Apply(
@@ -837,6 +855,7 @@ internal static class AvatarPatches
             float now,
             float degrees,
             bool handsStill,
+            bool snap,
             out bool turned
         )
         {
@@ -909,6 +928,7 @@ internal static class AvatarPatches
                     game,
                     grounded,
                     still,
+                    snap,
                     out sweepHit,
                     out turnCentre
                 );
@@ -996,6 +1016,7 @@ internal static class AvatarPatches
             System.Numerics.Vector3 groundNormal,
             bool grounded,
             bool handsStill,
+            bool snap,
             out bool sweepHit,
             out System.Numerics.Vector2 turnCentre
         )
@@ -1041,7 +1062,7 @@ internal static class AvatarPatches
             var centre = new System.Numerics.Vector2(all.x, all.z);
             turnCentre = centre;
             var ragdoll = c.refs.ragdoll.partDict;
-            TurnHeights(c, centre, degrees, groundNormal, grounded);
+            TurnHeights(c, centre, degrees, groundNormal, grounded, snap);
             if (
                 TurnSwept(PartBody(ragdoll, BodypartType.Hand_L), item, centre, move, degrees)
                 || TurnSwept(PartBody(ragdoll, BodypartType.Hand_R), item, centre, move, degrees)
@@ -1141,7 +1162,8 @@ internal static class AvatarPatches
             var vc = momentum / movedMass;
             var centre = new System.Numerics.Vector2(at.x, at.z);
             turnCentre = centre;
-            TurnHeights(c, centre, degrees, groundNormal, grounded);
+            // The body's own turn under a still rig: no snap.
+            TurnHeights(c, centre, degrees, groundNormal, grounded, false);
             var share = BodyPivot.StillMove(
                 new System.Numerics.Vector2(move.x, move.z),
                 allMass,
@@ -1194,26 +1216,35 @@ internal static class AvatarPatches
         private static float legsDegrees;
         private static float legsTurnedAt = float.NaN;
         private static Character legsOf;
+        private static bool turnOwnHeights;
+        private static System.Numerics.Vector3 turnNormal;
+
+        /// <summary>The level shift of the mass centre that the last leg pose made and <see cref="PoseLegs"/> took
+        /// back (metres), for the trace.</summary>
+        private static System.Numerics.Vector2 poseShift;
 
         /// <summary>The heights of this step's rigid turn, set before its sweeps and writes. On the ground a foot
         /// keeps its own height on the ground's plane (<see cref="BodyPivot.PartTurn"/>); every other part and the
         /// item take the hip's, so the body above the feet turns as one piece. With each part on its own plane height
         /// a 180 on a 30 degree slope sheared the hands 0.3 m and each foot 0.24 m against its hip, with the leg's
         /// parts still in the old facing's shape, and the joints threw the hip up 0.05 m in one step (#195). Where the
-        /// feet's heights differ from the hip's on a snap-size step (<see cref="BodyPivot.PosesLegs"/>), the legs are
-        /// booked for <see cref="PoseLegs"/>; a smooth, head-follow or catch-up turn's small steps keep these heights
-        /// and leave the legs to the game's follow.</summary>
+        /// feet's heights differ from the hip's on a <paramref name="snap"/>'s step, the legs are booked for
+        /// <see cref="PoseLegs"/>; a smooth or head-follow turn and the body's own catch-up keep these heights and
+        /// leave the legs to the game's follow. A body without a whole leg keeps every part on its own plane height.</summary>
         private static void TurnHeights(
             Character c,
             System.Numerics.Vector2 centre,
             float degrees,
             System.Numerics.Vector3 groundNormal,
-            bool grounded
+            bool grounded,
+            bool snap
         )
         {
             turnFootL = null;
             turnFootR = null;
             turnHipHeight = 0f;
+            turnOwnHeights = false;
+            turnNormal = groundNormal;
             legsTurnedAt = float.NaN;
             var hip = c.refs.hip != null ? c.refs.hip.Rig : null;
             if (!grounded || hip == null)
@@ -1247,11 +1278,14 @@ internal static class AvatarPatches
                     out legR
                 )
             )
+            {
+                turnOwnHeights = true;
                 return;
+            }
             turnFootL = legL.Foot.Rig;
             turnFootR = legR.Foot.Rig;
             if (
-                !BodyPivot.PosesLegs(degrees)
+                !snap
                 || (
                     Mathf.Abs(legL.FootHeight - turnHipHeight) < 1e-4f
                     && Mathf.Abs(legR.FootHeight - turnHipHeight) < 1e-4f
@@ -1301,7 +1335,7 @@ internal static class AvatarPatches
         }
 
         /// <summary>A part's animated world rotation as last saved, as <c>Bodypart.SnapToAnim</c> builds it
-        /// (Bodypart.cs:164-167); identity before the first save.</summary>
+        /// (Bodypart.cs:160-163); identity before the first save.</summary>
         private static Quaternion PoseRotation(Bodypart part)
         {
             var forward = partForward(part);
@@ -1311,24 +1345,53 @@ internal static class AvatarPatches
                 : Quaternion.identity;
         }
 
-        /// <summary>The second half of a turn on a slope, once this step's animated pose is saved: thigh and knee
+        /// <summary>The second half of a snap on a slope, once this step's animated pose is saved: thigh and knee
         /// move by what the new facing's pose moved them against the hip, the knee also by its share of what is left
         /// between the foot's height on the ground and the pose's (<see cref="BodyPivot.LegJoint"/>), and all three
         /// parts turn by the pose's change of their rotation. The parts' positions are the leg's joints, so the leg
-        /// stands in the new facing's shape where the foot was written, within that leftover. Nothing on level ground,
-        /// where the feet take the hip's height, and nothing for a step that is no snap. Once per turn: the second
-        /// <c>CharacterRagdoll.FixedUpdate</c> of an equip's tick (CharacterItems.cs:606, :619) finds nothing booked.</summary>
-        // shortcut: the knees' level move shifts the mass centre by millimetres that TurnShift does not count; add it there if I15 reads it.
+        /// stands in the new facing's shape where the foot was written, within that leftover. The moved parts' level
+        /// mass moment is then taken back from every part and the held item, along the ground
+        /// (<see cref="BodyPivot.Recentre"/>): the hold summed the mass centre before this
+        /// (<c>AvatarPoseDriver.HoldBody</c>, in the <c>ConfigureIK</c> postfix) and would pull the body back by the
+        /// shift on the next step, and the drawn root is that centre (I15 read 0.010 m off the pieces after a 180 on
+        /// the 30 degree slab). Nothing on level ground, where the feet take the hip's height, and nothing for a
+        /// step that is no snap. Once per turn: the second <c>CharacterRagdoll.FixedUpdate</c> of an equip's tick
+        /// (CharacterItems.cs:606, :619) finds nothing booked.</summary>
         internal static void PoseLegs(Character c)
         {
             if (legsTurnedAt != Time.fixedTime || legsOf != c)
                 return;
             legsTurnedAt = float.NaN;
-            PoseLeg(legL);
-            PoseLeg(legR);
+            var moment = PoseLeg(legL) + PoseLeg(legR);
+            var parts = c.refs.ragdoll.partList;
+            float mass = 0f;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var body = parts[i] != null ? parts[i].Rig : null;
+                if (body != null)
+                    mass += body.mass;
+            }
+            var back = BodyPivot.Recentre(moment, mass);
+            poseShift = -back;
+            if (back == System.Numerics.Vector2.Zero)
+                return;
+            var offset = new Vector3(back.X, BodyPivot.SlopeY(back, turnNormal), back.Y);
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var body = parts[i] != null ? parts[i].Rig : null;
+                if (body != null && !body.isKinematic)
+                    body.position += offset;
+            }
+            var item = c.data.currentItem != null ? c.data.currentItem.rig : null;
+            if (item == null)
+                return;
+            if (item.isKinematic)
+                item.transform.position += offset;
+            item.position += offset;
         }
 
-        private static void PoseLeg(in LegTurn leg)
+        /// <returns>The level mass moment of the leg's moved parts (kg m).</returns>
+        private static System.Numerics.Vector2 PoseLeg(in LegTurn leg)
         {
             var thighNow = partOffset(leg.Thigh).N();
             var kneeNow = partOffset(leg.Knee).N();
@@ -1338,7 +1401,7 @@ internal static class AvatarPatches
                 turnHipHeight,
                 BodyPivot.PoseChange(leg.FootOffset.N(), footNow, legsDegrees)
             );
-            PoseJoint(
+            var moment = PoseJoint(
                 leg.Thigh,
                 BodyPivot.LegJoint(
                     BodyPivot.PoseChange(leg.ThighOffset.N(), thighNow, legsDegrees),
@@ -1347,7 +1410,7 @@ internal static class AvatarPatches
                 ),
                 leg.ThighRot
             );
-            PoseJoint(
+            moment += PoseJoint(
                 leg.Knee,
                 BodyPivot.LegJoint(
                     BodyPivot.PoseChange(leg.KneeOffset.N(), kneeNow, legsDegrees),
@@ -1357,9 +1420,11 @@ internal static class AvatarPatches
                 leg.KneeRot
             );
             PoseJoint(leg.Foot, System.Numerics.Vector3.Zero, leg.FootRot);
+            return moment;
         }
 
-        private static void PoseJoint(
+        /// <returns>The part's level mass moment for <paramref name="move"/>, zero when it did not move.</returns>
+        private static System.Numerics.Vector2 PoseJoint(
             Bodypart part,
             System.Numerics.Vector3 move,
             Quaternion turnedBefore
@@ -1367,9 +1432,10 @@ internal static class AvatarPatches
         {
             var body = part != null ? part.Rig : null;
             if (body == null || body.isKinematic)
-                return;
+                return System.Numerics.Vector2.Zero;
             body.position += move.U();
             body.rotation = PoseRotation(part) * Quaternion.Inverse(turnedBefore) * body.rotation;
+            return new System.Numerics.Vector2(move.X, move.Z) * body.mass;
         }
 
         /// <summary>A body's move for this step's turn: level about <paramref name="centre"/>, at the height
@@ -1387,7 +1453,8 @@ internal static class AvatarPatches
                 degrees
             );
             float height =
-                body == turnFootL ? legL.FootHeight
+                turnOwnHeights ? BodyPivot.SlopeY(level, turnNormal)
+                : body == turnFootL ? legL.FootHeight
                 : body == turnFootR ? legR.FootHeight
                 : turnHipHeight;
             return new Vector3(level.X, height, level.Y);
@@ -1551,8 +1618,8 @@ internal static class AvatarPatches
         /// <summary>One <c>pivot-legs</c> line per physics step while tracing, after the step's turn and piece: the
         /// hip and each foot (height, upward speed, and how far its animated target sits over it:
         /// <c>Bodypart.targetOffsetRelativeToHip</c>, Bodypart.cs:39, :130, as the last step saved it), the game's
-        /// head height against its target (the sign of <c>Stand</c>, CharacterMovement.cs:711-720) and the floor lean
-        /// values. It tells a lift by <c>Stand</c> from one by the legs' targets (#195).</summary>
+        /// head height against its target (the sign of <c>Stand</c>, CharacterMovement.cs:711-720), the floor lean
+        /// values and the mass centre's level shift that the last leg pose took back. It tells a lift by <c>Stand</c> from one by the legs' targets (#195).</summary>
         internal static void TraceLegs(Character c, float degrees)
         {
             var d = c.data;
@@ -1562,7 +1629,7 @@ internal static class AvatarPatches
             var parts = c.refs.ragdoll.partDict;
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar.local] pivot-legs fixed {Time.fixedTime:0.000} deg {degrees:0.00} hip y {hip.position.y:0.000} vy {hip.linearVelocity.y:0.00} {FootText("L", parts, BodypartType.Foot_L, hip)} {FootText("R", parts, BodypartType.Foot_R, hip)} head-height {d.currentHeadHeight:0.000} target {d.targetHeadHeight:0.000} grounded {d.isGrounded} ground-y {d.groundPos.y:0.000} floor-lean {LeanText(c)}"
+                    $"[avatar.local] pivot-legs fixed {Time.fixedTime:0.000} deg {degrees:0.00} hip y {hip.position.y:0.000} vy {hip.linearVelocity.y:0.00} {FootText("L", parts, BodypartType.Foot_L, hip)} {FootText("R", parts, BodypartType.Foot_R, hip)} head-height {d.currentHeadHeight:0.000} target {d.targetHeadHeight:0.000} grounded {d.isGrounded} ground-y {d.groundPos.y:0.000} floor-lean {LeanText(c)} pose-shift {poseShift.Length():0.0000}"
                 )
             );
         }
