@@ -167,7 +167,8 @@ public static class GripMove
     /// toward or from the forearm) or the tube (the forearm swinging across the palm) that keeps
     /// <paramref name="depth"/> within <paramref name="limit"/> and keeps the grip-frame <paramref name="keepAxis"/>
     /// within <paramref name="keepDegrees"/> of where <paramref name="grip"/> puts it (the item's key axis: a tilt
-    /// that would show a wrong pose is refused); the least deep of a step's tilts wins. A grip already within the
+    /// that would show a wrong pose is refused); within a step the palm axis is tried before the tube, and the first
+    /// that clears wins. A grip already within the
     /// limit, or a NaN depth (nothing to measure), is kept. <paramref name="met"/> is false, and the grip kept, when
     /// no allowed tilt clears: the guard then drops the move (#221).
     /// </summary>
@@ -189,9 +190,6 @@ public static class GripMove
         float keepCos = MathF.Cos(keepDegrees * UnityQuat.Deg2Rad) - 1e-5f;
         for (float a = TiltStepDegrees; a <= TiltMaxDegrees + 0.01f; a += TiltStepDegrees)
         {
-            var best = grip;
-            float bestDepth = float.PositiveInfinity;
-            bool found = false;
             for (int i = 0; i < 4; i++)
             {
                 var axis = i < 2 ? Vector3.UnitX : GripFrame.ThumbSide;
@@ -201,16 +199,13 @@ public static class GripMove
                 );
                 if (Vector3.Dot(UnityQuat.Rotate(q, keepAxis), key) < keepCos)
                     continue;
-                float d = depth(q);
-                // Negated: a NaN depth (nothing to measure) refuses nothing.
-                if (d > limit || (found && !(d < bestDepth)))
-                    continue;
-                (best, bestDepth, found) = (q, float.IsNaN(d) ? float.NegativeInfinity : d, true);
-            }
-            if (found)
-            {
-                degrees = a;
-                return best;
+                // Negated: a NaN depth (nothing to measure) refuses nothing. The first that clears wins: each depth
+                // reads the item's colliders, and the fit runs on the frame the item is first held.
+                if (!(depth(q) > limit))
+                {
+                    degrees = a;
+                    return q;
+                }
             }
         }
         met = false;

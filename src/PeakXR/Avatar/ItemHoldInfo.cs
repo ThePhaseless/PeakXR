@@ -406,6 +406,13 @@ internal sealed class ItemHoldInfo
     /// <summary>The close-in shift of the second grip in the item frame; zero for most items.</summary>
     internal Vector3 LeftGripShift => item != null ? Left().LeftGripShift : Vector3.zero;
 
+    /// <summary>The bound item's move allowance (Core <see cref="GripMoveEntry.Allowance"/>) while its move is in use:
+    /// how much deeper its collider hull reads than its drawn mesh at the moved grip; 0 otherwise.</summary>
+    internal float MoveAllowance =>
+        item != null && hasMove && moveEntry.Moves && FitReady && Left().Moved
+            ? moveEntry.Allowance
+            : 0f;
+
     /// <summary>The bound item's main grip moved by <see cref="GripMove"/> (self-test vr.504): its fist target, the
     /// turn off the game's rotation in degrees, and whether the guard dropped the move. False without a move, while
     /// unmeasured, or dropped.</summary>
@@ -995,7 +1002,7 @@ internal sealed class ItemHoldInfo
                 tube,
                 q =>
                 {
-                    float d = MovedDepth(rightRig, gameR, q.U() * lr, s);
+                    float d = MovedDepth(rightRig, gameR, q.U() * lr, s, limitR);
                     least = Mathf.Min(least, d);
                     return d;
                 },
@@ -1008,7 +1015,7 @@ internal sealed class ItemHoldInfo
             if (tilt > 0f || !cleared)
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar] grip move {item.name} x{s:0.00}: {(cleared ? $"tilted {tilt:0} deg off the forearm" : $"no tilt up to {GripMove.TiltMaxDegrees:0} deg with its key axis within {GripMove.MoveKeepDegrees:0} clears the forearm")} (limit {limitR:0.000}, least depth tried {least:0.000}; {MoveDiag(rightRig, gameR, tube.U() * lr, s)})"
+                        $"[avatar] grip move {item.name} x{s:0.00}: {(cleared ? $"tilted {tilt:0} deg off the forearm" : $"no tilt up to {GripMove.TiltMaxDegrees:0} deg with its key axis within {GripMove.MoveKeepDegrees:0} clears the forearm")} (limit {limitR:0.000}, least depth tried {least:0.000}{(cleared ? "" : "; " + MoveDiag(rightRig, gameR, tube.U() * lr, s))})"
                     )
                 );
             rotR = tube.U() * lr;
@@ -1398,6 +1405,19 @@ internal sealed class ItemHoldInfo
                 : Vector3.zero,
             _ => HoldSweep.StickAxis(size.N()).U(),
         };
+        float lo1 = 0f,
+            hi1 = 0f;
+        if (seed != Vector3.zero)
+            Seat(seed, out lo1, out hi1);
+        // The table's seed can miss the stick (the box diagonal of a bent skewer, a long box axis off a tilted
+        // parasol shaft, a log with no long axis: #221): seated shorter than a line, the grip-to-far-end direction
+        // and the box's own axes are tried, and the longest seat wins.
+        if (hi1 - lo1 < TwoHandPose.LineMinLength)
+        {
+            TrySeed(toward.normalized, ref seed, ref lo1, ref hi1);
+            TrySeed(HoldSweep.StickAxis(size.N()).U(), ref seed, ref lo1, ref hi1);
+            TrySeed(GripAlong.BoxDiagonal(size.N(), toward.N()).U(), ref seed, ref lo1, ref hi1);
+        }
         if (seed == Vector3.zero)
         {
             Plugin.Log.LogInfo(
@@ -1405,11 +1425,6 @@ internal sealed class ItemHoldInfo
             );
             return;
         }
-        TwoHandPose.LineExtent(
-            t => TwoHandPose.LineFistOk(Gap(fistR + t * seed, out _), gap0),
-            out float lo1,
-            out float hi1
-        );
         Gap(fistR + lo1 * seed, out var seatLo);
         Gap(fistR + hi1 * seed, out var seatHi);
         var u = GripAlong.ReAim(seatLo.N(), seatHi.N()).U();
@@ -1447,6 +1462,22 @@ internal sealed class ItemHoldInfo
             LeftHold.Reflect(fistL.N(), plane).U() + second,
             LeftHold.Reflect(gripL.N(), plane).U() + second
         );
+
+        void Seat(Vector3 dir, out float lo, out float hi) =>
+            TwoHandPose.LineExtent(
+                t => TwoHandPose.LineFistOk(Gap(fistR + t * dir, out _), gap0),
+                out lo,
+                out hi
+            );
+
+        void TrySeed(Vector3 dir, ref Vector3 best, ref float bestLo, ref float bestHi)
+        {
+            if (dir == Vector3.zero)
+                return;
+            Seat(dir, out float lo, out float hi);
+            if (hi - lo > bestHi - bestLo)
+                (best, bestLo, bestHi) = (dir, lo, hi);
+        }
 
         void Extent(Vector3 fist, Vector3 pivot, bool mirrored, out float lo, out float hi)
         {
@@ -1529,12 +1560,16 @@ internal sealed class ItemHoldInfo
     }
 
     /// <summary>The deeper of both forearms' drawn depths with the moved fist on its target at bone rotation
-    /// <paramref name="rot"/> (<see cref="MoveShift"/>), as the move guard measures it.</summary>
-    private float MovedDepth(HandRig rig, Vector3 gameGrip, Quaternion rot, float s)
+    /// <paramref name="rot"/> (<see cref="MoveShift"/>), as the move guard measures it; the right alone once it is
+    /// past <paramref name="limit"/>.</summary>
+    private float MovedDepth(HandRig rig, Vector3 gameGrip, Quaternion rot, float s, float limit)
     {
         var grip = gameGrip + MoveShift(rig, gameGrip, rot);
         HoldGuard.ForearmPoints(grip.N(), (rot * rig.ForearmInBone).N(), armScratch);
         float right = DepthAt(armScratch, grip, s);
+        // Past the limit already: the left forearm cannot bring it back, and each depth reads the colliders.
+        if (right > limit)
+            return right;
         // The left hold's forearm too, mirrored across x = 0 where every move target lies (its plane and shift are
         // fitted later; the guard judges those): A9 drops the move on either hand.
         for (int i = 0; i < armScratch.Length; i++)

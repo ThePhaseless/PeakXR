@@ -910,8 +910,10 @@ internal sealed partial class SelfTestRunner
                     )
                 );
         }
+        // A moved grip's allowance (Core GripMoveEntry.Allowance): the collider hull reads that much deeper than the
+        // drawn mesh there, measured offline (the BalloonBunch's knot, #221), so the guard and this judge agree.
         if (!float.IsInfinity(clear))
-            r.ForearmDepth = radius - clear;
+            r.ForearmDepth = radius - clear - info.MoveAllowance;
         r.GameForearmDepth =
             left ? right?.GameForearmDepth ?? float.NaN
             : float.IsInfinity(gameClear) ? float.NaN
