@@ -37,6 +37,24 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
     /// <summary>The thin dark edge on both sides of a "can't" stroke, so the red reads on red rock, snow and sky.</summary>
     private static readonly Color RimColor = new(0.06f, 0.03f, 0.03f, 0.6f);
+
+    /// <summary>The second-grip ring's size, degrees: the 2.5 degree hover ring alone was lost on a patterned sleeve
+    /// once its line, chevron and label went (vr.14c run 4), so it is larger, opaque and rimmed.</summary>
+    private const float GripRingDegrees = 4f;
+
+    /// <summary>The second-grip ring's dark rims: opaque, and a stroke wide each side, so the ring holds against a
+    /// bright sky (vr.14d: the refusal ring's 0.6 rim barely showed there).</summary>
+    private static readonly Color GripRimColor = new(RimColor.r, RimColor.g, RimColor.b, 1f);
+
+    private const float GripRimWidth = 3f;
+
+    /// <summary>The second-grip ring's teal at full opacity.</summary>
+    private static readonly Color GripColor = new(
+        Affordance.HintColor.r,
+        Affordance.HintColor.g,
+        Affordance.HintColor.b,
+        1f
+    );
     private static readonly RaycastHit[] RayHits = new RaycastHit[16];
 
     /// <summary>Labels that ride on a hand stay at least this far from the eye, a comfortable focus distance.</summary>
@@ -61,6 +79,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
 
         /// <summary>Child of <see cref="Hint"/>: the inner ring that makes it a double ring.</summary>
         public LineRenderer Inner;
+
+        /// <summary>Second-grip ring only: dark rims under <see cref="Hint"/> and <see cref="Inner"/>.</summary>
+        public LineRenderer HintRim,
+            InnerRim;
         public LineRenderer Chevron;
 
         /// <summary>Rings at the hint's extra spots (<see cref="DenyHint.Marks"/>); the refusal cue only.</summary>
@@ -153,6 +175,10 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>The refusal whose red preview <see cref="DenyTint"/> shows (one at a time).</summary>
     private Cue tintOwner;
     private readonly Cue[] hovers = { new(), new() };
+
+    /// <summary>Per hand, the ring alone at a held item's second grip (<see cref="GripRing"/>): only its
+    /// <see cref="Cue.Hint"/> double ring is drawn, at <see cref="Cue.Position"/> and <see cref="Cue.Alpha"/>.</summary>
+    private readonly Cue[] grips = { new(), new() };
     private LineRenderer ray;
     private GameObject labelRoot;
     private TextMeshProUGUI label;
@@ -412,8 +438,55 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>The reach ray is drawn now, for the self-test.</summary>
     public static bool RayShown => instance != null && instance.built && instance.ray.enabled;
 
-    private Cue[] All => all ??= new[] { denials[0], denials[1], hovers[0], hovers[1] };
+    private Cue[] All =>
+        all ??= new[] { denials[0], denials[1], hovers[0], hovers[1], grips[0], grips[1] };
     private Cue[] all;
+
+    /// <summary>
+    /// The free hand's ring at the held item's second grip: the hover's teal double ring at <paramref name="spot"/>
+    /// and nothing more (no line, chevron, label or sound), at <paramref name="alpha"/>, which the caller fades
+    /// (Core <see cref="SecondGripRing"/>). Call every frame it shows; a frame without a call hides it.
+    /// </summary>
+    public static void GripRing(bool left, Vector3 spot, float alpha)
+    {
+        var self = instance;
+        if (self == null)
+            return;
+        var g = self.grips[left ? 0 : 1];
+        g.Position = spot;
+        g.Alpha = alpha;
+        g.Frame = Time.frameCount;
+    }
+
+    /// <summary>The <paramref name="left"/> hand's second-grip ring is drawn now, where and how opaque, for the
+    /// self-test.</summary>
+    public static bool GripRingDrawn(bool left, out Vector3 center, out float alpha)
+    {
+        center = default;
+        alpha = 0f;
+        var self = instance;
+        if (self == null || !self.built)
+            return false;
+        var g = self.grips[left ? 0 : 1];
+        if (!g.Hint.enabled)
+            return false;
+        center = g.Hint.transform.position;
+        alpha = GripAlpha(g);
+        return true;
+    }
+
+    /// <summary>Any part of the <paramref name="left"/> hand's hover cue (rings, glyph, line, chevron) is drawn now,
+    /// and for which reason, for the self-test.</summary>
+    public static bool HoverDrawn(bool left, out DenyReason reason)
+    {
+        reason = DenyReason.None;
+        var self = instance;
+        if (self == null || !self.built)
+            return false;
+        var h = self.hovers[left ? 0 : 1];
+        reason = h.Reason;
+        return h.Deny.enabled || h.Hint.enabled || h.Link.enabled || h.Chevron.enabled;
+    }
 
     /// <param name="silent">No sound on a new hover (a danger warning plays its own).</param>
     public static void Hover(
@@ -687,7 +760,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             && Idle(denials[0], now)
             && Idle(denials[1], now)
             && HoverAlpha(hovers[0], now) <= 0f
-            && HoverAlpha(hovers[1], now) <= 0f;
+            && HoverAlpha(hovers[1], now) <= 0f
+            && GripAlpha(grips[0]) <= 0f
+            && GripAlpha(grips[1]) <= 0f;
         if (idle)
         {
             if (idlePosed)
@@ -750,6 +825,19 @@ internal sealed class AffordanceRuntime : MonoBehaviour
                     : denyAlpha > 0f;
             if (alpha > 0f && now - h.Since >= HoverLabelAfter && !ownerLive)
                 SetLabel(i, h.Reason, h.Spot.Meters, h.Text);
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            var g = grips[i];
+            float alpha = GripAlpha(g);
+            PoseRing(g.Hint, g.Position, eye, alpha, GripColor, g.Degrees * CueMotion.Breathe(now));
+            bool on = alpha > 0.001f;
+            g.Inner.widthMultiplier = g.Hint.widthMultiplier;
+            SetLine(g.Inner, on, alpha, GripColor);
+            g.HintRim.widthMultiplier = g.InnerRim.widthMultiplier =
+                g.Hint.widthMultiplier * GripRimWidth;
+            SetLine(g.HintRim, on, alpha, GripRimColor);
+            SetLine(g.InnerRim, on, alpha, GripRimColor);
         }
 
         PoseLabel(rig, eye, now, denyAlpha);
@@ -844,6 +932,9 @@ internal sealed class AffordanceRuntime : MonoBehaviour
     /// <summary>A refusal draws nothing now: not held, faded out (the same alpha <see cref="Pose"/> computes).</summary>
     private static bool Idle(Cue d, float now) =>
         !d.Holding && DenyFade.Alpha(now - d.At, d.HeldUntil - d.At) <= 0f;
+
+    /// <summary>A second-grip ring's opacity: what its caller set this frame or the last, else 0.</summary>
+    private static float GripAlpha(Cue g) => g.Frame >= Time.frameCount - 1 ? g.Alpha : 0f;
 
     private static float HoverAlpha(Cue h, float now)
     {
@@ -1171,6 +1262,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
         Hide(denials[1]);
         Hide(hovers[0]);
         Hide(hovers[1]);
+        Hide(grips[0]);
+        Hide(grips[1]);
         ray.enabled = false;
         if (labelRoot != null && labelRoot.activeSelf)
             labelRoot.SetActive(false);
@@ -1194,6 +1287,8 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             foreach (var ring in cue.Marks)
                 ring.enabled = false;
         }
+        if (cue.HintRim != null)
+            cue.HintRim.enabled = cue.InnerRim.enabled = false;
         if (cue.Edge != null)
         {
             Hide(cue.Edge);
@@ -1210,7 +1305,32 @@ internal sealed class AffordanceRuntime : MonoBehaviour
             // A refused attempt draws over the world: the hand that tried, the item it holds or a rock would hide it.
             // Hovers stay depth-tested, so a "can't" ring behind a rock stays behind it.
             bool top = cue == denials[0] || cue == denials[1];
-            BuildCue(cue, top, marks: top);
+            // The second-grip ring sits on the held item, right behind the free hand reaching for it, which hid it
+            // depth-tested (run 3, the torch): drawn on top like a refusal, with its dark rims.
+            bool grip = cue == grips[0] || cue == grips[1];
+            BuildCue(cue, top || grip, marks: top);
+            if (grip)
+            {
+                cue.Degrees = GripRingDegrees;
+                cue.HintRim = Line(
+                    "GripRim",
+                    RingPoints,
+                    true,
+                    RimColor,
+                    true,
+                    cue.Hint.transform,
+                    3190
+                );
+                cue.InnerRim = Line(
+                    "GripInnerRim",
+                    RingPoints,
+                    true,
+                    RimColor,
+                    true,
+                    cue.Inner.transform,
+                    3190
+                );
+            }
             if (top)
             {
                 cue.Edge = new Cue();

@@ -321,6 +321,7 @@ internal static class PhysicalInteraction
             climbInput = Vector2.zero;
             lastItem = null;
             LocalHold.Reset();
+            GripRing.Reset();
             AimHand = -1;
             lungePending = false;
             Climb.ClimbHover.Hide(true, Time.time);
@@ -348,7 +349,7 @@ internal static class PhysicalInteraction
         RetryClimb(RightHand, c, rig, cfg, now);
         UpdateHover(LeftHand, c, rig, cfg, now);
         UpdateHover(RightHand, c, rig, cfg, now);
-        SecondGripCue(c, rig);
+        SecondGripCue(c, rig, active);
         ClimbStow.Tick(c, rig, cfg);
         UpdateAim(cfg);
         UpdateClimb(c, rig, cfg, active, dt, now);
@@ -1819,20 +1820,37 @@ internal static class PhysicalInteraction
             && !c.data.isClimbing
         );
 
+    /// <summary>The second-grip ring's fade and edge latch (<see cref="SecondGripCue"/>), and the hand it is for.</summary>
+    private static readonly SecondGripRing GripRing = new();
+    private static bool gripRingLeft;
+
     /// <summary>
-    /// The free hand near a held item it can join: the teal "would work here" double ring at the item's second grip,
-    /// a chevron from the hand toward it (UI.ActionHints), silent, and gone once that hand grips or moves away
-    /// (Core <see cref="TwoHandPose.ShowSecondGrip"/>). Items without a <c>Hand_L</c> grip show nothing: the hand
-    /// joins them anywhere on the body.
+    /// The free hand near a held item it can join: the small teal ring alone where that hand would close
+    /// (Core <see cref="SecondGripRing"/>), at the nearest point of the item's second-grip line
+    /// (ItemHoldInfo.SecondLineWorld, a single point on most items). Shown within 0.35 m, kept to 0.40 m, faded in
+    /// and out; gone while that hand grips, climbs or is claimed, and once it joins. No line, chevron, label or sound
+    /// (the user asked for the ring only). Items without a <c>Hand_L</c> grip show nothing: the hand joins them
+    /// anywhere on the body. UI.ActionHints off hides it. It is drawn over the world, so a window that blocks input
+    /// (the pause menu, a wheel: <paramref name="active"/> false, Character.CanDoInput, Character.cs:1754) or the
+    /// menu laser hides it at once.
     /// </summary>
-    private static void SecondGripCue(Character c, VRRig rig)
+    private static void SecondGripCue(Character c, VRRig rig, bool active)
     {
-        if (!Affordance.Hints || !Holding(c, out var item))
-            return;
         var free = LocalHold.ItemInLeftHand ? RightHand : LeftHand;
         var t = rig.Hand(free.Left);
-        if (t == null || !Hold.SecondGrip(LocalHold.ItemInLeftHand, out var grip))
+        if (
+            !active
+            || UI.World.LaserPointer.Showing
+            || free.Left != gripRingLeft
+            || t == null
+            || !Holding(c, out var item)
+            || !SecondGripSpot(t.position, out var spot)
+        )
+        {
+            GripRing.Reset();
+            gripRingLeft = free.Left;
             return;
+        }
         bool handFree =
             VRInput.Hand(free.Left).Tracked
             && !free.Grip.Held
@@ -1841,22 +1859,14 @@ internal static class PhysicalInteraction
             Hold.Profile.Handedness,
             BothHandsInGame(c, item)
         );
-        if (
-            TwoHandPose.ShowSecondGrip(
-                takes,
-                handFree,
-                LocalHold.TwoHand,
-                Vector3.Distance(t.position, grip)
-            )
-        )
-            AffordanceRuntime.Hover(
-                free.Left,
-                t.position,
-                DenyReason.NeedsTwoHands,
-                DenyHint.At(grip),
-                notice: true,
-                silent: true
-            );
+        var hand = t.position;
+        float alpha = GripRing.Step(
+            Affordance.Hints && SecondGripRing.Eligible(takes, handFree, LocalHold.TwoHand),
+            Vector3.Distance(hand, spot),
+            Time.unscaledDeltaTime
+        );
+        if (alpha > 0f)
+            AffordanceRuntime.GripRing(free.Left, spot, alpha);
     }
 
     /// <summary>A two-handed item counts as held in both hands: the free hand joined it.</summary>
@@ -1889,11 +1899,23 @@ internal static class PhysicalInteraction
         <= radius / HeldItemScale.Factor(item);
 
     /// <summary>The free (secondary) hand is at the held item's grip for it: <c>Hand_L</c> under a right-primary
-    /// hold, its mirror under a left-primary one (ItemHoldInfo.SecondGrip), never the primary's own grip. Items
-    /// without <c>Hand_L</c> have no second grip point.</summary>
+    /// hold, its mirror under a left-primary one, never the primary's own grip; on a stick or pole anywhere along its
+    /// second-grip line (<see cref="SecondGripSpot"/>), where the ring shows and the join closes. Items without
+    /// <c>Hand_L</c> have no second grip point.</summary>
     private static bool AtSecondGrip(Vector3 pos, float reach = SecondGripReach) =>
-        Hold.SecondGrip(LocalHold.ItemInLeftHand, out var grip)
-        && (grip - pos).sqrMagnitude <= reach * reach;
+        SecondGripSpot(pos, out var grip) && (grip - pos).sqrMagnitude <= reach * reach;
+
+    /// <summary>Where a hand at <paramref name="pos"/> would close on the held item's second grip: the nearest point
+    /// of its line as drawn (ItemHoldInfo.SecondLineWorld, Core <see cref="TwoHandPose.NearestOnLine"/>, as
+    /// AvatarPoseDriver.JoinTwoHand places it), the single grip on most items. False without a second grip.</summary>
+    private static bool SecondGripSpot(Vector3 pos, out Vector3 spot)
+    {
+        spot = default;
+        if (!Hold.SecondLineWorld(LocalHold.ItemInLeftHand, out var a, out var b))
+            return false;
+        spot = TwoHandPose.NearestOnLine(pos.N(), a.N(), b.N()).U();
+        return true;
+    }
 
     /// <summary>Where the game's own aim rays start: the camera, or the tracked head before it exists. While the head
     /// is inside a wall, rig.camera keeps the camera on the body's side of it (RigDriver.CheckHeadInWall), so these
@@ -3593,14 +3615,16 @@ internal static class PhysicalInteraction
             input.useSecondaryWasPressed = input.useSecondaryIsPressed = false;
             input.usePrimaryWasReleased = input.useSecondaryWasReleased = !useBlocked && wasUsing;
             useBlocked = true;
-            // Show where the free hand goes: the item's own grip for it (Hand_L/Hand_R), else its centre.
+            // Show where the free hand goes: the point of the item's second grip nearest that hand (the ring's
+            // spot), else the item's centre.
             if (PrimaryEdge.Pressed || SecondaryEdge.Pressed)
             {
                 bool left = LocalHold.ItemInLeftHand;
+                var freeHand = VRRig.Instance != null ? VRRig.Instance.Hand(!left) : null;
                 Affordance.DenyAtHand(
                     left,
                     DenyReason.NeedsTwoHands,
-                    Hold.SecondGrip(left, out var grip)
+                    freeHand != null && SecondGripSpot(freeHand.position, out var grip)
                         ? DenyHint.At(grip)
                         : DenyHint.On(c.data.currentItem.transform)
                 );

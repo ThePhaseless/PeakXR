@@ -63,6 +63,26 @@ internal sealed class ItemHoldInfo
         return true;
     }
 
+    /// <summary>
+    /// World ends of the segment the secondary hand may close on (<see cref="SecondLine"/>), mapped as
+    /// <see cref="SecondGrip"/> maps its point: through this hold and where the item is drawn. Both ends are the same
+    /// point on an item with a single grip. False without a second grip.
+    /// </summary>
+    public bool SecondLineWorld(bool primaryLeft, out Vector3 a, out Vector3 b)
+    {
+        if (!SecondLine(out a, out b))
+            return false;
+        a = HeldItemScale.ToVisual(
+            item,
+            item.transform.TransformPoint(HoldLocal(a, primaryLeft, primaryGrip: false))
+        );
+        b = HeldItemScale.ToVisual(
+            item,
+            item.transform.TransformPoint(HoldLocal(b, primaryLeft, primaryGrip: false))
+        );
+        return true;
+    }
+
     /// <summary>The item offers its <c>Hand_L</c> as a second grip: vanilla never joins a left hand to a
     /// <c>rightHandOnly</c> item (CharacterItems.cs:641-651), and the dagger's <c>Hand_L</c> sits 0.5 m off it.</summary>
     internal bool HasSecondGrip => item != null && GripLeft != null && !item.rightHandOnly;

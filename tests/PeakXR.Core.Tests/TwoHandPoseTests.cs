@@ -244,26 +244,6 @@ public class TwoHandPoseTests
         TestUtil.Near(snaps ? grip : hand, got);
     }
 
-    [Theory]
-    // The free, open hand near a held item that takes a second hand: the ring shows where it grips.
-    [InlineData(true, true, false, 0.3f, true)]
-    // Too far off, already joined, the hand busy or a one-hand item: nothing.
-    [InlineData(true, true, false, 0.6f, false)]
-    [InlineData(true, true, true, 0.1f, false)]
-    [InlineData(true, false, false, 0.1f, false)]
-    [InlineData(false, true, false, 0.1f, false)]
-    public void SecondGripCue_ShowsOnlyForAFreeHandNearby(
-        bool takesSecondHand,
-        bool handFree,
-        bool joined,
-        float distance,
-        bool shows
-    ) =>
-        Assert.Equal(
-            shows,
-            TwoHandPose.ShowSecondGrip(takesSecondHand, handFree, joined, distance)
-        );
-
     [Fact]
     public void Blend_StartsAtTheOneHandPoseAndEndsBetweenTheHands()
     {
