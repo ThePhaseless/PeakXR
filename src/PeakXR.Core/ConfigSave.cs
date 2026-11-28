@@ -22,8 +22,11 @@ public static class ConfigSave
         Save,
     }
 
-    /// <summary>The save after features install: always in VR, in flat only when it strips no description.</summary>
-    public static bool AtStartup(bool vrEnabled, int unboundKeys) => vrEnabled || unboundKeys == 0;
+    /// <summary>The save after features install: always in VR, in flat only when it strips no description or a
+    /// migration changed the file this launch (its values and markers must persist; the descriptions come back at
+    /// the next VR launch).</summary>
+    public static bool AtStartup(bool vrEnabled, int unboundKeys, bool migrated) =>
+        vrEnabled || unboundKeys == 0 || migrated;
 
     /// <param name="saveOn">The file's save switch before the run turned it off.</param>
     /// <param name="writes">Values the restore wrote.</param>
@@ -40,8 +43,9 @@ public static class ConfigSave
     {
         if (!saveOn)
             return PutBack.Leave;
+        // Unread at the start: a file there now may hold a mid-run save's pinned values.
         if (start == null)
-            return writes == 0 ? PutBack.Leave : PutBack.Save;
+            return writes == 0 && now == null ? PutBack.Leave : PutBack.Save;
         if (now != null && start.AsSpan().SequenceEqual(now))
             return PutBack.Leave;
         return allRestored ? PutBack.WriteBack : PutBack.Save;

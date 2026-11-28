@@ -196,7 +196,14 @@ internal sealed partial class SelfTestRunner
         {
             if (putBack == ConfigSave.PutBack.WriteBack)
             {
-                File.WriteAllBytes(Plugin.Settings.ConfigFilePath, cfgBytes);
+                // Through a temp file in the same folder, so a crash mid-write cannot leave half a cfg.
+                var path = Plugin.Settings.ConfigFilePath;
+                var temp = path + ".selftest.tmp";
+                File.WriteAllBytes(temp, cfgBytes);
+                if (File.Exists(path))
+                    File.Replace(temp, path, null);
+                else
+                    File.Move(temp, path);
                 Plugin.Log.LogInfo(
                     "[selftest] the settings file changed during the run: wrote its start bytes back"
                 );

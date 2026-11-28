@@ -24,7 +24,7 @@ internal static class ConfigMigration
             (bool)entry.DefaultValue ? 1f : 0f,
             marker.Value
         );
-        marker.Value = true;
+        Mark(marker);
         if (!move)
             return;
         entry.Value = (bool)entry.DefaultValue;
@@ -47,7 +47,7 @@ internal static class ConfigMigration
             Convert.ToInt32(entry.DefaultValue, CultureInfo.InvariantCulture),
             marker.Value
         );
-        marker.Value = true;
+        Mark(marker);
         if (!move)
             return;
         entry.Value = (T)entry.DefaultValue;
@@ -63,13 +63,23 @@ internal static class ConfigMigration
         var marker = Marker(def, oldDefault);
         var newDefault = (int)entry.DefaultValue;
         var move = SettingMigration.ShouldMove(entry.Value, oldDefault, newDefault, marker.Value);
-        marker.Value = true;
+        Mark(marker);
         if (!move)
             return;
         entry.Value = newDefault;
         Plugin.Log.LogInfo(
             $"[config] {def.Section}.{def.Key}: old default {oldDefault} moved to {newDefault}"
         );
+    }
+
+    /// <summary>A migration set a marker or removed a key this launch, so the startup save must run even in flat
+    /// (<see cref="ConfigSave.AtStartup"/>).</summary>
+    public static bool Changed { get; private set; }
+
+    private static void Mark(ConfigEntry<bool> marker)
+    {
+        Changed |= !marker.Value;
+        marker.Value = true;
     }
 
     private static ConfigEntry<bool> Marker(ConfigDefinition def, float oldDefault) =>
@@ -93,7 +103,7 @@ internal static class ConfigMigration
         );
         if (marker.Value)
             return false;
-        marker.Value = true;
+        Mark(marker);
         return true;
     }
 
@@ -111,7 +121,7 @@ internal static class ConfigMigration
         var move =
             !inEffect
             && SettingMigration.ShouldMove(entry.Value, oldDefault, newDefault, marker.Value);
-        marker.Value = true;
+        Mark(marker);
         if (!move)
             return;
         entry.Value = newDefault;
@@ -139,7 +149,7 @@ internal static class ConfigMigration
         var def = entry.Definition;
         var marker = Marker(def, oldDefault);
         bool ran = marker.Value;
-        marker.Value = true;
+        Mark(marker);
         if (
             !SettingMigration.RescaleSaved(
                 savedText,
@@ -203,7 +213,7 @@ internal static class ConfigMigration
             text != null
             && orphans.Invoke(file, null) is Dictionary<ConfigDefinition, string> entries
         )
-            entries.Remove(new ConfigDefinition(section, key));
+            Changed |= entries.Remove(new ConfigDefinition(section, key));
         return text;
     }
 }

@@ -5,15 +5,20 @@ public class ConfigSaveTests
     private static readonly byte[] Start = { 1, 2, 3 };
 
     [Fact]
-    public void StartupSavesInVrEvenWithUnboundKeys() => Assert.True(ConfigSave.AtStartup(true, 5));
+    public void StartupSavesInVrEvenWithUnboundKeys() =>
+        Assert.True(ConfigSave.AtStartup(true, 5, false));
 
     [Fact]
     public void StartupSavesFlatWhenEveryKeyIsBound() =>
-        Assert.True(ConfigSave.AtStartup(false, 0));
+        Assert.True(ConfigSave.AtStartup(false, 0, false));
 
     [Fact]
     public void StartupLeavesFlatFileWithUnboundKeys() =>
-        Assert.False(ConfigSave.AtStartup(false, 3));
+        Assert.False(ConfigSave.AtStartup(false, 3, false));
+
+    [Fact]
+    public void StartupSavesFlatFileWithUnboundKeysWhenAMigrationRan() =>
+        Assert.True(ConfigSave.AtStartup(false, 3, true));
 
     [Fact]
     public void RunLeavesTheFileWhenSavingWasOff() =>
@@ -54,9 +59,12 @@ public class ConfigSaveTests
         );
 
     [Fact]
-    public void RunWithoutStartBytesSavesOnlyAfterWrites()
+    public void RunWithoutStartBytesSavesWhenTheFileExists()
     {
         Assert.Equal(ConfigSave.PutBack.Save, ConfigSave.AfterRun(true, 2, true, null, Start));
-        Assert.Equal(ConfigSave.PutBack.Leave, ConfigSave.AfterRun(true, 0, true, null, Start));
+        // A mid-run save may have left pinned values on disk.
+        Assert.Equal(ConfigSave.PutBack.Save, ConfigSave.AfterRun(true, 0, true, null, Start));
+        Assert.Equal(ConfigSave.PutBack.Save, ConfigSave.AfterRun(true, 2, true, null, null));
+        Assert.Equal(ConfigSave.PutBack.Leave, ConfigSave.AfterRun(true, 0, true, null, null));
     }
 }
