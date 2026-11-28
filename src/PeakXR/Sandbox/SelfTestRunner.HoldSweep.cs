@@ -531,7 +531,7 @@ internal sealed partial class SelfTestRunner
                     )
                     + (
                         ItemHoldInfo.FitsOverBudget.Count > 0
-                            ? "; left-hold fits over their budget (HoldSweep.FitBudget): "
+                            ? "; left-hold fits or main-line walking over their budget (HoldSweep.FitBudgetMs): "
                                 + string.Join("; ", ItemHoldInfo.FitsOverBudget)
                             : ""
                     )
@@ -631,18 +631,6 @@ internal sealed partial class SelfTestRunner
                 PhysicalInteraction.ItemArrived(true);
             SweepGestureReset();
             yield return Wait(SweepSettle);
-            // A stick's main line is walked over the frames after its fit (ItemHoldInfo.MainWalk): the hold, its second
-            // hand's line and spot are read with the line in.
-            yield return WaitFor(
-                () => item == null || !info.Bind(item) || !info.MainLinePending,
-                SweepWalkWait
-            );
-            if (item != null && info.MainLinePending)
-                lost.Add(
-                    F(
-                        $"{prefab.name}: main line still walking {SweepWalkWait:0} s after the settle"
-                    )
-                );
             // Nothing solid to measure the fist against (EarlyWorm: its drawn body has no collider, in the game's own
             // hold too): no levitation or forearm clause can be read, so it is listed, not ranked. Read once the
             // equip has settled: a just-given item's colliders are not solid yet.
@@ -655,6 +643,22 @@ internal sealed partial class SelfTestRunner
                     break;
                 }
             }
+            // A stick's main line is walked over the frames after its fit (ItemHoldInfo.MainWalk): the hold, its second
+            // hand's line and spot are read with the fit and the line in.
+            bool stick = GripAlong.TryGet(prefab.name, out _);
+            yield return WaitFor(
+                () =>
+                    item == null
+                    || !info.Bind(item)
+                    || ((!stick || info.FitReady) && !info.MainLinePending),
+                SweepWalkWait
+            );
+            if (stick && item != null && (!info.FitReady || info.MainLinePending))
+                lost.Add(
+                    F(
+                        $"{prefab.name}: {(info.FitReady ? "main line still walking" : "no fit")} {SweepWalkWait:0} s after the settle"
+                    )
+                );
             if (item == null || HeldItem() != item || !info.Bind(item))
             {
                 lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");
