@@ -103,10 +103,21 @@ public static class BodyLean
     /// the swing of the <paramref name="neck"/> point (the eyes less the neck offset) round the vertical through the
     /// spine joint <paramref name="pivot"/>, times <see cref="TwistShare"/>. The scout's neck point stands 0.24 m ahead
     /// of its upright spine, so a twisted chest carries the shoulders out from under a view that turned in place
-    /// (0.17 m at 40 degrees, #183); the feet stay, so the spine bends back. Zero for a twist that is 0 or not finite.
+    /// (0.17 m at 40 degrees, #183); the feet stay, so the spine bends back. A twist past <see cref="BodyTurn.TwistLimit"/>
+    /// counts as the limit: the feet are stepping under it. Zero for a twist that is 0 or not finite.
     /// </summary>
     public static Vector2 TwistBack(Vector2 neck, Vector2 pivot, float degrees) =>
-        -TwistShare * BodyPivot.TurnAbout(neck, pivot, degrees);
+        -TwistShare
+        * BodyPivot.TurnAbout(
+            neck,
+            pivot,
+            Math.Clamp(degrees, -BodyTurn.TwistLimit, BodyTurn.TwistLimit)
+        );
+
+    /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up or lets it go (m/s): over a hand-led twist
+    /// (25 degrees in 0.3 s is 0.35 m/s), under the hips' catch-up to a stick push, which takes the whole twist out in
+    /// two physics steps (3.7 m/s) and jerked the shoulders under a held item (vr.311-walk-turn).</summary>
+    public const float TwistBackRate = 0.6f;
 
     /// <summary>
     /// Horizontal shift of the legs' animated pose (relative to the hip) that keeps the mass centre over the

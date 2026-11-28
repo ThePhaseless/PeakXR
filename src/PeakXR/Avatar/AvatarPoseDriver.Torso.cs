@@ -26,7 +26,8 @@ public partial class AvatarPoseDriver
     private float torsoTwist;
 
     /// <summary>What the lean's target stands back by for this tick's twist (<see cref="BodyLean.TwistBack"/>, level,
-    /// animated pose; <see cref="ApplyLean"/>). Zero without a twist.</summary>
+    /// animated pose; <see cref="ApplyLean"/>), taken up and let go at <see cref="BodyLean.TwistBackRate"/>. Zero without a
+    /// twist.</summary>
     private Vector3 twistBack;
 
     /// <summary>Yaws the animated spine by <see cref="AvatarPatches.BodyFacing.Twist"/> for the local VR body (the
@@ -41,10 +42,8 @@ public partial class AvatarPoseDriver
         torsoTwist = float.IsNaN(target)
             ? Mathf.MoveTowards(torsoTwist, 0f, BodyTurn.TorsoRate * tickDt)
             : target;
-        twistBack = Vector3.zero;
-        if (spine == null || torsoTwist == 0f)
-            return;
-        if (head != null && haveEyeInHead)
+        var want = Vector3.zero;
+        if (spine != null && torsoTwist != 0f && head != null && haveEyeInHead)
         {
             var forward = bodyFrame.forward;
             forward.y = 0f;
@@ -59,8 +58,11 @@ public partial class AvatarPoseDriver
                 new System.Numerics.Vector2(pivot.x, pivot.z),
                 torsoTwist
             );
-            twistBack = new Vector3(back.X, 0f, back.Y);
+            want = new Vector3(back.X, 0f, back.Y);
         }
+        twistBack = Vector3.MoveTowards(twistBack, want, BodyLean.TwistBackRate * tickDt);
+        if (spine == null || torsoTwist == 0f)
+            return;
         spine.transform.rotation =
             Quaternion.AngleAxis(torsoTwist, Vector3.up) * spine.transform.rotation;
     }

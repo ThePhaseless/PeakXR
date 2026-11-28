@@ -372,6 +372,19 @@ public class BodyLeanHeldHeadTests
     }
 
     [Theory]
+    [InlineData(60f)]
+    [InlineData(-90f)]
+    public void TwistBack_PastTheTwistLimit_StaysAtTheLimits(float twist)
+    {
+        // The chest leads the hips by up to TwistMax while the feet trail a fast turn: bending for all of it threw the
+        // torso to the lean's 25 degree end and back, and the held item with it (vr.311-walk-turn).
+        Assert.Equal(
+            BodyLean.TwistBack(NeckAhead, Vector2.Zero, MathF.Sign(twist) * BodyTurn.TwistLimit),
+            BodyLean.TwistBack(NeckAhead, Vector2.Zero, twist)
+        );
+    }
+
+    [Theory]
     [InlineData(0f)]
     [InlineData(float.NaN)]
     public void TwistBack_OfNoTwist_IsZero(float twist) =>
