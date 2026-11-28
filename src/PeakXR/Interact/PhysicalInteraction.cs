@@ -634,9 +634,65 @@ internal static class PhysicalInteraction
             return AimedTarget.None;
         var target = hit.collider.GetComponentInParent<IInteractible>();
         var kind = Classify(target, c);
+        // A loose item in front of a taker is looked past, as the game's pick is (InteractPatches.Raycasts, #251).
+        if (
+            kind == AimedTarget.Other
+            && target is Item
+            && c.data.currentItem != null
+            && TakerPast(c, aim.position, aim.forward, reach) is { } taker
+        )
+        {
+            target = taker;
+            kind = AimedTarget.ItemTaker;
+        }
         if (kind != AimedTarget.None)
             aimed = target;
         return kind;
+    }
+
+    private static readonly RaycastHit[] PastHits = new RaycastHit[32];
+    private static readonly float[] PastDistance = new float[32];
+    private static readonly PastHit[] PastKind = new PastHit[32];
+
+    /// <summary>
+    /// The item taker (<see cref="AimedTarget.ItemTaker"/>) an interact ray meets past loose items, or null: with an
+    /// item held the game's pick stops at a loose item lying in front, the Strange Gem on the scout statue's gemSpot
+    /// (Peak/ScoutStatue.cs:78-89, Item.IsInteractible at Item.cs:690-704), and one held item at a time leaves the
+    /// grip with nothing (#251). The same hits the game's ray counts (<see cref="HandAim.Counts"/>, Interaction.cs:224);
+    /// any other hit ends the ray (Core <see cref="PickPast"/>). One raycast; runs only while an item is held and the
+    /// pick is another item.
+    /// </summary>
+    internal static IInteractible TakerPast(Character c, Vector3 origin, Vector3 dir, float length)
+    {
+        int n = Physics.RaycastNonAlloc(
+            origin,
+            dir,
+            PastHits,
+            length,
+            HelperFunctions.GetMask(HelperFunctions.LayerType.AllPhysical),
+            QueryTriggerInteraction.Collide
+        );
+        for (int i = 0; i < n; i++)
+        {
+            var hit = PastHits[i];
+            PastDistance[i] = hit.distance;
+            PastKind[i] =
+                !HandAim.Counts(c, hit) ? PastHit.Skip
+                : Item.TryGetItemFromCollider(hit.collider, out var item) && item != null
+                    ? PastHit.Item
+                : Classify(hit.collider.GetComponentInParent<IInteractible>(), c)
+                == AimedTarget.ItemTaker
+                    ? PastHit.Taker
+                : PastHit.Other;
+        }
+        int pick = PickPast.Taker(
+            new System.ReadOnlySpan<float>(PastDistance, 0, n),
+            new System.ReadOnlySpan<PastHit>(PastKind, 0, n)
+        );
+        var taker =
+            pick >= 0 ? PastHits[pick].collider.GetComponentInParent<IInteractible>() : null;
+        System.Array.Clear(PastHits, 0, n);
+        return taker;
     }
 
     private static AimedTarget Classify(IInteractible target, Character c)
@@ -1150,12 +1206,19 @@ internal static class PhysicalInteraction
             return false;
         foreach (var hand in Hands)
         {
-            if (hand.Action != GripPressAction.Interact || !hand.Injected || hand.AimedTaker)
+            if (hand.Action != GripPressAction.Interact || !hand.Injected)
                 continue;
             // Refused already: the game stays ready while nothing is picked, so this comes every frame of the grip.
             if (ReferenceEquals(hand.Target, item))
                 return false;
             hand.Target = item;
+            // Aimed at a taker, but this item lies in front with no taker behind it (InteractPatches.Raycasts looked):
+            // no pocketing the player did not ask for, and no silent grip either (#251).
+            if (hand.AimedTaker)
+            {
+                Affordance.Deny(hand.Left, item.Center(), DenyReason.InTheWay, default, item);
+                continue;
+            }
             if (!PocketFree(c.player))
             {
                 Affordance.Deny(hand.Left, item.Center(), DenyReason.PocketsFull, default, item);
@@ -3102,14 +3165,26 @@ internal static class PhysicalInteraction
         AimHand = -1;
         if (!cfg.HandAimedInteract)
             return;
-        bool l = VRInput.Left.Tracked && GripIntent.IsPointing(LocalAvatar.ControllerCurls(true));
-        bool r = VRInput.Right.Tracked && GripIntent.IsPointing(LocalAvatar.ControllerCurls(false));
+        var lc = LocalAvatar.ControllerCurls(true);
+        var rc = LocalAvatar.ControllerCurls(false);
+        bool l = VRInput.Left.Tracked && GripIntent.IsPointing(lc);
+        bool r = VRInput.Right.Tracked && GripIntent.IsPointing(rc);
         // The hand whose grip runs the interact aims it, whichever side: a hand holding an item with its finger off
         // the trigger also reads as pointing, and took the aim from the left's pointed grip (vr58: the amulet hand
-        // aimed, the statue went unhovered).
-        if (l && LeftHand.Action == GripPressAction.Interact)
+        // aimed, the statue went unhovered). Its closed grip is the middle and ring, so the straight index is enough:
+        // the grip presses at 0.6 and holds down to 0.4 while IsPointing wants the curls over 0.6, and a press read
+        // as unpointed took the head's hover, then the hand's aim took over a frame later and dropped the hold (#251).
+        if (
+            VRInput.Left.Tracked
+            && LeftHand.Action == GripPressAction.Interact
+            && lc.Index < GripIntent.PointedIndex
+        )
             AimHand = 0;
-        else if (r && RightHand.Action == GripPressAction.Interact)
+        else if (
+            VRInput.Right.Tracked
+            && RightHand.Action == GripPressAction.Interact
+            && rc.Index < GripIntent.PointedIndex
+        )
             AimHand = 1;
         // Both pointing: the dominant hand aims (Input.DominantHand mirrors the layout, docs/controls.md).
         else if (l && (!r || VRInput.LeftHanded))

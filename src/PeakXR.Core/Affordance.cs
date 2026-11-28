@@ -132,6 +132,10 @@ public enum DenyReason : byte
     /// <summary>A use that would take your petrify to 100: you would turn to stone (#223).</summary>
     WouldPetrify,
 
+    /// <summary>A loose item lies on the pointed line in front of what would take the held item (the Strange Gem
+    /// before the scout statue's socket, #251): one item in hand at a time, so the grip does nothing there.</summary>
+    InTheWay,
+
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
 }
@@ -254,6 +258,7 @@ public static class DenyText
             DenyReason.NothingHeld => "Nothing to drop",
             DenyReason.CantDrop => "Can't drop this",
             DenyReason.WouldPetrify => "Would petrify you",
+            DenyReason.InTheWay => "Something in the way",
             _ => "",
         };
 
@@ -308,6 +313,7 @@ public static class DenyText
             DenyReason.NothingHeld => "Ping on the other hand",
             DenyReason.CantDrop => "It stays in your hand",
             DenyReason.WouldPetrify => "A campfire lowers it",
+            DenyReason.InTheWay => "Aim past it",
             _ => "",
         };
 

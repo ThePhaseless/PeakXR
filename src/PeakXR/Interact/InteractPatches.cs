@@ -179,19 +179,39 @@ internal static class InteractPatches
             if (interactableResult == null && c.input.interactWasPressed)
                 State.ReportTooFar(__instance, c, __state);
             // One held item at a time: the free hand's fallback grip pockets a second item, as its grab would, the frame
-            // DoInteraction acts on it (Interaction.cs:108-125), or nothing (a refusal cue when pockets are full).
+            // DoInteraction acts on it (Interaction.cs:108-125), or nothing (a refusal cue when pockets are full, or
+            // when the grip aimed at a taker). An item taker behind the item comes first: the game's pick stops at the
+            // nearest hit (Interaction.cs:225-241), and the Strange Gem on the scout statue's gemSpot
+            // (Peak/ScoutStatue.cs:78-89, pickable by Item.IsInteractible, Item.cs:690-704) hid the socket the hand
+            // pointed at, so the hold dropped a frame after it started, without a cue (#251).
             if (
                 PhysicalInteraction.GripInteractActive
                 && c.data.currentItem != null
                 && interactableResult is Item other
                 && other != c.data.currentItem
-                && !(
-                    c.input.interactIsPressed
-                    && __instance.readyToInteract
-                    && PhysicalInteraction.InteractPocketing(other)
-                )
             )
-                interactableResult = null;
+            {
+                var mc = MainCamera.instance; // still at the aiming hand, the ray already shortened (Prefix)
+                var taker =
+                    mc != null
+                        ? PhysicalInteraction.TakerPast(
+                            c,
+                            mc.transform.position,
+                            mc.transform.forward,
+                            __instance.distance
+                        )
+                        : null;
+                if (taker != null)
+                    interactableResult = taker;
+                else if (
+                    !(
+                        c.input.interactIsPressed
+                        && __instance.readyToInteract
+                        && PhysicalInteraction.InteractPocketing(other)
+                    )
+                )
+                    interactableResult = null;
+            }
             State.KeepPointedHold(__instance, c, ref interactableResult, __state);
             // A fallback grip's press that DoInteraction turns into Item.Interact this frame (Interaction.cs:108-125:
             // interact held and readyToInteract, not only its press edge, so a grip already holding interact counts):
