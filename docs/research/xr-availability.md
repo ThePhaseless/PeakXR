@@ -204,4 +204,20 @@ The bar for an entry: a cited source shows that, on every path the probe takes, 
 
 ## Measured
 
-Not measured yet; the `[detect]` timings from the Proton and Windows runs go here (#260).
+Proton runs from 2026-11-28 on branch `fix/flat-vanilla` at `2d459b67`. The rig is Linux with Proton-CachyOS 11.0 and SteamVR plus ALVR (a virtual headset), and PEAK 3.1.0 renders on the integrated GPU. Every ms below comes from the run's `[detect]` line.
+
+| Run | SteamVR | Proton state | OpenVR probe | OpenXR kind | Verdict, total |
+|---|---|---|---|---|---|
+| R4 (second launch) | up | 0 -> 1 after 3410 ms | Headset in 2133 ms (device 0 connected, class 1) | Wine | Detected OpenXR, 5548 ms |
+| A-wineserver, relaunch at once | up | 0 -> 1 after 1810 ms | Headset in 2185 ms | Wine | Detected OpenXR, 4006 ms |
+| A-wineserver, relaunch after 30 s | up | 0 -> 1 after 3518 ms | Headset in 2151 ms | Wine | Detected OpenXR, 5674 ms |
+| R1, R2, P1, P2, R5 cleanup, R6 | stopped | -1 | NoServer, no DLL loaded | Wine | NoHeadset Disabled, 4 ms |
+
+What the runs settle:
+
+- **A-state0 holds.** At preloader time `state` was 0 in all three SteamVR-up launches. It turned 1 after 1.8 to 3.5 s.
+- **A-timing holds only just.** Under Proton, the Background init with the server up took 2133 to 2185 ms, slightly over the "about 2 s" assumed. The whole detect took 4.0 to 5.7 s, which is past the 5 s budget twice. The probe still finished each time because of the 3 s `OpenVRFloor`, with about 0.85 s to spare. A slower machine, or a helper thread that keeps `state` at 0 past 5 s, would end in `TimedOut` and start flat with SteamVR up. The margin is on #260. With SteamVR stopped, detect takes 4 ms.
+- **A-reload holds on Proton.** `vr.00-session` passed after the probe in R4 and in both A-wineserver launches. The probe loaded `openvr_api.dll`, ran the Background init and freed the DLL, and OpenXR then started.
+- **A-wineserver: not reproduced on direct Proton launches.** In five timed quits, the prefix's wineserver exited 1 to 2 s after the game. The quit itself was either the self-test's own quit or a SIGTERM. A relaunch 26 s after a SteamVR-stopped quit (SteamVR was started in between) and one 36 s after a quit read a fresh key: 0, then 1. So the stale `state` window is about 2 s after the game exits, shorter than SteamVR takes to start. The runs used direct Proton launches, not Steam's own launch. Nothing in a Steam launch is known to keep the wineserver alive, but that path was not timed.
+- **`FnTable:IVRSystem_023` works under Proton.** The probe log lists every call through `GetTrackedDeviceClass(0)` and `VR_ShutdownInternal`. No "missing export" note appeared.
+- **Windows (N1 to N3) and A-sleep are not measured yet.** They need the Steam Frame PC (#260).
