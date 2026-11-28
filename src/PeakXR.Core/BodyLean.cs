@@ -93,38 +93,6 @@ public static class BodyLean
     }
 
     /// <summary>
-    /// The chest's twist over the hips as a rotation about the spine's own line, <paramref name="spine"/> from the
-    /// spine joint to the head joint: both joints stay, so the neck keeps under the tracked head and the hips over the
-    /// feet. The scout stoops, its neck about 0.25 m ahead of the spine joint: a yaw about the vertical through that
-    /// joint swung the neck and shoulders 0.17 m off the view at 40 degrees (vr.45b, #183). The angle about the tilted
-    /// line is the one that turns the chest's level heading by exactly <paramref name="degrees"/>. A spine with no
-    /// height (or tilted past what that has an answer for, clamped) falls back toward a plain yaw; a twist that is 0
-    /// or not finite is no rotation.
-    /// </summary>
-    public static Quaternion SpineTwist(Vector3 spine, float degrees, Vector3 up)
-    {
-        if (!float.IsFinite(degrees) || degrees == 0f)
-            return Quaternion.Identity;
-        float length = spine.Length();
-        float a = length > 1e-4f ? Vector3.Dot(spine, up) / length : 0f;
-        if (a <= 1e-3f)
-            return Quaternion.CreateFromAxisAngle(up, degrees * Deg2Rad);
-        // The level forward under the line, turned t about it, heads atan2(a·sin t, a²·cos t + 1 - a²): solved for t.
-        float sin = MathF.Sin(degrees * Deg2Rad);
-        float cos = MathF.Cos(degrees * Deg2Rad);
-        float t =
-            MathF.Atan2(a * sin, cos)
-            + MathF.Asin(
-                Math.Clamp(
-                    (1f - a * a) * sin / (a * MathF.Sqrt(cos * cos + a * a * sin * sin)),
-                    -1f,
-                    1f
-                )
-            );
-        return Quaternion.CreateFromAxisAngle(spine / length, t);
-    }
-
-    /// <summary>
     /// Horizontal shift of the legs' animated pose (relative to the hip) that keeps the mass centre over the
     /// planted feet while the upper body bends. The ragdoll pulls every part toward hip + its animated offset
     /// (Bodypart.cs:193-207) and the feet grip, so a bend alone leaves the leg targets behind the feet: friction

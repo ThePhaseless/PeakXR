@@ -949,4 +949,20 @@ public class BodyPivotTests
     [Fact]
     public void TheRecentre_WithNoMass_IsZero() =>
         Assert.Equal(Vector2.Zero, BodyPivot.Recentre(new Vector2(0.1f, 0.2f), 0f));
+
+    [Theory]
+    [InlineData(40f, 0.166f)]
+    [InlineData(-40f, 0.166f)]
+    [InlineData(20f, 0.084f)]
+    public void AChestTwist_SwingsTheNeckPointRoundTheSpine(float twist, float chord)
+    {
+        // The scout's neck point (its eyes less the neck offset) stands 0.243 m ahead of the spine joint (vr.303):
+        // the lean takes this swing back out (AvatarPoseDriver.ApplyTorsoTwist), measured 0.166 m at 40 degrees.
+        var spine = new Vector2(3f, -2f);
+        var swing = BodyPivot.TurnAbout(spine + new Vector2(0f, 0.243f), spine, twist);
+        Assert.Equal(chord, swing.Length(), 3);
+        // Toward the side the chest turned to, and back.
+        Assert.Equal(MathF.Sign(twist), MathF.Sign(swing.X));
+        Assert.True(swing.Y < 0f);
+    }
 }

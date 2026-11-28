@@ -63,7 +63,7 @@ public static class BodyPivot
     /// The pivot's shift for one physics step: <see cref="RigShift"/> for the rig's turn plus <see cref="BodyShift"/>
     /// for the hips' own change, <paramref name="hipsBeforeDeg"/> + <paramref name="rigTurnDeg"/> to
     /// <paramref name="hipsAfterDeg"/>. The pieces follow the hips the feet stand on: the chest turning alone moves
-    /// no piece (its neck stays, <see cref="HeldTwist"/>), so a glance leaves the feet in place. Zero with no hips.
+    /// no piece, its neck's chord is <see cref="HeldTwist"/>, so a glance leaves the feet in place. Zero with no hips.
     /// </summary>
     public static Vector2 StepShift(
         float rigTurnDeg,
@@ -84,12 +84,11 @@ public static class BodyPivot
     }
 
     /// <summary>
-    /// The held twist W = n(hips) - n(torso), n(a) the neck <paramref name="eyeLessNeck"/> ahead of the root at a,
-    /// <c>2E·sin(twist/2)</c> long. The eye model stands in the chest's frame, but the chest twists about the spine's
-    /// line through the neck (<see cref="BodyLean.SpineTwist"/>), so the drawn neck stays ahead of the root along the
-    /// hips: the stance takes W out of the debt it measures in the chest's frame. The pieces never queued it; a hips
-    /// step onto the chest queues it then (<see cref="StepShift"/>). Closed form in the two headings, so a rig turn
-    /// turns it with them. Zero with either heading not finite (the model off), as a NaN would teleport the body.
+    /// The held twist W = n(hips) - n(torso), n(a) the neck <paramref name="eyeLessNeck"/> ahead of the root at a: how
+    /// far the chest twisted over still hips carries the drawn neck off the hips' one, <c>2E·sin(twist/2)</c> long. The
+    /// stance takes it out of its debt and the belt adds it back, as the pieces never queued it; a hips step onto the
+    /// chest queues it then (<see cref="StepShift"/>). Closed form in the two headings, so a rig turn turns it with
+    /// them. Zero with either heading not finite (the model off), as a NaN would teleport the body.
     /// </summary>
     public static Vector2 HeldTwist(float hipsDeg, float torsoDeg, float eyeLessNeck)
     {

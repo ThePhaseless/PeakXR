@@ -455,16 +455,27 @@ internal sealed partial class SelfTestRunner
                     fails,
                     notes
                 );
-                // The spine twists about its own line through the neck (BodyLean.SpineTwist), so the held twist leaves
-                // the drawn eyes on the view: a yaw about the vertical through the spine joint read 0.169 m (#183).
+                // The lean bends the chest back by the twist's swing of the neck point (ApplyTorsoTwist), so the held
+                // twist leaves the drawn eyes and shoulders under the view: without it the eyes read 0.166 m (#183).
                 float eyesOff = StanceJudges.EyesOff(c, out _);
-                var drawnHead = c.refs.head != null ? c.refs.head.transform.position : Vector3.zero;
                 var view = rig.Head.position;
+                var hipAt = c.refs.hip.Rig.position;
+                var parts = c.refs.ragdoll.partDict;
+                var chestRight =
+                    Quaternion.Euler(0f, AvatarPatches.BodyFacing.Heading, 0f) * Vector3.right;
+                float shoulders =
+                    parts.TryGetValue(BodypartType.Arm_L, out var armL)
+                    && parts.TryGetValue(BodypartType.Arm_R, out var armR)
+                        ? Vector3.Dot(
+                            (armL.Rig.position + armR.Rig.position) * 0.5f - view,
+                            chestRight
+                        )
+                        : float.NaN;
                 StanceJudges.Judge(
                     "vr.45b-eyes-twist",
                     eyesOff <= 0.10f,
                     F(
-                        $"{at}: the drawn eyes {eyesOff:0.000} m off the view under the held {AvatarPatches.BodyFacing.Twist:0.0} deg twist; the head joint ({drawnHead.x:0.000},{drawnHead.z:0.000}), the view ({view.x:0.000},{view.z:0.000}), the body offset {RigDriver.BodyFromView.magnitude:0.000} m, the hip ({c.refs.hip.transform.position.x:0.000},{c.refs.hip.transform.position.z:0.000}), the debt {RigDriver.HeadOffBodyDebt:0.000} m, lean {RigDriver.LeanOffset.magnitude:0.000} m"
+                        $"{at}: the drawn eyes {eyesOff:0.000} m off the view under the held {AvatarPatches.BodyFacing.Twist:0.0} deg twist, the shoulders' middle {shoulders:0.000} m to the chest's right of the view; lean {driver.LeanDegrees:0.0} deg (gate {driver.LeanGate ?? "open"}), eye shift {driver.EyeLeanShift.magnitude:0.000} m, leg shift {driver.LegShiftNow.magnitude:0.000} m, the hip ({hipAt.x:0.000},{hipAt.z:0.000}), the view ({view.x:0.000},{view.z:0.000}), the debt {RigDriver.HeadOffBodyDebt:0.000} m"
                     ),
                     "0.10 m",
                     fails,

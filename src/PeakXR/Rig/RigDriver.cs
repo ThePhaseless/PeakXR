@@ -152,9 +152,9 @@ internal sealed class RigDriver : MonoBehaviour
     internal static Vector3 PivotDrawn { get; private set; }
 
     /// <summary>The body's neck less the player's (world, level): where the body the player sees stands against the
-    /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. One neck for the hips and the
-    /// chest, which twists about the spine's line through it (<see cref="BodyPivot.HeldTwist"/>). Zero while the view is
-    /// elsewhere.</summary>
+    /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. The hips' neck, the held twist
+    /// taken out (<see cref="BodyPivot.HeldTwist"/>): the lean bends the twisted chest back onto it
+    /// (AvatarPoseDriver.ApplyTorsoTwist), so the shoulder anchors ride it too. Zero while the view is elsewhere.</summary>
     internal static Vector3 BodyFromView;
 
     /// <summary>The local avatar's eyes have been measured (avatar.local holds the lean until then).</summary>
@@ -1970,11 +1970,10 @@ internal sealed class RigDriver : MonoBehaviour
             HeadNeck.Offset,
             rig.Scale
         );
-        // The held twist W: the eye model stands in the chest's frame (T), and the chest twists about the spine's line
-        // through the neck (AvatarPoseDriver.ApplyTorsoTwist), so the drawn neck stays E ahead of the root along the
-        // hips (H) and W = n(H) - n(T) takes the frame's turn back out. The pieces follow the hips (Pivot.Shift), so a
-        // glance moves no foot. T and H at this frame's rig yaw: the twist is the same after a rig turn, where StepHips
-        // misses one the next step has not counted yet.
+        // The held twist W: the chest turned over still hips swings the neck point round the spine, and the pieces
+        // follow the hips (Pivot.Shift), so a glance moves no foot; the lean bends the chest back by the swing
+        // (AvatarPoseDriver.ApplyTorsoTwist), so the body's neck stays the hips' one. T and H at this frame's rig yaw:
+        // the twist is the same after a rig turn, where StepHips misses one the next step has not counted yet.
         float eyeLessNeck = EyeLessNeck;
         var held = HeldTwist(bodyYaw, eyeLessNeck);
         BodyFromView = new Vector3(-viewDebt.X, 0f, -viewDebt.Z) + held;
@@ -1983,7 +1982,7 @@ internal sealed class RigDriver : MonoBehaviour
         // sample then replaces behind a blink: no walk on the guess.
         bool stands = !c.data.isClimbingAnything && c.data.carrier == null && massEyes.Have;
         float back = stands ? BodyStance.StepBack(c.data.lookValues.y, RootEyes.Offset.X) : 0f;
-        // D0 is owed against the body's neck, which a twist leaves on the hips' (W above).
+        // D0 is owed against the hips' neck: the held twist is no step to walk (the lean takes its swing).
         var d0 =
             BodyStance
                 .NeckDebt(head, headRot, eye.N(), bodyForward.N(), HeadNeck.Offset, rig.Scale)

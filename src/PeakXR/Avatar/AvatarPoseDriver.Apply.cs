@@ -715,6 +715,8 @@ public partial class AvatarPoseDriver
         UnleanedYaw = Rig.RigDriver.BodyHeading(c, 0f);
         var target = Pose.HeadPosition + AnimatedOffset();
         headOffBody = target - eye;
+        // Less the twist's swing of the neck point, so a chest turned over still hips keeps under the view.
+        target -= twistNeckShift;
         LeanGate = ClosedGate(c, w, forward);
         bool allowed = false;
         if (
