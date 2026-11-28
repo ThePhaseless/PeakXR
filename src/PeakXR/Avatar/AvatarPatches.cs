@@ -451,10 +451,11 @@ internal static class AvatarPatches
     /// of control halts the model. Peers turn this body to the synced look as vanilla does (their own
     /// CharacterRagdoll, on <c>lookValues</c>).
     /// <para>The pivot keeps the body where each turn puts it. A rig turn carries the body round the head by its eye
-    /// term and the debt up to the band; a heading change turns it about its own neck under a still head. So no turn
-    /// makes a debt or swings the body on idle legs. The shift waits in <see cref="PivotQueue"/> and lands at most
-    /// <see cref="BodyPivot.MaxPiece"/> a step, sloped along the game's ground normal (<c>data.groundNormal</c>), through
-    /// <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272-285), with the held item moved as
+    /// term and the debt up to the band; a hips change turns it about its own neck under a still head. The chest
+    /// turning alone moves no piece, so a glance leaves the feet in place: the stance takes its neck's chord out of the
+    /// debt (<see cref="BodyPivot.HeldTwist"/>). So no turn makes a debt or swings the body on idle legs. The shift
+    /// waits in <see cref="PivotQueue"/> and lands at most <see cref="BodyPivot.MaxPiece"/> a step, sloped along the
+    /// game's ground normal (<c>data.groundNormal</c>), through <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272-285), with the held item moved as
     /// <c>WarpPlayer</c> moves it (Character.cs:1959-1975), collisions on. The ledge guard and a sweep refuse a piece;
     /// a closed gate refuses the whole shift.</para>
     /// <para>On the step the rig turns, with the gate open, the ragdoll and the held item also turn rigidly by that
@@ -481,8 +482,8 @@ internal static class AvatarPatches
         private static float steppedAt = float.NaN;
         private static float headingChangedAt = float.NegativeInfinity;
 
-        /// <summary>The local body's chest heading (degrees, <see cref="BodyTurn.Heading"/>, T: the frame of the eyes, the
-        /// pieces and the pose stream), NaN while it keeps to the look. A rig turn since the last physics
+        /// <summary>The local body's chest heading (degrees, <see cref="BodyTurn.Heading"/>, T: the frame of the eyes and
+        /// the pose stream; the pivot's pieces follow the hips), NaN while it keeps to the look. A rig turn since the last physics
         /// step counts: the next step stands on it, and the eye the pose starts from has to turn with it now, or a 45
         /// degree snap reads as a 17 degree lean (vr.300; <see cref="BodyLean.StepEye"/>).</summary>
         internal static float Heading => Turn.HeadingAt(RigYaw());
@@ -654,10 +655,11 @@ internal static class AvatarPatches
                     headingChangedAt = Time.time;
                 GateOpen = Pivot.Gate(c) == null;
                 // A snap during a stance push queues its pivot; its settle lets the pieces land (vr.300: a queue held
-                // through the settle landed 0.35 m at 2.5 m/s). The pieces follow the chest (T, the eye frame).
+                // through the settle landed 0.35 m at 2.5 m/s). The pieces follow the hips (H, the feet): the chest's
+                // own turn queues nothing, the stance holds its neck's chord out of the debt (BodyPivot.HeldTwist).
                 Pivot.Queue.Step(
                     now,
-                    Pivot.Shift(rigTurn, before, Turn.Heading),
+                    Pivot.Shift(rigTurn, hipsBefore, Turn.Hips),
                     GateOpen,
                     Locomotion.LocomotionInput.StancePushing,
                     out var piece
@@ -749,15 +751,23 @@ internal static class AvatarPatches
             Queue.Step(now, System.Numerics.Vector2.Zero, false, false, out _);
 
         /// <summary>This step's shift from the last stance's root, head and debt, the same ones its
-        /// provisional pivot read, so the queued shift equals that provisional one and the debt does not move.</summary>
-        internal static System.Numerics.Vector2 Shift(float rigTurn, float before, float heading)
+        /// provisional pivot read, so the queued shift equals that provisional one and the debt does not move: the rig
+        /// turn and the hips' own change (<see cref="BodyPivot.StepShift"/>), nothing for the chest alone.</summary>
+        internal static System.Numerics.Vector2 Shift(float rigTurn, float hipsBefore, float hips)
         {
             var b = Rig.RigDriver.Pivot;
-            if (!b.Valid || float.IsNaN(before))
-                return System.Numerics.Vector2.Zero;
-            float turned = before + rigTurn;
-            return BodyPivot.RigShift(rigTurn, b.Root, b.Head, b.Debt, b.Start)
-                + BodyPivot.BodyShift(Mathf.DeltaAngle(turned, heading), turned, b.EyeLessNeck);
+            return b.Valid
+                ? BodyPivot.StepShift(
+                    rigTurn,
+                    hipsBefore,
+                    hips,
+                    b.Root,
+                    b.Head,
+                    b.Debt,
+                    b.Start,
+                    b.EyeLessNeck
+                )
+                : System.Numerics.Vector2.Zero;
         }
 
         /// <summary>The pivot's gate, or null when it is open: a grab either way

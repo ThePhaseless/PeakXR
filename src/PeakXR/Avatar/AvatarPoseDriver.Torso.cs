@@ -9,7 +9,10 @@ namespace PeakXR.Avatar;
 /// T) follows the hands; a change of T alone writes no pose. So the animated spine (<see cref="spine"/>, Mid) yaws by
 /// the counted twist T - H about its own joint, before the lean and the arm IK, and the ragdoll follows it like any
 /// animation (<c>SaveAnimationData</c>, CharacterRagdoll.cs:170-174). The head is not restored, so it starts at T,
-/// the frame <see cref="BodyTurn.HeadOnNeck"/> turns it from. Peers and flat players get no twist.
+/// the frame <see cref="BodyTurn.HeadOnNeck"/> turns it from. The stance holds the twist's neck chord out of its debt
+/// (<see cref="BodyPivot.HeldTwist"/>), so the lean does not close it: under a held twist the drawn eyes sit
+/// <c>2E·sin(twist/2)</c> off the tracked head, 0.11 m at 40 degrees (vr.45b-eyes-twist records it). Peers and flat
+/// players get no twist.
 /// </summary>
 public partial class AvatarPoseDriver
 {

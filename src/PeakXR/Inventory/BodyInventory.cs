@@ -64,8 +64,8 @@ internal sealed class BodyInventory : IGripExtension
     private readonly NVector3[] anchors = new NVector3[MaxSlots];
     private readonly BodyYaw bodyYaw = new();
 
-    /// <summary>This frame's neck pivot (tracking space) and body yaw: a shoulder anchor takes only a hand behind the
-    /// neck (the gated <c>BodySlotLayout.Find</c>).</summary>
+    /// <summary>This frame's chest neck pivot (tracking space) and body yaw: a shoulder anchor takes only a hand behind
+    /// the neck (the gated <c>BodySlotLayout.Find</c>).</summary>
     private NVector3 neck;
     private float yaw;
     private int revision = -1;
@@ -232,17 +232,28 @@ internal sealed class BodyInventory : IGripExtension
             BodySlotLayout.HeadPitchDeg(headRot),
             dt
         );
-        // The stance's neck, so neck + BodyFromView lands on the body's neck and the neck settings move the belt.
+        // The stance's neck, so neck + BodyFromView lands on the hips' neck and the neck settings move the belt.
         neck = HeadNeck.Point(headPos, headRot, HeadNeck.Offset, 1f);
         headNeck = neck;
         headYaw = UnityQuat.YawOnly(headRot);
         // The slots sit on the body the player sees, which stands off the head while it steps back for a look down
-        // or has not yet stepped under a turn or a lean (rig.camera's stance): tracking space, level.
+        // or has not yet stepped under a turn or a lean (rig.camera's stance): tracking space, level. The belt rides
+        // the hips' neck; the shoulder anchors, their gate and the chest layout the chest's, which a held twist
+        // carries off the hips' one (BodyPivot.HeldTwist).
+        var hips = neck;
         var rig = VRRig.Instance;
         if (rig != null && rig.Origin != null)
-            neck += rig.Origin.InverseTransformVector(Rig.RigDriver.BodyFromView).N();
+        {
+            hips += rig.Origin.InverseTransformVector(Rig.RigDriver.BodyFromView).N();
+            neck += rig.Origin.InverseTransformVector(Rig.RigDriver.ChestFromView).N();
+        }
+        bool belt = cfg.Layout != BodySlotLayout.Chest;
         for (int i = 0; i < slots.Length; i++)
-            anchors[i] = BodySlotLayout.Anchor(neck, yaw, slots[i]);
+            anchors[i] = BodySlotLayout.Anchor(
+                belt && slots[i].GameSlot < BodySlotLayout.MaxHotbar ? hips : neck,
+                yaw,
+                slots[i]
+            );
         anchorsOk = true;
     }
 

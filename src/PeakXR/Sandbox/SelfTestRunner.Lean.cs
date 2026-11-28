@@ -455,6 +455,14 @@ internal sealed partial class SelfTestRunner
                     fails,
                     notes
                 );
+                // The lean bends for D0, which holds the twist's neck chord out: the drawn eyes keep that much off
+                // the head under a held twist (accepted, #183/#169). Records, beside I3 below.
+                float held = AvatarPatches.BodyFacing.Twist;
+                notes.Add(
+                    F(
+                        $"vr.45b-eyes-twist {at}: the drawn eyes {StanceJudges.EyesOff(c, out _):0.000} m off the view under the held {held:0.0} deg twist, its neck chord 2E·sin(twist/2) {2f * RigDriver.Pivot.EyeLessNeck * Mathf.Abs(Mathf.Sin(held * 0.5f * Mathf.Deg2Rad)):0.000} m (records)"
+                    )
+                );
             }
             StanceJudges.I3(c, at + " held", false, fails, notes);
             if (traceLegs)
