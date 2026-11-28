@@ -103,7 +103,7 @@ internal sealed class ItemHoldInfo
         if (!primaryLeft || item == null)
             return gameLocal;
         ref readonly var left = ref Left();
-        return LeftHold.Reflect(gameLocal.N(), left.Plane, left.Centre.N()).U()
+        return LeftHold.Reflect(gameLocal.N(), left.Mirror).U()
             + (primaryGrip ? left.Shift : left.SecondShift);
     }
 
@@ -166,8 +166,7 @@ internal sealed class ItemHoldInfo
             ref readonly var left = ref Left();
             var grip = GripLocal.N();
             return LeftHold.TurnsEnd(
-                left.Plane,
-                left.Centre.N(),
+                left.Mirror,
                 grip,
                 HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip)
             );
@@ -184,7 +183,7 @@ internal sealed class ItemHoldInfo
     public void LeftCorrection(out Vector3 pos, out Quaternion rot)
     {
         ref readonly var left = ref Left();
-        LeftHold.Correction(left.Plane, left.Centre.N(), left.Shift.N(), out var p, out var r);
+        LeftHold.Correction(left.Mirror, left.Shift.N(), out var p, out var r);
         pos = p.U();
         rot = r.U();
     }
@@ -260,6 +259,13 @@ internal sealed class ItemHoldInfo
 
         public LeftPlane Plane;
         public Vector3 Centre;
+
+        /// <summary>The leaning plane of a <see cref="LeftPlane.Tilted"/> fit (<see cref="LeftHold.BestPlane"/>).</summary>
+        public MirrorPlane Tilt;
+
+        /// <summary>The plane the left hold mirrors across: the axis plane, or the leaning one.</summary>
+        public readonly MirrorPlane Mirror =>
+            Plane == LeftPlane.Tilted ? Tilt : MirrorPlane.Of(Plane, Centre.N());
         public Vector3 Shift;
         public Vector3 SecondShift;
 
@@ -488,6 +494,35 @@ internal sealed class ItemHoldInfo
             result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
             : result.Plane == LeftPlane.CentreZ ? (shiftZ, depthZ)
             : (shiftO, depthO);
+        // An item even only about a plane leaning off its axes (the ritual dagger's blade, #254): that plane, when it is
+        // clearly more even than the axis plane the rules kept. Not a barrel or blade along +Z (its aim would turn), not a
+        // plane that turns a front away or a far end round, and not deeper into the forearm than the limit.
+        if (!listed && !Barrel)
+        {
+            float kept = AsymOf(result.Mirror);
+            var front = result.Front;
+            var tilt = LeftHold.BestPlane(
+                BoundsMin.N(),
+                BoundsMax.N(),
+                AsymOf,
+                p =>
+                    (!front || p.KeepsFront)
+                    && !(result.LongAxis && LeftHold.TurnsEnd(p, grip, end)),
+                out float tiltAsym
+            );
+            if (tiltAsym + LeftHold.Margin < kept)
+            {
+                var shiftT = ShiftAcross(fistR, rightGap, tilt);
+                float depthT = DepthAcross(tilt, shiftT);
+                if (!(depthT > limit))
+                    (result.Plane, result.Tilt, result.Shift, result.PlaneDepth) = (
+                        LeftPlane.Tilted,
+                        tilt,
+                        shiftT,
+                        depthT
+                    );
+            }
+        }
         // DIAG (hand-agnostic, not for commit): per-plane fit numbers, game size and drawn.
 #pragma warning disable S1199 // DIAG only
         {
@@ -564,7 +599,7 @@ internal sealed class ItemHoldInfo
             );
         var fistL = second ? Fist(leftRig, gripL, rotL) : fistR;
         if (second)
-            result.SecondShift = ShiftFor(fistL, Gap(fistL, out _), result.Plane);
+            result.SecondShift = ShiftAcross(fistL, Gap(fistL, out _), result.Mirror);
 
         if (
             !Aimed
@@ -574,26 +609,34 @@ internal sealed class ItemHoldInfo
             WalkLine(ref result, size, gripR, gripL, fistR, fistL);
         return result;
 
-        float Asym(LeftPlane plane)
+        float Asym(LeftPlane plane) => AsymOf(MirrorPlane.Of(plane, centre));
+
+        float AsymOf(MirrorPlane plane)
         {
             for (int i = 0; i < probes.Length; i++)
-                reflectedGaps[i] = Gap(LeftHold.Reflect(probes[i], plane, centre).U(), out _);
+                reflectedGaps[i] = Gap(plane.Reflect(probes[i]).U(), out _);
             return LeftHold.Asymmetry(probeGaps, reflectedGaps, longest);
         }
 
-        Vector3 ShiftFor(Vector3 rightFist, float gap, LeftPlane plane)
+        Vector3 ShiftFor(Vector3 rightFist, float gap, LeftPlane plane) =>
+            ShiftAcross(rightFist, gap, MirrorPlane.Of(plane, centre));
+
+        Vector3 ShiftAcross(Vector3 rightFist, float gap, MirrorPlane plane)
         {
-            var leftFist = LeftHold.Reflect(rightFist.N(), plane, centre).U();
+            var leftFist = plane.Reflect(rightFist.N()).U();
             Gap(leftFist, out var closest);
             return LeftHold.Shift(gap, leftFist.N(), closest.N()).U();
         }
 
-        float PlaneDepth(LeftPlane plane, Vector3 shift)
+        float PlaneDepth(LeftPlane plane, Vector3 shift) =>
+            DepthAcross(MirrorPlane.Of(plane, centre), shift);
+
+        float DepthAcross(MirrorPlane plane, Vector3 shift)
         {
             var sh = shift.N();
             for (int i = 0; i < armRight.Length; i++)
-                armScratch[i] = LeftHold.Reflect(armRight[i], plane, centre) + sh;
-            return DepthAt(armScratch, LeftHold.Reflect(grip, plane, centre).U() + shift, s);
+                armScratch[i] = plane.Reflect(armRight[i]) + sh;
+            return DepthAt(armScratch, plane.Reflect(grip).U() + shift, s);
         }
     }
 
