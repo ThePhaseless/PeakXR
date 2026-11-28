@@ -163,6 +163,9 @@ internal sealed partial class SelfTestRunner
         }
         var grip = info.HoldLocal(info.GripLocal, left, primaryGrip: true);
         var target = world.transform.TransformPoint(grip + a * u);
+        // The game destroys the ground instance when the pickup lands, which can be inside the grip's ramp: the item's
+        // frame is read now (it is kinematic, so it stays put until then).
+        var toItem = world.transform.worldToLocalMatrix;
         yield return CloseBoneOn(left, world, target);
         if (!stepOk)
             yield break;
@@ -174,7 +177,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         // The bone where the grip closed, in the item's frame: what the choice must follow.
-        var bone = world.transform.InverseTransformPoint(BoneNow(left));
+        var bone = toItem.MultiplyPoint3x4(BoneNow(left));
         sbyte expected = GripAlong.ToWire(GripAlong.Along(bone.N(), grip.N(), u.N(), lo, hi));
         float press = Now;
         yield return WaitFor(() => Holding(prefab) && LocalHold.ItemInLeftHand == left, 1.5f);

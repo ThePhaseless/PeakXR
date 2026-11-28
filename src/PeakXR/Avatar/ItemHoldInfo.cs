@@ -1576,18 +1576,17 @@ internal sealed class ItemHoldInfo
         {
             float g0 = Gap(fist, out _);
             var sh = shift.N();
+            // Never tighter than the default grip's own depth: that hold is kept whatever the line does, and a convex
+            // hull can read it just past the limit (the held Glizzy's left default grip, #221), which refused every point.
+            float depth0 = ArmDepth(0f);
+            float lineLimit = depth0 > limit ? depth0 : limit;
             TwoHandPose.LineExtent(
                 t =>
                 {
                     if (!TwoHandPose.LineFistOk(Gap(fist + t * u, out _), g0))
                         return false;
-                    var off = (t * u).N();
-                    for (int i = 0; i < armRight.Length; i++)
-                        armScratch[i] =
-                            (mirrored ? LeftHold.Reflect(armRight[i], plane) + sh : armRight[i])
-                            + off;
                     // Negated: a NaN depth (nothing to measure) refuses nothing.
-                    return !(DepthAt(armScratch, pivot + t * u, s) > limit);
+                    return !(ArmDepth(t) > lineLimit);
                 },
                 out lo,
                 out hi
@@ -1595,6 +1594,15 @@ internal sealed class ItemHoldInfo
             // Too short to slide along: the default grip only.
             if (hi - lo < TwoHandPose.LineMinLength)
                 lo = hi = 0f;
+
+            float ArmDepth(float t)
+            {
+                var off = (t * u).N();
+                for (int i = 0; i < armRight.Length; i++)
+                    armScratch[i] =
+                        (mirrored ? LeftHold.Reflect(armRight[i], plane) + sh : armRight[i]) + off;
+                return DepthAt(armScratch, pivot + t * u, s);
+            }
         }
 
         StickHull Hull(Vector3 fist, Vector3 bone)
