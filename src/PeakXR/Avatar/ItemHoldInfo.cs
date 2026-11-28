@@ -925,6 +925,13 @@ internal sealed class ItemHoldInfo
         public IEnumerator<int> Steps;
         public Fit Result;
         public readonly List<((int, int, int, int) Key, float Scale)> Waiters = new();
+
+        /// <summary>Every instance whose fit waits on the walk: the key promises the same geometry, so any of them
+        /// that is measurable may carry it on.</summary>
+        public readonly List<Item> Items = new();
+
+        /// <summary>When a slice last ran, realtime seconds: past <see cref="MainStallSeconds"/> the walk is dropped.</summary>
+        public float Progress = Time.realtimeSinceStartup;
         public int Frames;
         public int LastFrame = -1;
         public long Ticks;
@@ -932,6 +939,10 @@ internal sealed class ItemHoldInfo
 
     /// <summary>The walking budget of one frame, milliseconds; the probe that crosses it ends the frame's slice.</summary>
     private const float MainSliceMs = 1f;
+
+    /// <summary>Realtime seconds a walk may go without a slice (no instance of its item measurable) before it is
+    /// dropped and its fits measured again.</summary>
+    private const float MainStallSeconds = 10f;
 
     private static readonly long SliceTicks = (long)(MainSliceMs * 0.001 * Stopwatch.Frequency);
     private static readonly List<MainWalk> walks = new();
@@ -958,8 +969,9 @@ internal sealed class ItemHoldInfo
 
     /// <summary>
     /// Advances the pending main-line walks within this frame's <see cref="MainSliceMs"/>, oldest first. A walk whose
-    /// item is drawn smaller or shrunk now, or has no solid collider, waits; one whose item is gone is dropped with
-    /// the fits waiting on it, so the next hold measures and walks again.
+    /// item is drawn smaller, shrunk, has no solid collider or is gone passes to another waiting instance that can be
+    /// measured, else waits; after <see cref="MainStallSeconds"/> without a slice, when every waiting instance is gone,
+    /// or when a step throws, it is dropped with the fits waiting on it, so the next hold measures and walks again.
     /// </summary>
     private static void Pump()
     {
@@ -968,23 +980,18 @@ internal sealed class ItemHoldInfo
         while (i < walks.Count && sliceTicks < SliceTicks)
         {
             var w = walks[i];
-            var walked = w.Walker.item;
-            if (walked == null)
+            if (!Carried(w, out bool alive))
             {
-                walks.RemoveAt(i);
-                foreach (var (key, _) in w.Waiters)
-                {
-                    if (fits.TryGetValue(key, out var f) && f.MainPending)
-                        fits.Remove(key);
-                }
-                Plugin.Log.LogInfo(
-                    $"[avatar] main line {w.Name}: its item is gone mid-walk; the next hold walks it again"
-                );
-                continue;
-            }
-            if (HeldPassport.Shrunk(walked) || !w.Walker.Measurable())
-            {
-                i++;
+                if (!alive)
+                    Drop(i, "every instance of its item is gone mid-walk", false);
+                else if (Time.realtimeSinceStartup - w.Progress > MainStallSeconds)
+                    Drop(
+                        i,
+                        $"no instance of its item measurable for {MainStallSeconds:0} s",
+                        false
+                    );
+                else
+                    i++;
                 continue;
             }
             if (w.LastFrame != sliceFrame)
@@ -992,18 +999,27 @@ internal sealed class ItemHoldInfo
                 w.LastFrame = sliceFrame;
                 w.Frames++;
             }
+            w.Progress = Time.realtimeSinceStartup;
             long t0 = Stopwatch.GetTimestamp();
             bool more;
-            do more = w.Steps.MoveNext();
-            while (more && sliceTicks + (Stopwatch.GetTimestamp() - t0) < SliceTicks);
+            try
+            {
+                do more = w.Steps.MoveNext();
+                while (more && sliceTicks + (Stopwatch.GetTimestamp() - t0) < SliceTicks);
+                if (!more)
+                    Finish(w);
+            }
+            catch (System.Exception e)
+            {
+                sliceTicks += Stopwatch.GetTimestamp() - t0;
+                Drop(i, $"a step threw: {e}", true);
+                continue;
+            }
             long spent = Stopwatch.GetTimestamp() - t0;
             sliceTicks += spent;
             w.Ticks += spent;
             if (!more)
-            {
                 walks.RemoveAt(i);
-                Finish(w);
-            }
             float ms = sliceTicks * 1000f / Stopwatch.Frequency;
             if (!sliceJudged && ms > HoldSweep.FitBudgetMs)
             {
@@ -1015,6 +1031,63 @@ internal sealed class ItemHoldInfo
                 );
             }
         }
+    }
+
+    /// <summary>The walk's item can be measured now, handing the walk to another waiting instance when its own is
+    /// gone or cannot; <paramref name="alive"/> is false once every waiting instance is gone.</summary>
+    private static bool Carried(MainWalk w, out bool alive)
+    {
+        alive = w.Walker.item != null;
+        if (alive && Walkable(w.Walker.item))
+            return true;
+        foreach (var other in w.Items)
+        {
+            if (other == null)
+                continue;
+            alive = true;
+            if (Walkable(other))
+            {
+                // The iterator reads Walker.item on every probe.
+                w.Walker.item = other;
+                return true;
+            }
+        }
+        return false;
+
+        static bool Walkable(Item item) =>
+            !HeldPassport.Shrunk(item) && !HeldItemScale.Scaled(item) && Solids(item);
+    }
+
+    /// <summary>The item has a solid collider (<see cref="Measurable"/> without its own instance).</summary>
+    private static bool Solids(Item item)
+    {
+        if (item.colliders == null)
+            return false;
+        foreach (var col in item.colliders)
+        {
+            if (Solid(col))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Drops walk <paramref name="i"/> and the fits still waiting on it, so they are measured again; never
+    /// shares its partial result.</summary>
+    private static void Drop(int i, string why, bool fault)
+    {
+        var w = walks[i];
+        walks.RemoveAt(i);
+        foreach (var (key, _) in w.Waiters)
+        {
+            if (fits.TryGetValue(key, out var f) && f.MainPending)
+                fits.Remove(key);
+        }
+        var text =
+            $"[avatar] main line {w.Name}: walk dropped, {why}; the next hold walks it again";
+        if (fault)
+            Plugin.Log.LogWarning(text);
+        else
+            Plugin.Log.LogInfo(text);
     }
 
     /// <summary>Shares a finished walk and patches it into the fits waiting on it (each read, patched, written back).</summary>
@@ -1116,9 +1189,9 @@ internal sealed class ItemHoldInfo
         long t0 = Stopwatch.GetTimestamp();
         fit = MeasureFit(s);
         float ms = (Stopwatch.GetTimestamp() - t0) * 1000f / Stopwatch.Frequency;
-        // This frame paid for a fit: the walks go on from the next one.
+        // The fit's cost comes out of this frame's walking budget.
         NewSlice();
-        sliceTicks = System.Math.Max(sliceTicks, SliceTicks);
+        sliceTicks += Stopwatch.GetTimestamp() - t0;
         FitCount++;
         if (ms > FitMillisecondsMax)
             FitLongest = item.name;
@@ -1131,8 +1204,13 @@ internal sealed class ItemHoldInfo
         FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
         FitMilliseconds += ms;
         fits[key] = fit;
-        startedWalk?.Waiters.Add((key, s));
-        startedWalk = null;
+        if (startedWalk != null)
+        {
+            startedWalk.Waiters.Add((key, s));
+            if (!startedWalk.Items.Contains(item))
+                startedWalk.Items.Add(item);
+            startedWalk = null;
+        }
         Plugin.Log.LogDebug(
             $"[avatar] left hold {item.name} x{s:0.00}: mirror {fit.Plane}, shift {fit.Shift.magnitude:0.000} m, second {fit.SecondShift.magnitude:0.000} m; grip shift R {fit.RightShift.magnitude:0.000} m L {fit.LeftGripShift.magnitude:0.000} m; line {Vector3.Distance(fit.LineA, fit.LineB):0.000} m"
         );
@@ -1152,17 +1230,7 @@ internal sealed class ItemHoldInfo
         && Measurable();
 
     /// <summary>The item's colliders are at game size (<see cref="HeldItemScale.Scaled"/>) and one is solid.</summary>
-    private bool Measurable()
-    {
-        if (HeldItemScale.Scaled(item) || item.colliders == null)
-            return false;
-        foreach (var col in item.colliders)
-        {
-            if (Solid(col))
-                return true;
-        }
-        return false;
-    }
+    private bool Measurable() => !HeldItemScale.Scaled(item) && Solids(item);
 
     /// <summary>A collider the self-test judge measures against (SelfTestRunner.ItemSolidGap): on, active, not a
     /// trigger.</summary>

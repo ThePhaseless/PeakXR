@@ -1261,7 +1261,7 @@ internal static class PhysicalInteraction
         {
             if (arrived)
                 Plugin.Log.LogInfo(
-                    $"[interact] grip choice {item.name}: fit not ready in {PendingSeconds:0} s, default grip"
+                    $"[interact] grip choice {item.name}: fit or main line not ready in {PendingSeconds:0} s, default grip"
                 );
             grabItem = null;
             return;
