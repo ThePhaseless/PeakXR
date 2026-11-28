@@ -189,7 +189,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 | Cost | New hold state (`alt`), with the packet question. It is the same mechanism as candidate 8, on a shorter line |
 | Both hands | The left hold of all three is a half turn about the item's up axis (`CentreZ`), because the stick lies diagonally in the item's xy plane (unevenness 0.47 to 0.84 m); the Cattail also has a 0.051 shift. So the left hand is not a mirror of the right today, by design. A choke-up point given as a distance along the stick and passed through the same left-hold map works in both hands, with the food past the fist in each |
 | Priority | Medium |
-| Status | Built |
+| Status | Built, on a named line (#221): the convex hulls cover stick, twig and food, so the fist's gap followed the hull and the walk's seeds missed the stick. The line is the stick measured on the drawn mesh, from its low end (-0.076, -0.200, 0.009) along (0.379, 0.925, 0.027) to the food's lowest vertex: 0.746 m (Glizzy), 0.672 (Marshmallow), 0.877 (Cattail), less a 0.04 m fist half-width at each end. Only the forearm guard trims it. Offline at the drawn 0.75: Glizzy R -0.26 to +0.06, L -0.26 to 0 (the forearm stops the slide up); Marshmallow R -0.24 to +0.30, L -0.24 to +0.16; Cattail R -0.30 to +0.48, L -0.32 to +0.46. The twig at 0.35 to 0.48 m along lies inside every segment |
 
 ### 5. Bail carry on the Lantern_Faerie (medium)
 
@@ -251,7 +251,7 @@ No candidate changes what vanilla peers see: held items are not network-synced a
 
 Both parasols have a second-grip line only below the main hand (`Hand_L` is 0.22 m along, `Hand_R` 0.44 m, on a 1.86 m parasol). A hand on the shaft toward the canopy would steady an open parasol. `hold-points.md` deferred it because a second grip above the main one flips the two-hand axis, and the parasol runner already uses the free hand on a held parasol. Cost: `second` plus a sign rule in `TwoHandPose`. Both hands: the shaft runs along (0.108, 0.951, -0.29) and leaves the x = 0 plane, so a line mirrored for the left hand would drift off it; walk it from the colliders per hand. Low.
 
-Status: built.
+Status: built. The main fist slides on a named line, the handle only (#221): the walk from the colliders rode the folded canopy's side in the left hand, and refused the right hand's slide down on a canopy-rim artifact. The line runs along the shaft's axis (0.061, 0.955, -0.292), collar centre to tip cap, from the handle's lower vertex ring 0.184 m below the collar (where the hook bends off) to the folded canopy's lowest vertex 0.09 m above it. Offline, both hands slide 0.20 m down and none up, since the default grip sits right under the canopy. The Origin mirror does not map the shaft onto itself: it turns it 7 degrees and moves the segment's ends 0.004 and 0.034 m off it, so the left fist slides along the shaft itself. The second hand's stick above the main fist is still walked from the colliders along that axis, with 0.30 m of room above the default main fist in both hands.
 
 ### 10. Neck grip on the chess pieces (low)
 

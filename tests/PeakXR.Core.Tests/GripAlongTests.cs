@@ -3,15 +3,10 @@ namespace PeakXR.Core.Tests;
 public class GripAlongTests
 {
     [Theory]
-    [InlineData("Glizzy", LineSeed.BoxDiagonal, true, false)]
-    [InlineData("Glizzy_CattailVariant(Clone)", LineSeed.BoxDiagonal, true, false)]
-    [InlineData("Marshmallow", LineSeed.BoxDiagonal, true, false)]
     [InlineData("Flag_Plantable_Checkpoint", LineSeed.Span, false, false)]
-    [InlineData("Parasol(Clone)", LineSeed.StickAxis, false, true)]
-    [InlineData("Parasol_Roots Variant", LineSeed.StickAxis, false, true)]
     [InlineData("Torch", LineSeed.StickAxis, false, false)]
     [InlineData("FireWood", LineSeed.StickAxis, false, false)]
-    public void TryGet_FindsEveryMainLineItem(
+    public void TryGet_FindsEveryWalkedMainLineItem(
         string name,
         LineSeed seed,
         bool atPickup,
@@ -19,10 +14,119 @@ public class GripAlongTests
     )
     {
         Assert.True(GripAlong.TryGet(name, out var line));
+        Assert.False(line.Named);
         Assert.Equal(seed, line.Seed);
         Assert.Equal(atPickup, line.AtPickup);
         Assert.Equal(secondAbove, line.SecondAbove);
     }
+
+    // The drawn mesh (tools/mesh, #221): the skewers' stick from its low end, the parasols' handle from its lower ring.
+    [Theory]
+    [InlineData("Glizzy", -0.076f, -0.200f, 0.009f, 0.379f, 0.925f, 0.027f, 0.746f, true, false)]
+    [InlineData(
+        "Glizzy_CattailVariant(Clone)",
+        -0.076f,
+        -0.200f,
+        0.009f,
+        0.379f,
+        0.925f,
+        0.027f,
+        0.877f,
+        true,
+        false
+    )]
+    [InlineData(
+        "Marshmallow",
+        -0.076f,
+        -0.200f,
+        0.009f,
+        0.379f,
+        0.925f,
+        0.027f,
+        0.672f,
+        true,
+        false
+    )]
+    [InlineData(
+        "Parasol(Clone)",
+        0.002f,
+        -0.093f,
+        0.068f,
+        0.061f,
+        0.955f,
+        -0.292f,
+        0.274f,
+        false,
+        true
+    )]
+    [InlineData(
+        "Parasol_Roots Variant",
+        0.002f,
+        -0.093f,
+        0.068f,
+        0.061f,
+        0.955f,
+        -0.292f,
+        0.274f,
+        false,
+        true
+    )]
+    public void TryGet_NamedLines_AreTheDrawnStick(
+        string name,
+        float lx,
+        float ly,
+        float lz,
+        float ux,
+        float uy,
+        float uz,
+        float length,
+        bool atPickup,
+        bool secondAbove
+    )
+    {
+        Assert.True(GripAlong.TryGet(name, out var line));
+        Assert.True(line.Named);
+        Assert.Equal(new Vector3(lx, ly, lz), line.Low);
+        Assert.Equal(1f, line.U.Length(), 5);
+        var u = Vector3.Normalize(new Vector3(ux, uy, uz));
+        Assert.True(Vector3.Distance(u, line.U) < 1e-5f);
+        Assert.Equal(length, line.Length, 5);
+        Assert.Equal(atPickup, line.AtPickup);
+        Assert.Equal(secondAbove, line.SecondAbove);
+    }
+
+    [Fact]
+    public void NamedRange_IsTheSegmentLessAFistHalfWidth_FromTheFist()
+    {
+        var line = new GripAlongEntry(true, false, Vector3.Zero, Vector3.UnitY, 0.7f);
+        // Off the line's axis: only the distance along it counts.
+        GripAlong.NamedRange(line, new Vector3(0.1f, 0.3f, 0f), out float lo, out float hi);
+        Assert.Equal(GripAlong.FistHalfWidth - 0.3f, lo, 5);
+        Assert.Equal(0.7f - GripAlong.FistHalfWidth - 0.3f, hi, 5);
+    }
+
+    [Theory]
+    // The parasol's default fist sits past the trimmed top (just under the canopy): no slide up, the default stays.
+    [InlineData(0.25f, -0.21f, 0f)]
+    // Below the trimmed low end: no slide down.
+    [InlineData(0.02f, 0f, 0.19f)]
+    public void NamedRange_AlwaysHoldsTheDefaultGrip(float at, float lo, float hi)
+    {
+        var line = new GripAlongEntry(false, true, Vector3.Zero, Vector3.UnitY, 0.25f);
+        GripAlong.NamedRange(line, at * Vector3.UnitY, out float l, out float h);
+        Assert.Equal(lo, l, 5);
+        Assert.Equal(hi, h, 5);
+    }
+
+    [Theory]
+    [InlineData(0.022f, 0.025f, 0.025f)]
+    [InlineData(0.022f, 0.012f, 0.022f)]
+    [InlineData(0.022f, float.NaN, 0.022f)]
+    public void LineLimit_IsNeverTighterThanTheDefaultGrip(
+        float limit,
+        float depth0,
+        float expected
+    ) => Assert.Equal(expected, GripAlong.LineLimit(limit, depth0));
 
     [Theory]
     [InlineData("Flare")]

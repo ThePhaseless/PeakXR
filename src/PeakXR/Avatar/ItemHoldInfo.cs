@@ -880,6 +880,9 @@ internal sealed class ItemHoldInfo
     /// <summary>Self-test vr.504: fits that took longer than their item's budget (Core HoldSweep.FitBudget).</summary>
     internal static readonly List<string> FitsOverBudget = new();
 
+    /// <summary>How far past a named line's segment a walk step may land, metres (float error on the step).</summary>
+    private const float NamedSlack = 1e-4f;
+
     /// <summary>How finely the shared main lines tell grips, mirrors and shifts apart, metres.</summary>
     private const float MainCellStep = 0.01f;
 
@@ -1448,9 +1451,10 @@ internal sealed class ItemHoldInfo
     /// between its seated ends (<see cref="GripAlong.ReAim"/>), signed toward the far end so a wire centimetre means
     /// the same in either hand and on every peer. A second pass per hand finds how far the fist slides with it on the
     /// item and its drawn forearm within <paramref name="limit"/>; the left hand's fist and forearm are the right
-    /// one's as this fit's left hold maps them, slid along the same item direction. Also the second hand's stick on
-    /// both sides of the main fist, walked per hand. Reads only locals and <paramref name="result"/>: the accessors
-    /// would re-enter the fit.
+    /// one's as this fit's left hold maps them, slid along the same item direction. A named line
+    /// (<see cref="GripAlongEntry.Named"/>) skips the seeding and the fist's gap: its segment
+    /// (<see cref="GripAlong.NamedRange"/>) bounds the slide. Also the second hand's stick on both sides of the main
+    /// fist, walked per hand. Reads only locals and <paramref name="result"/>: the accessors would re-enter the fit.
     /// </summary>
     private void WalkMain(
         ref Fit result,
@@ -1465,66 +1469,73 @@ internal sealed class ItemHoldInfo
     )
     {
         float gap0 = Gap(fistR, out _);
-        if (float.IsInfinity(gap0))
-        {
-            Plugin.Log.LogInfo(
-                $"[avatar] main line {item.name}: none, no collider to seat the fist on"
-            );
-            return;
-        }
-        var toward = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), gripR.N()).U() - gripR;
-        var span = gripL - gripR;
-        var seed = alongEntry.Seed switch
-        {
-            LineSeed.BoxDiagonal => GripAlong.BoxDiagonal(size.N(), toward.N()).U(),
-            LineSeed.Span => span.magnitude >= TwoHandPose.MinSpacing
-                ? span.normalized
-                : Vector3.zero,
-            _ => HoldSweep.StickAxis(size.N()).U(),
-        };
+        bool named = alongEntry.Named;
         float lo1 = 0f,
             hi1 = 0f;
-        if (seed != Vector3.zero)
-            Seat(seed, out lo1, out hi1);
-        // The table's seed can miss the stick (the box diagonal of a bent skewer, a long box axis off a tilted
-        // parasol shaft, a log with no long axis: #221): seated shorter than a line, the grip-to-far-end direction
-        // and the box's own axes are tried, and the longest seat wins.
-        if (hi1 - lo1 < TwoHandPose.LineMinLength)
+        Vector3 u;
+        if (named)
+            u = alongEntry.U.U();
+        else
         {
-            // The fist's seat to the collider surface nearest the far end first: on a straight stick that is the stick.
-            Gap(fistR, out var seat);
-            Gap(gripR + toward, out var tip);
-            var along = tip - seat;
-            foreach (
-                var dir in new[]
-                {
-                    along.sqrMagnitude > 1e-6f ? along.normalized : Vector3.zero,
-                    toward.normalized,
-                    HoldSweep.StickAxis(size.N()).U(),
-                    GripAlong.BoxDiagonal(size.N(), toward.N()).U(),
-                }
-            )
+            if (float.IsInfinity(gap0))
             {
-                TrySeed(dir, ref seed, ref lo1, ref hi1);
-                // The first long enough wins: each seat pass reads the colliders, and the fit runs on the first held frame.
-                if (hi1 - lo1 >= TwoHandPose.LineMinLength)
-                    break;
+                Plugin.Log.LogInfo(
+                    $"[avatar] main line {item.name}: none, no collider to seat the fist on"
+                );
+                return;
             }
+            var toward = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), gripR.N()).U() - gripR;
+            var span = gripL - gripR;
+            var seed = alongEntry.Seed switch
+            {
+                LineSeed.BoxDiagonal => GripAlong.BoxDiagonal(size.N(), toward.N()).U(),
+                LineSeed.Span => span.magnitude >= TwoHandPose.MinSpacing
+                    ? span.normalized
+                    : Vector3.zero,
+                _ => HoldSweep.StickAxis(size.N()).U(),
+            };
+            if (seed != Vector3.zero)
+                Seat(seed, out lo1, out hi1);
+            // The table's seed can miss the stick (the box diagonal of a bent skewer, a long box axis off a tilted
+            // parasol shaft, a log with no long axis: #221): seated shorter than a line, the grip-to-far-end direction
+            // and the box's own axes are tried, and the longest seat wins.
+            if (hi1 - lo1 < TwoHandPose.LineMinLength)
+            {
+                // The fist's seat to the collider surface nearest the far end first: on a straight stick that is the stick.
+                Gap(fistR, out var seat);
+                Gap(gripR + toward, out var tip);
+                var along = tip - seat;
+                foreach (
+                    var dir in new[]
+                    {
+                        along.sqrMagnitude > 1e-6f ? along.normalized : Vector3.zero,
+                        toward.normalized,
+                        HoldSweep.StickAxis(size.N()).U(),
+                        GripAlong.BoxDiagonal(size.N(), toward.N()).U(),
+                    }
+                )
+                {
+                    TrySeed(dir, ref seed, ref lo1, ref hi1);
+                    // The first long enough wins: each seat pass reads the colliders, and the fit runs on the first held frame.
+                    if (hi1 - lo1 >= TwoHandPose.LineMinLength)
+                        break;
+                }
+            }
+            if (seed == Vector3.zero)
+            {
+                Plugin.Log.LogInfo(
+                    $"[avatar] main line {item.name}: none, no seed ({alongEntry.Seed}; grips {span.magnitude:0.000} m apart)"
+                );
+                return;
+            }
+            Gap(fistR + lo1 * seed, out var seatLo);
+            Gap(fistR + hi1 * seed, out var seatHi);
+            u = GripAlong.ReAim(seatLo.N(), seatHi.N()).U();
+            if (u == Vector3.zero)
+                u = seed;
+            if (Vector3.Dot(u, toward) < 0f)
+                u = -u;
         }
-        if (seed == Vector3.zero)
-        {
-            Plugin.Log.LogInfo(
-                $"[avatar] main line {item.name}: none, no seed ({alongEntry.Seed}; grips {span.magnitude:0.000} m apart)"
-            );
-            return;
-        }
-        Gap(fistR + lo1 * seed, out var seatLo);
-        Gap(fistR + hi1 * seed, out var seatHi);
-        var u = GripAlong.ReAim(seatLo.N(), seatHi.N()).U();
-        if (u == Vector3.zero)
-            u = seed;
-        if (Vector3.Dot(u, toward) < 0f)
-            u = -u;
 
         var plane = result.Mirror;
         var shift = result.Shift;
@@ -1539,9 +1550,14 @@ internal sealed class ItemHoldInfo
         );
         result.HasMain = loR < 0f || hiR > 0f || loL < 0f || hiL > 0f;
         // Why a stick has no main line (vr.596, #221): the fist's seat pass, then each hand's guarded range.
+        var how = named
+            ? "named line"
+            : System.FormattableString.Invariant(
+                $"seed {alongEntry.Seed}, fist gap {gap0:0.000} m, seated {lo1:0.000} to {hi1:0.000} m"
+            );
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[avatar] main line {item.name} x{s:0.00}: seed {alongEntry.Seed}, fist gap {gap0:0.000} m, seated {lo1:0.000} to {hi1:0.000} m, R {loR:0.000} to {hiR:0.000} m, L {loL:0.000} to {hiL:0.000} m{(result.HasMain ? "" : " (none: shorter than the minimum or past the forearm limit)")}"
+                $"[avatar] main line {item.name} x{s:0.00}: {how}, R {loR:0.000} to {hiR:0.000} m, L {loL:0.000} to {hiL:0.000} m{(result.HasMain ? "" : " (none: shorter than the minimum or past the forearm limit)")}"
             )
         );
         result.MainU = u;
@@ -1578,12 +1594,20 @@ internal sealed class ItemHoldInfo
             var sh = shift.N();
             // Never tighter than the default grip's own depth: that hold is kept whatever the line does, and a convex
             // hull can read it just past the limit (the held Glizzy's left default grip, #221), which refused every point.
-            float depth0 = ArmDepth(0f);
-            float lineLimit = depth0 > limit ? depth0 : limit;
+            float lineLimit = GripAlong.LineLimit(limit, ArmDepth(0f));
+            float segLo = 0f,
+                segHi = 0f;
+            if (named)
+                GripAlong.NamedRange(alongEntry, fist.N(), out segLo, out segHi);
             TwoHandPose.LineExtent(
                 t =>
                 {
-                    if (!TwoHandPose.LineFistOk(Gap(fist + t * u, out _), g0))
+                    // A named line's segment stands in for the fist's gap, which follows the convex hulls.
+                    if (
+                        named
+                            ? t < segLo - NamedSlack || t > segHi + NamedSlack
+                            : !TwoHandPose.LineFistOk(Gap(fist + t * u, out _), g0)
+                    )
                         return false;
                     // Negated: a NaN depth (nothing to measure) refuses nothing.
                     return !(ArmDepth(t) > lineLimit);
@@ -1607,14 +1631,22 @@ internal sealed class ItemHoldInfo
 
         StickHull Hull(Vector3 fist, Vector3 bone)
         {
-            float g0 = Gap(fist, out _);
-            if (float.IsInfinity(g0))
-                return default;
-            TwoHandPose.LineExtent(
-                t => TwoHandPose.LineFistOk(Gap(fist + t * u, out _), g0),
-                out float lo,
-                out float hi
-            );
+            float lo,
+                hi;
+            // A parasol's second hand also takes the shaft above the handle (SecondAbove): walked on the colliders.
+            if (named && !alongEntry.SecondAbove)
+                GripAlong.NamedRange(alongEntry, fist.N(), out lo, out hi);
+            else
+            {
+                float g0 = Gap(fist, out _);
+                if (float.IsInfinity(g0))
+                    return default;
+                TwoHandPose.LineExtent(
+                    t => TwoHandPose.LineFistOk(Gap(fist + t * u, out _), g0),
+                    out lo,
+                    out hi
+                );
+            }
             return hi - lo < TwoHandPose.LineMinLength
                 ? default
                 : new StickHull
