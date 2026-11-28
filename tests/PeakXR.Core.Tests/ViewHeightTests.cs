@@ -159,7 +159,9 @@ public class ViewHeightTests
         float output = h.Update(1.7f, 0.5f, open, Dt);
         Assert.Equal(0f, h.Jump);
         Assert.False(h.Holding);
-        Assert.Equal(twin.Update(1.7f, 0.5f, open, Dt), output);
+        // The twin's ground stays put: on this frame the jump changes nothing it outputs; with the gate open only
+        // the engage window (restarted) and the ground-relative height differ afterwards.
+        Assert.Equal(twin.Update(1.7f, 0f, open, Dt), output);
         Assert.Equal(twin.Offset, h.Offset);
     }
 
