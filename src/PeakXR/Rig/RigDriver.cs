@@ -1323,25 +1323,6 @@ internal sealed class RigDriver : MonoBehaviour
             Time.time - AvatarPatches.BodyFacing.LastPieceAt
         );
         sinceWalk = feetMoving ? 0f : sinceWalk + dt;
-        float lastLagY =
-            LastViewStep.Frame == Time.frameCount - 1 ? LastViewStep.LagOut.y : float.NaN;
-        float verticalRate = RigMath.ViewVerticalRate(
-            rate,
-            shownKind == ViewKind.FirstPerson && c.data.isGrounded && !c.data.isClimbingAnything,
-            feetMoving,
-            sinceWalk,
-            // The fast average on pivot steps and near the clamp (RigMath.PivotGoalRise).
-            RigMath.PivotGoalRise(
-                goalRise,
-                goalRiseFast,
-                Time.time - AvatarPatches.BodyFacing.LastPieceAt,
-                lastLagY,
-                Mathf.Max(maxLag, 0f)
-            ),
-            Mathf.Max(maxLag, 0f),
-            // Past half the clamp, ramping up to the view's own rate (RigMath.ViewVerticalRate).
-            lastLagY
-        );
         // The standing body's idle sway stays out of the view (ViewHold); goal keeps the body's own point, so the held
         // offset is lag like the follow's, and neither the debt nor the lean reads it as head motion (H = V - lag).
         var viewGoal = goal;
@@ -1369,6 +1350,27 @@ internal sealed class RigDriver : MonoBehaviour
             viewHoldWhy = ViewHoldWhy = "view";
             ViewHeld = Vector3.zero;
         }
+        float lastLagY =
+            LastViewStep.Frame == Time.frameCount - 1 ? LastViewStep.LagOut.y : float.NaN;
+        float verticalRate = RigMath.ViewVerticalRate(
+            rate,
+            shownKind == ViewKind.FirstPerson && c.data.isGrounded && !c.data.isClimbingAnything,
+            feetMoving,
+            sinceWalk,
+            // The fast average on pivot steps and near the clamp (RigMath.PivotGoalRise), on last frame's lag: this
+            // frame's sits just past half the clamp on a steady climb at low fps and would let the stride bob in.
+            RigMath.PivotGoalRise(
+                goalRise,
+                goalRiseFast,
+                Time.time - AvatarPatches.BodyFacing.LastPieceAt,
+                lastLagY,
+                Mathf.Max(maxLag, 0f)
+            ),
+            Mathf.Max(maxLag, 0f),
+            // Past half the clamp, ramping up to the view's own rate (RigMath.ViewVerticalRate): this frame's lag, so
+            // a one-frame goal drop raises the rate before the clamp can drag the view (vr.307).
+            viewGoal.y - anchor.y
+        );
         var before = anchor;
         anchor = snap
             ? goal

@@ -328,9 +328,10 @@ namespace PeakXR.Core
         /// <param name="sinceWalk">Seconds since PeakXR last moved the feet.</param>
         /// <param name="goalRise">The goal's vertical speed (m/s), averaged over about a second so a stride bob stays out.</param>
         /// <param name="maxLag">The follow's lag clamp (m); 0 leaves the slow floor at <see cref="FollowVerticalRate"/>.</param>
-        /// <param name="lastLagY">Last frame's vertical lag (m); NaN when unknown. Past <see cref="SlopeLagShare"/> of
-        /// the clamp the rate ramps up linearly to <paramref name="rate"/> at the clamp, so a ledge step-down cannot drag
-        /// the view by the clamp: at 0.5/s one took the lag to -0.1199 m of 0.12 m (vr.307).</param>
+        /// <param name="lagY">The vertical lag the follow starts from this frame (m), after the goal's move; NaN when
+        /// unknown. Past <see cref="SlopeLagShare"/> of the clamp the rate ramps up linearly to <paramref name="rate"/>
+        /// at the clamp, so a ledge step-down cannot drag the view by the clamp: at 0.5/s one took the lag to -0.1199 m
+        /// of 0.12 m, and read on last frame's lag a 0.07 m one-frame drop still met the clamp (vr.307).</param>
         public static float ViewVerticalRate(
             float rate,
             bool grounded,
@@ -338,7 +339,7 @@ namespace PeakXR.Core
             float sinceWalk = float.PositiveInfinity,
             float goalRise = 0f,
             float maxLag = 0f,
-            float lastLagY = float.NaN
+            float lagY = float.NaN
         )
         {
             if (!grounded)
@@ -359,11 +360,11 @@ namespace PeakXR.Core
                         + (GroundedVerticalRate - floor)
                             * MathF.Min(sinceWalk / WalkEaseSeconds, 1f)
                 );
-            // A ramp, not a switch: the rate reads last frame's lag, and a switch at half the clamp pulsed the view.
+            // A ramp, not a switch: a switch at half the clamp pulsed the view.
             float k =
-                maxLag > 0f && float.IsFinite(lastLagY)
+                maxLag > 0f && float.IsFinite(lagY)
                     ? Math.Clamp(
-                        (MathF.Abs(lastLagY) - SlopeLagShare * maxLag)
+                        (MathF.Abs(lagY) - SlopeLagShare * maxLag)
                             / ((1f - SlopeLagShare) * maxLag),
                         0f,
                         1f
