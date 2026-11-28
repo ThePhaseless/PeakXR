@@ -188,12 +188,17 @@ public static class LoadingLooks
         var r = MathF.Sqrt(MathF.Max(0f, 1f - y * y));
         var yaw = i * 137.508f * DegToRad;
         var p = new Vector3(r * MathF.Sin(yaw), y, r * MathF.Cos(yaw));
-        // Tangent nudge of a fifth of the mean spacing, in a direction fixed per star.
+        // Tangent nudge of up to a third of the mean spacing, in a direction and length hashed per star: a golden
+        // spiral left even shows its spiral arms in the headset.
         var spacing = MathF.Sqrt(4f * MathF.PI / n);
         var east = r > 1e-4f ? new Vector3(MathF.Cos(yaw), 0f, -MathF.Sin(yaw)) : Vector3.UnitX;
         var north = Vector3.Cross(p, east);
-        var a = Frac(i * 0.754878f) * 2f * MathF.PI;
-        p += 0.2f * spacing * (MathF.Cos(a) * east + MathF.Sin(a) * north);
+        var a = Hash(i, 1f) * 2f * MathF.PI;
+        p +=
+            0.35f
+            * spacing
+            * MathF.Sqrt(Hash(i, 2f))
+            * (MathF.Cos(a) * east + MathF.Sin(a) * north);
         return Vector3.Normalize(p);
     }
 
@@ -235,7 +240,11 @@ public static class LoadingLooks
     }
 
     /// <summary>Size of star <paramref name="i"/> against the game's own star, 0.5 to 1.2.</summary>
-    public static float StarSize(int i) => 0.5f + 0.7f * Frac(i * 0.381966f + 0.13f);
+    public static float StarSize(int i) => 0.5f + 0.7f * Hash(i, 3f);
+
+    // A per-star value in [0, 1) uncorrelated with the spiral's order.
+    private static float Hash(int i, float salt) =>
+        Frac(MathF.Sin(i * 12.9898f + salt * 78.233f) * 43758.5453f);
 
     private static float Frac(float x) => x - MathF.Floor(x);
 
