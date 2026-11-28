@@ -328,6 +328,16 @@ internal static class FireGestures
     private static Item lightTraceItem;
     private static int lightTrace = -1;
     private static int lightTraceLines;
+    private static float lightTraceInfoUntil;
+
+    /// <summary>Logs the light trace at Info for <paramref name="seconds"/> (0 stops), its line budget restarted: a
+    /// run log never carries Debug, so a self-test step that needs the trace turns it on (use.Rocketpack).</summary>
+    internal static void TraceLightFor(float seconds)
+    {
+        lightTraceInfoUntil = Time.unscaledTime + seconds;
+        lightTrace = -1;
+        lightTraceLines = 0;
+    }
 
     /// <summary>Self-test diagnosis of the light gesture (vr.26): one Debug line whenever a gate on the way from a
     /// held flame to the game's light hold flips, at most 80 per held item. Names the nearest listed campfire
@@ -369,12 +379,15 @@ internal static class FireGestures
             near != null
                 ? $"{near.name} ({near.state}, {(ItemGestures.FireBase(near) - flame).magnitude:0.00} m)"
                 : "none";
-        Plugin.Log.LogDebug(
+        string line =
             $"[interact.light] f{Time.frameCount} {item.name}: lit {lit}, flame kind {flameKind}, target "
-                + $"{WorldHolds.Name(target)} at {distance:0.00} m (enter {TouchEnter:0.00}), touching {touching} "
-                + $"(interact requested {touching}); nearest listed campfire within 2 m {nearText} of "
-                + $"{(all != null ? all.Count : -1)} listed; hovered {WorldHolds.Name(hovered)}, hold on {WorldHolds.Name(held)}"
-        );
+            + $"{WorldHolds.Name(target)} at {distance:0.00} m (enter {TouchEnter:0.00}), touching {touching} "
+            + $"(interact requested {touching}); nearest listed campfire within 2 m {nearText} of "
+            + $"{(all != null ? all.Count : -1)} listed; hovered {WorldHolds.Name(hovered)}, hold on {WorldHolds.Name(held)}";
+        if (Time.unscaledTime < lightTraceInfoUntil)
+            Plugin.Log.LogInfo(line);
+        else
+            Plugin.Log.LogDebug(line);
     }
 
     /// <summary>

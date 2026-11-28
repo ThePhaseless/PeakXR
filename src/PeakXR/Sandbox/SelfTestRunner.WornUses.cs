@@ -37,8 +37,16 @@ internal sealed partial class SelfTestRunner
     const float WornArm = 0.75f;
 
     /// <summary>Wrist pitches (deg about the head's right; negative tips the fingers up and back over the shoulder)
-    /// tried to bring a held torch's flame onto the wearer's own fuse.</summary>
-    static readonly float[] WornTips = { -150f, -120f, -90f, -60f, -30f, 0f, 30f, 60f };
+    /// tried to bring a held torch's flame onto the wearer's own fuse. -150 and -120 went: only the torch let go of
+    /// the hand (on the controller's pose) took them, and it lost the fuse once the hand caught up (#235).</summary>
+    static readonly float[] WornTips = { -90f, -60f, -30f, 0f, 30f, 60f };
+
+    /// <summary>Seconds for the hand to catch the controller and the weld to take the torch back (about 1 s in the
+    /// 11-25..28 runs) before the flame is aimed at the worn fuse.</summary>
+    const float WornWeldWait = 3f;
+
+    /// <summary>Seconds each wrist pitch is held before its flame is read: the hand turns on its spring.</summary>
+    const float WornTipSettle = 0.3f;
 
     /// <summary>
     /// Glider held while airborne. The game glides only a held glider off the ground with stamina left
@@ -262,6 +270,9 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no Torch item to light the fuse with");
             yield break;
         }
+        // The light gesture's gate flips in the run log, so a red names a moved flame or a dropped hold (#235).
+        FireGestures.TraceLightFor(60f);
+        OnRestore(() => FireGestures.TraceLightFor(0f));
         string held =
             item.GetComponentInChildren<Action_LightRocketPack>(true) != null
                 ? "; held-pack light (Action_LightRocketPack) not covered"
@@ -387,6 +398,19 @@ internal sealed partial class SelfTestRunner
             Fail("could not set up: the spawned pack has no Backpack");
             yield break;
         }
+        // A pack that rolled off its spot lies past a stooped reach (use.Rocketpack, full run: 0.94 m out, the hand
+        // 1.18 m from the eye): once it rests, step beside it, as the fuse reach does (#235).
+        yield return WaitFor(
+            () => pack == null || pack.rig == null || pack.rig.linearVelocity.sqrMagnitude < 0.01f,
+            2f
+        );
+        if (pack != null && !InStoopReach(c, pack.Center()))
+            yield return WarpBeside(pack.Center(), 0.5f);
+        if (pack == null)
+        {
+            Fail("could not set up: the spawned pack is gone");
+            yield break;
+        }
         var at = pack.Center();
         yield return ReachDown(left, () => pack != null ? at = pack.Center() : at, 0.6f);
         if (OverReach(left) is { } far)
@@ -501,6 +525,8 @@ internal sealed partial class SelfTestRunner
             Fail("the worn Rocketpack shows no fuse on the back");
             yield break;
         }
+        // The ground pack's light spent part of the trace's line budget on the same torch.
+        FireGestures.TraceLightFor(40f);
         var fuseCol = fuse.GetComponentInChildren<Collider>();
         Vector3 Touch() => fuseCol != null ? fuseCol.bounds.center : fuse.transform.position;
         var torch = HeldItem();
@@ -555,19 +581,42 @@ internal sealed partial class SelfTestRunner
             CapHandToReach(left);
             yield return null;
         }
+        // The arm trails a controller carried over the shoulder, and past the weld's release the torch rides the
+        // controller's pose free of the hand (AvatarPoseDriver.Held): that flame reached the fuse, then lost it when the
+        // hand caught up and the weld took the torch back, at 0.96-0.99 of the light's hold or before it (#235). Every
+        // flame judged from here rides the hand.
+        var driver = AvatarPoseDriver.Of(c);
+        bool Welded() => driver == null || !driver.HeldReleased;
+        yield return WaitFor(Welded, WornWeldWait);
+        if (!Welded())
+        {
+            Fail(
+                F(
+                    $"could not set up: the torch stayed free of the hand {WornWeldWait:0} s after the reach over the shoulder, hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from the shoulder"
+                )
+            );
+            yield break;
+        }
         // Of the wrist turns a player can make over the shoulder (up, back and down along the back), keep the one
-        // that brings the flame nearest the fuse, as FlameToFuse tips toward a low one.
+        // that brings the flame nearest the fuse, as FlameToFuse tips toward a low one. A turn that lets the torch go
+        // is no pose the hand holds it in.
         HeadFrame(out _, out var level, out var across);
         var keep = Script(left).Rotation;
         float best = flame != null ? Off() : float.MaxValue;
+        int tipsFree = 0;
         foreach (float tip in WornTips)
         {
             if (flame == null || Lit())
                 break;
             var turn = Quaternion.AngleAxis(tip, across) * HandLook(level, Vector3.up);
             Script(left).Rotation = turn;
-            yield return null;
-            yield return null;
+            yield return Wait(WornTipSettle);
+            if (!Welded())
+            {
+                tipsFree++;
+                yield return WaitFor(Welded, WornWeldWait);
+                continue;
+            }
             if (flame != null && Off() < best)
             {
                 best = Off();
@@ -575,17 +624,25 @@ internal sealed partial class SelfTestRunner
             }
         }
         HoldTurn(left, keep);
+        yield return WaitFor(Welded, WornWeldWait);
         BeginCarry();
         // What the game made of the touch, to tell a missed reach from a refused light: the fuse hovered (the flame's
         // interact target, FireGestures), held, and how far its 1 s hold ran.
         float hovered = 0f,
             heldFor = 0f,
             progress = 0f,
-            inTouch = 0f;
+            inTouch = 0f,
+            freeFor = 0f,
+            welded = float.MaxValue;
         for (float end = Now + 6f; Now < end && flame != null && !Lit(); )
         {
             float off = Off();
             closest = Mathf.Min(closest, off);
+            bool onHand = Welded();
+            if (onHand)
+                welded = Mathf.Min(welded, off);
+            else
+                freeFor += Time.deltaTime;
             var interaction = Interaction.instance;
             bool gameHolds =
                 interaction != null && ReferenceEquals(interaction.currentHeldInteractible, fuse);
@@ -598,23 +655,25 @@ internal sealed partial class SelfTestRunner
                 heldFor += Time.deltaTime;
                 progress = Mathf.Max(progress, interaction.constantInteractableProgress);
             }
-            // Held still at the fuse for the light's 1 s hold (RocketFuse.GetInteractTime, RocketFuse.cs:50-53).
-            if (off > FuseHold && !gameHolds)
+            // Held still at the fuse for the light's 1 s hold (RocketFuse.GetInteractTime, RocketFuse.cs:50-53). With
+            // the torch let go the controller waits for the hand, so the carry never runs ahead of the arm.
+            if (onHand && off > FuseHold && !gameHolds)
                 CarryToward(left, flame.position, Touch(), FlameStall);
             HoldToShoulder();
             CapHandToReach(left);
             yield return null;
         }
         var reach = F(
-            $"flame closest {closest:0.00} m to the worn fuse ({inTouch:0.0} s within 0.12 m), fuse {need:0.00} m from the shoulder, hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it; the game hovered the fuse {hovered:0.0} s, held it {heldFor:0.0} s, hold progress {progress:0.00}, fuse takes a light {fuse.IsInteractible(c)}; fuse collider {FuseColliderNote(fuseCol)}"
+            $"flame closest {closest:0.00} m to the worn fuse ({inTouch:0.0} s within 0.12 m), on the hand {(welded < float.MaxValue ? welded.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m" : "never")}, the torch free of the hand {freeFor:0.0} s of the hold and on {tipsFree} of {WornTips.Length} wrist turns; fuse {need:0.00} m from the shoulder, hand {Vector3.Distance(Track(WornShoulder(c, left)), Script(left).Position):0.00} m from it; the game hovered the fuse {hovered:0.0} s, held it {heldFor:0.0} s, hold progress {progress:0.00}, fuse takes a light {fuse.IsInteractible(c)}; fuse collider {FuseColliderNote(fuseCol)}"
         );
         if (!Lit())
         {
-            // Outside the light's 0.12 m touch (FireGestures) the hand missed; inside it the fuse refused the flame.
+            // Outside the light's 0.12 m touch (FireGestures) the hand missed; inside it the fuse refused the flame. Only
+            // the flame on the hand counts as reaching: the torch let go of it is a pose no hand holds.
             Fail(
                 (
-                    closest > 0.12f
-                        ? "could not set up: the flame never reached the worn fuse: "
+                    welded > 0.12f
+                        ? "could not set up: the flame on the hand never reached the worn fuse: "
                         : "the flame on the worn fuse did not light it: "
                 ) + reach
             );
