@@ -49,5 +49,7 @@ public sealed class InventoryFeature : Feature
         // Nothing a hand carried carries over: the pack stays worn.
         VRSession.Stopped += PackHold.Instance.End;
         VRSession.Stopped += PackPanel.Instance.Reset;
+        // Last: a throw above leaves the feature failed and its patches undone, so the pack paths stay vanilla.
+        PackHold.Installed = true;
     }
 }

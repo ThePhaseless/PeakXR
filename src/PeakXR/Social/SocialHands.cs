@@ -1607,7 +1607,8 @@ internal sealed class SocialHands : IGripExtension
             reason,
             self.atFriendMouth,
             self.nearFriendMouth,
-            out bool atFriend
+            out bool atFriend,
+            Inventory.PackPanel.Instance.OnRow(left)
         );
         // "Closer", with the ring on the friend's mouth the item should go to.
         if (atFriend && self.nearFriendSpot is { } spot)

@@ -204,7 +204,7 @@ public static class DenyText
             DenyReason.CantDrop => "Can't drop this",
             DenyReason.WouldPetrify => "Would petrify you",
             DenyReason.InTheWay => "Something in the way",
-            DenyReason.PocketFull => "Pocket full",
+            DenyReason.PocketFull => "Pocket taken",
             _ => "",
         };
 

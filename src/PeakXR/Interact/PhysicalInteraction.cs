@@ -1289,13 +1289,7 @@ internal static class PhysicalInteraction
             {
                 // Interact repeats every frame the grip holds it: one cue per grip (the release clears Target).
                 if (backFull && !ReferenceEquals(hand.Target, item))
-                    Affordance.Deny(
-                        hand.Left,
-                        item.Center(),
-                        DenyReason.PocketsFull,
-                        default,
-                        item
-                    );
+                    Affordance.Deny(hand.Left, item.Center(), DenyReason.PocketsFull);
                 hand.Target = item;
             }
             else if (hand.Action != GripPressAction.None)
@@ -1424,7 +1418,7 @@ internal static class PhysicalInteraction
         if (target is Backpack && !Inventory.PackHold.PanelOn)
             Haptics.Play(hand.Left, HapticVocabulary.Thunk());
         else if (target is Item wanted && c.player != null && !c.player.HasEmptySlot(wanted.itemID))
-            Affordance.Deny(hand.Left, wanted.Center(), DenyReason.PocketsFull, default, wanted);
+            Affordance.Deny(hand.Left, wanted.Center(), DenyReason.PocketsFull);
         else if (target is Item loose && c.data.isClimbing && !loose.UIData.canPocket)
             Affordance.Deny(hand.Left, loose.Center(), DenyReason.NotWhileClimbing, default, loose);
         else

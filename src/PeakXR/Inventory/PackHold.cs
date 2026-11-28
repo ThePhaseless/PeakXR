@@ -34,7 +34,12 @@ internal sealed class PackHold : IGripExtension
     private Vector3 lastStandIn;
 
     /// <summary>VR is on and <c>Inventory.PackPanel</c> is on: the carry and the panel replace the wheel.</summary>
-    public static bool PanelOn => VRSession.Active && InventoryConfig.Instance.PackPanel;
+    public static bool PanelOn =>
+        Installed && VRSession.Active && InventoryConfig.Instance.PackPanel;
+
+    /// <summary>inventory.vr finished its Install: with the feature off or failed (its patches undone), every pack
+    /// path stays vanilla, the wheel included.</summary>
+    internal static bool Installed { get; set; }
 
     /// <summary>A carry runs.</summary>
     public bool Active => carry.Active;

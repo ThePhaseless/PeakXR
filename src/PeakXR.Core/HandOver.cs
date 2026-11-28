@@ -346,16 +346,20 @@ public sealed class HandOver
     /// (<paramref name="nearFriendMouth"/>, out to a little past the feed zone), the own-mouth eat refusal becomes
     /// "closer" (OutOfReach) with <paramref name="hintAtFriendMouth"/> set, so the ring points at the friend's mouth
     /// instead of the player's own (MP run 26: NotHere there; silencing it left a squeeze beside a friend's face
-    /// with no cue at all). Anything else stands.
+    /// with no cue at all). Anything else stands, and so does every refusal while the hand's laser is on a pocket
+    /// panel row (<paramref name="onPanelRow"/>): that refusal is the panel's (PocketFull), not the hand-over's.
     /// </summary>
     public static DenyReason Context(
         DenyReason own,
         bool atFriendMouth,
         bool nearFriendMouth,
-        out bool hintAtFriendMouth
+        out bool hintAtFriendMouth,
+        bool onPanelRow = false
     )
     {
         hintAtFriendMouth = false;
+        if (onPanelRow)
+            return own;
         if (atFriendMouth)
             return ContextReason(own, true);
         if (nearFriendMouth && own == DenyReason.NotHere)

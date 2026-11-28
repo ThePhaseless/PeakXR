@@ -1454,6 +1454,58 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.590
 
     /// <summary>
+    /// vr.590's Occupied part: a friend's pack this client draws in their hand (its worn view hidden, PackPeerView)
+    /// opens no panel when the social hold's cast finishes (<see cref="Inventory.PackPanel.OpenFor"/>), and that hand
+    /// gets the whole Occupied cue, kept although the budget lists Occupied (the finished cast opened nothing). A solo
+    /// run has no friend: the local worn pack stands in, its view hidden for the call, with an inactive stand-in
+    /// character as the one whose cast finished.
+    /// </summary>
+    IEnumerator OccupiedPart(Backpack prefab, List<string> notes)
+    {
+        var c = Character.localCharacter;
+        yield return DropHeld();
+        yield return WearNew(prefab);
+        var worn =
+            c.refs.backpackHandler != null ? c.refs.backpackHandler.activeBackpackVisuals : null;
+        if (worn == null || worn.view == null)
+        {
+            Fail("Occupied: no worn pack visuals");
+            yield break;
+        }
+        var fake = new GameObject("PeakXR_TestInteractor");
+        fake.SetActive(false);
+        var other = fake.AddComponent<Character>();
+        bool viewWas = worn.view.activeSelf;
+        OnRestore(() =>
+        {
+            if (worn != null && worn.view != null)
+                worn.view.SetActive(viewWas);
+            Object.Destroy(fake);
+        });
+        yield return Wait(0.5f);
+        UI.Affordances.Affordance.ResetGate();
+        float mark = CueMark();
+        int before = UI.Affordances.Affordance.Count;
+        // In one frame: the game's LateUpdate shows the view again (CharacterBackpackHandler.cs:77).
+        worn.view.SetActive(false);
+        Panels.OpenFor(worn, other);
+        worn.view.SetActive(viewWas);
+        bool opened = Panels.Panel(Inventory.PackPanel.PointedPanel).Open;
+        if (UI.Affordances.Affordance.Count == before)
+        {
+            Fail("Occupied: the hidden pack's finished cast gave no refusal");
+            yield break;
+        }
+        bool hand = UI.Affordances.Affordance.LastLeft;
+        yield return ExpectCue(hand, DenyReason.Occupied, mark, 1f, seen: false);
+        if (stepOk && opened)
+            Fail("Occupied: a panel opened on a pack drawn in a friend's hand");
+        if (stepOk)
+            notes.Add($"Occupied at the {Side(hand)} hand: {cueNote}");
+        yield return ClearBack();
+    }
+
+    /// <summary>
     /// vr.590, in each hand: the refusals of the panel and the carry, each with nothing moved and the laser's dot red
     /// on the row (<see cref="Inventory.PackPanel.HandVerdict"/>): PocketFull, CantHolster and PackFull on the carried
     /// panel; PocketsFull for a ground grip with the back full and for a take with the belt full beside a held item.
@@ -1463,7 +1515,8 @@ internal sealed partial class SelfTestRunner
     /// A climb ends a Held carry, and a shoulder grip while climbing is NotWhileClimbing. A climb ends a Worn carry
     /// too: the item hand puts its item into the carried panel and grips the wall inside the 1 s idle
     /// (<see cref="PackCarry.IdleSeconds"/>), before the pack would come into the carrying hand; a pocketable pack stays
-    /// worn with slot 3 not selected, any other drops (<see cref="CarryAct.DropBelow"/>).
+    /// worn with slot 3 not selected, any other drops (<see cref="CarryAct.DropBelow"/>). Then
+    /// <see cref="OccupiedPart"/>.
     /// </summary>
     IEnumerator PanelRefusalsStep()
     {
@@ -1794,6 +1847,10 @@ internal sealed partial class SelfTestRunner
                 $"{Side(a)}: PocketFull, CantHolster, PackFull, PocketsFull (ground grip, full belt), arrival hands, held X carry, drop and put away, {passNote}"
             );
         }
+
+        yield return OccupiedPart(prefab, notes);
+        if (!stepOk)
+            yield break;
 
         // At the wall, once both hands' other parts are done: a climb ends a Held carry, and a shoulder grip while
         // climbing is NotWhileClimbing; then a climb ends a Worn carry. LetGoAll warps back to spawn, so each part

@@ -87,7 +87,12 @@ public class AffordanceVocabularyTests
     [Fact]
     public void PocketFull_PointsAtAnEmptyPocket()
     {
-        Assert.Equal("Pocket full", DenyText.Label(DenyReason.PocketFull));
+        Assert.Equal("Pocket taken", DenyText.Label(DenyReason.PocketFull));
+        // Not to be read as the belt's "Pockets full".
+        Assert.NotEqual(
+            DenyText.Label(DenyReason.PocketsFull),
+            DenyText.Label(DenyReason.PocketFull)
+        );
         Assert.Equal("Pick an empty pocket", DenyText.Hint(DenyReason.PocketFull));
     }
 
