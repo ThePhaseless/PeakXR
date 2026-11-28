@@ -307,7 +307,8 @@ static class SelfTestAfflictionPatch
     internal static int Count(Peak.Afflictions.Affliction.AfflictionType type) =>
         Added.TryGetValue(type, out int n) ? n : 0;
 
-    /// <summary>The item action that last gave <paramref name="type"/>, for the note; null when none has.</summary>
+    /// <summary>The item action class whose code last gave <paramref name="type"/>, for the note; null when none has. A
+    /// subclass running its base's <c>RunAction</c> names the base (Action_SuperJumpAmulet: Action_ApplyAffliction).</summary>
     internal static string Source(Peak.Afflictions.Affliction.AfflictionType type) =>
         Sources.TryGetValue(type, out var s) ? s : null;
 

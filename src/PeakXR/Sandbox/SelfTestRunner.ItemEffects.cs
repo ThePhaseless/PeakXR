@@ -896,6 +896,9 @@ internal sealed partial class SelfTestRunner
     {
         bool before = false;
         int given = 0;
+        // Which evidence passed, latched with the pass: the note names it, not a reread at the end that can disagree.
+        string source = null;
+        bool appeared = false;
         return new EffectCheck
         {
             What = $"J4 affliction {type} ({action})",
@@ -904,12 +907,27 @@ internal sealed partial class SelfTestRunner
             {
                 before = afflictions.HasAfflictionType(type, out _);
                 given = SelfTestAfflictionPatch.Count(type);
+                source = null;
+                appeared = false;
             },
             Passed = () =>
-                SelfTestAfflictionPatch.Count(type) > given
-                || (!before && afflictions.HasAfflictionType(type, out _)),
+            {
+                if (SelfTestAfflictionPatch.Count(type) > given)
+                    source = SelfTestAfflictionPatch.Source(type);
+                else if (!before && afflictions.HasAfflictionType(type, out _))
+                    appeared = true;
+                return source != null || appeared;
+            },
             Values = () =>
-                $"{type} before {before}, now {afflictions.HasAfflictionType(type, out _)}, given {SelfTestAfflictionPatch.Count(type) - given} times by an item action{(SelfTestAfflictionPatch.Count(type) > given ? " (" + SelfTestAfflictionPatch.Source(type) + ")" : "")}",
+            {
+                bool now = afflictions.HasAfflictionType(type, out _);
+                string state =
+                    $"{type} {(before ? "present" : "absent")} before the use, {(now ? "present" : "absent")} now";
+                if (source != null)
+                    return $"as an item-action add from {source} code ({SelfTestAfflictionPatch.Count(type) - given} adds); "
+                        + (now ? state : "not present after: it acts once and is removed");
+                return appeared ? $"as {state}" : $"{state}, no item-action add";
+            },
         };
     }
 
