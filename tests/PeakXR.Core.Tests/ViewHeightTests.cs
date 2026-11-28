@@ -145,6 +145,37 @@ public class ViewHeightTests
         Assert.True(worst < MaxLag, $"the follow met its clamp: {worst:0.0000} m of {MaxLag} m");
     }
 
+    [Theory]
+    [InlineData(false, 2f)] // gate closed: running, jumping, climbing
+    [InlineData(true, 0.2f)] // gate open, no hold yet
+    public void GroundJumpWithNoHold_ReportsNoJump(bool open, float before)
+    {
+        // Jump is logged: only a jump that ends a real hold may report one, or stick running logs twice a second.
+        var h = new ViewHeight();
+        var twin = new ViewHeight();
+        Run(h, _ => 1.7f, _ => 0f, _ => open, before);
+        Run(twin, _ => 1.7f, _ => 0f, _ => open, before);
+        Assert.False(h.Holding);
+        float output = h.Update(1.7f, 0.5f, open, Dt);
+        Assert.Equal(0f, h.Jump);
+        Assert.False(h.Holding);
+        Assert.Equal(twin.Update(1.7f, 0.5f, open, Dt), output);
+        Assert.Equal(twin.Offset, h.Offset);
+    }
+
+    [Fact]
+    public void GroundJumpUnderAHold_ReportsTheJump()
+    {
+        var h = new ViewHeight();
+        Run(h, _ => 1.7f, _ => 0f, _ => true, 1f);
+        Assert.True(h.Holding);
+        h.Update(1.7f, 0.5f, true, Dt);
+        TestUtil.Near(0.5f, h.Jump, 1e-5f);
+        Assert.False(h.Holding);
+        h.Reset();
+        Assert.Equal(0f, h.Jump);
+    }
+
     [Fact]
     public void NoGround_FollowsTheBody()
     {

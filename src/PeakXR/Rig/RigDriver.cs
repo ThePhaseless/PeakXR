@@ -2380,14 +2380,14 @@ internal sealed class RigDriver : MonoBehaviour
     private void LogGroundJump()
     {
         groundJumpsUnlogged++;
-        if (Time.time - groundJumpLoggedAt < 0.5f)
+        if (Time.unscaledTime - groundJumpLoggedAt < 0.5f)
             return;
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
                 $"[rig.camera] view height released f{Time.frameCount}: the ground under the feet moved {viewHeight.Jump:0.000} m in one frame, to {groundY:0.000} m ({groundJumpsUnlogged} since the last line)"
             )
         );
-        groundJumpLoggedAt = Time.time;
+        groundJumpLoggedAt = Time.unscaledTime;
         groundJumpsUnlogged = 0;
     }
 
