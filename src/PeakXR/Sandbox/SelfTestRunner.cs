@@ -743,16 +743,65 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         return false;
     }
 
+    /// <summary>What <c>CharacterItems.DoDropping</c> needs before it drops (CharacterItems.cs:254-296), for a drop
+    /// that never comes.</summary>
+    static string DropGates(Item item)
+    {
+        var c = Character.localCharacter;
+        if (c == null)
+            return "no character";
+        var selected = c.refs.items.currentSelectedSlot;
+        var slot =
+            selected.IsSome && c.player != null ? c.player.GetItemSlot(selected.Value) : null;
+        return F(
+            $"progress {item.progress:0.00}, can drop {item.UIData.canDrop}, selected slot {(selected.IsSome ? selected.Value : -1)}, its slot {(slot == null ? "missing" : slot.IsEmpty() ? "empty" : "filled")}, struggling {c.refs.afflictions.isStruggling}"
+        );
+    }
+
+    /// <summary>The last <see cref="DropHeld"/> took an undroppable item out of the game instead of dropping it.</summary>
+    bool heldRemoved;
+
     IEnumerator DropHeld()
     {
         float end = Now + 3f;
+        heldRemoved = false;
+        // The game never drops an item with canDrop off, for a player either (CharacterItems.cs:259;
+        // RescueHook_Infinite, #235). Removed quietly instead: the slot emptied and re-equipped as Item.Consume does
+        // (Item.cs:1109-1117), without its RPC, which would count an eaten item (lastConsumedItem, TriggerItemConsumed,
+        // the "Consumed Item" animator bool) and leave an inactive networked copy behind.
+        var kept = HeldItem();
+        if (kept != null && !kept.UIData.canDrop)
+        {
+            var holder = kept.holderCharacter;
+            var view = kept.photonView;
+            if (holder == null || holder.player == null)
+            {
+                Fail($"could not remove {kept.name} (canDrop off): it has no holder character");
+                yield break;
+            }
+            if (view == null || !(view.IsMine || PhotonNetwork.IsMasterClient))
+            {
+                Fail($"could not remove {kept.name} (canDrop off): its PhotonView is not ours");
+                yield break;
+            }
+            var slot = holder.refs.items.currentSelectedSlot;
+            holder.player.EmptySlot(slot);
+            Plugin.Log.LogInfo(
+                $"[selftest] removed {kept.name} from the hand: canDrop is off, so no drop"
+            );
+            PhotonNetwork.Destroy(kept.gameObject);
+            // A frame later the destroyed item reads null, so the equip neither drops it nor respawns the slot.
+            yield return null;
+            holder.refs.items.EquipSlot(slot);
+            heldRemoved = true;
+        }
         while (HeldItem() != null)
         {
             if (Now > end)
             {
                 var body = Character.localCharacter;
                 Fail(
-                    $"could not drop {HeldItem().name} (grounded {body != null && body.data.isGrounded}, climbing {body != null && body.data.isClimbing}, item state {HeldItem().itemState}, using {HeldItem().isUsingPrimary})"
+                    $"could not drop {HeldItem().name} (grounded {body != null && body.data.isGrounded}, climbing {body != null && body.data.isClimbing}, item state {HeldItem().itemState}, using {HeldItem().isUsingPrimary}; the game's drop gates: {DropGates(HeldItem())})"
                 );
                 yield break;
             }
