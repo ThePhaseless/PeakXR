@@ -896,11 +896,74 @@ internal sealed class ItemHoldInfo
         walks.Clear();
         faulted.Clear();
         FitsOverBudget.Clear();
+        OverBudgetItems.Clear();
     }
 
     /// <summary>Self-test vr.504: fits, and frames of main-line walking, that took longer than
     /// <see cref="HoldSweep.FitBudgetMs"/>.</summary>
     internal static readonly List<string> FitsOverBudget = new();
+
+    /// <summary>Self-test vr.504: the items (prefab names) of <see cref="FitsOverBudget"/>, each once, for
+    /// <see cref="Retime"/>.</summary>
+    internal static readonly List<string> OverBudgetItems = new();
+
+    private static void NoteOverBudget(string name)
+    {
+        name = name.Replace("(Clone)", "").Trim();
+        if (!OverBudgetItems.Contains(name))
+            OverBudgetItems.Add(name);
+    }
+
+    /// <summary>
+    /// Self-test vr.504: times the bound item's fit afresh with its main line, as on its first hold: every pending
+    /// walk is finished first, then the item's fits, shared lines and walks are forgotten, the fit is measured and its
+    /// walk run to the end in slices of <see cref="MainSliceMs"/> at once. The longer of the fit and the longest
+    /// slice, milliseconds; NaN when the item cannot be fitted now.
+    /// </summary>
+    internal float Retime()
+    {
+        if (item == null || !CanFit())
+            return float.NaN;
+        DrainWalks();
+        int id = item.itemID;
+        var stale = new List<(int, int, int, int)>();
+        foreach (var key in fits.Keys)
+        {
+            if (key.Item1 / 64 == id)
+                stale.Add(key);
+        }
+        foreach (var key in stale)
+            fits.Remove(key);
+        var lines = new List<MainKey>();
+        foreach (var key in mainLines.Keys)
+        {
+            if (key.Item1 == id)
+                lines.Add(key);
+        }
+        foreach (var key in lines)
+            mainLines.Remove(key);
+        keyStates.Remove(item.GetInstanceID());
+        long t0 = Stopwatch.GetTimestamp();
+        _ = Left();
+        float worst = (Stopwatch.GetTimestamp() - t0) * 1000f / Stopwatch.Frequency;
+        return Mathf.Max(worst, DrainWalks());
+    }
+
+    /// <summary>Self-test: runs every pending walk to its end now, one <see cref="MainSliceMs"/> slice after another,
+    /// without judging them; the longest slice, milliseconds.</summary>
+    private static float DrainWalks()
+    {
+        float longest = 0f;
+        for (int n = 0; walks.Count > 0 && n < 100000; n++)
+        {
+            sliceFrame = Time.frameCount;
+            sliceTicks = 0;
+            sliceJudged = true;
+            Pump();
+            longest = Mathf.Max(longest, sliceTicks * 1000f / Stopwatch.Frequency);
+        }
+        return longest;
+    }
 
     /// <summary>How far past a named line's segment a walk step may land, metres (float error on the step).</summary>
     private const float NamedSlack = 1e-4f;
@@ -1047,6 +1110,7 @@ internal sealed class ItemHoldInfo
                         $"main-line walking {ms:0.00} ms in one frame ({w.Name}; budget {HoldSweep.FitBudgetMs:0})"
                     )
                 );
+                NoteOverBudget(w.Name);
             }
         }
     }
@@ -1232,11 +1296,14 @@ internal sealed class ItemHoldInfo
         if (ms > FitMillisecondsMax)
             FitLongest = item.name;
         if (ms > HoldSweep.FitBudgetMs)
+        {
             FitsOverBudget.Add(
                 System.FormattableString.Invariant(
                     $"{item.name} {ms:0.00} ms (budget {HoldSweep.FitBudgetMs:0})"
                 )
             );
+            NoteOverBudget(item.name);
+        }
         FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
         FitMilliseconds += ms;
         fits[key] = fit;

@@ -195,6 +195,18 @@ public static class HoldSweep
     /// walked over the frames after it (#221).</summary>
     public const float FitBudgetMs = 5f;
 
+    /// <summary>The middle of three readings.</summary>
+    public static float Median(float a, float b, float c) =>
+        MathF.Max(MathF.Min(a, b), MathF.Min(MathF.Max(a, b), c));
+
+    /// <summary>
+    /// vr.504's verdict on an item whose fit or walk slice went over <see cref="FitBudgetMs"/>, from three fresh
+    /// re-timings: over when their median is, since a one-off stall in a single step (the first walk's JIT, a
+    /// preempted frame) lands on a different item each run. A reading that could not be taken (NaN) fails.
+    /// </summary>
+    public static bool RetimedOverBudget(float a, float b, float c) =>
+        float.IsNaN(a) || float.IsNaN(b) || float.IsNaN(c) || Median(a, b, c) > FitBudgetMs;
+
     /// <summary>The known difference of the left hold of <paramref name="item"/> (a prefab name), or null when it is
     /// judged in full.</summary>
     public static KnownLeftHold? KnownLeft(string item) =>

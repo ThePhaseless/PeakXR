@@ -468,3 +468,26 @@ public class GripCellTests
             GripAlong.Cell(new Vector3(0.099f, 0.2004f, -0.3003f), 0.01f)
         );
 }
+
+public class HoldSweepRetimeTests
+{
+    [Theory]
+    [InlineData(1f, 2f, 3f, 2f)]
+    [InlineData(9f, 1f, 2f, 2f)]
+    [InlineData(4f, 4f, 30f, 4f)]
+    public void Median_IsTheMiddleReading(float a, float b, float c, float median) =>
+        Assert.Equal(median, HoldSweep.Median(a, b, c));
+
+    [Fact]
+    public void RetimedOverBudget_OneStallIsForgiven() =>
+        // A one-off stall (a JIT, a preempted frame) among quick readings is not the item's cost.
+        Assert.False(HoldSweep.RetimedOverBudget(0.8f, 40f, 1.1f));
+
+    [Fact]
+    public void RetimedOverBudget_ASlowItemStaysOver() =>
+        Assert.True(HoldSweep.RetimedOverBudget(6f, 7f, 1f));
+
+    [Fact]
+    public void RetimedOverBudget_AReadingThatCouldNotBeTakenFails() =>
+        Assert.True(HoldSweep.RetimedOverBudget(1f, float.NaN, 1f));
+}

@@ -464,6 +464,38 @@ internal sealed partial class SelfTestRunner
                 $"[selftest] vr.504 left-hold fits: {ItemHoldInfo.FitCount}, {ItemHoldInfo.FitMilliseconds:0.0} ms in all, longest {ItemHoldInfo.FitMillisecondsMax:0.00} ms ({ItemHoldInfo.FitLongest})"
             )
         );
+        // A fit or walk slice over budget is timed again three times on a fresh copy at rest: a one-off stall in a
+        // single step (the first walk's JIT, a preempted frame) lands on a different item each run (#221).
+        var firstReadings = new List<string>(ItemHoldInfo.FitsOverBudget);
+        var retimed = new List<string>();
+        bool retimedOver = false;
+        foreach (var slow in new List<string>(ItemHoldInfo.OverBudgetItems))
+        {
+            var prefab = FindItem(all, slow);
+            var world =
+                prefab != null && string.Equals(prefab.name, slow, StringComparison.Ordinal)
+                    ? SpawnTestItem(prefab.name, HandSpot(false))
+                    : null;
+            var at = new float[3];
+            for (int n = 0; n < at.Length; n++)
+            {
+                yield return WaitFor(() => world == null || info.Bind(world) && info.FitReady, 2f);
+                at[n] = world != null && info.Bind(world) ? info.Retime() : float.NaN;
+                yield return null;
+            }
+            bool over = HoldSweep.RetimedOverBudget(at[0], at[1], at[2]);
+            retimedOver |= over;
+            retimed.Add(
+                F(
+                    $"{slow} median {HoldSweep.Median(at[0], at[1], at[2]):0.00} ms ({at[0]:0.00}, {at[1]:0.00}, {at[2]:0.00}){(over ? " over" : "")}"
+                )
+            );
+            Discard(world);
+        }
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 over budget, timed again ({retimed.Count}): ")
+                + (retimed.Count > 0 ? string.Join("; ", retimed) : "none")
+        );
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 left hold known to differ ({knownLeft.Count}): ")
                 + (knownLeft.Count > 0 ? string.Join("; ", knownLeft) : "none")
@@ -479,6 +511,8 @@ internal sealed partial class SelfTestRunner
         string tally = F(
             $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground, {unlike.Count} left hold(s) unlike the right"
         );
+        if (retimed.Count > 0)
+            tally += "; over the fit budget once, timed again: " + string.Join("; ", retimed);
         if (
             fail > 0
             || lost.Count > 0
@@ -488,7 +522,7 @@ internal sealed partial class SelfTestRunner
             || staleKnown.Count > 0
             || sweepNamedProblems.Count > 0
             || sweepDroppedGrips.Count > 0
-            || ItemHoldInfo.FitsOverBudget.Count > 0
+            || retimedOver
             || died != null
         )
             Fail(
@@ -530,9 +564,9 @@ internal sealed partial class SelfTestRunner
                             : ""
                     )
                     + (
-                        ItemHoldInfo.FitsOverBudget.Count > 0
-                            ? "; left-hold fits or main-line walking over their budget (HoldSweep.FitBudgetMs): "
-                                + string.Join("; ", ItemHoldInfo.FitsOverBudget)
+                        retimedOver
+                            ? "; left-hold fits or main-line walking over their budget (HoldSweep.FitBudgetMs) on the median of three re-timings, first readings: "
+                                + string.Join("; ", firstReadings)
                             : ""
                     )
             );
