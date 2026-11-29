@@ -694,7 +694,8 @@ internal sealed class ItemHoldInfo
     }
 
     /// <summary>The <paramref name="forLeft"/> hand's rotation on the bound book's <paramref name="hold"/>, item
-    /// frame, as drawn: the right-frame grip (Core <see cref="BookGripEntry.Rotation"/> from <c>Hand_R</c>) for the
+    /// frame, as drawn: the right-frame grip (Core <see cref="BookGripEntry.BoneRotation"/> from <c>Hand_R</c>, through
+    /// the right rig's controller grip; with no rig built yet, the bone read as the grip) for the
     /// right hand, its <see cref="GripMove.MirroredHandR"/> for the left, which the driver's left mirror gives (both
     /// books' width axis lies on the x = 0 left-hold plane's normal, book-grips.md).</summary>
     internal Quaternion BookRotFor(BookHold hold, bool forLeft)
@@ -706,7 +707,13 @@ internal sealed class ItemHoldInfo
             grip != null
                 ? Quaternion.Inverse(item.transform.rotation) * grip.rotation
                 : Quaternion.identity;
-        var r = book.Rotation(hold, game.N());
+        // Through the controller grip, as MovedRotation turns a moved grip: the right rig's bone sits lr off it, and the
+        // left takes the right's mirror below.
+        var rig = HandRig.Built(false);
+        var lr = Quaternion.identity;
+        if (rig != null)
+            rig.ControllerToBone(out _, out lr);
+        var r = book.BoneRotation(hold, game.N(), lr.N());
         if (forLeft)
         {
             var p = NVector3.Zero;

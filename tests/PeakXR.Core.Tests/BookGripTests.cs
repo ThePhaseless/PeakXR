@@ -326,6 +326,67 @@ public class BookGripTests
         }
     }
 
+    /// <summary>The bone in the grip as HandRig builds it with no tweak: the hand frame (+Z along the fingers, +Y to
+    /// the thumb side) from the bone's axes, turned into the grip by GripFrame.FromHand. The bone's forward (wrist to
+    /// the middle knuckle) is its +Y and its thumb side +Z, HandRig's defaults, so its forearm is -Y.</summary>
+    static readonly Quaternion BoneInGrip = UnityQuat.Mul(
+        GripFrame.FromHand,
+        UnityQuat.Inverse(UnityQuat.LookRotation(Vector3.UnitY, Vector3.UnitZ))
+    );
+
+    [Fact]
+    public void BoneRotation_LaysTheBonesForearmOnUAndItsThumbOnV()
+    {
+        // Not the identity: a bone rotation read as a grip rotation flips the forearm.
+        Assert.True(MathF.Abs(BoneInGrip.W) < 0.999f);
+        var bone = Quaternion.CreateFromYawPitchRoll(0.3f, -0.2f, 0.1f);
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            var edge = e.BoneRotation(BookHold.Edge, bone, BoneInGrip);
+            TestUtil.Near(Vector3.Normalize(e.U), UnityQuat.Rotate(edge, -Vector3.UnitY), 1e-3f);
+            TestUtil.Near(Vector3.Normalize(e.V), UnityQuat.Rotate(edge, Vector3.UnitZ), 1e-3f);
+            // The bug this guards: the grip-frame rotation used as the bone's puts the forearm on -u, into the book.
+            TestUtil.Near(
+                -Vector3.Normalize(e.U),
+                UnityQuat.Rotate(e.Rotation(BookHold.Edge, bone), -Vector3.UnitY),
+                1e-3f
+            );
+            var tray = e.BoneRotation(BookHold.Tray, bone, BoneInGrip);
+            TestUtil.Near(
+                Vector3.Normalize(e.TrayForearm),
+                UnityQuat.Rotate(tray, -Vector3.UnitY),
+                1e-3f
+            );
+            Assert.True(
+                MathF.Abs(
+                    Vector3.Dot(UnityQuat.Rotate(tray, Vector3.UnitZ), Vector3.Normalize(e.U))
+                ) > 0.999f,
+                name
+            );
+        }
+    }
+
+    [Fact]
+    public void BoneRotation_HoldsForATweakedHandToo()
+    {
+        // A tweaked hand (HandRig.ControllerToBone's pitch, yaw and roll): whatever bone axes the grip's forearm and
+        // tube are, those land on u and v.
+        var lr = UnityQuat.Mul(BoneInGrip, UnityQuat.Euler(12f, -20f, 8f));
+        var forearm = UnityQuat.Rotate(UnityQuat.Inverse(lr), GripFrame.Forearm);
+        var thumb = UnityQuat.Rotate(UnityQuat.Inverse(lr), GripFrame.ThumbSide);
+        var bone = Quaternion.CreateFromYawPitchRoll(-0.7f, 0.4f, 0.25f);
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            var edge = e.BoneRotation(BookHold.Edge, bone, lr);
+            TestUtil.Near(Vector3.Normalize(e.U), UnityQuat.Rotate(edge, forearm), 1e-3f);
+            TestUtil.Near(Vector3.Normalize(e.V), UnityQuat.Rotate(edge, thumb), 1e-3f);
+            var tray = e.BoneRotation(BookHold.Tray, bone, lr);
+            TestUtil.Near(Vector3.Normalize(e.TrayForearm), UnityQuat.Rotate(tray, forearm), 1e-3f);
+        }
+    }
+
     [Fact]
     public void Choose_TakesTheTrayOnlyWhenAllowedAndNearer()
     {

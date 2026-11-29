@@ -156,6 +156,22 @@ public sealed class BookGripEntry
                 : TrayTube;
         return GripMove.Orient(gameRot, tube, TrayForearm);
     }
+
+    /// <summary>The right hand bone's rotation on <paramref name="hold"/> (item frame) from the game grip's bone
+    /// rotation <paramref name="gameBone"/>, for a bone that sits <paramref name="boneInGrip"/> off the controller
+    /// grip (HandRig.ControllerToBone). <see cref="Rotation"/> turns the grip frame, not the bone's axes, so the bone
+    /// goes in through the grip and comes back out: read as the grip, the bone's fingers lay on +u and its forearm ran
+    /// back into the book (book-grips.md, grip frames).</summary>
+    public Quaternion BoneRotation(BookHold hold, Quaternion gameBone, Quaternion boneInGrip) =>
+        Quaternion.Normalize(
+            UnityQuat.Mul(
+                Rotation(
+                    hold,
+                    Quaternion.Normalize(UnityQuat.Mul(gameBone, UnityQuat.Inverse(boneInGrip)))
+                ),
+                boneInGrip
+            )
+        );
 }
 
 /// <summary>
