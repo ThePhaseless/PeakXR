@@ -19,7 +19,7 @@ namespace PeakXR.Sandbox;
 /// puts it on (hotbar 4) or elsewhere drops it. Beside an item in the other hand the pack stays worn and a stand-in is
 /// drawn at the hand (Worn). Every pack in a hand shows its panel; a hand's laser on a row takes with a grip and puts
 /// with a slow release (<see cref="Inventory.PackPanel"/>, <see cref="Inventory.PackHold"/>). Steps vr.29, vr.32 and
-/// vr.588-vr.591, vr.594; vr.284 is in SelfTestRunner.Packs.cs and the two-client ones in SelfTestRunner.MpTest.cs.
+/// vr.588-vr.591, vr.594, vr.594b; vr.284 is in SelfTestRunner.Packs.cs and the two-client ones in SelfTestRunner.MpTest.cs.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -2663,6 +2663,294 @@ internal sealed partial class SelfTestRunner
             Fail(string.Join("; ", poseFails) + "; passed: " + string.Join("; ", notes));
             yield break;
         }
+        stepNote = string.Join("; ", notes);
+    }
+
+    // ---------------------------------------------------------------- vr.594b
+
+    /// <summary>vr.594b: the pack this near the game's hold when the game's weld takes it back (m), this near its strap
+    /// pose once the carry has it again (m), the dropped pack this near the body (m), and the hip's level travel in the
+    /// 1.5 s after an equip while the arms blend back (m).</summary>
+    const float HandBackOnHold = 0.05f;
+    const float CarryBackGap = 0.15f;
+    const float PassOutDropNear = 2f;
+    const float EquipShove = 1f;
+
+    /// <summary>The held pack rides free of every weld with a solid collider on and without passing its holder's
+    /// body: a velocity-driven 50 kg body in its holder's legs.</summary>
+    static bool RidesInBody(AvatarPoseDriver d, Item held)
+    {
+        if (
+            held == null
+            || held.colliders == null
+            || !d.HeldReleased
+            || d.HandWelded(true, held)
+            || d.HandWelded(false, held)
+            || d.BodyPassOn(held)
+        )
+            return false;
+        foreach (var col in held.colliders)
+        {
+            if (col != null && col.enabled && !col.isTrigger)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>A fresh <paramref name="prefab"/> worn, taken off over the shoulder into <paramref name="left"/> (Held)
+    /// and held in front.</summary>
+    IEnumerator TakeOffHeld(Backpack prefab, bool left)
+    {
+        var c = Character.localCharacter;
+        yield return WearNew(prefab);
+        yield return ShoulderGrip(left);
+        yield return UntilPack(
+            () => HeldCarry(c, left),
+            2f,
+            $"the {prefab.name} take-off is not Held"
+        );
+        if (!stepOk)
+            yield break;
+        yield return MoveTo(left, () => HandFront(left), 0.5f);
+        yield return Wait(0.8f);
+    }
+
+    /// <summary>
+    /// vr.594b: what ends and restarts the Held Backpack's free carry (#257). In each hand, a 2 s fall: the pack goes
+    /// back to the game's weld once, from the game's hold (<see cref="AvatarPoseDriver.HandBackGap"/>), and after the
+    /// get-up the carry has it at its strap pose again; then the holding hand out of tracking for 0.5 s hands it back
+    /// at most once. Once: slot 3 selected as the arms blend back after a fall, the hip then not shoved. Solo: a
+    /// pass-out drops it by the body. In every part no frame has the pack free in its holder without the body pass.
+    /// </summary>
+    IEnumerator PackCarryFallStep()
+    {
+        var c = Character.localCharacter;
+        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var driver = AvatarPoseDriver.Of(c);
+        if (prefab == null || driver == null || PackBodySlot() < 0)
+        {
+            Fail("needs a Backpack, the avatar driver and body slots");
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        OnRestore(() =>
+        {
+            scriptLeft.Tracked = true;
+            scriptRight.Tracked = true;
+            if (c != null && (c.data.passedOut || c.data.fullyPassedOut))
+                SandboxActions.Revive();
+        });
+        var notes = new List<string>();
+        int backs,
+            inBody;
+        foreach (bool a in new[] { true, false })
+        {
+            yield return TakeOffHeld(prefab, a);
+            if (!stepOk)
+                yield break;
+            var held = HeldItem();
+            backs = driver.HandBacks;
+            inBody = 0;
+            bool down = false,
+                welded = false;
+            c.photonView.RPC("RPCA_Fall", Photon.Pun.RpcTarget.All, 2f, 0f);
+            float end = Now + 8f;
+            while (Now < end && !(down && driver.ArmWeight >= 1f))
+            {
+                down |= driver.ArmWeight <= 0f;
+                welded |=
+                    held != null
+                    && (driver.HandWelded(true, held) || driver.HandWelded(false, held));
+                if (RidesInBody(driver, HeldItem()))
+                    inBody++;
+                yield return null;
+            }
+            int fell = driver.HandBacks - backs;
+            float onHold = driver.HandBackGap;
+            if (!down || fell != 1 || onHold > HandBackOnHold || inBody > 0)
+            {
+                Fail(
+                    F(
+                        $"a fall with the pack Held in the {Side(a)} hand: arms let go and came back {down}, handed back to the game's weld {fell} times (1 expected), {onHold:0.000} m from the game's hold then (limit {HandBackOnHold:0.00}), game weld seen {welded}, {inBody} frames free in its holder without the body pass; {driver.WeldWhy()}"
+                    )
+                );
+                yield break;
+            }
+            // The carry takes the pack back onto its strap pose.
+            bool still = held != null && HeldItem() == held;
+            float gap = -1f;
+            string lost = "the fall ended the carry: no get-up or hand-loss check";
+            if (still)
+            {
+                end = Now + 3f;
+                while (
+                    Now < end
+                    && !(
+                        driver.HeldReleased
+                        && driver.HeldItemGap >= 0f
+                        && driver.HeldItemGap <= CarryBackGap
+                    )
+                )
+                {
+                    if (RidesInBody(driver, held))
+                        inBody++;
+                    yield return null;
+                }
+                gap = driver.HeldItemGap;
+                if (!driver.HeldReleased || gap < 0f || gap > CarryBackGap || inBody > 0)
+                {
+                    Fail(
+                        F(
+                            $"after the get-up the pack in the {Side(a)} hand is not carried again: free carry {driver.HeldReleased}, {gap:0.000} m from its strap pose (limit {CarryBackGap:0.00}, -1 not hand-carried), {inBody} frames free in its holder without the body pass; {driver.WeldWhy()}"
+                        )
+                    );
+                    yield break;
+                }
+                // The holding hand out of tracking: one hand-back, not one per physics tick.
+                backs = driver.HandBacks;
+                Script(a).Tracked = false;
+                yield return Wait(0.5f);
+                Script(a).Tracked = true;
+                int n = driver.HandBacks - backs;
+                if (n > 1 || (n == 1 && driver.HandBackGap > HandBackOnHold))
+                {
+                    Fail(
+                        F(
+                            $"the {Side(a)} hand out of tracking for 0.5 s with the pack Held: handed back to the game's weld {n} times (at most 1), {driver.HandBackGap:0.000} m from the game's hold (limit {HandBackOnHold:0.00})"
+                        )
+                    );
+                    yield break;
+                }
+                yield return Wait(1f);
+                lost = F(
+                    $"hand lost 0.5 s: {n} hand-back{(n == 0 ? " (not exercised)" : "")}, then {driver.HeldItemGap:0.00} m from its strap pose"
+                );
+            }
+            yield return ClearBack();
+            notes.Add(
+                F(
+                    $"{Side(a)}: fall handed back {fell}x {onHold:0.000} m from the game's hold (game weld seen {welded}), carried again {gap:0.00} m from its strap pose; {lost}"
+                )
+            );
+        }
+
+        // Slot 3 selected as the arms blend back: the game welds the pack (our attach declines) and the carry frees
+        // it a tick later, inside the equip's settle.
+        yield return WearNew(prefab);
+        if (!stepOk)
+            yield break;
+        c.photonView.RPC("RPCA_Fall", Photon.Pun.RpcTarget.All, 2f, 0f);
+        yield return WaitFor(() => !AvatarPoseDriver.ArmsTracked(c), 2f);
+        yield return WaitFor(() => AvatarPoseDriver.ArmsTracked(c), 8f);
+        string equipNote = "equip at the get-up not run (the arms did not come back)";
+        if (AvatarPoseDriver.ArmsTracked(c) && driver.ArmWeight < 1f)
+        {
+            c.refs.items.EquipSlot(Optionable<byte>.Some(3));
+            var hip = c.refs.hip.Rig;
+            var from = hip.position;
+            float travel = 0f,
+                armAt = -1f;
+            int free = 0;
+            bool gameWeld = false;
+            inBody = 0;
+            float stop = Now + 1.5f;
+            while (Now < stop)
+            {
+                var it = HeldItem();
+                if (it is Backpack)
+                {
+                    if (armAt < 0f)
+                        armAt = driver.ArmWeight;
+                    gameWeld |= driver.HandWelded(true, it) || driver.HandWelded(false, it);
+                    if (driver.HeldReleased)
+                        free++;
+                    if (RidesInBody(driver, it))
+                        inBody++;
+                }
+                travel = Mathf.Max(travel, FlatDistance(hip.position, from));
+                yield return null;
+            }
+            if (inBody > 0 || (free > 0 && travel > EquipShove))
+            {
+                Fail(
+                    F(
+                        $"slot 3 selected as the arms blend back: {inBody} frames with the pack free in its holder without the body pass, the hip travelled {travel:0.00} m level in 1.5 s (limit {EquipShove:0.0}), arms {armAt:0.00} when the pack was first held, game weld seen {gameWeld}, {free} frames carried free; {driver.WeldWhy()}"
+                    )
+                );
+                yield break;
+            }
+            equipNote = F(
+                $"equip at the get-up: arms {armAt:0.00} when first held, game weld seen {gameWeld}, {free} frames carried free{(free == 0 ? " (not exercised)" : "")}, hip travelled {travel:0.00} m"
+            );
+        }
+        notes.Add(equipNote);
+        yield return ClearBack();
+
+        // A pass-out drops the Held pack by the body (solo only, as vr.590's).
+        string passNote = "pass-out skipped (not solo)";
+        if (Photon.Pun.PhotonNetwork.PlayerList.Length <= 1)
+        {
+            yield return TakeOffHeld(prefab, false);
+            if (!stepOk)
+                yield break;
+            var before = new HashSet<Backpack>(
+                Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None)
+            );
+            backs = driver.HandBacks;
+            inBody = 0;
+            if (!SandboxActions.PassOut())
+                passNote = "pass-out unavailable";
+            else
+            {
+                var hipAt = c.refs.hip.Rig.position;
+                float end = Now + 8f;
+                while (Now < end && BackFilled(c))
+                {
+                    if (RidesInBody(driver, HeldItem()))
+                        inBody++;
+                    hipAt = c.refs.hip.Rig.position;
+                    yield return null;
+                }
+                bool dropped = !BackFilled(c);
+                yield return Wait(1f);
+                Backpack lying = null;
+                foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+                {
+                    if (b != null && b.itemState == ItemState.Ground && !before.Contains(b))
+                        lying = b;
+                }
+                float far = lying != null ? FlatDistance(lying.Center(), hipAt) : -1f;
+                int fell = driver.HandBacks - backs;
+                float onHold = driver.HandBackGap;
+                SandboxActions.Revive();
+                yield return WaitFor(() => !c.data.passedOut && !c.data.fullyPassedOut, 6f);
+                if (
+                    !dropped
+                    || lying == null
+                    || far > PassOutDropNear
+                    || fell > 1
+                    || (fell == 1 && onHold > HandBackOnHold)
+                    || inBody > 0
+                )
+                {
+                    Fail(
+                        F(
+                            $"a pass-out with the pack Held: dropped {dropped}, the pack lies {far:0.00} m from the body (limit {PassOutDropNear:0.0}, -1 none found), handed back to the game's weld {fell} times (1 expected), {onHold:0.000} m from the game's hold then (limit {HandBackOnHold:0.00}), {inBody} frames free in its holder without the body pass"
+                        )
+                    );
+                    yield break;
+                }
+                passNote = F(
+                    $"pass-out handed back {fell}x {onHold:0.000} m from the game's hold and dropped it {far:0.00} m from the body"
+                );
+            }
+        }
+        notes.Add(passNote);
+        yield return ClearBack();
         stepNote = string.Join("; ", notes);
     }
 

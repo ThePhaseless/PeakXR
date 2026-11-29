@@ -191,6 +191,60 @@ public static class ItemFollow
     /// Jetpack 0.13-0.28 m (vr.594). The free carry writes the velocity itself, whatever the mass.</summary>
     public static bool RidesFree(bool local, bool strap) => !local || strap;
 
+    /// <summary>What must be clear before a free item past <see cref="SnapGap"/> is put in its place at once
+    /// (<see cref="SnapAsks"/>).</summary>
+    public enum SnapProbe
+    {
+        /// <summary>No snap: the item chases its place, or stays where the world holds it.</summary>
+        None,
+
+        /// <summary>Snap whatever lies between.</summary>
+        Unguarded,
+
+        /// <summary>Snap when nothing of the map lies between the item and its place.</summary>
+        Way,
+
+        /// <summary>Snap when the place itself is clear of the map.</summary>
+        Place,
+    }
+
+    /// <summary>Which probe decides the snap of a free item <paramref name="gap"/> from its place. A peer's copy and a
+    /// <paramref name="warped"/> item snap unguarded, and an item nothing holds back snaps along a clear way (#206).
+    /// One the world holds back does not snap: its weld gate takes it back to the hand. A pack on its
+    /// <paramref name="strap"/> has no gate (<see cref="RidesFree"/>), so with its centre in the map
+    /// (<paramref name="room"/> 0: no velocity either) it would hang there for good; it goes to its place once that is
+    /// clear (#257). With room left (a wall ahead) or unbounded (another player's body) it stays, as any item.</summary>
+    /// <param name="room">How far the sweep found the way clear, metres; read only with
+    /// <paramref name="itemBlocked"/>.</param>
+    public static SnapProbe SnapAsks(
+        float gap,
+        bool local,
+        bool warped,
+        bool strap,
+        bool itemBlocked,
+        float room
+    ) =>
+        !Snaps(gap) ? SnapProbe.None
+        : !local || warped ? SnapProbe.Unguarded
+        : !itemBlocked ? SnapProbe.Way
+        : strap && room <= 0f ? SnapProbe.Place
+        : SnapProbe.None;
+
+    /// <summary>The world holds the item off its controller and the hand stays with it: the arm reaches no further
+    /// (<see cref="HeldBackReach"/>) and the ghost hand shows the controller. A welded item, and a pack on its
+    /// <paramref name="strap"/>, which rides <paramref name="free"/> but hangs from that hand all the same (#257).</summary>
+    public static bool ArmHeldBack(bool itemBlocked, bool free, bool strap) =>
+        itemBlocked && (!free || strap);
+
+    /// <summary>The held item passes its holder's body from its attach, where the equip has just turned its colliders
+    /// on: one this driver <paramref name="carried"/> there (its weld, the strap carry), and a
+    /// <paramref name="localPack"/> left to the game's weld, which the free carry takes over a tick later with the pack
+    /// in its holder's legs (an equip while the arms blend back after a get-up, #257). Not a pack on a
+    /// <paramref name="handBack"/> (a fall, a pass-out, a lost hand): the game holds that one as in flat play. Any other
+    /// item the game welds waits for its equip to settle.</summary>
+    public static bool PassesBodyAtAttach(bool carried, bool localPack, bool handBack) =>
+        carried || (localPack && !handBack);
+
     /// <summary>Farthest (m) the arm reaches past its ragdoll hand while the weld keeps an item the world holds back
     /// (<see cref="HeldBackReach"/>).</summary>
     public const float HeldBackPress = 0.05f;

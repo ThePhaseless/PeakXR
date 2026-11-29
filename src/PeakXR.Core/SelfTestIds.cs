@@ -439,6 +439,7 @@ public static class SelfTestIds
         "vr.592-mp-pack-carry",
         "vr.593-mp-pack-two-held",
         "vr.594-pack-strap-hold",
+        "vr.594b-pack-carry-fall",
         "vr.595-dagger-both-hands",
         "vr.560-warp-fade",
         "vr.561-beach-wakeup",

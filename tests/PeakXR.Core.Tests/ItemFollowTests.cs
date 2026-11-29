@@ -587,4 +587,146 @@ public class ItemFollowTests
     {
         Assert.True(ItemFollow.RidesFree(local: false, strap));
     }
+
+    // The strap pack never meets the weld gate, so what the gate did for a held-back item is ruled here (#257).
+
+    [Fact]
+    public void AStrapPackStuckInTheMapAsksForItsPlaceOncePastTheSnapGap()
+    {
+        // Its centre in a rock (room 0) it gets no velocity, and no gate welds it to an arm that brings it away.
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap: true,
+                itemBlocked: true,
+                room: 0f
+            )
+        );
+    }
+
+    [Fact]
+    public void AStuckStrapPackWithinTheSnapGapStaysWhereItIs()
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                ItemFollow.SnapGap,
+                local: true,
+                warped: false,
+                strap: true,
+                itemBlocked: true,
+                room: 0f
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(0.02f)]
+    [InlineData(float.PositiveInfinity)]
+    public void AStrapPackPressedOnAWallOrAFriendNeverJumpsThrough(float room)
+    {
+        // Room left along the sweep is a wall ahead (#206); unbounded room is another player's body (#119).
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap: true,
+                itemBlocked: true,
+                room
+            )
+        );
+    }
+
+    [Fact]
+    public void AnyOtherStuckItemIsLeftToItsWeldGate()
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap: false,
+                itemBlocked: true,
+                room: 0f
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFreeItemWithNothingInItsWayAsksOnlyForTheWay(bool strap)
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.Way,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap,
+                itemBlocked: false,
+                room: 0f
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void APeersCopyAndAWarpedItemSnapUnguarded(bool local, bool warped)
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.Unguarded,
+            ItemFollow.SnapAsks(0.5f, local, warped, strap: true, itemBlocked: true, room: 0f)
+        );
+    }
+
+    [Fact]
+    public void AStrapPackTheWorldHoldsBackShowsTheGhostThoughItRidesFree()
+    {
+        Assert.True(ItemFollow.ArmHeldBack(itemBlocked: true, free: true, strap: true));
+    }
+
+    [Fact]
+    public void AnyOtherFreeItemHeldBackLeavesTheArmAlone()
+    {
+        Assert.False(ItemFollow.ArmHeldBack(itemBlocked: true, free: true, strap: false));
+        Assert.True(ItemFollow.ArmHeldBack(itemBlocked: true, free: false, strap: false));
+        Assert.False(ItemFollow.ArmHeldBack(itemBlocked: false, free: true, strap: true));
+    }
+
+    [Fact]
+    public void APackLeftToTheGameWeldAtAnEquipPassesTheBodyFromItsAttach()
+    {
+        // The arms still blending back: the carry frees it a tick later, inside its holder's legs.
+        Assert.True(
+            ItemFollow.PassesBodyAtAttach(carried: false, localPack: true, handBack: false)
+        );
+    }
+
+    [Fact]
+    public void APackHandedBackToTheGameWeldMeetsItsHoldersBodyAgain()
+    {
+        // A fall, a pass-out or a lost hand: the game holds it as in flat play.
+        Assert.False(
+            ItemFollow.PassesBodyAtAttach(carried: false, localPack: true, handBack: true)
+        );
+    }
+
+    [Fact]
+    public void AnyOtherItemTheGameWeldsWaitsForItsEquipToSettle()
+    {
+        Assert.False(
+            ItemFollow.PassesBodyAtAttach(carried: false, localPack: false, handBack: false)
+        );
+        Assert.True(
+            ItemFollow.PassesBodyAtAttach(carried: true, localPack: false, handBack: false)
+        );
+    }
 }

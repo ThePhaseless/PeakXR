@@ -106,6 +106,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.590-pack-panel-refusals", 260f, PanelRefusalsStep());
         yield return HandStep("vr.591-pack-swap", 50f, PackSwapStep());
         yield return HandStep("vr.594-pack-strap-hold", 120f, StrapHoldStep());
+        yield return Restoring("vr.594b-pack-carry-fall", 120f, PackCarryFallStep());
         // Later steps expect no worn pack (the over-the-shoulder slot would claim grips); Player.EmptySlot(3) takes
         // it off (Player.cs:215, GetItemSlot :254).
         Safe(
