@@ -166,7 +166,7 @@ public static class BodyLean
     }
 
     /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up (m/s): over a hand-led twist
-    /// (25 degrees in 0.3 s is 0.35 m/s), under a twist's jump (a model that halts, a rig turn's rebase).</summary>
+    /// (25 degrees in 0.3 s is 0.131 m of want, <see cref="TwistShare"/> in it: 0.44 m/s), under a twist's jump (a model that halts, a rig turn's rebase).</summary>
     public const float TwistBackRate = 0.6f;
 
     /// <summary>

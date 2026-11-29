@@ -1455,28 +1455,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(Mathf.Max(0f, 4f - (Now - settleAt)));
         watch.Judging = false;
         // Read at the end of the 90 degree turn's hold, the hips 25 degrees behind the chest.
-        var twistDriver = AvatarPoseDriver.Of(c);
-        // The twist's lean under a held item's stoop, where the swing is past the tilt cap: the cap holds the spine at
-        // BodyLean.TwistTiltMost and leaves more of the swing than with empty hands (0.074 and 0.083 m at 12 degrees,
-        // accepted on #183).
-        float twistEyes = StanceJudges.EyesOff(c, out _);
-        float twistNow = AvatarPatches.BodyFacing.Twist;
-        float twistLean = twistDriver != null ? twistDriver.LeanDegrees : float.NaN;
-        StanceJudges.Judge(
-            "vr.311-twist-item",
-            // At the limit, or the eyes pass on a body that is not twisted; and the cap itself.
-            twistEyes <= 0.09f
-                && Mathf.Abs(twistNow) >= BodyTurn.TwistLimit - 1f
-                && twistLean <= BodyLean.TwistTiltMost + 0.5f,
-            F(
-                $"the drawn eyes {twistEyes:0.000} m off the view at a {twistNow:0.0} deg twist with an item, lean {twistLean:0.0} deg"
-            ),
-            F(
-                $"0.09 m, a twist of at least {BodyTurn.TwistLimit - 1f:0} deg, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
-            ),
-            fails,
-            notes
-        );
+        JudgeTwistItem(c, "right", fails, notes);
         yield return TurnHead(home, level, hands, 90f, 0f, 0f);
         StanceSampler.Close(turn);
         int lowerTurns = AvatarPatches.Pivot.LowerTurns - lowerTurns0;
@@ -1519,7 +1498,13 @@ internal sealed partial class SelfTestRunner
         );
         BepInEx.Logging.Logger.Listeners.Remove(weld);
         // After the weld judge: the catch-up turns the hips under the item, by design.
-        yield return WalkTurnItem(c, item, home, level, hands, fails, notes);
+        // The same held twist to the left, which the 90 degree turn above never makes (#183: both ways).
+        yield return TurnHead(home, level, hands, 0f, -90f, 0f);
+        yield return Wait(2f);
+        JudgeTwistItem(c, "left", fails, notes);
+        yield return TurnHead(home, level, hands, -90f, 0f, 0f);
+        yield return WalkTurnItem(c, item, home, level, hands, 1f, fails, notes);
+        yield return WalkTurnItem(c, item, home, level, hands, -1f, fails, notes);
         yield return DropHeld();
         ReleaseHead();
         Conclude(fails, notes);
@@ -1553,6 +1538,32 @@ internal sealed partial class SelfTestRunner
     /// hand, or a hold with no controller-held pose, cannot pass with nothing counted.</summary>
     const int WalkTurnGaps = 3;
 
+    /// <summary><c>vr.311-twist-item</c>: the twist's lean under a held item's stoop, where the swing is past the tilt
+    /// cap: the cap holds the spine at <c>BodyLean.TwistTiltMost</c> and leaves more of the swing than with empty hands
+    /// (0.074 and 0.083 m at 12 degrees, accepted on #183). Needs the twist at the limit, or the eyes pass on a body
+    /// that is not twisted, and the lean within the cap.</summary>
+    static void JudgeTwistItem(Character c, string side, List<string> fails, List<string> notes)
+    {
+        var driver = AvatarPoseDriver.Of(c);
+        float eyes = StanceJudges.EyesOff(c, out _);
+        float twist = AvatarPatches.BodyFacing.Twist;
+        float lean = driver != null ? driver.LeanDegrees : float.NaN;
+        StanceJudges.Judge(
+            "vr.311-twist-item",
+            eyes <= 0.09f
+                && Mathf.Abs(twist) >= BodyTurn.TwistLimit - 1f
+                && lean <= BodyLean.TwistTiltMost + 0.5f,
+            F(
+                $"{side}: the drawn eyes {eyes:0.000} m off the view at a {twist:0.0} deg twist with an item, lean {lean:0.0} deg"
+            ),
+            F(
+                $"0.09 m, a twist of at least {BodyTurn.TwistLimit - 1f:0} deg, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
+            ),
+            fails,
+            notes
+        );
+    }
+
     /// <summary>
     /// <c>vr.311-walk-turn</c> (#169, #183): the head and hands turn 70 degrees, which brings the chest round on the
     /// hands while the hips trail it by up to <c>BodyTurn.TwistLimit</c>; then the stick pushes before they have
@@ -1562,6 +1573,7 @@ internal sealed partial class SelfTestRunner
     /// turn of the item mixed with a rigid one jolted it step to step). The item's gap, read every physics step, reverses at most
     /// <see cref="WalkTurnReversals"/> time by <see cref="WalkTurnJitter"/> or more through the catch-up, with the item
     /// still held and a gap read on at least <see cref="WalkTurnGaps"/> of those steps; the series is in the value.
+    /// Run to the right and to the left (<paramref name="side"/>).
     /// The gap's peak is judged on through the twist's lean letting go after the catch-up
     /// (<see cref="WalkTurnGapMost"/>, #183).
     /// </summary>
@@ -1571,6 +1583,7 @@ internal sealed partial class SelfTestRunner
         Vector3 home,
         Quaternion level,
         HandPoses hands,
+        float side,
         List<string> fails,
         List<string> notes
     )
@@ -1578,7 +1591,7 @@ internal sealed partial class SelfTestRunner
         var driver = AvatarPoseDriver.Of(c);
         // The held turn's return: the body back on the head first.
         yield return Wait(2f);
-        yield return TurnHead(home, level, hands, 0f, WalkTurnDegrees, 0f);
+        yield return TurnHead(home, level, hands, 0f, side * WalkTurnDegrees, 0f);
         int rigid0 = AvatarPatches.Pivot.RigidTurns;
         int lower0 = AvatarPatches.Pivot.LowerTurns;
         bool hand = !VRInput.LeftHanded;
@@ -1628,7 +1641,8 @@ internal sealed partial class SelfTestRunner
         int through = Mathf.Min(Mathf.Max(released, to), gaps.Count);
         float peak = 0f;
         for (int i = from; i < through; i++)
-            peak = Mathf.Max(peak, gaps[i]);
+            if (fresh[i])
+                peak = Mathf.Max(peak, gaps[i]);
         int seen = 0;
         // Judged steps only: those with a new rendered frame (GapReversals).
         for (int i = from; i < to; i++)
@@ -1652,7 +1666,7 @@ internal sealed partial class SelfTestRunner
                 // A lean still held when the steps ran out never let go: the shoulders stay off the hips.
                 && !leaning,
             F(
-                $"the stick pushed {WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
+                $"the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
             ),
             F(
                 $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {WalkTurnGapMost:0.000} m, the lean let go"
@@ -1660,7 +1674,7 @@ internal sealed partial class SelfTestRunner
             fails,
             notes
         );
-        yield return TurnHead(home, level, hands, WalkTurnDegrees, 0f, 0f);
+        yield return TurnHead(home, level, hands, side * WalkTurnDegrees, 0f, 0f);
         yield return Wait(1f);
     }
 

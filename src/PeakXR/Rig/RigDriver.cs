@@ -153,9 +153,14 @@ internal sealed class RigDriver : MonoBehaviour
 
     /// <summary>The body's neck less the player's (world, level): where the body the player sees stands against the
     /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. The hips' neck, the held twist
-    /// taken out (<see cref="BodyPivot.HeldTwist"/>): the lean bends the twisted chest back onto it
-    /// (AvatarPoseDriver.ApplyTorsoTwist), so the shoulder anchors ride it too. Zero while the view is elsewhere.</summary>
+    /// taken out (<see cref="BodyPivot.HeldTwist"/>): the belt rides it. Zero while the view is elsewhere.</summary>
     internal static Vector3 BodyFromView;
+
+    /// <summary>The drawn chest's neck less the player's (world, level): <see cref="BodyFromView"/> plus what the lean
+    /// left of the twist's swing (<see cref="Avatar.AvatarPoseDriver.TwistSwingLeft"/>), where the shoulder anchors and
+    /// the chest layout sit. The same point while the lean takes the swing; off it with the lean closed or under the
+    /// tilt cap. Zero while the view is elsewhere.</summary>
+    internal static Vector3 ChestFromView;
 
     /// <summary>The local avatar's eyes have been measured (avatar.local holds the lean until then).</summary>
     internal static bool EyeCalibrated => instance != null && instance.massEyes.Converged;
@@ -584,7 +589,7 @@ internal sealed class RigDriver : MonoBehaviour
         StancePlaceRefused = AvatarPatches.Pivot.PlaceRefused;
         HeadOffBodyDebt = 0f;
         ArtificialViewStep = Vector3.zero;
-        BodyFromView = Vector3.zero;
+        BodyFromView = ChestFromView = Vector3.zero;
         Pivot = default;
         PivotOwed = Vector3.zero;
         if (rig.OriginOverride)
@@ -1977,6 +1982,9 @@ internal sealed class RigDriver : MonoBehaviour
         float eyeLessNeck = EyeLessNeck;
         var held = HeldTwist(bodyYaw, eyeLessNeck);
         BodyFromView = new Vector3(-viewDebt.X, 0f, -viewDebt.Z) + held;
+        var twistDriver = AvatarPoseDriver.Of(c);
+        ChestFromView =
+            BodyFromView + (twistDriver != null ? twistDriver.TwistSwingLeft : Vector3.zero);
         // On a wall, rope or vine, or carried, the body faces its hold, not the look (Character.SetRotation,
         // Character.cs:1569-1586): nothing to step under. Before the first eye sample the eyes are a guess, which the
         // sample then replaces behind a blink: no walk on the guess.

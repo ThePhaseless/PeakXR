@@ -32,6 +32,15 @@ public partial class AvatarPoseDriver
     /// twist.</summary>
     private Vector3 twistBack;
 
+    /// <summary>This tick's swing of the neck point round the spine under the twist (level, animated pose), before any
+    /// lean.</summary>
+    private Vector3 twistSwing;
+
+    /// <summary>How much of <see cref="twistSwing"/> the lean left this tick (level): all of it with the lean closed,
+    /// the rest of it under the tilt cap, about none with empty hands. The chest's slots sit off the hips' neck by it
+    /// (<see cref="Rig.RigDriver.ChestFromView"/>).</summary>
+    internal Vector3 TwistSwingLeft { get; private set; }
+
     /// <summary>The counted rig yaw <see cref="twistBack"/> was last turned to, NaN before the first.</summary>
     private float twistRigYaw = float.NaN;
 
@@ -51,6 +60,7 @@ public partial class AvatarPoseDriver
             ? Mathf.MoveTowards(torsoTwist, 0f, BodyTurn.TorsoRate * tickDt)
             : target;
         var want = Vector3.zero;
+        twistSwing = Vector3.zero;
         if (spine != null && torsoTwist != 0f && head != null && haveEyeInHead)
         {
             var forward = bodyFrame.forward;
@@ -67,6 +77,12 @@ public partial class AvatarPoseDriver
                 torsoTwist
             );
             want = new Vector3(back.X, 0f, back.Y);
+            var swing = BodyPivot.TurnAbout(
+                new System.Numerics.Vector2(neck.x, neck.z),
+                new System.Numerics.Vector2(pivot.x, pivot.z),
+                torsoTwist
+            );
+            twistSwing = new Vector3(swing.X, 0f, swing.Y);
         }
         // A snap or smooth turn turns the body under a lean that is kept or easing: it turns with the rig. The hips'
         // own catch-up does not turn it, or keeping it would move the shoulders it is kept for.

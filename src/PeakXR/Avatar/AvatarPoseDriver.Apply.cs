@@ -548,6 +548,7 @@ public partial class AvatarPoseDriver
             ShiftLegs(Vector3.zero);
             leanWeight = 0f;
             torsoTwist = 0f;
+            twistBack = twistSwing = TwistSwingLeft = Vector3.zero;
             LeanGate = "stale pose";
             SpreadTwist(true, false);
             SpreadTwist(false, false);
@@ -696,6 +697,8 @@ public partial class AvatarPoseDriver
         EyeLeanShift = Vector3.zero;
         LeanDegrees = 0f;
         LeanShoulderShift = Vector3.zero;
+        // Until the bend below takes some of it: a closed lean leaves the whole swing.
+        TwistSwingLeft = twistSwing;
         ShiftLegs(Vector3.zero);
         UnleanedEye = null;
         headOffBody = Vector3.zero;
@@ -722,7 +725,8 @@ public partial class AvatarPoseDriver
             new System.Numerics.Vector2(twistBack.x, twistBack.z),
             BodyLean.TwistTiltReach((head.transform.position - spine.transform.position).magnitude)
         );
-        target += new Vector3(back.X, 0f, back.Y);
+        var twistKept = new Vector3(back.X, 0f, back.Y);
+        target += twistKept;
         LeanGate = ClosedGate(c, w, forward);
         bool allowed = false;
         if (
@@ -766,6 +770,8 @@ public partial class AvatarPoseDriver
             moment += bentMass[i] * (bentParts[i].position - bentBefore[i]);
         ShiftLegs(BodyLean.LegShift(moment.N(), bodyMass, legMass).U());
         EyeLeanShift = head.transform.TransformPoint(eyeInHead) - eye;
+        // The lean aims TwistShare of the swing to take all of it: what it kept, at its weight, is that much taken.
+        TwistSwingLeft = twistSwing + twistKept * (amount / BodyLean.TwistShare);
         LeanShoulderShift = ShoulderMid() - shoulders;
         LeanDegrees = Quaternion.Angle(Quaternion.identity, q);
         TraceLean(target - eye, forward);
