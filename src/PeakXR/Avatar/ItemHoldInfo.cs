@@ -123,7 +123,7 @@ internal sealed class ItemHoldInfo
             return false;
         ref readonly var f = ref Left();
         var hull = primaryLeft ? f.HullL : f.HullR;
-        if (!f.HasMain || !hull.Ok)
+        if (!hull.Ok)
             return false;
         float mainT = MainT(in f, in hull, primaryLeft, Choice);
         const float clear = TwoHandPose.LineMainClear;
@@ -970,8 +970,9 @@ internal sealed class ItemHoldInfo
             return float.NaN;
         DrainWalks();
         int id = item.itemID;
-        // Game size only: a held instance drawn smaller keeps its fit (its colliders are scaled while drawn).
-        int gameSize = id * 64 + Mathf.RoundToInt(1f / 0.05f);
+        // This copy's own drawn size only: a held instance drawn smaller keeps its fit.
+        int gameSize =
+            id * 64 + Mathf.Clamp(Mathf.RoundToInt(HeldItemScale.Factor(item) / 0.05f), 1, 63);
         var stale = new List<(int, int, int, int)>();
         foreach (var key in fits.Keys)
         {

@@ -488,11 +488,9 @@ internal sealed partial class SelfTestRunner
         if (GripAlong.TryGet(name, out var along) && along.SecondAbove)
         {
             sbyte chosen = LocalHold.GripChoice;
-            Sides(
-                "at " + chosen.ToString(System.Globalization.CultureInfo.InvariantCulture) + " cm"
-            );
+            Sides(F($"at {chosen} cm"), false);
             info.SetPoseChoice(0);
-            Sides("at the default grip");
+            Sides("at the default grip", true);
         }
         yield return GripTo(left, 0f, 0.05f);
         FreeTurn(left);
@@ -503,7 +501,7 @@ internal sealed partial class SelfTestRunner
 
         // Where a hand 0.25 m up and down the shaft from the main fist closes, metres along u from that fist, against
         // the side the stick has room on.
-        void Sides(string at)
+        void Sides(string at, bool bothRooms)
         {
             var pivot = info.HoldPivot(to);
             info.SecondSpotHold(to, pivot + 0.25f * u, out var up);
@@ -518,6 +516,13 @@ internal sealed partial class SelfTestRunner
             line += F(
                 $"; shaft spots {at} {ta:0.000} / {tb:0.000} m along from the main fist (room below {roomBelow}, above {roomAbove})"
             );
+            // At the default grip the handle below and the shaft above both have room: a walk that lost one fails.
+            if (bothRooms && !(roomBelow && roomAbove))
+                failures.Add(
+                    F(
+                        $"{item}: {at} the second hand's stick has no room {(roomBelow ? "above" : "below")} the main hand"
+                    )
+                );
             // Each hand on its own side when that side has room, else on the other; with none either way the
             // walked line's point stands and nothing is asserted.
             bool upOk = roomAbove ? ta > 0f : !roomBelow || ta < 0f;
