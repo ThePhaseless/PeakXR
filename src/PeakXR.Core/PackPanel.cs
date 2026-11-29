@@ -5,17 +5,20 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// The pocket panel's rows in its own plane (#257): one row per pocket, top-down, plus a padding band above and below.
-/// A row's height (<c>scale</c>, metres) comes from the angle it must span at the eye, so the panel reads the same at the
-/// hand and at a pack 2 m away. Panel local +X is right, +Y up, +Z away from the eye (as <see cref="BookPose"/>).
+/// A row's height (<c>scale</c>, metres) comes from the angle the panel must span at the eye, so it reads the same at
+/// the hand and at a pack 2 m away. Panel local +X is right, +Y up, +Z away from the eye (as <see cref="BookPose"/>).
 /// </summary>
 public static class PackPanelLayout
 {
-    /// <summary>Each row spans this at the eye, degrees, at text scale 1.</summary>
-    public const float RowDegrees = 2f;
+    /// <summary>The backpack wheel the panel replaced, degrees across: <c>UI.Wheels.WheelSize</c>'s default 0.3 m
+    /// diameter at <see cref="WheelPlane.HandDistance"/>, drawn <see cref="WheelPlane.ViewDrawScale"/> larger at
+    /// <see cref="WheelPlane.ViewDistance"/> (0.5 m at 0.75 m): 2 atan(1/3). The panel is never narrower, so it reads
+    /// at least as large as the wheel did (the 2-degree rows it first had made it a 14-degree plate).</summary>
+    public const float WheelDegrees = 36.87f;
 
-    /// <summary>The name text's em height as a part of a row: 1.3 degrees, the <see cref="ReadableText.MinDegrees"/>
-    /// floor.</summary>
-    public const float EmFraction = 0.65f;
+    /// <summary>The name text's em height as a part of a row: about 2.7 degrees at the wheel's width, over
+    /// <see cref="ReadableText.PromptDegrees"/> even at the panel's corners, leaving room for about 17 letters.</summary>
+    public const float EmFraction = 0.5f;
 
     /// <summary>Panel width in rows: the icon, the name and the uses ring.</summary>
     public const float WidthRows = 7f;
@@ -27,13 +30,14 @@ public static class PackPanelLayout
     /// flip the pick each frame.</summary>
     public const float KeepMargin = 0.1f;
 
-    /// <summary>A row's height in metres seen from <paramref name="distance"/>: its text meets the reading floor and
-    /// grows with <c>UI.TextScale</c>.</summary>
+    /// <summary>A row's height in metres seen from <paramref name="distance"/>: the panel spans
+    /// <see cref="WheelDegrees"/> and its text at least <see cref="ReadableText.PromptDegrees"/>, all grown with
+    /// <c>UI.TextScale</c>.</summary>
     public static float RowHeight(float distance, float textScale)
     {
-        float em = ReadableText.Scaled(RowDegrees * EmFraction, ReadableText.MinDegrees, textScale);
-        float half = em / EmFraction * 0.5f * UnityQuat.Deg2Rad;
-        return 2f * MathF.Max(distance, 0f) * MathF.Tan(half);
+        float across = SpatialMath.SpanMeters(distance, WheelDegrees) / WidthRows;
+        float em = SpatialMath.SpanMeters(distance, ReadableText.PromptDegrees) / EmFraction;
+        return MathF.Max(across, em) * ReadableText.Scale(textScale);
     }
 
     /// <summary>Width and height in metres of a panel of <paramref name="rows"/> rows each <paramref name="scale"/> tall.</summary>
@@ -87,7 +91,7 @@ public static class PackPanelLayout
 /// <summary>
 /// Where a pocket panel sits: above the carrying hand for your carried pack (the passport's <see cref="BookPose"/>, so
 /// it reads and never covers the pack hanging below the fist), or above a pointed pack's top, nudged toward the eye.
-/// Both face the eyes, world-stable, and size their rows to <see cref="PackPanelLayout.RowDegrees"/> where they end up.
+/// Both face the eyes, world-stable, and size their rows by <see cref="PackPanelLayout.RowHeight"/> where they end up.
 /// </summary>
 public static class PackPanelPose
 {
@@ -100,8 +104,9 @@ public static class PackPanelPose
     /// not cut into it.</summary>
     public const float TowardEye = 0.15f;
 
-    // The row size depends on the distance, which depends on the size: a few passes settle it well under 0.01 degrees.
-    const int Passes = 3;
+    // The row size depends on the distance, which depends on the size: a few passes settle it well under 0.05 degrees
+    // (each pass cuts the error about fivefold at the wheel's width).
+    const int Passes = 5;
 
     /// <param name="hand">The carrying hand's grip position.</param>
     /// <param name="left">The left hand carries: the panel extends to the right.</param>

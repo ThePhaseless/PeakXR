@@ -1038,6 +1038,12 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
+            read += "; " + PanelSize(carried, "carried panel", fails);
+            if (fails.Count > 0)
+            {
+                Fail(string.Join("; ", fails));
+                yield break;
+            }
 
             yield return AimRow(b, carried, 0, RowAct.Take);
             if (!stepOk)
@@ -1251,6 +1257,58 @@ internal sealed partial class SelfTestRunner
         stepNote = string.Join("; ", notes);
     }
 
+    static readonly Vector3[] PanelCorners = new Vector3[4];
+
+    /// <summary>
+    /// A posed pocket panel's size as the eye sees it, measured on what is drawn: every used row's name em (font size
+    /// times its world scale, from its rect's farthest corner) at least <see cref="ReadableText.PromptDegrees"/>, and
+    /// the panel at least <see cref="PackPanelLayout.WheelDegrees"/> across, as large as the wheel it replaced (0.1
+    /// degree slack for the pose's distance passes). Adds a reason to <paramref name="fails"/> for each miss.
+    /// </summary>
+    static string PanelSize(int panel, string what, List<string> fails)
+    {
+        var root = PackPanelView.PanelRoot(panel);
+        if (root == null || !root.activeInHierarchy)
+        {
+            fails.Add(what + " not drawn");
+            return what + " not drawn";
+        }
+        var eye = VRRig.Instance.Head.position;
+        var rect = (RectTransform)root.transform;
+        float distance = Vector3.Distance(rect.position, eye);
+        float across = ReadableText.Degrees(rect.rect.width * rect.lossyScale.x, distance);
+        float em = float.MaxValue;
+        int rows = 0;
+        foreach (var t in root.GetComponentsInChildren<TMP_Text>())
+        {
+            if (!t.isActiveAndEnabled)
+                continue;
+            t.rectTransform.GetWorldCorners(PanelCorners);
+            float far = 0f;
+            foreach (var p in PanelCorners)
+                far = Mathf.Max(far, Vector3.Distance(p, eye));
+            em = Mathf.Min(em, ReadableText.Degrees(t.fontSize * t.transform.lossyScale.y, far));
+            rows++;
+        }
+        if (rows == 0)
+            em = 0f;
+        if (em < ReadableText.PromptDegrees)
+            fails.Add(
+                F(
+                    $"{what} row text {em:0.00} deg em, under {ReadableText.PromptDegrees:0.0} ({rows} rows)"
+                )
+            );
+        if (across < PackPanelLayout.WheelDegrees - 0.1f)
+            fails.Add(
+                F(
+                    $"{what} {across:0.0} deg across, under the wheel's {PackPanelLayout.WheelDegrees:0.0}"
+                )
+            );
+        return F(
+            $"{what} {across:0.0} deg across at {distance:0.00} m, row text {em:0.00} deg em ({rows} rows)"
+        );
+    }
+
     // ---------------------------------------------------------------- vr.589
 
     /// <summary>
@@ -1389,6 +1447,13 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return ShotAt($"vr-589-ground-panel-{Side(a)}", Panels.Panel(pointed).Position);
+            var sizeFails = new List<string>();
+            string size = PanelSize(pointed, "pointed panel", sizeFails);
+            if (sizeFails.Count > 0)
+            {
+                Fail(string.Join("; ", sizeFails));
+                yield break;
+            }
             yield return GripTo(a, 1f, 0.1f);
             yield return UntilPack(
                 () => Holding(apple) && LocalHold.ItemInLeftHand == a,
@@ -1545,7 +1610,7 @@ internal sealed partial class SelfTestRunner
             }
             yield return StandUp(a);
             notes.Add(
-                $"{Side(a)}: took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn then Held and dropped, PocketsFull with a pack worn"
+                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn then Held and dropped, PocketsFull with a pack worn"
             );
         }
         yield return ClearBack();
