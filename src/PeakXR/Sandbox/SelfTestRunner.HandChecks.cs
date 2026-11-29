@@ -451,9 +451,11 @@ internal sealed partial class SelfTestRunner
     /// vr.587: the guidebook opened by its trigger (Action_Guidebook) is posed at the book hand, not in front of the
     /// camera where vanilla lerps it (A/Guidebook.cs LateUpdate). ui.passport moves <c>guidebook.bookTransform</c>
     /// in <c>OnBeforeRender</c> (PoseGuidebook) to <c>HandBook.GuidebookTarget</c>, which puts the live open centre on
-    /// the <c>HandBook.TryPose</c> centre; the item root stays in the hand. Measured one frame after each pose, still
-    /// and after a 0.3 m sideways move; still, the hand bone also sits at the open book's outer edge (its edge hold's
-    /// hand point, <see cref="GuidebookEdgeWorld"/>) unless the pose's readable rule moved the book (noted).
+    /// the <c>HandBook.TryPose</c> centre; the item root stays in the hand. Still, read at the end of
+    /// <see cref="GuidebookFrames"/> frames and judged on the medians (<see cref="GuidebookEdgeMedian"/>): the book on
+    /// its pose and the hand bone at the open book's outer edge (its edge hold's hand point,
+    /// <see cref="GuidebookEdgeWorld"/>) unless the pose's readable rule moved the book (noted); then after a 0.3 m
+    /// sideways move, one frame after a pose.
     /// </summary>
     IEnumerator HandCheckGuidebookStep()
     {
@@ -491,47 +493,31 @@ internal sealed partial class SelfTestRunner
         LookAtHand(left);
         yield return GlanceSettled(1f);
         yield return Wait(0.3f);
-        float gap = float.MaxValue;
-        Vector3 at = default;
-        for (float end = Now + 0.5f; Now < end && gap > 0.05f; )
+        // Read in one phase (each frame's end, as rendered) and judged on the median of several frames: the first
+        // frame under the bound was biased low, and a frame read between the pose and the controller's next move high.
+        var info = new ItemHoldInfo();
+        bool bookLeft = HandBook.BookInLeftHand();
+        bool grips = info.Bind(guidebook) && info.IsBook;
+        yield return GuidebookEdgeMedian(guidebook, info, bookLeft);
+        float gap = guidebookPoseGap;
+        var at = guidebook.bookTransform.position;
+        if (!(gap <= 0.05f))
         {
-            if (
-                !HandBook.GuidebookTarget(
-                    rig,
-                    HandBook.BookInLeftHand(),
-                    guidebook,
-                    out var want,
-                    out _
+            Fail(
+                F(
+                    $"the open guidebook sits {gap:0.00} m from its pose at the hand (median of {GuidebookFrames} frames)"
                 )
-            )
-                break;
-            yield return null;
-            at = guidebook.bookTransform.position;
-            gap = Vector3.Distance(at, want);
-        }
-        if (gap > 0.05f)
-        {
-            Fail(F($"the open guidebook sits {gap:0.00} m from its pose at the hand"));
+            );
             yield break;
         }
         // The hand bone at the open book's outer edge, where the edge hold puts it (HandBook.TryPose's hand point).
-        var info = new ItemHoldInfo();
-        float edgeOff = float.NaN;
-        string moved = null;
-        if (info.Bind(guidebook) && info.IsBook)
-        {
-            bool bookLeft = HandBook.BookInLeftHand();
-            edgeOff = Vector3.Distance(
-                BoneNow(bookLeft),
-                GuidebookEdgeWorld(guidebook, info, bookLeft)
-            );
-            moved = EdgeHoldMoved(rig, bookLeft, HandBook.HalfExtents(false), false);
-        }
+        float edgeOff = grips ? guidebookEdgeOff : float.NaN;
+        string moved = grips ? guidebookMoved : null;
         if (moved == null && !(edgeOff <= BookOnOpenEdge))
         {
             Fail(
                 F(
-                    $"the hand bone sits {edgeOff:0.000} m from the open guidebook's outer edge (book grips {info.IsBook})"
+                    $"the hand bone sits {edgeOff:0.000} m from the open guidebook's outer edge (median of {GuidebookFrames} frames, pose gap {gap:0.000} m; book grips {info.IsBook})"
                 )
             );
             yield break;
@@ -559,7 +545,7 @@ internal sealed partial class SelfTestRunner
             shifted = Vector3.Distance(now, at);
         }
         var note = F(
-            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge{(moved != null ? " (" + moved + ", not judged)" : "")}; after a 0.3 m move {after:0.000} m from the new pose, moved {shifted:0.00} m (PoseGuidebook, HandBook.GuidebookTarget)"
+            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge (medians of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}; after a 0.3 m move {after:0.000} m from the new pose, moved {shifted:0.00} m (PoseGuidebook, HandBook.GuidebookTarget)"
         );
         if (after > 0.05f || shifted < 0.2f)
         {

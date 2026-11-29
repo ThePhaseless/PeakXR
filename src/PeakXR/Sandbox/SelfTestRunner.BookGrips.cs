@@ -16,7 +16,9 @@ namespace PeakXR.Sandbox;
 /// <summary>vr.598: the book grips (Core <see cref="BookGrip"/>, #221, #185): the Book of Bones and the Guidebook held
 /// by their outer edges or on the tray, in each hand, live while the book opens. Every distance is measured from the
 /// hand bone, against the point the hold puts that bone (<c>ItemHoldInfo.BookPoint</c>: the edge or tray plus the
-/// seated fist), never against the bare edge, which the bone sits 0.08 m outside of (<see cref="BookGrip.EdgeInset"/>).</summary>
+/// seated fist; for the hand holding the book alone the driver's own grip, <see cref="HeldGripPoint"/>, which the front
+/// turn about the fist moves off <c>HoldPivot</c>), never against the bare edge, which the bone sits 0.08 m outside of
+/// (<see cref="BookGrip.EdgeInset"/>).</summary>
 internal sealed partial class SelfTestRunner
 {
     /// <summary>Most a hand bone may sit off its live book point, metres.</summary>
@@ -61,7 +63,7 @@ internal sealed partial class SelfTestRunner
     /// <see cref="BookGrip.Items"/>, in the right hand, then the left:
     /// <list type="bullet">
     /// <item>picked up off the air with the bone at its own edge: the choice is 0 (<see cref="LocalHold.GripChoice"/>)
-    /// and the drawn bone lands within <see cref="BookOnPoint"/> of <c>HoldPivot</c>; the free hand is offered only
+    /// and the drawn bone lands within <see cref="BookOnPoint"/> of the driver's grip; the free hand is offered only
     /// its own edge or the tray (<c>SecondGrip</c>, <c>SecondLineHold</c>, <c>SecondSpotHold</c>), never the holding
     /// hand's edge;</item>
     /// <item>the Book of Bones opened (<c>Action_BookOfBonesAnim.Open(usingOnSkeleton: true)</c>, so its own Update
@@ -69,10 +71,12 @@ internal sealed partial class SelfTestRunner
     /// step faster than <see cref="BookStepRate"/>, <c>Middle</c> rigid to the hand and at the open centre, the weld's
     /// <c>connectedAnchor</c> back after the close; the Guidebook opened and closed by its trigger as vr.587 does, the
     /// hand bone at its open outer edge;</item>
-    /// <item>the free hand joining at its own edge (and on the Book of Bones from <see cref="BookFarJoin"/> off, and
-    /// with the book opened while both hands hold it; the Guidebook opened then lets the join go), then at the tray, and the main hand opening: the book passes over
-    /// on the tray (choice 1);</item>
-    /// <item>picked up again at the tray (choice 1), where the free hand is refused (no TwoHand) at the taken tray and
+    /// <item>the free hand joining at its own edge, the book first carried before the chest within both shoulders'
+    /// reach (<see cref="BookBeforeChest"/>; and on the Book of Bones from <see cref="BookFarJoin"/> off, and with the
+    /// book opened while both hands hold it; the Guidebook opened then lets the join go), then at the tray, and the
+    /// main hand opening: the book passes over on the tray (choice 1), the fist on the tray's seat;</item>
+    /// <item>picked up again at the tray (choice 1), the fist on the tray's seat, where the free hand is refused (no
+    /// TwoHand) at the taken tray and
     /// at the holding hand's edge (<see cref="DenyReason.Occupied"/>) and on the page beyond every offered point
     /// (<see cref="DenyReason.OutOfReach"/>).</item>
     /// </list>
@@ -231,8 +235,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// A book held still before the <paramref name="left"/> hand, grabbed with the bone half way from the bare
     /// <paramref name="hold"/> point out to where that hold seats the bone: the grab notes its point
-    /// (<see cref="PhysicalInteraction.GrabFrame"/>), the choice is the hold's, and on the edge the drawn bone lands
-    /// within <see cref="BookOnPoint"/> of <c>HoldPivot</c> (the tray's is noted). <paramref name="info"/> is bound to
+    /// (<see cref="PhysicalInteraction.GrabFrame"/>), the choice is the hold's, and the drawn bone lands within
+    /// <see cref="BookOnPoint"/> of the driver's grip (<see cref="HeldGripPoint"/>), on the tray with the fist within
+    /// it of the tray's seat (<see cref="BookGripNote"/>). <paramref name="info"/> is bound to
     /// the held book after. The choice starts at the other hold's, so a choice the grab never set fails.
     /// </summary>
     IEnumerator BookPickup(
@@ -292,15 +297,11 @@ internal sealed partial class SelfTestRunner
         // The choice lands once the pickup has: ApplyGrabChoice, with no main-line wait for a book.
         yield return WaitFor(() => LocalHold.GripChoice == expected, 1.5f);
         bool noted = PhysicalInteraction.GrabFrame != grabbed;
-        float Off() =>
-            Vector3.Distance(
-                DrawnHandBone(c, left),
-                held.transform.TransformPoint(info.HoldPivot(left))
-            );
+        float Off() => Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, held, info, left));
         yield return WaitFor(() => Off() <= BookOnPoint, 2f);
         float off = Off();
         var line = F(
-            $"; {hold} pickup: choice {LocalHold.GripChoice} (expected {expected}, the closed bone reads {aimed} at rest, point noted {noted}), bone {off:0.000} m off HoldPivot"
+            $"; {hold} pickup: choice {LocalHold.GripChoice} (expected {expected}, the closed bone reads {aimed} at rest, point noted {noted}), bone {off:0.000} m off the driver's grip{BookGripNote(c, held, info, left, hold, out float fist)}"
         );
         note(line);
         if (!noted)
@@ -309,10 +310,13 @@ internal sealed partial class SelfTestRunner
             );
         else if (LocalHold.GripChoice != expected)
             failures.Add(what + ": wrong choice" + line);
-        if (hold == BookHold.Edge && off > BookOnPoint)
+        if (off > BookOnPoint)
             failures.Add(
-                F($"{what}: hand bone {off:0.000} m off its own edge > {BookOnPoint:0.00}")
+                F($"{what}: hand bone {off:0.000} m off its {hold} grip > {BookOnPoint:0.00}")
+                    + line
             );
+        if (hold == BookHold.Tray && !(fist <= BookOnPoint))
+            failures.Add(what + ": the fist is off the tray's seat" + line);
         yield return ShotAt(
             $"vr-598-book-{SweepFileName(prefab.name)}-{(left ? "L" : "R")}-{(hold == BookHold.Tray ? "tray" : "edge")}",
             held.transform.TransformPoint(info.HoldPivot(left))
@@ -400,7 +404,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The Book of Bones held by the <paramref name="left"/> hand's edge, opened through its 2 s clip and closed again,
     /// read at the end of each frame (outside the headset render's scaled window): the drawn bone within
-    /// <see cref="BookOnPoint"/> of the live <c>HoldPivot</c>, no step of it faster than <see cref="BookStepRate"/>,
+    /// <see cref="BookOnPoint"/> of the driver's grip this frame (<see cref="HeldGripPoint"/>), no step of the live
+    /// <c>HoldPivot</c> faster than <see cref="BookStepRate"/>,
     /// <c>Middle</c> within <see cref="BookMiddleDrift"/> of where it started in the hand's frame and, at the end,
     /// within <see cref="BookCentreSlack"/> of the two edges' midpoint; the free edge travels at least
     /// <see cref="BookMinTravel"/>; after the close the weld's <c>connectedAnchor</c> is back within
@@ -444,10 +449,12 @@ internal sealed partial class SelfTestRunner
             yield return endOfFrame;
             if (held == null)
                 break;
+            // The bone against the driver's own grip this frame, which placed the drawn hand: this info's read of
+            // the live covers can be a frame ahead of the driver's (BookAnchors caches per frame on first read).
             var pivot = info.HoldPivot(left);
             off = Mathf.Max(
                 off,
-                Vector3.Distance(DrawnHandBone(c, left), held.transform.TransformPoint(pivot))
+                Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, held, info, left))
             );
             float s = Vector3.Distance(pivot, lastPivot);
             float limit = Mathf.Max(BookOnPoint, BookStepRate * Time.unscaledDeltaTime);
@@ -518,8 +525,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The Book of Bones held at both edges, opened and closed again: each drawn bone within
-    /// <see cref="BookOnPoint"/> of its live point all through the open (the main on <c>HoldPivot</c>, the free hand on
-    /// its own <c>BookPoint</c>), with the join's grip (AvatarPoseDriver.SecondGripItemLocal) noted against it.</summary>
+    /// <see cref="BookOnPoint"/> of its live point all through the open (the main on <see cref="HeldGripPoint"/>, which
+    /// is <c>HoldPivot</c> in a two-hand hold; the free hand on its own <c>BookPoint</c>, judged only while it shows no
+    /// ghost, <see cref="BookGhost"/>), with the join's grip (AvatarPoseDriver.SecondGripItemLocal) noted against
+    /// it.</summary>
     IEnumerator BookOpenTwoHands(
         Item held,
         ItemHoldInfo info,
@@ -542,7 +551,8 @@ internal sealed partial class SelfTestRunner
         var freeEdge0 = info.BookPoint(BookHold.Edge, free);
         float main = 0f,
             second = 0f,
-            grip = 0f;
+            grip = 0f,
+            ghost = 0f;
         bool joined = true;
         anim.Open(usingOnSkeleton: true);
         for (float start = Now; Now - start < BookOpenSeconds && held != null; )
@@ -554,11 +564,9 @@ internal sealed partial class SelfTestRunner
             var own = info.BookPoint(BookHold.Edge, free);
             main = Mathf.Max(
                 main,
-                Vector3.Distance(
-                    DrawnHandBone(c, left),
-                    held.transform.TransformPoint(info.HoldPivot(left))
-                )
+                Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, held, info, left))
             );
+            ghost = Mathf.Max(ghost, BookGhost(driver, free));
             second = Mathf.Max(
                 second,
                 Vector3.Distance(
@@ -580,22 +588,24 @@ internal sealed partial class SelfTestRunner
                 still = Now;
         }
         var line = F(
-            $"; two-hand open: main bone {main:0.000} m, free bone {second:0.000} m off their live points at most, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}"
+            $"; two-hand open: main bone {main:0.000} m, free bone {second:0.000} m off their live points at most{BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}"
         );
         note(line);
         if (held == null || !joined)
             failures.Add(what + ": the book or the second hand let go during the open" + line);
         else if (travel < BookMinTravel)
             failures.Add(what + ": the book did not open (or its anchors stayed static)" + line);
-        else if (main > BookOnPoint || second > BookOnPoint)
+        else if (main > BookOnPoint || (ghost <= BookGhostNone && second > BookOnPoint))
             failures.Add(what + ": a hand left its live point" + line);
     }
 
     /// <summary>
-    /// The free hand of a book held in the <paramref name="left"/> hand closes <paramref name="away"/> metres (drawn)
-    /// from its own edge's hand point: it joins (TwoHand, AvatarPose.TwoHandHold) and the join's grip is that point
-    /// (AvatarPoseDriver.SecondGripItemLocal within <see cref="JoinSpotSlack"/>), with the drawn free bone within
-    /// <see cref="BookOnPoint"/> of it. Off its edge, the bone goes the first way that keeps its edge the nearer offered
+    /// The book carried before the chest (<see cref="BookBeforeChest"/>), the free hand of a book held in the
+    /// <paramref name="left"/> hand closes <paramref name="away"/> metres (drawn) from its own edge's hand point,
+    /// re-aimed every frame as the book moves: it joins (TwoHand, AvatarPose.TwoHandHold) and the join's grip is that
+    /// point (AvatarPoseDriver.SecondGripItemLocal within <see cref="JoinSpotSlack"/>), with the drawn free bone within
+    /// <see cref="BookOnPoint"/> of it unless that hand shows its ghost (<see cref="BookGhost"/>, noted). Off its edge,
+    /// the bone goes the first way (kept in the book's frame) that keeps its edge the nearer offered
     /// point, clear of every refusal (<c>ItemHoldInfo.JoinRefusedAt</c>); <paramref name="away"/> stays within the ring's
     /// 0.25 m reach, measured from the hand bone as the ring measures a book.
     /// </summary>
@@ -613,34 +623,41 @@ internal sealed partial class SelfTestRunner
         var driver = AvatarPoseDriver.Of(c);
         bool free = !left;
         string what = F($"{held.name} {(left ? "left" : "right")} join {away:0.00} m off");
-        var own = info.BookPoint(BookHold.Edge, free);
-        var at = HeldItemScale.ToVisual(held, held.transform.TransformPoint(own));
-        var target = at;
-        if (away > 0f && !BookAwaySpot(held, info, left, at, away, out target))
-        {
-            failures.Add(
-                what + ": no side of the edge keeps it the nearer offered point, unrefused"
+        yield return BookBeforeChest(held, info, left, note);
+        Vector3 At() =>
+            HeldItemScale.ToVisual(
+                held,
+                held.transform.TransformPoint(info.BookPoint(BookHold.Edge, free))
             );
-            yield break;
+        // The way off the edge, in the book's frame, so the aim rides the book.
+        var way = Vector3.zero;
+        if (away > 0f)
+        {
+            if (!BookAwaySpot(held, info, left, At(), away, out var spotAt))
+            {
+                failures.Add(
+                    what + ": no side of the edge keeps it the nearer offered point, unrefused"
+                );
+                yield break;
+            }
+            way = held.transform.InverseTransformDirection(spotAt - At());
         }
         var rest = Script(free).Position;
         yield return GripTo(free, 0f, 0.05f);
-        yield return CloseBoneOn(free, null, target);
+        yield return CloseBoneOn(free, null, () => At() + held.transform.TransformDirection(way));
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
         yield return Wait(0.3f);
         bool posed = PoseOf(c).TwoHandHold;
         var grip = Vector3.zero;
         bool gripped = driver != null && driver.SecondGripItemLocal(out grip, out _);
+        var own = info.BookPoint(BookHold.Edge, free);
         float spot = gripped ? Vector3.Distance(grip, own) : float.NaN;
-        float Bone() =>
-            Vector3.Distance(
-                DrawnHandBone(c, free),
-                HeldItemScale.ToVisual(held, held.transform.TransformPoint(own))
-            );
+        float Bone() => Vector3.Distance(DrawnHandBone(c, free), At());
         yield return WaitFor(() => Bone() <= BookOnPoint, 1f);
         float bone = Bone();
+        float ghost = BookGhost(driver, free);
         var line = F(
-            $"; join {away:0.00} m off: TwoHand {LocalHold.TwoHand}, pose TwoHandHold {posed}, grip {spot:0.000} m off the own edge, free bone {bone:0.000} m off it"
+            $"; join {away:0.00} m off: TwoHand {LocalHold.TwoHand}, pose TwoHandHold {posed}, grip {spot:0.000} m off the own edge, free bone {bone:0.000} m off it{BookGhostNote(ghost)}"
         );
         note(line);
         if (!LocalHold.TwoHand || !posed || !gripped)
@@ -657,12 +674,12 @@ internal sealed partial class SelfTestRunner
         }
         if (spot > JoinSpotSlack)
             failures.Add(what + ": the join's grip is not the free hand's own edge" + line);
-        if (bone > BookOnPoint)
+        if (ghost <= BookGhostNone && bone > BookOnPoint)
             failures.Add(what + ": the free hand bone is off its own edge" + line);
         if (away == 0f)
             yield return ShotAt(
                 $"vr-598-book-{SweepFileName(held.name)}-{(left ? "L" : "R")}-joined",
-                (at + held.transform.TransformPoint(info.HoldPivot(left))) * 0.5f
+                (At() + held.transform.TransformPoint(info.HoldPivot(left))) * 0.5f
             );
         bookJoined = true;
     }
@@ -715,9 +732,10 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
     }
 
-    /// <summary>The free hand joins at the tray (offered: the main hand holds the edge), then the main hand opens: the
-    /// book passes to the free hand, which keeps the tray (choice 1), its drawn bone within <see cref="BookOnPoint"/>
-    /// of the new <c>HoldPivot</c>.</summary>
+    /// <summary>The book carried before the chest, the free hand joins at the tray (offered: the main hand holds the
+    /// edge, re-aimed every frame), then the main hand opens: the book passes to the free hand, which keeps the tray
+    /// (choice 1), its drawn bone within <see cref="BookOnPoint"/> of the driver's grip and its fist within it of the
+    /// tray's seat (<see cref="BookGripNote"/>).</summary>
     IEnumerator BookTrayChange(
         Item held,
         ItemHoldInfo info,
@@ -729,12 +747,17 @@ internal sealed partial class SelfTestRunner
         var c = Character.localCharacter;
         bool to = !left;
         string what = F($"{held.name} {(left ? "left" : "right")} hand change on the tray");
-        var tray = HeldItemScale.ToVisual(
-            held,
-            held.transform.TransformPoint(info.BookPoint(BookHold.Tray, to))
-        );
+        yield return BookBeforeChest(held, info, left, note);
         yield return GripTo(to, 0f, 0.05f);
-        yield return CloseBoneOn(to, null, tray);
+        yield return CloseBoneOn(
+            to,
+            null,
+            () =>
+                HeldItemScale.ToVisual(
+                    held,
+                    held.transform.TransformPoint(info.BookPoint(BookHold.Tray, to))
+                )
+        );
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
         if (!LocalHold.TwoHand)
         {
@@ -755,21 +778,19 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return WaitFor(() => LocalHold.GripChoice == 1, 1f);
-        float Off() =>
-            Vector3.Distance(
-                DrawnHandBone(c, to),
-                held.transform.TransformPoint(info.HoldPivot(to))
-            );
+        float Off() => Vector3.Distance(DrawnHandBone(c, to), HeldGripPoint(c, held, info, to));
         yield return WaitFor(() => Off() <= BookOnPoint, 2f);
         float off = Off();
         var line = F(
-            $"; hand change: choice {LocalHold.GripChoice}, new main bone {off:0.000} m off the tray"
+            $"; hand change: choice {LocalHold.GripChoice}, new main bone {off:0.000} m off the driver's grip on the tray{BookGripNote(c, held, info, to, BookHold.Tray, out float fist)}"
         );
         note(line);
         if (LocalHold.GripChoice != 1)
             failures.Add(what + ": the new main hand did not keep the tray" + line);
         else if (off > BookOnPoint)
             failures.Add(what + ": the new main hand bone is off the tray" + line);
+        else if (!(fist <= BookOnPoint))
+            failures.Add(what + ": the new main fist is off the tray's seat" + line);
         yield return ShotAt(
             $"vr-598-book-{SweepFileName(held.name)}-{(left ? "L" : "R")}-changed",
             held.transform.TransformPoint(info.HoldPivot(to))
@@ -799,7 +820,7 @@ internal sealed partial class SelfTestRunner
         yield return CloseBoneOn(
             free,
             null,
-            HeldItemScale.ToVisual(held, held.transform.TransformPoint(local))
+            () => HeldItemScale.ToVisual(held, held.transform.TransformPoint(local))
         );
         bool Reported()
         {
@@ -827,8 +848,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The Guidebook held by the <paramref name="left"/> hand's edge, opened by its trigger as vr.587 does (the use
-    /// block lifted for it) and closed again the same way: one frame after its pose, the hand bone within
-    /// <see cref="BookOnOpenEdge"/> of the open book's outer-edge hand point (its live <c>BookPoint</c> carried by
+    /// block lifted for it) and closed again the same way: the median over <see cref="GuidebookFrames"/> frame ends
+    /// (<see cref="GuidebookEdgeMedian"/>) of the hand bone within <see cref="BookOnOpenEdge"/> of the open book's
+    /// outer-edge hand point (its live <c>BookPoint</c> carried by
     /// <c>bookTransform</c>), unless the pose's readable rule moved the book off the hand (<see cref="EdgeHoldMoved"/>,
     /// noted). While open it offers no second grip and refuses the free hand's press <c>Occupied</c>
     /// (<see cref="ItemHoldInfo.BookPosedAway"/>).
@@ -874,16 +896,12 @@ internal sealed partial class SelfTestRunner
         LookAtHand(left);
         yield return GlanceSettled(1f);
         yield return Wait(0.3f);
-        var rig = VRRig.Instance;
-        float off = float.PositiveInfinity;
-        string moved = null;
-        for (float end = Now + 0.5f; Now < end && off > BookOnOpenEdge; )
-        {
-            yield return null;
-            off = Vector3.Distance(BoneNow(left), GuidebookEdgeWorld(book, info, left));
-            moved = EdgeHoldMoved(rig, left, HandBook.HalfExtents(false), false);
-        }
-        var line = F($"; trigger open: hand bone {off:0.000} m off the open outer edge");
+        yield return GuidebookEdgeMedian(book, info, left);
+        float off = guidebookEdgeOff;
+        string moved = guidebookMoved;
+        var line = F(
+            $"; trigger open: hand bone {off:0.000} m off the open outer edge (median of {GuidebookFrames} frames at their end, pose gap {guidebookPoseGap:0.000} m)"
+        );
         if (moved != null)
             line += " (" + moved + ", not judged)";
         note(line);
@@ -967,6 +985,153 @@ internal sealed partial class SelfTestRunner
         Script(left).TriggerTouch = false;
         SelfTestInputPatch.BlockUse = true;
         yield return Wait(0.5f);
+    }
+
+    /// <summary>A ghost gap at or under this (m) is none: the drawn hand reaches its controller, so its bone is
+    /// judged.</summary>
+    const float BookGhostNone = 0.001f;
+
+    /// <summary>How far the book point before the chest may sit from its hand's shoulder, metres (noted): inside the
+    /// drawn arm's 0.60 m reach, so the drawn free hand can land on its point instead of a ghost.</summary>
+    const float BookChestReach = 0.5f;
+
+    /// <summary>Frames <see cref="GuidebookEdgeMedian"/> reads.</summary>
+    const int GuidebookFrames = 10;
+
+    /// <summary>The last <see cref="GuidebookEdgeMedian"/>: the hand bone off the open outer edge and
+    /// <c>bookTransform</c> off <c>HandBook.GuidebookTarget</c> (medians, m), and the readable rule's move (or
+    /// null).</summary>
+    float guidebookEdgeOff,
+        guidebookPoseGap;
+    string guidebookMoved;
+
+    /// <summary>The ghost gap of the <paramref name="hand"/> (AvatarPoseDriver.ReachGap: the arm's shortfall, with
+    /// DrawnHands.Miss in it), 0 when unmeasured. A two-hand hold draws both hands on the ragdoll arm, which ends 0.60 m
+    /// from the shoulder; past it the ghost shows the hand, and the drawn bone is not where the hold put it.</summary>
+    static float BookGhost(AvatarPoseDriver driver, bool hand) =>
+        driver != null && driver.ReachGap(hand, out float gap) ? gap : 0f;
+
+    static string BookGhostNote(float ghost) =>
+        ghost > BookGhostNone
+            ? F($" (ghost gap {ghost:0.000} m: the drawn free hand out of reach, not judged)")
+            : "";
+
+    /// <summary>The clause note on what the bone was measured against: the driver's grip (HeldGripBone) off
+    /// <c>HoldPivot</c>, which the front turn about the fist moves it off, and the turn's kept share. On the tray,
+    /// <paramref name="fist"/> is the drawn fist (the controller origin, the turn's pivot) off the tray's seat: where
+    /// the hold's point and rotation put it (FistOnGrip of <c>BookPoint</c> and <c>BookRotFor</c>); NaN on the edge or
+    /// unmeasured.</summary>
+    static string BookGripNote(
+        Character c,
+        Item held,
+        ItemHoldInfo info,
+        bool left,
+        BookHold hold,
+        out float fist
+    )
+    {
+        var driver = AvatarPoseDriver.Of(c);
+        var pivot = held.transform.TransformPoint(info.HoldPivot(left));
+        string grip =
+            driver != null && driver.HeldGripBone(left, out var bone)
+                ? F($"HeldGripBone {Vector3.Distance(bone, pivot):0.000} m off HoldPivot")
+                : "no HeldGripBone: against HoldPivot";
+        float share =
+            driver != null && driver.HeldGuard(left, out float kept, out _, out _)
+                ? kept
+                : float.NaN;
+        fist = float.NaN;
+        var rig = HandRig.Built(left);
+        string seat = "";
+        if (hold == BookHold.Tray && driver != null && rig != null)
+        {
+            var want = held.transform.TransformPoint(
+                FistOnGrip(
+                    info.BookPoint(BookHold.Tray, left),
+                    info.BookRotFor(BookHold.Tray, left),
+                    rig
+                )
+            );
+            fist = Vector3.Distance(DrawnFist(c, driver, left), want);
+            seat = F($", fist {fist:0.000} m off the tray's seat");
+        }
+        return F($" ({grip}, turn share {share:0.00}{seat})");
+    }
+
+    /// <summary>
+    /// The book held in the <paramref name="left"/> hand turned level so its two edge hand points run along the
+    /// shoulder line, then carried so their middle sits 0.3 m before the chest: each point within reach of its own
+    /// hand's shoulder (<see cref="BookChestReach"/>, noted), whichever way the hold lays the book.
+    /// </summary>
+    IEnumerator BookBeforeChest(Item held, ItemHoldInfo info, bool left, Action<string> note)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        bool free = !left;
+        Vector3 Point(bool hand) =>
+            HeldItemScale.ToVisual(
+                held,
+                held.transform.TransformPoint(info.BookPoint(BookHold.Edge, hand))
+            );
+        var across = Point(free) - Point(left);
+        var line = WornShoulder(c, free) - WornShoulder(c, left);
+        across.y = 0f;
+        line.y = 0f;
+        if (across.sqrMagnitude > 1e-4f && line.sqrMagnitude > 1e-4f)
+        {
+            // The controller turned about world up: the book turns with it about the hand.
+            var yaw = Quaternion.AngleAxis(
+                Vector3.SignedAngle(across, line, Vector3.up),
+                Vector3.up
+            );
+            var o = rig.Origin.rotation;
+            HoldTurn(left, Quaternion.Inverse(o) * yaw * o * Script(left).Rotation);
+            yield return Wait(0.3f);
+        }
+        var chest =
+            (WornShoulder(c, true) + WornShoulder(c, false)) * 0.5f + Flat(rig.Head.forward) * 0.3f;
+        var lift = (Point(true) + Point(false)) * 0.5f - BoneNow(left);
+        yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
+        yield return Wait(0.3f);
+        float main = Vector3.Distance(Point(left), WornShoulder(c, left));
+        float other = Vector3.Distance(Point(free), WornShoulder(c, free));
+        note(
+            F(
+                $"; before the chest: main point {main:0.00} m, free point {other:0.00} m from their shoulders{(Mathf.Max(main, other) > BookChestReach ? F($" (over {BookChestReach:0.00})") : "")}"
+            )
+        );
+    }
+
+    /// <summary>
+    /// The open Guidebook in the <paramref name="left"/> hand read for <see cref="GuidebookFrames"/> frames, each at
+    /// its end, when HandBook's before-render pose (PoseGuidebook) and the controller it read stand as rendered: the
+    /// hand bone (<see cref="BoneNow"/>) off the open outer edge (<see cref="GuidebookEdgeWorld"/>) and
+    /// <c>bookTransform</c> off <c>HandBook.GuidebookTarget</c>, as medians, so one frame read in another phase
+    /// decides nothing (vr.587, vr.598).
+    /// </summary>
+    IEnumerator GuidebookEdgeMedian(Guidebook book, ItemHoldInfo info, bool left)
+    {
+        var rig = VRRig.Instance;
+        var edges = new float[GuidebookFrames];
+        var gaps = new float[GuidebookFrames];
+        var endOfFrame = new WaitForEndOfFrame();
+        string moved = null;
+        int n = 0;
+        while (n < GuidebookFrames && book != null && book.bookTransform != null)
+        {
+            yield return endOfFrame;
+            if (book == null || book.bookTransform == null)
+                break;
+            gaps[n] = HandBook.GuidebookTarget(rig, left, book, out var want, out _)
+                ? Vector3.Distance(book.bookTransform.position, want)
+                : float.PositiveInfinity;
+            edges[n] = Vector3.Distance(BoneNow(left), GuidebookEdgeWorld(book, info, left));
+            moved = EdgeHoldMoved(rig, left, HandBook.HalfExtents(false), false);
+            n++;
+        }
+        guidebookEdgeOff = n > 0 ? ReadableText.Median(edges, n) : float.PositiveInfinity;
+        guidebookPoseGap = n > 0 ? ReadableText.Median(gaps, n) : float.PositiveInfinity;
+        guidebookMoved = moved;
     }
 
     /// <summary>Where the edge hold puts the <paramref name="left"/> hand bone on the open Guidebook as drawn: its live
