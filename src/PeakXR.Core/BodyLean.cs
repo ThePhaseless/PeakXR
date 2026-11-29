@@ -165,9 +165,12 @@ public static class BodyLean
         return Math.Clamp(k, 0f, 1f) * twist;
     }
 
-    /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up (m/s): over a hand-led twist
-    /// (25 degrees in 0.3 s is 0.35 m/s), under a twist's jump (a model that halts, a rig turn's rebase).</summary>
-    public const float TwistBackRate = 0.6f;
+    /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up (m/s): a chest swung from the twist limit
+    /// one way to the limit the other (0.27 m) arrives in a quarter of a second, inside the turn that made it. At
+    /// 0.6 m/s the lean was still on its way when vr.311's 0.6 s turn ended (7.3 of 12 degrees, the eyes 0.108 m off),
+    /// and moved the shoulders under the held item through the hips' catch-up. Still a rate, so a twist's jump (a
+    /// model that halts, a rig turn's rebase) is no snap.</summary>
+    public const float TwistBackRate = 1.2f;
 
     /// <summary>
     /// Horizontal shift of the legs' animated pose (relative to the hip) that keeps the mass centre over the
