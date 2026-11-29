@@ -1961,6 +1961,9 @@ internal sealed class ItemHoldInfo
                     while (walk.MoveNext())
                         yield return 0;
                     (lo, hi) = (run.Lo, run.Hi);
+                    // Below the handle's lower ring the walk reads the hook's hull: the named handle bounds that end.
+                    if (named && alongEntry.SecondAbove)
+                        GripAlong.NamedRange(alongEntry, fist.N(), out lo, out _);
                 }
             }
             var stick =
