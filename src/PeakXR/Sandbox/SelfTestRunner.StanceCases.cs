@@ -1455,7 +1455,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(Mathf.Max(0f, 4f - (Now - settleAt)));
         watch.Judging = false;
         // Read at the end of the 90 degree turn's hold, the hips 25 degrees behind the chest.
-        JudgeTwistItem(c, "right", fails, notes);
+        JudgeTwistItem(c, 1f, fails, notes);
         yield return TurnHead(home, level, hands, 90f, 0f, 0f);
         StanceSampler.Close(turn);
         int lowerTurns = AvatarPatches.Pivot.LowerTurns - lowerTurns0;
@@ -1501,7 +1501,7 @@ internal sealed partial class SelfTestRunner
         // The same held twist to the left, which the 90 degree turn above never makes (#183: both ways).
         yield return TurnHead(home, level, hands, 0f, -90f, 0f);
         yield return Wait(2f);
-        JudgeTwistItem(c, "left", fails, notes);
+        JudgeTwistItem(c, -1f, fails, notes);
         yield return TurnHead(home, level, hands, -90f, 0f, 0f);
         // Outward (toward the holding hand's side), then inward across the body; then the true mirror of the first:
         // the item in the other hand, turned to that hand's side (#183, handedness).
@@ -1518,30 +1518,34 @@ internal sealed partial class SelfTestRunner
             yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
             yield return Wait(1f);
             var other = HeldItem();
-            if (other != null)
+            bool swapped = other != null && LocalHold.ItemInLeftHand == out0 > 0f;
+            if (swapped)
             {
+                // The scripted hands as they stand with the item in this hand.
                 yield return WalkTurnItem(
                     c,
                     other,
                     home,
                     level,
-                    hands,
+                    HandsNow(),
                     -out0,
                     "outward",
                     fails,
                     notes
                 );
-                StanceJudges.Judge(
-                    "vr.311-walk-mirror",
-                    Mathf.Abs(outwardPeak - walkTurnPeak) <= WalkTurnMirror,
-                    F(
-                        $"the gap's peak {outwardPeak:0.000} m outward with the item in the {(out0 > 0f ? "right" : "left")} hand, {walkTurnPeak:0.000} m in the other"
-                    ),
-                    F($"{WalkTurnMirror:0.000} m apart"),
-                    fails,
-                    notes
-                );
             }
+            StanceJudges.Judge(
+                "vr.311-walk-mirror",
+                swapped && Mathf.Abs(outwardPeak - walkTurnPeak) <= WalkTurnMirror,
+                swapped
+                    ? F(
+                        $"the gap's peak {outwardPeak:0.000} m outward with the item in the {(out0 > 0f ? "right" : "left")} hand, {walkTurnPeak:0.000} m in the other"
+                    )
+                    : "the item did not come to the other hand after the dominant hand changed",
+                F($"{WalkTurnMirror:0.000} m apart"),
+                fails,
+                notes
+            );
         }
         yield return DropHeld();
         ReleaseHead();
@@ -1594,7 +1598,7 @@ internal sealed partial class SelfTestRunner
     /// cap: the cap holds the spine at <c>BodyLean.TwistTiltMost</c> and leaves more of the swing than with empty hands
     /// (0.074 and 0.083 m at 12 degrees, accepted on #183). Needs the twist at the limit, or the eyes pass on a body
     /// that is not twisted, and the lean within the cap.</summary>
-    static void JudgeTwistItem(Character c, string side, List<string> fails, List<string> notes)
+    static void JudgeTwistItem(Character c, float side, List<string> fails, List<string> notes)
     {
         var driver = AvatarPoseDriver.Of(c);
         float eyes = StanceJudges.EyesOff(c, out _);
@@ -1603,13 +1607,15 @@ internal sealed partial class SelfTestRunner
         StanceJudges.Judge(
             "vr.311-twist-item",
             eyes <= 0.09f
-                && Mathf.Abs(twist) >= BodyTurn.TwistLimit - 1f
+                // To the side asked, at the limit and not past it.
+                && side * twist >= BodyTurn.TwistLimit - 1f
+                && side * twist <= BodyTurn.TwistLimit + 1f
                 && lean <= BodyLean.TwistTiltMost + 0.5f,
             F(
-                $"{side}: the drawn eyes {eyes:0.000} m off the view at a {twist:0.0} deg twist with an item, lean {lean:0.0} deg"
+                $"{(side > 0f ? "right" : "left")}: the drawn eyes {eyes:0.000} m off the view at a {twist:0.0} deg twist with an item, lean {lean:0.0} deg"
             ),
             F(
-                $"0.09 m, a twist of at least {BodyTurn.TwistLimit - 1f:0} deg, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
+                $"0.09 m, a twist of {BodyTurn.TwistLimit:0} ± 1 deg to that side, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
             ),
             fails,
             notes
@@ -1657,8 +1663,9 @@ internal sealed partial class SelfTestRunner
         var fresh = new List<bool>();
         int frame = Time.frameCount;
         var tick = new WaitForFixedUpdate();
-        // The catch-up's steps: from its first lower-body turn to the one after its last. The steps before it still
-        // close the head turn's own 0.1 m (0.110 to 0.097 m in one), which is no reversal of the catch-up.
+        // The catch-up's steps: from its first lower-body turn to the one after its last, for the reversal count. The
+        // steps before it still close the head turn's own gap, which is no reversal of the catch-up; the peak runs on
+        // through the lean's release (released).
         int from = -1;
         int turning = 0;
         int released = 0;
@@ -1668,6 +1675,7 @@ internal sealed partial class SelfTestRunner
         // The twist's lean waits out the catch-up and lets go after it (BodyLean.TwistHeld): the steps go on until it
         // has, so the judge covers the shoulders coming back under the hand, which the player sees too.
         bool leaning = driver != null && driver.TwistLean > 1e-4f;
+        bool leaned = leaning;
         while (Now - t0 < WalkTurnSeconds || (leaning && Now - t0 < WalkTurnSeconds + 1.5f))
         {
             yield return tick;
@@ -1686,6 +1694,7 @@ internal sealed partial class SelfTestRunner
             }
             bool was = leaning;
             leaning = driver != null && driver.TwistLean > 1e-4f;
+            leaned |= leaning;
             if (from >= 0 && (leaning || was))
                 released = gaps.Count + 1;
         }
@@ -1723,13 +1732,16 @@ internal sealed partial class SelfTestRunner
                 && lower >= 3
                 && reversals <= WalkTurnReversals
                 && peak <= (inward ? WalkTurnGapInward : WalkTurnGapMost)
-                // A lean still held when the steps ran out never let go: the shoulders stay off the hips.
-                && !leaning,
+                // A lean still held when the steps ran out never let go: the shoulders stay off the hips. One that
+                // was never there let nothing go, and a run that started twisted is another turn.
+                && leaned
+                && !leaning
+                && Mathf.Abs(twist0) <= 3f,
             F(
-                $"{way}, the item in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, from a {twist0:0.0} deg twist, the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
+                $"{way}, the item in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, from a {twist0:0.0} deg twist, the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : leaned ? "the lean let go" : "no lean seen")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
             ),
             F(
-                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {(inward ? WalkTurnGapInward : WalkTurnGapMost):0.000} m, the lean let go"
+                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {(inward ? WalkTurnGapInward : WalkTurnGapMost):0.000} m, the lean there and let go, from at most 3 deg of twist"
             ),
             fails,
             notes

@@ -1983,8 +1983,15 @@ internal sealed class RigDriver : MonoBehaviour
         var held = HeldTwist(bodyYaw, eyeLessNeck);
         BodyFromView = new Vector3(-viewDebt.X, 0f, -viewDebt.Z) + held;
         var twistDriver = AvatarPoseDriver.Of(c);
+        // What the lean left is the last physics step's: a rig turn no step has counted yet turns it with the body.
+        float uncountedTurn = Mathf.DeltaAngle(AvatarPatches.BodyFacing.CountedRigYaw, yaw);
         ChestFromView =
-            BodyFromView + (twistDriver != null ? twistDriver.TwistSwingLeft : Vector3.zero);
+            BodyFromView
+            + (
+                twistDriver != null && !float.IsNaN(uncountedTurn)
+                    ? Quaternion.AngleAxis(uncountedTurn, Vector3.up) * twistDriver.TwistSwingLeft
+                    : Vector3.zero
+            );
         // On a wall, rope or vine, or carried, the body faces its hold, not the look (Character.SetRotation,
         // Character.cs:1569-1586): nothing to step under. Before the first eye sample the eyes are a guess, which the
         // sample then replaces behind a blink: no walk on the guess.

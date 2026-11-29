@@ -572,6 +572,8 @@ internal sealed partial class SelfTestRunner
             yield return TcHeadTo(yaw, 0f, 0.6f, turnHands: true);
             yield return Wait(1f);
             float lean0 = driver != null ? driver.TwistLean : float.NaN;
+            // The bend itself, not only its target: a closed lean gate has a target and no bend.
+            float bend0 = driver != null ? driver.LeanDegrees : float.NaN;
             float goneAt = float.NaN;
             Script(hand).Stick = new Vector2(0f, 0.3f);
             float t0 = Now;
@@ -585,15 +587,18 @@ internal sealed partial class SelfTestRunner
             Script(hand).Stick = Vector2.zero;
             StanceJudges.Judge(
                 "vr.45c-walk-release",
-                lean0 >= 0.05f && !float.IsNaN(goneAt),
+                lean0 >= 0.05f && bend0 >= 5f && !float.IsNaN(goneAt),
                 F(
-                    $"{(left ? "left" : "right")} twist, the stick pushed 1.2 s under a wobbling head: the twist's lean {lean0:0.000} m before the push, {(float.IsNaN(goneAt) ? "still held when the stick let go" : F($"let go {goneAt:0.00} s into it"))}"
+                    $"{(left ? "left" : "right")} twist, the stick pushed 1.2 s under a wobbling head: the twist's lean {lean0:0.000} m ({bend0:0.0} deg of bend) before the push, {(float.IsNaN(goneAt) ? "still held when the stick let go" : F($"let go {goneAt:0.00} s into it"))}"
                 ),
-                "a lean of at least 0.05 m, let go while the stick is pushed",
+                "a lean of at least 0.05 m and 5 deg, let go while the stick is pushed",
                 fails,
                 notes
             );
             yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
+            // The head's return leaves the hips twisted the other way: a short push catches them up for the next case.
+            if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > 3f)
+                LocomotionInput.TestPush(new Vector2(0f, 0.3f), 0.15f);
             yield return TcSettle();
         }
     }
@@ -605,7 +610,6 @@ internal sealed partial class SelfTestRunner
     {
         var c = Character.localCharacter;
         var rig = VRRig.Instance;
-        float rest = ShouldersBeside(c, rig);
         var leanBack = SetForStep("Avatar", "BodyLean", false);
         if (leanBack == null)
         {
@@ -613,6 +617,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return Wait(0.5f);
+        // At rest with the lean already off, so the stance's own lean is in neither reading.
+        float rest = ShouldersBeside(c, rig);
         foreach (bool left in BothHands)
         {
             yield return TcHeadTo(

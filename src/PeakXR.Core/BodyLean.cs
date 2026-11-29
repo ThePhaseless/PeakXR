@@ -122,9 +122,10 @@ public static class BodyLean
     /// <summary>
     /// The twist's lean the target stands back by, <paramref name="dt"/> on: toward <paramref name="want"/>
     /// (<see cref="TwistBack"/>), taken up at <see cref="TwistBackRate"/> and let go at
-    /// <see cref="TwistReleaseRate"/>. While the hips catch up under move input (<paramref name="catchingUp"/>) a lean
-    /// that would shrink is kept, and let go once they stand: the twist goes out in a few steps there, and the
-    /// shoulders moving with it wobbled a held item 0.05 m against its hand.
+    /// <see cref="TwistReleaseRate"/>. While a twist is being closed with the body not just standing
+    /// (<paramref name="catchingUp"/>, <see cref="BodyTurn.ClosingTwist"/>) a lean that would shrink is kept, and let go
+    /// once the twist is closed: it goes out in a few steps there, and the shoulders moving with it wobbled a held
+    /// item 0.05 m against its hand.
     /// </summary>
     public static Vector2 TwistHeld(Vector2 held, Vector2 want, bool catchingUp, float dt)
     {

@@ -561,7 +561,6 @@ internal static class AvatarPatches
         {
             Turn.Reset();
             CatchingUp = false;
-            StepRigTurn = 0f;
             if (Lock.Locked)
                 Pivot.LogLock(false, "halt");
             Lock.Reset();
@@ -590,6 +589,9 @@ internal static class AvatarPatches
                 if (!c.IsLocal)
                     return;
                 float now = Time.fixedTime;
+                // A step that halts before it counts a rig turn counted none; one that halts after it (water) keeps it.
+                if (now != steppedAt)
+                    StepRigTurn = 0f;
                 if (now == steppedAt)
                 {
                     if (!float.IsNaN(Turn.Hips))

@@ -27,9 +27,9 @@ public partial class AvatarPoseDriver
 
     /// <summary>What the lean's target stands back by for this tick's twist (<see cref="BodyLean.TwistBack"/>, level,
     /// animated pose; <see cref="ApplyLean"/>), taken up at <see cref="BodyLean.TwistBackRate"/>, let go at
-    /// <see cref="BodyLean.TwistReleaseRate"/>, and kept while
-    /// the hips catch up under move input (<see cref="BodyLean.TwistHeld"/>). Zero without a
-    /// twist.</summary>
+    /// <see cref="BodyLean.TwistReleaseRate"/>, and kept while a
+    /// twist is being closed off a stand (<see cref="BodyTurn.ClosingTwist"/>, <see cref="BodyLean.TwistHeld"/>); it
+    /// turns with a counted rig turn. Zero without a twist.</summary>
     private Vector3 twistBack;
 
     /// <summary>This tick's swing of the neck point round the spine under the twist (level, animated pose), before any

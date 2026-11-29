@@ -542,5 +542,13 @@ public class BodyTurnTests
         Assert.False(BodyTurn.ClosingTwist(false, twist));
 
     [Fact]
+    public void ATwistOfHalfADegree_IsTheLeastThatIsStillBeingClosed()
+    {
+        Assert.Equal(0.5f, BodyTurn.ClosedTwist);
+        Assert.True(BodyTurn.ClosingTwist(false, 0.5f));
+        Assert.False(BodyTurn.ClosingTwist(false, -0.49f));
+    }
+
+    [Fact]
     public void AStandingTwist_IsHeldNotClosed() => Assert.False(BodyTurn.ClosingTwist(true, 25f));
 }
