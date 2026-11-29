@@ -3,13 +3,19 @@ using System.Collections.Generic;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The left hold's mirror plane (<see cref="LeftHold.Choose"/>), chosen once per item and grip pose at game size and
-/// reused at every drawn size: the holder sees the item drawn smaller and every peer at game size, and both must
-/// mirror it across the same plane (the Glizzy took Origin at game size and CentreZ drawn at x0.75). The first choice
-/// for a key stands until it is forgotten.
+/// The left hold's mirror plane (<see cref="LeftHold.Choose"/>), chosen once per item and grip pose at the default
+/// drawn size (<see cref="DecideScale"/>) and reused at every size: the holder sees the item drawn smaller and every
+/// peer at game size, and both must mirror it across the same plane (the Glizzy took Origin at game size and CentreZ
+/// drawn at x0.75). Deciding at game size made six items worse for the holder (#221), so the plane is the one the
+/// default drawn size picks, for every player whatever their own setting. The first choice for a key stands until it
+/// is forgotten.
 /// </summary>
 public sealed class LeftPlaneCache
 {
+    /// <summary>The drawn size every plane is decided at: <c>Interaction.HeldItemScale</c>'s default, a constant a peer
+    /// knows without the holder's setting.</summary>
+    public const float DecideScale = 0.75f;
+
     /// <summary>Most keys kept; past it the cache starts over.</summary>
     public const int Capacity = 256;
 

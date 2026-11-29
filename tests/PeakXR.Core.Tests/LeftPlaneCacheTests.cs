@@ -5,6 +5,11 @@ public class LeftPlaneCacheTests
     static readonly (int, int, int) Grip = (1, 2, 3);
 
     [Fact]
+    public void ThePlaneIsDecidedAtTheDefaultDrawnSize() =>
+        // A fixed size every player knows, peers included: Interaction.HeldItemScale's default, not anyone's setting.
+        Assert.Equal(0.75f, LeftPlaneCache.DecideScale);
+
+    [Fact]
     public void TheFirstChoiceStandsForEveryLaterAsk()
     {
         var cache = new LeftPlaneCache();

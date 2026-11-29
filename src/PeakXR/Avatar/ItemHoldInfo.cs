@@ -430,8 +430,8 @@ internal sealed class ItemHoldInfo
     /// read now would be the default grip's.</summary>
     internal bool MainLinePending => item != null && Left().MainPending;
 
-    /// <summary>Every left-hold plane put the left forearm deeper than the guard limit at game size, where the plane
-    /// is chosen, so the gap rules' choice stands (self-test vr.504).</summary>
+    /// <summary>Every left-hold plane put the left forearm deeper than the guard limit at the default drawn size, where
+    /// the plane is chosen, so the gap rules' choice stands (self-test vr.504).</summary>
     internal bool LeftPlanesOut => item != null && Left().PlanesOut;
 
     /// <summary>The left hold's forearm depth on its plane as the fit's straight forearm reads it (self-test vr.504,
@@ -812,7 +812,7 @@ internal sealed class ItemHoldInfo
         /// <summary>Degrees the left hold's mirror turns <see cref="MainU"/> (its reflected walked line leaves u).</summary>
         public float LeftLineOff;
 
-        /// <summary>Every left-hold plane was deeper than the guard limit at game size, where the plane is chosen
+        /// <summary>Every left-hold plane was deeper than the guard limit at the default drawn size, where the plane is chosen
         /// (<see cref="LeftPlaneCache"/>).</summary>
         public bool PlanesOut;
 
@@ -1060,10 +1060,10 @@ internal sealed class ItemHoldInfo
     /// <summary>Main lines walked at game size, shared by every drawn size of the same grip, mirror and shifts.</summary>
     private static readonly Dictionary<MainKey, SharedLine> mainLines = new();
 
-    /// <summary>Self-test vr.504: also decide each new plane at the drawn size and log where it differs.</summary>
+    /// <summary>Self-test vr.504: also decide each new plane as a game-size fit would and log where it differs.</summary>
     internal static bool LogDrawnPlanes;
 
-    /// <summary>Left planes chosen at game size, kept for every drawn size (Core <see cref="LeftPlaneCache"/>).</summary>
+    /// <summary>Left planes chosen at the default drawn size, kept for every size (Core <see cref="LeftPlaneCache"/>).</summary>
     private static readonly LeftPlaneCache planeCache = new();
 
     /// <summary>
@@ -1531,11 +1531,13 @@ internal sealed class ItemHoldInfo
         float limit = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s));
         bool decided = false;
         var poseCell = (0, 0, 0);
-        LeftPlane? drawnAlone = null;
+        LeftPlane? gameAlone = null;
         if (!listed)
         {
-            // The plane is chosen once at game size and kept at every drawn size (Core LeftPlaneCache), so the
-            // holder and every peer mirror the item alike; the shift and the forearm limit stay this size's own.
+            // The plane is chosen once at the default drawn size (Core LeftPlaneCache.DecideScale) and kept at every
+            // size, so the holder and every peer mirror the item alike whatever their own setting; the shift and the
+            // forearm limit stay this size's own.
+            const float at = LeftPlaneCache.DecideScale;
             poseCell = GripAlong.Cell(gameR.N(), MainCellStep);
             decided = !planeCache.TryGet(
                 item.itemID,
@@ -1548,37 +1550,39 @@ internal sealed class ItemHoldInfo
             {
                 float asymO = Asym(LeftPlane.Origin);
                 float asymX = Asym(LeftPlane.CentreX);
-                // The grip as fitted at game size: a move tilted against that size's forearm limit, a close-in shift
-                // fitted at that size.
-                var gripR1 = gripR;
-                var rotR1 = rotR;
-                if (s != 1f && useMove)
+                // The grip as fitted at the decision size: a move tilted against that size's forearm limit, a
+                // close-in shift fitted at that size.
+                bool here = Mathf.Approximately(s, at);
+                var gripD = gripR;
+                var rotD = rotR;
+                if (!here && useMove)
                 {
-                    rotR1 = MovedRotation(rightRig, gameR, gameRotR, 1f, log: false);
-                    gripR1 = gameR + MoveShift(rightRig, gameR, rotR1);
+                    rotD = MovedRotation(rightRig, gameR, gameRotR, at, log: false);
+                    gripD = gameR + MoveShift(rightRig, gameR, rotD);
                 }
-                else if (s != 1f && closeIn)
-                    gripR1 =
+                else if (!here && closeIn)
+                    gripD =
                         gameR
                         + CloseIn(
                             rightRig,
                             gameR,
                             rotR,
-                            1f,
-                            GripFit.ForearmCap(GameDepth(rightRig, gameR, gameRotR, 1f))
+                            at,
+                            GripFit.ForearmCap(GameDepth(rightRig, gameR, gameRotR, at))
                         );
                 result.Plane = Decide(
-                    gripR1,
-                    Fist(rightRig, gripR1, rotR1),
-                    (rotR1 * rightRig.ForearmInBone).N(),
-                    1f,
+                    gripD,
+                    Fist(rightRig, gripD, rotD),
+                    (rotD * rightRig.ForearmInBone).N(),
+                    at,
                     asymO,
                     asymX,
                     out result.PlanesOut
                 );
-                // Self-test vr.504 only: the plane this size would take on its own, the items the shared plane changes.
-                if (s != 1f && LogDrawnPlanes)
-                    drawnAlone = Decide(gripR, fistR, armDir, s, asymO, asymX, out _);
+                // Self-test vr.504 only: the plane a game-size decision (a peer's own) would take, the items the
+                // shared plane changes there.
+                if (s == 1f && LogDrawnPlanes)
+                    gameAlone = Decide(gripR, fistR, armDir, 1f, asymO, asymX, out _);
             }
         }
         HoldGuard.ForearmPoints(grip, armDir, armRight);
@@ -1667,7 +1671,7 @@ internal sealed class ItemHoldInfo
             planeCache.Remember(item.itemID, poseCell, useMove, result.Plane, result.PlanesOut);
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar] left plane {item.name}: {result.Plane}, chosen at game size{(drawnAlone is { } d && d != result.Plane ? $"; drawn x{s:0.00} alone it would take {d}" : "")}"
+                    $"[avatar] left plane {item.name}: {result.Plane}, chosen at the default drawn size x{LeftPlaneCache.DecideScale:0.00}{(gameAlone is { } g && g != result.Plane ? $"; game size alone would take {g}" : "")}"
                 )
             );
         }
@@ -1789,9 +1793,9 @@ internal sealed class ItemHoldInfo
                 out planesOut
             );
             // A plane shallower than the kept one was barred by the gap rules (a far end turned round, a front, a barrel).
-            if (planesOut && sc == 1f)
+            if (planesOut && sc == LeftPlaneCache.DecideScale)
                 Plugin.Log.LogInfo(
-                    $"[avatar] left hold {item.name} x1.00: every allowed plane deeper than the limit {lim:0.000} (Origin {depthO:0.000}, CentreX {depthX:0.000}, CentreZ {depthZ:0.000}); kept {plane}, the least deep allowed"
+                    $"[avatar] left hold {item.name} x{sc:0.00}: every allowed plane deeper than the limit {lim:0.000} (Origin {depthO:0.000}, CentreX {depthX:0.000}, CentreZ {depthZ:0.000}); kept {plane}, the least deep allowed"
                 );
             return plane;
         }
