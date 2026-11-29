@@ -1531,10 +1531,15 @@ internal sealed partial class SelfTestRunner
                     fails,
                     notes
                 );
-                notes.Add(
+                StanceJudges.Judge(
+                    "vr.311-walk-mirror",
+                    Mathf.Abs(outwardPeak - walkTurnPeak) <= WalkTurnMirror,
                     F(
-                        $"vr.311-walk-turn mirror: the gap's peak {outwardPeak:0.000} m outward with the item in the {(out0 > 0f ? "right" : "left")} hand, {walkTurnPeak:0.000} m in the other"
-                    )
+                        $"the gap's peak {outwardPeak:0.000} m outward with the item in the {(out0 > 0f ? "right" : "left")} hand, {walkTurnPeak:0.000} m in the other"
+                    ),
+                    F($"{WalkTurnMirror:0.000} m apart"),
+                    fails,
+                    notes
                 );
             }
         }
@@ -1563,11 +1568,24 @@ internal sealed partial class SelfTestRunner
     /// lean has let go after it (#183). Read in game: 0.034 and 0.038 m without a twist lean (40 degree twist limit);
     /// 0.056 and 0.051 m with the lean letting go as the hips turned; 0.037, 0.049 and 0.055 m with the lean kept
     /// through the catch-up and let go at <c>BodyLean.TwistReleaseRate</c>. Kept, the release adds no second hump; the
-    /// catch-up's own hump scatters 0.037-0.055 m run to run under a torso leaned 12 degrees (#265). The reversal
+    /// catch-up's own hump scatters 0.037-0.055 m run to run, and reads 0.064 m with the lean forced to zero, so it is
+    /// not the lean's (#265). The reversal
     /// count stays on the catch-up's steps, between steps with a new rendered frame (<see cref="GapReversals"/>).</summary>
     const float WalkTurnGapMost = 0.06f;
 
-    /// <summary>The last <see cref="WalkTurnItem"/>'s gap peak (m), for the mirror note.</summary>
+    /// <summary>vr.311-walk-turn turned inward, the item hand swinging across the body: the gap is already 0.06-0.08 m
+    /// when the stick is pushed, before the catch-up does anything. Read 0.083 and 0.092 m with the twist's lean and
+    /// 0.102 m without it (the lean forced to zero), so the lean adds nothing to it; its own limit from that baseline
+    /// (#265).</summary>
+    const float WalkTurnGapInward = 0.12f;
+
+    /// <summary>vr.311-walk-mirror: the most the outward walk-turn's gap peak differs between the item in one hand and
+    /// in the other (#183, handedness). Read 0.052 against 0.042 m, and 0.064 against 0.042 m with the twist's lean
+    /// forced to zero. Wider than the shoulders' 0.015 m: the right-hand reading alone scatters 0.037-0.055 m run to
+    /// run.</summary>
+    const float WalkTurnMirror = 0.02f;
+
+    /// <summary>The last <see cref="WalkTurnItem"/>'s gap peak (m), for the mirror clause.</summary>
     float walkTurnPeak;
 
     /// <summary>vr.311-walk-turn: the fewest of the catch-up's steps that must read a gap, so an item that left the
@@ -1681,6 +1699,7 @@ internal sealed partial class SelfTestRunner
             if (fresh[i])
                 peak = Mathf.Max(peak, gaps[i]);
         walkTurnPeak = peak;
+        bool inward = string.Equals(way, "inward", System.StringComparison.Ordinal);
         int seen = 0;
         // Judged steps only: those with a new rendered frame (GapReversals).
         for (int i = from; i < to; i++)
@@ -1700,14 +1719,14 @@ internal sealed partial class SelfTestRunner
                 && rigid == 0
                 && lower >= 3
                 && reversals <= WalkTurnReversals
-                && peak <= WalkTurnGapMost
+                && peak <= (inward ? WalkTurnGapInward : WalkTurnGapMost)
                 // A lean still held when the steps ran out never let go: the shoulders stay off the hips.
                 && !leaning,
             F(
                 $"{way}, the item in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
             ),
             F(
-                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {WalkTurnGapMost:0.000} m, the lean let go"
+                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {(inward ? WalkTurnGapInward : WalkTurnGapMost):0.000} m, the lean let go"
             ),
             fails,
             notes

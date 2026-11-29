@@ -119,6 +119,7 @@ internal static class StanceJudges
         "vr.45b-eyes-twist",
         "vr.45b-twist-mirror",
         "vr.311-twist-item",
+        "vr.311-walk-mirror",
         "vr.45c-glance-still",
         "vr.45c-point-self",
         "vr.45c-hand-face",
