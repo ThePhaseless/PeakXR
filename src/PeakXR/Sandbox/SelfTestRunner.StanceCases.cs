@@ -1503,8 +1503,41 @@ internal sealed partial class SelfTestRunner
         yield return Wait(2f);
         JudgeTwistItem(c, "left", fails, notes);
         yield return TurnHead(home, level, hands, -90f, 0f, 0f);
-        yield return WalkTurnItem(c, item, home, level, hands, 1f, fails, notes);
-        yield return WalkTurnItem(c, item, home, level, hands, -1f, fails, notes);
+        // Outward (toward the holding hand's side), then inward across the body; then the true mirror of the first:
+        // the item in the other hand, turned to that hand's side (#183, handedness).
+        float out0 = VRInput.LeftHanded ? -1f : 1f;
+        yield return WalkTurnItem(c, item, home, level, hands, out0, "outward", fails, notes);
+        float outwardPeak = walkTurnPeak;
+        yield return WalkTurnItem(c, item, home, level, hands, -out0, "inward", fails, notes);
+        yield return DropHeld();
+        if (SetForStep("Input", "DominantHand", VRInput.LeftHanded ? "Right" : "Left") == null)
+            notes.Add("vr.311-walk-turn mirror: skipped, no Input.DominantHand setting");
+        else
+        {
+            yield return null;
+            yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+            yield return Wait(1f);
+            var other = HeldItem();
+            if (other != null)
+            {
+                yield return WalkTurnItem(
+                    c,
+                    other,
+                    home,
+                    level,
+                    hands,
+                    -out0,
+                    "outward",
+                    fails,
+                    notes
+                );
+                notes.Add(
+                    F(
+                        $"vr.311-walk-turn mirror: the gap's peak {outwardPeak:0.000} m outward with the item in the {(out0 > 0f ? "right" : "left")} hand, {walkTurnPeak:0.000} m in the other"
+                    )
+                );
+            }
+        }
         yield return DropHeld();
         ReleaseHead();
         Conclude(fails, notes);
@@ -1533,6 +1566,9 @@ internal sealed partial class SelfTestRunner
     /// catch-up's own hump scatters 0.037-0.055 m run to run under a torso leaned 12 degrees (#265). The reversal
     /// count stays on the catch-up's steps, between steps with a new rendered frame (<see cref="GapReversals"/>).</summary>
     const float WalkTurnGapMost = 0.06f;
+
+    /// <summary>The last <see cref="WalkTurnItem"/>'s gap peak (m), for the mirror note.</summary>
+    float walkTurnPeak;
 
     /// <summary>vr.311-walk-turn: the fewest of the catch-up's steps that must read a gap, so an item that left the
     /// hand, or a hold with no controller-held pose, cannot pass with nothing counted.</summary>
@@ -1584,6 +1620,7 @@ internal sealed partial class SelfTestRunner
         Quaternion level,
         HandPoses hands,
         float side,
+        string way,
         List<string> fails,
         List<string> notes
     )
@@ -1643,6 +1680,7 @@ internal sealed partial class SelfTestRunner
         for (int i = from; i < through; i++)
             if (fresh[i])
                 peak = Mathf.Max(peak, gaps[i]);
+        walkTurnPeak = peak;
         int seen = 0;
         // Judged steps only: those with a new rendered frame (GapReversals).
         for (int i = from; i < to; i++)
@@ -1666,7 +1704,7 @@ internal sealed partial class SelfTestRunner
                 // A lean still held when the steps ran out never let go: the shoulders stay off the hips.
                 && !leaning,
             F(
-                $"the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
+                $"{way}, the item in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
             ),
             F(
                 $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {WalkTurnGapMost:0.000} m, the lean let go"
