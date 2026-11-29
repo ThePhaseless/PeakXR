@@ -44,9 +44,9 @@ internal sealed partial class SelfTestRunner
     /// vr.596, with <c>UI.ActionHints</c> on (put back after) and no use reaching the game
     /// (<see cref="SelfTestInputPatch.BlockUse"/>). In the right hand, then the left:
     /// <list type="bullet">
-    /// <item>each <see cref="GripAlong"/> skewer (<c>AtPickup</c>), held still in the air, grabbed with the hand bone
-    /// 60% of the way along its main line toward its farther end: within 3 s <see cref="LocalHold.GripChoice"/> is the
-    /// centimetres the test measured from that bone (±1), and the held hand passes <see cref="GripChoiceHold"/>;</item>
+    /// <item>each <see cref="GripAlong"/> skewer (<c>AtPickup</c>), held still in the air, grabbed with the controller on
+    /// the main fist's point 60% of the way along its main line toward its farther end: within 3 s
+    /// <see cref="LocalHold.GripChoice"/> is the centimetres the test measured from that bone on the held fit (±1), and the held hand passes <see cref="GripChoiceHold"/>;</item>
     /// <item><see cref="MovingChokeItem"/> grabbed the same way with the hand swaying along the stick through the grab
     /// and until the line lands: the choice is the bone where the grip took it (the frame
     /// <see cref="PhysicalInteraction.GrabFrame"/>, ±1 frame, ±1 cm), and the hand passes
@@ -202,8 +202,15 @@ internal sealed partial class SelfTestRunner
             Discard(world);
             yield break;
         }
-        var grip = info.HoldLocal(info.GripLocal, left, primaryGrip: true);
-        var target = world.transform.TransformPoint(grip + a * u);
+        // The controller, not the bone, goes to the fist's point on the line: a bone on the line with the hand's turn
+        // kept left the Cattail's left controller at the edge of the pickup's candidate sphere (no glow).
+        if (!info.MainFist(left, out var fist0))
+        {
+            failures.Add(item + ": no main fist on the item at rest");
+            Discard(world);
+            yield break;
+        }
+        var target = world.transform.TransformPoint(fist0 + a * u);
         // The game destroys the ground instance when the pickup lands, which can be inside the grip's ramp: the item's
         // frame is read now (it is kinematic, so it stays put until then).
         var toItem = world.transform.worldToLocalMatrix;
@@ -225,7 +232,7 @@ internal sealed partial class SelfTestRunner
                 )
             );
         }
-        yield return CloseBoneOn(left, world, target);
+        yield return CloseBoneOn(left, world, target, aimController: true);
         if (!stepOk || closeMiss != null)
         {
             StopSway(sway);
@@ -235,9 +242,8 @@ internal sealed partial class SelfTestRunner
             yield return GripTo(left, 0f, 0.05f);
             yield break;
         }
-        // The bone where the grip closed, in the item's frame: what the choice must follow.
+        // The bone where the grip closed, in the item's frame (read before the pickup lands): what the choice follows.
         var bone = toItem.MultiplyPoint3x4(BoneNow(left));
-        sbyte expected = GripAlong.ToWire(GripAlong.Along(bone.N(), grip.N(), u.N(), lo, hi));
         float press = Now;
         int pressFrame = Time.frameCount;
         yield return WaitFor(() => Holding(prefab) && LocalHold.ItemInLeftHand == left, 1.5f);
@@ -265,6 +271,18 @@ internal sealed partial class SelfTestRunner
         float landed = Now - press;
         int frames = Time.frameCount - pressFrame;
         StopSway(sway);
+        // Measured on the held fit: held, the item is drawn smaller and may take another mirror (the Glizzy's left
+        // default moves 0.118 m along the stick from its fit at rest), so the default grip and line are the held ones.
+        if (!held.MainLine(left, out var uH, out float loH, out float hiH))
+        {
+            failures.Add(F($"{item}: no main line once held ({landed:0.00} s after the press)"));
+            yield return ReleaseHeld();
+            yield return GripTo(left, 0f, 0.05f);
+            FreeTurn(left);
+            yield break;
+        }
+        var gripH = held.HoldLocal(held.GripLocal, left, primaryGrip: true);
+        sbyte expected = GripAlong.ToWire(GripAlong.Along(bone.N(), gripH.N(), uH.N(), loH, hiH));
         int lowest = expected,
             highest = expected;
         if (moving)
@@ -279,7 +297,7 @@ internal sealed partial class SelfTestRunner
                     || Mathf.Abs(frame - PhysicalInteraction.GrabFrame) > 1
                 )
                     continue;
-                int c = GripAlong.ToWire(GripAlong.Along(b.N(), grip.N(), u.N(), lo, hi));
+                int c = GripAlong.ToWire(GripAlong.Along(b.N(), gripH.N(), uH.N(), loH, hiH));
                 lowest = Mathf.Min(lowest, c);
                 highest = Mathf.Max(highest, c);
             }
@@ -464,19 +482,28 @@ internal sealed partial class SelfTestRunner
             );
         }
         // A parasol's free hand takes the shaft on either side of the main hand (GripAlong SecondAbove): a hand
-        // 0.25 m along the shaft each way closes on its own side of the main fist.
+        // 0.25 m along the shaft each way closes on its own side of the main fist where that side has room. Down the
+        // handle (the hand change's choice, about -20 cm) the handle below has none: both take the shaft above.
         if (GripAlong.TryGet(name, out var along) && along.SecondAbove)
         {
-            var pivot = info.HoldPivot(to);
-            info.SecondSpotHold(to, pivot + 0.25f * u, out var above);
-            info.SecondSpotHold(to, pivot - 0.25f * u, out var below);
-            float ta = Vector3.Dot(above - pivot, u);
-            float tb = Vector3.Dot(below - pivot, u);
-            line += F($"; shaft spots {ta:0.000} / {tb:0.000} m along from the main fist");
+            sbyte chosen = LocalHold.GripChoice;
+            ShaftSpots(out float ca, out float cb);
+            info.SetPoseChoice(0);
+            ShaftSpots(out float ta, out float tb);
+            line += F(
+                $"; shaft spots {ca:0.000} / {cb:0.000} m along from the main fist at {chosen} cm, {ta:0.000} / {tb:0.000} m at the default grip"
+            );
             if (!(ta > 0f && tb < 0f))
                 failures.Add(
                     F(
-                        $"{item}: the free hand does not take the shaft on both sides of the main hand (spots {ta:0.000} / {tb:0.000} m along)"
+                        $"{item}: at the default grip the free hand does not take the shaft on both sides of the main hand (spots {ta:0.000} / {tb:0.000} m along)"
+                    )
+                );
+            // Well down the handle; nearer the default the handle below may still have room.
+            if (chosen <= -10 && !(ca > 0f && cb > 0f))
+                failures.Add(
+                    F(
+                        $"{item}: at {chosen} cm the free hand does not take only the shaft above the main hand (spots {ca:0.000} / {cb:0.000} m along)"
                     )
                 );
         }
@@ -486,6 +513,16 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => !LocalHold.TwoHand, 1f);
         Plugin.Log.LogInfo("[selftest] vr.596 " + line);
         notes.Add(line);
+
+        // Where a hand 0.25 m up and down the shaft from the main fist closes, metres along u from that fist.
+        void ShaftSpots(out float above, out float below)
+        {
+            var pivot = info.HoldPivot(to);
+            info.SecondSpotHold(to, pivot + 0.25f * u, out var up);
+            info.SecondSpotHold(to, pivot - 0.25f * u, out var down);
+            above = Vector3.Dot(up - pivot, u);
+            below = Vector3.Dot(down - pivot, u);
+        }
     }
 
     /// <summary>
@@ -573,7 +610,7 @@ internal sealed partial class SelfTestRunner
             DespawnOne(world.gameObject);
     }
 
-    /// <summary>Sways the <paramref name="left"/> hand bone along <paramref name="dir"/> about
+    /// <summary>Sways the <paramref name="left"/> controller along <paramref name="dir"/> about
     /// <paramref name="centre"/> (world) from <paramref name="begin"/> (once the close's approach has ended) while
     /// <see cref="swaying"/>, and keeps each frame's bone in the item frame <paramref name="toItem"/>.</summary>
     IEnumerator Sway(bool left, Vector3 centre, Vector3 dir, Matrix4x4 toItem, float begin)
@@ -584,7 +621,7 @@ internal sealed partial class SelfTestRunner
             if (Now >= begin)
             {
                 var at = centre + dir * (SwayAmplitude * Mathf.Sin((Now - begin) * SwayRate));
-                SetHand(left, VRRig.Instance.Origin.InverseTransformPoint(ControllerFor(left, at)));
+                SetHand(left, VRRig.Instance.Origin.InverseTransformPoint(at));
             }
             yield return null;
         }
@@ -603,12 +640,16 @@ internal sealed partial class SelfTestRunner
     /// <summary>The <paramref name="left"/> hand, turned as it is, moved so its hand bone lands on
     /// <paramref name="bone"/>, then closed: with <paramref name="world"/> (an item at rest) once that item glows under
     /// it, a pickup; without, on the held item. When the item never glows it stays open and sets
-    /// <see cref="closeMiss"/>.</summary>
-    IEnumerator CloseBoneOn(bool left, Item world, Vector3 bone)
+    /// <see cref="closeMiss"/>. With <paramref name="aimController"/> the controller goes to the point instead.</summary>
+    IEnumerator CloseBoneOn(bool left, Item world, Vector3 bone, bool aimController = false)
     {
         HoldTurn(left, Script(left).Rotation);
         LookAtPoint(bone);
-        yield return MoveTo(left, () => ControllerFor(left, bone), CloseApproach);
+        yield return MoveTo(
+            left,
+            () => aimController ? bone : ControllerFor(left, bone),
+            CloseApproach
+        );
         closeMiss = null;
         if (world != null)
         {

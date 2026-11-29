@@ -623,6 +623,20 @@ internal sealed class ItemHoldInfo
         return true;
     }
 
+    /// <summary>The bound item's default main fist in the <paramref name="primaryLeft"/> hold, item frame at game
+    /// size (self-tests aim a controller there). False without a main line.</summary>
+    internal bool MainFist(bool primaryLeft, out Vector3 fist)
+    {
+        fist = default;
+        if (item == null || !hasAlong)
+            return false;
+        ref readonly var f = ref Left();
+        if (!f.HasMain)
+            return false;
+        fist = HoldLocal(f.MainFist, primaryLeft, primaryGrip: true);
+        return true;
+    }
+
     /// <summary>The item-frame pose that follows the plain mirror of the right hold for a left-primary hold
     /// (<see cref="LeftHold.Correction"/>).</summary>
     public void LeftCorrection(out Vector3 pos, out Quaternion rot)
