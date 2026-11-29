@@ -190,6 +190,23 @@ public static class HoldSweep
     /// <summary>The knights' measured 0.061 m plus 0.01 m.</summary>
     private const float KnightDepth = 0.071f;
 
+    /// <summary>vr.504's budget for one left-hold fit and for one frame's slice of the main-line walks,
+    /// milliseconds: a fit runs on the frame an item is first held at a grip pose (#254), and a stick's main line is
+    /// walked over the frames after it (#221).</summary>
+    public const float FitBudgetMs = 5f;
+
+    /// <summary>The middle of three readings.</summary>
+    public static float Median(float a, float b, float c) =>
+        MathF.Max(MathF.Min(a, b), MathF.Min(MathF.Max(a, b), c));
+
+    /// <summary>
+    /// vr.504's verdict on an item whose fit or walk slice went over <see cref="FitBudgetMs"/>, from three fresh
+    /// re-timings: over when their median is, since a one-off stall in a single step (the first walk's JIT, a
+    /// preempted frame) lands on a different item each run. A reading that could not be taken (NaN) fails.
+    /// </summary>
+    public static bool RetimedOverBudget(float a, float b, float c) =>
+        float.IsNaN(a) || float.IsNaN(b) || float.IsNaN(c) || Median(a, b, c) > FitBudgetMs;
+
     /// <summary>The known difference of the left hold of <paramref name="item"/> (a prefab name), or null when it is
     /// judged in full.</summary>
     public static KnownLeftHold? KnownLeft(string item) =>

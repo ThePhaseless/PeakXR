@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace PeakXR.Core.Tests;
 
 public class TwoHandPoseTests
@@ -367,6 +369,56 @@ public class TwoHandPoseTests
         TestUtil.Near(-TwoHandPose.LineMaxRun, lo);
         TestUtil.Near(TwoHandPose.LineMaxRun, hi);
         Assert.Equal(61, calls);
+    }
+
+    public static TheoryData<int> StepCases => new() { 0, 1, 2, 3, 4, 5 };
+
+    static Func<float, bool> StepCase(int i) =>
+        i switch
+        {
+            0 => _ => true,
+            1 => s => MathF.Abs(s) > 0.001f,
+            2 => s => s >= -0.13f && s <= 0.01f,
+            3 => s => s < 0.05f || s > 0.07f,
+            4 => s => s > -0.01f && s < 0.33f,
+            _ => s => MathF.Abs(s) < 0.01f,
+        };
+
+    [Theory]
+    [MemberData(nameof(StepCases))]
+    public void LineExtentSteps_ProbesAndEndsAsLineExtent(int i)
+    {
+        var ok = StepCase(i);
+        var probed = new List<float>();
+        TwoHandPose.LineExtent(
+            t =>
+            {
+                probed.Add(t);
+                return ok(t);
+            },
+            out var lo,
+            out var hi
+        );
+        var stepped = new List<float>();
+        var run = new TwoHandPose.LineRun();
+        var steps = TwoHandPose.LineExtentSteps(
+            t =>
+            {
+                stepped.Add(t);
+                return ok(t);
+            },
+            run
+        );
+        int yields = 0;
+        while (steps.MoveNext())
+        {
+            yields++;
+            // One probe per step: the time-sliced walk stops after the probe that crosses its budget.
+            Assert.Equal(yields, stepped.Count);
+        }
+        Assert.Equal(probed, stepped);
+        Assert.Equal(lo, run.Lo);
+        Assert.Equal(hi, run.Hi);
     }
 
     [Fact]

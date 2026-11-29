@@ -981,3 +981,38 @@ public class PoseSignatureTests
         Assert.True(PoseCodec.MaxPacketSize > PoseCodec.MaxSize);
     }
 }
+
+public class PoseGripChoiceBlendTests
+{
+    static PosePacket Hand(sbyte grip) =>
+        new()
+        {
+            Flags = PoseFlags.RightHand,
+            RightHandPosition = new Vector3(0, 1, 0),
+            RightHandRotation = Quaternion.Identity,
+            GripChoice = grip,
+        };
+
+    [Fact]
+    public void Differs_WhenOnlyTheChoiceChanges()
+    {
+        Assert.True(PoseBlend.Differs(Hand(0), Hand(6), 0.005f, 1f, 0.02f));
+        Assert.False(PoseBlend.Differs(Hand(6), Hand(6), 0.005f, 1f, 0.02f));
+    }
+
+    [Fact]
+    public void Lerp_CarriesTheChoiceOfTheFrameItCopies()
+    {
+        Assert.Equal(3, PoseBlend.Lerp(Hand(3), Hand(-7), 0.25f).GripChoice);
+        Assert.Equal(-7, PoseBlend.Lerp(Hand(3), Hand(-7), 0.75f).GripChoice);
+    }
+
+    [Fact]
+    public void ToLocalAndToWorld_KeepTheChoice()
+    {
+        var p = Hand(-12);
+        var local = PoseFrame.ToLocal(p, new Vector3(4f, 0f, 2f), 30f, 10f);
+        Assert.Equal(-12, local.GripChoice);
+        Assert.Equal(-12, PoseFrame.ToWorld(local, Vector3.Zero, 30f, 50f).GripChoice);
+    }
+}

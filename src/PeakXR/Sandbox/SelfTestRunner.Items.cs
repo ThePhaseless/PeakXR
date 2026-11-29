@@ -64,7 +64,7 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.160-use-routes", 40f, UseRoutesStep());
         // Restoring: a timeout mid-step must not leave Avatar.ArmIK off (DaggerArmIkOff).
         yield return Restoring("vr.595-dagger-both-hands", 45f, DaggerBothHandsStep());
-        yield return ItemStep("vr.161-drink", "Antidote", 35f, DrinkStep);
+        yield return ItemStep("vr.161-drink", "Antidote", 180f, DrinkStep);
         yield return ItemStep("vr.162-build-not-at-mouth", "Checkpoint Flag", 20f, NotAtMouthStep);
         yield return ItemStep("vr.163-build", "Checkpoint Flag", 30f, BuildStep);
         yield return ItemStep("vr.164-commune-guard", "Cursed Skull", 25f, CommuneGuardStep);
@@ -3678,7 +3678,8 @@ internal sealed partial class SelfTestRunner
     /// (the whole-item rule drank here); raised by its opening (<see cref="HeldItemPoints.Opening"/>) it is drunk
     /// through its cast (<c>lastFinishedCast</c>, Item.cs:272): the status it cures (Poison for the Antidote,
     /// <c>Action_ModifyStatus</c>, Action_ModifyStatus.cs:21, set up with <c>AddStatus</c>,
-    /// CharacterAfflictions.cs:712) falls, and no refusal cue fires.</summary>
+    /// CharacterAfflictions.cs:712) falls, and no refusal cue fires. The Antidote, then the Cure-All (both held by
+    /// the neck), each in the right hand, then the left.</summary>
     IEnumerator DrinkStep(Item prefab)
     {
         if (!InteractConfig.Instance.EatAtMouth)
@@ -3686,20 +3687,65 @@ internal sealed partial class SelfTestRunner
             stepSkip = "EatAtMouth is off";
             yield break;
         }
+        var cureAll = FindItem(SandboxActions.Items, "Cure-All");
+        if (cureAll == null)
+        {
+            Fail("no item matching 'Cure-All' in the item database");
+            yield break;
+        }
+        var notes = new List<string>();
+        foreach (var drink in new[] { prefab, cureAll })
+        {
+            for (int h = 0; h < 2; h++)
+            {
+                if (notes.Count > 0)
+                {
+                    // The last pass's drink (or its empty bottle) goes, and the hands start again from the rest.
+                    yield return ReleaseHeld();
+                    BeginHands();
+                    yield return Wait(0.3f);
+                }
+                yield return DrinkPass(drink, h == 1, notes);
+                if (!stepOk)
+                {
+                    if (notes.Count > 0)
+                        failNote += "; passed before: " + string.Join("; ", notes);
+                    yield break;
+                }
+            }
+        }
+        Note(string.Join("; ", notes));
+    }
+
+    /// <summary>One <see cref="DrinkStep"/> pass: <paramref name="prefab"/> given and moved to the asked hand.</summary>
+    IEnumerator DrinkPass(Item prefab, bool left, List<string> notes)
+    {
         yield return GiveAndHold(prefab);
         if (!stepOk)
             yield break;
+        if (LocalHold.ItemInLeftHand != left)
+        {
+            // The hand change moves no hand, as vr.504's does: an arrival there, like the give.
+            LocalHold.ItemInLeftHand = left;
+            PhysicalInteraction.ItemArrived(left);
+            yield return Wait(0.8f);
+        }
         var c = Character.localCharacter;
         var item = HeldItem();
-        bool left = LocalHold.ItemInLeftHand;
+        string who = $"{prefab.name} {(left ? "left" : "right")}";
+        if (item == null)
+        {
+            Fail($"{who}: the drink left the hand before the pass");
+            yield break;
+        }
         if (!StatusEffect(item, out var status, out float change) || change >= 0f)
         {
-            Fail($"{item.name} lowers no status (Action_ModifyStatus), nothing to measure");
+            Fail($"{who} lowers no status (Action_ModifyStatus), nothing to measure");
             yield break;
         }
         if (!ItemGestures.AtMouth(item))
         {
-            Fail($"{item.name} routes to {ItemGestures.UseOf(item)}, not to the mouth");
+            Fail($"{who} routes to {ItemGestures.UseOf(item)}, not to the mouth");
             yield break;
         }
         yield return GripForUse(left);
@@ -3742,17 +3788,17 @@ internal sealed partial class SelfTestRunner
             $"base at the mouth: nearest {baseGap:0.00} m, opening nearest {openingGap:0.00} m, cast {baseCast}";
         if (baseCast)
         {
-            Fail($"{prefab.name} drunk by its base: " + baseNote);
+            Fail($"{who} drunk by its base: " + baseNote);
             yield break;
         }
         if (baseGap > MouthZone.Radius)
         {
-            Fail($"{prefab.name}'s base never reached the mouth, nothing judged: " + baseNote);
+            Fail($"{who}: the base never reached the mouth, nothing judged: " + baseNote);
             yield break;
         }
         if (item == null || c.data.currentItem != item)
         {
-            Fail($"{prefab.name} left the hand with its base at the mouth: " + baseNote);
+            Fail($"{who} left the hand with its base at the mouth: " + baseNote);
             yield break;
         }
 
@@ -3797,7 +3843,7 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
         float after = afflictions.GetCurrentStatus(status);
         var note =
-            $"{prefab.name}: {triggerNote}; {baseNote}; by the opening drunk {drunk}, cast progress {progress:0.00} of {useTime:0.0} s, {status} {before:0.00} -> {after:0.00} (item changes it by {change:+0.00;-0.00}), hand {drinkHand:0.000} m from the eyes (a drink has no hand rule)";
+            $"{who}: {triggerNote}; {baseNote}; by the opening drunk {drunk}, cast progress {progress:0.00} of {useTime:0.0} s, {status} {before:0.00} -> {after:0.00} (item changes it by {change:+0.00;-0.00}), hand {drinkHand:0.000} m from the eyes (a drink has no hand rule)";
         if (!drunk)
             Fail(
                 (
@@ -3810,7 +3856,7 @@ internal sealed partial class SelfTestRunner
         else if (before - after < Mathf.Min(-change, before) * 0.5f)
             Fail($"drunk but {status} did not fall: " + note);
         else
-            Note(note);
+            notes.Add(note);
     }
 
     /// <summary>Holds the drink hand turned so the held drink's opening (<see cref="HeldItemPoints.Opening"/>) points

@@ -1143,7 +1143,9 @@ internal sealed partial class SelfTestRunner
         // A's own client shows, since a held item follows the controller free of a hand that cannot reach it.
         bool item = c.data.currentItem != null;
         j.Bool("holdL", item && (driver.Pose.TwoHandHold || driver.Pose.ItemInLeftHand))
-            .Bool("holdR", item && (driver.Pose.TwoHandHold || !driver.Pose.ItemInLeftHand));
+            .Bool("holdR", item && (driver.Pose.TwoHandHold || !driver.Pose.ItemInLeftHand))
+            // The main grip A chose on it (AvatarPose.GripChoice), which a modded B draws from the pose stream.
+            .Num("gripChoice", item ? driver.Pose.GripChoice : 0);
     }
 
     void Extra(string key, Vector3 v) =>

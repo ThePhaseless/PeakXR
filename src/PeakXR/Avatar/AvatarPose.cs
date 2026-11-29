@@ -37,4 +37,8 @@ public struct AvatarPose
 
     public Quaternion LeftAimInGrip;
     public Quaternion RightAimInGrip;
+
+    /// <summary>The main grip chosen on the held item (<see cref="LocalHold.GripChoice"/>): a modded peer cannot
+    /// derive it from the hands, so it rides the pose stream; 0 is the default grip.</summary>
+    public sbyte GripChoice;
 }

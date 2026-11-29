@@ -31,6 +31,10 @@ internal sealed partial class SelfTestRunner
     /// anyway (vr.244's hands landed within 0.03 s in run 21).</summary>
     const float SweepLand = 2f;
 
+    /// <summary>Seconds past the settle a stick's main line gets to finish its walk (ItemHoldInfo.MainWalk: FireWood's
+    /// 11.7 ms at about 1 ms a frame is some 12 frames).</summary>
+    const float SweepWalkWait = 3f;
+
     /// <summary>Seconds one item may take, give to release, before the sweep records it and moves on.</summary>
     const float SweepItemBudget = 15f;
 
@@ -248,9 +252,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.504: named left planes that broke a rule the collider planes keep.</summary>
     readonly List<string> sweepNamedProblems = new();
 
-    /// <summary>vr.504 fails when one left-hold fit takes longer than this, milliseconds: a fit runs on the frame an
-    /// item is first held at a grip pose.</summary>
-    const float SweepFitBudget = 5f;
+    /// <summary>vr.504: moved grips (GripMove) the forearm guard refused, so the game's grip stays.</summary>
+    readonly List<string> sweepDroppedGrips = new();
+
+    /// <summary>vr.504: items whose left hold mirrors across another plane at the drawn size than at game size.</summary>
+    readonly List<string> sweepPlaneMismatch = new();
 
     IEnumerator HoldSweepStep()
     {
@@ -309,6 +315,7 @@ internal sealed partial class SelfTestRunner
         // Nothing the resting hold asks for reaches the game; what asked is read and listed (atRest).
         SelfTestInputPatch.BlockUse = true;
         sweepSampling = true;
+        ItemHoldInfo.LogDrawnPlanes = true;
         // Every item fitted and timed here, also those an earlier step fitted.
         ItemHoldInfo.ForgetFits();
         (ItemHoldInfo.FitCount, ItemHoldInfo.FitMilliseconds, ItemHoldInfo.FitMillisecondsMax) = (
@@ -317,6 +324,8 @@ internal sealed partial class SelfTestRunner
             0f
         );
         sweepNamedProblems.Clear();
+        sweepDroppedGrips.Clear();
+        sweepPlaneMismatch.Clear();
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
@@ -385,6 +394,7 @@ internal sealed partial class SelfTestRunner
         }
         SelfTestInputPatch.BlockUse = false;
         sweepSampling = false;
+        ItemHoldInfo.LogDrawnPlanes = false;
         FreeTurn(true);
         FreeTurn(false);
 
@@ -457,8 +467,39 @@ internal sealed partial class SelfTestRunner
         );
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.504 left-hold fits: {ItemHoldInfo.FitCount}, {ItemHoldInfo.FitMilliseconds:0.0} ms in all, longest {ItemHoldInfo.FitMillisecondsMax:0.00} ms"
+                $"[selftest] vr.504 left-hold fits: {ItemHoldInfo.FitCount}, {ItemHoldInfo.FitMilliseconds:0.0} ms in all, longest {ItemHoldInfo.FitMillisecondsMax:0.00} ms ({ItemHoldInfo.FitLongest})"
             )
+        );
+        // A fit or walk slice over budget is timed again three times on a fresh copy at rest: a one-off stall in a
+        // single step (the first walk's JIT, a preempted frame) lands on a different item each run (#221).
+        var retimed = new List<string>();
+        var overMedian = new List<string>();
+        foreach (var (slow, first) in new List<(string, float)>(ItemHoldInfo.OverBudgetItems))
+        {
+            var prefab = FindItem(all, slow);
+            var world =
+                prefab != null && string.Equals(prefab.name, slow, StringComparison.Ordinal)
+                    ? SpawnTestItem(prefab.name, HandSpot(false))
+                    : null;
+            var at = new float[3];
+            for (int n = 0; n < at.Length; n++)
+            {
+                yield return WaitFor(() => world == null || info.Bind(world) && info.FitReady, 2f);
+                at[n] = world != null && info.Bind(world) ? info.Retime() : float.NaN;
+                yield return null;
+            }
+            // The first reading stays next to the median, so a cold cost that creeps up stays visible.
+            string reading = F(
+                $"{slow} first {first:0.00} ms, median {HoldSweep.Median(at[0], at[1], at[2]):0.00} ms ({at[0]:0.00}, {at[1]:0.00}, {at[2]:0.00})"
+            );
+            retimed.Add(reading);
+            if (HoldSweep.RetimedOverBudget(at[0], at[1], at[2]))
+                overMedian.Add(reading);
+            Discard(world);
+        }
+        Plugin.Log.LogInfo(
+            F($"[selftest] vr.504 over budget, timed again ({retimed.Count}): ")
+                + (retimed.Count > 0 ? string.Join("; ", retimed) : "none")
         );
         Plugin.Log.LogInfo(
             F($"[selftest] vr.504 left hold known to differ ({knownLeft.Count}): ")
@@ -475,6 +516,8 @@ internal sealed partial class SelfTestRunner
         string tally = F(
             $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground, {unlike.Count} left hold(s) unlike the right"
         );
+        if (retimed.Count > 0)
+            tally += "; over the fit budget once, timed again: " + string.Join("; ", retimed);
         if (
             fail > 0
             || lost.Count > 0
@@ -483,7 +526,9 @@ internal sealed partial class SelfTestRunner
             || unlike.Count > 0
             || staleKnown.Count > 0
             || sweepNamedProblems.Count > 0
-            || ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
+            || sweepDroppedGrips.Count > 0
+            || sweepPlaneMismatch.Count > 0
+            || overMedian.Count > 0
             || died != null
         )
             Fail(
@@ -519,10 +564,21 @@ internal sealed partial class SelfTestRunner
                             : ""
                     )
                     + (
-                        ItemHoldInfo.FitMillisecondsMax > SweepFitBudget
-                            ? F(
-                                $"; a left-hold fit took {ItemHoldInfo.FitMillisecondsMax:0.00} ms (budget {SweepFitBudget:0} ms)"
-                            )
+                        sweepPlaneMismatch.Count > 0
+                            ? "; left plane differs between the drawn size and game size: "
+                                + string.Join("; ", sweepPlaneMismatch)
+                            : ""
+                    )
+                    + (
+                        sweepDroppedGrips.Count > 0
+                            ? "; a moved or chosen grip the forearm guard dropped: "
+                                + string.Join("; ", sweepDroppedGrips)
+                            : ""
+                    )
+                    + (
+                        overMedian.Count > 0
+                            ? "; left-hold fits or main-line walking over their budget (HoldSweep.FitBudgetMs) on the median of three re-timings: "
+                                + string.Join("; ", overMedian)
                             : ""
                     )
             );
@@ -633,6 +689,22 @@ internal sealed partial class SelfTestRunner
                     break;
                 }
             }
+            // A stick's main line is walked over the frames after its fit (ItemHoldInfo.MainWalk): the hold, its second
+            // hand's line and spot are read with the fit and the line in.
+            bool stick = GripAlong.TryGet(prefab.name, out _);
+            yield return WaitFor(
+                () =>
+                    item == null
+                    || !info.Bind(item)
+                    || ((!stick || info.FitReady) && !info.MainLinePending),
+                SweepWalkWait
+            );
+            if (stick && item != null && (!info.FitReady || info.MainLinePending))
+                lost.Add(
+                    F(
+                        $"{prefab.name}: {(info.FitReady ? "main line still walking" : "no fit")} {SweepWalkWait:0} s after the settle"
+                    )
+                );
             if (item == null || HeldItem() != item || !info.Bind(item))
             {
                 lost.Add($"{prefab.name} left the {(left ? "left" : "right")} hand");
@@ -709,6 +781,17 @@ internal sealed partial class SelfTestRunner
             }
             else
                 row.Right = hold;
+            // A grip move the guard refused leaves the game's grip in place, which no other clause sees.
+            info.MovedGrip(out _, out _, out bool moveDropped);
+            if (moveDropped)
+                sweepDroppedGrips.Add($"{prefab.name} {(left ? "left" : "right")}: move");
+            // A peer draws the item at game size, where the forearm sits deeper: the same grips must hold there.
+            if (!left && info.DropsAtGameSize(out bool moveDropped1) && moveDropped1)
+                sweepDroppedGrips.Add($"{prefab.name} at game size: move");
+            // The holder (drawn smaller) and a peer (game size) must mirror the left hold across one plane, whichever
+            // size fits first: both orders from a forgotten plane.
+            if (left && info.PlaneOrderHolds(out bool samePlane, out string planes) && !samePlane)
+                sweepPlaneMismatch.Add($"{prefab.name}: {planes}");
             // One close shot a hand: the right always, the left where it is no plain mirror or did not pass, and both
             // in a run filtered to named items (-peakxr-sweep-items), for the side-by-side symmetry check.
             if (
@@ -892,8 +975,10 @@ internal sealed partial class SelfTestRunner
                     )
                 );
         }
+        // A moved grip's allowance (Core GripMoveEntry.Allowance): the collider hull reads that much deeper than the
+        // drawn mesh there, measured offline (the BalloonBunch's knot, #221), so the guard and this judge agree.
         if (!float.IsInfinity(clear))
-            r.ForearmDepth = radius - clear;
+            r.ForearmDepth = radius - clear - info.MoveAllowance;
         r.GameForearmDepth =
             left ? right?.GameForearmDepth ?? float.NaN
             : float.IsInfinity(gameClear) ? float.NaN
@@ -946,20 +1031,22 @@ internal sealed partial class SelfTestRunner
         float poseAngle = Quaternion.Angle(t.rotation, rot);
 
         // The second hand's fist on its grip (the left hand bone there, as the game's left IK puts it): on the hold's
-        // effective second grip, and on the game's own Hand_L in its right hold. A rightHandOnly item offers no second
-        // grip (vanilla never joins a left hand to it), so both stay NaN.
+        // effective second grip (its point and rotation, which GripMove may take from a mirrored Hand_R), and on the
+        // game's own Hand_L in its right hold. A rightHandOnly item offers no second grip (vanilla never joins a left
+        // hand to it), so both stay NaN.
         var leftRig = driver.HandRigOf(true);
-        if (info.GripLeft != null && leftRig != null && !item.rightHandOnly)
+        if (info.HasSecondGrip && leftRig != null)
         {
             // The second bone sits on its grip as drawn (AvatarPoseDriver.JoinTwoHand), so the grip itself is the pivot.
-            var gripL = info.GripLeft.localPosition;
-            r.GameSecondGap = DrawnGap(item, FistOnGrip(t, info.GripLeft, leftRig), gripL, s);
+            if (info.GripLeft != null)
+                r.GameSecondGap = DrawnGap(
+                    item,
+                    FistOnGrip(t, info.GripLeft, leftRig),
+                    info.GripLeft.localPosition,
+                    s
+                );
             var effL = info.SecondGripLocal;
-            var second = FistOnGrip(
-                effL,
-                Quaternion.Inverse(t.rotation) * info.GripLeft.rotation,
-                leftRig
-            );
+            var second = FistOnGrip(effL, info.SecondGripRotLocal, leftRig);
             r.SecondGap = DrawnGap(
                 item,
                 info.HoldLocal(second, left, primaryGrip: false),
@@ -991,18 +1078,25 @@ internal sealed partial class SelfTestRunner
         var nearLocal = t.InverseTransformPoint(near);
         var eff = info.GripLocal;
         var gameR = info.GripRight != null ? info.GripRight.localPosition : Vector3.zero;
-        float shiftL = info.HasSecondGrip
-            ? Vector3.Distance(info.SecondGripLocal, info.GripLeft.localPosition)
-            : float.NaN;
+        float shiftL = info.HasSecondGrip ? info.LeftGripShift.magnitude : float.NaN;
+        string moved =
+            info.MovedGrip(out var moveAt, out float moveTurn, out bool moveDropped)
+                ? F($"({moveAt.x:0.000}, {moveAt.y:0.000}, {moveAt.z:0.000}) turn {moveTurn:0} deg")
+            : moveDropped ? "dropped"
+            : "none";
         if (!driver.HeldGuard(left, out float share, out float slide, out float modelDepth))
             share = slide = modelDepth = float.NaN;
-        float line = info.SecondLine(out var lineA, out var lineB)
-            ? Vector3.Distance(lineA, lineB)
-            : float.NaN;
+        bool hasLine = info.SecondLineHold(left, out var lineA, out var lineB, out bool foreLine);
+        float line = hasLine ? Vector3.Distance(lineA, lineB) : float.NaN;
+        string lineKind =
+            !hasLine ? "none"
+            : foreLine ? "fore"
+            : line > 0f ? "walked"
+            : "point";
         return Judged(
             r,
             F(
-                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {line:0.000} m, rho {item.rightHandOnly}, planes out {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}"
+                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {lineKind} {line:0.000} m ({lineA.x:0.000}, {lineA.y:0.000}, {lineA.z:0.000}) to ({lineB.x:0.000}, {lineB.y:0.000}, {lineB.z:0.000}), rho {item.rightHandOnly}, planes out at x{LeftPlaneCache.DecideScale:0.00} {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}, move {moved}, second grip {info.SecondKind}"
             )
         );
     }
@@ -1027,7 +1121,7 @@ internal sealed partial class SelfTestRunner
         FistOnGrip(grip.localPosition, Quaternion.Inverse(item.rotation) * grip.rotation, rig);
 
     /// <summary>Where a hand closes on a grip at <paramref name="gripPos"/> with <paramref name="gripRot"/> (item
-    /// frame): the effective grips keep the game's rotation and move only their position.</summary>
+    /// frame): an effective grip's rotation is the game's unless GripMove turns it.</summary>
     static Vector3 FistOnGrip(Vector3 gripPos, Quaternion gripRot, HandRig rig)
     {
         rig.ControllerToBone(out var lp, out var lr);

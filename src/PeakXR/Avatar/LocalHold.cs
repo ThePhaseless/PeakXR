@@ -9,9 +9,14 @@ internal static class LocalHold
     public static bool ItemInLeftHand;
     public static bool TwoHand;
 
+    /// <summary>The main grip the player chose on the held item (<see cref="Core.GripAlong"/> centimetres along its
+    /// main line, 1 for the Cursed Skull's jaw); 0 is the default grip. Set at pickup and at a hand change.</summary>
+    public static sbyte GripChoice;
+
     public static void Reset()
     {
         ItemInLeftHand = false;
         TwoHand = false;
+        GripChoice = 0;
     }
 }
