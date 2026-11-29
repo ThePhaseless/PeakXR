@@ -1672,7 +1672,7 @@ internal sealed partial class SelfTestRunner
         int turns = lower0;
         Script(hand).Stick = new Vector2(0f, WalkTurnStick);
         float t0 = Now;
-        // The twist's lean waits out the catch-up and lets go after it (BodyLean.TwistHeld): the steps go on until it
+        // The twist's lean is kept while the twist is being closed and lets go after (BodyLean.TwistHeld): the steps go on until it
         // has, so the judge covers the shoulders coming back under the hand, which the player sees too.
         bool leaning = driver != null && driver.TwistLean > 1e-4f;
         bool leaned = leaning;
