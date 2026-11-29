@@ -16,7 +16,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.284, in each hand: an Apple in hand, the same hand pointed at a Backpack on the ground 1.2 m ahead opens its
     /// panel; its laser on pocket 1 and a slow release put the Apple there (<c>Backpack.Stash</c>, Backpack.cs:119),
-    /// the pocket the laser showed (#105), not in hand nor on the ground.
+    /// the pocket the laser showed (#105), not in hand nor on the ground. In the left pass the right hand rests where it
+    /// may arm on the pack first; the left hand must still own the panel, as the newest hand to arm.
     /// </summary>
     IEnumerator GroundPackStashStep()
     {

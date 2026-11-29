@@ -174,8 +174,8 @@ public static class ItemHoldTable
 
     /// <summary>Whether the free hand gripping the held item becomes a two-hand hold: any item the table allows
     /// a second hand on, and any the game itself holds in both hands (<paramref name="vanillaBothHands"/>: not
-    /// <c>rightHandOnly</c>, CharacterItems.cs:641-651), whatever the table says. Never your pack carried Held
-    /// (<paramref name="strapCarry"/>, #257): it hangs from one fist by its strap, though the game holds it in both.</summary>
+    /// <c>rightHandOnly</c>, CharacterItems.cs:641-651), whatever the table says. Never a held backpack
+    /// (<paramref name="strapCarry"/>, #257), carried or not: it hangs from one fist by its strap, though the game holds it in both.</summary>
     public static bool AcceptsSecondHand(
         Handedness handedness,
         bool vanillaBothHands = false,

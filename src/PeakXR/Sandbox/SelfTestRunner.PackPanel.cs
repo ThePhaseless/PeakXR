@@ -916,7 +916,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.588, with each hand carrying: an Apple pre-stashed; the carry Held with the other hand empty. The other
     /// hand's grip on the Apple's row switches the carry Worn and the Apple arrives in that hand; the weight is the
-    /// same before the take-off, in Held and in Worn (it never leaves <c>backpackSlot</c>). Put back, the carry goes
+    /// same before the take-off, in Held and in Worn (it never leaves <c>backpackSlot</c>). The carried panel's box in
+    /// the view is noted and shot with the carrying hand at rest, at the chest and raised; the free hand (empty, then
+    /// with the Apple) at rest and in front sits outside it, its rest laser off it. Put back, the carry goes
     /// Held within 2 s. The rows show a uses ring for an item with uses and none for the Apple. The held panel reads.
     /// With every hotbar slot full a take lands in slot 250, at the same weight, sends no carry press while 250 is
     /// filled, and the put back empties 250. A worn Jetpack's Fuel row (ring = Fuel / 100) fuels from 250 and from a
@@ -953,9 +955,14 @@ internal sealed partial class SelfTestRunner
         OnRestore(() => VRSession.SetActive(true));
         const int carried = Inventory.PackPanel.CarriedPanel;
         var notes = new List<string>();
+        // The free hand's misses against the carried panel fail the step after both passes, so each pass's shots
+        // and boxes are taken; the boxes go into the note as they are measured.
+        var viewFails = new List<string>();
+        string allBoxes = "";
         foreach (bool a in new[] { true, false })
         {
             bool b = !a;
+            int missesBefore = viewFails.Count;
             ClearGroundPacks();
             EmptyHotbar(c);
             yield return WearNew(prefab);
@@ -1054,7 +1061,7 @@ internal sealed partial class SelfTestRunner
             }
 
             // The always-open panel's box in the view with the carrying hand at rest, at the chest and raised, each
-            // shot along the level view (the lead judges its size from these). Misses fail at the pass's end.
+            // shot along the level view (the lead judges its size from these).
             string boxes = "";
             for (int pose = 0; pose < 3; pose++)
             {
@@ -1074,9 +1081,10 @@ internal sealed partial class SelfTestRunner
                 boxes += $"{poseName} {BoxText(ViewBox(carried))}; ";
                 yield return ShotAt($"vr-588-panel-{poseName}-{Side(a)}", LevelAhead());
             }
+            allBoxes += $"{Side(a)} carrying: {boxes}";
+            stepNote = "panel boxes " + allBoxes.TrimEnd(' ', ';');
             yield return MoveTo(a, () => HandFront(a), 0.5f);
             yield return Wait(0.5f);
-            var viewFails = new List<string>();
             yield return FreeHandClear(b, "empty", viewFails);
 
             yield return AimRow(b, carried, 0, RowAct.Take);
@@ -1280,23 +1288,20 @@ internal sealed partial class SelfTestRunner
                 Fail("VR stopped and the Worn carry did not end: " + PackNote());
                 yield break;
             }
-            if (viewFails.Count > 0)
-            {
-                Fail(
-                    $"{Side(a)} carrying, the panel covers the free hand: {string.Join("; ", viewFails)}; panel boxes {boxes.TrimEnd(' ', ';')}"
-                );
-                yield break;
-            }
             yield return DropHeld();
             yield return ClearBack();
             EmptyHotbar(c);
             notes.Add(
                 F(
-                    $"{Side(a)} carrying: weight {w0:0.000} worn, Held and Worn; take into 250 and back; {fuelNote}; {read}; panel box {boxes}free hand and its Apple clear of it, its rest laser off it; VR stop ended the carry"
+                    $"{Side(a)} carrying: weight {w0:0.000} worn, Held and Worn; take into 250 and back; {fuelNote}; {read}; panel box {boxes}free hand and its Apple {(viewFails.Count == missesBefore ? "clear of it, its rest laser off it" : "NOT clear of it")}; VR stop ended the carry"
                 )
             );
         }
         stepNote = string.Join("; ", notes);
+        if (viewFails.Count > 0)
+            Fail(
+                $"the carried panel covers the free hand: {string.Join("; ", viewFails)}; panel boxes {allBoxes.TrimEnd(' ', ';')}"
+            );
     }
 
     static readonly Vector3[] PanelCorners = new Vector3[4];
