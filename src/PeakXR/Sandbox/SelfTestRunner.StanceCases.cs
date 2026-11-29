@@ -1521,8 +1521,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.311-walk-turn: the most the item's gap reads (m) from the catch-up's first step until the twist's
     /// lean has let go after it (#183): 0.034-0.038 m without a twist lean, 0.037 m with the lean kept through the
     /// catch-up and let go slowly, 0.051-0.056 m with the lean letting go as the hips turned. The reversal count stays
-    /// on the catch-up's steps: over the release's 20 more, steps with no new rendered frame alone flip it (they read
-    /// 0.005-0.011 m off their neighbours in every run).</summary>
+    /// on the catch-up's steps, between steps with a new rendered frame (<see cref="GapReversals"/>).</summary>
     const float WalkTurnGapMost = 0.045f;
 
     /// <summary>vr.311-walk-turn: the fewest of the catch-up's steps that must read a gap, so an item that left the
@@ -1612,7 +1611,7 @@ internal sealed partial class SelfTestRunner
         int lower = AvatarPatches.Pivot.LowerTurns - lower0;
         int to = Mathf.Min(turning, gaps.Count);
         from = Mathf.Clamp(from, 0, to);
-        int reversals = GapReversals(gaps, from, to, WalkTurnJitter);
+        int reversals = GapReversals(gaps, fresh, from, to, WalkTurnJitter);
         // Through the catch-up and the lean's release after it: how far the item stood off the hand at most.
         int through = Mathf.Min(Mathf.Max(released, to), gaps.Count);
         float peak = 0f;
@@ -1651,8 +1650,11 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>How often steps <paramref name="from"/> to <paramref name="count"/> of a per-step series flip direction, counting only
-    /// changes of <paramref name="least"/> or more and skipping steps with no gap (negative).</summary>
-    static int GapReversals(List<float> gaps, int from, int count, float least)
+    /// changes of <paramref name="least"/> or more and skipping steps with no gap (negative). Only steps with a new
+    /// rendered frame (<paramref name="fresh"/>) count: the gap's target is the controller's pose, which is new once
+    /// a frame, so a physics step between two frames reads the item against a stale target (0.004-0.013 m off its
+    /// neighbours in the vr.311 runs) and the player never sees it.</summary>
+    static int GapReversals(List<float> gaps, List<bool> fresh, int from, int count, float least)
     {
         int flips = 0;
         int sign = 0;
@@ -1660,7 +1662,7 @@ internal sealed partial class SelfTestRunner
         for (int i = from; i < count; i++)
         {
             float g = gaps[i];
-            if (g < 0f)
+            if (g < 0f || !fresh[i])
                 continue;
             float d = g - last;
             if (Mathf.Abs(d) >= least)
