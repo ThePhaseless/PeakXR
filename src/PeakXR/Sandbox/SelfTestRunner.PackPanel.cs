@@ -407,7 +407,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Points <paramref name="left"/> at a pack until its panel opens on it, owned by that hand. The other
     /// hand, unless it carries, is parked up and ahead meanwhile so it arms on no pack (vr.284: the resting right hand
-    /// owned the panel), and put back after; its grip and any item in it stay.</summary>
+    /// owned the panel), and put back after; its grip and any item in it stay. Put back where it armed on the pack, it
+    /// may arm again and take the panel's ownership back (the newest arming hand owns it): only the rows, per hand,
+    /// are read after this returns.</summary>
     IEnumerator PointAtPack(bool left, Func<Vector3> at, Object pack, float seconds = 2f)
     {
         bool other = !left;
@@ -589,7 +591,7 @@ internal sealed partial class SelfTestRunner
             var released = rig.Hand(left).position;
             for (float until = Now + 2.4f; Now < until && BackFilled(c); )
             {
-                if (c.data.currentItem is Backpack inHand)
+                if (c.data.currentItem is Backpack inHand && inHand != null)
                     released = inHand.transform.position + (Vector3.up * 0.25f);
                 Script(left).Grip = Mathf.Max(
                     0f,
@@ -729,7 +731,7 @@ internal sealed partial class SelfTestRunner
             yield return StandUp(left);
             notes.Add(
                 F(
-                    $"{Side(left)}: picked up into the hand, worn behind the shoulder, taken off and worn again, dropped in front ({landed:0.00} m from the let-go), kept with ReleaseToDrop off, shoulder preview, Toggle latch"
+                    $"{Side(left)}: picked up into the hand, worn behind the shoulder, taken off and worn again, dropped in front ({landed:0.00} m from the let-go, at rest {rested}), kept with ReleaseToDrop off, shoulder preview, Toggle latch"
                 )
             );
         }
