@@ -213,21 +213,26 @@ public static class ItemFollow
     /// One the world holds back does not snap: its weld gate takes it back to the hand. A pack on its
     /// <paramref name="strap"/> has no gate (<see cref="RidesFree"/>), so with its centre in the map
     /// (<paramref name="room"/> 0: no velocity either) it would hang there for good; it goes to its place once that is
-    /// clear (#257). With room left (a wall ahead) or unbounded (another player's body) it stays, as any item.</summary>
+    /// clear (#257). With room left (a wall ahead) or unbounded (another player's body) it stays, as any item, and so
+    /// it does with its place shut off (<paramref name="placeBlocked"/>): flush on a wall already reads room 0, and
+    /// the far side of a fence or a rock fin is clear, so a hand reached 0.3 m through one took the pack with it.</summary>
     /// <param name="room">How far the sweep found the way clear, metres; read only with
     /// <paramref name="itemBlocked"/>.</param>
+    /// <param name="placeBlocked">Terrain between the shoulder and the item's place, or a body in the sweep, as
+    /// <see cref="WeldGate.Update"/> takes it.</param>
     public static SnapProbe SnapAsks(
         float gap,
         bool local,
         bool warped,
         bool strap,
         bool itemBlocked,
-        float room
+        float room,
+        bool placeBlocked
     ) =>
         !Snaps(gap) ? SnapProbe.None
         : !local || warped ? SnapProbe.Unguarded
         : !itemBlocked ? SnapProbe.Way
-        : strap && room <= 0f ? SnapProbe.Place
+        : strap && room <= 0f && !placeBlocked ? SnapProbe.Place
         : SnapProbe.None;
 
     /// <summary>The world holds the item off its controller and the hand stays with it: the arm reaches no further
@@ -236,14 +241,21 @@ public static class ItemFollow
     public static bool ArmHeldBack(bool itemBlocked, bool free, bool strap) =>
         itemBlocked && (!free || strap);
 
-    /// <summary>The held item passes its holder's body from its attach, where the equip has just turned its colliders
-    /// on: one this driver <paramref name="carried"/> there (its weld, the strap carry), and a
-    /// <paramref name="localPack"/> left to the game's weld, which the free carry takes over a tick later with the pack
-    /// in its holder's legs (an equip while the arms blend back after a get-up, #257). Not a pack on a
-    /// <paramref name="handBack"/> (a fall, a pass-out, a lost hand): the game holds that one as in flat play. Any other
-    /// item the game welds waits for its equip to settle.</summary>
-    public static bool PassesBodyAtAttach(bool carried, bool localPack, bool handBack) =>
-        carried || (localPack && !handBack);
+    /// <summary>A <paramref name="localPack"/> the game welds at an equip passes its holder's body from that attach,
+    /// where the equip has just turned its colliders on: with the hand carrying it (<paramref name="handCarries"/>) the
+    /// free carry takes it over a tick later, in its holder's legs (an equip while the arms blend back after a
+    /// get-up, #257). Not with the hand out of tracking, when the game goes on holding it, nor on a
+    /// <paramref name="handBack"/> (a fall, a pass-out): the game holds that one as in flat play. Any other item the
+    /// game welds waits (<see cref="PassesBodyFree"/>).</summary>
+    public static bool PassesBodyAtAttach(bool localPack, bool handCarries, bool handBack) =>
+        localPack && handCarries && !handBack;
+
+    /// <summary>A free item starts passing its holder's body once its equip has settled (the equip turns the item's
+    /// colliders off and a pass set meanwhile is lost), or at once when it comes <paramref name="fromGameWeld"/>: that
+    /// weld is made after the colliders are back on (CharacterItems.cs:626-637), and a pack whose hand came back
+    /// inside the settle rode free in its holder's legs until it ended (#257).</summary>
+    public static bool PassesBodyFree(bool equipSettled, bool fromGameWeld) =>
+        equipSettled || fromGameWeld;
 
     /// <summary>Farthest (m) the arm reaches past its ragdoll hand while the weld keeps an item the world holds back
     /// (<see cref="HeldBackReach"/>).</summary>

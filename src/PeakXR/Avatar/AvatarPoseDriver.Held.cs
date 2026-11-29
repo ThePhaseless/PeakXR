@@ -146,12 +146,19 @@ public partial class AvatarPoseDriver
         // free starts its gate over, so FollowHeld takes that weld off on its first hand-carried tick.
         bool localPack = Owner.IsLocal && item is Backpack;
         if (localPack)
+        {
             weldGate.Reset();
+            if (!handingBack)
+                GameWeldEquips++;
+        }
         // That tick can come inside the equip's settle, which the pass otherwise waits for: the pack rode free in its
         // holder's legs for up to 0.5 s (Core ItemFollow.PassesBodyAtAttach, #257).
         if (
-            ItemFollow.PassesBodyAtAttach(false, localPack, handingBack)
-            && !ReferenceEquals(passItem, item)
+            ItemFollow.PassesBodyAtAttach(
+                localPack,
+                localPack && HandCarries(item, out _, out _, out _, out _),
+                handingBack
+            ) && !ReferenceEquals(passItem, item)
         )
         {
             PassBody(item);
@@ -167,10 +174,14 @@ public partial class AvatarPoseDriver
     /// <summary>The game's attach runs for <see cref="HandBack"/>, not for an equip.</summary>
     private bool handingBack;
 
-    /// <summary>Self-test (vr.594b): how often a free item went back to the game's weld, and how far it then lay from
-    /// where the game holds it (m; -1 before the first).</summary>
+    /// <summary>Self-test (vr.594b): how often a free item went back to the game's weld, and how far it hung from
+    /// where the game holds it when it did, before a pack is moved there (m; -1 before the first).</summary>
     internal int HandBacks { get; private set; }
     internal float HandBackGap { get; private set; } = -1f;
+
+    /// <summary>Self-test (vr.594b): how often an equip left the local pack to the game's weld (our attach declined:
+    /// the arms blending back, the hand out of tracking).</summary>
+    internal int GameWeldEquips { get; private set; }
 
     /// <summary>Self-test (vr.594b): <paramref name="item"/> passes its holder's body now.</summary>
     internal bool BodyPassOn(Item item) => item != null && ReferenceEquals(passItem, item);
@@ -185,14 +196,15 @@ public partial class AvatarPoseDriver
     private void HandBack(Item item)
     {
         var items = Owner.refs.items;
+        var pos = items.GetItemHoldPos(item, true);
+        HandBacks++;
+        HandBackGap = Vector3.Distance(item.rig.position, pos);
         if (item is Backpack)
         {
-            var pos = items.GetItemHoldPos(item, true);
             var rot = Quaternion.LookRotation(
                 Owner.data.lookDirection,
                 Owner.data.lookDirection_Up
             );
-            float moved = Vector3.Distance(item.rig.position, pos);
             item.transform.SetPositionAndRotation(pos, rot);
             item.rig.position = pos;
             item.rig.rotation = rot;
@@ -201,12 +213,10 @@ public partial class AvatarPoseDriver
             if (Owner.IsLocal)
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] {item.name} back to the game's weld: put on the game's hold first, {moved:0.00} m from its strap pose"
+                        $"[avatar.local] {item.name} back to the game's weld: put on the game's hold first, {HandBackGap:0.00} m from its strap pose"
                     )
                 );
         }
-        HandBacks++;
-        HandBackGap = Vector3.Distance(item.rig.position, items.GetItemHoldPos(item, true));
         handingBack = true;
         try
         {
@@ -910,13 +920,18 @@ public partial class AvatarPoseDriver
             return Owner.IsLocal && (shortfall > SpringReachSlack || itemBlocked);
         }
         // Free: no joint may hold it, whoever made it.
+        bool gameLeft = false,
+            gameRight = false;
         if (!wasFree || itemJoint != null || strapLetGo)
         {
             DestroyItemJoint();
-            DestroyHandJoint(BodypartType.Hand_L, body);
-            DestroyHandJoint(BodypartType.Hand_R, body);
+            gameLeft = GameWeld(BodypartType.Hand_L, body, true);
+            gameRight = GameWeld(BodypartType.Hand_R, body, true);
         }
-        if (!ReferenceEquals(passItem, item) && EquipSettled)
+        if (
+            !ReferenceEquals(passItem, item)
+            && ItemFollow.PassesBodyFree(EquipSettled, gameLeft || gameRight)
+        )
             PassBody(item);
         var handVelocity = haveLastTarget && dt > 0f ? (target - lastTarget) / dt : Vector3.zero;
         lastTarget = target;
@@ -927,14 +942,15 @@ public partial class AvatarPoseDriver
         // A peer's copy follows the owner's pose, which the owner's client keeps out of props; a peer has no weld gate
         // or keep, so a refused snap there would never be undone (#206 traps only the local weld): it snaps unguarded.
         // A strap pack has no gate to weld it back to an arm that brings it out of the map: stuck there, it goes to
-        // its place once that is clear (Core ItemFollow.SnapAsks, #257).
+        // its place once that is clear and nothing lies between the shoulder and it (Core ItemFollow.SnapAsks, #257).
         var probe = ItemFollow.SnapAsks(
             HeldItemGap,
             Owner.IsLocal,
             Warped,
             strap,
             itemBlocked,
-            heldBackRoom
+            heldBackRoom,
+            placeBlocked
         );
         if (
             probe == ItemFollow.SnapProbe.Unguarded

@@ -602,7 +602,8 @@ public class ItemFollowTests
                 warped: false,
                 strap: true,
                 itemBlocked: true,
-                room: 0f
+                room: 0f,
+                placeBlocked: false
             )
         );
     }
@@ -618,7 +619,8 @@ public class ItemFollowTests
                 warped: false,
                 strap: true,
                 itemBlocked: true,
-                room: 0f
+                room: 0f,
+                placeBlocked: false
             )
         );
     }
@@ -637,7 +639,8 @@ public class ItemFollowTests
                 warped: false,
                 strap: true,
                 itemBlocked: true,
-                room
+                room,
+                placeBlocked: false
             )
         );
     }
@@ -653,7 +656,8 @@ public class ItemFollowTests
                 warped: false,
                 strap: false,
                 itemBlocked: true,
-                room: 0f
+                room: 0f,
+                placeBlocked: false
             )
         );
     }
@@ -671,7 +675,8 @@ public class ItemFollowTests
                 warped: false,
                 strap,
                 itemBlocked: false,
-                room: 0f
+                room: 0f,
+                placeBlocked: false
             )
         );
     }
@@ -683,7 +688,15 @@ public class ItemFollowTests
     {
         Assert.Equal(
             ItemFollow.SnapProbe.Unguarded,
-            ItemFollow.SnapAsks(0.5f, local, warped, strap: true, itemBlocked: true, room: 0f)
+            ItemFollow.SnapAsks(
+                0.5f,
+                local,
+                warped,
+                strap: true,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: false
+            )
         );
     }
 
@@ -702,20 +715,48 @@ public class ItemFollowTests
     }
 
     [Fact]
+    public void AStrapPackFlushOnAThinWallNeverJumpsToItsFarSide()
+    {
+        // Touching a wall already reads room 0 (the probe reaches past a turned pack's face), and the far side of a
+        // fence or a rock fin is clear: only the line from the shoulder to the place tells it from a pack in a rock.
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap: true,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: true
+            )
+        );
+    }
+
+    [Fact]
     public void APackLeftToTheGameWeldAtAnEquipPassesTheBodyFromItsAttach()
     {
         // The arms still blending back: the carry frees it a tick later, inside its holder's legs.
         Assert.True(
-            ItemFollow.PassesBodyAtAttach(carried: false, localPack: true, handBack: false)
+            ItemFollow.PassesBodyAtAttach(localPack: true, handCarries: true, handBack: false)
+        );
+    }
+
+    [Fact]
+    public void APackEquippedWithItsHandOutOfTrackingMeetsTheBodyAsInFlatPlay()
+    {
+        // No carry takes it until the hand is back: the game's weld would hold it through its holder meanwhile.
+        Assert.False(
+            ItemFollow.PassesBodyAtAttach(localPack: true, handCarries: false, handBack: false)
         );
     }
 
     [Fact]
     public void APackHandedBackToTheGameWeldMeetsItsHoldersBodyAgain()
     {
-        // A fall, a pass-out or a lost hand: the game holds it as in flat play.
+        // A fall or a pass-out with the hand still tracked: the game holds it as in flat play.
         Assert.False(
-            ItemFollow.PassesBodyAtAttach(carried: false, localPack: true, handBack: true)
+            ItemFollow.PassesBodyAtAttach(localPack: true, handCarries: true, handBack: true)
         );
     }
 
@@ -723,10 +764,17 @@ public class ItemFollowTests
     public void AnyOtherItemTheGameWeldsWaitsForItsEquipToSettle()
     {
         Assert.False(
-            ItemFollow.PassesBodyAtAttach(carried: false, localPack: false, handBack: false)
+            ItemFollow.PassesBodyAtAttach(localPack: false, handCarries: true, handBack: false)
         );
-        Assert.True(
-            ItemFollow.PassesBodyAtAttach(carried: true, localPack: false, handBack: false)
-        );
+        Assert.False(ItemFollow.PassesBodyFree(equipSettled: false, fromGameWeld: false));
+        Assert.True(ItemFollow.PassesBodyFree(equipSettled: true, fromGameWeld: false));
+    }
+
+    [Fact]
+    public void AnItemFreedFromTheGameWeldPassesTheBodyAtOnce()
+    {
+        // The game's weld means its attach has run and the colliders are on: a pack whose hand came back inside the
+        // equip's settle rode free in its holder's legs until the settle ended.
+        Assert.True(ItemFollow.PassesBodyFree(equipSettled: false, fromGameWeld: true));
     }
 }

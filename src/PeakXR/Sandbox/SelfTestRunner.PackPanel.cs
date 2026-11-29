@@ -2668,13 +2668,14 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- vr.594b
 
-    /// <summary>vr.594b: the pack this near the game's hold when the game's weld takes it back (m), this near its strap
-    /// pose once the carry has it again (m), the dropped pack this near the body (m), and the hip's level travel in the
-    /// 1.5 s after an equip while the arms blend back (m).</summary>
-    const float HandBackOnHold = 0.05f;
+    /// <summary>vr.594b: the ragdolled hip's speed in the 0.5 s after the game's weld takes the pack back (m/s; a
+    /// collapse from standing stays near 4, a body thrown by a weld made off its arms goes well past it), the pack
+    /// this near its strap pose once the carry has it again (m), the dropped pack this near the body (m), and the
+    /// standing hip's level travel in the 1.5 s after a hand-back or an equip while the arms blend back (m).</summary>
+    const float HandBackHipSpeed = 6f;
     const float CarryBackGap = 0.15f;
     const float PassOutDropNear = 2f;
-    const float EquipShove = 1f;
+    const float StandingShove = 0.3f;
 
     /// <summary>The held pack rides free of every weld with a solid collider on and without passing its holder's
     /// body: a velocity-driven 50 kg body in its holder's legs.</summary>
@@ -2717,10 +2718,11 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.594b: what ends and restarts the Held Backpack's free carry (#257). In each hand, a 2 s fall: the pack goes
-    /// back to the game's weld once, from the game's hold (<see cref="AvatarPoseDriver.HandBackGap"/>), and after the
+    /// back to the game's weld once without throwing the body (the hip's speed in the 0.5 s after), and after the
     /// get-up the carry has it at its strap pose again; then the holding hand out of tracking for 0.5 s hands it back
-    /// at most once. Once: slot 3 selected as the arms blend back after a fall, the hip then not shoved. Solo: a
-    /// pass-out drops it by the body. In every part no frame has the pack free in its holder without the body pass.
+    /// at most once, the hip not shoved. Once: slot 3 selected as the arms blend back after a fall, where the game
+    /// must weld the pack first (<see cref="AvatarPoseDriver.GameWeldEquips"/>) and the hip is then not shoved. Solo:
+    /// a pass-out drops it by the body. In every part no frame has the pack free in its holder without the body pass.
     /// </summary>
     IEnumerator PackCarryFallStep()
     {
@@ -2745,6 +2747,7 @@ internal sealed partial class SelfTestRunner
                 SandboxActions.Revive();
         });
         var notes = new List<string>();
+        var hip = c.refs.hip.Rig;
         int backs,
             inBody;
         foreach (bool a in new[] { true, false })
@@ -2757,6 +2760,8 @@ internal sealed partial class SelfTestRunner
             inBody = 0;
             bool down = false,
                 welded = false;
+            float backAt = -1f,
+                thrown = 0f;
             c.photonView.RPC("RPCA_Fall", Photon.Pun.RpcTarget.All, 2f, 0f);
             float end = Now + 8f;
             while (Now < end && !(down && driver.ArmWeight >= 1f))
@@ -2767,15 +2772,22 @@ internal sealed partial class SelfTestRunner
                     && (driver.HandWelded(true, held) || driver.HandWelded(false, held));
                 if (RidesInBody(driver, HeldItem()))
                     inBody++;
+                if (driver.HandBacks > backs)
+                {
+                    if (backAt < 0f)
+                        backAt = Now;
+                    if (Now - backAt <= 0.5f)
+                        thrown = Mathf.Max(thrown, hip.linearVelocity.magnitude);
+                }
                 yield return null;
             }
             int fell = driver.HandBacks - backs;
-            float onHold = driver.HandBackGap;
-            if (!down || fell != 1 || onHold > HandBackOnHold || inBody > 0)
+            float fromAfar = driver.HandBackGap;
+            if (!down || fell != 1 || thrown > HandBackHipSpeed || inBody > 0)
             {
                 Fail(
                     F(
-                        $"a fall with the pack Held in the {Side(a)} hand: arms let go and came back {down}, handed back to the game's weld {fell} times (1 expected), {onHold:0.000} m from the game's hold then (limit {HandBackOnHold:0.00}), game weld seen {welded}, {inBody} frames free in its holder without the body pass; {driver.WeldWhy()}"
+                        $"a fall with the pack Held in the {Side(a)} hand: arms let go and came back {down}, handed back to the game's weld {fell} times (1 expected) from {fromAfar:0.00} m off the game's hold, the hip then at up to {thrown:0.0} m/s within 0.5 s (limit {HandBackHipSpeed:0.0}), game weld seen {welded}, {inBody} frames free in its holder without the body pass; {driver.WeldWhy()}"
                     )
                 );
                 yield break;
@@ -2812,22 +2824,30 @@ internal sealed partial class SelfTestRunner
                 }
                 // The holding hand out of tracking: one hand-back, not one per physics tick.
                 backs = driver.HandBacks;
+                var stood = hip.position;
+                float shoved = 0f;
                 Script(a).Tracked = false;
-                yield return Wait(0.5f);
+                end = Now + 1.5f;
+                while (Now < end)
+                {
+                    if (Now > end - 1f)
+                        Script(a).Tracked = true;
+                    shoved = Mathf.Max(shoved, FlatDistance(hip.position, stood));
+                    yield return null;
+                }
                 Script(a).Tracked = true;
                 int n = driver.HandBacks - backs;
-                if (n > 1 || (n == 1 && driver.HandBackGap > HandBackOnHold))
+                if (n > 1 || (n == 1 && shoved > StandingShove))
                 {
                     Fail(
                         F(
-                            $"the {Side(a)} hand out of tracking for 0.5 s with the pack Held: handed back to the game's weld {n} times (at most 1), {driver.HandBackGap:0.000} m from the game's hold (limit {HandBackOnHold:0.00})"
+                            $"the {Side(a)} hand out of tracking for 0.5 s with the pack Held: handed back to the game's weld {n} times (at most 1) from {driver.HandBackGap:0.00} m off the game's hold, the hip travelled {shoved:0.00} m level in 1.5 s (limit {StandingShove:0.0})"
                         )
                     );
                     yield break;
                 }
-                yield return Wait(1f);
                 lost = F(
-                    $"hand lost 0.5 s: {n} hand-back{(n == 0 ? " (not exercised)" : "")}, then {driver.HeldItemGap:0.00} m from its strap pose"
+                    $"hand lost 0.5 s: {n} hand-back{(n == 0 ? " (not exercised)" : "")}, hip travelled {shoved:0.00} m, then {driver.HeldItemGap:0.00} m from its strap pose"
                 );
             }
             yield return ClearBack();
@@ -2835,7 +2855,7 @@ internal sealed partial class SelfTestRunner
             yield return StandUp(a);
             notes.Add(
                 F(
-                    $"{Side(a)}: fall handed back {fell}x {onHold:0.000} m from the game's hold (game weld seen {welded}), carried again {gap:0.00} m from its strap pose; {lost}"
+                    $"{Side(a)}: fall handed back {fell}x from {fromAfar:0.00} m off the game's hold, hip then up to {thrown:0.0} m/s (game weld seen {welded}), carried again {gap:0.00} m from its strap pose; {lost}"
                 )
             );
         }
@@ -2848,48 +2868,48 @@ internal sealed partial class SelfTestRunner
         c.photonView.RPC("RPCA_Fall", Photon.Pun.RpcTarget.All, 2f, 0f);
         yield return WaitFor(() => !AvatarPoseDriver.ArmsTracked(c), 2f);
         yield return WaitFor(() => AvatarPoseDriver.ArmsTracked(c), 8f);
-        string equipNote = "equip at the get-up not run (the arms did not come back)";
-        if (AvatarPoseDriver.ArmsTracked(c) && driver.ArmWeight < 1f)
+        int declines = driver.GameWeldEquips;
+        float armsThen = driver.ArmWeight;
+        c.refs.items.EquipSlot(Optionable<byte>.Some(3));
+        var from = hip.position;
+        float travel = 0f,
+            armAt = -1f;
+        int free = 0;
+        bool gameWeld = false;
+        inBody = 0;
+        float stop = Now + 1.5f;
+        while (Now < stop)
         {
-            c.refs.items.EquipSlot(Optionable<byte>.Some(3));
-            var hip = c.refs.hip.Rig;
-            var from = hip.position;
-            float travel = 0f,
-                armAt = -1f;
-            int free = 0;
-            bool gameWeld = false;
-            inBody = 0;
-            float stop = Now + 1.5f;
-            while (Now < stop)
+            var it = HeldItem();
+            if (it is Backpack)
             {
-                var it = HeldItem();
-                if (it is Backpack)
-                {
-                    if (armAt < 0f)
-                        armAt = driver.ArmWeight;
-                    gameWeld |= driver.HandWelded(true, it) || driver.HandWelded(false, it);
-                    if (driver.HeldReleased)
-                        free++;
-                    if (RidesInBody(driver, it))
-                        inBody++;
-                }
-                travel = Mathf.Max(travel, FlatDistance(hip.position, from));
-                yield return null;
+                if (armAt < 0f)
+                    armAt = driver.ArmWeight;
+                gameWeld |= driver.HandWelded(true, it) || driver.HandWelded(false, it);
+                if (driver.HeldReleased)
+                    free++;
+                if (RidesInBody(driver, it))
+                    inBody++;
             }
-            if (inBody > 0 || (free > 0 && travel > EquipShove))
-            {
-                Fail(
-                    F(
-                        $"slot 3 selected as the arms blend back: {inBody} frames with the pack free in its holder without the body pass, the hip travelled {travel:0.00} m level in 1.5 s (limit {EquipShove:0.0}), arms {armAt:0.00} when the pack was first held, game weld seen {gameWeld}, {free} frames carried free; {driver.WeldWhy()}"
-                    )
-                );
-                yield break;
-            }
-            equipNote = F(
-                $"equip at the get-up: arms {armAt:0.00} when first held, game weld seen {gameWeld}, {free} frames carried free{(free == 0 ? " (not exercised)" : "")}, hip travelled {travel:0.00} m"
-            );
+            travel = Mathf.Max(travel, FlatDistance(hip.position, from));
+            yield return null;
         }
-        notes.Add(equipNote);
+        // The part tests nothing unless the game welded the pack first and the carry then took it.
+        declines = driver.GameWeldEquips - declines;
+        if (declines != 1 || free == 0 || inBody > 0 || travel > StandingShove)
+        {
+            Fail(
+                F(
+                    $"slot 3 selected as the arms blend back (arms {armsThen:0.00} at the press, {armAt:0.00} when the pack was first held): the game welded it at the equip {declines} times (1 expected), {free} frames carried free after (some expected), {inBody} frames free in its holder without the body pass, the hip travelled {travel:0.00} m level in 1.5 s (limit {StandingShove:0.0}), game weld seen {gameWeld}; {driver.WeldWhy()}"
+                )
+            );
+            yield break;
+        }
+        notes.Add(
+            F(
+                $"equip at the get-up: arms {armAt:0.00} when first held, the game welded it first, {free} frames carried free, hip travelled {travel:0.00} m"
+            )
+        );
         yield return ClearBack();
 
         // A pass-out drops the Held pack by the body (solo only, as vr.590's).
@@ -2908,13 +2928,22 @@ internal sealed partial class SelfTestRunner
                 passNote = "pass-out unavailable";
             else
             {
-                var hipAt = c.refs.hip.Rig.position;
+                var hipAt = hip.position;
+                float backAt = -1f,
+                    thrown = 0f;
                 float end = Now + 8f;
                 while (Now < end && BackFilled(c))
                 {
                     if (RidesInBody(driver, HeldItem()))
                         inBody++;
-                    hipAt = c.refs.hip.Rig.position;
+                    if (driver.HandBacks > backs)
+                    {
+                        if (backAt < 0f)
+                            backAt = Now;
+                        if (Now - backAt <= 0.5f)
+                            thrown = Mathf.Max(thrown, hip.linearVelocity.magnitude);
+                    }
+                    hipAt = hip.position;
                     yield return null;
                 }
                 bool dropped = !BackFilled(c);
@@ -2927,7 +2956,6 @@ internal sealed partial class SelfTestRunner
                 }
                 float far = lying != null ? FlatDistance(lying.Center(), hipAt) : -1f;
                 int fell = driver.HandBacks - backs;
-                float onHold = driver.HandBackGap;
                 SandboxActions.Revive();
                 yield return WaitFor(() => !c.data.passedOut && !c.data.fullyPassedOut, 6f);
                 if (
@@ -2935,19 +2963,19 @@ internal sealed partial class SelfTestRunner
                     || lying == null
                     || far > PassOutDropNear
                     || fell > 1
-                    || (fell == 1 && onHold > HandBackOnHold)
+                    || thrown > HandBackHipSpeed
                     || inBody > 0
                 )
                 {
                     Fail(
                         F(
-                            $"a pass-out with the pack Held: dropped {dropped}, the pack lies {far:0.00} m from the body (limit {PassOutDropNear:0.0}, -1 none found), handed back to the game's weld {fell} times (1 expected), {onHold:0.000} m from the game's hold then (limit {HandBackOnHold:0.00}), {inBody} frames free in its holder without the body pass"
+                            $"a pass-out with the pack Held: dropped {dropped}, the pack lies {far:0.00} m from the body (limit {PassOutDropNear:0.0}, -1 none found), handed back to the game's weld {fell} times (at most 1) from {driver.HandBackGap:0.00} m off the game's hold, the hip then at up to {thrown:0.0} m/s within 0.5 s (limit {HandBackHipSpeed:0.0}), {inBody} frames free in its holder without the body pass"
                         )
                     );
                     yield break;
                 }
                 passNote = F(
-                    $"pass-out handed back {fell}x {onHold:0.000} m from the game's hold and dropped it {far:0.00} m from the body"
+                    $"pass-out handed back {fell}x, hip then up to {thrown:0.0} m/s, and dropped it {far:0.00} m from the body"
                 );
             }
         }
