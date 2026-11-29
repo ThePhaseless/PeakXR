@@ -492,7 +492,8 @@ internal sealed partial class SelfTestRunner
         testSlab = null;
     }
 
-    /// <summary>One condition's snaps of 30, 90 and 180 degrees (then 15 and 20 on the slope) with the head still, each read for a second.
+    /// <summary>One condition's snaps of 30, 90 and 180 degrees (then 15 and 20 on the slope) with the head still, each read for a second;
+    /// the slope's I5 only up to 90, a player's largest snap.
     /// <paramref name="equip"/>, when given, runs on the 180's first physics step that leaves pieces queued.</summary>
     IEnumerator RealSnaps(
         Character c,
@@ -626,7 +627,8 @@ internal sealed partial class SelfTestRunner
                     w
                 );
             yield return StillStand(c, 3f);
-            if (slope)
+            // A player's snap stops at 90 (Comfort.SnapTurnAngle), so the slope's 180 stays a test-only case (#195).
+            if (slope && degrees <= 90f)
             {
                 // I5 on the slope (#195): the game's own stand on a cross slope leaves the downhill foot hovering,
                 // so the lift is read over both where the foot stood and where it comes to rest: the hop.

@@ -15,7 +15,7 @@ namespace PeakXR.Interact.Aim;
 internal sealed class AimReticle : MonoBehaviour
 {
     private const float DefaultRange = 40f;
-    private const float TriggerAimThreshold = 0.05f;
+    internal const float TriggerAimThreshold = 0.05f;
     private const float LineWidth = 0.004f;
     private const float DotSize = 0.025f;
 

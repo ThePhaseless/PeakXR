@@ -341,4 +341,174 @@ public class BodyLeanHeldHeadTests
         if (forward <= 0f)
             Assert.True(angle <= BodyLean.MaxSideDeg + 0.5f, $"bent {angle:0.0}");
     }
+
+    // The scout's neck point stands 0.243 m ahead of its spine joint (vr.303); the head joint 0.56 m over it.
+    static readonly Vector2 NeckAhead = new(0f, 0.243f);
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(-25f)]
+    [InlineData(10f)]
+    public void TwistBack_OpposesTheNeckPointsSwing_ByTheShare(float twist)
+    {
+        var spine = new Vector2(3f, -2f);
+        var swing = BodyPivot.TurnAbout(spine + NeckAhead, spine, twist);
+        var back = BodyLean.TwistBack(spine + NeckAhead, spine, twist);
+        TestUtil.Near(-BodyLean.TwistShare * swing.X, back.X, 1e-5f);
+        TestUtil.Near(-BodyLean.TwistShare * swing.Y, back.Y, 1e-5f);
+    }
+
+    [Fact]
+    public void TwistBack_AtTheTwistLimit_TiltsTheSpineAboutTenDegrees_AndLeavesUnderFourCentimetres()
+    {
+        float back = BodyLean.TwistBack(NeckAhead, Vector2.Zero, BodyTurn.TwistLimit).Length();
+        float swing = BodyPivot.TurnAbout(NeckAhead, Vector2.Zero, BodyTurn.TwistLimit).Length();
+        // The lean moves the eyes by its want less the deadband, and its leg shift takes the hip back by 0.30 of that
+        // (vr.45 forward lean: want 0.183, eye shift 0.163, leg shift 0.049 m).
+        float eyes = back - BodyLean.WantDeadband;
+        float tilt = MathF.Asin(eyes / 0.56f) * 180f / MathF.PI;
+        Assert.InRange(tilt, 8f, 12f);
+        Assert.InRange(swing - 0.70f * eyes, -0.04f, 0.04f);
+    }
+
+    [Theory]
+    [InlineData(60f)]
+    [InlineData(-90f)]
+    public void TwistBack_PastTheTwistLimit_StaysAtTheLimits(float twist)
+    {
+        // The chest leads the hips by up to TwistMax while the feet trail a fast turn: bending for all of it threw the
+        // torso to the lean's 25 degree end and back, and the held item with it (vr.311-walk-turn).
+        Assert.Equal(
+            BodyLean.TwistBack(NeckAhead, Vector2.Zero, MathF.Sign(twist) * BodyTurn.TwistLimit),
+            BodyLean.TwistBack(NeckAhead, Vector2.Zero, twist)
+        );
+    }
+
+    [Fact]
+    public void TwistWithin_UnderTheCap_KeepsTheWholeTwist()
+    {
+        var twist = new Vector2(-0.10f, -0.02f);
+        Assert.Equal(twist, BodyLean.TwistWithin(new Vector2(0f, 0.01f), twist, 0.136f));
+    }
+
+    [Theory]
+    [InlineData(0f, 0f)] // a held item's stoop: the swing alone is past the cap
+    [InlineData(0.01f, 0.04f)] // the stance leans too
+    [InlineData(-0.03f, -0.02f)]
+    public void TwistWithin_PastTheCap_KeepsTheTotalOnIt(float sx, float sy)
+    {
+        var stance = new Vector2(sx, sy);
+        var twist = new Vector2(-0.20f, -0.06f);
+        var kept = BodyLean.TwistWithin(stance, twist, 0.136f);
+        Assert.Equal(0.136f, (stance + kept).Length(), 4);
+        // Shortened, never turned.
+        Assert.Equal(0f, kept.X * twist.Y - kept.Y * twist.X, 5);
+        Assert.InRange(Vector2.Dot(kept, twist), 0f, twist.LengthSquared());
+    }
+
+    [Fact]
+    public void TwistWithin_UnderAStanceLeanPastTheCap_AddsNoTilt()
+    {
+        // The player leans 0.25 m: that lean stays whole, and the twist may only take tilt off it.
+        var stance = new Vector2(0f, 0.25f);
+        Assert.Equal(
+            Vector2.Zero,
+            BodyLean.TwistWithin(stance, new Vector2(-0.10f, 0.02f), 0.136f)
+        );
+        var against = BodyLean.TwistWithin(stance, new Vector2(-0.10f, -0.05f), 0.136f);
+        Assert.True((stance + against).Length() <= 0.25f + 1e-5f);
+        Assert.Equal(new Vector2(-0.10f, -0.05f), against);
+    }
+
+    [Fact]
+    public void TwistWithin_OfNoTwist_IsZero() =>
+        Assert.Equal(
+            Vector2.Zero,
+            BodyLean.TwistWithin(new Vector2(0.1f, 0f), Vector2.Zero, 0.136f)
+        );
+
+    [Fact]
+    public void TheTwistTiltCap_IsTwelveDegreesOfSpineOverTheDeadband() =>
+        TestUtil.Near(
+            0.56f * MathF.Sin(12f * MathF.PI / 180f) + 0.02f,
+            BodyLean.TwistTiltReach(0.56f),
+            1e-5f
+        );
+
+    [Fact]
+    public void TwistHeld_WhileTheHipsCatchUp_KeepsTheLean()
+    {
+        // A stick push turns the hips under the chest in a few physics steps: letting the lean go with them moved
+        // the shoulders under a held item, whose gap wobbled 0.05 m (vr.311-walk-turn).
+        var held = new Vector2(-0.12f, -0.04f);
+        Assert.Equal(held, BodyLean.TwistHeld(held, Vector2.Zero, true, 0.02f));
+    }
+
+    [Fact]
+    public void TwistHeld_OnceTheCatchUpEnds_LetsTheLeanGoSlowly()
+    {
+        var held = new Vector2(-0.12f, 0f);
+        var next = BodyLean.TwistHeld(held, Vector2.Zero, false, 0.02f);
+        TestUtil.Near(-0.12f + BodyLean.TwistReleaseRate * 0.02f, next.X, 1e-6f);
+        // Slower than it is taken up: the shoulders ease back under a hand that holds an item.
+        Assert.True(BodyLean.TwistReleaseRate < BodyLean.TwistBackRate);
+        for (int i = 0; i < 40; i++)
+            next = BodyLean.TwistHeld(next, Vector2.Zero, false, 0.02f);
+        Assert.Equal(Vector2.Zero, next);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TwistHeld_TakesAGrowingLeanUpAtTheTwistsRate(bool catchingUp)
+    {
+        // Only the release waits and eases: a twist that grows is the chest's, and is followed.
+        var next = BodyLean.TwistHeld(
+            new Vector2(-0.02f, 0f),
+            new Vector2(-0.10f, 0f),
+            catchingUp,
+            0.02f
+        );
+        TestUtil.Near(-0.02f - BodyLean.TwistBackRate * 0.02f, next.X, 1e-6f);
+    }
+
+    [Fact]
+    public void TwistHeld_TowardATwistTheOtherWay_GoesAtTheTwistsRate()
+    {
+        // The chest swinging from one side to the other is a twist being made, not let go: at the release rate the
+        // lean was 5.6 of its 12 degrees when the turn ended, and the eyes 0.131 m off (vr.311-twist-item).
+        var held = new Vector2(-0.13f, 0f);
+        var next = BodyLean.TwistHeld(held, new Vector2(0.05f, 0f), false, 0.02f);
+        TestUtil.Near(-0.13f + BodyLean.TwistBackRate * 0.02f, next.X, 1e-6f);
+        // Not held back by a catch-up either.
+        Assert.Equal(next, BodyLean.TwistHeld(held, new Vector2(0.05f, 0f), true, 0.02f));
+    }
+
+    [Fact]
+    public void TheTwistsLean_HasTheDecidedShareAndRates()
+    {
+        // #183: 1.25 of the swing, taken up at 0.6 m/s, let go at 0.25 m/s. 1.2 m/s was tried and did not help.
+        Assert.Equal(1.25f, BodyLean.TwistShare);
+        Assert.Equal(0.6f, BodyLean.TwistBackRate);
+        Assert.Equal(0.25f, BodyLean.TwistReleaseRate);
+        Assert.Equal(12f, BodyLean.TwistTiltMost);
+    }
+
+    [Fact]
+    public void TwistWithin_AgainstAStanceLeanPastTheCap_IsShortenedToAddNoTilt()
+    {
+        // A twist long enough to carry the bend through the middle and out the far side stops where the tilt is back
+        // at the stance's own.
+        var stance = new Vector2(0f, 0.20f);
+        var twist = new Vector2(0f, -0.60f);
+        var kept = BodyLean.TwistWithin(stance, twist, 0.136f);
+        TestUtil.Near(-0.40f, kept.Y, 1e-5f);
+        TestUtil.Near(0.20f, (stance + kept).Length(), 1e-5f);
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(float.NaN)]
+    public void TwistBack_OfNoTwist_IsZero(float twist) =>
+        Assert.Equal(Vector2.Zero, BodyLean.TwistBack(NeckAhead, Vector2.Zero, twist));
 }
