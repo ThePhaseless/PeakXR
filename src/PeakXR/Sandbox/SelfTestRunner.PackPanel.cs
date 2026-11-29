@@ -47,8 +47,21 @@ internal sealed partial class SelfTestRunner
             F(
                 $"{(left ? "L" : "R")} panel {Panels.HandPanel(left)} row {Panels.HandRow(left)} {Panels.HandAct(left)}/{Panels.HandVerdict(left)} grip {PhysicalInteraction.HandAction(left)}"
             );
+        var pointedPack = Panels.PointedPack;
         return F(
-            $"carry {Carrier.CarryHand}, last act {Carrier.LastAct}, refusal {Carrier.LastRefusal}, presses {Carrier.Presses}, slot 3 selected {PackInHand(c)}, back {(c.player.backpackSlot.IsEmpty() ? "empty" : c.player.backpackSlot.prefab.name)}, held {(held != null ? held.name : "nothing")} in {(LocalHold.ItemInLeftHand ? "L" : "R")}, packHand {LocalHold.PackHand}; carried panel {Panels.Panel(Inventory.PackPanel.CarriedPanel).Open}, pointed {Panels.Panel(Inventory.PackPanel.PointedPanel).Open}; {Hand(true)}; {Hand(false)}; queued take {Panels.TakeQueued}, panel refusal {Panels.LastRefusal}, last put {Panels.LastPut}"
+            $"carry {Carrier.CarryHand}, last act {Carrier.LastAct}, refusal {Carrier.LastRefusal}, presses {Carrier.Presses}, slot 3 selected {PackInHand(c)}, back {(c.player.backpackSlot.IsEmpty() ? "empty" : c.player.backpackSlot.prefab.name)}, held {(held != null ? held.name : "nothing")} in {(LocalHold.ItemInLeftHand ? "L" : "R")}{HeldToHands(held)}, packHand {LocalHold.PackHand}; carried panel {Panels.Panel(Inventory.PackPanel.CarriedPanel).Open}, pointed {Panels.Panel(Inventory.PackPanel.PointedPanel).Open} ({(pointedPack != null ? pointedPack.name + " #" + pointedPack.GetInstanceID() : "none")}, point hand {Panels.PointHand}); {Hand(true)}; {Hand(false)}; queued take {Panels.TakeQueued}, panel refusal {Panels.LastRefusal}, last put {Panels.LastPut}; last {PhysicalInteraction.LastGripNote}"
+        );
+    }
+
+    /// <summary>Where the held item is against the hands (#253: a grip that joined it as a second hand).</summary>
+    static string HeldToHands(Item held)
+    {
+        var rig = VRRig.Instance;
+        if (held == null || rig == null || rig.LeftHand == null || rig.RightHand == null)
+            return "";
+        var at = held.Center();
+        return F(
+            $" ({Vector3.Distance(at, rig.LeftHand.position):0.00} m from L, {Vector3.Distance(at, rig.RightHand.position):0.00} m from R, hands {Vector3.Distance(rig.LeftHand.position, rig.RightHand.position):0.00} m apart)"
         );
     }
 
@@ -392,23 +405,51 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>Points <paramref name="left"/> at a pack until its panel opens on it.</summary>
+    /// <summary>Points <paramref name="left"/> at a pack until its panel opens on it, owned by that hand. The other
+    /// hand, unless it carries, is parked up and ahead meanwhile so it arms on no pack (vr.284: the resting right hand
+    /// owned the panel), and put back after; its grip and any item in it stay.</summary>
     IEnumerator PointAtPack(bool left, Func<Vector3> at, Object pack, float seconds = 2f)
     {
+        bool other = !left;
+        bool park = !Carrier.Carrying(other);
+        var wasPosition = Script(other).Position;
+        var wasRotation = Script(other).Rotation;
         float end = Now + seconds;
         while (!ReferenceEquals(Panels.PointedPack, pack) || Panels.PointHand != (left ? 0 : 1))
         {
+            if (park)
+            {
+                HeadFrame(out var head, out var forward, out _);
+                SetHand(other, head + (forward * 0.3f) + (Vector3.up * 0.3f));
+            }
             PointAt(left, at());
             if (Now > end)
             {
                 Fail(
-                    $"pointing the {Side(left)} hand at the pack opened no panel on it: "
+                    $"pointing the {Side(left)} hand at the pack opened no panel it owns (the target open {ReferenceEquals(Panels.PointedPack, pack)}): "
                         + PackNote()
                 );
-                yield break;
+                break;
             }
             yield return null;
         }
+        if (park)
+        {
+            Script(other).Position = wasPosition;
+            Script(other).Rotation = wasRotation;
+        }
+    }
+
+    /// <summary>The other hand's laser taken off the carried panel after a put (stood back at its rest): the Worn carry
+    /// waits for that before its 1 s idle runs (PackCarry, <see cref="PackHold.OtherOnPanel"/>).</summary>
+    IEnumerator LaserOffCarried(bool left)
+    {
+        yield return StandUp(left);
+        yield return UntilPack(
+            () => Panels.HandPanel(left) != Inventory.PackPanel.CarriedPanel,
+            1f,
+            $"the {Side(left)} laser stayed on the carried panel after the put"
+        );
     }
 
     /// <summary>The hand opens slowly with its laser kept on <paramref name="row"/>, a put or a refused one.</summary>
@@ -543,26 +584,60 @@ internal sealed partial class SelfTestRunner
                 yield break;
             yield return MoveTo(left, () => ChestFront(), 0.6f);
             yield return Wait(0.3f);
+            // The game spawns a dropped pack at the held item's own origin, 0.25 m up (CharacterItems.cs:265-272): the
+            // let-go point is that origin's last pose before the slot empties, not the hand.
             var released = rig.Hand(left).position;
-            yield return GripTo(left, 0f, 0.4f);
-            yield return UntilPack(
-                () => !BackFilled(c),
-                2f,
-                "the Held pack opened in front did not drop"
-            );
-            if (!stepOk)
-                yield break;
-            yield return Wait(0.8f);
-            Item dropped = GroundPackNear(released, 1.5f);
-            if (dropped == null || FlatDistance(dropped.Center(), released) > 0.6f)
+            for (float until = Now + 2.4f; Now < until && BackFilled(c); )
             {
-                Fail(
-                    dropped == null
-                        ? "no pack on the ground after the drop"
-                        : F(
-                            $"the pack landed {FlatDistance(dropped.Center(), released):0.00} m from where the hand let go"
-                        )
+                if (c.data.currentItem is Backpack inHand)
+                    released = inHand.transform.position + (Vector3.up * 0.25f);
+                Script(left).Grip = Mathf.Max(
+                    0f,
+                    Script(left).Grip - (Time.unscaledDeltaTime / 0.4f)
                 );
+                yield return null;
+            }
+            Script(left).Grip = 0f;
+            if (BackFilled(c))
+            {
+                Fail("the Held pack opened in front did not drop: " + PackNote());
+                yield break;
+            }
+            // Measured once the pack lies still (0.3 s under 5 cm/s), at most 3 s: it falls and tips over first.
+            Backpack dropped = null;
+            bool rested = false;
+            for (float until = Now + 3f, still = Now; Now < until; )
+            {
+                if (dropped == null)
+                {
+                    dropped = GroundPackNear(released, 1.5f);
+                    still = Now;
+                }
+                else if (
+                    dropped.rig != null
+                    && (
+                        dropped.rig.linearVelocity.sqrMagnitude > 0.0025f
+                        || dropped.rig.angularVelocity.sqrMagnitude > 0.04f
+                    )
+                )
+                    still = Now;
+                else if (Now - still >= 0.3f)
+                {
+                    rested = true;
+                    break;
+                }
+                yield return null;
+            }
+            float landed = dropped != null ? FlatDistance(dropped.Center(), released) : -1f;
+            string landNote =
+                dropped == null
+                    ? "no pack on the ground after the drop"
+                    : F(
+                        $"the pack landed {landed:0.00} m from where it let go (its pivot {FlatDistance(dropped.transform.position, released):0.00} m, at rest {rested})"
+                    );
+            if (dropped == null || landed > 0.6f)
+            {
+                Fail(landNote);
                 yield break;
             }
             spawned.Add(dropped.gameObject);
@@ -653,7 +728,9 @@ internal sealed partial class SelfTestRunner
             }
             yield return StandUp(left);
             notes.Add(
-                $"{Side(left)}: picked up into the hand, worn behind the shoulder, taken off and worn again, dropped in front, kept with ReleaseToDrop off, shoulder preview, Toggle latch"
+                F(
+                    $"{Side(left)}: picked up into the hand, worn behind the shoulder, taken off and worn again, dropped in front ({landed:0.00} m from the let-go), kept with ReleaseToDrop off, shoulder preview, Toggle latch"
+                )
             );
         }
         yield return ClearBack();
@@ -754,10 +831,14 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
+            // The pack stays Worn while B's laser is on its panel (several puts in a row): B stands back first.
+            yield return LaserOffCarried(b);
+            if (!stepOk)
+                yield break;
             yield return UntilPack(
                 () => HeldCarry(c, a),
                 2.5f,
-                "the carry did not go Held within 2 s of the put"
+                "the carry did not go Held within 2.5 s of the laser leaving the panel after the put"
             );
             if (!stepOk)
                 yield break;
@@ -994,10 +1075,15 @@ internal sealed partial class SelfTestRunner
                 2f,
                 F($"the Apple did not go back into pocket {back}")
             );
+            if (!stepOk)
+                yield break;
+            yield return LaserOffCarried(b);
+            if (!stepOk)
+                yield break;
             yield return UntilPack(
                 () => HeldCarry(c, a),
                 2.5f,
-                "the carry did not go Held within 2 s of the put"
+                "the carry did not go Held within 2.5 s of the laser leaving the panel after the put"
             );
             if (!stepOk)
                 yield break;
@@ -1172,6 +1258,9 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator GroundPackPromptPart(Backpack prefab, List<string> notes)
     {
+        // Nothing carried or held from an earlier step: the hover is the head's, on the ground pack alone.
+        yield return ClearBack();
+        yield return DropHeld();
         ClearGroundPacks();
         var head = VRRig.Instance.Head;
         var pack = SpawnPack(prefab, 0.8f);
@@ -1183,46 +1272,56 @@ internal sealed partial class SelfTestRunner
         // Put back after the step, a timeout too (Restoring): Guard never runs a dropped step's finally.
         names.Value = false;
         bodyRestore += () => names.Value = namesWas;
-        float until = Now + 5f;
-        while (Now < until && !ReferenceEquals(Interaction.instance.currentHovered, pack))
+        bool Hovered() => ReferenceEquals(Interaction.instance.currentHovered, pack);
+        bool Active() => verbText.gameObject.activeInHierarchy;
+        float Alpha() => verbText.canvasRenderer.GetAlpha();
+        string Terms() =>
+            F(
+                $"hovered {Label(Interaction.instance.currentHovered)} (the pack {Hovered()}), text active {Active()}, alpha {Alpha():0.00}, '{verbText.text}'"
+            );
+        // Each sample polled with the pack held on the head's ray: the hover must be the pack's for the text's state
+        // to say anything (an inactive text reads hidden whatever hovers). Hidden must hold 0.4 s of hover, so the
+        // frame the hover lands, before the game shows the prompt, does not count; up to 5 s, the hover included.
+        bool hidden = false;
+        for (float until = Now + 5f, since = Now; Now < until && !hidden; )
         {
             HoldOnHeadRay(pack, head);
             yield return null;
+            if (!Hovered() || (Active() && Alpha() > 0.001f))
+                since = Now;
+            hidden = Now - since >= 0.4f;
         }
-        if (!ReferenceEquals(Interaction.instance.currentHovered, pack))
+        if (!hidden)
         {
-            Fail("the ground pack never became the hovered target");
+            names.Value = namesWas;
+            Fail(
+                "a ground pack's PICKUP text is not hidden with UI.TargetNames off and the panel on: "
+                    + Terms()
+            );
             yield break;
         }
-        for (float t = Now + 0.4f; Now < t; )
-        {
-            HoldOnHeadRay(pack, head);
-            yield return null;
-        }
-        bool hidden =
-            !verbText.gameObject.activeInHierarchy || verbText.canvasRenderer.GetAlpha() <= 0.001f;
         names.Value = true;
-        for (float t = Now + 0.3f; Now < t; )
+        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
+        bool shown = false;
+        for (float until = Now + 2f; Now < until && !shown; )
         {
             HoldOnHeadRay(pack, head);
             yield return null;
+            shown = Hovered() && Active() && Alpha() >= 0.99f;
         }
-        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
-        bool shown =
-            verbText.gameObject.activeInHierarchy && verbText.canvasRenderer.GetAlpha() >= 0.99f;
         string text = verbText.text;
+        string terms = Terms();
         names.Value = namesWas;
         notes.Add(
             $"ground pack prompt: names off hidden {hidden}, names on shown {shown} '{text}'"
         );
-        if (!hidden)
-            Fail("a ground pack's PICKUP text is drawn with UI.TargetNames off and the panel on");
-        else if (
+        if (
             !shown
             || !string.Equals(text, LocalizedText.GetText("PICKUP"), StringComparison.Ordinal)
         )
             Fail(
-                $"a ground pack's prompt with UI.TargetNames on reads '{text}' (shown {shown}), not PICKUP"
+                $"a ground pack's prompt with UI.TargetNames on is not the shown PICKUP ('{LocalizedText.GetText("PICKUP")}'): "
+                    + terms
             );
         ClearGroundPacks();
     }
@@ -1656,11 +1755,14 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return DropHeld();
-            // The pack back in the carrying hand once the other hand is empty.
+            yield return LaserOffCarried(b);
+            if (!stepOk)
+                yield break;
+            // The pack back in the carrying hand once the other hand is empty and its laser off the panel.
             yield return UntilPack(
                 () => HeldCarry(c, a),
                 2.5f,
-                "the pack did not come back into the carrying hand"
+                "the pack did not come back into the carrying hand within 2.5 s of the other hand emptying with its laser off the panel"
             );
             if (!stepOk)
                 yield break;

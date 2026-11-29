@@ -5355,10 +5355,14 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
             yield break;
+        // The pack stays Worn while the laser is on its panel: the hand stands back first.
+        yield return LaserOffCarried(hold);
+        if (!stepOk)
+            yield break;
         yield return UntilPack(
             () => HeldCarry(c, carry),
             2.5f,
-            "the carry did not go Held within 2.5 s of the put"
+            "the carry did not go Held within 2.5 s of the laser leaving the panel after the put"
         );
         if (!stepOk)
             yield break;
