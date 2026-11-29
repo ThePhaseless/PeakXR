@@ -183,6 +183,14 @@ public static class ItemFollow
 
     public static bool Snaps(float gap) => gap > SnapGap;
 
+    /// <summary>The held item is never welded to its hand and rides the free carry: a peer's copy (not
+    /// <paramref name="local"/>) always, and the local player's pack on the <paramref name="strap"/> hold (#257). A pack
+    /// weighs 50 kg where every other holdable but the Ancient Idol weighs 5 or 1 (<c>Item.mass</c>, Item.cs:117, as
+    /// serialized on the prefabs), and its strap is 0.23-0.45 m from its held collider's centre: a weld there ties
+    /// the light ragdoll hand to it. Welded, the Backpack sat 0.43-0.69 m and 30-38 degrees off its hold and the
+    /// Jetpack 0.13-0.28 m (vr.594). The free carry writes the velocity itself, whatever the mass.</summary>
+    public static bool RidesFree(bool local, bool strap) => !local || strap;
+
     /// <summary>Farthest (m) the arm reaches past its ragdoll hand while the weld keeps an item the world holds back
     /// (<see cref="HeldBackReach"/>).</summary>
     public const float HeldBackPress = 0.05f;

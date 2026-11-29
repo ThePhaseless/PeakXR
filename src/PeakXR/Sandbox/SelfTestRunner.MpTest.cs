@@ -1026,12 +1026,14 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(part.Rig.position, target)
                 : float.PositiveInfinity;
         float start = Now;
-        yield return WaitFor(
-            () => c.data.currentItem == null || (!driver.HeldReleased && Gap() <= HandSettledGap),
-            1.5f
-        );
-        bool settled =
-            c.data.currentItem == null || (!driver.HeldReleased && Gap() <= HandSettledGap);
+        // A pack on its strap never rides the weld (Core ItemFollow.RidesFree): its hand settles on the gap alone.
+        bool Settled() =>
+            c.data.currentItem == null
+            || (
+                (c.data.currentItem is Backpack || !driver.HeldReleased) && Gap() <= HandSettledGap
+            );
+        yield return WaitFor(Settled, 1.5f);
+        bool settled = Settled();
         Extra(
             "settle",
             settled
