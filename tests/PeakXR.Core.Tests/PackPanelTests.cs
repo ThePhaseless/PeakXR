@@ -30,26 +30,63 @@ public class PackPanelTests
     }
 
     [Fact]
-    public void RowHeight_SpansRowDegrees_AndGrowsWithTextScale()
+    public void WheelDegrees_IsMastersBackpackWheel()
     {
-        foreach (float d in new[] { 0.5f, 2f })
-        {
-            TestUtil.Near(
-                PackPanelLayout.RowDegrees,
-                ReadableText.Degrees(PackPanelLayout.RowHeight(d, 1f), d),
-                1e-3f
-            );
-            TestUtil.Near(
-                PackPanelLayout.RowDegrees * 1.5f,
-                ReadableText.Degrees(PackPanelLayout.RowHeight(d, 1.5f), d),
-                1e-3f
-            );
-        }
-        // The name text fills EmFraction of a row: at least the shared reading floor.
-        Assert.True(
-            PackPanelLayout.RowDegrees * PackPanelLayout.EmFraction
-                >= ReadableText.MinDegrees - 1e-4f
+        // UI.Wheels.WheelSize's default 0.3 m, drawn ViewDrawScale larger at ViewDistance: about 36.9 degrees.
+        TestUtil.Near(
+            ReadableText.Degrees(0.3f * WheelPlane.ViewDrawScale, WheelPlane.ViewDistance),
+            PackPanelLayout.WheelDegrees,
+            0.01f
         );
+    }
+
+    [Theory]
+    [InlineData(0.3f)]
+    [InlineData(0.45f)]
+    [InlineData(2.2f)]
+    public void RowHeight_PanelSpansTheWheel_TextAtLeastPromptDegrees(float d)
+    {
+        float row = PackPanelLayout.RowHeight(d, 1f);
+        TestUtil.Near(
+            PackPanelLayout.WheelDegrees,
+            ReadableText.Degrees(PackPanelLayout.Size(1, row).X, d),
+            1e-3f
+        );
+        Assert.True(
+            ReadableText.Degrees(row * PackPanelLayout.EmFraction, d) >= ReadableText.PromptDegrees
+        );
+    }
+
+    [Fact]
+    public void RowHeight_GrowsWithTextScale_AndNeverShrinks()
+    {
+        float row = PackPanelLayout.RowHeight(1f, 1f);
+        TestUtil.Near(1.5f * row, PackPanelLayout.RowHeight(1f, 1.5f), 1e-5f);
+        TestUtil.Near(row, PackPanelLayout.RowHeight(1f, 0.5f), 1e-5f);
+    }
+
+    /// <summary>What a reader sees of a posed panel: every row's name em (taken at the row's centre, the farthest
+    /// spot a row's text sits from the panel centre vertically) at least <see cref="ReadableText.PromptDegrees"/>
+    /// from the eye, and the whole width at least the wheel's angle.</summary>
+    static void AssertReads(Vector3 pos, Quaternion rot, int rows, float scale)
+    {
+        var size = PackPanelLayout.Size(rows, scale);
+        float across = ReadableText.Degrees(size.X, Vector3.Distance(pos, Eye));
+        Assert.True(across >= PackPanelLayout.WheelDegrees - 0.05f, $"{across} deg across");
+        for (int r = 0; r < rows; r++)
+        {
+            var c = PackPanelLayout.RowCentre(r, rows, scale);
+            // The name starts past the icon: its far end is up to half the panel out from the centre.
+            foreach (float x in new[] { -0.5f, 0.5f })
+            {
+                var at = pos + UnityQuat.Rotate(rot, new Vector3(x * size.X, c.Y, 0f));
+                float em = ReadableText.Degrees(
+                    scale * PackPanelLayout.EmFraction,
+                    Vector3.Distance(at, Eye)
+                );
+                Assert.True(em >= ReadableText.PromptDegrees, $"row {r}: {em} deg em");
+            }
+        }
     }
 
     /// <summary>A 3-row panel 1 m ahead of the origin, facing back at it (canvas +Z away from the eye).</summary>
@@ -183,12 +220,33 @@ public class PackPanelTests
         // Facing: canvas +Z points from the eye through the panel.
         var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
         Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
-        // Rows a constant 2 degrees tall where it ends up.
-        TestUtil.Near(
-            PackPanelLayout.RowDegrees,
-            ReadableText.Degrees(scale, Vector3.Distance(pos, Eye)),
-            0.05f
-        );
+        AssertReads(pos, rot, 4, scale);
+    }
+
+    [Theory]
+    [InlineData(1, 0f, -0.5f, 0.4f)]
+    [InlineData(5, 0f, -0.5f, 0.4f)]
+    [InlineData(5, 0.05f, -0.2f, 0.05f)]
+    [InlineData(3, -0.2f, -0.7f, 0.3f)]
+    [InlineData(5, 0.3f, -0.1f, 0.6f)]
+    public void Held_ReadsAndSpansTheWheel_AnyRowsAndHand(int rows, float x, float y, float z)
+    {
+        var hand = Eye + new Vector3(x, y, z);
+        foreach (bool left in new[] { true, false })
+        {
+            PackPanelPose.Held(
+                hand,
+                Eye,
+                Vector3.UnitZ,
+                left,
+                rows,
+                1f,
+                out var pos,
+                out var rot,
+                out float scale
+            );
+            AssertReads(pos, rot, rows, scale);
+        }
     }
 
     [Fact]
@@ -203,12 +261,17 @@ public class PackPanelTests
     [Theory]
     [InlineData(0.5f)]
     [InlineData(2f)]
-    public void AtPack_RowsSpan2Degrees_AtAnyDistance(float far)
+    [InlineData(2.2f)]
+    public void AtPack_ReadsAndSpansTheWheel_AtAnyDistance(float far)
     {
         var top = new Vector3(0f, 0.6f, far);
         PackPanelPose.AtPack(top, Eye, 4, 1f, out var pos, out var rot, out float scale);
-        float dist = Vector3.Distance(pos, Eye);
-        TestUtil.Near(PackPanelLayout.RowDegrees, ReadableText.Degrees(scale, dist), 0.05f);
+        AssertReads(pos, rot, 4, scale);
+        foreach (int rows in new[] { 1, 5 })
+        {
+            PackPanelPose.AtPack(top, Eye, rows, 1f, out var p, out var r, out float s);
+            AssertReads(p, r, rows, s);
+        }
         // Above the pack's top, pulled toward the eye.
         var size = PackPanelLayout.Size(4, scale);
         Assert.True(pos.Y - size.Y / 2f >= top.Y + PackPanelPose.TopGap - 1e-4f);
@@ -223,9 +286,9 @@ public class PackPanelTests
         var top = new Vector3(0f, 0.6f, 1.5f);
         PackPanelPose.AtPack(top, Eye, 4, 1.5f, out var pos, out _, out float scale);
         TestUtil.Near(
-            PackPanelLayout.RowDegrees * 1.5f,
-            ReadableText.Degrees(scale, Vector3.Distance(pos, Eye)),
-            0.05f
+            1.5f * PackPanelLayout.RowHeight(Vector3.Distance(pos, Eye), 1f),
+            scale,
+            1e-4f
         );
     }
 

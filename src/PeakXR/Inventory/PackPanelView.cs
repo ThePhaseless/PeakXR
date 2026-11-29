@@ -13,7 +13,7 @@ namespace PeakXR.Inventory;
 /// Draws <see cref="PackPanel"/>'s panels and each hand's laser on them, posed in LateUpdate after the hands moved
 /// (as the hand-held books are). It poses your carried pack's stand-in first (<see cref="PackHold.PoseStandIn"/>), so
 /// the pack and its panel move in the same frame. Each panel is a world-space canvas drawn over everything at the
-/// hand-UI order (<see cref="OnTop"/>): a dark plate and one row per pocket (icon, name, uses ring), plus a jetpack's
+/// hand-UI order (<see cref="OnTop"/>): the shared dark hand-UI plate and one row per pocket (icon, name, uses ring), plus a jetpack's
 /// Fuel row (its ring). Rows are rewritten only when a pocket's item, cook level, ring or the fuel moves; nothing
 /// allocates per frame. No raycaster or collider: it never blocks the game's laser or interaction.
 /// </summary>
@@ -29,7 +29,6 @@ internal sealed class PackPanelView : MonoBehaviour
     /// <summary>A pointed pack's pocket whose item has not spawned yet: it cannot be taken this moment.</summary>
     private const float DimAlpha = 0.4f;
 
-    private static readonly Color PlateColor = new(0.05f, 0.05f, 0.06f, 0.82f);
     private static readonly Color EmptyFrameColor = new(1f, 1f, 1f, 0.18f);
     private static readonly Color HoverColor = new(1f, 1f, 1f, 0.16f);
     private static readonly Color IdleBeam = new(1f, 1f, 1f, 0.55f);
@@ -398,8 +397,12 @@ internal sealed class PackPanelView : MonoBehaviour
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.sortingOrder = DrawOrder.HandUi;
         v.Rect = (RectTransform)v.Root.transform;
+        // The hand-UI plate (button labels, held gauges): dense enough for white text and the hint colour on snow.
         var plate = UIBuild.Child<Image>(v.Root.transform, "Plate");
-        plate.color = PlateColor;
+        plate.sprite = UI.World.BackplateView.PlateSprite();
+        plate.type = Image.Type.Sliced;
+        var c = MenuBackplate.Color;
+        plate.color = new Color(c.X, c.Y, c.Z, ButtonLabelStyle.PlateOpacity);
         UIBuild.Stretch(plate.rectTransform);
         for (int r = 0; r < v.Rows.Length; r++)
             v.Rows[r] = BuildRow(v.Root.transform, r);
