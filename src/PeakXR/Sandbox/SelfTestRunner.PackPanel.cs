@@ -2831,6 +2831,8 @@ internal sealed partial class SelfTestRunner
                 );
             }
             yield return ClearBack();
+            yield return GripTo(a, 0f, 0.1f);
+            yield return StandUp(a);
             notes.Add(
                 F(
                     $"{Side(a)}: fall handed back {fell}x {onHold:0.000} m from the game's hold (game weld seen {welded}), carried again {gap:0.00} m from its strap pose; {lost}"
@@ -2951,6 +2953,8 @@ internal sealed partial class SelfTestRunner
         }
         notes.Add(passNote);
         yield return ClearBack();
+        yield return GripTo(false, 0f, 0.1f);
+        yield return StandUp(false);
         stepNote = string.Join("; ", notes);
     }
 
