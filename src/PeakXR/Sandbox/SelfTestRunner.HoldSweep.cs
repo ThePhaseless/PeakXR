@@ -255,6 +255,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.504: moved grips (GripMove) the forearm guard refused, so the game's grip stays.</summary>
     readonly List<string> sweepDroppedGrips = new();
 
+    /// <summary>vr.504: items whose left hold mirrors across another plane at the drawn size than at game size.</summary>
+    readonly List<string> sweepPlaneMismatch = new();
+
     IEnumerator HoldSweepStep()
     {
         var c = Character.localCharacter;
@@ -322,6 +325,7 @@ internal sealed partial class SelfTestRunner
         );
         sweepNamedProblems.Clear();
         sweepDroppedGrips.Clear();
+        sweepPlaneMismatch.Clear();
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
@@ -523,6 +527,7 @@ internal sealed partial class SelfTestRunner
             || staleKnown.Count > 0
             || sweepNamedProblems.Count > 0
             || sweepDroppedGrips.Count > 0
+            || sweepPlaneMismatch.Count > 0
             || overMedian.Count > 0
             || died != null
         )
@@ -556,6 +561,12 @@ internal sealed partial class SelfTestRunner
                         sweepNamedProblems.Count > 0
                             ? "; a named left plane breaks a rule: "
                                 + string.Join("; ", sweepNamedProblems)
+                            : ""
+                    )
+                    + (
+                        sweepPlaneMismatch.Count > 0
+                            ? "; left plane differs between the drawn size and game size: "
+                                + string.Join("; ", sweepPlaneMismatch)
                             : ""
                     )
                     + (
@@ -777,6 +788,11 @@ internal sealed partial class SelfTestRunner
             // A peer draws the item at game size, where the forearm sits deeper: the same grips must hold there.
             if (!left && info.DropsAtGameSize(out bool moveDropped1) && moveDropped1)
                 sweepDroppedGrips.Add($"{prefab.name} at game size: move");
+            // The holder (drawn smaller) and a peer (game size) must mirror the left hold across one plane.
+            if (left && info.PlaneAtGameSize(out var planeGame) && planeGame != info.LeftPlaneUsed)
+                sweepPlaneMismatch.Add(
+                    $"{prefab.name}: drawn {info.LeftPlaneUsed}, game size {planeGame}"
+                );
             // One close shot a hand: the right always, the left where it is no plain mirror or did not pass, and both
             // in a run filtered to named items (-peakxr-sweep-items), for the side-by-side symmetry check.
             if (

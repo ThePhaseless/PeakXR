@@ -486,6 +486,18 @@ internal sealed class ItemHoldInfo
         return true;
     }
 
+    /// <summary>Self-test vr.504: the left plane a fresh game-size fit of the bound item takes (a peer's view). False
+    /// when it cannot be fitted now.</summary>
+    internal bool PlaneAtGameSize(out LeftPlane plane)
+    {
+        plane = LeftPlane.Origin;
+        if (item == null || GripRight == null || !CanFit())
+            return false;
+        plane = MeasureFit(1f).Plane;
+        startedWalk = null;
+        return true;
+    }
+
     /// <summary>The bound item's front and back differ, so its left hold keeps the side facing the player (self-test
     /// notes).</summary>
     internal bool LeftHasFront => item != null && Left().Front;
