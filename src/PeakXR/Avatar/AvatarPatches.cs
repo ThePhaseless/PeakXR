@@ -443,18 +443,24 @@ internal static class AvatarPatches
     /// <summary>
     /// Character.SetRotation (Character.cs:1569, from CharacterRagdoll.RotateCharacter, CharacterRagdoll.cs:201-205)
     /// stands the whole animated pose on the look each physics step, which swings the feet across the ground on every
-    /// glance. The local VR body stands on <see cref="BodyTurn"/>'s heading instead, whatever turns the head. Only the
-    /// look's branch is replaced (Character.cs:1583-1586): a carrier, rope or wall keeps the game's. Peers turn this
-    /// body to the synced look as vanilla does (their own CharacterRagdoll, on <c>lookValues</c>).
+    /// glance. The local VR body stands on <see cref="BodyTurn"/>'s hips (<see cref="BodyTurn.Hips"/>, H) instead,
+    /// whatever turns the head; the chest (<see cref="BodyTurn.Heading"/>, T) follows the hands, the neck limits it,
+    /// and a look down at the body holds it (<see cref="LookDownLock"/>, read by <see cref="LookDownSense"/>). The
+    /// animated spine twists by T - H (<c>AvatarPoseDriver</c>). Only the look's branch is replaced
+    /// (Character.cs:1583-1586): a carrier, rope or wall keeps the game's, and a climb, a carry, water or a ragdoll out
+    /// of control halts the model. Peers turn this body to the synced look as vanilla does (their own
+    /// CharacterRagdoll, on <c>lookValues</c>).
     /// <para>The pivot keeps the body where each turn puts it. A rig turn carries the body round the head by its eye
-    /// term and the debt up to the band; a heading change turns it about its own neck under a still head. So no turn
-    /// makes a debt or swings the body on idle legs. The shift waits in <see cref="PivotQueue"/> and lands at most
-    /// <see cref="BodyPivot.MaxPiece"/> a step, sloped along the game's ground normal (<c>data.groundNormal</c>), through
-    /// <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272-285), with the held item moved as
+    /// term and the debt up to the band; a hips change turns it about its own neck under a still head. The chest
+    /// turning alone moves no piece, so a glance leaves the feet in place: the stance takes its neck's chord out of the
+    /// debt (<see cref="BodyPivot.HeldTwist"/>). So no turn makes a debt or swings the body on idle legs. The shift
+    /// waits in <see cref="PivotQueue"/> and lands at most <see cref="BodyPivot.MaxPiece"/> a step, sloped along the
+    /// game's ground normal (<c>data.groundNormal</c>), through <c>CharacterRagdoll.MoveAllRigsInDirection</c> (CharacterRagdoll.cs:272-285), with the held item moved as
     /// <c>WarpPlayer</c> moves it (Character.cs:1959-1975), collisions on. The ledge guard and a sweep refuse a piece;
     /// a closed gate refuses the whole shift.</para>
-    /// <para>On the step the heading changes, with the gate open, the ragdoll and the held item also turn rigidly by
-    /// that change about their level mass centre (<see cref="Pivot.Apply"/>). The parts' targets sit relative to the
+    /// <para>On the step the rig turns, with the gate open, the ragdoll and the held item also turn rigidly by that
+    /// turn about their level mass centre; on a step the hips turn on their own, only the hip and the legs turn, about
+    /// theirs (<see cref="Pivot.Apply"/>). A change of the chest alone writes no pose: the spine's twist shows it. The parts' targets sit relative to the
     /// physical hip (Character.cs:1403-1407), so without the turn their follow (Bodypart.cs:175-205) would swing the
     /// legs and arms onto the turned pose after it, lifting the feet and carrying the root off its pieces (vr.300,
     /// vr.311). The turn writes the rigidbodies' pose directly, so the same step's follow forces read it; with
@@ -472,10 +478,12 @@ internal static class AvatarPatches
     internal static class BodyFacing
     {
         private static BodyTurn Turn => Pivot.Turn;
+        private static readonly LookDownLock Lock = new();
         private static float steppedAt = float.NaN;
         private static float headingChangedAt = float.NegativeInfinity;
 
-        /// <summary>The local body's heading (degrees), NaN while it keeps to the look. A rig turn since the last physics
+        /// <summary>The local body's chest heading (degrees, <see cref="BodyTurn.Heading"/>, T: the frame of the eyes and
+        /// the pose stream; the pivot's pieces follow the hips), NaN while it keeps to the look. A rig turn since the last physics
         /// step counts: the next step stands on it, and the eye the pose starts from has to turn with it now, or a 45
         /// degree snap reads as a 17 degree lean (vr.300; <see cref="BodyLean.StepEye"/>).</summary>
         internal static float Heading => Turn.HeadingAt(RigYaw());
@@ -484,13 +492,42 @@ internal static class AvatarPatches
         /// pivot carries the turn since.</summary>
         internal static float CountedRigYaw => Turn.RigYaw;
 
-        /// <summary>The heading the last physics step stood the ragdoll on (NaN while the body keeps to the look):
-        /// <see cref="Heading"/> less a rig turn the next step has not counted, which the parts have not taken yet.</summary>
-        internal static float StepHeading => Turn.Heading;
+        /// <summary>The hips' heading (degrees, <see cref="BodyTurn.Hips"/>) the last physics step stood the ragdoll on,
+        /// NaN while the body keeps to the look: the feet, the legs and the floor lean stand on it, and a rig turn the
+        /// next step has not counted is not in it, as the parts have not taken it yet.</summary>
+        internal static float StepHips => Turn.Hips;
 
-        /// <summary><c>Time.unscaledTime</c> of the last physics step that changed the heading without the rigid turn
-        /// writing the pose (a closed gate, vanilla motion, a turn the sweep refused): the game swings the parts to
-        /// <see cref="StepHeading"/> over the next steps, so until then they do not stand on it (I4's reading).</summary>
+        /// <summary>The chest's twist over the hips (degrees, <see cref="BodyTurn.Twist"/>), NaN while off.</summary>
+        internal static float Twist => Turn.Twist;
+
+        /// <summary>The last physics step closed a twist while the body was not just standing (the catch-up at
+        /// <see cref="BodyTurn.CatchUpRate"/>, <see cref="BodyTurn.ClosingTwist"/>): the twist's lean waits it out
+        /// (<see cref="BodyLean.TwistHeld"/>).</summary>
+        internal static bool CatchingUp { get; private set; }
+
+        /// <summary>The rig turn the last physics step counted (degrees): a player's snap or smooth turn. A recenter's
+        /// rebase is none (<see cref="BodyTurn.RebaseRig"/>), so the body, and the twist's lean kept on it, stay.</summary>
+        internal static float StepRigTurn { get; private set; }
+
+        /// <summary>The look-down lock holds the chest (<see cref="LookDownLock"/>).</summary>
+        internal static bool LookDownLocked => Lock.Locked;
+
+        /// <summary>The lock's last refusal (<see cref="LookDownLock.Why"/>), null while locked.</summary>
+        internal static string LookDownWhy => Lock.Why;
+
+        /// <summary>The last head ray's level distance to the ground (world metres), NaN before a cast.</summary>
+        internal static float LookDownGround => LookDownSense.Ground;
+
+        /// <summary>The last head ray's drop below the feet plane (world metres), NaN before a cast.</summary>
+        internal static float LookDownDrop => LookDownSense.Drop;
+
+        /// <summary>The eye's height over the feet plane (world metres) at the last step.</summary>
+        internal static float LookDownEye => LookDownSense.Eye;
+
+        /// <summary><c>Time.unscaledTime</c> of the last physics step that changed the hips without a pose write for
+        /// that cause (a rig turn the rigid turn did not write, an own hips change the lower turn did not write: a
+        /// closed gate, vanilla motion, a sweep's refusal, a snap step): the game swings the parts to
+        /// <see cref="StepHips"/> over the next steps, so until then they do not stand on it (I4's reading).</summary>
         internal static float UnturnedAt { get; private set; } = float.NegativeInfinity;
 
         /// <summary>P queued, not yet applied (level world metres).</summary>
@@ -507,7 +544,7 @@ internal static class AvatarPatches
         /// the last piece twice: the body crept one last piece on (vr.300: 0.03 m after a 45 degree snap, #205).</summary>
         internal static System.Numerics.Vector2 Landed => Pivot.Queue.Applied + Pivot.TurnShift;
 
-        /// <summary><c>Time.time</c> of the last applied piece or rigid turn: the feet moved (the shove's and the
+        /// <summary><c>Time.time</c> of the last applied piece, rigid turn or lower turn: the feet moved (the shove's and the
         /// vertical rate's "a piece within 0.1 s").</summary>
         internal static float LastPieceAt { get; private set; } = float.NegativeInfinity;
 
@@ -515,13 +552,19 @@ internal static class AvatarPatches
         /// queued, as the step will refuse it.</summary>
         internal static bool GateOpen { get; private set; }
 
-        /// <summary>Seconds the heading has stood still (no rig or body turn), for the eye model's samples.</summary>
+        /// <summary>Seconds both headings have stood still (no rig, chest or hips turn), for the eye model's samples.</summary>
         internal static float HeadingStillSeconds => Time.time - headingChangedAt;
 
-        /// <summary>No heading this step: the body keeps to the look, and the pivot refuses what it still owed.</summary>
+        /// <summary>No heading this step: the body keeps to the look, the look-down lock ends, and the pivot refuses
+        /// what it still owed.</summary>
         private static void Halt()
         {
             Turn.Reset();
+            CatchingUp = false;
+            if (Lock.Locked)
+                Pivot.LogLock(false, "halt");
+            Lock.Reset();
+            LookDownSense.Reset();
             headingChangedAt = Time.time;
             GateOpen = false;
             Pivot.Stop(Time.fixedTime);
@@ -546,28 +589,33 @@ internal static class AvatarPatches
                 if (!c.IsLocal)
                     return;
                 float now = Time.fixedTime;
+                // A step that halts before it counts a rig turn counted none; one that halts after it (water) keeps it.
+                if (now != steppedAt)
+                    StepRigTurn = 0f;
                 if (now == steppedAt)
                 {
-                    if (!float.IsNaN(Turn.Heading))
-                        c.refs.rigCreator.transform.rotation = Quaternion.Euler(
-                            0f,
-                            Turn.Heading,
-                            0f
-                        );
+                    if (!float.IsNaN(Turn.Hips))
+                        c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Hips, 0f);
                     return;
                 }
                 steppedAt = now;
                 float rigTurn = Turn.TurnRig(RigYaw());
+                StepRigTurn = rigTurn;
                 var d = c.data;
-                var flat = d.lookDirection_Flat;
+                // The model's halts: what the game stands the body on itself (a carrier, rope or wall,
+                // Character.cs:1571-1582), a climb of any kind, being carried (CharacterData.cs:266) and a ragdoll
+                // out of control (CharacterData.cs:304, :394).
                 if (
                     !VRSession.Active
                     || !Rig.RigDriver.ViewOnBody
                     || Driver(c) == null
                     || d.carrier != null
+                    || d.isCarried
                     || d.isRopeClimbing
                     || d.isClimbing
-                    || flat.sqrMagnitude < 1e-4f
+                    || d.isClimbingAnything
+                    || !d.fullyConscious
+                    || d.currentRagdollControll < 0.9f
                 )
                 {
                     Halt();
@@ -576,78 +624,105 @@ internal static class AvatarPatches
                 // An outside force or a shove moves the body, not its feet against it: a glance stays out of it as
                 // ever. A one-tick ground drop (CharacterMovement.cs:757) is GateInputs' ground grace (#169 F8).
                 var inputs = AvatarPoseDriver.GateInputs(c);
+                // In water the game swims the body along the look.
+                if (!(inputs.WaterBlend >= HoldGate.DryBlend))
+                {
+                    Halt();
+                    return;
+                }
                 inputs.Outside = false;
                 inputs.Shove = false;
                 float before = Turn.Heading;
+                float hipsBefore = Turn.Hips;
                 bool free = HoldGate.Free(inputs);
+                bool wasLocked = Lock.Locked;
+                Lock.Update(LookDownSense.Read(c, free, wasLocked));
+                if (Lock.Locked != wasLocked)
+                    Pivot.LogLock(Lock.Locked, Lock.Why);
+                var inventory = Inventory.BodyInventory.Instance;
                 Turn.Update(
-                    BodyTurn.LookAt(
-                        Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
-                        Look.LookPatches.LookRigYaw,
-                        RigYaw()
-                    ),
-                    free,
-                    Time.fixedDeltaTime,
-                    rigTurn
+                    new TurnInputs
+                    {
+                        Look = Pivot.LookYaw(d.lookDirection_Flat, RigYaw()),
+                        Free = free,
+                        RigTurn = rigTurn,
+                        Frozen = inventory.HoldsChest(true) || inventory.HoldsChest(false),
+                        LookDown = Lock.Locked,
+                        Left = Pivot.Hand(true, RigYaw()),
+                        Right = Pivot.Hand(false, RigYaw()),
+                    },
+                    Time.fixedDeltaTime
                 );
+                // A NaN look on the first step leaves no heading: the game's own rotation stands.
+                if (float.IsNaN(Turn.Heading))
+                {
+                    headingChangedAt = Time.time;
+                    GateOpen = false;
+                    Pivot.Stop(now);
+                    return;
+                }
                 if (
                     float.IsNaN(before)
                     || Mathf.Abs(Mathf.DeltaAngle(before, Turn.Heading)) > 0.01f
+                    || Mathf.Abs(Mathf.DeltaAngle(hipsBefore, Turn.Hips)) > 0.01f
                 )
                     headingChangedAt = Time.time;
                 GateOpen = Pivot.Gate(c) == null;
-                var pendingBefore = Pivot.Queue.Pending;
                 // A snap during a stance push queues its pivot; its settle lets the pieces land (vr.300: a queue held
-                // through the settle landed 0.35 m at 2.5 m/s).
+                // through the settle landed 0.35 m at 2.5 m/s). The pieces follow the hips (H, the feet): the chest's
+                // own turn queues nothing, the stance holds its neck's chord out of the debt (BodyPivot.HeldTwist).
                 Pivot.Queue.Step(
                     now,
-                    Pivot.Shift(rigTurn, before, Turn.Heading),
+                    Pivot.Shift(rigTurn, hipsBefore, Turn.Hips),
                     GateOpen,
                     Locomotion.LocomotionInput.StancePushing,
                     out var piece
                 );
-                // The heading's change turns the ragdoll with it on this step (closed gate: the game's swing as ever).
-                // A slide, swim, bounce or steep slope is vanilla motion, so the game swings the body there too.
-                float degrees =
-                    GateOpen && !float.IsNaN(before) && !Pivot.VanillaMotion(inputs)
-                        ? Mathf.DeltaAngle(before, Turn.Heading)
-                        : 0f;
-                if (Mathf.Abs(degrees) < 0.01f)
-                    degrees = 0f;
-                // The body's own free turn under a still rig, nothing queued before or after the step: the controllers
-                // stand still in the world. Free caps the turn at Rate (2 degrees a step at 60 Hz); a catch-up under move
-                // input runs at CatchUpRate, where the shift nears MaxPiece and the queue flips step to step, so the
-                // path would alternate and jolt the item (#169).
-                bool handsStill =
-                    free
-                    && Mathf.Abs(rigTurn) < 0.01f
-                    && pendingBefore == System.Numerics.Vector2.Zero
-                    && Pivot.Queue.Pending == System.Numerics.Vector2.Zero;
-                bool turned = false;
+                // A rig turn turns the whole ragdoll with it on this step; the hips' own change turns only the lower
+                // body (closed gate: the game's swing as ever). A slide, bounce or steep slope is vanilla motion, so
+                // the game swings the body there too. A snap step leaves the hips' own change to the game, so the
+                // legs booked for PoseLegs match the saved pose.
+                bool open = GateOpen && !float.IsNaN(before) && !Pivot.VanillaMotion(inputs);
+                bool snap = BodyPivot.PosesLegs(rigTurn);
+                float hipsOwn = float.IsNaN(before)
+                    ? 0f
+                    : Mathf.DeltaAngle(hipsBefore + rigTurn, Turn.Hips);
+                CatchingUp = BodyTurn.ClosingTwist(free, Mathf.DeltaAngle(hipsBefore, before));
+                float rigDegrees = open && Mathf.Abs(rigTurn) >= 0.01f ? rigTurn : 0f;
+                float lowerDegrees = open && !snap && Mathf.Abs(hipsOwn) >= 0.01f ? hipsOwn : 0f;
+                bool rigid = false;
+                bool lower = false;
                 if (
-                    (piece != System.Numerics.Vector2.Zero || degrees != 0f)
+                    (
+                        piece != System.Numerics.Vector2.Zero
+                        || rigDegrees != 0f
+                        || lowerDegrees != 0f
+                    )
                     && Pivot.Apply(
                         c,
                         piece,
                         now,
-                        degrees,
-                        handsStill,
-                        BodyPivot.PosesLegs(rigTurn),
-                        out turned
+                        rigDegrees,
+                        lowerDegrees,
+                        snap,
+                        out rigid,
+                        out lower
                     )
                 )
                     LastPieceAt = Time.time;
-                if (turned)
-                    Pivot.TurnLean(c, before, Turn.Heading);
+                if (rigid || lower)
+                    Pivot.TurnLean(c, hipsBefore, Turn.Hips);
                 if (
-                    !turned
-                    && !float.IsNaN(before)
-                    && Mathf.Abs(Mathf.DeltaAngle(before, Turn.Heading)) > 0.01f
+                    !float.IsNaN(before)
+                    && (
+                        (Mathf.Abs(rigTurn) >= 0.01f && !rigid)
+                        || (Mathf.Abs(hipsOwn) >= 0.01f && !lower)
+                    )
                 )
                     UnturnedAt = Time.unscaledTime;
-                c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Heading, 0f);
+                c.refs.rigCreator.transform.rotation = Quaternion.Euler(0f, Turn.Hips, 0f);
                 if (Time.unscaledTime < Rig.RigDriver.TraceEveryStepUntil)
-                    Pivot.TraceLegs(c, degrees);
+                    Pivot.TraceLegs(c, rigDegrees + lowerDegrees);
             }
             catch (System.Exception e)
             {
@@ -691,15 +766,23 @@ internal static class AvatarPatches
             Queue.Step(now, System.Numerics.Vector2.Zero, false, false, out _);
 
         /// <summary>This step's shift from the last stance's root, head and debt, the same ones its
-        /// provisional pivot read, so the queued shift equals that provisional one and the debt does not move.</summary>
-        internal static System.Numerics.Vector2 Shift(float rigTurn, float before, float heading)
+        /// provisional pivot read, so the queued shift equals that provisional one and the debt does not move: the rig
+        /// turn and the hips' own change (<see cref="BodyPivot.StepShift"/>), nothing for the chest alone.</summary>
+        internal static System.Numerics.Vector2 Shift(float rigTurn, float hipsBefore, float hips)
         {
             var b = Rig.RigDriver.Pivot;
-            if (!b.Valid || float.IsNaN(before))
-                return System.Numerics.Vector2.Zero;
-            float turned = before + rigTurn;
-            return BodyPivot.RigShift(rigTurn, b.Root, b.Head, b.Debt, b.Start)
-                + BodyPivot.BodyShift(Mathf.DeltaAngle(turned, heading), turned, b.EyeLessNeck);
+            return b.Valid
+                ? BodyPivot.StepShift(
+                    rigTurn,
+                    hipsBefore,
+                    hips,
+                    b.Root,
+                    b.Head,
+                    b.Debt,
+                    b.Start,
+                    b.EyeLessNeck
+                )
+                : System.Numerics.Vector2.Zero;
         }
 
         /// <summary>The pivot's gate, or null when it is open: a grab either way
@@ -742,23 +825,70 @@ internal static class AvatarPatches
 
         /// <summary>The rigid turns' cumulative level shift of the parts-only mass centre, which
         /// <see cref="BodyHold"/> holds: the turn keeps the parts-plus-item centre, so the parts' own centre moves when
-        /// an item is welded, and a turn under still hands adds its shortfall when <see cref="BodyPivot.StillMove"/>
-        /// clamps the moved parts' shift.</summary>
+        /// an item is welded. A lower turn keeps the lower parts' own centre, so it adds nothing.</summary>
         internal static System.Numerics.Vector2 TurnShift { get; private set; }
 
-        /// <summary>Physics steps the rigid turn wrote the pose on, and of them those that left the hands and the held
-        /// item in place (<see cref="TurnUnderHands"/>): the self-test's turn counts, which <see cref="TurnShift"/>
-        /// cannot give, as it moves only with a welded item.</summary>
+        /// <summary>Physics steps the rigid turn (a rig turn's) wrote the pose on: the self-test's turn counts, which
+        /// <see cref="TurnShift"/> cannot give, as it moves only with a welded item.</summary>
         internal static int RigidTurns { get; private set; }
 
-        internal static int StillTurns { get; private set; }
+        /// <summary>Physics steps the lower turn (<see cref="TurnLower"/>, the hips' own change) wrote the pose on.</summary>
+        internal static int LowerTurns { get; private set; }
+
+        /// <summary>The look (world-yaw degrees) for <see cref="BodyTurn"/>: the game's flat look
+        /// (<c>data.lookDirection_Flat</c>, CharacterData.cs:82, the one <c>Character.SetRotation</c> stands the body on,
+        /// Character.cs:1583-1586) turned by a rig yaw written since (<see cref="BodyTurn.LookAt"/>), so
+        /// <c>LookOverride</c>'s scripted pulls still apply. Only with the flat look gone, the tracked head's yaw (the
+        /// back-of-head fallback, #189); with neither, NaN and the headings hold.</summary>
+        internal static float LookYaw(Vector3 flat, float rigYaw)
+        {
+            if (flat.sqrMagnitude >= 1e-4f)
+                return BodyTurn.LookAt(
+                    Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg,
+                    Look.LookPatches.LookRigYaw,
+                    rigYaw
+                );
+            return VRInput.HeadTracked
+                ? BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N()) + rigYaw
+                : float.NaN;
+        }
+
+        /// <summary>One hand for <see cref="TorsoAxis"/>: its level offset from the player's neck, turned from tracking
+        /// space into world yaw by the rig's yaw (real metres), and its height over the eyes. A hand the world holds
+        /// (a climb, rope, vine, handle or carry grip, <see cref="Interact.PhysicalInteraction.WorldGripHolds"/>) is
+        /// busy; a second hand on the held item is not, as it goes where the chest faces.</summary>
+        internal static TorsoHand Hand(bool left, float rigYaw)
+        {
+            ref var state = ref VRInput.Hand(left);
+            var neck = HeadNeck
+                .Point(VRInput.HeadPosition.N(), VRInput.HeadRotation.N(), HeadNeck.Offset, 1f)
+                .U();
+            var offset = Quaternion.Euler(0f, rigYaw, 0f) * (state.Position - neck);
+            return new TorsoHand
+            {
+                Tracked = state.Tracked,
+                Busy =
+                    Interact.PhysicalInteraction.WorldGripHolds(left)
+                    && Interact.PhysicalInteraction.HandAction(left) != GripPressAction.SecondHand,
+                Level = new System.Numerics.Vector2(offset.x, offset.z),
+                Rise = state.Position.y - VRInput.HeadPosition.y,
+            };
+        }
+
+        /// <summary>The look-down lock's line, only when it changes.</summary>
+        internal static void LogLock(bool on, string why) =>
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] look-down lock {(on ? "on" : "off")} ({why ?? "-"}) pitch {BodySlotLayout.HeadPitchDeg(VRInput.HeadRotation.N()):0.0} aim {LookDownSense.AimPitch:0.0} ground {LookDownSense.Ground:0.00} drop {LookDownSense.Drop:0.00} eye {LookDownSense.Eye:0.00}"
+                )
+            );
 
         private static readonly int LeanForward = Animator.StringToHash("Floor Lean Forward");
         private static readonly int LeanRight = Animator.StringToHash("Floor Lean Right");
         private static Animator leanOf;
         private static bool hasLean;
 
-        /// <summary>The rigid turn's share of the game's floor lean: the two animator values move with the body on
+        /// <summary>The rigid and the lower turn's share of the game's floor lean: the two animator values move with the hips on
         /// the step it turns (<see cref="BodyPivot.LeanTurn"/>), before that step's pose is evaluated and saved
         /// (CharacterRagdoll.cs:167-174). The game eases them over 0.2 s (CharacterAnimations.cs:253-254), so after a
         /// snap on a slope the parts stood on the new facing while their targets and <c>targetHeadHeight</c>
@@ -830,33 +960,37 @@ internal static class AvatarPatches
             return HoldGate.Why(inputs) is "water" or "slide" or "bounce" or "slope";
         }
 
-        /// <summary>One step's piece and the heading's change <paramref name="degrees"/> in one write per body. While
-        /// grounded, the piece and the turn's heights follow the game's ground normal (<c>data.groundNormal</c>),
-        /// which the ledge guard also judges drops against: each foot keeps its own height on that plane, the rest of
-        /// the body takes the hip's, and the legs take the new facing's shape (<see cref="TurnHeights"/>,
-        /// <see cref="PoseLegs"/>). The ledge guard or the sweep
-        /// refuses the piece and leaves the turn. The turn rotates every part and the held item rigidly about their
-        /// level mass centre, so the root stays and the legs need not swing onto the turned pose (vr.300, vr.311). A
-        /// turn its hands' or item's sweep refuses also refuses the step's piece and the queue, which become rest:
-        /// landed through <c>MoveAllRigsInDirection</c>, the piece would go into the wall, and the ledger would then
-        /// drop what the body did not show (vr.309d: 0.166 m dropped, 0.149 m walked off by the stick share). A queue
-        /// held for a stance push lands no piece, so it is left as it is. While <c>RigDriver.TraceEveryStepUntil</c> is
-        /// live, each call logs a <c>pivot-ground</c> line with the game's normal, the guard's hits and the heights the
-        /// piece and the turn give the feet.</summary>
-        /// <param name="handsStill">The body's own free turn under still controllers (<see cref="BodyFacing"/>): with
-        /// the item on its controller, the turn leaves the hands and the item in place (<see cref="TurnUnderHands"/>).</param>
+        /// <summary>One step's piece, the rig turn <paramref name="rigDegrees"/> and the hips' own change
+        /// <paramref name="lowerDegrees"/>, in one write per body. While grounded, the piece and the turns' heights
+        /// follow the game's ground normal (<c>data.groundNormal</c>), which the ledge guard also judges drops against:
+        /// each foot keeps its own height on that plane, the rest of the turned parts take the hip's, and on a snap the
+        /// legs take the new facing's shape (<see cref="TurnHeights"/>, <see cref="PoseLegs"/>). The ledge guard or the
+        /// sweep refuses the piece and leaves the turns. The rig turn rotates every part and the held item rigidly
+        /// about their level mass centre, so the root stays and the legs need not swing onto the turned pose (vr.300,
+        /// vr.311): the controllers turned with the rig, so the hands and the item go along. The hips' own change turns
+        /// only the hip and the legs about their own level mass centre (<see cref="TurnLower"/>), so the upper body
+        /// stays on its controllers and its twist; it runs after the rigid turn, about the post-turn centre, and not on
+        /// a snap's step, whose legs <see cref="PoseLegs"/> poses from the saved pose. A rig turn its hands' or item's
+        /// sweep refuses also refuses the step's piece and the queue, which become rest: landed through
+        /// <c>MoveAllRigsInDirection</c>, the piece would go into the wall, and the ledger would then drop what the body
+        /// did not show (vr.309d: 0.166 m dropped, 0.149 m walked off by the stick share); the lower turn still runs,
+        /// as it moves nothing a controller holds. A queue held for a stance push lands no piece, so it is left as it
+        /// is. While <c>RigDriver.TraceEveryStepUntil</c> is live, each call logs a <c>pivot-ground</c> line with the
+        /// game's normal, the guard's hits and the heights the piece and the rigid turn give the feet.</summary>
         /// <param name="snap">The rig snapped on this step (<see cref="BodyPivot.PosesLegs"/>): on a slope the legs
-        /// take the new facing's shape.</param>
-        /// <param name="turned">The rigid turn wrote the pose on this step, the piece with it.</param>
+        /// take the new facing's shape, and the lower turn is skipped.</param>
+        /// <param name="rigid">The rigid turn wrote the pose on this step, the piece with it.</param>
+        /// <param name="lower">The lower turn wrote the pose on this step.</param>
         /// <returns>Whether anything moved: the piece landed or the body turned.</returns>
         internal static bool Apply(
             Character c,
             System.Numerics.Vector2 piece,
             float now,
-            float degrees,
-            bool handsStill,
+            float rigDegrees,
+            float lowerDegrees,
             bool snap,
-            out bool turned
+            out bool rigid,
+            out bool lower
         )
         {
             var d = c.data;
@@ -907,7 +1041,7 @@ internal static class AvatarPatches
             // TurnBody writes the turned pose straight to body.position, so the trace reads the feet before it.
             var footL = new Vector3(float.NaN, float.NaN, float.NaN);
             var footR = footL;
-            if (trace && degrees != 0f)
+            if (trace && rigDegrees != 0f)
             {
                 var partDict = c.refs.ragdoll.partDict;
                 if (partDict.TryGetValue(BodypartType.Foot_L, out var fl) && fl != null)
@@ -917,27 +1051,21 @@ internal static class AvatarPatches
             }
             bool sweepHit = false;
             var turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
-            bool still = handsStill && ItemOnController(c, item);
-            turned =
-                degrees != 0f
+            rigid =
+                rigDegrees != 0f
                 && TurnRigid(
                     c,
                     item,
                     move,
-                    degrees,
+                    rigDegrees,
                     game,
                     grounded,
-                    still,
                     snap,
                     out sweepHit,
                     out turnCentre
                 );
-            if (turned)
-            {
+            if (rigid)
                 RigidTurns++;
-                if (still)
-                    StillTurns++;
-            }
             if (sweepHit && landed)
             {
                 var refused0 = Queue.Refused;
@@ -959,6 +1087,13 @@ internal static class AvatarPatches
                 landed = false;
                 move = Vector3.zero;
             }
+            // The PoseLegs booking of a snap lives in TurnHeights' state, which the lower turn's own call resets.
+            lower =
+                lowerDegrees != 0f
+                && !snap
+                && TurnLower(c, item, rigid ? Vector3.zero : move, lowerDegrees, game, grounded);
+            if (lower)
+                LowerTurns++;
             if (trace)
             {
                 string guard = guarded
@@ -966,18 +1101,18 @@ internal static class AvatarPatches
                         $"guard centre-y {HitY(hits.Centre):0.000} half-y {HitY(hits.Half):0.000}"
                     )
                     : "guard -";
-                string turnY = turned
+                string turnY = rigid
                     ? System.FormattableString.Invariant(
-                        $"turn-y game L {TurnY(footL, turnCentre, degrees, game, grounded):0.0000} R {TurnY(footR, turnCentre, degrees, game, grounded):0.0000}"
+                        $"turn-y game L {TurnY(footL, turnCentre, rigDegrees, game, grounded):0.0000} R {TurnY(footR, turnCentre, rigDegrees, game, grounded):0.0000}"
                     )
                     : "turn-y -";
                 Plugin.Log.LogInfo(
                     System.FormattableString.Invariant(
-                        $"[avatar.local] pivot-ground t{Time.unscaledTime:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} piece ({piece.X:0.000},{piece.Y:0.000}) deg {degrees:0.00} grounded {grounded} landed {landed} turned {turned} game-normal ({game.X:0.000},{game.Y:0.000},{game.Z:0.000}) tilt {Tilt(game):0.0} feet-y {feet.y:0.000} {guard} piece-y game {BodyPivot.SlopeY(piece, game):0.0000} {turnY} floor-lean {LeanText(c)}"
+                        $"[avatar.local] pivot-ground t{Time.unscaledTime:0.000} fixed {Time.fixedTime:0.000} frame {Time.frameCount} piece ({piece.X:0.000},{piece.Y:0.000}) deg {rigDegrees:0.00} lower {lowerDegrees:0.00} grounded {grounded} landed {landed} turned {rigid} lowered {lower} game-normal ({game.X:0.000},{game.Y:0.000},{game.Z:0.000}) tilt {Tilt(game):0.0} feet-y {feet.y:0.000} {guard} piece-y game {BodyPivot.SlopeY(piece, game):0.0000} {turnY} floor-lean {LeanText(c)}"
                     )
                 );
             }
-            if (!turned)
+            if (!rigid && !lower)
             {
                 if (!landed)
                     return false;
@@ -1015,7 +1150,6 @@ internal static class AvatarPatches
             float degrees,
             System.Numerics.Vector3 groundNormal,
             bool grounded,
-            bool handsStill,
             bool snap,
             out bool sweepHit,
             out System.Numerics.Vector2 turnCentre
@@ -1023,16 +1157,6 @@ internal static class AvatarPatches
         {
             sweepHit = false;
             turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
-            if (handsStill)
-                return TurnUnderHands(
-                    c,
-                    item,
-                    move,
-                    degrees,
-                    groundNormal,
-                    grounded,
-                    out turnCentre
-                );
             var parts = c.refs.ragdoll.partList;
             var own = Vector3.zero;
             var momentum = Vector3.zero;
@@ -1106,85 +1230,95 @@ internal static class AvatarPatches
             return true;
         }
 
-        /// <summary>The held item's frame comes from the tracked hands (<see cref="AvatarPoseDriver.ItemFrameOverridden"/>,
-        /// a one- or two-hand VR hold), so it and the hands belong to still controllers while the body alone turns. The
-        /// flag is the last tick's (<c>OnSaveAdditional</c> runs after <c>RotateCharacter</c>,
-        /// CharacterRagdoll.cs:165-176): a drop reads no item at once, and a swap or a ragdolled arm keeps the path for
-        /// one step at most, a free turn's <c>BodyTurn.Rate</c> x dt (2 degrees at 60 Hz) that the next step's follow takes up.</summary>
-        private static bool ItemOnController(Character c, Rigidbody item) =>
-            item != null && Driver(c) is { ItemFrameOverridden: true };
+        /// <summary>The parts the hips' own turn moves (<see cref="TurnLower"/>): the hip, its side parts where the rig
+        /// has them, and the legs (BodypartType.cs). Mid and up stay with the controllers.</summary>
+        private static readonly BodypartType[] LowerParts =
+        {
+            BodypartType.Hip,
+            BodypartType.Hip_L,
+            BodypartType.Hip_R,
+            BodypartType.Leg_L,
+            BodypartType.Knee_L,
+            BodypartType.Foot_L,
+            BodypartType.Toe_L,
+            BodypartType.Leg_R,
+            BodypartType.Knee_R,
+            BodypartType.Foot_R,
+            BodypartType.Toe_R,
+        };
 
-        /// <summary>The body's own turn under still controllers with an item in hand: the hands and the item keep
-        /// their place and the rest turns about its own mass centre, shifted by <see cref="BodyPivot.StillMove"/> so
-        /// the whole centre (with a welded item, <c>RigDriver.ViewRoot</c>) still travels the piece, up to
-        /// <see cref="BodyPivot.MaxPiece"/>. Turned with the
-        /// body, the item rode 0.08 m off its controller through a 90 degree turn at 120 deg/s and the arm pulled it
-        /// back after (vr.311, #169). <see cref="Pivot.TurnShift"/> takes the parts-only centre's extra travel, for
-        /// <see cref="BodyHold"/>. No sweep: nothing a controller holds moves.</summary>
-        private static bool TurnUnderHands(
+        private static readonly Rigidbody[] LowerBodies = new Rigidbody[LowerParts.Length];
+
+        /// <summary>The hips' own turn (twist overflow while standing, catch-up while not): the hip and the legs turn by
+        /// <paramref name="degrees"/> about their own level mass centre, which leaves the whole body's centre (the view
+        /// root) where it was, so <see cref="TurnShift"/> gains nothing. The upper body, the hands and the item keep
+        /// their pose, so nothing a controller holds moves and no sweep runs; the spine's twist in the animated pose
+        /// (<c>AvatarPoseDriver</c>) takes up the rest. The parts' follow (Bodypart.cs:175-211) then reads the turned
+        /// legs on the same step, as for the rigid turn. Heights come from <see cref="TurnHeights"/> with no snap, so
+        /// no leg is booked for <see cref="PoseLegs"/>: the legs are left to the game's follow. <paramref name="move"/>,
+        /// the step's piece when no rigid turn carried it, lands on every part and the item: the lower parts turn and
+        /// move, the upper ones only move, written straight to their pose like the turn (no <c>MovePosition</c>).</summary>
+        /// <returns>False when the lower parts have no mass.</returns>
+        private static bool TurnLower(
             Character c,
             Rigidbody item,
             Vector3 move,
             float degrees,
             System.Numerics.Vector3 groundNormal,
-            bool grounded,
-            out System.Numerics.Vector2 turnCentre
+            bool grounded
         )
         {
-            turnCentre = new System.Numerics.Vector2(float.NaN, float.NaN);
-            var parts = c.refs.ragdoll.partList;
             var ragdoll = c.refs.ragdoll.partDict;
-            var handL = PartBody(ragdoll, BodypartType.Hand_L);
-            var handR = PartBody(ragdoll, BodypartType.Hand_R);
             var sum = Vector3.zero;
             var momentum = Vector3.zero;
-            float movedMass = 0f;
-            float allMass = 0f;
-            for (int i = 0; i < parts.Count; i++)
+            float mass = 0f;
+            for (int i = 0; i < LowerParts.Length; i++)
             {
-                var body = parts[i] != null ? parts[i].Rig : null;
+                var body = PartBody(ragdoll, LowerParts[i]);
+                LowerBodies[i] = body;
                 if (body == null)
-                    continue;
-                allMass += body.mass;
-                if (body == handL || body == handR)
                     continue;
                 sum += body.worldCenterOfMass * body.mass;
                 momentum += body.linearVelocity * body.mass;
-                movedMass += body.mass;
+                mass += body.mass;
             }
-            if (movedMass <= 0f)
+            if (mass <= 0f)
                 return false;
-            float partsMass = allMass;
-            var welded = Rig.RigDriver.WeldedItem(c);
-            if (welded != null)
-                allMass += welded.mass;
-            var at = sum / movedMass;
-            var vc = momentum / movedMass;
+            var at = sum / mass;
+            var vc = momentum / mass;
             var centre = new System.Numerics.Vector2(at.x, at.z);
-            turnCentre = centre;
-            // The body's own turn under a still rig: no snap.
             TurnHeights(c, centre, degrees, groundNormal, grounded, false);
-            var share = BodyPivot.StillMove(
-                new System.Numerics.Vector2(move.x, move.z),
-                allMass,
-                movedMass,
-                partsMass,
-                out var shift
-            );
-            TurnShift += shift;
-            var moved = new Vector3(
-                share.X,
-                grounded ? BodyPivot.SlopeY(share, groundNormal) : 0f,
-                share.Y
-            );
             var q = Quaternion.Euler(0f, degrees, 0f);
+            for (int i = 0; i < LowerBodies.Length; i++)
+            {
+                if (LowerBodies[i] != null)
+                    TurnBody(LowerBodies[i], centre, q, vc, move, degrees);
+            }
+            if (move == Vector3.zero)
+                return true;
+            var parts = c.refs.ragdoll.partList;
             for (int i = 0; i < parts.Count; i++)
             {
                 var body = parts[i] != null ? parts[i].Rig : null;
-                if (body != null && body != handL && body != handR && body != item)
-                    TurnBody(body, centre, q, vc, moved, degrees);
+                if (body != null && System.Array.IndexOf(LowerBodies, body) < 0)
+                    MoveBody(body, move);
             }
+            if (item != null)
+                MoveBody(item, move);
             return true;
+        }
+
+        /// <summary>A body's share of the piece only, written to its pose as <see cref="TurnBody"/> writes the turn.</summary>
+        private static void MoveBody(Rigidbody body, Vector3 move)
+        {
+            if (body.isKinematic)
+            {
+                var t = body.transform;
+                t.position += move;
+                body.position = t.position;
+                return;
+            }
+            body.position += move;
         }
 
         private static Rigidbody PartBody(
@@ -1825,10 +1959,11 @@ internal static class AvatarPatches
     /// <summary>
     /// CharacterAnimations.Update (CharacterAnimations.cs:253-254) leans the pose for the ground's slope along
     /// <c>data.groundedForward</c> and <c>groundedRight</c>, which the look sets (Character.cs:1364-1374) and nothing else
-    /// reads. Under <see cref="BodyFacing"/> the slope that counts is along the body's heading: on the look's, a glance on
-    /// a beach bends the standing body, which rocks 0.05 m out and back over its feet (vr.302). The heading is the one
-    /// the last physics step stood the ragdoll on: <see cref="Pivot.TurnLean"/> turns the values on the step that
-    /// turns the parts, and with a rig turn that step has not counted the game would ease them toward it first.
+    /// reads. Under <see cref="BodyFacing"/> the slope that counts is along the hips' heading, where the feet stand: on
+    /// the look's, a glance on a beach bends the standing body, which rocks 0.05 m out and back over its feet (vr.302).
+    /// The heading is the one the last physics step stood the ragdoll on (<see cref="BodyFacing.StepHips"/>):
+    /// <see cref="Pivot.TurnLean"/> turns the values on the step that turns the parts, and with a rig turn that step has
+    /// not counted the game would ease them toward it first.
     /// </summary>
     [HarmonyPatch]
     internal static class FloorLean
@@ -1841,12 +1976,12 @@ internal static class AvatarPatches
             try
             {
                 var c = animationsCharacter(__instance);
-                if (c == null || !c.IsLocal || float.IsNaN(BodyFacing.StepHeading))
+                if (c == null || !c.IsLocal || float.IsNaN(BodyFacing.StepHips))
                     return;
                 var d = c.data;
                 if (d.sinceGrounded >= 0.2f)
                     return;
-                var turn = Quaternion.Euler(0f, BodyFacing.StepHeading, 0f);
+                var turn = Quaternion.Euler(0f, BodyFacing.StepHips, 0f);
                 // HelperFunctions.GroundDirection (HelperFunctions.cs:213), internal.
                 d.groundedForward = -Vector3.Cross(turn * Vector3.left, d.groundNormal);
                 d.groundedRight = -Vector3.Cross(turn * Vector3.forward, d.groundNormal);

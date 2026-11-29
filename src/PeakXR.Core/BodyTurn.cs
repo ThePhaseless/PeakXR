@@ -2,29 +2,64 @@ using System;
 
 namespace PeakXR.Core;
 
+/// <summary>What <see cref="BodyTurn.Update(in TurnInputs, float)"/> reads each physics step.</summary>
+public struct TurnInputs
+{
+    /// <summary>The look's heading (degrees); NaN when there is none (an untracked head), and the headings hold.</summary>
+    public float Look;
+
+    /// <summary>The body just stands (<see cref="HoldGate.Free"/>, whatever an outside force does).</summary>
+    public bool Free;
+
+    /// <summary>How far a snap or smooth turn turned the rig since the last update (degrees): the player turning the
+    /// whole body, hands and all, so both headings come along at once.</summary>
+    public float RigTurn;
+
+    /// <summary>A tracked hand is inside a body slot: the chest holds so the slot stays on the shoulder or hip.</summary>
+    public bool Frozen;
+
+    /// <summary>The look-down lock holds: the player looks at the body, and the hands uncover something there.</summary>
+    public bool LookDown;
+
+    public TorsoHand Left;
+    public TorsoHand Right;
+}
+
 /// <summary>
-/// The heading the local body faces under a head that turns on its neck. The game turns the whole ragdoll to the look
-/// every physics step, so a glance swings the feet across the ground, about a mass centre they stand 0.07-0.12 m behind:
-/// they land off their spot, the body then slides over them for seconds, and all a hold can do is delay that (vr.302,
-/// #50), or hand it to the view under wind (vr.305, #139). A person's feet stay put for a glance. So the body stays on
-/// its heading until the head has stayed over <see cref="QuietDegrees"/> off for <see cref="QuietSeconds"/> or passes
-/// <see cref="MaxOff"/>, then turns at <see cref="Rate"/>. A snap or smooth turn is no glance: the body turns with it. While anything but standing moves the body, it catches up at
+/// The local VR body's two headings under a head that turns on its neck (#183, #169, #50). The game turns the whole
+/// ragdoll to the look every physics step, so a glance swings the feet across the ground; a person's feet stay put for a
+/// glance, and their chest goes where their hands work. So the chest (<see cref="Heading"/>, T, the frame of the eyes)
+/// follows the hands (<see cref="TorsoAxis"/>) and holds while they say nothing; the neck drags it by exactly the excess
+/// once the head is past <see cref="NeckLimit"/>. The hips (<see cref="Hips"/>, H, what the feet stand on) stay until
+/// the chest is twisted past <see cref="TwistLimit"/> over them, then step at <see cref="Rate"/>. A snap or smooth turn
+/// is no glance: both come with it. While anything but standing moves the body, both catch up at
 /// <see cref="CatchUpRate"/>: the stick and the walk go along the look, and a body in the air has no feet to load.
+/// No timers: every rule is a limit, a rate or a first-order follow.
 /// </summary>
 public sealed class BodyTurn
 {
-    /// <summary>Seconds the head must stay turned before the body comes: past vr.302's glance, 1 s out and back.</summary>
-    public float QuietSeconds = 1f;
+    /// <summary>How far a head turns on its neck (degrees) before it drags the chest: active rotation is about 70-80 per
+    /// side, and the self-tests' 70 degree glances stay pure neck.</summary>
+    public const float NeckLimit = 75f;
 
-    /// <summary>A look staying within this (degrees) of where it settled is quiet. Measured over a band, not per step,
-    /// so it reads the same at every frame rate: at 25 fps a physics step carries a whole frame or nothing. A head this
-    /// near the body's heading turns no feet.</summary>
-    public float QuietDegrees = 5f;
+    /// <summary>The neck's anatomical end (degrees), taken while a hand is in a body slot.</summary>
+    public const float NeckMax = 90f;
 
-    /// <summary>How far a head turns on its neck (degrees): past it the body comes at once.</summary>
-    public float MaxOff = 80f;
+    /// <summary>How far the chest twists over the hips (degrees) before the feet step. A person's waist gives about
+    /// 40, but the scout's shoulders swing out from under the view with the twist (0.17 m at 40), and the lean brings
+    /// them back only so far (<see cref="BodyLean.TwistBack"/>): at 25 it is about a 10 degree tilt (#183).</summary>
+    public const float TwistLimit = 25f;
 
-    /// <summary>How fast the standing body turns (degrees/s): a person turning on the spot.</summary>
+    /// <summary>The most the chest leads the hips (degrees), while the feet trail a fast turn at <see cref="Rate"/>.</summary>
+    public const float TwistMax = 90f;
+
+    /// <summary>The chest's top turn rate (degrees/s), just over the peak of vr.45b's eased 180 (450).</summary>
+    public const float TorsoRate = 540f;
+
+    /// <summary>The chest's follow of a fully sure hand axis (s, time constant).</summary>
+    public const float AxisTau = 0.05f;
+
+    /// <summary>How fast the standing feet step (degrees/s): a person turning on the spot, and the pivot's free-turn rate.</summary>
     public float Rate = 120f;
 
     /// <summary>How fast the body catches up while it is not just standing (degrees/s): about 0.1 s for a turned head.</summary>
@@ -34,56 +69,90 @@ public sealed class BodyTurn
     /// (rig.camera): a head turned inside it would carry its turn into the model.</summary>
     public const float HeadSlack = 6f;
 
-    float _quiet;
-    float _quietFrom;
-    bool _settled;
+    float _neck = NeckLimit;
 
-    /// <summary>The body's heading (degrees), NaN before the first <see cref="Update"/>.</summary>
+    /// <summary>The chest's heading (degrees, T): the frame of the eyes. NaN before the first <see cref="Update"/>.</summary>
     public float Heading { get; private set; } = float.NaN;
 
-    /// <param name="look">The look's heading (degrees).</param>
-    /// <param name="free">The body just stands (<see cref="HoldGate.Free"/>, whatever an outside force does).</param>
-    /// <param name="rigTurn">How far a snap or smooth turn turned the rig since the last update (degrees): the player
-    /// turning the whole body, hands and all, so the body comes along at once.</param>
+    /// <summary>The hips' heading (degrees, H): what the feet stand on. NaN with <see cref="Heading"/>.</summary>
+    public float Hips { get; private set; } = float.NaN;
+
+    /// <summary>The chest's twist over the hips (degrees, T - H), NaN while off.</summary>
+    public float Twist => BodySlotLayout.DeltaAngle(Hips, Heading);
+
+    /// <summary>The hand axis's confidence on the last step (0 to 1).</summary>
+    public float AxisWeight { get; private set; }
+
+    /// <summary>The last step had a hand in a body slot.</summary>
+    public bool Frozen { get; private set; }
+
+    /// <summary>The twist (degrees) under which nothing is left to close.</summary>
+    public const float ClosedTwist = 0.5f;
+
+    /// <summary>
+    /// A twist is being closed on this step: the body is not just standing (<paramref name="free"/> false), so both
+    /// headings catch up to the look, and the chest was still twisted <paramref name="twistBefore"/> over the hips
+    /// going into it. The hips moving is no sign of it: under a real head they follow the look through a whole walk.
+    /// </summary>
+    public static bool ClosingTwist(bool free, float twistBefore) =>
+        !free && MathF.Abs(twistBefore) >= ClosedTwist;
+
     /// <returns><see cref="Heading"/>.</returns>
-    public float Update(float look, bool free, float dt, float rigTurn = 0f)
+    public float Update(in TurnInputs inputs, float dt)
     {
+        float look = inputs.Look;
+        Frozen = inputs.Frozen;
+        AxisWeight = 0f;
         if (float.IsNaN(Heading))
         {
-            Heading = _quietFrom = look;
+            if (!float.IsNaN(look))
+                Heading = Hips = look;
+            _neck = NeckLimit;
             return Heading;
         }
-        Heading += rigTurn;
-        // A rig turn moves the room and the rest spot with it: left behind, a settled body turns back 2-5 degrees at the
-        // start of each smooth turn, and at a snap the look has not caught up with (vr.300-heading).
-        _quietFrom += rigTurn;
-        if (MathF.Abs(BodySlotLayout.DeltaAngle(_quietFrom, look)) > QuietDegrees)
+        Heading += inputs.RigTurn;
+        Hips += inputs.RigTurn;
+        // A slot freeze widens the neck at once; out of it the excess drains at a rate, so the chest is not snapped.
+        _neck = inputs.Free && inputs.Frozen ? NeckMax : Toward(_neck, NeckLimit, TorsoRate * dt);
+        if (float.IsNaN(look))
+            return Heading;
+        if (!inputs.Free)
         {
-            _quietFrom = look;
-            _quiet = 0f;
-            _settled = false;
+            Heading = Toward(Heading, look, CatchUpRate * dt);
+            Hips = Toward(Hips, look, CatchUpRate * dt);
+            return Heading;
         }
-        else
-            _quiet += dt;
-        // The head has come to rest here. The body goes to this spot, not to the look, so the first degrees of a glance
-        // and a real head's jitter inside the band turn nothing.
-        if (!_settled && _quiet >= QuietSeconds)
+        if (!inputs.Frozen && !inputs.LookDown)
         {
-            _quietFrom = look;
-            _settled = true;
+            float axis = TorsoAxis.Target(
+                inputs.Left,
+                inputs.Right,
+                Heading,
+                look,
+                out float confidence
+            );
+            AxisWeight = confidence;
+            float follow =
+                BodySlotLayout.DeltaAngle(Heading, axis)
+                * (1f - MathF.Exp(-confidence * dt / AxisTau));
+            Heading += Math.Clamp(follow, -TorsoRate * dt, TorsoRate * dt);
         }
-        float off = BodySlotLayout.DeltaAngle(Heading, free && _settled ? _quietFrom : look);
-        float rate =
-            !free ? CatchUpRate
-            : _settled || MathF.Abs(off) > MaxOff ? Rate
-            : 0f;
-        // The catch-up ends here, so a rest spot from before it can't turn a standing body back.
-        if (!free)
-            _quietFrom = look;
-        float step = rate * dt;
-        if (step > 0f)
-            Heading = MathF.Abs(off) <= step ? Heading + off : Heading + MathF.Sign(off) * step;
+        float off = BodySlotLayout.DeltaAngle(Heading, look);
+        if (MathF.Abs(off) > _neck)
+            Heading = look - MathF.Sign(off) * _neck;
+        float twist = BodySlotLayout.DeltaAngle(Hips, Heading);
+        if (MathF.Abs(twist) > TwistLimit)
+            Hips += MathF.Sign(twist) * MathF.Min(MathF.Abs(twist) - TwistLimit, Rate * dt);
+        twist = BodySlotLayout.DeltaAngle(Hips, Heading);
+        if (MathF.Abs(twist) > TwistMax)
+            Heading = Hips + MathF.Sign(twist) * TwistMax;
         return Heading;
+    }
+
+    static float Toward(float from, float to, float step)
+    {
+        float off = BodySlotLayout.DeltaAngle(from, to);
+        return MathF.Abs(off) <= step ? from + off : from + MathF.Sign(off) * step;
     }
 
     /// <summary>The rig's yaw (degrees) as last counted by <see cref="TurnRig"/>.</summary>
@@ -91,7 +160,7 @@ public sealed class BodyTurn
 
     /// <summary>Counts the rig's yaw at a physics step, however many frames it turned over. Runs through a
     /// <see cref="Reset"/> too, so a turn made with no heading is never counted later.</summary>
-    /// <returns>The turn since the last count (degrees), for <see cref="Update"/>.</returns>
+    /// <returns>The turn since the last count (degrees), for <see cref="TurnInputs.RigTurn"/>.</returns>
     public float TurnRig(float rigYaw)
     {
         float turn = BodySlotLayout.DeltaAngle(RigYaw, rigYaw);
@@ -101,15 +170,12 @@ public sealed class BodyTurn
 
     /// <summary>A rig-yaw write that is no player turn (a recenter, a takeover's restore, a static view): the rig goes
     /// from <paramref name="before"/> to <paramref name="after"/> and the body stays where it faces. A turn made before
-    /// the write and not yet counted is real, so it still turns the heading.</summary>
+    /// the write and not yet counted is real, so it still turns both headings.</summary>
     public void RebaseRig(float before, float after)
     {
         float turn = BodySlotLayout.DeltaAngle(RigYaw, before);
-        if (!float.IsNaN(Heading))
-        {
-            Heading += turn;
-            _quietFrom += turn;
-        }
+        Heading += turn;
+        Hips += turn;
         RigYaw = after;
     }
 
@@ -136,7 +202,9 @@ public sealed class BodyTurn
     public void Reset()
     {
         Heading = float.NaN;
-        _quiet = 0f;
-        _settled = false;
+        Hips = float.NaN;
+        AxisWeight = 0f;
+        Frozen = false;
+        _neck = NeckLimit;
     }
 }
