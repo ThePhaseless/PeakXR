@@ -1528,8 +1528,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.311-walk-turn: the least step-to-step change of the item's gap (m) that counts toward a reversal,
     /// and the most reversals allowed through the catch-up (from the step before its first lower-body turn to the step
     /// after its last). One path for the whole catch-up gives one: the gap grows 0.03-0.14 m a step with the turn
-    /// (0.097 to 0.57 m over 6 turns) and falls once the turns end; a step with no new rendered frame reads
-    /// a stale target and is left out (<see cref="GapReversals"/>). A path that alternates step to step flips on every step of it (#169).</summary>
+    /// (0.097 to 0.57 m over 6 turns) and falls once the turns end; a step with no new rendered frame reads on the
+    /// same curve. A path that alternates step to step flips on every step of it (#169).</summary>
     const float WalkTurnJitter = 0.005f;
     const int WalkTurnReversals = 1;
 
