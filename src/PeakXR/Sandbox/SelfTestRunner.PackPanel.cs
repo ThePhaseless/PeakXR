@@ -2520,7 +2520,7 @@ internal sealed partial class SelfTestRunner
                 {
                     bool havePose = driver.PackWorldPose(a, prefab, out var nowPos, out var nowRot);
                     heldWhy = F(
-                        $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.Welds(held.rig)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {GroundClearance(held.gameObject, Matrix4x4.identity):0.00} m over the ground ({(haveTarget ? GroundClearance(held.gameObject, Matrix4x4.TRS(targetPos, targetRot, scale) * held.transform.worldToLocalMatrix) : float.NaN):0.00} m at the target); {driver.WeldWhy()}"
+                        $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.HandWelded(true, held) || driver.HandWelded(false, held)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {GroundClearance(held.gameObject, Matrix4x4.identity):0.00} m over the ground ({(haveTarget ? GroundClearance(held.gameObject, Matrix4x4.TRS(targetPos, targetRot, scale) * held.transform.worldToLocalMatrix) : float.NaN):0.00} m at the target); {driver.WeldWhy()}"
                     );
                 }
                 var rigAt = VRRig.Instance.Origin.position;
