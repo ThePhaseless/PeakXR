@@ -69,6 +69,70 @@ public static class BookPose
                 : UnityQuat.LookRotation(headForward, Up);
     }
 
+    /// <summary>
+    /// The open book or canvas held on <paramref name="hold"/> (plan assumption 11). By the edge, the centre lies
+    /// toward the free hand by the open half width less <see cref="BookGrip.EdgeInset"/> (so the hand bone sits just
+    /// past the outer edge), at the hand's height, with no <see cref="HandClearance"/>; the page's width stays along
+    /// that side, so it faces the eyes along the head-to-hand line, tilted toward them. On the tray it is
+    /// <see cref="Compute"/> with side 0, lifted at least half the height plus <see cref="HandClearance"/>. Both keep
+    /// <see cref="MinReach"/> and <see cref="MaxBelowDegrees"/>, which can move the book off a hand held very low or
+    /// close.
+    /// </summary>
+    /// <param name="hand">The holding hand's bone.</param>
+    /// <param name="head">Eye position.</param>
+    /// <param name="headForward">Head forward, used when the hand is straight below or at the eyes.</param>
+    /// <param name="leftHand">Whether the left hand holds the book (the book then extends to the right).</param>
+    /// <param name="hold">Where the hand holds it.</param>
+    /// <param name="halfSize">The open half width and half height, metres.</param>
+    /// <param name="lift">The tray's metres above the hand (the <c>BookLift</c> setting).</param>
+    /// <param name="position">Book centre.</param>
+    /// <param name="rotation">Book rotation; +Z points away from the eyes.</param>
+    public static void ComputeHeld(
+        Vector3 hand,
+        Vector3 head,
+        Vector3 headForward,
+        bool leftHand,
+        BookHold hold,
+        Vector2 halfSize,
+        float lift,
+        out Vector3 position,
+        out Quaternion rotation
+    )
+    {
+        if (hold == BookHold.Tray)
+        {
+            Compute(
+                hand,
+                head,
+                headForward,
+                leftHand,
+                lift,
+                0f,
+                out position,
+                out rotation,
+                halfSize.Y
+            );
+            return;
+        }
+        var flat = new Vector3(hand.X - head.X, 0f, hand.Z - head.Z);
+        if (flat.LengthSquared() < 1e-4f)
+            flat = new Vector3(headForward.X, 0f, headForward.Z);
+        var right =
+            flat.LengthSquared() > 1e-8f
+                ? Vector3.Normalize(Vector3.Cross(Up, flat))
+                : new Vector3(1f, 0f, 0f);
+        float side = halfSize.X - BookGrip.EdgeInset;
+        position = Readable(hand + right * (leftHand ? side : -side), head, flat);
+        // The page's width runs along `right`, so the hand bone stays on the outer edge: turned to face the eyes, a
+        // centre half a spread aside would swing that edge about 0.37 m off the hand. It still tilts toward the eyes.
+        var toBook = position - head;
+        var facing = toBook - Vector3.Dot(toBook, right) * right;
+        rotation =
+            facing.LengthSquared() > 1e-6f
+                ? UnityQuat.LookRotation(facing, Up)
+                : UnityQuat.LookRotation(headForward, Up);
+    }
+
     /// <summary><paramref name="position"/> pushed out to <see cref="MinReach"/> and raised to
     /// <see cref="MaxBelowDegrees"/> below the eyes, as needed; <paramref name="away"/> is the flat direction to use
     /// when the book is straight below the eyes.</summary>

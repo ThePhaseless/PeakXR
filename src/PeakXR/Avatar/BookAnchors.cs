@@ -1,0 +1,208 @@
+using System.Collections.Generic;
+using PeakXR.Core;
+using UnityEngine;
+using NMatrix4x4 = System.Numerics.Matrix4x4;
+using NVector3 = System.Numerics.Vector3;
+
+namespace PeakXR.Avatar;
+
+/// <summary>
+/// A held book's live grip anchors (plan assumptions 7 and 15): its right and left outer edges, the tray and the
+/// centre, read from the two cover bones so the hand stays on the edge the player sees while the book opens. Item frame
+/// at game size; for the Guidebook also <c>bookTransform</c>'s own local frame, mapped to the item frame by the rest
+/// matrix (<see cref="BookGripEntry.BookRestInItem"/>), so where vanilla or HandBook puts the open book never reaches the
+/// item hold. One per <see cref="ItemHoldInfo"/>.
+/// <para>At bind the covers' <c>SkinnedMeshRenderer.bones</c> (a new array per call) and <c>sharedMesh.bindposes</c>
+/// are read once and the two bone transforms cached; the bind check is asset data, so a book bound while open passes.
+/// Reads come from the cached transforms at most once per frame, allocation-free. While
+/// <see cref="HeldItemScale.Scaled"/> holds (inside the headset render, parts shrunk about the pivot) the bones are
+/// never read: the last read stands when it is of this item, else the static closed points, so every point stays at
+/// game size and the shrink's pivot cannot feed back on itself. Bones that fail the check, or are destroyed, give the
+/// static closed points.</para>
+/// </summary>
+internal sealed class BookAnchors
+{
+    /// <summary>How far each bone's mesh-space rest position may sit from the measured one, metres.</summary>
+    private const float BindTolerance = 0.03f;
+
+    /// <summary>The window, unscaled seconds, in which the centre must move <see cref="ArmReach.AnchorStep"/> from its
+    /// reference to count as moving, and how long one such move keeps <see cref="Moving"/> on: a per-frame step drops
+    /// out near the open's turnarounds and at high refresh rates, and float noise never reaches 2 mm.</summary>
+    private const float MovingLatch = 0.2f;
+
+    private static readonly HashSet<ushort> staticLogged = new();
+
+    private Item item;
+    private BookGripEntry entry;
+    private Transform frame;
+    private Transform boneL;
+    private Transform boneR;
+    private bool bonesOk;
+    private NMatrix4x4 rest;
+    private NVector3 uBook;
+    private NVector3 vBook;
+
+    private Item readItem;
+    private int readFrame = -1;
+    private Vector3 right;
+    private Vector3 left;
+    private Vector3 centre;
+    private Vector3 tray;
+    private Vector3 centreBook;
+    private float movedAt = float.NegativeInfinity;
+    private Vector3 movedRef;
+    private float movedRefAt;
+
+    /// <summary>The bound book's anchors come from its cover bones now (not the static closed points).</summary>
+    public bool Live
+    {
+        get
+        {
+            Read();
+            return bonesOk && ReferenceEquals(readItem, item) && boneL != null && boneR != null;
+        }
+    }
+
+    /// <summary>The live open centre moved more than <see cref="ArmReach.AnchorStep"/> from a reference at most
+    /// <see cref="MovingLatch"/> old, within the last <see cref="MovingLatch"/>: the book is opening or
+    /// closing.</summary>
+    public bool Moving
+    {
+        get
+        {
+            Read();
+            return Time.unscaledTime - movedAt < MovingLatch;
+        }
+    }
+
+    /// <summary>The frame the book's own points are read in: the item root, or the Guidebook's
+    /// <c>bookTransform</c>.</summary>
+    public Transform BookFrame => frame;
+
+    /// <summary>Binds <paramref name="target"/> with its table <paramref name="book"/> (null: not a book).</summary>
+    public void Bind(Item target, BookGripEntry book)
+    {
+        item = target;
+        entry = book;
+        frame = null;
+        boneL = boneR = null;
+        bonesOk = false;
+        readItem = null;
+        readFrame = -1;
+        movedAt = float.NegativeInfinity;
+        if (target == null || book == null)
+            return;
+        rest = book.BookRestInItem;
+        if (!NMatrix4x4.Invert(rest, out var inv))
+            inv = NMatrix4x4.Identity;
+        uBook = NVector3.Normalize(NVector3.TransformNormal(book.U, inv));
+        vBook = NVector3.Normalize(NVector3.TransformNormal(book.V, inv));
+        frame =
+            target is Guidebook g && g.bookTransform != null ? g.bookTransform : target.transform;
+        foreach (var skin in target.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            var bones = skin.bones;
+            var mesh = skin.sharedMesh;
+            if (bones.Length != 2 || mesh == null)
+                continue;
+            var binds = mesh.bindposes;
+            if (
+                binds.Length == 2
+                && book.BoneL is >= 0 and < 2
+                && book.BoneR is >= 0 and < 2
+                && book.BoneL != book.BoneR
+                && bones[book.BoneL] != null
+                && bones[book.BoneR] != null
+                && Near(binds[book.BoneL], book.BindL)
+                && Near(binds[book.BoneR], book.BindR)
+            )
+            {
+                boneL = bones[book.BoneL];
+                boneR = bones[book.BoneR];
+                bonesOk = true;
+            }
+            break;
+        }
+        if (!bonesOk && staticLogged.Add(target.itemID))
+            Plugin.Log.LogInfo($"[avatar] book anchors {target.name}: static");
+    }
+
+    private static bool Near(Matrix4x4 bindpose, NVector3 measured) =>
+        (
+            bindpose.inverse.GetColumn(3) - new Vector4(measured.X, measured.Y, measured.Z, 1f)
+        ).sqrMagnitude
+        <= BindTolerance * BindTolerance;
+
+    /// <summary>The live right edge, left edge, tray and centre (item frame, game size), or the static closed
+    /// points.</summary>
+    public void Points(out Vector3 r, out Vector3 l, out Vector3 t, out Vector3 c)
+    {
+        Read();
+        if (ReferenceEquals(readItem, item) && item != null)
+        {
+            r = right;
+            l = left;
+            t = tray;
+            c = centre;
+            return;
+        }
+        r = entry.ClosedRight.U();
+        l = entry.ClosedLeft.U();
+        t = entry.ClosedTray.U();
+        c = entry.ClosedCentre.U();
+    }
+
+    /// <summary>The live centre in the book frame (<see cref="BookFrame"/>, unscaled local units). False while the
+    /// anchors are static.</summary>
+    public bool CentreInBook(out Vector3 c)
+    {
+        c = centreBook;
+        return Live;
+    }
+
+    private void Read()
+    {
+        if (
+            item == null
+            || entry == null
+            || readFrame == Time.frameCount
+            || !bonesOk
+            || HeldItemScale.Scaled(item)
+        )
+            return;
+        if (boneL == null || boneR == null || frame == null)
+        {
+            // Destroyed under the bind: static from here on.
+            bonesOk = false;
+            readItem = null;
+            movedAt = float.NegativeInfinity;
+            return;
+        }
+        readFrame = Time.frameCount;
+        var sl = frame.InverseTransformPoint(boneL.TransformPoint(entry.SpineL.U())).N();
+        var el = frame.InverseTransformPoint(boneL.TransformPoint(entry.EdgeL.U())).N();
+        var sr = frame.InverseTransformPoint(boneR.TransformPoint(entry.SpineR.U())).N();
+        var er = frame.InverseTransformPoint(boneR.TransformPoint(entry.EdgeR.U())).N();
+        BookGrip.Points(sl, el, sr, er, uBook, out var r, out var l, out var c);
+        var t = BookGrip.TrayPoint(c, vBook, entry.TrayDrop);
+        var cItem = NVector3.Transform(c, rest).U();
+        float now = Time.unscaledTime;
+        if (!ReferenceEquals(readItem, item) || now - movedRefAt > MovingLatch)
+        {
+            movedRef = cItem;
+            movedRefAt = now;
+        }
+        else if (ArmReach.AnchorMoved(movedRef.N(), cItem.N()))
+        {
+            movedAt = now;
+            movedRef = cItem;
+            movedRefAt = now;
+        }
+        right = NVector3.Transform(r, rest).U();
+        left = NVector3.Transform(l, rest).U();
+        tray = NVector3.Transform(t, rest).U();
+        centre = cItem;
+        centreBook = c.U();
+        readItem = item;
+    }
+}

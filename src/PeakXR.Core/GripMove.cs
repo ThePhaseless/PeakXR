@@ -29,10 +29,12 @@ public readonly struct GripMoveEntry
         bool eitherSign,
         Vector3 forearm,
         SecondGripKind second,
-        float allowance = 0f
+        float allowance = 0f,
+        GripSide? side = null
     )
     {
         Allowance = allowance;
+        Side = side ?? GripHands.Main;
         Moves = moves;
         Fist = fist;
         Tube = tube;
@@ -59,6 +61,10 @@ public readonly struct GripMoveEntry
     /// <summary>Where the free hand takes the item.</summary>
     public SecondGripKind Second { get; }
 
+    /// <summary>The main fist's hand option (<see cref="GripHands.Resolve"/>): <see cref="GripHands.Main"/> unless
+    /// tagged; the knot and the bail, on the mirror plane, are Both + Mirrors.</summary>
+    public GripSide Side { get; }
+
     /// <summary>Metres added to the forearm guard's limit for this move: how much deeper the item's convex collider
     /// hull reads than its drawn mesh at the moved grip, measured offline on the mesh (#221).</summary>
     public float Allowance { get; }
@@ -84,6 +90,9 @@ public static class GripMove
 {
     private static readonly Vector3 Up = Vector3.UnitY;
 
+    // A fist on x = 0 is its own reflection: the same grip in either hand.
+    private static readonly GripSide Either = new(GripHand.Both, true, false);
+
     // The Antidote and Cure-All necks, the Balloon's knot, the three pawns' necks and the Cursed Skull's jaw were
     // removed (#221): measured on the drawn meshes (docs/research/extra-grips.md) the guard's forearm still reaches
     // 0.034-0.094 m into each, past its limit, at every tilt that keeps the item the right way up.
@@ -98,7 +107,8 @@ public static class GripMove
             false,
             Vector3.Zero,
             SecondGripKind.Game,
-            0.021f
+            0.021f,
+            Either
         ),
         // The fist on the bail's top with the bail above the thumb: the body hangs below the fist like the
         // Lantern's in a level, thumb-up hold (a forearm along +y laid it on its side).
@@ -108,7 +118,8 @@ public static class GripMove
             Up,
             false,
             Vector3.Zero,
-            SecondGripKind.MirroredHandR
+            SecondGripKind.MirroredHandR,
+            side: Either
         ),
         ["RopeSpool"] = Rim(),
         ["Anti-Rope Spool"] = Rim(),

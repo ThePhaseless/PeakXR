@@ -274,4 +274,24 @@ public class HeadUseReachTests
         Assert.False(HeadUseReach.HandReaches(UseGesture.Eat, 0.527f, underWay: false));
         Assert.False(HeadUseReach.HandReaches(UseGesture.Eat, 0.527f, underWay: true));
     }
+
+    [Fact]
+    public void Beside_DropsTheSideOfAnEdgeHeldBook() =>
+        // Half a spread to the side and 0.3 m ahead reads as 0.3 m.
+        Assert.Equal(0.3f, HeadUseReach.Beside(new Vector3(0.45f, 0f, 0.3f), Right), 4);
+
+    [Fact]
+    public void Beside_ALowHandStillReadsItsFullDistance()
+    {
+        var low = new Vector3(0f, -0.5f, 0.2f);
+        Assert.Equal(low.Length(), HeadUseReach.Beside(low, Right), 4);
+    }
+
+    [Fact]
+    public void Beside_TheAxisLengthDoesNotMatter()
+    {
+        var hand = new Vector3(0.45f, -0.1f, 0.3f);
+        Assert.Equal(HeadUseReach.Beside(hand, Right), HeadUseReach.Beside(hand, -3f * Right), 4);
+        Assert.Equal(hand.Length(), HeadUseReach.Beside(hand, Vector3.Zero), 4);
+    }
 }

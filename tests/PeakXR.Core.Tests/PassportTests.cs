@@ -181,6 +181,135 @@ public class BookPoseReadingTests
     }
 }
 
+/// <summary>The open book held by its edge or on its tray (#221): the hand bone just past the outer edge, or below.</summary>
+public class BookPoseHeldTests
+{
+    static readonly Vector3 Head = Vector3.Zero;
+    static readonly Vector3 HeadForward = new(0f, 0f, 1f);
+    static readonly Vector2 Half = new(0.4069f, 0.2574f);
+
+    static Vector3 Held(Vector3 hand, bool leftHand, BookHold hold, float lift = 0.15f)
+    {
+        BookPose.ComputeHeld(
+            hand,
+            Head,
+            HeadForward,
+            leftHand,
+            hold,
+            Half,
+            lift,
+            out var pos,
+            out _
+        );
+        return pos;
+    }
+
+    [Theory]
+    [InlineData(true, 1f)]
+    [InlineData(false, -1f)]
+    public void Edge_TheCentreLiesTowardTheFreeHandAtTheHandsHeight(bool leftHand, float sign)
+    {
+        // Hand at eye height and 0.5 m ahead: Readable stays out. The reader's right is +X.
+        var hand = new Vector3(0f, 0f, 0.5f);
+        float side = Half.X - BookGrip.EdgeInset;
+        Assert.Equal(0.4869f, side, 4);
+        TestUtil.Near(hand + new Vector3(sign * side, 0f, 0f), Held(hand, leftHand, BookHold.Edge));
+    }
+
+    [Theory]
+    [InlineData(true, 0f, 0f, 0.5f)]
+    [InlineData(false, 0f, 0f, 0.5f)]
+    [InlineData(true, -0.2f, -0.25f, 0.45f)]
+    [InlineData(false, 0.3f, -0.2f, 0.35f)]
+    public void Edge_TheHandSitsOnTheDrawnOuterEdge(bool leftHand, float x, float y, float z)
+    {
+        // Readable stays out of these poses, so the hand bone is -EdgeInset past the outer edge, along the page's own
+        // width axis: toward the left edge for a left hand.
+        var hand = new Vector3(x, y, z);
+        BookPose.ComputeHeld(
+            hand,
+            Head,
+            HeadForward,
+            leftHand,
+            BookHold.Edge,
+            Half,
+            0.15f,
+            out var pos,
+            out var rot
+        );
+        var width = UnityQuat.Rotate(rot, Vector3.UnitX);
+        float side = Half.X - BookGrip.EdgeInset;
+        TestUtil.Near(pos - (leftHand ? 1f : -1f) * side * width, hand);
+        Assert.True(Vector3.Dot(UnityQuat.Rotate(rot, Vector3.UnitZ), pos - Head) > 0f);
+    }
+
+    [Fact]
+    public void Edge_ReadableStillLiftsALowHand()
+    {
+        var hand = new Vector3(0f, -0.6f, 0.2f);
+        var pos = Held(hand, true, BookHold.Edge);
+        float reach = MathF.Sqrt(pos.X * pos.X + pos.Z * pos.Z);
+        Assert.True(pos.Y > hand.Y + 0.1f, $"{pos}");
+        Assert.Equal(-MathF.Tan(BookPose.MaxBelowDegrees * MathF.PI / 180f) * reach, pos.Y, 4);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Tray_IsComputeWithNoSideAndHalfHeight(bool leftHand)
+    {
+        foreach (
+            var hand in new[] { new Vector3(0f, -0.35f, 0.4f), new Vector3(0.1f, -0.9f, 0.3f) }
+        )
+        {
+            BookPose.ComputeHeld(
+                hand,
+                Head,
+                HeadForward,
+                leftHand,
+                BookHold.Tray,
+                Half,
+                0.15f,
+                out var pos,
+                out var rot
+            );
+            BookPose.Compute(
+                hand,
+                Head,
+                HeadForward,
+                leftHand,
+                0.15f,
+                0f,
+                out var want,
+                out var wantRot,
+                Half.Y
+            );
+            TestUtil.Near(want, pos);
+            TestUtil.SameRotation(wantRot, rot);
+        }
+    }
+
+    [Fact]
+    public void Tray_FacesTheEyes()
+    {
+        BookPose.ComputeHeld(
+            new Vector3(0f, -0.3f, 0.4f),
+            Head,
+            HeadForward,
+            false,
+            BookHold.Tray,
+            Half,
+            0.15f,
+            out var pos,
+            out var rot
+        );
+        TestUtil.Near(
+            Vector3.Normalize(pos - Head),
+            UnityQuat.Rotate(rot, new Vector3(0f, 0f, 1f))
+        );
+    }
+}
+
 public class PageSwipeTests
 {
     const float Dt = 1f / 90f;

@@ -242,7 +242,7 @@ internal static class HeldGestures
             distance = float.PositiveInfinity;
         FacePutAway = Inventory.BodyInventory.Instance.TakesHeld(Character.localCharacter, left);
         bool contact = Face.Update(distance, dt);
-        float handEyes = HandToEyes(left);
+        float handEyes = read ? ReadHandToEyes(rig, left, item) : HandToEyes(left);
         bool reach = HeadUseReach.HandReaches(use, handEyes, FaceUse.Active);
         bool on = FaceUse.Update(RestPoint(left), contact && reach, FacePutAway, dt);
         // A read only: a cursed item is never invited closer.
@@ -542,23 +542,50 @@ internal static class HeldGestures
             : hand.position;
     }
 
-    /// <summary>The middle of the held item's drawn bounds on the holding hand (the read point; self-test vr.165
-    /// steers it to the read spot).</summary>
+    /// <summary>The held item's middle on the holding hand, as drawn (<see cref="ItemHoldInfo.Middle"/>: the bounds'
+    /// middle, or a book's open spread centre rigid to the hand), the read point; self-test vr.165 steers it to the read
+    /// spot.</summary>
     internal static Vector3 ItemMiddle(Item item, Transform hand, bool left)
     {
         var info = HeldItemPoints.Info(item);
-        return
-            info != null
-            && HeldItemPoints.World(
-                item,
-                hand,
-                left,
-                (info.BoundsMin + info.BoundsMax) * 0.5f,
-                out var p
-            )
+        return info != null && HeldItemPoints.World(item, hand, left, info.Middle(left), out var p)
             ? p
             : hand.position;
     }
+
+    /// <summary>
+    /// The read's hand to eyes, tracking-space metres (<see cref="HeadUseReach"/>, #229): for a book held by its edge
+    /// the eye-to-hand vector less its part along the book's width axis (<see cref="HeadUseReach.Beside"/>, plan
+    /// assumption 10), since that hand sits half a spread beside the page it reads; else <see cref="HandToEyes"/>.
+    /// The width axis is the drawn book's, taken into tracking space through the rig origin's rotation.
+    /// </summary>
+    internal static float ReadHandToEyes(VRRig rig, bool left, Item item)
+    {
+        var info = HeldItemPoints.Info(item);
+        if (info == null || !info.IsBook || info.Choice != 0 || rig.Origin == null)
+            return HandToEyes(left);
+        // The entry is looked up once per held book: its name key allocates.
+        if (!ReferenceEquals(item, readBook))
+        {
+            readBook = item;
+            readAcross = BookGrip.TryGet(item.name, out var entry) ? entry.U.U() : Vector3.zero;
+        }
+        var hand = rig.Hand(left);
+        var p = info.HoldPivot(left);
+        if (
+            !HeldItemPoints.World(item, hand, left, p, out var a)
+            || !HeldItemPoints.World(item, hand, left, p + readAcross, out var b)
+        )
+            return HandToEyes(left);
+        var across = Quaternion.Inverse(rig.Origin.rotation) * (b - a);
+        return HeadUseReach.Beside(
+            (VRInput.Hand(left).Position - VRInput.HeadPosition).N(),
+            across.N()
+        );
+    }
+
+    private static Item readBook;
+    private static Vector3 readAcross;
 
     private static bool lookSwapped;
     private static Vector3 savedLook;

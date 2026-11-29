@@ -194,7 +194,8 @@ internal sealed partial class SelfTestRunner
             midOff = Vector3.Distance((g1 + g2) * 0.5f, (h1 + h2) * 0.5f);
             gap1 = Vector3.Distance(g1, h1);
             gap2 = Vector3.Distance(g2, h2);
-            var centre = held.transform.TransformPoint((info.BoundsMin + info.BoundsMax) * 0.5f);
+            // A book's middle is its open spread's centre, rigid to the hand (ItemHoldInfo.Middle).
+            var centre = held.transform.TransformPoint(info.Middle(left));
             front = Vector3.Dot(
                 held.transform.TransformDirection(info.Front).normalized,
                 (rig.Head.position - HeldItemScale.ToVisual(held, centre)).normalized

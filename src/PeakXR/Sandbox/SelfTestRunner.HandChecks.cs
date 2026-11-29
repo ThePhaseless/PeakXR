@@ -450,8 +450,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.587: the guidebook opened by its trigger (Action_Guidebook) is posed at the book hand, not in front of the
     /// camera where vanilla lerps it (A/Guidebook.cs LateUpdate). ui.passport moves <c>guidebook.bookTransform</c>
-    /// in <c>OnBeforeRender</c> (PoseGuidebook, HandBook.cs:434) to <c>HandBook.TryPose</c> (HandBook.cs:89); the item
-    /// root stays in the hand. Measured one frame after each pose, still and after a 0.3 m sideways move.
+    /// in <c>OnBeforeRender</c> (PoseGuidebook) to <c>HandBook.GuidebookTarget</c>, which puts the live open centre on
+    /// the <c>HandBook.TryPose</c> centre; the item root stays in the hand. Measured one frame after each pose, still
+    /// and after a 0.3 m sideways move; still, the hand bone also sits at the open book's outer edge (its edge hold's
+    /// hand point, <see cref="GuidebookEdgeWorld"/>) unless the pose's readable rule moved the book (noted).
     /// </summary>
     IEnumerator HandCheckGuidebookStep()
     {
@@ -493,7 +495,15 @@ internal sealed partial class SelfTestRunner
         Vector3 at = default;
         for (float end = Now + 0.5f; Now < end && gap > 0.05f; )
         {
-            if (!HandBook.TryPose(rig, HandBook.BookInLeftHand(), false, out var want, out _))
+            if (
+                !HandBook.GuidebookTarget(
+                    rig,
+                    HandBook.BookInLeftHand(),
+                    guidebook,
+                    out var want,
+                    out _
+                )
+            )
                 break;
             yield return null;
             at = guidebook.bookTransform.position;
@@ -504,24 +514,54 @@ internal sealed partial class SelfTestRunner
             Fail(F($"the open guidebook sits {gap:0.00} m from its pose at the hand"));
             yield break;
         }
+        // The hand bone at the open book's outer edge, where the edge hold puts it (HandBook.TryPose's hand point).
+        var info = new ItemHoldInfo();
+        float edgeOff = float.NaN;
+        string moved = null;
+        if (info.Bind(guidebook) && info.IsBook)
+        {
+            bool bookLeft = HandBook.BookInLeftHand();
+            edgeOff = Vector3.Distance(
+                BoneNow(bookLeft),
+                GuidebookEdgeWorld(guidebook, info, bookLeft)
+            );
+            moved = EdgeHoldMoved(rig, bookLeft, HandBook.HalfExtents(false), false);
+        }
+        if (moved == null && !(edgeOff <= BookOnOpenEdge))
+        {
+            Fail(
+                F(
+                    $"the hand bone sits {edgeOff:0.000} m from the open guidebook's outer edge (book grips {info.IsBook})"
+                )
+            );
+            yield break;
+        }
         HeadFrame(out _, out _, out var right);
         var to = Script(left).Position + right * (left ? -0.3f : 0.3f);
         yield return MoveTrack(left, to, 0.2f);
-        float moved = 0f;
+        float shifted = 0f;
         float after = float.MaxValue;
-        for (float end = Now + 0.5f; Now < end && (after > 0.05f || moved < 0.2f); )
+        for (float end = Now + 0.5f; Now < end && (after > 0.05f || shifted < 0.2f); )
         {
-            if (!HandBook.TryPose(rig, HandBook.BookInLeftHand(), false, out var want, out _))
+            if (
+                !HandBook.GuidebookTarget(
+                    rig,
+                    HandBook.BookInLeftHand(),
+                    guidebook,
+                    out var want,
+                    out _
+                )
+            )
                 break;
             yield return null;
             var now = guidebook.bookTransform.position;
             after = Vector3.Distance(now, want);
-            moved = Vector3.Distance(now, at);
+            shifted = Vector3.Distance(now, at);
         }
         var note = F(
-            $"{gap:0.000} m from the pose at the hand; after a 0.3 m move {after:0.000} m from the new pose, moved {moved:0.00} m (PoseGuidebook HandBook.cs:434, TryPose :89)"
+            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge{(moved != null ? " (" + moved + ", not judged)" : "")}; after a 0.3 m move {after:0.000} m from the new pose, moved {shifted:0.00} m (PoseGuidebook, HandBook.GuidebookTarget)"
         );
-        if (after > 0.05f || moved < 0.2f)
+        if (after > 0.05f || shifted < 0.2f)
         {
             Fail("the guidebook did not follow the hand: " + note);
             yield break;

@@ -91,7 +91,7 @@ internal sealed class PassportSettings
                 "BookLift",
                 0.15f,
                 Range(
-                    "Height of an open book's centre above the hand holding it, in metres. The book always rises far enough that the hand stays below its lower edge.",
+                    "Height of an open book's centre above the hand holding it, in metres, for the tray hold and single pages. The book always rises far enough that the hand stays below its lower edge.",
                     0f,
                     0.35f
                 )
@@ -100,7 +100,11 @@ internal sealed class PassportSettings
                 section,
                 "BookSide",
                 0.08f,
-                Range("Sideways shift of an open book toward your free hand, in metres.", 0f, 0.25f)
+                Range(
+                    "Sideways shift of an open single page toward your free hand, in metres.",
+                    0f,
+                    0.25f
+                )
             ),
             SwipeToFlip = cfg.Bind(
                 section,

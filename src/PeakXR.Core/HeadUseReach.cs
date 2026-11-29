@@ -28,6 +28,21 @@ public static class HeadUseReach
     public static bool NeedsHand(UseGesture use) =>
         use is UseGesture.Eat or UseGesture.Inflate or UseGesture.Read or UseGesture.Commune;
 
+    /// <summary>
+    /// The eyes-to-hand distance less its part along <paramref name="across"/>, metres: the read's reach for a book held
+    /// by its edge, whose hand sits half a spread beside the page it reads (plan assumption 10). The #229 guard is
+    /// about a low, close hand, not a side one, so a low hand still reads its full distance. Both vectors are in
+    /// tracking space: <paramref name="handFromEyes"/> is <c>VRInput.Hand(left).Position - VRInput.HeadPosition</c>,
+    /// and <paramref name="across"/> is the book's width axis, any length. A zero axis reads the full distance.
+    /// </summary>
+    public static float Beside(Vector3 handFromEyes, Vector3 across)
+    {
+        float len2 = across.LengthSquared();
+        if (len2 < 1e-12f)
+            return handFromEyes.Length();
+        return (handFromEyes - Vector3.Dot(handFromEyes, across) / len2 * across).Length();
+    }
+
     /// <param name="use">The held item's use.</param>
     /// <param name="handToEyes">Tracking-space metres.</param>
     /// <param name="underWay">The use is held (<see cref="SelfUseDwell.Active"/>).</param>

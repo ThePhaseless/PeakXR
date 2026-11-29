@@ -1,0 +1,578 @@
+namespace PeakXR.Core.Tests;
+
+/// <summary>The book grips (#221, #185): the live outer edge, the tray, the open centre and who may take what.</summary>
+public class BookGripTests
+{
+    static readonly string[] Books = ["BookOfBones", "Guidebook"];
+
+    static BookGripEntry Get(string name)
+    {
+        Assert.True(BookGrip.TryGet(name, out var e), name);
+        return e;
+    }
+
+    /// <summary>A cover bone's point in the item frame at the closed pose: the bone frame's x, y, z are the book's
+    /// n, u, v (docs/research/book-grips.md, Axes), both bones share one origin on the spine, and the origin is
+    /// placed so cover R's free edge lands on the table's closed right point.</summary>
+    static Func<Vector3, Vector3> ClosedBone(BookGripEntry e)
+    {
+        const float s = 0.25736f;
+        Vector3 Map(Vector3 b) => s * (b.X * e.N + b.Y * e.U + b.Z * e.V);
+        var origin = e.ClosedRight - Map(e.EdgeR);
+        return b => origin + Map(b);
+    }
+
+    /// <summary>The live cover points with cover L turned <paramref name="degrees"/> about the spine axis v through
+    /// its bone origin, cover R still.</summary>
+    static void Pose(
+        BookGripEntry e,
+        float degrees,
+        out Vector3 spineL,
+        out Vector3 edgeL,
+        out Vector3 spineR,
+        out Vector3 edgeR
+    )
+    {
+        var bone = ClosedBone(e);
+        var hinge = bone(Vector3.Zero);
+        var q = Quaternion.CreateFromAxisAngle(Vector3.Normalize(e.V), degrees * MathF.PI / 180f);
+        spineL = hinge + Vector3.Transform(bone(e.SpineL) - hinge, q);
+        edgeL = hinge + Vector3.Transform(bone(e.EdgeL) - hinge, q);
+        spineR = bone(e.SpineR);
+        edgeR = bone(e.EdgeR);
+    }
+
+    static float OffSegment(Vector3 p, Vector3 a, Vector3 b)
+    {
+        var d = b - a;
+        float t = Math.Clamp(Vector3.Dot(p - a, d) / d.LengthSquared(), 0f, 1f);
+        return Vector3.Distance(p, a + t * d);
+    }
+
+    [Fact]
+    public void Table_HasBothBooksAndNoSinglePage()
+    {
+        Assert.Equal(Books.Length, BookGrip.Items.Count);
+        foreach (var name in Books)
+        {
+            Assert.True(BookGrip.TryGet(name, out _), name);
+            Assert.True(BookGrip.TryGet(name + "(Clone)", out _), name + "(Clone)");
+        }
+        foreach (
+            var page in new[]
+            {
+                "GuidebookPage",
+                "GuidebookPage_4_Poison",
+                "GuidebookPageScroll Variant",
+                "Passport",
+            }
+        )
+            Assert.False(BookGrip.TryGet(page, out _), page);
+    }
+
+    [Fact]
+    public void Table_BookRestInItemIsIdentity()
+    {
+        // BookOfBones' book frame is its item root; the Guidebook's bookTransform (Book) rests at identity.
+        foreach (var name in Books)
+            Assert.True(Get(name).BookRestInItem.IsIdentity, name);
+    }
+
+    [Fact]
+    public void Table_WidthAxisLiesAlongTheLeftHoldNormal()
+    {
+        // Assumption 8: the driver's left mirror gives the left hand its rotation only while u is the plane's normal.
+        foreach (var name in Books)
+            Assert.True(
+                Get(name).UToPlaneDegrees <= 3f,
+                $"{name}: {Get(name).UToPlaneDegrees} deg"
+            );
+    }
+
+    [Fact]
+    public void Table_ClosedPointsComeFromTheBonePoints()
+    {
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            Pose(e, 0f, out var sl, out var el, out var sr, out var er);
+            BookGrip.Points(sl, el, sr, er, e.U, out var right, out var left, out var centre);
+            TestUtil.Near(e.ClosedRight, right, 0.002f);
+            TestUtil.Near(e.ClosedLeft, left, 0.002f);
+            TestUtil.Near(e.ClosedCentre, centre, 0.002f);
+            TestUtil.Near(e.ClosedTray, BookGrip.TrayPoint(centre, e.V, e.TrayDrop), 0.002f);
+        }
+    }
+
+    [Fact]
+    public void EdgePoint_ClosedIsSpineAndFreeEdge()
+    {
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            Pose(e, 0f, out var sl, out var el, out var sr, out var er);
+            BookGrip.Points(sl, el, sr, er, e.U, out var right, out var left, out _);
+            TestUtil.Near(sl, left);
+            TestUtil.Near(er, right);
+        }
+    }
+
+    [Fact]
+    public void EdgePoint_At90TheLeftPointStaysAtTheSpine()
+    {
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            Pose(e, 90f, out var sl, out var el, out var sr, out var er);
+            BookGrip.Points(sl, el, sr, er, e.U, out var right, out var left, out _);
+            TestUtil.Near(sl, left, 1e-3f);
+            TestUtil.Near(er, right);
+        }
+    }
+
+    [Fact]
+    public void EdgePoint_At180TheLeftPointIsCoverLsFreeEdge()
+    {
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            Pose(e, 180f, out var sl, out var el, out var sr, out var er);
+            BookGrip.Points(sl, el, sr, er, e.U, out var right, out var left, out var centre);
+            TestUtil.Near(el, left, 1e-3f);
+            TestUtil.Near(er, right);
+            TestUtil.Near((el + er) * 0.5f, centre, 1e-3f);
+        }
+    }
+
+    [Fact]
+    public void EdgePoint_SweepIsContinuousAndOnTheCovers()
+    {
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            Pose(e, 0f, out var sl0, out var el0, out _, out _);
+            float width = Vector3.Distance(sl0, el0);
+            float bound = width * MathF.PI / 180f * 1.5f;
+            Vector3 lastR = default,
+                lastL = default,
+                lastC = default;
+            for (int deg = 0; deg <= 180; deg++)
+            {
+                Pose(e, deg, out var sl, out var el, out var sr, out var er);
+                BookGrip.Points(sl, el, sr, er, e.U, out var right, out var left, out var centre);
+                Assert.True(OffSegment(left, sl, el) < 1e-4f, $"{name} {deg}: left off cover L");
+                Assert.True(OffSegment(right, sr, er) < 1e-4f, $"{name} {deg}: right off cover R");
+                if (deg > 0)
+                {
+                    Assert.True(
+                        Vector3.Distance(lastR, right) <= bound,
+                        $"{name} {deg}: right step"
+                    );
+                    Assert.True(Vector3.Distance(lastL, left) <= bound, $"{name} {deg}: left step");
+                    Assert.True(
+                        Vector3.Distance(lastC, centre) <= bound,
+                        $"{name} {deg}: centre step"
+                    );
+                }
+                lastR = right;
+                lastL = left;
+                lastC = centre;
+            }
+        }
+    }
+
+    [Fact]
+    public void EdgePoint_ZeroLengthCoverIsItsSpine()
+    {
+        var p = new Vector3(0.1f, 0.2f, 0.3f);
+        TestUtil.Near(p, BookGrip.EdgePoint(p, p, Vector3.UnitX, 1f));
+    }
+
+    // The last keyframe of each open clip (books.py's open_samples[-1], item frame, game size): the live points
+    // assumption 7 gives at the pose the book really rests on. A flat 180-degree turn of the closed covers is not that
+    // pose: BookOfBones opens 162 degrees with cover R turned 19, and the Guidebook 175 with cover R at 5.
+    static void OpenEnd(
+        string name,
+        out Vector3 right,
+        out Vector3 left,
+        out Vector3 centre,
+        out Vector3 tray
+    )
+    {
+        if (name == "BookOfBones")
+        {
+            right = new(0.378107f, -0.003340f, 0.051437f);
+            left = new(-0.365026f, -0.006573f, 0.057585f);
+            centre = new(0.006541f, -0.004956f, 0.054511f);
+            tray = new(0.006541f, -0.232041f, -0.066587f);
+        }
+        else
+        {
+            right = new(0.406874f, 0.010246f, -0.027796f);
+            left = new(-0.406874f, 0.010246f, -0.027796f);
+            centre = new(0f, 0.010246f, -0.027796f);
+            tray = new(0f, -0.247110f, -0.027796f);
+        }
+    }
+
+    [Theory]
+    [InlineData("BookOfBones", 0.75f)]
+    [InlineData("BookOfBones", 1f)]
+    [InlineData("Guidebook", 1f)]
+    public void OpenOffset_FromTheHandReachesTheOpenCentre(string name, float factor)
+    {
+        var e = Get(name);
+        OpenEnd(name, out var right, out var left, out var centre, out var tray);
+        TestUtil.Near(tray, BookGrip.TrayPoint(centre, e.V, e.TrayDrop), 0.005f);
+        var rest = e.BookRestInItem;
+        foreach (bool forLeft in new[] { false, true })
+        {
+            foreach (var hold in new[] { BookHold.Edge, BookHold.Tray })
+            {
+                var anchor =
+                    hold == BookHold.Tray ? tray
+                    : forLeft ? left
+                    : right;
+                var hand = Vector3.Transform(anchor, rest) + e.HandOffset(hold, forLeft, factor);
+                TestUtil.Near(
+                    Vector3.Transform(centre, rest),
+                    hand + e.OpenOffset(hold, forLeft, factor),
+                    0.005f
+                );
+            }
+        }
+    }
+
+    [Theory]
+    // books.py's OpenOffset (open centre minus the hand bone), item frame.
+    [InlineData("BookOfBones", 0.75f, -0.4782f, -0.0016f, 0.0031f, 0.2737f, 0.2021f)]
+    [InlineData("BookOfBones", 1f, -0.4516f, -0.0016f, 0.0031f, 0.2563f, 0.1928f)]
+    [InlineData("Guidebook", 1f, -0.4869f, 0f, 0f, 0.3169f, 0.0495f)]
+    public void OpenOffset_MatchesTheMeasurement(
+        string name,
+        float factor,
+        float rx,
+        float ry,
+        float rz,
+        float ty,
+        float tz
+    )
+    {
+        var e = Get(name);
+        TestUtil.Near(new Vector3(rx, ry, rz), e.OpenOffset(BookHold.Edge, false, factor), 0.001f);
+        TestUtil.Near(
+            new Vector3(-rx, -ry, -rz),
+            e.OpenOffset(BookHold.Edge, true, factor),
+            0.001f
+        );
+        TestUtil.Near(new Vector3(0f, ty, tz), e.OpenOffset(BookHold.Tray, false, factor), 0.001f);
+        TestUtil.Near(new Vector3(0f, ty, tz), e.OpenOffset(BookHold.Tray, true, factor), 0.001f);
+    }
+
+    [Fact]
+    public void HandOffset_EdgeSeatsTheFistOutsideTheEdgeAtDrawnSize()
+    {
+        // The bone sits -EdgeInset (drawn) beyond the edge: 0.08 / f at game size, mirrored for the left hand.
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            TestUtil.Near(
+                new Vector3(-BookGrip.EdgeInset / 0.75f, 0f, 0f),
+                e.HandOffset(BookHold.Edge, false, 0.75f)
+            );
+            TestUtil.Near(
+                new Vector3(BookGrip.EdgeInset, 0f, 0f),
+                e.HandOffset(BookHold.Edge, true, 1f)
+            );
+        }
+        TestUtil.Near(0.08f, -BookGrip.EdgeInset);
+    }
+
+    [Theory]
+    [InlineData("BookOfBones", 0.75f, -0.0466f, -0.0810f)]
+    [InlineData("BookOfBones", 1f, -0.0292f, -0.0717f)]
+    [InlineData("Guidebook", 1f, -0.0595f, -0.0495f)]
+    public void HandOffset_TrayMatchesTheMeasurement(string name, float factor, float y, float z)
+    {
+        var e = Get(name);
+        TestUtil.Near(new Vector3(0f, y, z), e.HandOffset(BookHold.Tray, false, factor), 0.001f);
+        TestUtil.Near(new Vector3(0f, y, z), e.HandOffset(BookHold.Tray, true, factor), 0.001f);
+    }
+
+    [Fact]
+    public void Rotation_PutsTheTubeAndForearmOnTheBookAxes()
+    {
+        var game = Quaternion.CreateFromYawPitchRoll(0.3f, -0.2f, 0.1f);
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            var edge = e.Rotation(BookHold.Edge, game);
+            TestUtil.Near(
+                Vector3.Normalize(e.V),
+                UnityQuat.Rotate(edge, GripFrame.ThumbSide),
+                1e-3f
+            );
+            TestUtil.Near(Vector3.Normalize(e.U), UnityQuat.Rotate(edge, GripFrame.Forearm), 1e-3f);
+            var tray = e.Rotation(BookHold.Tray, game);
+            Assert.True(
+                MathF.Abs(Vector3.Dot(UnityQuat.Rotate(tray, GripFrame.ThumbSide), e.U)) > 0.999f,
+                name
+            );
+            TestUtil.Near(
+                Vector3.Normalize(e.TrayForearm),
+                UnityQuat.Rotate(tray, GripFrame.Forearm),
+                1e-3f
+            );
+        }
+    }
+
+    [Fact]
+    public void Choose_TakesTheTrayOnlyWhenAllowedAndNearer()
+    {
+        var edge = new Vector3(0.2f, 0f, 0f);
+        var tray = new Vector3(0f, -0.25f, 0f);
+        var atTray = tray + new Vector3(0f, -0.05f, 0f);
+        Assert.Equal(BookHold.Tray, BookGrip.Choose(atTray, true, edge, tray));
+        Assert.Equal(BookHold.Edge, BookGrip.Choose(atTray, false, edge, tray));
+        Assert.Equal(BookHold.Edge, BookGrip.Choose(edge, true, edge, tray));
+        // A pointed pickup more than PickupOff from the tray keeps the edge, even when the tray is nearer.
+        var far = tray + new Vector3(0f, -(BookGrip.PickupOff + 0.01f), 0f);
+        Assert.True(Vector3.Distance(far, tray) < Vector3.Distance(far, edge));
+        Assert.Equal(BookHold.Edge, BookGrip.Choose(far, true, edge, tray, BookGrip.PickupOff));
+        // Without the pickup's cutoff (the free hand's join), nearer wins.
+        Assert.Equal(BookHold.Tray, BookGrip.Choose(far, true, edge, tray));
+    }
+
+    [Fact]
+    public void Sides_EachHandTakesItsOwnEdgeAndBothTheTray()
+    {
+        var rightEdge = BookGrip.Side(BookHold.Edge, rightEdge: true);
+        var leftEdge = BookGrip.Side(BookHold.Edge, rightEdge: false);
+        var tray = BookGrip.Side(BookHold.Tray, rightEdge: true);
+        Assert.Equal(GripTake.AsAuthored, GripHands.Resolve(rightEdge, takerLeft: false));
+        Assert.Equal(GripTake.None, GripHands.Resolve(rightEdge, takerLeft: true));
+        Assert.Equal(GripTake.AsAuthored, GripHands.Resolve(leftEdge, takerLeft: true));
+        Assert.Equal(GripTake.None, GripHands.Resolve(leftEdge, takerLeft: false));
+        Assert.Equal(GripTake.AsAuthored, GripHands.Resolve(tray, takerLeft: false));
+        Assert.Equal(GripTake.AsAuthored, GripHands.Resolve(tray, takerLeft: true));
+        Assert.Equal(BookGrip.Tray.Hand, BookGrip.Side(BookHold.Tray, rightEdge: false).Hand);
+    }
+
+    [Fact]
+    public void Sides_OnlyTheTrayIsExclusiveAndNoneMirror()
+    {
+        Assert.False(BookGrip.RightEdge.Exclusive);
+        Assert.False(BookGrip.LeftEdge.Exclusive);
+        Assert.True(BookGrip.Tray.Exclusive);
+        Assert.False(
+            BookGrip.RightEdge.Mirrors || BookGrip.LeftEdge.Mirrors || BookGrip.Tray.Mirrors
+        );
+    }
+
+    const float Reach = TwoHandPose.SecondGripReach;
+    const float Clear = TwoHandPose.LineMainClear;
+
+    static readonly Vector3 Far = new(5f, 5f, 5f);
+
+    [Fact]
+    public void JoinRefusal_RuleAAloneIsOccupied()
+    {
+        var main = new Vector3(0.05f, 0f, 0f);
+        Assert.Equal(
+            DenyReason.Occupied,
+            BookGrip.JoinRefusal(Vector3.Zero, main, BookHold.Tray, Far, 0.1f, Reach, Clear)
+        );
+        // The same hand by a main hand on an edge, which is not exclusive, is let in.
+        Assert.Equal(
+            DenyReason.None,
+            BookGrip.JoinRefusal(Vector3.Zero, main, BookHold.Edge, Far, 0.1f, Reach, Clear)
+        );
+    }
+
+    [Fact]
+    public void JoinRefusal_RuleBAloneIsOccupied() =>
+        Assert.Equal(
+            DenyReason.Occupied,
+            BookGrip.JoinRefusal(
+                Vector3.Zero,
+                Far,
+                BookHold.Edge,
+                new Vector3(0f, 0.05f, 0f),
+                0.1f,
+                Reach,
+                Clear
+            )
+        );
+
+    [Fact]
+    public void JoinRefusal_RuleCAloneIsOutOfReach() =>
+        Assert.Equal(
+            DenyReason.OutOfReach,
+            BookGrip.JoinRefusal(Vector3.Zero, Far, BookHold.Edge, Far, 0.3f, Reach, Clear)
+        );
+
+    [Fact]
+    public void JoinRefusal_RulesAreTestedInOrder()
+    {
+        // Every rule holds: (a) wins; without (a), (b) wins.
+        var near = new Vector3(0.05f, 0f, 0f);
+        Assert.Equal(
+            DenyReason.Occupied,
+            BookGrip.JoinRefusal(Vector3.Zero, near, BookHold.Tray, near, 0.3f, Reach, Clear)
+        );
+        Assert.Equal(
+            DenyReason.Occupied,
+            BookGrip.JoinRefusal(Vector3.Zero, near, BookHold.Edge, near, 0.3f, Reach, Clear)
+        );
+    }
+
+    /// <summary>The live hand points of a pose: the cover points, then the hand offset at <paramref name="factor"/>.</summary>
+    static void HandPoints(
+        BookGripEntry e,
+        float degrees,
+        float factor,
+        out Vector3 right,
+        out Vector3 left,
+        out Vector3 trayR,
+        out Vector3 trayL
+    )
+    {
+        Pose(e, degrees, out var sl, out var el, out var sr, out var er);
+        BookGrip.Points(sl, el, sr, er, e.U, out var r, out var l, out var c);
+        var tray = BookGrip.TrayPoint(c, e.V, e.TrayDrop);
+        right = r + e.HandOffset(BookHold.Edge, false, factor);
+        left = l + e.HandOffset(BookHold.Edge, true, factor);
+        trayR = tray + e.HandOffset(BookHold.Tray, false, factor);
+        trayL = tray + e.HandOffset(BookHold.Tray, true, factor);
+    }
+
+    /// <summary>What a free hand at <paramref name="hand"/> is refused, with the offered points of assumption 6: its
+    /// own edge, plus the tray unless the main hand's point is exclusive.</summary>
+    static DenyReason Refusal(
+        BookGripEntry e,
+        float degrees,
+        float factor,
+        bool primaryLeft,
+        BookHold main,
+        Vector3 hand,
+        float reach,
+        float clear
+    )
+    {
+        HandPoints(e, degrees, factor, out var right, out var left, out var trayR, out var trayL);
+        bool freeLeft = !primaryLeft;
+        var mainFist =
+            main == BookHold.Tray ? (primaryLeft ? trayL : trayR)
+            : primaryLeft ? left
+            : right;
+        var own = freeLeft ? left : right;
+        var wrong = freeLeft ? right : left;
+        float gap = Vector3.Distance(hand, own);
+        if (!BookGrip.Side(main, !primaryLeft).Exclusive)
+            gap = MathF.Min(gap, Vector3.Distance(hand, freeLeft ? trayL : trayR));
+        return BookGrip.JoinRefusal(hand, mainFist, main, wrong, gap, reach, clear);
+    }
+
+    [Fact]
+    public void JoinRefusal_OwnPointsAreNeverRefused()
+    {
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            foreach (float factor in new[] { 0.75f, 1f })
+            {
+                float reach = Reach / factor,
+                    clear = Clear / factor;
+                foreach (float deg in new[] { 0f, 90f, 180f })
+                {
+                    HandPoints(
+                        e,
+                        deg,
+                        factor,
+                        out var right,
+                        out var left,
+                        out var trayR,
+                        out var trayL
+                    );
+                    foreach (bool primaryLeft in new[] { false, true })
+                    {
+                        var own = primaryLeft ? right : left;
+                        var tray = primaryLeft ? trayR : trayL;
+                        foreach (var main in new[] { BookHold.Edge, BookHold.Tray })
+                        {
+                            string what =
+                                $"{name} f{factor} {deg} deg, primaryLeft {primaryLeft}, main {main}";
+                            Assert.Equal(
+                                DenyReason.None,
+                                Refusal(e, deg, factor, primaryLeft, main, own, reach, clear)
+                            );
+                            // A free tray: the main hand is on its edge.
+                            if (main == BookHold.Edge)
+                                Assert.True(
+                                    Refusal(e, deg, factor, primaryLeft, main, tray, reach, clear)
+                                        == DenyReason.None,
+                                    what + ", tray"
+                                );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void JoinRefusal_TheLeftHandAtTheRightEdgeIsOccupied()
+    {
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            HandPoints(e, 0f, 1f, out var right, out _, out _, out _);
+            foreach (var main in new[] { BookHold.Edge, BookHold.Tray })
+                Assert.Equal(
+                    DenyReason.Occupied,
+                    Refusal(e, 0f, 1f, false, main, right, Reach, Clear)
+                );
+        }
+    }
+
+    [Fact]
+    public void JoinRefusal_AHandFarFromEveryOfferedPointIsOutOfReach()
+    {
+        foreach (var name in Books)
+        {
+            var e = Get(name);
+            HandPoints(e, 0f, 1f, out _, out var left, out _, out _);
+            // 0.3 m beyond the left edge, away from the right edge, the tray and the main fist.
+            var hand = left - 0.3f * Vector3.Normalize(e.U);
+            Assert.Equal(
+                DenyReason.OutOfReach,
+                Refusal(e, 0f, 1f, false, BookHold.Edge, hand, Reach, Clear)
+            );
+        }
+    }
+
+    [Fact]
+    public void JoinRefusal_DrawnShrinkWidensReachAndClear()
+    {
+        // BookOfBones drawn at 0.75: the ring's 0.25 m drawn is 0.333 m at game size.
+        var e = Get("BookOfBones");
+        const float f = 0.75f;
+        float reach = Reach / f,
+            clear = Clear / f;
+        HandPoints(e, 0f, f, out _, out var left, out _, out _);
+        var away = -Vector3.Normalize(e.U);
+        Assert.Equal(
+            DenyReason.None,
+            Refusal(e, 0f, f, false, BookHold.Edge, left + 0.30f * away, reach, clear)
+        );
+        Assert.Equal(
+            DenyReason.OutOfReach,
+            Refusal(e, 0f, f, false, BookHold.Edge, left + 0.35f * away, reach, clear)
+        );
+        // Unscaled, the same 0.30 m is out of reach.
+        Assert.Equal(
+            DenyReason.OutOfReach,
+            Refusal(e, 0f, f, false, BookHold.Edge, left + 0.30f * away, Reach, Clear)
+        );
+    }
+}

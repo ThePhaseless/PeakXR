@@ -27,7 +27,7 @@ Kinds: `second` is a point or line for the free hand, `move` moves the one main 
 | 8 | Sticks and poles: flag, parasols, torch, firewood | Main grip fixed at `Hand_R`; the second hand has a line | A hand change keeps the point where the new hand closed | alt | medium | The hand change is the swap itself. Flag and firewood are half turns | Built |
 | 9 | Parasol, Parasol_Roots Variant | Second-grip line below the main hand only | The shaft above the main hand | second | low | Walk the line per hand: the shaft leaves the mirror plane | Built |
 | 10 | The round pawns (C_Pawn B, C_Pawn W, C_Pawn_m Variant) | Both hands beside the waist, with the close-in shift | The neck under the head | move | low | Same | Built |
-| 11 | Guidebook, BookOfBones, GuidebookPageScroll Variant | Both hands at the lower corners (the open-book hold) | A closed carry by the spine; a two-hand unroll for the scroll | mode | low | Open hold: same. A spine grip is one-sided | Waiting on the user, #221 |
+| 11 | Guidebook, BookOfBones, GuidebookPageScroll Variant | Both hands at the lower corners (the open-book hold) | A closed carry by the spine; a two-hand unroll for the scroll | mode | low | Open hold: same. A spine grip is one-sided | Built for the two books as an edge or tray hold; no spine carry, scroll unroll or single-page grip, #221 |
 | 12 | RopeSpool, Anti-Rope Spool | Rim grip; `Hand_L` on the other face | The opposite rim, for a two-hand carry | second | low | Same (shift 0.017) | Built |
 | 13 | Backpack, Fannypack, Jetpack, Rocketpack | Both hands on the sides | A strap or top-handle carry | alt | low | Same | Built in the backpack-in-hand feature (`feat/backpack-panel`), #257 |
 | 14 | Cursed Skull | Both hands on the cheeks | One palm under the jaw | alt | low | Same | Built |
@@ -263,7 +263,7 @@ Status: removed (#221). The neck grip read 0.081 m on the drawn mesh and 0.100 m
 
 The Guidebook's and the BookOfBones' grips are 0.51 m apart at the two lower corners, so the two-hand open-book hold is what the game authored. PeakXR presents both above the holding hand (`ui.passport`), and page turns use the free hand, so a joined second hand has to let go to turn a page. A closed carry by the spine would be a new hold with its own presentation rule; books go to a slot when they are not read. The scroll (0.48 m long, 0.13 wide, both grips at one end) could unroll between two hands. Both are `mode`. Both hands: the open hold mirrors (Guidebook unevenness 0.020, BookOfBones 0.038), and in the left hand the page swipe goes to the right hand. A spine is on one side of the book, so a spine grip cannot mirror: the other hand would need the book turned half round, which shows its back cover. Low.
 
-Status: waiting on the user, #221.
+Status: built for the BookOfBones and the double-page Guidebook in another form (#221, `book-grips.md`). Each hand holds its own outer edge, read live from the cover bones, or the tray under the open centre at the bottom edge, which takes one hand at a time (Core `BookGrip`). The edges do not mirror (see the hand option under "Left hand"). The closed carry by the spine and the scroll's two-hand unroll were not built. Single pages and the scroll keep their corner grips: one sheet has no spread to open, an edge grip would put the hand across the text, and a sheet has no thickness for a tray to rest on. The Passport gets the open pose only, by its edge.
 
 ### 12. Opposite-rim carry on the rope spools (low)
 
@@ -285,9 +285,11 @@ Status: removed (#221). The palm under the jaw read 0.094 m on both the drawn me
 
 ## Left hand
 
-Item use has to be the same in either hand: every grip, authored or proposed, works mirrored in the left hand. That includes the RitualDagger, whose `rightHandOnly` flag the mod will override with a mirrored left hold.
+Item use has to be the same in either hand: every grip, authored or proposed, works in the left hand, mirrored unless its hand option says otherwise. That includes the RitualDagger, whose `rightHandOnly` flag the mod will override with a mirrored left hold.
 
 A left hold is a true mirror when it is the right hold reflected across the item's own x = 0 plane, with no shift, on an item that is even across that plane. The left hand then meets the same shape the right one does. `LeftHold` leaves the plain mirror on purpose where it would put the hand in the air or inside the item.
+
+Each grip point carries a hand option (Core `GripSide`, `GripHands.Resolve`, #254): the hand it is authored for, whether the other hand takes its reflection, and whether it takes one hand at a time. Every point in this note keeps a mirrored default, so the left hand gets the reflection it got before. The book edges are the exception. They do not mirror: the right hand takes the right edge and the left hand the left edge, each as authored, so the book works the same in either hand without being reflected. The tray under an open book takes either hand, one at a time. The strap carry's tag (`GripHands.Strap`: either hand, never reflected) is wired in when the backpack-in-hand branch merges (#257).
 
 The classes below come from `item-left-holds.csv` (193 items). That file was fitted with the old `Palm` rule, and the runtime now fits to the fist, so it is the offline picture. A vr.504 run prints each item's real `plane` and `shift R/L`.
 
@@ -323,7 +325,7 @@ Other left-hand cases:
 | Example | Verdict |
 | --- | --- |
 | A bottle by its neck to drink | Yes for Cure-All and Antidote (candidate 1). The other drinks keep the body wrap |
-| A book closed by its spine, or open with two hands | Open with two hands exists. Closed by the spine is candidate 11, low |
+| A book closed by its spine, or open with two hands | Built as an edge or tray hold in either or both hands (candidate 11). No spine carry |
 | A two-hand carry of a big item | Exists on every big item through `Hand_L` (row 15 of the summary). The spool is candidate 12 |
 | A pole or shaft grip anywhere along it | Exists for the second hand on sticks and poles. For the main hand it is candidate 8; above the main hand, candidate 9 |
 | A launcher's front grip | Candidates 2 and 6 |

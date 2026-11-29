@@ -17,7 +17,7 @@ namespace PeakXR.UI.Passport;
 /// </summary>
 internal static class HandBook
 {
-    // Rough half extents of an open guidebook spread, metres; only bound the swipe zone.
+    // Rough half extents of an open guidebook spread, metres, for a guidebook with no book grips (GuidebookHalf).
     private const float GuidebookHalfWidth = 0.25f;
     private const float GuidebookHalfHeight = 0.17f;
 
@@ -84,11 +84,47 @@ internal static class HandBook
         return !holding || LocalHold.ItemInLeftHand;
     }
 
-    /// <summary>Reading pose above the book hand, facing the eyes, its lower edge clear of the hand
-    /// (<see cref="BookPose"/> with the book's half height).</summary>
+    /// <summary>
+    /// Reading pose at the book hand, facing the eyes (<see cref="BookPose.ComputeHeld"/>): the passport canvas and an
+    /// open double-page guidebook by the hand's outer edge, the guidebook on the tray when its grip choice is 1
+    /// (<see cref="LocalHold.GripChoice"/>); single pages keep <see cref="BookPose.Compute"/> above the hand. The hand
+    /// point is the hand bone (<see cref="HandRig.BoneFromController"/>), where the item hold puts the book's edge; the
+    /// controller without a built rig. The position is the spread's centre, not <c>bookTransform</c>'s origin
+    /// (<see cref="GuidebookTarget"/>).
+    /// </summary>
     internal static bool TryPose(
         VRRig rig,
         bool left,
+        bool passport,
+        out Vector3 position,
+        out Quaternion rotation
+    ) => Pose(rig, left, passport ? null : OpenGuidebook(), passport, out position, out rotation);
+
+    /// <summary>
+    /// Where <paramref name="book"/>'s <c>bookTransform</c> goes so its live open centre (ItemHoldInfo.BookCentreInBook,
+    /// <c>bookTransform</c>-local) lands on the <see cref="TryPose"/> centre: <c>centre - R * (lossyScale x
+    /// centreLocal)</c>, rotation R. The pose itself for a single page, or while the book's anchors are static.
+    /// </summary>
+    internal static bool GuidebookTarget(
+        VRRig rig,
+        bool left,
+        Guidebook book,
+        out Vector3 position,
+        out Quaternion rotation
+    )
+    {
+        if (!Pose(rig, left, book, false, out position, out rotation))
+            return false;
+        var info = book != null && book.bookTransform != null ? HeldItemPoints.Info(book) : null;
+        if (info != null && info.BookCentreInBook(out var centre))
+            position -= rotation * Vector3.Scale(book.bookTransform.lossyScale, centre);
+        return true;
+    }
+
+    private static bool Pose(
+        VRRig rig,
+        bool left,
+        Guidebook book,
         bool passport,
         out Vector3 position,
         out Quaternion rotation
@@ -99,19 +135,40 @@ internal static class HandBook
         var hand = rig != null ? rig.Hand(left) : null;
         if (hand == null || rig.Head == null)
             return false;
+        var bone = hand.position;
+        var built = HandRig.Built(left);
+        built?.BoneFromController(hand.position, hand.rotation, out bone, out _);
         var cfg = PassportFeature.Settings;
         var head = rig.Head;
-        BookPose.Compute(
-            hand.position.ToNumerics(),
-            head.position.ToNumerics(),
-            head.forward.ToNumerics(),
-            left,
-            cfg.BookLift.Value,
-            cfg.BookSide.Value,
-            out var pos,
-            out var rot,
-            HalfExtents(passport).y
-        );
+        var half = passport ? HalfExtents(true) : GuidebookHalf(book);
+        System.Numerics.Vector3 pos;
+        System.Numerics.Quaternion rot;
+        // Only the two-page Guidebook has book grips (Core BookGrip); single pages and the scroll sit above the hand.
+        var info = passport || book == null ? null : HeldItemPoints.Info(book);
+        if (passport || (info != null && info.IsBook))
+            BookPose.ComputeHeld(
+                bone.ToNumerics(),
+                head.position.ToNumerics(),
+                head.forward.ToNumerics(),
+                left,
+                !passport && LocalHold.GripChoice == 1 ? BookHold.Tray : BookHold.Edge,
+                new System.Numerics.Vector2(half.x, half.y),
+                cfg.BookLift.Value,
+                out pos,
+                out rot
+            );
+        else
+            BookPose.Compute(
+                bone.ToNumerics(),
+                head.position.ToNumerics(),
+                head.forward.ToNumerics(),
+                left,
+                cfg.BookLift.Value,
+                cfg.BookSide.Value,
+                out pos,
+                out rot,
+                half.y
+            );
         position = pos.ToUnity();
         rotation = new Quaternion(rot.X, rot.Y, rot.Z, rot.W);
         return true;
@@ -136,11 +193,11 @@ internal static class HandBook
             : centre;
     }
 
-    /// <summary>Half size of the open book for the swipe zone, metres.</summary>
+    /// <summary>Half size of the open book, metres: the swipe zone and the edge hold's reach to the centre.</summary>
     internal static Vector2 HalfExtents(bool passport)
     {
         if (!passport)
-            return new Vector2(GuidebookHalfWidth, GuidebookHalfHeight);
+            return GuidebookHalf(OpenGuidebook());
         var halfWidth = 0.5f * PassportFeature.Settings.PassportWidth.Value;
         var aspect = 9f / 16f;
         if (PassportCanvas != null)
@@ -150,6 +207,16 @@ internal static class HandBook
                 aspect = size.y / size.x;
         }
         return new Vector2(halfWidth, halfWidth * aspect);
+    }
+
+    /// <summary>The open guidebook's half size (ItemHoldInfo.BookHalfSize, metres at <c>bookTransform</c>'s world
+    /// scale), else the rough constants.</summary>
+    private static Vector2 GuidebookHalf(Guidebook book)
+    {
+        var info = book != null ? HeldItemPoints.Info(book) : null;
+        return info != null && info.BookHalfSize(out var half)
+            ? half
+            : new Vector2(GuidebookHalfWidth, GuidebookHalfHeight);
     }
 
     private static bool FlipPassport(PassportManager passport, int dir)
@@ -357,9 +424,12 @@ internal sealed class HandBookRuntime : MonoBehaviour
         if (free == null)
             return;
         var local = Quaternion.Inverse(rotation) * (free.position - position);
-        // A pointing index presses a cell (PassportPoke), it does not turn the page.
+        // A pointing index presses a cell (PassportPoke), it does not turn the page. A closing grip reaches for the
+        // book's edge or tray, which the open spread's swipe zone covers (the open guidebook takes no second hand,
+        // ItemHoldInfo.BookPosedAway, so no join outlasts it).
         var blocked =
             VRInput.Hand(freeLeft).Trigger > TriggerBlock
+            || VRInput.Hand(freeLeft).Grip > TriggerBlock
             || (passport && PassportPoke.Pointing(freeLeft));
         var dir = swipe.Update(local.ToNumerics(), blocked, Time.unscaledDeltaTime);
         if (dir == 0)
@@ -434,7 +504,10 @@ internal sealed class HandBookRuntime : MonoBehaviour
     private static void PoseGuidebook(Guidebook guidebook, VRRig rig, bool left)
     {
         var book = guidebook.bookTransform;
-        if (book != null && HandBook.TryPose(rig, left, false, out var position, out var rotation))
+        if (
+            book != null
+            && HandBook.GuidebookTarget(rig, left, guidebook, out var position, out var rotation)
+        )
             book.SetPositionAndRotation(position, rotation);
     }
 
