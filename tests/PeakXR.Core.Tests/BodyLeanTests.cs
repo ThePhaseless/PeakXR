@@ -435,6 +435,39 @@ public class BodyLeanHeldHeadTests
             1e-5f
         );
 
+    [Fact]
+    public void TwistHeld_WhileTheHipsCatchUp_KeepsTheLean()
+    {
+        // A stick push turns the hips under the chest in a few physics steps: letting the lean go with them moved
+        // the shoulders under a held item, whose gap wobbled 0.05 m (vr.311-walk-turn).
+        var held = new Vector2(-0.12f, -0.04f);
+        Assert.Equal(held, BodyLean.TwistHeld(held, Vector2.Zero, true, 0.012f));
+    }
+
+    [Fact]
+    public void TwistHeld_OnceTheCatchUpEnds_LetsTheLeanGoAtItsRate()
+    {
+        var held = new Vector2(-0.12f, 0f);
+        var next = BodyLean.TwistHeld(held, Vector2.Zero, false, 0.012f);
+        TestUtil.Near(-0.108f, next.X, 1e-6f);
+        for (int i = 0; i < 20; i++)
+            next = BodyLean.TwistHeld(next, Vector2.Zero, false, 0.012f);
+        Assert.Equal(Vector2.Zero, next);
+    }
+
+    [Fact]
+    public void TwistHeld_WhileTheHipsCatchUp_StillTakesAGrowingLean()
+    {
+        // Only the release waits: a twist that grows under move input is the chest's, and is followed.
+        var next = BodyLean.TwistHeld(
+            new Vector2(-0.02f, 0f),
+            new Vector2(-0.10f, 0f),
+            true,
+            0.012f
+        );
+        TestUtil.Near(-0.032f, next.X, 1e-6f);
+    }
+
     [Theory]
     [InlineData(0f)]
     [InlineData(float.NaN)]

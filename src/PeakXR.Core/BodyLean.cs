@@ -114,6 +114,22 @@ public static class BodyLean
             Math.Clamp(degrees, -BodyTurn.TwistLimit, BodyTurn.TwistLimit)
         );
 
+    /// <summary>
+    /// The twist's lean the target stands back by, one physics step on: toward <paramref name="want"/>
+    /// (<see cref="TwistBack"/>) by at most <paramref name="maxStep"/> (<see cref="TwistBackRate"/> times the step).
+    /// While the hips catch up under move input (<paramref name="catchingUp"/>) a lean that would shrink is kept, and
+    /// let go once they stand: the twist goes out in a few steps there, and the shoulders moving with it wobbled a
+    /// held item 0.05 m against its hand (vr.311-walk-turn).
+    /// </summary>
+    public static Vector2 TwistHeld(Vector2 held, Vector2 want, bool catchingUp, float maxStep)
+    {
+        if (catchingUp && want.LengthSquared() < held.LengthSquared())
+            return held;
+        var d = want - held;
+        float len = d.Length();
+        return len <= maxStep ? want : held + d * (maxStep / len);
+    }
+
     /// <summary>The most the spine tilts with a twist's lean in it (degrees): the user's pick is about 10 at the twist
     /// limit (#183). The swing alone asked 13-15 with the stance's own lean and 19 under a held item's stoop.</summary>
     public const float TwistTiltMost = 12f;

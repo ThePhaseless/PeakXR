@@ -26,7 +26,8 @@ public partial class AvatarPoseDriver
     private float torsoTwist;
 
     /// <summary>What the lean's target stands back by for this tick's twist (<see cref="BodyLean.TwistBack"/>, level,
-    /// animated pose; <see cref="ApplyLean"/>), taken up and let go at <see cref="BodyLean.TwistBackRate"/>. Zero without a
+    /// animated pose; <see cref="ApplyLean"/>), taken up and let go at <see cref="BodyLean.TwistBackRate"/>, and kept while
+    /// the hips catch up under move input (<see cref="BodyLean.TwistHeld"/>). Zero without a
     /// twist.</summary>
     private Vector3 twistBack;
 
@@ -60,7 +61,13 @@ public partial class AvatarPoseDriver
             );
             want = new Vector3(back.X, 0f, back.Y);
         }
-        twistBack = Vector3.MoveTowards(twistBack, want, BodyLean.TwistBackRate * tickDt);
+        var held = BodyLean.TwistHeld(
+            new System.Numerics.Vector2(twistBack.x, twistBack.z),
+            new System.Numerics.Vector2(want.x, want.z),
+            Owner.IsLocal && AvatarPatches.BodyFacing.CatchingUp,
+            BodyLean.TwistBackRate * tickDt
+        );
+        twistBack = new Vector3(held.X, 0f, held.Y);
         if (spine == null || torsoTwist == 0f)
             return;
         spine.transform.rotation =
