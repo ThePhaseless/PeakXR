@@ -54,6 +54,8 @@ public sealed class AvatarFeature : Feature
         VR.VRSession.Started += OnStarted;
         if (VR.VRSession.Active)
             OnStarted();
+        // Flat clients walk main lines too, for remote VR players' items.
+        ItemHoldInfo.Warm();
     }
 
     // Each call is safe to repeat on a later Started: ReachGhost keeps one instance, the render hooks unsubscribe
