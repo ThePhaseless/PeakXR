@@ -1531,6 +1531,7 @@ internal sealed partial class SelfTestRunner
     /// turn of the item mixed with a rigid one jolted it step to step). The item's gap, read every physics step, reverses at most
     /// <see cref="WalkTurnReversals"/> time by <see cref="WalkTurnJitter"/> or more through the catch-up, with the item
     /// still held and a gap read on at least <see cref="WalkTurnGaps"/> of those steps; the series is in the value.
+    /// The counted steps run on through the twist's lean letting go after the catch-up (#183).
     /// </summary>
     IEnumerator WalkTurnItem(
         Character c,
@@ -1573,9 +1574,14 @@ internal sealed partial class SelfTestRunner
         int turns = lower0;
         Script(hand).Stick = new Vector2(0f, WalkTurnStick);
         float t0 = Now;
-        while (Now - t0 < WalkTurnSeconds)
+        // The twist's lean waits out the catch-up and lets go after it (BodyLean.TwistHeld): the steps go on until it
+        // has, so the judge covers the shoulders coming back under the hand, which the player sees too.
+        bool leaning = driver != null && driver.TwistLean > 1e-4f;
+        while (Now - t0 < WalkTurnSeconds || (leaning && Now - t0 < WalkTurnSeconds + 1.5f))
         {
             yield return tick;
+            if (Now - t0 >= WalkTurnSeconds)
+                Script(hand).Stick = Vector2.zero;
             gaps.Add(driver != null ? driver.HeldItemGap : -1f);
             // The gap's target follows the controller's pose, which is new once a rendered frame.
             fresh.Add(Time.frameCount != frame);
@@ -1587,6 +1593,10 @@ internal sealed partial class SelfTestRunner
                     from = Mathf.Max(0, gaps.Count - 2);
                 turning = gaps.Count + 1;
             }
+            bool was = leaning;
+            leaning = driver != null && driver.TwistLean > 1e-4f;
+            if (from >= 0 && (leaning || was))
+                turning = gaps.Count + 1;
         }
         Script(hand).Stick = Vector2.zero;
         int rigid = AvatarPatches.Pivot.RigidTurns - rigid0;

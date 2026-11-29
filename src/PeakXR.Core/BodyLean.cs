@@ -114,17 +114,24 @@ public static class BodyLean
             Math.Clamp(degrees, -BodyTurn.TwistLimit, BodyTurn.TwistLimit)
         );
 
+    /// <summary>How fast the twist's lean lets go (m/s): 0.13 m in half a second. At <see cref="TwistBackRate"/> the
+    /// shoulders came back under a hand holding an item fast enough to wobble it against the hand
+    /// (vr.311-walk-turn).</summary>
+    public const float TwistReleaseRate = 0.25f;
+
     /// <summary>
-    /// The twist's lean the target stands back by, one physics step on: toward <paramref name="want"/>
-    /// (<see cref="TwistBack"/>) by at most <paramref name="maxStep"/> (<see cref="TwistBackRate"/> times the step).
-    /// While the hips catch up under move input (<paramref name="catchingUp"/>) a lean that would shrink is kept, and
-    /// let go once they stand: the twist goes out in a few steps there, and the shoulders moving with it wobbled a
-    /// held item 0.05 m against its hand (vr.311-walk-turn).
+    /// The twist's lean the target stands back by, <paramref name="dt"/> on: toward <paramref name="want"/>
+    /// (<see cref="TwistBack"/>), taken up at <see cref="TwistBackRate"/> and let go at
+    /// <see cref="TwistReleaseRate"/>. While the hips catch up under move input (<paramref name="catchingUp"/>) a lean
+    /// that would shrink is kept, and let go once they stand: the twist goes out in a few steps there, and the
+    /// shoulders moving with it wobbled a held item 0.05 m against its hand.
     /// </summary>
-    public static Vector2 TwistHeld(Vector2 held, Vector2 want, bool catchingUp, float maxStep)
+    public static Vector2 TwistHeld(Vector2 held, Vector2 want, bool catchingUp, float dt)
     {
-        if (catchingUp && want.LengthSquared() < held.LengthSquared())
+        bool shrinks = want.LengthSquared() < held.LengthSquared();
+        if (catchingUp && shrinks)
             return held;
+        float maxStep = (shrinks ? TwistReleaseRate : TwistBackRate) * dt;
         var d = want - held;
         float len = d.Length();
         return len <= maxStep ? want : held + d * (maxStep / len);
@@ -157,9 +164,8 @@ public static class BodyLean
         return Math.Clamp(k, 0f, 1f) * twist;
     }
 
-    /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up or lets it go (m/s): over a hand-led twist
-    /// (25 degrees in 0.3 s is 0.35 m/s), under the hips' catch-up to a stick push, which takes the whole twist out in
-    /// two physics steps (3.7 m/s) and jerked the shoulders under a held item (vr.311-walk-turn).</summary>
+    /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up (m/s): over a hand-led twist
+    /// (25 degrees in 0.3 s is 0.35 m/s), under a twist's jump (a model that halts, a rig turn's rebase).</summary>
     public const float TwistBackRate = 0.6f;
 
     /// <summary>

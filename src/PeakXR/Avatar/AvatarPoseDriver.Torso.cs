@@ -26,10 +26,14 @@ public partial class AvatarPoseDriver
     private float torsoTwist;
 
     /// <summary>What the lean's target stands back by for this tick's twist (<see cref="BodyLean.TwistBack"/>, level,
-    /// animated pose; <see cref="ApplyLean"/>), taken up and let go at <see cref="BodyLean.TwistBackRate"/>, and kept while
+    /// animated pose; <see cref="ApplyLean"/>), taken up at <see cref="BodyLean.TwistBackRate"/>, let go at
+    /// <see cref="BodyLean.TwistReleaseRate"/>, and kept while
     /// the hips catch up under move input (<see cref="BodyLean.TwistHeld"/>). Zero without a
     /// twist.</summary>
     private Vector3 twistBack;
+
+    /// <summary>How much of the twist's lean the target still stands back by (m). Read by the self-test.</summary>
+    internal float TwistLean => twistBack.magnitude;
 
     /// <summary>Yaws the animated spine by <see cref="AvatarPatches.BodyFacing.Twist"/> for the local VR body (the
     /// physics step's own values), and fades the last twist out otherwise. Runs in <c>OnConfigureIK</c> right before
@@ -65,7 +69,7 @@ public partial class AvatarPoseDriver
             new System.Numerics.Vector2(twistBack.x, twistBack.z),
             new System.Numerics.Vector2(want.x, want.z),
             Owner.IsLocal && AvatarPatches.BodyFacing.CatchingUp,
-            BodyLean.TwistBackRate * tickDt
+            tickDt
         );
         twistBack = new Vector3(held.X, 0f, held.Y);
         if (spine == null || torsoTwist == 0f)

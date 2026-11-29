@@ -441,31 +441,35 @@ public class BodyLeanHeldHeadTests
         // A stick push turns the hips under the chest in a few physics steps: letting the lean go with them moved
         // the shoulders under a held item, whose gap wobbled 0.05 m (vr.311-walk-turn).
         var held = new Vector2(-0.12f, -0.04f);
-        Assert.Equal(held, BodyLean.TwistHeld(held, Vector2.Zero, true, 0.012f));
+        Assert.Equal(held, BodyLean.TwistHeld(held, Vector2.Zero, true, 0.02f));
     }
 
     [Fact]
-    public void TwistHeld_OnceTheCatchUpEnds_LetsTheLeanGoAtItsRate()
+    public void TwistHeld_OnceTheCatchUpEnds_LetsTheLeanGoSlowly()
     {
         var held = new Vector2(-0.12f, 0f);
-        var next = BodyLean.TwistHeld(held, Vector2.Zero, false, 0.012f);
-        TestUtil.Near(-0.108f, next.X, 1e-6f);
-        for (int i = 0; i < 20; i++)
-            next = BodyLean.TwistHeld(next, Vector2.Zero, false, 0.012f);
+        var next = BodyLean.TwistHeld(held, Vector2.Zero, false, 0.02f);
+        TestUtil.Near(-0.12f + BodyLean.TwistReleaseRate * 0.02f, next.X, 1e-6f);
+        // Slower than it is taken up: the shoulders ease back under a hand that holds an item.
+        Assert.True(BodyLean.TwistReleaseRate < BodyLean.TwistBackRate);
+        for (int i = 0; i < 40; i++)
+            next = BodyLean.TwistHeld(next, Vector2.Zero, false, 0.02f);
         Assert.Equal(Vector2.Zero, next);
     }
 
-    [Fact]
-    public void TwistHeld_WhileTheHipsCatchUp_StillTakesAGrowingLean()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TwistHeld_TakesAGrowingLeanUpAtTheTwistsRate(bool catchingUp)
     {
-        // Only the release waits: a twist that grows under move input is the chest's, and is followed.
+        // Only the release waits and eases: a twist that grows is the chest's, and is followed.
         var next = BodyLean.TwistHeld(
             new Vector2(-0.02f, 0f),
             new Vector2(-0.10f, 0f),
-            true,
-            0.012f
+            catchingUp,
+            0.02f
         );
-        TestUtil.Near(-0.032f, next.X, 1e-6f);
+        TestUtil.Near(-0.02f - BodyLean.TwistBackRate * 0.02f, next.X, 1e-6f);
     }
 
     [Theory]
