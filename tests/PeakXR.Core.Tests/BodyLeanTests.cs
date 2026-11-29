@@ -472,6 +472,18 @@ public class BodyLeanHeldHeadTests
         TestUtil.Near(-0.02f - BodyLean.TwistBackRate * 0.02f, next.X, 1e-6f);
     }
 
+    [Fact]
+    public void TwistHeld_TowardATwistTheOtherWay_GoesAtTheTwistsRate()
+    {
+        // The chest swinging from one side to the other is a twist being made, not let go: at the release rate the
+        // lean was 5.6 of its 12 degrees when the turn ended, and the eyes 0.131 m off (vr.311-twist-item).
+        var held = new Vector2(-0.13f, 0f);
+        var next = BodyLean.TwistHeld(held, new Vector2(0.05f, 0f), false, 0.02f);
+        TestUtil.Near(-0.13f + BodyLean.TwistBackRate * 0.02f, next.X, 1e-6f);
+        // Not held back by a catch-up either.
+        Assert.Equal(next, BodyLean.TwistHeld(held, new Vector2(0.05f, 0f), true, 0.02f));
+    }
+
     [Theory]
     [InlineData(0f)]
     [InlineData(float.NaN)]

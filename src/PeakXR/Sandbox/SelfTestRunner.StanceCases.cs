@@ -1518,6 +1518,13 @@ internal sealed partial class SelfTestRunner
     const float WalkTurnJitter = 0.005f;
     const int WalkTurnReversals = 1;
 
+    /// <summary>vr.311-walk-turn: the most the item's gap reads (m) from the catch-up's first step until the twist's
+    /// lean has let go after it (#183): 0.034-0.038 m without a twist lean, 0.037 m with the lean kept through the
+    /// catch-up and let go slowly, 0.051-0.056 m with the lean letting go as the hips turned. The reversal count stays
+    /// on the catch-up's steps: over the release's 20 more, steps with no new rendered frame alone flip it (they read
+    /// 0.005-0.011 m off their neighbours in every run).</summary>
+    const float WalkTurnGapMost = 0.045f;
+
     /// <summary>vr.311-walk-turn: the fewest of the catch-up's steps that must read a gap, so an item that left the
     /// hand, or a hold with no controller-held pose, cannot pass with nothing counted.</summary>
     const int WalkTurnGaps = 3;
@@ -1531,7 +1538,8 @@ internal sealed partial class SelfTestRunner
     /// turn of the item mixed with a rigid one jolted it step to step). The item's gap, read every physics step, reverses at most
     /// <see cref="WalkTurnReversals"/> time by <see cref="WalkTurnJitter"/> or more through the catch-up, with the item
     /// still held and a gap read on at least <see cref="WalkTurnGaps"/> of those steps; the series is in the value.
-    /// The counted steps run on through the twist's lean letting go after the catch-up (#183).
+    /// The gap's peak is judged on through the twist's lean letting go after the catch-up
+    /// (<see cref="WalkTurnGapMost"/>, #183).
     /// </summary>
     IEnumerator WalkTurnItem(
         Character c,
@@ -1571,6 +1579,7 @@ internal sealed partial class SelfTestRunner
         // close the head turn's own 0.1 m (0.110 to 0.097 m in one), which is no reversal of the catch-up.
         int from = -1;
         int turning = 0;
+        int released = 0;
         int turns = lower0;
         Script(hand).Stick = new Vector2(0f, WalkTurnStick);
         float t0 = Now;
@@ -1596,7 +1605,7 @@ internal sealed partial class SelfTestRunner
             bool was = leaning;
             leaning = driver != null && driver.TwistLean > 1e-4f;
             if (from >= 0 && (leaning || was))
-                turning = gaps.Count + 1;
+                released = gaps.Count + 1;
         }
         Script(hand).Stick = Vector2.zero;
         int rigid = AvatarPatches.Pivot.RigidTurns - rigid0;
@@ -1604,6 +1613,11 @@ internal sealed partial class SelfTestRunner
         int to = Mathf.Min(turning, gaps.Count);
         from = Mathf.Clamp(from, 0, to);
         int reversals = GapReversals(gaps, from, to, WalkTurnJitter);
+        // Through the catch-up and the lean's release after it: how far the item stood off the hand at most.
+        int through = Mathf.Min(Mathf.Max(released, to), gaps.Count);
+        float peak = 0f;
+        for (int i = from; i < through; i++)
+            peak = Mathf.Max(peak, gaps[i]);
         int seen = 0;
         for (int i = from; i < to; i++)
             if (gaps[i] >= 0f)
@@ -1621,12 +1635,13 @@ internal sealed partial class SelfTestRunner
                 && seen >= WalkTurnGaps
                 && rigid == 0
                 && lower >= 3
-                && reversals <= WalkTurnReversals,
+                && reversals <= WalkTurnReversals
+                && peak <= WalkTurnGapMost,
             F(
-                $"the stick pushed {WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them (per step over {gaps.Count}, = on a step with no new frame: {series})"
+                $"the stick pushed {WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release; per step over {gaps.Count}, = on a step with no new frame: {series})"
             ),
             F(
-                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal"
+                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {WalkTurnGapMost:0.000} m"
             ),
             fails,
             notes

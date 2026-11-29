@@ -128,7 +128,8 @@ public static class BodyLean
     /// </summary>
     public static Vector2 TwistHeld(Vector2 held, Vector2 want, bool catchingUp, float dt)
     {
-        bool shrinks = want.LengthSquared() < held.LengthSquared();
+        // Letting go: a shorter lean to the same side. A want to the other side is a twist being made.
+        bool shrinks = want.LengthSquared() < held.LengthSquared() && Vector2.Dot(want, held) >= 0f;
         if (catchingUp && shrinks)
             return held;
         float maxStep = (shrinks ? TwistReleaseRate : TwistBackRate) * dt;
