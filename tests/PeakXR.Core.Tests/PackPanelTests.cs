@@ -473,18 +473,53 @@ public class PackPanelTests
     }
 
     [Fact]
-    public void Focus_ARayOnThePanel_KeepsItOpen_AndHandsItOver()
+    public void Focus_TheOwnersRayOnThePanel_KeepsItOpen()
     {
         var f = new PackPanelFocus();
         f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
         Assert.Equal(0, f.Owner);
         for (float t = 0.1f; t < 2f; t += 0.1f)
-            f.Step(FocusHand.None, OnPanel, 1.5f, true, T0 + t);
+            f.Step(OnPanel, FocusHand.None, 1.5f, true, T0 + t);
         Assert.Equal(3, f.Open);
-        Assert.Equal(1, f.Owner);
+        Assert.Equal(0, f.Owner);
         // Both on it: the owner stays.
         f.Step(OnPanel, OnPanel, 1.5f, true, T0 + 2f);
-        Assert.Equal(1, f.Owner);
+        Assert.Equal(0, f.Owner);
+    }
+
+    [Fact]
+    public void Focus_AnotherHandsRayOnThePanel_DoesNotKeepItOpen()
+    {
+        // The panel spans the wheel's 36.9 degrees: any ray crossing it would hold the pack open and a neighbour off.
+        var f = new PackPanelFocus();
+        f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
+        f.Step(FocusHand.None, OnPanel, 1.5f, true, T0 + 0.1f);
+        Assert.Equal(3, f.Open);
+        Assert.False(f.Holding(1));
+        f.Step(FocusHand.None, OnPanel, 1.5f, true, T0 + 0.2f + ReachOut.Grace);
+        Assert.Equal(-1, f.Open);
+    }
+
+    [Fact]
+    public void Focus_Holding_IsEveryHandThatHoldsTheOpenPack()
+    {
+        // The reach-out yields for each of them, not the owner alone (#257).
+        var f = new PackPanelFocus();
+        Assert.False(f.Holding(0));
+        Assert.False(f.Holding(1));
+        f.Step(FocusHand.None, Points(5), 1.5f, true, T0);
+        Assert.False(f.Holding(0));
+        Assert.True(f.Holding(1));
+        f.Step(Points(5), Points(5), 1.5f, true, T0 + 0.1f);
+        Assert.Equal(0, f.Owner);
+        Assert.True(f.Holding(0));
+        Assert.True(f.Holding(1));
+        // The owner's ray on the panel holds; the other's does not.
+        f.Step(OnPanel, OnPanel, 1.5f, true, T0 + 0.2f);
+        Assert.True(f.Holding(0));
+        Assert.False(f.Holding(1));
+        f.Reset();
+        Assert.False(f.Holding(0));
     }
 
     [Fact]

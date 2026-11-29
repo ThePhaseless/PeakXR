@@ -274,7 +274,7 @@ public readonly struct FocusHand
 /// <summary>
 /// Which pointed pack's panel is open, and which hand owns it (#257, decision 7). A pack opens once a hand's armed
 /// pick is within <see cref="OpenReach"/>; it stays while it is within <see cref="CloseReach"/>, live, and some hand's
-/// ray is on the pack or the panel, plus <see cref="ReachOut.Grace"/>. When nothing holds it, another pointed pack takes
+/// ray is on the pack or the owner's on the panel, plus <see cref="ReachOut.Grace"/>. When nothing holds it, another pointed pack takes
 /// over at once. Your carried pack is never here: its panel is always open. Allocation-free.
 /// </summary>
 public sealed class PackPanelFocus
@@ -293,6 +293,13 @@ public sealed class PackPanelFocus
     // Each hand was armed on the open pack at the last step: a hand that arms anew takes the panel.
     bool leftArmed,
         rightArmed;
+
+    bool leftHolds,
+        rightHolds;
+
+    /// <summary>The hand (0 left, 1 right) held the open pack at the last step: armed on it, or the owner's ray on
+    /// its panel. The reach-out yields for each such hand, not the owner alone (#257).</summary>
+    public bool Holding(int hand) => hand == 0 ? leftHolds : hand == 1 && rightHolds;
 
     /// <param name="openDistance">Eye to the open pack, metres (ignored when none is open).</param>
     /// <param name="openLive">The open pack still exists, is a target, and (a friend's) is seen from behind.</param>
@@ -314,8 +321,8 @@ public sealed class PackPanelFocus
         bool held = false;
         if (Open >= 0)
         {
-            bool l = Holds(in left);
-            bool r = Holds(in right);
+            bool l = Holds(in left, 0);
+            bool r = Holds(in right, 1);
             held = l || r;
             if (held)
             {
@@ -343,18 +350,22 @@ public sealed class PackPanelFocus
         }
         leftArmed = ArmedOnOpen(in left);
         rightArmed = ArmedOnOpen(in right);
+        leftHolds = Open >= 0 && Holds(in left, 0);
+        rightHolds = Open >= 0 && Holds(in right, 1);
     }
 
     public void Reset()
     {
         Open = -1;
         Owner = -1;
-        leftArmed = rightArmed = false;
+        leftArmed = rightArmed = leftHolds = rightHolds = false;
     }
 
     bool ArmedOnOpen(in FocusHand h) => h.Armed >= 0 && h.Armed == Open;
 
-    bool Holds(in FocusHand h) => h.OnPanel || ArmedOnOpen(in h);
+    // Only the owner's ray on the panel holds it: the panel spans the wheel's 36.9 degrees, and any ray crossing it
+    // would keep the pack open and a neighbouring pack shut.
+    bool Holds(in FocusHand h, int hand) => (h.OnPanel && Owner == hand) || ArmedOnOpen(in h);
 
     bool Opens(in FocusHand h, int closed) =>
         h.Armed >= 0

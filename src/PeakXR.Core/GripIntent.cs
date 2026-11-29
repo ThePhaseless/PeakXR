@@ -102,7 +102,7 @@ public struct GripContext
     /// join it whatever <see cref="HeldHandedness"/> says.</summary>
     public bool HeldBothHandsInGame;
 
-    /// <summary>The held item is your own pack carried Held, hanging from its strap (#257): no free hand joins it.</summary>
+    /// <summary>The held item is a backpack, hanging from its strap (#257): no free hand joins it.</summary>
     public bool HeldStrapCarry;
 
     /// <summary>This hand's laser is on a row of a pocket panel (#257): the grip is the row's, never a join.</summary>

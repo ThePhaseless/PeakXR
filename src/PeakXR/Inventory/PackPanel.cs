@@ -216,9 +216,13 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>Panel <see cref="CarriedPanel"/> or <see cref="PointedPanel"/>.</summary>
     public PackPanelState Panel(int i) => panels[i];
 
-    /// <summary>The hand that owns the pointed panel (0 left, 1 right), -1 none: the reach-out yields on it
-    /// (SocialHands).</summary>
+    /// <summary>The hand that owns the pointed panel (0 left, 1 right), -1 none: the newest to arm on its pack, whose
+    /// ray on the panel keeps it open.</summary>
     public int PointHand => panels[PointedPanel].Open ? focus.Owner : -1;
+
+    /// <summary>Hand <paramref name="hand"/> (0 left, 1 right) holds the open pointed pack: armed on it, or the owner's
+    /// ray on its panel (Core <c>PackPanelFocus.Holding</c>). Its reach-out yields.</summary>
+    public bool HoldsPointed(int hand) => panels[PointedPanel].Open && focus.Holding(hand);
 
     /// <summary>The pointed pack (self-test): the ground <c>Backpack</c>, or the wearer's worn view; null none.</summary>
     public Object PointedPack =>

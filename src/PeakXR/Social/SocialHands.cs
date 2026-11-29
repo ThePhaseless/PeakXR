@@ -762,8 +762,9 @@ internal sealed class SocialHands : IGripExtension
                         && ReachOut.Learns(shoulder, hand, yaw),
                     dt
                 );
-            // A hand that owns a pointed pack's panel yields, and drops its grace too (#71, #79, #257).
-            bool packPoint = Inventory.PackPanel.Instance.PointHand == h;
+            // A hand that holds a pointed pack's panel yields, and drops its grace too (#71, #79, #257): any such hand,
+            // not the owner alone, which flips as a resting hand's pick lapses and comes back.
+            bool packPoint = Inventory.PackPanel.Instance.HoldsPointed(h);
             bool skip =
                 !state.Tracked || kinds[h] != SocialKind.None || glowed[h] || holder || packPoint;
             if (packPoint)
