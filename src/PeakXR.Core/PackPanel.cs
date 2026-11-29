@@ -285,7 +285,8 @@ public sealed class PackPanelFocus
     /// <summary>The open pack's id, -1 none.</summary>
     public int Open { get; private set; } = -1;
 
-    /// <summary>The hand that owns the open panel: 0 left, 1 right, -1 none.</summary>
+    /// <summary>The hand that owns the open panel: 0 left, 1 right, -1 none. The newest hand to arm on the pack, unless
+    /// the owner's ray is on the panel.</summary>
     public int Owner { get; private set; } = -1;
 
     float heldAt;
@@ -328,15 +329,20 @@ public sealed class PackPanelFocus
             {
                 heldAt = now;
                 // The newest hand to arm on the pack owns it: a resting hand that opened it keeps no claim over the
-                // hand now pointing at it (vr.284).
+                // hand now pointing at it (vr.284). An owner whose ray is on the panel keeps it: a resting hand arming
+                // and lapsing must not close the panel under the laser on its row.
                 bool lArms = ArmedOnOpen(in left);
                 bool rArms = ArmedOnOpen(in right);
-                if (lArms && !leftArmed)
-                    Owner = 0;
-                else if (rArms && !rightArmed)
-                    Owner = 1;
-                else if (!(Owner == 0 ? l : r))
-                    Owner = l ? 0 : 1;
+                bool ownerOnPanel = Owner == 0 ? left.OnPanel : Owner == 1 && right.OnPanel;
+                if (!ownerOnPanel)
+                {
+                    if (lArms && !leftArmed)
+                        Owner = 0;
+                    else if (rArms && !rightArmed)
+                        Owner = 1;
+                    else if (!(Owner == 0 ? l : r))
+                        Owner = l ? 0 : 1;
+                }
             }
             else if (now - heldAt > ReachOut.Grace)
                 Reset();
