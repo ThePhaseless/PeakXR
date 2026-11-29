@@ -500,8 +500,9 @@ internal static class AvatarPatches
         /// <summary>The chest's twist over the hips (degrees, <see cref="BodyTurn.Twist"/>), NaN while off.</summary>
         internal static float Twist => Turn.Twist;
 
-        /// <summary>The last physics step turned the hips under move input (the catch-up at
-        /// <see cref="BodyTurn.CatchUpRate"/>): the twist's lean waits it out (<see cref="BodyLean.TwistHeld"/>).</summary>
+        /// <summary>The last physics step closed a twist while the body was not just standing (the catch-up at
+        /// <see cref="BodyTurn.CatchUpRate"/>, <see cref="BodyTurn.ClosingTwist"/>): the twist's lean waits it out
+        /// (<see cref="BodyLean.TwistHeld"/>).</summary>
         internal static bool CatchingUp { get; private set; }
 
         /// <summary>The look-down lock holds the chest (<see cref="LookDownLock"/>).</summary>
@@ -678,7 +679,7 @@ internal static class AvatarPatches
                 float hipsOwn = float.IsNaN(before)
                     ? 0f
                     : Mathf.DeltaAngle(hipsBefore + rigTurn, Turn.Hips);
-                CatchingUp = !free && Mathf.Abs(hipsOwn) >= 0.01f;
+                CatchingUp = BodyTurn.ClosingTwist(free, Mathf.DeltaAngle(hipsBefore, before));
                 float rigDegrees = open && Mathf.Abs(rigTurn) >= 0.01f ? rigTurn : 0f;
                 float lowerDegrees = open && !snap && Mathf.Abs(hipsOwn) >= 0.01f ? hipsOwn : 0f;
                 bool rigid = false;

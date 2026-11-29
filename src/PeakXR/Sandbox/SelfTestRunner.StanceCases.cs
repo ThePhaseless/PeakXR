@@ -1460,13 +1460,20 @@ internal sealed partial class SelfTestRunner
         // BodyLean.TwistTiltMost and leaves more of the swing than with empty hands (0.074 and 0.083 m at 12 degrees,
         // accepted on #183).
         float twistEyes = StanceJudges.EyesOff(c, out _);
+        float twistNow = AvatarPatches.BodyFacing.Twist;
+        float twistLean = twistDriver != null ? twistDriver.LeanDegrees : float.NaN;
         StanceJudges.Judge(
             "vr.311-twist-item",
-            twistEyes <= 0.09f,
+            // At the limit, or the eyes pass on a body that is not twisted; and the cap itself.
+            twistEyes <= 0.09f
+                && Mathf.Abs(twistNow) >= BodyTurn.TwistLimit - 1f
+                && twistLean <= BodyLean.TwistTiltMost + 0.5f,
             F(
-                $"the drawn eyes {twistEyes:0.000} m off the view at a {AvatarPatches.BodyFacing.Twist:0.0} deg twist with an item, lean {(twistDriver != null ? twistDriver.LeanDegrees : float.NaN):0.0} deg"
+                $"the drawn eyes {twistEyes:0.000} m off the view at a {twistNow:0.0} deg twist with an item, lean {twistLean:0.0} deg"
             ),
-            "0.09 m",
+            F(
+                $"0.09 m, a twist of at least {BodyTurn.TwistLimit - 1f:0} deg, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
+            ),
             fails,
             notes
         );
@@ -1623,8 +1630,9 @@ internal sealed partial class SelfTestRunner
         for (int i = from; i < through; i++)
             peak = Mathf.Max(peak, gaps[i]);
         int seen = 0;
+        // Judged steps only: those with a new rendered frame (GapReversals).
         for (int i = from; i < to; i++)
-            if (gaps[i] >= 0f)
+            if (gaps[i] >= 0f && fresh[i])
                 seen++;
         bool held = HeldItem() == item;
         var series = new System.Text.StringBuilder();
@@ -1640,12 +1648,14 @@ internal sealed partial class SelfTestRunner
                 && rigid == 0
                 && lower >= 3
                 && reversals <= WalkTurnReversals
-                && peak <= WalkTurnGapMost,
+                && peak <= WalkTurnGapMost
+                // A lean still held when the steps ran out never let go: the shoulders stay off the hips.
+                && !leaning,
             F(
-                $"the stick pushed {WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release; per step over {gaps.Count}, = on a step with no new frame: {series})"
+                $"the stick pushed {WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
             ),
             F(
-                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {WalkTurnGapMost:0.000} m"
+                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {WalkTurnGapMost:0.000} m, the lean let go"
             ),
             fails,
             notes

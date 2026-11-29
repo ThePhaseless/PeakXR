@@ -484,6 +484,7 @@ internal sealed partial class SelfTestRunner
         yield return TcLookTurn(fails, notes);
         yield return TcAimDown(fails, notes);
         // The stands elsewhere last: the slope's slab goes before the cliff's test ledge, which stays to the end.
+        yield return TcWalkRelease(fails, notes);
         yield return TcSlope(start, fails, notes);
         yield return TcCliff(start, fails, notes);
         watch.On = false;
@@ -553,6 +554,47 @@ internal sealed partial class SelfTestRunner
         yield return TcHeadTo(0f, 0f, 0.6f);
         yield return TcHandsTo(tcRest, 0.5f);
         yield return TcSettle();
+    }
+
+    /// <summary><c>vr.45c-walk-release</c> (#183): head and hands turn a degree under the twist limit and hold 1 s, so
+    /// the twist's lean stands; then the stick pushes forward for 1.2 s while the head wobbles 2 degrees each way at
+    /// 2 Hz, as a real head does (a scripted one holds perfectly still, and the hips following a moving head once read
+    /// as a catch-up that never ended). The lean must have been there, and must let go while the stick is still
+    /// pushed. Each way.</summary>
+    IEnumerator TcWalkRelease(List<string> fails, List<string> notes)
+    {
+        var driver = AvatarPoseDriver.Of(Character.localCharacter);
+        bool hand = !VRInput.LeftHanded;
+        foreach (bool left in BothHands)
+        {
+            float yaw = (left ? -1f : 1f) * (BodyTurn.TwistLimit - 1f);
+            yield return TcHeadTo(yaw, 0f, 0.6f, turnHands: true);
+            yield return Wait(1f);
+            float lean0 = driver != null ? driver.TwistLean : float.NaN;
+            float goneAt = float.NaN;
+            Script(hand).Stick = new Vector2(0f, 0.3f);
+            float t0 = Now;
+            while (Now - t0 < 1.2f)
+            {
+                float wobble = 2f * Mathf.Sin((Now - t0) * 4f * Mathf.PI);
+                yield return TcHeadTo(yaw + wobble, 0f, 0.05f, turnHands: true);
+                if (float.IsNaN(goneAt) && driver != null && driver.TwistLean <= 1e-4f)
+                    goneAt = Now - t0;
+            }
+            Script(hand).Stick = Vector2.zero;
+            StanceJudges.Judge(
+                "vr.45c-walk-release",
+                lean0 >= 0.05f && !float.IsNaN(goneAt),
+                F(
+                    $"{(left ? "left" : "right")} twist, the stick pushed 1.2 s under a wobbling head: the twist's lean {lean0:0.000} m before the push, {(float.IsNaN(goneAt) ? "still held when the stick let go" : F($"let go {goneAt:0.00} s into it"))}"
+                ),
+                "a lean of at least 0.05 m, let go while the stick is pushed",
+                fails,
+                notes
+            );
+            yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
+            yield return TcSettle();
+        }
     }
 
     /// <summary>C40: head and hands turned a degree under <c>BodyTurn.TwistLimit</c> and held, the chest twisted over
@@ -707,6 +749,8 @@ internal sealed partial class SelfTestRunner
                 "vr.45c-reach-side",
                 Mathf.Abs(toward - 45f) <= 4f
                     && tcWatch.LookOffMost <= 76f
+                    // The most through the reach, the feet trailing at their rate (28.9 and 37.2 deg read with the
+                    // 25 degree limit), not the twist it rests at.
                     && tcWatch.TwistMost <= 41f,
                 F(
                     $"{at}, held 1.5 s: the chest turned {toward:0.0} deg toward it, at most {tcWatch.LookOffMost:0.0} deg off the look and {tcWatch.TwistMost:0.0} deg off the hips; {tcWatch.Slots()}"
@@ -1066,7 +1110,7 @@ internal sealed partial class SelfTestRunner
                 && why == null
                 && clean
                 && Mathf.Abs(lead - BodyTurn.NeckLimit) <= 3f
-                && twist <= 41f
+                && twist <= BodyTurn.TwistLimit + 1f
                 && string.Equals(
                     tcWatch.OffWhy,
                     LookDownLock.HeadUp,
@@ -1076,7 +1120,9 @@ internal sealed partial class SelfTestRunner
             F(
                 $"head 40 ({(locked ? "locked" : "not locked (" + why + ")")}, {readout}), head and hands 120: {span}; after the hold the look leads the chest by {lead:0.0} deg, the hips {twist:0.0} deg off it; head up: off with '{tcWatch.OffWhy}', the chest {back:0.0} deg off the look"
             ),
-            F($"locked, {BodyTurn.NeckLimit:0} ± 3 deg, 41 deg, off with 'head up', 6 deg"),
+            F(
+                $"locked, {BodyTurn.NeckLimit:0} ± 3 deg, {BodyTurn.TwistLimit + 1f:0} deg, off with 'head up', 6 deg"
+            ),
             fails,
             notes
         );

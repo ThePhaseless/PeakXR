@@ -135,6 +135,7 @@ internal static class StanceJudges
         "vr.45c-cliff",
         "vr.45c-slope",
         "vr.45c-aim-down",
+        "vr.45c-walk-release",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>

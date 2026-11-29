@@ -84,11 +84,13 @@ public static class BodyPivot
     }
 
     /// <summary>
-    /// The held twist W = n(hips) - n(torso), n(a) the neck <paramref name="eyeLessNeck"/> ahead of the root at a: how
-    /// far the chest twisted over still hips carries the drawn neck off the hips' one, <c>2E·sin(twist/2)</c> long. The
-    /// stance takes it out of its debt and the belt adds it back, as the pieces never queued it; a hips step onto the
-    /// chest queues it then (<see cref="StepShift"/>). Closed form in the two headings, so a rig turn turns it with
-    /// them. Zero with either heading not finite (the model off), as a NaN would teleport the body.
+    /// The held twist W = n(hips) - n(torso), n(a) the neck <paramref name="eyeLessNeck"/> ahead of the root at a,
+    /// <c>2E·sin(twist/2)</c> long: the turn of the eye model's frame (the chest's) over still hips. The stance takes
+    /// it out of its debt, so the head is owed against the hips' neck and a chest-only twist walks no step; the pieces
+    /// never queued it, and a hips step onto the chest queues it then (<see cref="StepShift"/>). The drawn neck point
+    /// swings further than this (it stands 0.24 m ahead of the spine, not E ahead of the root), and the lean bends it
+    /// back (<see cref="BodyLean.TwistBack"/>). Closed form in the two headings, so a rig turn turns it with them. Zero
+    /// with either heading not finite (the model off), as a NaN would teleport the body.
     /// </summary>
     public static Vector2 HeldTwist(float hipsDeg, float torsoDeg, float eyeLessNeck)
     {

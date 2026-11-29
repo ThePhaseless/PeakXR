@@ -86,6 +86,17 @@ public sealed class BodyTurn
     /// <summary>The last step had a hand in a body slot.</summary>
     public bool Frozen { get; private set; }
 
+    /// <summary>The twist (degrees) under which nothing is left to close.</summary>
+    public const float ClosedTwist = 0.5f;
+
+    /// <summary>
+    /// A twist is being closed on this step: the body is not just standing (<paramref name="free"/> false), so both
+    /// headings catch up to the look, and the chest was still twisted <paramref name="twistBefore"/> over the hips
+    /// going into it. The hips moving is no sign of it: under a real head they follow the look through a whole walk.
+    /// </summary>
+    public static bool ClosingTwist(bool free, float twistBefore) =>
+        !free && MathF.Abs(twistBefore) >= ClosedTwist;
+
     /// <returns><see cref="Heading"/>.</returns>
     public float Update(in TurnInputs inputs, float dt)
     {

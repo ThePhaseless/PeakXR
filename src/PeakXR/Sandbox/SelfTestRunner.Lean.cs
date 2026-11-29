@@ -503,8 +503,8 @@ internal sealed partial class SelfTestRunner
                 else
                     StanceJudges.Judge(
                         "vr.45b-twist-mirror",
-                        Mathf.Abs(Mathf.Abs(shoulders - shouldersRest) - Mathf.Abs(shouldersRight))
-                            <= 0.015f,
+                        // Signed: equal moves to the same side are no mirror.
+                        Mathf.Abs(shoulders - shouldersRest + shouldersRight) <= 0.015f,
                         F(
                             $"the held twist moved the shoulders' middle {shouldersRight:0.000} m beside the view to the right and {shoulders - shouldersRest:0.000} m to the left, from {shouldersRest:0.000} m at rest"
                         ),

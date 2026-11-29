@@ -484,6 +484,28 @@ public class BodyLeanHeldHeadTests
         Assert.Equal(next, BodyLean.TwistHeld(held, new Vector2(0.05f, 0f), true, 0.02f));
     }
 
+    [Fact]
+    public void TheTwistsLean_HasTheDecidedShareAndRates()
+    {
+        // #183: 1.25 of the swing, taken up at 0.6 m/s, let go at 0.25 m/s. 1.2 m/s was tried and did not help.
+        Assert.Equal(1.25f, BodyLean.TwistShare);
+        Assert.Equal(0.6f, BodyLean.TwistBackRate);
+        Assert.Equal(0.25f, BodyLean.TwistReleaseRate);
+        Assert.Equal(12f, BodyLean.TwistTiltMost);
+    }
+
+    [Fact]
+    public void TwistWithin_AgainstAStanceLeanPastTheCap_IsShortenedToAddNoTilt()
+    {
+        // A twist long enough to carry the bend through the middle and out the far side stops where the tilt is back
+        // at the stance's own.
+        var stance = new Vector2(0f, 0.20f);
+        var twist = new Vector2(0f, -0.60f);
+        var kept = BodyLean.TwistWithin(stance, twist, 0.136f);
+        TestUtil.Near(-0.40f, kept.Y, 1e-5f);
+        TestUtil.Near(0.20f, (stance + kept).Length(), 1e-5f);
+    }
+
     [Theory]
     [InlineData(0f)]
     [InlineData(float.NaN)]

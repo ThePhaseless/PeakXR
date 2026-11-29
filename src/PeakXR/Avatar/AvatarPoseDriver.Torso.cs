@@ -32,6 +32,9 @@ public partial class AvatarPoseDriver
     /// twist.</summary>
     private Vector3 twistBack;
 
+    /// <summary>The counted rig yaw <see cref="twistBack"/> was last turned to, NaN before the first.</summary>
+    private float twistRigYaw = float.NaN;
+
     /// <summary>How much of the twist's lean the target still stands back by (m). Read by the self-test.</summary>
     internal float TwistLean => twistBack.magnitude;
 
@@ -65,6 +68,13 @@ public partial class AvatarPoseDriver
             );
             want = new Vector3(back.X, 0f, back.Y);
         }
+        // A snap or smooth turn turns the body under a lean that is kept or easing: it turns with the rig. The hips'
+        // own catch-up does not turn it, or keeping it would move the shoulders it is kept for.
+        float rigYaw = Owner.IsLocal ? AvatarPatches.BodyFacing.CountedRigYaw : float.NaN;
+        if (!float.IsNaN(rigYaw) && !float.IsNaN(twistRigYaw))
+            twistBack =
+                Quaternion.AngleAxis(Mathf.DeltaAngle(twistRigYaw, rigYaw), Vector3.up) * twistBack;
+        twistRigYaw = rigYaw;
         var held = BodyLean.TwistHeld(
             new System.Numerics.Vector2(twistBack.x, twistBack.z),
             new System.Numerics.Vector2(want.x, want.z),

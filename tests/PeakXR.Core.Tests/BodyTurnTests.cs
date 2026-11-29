@@ -364,27 +364,32 @@ public class BodyTurnTests
         return turn;
     }
 
-    [Fact]
-    public void Vr45b_ATurnUnderTheTwistLimit_TwistsTheChestAndLeavesTheFeet()
+    [Theory]
+    [InlineData(24f)]
+    [InlineData(-24f)]
+    public void Vr45b_ATurnUnderTheTwistLimit_TwistsTheChestAndLeavesTheFeet(float to)
     {
         var turn = Rest();
-        Leg(turn, 0f, 24f, 0.6f, 4f);
+        Leg(turn, 0f, to, 0.6f, 4f);
         Assert.Equal(0f, turn.Hips, 0.5f);
-        Assert.InRange(MathF.Abs(Delta(turn.Heading, 24f)), 0f, 6f);
-        Leg(turn, 24f, 0f, 0.6f, 4f);
+        Assert.InRange(MathF.Abs(Delta(turn.Heading, to)), 0f, 6f);
+        Leg(turn, to, 0f, 0.6f, 4f);
         Assert.Equal(0f, turn.Hips, 0.5f);
         Assert.InRange(MathF.Abs(turn.Heading), 0f, 6f);
     }
 
-    [Fact]
-    public void A40DegreeTurn_StepsTheHipsTo25UnderTheChest()
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(-1f)]
+    public void A40DegreeTurn_StepsTheHipsTo25UnderTheChest(float side)
     {
         // The scout's shoulders swing 0.17 m off the view at a 40 degree twist; at 25 the lean can still bring them
         // back with about a 10 degree tilt (#183), so the feet step from there.
         var turn = Rest();
-        Leg(turn, 0f, 40f, 0.6f, 4f);
-        Assert.Equal(25f, turn.Twist, 0.5f);
-        Assert.Equal(turn.Heading - 25f, turn.Hips, 0.5f);
+        Leg(turn, 0f, side * 40f, 0.6f, 4f);
+        Assert.Equal(25f, BodyTurn.TwistLimit);
+        Assert.Equal(side * 25f, turn.Twist, 0.5f);
+        Assert.Equal(turn.Heading - side * 25f, turn.Hips, 0.5f);
     }
 
     [Theory]
@@ -520,4 +525,22 @@ public class BodyTurnTests
     {
         Assert.Equal(0f, BodyTurn.HeadOnNeck(float.NaN, 70f));
     }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(-3f)]
+    public void ATwistUnderMoveInput_IsBeingClosed(float twist) =>
+        Assert.True(BodyTurn.ClosingTwist(false, twist));
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(0.2f)]
+    [InlineData(float.NaN)]
+    public void WalkingWithNoTwistLeft_ClosesNone(float twist) =>
+        // A real head never holds still, so the hips keep following the look through a whole walk: that is no twist
+        // being closed, and the twist's lean must let go there (it stayed bent 12 degrees until the player stopped).
+        Assert.False(BodyTurn.ClosingTwist(false, twist));
+
+    [Fact]
+    public void AStandingTwist_IsHeldNotClosed() => Assert.False(BodyTurn.ClosingTwist(true, 25f));
 }
