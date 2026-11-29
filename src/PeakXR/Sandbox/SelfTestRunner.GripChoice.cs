@@ -271,8 +271,8 @@ internal sealed partial class SelfTestRunner
         float landed = Now - press;
         int frames = Time.frameCount - pressFrame;
         StopSway(sway);
-        // Measured on the held fit: held, the item is drawn smaller and may take another mirror (the Glizzy's left
-        // default moves 0.118 m along the stick from its fit at rest), so the default grip and line are the held ones.
+        // Measured on the held fit: held, the item is drawn smaller (its shift and forearm range are that size's own),
+        // so the default grip and line are the held ones.
         if (!held.MainLine(left, out var uH, out float loH, out float hiH))
         {
             failures.Add(F($"{item}: no main line once held ({landed:0.00} s after the press)"));

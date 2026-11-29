@@ -934,6 +934,7 @@ internal sealed class ItemHoldInfo
         keyStates.Clear();
         mainLines.Clear();
         walks.Clear();
+        planeCache.Clear();
         faulted.Clear();
         FitsOverBudget.Clear();
         OverBudgetItems.Clear();
@@ -989,6 +990,7 @@ internal sealed class ItemHoldInfo
         }
         foreach (var key in lines)
             mainLines.Remove(key);
+        planeCache.Forget(id);
         // A walk of this item that could not be carried would be joined: dropped, its fits measure again.
         for (int i = walks.Count - 1; i >= 0; i--)
         {
@@ -1030,6 +1032,9 @@ internal sealed class ItemHoldInfo
 
     /// <summary>Main lines walked at game size, shared by every drawn size of the same grip, mirror and shifts.</summary>
     private static readonly Dictionary<MainKey, SharedLine> mainLines = new();
+
+    /// <summary>Left planes chosen at game size, kept for every drawn size (Core <see cref="LeftPlaneCache"/>).</summary>
+    private static readonly LeftPlaneCache planeCache = new();
 
     /// <summary>
     /// A main line still being walked (#221: FireWood's 0.72 m walk on its mesh collider took 11.7 ms in one frame):
@@ -1500,14 +1505,8 @@ internal sealed class ItemHoldInfo
         var centre = ((BoundsMin + BoundsMax) * 0.5f).N();
         var fistR = Fist(rightRig, gripR, rotR);
         float rightGap = Gap(fistR, out _);
-        // The plain mirror is judged at the drawn size the player sees, where vr.504 judges it (#254: the dagger's
-        // left fist read on the blade at game size and 0.029 m off it drawn, against the right's 0.008).
+        // The right fist's gap as drawn, which a left hold moved off the forearm must keep (LeftHold.Clear).
         float rightDrawn = DrawnGap(fistR, gripR, s);
-        float plainDrawn = DrawnGap(
-            LeftHold.Reflect(fistR.N(), LeftPlane.Origin, centre).U(),
-            LeftHold.Reflect(gripR.N(), LeftPlane.Origin, centre).U(),
-            s
-        );
 
         LeftHold.Probes(BoundsMin.N(), BoundsMax.N(), probes);
         for (int i = 0; i < probes.Length; i++)
@@ -1531,31 +1530,58 @@ internal sealed class ItemHoldInfo
         // Each plane's left forearm, drawn: the right one (its bone on the effective Hand_R) reflected and shifted as
         // the left hold moves the item (LeftHold.Correction), shrunk about that plane's pivot. The limit is the one the
         // right hand's own front turn keeps, from the game's right hold at the same size.
-        HoldGuard.ForearmPoints(grip, (rotR * rightRig.ForearmInBone).N(), armRight);
+        var armDir = (rotR * rightRig.ForearmInBone).N();
         float limit = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s));
-        var shiftO = ShiftFor(fistR, rightGap, LeftPlane.Origin);
-        var shiftX = ShiftFor(fistR, rightGap, LeftPlane.CentreX);
-        var shiftZ = ShiftFor(fistR, rightGap, LeftPlane.CentreZ);
-        float depthO = PlaneDepth(LeftPlane.Origin, shiftO);
-        float depthX = PlaneDepth(LeftPlane.CentreX, shiftX);
-        float depthZ = PlaneDepth(LeftPlane.CentreZ, shiftZ);
-        result.Plane = LeftHold.Choose(
-            rightDrawn,
-            plainDrawn,
-            Asym(LeftPlane.Origin),
-            Asym(LeftPlane.CentreX),
-            asymZ,
-            // A barrel or a blade along +Z (a launcher, the piton) never takes the half turn: it would point back.
-            Barrel || result.Front,
-            result.LongAxis && LeftHold.TurnsEnd(LeftPlane.Origin, centre, grip, end),
-            result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreX, centre, grip, end),
-            result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreZ, centre, grip, end),
-            limit,
-            depthO,
-            depthX,
-            depthZ,
-            out result.PlanesOut
-        );
+        if (!listed)
+        {
+            // The plane is chosen once at game size and kept at every drawn size (Core LeftPlaneCache), so the
+            // holder and every peer mirror the item alike; the shift and the forearm limit stay this size's own.
+            var poseCell = GripAlong.Cell(gameR.N(), MainCellStep);
+            if (
+                !planeCache.TryGet(
+                    item.itemID,
+                    poseCell,
+                    useMove,
+                    out result.Plane,
+                    out result.PlanesOut
+                )
+            )
+            {
+                var gripR1 =
+                    s == 1f || !closeIn
+                        ? gripR
+                        : gameR
+                            + CloseIn(
+                                rightRig,
+                                gameR,
+                                rotR,
+                                1f,
+                                GripFit.ForearmCap(GameDepth(rightRig, gameR, gameRotR, 1f))
+                            );
+                result.Plane = Decide(
+                    gripR1,
+                    Fist(rightRig, gripR1, rotR),
+                    1f,
+                    out result.PlanesOut
+                );
+                planeCache.Remember(item.itemID, poseCell, useMove, result.Plane, result.PlanesOut);
+                if (s != 1f)
+                {
+                    // What this size would pick on its own: the items the shared plane changes (vr.504 reads the log).
+                    var drawn = Decide(gripR, fistR, s, out _);
+                    Plugin.Log.LogInfo(
+                        System.FormattableString.Invariant(
+                            $"[avatar] left plane {item.name}: {result.Plane}, chosen at game size{(drawn != result.Plane ? $"; drawn x{s:0.00} alone it would take {drawn}" : "")}"
+                        )
+                    );
+                }
+                else
+                    Plugin.Log.LogInfo(
+                        $"[avatar] left plane {item.name}: {result.Plane}, chosen at game size"
+                    );
+            }
+        }
+        HoldGuard.ForearmPoints(grip, armDir, armRight);
         if (listed)
         {
             (result.Plane, result.Named, result.PlanesOut) = (LeftPlane.Named, namedPlane, false);
@@ -1564,10 +1590,10 @@ internal sealed class ItemHoldInfo
         }
         result.Centre = centre.U();
         if (!listed)
-            (result.Shift, result.PlaneDepth) =
-                result.Plane == LeftPlane.CentreX ? (shiftX, depthX)
-                : result.Plane == LeftPlane.CentreZ ? (shiftZ, depthZ)
-                : (shiftO, depthO);
+        {
+            result.Shift = ShiftFor(fistR, rightGap, result.Plane);
+            result.PlaneDepth = PlaneDepth(result.Plane, result.Shift);
+        }
         // A mirror that puts the item into the left forearm past the limit (the knights on their mirrored plane, #254):
         // the hold moves off the forearm, the plane kept, as far as the fist may go (Core LeftHold.Clear).
         if (result.PlaneDepth > limit)
@@ -1635,11 +1661,6 @@ internal sealed class ItemHoldInfo
                 return game;
             }
         }
-        // A plane shallower than the kept one was barred by the gap rules (a far end turned round, a front, a barrel).
-        if (result.PlanesOut)
-            Plugin.Log.LogInfo(
-                $"[avatar] left hold {item.name} x{s:0.00}: every allowed plane deeper than the limit {limit:0.000} (Origin {depthO:0.000}, CentreX {depthX:0.000}, CentreZ {depthZ:0.000}); kept {result.Plane}, the least deep allowed"
-            );
         var fistL = second ? Fist(leftRig, gripL, rotL) : fistR;
         if (second)
             result.SecondShift = ShiftAcross(fistL, Gap(fistL, out _), result.Mirror);
@@ -1715,6 +1736,56 @@ internal sealed class ItemHoldInfo
         return result;
 
         float Asym(LeftPlane plane) => AsymOf(MirrorPlane.Of(plane, centre));
+
+        // The plane LeftHold.Choose takes for the right grip gR (fist fR) drawn sc times smaller. Leaves armRight on
+        // gR's forearm.
+        LeftPlane Decide(Vector3 gR, Vector3 fR, float sc, out bool planesOut)
+        {
+            var g = gR.N();
+            HoldGuard.ForearmPoints(g, armDir, armRight);
+            float lim = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, sc));
+            float gapR = Gap(fR, out _);
+            float depthO = DepthOn(LeftPlane.Origin, ShiftFor(fR, gapR, LeftPlane.Origin), g, sc);
+            float depthX = DepthOn(LeftPlane.CentreX, ShiftFor(fR, gapR, LeftPlane.CentreX), g, sc);
+            float depthZ = DepthOn(LeftPlane.CentreZ, ShiftFor(fR, gapR, LeftPlane.CentreZ), g, sc);
+            var far = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), g);
+            var plane = LeftHold.Choose(
+                DrawnGap(fR, gR, sc),
+                DrawnGap(
+                    LeftHold.Reflect(fR.N(), LeftPlane.Origin, centre).U(),
+                    LeftHold.Reflect(g, LeftPlane.Origin, centre).U(),
+                    sc
+                ),
+                Asym(LeftPlane.Origin),
+                Asym(LeftPlane.CentreX),
+                asymZ,
+                // A barrel or a blade along +Z (a launcher, the piton) never takes the half turn: it would point back.
+                Barrel || result.Front,
+                result.LongAxis && LeftHold.TurnsEnd(LeftPlane.Origin, centre, g, far),
+                result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreX, centre, g, far),
+                result.LongAxis && LeftHold.TurnsEnd(LeftPlane.CentreZ, centre, g, far),
+                lim,
+                depthO,
+                depthX,
+                depthZ,
+                out planesOut
+            );
+            // A plane shallower than the kept one was barred by the gap rules (a far end turned round, a front, a barrel).
+            if (planesOut && sc == 1f)
+                Plugin.Log.LogInfo(
+                    $"[avatar] left hold {item.name} x1.00: every allowed plane deeper than the limit {lim:0.000} (Origin {depthO:0.000}, CentreX {depthX:0.000}, CentreZ {depthZ:0.000}); kept {plane}, the least deep allowed"
+                );
+            return plane;
+        }
+
+        float DepthOn(LeftPlane plane, Vector3 shift, NVector3 g, float sc)
+        {
+            var mirror = MirrorPlane.Of(plane, centre);
+            var sh = shift.N();
+            for (int i = 0; i < armRight.Length; i++)
+                armScratch[i] = mirror.Reflect(armRight[i]) + sh;
+            return DepthAt(armScratch, mirror.Reflect(g).U() + shift, sc);
+        }
 
         float AsymOf(MirrorPlane plane)
         {
