@@ -441,7 +441,8 @@ internal sealed partial class SelfTestRunner
         float off = 0f,
             step = 0f,
             stepLimit = 0f,
-            drift = 0f;
+            drift = 0f,
+            gripOff = 0f;
         bool jumped = false;
         anim.Open(usingOnSkeleton: true);
         for (float start = Now; Now - start < BookOpenSeconds && held != null; )
@@ -455,6 +456,14 @@ internal sealed partial class SelfTestRunner
             off = Mathf.Max(
                 off,
                 Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, held, info, left))
+            );
+            // Noted: the driver's grip itself rides the live edge (off it by the front turn about the fist only).
+            gripOff = Mathf.Max(
+                gripOff,
+                Vector3.Distance(
+                    HeldGripPoint(c, held, info, left),
+                    held.transform.TransformPoint(pivot)
+                )
             );
             float s = Vector3.Distance(pivot, lastPivot);
             float limit = Mathf.Max(BookOnPoint, BookStepRate * Time.unscaledDeltaTime);
@@ -498,7 +507,7 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(weld.connectedAnchor, anchor0)
                 : float.NaN;
         var line = F(
-            $"; one-hand open: bone {off:0.000} m off its edge at most, largest step {step:0.000} m (limit {stepLimit:0.000}), middle {drift:0.000} m off in the hand, {centreOff:0.000} m off the open centre, free edge travel {travel:0.000} m, weld anchor {back:0.0000} m off after the close"
+            $"; one-hand open: bone {off:0.000} m off the driver's grip at most (that grip {gripOff:0.000} m off the live HoldPivot at most), largest step {step:0.000} m (limit {stepLimit:0.000}), middle {drift:0.000} m off in the hand, {centreOff:0.000} m off the open centre, free edge travel {travel:0.000} m, weld anchor {back:0.0000} m off after the close"
         );
         note(line);
         if (held == null)
@@ -588,7 +597,7 @@ internal sealed partial class SelfTestRunner
                 still = Now;
         }
         var line = F(
-            $"; two-hand open: main bone {main:0.000} m, free bone {second:0.000} m off their live points at most{BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}"
+            $"; two-hand open: main bone {main:0.000} m, free bone {second:0.000} m off their live points at most{BookGhostNote(driver, free, ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}"
         );
         note(line);
         if (held == null || !joined)
@@ -657,7 +666,7 @@ internal sealed partial class SelfTestRunner
         float bone = Bone();
         float ghost = BookGhost(driver, free);
         var line = F(
-            $"; join {away:0.00} m off: TwoHand {LocalHold.TwoHand}, pose TwoHandHold {posed}, grip {spot:0.000} m off the own edge, free bone {bone:0.000} m off it{BookGhostNote(ghost)}"
+            $"; join {away:0.00} m off: TwoHand {LocalHold.TwoHand}, pose TwoHandHold {posed}, grip {spot:0.000} m off the own edge, free bone {bone:0.000} m off it{BookGhostNote(driver, free, ghost)}"
         );
         note(line);
         if (!LocalHold.TwoHand || !posed || !gripped)
@@ -1011,10 +1020,27 @@ internal sealed partial class SelfTestRunner
     static float BookGhost(AvatarPoseDriver driver, bool hand) =>
         driver != null && driver.ReachGap(hand, out float gap) ? gap : 0f;
 
-    static string BookGhostNote(float ghost) =>
-        ghost > BookGhostNone
-            ? F($" (ghost gap {ghost:0.000} m: the drawn free hand out of reach, not judged)")
-            : "";
+    /// <summary>The <paramref name="hand"/>'s ghost gap for a note, with its controller bone's distance from the
+    /// ghost's shoulder (<see cref="ReachShoulder"/>) and its reach now; empty when there is none.</summary>
+    static string BookGhostNote(AvatarPoseDriver driver, bool hand, float ghost)
+    {
+        if (ghost <= BookGhostNone)
+            return "";
+        float far = float.NaN,
+            arm = float.NaN;
+        if (driver != null && driver.ReachGap(hand, out _, out var shoulder, out var bone, out arm))
+            far = Vector3.Distance(shoulder + driver.BodyToHead(), bone);
+        return F(
+            $" (ghost gap {ghost:0.000} m, controller bone {far:0.00} m from the shoulder, reach {arm:0.00} m: the drawn free hand out of reach, not judged)"
+        );
+    }
+
+    /// <summary>The <paramref name="hand"/>'s shoulder as the ghost judges reach (AvatarPoseDriver.ReachGap: the
+    /// physics shoulder moved by the body-to-head gap), else the ragdoll's.</summary>
+    static Vector3 ReachShoulder(Character c, AvatarPoseDriver driver, bool hand) =>
+        driver != null && driver.ReachGap(hand, out _, out var shoulder, out _, out _)
+            ? shoulder + driver.BodyToHead()
+            : WornShoulder(c, hand);
 
     /// <summary>The clause note on what the bone was measured against: the driver's grip (HeldGripBone) off
     /// <c>HoldPivot</c>, which the front turn about the fist moves it off, and the turn's kept share. On the tray,
@@ -1066,6 +1092,7 @@ internal sealed partial class SelfTestRunner
     IEnumerator BookBeforeChest(Item held, ItemHoldInfo info, bool left, Action<string> note)
     {
         var c = Character.localCharacter;
+        var driver = AvatarPoseDriver.Of(c);
         var rig = VRRig.Instance;
         bool free = !left;
         Vector3 Point(bool hand) =>
@@ -1073,8 +1100,18 @@ internal sealed partial class SelfTestRunner
                 held,
                 held.transform.TransformPoint(info.BookPoint(BookHold.Edge, hand))
             );
+        Vector3 Shoulder(bool hand) => ReachShoulder(c, driver, hand);
+        // Looking where the book goes first: the body follows the head, and the press's glance then turns it little.
+        var level = Shoulder(false) - Shoulder(true);
+        level.y = 0f;
+        var ahead =
+            level.sqrMagnitude > 1e-4f
+                ? Vector3.Cross(level, Vector3.up).normalized
+                : Flat(rig.Head.forward);
+        LookAtPoint((Shoulder(true) + Shoulder(false)) * 0.5f + ahead * 0.3f);
+        yield return GlanceSettled(1f);
         var across = Point(free) - Point(left);
-        var line = WornShoulder(c, free) - WornShoulder(c, left);
+        var line = Shoulder(free) - Shoulder(left);
         across.y = 0f;
         line.y = 0f;
         if (across.sqrMagnitude > 1e-4f && line.sqrMagnitude > 1e-4f)
@@ -1088,13 +1125,16 @@ internal sealed partial class SelfTestRunner
             HoldTurn(left, Quaternion.Inverse(o) * yaw * o * Script(left).Rotation);
             yield return Wait(0.3f);
         }
-        var chest =
-            (WornShoulder(c, true) + WornShoulder(c, false)) * 0.5f + Flat(rig.Head.forward) * 0.3f;
+        level = Shoulder(false) - Shoulder(true);
+        level.y = 0f;
+        if (level.sqrMagnitude > 1e-4f)
+            ahead = Vector3.Cross(level, Vector3.up).normalized;
+        var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * 0.3f;
         var lift = (Point(true) + Point(false)) * 0.5f - BoneNow(left);
         yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
         yield return Wait(0.3f);
-        float main = Vector3.Distance(Point(left), WornShoulder(c, left));
-        float other = Vector3.Distance(Point(free), WornShoulder(c, free));
+        float main = Vector3.Distance(Point(left), Shoulder(left));
+        float other = Vector3.Distance(Point(free), Shoulder(free));
         note(
             F(
                 $"; before the chest: main point {main:0.00} m, free point {other:0.00} m from their shoulders{(Mathf.Max(main, other) > BookChestReach ? F($" (over {BookChestReach:0.00})") : "")}"
