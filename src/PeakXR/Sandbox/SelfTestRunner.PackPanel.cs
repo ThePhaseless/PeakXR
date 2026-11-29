@@ -352,8 +352,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>The fallback interact (#253): the head on <paramref name="target"/>, the hand out to the side in open
-    /// air, away from any grab target, and its grip closed.</summary>
-    IEnumerator FallbackGrip(bool left, Item target)
+    /// air, away from any grab target, and its grip closed (left open with <paramref name="close"/> false, for a caller
+    /// that marks the cue log first). Fails unless the game hovers <paramref name="target"/>: the interact picks what
+    /// it hovers, and a rig run's vr.589 picked up the Apple an earlier part left on the ground instead.</summary>
+    IEnumerator FallbackGrip(bool left, Item target, bool close = true)
     {
         yield return OpenFirst(left);
         LookAtPoint(target.Center());
@@ -364,13 +366,22 @@ internal sealed partial class SelfTestRunner
             head + side * 0.35f + forward * 0.15f + Vector3.down * 0.45f,
             0.4f
         );
-        yield return WaitFor(
-            () =>
-                Interaction.instance != null
-                && ReferenceEquals(Interaction.instance.currentHovered, target),
-            1.5f
-        );
-        yield return GripTo(left, 1f, 0.1f);
+        bool Hovered() =>
+            Interaction.instance != null
+            && ReferenceEquals(Interaction.instance.currentHovered, target);
+        yield return WaitFor(Hovered, 1.5f);
+        if (!Hovered())
+        {
+            Fail(
+                F(
+                    $"the head on the {target.name} hovers {(Interaction.instance != null ? Label(Interaction.instance.currentHovered) : "nothing")} (aim hand {PhysicalInteraction.AimHand}): "
+                ) + PackNote()
+            );
+            EndGlance();
+            yield break;
+        }
+        if (close)
+            yield return GripTo(left, 1f, 0.1f);
     }
 
     /// <summary>Aims <paramref name="left"/>'s laser at <paramref name="row"/> of a panel, re-aimed every frame (the
@@ -1298,7 +1309,7 @@ internal sealed partial class SelfTestRunner
             EmptyHotbar(c);
             notes.Add(
                 F(
-                    $"{Side(a)} carrying: weight {w0:0.000} worn, Held and Worn; take into 250 and back; {fuelNote}; {read}; panel box {boxes}free hand and its Apple {(viewFails.Count == missesBefore ? "clear of it, its rest laser off it" : "NOT clear of it")}; VR stop ended the carry"
+                    $"{Side(a)} carrying: weight {w0:0.000} worn, Held and Worn; take into 250 and back; {fuelNote}; {read}; panel box {boxes}free hand and its Apple {(viewFails.Count == missesBefore ? "clear of it, its rest laser off it" : "NOT clear of it")} (item radius from {freeItemSource}); VR stop ended the carry"
                 )
             );
         }
@@ -1370,6 +1381,9 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>Where <see cref="FreeHandClear"/>'s last item radius came from: renderer, drawn size, scale.</summary>
+    string freeItemSource;
+
     /// <summary>
     /// The free hand <paramref name="left"/> at its rest and in front (<see cref="HandFront"/>), and the item it
     /// holds (widened by its drawn radius), outside the carried panel's box in the view, and its laser at rest off
@@ -1378,6 +1392,7 @@ internal sealed partial class SelfTestRunner
     /// </summary>
     IEnumerator FreeHandClear(bool left, string what, List<string> fails)
     {
+        freeItemSource = "no item";
         const int carried = Inventory.PackPanel.CarriedPanel;
         var held = HeldItem();
         var item =
@@ -1401,15 +1416,20 @@ internal sealed partial class SelfTestRunner
                 );
             if (item != null)
             {
-                var r = item.GetComponentInChildren<Renderer>();
+                // The item as drawn: its mainRenderer (the one Center() reads, Item.cs:666-673), its largest half
+                // size, shrunk about the grip at render time by HeldItemScale. The first child Renderer's game-size box
+                // diagonal read 36 deg for an Apple at arm's length.
+                var r = item.mainRenderer;
+                float scale = HeldItemScale.Factor(item);
+                var centre = HeldItemScale.ToVisual(item, item.Center());
+                var size = r != null ? r.bounds.size * scale : Vector3.zero;
+                float half = Mathf.Max(size.x, Mathf.Max(size.y, size.z)) * 0.5f;
                 float radius =
-                    r != null
-                        ? Mathf.Atan2(
-                            r.bounds.extents.magnitude,
-                            Vector3.Distance(item.Center(), eye.position)
-                        ) * Mathf.Rad2Deg
-                        : 0f;
-                var at = ViewAngles(item.Center());
+                    Mathf.Atan2(half, Vector3.Distance(centre, eye.position)) * Mathf.Rad2Deg;
+                freeItemSource = F(
+                    $"{(r != null ? r.name : "no mainRenderer")} {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m drawn (x{scale:0.00})"
+                );
+                var at = ViewAngles(centre);
                 if (
                     at.x + radius > box.xMin
                     && at.x - radius < box.xMax
@@ -1418,7 +1438,7 @@ internal sealed partial class SelfTestRunner
                 )
                     fails.Add(
                         F(
-                            $"the {item.name} in the {Side(left)} hand {where} ({at.x:0}, {at.y:0} deg, {radius:0.0} deg radius) overlaps {BoxText(box)}"
+                            $"the {item.name} in the {Side(left)} hand {where} ({at.x:0}, {at.y:0} deg, {radius:0.0} deg radius from {freeItemSource}) overlaps {BoxText(box)}"
                         )
                     );
             }
@@ -1730,6 +1750,8 @@ internal sealed partial class SelfTestRunner
             // The fallback interact with both hands empty: picked up, never the wheel.
             bool wheel = false;
             yield return FallbackGrip(a, pack);
+            if (!stepOk)
+                yield break;
             for (float until = Now + 3f; Now < until && !BackFilled(c); )
             {
                 wheel |= c.data.usingBackpackWheel;
@@ -1772,6 +1794,8 @@ internal sealed partial class SelfTestRunner
                 0.4f
             );
             yield return FallbackGrip(a, pack2);
+            if (!stepOk)
+                yield break;
             string appleAtGrip = "the Apple at the grip" + HeldToHands(HeldItem());
             yield return UntilPack(
                 () => WornCarry(c, a) && Holding(apple) && LocalHold.ItemInLeftHand == b,
@@ -1800,14 +1824,19 @@ internal sealed partial class SelfTestRunner
                 yield break;
             yield return Wait(0.8f);
 
-            // A pack worn: the fallback interact refuses with PocketsFull and the ground pack stays.
+            // A pack worn: the fallback interact refuses with PocketsFull and the ground pack stays. The #253 part's
+            // pack and Apple lie in front first: removed, or the interact picks the Apple up.
+            SweepNewItems();
             yield return WearNew(prefab);
             var pack3 = SpawnPack(prefab, PropSetOut + 0.3f);
             if (pack3 == null)
                 yield break;
             yield return Wait(0.8f);
+            yield return FallbackGrip(a, pack3, close: false);
+            if (!stepOk)
+                yield break;
             float mark = CueMark();
-            yield return FallbackGrip(a, pack3);
+            yield return GripTo(a, 1f, 0.1f);
             yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
             EndGlance();
             Script(a).Grip = 0f;
@@ -2254,11 +2283,29 @@ internal sealed partial class SelfTestRunner
         // At the wall, once both hands' other parts are done: a climb ends a Held carry, and a shoulder grip while
         // climbing is NotWhileClimbing; then a climb ends a Worn carry. LetGoAll warps back to spawn, so each part
         // goes to the wall again.
+        // LetGoAll opens the grips but leaves the scripted hands where they were, in tracking space: back at the same
+        // wall, the hand that gripped it is on the hold again, and GiveTo's close there climbed (the Apple fell, and
+        // the shoulder take-off read NotWhileClimbing). Both hands go to rest, and the body must not be climbing.
+        IEnumerator OffTheWall()
+        {
+            yield return OpenHands();
+            yield return StandUp(true);
+            yield return StandUp(false);
+            yield return UntilPack(
+                () => !c.data.isClimbing,
+                2f,
+                "still climbing at the wall with both hands open at rest"
+            );
+        }
+
         foreach (bool a in new[] { true, false })
         {
             bool b = !a;
             yield return ToWall();
             if (!wallReady)
+                yield break;
+            yield return OffTheWall();
+            if (!stepOk)
                 yield break;
             yield return DropHeld();
             yield return WearNew(prefab);
@@ -2292,10 +2339,18 @@ internal sealed partial class SelfTestRunner
             yield return ToWall();
             if (!wallReady)
                 yield break;
+            yield return OffTheWall();
+            if (!stepOk)
+                yield break;
             yield return WearNew(prefab);
             yield return GiveTo(b, apple);
             if (!stepOk)
                 yield break;
+            if (c.data.isClimbing)
+            {
+                Fail($"the {Side(b)} grip on the given Apple climbed: " + PackNote());
+                yield break;
+            }
             yield return ShoulderGrip(a);
             yield return UntilPack(
                 () => WornCarry(c, a),
