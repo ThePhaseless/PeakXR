@@ -30,7 +30,8 @@ public enum GripPressAction
 
     /// <summary>
     /// Another feature (body slots, social reach) claimed this grip through the extension hook; it runs the
-    /// action itself. Only the free hand joining the held item outranks a claim.
+    /// action itself. Only the free hand joining the held item outranks a claim, and never a hand whose laser is on a
+    /// pocket panel row (<see cref="GripContext.OnPanelRow"/>).
     /// </summary>
     Extension,
 }
@@ -100,6 +101,12 @@ public struct GripContext
     /// <summary>The game holds the held item in both hands (it is not <c>rightHandOnly</c>), so a free hand may
     /// join it whatever <see cref="HeldHandedness"/> says.</summary>
     public bool HeldBothHandsInGame;
+
+    /// <summary>The held item is your own pack carried Held, hanging from its strap (#257): no free hand joins it.</summary>
+    public bool HeldStrapCarry;
+
+    /// <summary>This hand's laser is on a row of a pocket panel (#257): the grip is the row's, never a join.</summary>
+    public bool OnPanelRow;
 
     /// <summary>
     /// An extension (inventory slot, social target) wants this press. Independent of the physical toggles,
@@ -198,10 +205,16 @@ public static class GripIntent
         // Nor a hand stretched at a friend, passing it: the friend is what it aims at, and HandsFull says why not (#149).
         bool reachWins =
             c.ReachingOut && c.HeldHandedness != Handedness.TwoHanded && !c.AtSecondGripTight;
+        // A laser on a pocket panel row takes the row, even right at the held item (#257, vr.588).
         if (
             c.HoldingItem
             && !c.ThisHandHolds
-            && ItemHoldTable.AcceptsSecondHand(c.HeldHandedness, c.HeldBothHandsInGame)
+            && !c.OnPanelRow
+            && ItemHoldTable.AcceptsSecondHand(
+                c.HeldHandedness,
+                c.HeldBothHandsInGame,
+                c.HeldStrapCarry
+            )
             && !reachWins
             && (
                 (c.AtSecondGrip && !aimsElsewhere && !interactibleWins)

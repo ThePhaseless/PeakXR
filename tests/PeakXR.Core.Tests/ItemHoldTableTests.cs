@@ -111,6 +111,27 @@ public class ItemHoldTableTests
     }
 
     [Fact]
+    public void SecondHand_NeverForAPackHangingFromItsStrap()
+    {
+        // #257: the Held carry pack is not rightHandOnly, so vanilla's both-hands rule joined a free hand gripping
+        // beside it (vr.594) or on its panel (vr.588).
+        Assert.False(
+            ItemHoldTable.AcceptsSecondHand(
+                Handedness.OneHand,
+                vanillaBothHands: true,
+                strapCarry: true
+            )
+        );
+        Assert.False(
+            ItemHoldTable.AcceptsSecondHand(
+                Handedness.TwoHanded,
+                vanillaBothHands: true,
+                strapCarry: true
+            )
+        );
+    }
+
+    [Fact]
     public void BingBong_TakesASecondHand() =>
         Assert.True(
             ItemHoldTable.AcceptsSecondHand(

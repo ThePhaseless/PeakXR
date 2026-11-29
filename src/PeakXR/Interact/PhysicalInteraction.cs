@@ -931,6 +931,11 @@ internal static class PhysicalInteraction
             // a join here would pre-empt (extensions are never asked once the press is SecondHand). Only while the
             // runner can claim it (ParasolRunner.ClaimPress: grounded, not climbing): mid-glide the hand joins.
             HeldBothHandsInGame = holding && BothHandsInGame(c, item),
+            // Your pack carried Held hangs from its strap, and a laser on a pocket panel row takes the row: neither
+            // grip joins the held item (#257, vr.594 and vr.588; PackPanel.ClaimPress is asked instead).
+            HeldStrapCarry = holding && Inventory.PackHold.Instance.IsHeldCarry(item),
+            OnPanelRow =
+                Inventory.PackHold.PanelOn && Inventory.PackPanel.Instance.OnRow(hand.Left),
             NearHeldItem = holding && !thisHolds && NearItem(item, pos, HeldSurfaceReach),
             AtSecondGrip = holding && !thisHolds && AtSecondGrip(pos),
             BodyClimbing =
@@ -1976,7 +1981,8 @@ internal static class PhysicalInteraction
             && free.Action == GripPressAction.None;
         bool takes = ItemHoldTable.AcceptsSecondHand(
             Hold.Profile.Handedness,
-            BothHandsInGame(c, item)
+            BothHandsInGame(c, item),
+            Inventory.PackHold.Instance.IsHeldCarry(item)
         );
         var hand = t.position;
         float alpha = GripRing.Step(

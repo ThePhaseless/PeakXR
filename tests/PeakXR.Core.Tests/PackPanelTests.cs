@@ -425,6 +425,26 @@ public class PackPanelTests
     }
 
     [Fact]
+    public void Focus_TheNewestHandToArmOnTheOpenPack_OwnsIt()
+    {
+        // vr.284: the resting right hand opened pack 5 and kept it armed; the left hand pointing at it took nothing.
+        var f = new PackPanelFocus();
+        f.Step(FocusHand.None, Points(5), 1.5f, true, T0);
+        f.Step(FocusHand.None, Points(5), 1.5f, true, T0 + 0.1f);
+        Assert.Equal(1, f.Owner);
+        f.Step(Points(5), Points(5), 1.5f, true, T0 + 0.2f);
+        Assert.Equal(5, f.Open);
+        Assert.Equal(0, f.Owner);
+        // Both still armed: the owner stays.
+        f.Step(Points(5), Points(5), 1.5f, true, T0 + 0.3f);
+        Assert.Equal(0, f.Owner);
+        // The right hand arms again after leaving: it takes the panel back.
+        f.Step(Points(5), FocusHand.None, 1.5f, true, T0 + 0.4f);
+        f.Step(Points(5), Points(5), 1.5f, true, T0 + 0.5f);
+        Assert.Equal(1, f.Owner);
+    }
+
+    [Fact]
     public void Focus_APackGoneOrTurnedAway_Closes()
     {
         var f = new PackPanelFocus();

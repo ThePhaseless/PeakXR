@@ -285,6 +285,10 @@ public sealed class PackPanelFocus
 
     float heldAt;
 
+    // Each hand was armed on the open pack at the last step: a hand that arms anew takes the panel.
+    bool leftArmed,
+        rightArmed;
+
     /// <param name="openDistance">Eye to the open pack, metres (ignored when none is open).</param>
     /// <param name="openLive">The open pack still exists, is a target, and (a friend's) is seen from behind.</param>
     public void Step(
@@ -311,27 +315,41 @@ public sealed class PackPanelFocus
             if (held)
             {
                 heldAt = now;
-                if (!(Owner == 0 ? l : r))
+                // The newest hand to arm on the pack owns it: a resting hand that opened it keeps no claim over the
+                // hand now pointing at it (vr.284).
+                bool lArms = ArmedOnOpen(in left);
+                bool rArms = ArmedOnOpen(in right);
+                if (lArms && !leftArmed)
+                    Owner = 0;
+                else if (rArms && !rightArmed)
+                    Owner = 1;
+                else if (!(Owner == 0 ? l : r))
                     Owner = l ? 0 : 1;
             }
             else if (now - heldAt > ReachOut.Grace)
                 Reset();
         }
-        if (held)
-            return;
-        if (Opens(in left, closed))
-            Take(left.Armed, 0, now);
-        else if (Opens(in right, closed))
-            Take(right.Armed, 1, now);
+        if (!held)
+        {
+            if (Opens(in left, closed))
+                Take(left.Armed, 0, now);
+            else if (Opens(in right, closed))
+                Take(right.Armed, 1, now);
+        }
+        leftArmed = ArmedOnOpen(in left);
+        rightArmed = ArmedOnOpen(in right);
     }
 
     public void Reset()
     {
         Open = -1;
         Owner = -1;
+        leftArmed = rightArmed = false;
     }
 
-    bool Holds(in FocusHand h) => h.OnPanel || (h.Armed >= 0 && h.Armed == Open);
+    bool ArmedOnOpen(in FocusHand h) => h.Armed >= 0 && h.Armed == Open;
+
+    bool Holds(in FocusHand h) => h.OnPanel || ArmedOnOpen(in h);
 
     bool Opens(in FocusHand h, int closed) =>
         h.Armed >= 0

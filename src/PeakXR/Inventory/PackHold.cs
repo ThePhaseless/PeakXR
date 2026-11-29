@@ -359,6 +359,8 @@ internal sealed class PackHold : IGripExtension
     private void Start(bool left, bool gripClosed, bool otherEmpty)
     {
         carry.Begin(left, Time.time, gripClosed, otherEmpty);
+        // The readouts show this carry only, not an earlier one's last act.
+        LastAct = CarryAct.None;
         LastRefusal = DenyReason.None;
         var rig = VRRig.Instance;
         var hand = rig != null ? rig.Hand(left) : null;
