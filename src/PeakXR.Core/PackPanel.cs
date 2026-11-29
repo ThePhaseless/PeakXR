@@ -17,7 +17,7 @@ public static class PackPanelLayout
     public const float WheelDegrees = 36.87f;
 
     /// <summary>The name text's em height as a part of a row: about 2.7 degrees at the wheel's width, over
-    /// <see cref="ReadableText.PromptDegrees"/> even at the panel's corners, and room for a 17-letter name.</summary>
+    /// <see cref="ReadableText.PromptDegrees"/> even at the panel's corners, leaving room for about 17 letters.</summary>
     public const float EmFraction = 0.5f;
 
     /// <summary>Panel width in rows: the icon, the name and the uses ring.</summary>
