@@ -566,4 +566,25 @@ public class ItemFollowTests
             Assert.True(g.Update(0.05f, 0.05f, 0.02f));
         }
     }
+
+    [Fact]
+    public void APackOnItsStrapNeverRidesTheHandWeld()
+    {
+        // #257, vr.594: a 50 kg pack welded by its top strap sat 0.43-0.69 m and 30-38 degrees off its hold.
+        Assert.True(ItemFollow.RidesFree(local: true, strap: true));
+    }
+
+    [Fact]
+    public void AnyOtherLocalItemIsLeftToTheWeldGate()
+    {
+        Assert.False(ItemFollow.RidesFree(local: true, strap: false));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APeersCopyAlwaysRidesFree(bool strap)
+    {
+        Assert.True(ItemFollow.RidesFree(local: false, strap));
+    }
 }

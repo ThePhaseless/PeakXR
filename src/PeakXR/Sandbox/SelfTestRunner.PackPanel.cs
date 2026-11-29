@@ -2565,6 +2565,20 @@ internal sealed partial class SelfTestRunner
                 var ctrlPos = Script(a).Position;
                 var ctrlRot = Script(a).Rotation;
                 var scale = held.transform.lossyScale;
+                // What tells a hold that is off from a measure that is: the pose the stand-in would take in this very
+                // frame against the hold's target (an easing shift shows here) and against the pack, whether a weld
+                // or the free carry holds it (Core ItemFollow.RidesFree) and why, how far its colliders hang over the
+                // ground as it lies and at its target (a pack pressed on the ground cannot reach it), and where the
+                // rig stood (the stand-in is read seconds later).
+                string heldWhy = "no driver";
+                if (driver != null)
+                {
+                    bool havePose = driver.PackWorldPose(a, prefab, out var nowPos, out var nowRot);
+                    heldWhy = F(
+                        $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.HandWelded(true, held) || driver.HandWelded(false, held)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {GroundClearance(held.gameObject, Matrix4x4.identity):0.00} m over the ground ({(haveTarget ? GroundClearance(held.gameObject, Matrix4x4.TRS(targetPos, targetRot, scale) * held.transform.worldToLocalMatrix) : float.NaN):0.00} m at the target); {driver.WeldWhy()}"
+                    );
+                }
+                var rigAt = VRRig.Instance.Origin.position;
                 bool below = DrawnCentre(held.gameObject, out var centre) && centre.y < fist.y;
                 float onFist = Vector3.Distance(fist, heldTop);
                 bool unscaled =
@@ -2586,7 +2600,7 @@ internal sealed partial class SelfTestRunner
                 {
                     Fail(
                         F(
-                            $"{type} Held in the {Side(a)} hand: fist {onFist:0.000} m from the top strap, centre below the fist {below}, second hand joined {joined}, unscaled {unscaled}"
+                            $"{type} Held in the {Side(a)} hand: fist {onFist:0.000} m from the top strap, centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy})"
                         )
                     );
                     yield break;
@@ -2623,7 +2637,7 @@ internal sealed partial class SelfTestRunner
                     )
                     : "no Held hold target";
                 why += F(
-                    $"; controller moved {Vector3.Distance(Script(a).Position, ctrlPos):0.000} m {Quaternion.Angle(Script(a).Rotation, ctrlRot):0.0} deg, drawn fist {Vector3.Distance(sFist, fist):0.000} m"
+                    $"; controller moved {Vector3.Distance(Script(a).Position, ctrlPos):0.000} m {Quaternion.Angle(Script(a).Rotation, ctrlRot):0.0} deg, rig {Vector3.Distance(VRRig.Instance.Origin.position, rigAt):0.000} m, drawn fist {Vector3.Distance(sFist, fist):0.000} m; {heldWhy}"
                 );
                 yield return ShotAt($"vr-594-{type.ToString().ToLowerInvariant()}-{Side(a)}", sPos);
                 yield return DropHeld();
@@ -2650,6 +2664,56 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>How far the lowest corner of <paramref name="root"/>'s solid mesh and box colliders (their own boxes,
+    /// so a little under a rounded hull) lies over the terrain or map below it, with the item moved by
+    /// <paramref name="move"/> (identity: as it lies). Negative in the ground; NaN with no such collider or no ground
+    /// within 2 m under it.</summary>
+    static float GroundClearance(GameObject root, Matrix4x4 move)
+    {
+        bool any = false;
+        var low = Vector3.zero;
+        foreach (var col in root.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger)
+                continue;
+            Bounds box;
+            if (col is MeshCollider mesh && mesh.sharedMesh != null)
+                box = mesh.sharedMesh.bounds;
+            else if (col is BoxCollider b)
+                box = new Bounds(b.center, b.size);
+            else
+                continue;
+            var toWorld = move * col.transform.localToWorldMatrix;
+            for (int i = 0; i < 8; i++)
+            {
+                var e = box.extents;
+                var p = toWorld.MultiplyPoint3x4(
+                    box.center
+                        + new Vector3(
+                            (i & 1) == 0 ? -e.x : e.x,
+                            (i & 2) == 0 ? -e.y : e.y,
+                            (i & 4) == 0 ? -e.z : e.z
+                        )
+                );
+                if (!any || p.y < low.y)
+                    low = p;
+                any = true;
+            }
+        }
+        return
+            any
+            && Physics.Raycast(
+                low + Vector3.up,
+                Vector3.down,
+                out var hit,
+                3f,
+                HelperFunctions.terrainMapMask,
+                QueryTriggerInteraction.Ignore
+            )
+            ? hit.distance - 1f
+            : float.NaN;
     }
 
     /// <summary>The worn Jetpack's fuel (0-100), read fresh: the slot's data entry (CharacterBackpackHandler.cs:138).</summary>

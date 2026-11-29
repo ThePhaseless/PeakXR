@@ -43,6 +43,10 @@ public partial class AvatarPoseDriver
             || !AvatarConfig.Instance.RetargetItems
             || !EnsureRig()
             || !hold.Bind(item)
+            // The local player's pack on its strap is no hand's to weld (Core ItemFollow.RidesFree, #257): a caller
+            // that falls back to the game's own attach gets its two-hand weld, as with the arms released. A peer's
+            // copy welds here as any item and FollowHeld frees it on its next tick.
+            || (Owner.IsLocal && hold.Strap)
         )
             return false;
         bool left = Pose.ItemInLeftHand;
@@ -120,8 +124,44 @@ public partial class AvatarPoseDriver
                     $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's pose first, the equip had placed it for the other hand"
                 );
         }
-        return AttachToHoldingHand(item);
+        if (StrapCarried(item))
+        {
+            // No weld, ours or the game's: FollowHeld carries the pack free from its next tick. It passes the body
+            // from here, as a welded item does from its weld (the equip has just turned its colliders back on).
+            DestroyItemJoint();
+            weldGate.LetGo();
+            if (!ReferenceEquals(passItem, item))
+                PassBody(item);
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] {item.name} held by its strap: carried free of the hand weld (mass {item.rig.mass:0.#} kg), passes the body"
+                )
+            );
+            return true;
+        }
+        if (AttachToHoldingHand(item))
+            return true;
+        // The game's two-hand weld follows this decline (arms still blending, a stale pose). A pack already riding
+        // free starts its gate over, so FollowHeld takes that weld off on its first hand-carried tick.
+        if (Owner.IsLocal && item is Backpack)
+            weldGate.Reset();
+        return false;
     }
+
+    /// <summary>The local player's <paramref name="item"/> is a pack this driver hand-carries by its strap, under the
+    /// weld's own conditions (<see cref="AttachToHoldingHand"/>): it rides the free carry, never a weld
+    /// (Core <see cref="ItemFollow.RidesFree"/>, #257).</summary>
+    private bool StrapCarried(Item item) =>
+        Owner.IsLocal
+        && item != null
+        && item.rig != null
+        && HasFreshPose
+        && !ArmsSuspended
+        && armBlend.Weight >= 1f
+        && AvatarConfig.Instance.RetargetItems
+        && EnsureRig()
+        && hold.Bind(item)
+        && hold.Strap;
 
     /// <summary>This driver's own weld holds <paramref name="item"/> (the game's are FixedJoints on the hands).</summary>
     internal bool Welds(Rigidbody item) => itemJoint != null && itemJoint.connectedBody == item;
@@ -622,6 +662,13 @@ public partial class AvatarPoseDriver
         float toItem = HandBoneOnItem(item, left, out var itemBone, out _)
             ? Vector3.Distance(hand, itemBone)
             : float.PositiveInfinity;
+        // A pack on its strap never rides the weld (Core ItemFollow.RidesFree, #257): the gate stays let go, so
+        // neither its rejoin nor ReconcileWeld welds it, and a weld that predates the carry (the game's two-hand one,
+        // made with no fresh pose) goes on this tick.
+        bool strap = Owner.IsLocal && hold.Strap;
+        bool strapLetGo = strap && !weldGate.Released;
+        if (strapLetGo)
+            weldGate.LetGo();
         bool wasFree = Owner.IsLocal ? weldGate.Released : remoteFree;
         float toController = Vector3.Distance(hand, ctrlBone);
         float shortfall = ArmShortfall(left, ctrlBone);
@@ -663,7 +710,7 @@ public partial class AvatarPoseDriver
         weldTargetRot = targetRot;
         // A hand change stays free until its ease ends; the rejoin then judges the arrival (#230).
         bool free =
-            !Owner.IsLocal
+            ItemFollow.RidesFree(Owner.IsLocal, strap)
             || (HandingOff && weldGate.Released)
             || (
                 (Owner.data.sinceItemAttach > AttachSettle || weldGate.Released)
@@ -750,7 +797,7 @@ public partial class AvatarPoseDriver
             return Owner.IsLocal && (shortfall > SpringReachSlack || itemBlocked);
         }
         // Free: no joint may hold it, whoever made it.
-        if (!wasFree || itemJoint != null)
+        if (!wasFree || itemJoint != null || strapLetGo)
         {
             DestroyItemJoint();
             DestroyHandJoint(BodypartType.Hand_L, body);
