@@ -405,15 +405,22 @@ internal sealed partial class SelfTestRunner
         }
     }
 
-    /// <summary>Points <paramref name="left"/> at a pack until its panel opens on it, owned by that hand. The other
-    /// hand, unless it carries, is parked up and ahead meanwhile so it arms on no pack (vr.284: the resting right hand
-    /// owned the panel), and put back after; its grip and any item in it stay. Put back where it armed on the pack, it
+    /// <summary>Points <paramref name="left"/> at a pack until its panel opens on it, owned by that hand. With
+    /// <paramref name="park"/> the other hand, unless it carries, is parked up and ahead meanwhile so it arms on no
+    /// pack, and put back after; its grip and any item in it stay. Without it the other hand stays where it is, armed
+    /// on the pack or not: the pointing hand must take the panel as the newest to arm (vr.284). Put back where it armed on the pack, it
     /// may arm again and take the panel's ownership back (the newest arming hand owns it): only the rows, per hand,
     /// are read after this returns.</summary>
-    IEnumerator PointAtPack(bool left, Func<Vector3> at, Object pack, float seconds = 2f)
+    IEnumerator PointAtPack(
+        bool left,
+        Func<Vector3> at,
+        Object pack,
+        float seconds = 2f,
+        bool park = true
+    )
     {
         bool other = !left;
-        bool park = !Carrier.Carrying(other);
+        park &= !Carrier.Carrying(other);
         var wasPosition = Script(other).Position;
         var wasRotation = Script(other).Rotation;
         float end = Now + seconds;
@@ -586,13 +593,14 @@ internal sealed partial class SelfTestRunner
                 yield break;
             yield return MoveTo(left, () => ChestFront(), 0.6f);
             yield return Wait(0.3f);
-            // The game spawns a dropped pack at the held item's own origin, 0.25 m up (CharacterItems.cs:265-272): the
-            // let-go point is that origin's last pose before the slot empties, not the hand.
+            // The game spawns a dropped pack at the held item's own origin (0.25 m up, which the level distance below
+            // ignores; CharacterItems.cs:265-272): the let-go point is that origin's last pose before the slot empties,
+            // not the hand.
             var released = rig.Hand(left).position;
             for (float until = Now + 2.4f; Now < until && BackFilled(c); )
             {
                 if (c.data.currentItem is Backpack inHand && inHand != null)
-                    released = inHand.transform.position + (Vector3.up * 0.25f);
+                    released = inHand.transform.position;
                 Script(left).Grip = Mathf.Max(
                     0f,
                     Script(left).Grip - (Time.unscaledDeltaTime / 0.4f)
@@ -1045,6 +1053,32 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
 
+            // The always-open panel's box in the view with the carrying hand at rest, at the chest and raised, each
+            // shot along the level view (the lead judges its size from these). Misses fail at the pass's end.
+            string boxes = "";
+            for (int pose = 0; pose < 3; pose++)
+            {
+                string poseName = pose switch
+                {
+                    0 => "rest",
+                    1 => "chest",
+                    _ => "raised",
+                };
+                if (pose == 0)
+                    yield return StandUp(a);
+                else if (pose == 1)
+                    yield return MoveTo(a, () => ChestFront(0.3f), 0.5f);
+                else
+                    yield return MoveTo(a, () => RaisedFront(a), 0.5f);
+                yield return Wait(0.5f);
+                boxes += $"{poseName} {BoxText(ViewBox(carried))}; ";
+                yield return ShotAt($"vr-588-panel-{poseName}-{Side(a)}", LevelAhead());
+            }
+            yield return MoveTo(a, () => HandFront(a), 0.5f);
+            yield return Wait(0.5f);
+            var viewFails = new List<string>();
+            yield return FreeHandClear(b, "empty", viewFails);
+
             yield return AimRow(b, carried, 0, RowAct.Take);
             if (!stepOk)
                 yield break;
@@ -1067,6 +1101,7 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
+            yield return FreeHandClear(b, "Apple-holding", viewFails);
             // Into another pocket: a release on the row it came from keeps the item in hand (PackPanel.EndPress).
             int back = EmptyPocket(WornData(c), Panels.Panel(carried).Pockets, 0);
             if (back < 0)
@@ -1245,12 +1280,19 @@ internal sealed partial class SelfTestRunner
                 Fail("VR stopped and the Worn carry did not end: " + PackNote());
                 yield break;
             }
+            if (viewFails.Count > 0)
+            {
+                Fail(
+                    $"{Side(a)} carrying, the panel covers the free hand: {string.Join("; ", viewFails)}; panel boxes {boxes.TrimEnd(' ', ';')}"
+                );
+                yield break;
+            }
             yield return DropHeld();
             yield return ClearBack();
             EmptyHotbar(c);
             notes.Add(
                 F(
-                    $"{Side(a)} carrying: weight {w0:0.000} worn, Held and Worn; take into 250 and back; {fuelNote}; {read}; VR stop ended the carry"
+                    $"{Side(a)} carrying: weight {w0:0.000} worn, Held and Worn; take into 250 and back; {fuelNote}; {read}; panel box {boxes}free hand and its Apple clear of it, its rest laser off it; VR stop ended the carry"
                 )
             );
         }
@@ -1258,6 +1300,122 @@ internal sealed partial class SelfTestRunner
     }
 
     static readonly Vector3[] PanelCorners = new Vector3[4];
+
+    /// <summary>A world point's place in the view, degrees: x to the right of the head's level heading, y above the
+    /// horizon, from the eye.</summary>
+    static Vector2 ViewAngles(Vector3 world)
+    {
+        var head = VRRig.Instance.Head;
+        var to = world - head.position;
+        var forward = Flat(head.forward);
+        float x = Vector3.Dot(to, Vector3.Cross(Vector3.up, forward));
+        float z = Vector3.Dot(to, forward);
+        return new Vector2(
+            Mathf.Atan2(x, z) * Mathf.Rad2Deg,
+            Mathf.Atan2(to.y, Mathf.Sqrt((x * x) + (z * z))) * Mathf.Rad2Deg
+        );
+    }
+
+    /// <summary>The drawn panel's box in the view (<see cref="ViewAngles"/> of its plate's corners), or an empty rect
+    /// when it is not drawn.</summary>
+    static Rect ViewBox(int panel)
+    {
+        var root = PackPanelView.PanelRoot(panel);
+        if (root == null || !root.activeInHierarchy)
+            return Rect.zero;
+        ((RectTransform)root.transform).GetWorldCorners(PanelCorners);
+        var min = ViewAngles(PanelCorners[0]);
+        var max = min;
+        for (int i = 1; i < 4; i++)
+        {
+            var at = ViewAngles(PanelCorners[i]);
+            min = Vector2.Min(min, at);
+            max = Vector2.Max(max, at);
+        }
+        return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+    }
+
+    static string BoxText(Rect box) =>
+        box.width <= 0f
+            ? "not drawn"
+            : F(
+                $"{box.width:0} x {box.height:0} deg, {box.xMin:0} to {box.xMax:0} across, {box.yMin:0} to {box.yMax:0} up"
+            );
+
+    /// <summary>The eye's level view 2 m out, in world: a shot aimed there frames what the player sees ahead.</summary>
+    static Vector3 LevelAhead()
+    {
+        var head = VRRig.Instance.Head;
+        return head.position + (Flat(head.forward) * 2f);
+    }
+
+    /// <summary>The carrying hand raised in front on its own side, just under the eyes, in world: a player lifting the
+    /// pack toward the view (ahead of the neck, out of the shoulder catch zone).</summary>
+    static Vector3 RaisedFront(bool left)
+    {
+        HeadFrame(out var head, out var forward, out var right);
+        var side = left ? -right : right;
+        return VRRig.Instance.Origin.TransformPoint(
+            head + (forward * 0.4f) + (side * 0.15f) + (Vector3.down * 0.1f)
+        );
+    }
+
+    /// <summary>
+    /// The free hand <paramref name="left"/> at its rest and in front (<see cref="HandFront"/>), and the item it
+    /// holds (widened by its drawn radius), outside the carried panel's box in the view, and its laser at rest off
+    /// the panel: the always-open panel, drawn over everything, must not hide the hand or what it holds, nor catch
+    /// its resting aim and keep the carry Worn (#257). Adds a reason to <paramref name="fails"/> for each miss.
+    /// </summary>
+    IEnumerator FreeHandClear(bool left, string what, List<string> fails)
+    {
+        const int carried = Inventory.PackPanel.CarriedPanel;
+        var held = HeldItem();
+        var item =
+            held != null && held is not Backpack && LocalHold.ItemInLeftHand == left ? held : null;
+        var eye = VRRig.Instance.Head;
+        for (int pose = 0; pose < 2; pose++)
+        {
+            string where = pose == 0 ? "at rest" : "in front";
+            if (pose == 0)
+                yield return StandUp(left);
+            else
+                yield return MoveTo(left, () => HandFront(left), 0.5f);
+            yield return Wait(0.3f);
+            var box = ViewBox(carried);
+            var hand = ViewAngles(VRRig.Instance.Hand(left).position);
+            if (box.Contains(hand))
+                fails.Add(
+                    F(
+                        $"the {what} {Side(left)} hand {where} sits at {hand.x:0}, {hand.y:0} deg, inside {BoxText(box)}"
+                    )
+                );
+            if (item != null)
+            {
+                var r = item.GetComponentInChildren<Renderer>();
+                float radius =
+                    r != null
+                        ? Mathf.Atan2(
+                            r.bounds.extents.magnitude,
+                            Vector3.Distance(item.Center(), eye.position)
+                        ) * Mathf.Rad2Deg
+                        : 0f;
+                var at = ViewAngles(item.Center());
+                if (
+                    at.x + radius > box.xMin
+                    && at.x - radius < box.xMax
+                    && at.y + radius > box.yMin
+                    && at.y - radius < box.yMax
+                )
+                    fails.Add(
+                        F(
+                            $"the {item.name} in the {Side(left)} hand {where} ({at.x:0}, {at.y:0} deg, {radius:0.0} deg radius) overlaps {BoxText(box)}"
+                        )
+                    );
+            }
+            if (pose == 0 && Panels.HandPanel(left) == carried)
+                fails.Add($"the {what} {Side(left)} hand's laser at rest is on the carried panel");
+        }
+    }
 
     /// <summary>
     /// A posed pocket panel's size as the eye sees it, measured on what is drawn: every used row's name em (font size
@@ -1562,11 +1720,26 @@ internal sealed partial class SelfTestRunner
             yield return GiveTo(b, apple);
             if (!stepOk)
                 yield break;
+            // B's Apple out wide on its own side, in the frame the head turns to for A's grip: within 0.2 m of A's
+            // hand (0.25 m of its second grip) A's grip joins the Apple before the interact fallback is asked
+            // (GripIntent.OnPress; an earlier rig run read R grip SecondHand here).
+            LookAtPoint(pack2.Center());
+            yield return Wait(0.4f);
+            HeadFrame(out var turnedHead, out var turnedForward, out var turnedRight);
+            yield return MoveTrack(
+                b,
+                turnedHead
+                    + ((b ? -turnedRight : turnedRight) * 0.45f)
+                    + (turnedForward * 0.2f)
+                    + (Vector3.down * 0.3f),
+                0.4f
+            );
             yield return FallbackGrip(a, pack2);
+            string appleAtGrip = "the Apple at the grip" + HeldToHands(HeldItem());
             yield return UntilPack(
                 () => WornCarry(c, a) && Holding(apple) && LocalHold.ItemInLeftHand == b,
                 3f,
-                "#253: the fallback interact beside the Apple did not carry the pack Worn in that hand"
+                $"#253: the fallback interact beside the Apple did not carry the pack Worn in that hand ({appleAtGrip})"
             );
             EndGlance();
             if (!stepOk)
@@ -1610,7 +1783,7 @@ internal sealed partial class SelfTestRunner
             }
             yield return StandUp(a);
             notes.Add(
-                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn then Held and dropped, PocketsFull with a pack worn"
+                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn"
             );
         }
         yield return ClearBack();

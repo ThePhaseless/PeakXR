@@ -383,11 +383,14 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
         else "PASS vr.592-mp-pack-carry: B saw the take-off, the drop, \(if ($x.aHosts // false) then "(A hosts: its own pickup)" else "the pickup" end), the pack into the hand and back on, in that order" end
     # Worn: the take-off beside an item sends nothing; the put is the stash of the game (RPCAddItemToCharacterBackpack, then
     # its own EquipSlot(None), CharacterBackpackHandler.cs:133), then the switch to Held (EquipSlotRpc 3) within 2.5 s of the
-    # put; nothing dropped. windowStart is the clock of A after the setup equips.
+    # laser of A leaving the panel (laserOff; the put on an older A build); nothing dropped. windowStart is the clock of A after
+    # the setup equips.
     elif $x.name == "vr.593-mp-pack-two-held" then
       seen($y) as $r
       | ($x.windowStart // prevT($y)) as $w0
       | ([$r[] | select(.name == "RPCAddItemToCharacterBackpack" and .t >= $w0) | .t] | min) as $put
+      | (if $x.laserOff != null then [$x.laserOff, $put] | max else $put end) as $off
+      | (if $x.laserOff != null then "the laser left the panel" else "the put" end) as $offName
       | (if $put == null then "FAIL vr.593-mp-pack-two-held: B got no RPCAddItemToCharacterBackpack from the put of A"
          else
            ([$r[] | from_a | select(.name == "EquipSlotRpc" and .t >= $w0 and .t < $put)] | length) as $early
@@ -397,9 +400,9 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
            | if $early > 0 then "FAIL vr.593-mp-pack-two-held: A sent \($early) EquipSlotRpc before the put, the Worn take-off must send none"
              elif $none == null then "FAIL vr.593-mp-pack-two-held: B saw no EquipSlotRpc -1 after the put (the own EquipSlot(None) of the stash)"
              elif $held == null then "FAIL vr.593-mp-pack-two-held: B saw no EquipSlotRpc 3 after the put (the switch to Held)"
-             elif $held - $put > 2.5 + $lag then "FAIL vr.593-mp-pack-two-held: the switch to Held came \(($held - $put) | r2) s after the put (most 2.5)"
+             elif $held - $off > 2.5 + $lag then "FAIL vr.593-mp-pack-two-held: the switch to Held came \(($held - $off) | r2) s after \($offName) (most 2.5)"
              elif $drops > 0 then "FAIL vr.593-mp-pack-two-held: B saw \($drops) drop(s) from A in the Worn carry"
-             else "PASS vr.593-mp-pack-two-held: nothing sent on the Worn take-off, then the put, its EquipSlot(None) and Held \(($held - $put) | r2) s after the put, nothing dropped" end
+             else "PASS vr.593-mp-pack-two-held: nothing sent on the Worn take-off, then the put, its EquipSlot(None) and Held \(($held - $off) | r2) s after \($offName), nothing dropped" end
          end),
       (if $x.packHandWorn == null then "FAIL vr.593 pose byte: A wrote no packHandWorn (older A build?)"
        elif $x.packHandWorn != 0 and $x.packHandHeld == 0 then "PASS vr.593 pose byte: A sent packHand \($x.packHandWorn) while Worn and 0 once Held"

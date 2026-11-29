@@ -370,7 +370,8 @@ public class GripIntentTests
         c.HeldHandedness = Handedness.OneHand;
         c.HeldBothHandsInGame = true;
         c.HeldStrapCarry = true;
-        Assert.NotEqual(GripPressAction.SecondHand, GripIntent.OnPress(c));
+        // Nothing else at the hand: the game's interact, as beside any item nothing may join.
+        Assert.Equal(GripPressAction.Interact, GripIntent.OnPress(c));
     }
 
     [Fact]

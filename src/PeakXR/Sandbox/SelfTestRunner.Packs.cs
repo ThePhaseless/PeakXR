@@ -45,6 +45,10 @@ internal sealed partial class SelfTestRunner
         string note = "";
         foreach (bool left in new[] { true, false })
         {
+            // The left pass leaves the right hand at its rest, where it arms on the pack ahead and may open the panel
+            // first: the left hand pointing must still take it, as the newest hand to arm (#257).
+            if (left)
+                yield return StandUp(false);
             var pack = SpawnPack(packPrefab, 1.2f);
             if (pack == null)
                 yield break;
@@ -52,7 +56,8 @@ internal sealed partial class SelfTestRunner
             yield return GiveTo(left, apple);
             if (!stepOk)
                 yield break;
-            yield return PointAtPack(left, () => pack.Center(), pack);
+            bool restOwned = Panels.PointHand == 1 && ReferenceEquals(Panels.PointedPack, pack);
+            yield return PointAtPack(left, () => pack.Center(), pack, park: !left);
             if (!stepOk)
                 yield break;
             yield return AimRow(left, pointed, 1, RowAct.Put);
@@ -79,7 +84,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             }
             note +=
-                $"{Side(left)}: put into pocket 1 of the ground pack, the one the laser showed; ";
+                $"{Side(left)}: put into pocket 1 of the ground pack, the one the laser showed{(left ? $", the right hand at rest {(restOwned ? "owned the panel first" : "did not open it")}, the left took it" : "")}; ";
         }
         stepNote = note.TrimEnd(' ', ';');
     }

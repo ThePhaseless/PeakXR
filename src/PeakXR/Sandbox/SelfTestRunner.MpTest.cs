@@ -5359,6 +5359,8 @@ internal sealed partial class SelfTestRunner
         yield return LaserOffCarried(hold);
         if (!stepOk)
             yield break;
+        // B measures the switch to Held from here, as A does, not from the put.
+        cpExtra["laserOff"] = Unix.ToString("0.###", CultureInfo.InvariantCulture);
         yield return UntilPack(
             () => HeldCarry(c, carry),
             2.5f,
