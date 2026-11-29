@@ -485,6 +485,7 @@ internal sealed partial class SelfTestRunner
         yield return TcAimDown(fails, notes);
         // The stands elsewhere last: the slope's slab goes before the cliff's test ledge, which stays to the end.
         yield return TcWalkRelease(fails, notes);
+        yield return TcLeanOffChest(notes);
         yield return TcSlope(start, fails, notes);
         yield return TcCliff(start, fails, notes);
         watch.On = false;
@@ -595,6 +596,44 @@ internal sealed partial class SelfTestRunner
             yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
             yield return TcSettle();
         }
+    }
+
+    /// <summary>The chest's slots with the lean closed (records, #183): <c>Avatar.BodyLean</c> off for this case, head and hands a degree under the twist limit and held 1 s. Nothing bends the chest back, so the whole
+    /// swing stays: the note prints how far <c>RigDriver.ChestFromView</c> stands off <c>BodyFromView</c> along the
+    /// chest's right, beside how far the drawn shoulders' middle moved beside the view from its reading at rest.</summary>
+    IEnumerator TcLeanOffChest(List<string> notes)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        float rest = ShouldersBeside(c, rig);
+        var leanBack = SetForStep("Avatar", "BodyLean", false);
+        if (leanBack == null)
+        {
+            notes.Add("vr.45c lean off: skipped, no Avatar.BodyLean setting");
+            yield break;
+        }
+        yield return Wait(0.5f);
+        foreach (bool left in BothHands)
+        {
+            yield return TcHeadTo(
+                (left ? -1f : 1f) * (BodyTurn.TwistLimit - 1f),
+                0f,
+                0.6f,
+                turnHands: true
+            );
+            yield return Wait(1f);
+            var chestRight = Quaternion.Euler(0f, RigDriver.BodyHeading(c, 0f), 0f) * Vector3.right;
+            notes.Add(
+                F(
+                    $"vr.45c lean off, {(left ? "left" : "right")} twist {AvatarPatches.BodyFacing.Twist:0.0} deg: the chest's slots {Vector3.Dot(RigDriver.ChestFromView - RigDriver.BodyFromView, chestRight):0.000} m to the chest's right of the belt's neck ({LevelOf(RigDriver.ChestFromView - RigDriver.BodyFromView):0.000} m level), the drawn shoulders' middle moved {ShouldersBeside(c, rig) - rest:0.000} m beside the view from rest"
+                )
+            );
+            yield return TcHeadTo(0f, 0f, 0.6f, turnHands: true);
+            yield return TcSettle();
+        }
+        // The slope and the cliff after this run with the lean as set.
+        leanBack();
+        yield return Wait(0.5f);
     }
 
     /// <summary>C40: head and hands turned a degree under <c>BodyTurn.TwistLimit</c> and held, the chest twisted over

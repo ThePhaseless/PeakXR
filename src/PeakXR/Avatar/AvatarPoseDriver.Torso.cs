@@ -41,9 +41,6 @@ public partial class AvatarPoseDriver
     /// (<see cref="Rig.RigDriver.ChestFromView"/>).</summary>
     internal Vector3 TwistSwingLeft { get; private set; }
 
-    /// <summary>The counted rig yaw <see cref="twistBack"/> was last turned to, NaN before the first.</summary>
-    private float twistRigYaw = float.NaN;
-
     /// <summary>How much of the twist's lean the target still stands back by (m). Read by the self-test.</summary>
     internal float TwistLean => twistBack.magnitude;
 
@@ -84,13 +81,12 @@ public partial class AvatarPoseDriver
             );
             twistSwing = new Vector3(swing.X, 0f, swing.Y);
         }
-        // A snap or smooth turn turns the body under a lean that is kept or easing: it turns with the rig. The hips'
-        // own catch-up does not turn it, or keeping it would move the shoulders it is kept for.
-        float rigYaw = Owner.IsLocal ? AvatarPatches.BodyFacing.CountedRigYaw : float.NaN;
-        if (!float.IsNaN(rigYaw) && !float.IsNaN(twistRigYaw))
-            twistBack =
-                Quaternion.AngleAxis(Mathf.DeltaAngle(twistRigYaw, rigYaw), Vector3.up) * twistBack;
-        twistRigYaw = rigYaw;
+        // A snap or smooth turn turns the body under a lean that is kept or easing: it turns with the rig turn the
+        // step counted (not with a recenter's rebase, which turns no body). The hips' own catch-up does not turn it,
+        // or keeping it would move the shoulders it is kept for.
+        float rigTurn = Owner.IsLocal && tickDt > 0f ? AvatarPatches.BodyFacing.StepRigTurn : 0f;
+        if (rigTurn != 0f && !float.IsNaN(rigTurn))
+            twistBack = Quaternion.AngleAxis(rigTurn, Vector3.up) * twistBack;
         var held = BodyLean.TwistHeld(
             new System.Numerics.Vector2(twistBack.x, twistBack.z),
             new System.Numerics.Vector2(want.x, want.z),

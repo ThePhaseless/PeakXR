@@ -505,6 +505,10 @@ internal static class AvatarPatches
         /// (<see cref="BodyLean.TwistHeld"/>).</summary>
         internal static bool CatchingUp { get; private set; }
 
+        /// <summary>The rig turn the last physics step counted (degrees): a player's snap or smooth turn. A recenter's
+        /// rebase is none (<see cref="BodyTurn.RebaseRig"/>), so the body, and the twist's lean kept on it, stay.</summary>
+        internal static float StepRigTurn { get; private set; }
+
         /// <summary>The look-down lock holds the chest (<see cref="LookDownLock"/>).</summary>
         internal static bool LookDownLocked => Lock.Locked;
 
@@ -557,6 +561,7 @@ internal static class AvatarPatches
         {
             Turn.Reset();
             CatchingUp = false;
+            StepRigTurn = 0f;
             if (Lock.Locked)
                 Pivot.LogLock(false, "halt");
             Lock.Reset();
@@ -593,6 +598,7 @@ internal static class AvatarPatches
                 }
                 steppedAt = now;
                 float rigTurn = Turn.TurnRig(RigYaw());
+                StepRigTurn = rigTurn;
                 var d = c.data;
                 // The model's halts: what the game stands the body on itself (a carrier, rope or wall,
                 // Character.cs:1571-1582), a climb of any kind, being carried (CharacterData.cs:266) and a ragdoll

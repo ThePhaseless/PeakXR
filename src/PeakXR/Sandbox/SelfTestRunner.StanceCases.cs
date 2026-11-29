@@ -1580,10 +1580,8 @@ internal sealed partial class SelfTestRunner
     const float WalkTurnGapInward = 0.12f;
 
     /// <summary>vr.311-walk-mirror: the most the outward walk-turn's gap peak differs between the item in one hand and
-    /// in the other (#183, handedness). Read 0.052 against 0.042 m, and 0.064 against 0.042 m with the twist's lean
-    /// forced to zero. Wider than the shoulders' 0.015 m: the right-hand reading alone scatters 0.037-0.055 m run to
-    /// run.</summary>
-    const float WalkTurnMirror = 0.02f;
+    /// in the other (#183, handedness), both from an untwisted stand: the shoulders' mirror tolerance.</summary>
+    const float WalkTurnMirror = 0.015f;
 
     /// <summary>The last <see cref="WalkTurnItem"/>'s gap peak (m), for the mirror clause.</summary>
     float walkTurnPeak;
@@ -1644,8 +1642,13 @@ internal sealed partial class SelfTestRunner
     )
     {
         var driver = AvatarPoseDriver.Of(c);
-        // The held turn's return: the body back on the head first.
+        // Every run starts untwisted, so the three are the same turn (the outward run in the other hand started
+        // twisted away from its turn and the first one toward it: 0.014 against 0.030 m on the first step). A short
+        // stick push is not standing, so both headings catch up to the look (as vr.45c clears a twist).
+        if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > 3f)
+            LocomotionInput.TestPush(new Vector2(0f, 0.3f), 0.15f);
         yield return Wait(2f);
+        float twist0 = AvatarPatches.BodyFacing.Twist;
         yield return TurnHead(home, level, hands, 0f, side * WalkTurnDegrees, 0f);
         int rigid0 = AvatarPatches.Pivot.RigidTurns;
         int lower0 = AvatarPatches.Pivot.LowerTurns;
@@ -1723,7 +1726,7 @@ internal sealed partial class SelfTestRunner
                 // A lean still held when the steps ran out never let go: the shoulders stay off the hips.
                 && !leaning,
             F(
-                $"{way}, the item in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
+                $"{way}, the item in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, from a {twist0:0.0} deg twist, the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : "the lean let go")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
             ),
             F(
                 $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {(inward ? WalkTurnGapInward : WalkTurnGapMost):0.000} m, the lean let go"
