@@ -466,10 +466,9 @@ internal sealed partial class SelfTestRunner
         );
         // A fit or walk slice over budget is timed again three times on a fresh copy at rest: a one-off stall in a
         // single step (the first walk's JIT, a preempted frame) lands on a different item each run (#221).
-        var firstReadings = new List<string>(ItemHoldInfo.FitsOverBudget);
         var retimed = new List<string>();
-        bool retimedOver = false;
-        foreach (var slow in new List<string>(ItemHoldInfo.OverBudgetItems))
+        var overMedian = new List<string>();
+        foreach (var (slow, first) in new List<(string, float)>(ItemHoldInfo.OverBudgetItems))
         {
             var prefab = FindItem(all, slow);
             var world =
@@ -483,13 +482,13 @@ internal sealed partial class SelfTestRunner
                 at[n] = world != null && info.Bind(world) ? info.Retime() : float.NaN;
                 yield return null;
             }
-            bool over = HoldSweep.RetimedOverBudget(at[0], at[1], at[2]);
-            retimedOver |= over;
-            retimed.Add(
-                F(
-                    $"{slow} median {HoldSweep.Median(at[0], at[1], at[2]):0.00} ms ({at[0]:0.00}, {at[1]:0.00}, {at[2]:0.00}){(over ? " over" : "")}"
-                )
+            // The first reading stays next to the median, so a cold cost that creeps up stays visible.
+            string reading = F(
+                $"{slow} first {first:0.00} ms, median {HoldSweep.Median(at[0], at[1], at[2]):0.00} ms ({at[0]:0.00}, {at[1]:0.00}, {at[2]:0.00})"
             );
+            retimed.Add(reading);
+            if (HoldSweep.RetimedOverBudget(at[0], at[1], at[2]))
+                overMedian.Add(reading);
             Discard(world);
         }
         Plugin.Log.LogInfo(
@@ -522,7 +521,7 @@ internal sealed partial class SelfTestRunner
             || staleKnown.Count > 0
             || sweepNamedProblems.Count > 0
             || sweepDroppedGrips.Count > 0
-            || retimedOver
+            || overMedian.Count > 0
             || died != null
         )
             Fail(
@@ -564,9 +563,9 @@ internal sealed partial class SelfTestRunner
                             : ""
                     )
                     + (
-                        retimedOver
-                            ? "; left-hold fits or main-line walking over their budget (HoldSweep.FitBudgetMs) on the median of three re-timings, first readings: "
-                                + string.Join("; ", firstReadings)
+                        overMedian.Count > 0
+                            ? "; left-hold fits or main-line walking over their budget (HoldSweep.FitBudgetMs) on the median of three re-timings: "
+                                + string.Join("; ", overMedian)
                             : ""
                     )
             );

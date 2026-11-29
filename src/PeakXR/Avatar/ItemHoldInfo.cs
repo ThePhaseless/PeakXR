@@ -103,6 +103,35 @@ internal sealed class ItemHoldInfo
         return true;
     }
 
+    /// <summary>The main fist at <paramref name="choice"/> along <see cref="Fit.MainU"/> from the second hand's stick
+    /// <paramref name="hull"/> fist.</summary>
+    private float MainT(in Fit f, in StickHull hull, bool primaryLeft, sbyte choice)
+    {
+        var main =
+            HoldLocal(f.MainFist, primaryLeft, primaryGrip: true)
+            + (choice == 0 ? 0f : ChosenAlong(primaryLeft, choice)) * f.MainU;
+        return Vector3.Dot(main - hull.Fist, f.MainU);
+    }
+
+    /// <summary>Self-test vr.596: whether the second hand's stick of the <paramref name="primaryLeft"/> hold has room
+    /// below and above the main fist at the current choice, as <see cref="SecondSpotHold"/> reads it (Core
+    /// <see cref="GripAlong.SecondOnStick"/>). False without a stick.</summary>
+    internal bool StickRoom(bool primaryLeft, out bool below, out bool above)
+    {
+        below = above = false;
+        if (item == null || !hasAlong)
+            return false;
+        ref readonly var f = ref Left();
+        var hull = primaryLeft ? f.HullL : f.HullR;
+        if (!f.HasMain || !hull.Ok)
+            return false;
+        float mainT = MainT(in f, in hull, primaryLeft, Choice);
+        const float clear = TwoHandPose.LineMainClear;
+        below = hull.Lo <= Mathf.Min(hull.Hi, mainT - clear);
+        above = Mathf.Max(hull.Lo, mainT + clear) <= hull.Hi;
+        return true;
+    }
+
     /// <summary>
     /// Where a secondary hand whose bone is at <paramref name="hand"/> (this hold's item frame, game size) closes, as
     /// a second-hand bone position at game size: on a stick whose main grip was chosen off the default, and on a
@@ -133,11 +162,8 @@ internal sealed class ItemHoldInfo
         if (!hull.Ok)
             return true;
         var u = f.MainU;
-        var main =
-            HoldLocal(f.MainFist, primaryLeft, primaryGrip: true)
-            + (choice == 0 ? 0f : ChosenAlong(primaryLeft, choice)) * u;
         float handT = Vector3.Dot(hand - hull.Bone, u);
-        float mainT = Vector3.Dot(main - hull.Fist, u);
+        float mainT = MainT(in f, in hull, primaryLeft, choice);
         float t = GripAlong.SecondOnStick(
             handT,
             hull.Lo,
@@ -919,13 +945,17 @@ internal sealed class ItemHoldInfo
 
     /// <summary>Self-test vr.504: the items (prefab names) of <see cref="FitsOverBudget"/>, each once, for
     /// <see cref="Retime"/>.</summary>
-    internal static readonly List<string> OverBudgetItems = new();
+    internal static readonly List<(string Name, float FirstMs)> OverBudgetItems = new();
 
-    private static void NoteOverBudget(string name)
+    private static void NoteOverBudget(string name, float ms)
     {
         name = name.Replace("(Clone)", "").Trim();
-        if (!OverBudgetItems.Contains(name))
-            OverBudgetItems.Add(name);
+        foreach (var (known, _) in OverBudgetItems)
+        {
+            if (known == name)
+                return;
+        }
+        OverBudgetItems.Add((name, ms));
     }
 
     /// <summary>
@@ -940,10 +970,12 @@ internal sealed class ItemHoldInfo
             return float.NaN;
         DrainWalks();
         int id = item.itemID;
+        // Game size only: a held instance drawn smaller keeps its fit (its colliders are scaled while drawn).
+        int gameSize = id * 64 + Mathf.RoundToInt(1f / 0.05f);
         var stale = new List<(int, int, int, int)>();
         foreach (var key in fits.Keys)
         {
-            if (key.Item1 / 64 == id)
+            if (key.Item1 == gameSize)
                 stale.Add(key);
         }
         foreach (var key in stale)
@@ -956,6 +988,12 @@ internal sealed class ItemHoldInfo
         }
         foreach (var key in lines)
             mainLines.Remove(key);
+        // A walk of this item that could not be carried would be joined: dropped, its fits measure again.
+        for (int i = walks.Count - 1; i >= 0; i--)
+        {
+            if (walks[i].Key.Item1 == id)
+                Drop(i, "re-timed by vr.504");
+        }
         keyStates.Remove(item.GetInstanceID());
         long t0 = Stopwatch.GetTimestamp();
         _ = Left();
@@ -970,11 +1008,15 @@ internal sealed class ItemHoldInfo
         float longest = 0f;
         for (int n = 0; walks.Count > 0 && n < 100000; n++)
         {
+            int before = walks.Count;
             sliceFrame = Time.frameCount;
             sliceTicks = 0;
             sliceJudged = true;
             Pump();
             longest = Mathf.Max(longest, sliceTicks * 1000f / Stopwatch.Frequency);
+            // Only walks no instance can carry now are left.
+            if (walks.Count == before && sliceTicks == 0)
+                break;
         }
         return longest;
     }
@@ -1124,7 +1166,7 @@ internal sealed class ItemHoldInfo
                         $"main-line walking {ms:0.00} ms in one frame ({w.Name}; budget {HoldSweep.FitBudgetMs:0})"
                     )
                 );
-                NoteOverBudget(w.Name);
+                NoteOverBudget(w.Name, ms);
             }
         }
     }
@@ -1316,7 +1358,7 @@ internal sealed class ItemHoldInfo
                     $"{item.name} {ms:0.00} ms (budget {HoldSweep.FitBudgetMs:0})"
                 )
             );
-            NoteOverBudget(item.name);
+            NoteOverBudget(item.name, ms);
         }
         FitMillisecondsMax = Mathf.Max(FitMillisecondsMax, ms);
         FitMilliseconds += ms;
@@ -1976,8 +2018,12 @@ internal sealed class ItemHoldInfo
                         yield return 0;
                     (lo, hi) = (run.Lo, run.Hi);
                     // Below the handle's lower ring the walk reads the hook's hull: the named handle bounds that end.
+                    // Never past where the fist left the hull.
                     if (named && alongEntry.SecondAbove)
-                        GripAlong.NamedRange(alongEntry, fist.N(), out lo, out _);
+                    {
+                        GripAlong.NamedRange(alongEntry, fist.N(), out float namedLo, out _);
+                        lo = Mathf.Max(lo, namedLo);
+                    }
                 }
             }
             var stick =

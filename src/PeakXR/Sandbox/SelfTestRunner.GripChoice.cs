@@ -482,30 +482,17 @@ internal sealed partial class SelfTestRunner
             );
         }
         // A parasol's free hand takes the shaft on either side of the main hand (GripAlong SecondAbove): a hand
-        // 0.25 m along the shaft each way closes on its own side of the main fist where that side has room. Down the
-        // handle (the hand change's choice, about -20 cm) the handle below has none: both take the shaft above.
+        // 0.25 m along the shaft each way closes on its own side of the main fist where that side has room on the
+        // second hand's stick (ItemHoldInfo.StickRoom), else on the other side. Checked at the chosen grip and at the
+        // default, where the handle below has room.
         if (GripAlong.TryGet(name, out var along) && along.SecondAbove)
         {
             sbyte chosen = LocalHold.GripChoice;
-            ShaftSpots(out float ca, out float cb);
-            info.SetPoseChoice(0);
-            ShaftSpots(out float ta, out float tb);
-            line += F(
-                $"; shaft spots {ca:0.000} / {cb:0.000} m along from the main fist at {chosen} cm, {ta:0.000} / {tb:0.000} m at the default grip"
+            Sides(
+                "at " + chosen.ToString(System.Globalization.CultureInfo.InvariantCulture) + " cm"
             );
-            if (!(ta > 0f && tb < 0f))
-                failures.Add(
-                    F(
-                        $"{item}: at the default grip the free hand does not take the shaft on both sides of the main hand (spots {ta:0.000} / {tb:0.000} m along)"
-                    )
-                );
-            // Well down the handle; nearer the default the handle below may still have room.
-            if (chosen <= -10 && !(ca > 0f && cb > 0f))
-                failures.Add(
-                    F(
-                        $"{item}: at {chosen} cm the free hand does not take only the shaft above the main hand (spots {ca:0.000} / {cb:0.000} m along)"
-                    )
-                );
+            info.SetPoseChoice(0);
+            Sides("at the default grip");
         }
         yield return GripTo(left, 0f, 0.05f);
         FreeTurn(left);
@@ -514,14 +501,33 @@ internal sealed partial class SelfTestRunner
         Plugin.Log.LogInfo("[selftest] vr.596 " + line);
         notes.Add(line);
 
-        // Where a hand 0.25 m up and down the shaft from the main fist closes, metres along u from that fist.
-        void ShaftSpots(out float above, out float below)
+        // Where a hand 0.25 m up and down the shaft from the main fist closes, metres along u from that fist, against
+        // the side the stick has room on.
+        void Sides(string at)
         {
             var pivot = info.HoldPivot(to);
             info.SecondSpotHold(to, pivot + 0.25f * u, out var up);
             info.SecondSpotHold(to, pivot - 0.25f * u, out var down);
-            above = Vector3.Dot(up - pivot, u);
-            below = Vector3.Dot(down - pivot, u);
+            float ta = Vector3.Dot(up - pivot, u);
+            float tb = Vector3.Dot(down - pivot, u);
+            if (!info.StickRoom(to, out bool roomBelow, out bool roomAbove))
+            {
+                failures.Add($"{item}: no second-hand stick on the shaft {at}");
+                return;
+            }
+            line += F(
+                $"; shaft spots {at} {ta:0.000} / {tb:0.000} m along from the main fist (room below {roomBelow}, above {roomAbove})"
+            );
+            // Each hand on its own side when that side has room, else on the other; with none either way the
+            // walked line's point stands and nothing is asserted.
+            bool upOk = roomAbove ? ta > 0f : !roomBelow || ta < 0f;
+            bool downOk = roomBelow ? tb < 0f : !roomAbove || tb > 0f;
+            if (!(upOk && downOk))
+                failures.Add(
+                    F(
+                        $"{item}: {at} the free hand takes the wrong side of the main hand (spots {ta:0.000} / {tb:0.000} m along, room below {roomBelow}, above {roomAbove})"
+                    )
+                );
         }
     }
 
