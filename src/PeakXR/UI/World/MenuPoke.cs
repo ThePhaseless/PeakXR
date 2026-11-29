@@ -153,9 +153,6 @@ internal sealed class MenuPoke
             )
                 UIHaptics.Play(left, HapticVocabulary.Tick);
         }
-        if (target != null && !target.IsInteractable())
-            Affordance.Hover(left, tip, DenyReason.Locked);
-
         if (!PokeRules.Step(h.Poke, bestFront, target != null))
             return;
         Press(target, h.Root, tip, eye, left);
@@ -168,7 +165,7 @@ internal sealed class MenuPoke
             return;
         if (!target.IsInteractable())
         {
-            Affordance.Deny(left, tip, DenyReason.Locked, default, LaserPointer.LockTint(target));
+            Affordance.Deny(left, tip, DenyReason.Locked);
             return;
         }
         var cover = Blocker(target, root, tip, eye, out bool coverVisible);
@@ -179,21 +176,27 @@ internal sealed class MenuPoke
             if (coverClick != null)
                 Click(coverClick, null, left);
             else if (coverVisible)
-                Affordance.DenyWithText(left, tip, DenyReason.CantUse, "Touch the button itself");
+                Affordance.DenyKept(
+                    left,
+                    tip,
+                    DenyReason.CantUse,
+                    default,
+                    "Touch the button itself"
+                );
             else
-                Affordance.Deny(left, tip, DenyReason.Blocked);
+                Affordance.DenyKept(left, tip, DenyReason.Blocked);
             return;
         }
         // Before the click-handler lookup, which walks up the parents and could find a clickable one.
         if (target is Slider or Scrollbar)
         {
-            Affordance.DenyWithText(left, tip, DenyReason.CantUse, "Drag it with the laser");
+            Affordance.DenyKept(left, tip, DenyReason.CantUse, default, "Drag it with the laser");
             return;
         }
         var click = ExecuteEvents.GetEventHandler<IPointerClickHandler>(target.gameObject);
         if (click == null)
         {
-            Affordance.DenyWithText(left, tip, DenyReason.CantUse, "Drag it with the laser");
+            Affordance.DenyKept(left, tip, DenyReason.CantUse, default, "Drag it with the laser");
             return;
         }
         Click(click, click == target.gameObject ? target : null, left);

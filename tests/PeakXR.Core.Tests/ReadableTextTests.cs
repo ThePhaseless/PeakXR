@@ -75,4 +75,25 @@ public class ReadableTextTests
         TestUtil.Near(0.06f * 1.5f, ReadableText.Scaled(0.06f, 0.045f, 1.5f), 1e-6f);
         TestUtil.Near(0.06f * 2f, ReadableText.Scaled(0.06f, 0.045f, 2f), 1e-6f);
     }
+
+    [Fact]
+    public void PromptTextReachesTheTargetNameSize()
+    {
+        // The game's prompt font is all lowercase, so its em sits at the target name's ~2 degrees, not the floor.
+        int px = ReadableText.Pixels(ReadableText.PromptDegrees, 0.045f);
+        Assert.Equal(45, px);
+        Assert.True(px * 0.045f >= ReadableText.PromptDegrees - 1e-4f);
+        Assert.True((px - 1) * 0.045f < ReadableText.PromptDegrees);
+    }
+
+    [Fact]
+    public void PixelsIsTheSmallestWholeSizeThatMeetsTheAngle()
+    {
+        Assert.Equal(
+            ReadableText.MinPixels(0.045f),
+            ReadableText.Pixels(ReadableText.MinDegrees, 0.045f)
+        );
+        Assert.Equal(20, ReadableText.Pixels(1f, 0.05f));
+        Assert.Equal(21, ReadableText.Pixels(1.01f, 0.05f));
+    }
 }

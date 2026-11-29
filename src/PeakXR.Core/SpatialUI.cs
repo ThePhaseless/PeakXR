@@ -265,9 +265,8 @@ public sealed class StatusAlert
     /// <see cref="Kick"/>: only that one is felt on the wrist.</summary>
     public bool Felt { get; private set; }
 
-    /// <summary>True on the frame an alert fires. <paramref name="statuses"/> is read, never kept. While
-    /// <paramref name="climbing"/>, low stamina is marked low without an alert: the climb stamina beat says it.</summary>
-    public bool Update(float stamina, float[] statuses, float dt, bool climbing = false)
+    /// <summary>True on the frame an alert fires. <paramref name="statuses"/> is read, never kept.</summary>
+    public bool Update(float stamina, float[] statuses, float dt)
     {
         int n = statuses?.Length ?? 0;
         if (present.Length != n)
@@ -279,7 +278,7 @@ public sealed class StatusAlert
         bool fire = false;
         if (primed)
         {
-            if (!low && !climbing && stamina < LowStamina)
+            if (!low && stamina < LowStamina)
                 fire = true;
             for (int i = 0; i < n; i++)
             {

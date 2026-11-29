@@ -196,9 +196,13 @@ internal sealed partial class SelfTestRunner
                 continue;
             }
             var shape = UseRowShapeOf(item);
-            // A flat run lists no VR step (VRStepRuns).
+            // A flat run lists no VR step, unless the filter names it (VRStepRuns).
             if (UseRowVROnly(shape) && !VRRun)
+            {
+                if (filter != null)
+                    Skip(id, FlatSkip);
                 continue;
+            }
             float budget = UseRowBudget(item, shape);
             // Isolated takes these too, but a row whose setup fails or skips never reaches it, and the teardown's
             // ClearLeftovers would then sweep against an older step's snapshot.

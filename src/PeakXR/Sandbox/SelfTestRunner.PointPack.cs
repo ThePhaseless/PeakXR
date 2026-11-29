@@ -646,7 +646,9 @@ internal sealed partial class SelfTestRunner
         pointSawSecondary = pointSawWheel = false;
         float mark = CueMark();
         Script(free).Trigger = 1f;
+        // PackStash keeps every pointed refusal (the trigger was taken from the item), whatever the budget says.
         yield return ExpectCue(free, reason, mark);
+        yield return ShotAt("vr-432-point-" + reason, pack.Center());
         yield return PointWait(0.3f);
         Script(free).Trigger = 0f;
         EndGlance();
@@ -659,7 +661,7 @@ internal sealed partial class SelfTestRunner
     /// vr.432-point-pack-refusals: (a) a pack 3 m away gives OutOfReach (with the range hint), (b) a pack with every
     /// pocket filled (Backpack.Stash, Backpack.cs:119) gives PackFull, (c) an Apple packs refuse (its instance's
     /// <c>UIData.canBackpack</c> off) gives CantHolster, (d) a low wall between the aim and the pack gives NoPath, and a tall
-    /// one that hides it from the eye gives nothing. Each pull gets the cue, no wheel and no secondary use.
+    /// one that hides it from the eye gives nothing. Each pull gets the whole cue, no wheel and no secondary use.
     /// </summary>
     IEnumerator PointPackRefusalsStep()
     {

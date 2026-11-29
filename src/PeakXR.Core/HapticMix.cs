@@ -4,7 +4,7 @@ namespace PeakXR.Core;
 
 /// <summary>
 /// How much a pulse matters when two want the same hand: an OpenXR impulse replaces the one playing, so without an
-/// order a wind gust or heartbeat could cut a refusal's triple tick in half.
+/// order a wind gust could cut a refusal's triple tick in half.
 /// </summary>
 public enum HapticPriority : byte
 {
@@ -12,7 +12,7 @@ public enum HapticPriority : byte
     /// and resumes as soon as they end.</summary>
     Environment,
 
-    /// <summary>Background feel: heartbeat, wind gusts, warmth. Ducks under everything else.</summary>
+    /// <summary>Background feel: wind gusts, warmth. Ducks under everything else.</summary>
     Ambient,
 
     /// <summary>Feedback on what the hand did: contact, progress, a grab, a use.</summary>
@@ -44,7 +44,7 @@ public static class HapticScale
     public const float MaxStrength = 2f;
 
     /// <summary>A pulse of <paramref name="priority"/> plays at this <see cref="HapticDetail"/>: Essential drops the
-    /// Ambient feel (heartbeat, wind gusts, warmth).</summary>
+    /// Ambient feel (wind gusts, warmth).</summary>
     public static bool Plays(HapticDetail detail, HapticPriority priority) =>
         detail == HapticDetail.Full || priority > HapticPriority.Ambient;
 

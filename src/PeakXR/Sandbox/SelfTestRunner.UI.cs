@@ -1031,6 +1031,70 @@ internal sealed partial class SelfTestRunner
         found(world);
     }
 
+    /// <summary>The game's prompt text as the player sees it in VR: its em, cap and x heights in degrees from the eye,
+    /// for the note, and a fail when the em is under 1.9 degrees (<see cref="ReadableText.PromptDegrees"/>, the target
+    /// name's size, less 0.1 for the eye moving between the pose and the read).</summary>
+    static string PromptTextSize(TMP_Text t, string what, List<string> fails)
+    {
+        if (t == null || !t.gameObject.activeInHierarchy)
+        {
+            fails.Add(what + " not shown");
+            return what + " not shown";
+        }
+        float em = EmDegrees(t);
+        var face = t.font != null ? t.font.faceInfo : default;
+        float cap = face.pointSize > 0f ? em * face.capLine / face.pointSize : 0f;
+        float x = face.pointSize > 0f ? em * face.meanLine / face.pointSize : 0f;
+        if (em < ReadableText.PromptDegrees - 0.1f)
+            fails.Add(
+                F($"{what} {em:0.00} deg em, under {ReadableText.PromptDegrees - 0.1f:0.0} deg")
+            );
+        return F($"{what} em {em:0.00} deg, cap {cap:0.00}, x {x:0.00}");
+    }
+
+    /// <summary>Every prompt part the game shows now (name, primary, secondary, hold, lunge, struggle), each through
+    /// <see cref="PromptTextSize"/> on its largest enabled text, the one <c>SpatialBox.Enlarge</c> sizes the part by.
+    /// Smaller texts in the same part (a key label) grow with it but are not held to the floor. Fails when no part
+    /// shows.</summary>
+    static string PromptPartsSize(List<string> fails)
+    {
+        var gui = GUIManager.instance;
+        if (gui == null)
+        {
+            fails.Add("no game HUD");
+            return "no game HUD";
+        }
+        var parts = new (GameObject Part, string Name)[]
+        {
+            (gui.interactName, "name"),
+            (gui.interactPromptPrimary, "primary"),
+            (gui.interactPromptSecondary, "secondary"),
+            (gui.interactPromptHold, "hold"),
+            (gui.interactPromptLunge, "lunge"),
+            (gui.strugglePrompt != null ? gui.strugglePrompt.gameObject : null, "struggle"),
+        };
+        var sizes = new List<string>();
+        foreach (var (part, name) in parts)
+        {
+            if (part == null || !part.activeInHierarchy)
+                continue;
+            TMP_Text largest = null;
+            foreach (var t in part.GetComponentsInChildren<TMP_Text>(false))
+            {
+                if (t.enabled && (largest == null || t.fontSize > largest.fontSize))
+                    largest = t;
+            }
+            if (largest != null)
+                sizes.Add(PromptTextSize(largest, name, fails));
+        }
+        if (sizes.Count == 0)
+        {
+            fails.Add("no prompt part shown");
+            return "no prompt part shown";
+        }
+        return string.Join(", ", sizes);
+    }
+
     /// <summary>Em height of <paramref name="t"/> in degrees from the eye: its font size through its world scale.</summary>
     static float EmDegrees(TMP_Text t) =>
         ReadableText.Degrees(
@@ -1077,7 +1141,7 @@ internal sealed partial class SelfTestRunner
             }
             size[pass * 2] = EmDegrees(nameText);
             Affordance.ResetGate();
-            if (!Affordance.DenyAtHand(false, DenyReason.Locked))
+            if (!Affordance.DenyKeptAtHand(false, DenyReason.Locked))
             {
                 Fail("Locked refusal not accepted");
                 yield break;

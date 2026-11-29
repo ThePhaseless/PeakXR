@@ -74,8 +74,28 @@ public class IncrementalGcTests
         IncrementalGcStep.StillOff
     )]
     [InlineData("Auto", false, true, "-gc-max-time-slice 3", IncrementalGcStep.Add)]
-    // Flat and test launches stay as they are, unless the test flag asks.
-    [InlineData("Auto", false, false, "", IncrementalGcStep.None)]
+    // Flat removes PeakXR's line; test launches only with the test flag.
+    [InlineData("Auto", false, false, "", IncrementalGcStep.Remove)]
+    [InlineData("Auto", false, false, "-peakxr-selftest", IncrementalGcStep.None)]
+    [InlineData("Auto", true, false, "", IncrementalGcStep.Remove)]
+    [InlineData("Auto", true, false, "-peakxr-selftest", IncrementalGcStep.None)]
+    [InlineData("bogus", false, false, "", IncrementalGcStep.Remove)]
+    [InlineData("bogus", true, false, "-peakxr-selftest", IncrementalGcStep.None)]
+    [InlineData(
+        "bogus",
+        false,
+        false,
+        "-peakxr-selftest -peakxr-incgc-test",
+        IncrementalGcStep.Remove
+    )]
+    [InlineData(
+        "Auto",
+        true,
+        false,
+        "-peakxr-selftest -peakxr-incgc-test",
+        IncrementalGcStep.Remove
+    )]
+    [InlineData("NoRestart", true, false, "", IncrementalGcStep.Remove)]
     [InlineData("Auto", false, true, "-peakxr-selftest", IncrementalGcStep.None)]
     [InlineData("Auto", false, true, "-peakxr-mptest", IncrementalGcStep.None)]
     [InlineData("Auto", false, true, "-peakxr-compat", IncrementalGcStep.None)]
@@ -84,9 +104,16 @@ public class IncrementalGcTests
         false,
         false,
         "-peakxr-selftest -peakxr-incgc-test",
+        IncrementalGcStep.Remove
+    )]
+    [InlineData(
+        "Auto",
+        false,
+        true,
+        "-peakxr-selftest -peakxr-incgc-test",
         IncrementalGcStep.AddAndRestart
     )]
-    [InlineData("NoRestart", false, false, "-PEAKXR-INCGC-TEST", IncrementalGcStep.Add)]
+    [InlineData("NoRestart", false, false, "-PEAKXR-INCGC-TEST", IncrementalGcStep.Remove)]
     public void Decide(
         string setting,
         bool incremental,

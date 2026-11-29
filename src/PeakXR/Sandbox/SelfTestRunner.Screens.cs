@@ -207,7 +207,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.116: the boarding pass's lower-ascent arrow at its limit is disabled (BoardingPass.cs:186); a laser
-    /// press on it refuses with Locked and the arrow turned red, and the ascent stays.</summary>
+    /// press on it refuses with the Locked buzz (no ring, no tint), and the ascent stays.</summary>
     IEnumerator DisabledControlStep()
     {
         var kiosk = FindAnyObjectByType<AirportCheckInKiosk>();
@@ -243,8 +243,8 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.3f);
         float since = CueMark();
         yield return PullRight();
-        // The right trigger pulled, so the right hand must get the cue (not whichever laser last pressed).
-        yield return ExpectCue(false, DenyReason.Locked, since, true);
+        // The right trigger pulled, so the right hand must get the buzz (not whichever laser last pressed).
+        yield return ExpectBuzz(false, DenyReason.Locked, since);
         if (!stepOk)
             yield break;
         if (pass.ascentIndex != ascent)
@@ -254,7 +254,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.118: a locked cosmetic (its lock icon shown, PassportButton.cs:27-29) pressed by laser refuses with
-    /// Locked and its border red; a forward swipe on the last page bumps (EndStop) instead of flipping.</summary>
+    /// the Locked buzz (no ring, no tint); a forward swipe on the last page bumps (EndStop) instead of flipping.</summary>
     IEnumerator PassportLockedStep()
     {
         var passport = PassportManager.instance;
@@ -306,7 +306,7 @@ internal sealed partial class SelfTestRunner
             Script(free).Trigger = 0f;
             yield return Wait(0.1f);
             LogPassport("vr.118 after", locked, free);
-            yield return ExpectCue(free, DenyReason.Locked, since, true);
+            yield return ExpectBuzz(free, DenyReason.Locked, since);
             if (!stepOk)
                 yield break;
             notes.Add($"locked '{locked.name}': {cueNote}");
@@ -400,7 +400,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.119: a 4-character dialog typed by poking with the right fingertip ("ab12"), a fifth key refused
-    /// as full (PackFull, key red) with the text unchanged, then Done submits it.</summary>
+    /// as full (PackFull: its ring, no tint) with the text unchanged, then Done submits it.</summary>
     IEnumerator KeyboardTypeStep()
     {
         string result = null;
@@ -438,7 +438,7 @@ internal sealed partial class SelfTestRunner
         }
         float since = CueMark();
         yield return PokeKey('x', KeyKind.Character);
-        yield return ExpectCue(false, DenyReason.PackFull, since, true);
+        yield return ExpectCue(false, DenyReason.PackFull, since);
         if (!stepOk)
             yield break;
         if (VRKeyboard.DialogText != "ab12")
@@ -497,7 +497,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.120: the invite kiosk pressed while not in a Steam lobby (AirportInviteFriendsKiosk.cs:39-43 opens
-    /// nothing) refuses with Blocked on the nearer hand and, where the kiosk shows, tints it. Offline the kiosk is
+    /// nothing) refuses with the Blocked buzz on the nearer hand (no ring, no tint). Offline the kiosk is
     /// hidden (:36) and is pressed through the same call.</summary>
     IEnumerator InviteOfflineStep()
     {
@@ -516,7 +516,7 @@ internal sealed partial class SelfTestRunner
         var rig = VRRig.Instance;
         var at = kiosk.transform.position;
         bool shown = kiosk.gameObject.activeInHierarchy;
-        // The refusal rings at the kiosk itself; a player pressing it faces it (run 50: it sat 176 degrees off,
+        // The refusal is at the kiosk itself; a player pressing it faces it (run 50: it sat 176 degrees off,
         // behind the player, because the step pressed it from wherever the kiosk steps left the view).
         float turn = Vector3.SignedAngle(
             Flat(rig.Head.forward),
@@ -533,7 +533,7 @@ internal sealed partial class SelfTestRunner
         Affordance.ResetGate();
         float since = CueMark();
         kiosk.Interact(Character.localCharacter);
-        yield return ExpectCue(left, DenyReason.Blocked, since, shown);
+        yield return ExpectBuzz(left, DenyReason.Blocked, since);
         // The airport steps after this one start from the view they had.
         rig.RotateYaw(-turn);
         // Offline the kiosk hides itself (AirportInviteFriendsKiosk.cs:36), so no hand can press it: the call stands in.
@@ -665,7 +665,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.130: the boarding pass's Start pressed by laser while a load runs (the load flag set for the press)
-    /// does nothing in vanilla (AirportCheckInKiosk.cs:117-123) and refuses with NotNow, the button red.</summary>
+    /// does nothing in vanilla (AirportCheckInKiosk.cs:117-123) and refuses with the NotNow buzz (no ring, no
+    /// tint).</summary>
     IEnumerator LoadingWaitStep()
     {
         var kiosk = FindAnyObjectByType<AirportCheckInKiosk>();
@@ -692,17 +693,16 @@ internal sealed partial class SelfTestRunner
         float since = CueMark();
         yield return PullRight();
         LoadingFlag(false);
-        yield return ExpectCue(false, DenyReason.NotNow, since, true);
+        yield return ExpectBuzz(false, DenyReason.NotNow, since);
         if (stepOk)
             stepNote =
                 $"{cueNote}; shortcut: the load flag is set by the test (LoadingScreenHandler._loading), no real load runs";
     }
 
     /// <summary>
-    /// vr.131: a game modal opening rings the notice (NotNow) once ui.world has placed it, the ring on its first button,
-    /// on the hand whose laser pressed last (ModalBellPatch rings <c>LaserPointer.PressLeft</c>): the hand that just
-    /// answered a question hears the next one. Each hand in turn answers the open modal with a laser click (a modal
-    /// button closes it, ModalButtonsField.cs:24), then a new modal must ring that hand and not the other.
+    /// vr.131: a game modal opening gets no PeakXR cue (its bell is retired: the game's own modal is enough). Each hand
+    /// in turn answers the open modal with a laser click (a modal button closes it, ModalButtonsField.cs:24), then a
+    /// new modal must stay quiet on both hands.
     /// shortcut: the modals come from the game's console test (Modal.cs:84-87, Open :64); offline nothing else asks.
     /// </summary>
     IEnumerator ModalBellStep()
@@ -774,10 +774,10 @@ internal sealed partial class SelfTestRunner
             yield return Until(() => Zorro.UI.Modal.Modal.IsOpen, 1f, "modal did not reopen");
             if (!stepOk)
                 yield break;
-            yield return ExpectCue(left, DenyReason.NotNow, since, false, 1.5f);
+            yield return ExpectNoCue(left, since, 1.5f);
             if (!stepOk)
                 yield break;
-            notes.Add($"after a {hand} answer: {cueNote}");
+            notes.Add($"after a {hand} answer: no cue");
             yield return ExpectNoCue(!left, since, 0f);
             if (!stepOk)
                 yield break;

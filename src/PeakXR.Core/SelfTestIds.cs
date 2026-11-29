@@ -34,9 +34,11 @@ public static class SelfTestIds
     public static readonly string[] Known =
     {
         "00-title",
+        "00b-flat-vanilla",
         "01-airport",
         "01b-item-room-props",
         "01c-item-room-layout",
+        "01d-flat-idle",
         "02-settings-vr",
         "04-beach",
         "04b-bug-report",
@@ -173,7 +175,6 @@ public static class SelfTestIds
         "vr.156-head-near-wall",
         "vr.157-spectate-point",
         "vr.158-arm-swing-still",
-        "vr.159-amulet-pips",
         "vr.16-snap-turn",
         "vr.160-use-routes",
         "vr.161-drink",
@@ -201,7 +202,6 @@ public static class SelfTestIds
         "vr.19-laser",
         "vr.20-holster",
         "vr.21-bugle",
-        "vr.210-heartbeat",
         "vr.211-shiver",
         "vr.212-tornado-brace",
         "vr.213-lava-sting",

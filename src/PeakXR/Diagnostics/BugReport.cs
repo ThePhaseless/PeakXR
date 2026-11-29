@@ -58,7 +58,7 @@ internal static class BugReport
     {
         if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
         {
-            Affordance.Deny(left, at, DenyReason.TooSoon);
+            Affordance.DenyKept(left, at, DenyReason.TooSoon);
             return false;
         }
         string folder = null;
@@ -86,7 +86,7 @@ internal static class BugReport
             System.Threading.Volatile.Write(ref busy, 0);
             Plugin.Log.LogError(UserPath.Redact($"[debug] bug report not saved ({folder}): {e}"));
             LastError = e.Message;
-            Affordance.Deny(left, at, DenyReason.CantUse);
+            Affordance.DenyKept(left, at, DenyReason.CantUse);
             return false;
         }
     }
@@ -129,7 +129,7 @@ internal static class BugReport
             Plugin.Log.LogError(
                 UserPath.Redact($"[debug] bug report {LastFolder} failed: {error}")
             );
-            Affordance.Deny(cueLeft, cueAt, DenyReason.CantUse);
+            Affordance.DenyKept(cueLeft, cueAt, DenyReason.CantUse);
             return;
         }
         Plugin.Log.LogMessage(UserPath.Redact($"[debug] bug report saved: {LastFolder}"));
@@ -279,6 +279,7 @@ internal static class BugReport
     {
         const string s = "VR";
         Try(info, s, "requested", () => VRSession.Requested.ToString());
+        Try(info, s, "start", () => VRSession.Start.ToString());
         Try(info, s, "running", () => $"{VRSession.Running}, active {VRSession.Active}");
         Try(info, s, "runtime", () => XRRuntimeInfo.Description);
         Try(info, s, "devices", XRInputSampler.DeviceNames);

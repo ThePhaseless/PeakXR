@@ -1,10 +1,8 @@
 using System.Reflection;
 using HarmonyLib;
 using PeakXR.Avatar;
-using PeakXR.Core;
 using PeakXR.Framework;
 using PeakXR.Interact;
-using PeakXR.UI.Affordances;
 using PeakXR.VR;
 using Photon.Pun;
 using UnityEngine;
@@ -182,7 +180,8 @@ internal static class SocialPatches
     /// never hovers a thorn, but a hand pick does: GUIManager.OnInteractChange (GUIManager.cs:1057-1069) then throws in
     /// HoverExit before it takes the new hover, and repeats every frame, which stops the rest of GUIManager.LateUpdate
     /// (prompts, wheels, wrist readouts). Creates the block the way <c>AddPropertyBlock</c> does before either runs;
-    /// with no renderer at all there is nothing to highlight, so the call is skipped.
+    /// with no renderer at all there is nothing to highlight, so the call is skipped. Outside VR the game runs as
+    /// vanilla.
     /// </summary>
     [HarmonyPatch]
     internal static class ThornHover
@@ -202,6 +201,8 @@ internal static class SocialPatches
 
         private static bool Prefix(ThornOnMe __instance)
         {
+            if (!VRSession.Active)
+                return true;
             if (Block(__instance) != null)
                 return true;
             if (__instance.mainRenderer == null)
@@ -260,53 +261,19 @@ internal static class SocialPatches
         }
     }
 
-    /// <summary>CharacterCarrying.RPCA_StartCarry (CharacterCarrying.cs:56-84) drops the carrier's worn pack at the
-    /// lifted friend's torso (:59-67). For the local VR player, a notice marks where it lies.</summary>
+    /// <summary>CharacterCarrying.RPCA_StartCarry (CharacterCarrying.cs:56-84): counts the local VR player's lifts
+    /// (<see cref="SocialHands.CarryStarts"/>) for the self-test. The pack it drops (:59-67) is the game's to show.</summary>
     [HarmonyPatch]
     internal static class CarryDropsPack
     {
         private static MethodBase TargetMethod() =>
             GameMember.Method(typeof(CharacterCarrying), "RPCA_StartCarry", [typeof(PhotonView)]);
 
-        private static bool IsLocal(CharacterCarrying carrying)
+        private static void Prefix(CharacterCarrying __instance)
         {
             var c = Character.localCharacter;
-            return VRSession.Active
-                && c != null
-                && c.refs.carriying == carrying
-                && c.player != null;
-        }
-
-        private static void Prefix(CharacterCarrying __instance, out bool __state)
-        {
-            bool local = IsLocal(__instance);
-            if (local)
+            if (VRSession.Active && c != null && c.refs.carriying == __instance && c.player != null)
                 SocialHands.CarryStarts++;
-            __state = local && !Character.localCharacter.player.backpackSlot.IsEmpty();
-        }
-
-        private static void Postfix(
-            CharacterCarrying __instance,
-            PhotonView targetView,
-            bool __state
-        )
-        {
-            if (!__state || !IsLocal(__instance) || targetView == null)
-                return;
-            var friend = targetView.GetComponent<Character>();
-            if (friend == null || !Character.localCharacter.player.backpackSlot.IsEmpty())
-                return;
-            var at =
-                friend.refs.ragdoll != null
-                && friend.refs.ragdoll.partDict.TryGetValue(BodypartType.Torso, out var torso)
-                    ? torso.transform.position
-                    : friend.Center;
-            Affordance.Inform(
-                SocialHands.Instance.CarryLeft,
-                at,
-                DenyReason.Dropped,
-                DenyHint.At(at)
-            );
         }
     }
 

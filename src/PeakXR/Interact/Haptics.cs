@@ -16,7 +16,7 @@ namespace PeakXR.Interact;
 /// inside its floor and ceiling (<see cref="HapticVocabulary.Bound"/>) and multiplied by the one slider,
 /// <c>Interaction.HapticStrength</c> (<see cref="HapticScale.Felt"/>). Each hand is one channel
 /// (<see cref="HapticChannel"/>): a pulse of lower <see cref="HapticPriority"/> than the one still playing is dropped,
-/// and ambient feel ducks under cues, so a heartbeat never cuts a refusal's triple tick.</para></summary>
+/// and ambient feel ducks under cues, so a wind gust never cuts a refusal's triple tick.</para></summary>
 internal static class Haptics
 {
     private static InputDevice leftDevice;
@@ -62,7 +62,7 @@ internal static class Haptics
     /// hand: a repeating pulse of the same priority (an ALARM train) yields instead of cutting it.</summary>
     public static bool Held(bool left) => Channels[left ? 0 : 1].Held(Time.unscaledTime);
 
-    /// <summary><c>Interaction.HapticDetail</c> is Full: the cues folded into it (heartbeat, wind gusts, near wall,
+    /// <summary><c>Interaction.HapticDetail</c> is Full: the cues folded into it (wind gusts, near wall,
     /// climb catch and vine, grasp and pal-jump thumps, launcher recoil) play.</summary>
     public static bool Detailed => InteractConfig.Instance.HapticDetail == HapticDetail.Full;
 

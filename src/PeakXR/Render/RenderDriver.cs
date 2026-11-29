@@ -797,17 +797,6 @@ internal sealed class RenderDriver : MonoBehaviour
                 $"{Tag} adaptive quality: render scale {urp.renderScale:0.00} ({appliedAdaptive:0.00} of RenderScale), applied at {when}"
             )
         );
-        var rig = VRRig.Instance;
-        bool left = VRInput.OffHandLeft;
-        var hand = rig != null ? rig.Hand(left) : null;
-        if (hand != null)
-            Affordance.Inform(
-                left,
-                hand.position,
-                DenyReason.HappenedHere,
-                DenyHint.Wrist(),
-                System.FormattableString.Invariant($"Render scale {appliedAdaptive:0.00}")
-            );
     }
 
     /// <summary>Headset camera: no TAA (temporal smearing, and URP cannot run it with XR dynamic resolution),

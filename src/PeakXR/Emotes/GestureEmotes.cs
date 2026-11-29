@@ -19,7 +19,7 @@ namespace PeakXR.Emotes;
 /// carrying a friend, passed out, dead, in a menu or with a wheel open, nor on a hand whose grip is busy (a climber's
 /// reaching hands look like a wave, an ordinary grip like a thumbs-up). The thumbs-up also needs an empty-handed fist
 /// held still out in front, its thumb just lifted off a button (EmoteGestures.ThumbIntent). Gestures track only on
-/// the ground and away from holds, so noise is never refused; a played emote is confirmed on the hand (HappenedHere).
+/// the ground and away from holds, so noise is never refused.
 /// </summary>
 [DefaultExecutionOrder(31060)]
 internal sealed class GestureEmotes : MonoBehaviour
@@ -219,20 +219,15 @@ internal sealed class GestureEmotes : MonoBehaviour
             tookAt[1] = Time.unscaledTime;
         if (Time.time < nextAt)
         {
-            // A dwell gesture fires once per hold: one light notice that the cooldown held it back, never silence.
+            // A dwell gesture fires once per hold: one buzz that the cooldown held it back, never silence.
             if (thumbLeft || thumbRight)
-                Affordance.Inform(
-                    thumbLeft,
-                    rig.Hand(thumbLeft).position,
-                    DenyReason.TooSoon,
-                    default
-                );
+                Affordance.DenyAtHand(thumbLeft, DenyReason.TooSoon);
             return;
         }
         if (wavedLeft || wavedRight)
-            Play(c, wave, wavedLeft, rig.Hand(wavedLeft));
+            Play(c, wave, wavedLeft);
         else if (thumbLeft || thumbRight)
-            Play(c, thumbsUp, thumbLeft, rig.Hand(thumbLeft));
+            Play(c, thumbsUp, thumbLeft);
     }
 
     /// <summary>A deliberate thumbs-up (EmoteGestures.ThumbIntent): a tracked fist, thumb lifted and up, held still out
@@ -319,10 +314,9 @@ internal sealed class GestureEmotes : MonoBehaviour
             || PhysicalInteraction.HandTarget(left) != null;
     }
 
-    /// <summary>Plays the emote and confirms it on the gesturing hand: the notice tick, bell and pin ring
-    /// (HappenedHere), so the sender knows the peers saw it. Gestures are only tracked on the ground, so a
-    /// ground-only emote (EmoteWheelData.requireGrounded) is never refused from a gesture.</summary>
-    private void Play(Character c, Emote emote, bool left, Transform hand)
+    /// <summary>Plays the emote. Gestures are only tracked on the ground, so a ground-only emote
+    /// (EmoteWheelData.requireGrounded) is never refused from a gesture.</summary>
+    private void Play(Character c, Emote emote, bool left)
     {
         if (emote.Anim == null)
             return;
@@ -331,7 +325,6 @@ internal sealed class GestureEmotes : MonoBehaviour
         LastPlayed = emote.Anim;
         PlayCount++;
         playEmote(c.refs.animations, emote.Anim);
-        Affordance.Inform(left, hand.position, DenyReason.HappenedHere, default);
     }
 
     /// <summary>The hand is within reach of terrain it would climb (interact.physical's climb probe: a sphere of

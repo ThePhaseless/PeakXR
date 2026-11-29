@@ -19,13 +19,17 @@ namespace PeakXR.Sandbox;
 /// watching (over the shoulder, behind the back, busy climbing or moving the body): the ring need not be in view, and
 /// the sound and the haptic, which every cue requires, carry it. A step acting with a hand in front of the body looks
 /// at it first (<see cref="LookAtHand"/>) and keeps the view check.</item>
+/// <item><c>IEnumerator ExpectBuzz(bool left, DenyReason reason, float since, float within = 1f)</c>: a haptic-only
+/// refusal (<see cref="CueBudget.HapticOnly"/>): the reason and a delivered pulse on that hand, and no ring for it
+/// (<see cref="CueCapture.Buzzed"/>), judged once a wrongly drawn ring would have faded in.</item>
 /// <item><c>IEnumerator ExpectFeel(bool left, CueFeel feel, float since, float within = 1f)</c>: a non-refusal feel
 /// (progress, contact, cancel, end stop, danger) reached that hand.</item>
 /// <item><c>IEnumerator ExpectNoCue(bool left, float since, float within = 1f)</c>: for paths that must stay quiet;
 /// fails on any reason, ring or pulse on that hand since <c>since</c> (<see cref="CueCapture.Quiet"/>). Waits
 /// until <c>since + within</c>; pass 0 to check at once.</item>
 /// </list>
-/// The capture records ui.affordance's refusals and notices (<see cref="Affordance.Deny"/>, <c>Inform</c>), not hovers.
+/// The capture records ui.affordance's refusals and notices (<see cref="Affordance.Deny"/>, <c>Inform</c>), not hovers
+/// or marks: a step sees those through <see cref="AffordanceRuntime.HoverDrawn(bool, out DenyReason, out UnityEngine.Vector3)"/>.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -138,6 +142,24 @@ internal sealed partial class SelfTestRunner
             cueNote = why;
         else
             Fail($"{feel} on the {(left ? "left" : "right")} hand within {within:0.0} s: {why}");
+    }
+
+    IEnumerator ExpectBuzz(bool left, DenyReason reason, float since, float within = 1f)
+    {
+        RecordOnly("buzz from CueCapture");
+        cueNote = null;
+        while (!CueLog.Capture.Buzzed(left, reason, since, out _) && CueLog.Now < since + within)
+            yield return null;
+        // The pulse lands before a ring would reach a readable opacity: wait out the fade-in, then judge "no ring".
+        float settle = CueLog.Now + DenyFade.In + 0.15f;
+        while (CueLog.Now < settle)
+            yield return null;
+        if (CueLog.Capture.Buzzed(left, reason, since, out string why))
+            cueNote = why;
+        else
+            Fail(
+                $"{reason} buzz on the {(left ? "left" : "right")} hand within {within:0.0} s: {why}"
+            );
     }
 
     IEnumerator ExpectNoCue(bool left, float since, float within = 1f)

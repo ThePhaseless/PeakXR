@@ -9,7 +9,13 @@ public class ItemMirrorTests
     [InlineData("Berrynana Yellow")]
     [InlineData("MagicBean")]
     [InlineData("Mushroom Lace Poison")]
-    public void TheShotCheckedItems_HaveTheirPlane(string name)
+    // From the drawn meshes (docs/research/item-left-meshes.csv): the plain or collider plane put the hand on another
+    // part or showed the item turned.
+    [InlineData("Amulet_Clone")]
+    [InlineData("Pepper Berry")]
+    [InlineData("Mushroom Glow")]
+    [InlineData("Shell Big")]
+    public void TheCheckedItems_HaveTheirPlane(string name)
     {
         Assert.True(ItemMirror.TryGet(name, out var plane));
         TestUtil.Near(1f, plane.Normal.Length(), 1e-4f);
@@ -37,13 +43,34 @@ public class ItemMirrorTests
         Assert.Equal(0.018f, plane.Offset, 1e-4f);
     }
 
+    [Fact]
+    public void EveryListedPlane_KeepsTheItemsFront()
+    {
+        // A plane across the front would show the player another side in the left hand (#254: Amulet_Clone's earlier
+        // leaning plane showed its profile): the front lies in the plane, so it faces the same way mirrored.
+        foreach (var name in ItemMirror.Names)
+        {
+            if (!ItemFront.TryGet(name, out var front))
+                continue;
+            Assert.True(ItemMirror.TryGet(name, out var plane));
+            Assert.True(
+                MathF.Abs(Vector3.Dot(plane.Normal, Vector3.Normalize(front))) < 0.1f,
+                name
+            );
+        }
+    }
+
     [Theory]
-    [InlineData("Amulet_Clone")]
     [InlineData("Napberry")]
     [InlineData("Winterberry Yellow")]
     [InlineData("Compass")]
+    // Its mesh plane through the stem and hook moved vr.244's far-end box point across the hand, and no shot showed the
+    // hook (item-left-holds.md).
+    [InlineData("Parasol")]
+    [InlineData("Parasol_Roots Variant")]
     public void ItemsALeanShowedOtherwise_AreLeftToTheColliders(string name) =>
-        // Their leaning planes showed the profile or hid the leaf in the left hand (review sheets, #254).
+        // Their collider-measured leaning planes showed the profile or hid the leaf in the left hand (review sheets,
+        // #254); Amulet_Clone now has its mesh plane, which holds its face in the plane.
         Assert.False(ItemMirror.TryGet(name, out _));
 }
 
@@ -53,6 +80,21 @@ public class ItemMirrorRulesTests
     [Theory]
     [InlineData("RitualDagger", -0.22f, -0.35f, -0.31f, 0.16f, 1.09f, 0.13f, 0.15f, 0.23f, -0.04f)]
     [InlineData("FireWood", -0.20f, -0.45f, -0.17f, 0.34f, 0.47f, 0.12f, 0.20f, 0.08f, -0.08f)]
+    // The mesh-measured planes, with the prefab's drawn box and Hand_R from the UnityPy extraction (tools/mesh/extract.py;
+    // item-grab-shapes.csv has the same Hand_R and the vertex bounds).
+    [InlineData("Pepper Berry", -0.23f, -0.61f, -0.34f, 0.28f, 0.14f, 0.22f, 0.14f, -0.34f, -0.27f)]
+    [InlineData(
+        "Mushroom Glow",
+        -0.17f,
+        -0.18f,
+        -0.20f,
+        0.15f,
+        0.26f,
+        0.17f,
+        0.17f,
+        -0.02f,
+        -0.09f
+    )]
     [InlineData(
         "Flag_Plantable_Checkpoint",
         -0.25f,
@@ -84,6 +126,25 @@ public class ItemMirrorRulesTests
         Assert.True(ItemMirror.TryGet(name, out var plane));
         if (LeftHold.HasLongAxis(max - min))
             Assert.False(LeftHold.TurnsEnd(plane, grip, HeldItemShape.FarEnd(min, max, grip)));
+    }
+
+    [Theory]
+    // Drawn boxes from the UnityPy extraction (tools/mesh/extract.py): no side clearly leads, so the far end means
+    // nothing and the named plane may face either way along it.
+    [InlineData("Shell Big", -0.63f, -0.63f, -0.52f, 0.81f, 0.77f, 0.94f)]
+    [InlineData("Amulet_Clone", -0.32f, -0.15f, -0.12f, 0.34f, 0.39f, 0.47f)]
+    public void RoundNamedItems_HaveNoFarEnd(
+        string name,
+        float x0,
+        float y0,
+        float z0,
+        float x1,
+        float y1,
+        float z1
+    )
+    {
+        Assert.True(ItemMirror.TryGet(name, out _));
+        Assert.False(LeftHold.HasLongAxis(new Vector3(x1 - x0, y1 - y0, z1 - z0)));
     }
 
     [Fact]

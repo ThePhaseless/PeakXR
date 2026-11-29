@@ -204,7 +204,7 @@ internal sealed class LaserPointer
         SetBlocked(pick.Blocked);
         visualPoint = shown;
         if (blocked)
-            Affordance.Hover(hands.ActiveLeft, shown, DenyReason.Blocked);
+            Affordance.Hover(hands.ActiveLeft, shown, DenyReason.Blocked, keep: true);
 
         Over = over;
         OverLeft = hands.ActiveLeft;
@@ -214,8 +214,6 @@ internal sealed class LaserPointer
         SetHoverLook(hoverSelectable != null && !blocked);
         bool locked = lockedSelectable != null && !blocked && IsLocked(lockedSelectable);
         SetLockedLook(locked);
-        if (locked)
-            Affordance.Hover(hands.ActiveLeft, shown, DenyReason.Locked);
         if (hands.Pressed)
             Press(system, over, aim);
         if (hands.Held)
@@ -288,10 +286,6 @@ internal sealed class LaserPointer
 
     private static bool IsLocked(Selectable s) =>
         s != null && s.isActiveAndEnabled && !s.IsInteractable();
-
-    /// <summary>What turns red on a locked control: its own target graphic, else any graphic on it.</summary>
-    internal static Component LockTint(Selectable s) =>
-        s.targetGraphic != null ? s.targetGraphic : s.GetComponent<Graphic>();
 
     private void SetLockedLook(bool value)
     {
@@ -369,16 +363,10 @@ internal sealed class LaserPointer
         PressedControl = over != null ? over.GetComponentInParent<Selectable>() : null;
         // The blocker in front takes the press, as in vanilla; say why the control behind does not react.
         if (blocked)
-            Affordance.Deny(hands.ActiveLeft, visualPoint, DenyReason.Blocked);
-        // A disabled control ignores the press in vanilla too; the cue says it is locked, on the control itself.
+            Affordance.DenyKept(hands.ActiveLeft, visualPoint, DenyReason.Blocked);
+        // A disabled control ignores the press in vanilla too: the buzz says so; the greyed beam already shows it.
         else if (lockedSelectable != null && IsLocked(lockedSelectable))
-            Affordance.Deny(
-                hands.ActiveLeft,
-                visualPoint,
-                DenyReason.Locked,
-                default,
-                LockTint(lockedSelectable)
-            );
+            Affordance.Deny(hands.ActiveLeft, visualPoint, DenyReason.Locked);
         if (over == null)
         {
             // Evidence for presses that did nothing (a pause menu near a wall ignored two clicks): log the miss.

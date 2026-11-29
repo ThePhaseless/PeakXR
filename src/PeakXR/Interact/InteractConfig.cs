@@ -252,8 +252,7 @@ internal sealed class InteractConfig
                 s,
                 "StaminaHaptics",
                 true,
-                "While climbing, one gripping hand feels a warning beat below 15% stamina, faster as it runs out, and a "
-                    + "slip when you start sliding down the wall."
+                "While climbing, a gripping hand feels a slip and a tick when you start sliding down the wall."
             ),
             armLunge = file.Bind(
                 s,
@@ -323,7 +322,7 @@ internal sealed class InteractConfig
                 s,
                 "HapticDetail",
                 HapticDetail.Full,
-                "Full: every vibration, including the extras: heartbeat, wind gusts, near-wall tick, climb catch and "
+                "Full: every vibration, including the extras: wind gusts, near-wall tick, climb catch and "
                     + "vine feel, grasp and pal-jump thumps, launcher recoil, fire warmth. Essential: only grabs, uses, progress, "
                     + "refusals and danger."
             ),

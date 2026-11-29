@@ -37,14 +37,15 @@ internal static class IncrementalGcSetup
         {
             string[] args = Environment.GetCommandLineArgs();
             bool incremental = mono_gc_is_incremental() != 0;
-            var step = IncrementalGc.Decide(ReadSetting(), incremental, vr, args);
+            string setting = ReadSetting();
+            var step = IncrementalGc.Decide(setting, incremental, vr, args);
             string path = Path.Combine(dataDir, "boot.config");
             switch (step)
             {
                 case IncrementalGcStep.Remove:
                     if (Rewrite(path, IncrementalGc.RemoveLine))
                         log.LogInfo(
-                            $"Incremental GC: Render.IncrementalGC is Off, removed '{IncrementalGc.Line}' from boot.config; it applies from the next launch"
+                            $"Incremental GC: {(IncrementalGc.Choice(setting) == "Off" ? "Render.IncrementalGC is Off" : "no VR this launch")}, removed '{IncrementalGc.Line}' from boot.config; it applies from the next launch"
                         );
                     break;
                 case IncrementalGcStep.StillOff:

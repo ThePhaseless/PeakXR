@@ -486,16 +486,17 @@ internal sealed class VRKeyboard : MonoBehaviour
             Close(submitted: false);
     }
 
-    private void Press(int index, bool left)
+    /// <summary>Presses key <paramref name="index"/>; false when it did nothing (closed, or a refused character).</summary>
+    private bool Press(int index, bool left)
     {
         if (!open)
-            return;
+            return false;
         var key = keys[index];
         switch (key.Kind)
         {
             case KeyKind.Character:
                 if (!Type(index, key.Output(shift), left))
-                    return;
+                    return false;
                 if (shift)
                 {
                     shift = false;
@@ -504,7 +505,7 @@ internal sealed class VRKeyboard : MonoBehaviour
                 break;
             case KeyKind.Space:
                 if (!Type(index, ' ', left))
-                    return;
+                    return false;
                 break;
             case KeyKind.Backspace:
                 Erase();
@@ -521,10 +522,11 @@ internal sealed class VRKeyboard : MonoBehaviour
                 break;
         }
         Flash(index);
+        return true;
     }
 
     /// <summary>Types <paramref name="c"/>; a key whose character the field rejects (full, or its own validation)
-    /// refuses with the usual cue at that key, tinted, instead of flashing as if it typed.</summary>
+    /// refuses with the usual cue at that key instead of flashing as if it typed.</summary>
     private bool Type(int index, char c, bool left)
     {
         var before = field != null ? field.text : entry.Text;
@@ -537,8 +539,7 @@ internal sealed class VRKeyboard : MonoBehaviour
         );
         if (reason == DenyReason.None)
             return true;
-        var image = keyImages[index];
-        Affordance.Deny(left, image.transform.position, reason, default, image);
+        Affordance.DenyKept(left, keyImages[index].transform.position, reason);
         return false;
     }
 
@@ -606,13 +607,15 @@ internal sealed class VRKeyboard : MonoBehaviour
                 hit = i;
                 break;
             }
-        // The panel faces away from the player, so "in front" is toward -Z.
-        if (poke.Update(-local.z * scale, hit >= 0) && hit >= 0)
-        {
-            Press(hit, left);
-            if (UIKeyboardFeature.Haptics.Value > 0f)
-                UIHaptics.Play(left, HapticVocabulary.Tick);
-        }
+        // The panel faces away from the player, so "in front" is toward -Z. A refused key has its own deny buzz;
+        // the TICK is for a key that took.
+        if (
+            poke.Update(-local.z * scale, hit >= 0)
+            && hit >= 0
+            && Press(hit, left)
+            && UIKeyboardFeature.Haptics.Value > 0f
+        )
+            UIHaptics.Play(left, HapticVocabulary.Tick);
     }
 
     private void Flash(int index)

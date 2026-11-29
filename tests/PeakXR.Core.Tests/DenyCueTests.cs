@@ -18,22 +18,19 @@ public class DenyCueTests
     }
 
     [Fact]
-    public void Glyphs_EveryReasonHasAShape_PinOnlyForNotices()
+    public void Glyphs_EveryReasonHasAShape_NoticesAndCoachingAreBareRings()
     {
         for (var r = DenyReason.None + 1; r < DenyReason.Count; r++)
         {
             var g = DenyGlyph.For(r);
-            bool notice =
-                r
-                is DenyReason.Stowed
-                    or DenyReason.Dropped
-                    or DenyReason.Revived
-                    or DenyReason.HappenedHere;
-            Assert.True(notice == (g == CueGlyph.Pin), $"{r}: {g}");
             Assert.True(Enum.IsDefined(g), r.ToString());
+            // The pin stood above the ring for notices; no reason draws it any more.
+            Assert.NotEqual(CueGlyph.Pin, g);
         }
+        Assert.Equal(CueGlyph.None, DenyGlyph.For(DenyReason.Coach));
+        Assert.Equal(CueGlyph.None, DenyGlyph.For(DenyReason.HappenedHere));
         Assert.Equal(CueGlyph.Slash, DenyGlyph.For(DenyReason.NoWall));
-        Assert.Equal(CueGlyph.TwoHands, DenyGlyph.For(DenyReason.NeedsTwoHands));
+        Assert.Equal(CueGlyph.None, DenyGlyph.For(DenyReason.NeedsTwoHands));
         Assert.Equal(CueGlyph.Slash, DenyGlyph.For(DenyReason.CantUse));
     }
 

@@ -4092,8 +4092,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// feed-refuse: a non-food item (not <c>canUseOnFriend</c>) resting at the host's mouth, trigger up, is refused after
-    /// the mouth dwell (CharacterInteractible.HasItemCanUseOnFriend, :90): CantUse at that hand with the item turned
-    /// red, and B gets no feed RPC.
+    /// the mouth dwell (CharacterInteractible.HasItemCanUseOnFriend, :90): the CantUse buzz at that hand (no ring, no
+    /// tint), and B gets no feed RPC.
     /// </summary>
     IEnumerator FeedRefuse()
     {
@@ -4144,9 +4144,9 @@ internal sealed partial class SelfTestRunner
             nearLeft,
             item,
             Host(),
-            () => CueLog.Capture.Fired(nearLeft, DenyReason.CantUse, nearMark, true, out _)
+            () => CueLog.Capture.Buzzed(nearLeft, DenyReason.CantUse, nearMark, out _)
         );
-        yield return ExpectCue(nearLeft, DenyReason.CantUse, nearMark, true, 0.5f);
+        yield return ExpectBuzz(nearLeft, DenyReason.CantUse, nearMark, 0.5f);
         if (!stepOk)
         {
             failNote += F(
@@ -4244,7 +4244,7 @@ internal sealed partial class SelfTestRunner
                         .U()
                     : goal
             );
-            if (inZoneYet && CueLog.Capture.Fired(left, DenyReason.CantUse, mark, true, out _))
+            if (inZoneYet && CueLog.Capture.Buzzed(left, DenyReason.CantUse, mark, out _))
             {
                 mouthCue = true;
                 break;
@@ -4265,20 +4265,20 @@ internal sealed partial class SelfTestRunner
             Fail("nothing said while the item rested against the host: " + held);
             yield break;
         }
-        var restCue = mouthCue ? cueNote : "the near band's refusal still standing as a ring";
+        var restCue = mouthCue ? cueNote : "the near band's refusal still standing";
         if (mouthCue)
         {
-            yield return ExpectCue(left, DenyReason.CantUse, mark, true, 0.5f);
+            yield return ExpectBuzz(left, DenyReason.CantUse, mark, 0.5f);
             if (!stepOk)
                 yield break;
             restCue = cueNote;
         }
-        // The squeeze is the other try: refused in full on each press, wherever the body kept the item (HandOver.Step at
+        // The squeeze is the other try: buzzed on each press, wherever the body kept the item (HandOver.Step at
         // the mouth, the item's own refusal beside it).
         Affordance.ResetGate();
         float squeeze = CueMark();
         Script(left).Trigger = 1f;
-        yield return ExpectCue(left, DenyReason.CantUse, squeeze, true, 0.5f);
+        yield return ExpectBuzz(left, DenyReason.CantUse, squeeze, 0.5f);
         Script(left).Trigger = 0f;
         if (stepOk)
             stepNote =
@@ -4288,7 +4288,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>reach-deny: an empty hand grips a host who needs no help (CharacterGrabbing.TargetCanBeHelped,
-    /// :293): NotInTrouble at that hand, no tint (D10), and no reach starts.</summary>
+    /// :293): the NotInTrouble buzz at that hand (no ring), and no reach starts.</summary>
     IEnumerator ReachDeny()
     {
         yield return ToHost(0.6f);
@@ -4304,7 +4304,7 @@ internal sealed partial class SelfTestRunner
         yield return GripHostHand(false);
         if (stepSkip != null)
             yield break;
-        yield return ExpectCue(false, DenyReason.NotInTrouble, gripMark, false);
+        yield return ExpectBuzz(false, DenyReason.NotInTrouble, gripMark);
         if (!stepOk)
             yield break;
         for (float end = Now + 0.5f; Now < end; )
@@ -4565,7 +4565,7 @@ internal sealed partial class SelfTestRunner
     /// out, Character.HandlePassedOut :574-579, and a carried friend who wakes is dropped, CharacterCarrying.Update
     /// :29-31). A stoops to the body on the ground (<see cref="ReachDown"/>, a player squats; standing it is 1.3 m of
     /// arm) and both hands on it lift them (CharacterInteractible.Interact :114-124, RPCA_StartCarry,
-    /// CharacterCarrying.cs:56). A worn pack drops at their torso (:59-67), marked by a Dropped notice. A stands, grips
+    /// CharacterCarrying.cs:56). A worn pack drops at their torso (:59-67), where the game shows it. A stands, grips
     /// open, and the host stays carried for <see cref="MpCarryHold"/>; then a grip on the carried host drops them
     /// (Interact :116-119).
     /// </summary>
@@ -4637,7 +4637,6 @@ internal sealed partial class SelfTestRunner
             $"{steps} step(s) beside the body; torso {FlatDistance(eyeAt, HostPart(host, BodypartType.Torso)):0.00} m and hip {FlatDistance(eyeAt, HostPart(host, BodypartType.Hip)):0.00} m from the eye on the level"
         );
         bool pack = c.player != null && !c.player.backpackSlot.IsEmpty();
-        float mark = CueMark();
         yield return ReachDown(true, () => HostPart(host, BodypartType.Torso), 0.6f);
         yield return ReachDown(false, () => HostPart(host, BodypartType.Hip), 0.5f);
         var over = OverReach(true) ?? OverReach(false);
@@ -4668,15 +4667,6 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        if (pack)
-            yield return ExpectCue(
-                SocialHands.Instance.CarryLeft,
-                DenyReason.Dropped,
-                mark,
-                seen: false
-            );
-        if (!stepOk)
-            yield break;
         // Lifted: the hands let go and A stands up with the host on its back, as a player walks off.
         Script(true).Grip = Script(false).Grip = 0f;
         float carriedFrom = Now;
@@ -4720,7 +4710,7 @@ internal sealed partial class SelfTestRunner
         Script(false).Grip = 0f;
         if (stepOk)
             stepNote = F(
-                $"stooped, lifted{(pack ? ", pack dropped and marked" : "")}, carried {MpCarryHold:0.#} s standing, put down"
+                $"stooped, lifted{(pack ? ", pack dropped" : "")}, carried {MpCarryHold:0.#} s standing, put down"
             );
     }
 
@@ -5385,7 +5375,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// campfire-far (Campfire.cs:327-338, EveryoneInRange :387-398): A grips an unlit campfire within reach while the
-    /// host stays outside its <c>moraleBoostRadius</c>: FriendsFar with the logs red (interact.items), the fire stays
+    /// host stays outside its <c>moraleBoostRadius</c>: the FriendsFar buzz (no ring; the game's prompt names who is
+    /// away), the fire stays
     /// unlit and B sees no Light_Rpc. SKIP when no unlit fire is within walking range.
     /// </summary>
     IEnumerator CampfireFar()
@@ -5426,7 +5417,7 @@ internal sealed partial class SelfTestRunner
         LookAtHand(left);
         float mark = CueMark();
         yield return GripTo(left, 1f, 0.1f);
-        yield return ExpectCue(left, DenyReason.FriendsFar, mark, true, 2f);
+        yield return ExpectBuzz(left, DenyReason.FriendsFar, mark, 2f);
         var cue = cueNote;
         Script(left).Grip = 0f;
         if (!stepOk)

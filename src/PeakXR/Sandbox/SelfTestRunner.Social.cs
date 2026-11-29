@@ -293,7 +293,7 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.101: stuck (a foot held by the game's own stick, Character.TryStickBodypart, :2168), a pinch on a thorn is
-    /// refused as the game refuses it (ThornOnMe.cs:123): Stuck at that hand, no tint (a body part, D10), and
+    /// refused as the game refuses it (ThornOnMe.cs:123): the Stuck buzz at that hand (no ring), and
     /// the thorn stays.
     /// </summary>
     IEnumerator ThornStuckStep()
@@ -347,7 +347,7 @@ internal sealed partial class SelfTestRunner
             yield return null;
         }
         Script(left).Grip = 1f;
-        yield return ExpectCue(left, DenyReason.Stuck, mark, false);
+        yield return ExpectBuzz(left, DenyReason.Stuck, mark);
         if (!stepOk)
         {
             // Which stage: was the hand on the thorn as it closed, what did the pinch see, and what was refused since.
@@ -526,7 +526,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.105: passed out (sandbox PassOut, Character.PassOut), a single grip must not speed up dying
-    /// (Character.cs:1217-1221): it is refused with NeedsTwoHands and interact stays up. Both grips and both triggers
+    /// (Character.cs:1217-1221): it is refused with the NeedsTwoHands buzz on that hand and one tick on the other (no
+    /// ring), and interact stays up. Both grips and both triggers
     /// give up on purpose once held through the arming second (issue #80): interact stays up for 0.7 s while the
     /// ring fills (its ramp on the off hand only), then is held, and the death timer runs at the give-up rate.
     /// </summary>
@@ -543,7 +544,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         float mark = CueMark();
         yield return GripTo(false, 1f, 0.1f);
-        yield return ExpectCue(false, DenyReason.NeedsTwoHands, mark, false, seen: false);
+        yield return ExpectBuzz(false, DenyReason.NeedsTwoHands, mark);
+        if (!stepOk)
+            yield break;
+        yield return ExpectFeel(true, CueFeel.Contact, mark);
         if (!stepOk)
             yield break;
         // The death timer's slope (game seconds) is the outcome: 0.33/s while interact is held, else at most 0.1/s
