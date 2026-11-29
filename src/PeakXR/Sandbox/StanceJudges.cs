@@ -117,6 +117,7 @@ internal static class StanceJudges
         // #183/#169 torso model: the hands drive the chest, the neck limits it, a look down at the body holds it.
         "vr.45b-feet-twist",
         "vr.45b-eyes-twist",
+        "vr.45b-twist-mirror",
         "vr.311-twist-item",
         "vr.45c-glance-still",
         "vr.45c-point-self",

@@ -349,6 +349,23 @@ internal sealed partial class SelfTestRunner
             : c.Center;
     }
 
+    /// <summary>The shoulders' middle (the physical upper arms) beside the view, along the chest's right (m): what a
+    /// look down shows off centre. NaN without both arms.</summary>
+    static float ShouldersBeside(Character c, VRRig rig)
+    {
+        var parts = c.refs.ragdoll.partDict;
+        if (
+            !parts.TryGetValue(BodypartType.Arm_L, out var armL)
+            || !parts.TryGetValue(BodypartType.Arm_R, out var armR)
+        )
+            return float.NaN;
+        var chestRight = Quaternion.Euler(0f, RigDriver.BodyHeading(c, 0f), 0f) * Vector3.right;
+        return Vector3.Dot(
+            (armL.Rig.position + armR.Rig.position) * 0.5f - rig.Head.position,
+            chestRight
+        );
+    }
+
     /// <summary>
     /// <c>vr.45b-head-turn</c>: the scripted head and hands turn on the neck in the room (no snap turn) by 24 each way, 90
     /// and 180 degrees and by 70 at 20 deg/s, each held 4 s and back, then held until the body rests (I4). Each turn:
@@ -397,6 +414,8 @@ internal sealed partial class SelfTestRunner
         StartCoroutine(WatchTorso(torso));
         var fails = new List<string>();
         var notes = new List<string>();
+        float shouldersRest = ShouldersBeside(c, rig);
+        float shouldersRight = float.NaN;
         // The first turn stops a degree under the twist limit: the chest alone, the feet in place.
         float under = BodyTurn.TwistLimit - 1f;
         // Both ways: the twist's lean mirrors, and a one-sided fault would hide behind a right-only run.
@@ -465,17 +484,7 @@ internal sealed partial class SelfTestRunner
                 float eyesOff = StanceJudges.EyesOff(c, out _);
                 var view = rig.Head.position;
                 var hipAt = c.refs.hip.Rig.position;
-                var parts = c.refs.ragdoll.partDict;
-                var chestRight =
-                    Quaternion.Euler(0f, AvatarPatches.BodyFacing.Heading, 0f) * Vector3.right;
-                float shoulders =
-                    parts.TryGetValue(BodypartType.Arm_L, out var armL)
-                    && parts.TryGetValue(BodypartType.Arm_R, out var armR)
-                        ? Vector3.Dot(
-                            (armL.Rig.position + armR.Rig.position) * 0.5f - view,
-                            chestRight
-                        )
-                        : float.NaN;
+                float shoulders = ShouldersBeside(c, rig);
                 StanceJudges.Judge(
                     "vr.45b-eyes-twist",
                     eyesOff <= 0.06f,
@@ -486,6 +495,23 @@ internal sealed partial class SelfTestRunner
                     fails,
                     notes
                 );
+                // Mirror-equal (#183): the twist moves the shoulders as far from where they rest beside the view to
+                // the left as to the right. The rest reading itself is the scout's idle, whose mass centre (and the
+                // view on it) stands about 0.01 m beside the hip and shoulder line.
+                if (to > 0f)
+                    shouldersRight = shoulders - shouldersRest;
+                else
+                    StanceJudges.Judge(
+                        "vr.45b-twist-mirror",
+                        Mathf.Abs(Mathf.Abs(shoulders - shouldersRest) - Mathf.Abs(shouldersRight))
+                            <= 0.015f,
+                        F(
+                            $"the held twist moved the shoulders' middle {shouldersRight:0.000} m beside the view to the right and {shoulders - shouldersRest:0.000} m to the left, from {shouldersRest:0.000} m at rest"
+                        ),
+                        "0.015 m apart",
+                        fails,
+                        notes
+                    );
             }
             StanceJudges.I3(c, at + " held", false, fails, notes);
             if (traceLegs)
