@@ -1516,17 +1516,30 @@ internal sealed partial class SelfTestRunner
         float Alpha() => verbText.canvasRenderer.GetAlpha();
         string Terms() =>
             F(
-                $"hovered {Label(Interaction.instance.currentHovered)} (the pack {Hovered()}), text active {Active()}, alpha {Alpha():0.00}, '{verbText.text}'; aim hand {PhysicalInteraction.AimHand}, grab target {Label(PhysicalInteraction.GrabTarget)}, pack centre {Vector3.Distance(pack.Center(), head.position):0.00} m from the head"
+                $"hovered {Label(Interaction.instance.currentHovered)} (the pack {Hovered()}), text active {Active()}, alpha {Alpha():0.00}, '{verbText.text}'; aim hand {PhysicalInteraction.AimHand}, grab target {Label(PhysicalInteraction.GrabTarget)}, {(pack != null ? $"pack centre {Vector3.Distance(pack.Center(), head.position):0.00} m from the head" : "the pack destroyed")}"
             );
         // Each sample polled with the pack held on the head's ray: the hover must be the pack's for the text's state
         // to say anything (an inactive text reads hidden whatever hovers). Hidden must hold 0.4 s of hover, so the
         // frame the hover lands, before the game shows the prompt, does not count; up to 5 s, the hover included.
+        // Frames the pack was hovered, and hovered with the text drawn: a failure tells a hover that never landed
+        // from one that flickered or held with the text shown.
         bool hidden = false;
+        int frames = 0,
+            hoveredFrames = 0,
+            drawnFrames = 0;
         for (float until = Now + 5f, since = Now; Now < until && !hidden; )
         {
             HoldOnHeadRay(pack, head);
             yield return null;
-            if (!Hovered() || (Active() && Alpha() > 0.001f))
+            frames++;
+            bool drawn = Active() && Alpha() > 0.001f;
+            if (Hovered())
+            {
+                hoveredFrames++;
+                if (drawn)
+                    drawnFrames++;
+            }
+            if (!Hovered() || drawn)
                 since = Now;
             hidden = Now - since >= 0.4f;
         }
@@ -1536,6 +1549,9 @@ internal sealed partial class SelfTestRunner
             Fail(
                 "a ground pack's PICKUP text is not hidden with UI.TargetNames off and the panel on: "
                     + Terms()
+                    + F(
+                        $"; the pack hovered {hoveredFrames} of {frames} frames, {drawnFrames} with the text drawn"
+                    )
             );
             yield break;
         }
