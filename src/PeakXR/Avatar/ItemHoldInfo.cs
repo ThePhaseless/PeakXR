@@ -430,8 +430,8 @@ internal sealed class ItemHoldInfo
     /// read now would be the default grip's.</summary>
     internal bool MainLinePending => item != null && Left().MainPending;
 
-    /// <summary>Every left-hold plane put the left forearm deeper than the guard limit, so the gap rules' choice
-    /// stands (self-test vr.504).</summary>
+    /// <summary>Every left-hold plane put the left forearm deeper than the guard limit at game size, where the plane
+    /// is chosen, so the gap rules' choice stands (self-test vr.504).</summary>
     internal bool LeftPlanesOut => item != null && Left().PlanesOut;
 
     /// <summary>The left hold's forearm depth on its plane as the fit's straight forearm reads it (self-test vr.504,
@@ -786,7 +786,8 @@ internal sealed class ItemHoldInfo
         /// <summary>Degrees the left hold's mirror turns <see cref="MainU"/> (its reflected walked line leaves u).</summary>
         public float LeftLineOff;
 
-        /// <summary>Every left-hold plane was deeper than the guard limit.</summary>
+        /// <summary>Every left-hold plane was deeper than the guard limit at game size, where the plane is chosen
+        /// (<see cref="LeftPlaneCache"/>).</summary>
         public bool PlanesOut;
 
         /// <summary>The kept plane's left forearm depth as the fit's straight forearm reads it, metres.</summary>
@@ -885,9 +886,9 @@ internal sealed class ItemHoldInfo
     private static readonly NVector3[] armScratch = new NVector3[HoldGuard.ForearmSamples];
     private static readonly NVector3[] armControl = new NVector3[HoldGuard.ForearmSamples];
 
-    // shortcut: a peer's game-size view of an item uses the plane chosen for game size, not the holder's drawn one, and
-    // clamps a received grip choice (Choice, ChosenAlong) to its game-size guarded range, which can be narrower than the
-    // holder's at HeldItemScale; upgrade only if a two-player check shows a visible mismatch.
+    // shortcut: a peer's game-size view of an item clamps a received grip choice (Choice, ChosenAlong) to its game-size
+    // guarded range, which can be narrower than the holder's at HeldItemScale; upgrade only if a two-player check shows
+    // a visible mismatch.
     private (int, int, int, int) FitKey(out float s)
     {
         s = HeldItemScale.Factor(item);
@@ -1012,21 +1013,29 @@ internal sealed class ItemHoldInfo
     /// </summary>
     internal static void Warm()
     {
-        var steps = TwoHandPose.LineExtentSteps(t => t < 0.05f, new TwoHandPose.LineRun());
-        int dummy = 0;
-        while (steps.MoveNext())
-            dummy++;
         int prepared = 0;
-        Prepare(typeof(ItemHoldInfo));
-        foreach (
-            var type in typeof(ItemHoldInfo).GetNestedTypes(
-                System.Reflection.BindingFlags.NonPublic
+        // A warm-up is an optimisation: whatever fails here compiles on first use, as before.
+        try
+        {
+            var steps = TwoHandPose.LineExtentSteps(t => t < 0.05f, new TwoHandPose.LineRun());
+            int dummy = 0;
+            while (steps.MoveNext())
+                dummy++;
+            Prepare(typeof(ItemHoldInfo));
+            foreach (
+                var type in typeof(ItemHoldInfo).GetNestedTypes(
+                    System.Reflection.BindingFlags.NonPublic
+                )
             )
-        )
-            Prepare(type);
-        Plugin.Log.LogDebug(
-            $"[avatar] main-line walk warmed: {dummy} dummy probes, {prepared} methods compiled"
-        );
+                Prepare(type);
+            Plugin.Log.LogDebug(
+                $"[avatar] main-line walk warmed: {dummy} dummy probes, {prepared} methods compiled"
+            );
+        }
+        catch (System.Exception e)
+        {
+            Plugin.Log.LogDebug($"[avatar] main-line walk warm-up skipped: {e.Message}");
+        }
 
         void Prepare(System.Type type)
         {
@@ -1095,6 +1104,9 @@ internal sealed class ItemHoldInfo
 
     /// <summary>Main lines walked at game size, shared by every drawn size of the same grip, mirror and shifts.</summary>
     private static readonly Dictionary<MainKey, SharedLine> mainLines = new();
+
+    /// <summary>Self-test vr.504: also decide each new plane at the drawn size and log where it differs.</summary>
+    internal static bool LogDrawnPlanes;
 
     /// <summary>Left planes chosen at game size, kept for every drawn size (Core <see cref="LeftPlaneCache"/>).</summary>
     private static readonly LeftPlaneCache planeCache = new();
@@ -1495,40 +1507,7 @@ internal sealed class ItemHoldInfo
         var gameRotR = itemInv * GripRight.rotation;
         var rotR = gameRotR;
         if (useMove)
-        {
-            // The move turns the controller's tube (GripFrame), not the hand bone's axes: the bone sits lr off it.
-            rightRig.ControllerToBone(out _, out var lr);
-            var tube = moveEntry.Rotation((gameRotR * Quaternion.Inverse(lr)).N());
-            // Tilted off the forearm's way when the nominal turn lays a level forearm on the item's body (#221): the
-            // guard (A9) below stays the judge.
-            // The item's allowance (Core GripMoveEntry.Allowance): its collider hull reads deeper than its drawn mesh.
-            float limitR =
-                HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s)) + moveEntry.Allowance;
-            float least = float.PositiveInfinity;
-            // The key axis (opening, balloon, head, bail on the thumb side) stays within MoveKeepDegrees, so a tilt
-            // never shows a wrong pose: past it the move drops.
-            tube = GripMove.ClearForearm(
-                tube,
-                q =>
-                {
-                    float d = MovedDepth(rightRig, gameR, q.U() * lr, s, limitR);
-                    least = Mathf.Min(least, d);
-                    return d;
-                },
-                limitR,
-                GripFrame.ThumbSide,
-                GripMove.MoveKeepDegrees,
-                out float tilt,
-                out bool cleared
-            );
-            if (tilt > 0f || !cleared)
-                Plugin.Log.LogInfo(
-                    System.FormattableString.Invariant(
-                        $"[avatar] grip move {item.name} x{s:0.00}: {(cleared ? $"tilted {tilt:0} deg off the forearm" : $"no tilt up to {GripMove.TiltMaxDegrees:0} deg with its key axis within {GripMove.MoveKeepDegrees:0} clears the forearm")} (limit {limitR:0.000}, least depth tried {least:0.000}{(cleared ? "" : "; " + MoveDiag(rightRig, gameR, tube.U() * lr, s))})"
-                    )
-                );
-            rotR = tube.U() * lr;
-        }
+            rotR = MovedRotation(rightRig, gameR, gameRotR, s, log: true);
         result.RotR = rotR;
         bool second = HasSecondGrip;
         var kind =
@@ -1595,53 +1574,56 @@ internal sealed class ItemHoldInfo
         // right hand's own front turn keeps, from the game's right hold at the same size.
         var armDir = (rotR * rightRig.ForearmInBone).N();
         float limit = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s));
+        bool decided = false;
+        var poseCell = (0, 0, 0);
+        LeftPlane? drawnAlone = null;
         if (!listed)
         {
             // The plane is chosen once at game size and kept at every drawn size (Core LeftPlaneCache), so the
             // holder and every peer mirror the item alike; the shift and the forearm limit stay this size's own.
-            var poseCell = GripAlong.Cell(gameR.N(), MainCellStep);
-            if (
-                !planeCache.TryGet(
-                    item.itemID,
-                    poseCell,
-                    useMove,
-                    out result.Plane,
-                    out result.PlanesOut
-                )
-            )
+            poseCell = GripAlong.Cell(gameR.N(), MainCellStep);
+            decided = !planeCache.TryGet(
+                item.itemID,
+                poseCell,
+                useMove,
+                out result.Plane,
+                out result.PlanesOut
+            );
+            if (decided)
             {
-                var gripR1 =
-                    s == 1f || !closeIn
-                        ? gripR
-                        : gameR
-                            + CloseIn(
-                                rightRig,
-                                gameR,
-                                rotR,
-                                1f,
-                                GripFit.ForearmCap(GameDepth(rightRig, gameR, gameRotR, 1f))
-                            );
+                float asymO = Asym(LeftPlane.Origin);
+                float asymX = Asym(LeftPlane.CentreX);
+                // The grip as fitted at game size: a move tilted against that size's forearm limit, a close-in shift
+                // fitted at that size.
+                var gripR1 = gripR;
+                var rotR1 = rotR;
+                if (s != 1f && useMove)
+                {
+                    rotR1 = MovedRotation(rightRig, gameR, gameRotR, 1f, log: false);
+                    gripR1 = gameR + MoveShift(rightRig, gameR, rotR1);
+                }
+                else if (s != 1f && closeIn)
+                    gripR1 =
+                        gameR
+                        + CloseIn(
+                            rightRig,
+                            gameR,
+                            rotR,
+                            1f,
+                            GripFit.ForearmCap(GameDepth(rightRig, gameR, gameRotR, 1f))
+                        );
                 result.Plane = Decide(
                     gripR1,
-                    Fist(rightRig, gripR1, rotR),
+                    Fist(rightRig, gripR1, rotR1),
+                    (rotR1 * rightRig.ForearmInBone).N(),
                     1f,
+                    asymO,
+                    asymX,
                     out result.PlanesOut
                 );
-                planeCache.Remember(item.itemID, poseCell, useMove, result.Plane, result.PlanesOut);
-                if (s != 1f)
-                {
-                    // What this size would pick on its own: the items the shared plane changes (vr.504 reads the log).
-                    var drawn = Decide(gripR, fistR, s, out _);
-                    Plugin.Log.LogInfo(
-                        System.FormattableString.Invariant(
-                            $"[avatar] left plane {item.name}: {result.Plane}, chosen at game size{(drawn != result.Plane ? $"; drawn x{s:0.00} alone it would take {drawn}" : "")}"
-                        )
-                    );
-                }
-                else
-                    Plugin.Log.LogInfo(
-                        $"[avatar] left plane {item.name}: {result.Plane}, chosen at game size"
-                    );
+                // Self-test vr.504 only: the plane this size would take on its own, the items the shared plane changes.
+                if (s != 1f && LogDrawnPlanes)
+                    drawnAlone = Decide(gripR, fistR, armDir, s, asymO, asymX, out _);
             }
         }
         HoldGuard.ForearmPoints(grip, armDir, armRight);
@@ -1724,6 +1706,16 @@ internal sealed class ItemHoldInfo
                 return game;
             }
         }
+        // Kept once the move stands: a dropped move's own fit decides the game grip's plane.
+        if (decided)
+        {
+            planeCache.Remember(item.itemID, poseCell, useMove, result.Plane, result.PlanesOut);
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar] left plane {item.name}: {result.Plane}, chosen at game size{(drawnAlone is { } d && d != result.Plane ? $"; drawn x{s:0.00} alone it would take {d}" : "")}"
+                )
+            );
+        }
         var fistL = second ? Fist(leftRig, gripL, rotL) : fistR;
         if (second)
             result.SecondShift = ShiftAcross(fistL, Gap(fistL, out _), result.Mirror);
@@ -1800,12 +1792,20 @@ internal sealed class ItemHoldInfo
 
         float Asym(LeftPlane plane) => AsymOf(MirrorPlane.Of(plane, centre));
 
-        // The plane LeftHold.Choose takes for the right grip gR (fist fR) drawn sc times smaller. Leaves armRight on
-        // gR's forearm.
-        LeftPlane Decide(Vector3 gR, Vector3 fR, float sc, out bool planesOut)
+        // The plane LeftHold.Choose takes for the right grip gR (fist fR, forearm along dir) drawn sc times smaller.
+        // Leaves armRight on gR's forearm.
+        LeftPlane Decide(
+            Vector3 gR,
+            Vector3 fR,
+            NVector3 dir,
+            float sc,
+            float asymO,
+            float asymX,
+            out bool planesOut
+        )
         {
             var g = gR.N();
-            HoldGuard.ForearmPoints(g, armDir, armRight);
+            HoldGuard.ForearmPoints(g, dir, armRight);
             float lim = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, sc));
             float gapR = Gap(fR, out _);
             float depthO = DepthOn(LeftPlane.Origin, ShiftFor(fR, gapR, LeftPlane.Origin), g, sc);
@@ -1819,8 +1819,8 @@ internal sealed class ItemHoldInfo
                     LeftHold.Reflect(g, LeftPlane.Origin, centre).U(),
                     sc
                 ),
-                Asym(LeftPlane.Origin),
-                Asym(LeftPlane.CentreX),
+                asymO,
+                asymX,
                 asymZ,
                 // A barrel or a blade along +Z (a launcher, the piton) never takes the half turn: it would point back.
                 Barrel || result.Front,
@@ -1893,6 +1893,51 @@ internal sealed class ItemHoldInfo
             $"[avatar] stick line {item.name} x{s:0.00}: the left mirror ({result.Plane}) turns u {result.LeftLineOff:0.0} deg{(result.LeftLineOff > LeftLineOffMax ? "; the left default spot follows u" : "")}"
         );
         Plugin.Log.LogInfo(text);
+    }
+
+    /// <summary>The moved main grip's bone rotation (item frame) for the item drawn <paramref name="s"/> times
+    /// smaller: the move's turn, tilted off the forearm when it lays a level forearm on the item's body
+    /// (Core <see cref="GripMove.ClearForearm"/>), logged when tilted or not cleared.</summary>
+    private Quaternion MovedRotation(
+        HandRig rightRig,
+        Vector3 gameR,
+        Quaternion gameRotR,
+        float s,
+        bool log
+    )
+    {
+        // The move turns the controller's tube (GripFrame), not the hand bone's axes: the bone sits lr off it.
+        rightRig.ControllerToBone(out _, out var lr);
+        var tube = moveEntry.Rotation((gameRotR * Quaternion.Inverse(lr)).N());
+        // Tilted off the forearm's way when the nominal turn lays a level forearm on the item's body (#221): the
+        // guard (A9) below stays the judge.
+        // The item's allowance (Core GripMoveEntry.Allowance): its collider hull reads deeper than its drawn mesh.
+        float limitR =
+            HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s)) + moveEntry.Allowance;
+        float least = float.PositiveInfinity;
+        // The key axis (opening, balloon, head, bail on the thumb side) stays within MoveKeepDegrees, so a tilt
+        // never shows a wrong pose: past it the move drops.
+        tube = GripMove.ClearForearm(
+            tube,
+            q =>
+            {
+                float d = MovedDepth(rightRig, gameR, q.U() * lr, s, limitR);
+                least = Mathf.Min(least, d);
+                return d;
+            },
+            limitR,
+            GripFrame.ThumbSide,
+            GripMove.MoveKeepDegrees,
+            out float tilt,
+            out bool cleared
+        );
+        if (log && (tilt > 0f || !cleared))
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar] grip move {item.name} x{s:0.00}: {(cleared ? $"tilted {tilt:0} deg off the forearm" : $"no tilt up to {GripMove.TiltMaxDegrees:0} deg with its key axis within {GripMove.MoveKeepDegrees:0} clears the forearm")} (limit {limitR:0.000}, least depth tried {least:0.000}{(cleared ? "" : "; " + MoveDiag(rightRig, gameR, tube.U() * lr, s))})"
+                )
+            );
+        return tube.U() * lr;
     }
 
     /// <summary>
