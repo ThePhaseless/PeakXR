@@ -1146,6 +1146,11 @@ internal sealed partial class SelfTestRunner
                 if (s != null && s.IsEmpty())
                     c.player.AddItem(filler.itemID, null, out _);
             }
+            // Vanilla counts pack contents and slot 250 at full weight (CharacterAfflictions.UpdateWeight,
+            // CharacterAfflictions.cs:427-446), so the take keeps the weight. On the master Player.AddItem never
+            // refreshes it (Player.cs:91-115; its sync, :114, goes to others only), so the Bandages count only from the
+            // next refresh: the game's own (CharacterItems.cs:473-479) before reading, as the take's EquipSlot does (:540).
+            c.refs.items.RefreshAllCharacterCarryWeightRPC();
             yield return Wait(0.5f);
             float wFull = Weight(c);
             yield return AimRow(b, carried, back, RowAct.Take);
@@ -1175,7 +1180,7 @@ internal sealed partial class SelfTestRunner
             {
                 Fail(
                     F(
-                        $"the weight with the Apple in slot 250 is {wTemp:0.0000}, {wFull:0.0000} with it in the pack"
+                        $"the weight with the Apple in slot 250 is {wTemp:0.0000}, {wFull:0.0000} with it in the pack (vanilla counts both in full)"
                     )
                 );
                 yield break;
@@ -1485,6 +1490,17 @@ internal sealed partial class SelfTestRunner
         yield return ClearBack();
         yield return DropHeld();
         ClearGroundPacks();
+        // The game's pick is the head's only while no hand aims it (InteractPatches.Raycasts moves the cast to a
+        // pointing hand, PhysicalInteraction.AimHand): an earlier step's hands left there aimed it at open air.
+        yield return StandUp(true);
+        yield return StandUp(false);
+        yield return UntilPack(
+            () => PhysicalInteraction.AimHand < 0,
+            1f,
+            "a hand still aims the interact ray with both hands open at rest"
+        );
+        if (!stepOk)
+            yield break;
         var head = VRRig.Instance.Head;
         var pack = SpawnPack(prefab, 0.8f);
         if (pack == null)
@@ -1500,7 +1516,7 @@ internal sealed partial class SelfTestRunner
         float Alpha() => verbText.canvasRenderer.GetAlpha();
         string Terms() =>
             F(
-                $"hovered {Label(Interaction.instance.currentHovered)} (the pack {Hovered()}), text active {Active()}, alpha {Alpha():0.00}, '{verbText.text}'"
+                $"hovered {Label(Interaction.instance.currentHovered)} (the pack {Hovered()}), text active {Active()}, alpha {Alpha():0.00}, '{verbText.text}'; aim hand {PhysicalInteraction.AimHand}, grab target {Label(PhysicalInteraction.GrabTarget)}, pack centre {Vector3.Distance(pack.Center(), head.position):0.00} m from the head"
             );
         // Each sample polled with the pack held on the head's ray: the hover must be the pack's for the text's state
         // to say anything (an inactive text reads hidden whatever hovers). Hidden must hold 0.4 s of hover, so the
@@ -1826,7 +1842,18 @@ internal sealed partial class SelfTestRunner
                 worn.view.SetActive(viewWas);
             Object.Destroy(fake);
         });
-        yield return Wait(0.5f);
+        // No pointed panel left from WearNew's ground pack or an earlier part: what opens after the call is OpenFor's.
+        ClearGroundPacks();
+        yield return StandUp(true);
+        yield return StandUp(false);
+        var p = Panels.Panel(Inventory.PackPanel.PointedPanel);
+        yield return UntilPack(
+            () => !p.Open,
+            1f,
+            "Occupied: the pointed panel stayed open with no ground pack and both hands at rest"
+        );
+        if (!stepOk)
+            yield break;
         UI.Affordances.Affordance.ResetGate();
         float mark = CueMark();
         int before = UI.Affordances.Affordance.Count;
@@ -1834,7 +1861,16 @@ internal sealed partial class SelfTestRunner
         worn.view.SetActive(false);
         Panels.OpenFor(worn, other);
         worn.view.SetActive(viewWas);
-        bool opened = Panels.Panel(Inventory.PackPanel.PointedPanel).Open;
+        // An accepted cast only queues the pick (PackPanel.OpenFor's forcedPick), which TickPoint opens on a later
+        // frame and keeps 1.5 s: watched for a while, on this wearer's pack only.
+        bool OnWearer() =>
+            p.Open && (ReferenceEquals(p.Wearer, c) || ReferenceEquals(p.Visuals, worn));
+        bool opened = OnWearer();
+        for (float until = Now + 0.3f; Now < until && !opened; )
+        {
+            yield return null;
+            opened = OnWearer();
+        }
         if (UI.Affordances.Affordance.Count == before)
         {
             Fail("Occupied: the hidden pack's finished cast gave no refusal");
@@ -2411,6 +2447,8 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var notes = new List<string>();
+        // A Worn mismatch is noted and the next hand still runs: whether it is one hand or both says where it comes from.
+        var poseFails = new List<string>();
         foreach (
             var type in new[]
             {
@@ -2446,6 +2484,15 @@ internal sealed partial class SelfTestRunner
                 var heldTop = held.transform.TransformPoint(top);
                 var heldPos = held.transform.position;
                 var heldRot = held.transform.rotation;
+                // What the hold aimed the pack at (before the weld's physics) and the controller then: the stand-in is
+                // posed from the same strap math (AvatarPoseDriver.PackWorldPose and ItemInController share
+                // StrapInController), so a gap to the Held pack shows here as the weld's or the hand's.
+                var driver = AvatarPoseDriver.Of(c);
+                var targetPos = Vector3.zero;
+                var targetRot = Quaternion.identity;
+                bool haveTarget = driver != null && driver.HeldTarget(out targetPos, out targetRot);
+                var ctrlPos = Script(a).Position;
+                var ctrlRot = Script(a).Rotation;
                 var scale = held.transform.lossyScale;
                 bool below = DrawnCentre(held.gameObject, out var centre) && centre.y < fist.y;
                 float onFist = Vector3.Distance(fist, heldTop);
@@ -2499,17 +2546,25 @@ internal sealed partial class SelfTestRunner
                 float gap = Vector3.Distance(sPos, heldPos);
                 float turn = Quaternion.Angle(sRot, heldRot);
                 float sOnFist = Vector3.Distance(sFist, sTop);
+                string why = haveTarget
+                    ? F(
+                        $"Held pack {Vector3.Distance(heldPos, targetPos):0.000} m {Quaternion.Angle(heldRot, targetRot):0.0} deg from its hold target, stand-in {Vector3.Distance(sPos, targetPos):0.000} m {Quaternion.Angle(sRot, targetRot):0.0} deg from it"
+                    )
+                    : "no Held hold target";
+                why += F(
+                    $"; controller moved {Vector3.Distance(Script(a).Position, ctrlPos):0.000} m {Quaternion.Angle(Script(a).Rotation, ctrlRot):0.0} deg, drawn fist {Vector3.Distance(sFist, fist):0.000} m"
+                );
                 yield return ShotAt($"vr-594-{type.ToString().ToLowerInvariant()}-{Side(a)}", sPos);
                 yield return DropHeld();
                 yield return ClearBack();
                 if (gap > StrapPoseGap || turn > StrapPoseTurn || sOnFist > StrapOnFist || !sBelow)
                 {
-                    Fail(
+                    poseFails.Add(
                         F(
-                            $"{type} Worn in the {Side(a)} hand: stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose, fist {sOnFist:0.000} m from its top, centre below the fist {sBelow}"
+                            $"{type} Worn in the {Side(a)} hand: stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose, fist {sOnFist:0.000} m from its top, centre below the fist {sBelow} ({why})"
                         )
                     );
-                    yield break;
+                    continue;
                 }
                 notes.Add(
                     F(
@@ -2517,6 +2572,11 @@ internal sealed partial class SelfTestRunner
                     )
                 );
             }
+        }
+        if (poseFails.Count > 0)
+        {
+            Fail(string.Join("; ", poseFails) + "; passed: " + string.Join("; ", notes));
+            yield break;
         }
         stepNote = string.Join("; ", notes);
     }
