@@ -486,15 +486,29 @@ internal sealed class ItemHoldInfo
         return true;
     }
 
-    /// <summary>Self-test vr.504: the left plane a fresh game-size fit of the bound item takes (a peer's view). False
-    /// when it cannot be fitted now.</summary>
-    internal bool PlaneAtGameSize(out LeftPlane plane)
+    /// <summary>
+    /// Self-test vr.504: whether the bound item's left plane is independent of the size it is first fitted at. With
+    /// the plane forgotten, fits at the drawn size then game size, and again game size then the drawn size, must all
+    /// take one plane; <paramref name="note"/> gives the four. False when it cannot be fitted now.
+    /// </summary>
+    internal bool PlaneOrderHolds(out bool same, out string note)
     {
-        plane = LeftPlane.Origin;
+        same = true;
+        note = null;
         if (item == null || GripRight == null || !CanFit())
             return false;
-        plane = MeasureFit(1f).Plane;
+        float drawn = HeldItemScale.Factor(item);
+        planeCache.Forget(item.itemID);
+        var a = MeasureFit(drawn).Plane;
+        var b = MeasureFit(1f).Plane;
+        planeCache.Forget(item.itemID);
+        var c = MeasureFit(1f).Plane;
+        var d = MeasureFit(drawn).Plane;
         startedWalk = null;
+        same = a == b && b == c && c == d;
+        note = System.FormattableString.Invariant(
+            $"x{drawn:0.00} then x1 {a}/{b}, x1 then x{drawn:0.00} {c}/{d}"
+        );
         return true;
     }
 

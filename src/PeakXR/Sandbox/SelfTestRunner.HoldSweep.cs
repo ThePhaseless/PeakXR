@@ -788,11 +788,10 @@ internal sealed partial class SelfTestRunner
             // A peer draws the item at game size, where the forearm sits deeper: the same grips must hold there.
             if (!left && info.DropsAtGameSize(out bool moveDropped1) && moveDropped1)
                 sweepDroppedGrips.Add($"{prefab.name} at game size: move");
-            // The holder (drawn smaller) and a peer (game size) must mirror the left hold across one plane.
-            if (left && info.PlaneAtGameSize(out var planeGame) && planeGame != info.LeftPlaneUsed)
-                sweepPlaneMismatch.Add(
-                    $"{prefab.name}: drawn {info.LeftPlaneUsed}, game size {planeGame}"
-                );
+            // The holder (drawn smaller) and a peer (game size) must mirror the left hold across one plane, whichever
+            // size fits first: both orders from a forgotten plane.
+            if (left && info.PlaneOrderHolds(out bool samePlane, out string planes) && !samePlane)
+                sweepPlaneMismatch.Add($"{prefab.name}: {planes}");
             // One close shot a hand: the right always, the left where it is no plain mirror or did not pass, and both
             // in a run filtered to named items (-peakxr-sweep-items), for the side-by-side symmetry check.
             if (
