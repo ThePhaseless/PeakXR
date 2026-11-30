@@ -66,59 +66,6 @@ public static class PackStrap
     public static float CappedLift(float lift, float fistY, float topY) =>
         MathF.Min(lift, MathF.Max(0f, fistY - topY));
 
-    /// <summary>Whether the ground <paramref name="asked"/> for more lift than the strap gave (<paramref name="lift"/>,
-    /// <see cref="CappedLift"/>), past a millimetre: the pack's place then stays in the ground.</summary>
-    public static bool Capped(float asked, float lift) => asked > lift + 0.001f;
-
-    /// <summary>
-    /// Where the real pack rests against its capped place, in the place's frame (#257, vr.594). Past the cap the
-    /// place lies in the ground and the world holds the held pack back where it can rest; a Worn stand-in has no
-    /// body, so drawn at the place it sat in the sand while the real pack had lain on it. The stand-in keeps the
-    /// rest the Held pack last had, riding its own place as the hand moves.
-    /// </summary>
-    public readonly struct Rest
-    {
-        public static readonly Rest None = new(Vector3.Zero, Quaternion.Identity, false);
-
-        private readonly Vector3 offset;
-        private readonly Quaternion turn;
-
-        private Rest(Vector3 offset, Quaternion turn, bool kept)
-        {
-            this.offset = offset;
-            this.turn = turn;
-            Kept = kept;
-        }
-
-        public bool Kept { get; }
-
-        /// <summary>The rest of a pack at <paramref name="realPos"/>, <paramref name="realRot"/> held for the place
-        /// <paramref name="placePos"/>, <paramref name="placeRot"/>.</summary>
-        public static Rest Of(
-            Vector3 placePos,
-            Quaternion placeRot,
-            Vector3 realPos,
-            Quaternion realRot
-        )
-        {
-            var inverse = Quaternion.Inverse(placeRot);
-            return new Rest(
-                UnityQuat.Rotate(inverse, realPos - placePos),
-                UnityQuat.Mul(inverse, realRot),
-                true
-            );
-        }
-
-        /// <summary>Moves a place to where its pack rests; no change without a kept rest.</summary>
-        public void Apply(ref Vector3 pos, ref Quaternion rot)
-        {
-            if (!Kept)
-                return;
-            pos += UnityQuat.Rotate(rot, offset);
-            rot = UnityQuat.Mul(rot, turn);
-        }
-    }
-
     /// <summary>The strap's point in the item frame for the hand that holds it: <paramref name="top"/> in the right
     /// hand, its reflection across x = 0 in the <paramref name="left"/>, whose pose is the right one mirrored
     /// (<see cref="GripMath.MirrorX"/>). A swing or a lift measured about the unreflected top slid the strap about
@@ -166,6 +113,79 @@ public static class PackStrap
         swungPos = strap - UnityQuat.Rotate(swungRot, top);
     }
 
+    /// <summary>How deep a pack's deepest collider corner lies under the ground at a pose, metres (0: clear). The
+    /// driver probes the map; a test gives a plane.</summary>
+    public interface IGroundProbe
+    {
+        float Depth(Vector3 pos, Quaternion rot);
+    }
+
+    /// <summary>A pack with no body (the Worn stand-in, a peer's copy) lies at most this deep (m): past the cap it
+    /// is laid over about its strap until it does (<see cref="OutOfGround{TProbe}"/>), as the real pack lies on the
+    /// ground there. The deepest the self-test lets a held pack's colliders read (vr.594).</summary>
+    public const float RestDepth = 0.02f;
+
+    /// <summary>
+    /// Takes a strap pose <paramref name="pos"/>, <paramref name="rot"/> out of the ground (#257): swung about the
+    /// strap, its item-frame <paramref name="top"/>, toward plumb by the least angle that clears every corner
+    /// (<see cref="SwingSolve"/>), then lifted by what is left, no further than the top reaching
+    /// <paramref name="fistY"/> (<see cref="CappedLift"/>). Past that cap the place stays in the ground. The real
+    /// pack has a body and the world holds it back there. With <paramref name="lay"/> (a pack with no body) it is
+    /// then laid over about the strap, away from plumb, by the least angle that leaves no corner deeper than
+    /// <see cref="RestDepth"/>; the strap stays where it is, so it never rises over the fist, and in a ditch too
+    /// deep for that the angle of least depth stands. Each search costs at most <see cref="SwingSolve.RayBudget"/>
+    /// raycasts, the lay only past the cap. <paramref name="swing"/> is toward plumb, radians (less the lay).
+    /// <paramref name="asked"/> is what the swing left for the lift, before its cap.
+    /// </summary>
+    public static void OutOfGround<TProbe>(
+        ref TProbe probe,
+        int corners,
+        Vector3 top,
+        float fistY,
+        bool lay,
+        ref Vector3 pos,
+        ref Quaternion rot,
+        out float swing,
+        out float lift,
+        out float asked
+    )
+        where TProbe : struct, IGroundProbe
+    {
+        var solve = new SwingSolve(ToPlumb(rot, out var axis), corners);
+        while (!solve.Done)
+        {
+            Swing(pos, rot, top, axis, solve.Angle, out var tryPos, out var tryRot);
+            solve.Feed(probe.Depth(tryPos, tryRot));
+        }
+        if (solve.Best > 0f)
+            Swing(pos, rot, top, axis, solve.Best, out pos, out rot);
+        swing = solve.Best;
+        asked = solve.BestDepth;
+        lift = CappedLift(asked, fistY, (pos + UnityQuat.Rotate(rot, top)).Y);
+        pos.Y += lift;
+        if (!lay || asked - lift <= RestDepth)
+            return;
+        float lean = ToPlumb(rot, out var toPlumb);
+        var away = lean > 1e-4f ? -toPlumb : LevelAxis(rot);
+        var over = new SwingSolve((MathF.PI * 0.5f) - lean, corners, RestDepth);
+        while (!over.Done)
+        {
+            Swing(pos, rot, top, away, over.Angle, out var tryPos, out var tryRot);
+            over.Feed(probe.Depth(tryPos, tryRot));
+        }
+        if (over.Best > 0f)
+            Swing(pos, rot, top, away, over.Best, out pos, out rot);
+        swing -= over.Best;
+    }
+
+    /// <summary>A level axis to lay a plumb pack over about: its own x, flattened.</summary>
+    static Vector3 LevelAxis(Quaternion rot)
+    {
+        var x = UnityQuat.Rotate(rot, Vector3.UnitX);
+        x.Y = 0f;
+        return x.LengthSquared() > 1e-8f ? Vector3.Normalize(x) : Vector3.UnitX;
+    }
+
     /// <summary>
     /// The search for the least swing toward plumb that brings every corner of the pack out of the ground. The ground
     /// is whatever lies under the pack at each angle, so the caller probes: it reads <see cref="Angle"/>, measures how
@@ -194,6 +214,7 @@ public static class PackStrap
         public const float Clear = 0.001f;
 
         private readonly float toPlumb;
+        private readonly float clear;
         private readonly int steps;
         private int probesLeft;
         private float inGround;
@@ -204,7 +225,14 @@ public static class PackStrap
         /// <param name="toPlumb"><see cref="ToPlumb"/> of the hanging pose.</param>
         /// <param name="corners">How many collider corners each probe casts for (<see cref="RayBudget"/>).</param>
         public SwingSolve(float toPlumb, int corners)
+            : this(toPlumb, corners, Clear) { }
+
+        /// <param name="toPlumb">The furthest swing to search, radians.</param>
+        /// <param name="corners">How many collider corners each probe casts for (<see cref="RayBudget"/>).</param>
+        /// <param name="clear">A corner this deep (m) counts as out of the ground.</param>
+        public SwingSolve(float toPlumb, int corners, float clear)
         {
+            this.clear = clear;
             probesLeft = Math.Clamp(RayBudget / Math.Max(corners, 1), 1, 1 + Steps + Halvings);
             steps = Math.Min(Steps, probesLeft - 1);
             this.toPlumb = MathF.Max(toPlumb, 0f);
@@ -235,10 +263,10 @@ public static class PackStrap
             if (Done)
                 return;
             probesLeft--;
-            bool clear = depth <= Clear;
+            bool isClear = depth <= clear;
             if (found)
             {
-                if (clear)
+                if (isClear)
                 {
                     Best = Angle;
                     BestDepth = depth;
@@ -247,7 +275,7 @@ public static class PackStrap
                     inGround = Angle;
                 Done = ++halved >= Halvings || probesLeft <= 0;
             }
-            else if (clear)
+            else if (isClear)
             {
                 Best = Angle;
                 BestDepth = depth;

@@ -385,53 +385,165 @@ public class PackStrapTests
         Assert.InRange(solve.BestDepth, 0f, 0.001f);
     }
 
-    // A capped lift leaves the place in the ground and the world holds the real pack back where it rests: the Worn
-    // stand-in keeps that rest, not the place, so it is never drawn in the sand (#257, vr.594).
+    // A Worn stand-in (or a peer's copy) has no body: past the strap's cap its place lies in the ground, where the real
+    // pack would rest on it. It lays over about its strap instead, the strap kept at the fist (#257, vr.594 review).
 
-    [Theory]
-    [InlineData(0.1f, 0.1f, false)]
-    [InlineData(0.139f, 0.023f, true)]
-    [InlineData(0.0105f, 0.01f, false)]
-    public void ALiftIsCappedOnlyWhenTheGroundAskedForMore(float asked, float lift, bool capped) =>
-        Assert.Equal(capped, PackStrap.Capped(asked, lift));
+    /// <summary>A plane, y = <see cref="Y0"/> + <see cref="Grade"/> z, under a box pack: the deepest corner's depth,
+    /// as the driver's probe reads it.</summary>
+    private readonly struct Plane : PackStrap.IGroundProbe
+    {
+        public Plane(float y0, float grade)
+        {
+            Y0 = y0;
+            Grade = grade;
+        }
+
+        public float Y0 { get; }
+        public float Grade { get; }
+
+        public float Depth(Vector3 pos, Quaternion rot)
+        {
+            float d = 0f;
+            foreach (var f in Box)
+            {
+                var c = pos + UnityQuat.Rotate(rot, f);
+                d = MathF.Max(d, Y0 + (Grade * c.Z) - c.Y);
+            }
+            return d;
+        }
+
+        /// <summary>The lowest corner over the ground, metres (negative in it).</summary>
+        public float Clearance(Vector3 pos, Quaternion rot)
+        {
+            float least = float.PositiveInfinity;
+            foreach (var f in Box)
+            {
+                var c = pos + UnityQuat.Rotate(rot, f);
+                least = MathF.Min(least, c.Y - (Y0 + (Grade * c.Z)));
+            }
+            return least;
+        }
+    }
+
+    // A pack 0.4 wide, 0.6 tall and 0.3 deep, its strap at the top of its back.
+    private static readonly Vector3 PackTop = new(0f, 0.6f, 0f);
+    private static readonly Vector3[] Box = BoxCorners();
+
+    private static Vector3[] BoxCorners()
+    {
+        var corners = new Vector3[8];
+        for (int i = 0; i < 8; i++)
+            corners[i] = new Vector3(
+                (i & 1) == 0 ? -0.2f : 0.2f,
+                (i & 2) == 0 ? 0f : 0.6f,
+                (i & 4) == 0 ? -0.3f : 0f
+            );
+        return corners;
+    }
+
+    /// <summary>The strap pose for a fist at <paramref name="fist"/>, the pack leaning <paramref name="lean"/> degrees
+    /// about x, then taken out of <paramref name="ground"/>.</summary>
+    private static void OutOf(
+        Plane ground,
+        Vector3 fist,
+        float lean,
+        bool lay,
+        out Vector3 pos,
+        out Quaternion rot,
+        out float lift,
+        out float asked
+    )
+    {
+        rot = Quaternion.CreateFromAxisAngle(Vector3.UnitX, lean * Deg);
+        pos = fist - new Vector3(0f, PackStrap.StrapDrop, 0f) - UnityQuat.Rotate(rot, PackTop);
+        PackStrap.OutOfGround(
+            ref ground,
+            8,
+            PackTop,
+            fist.Y,
+            lay,
+            ref pos,
+            ref rot,
+            out _,
+            out lift,
+            out asked
+        );
+    }
+
+    private static float StrapY(Vector3 pos, Quaternion rot) =>
+        (pos + UnityQuat.Rotate(rot, PackTop)).Y;
 
     [Fact]
-    public void TheRestRidesThePlaceAsTheHandMoves()
+    public void AStandInOnASlopeRestsOnItWithItsStrapAtTheFist_AndAfterTheHandRisesTooHigh()
     {
-        var place = new Vector3(0.2f, 0.5f, 1f);
-        var placeRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.4f);
-        // vr.594: the real pack 0.072 m and 16 degrees off its capped place.
-        var real = place + new Vector3(0.03f, 0.06f, -0.025f);
-        var realRot = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 16f * Deg) * placeRot;
-        var rest = PackStrap.Rest.Of(place, placeRot, real, realRot);
-        Assert.True(rest.Kept);
+        // Uphill ahead, the hand low: the place lies deep in the slope past the cap.
+        var slope = new Plane(0.55f, 0.6f);
+        var fist = new Vector3(0f, 0.8f, 0.3f);
+        foreach (float raise in new[] { 0f, 0.12f })
+        {
+            var at = fist + new Vector3(0f, raise, 0f);
+            OutOf(
+                slope,
+                at,
+                30f,
+                lay: false,
+                out var hp,
+                out var hr,
+                out float hLift,
+                out float hAsked
+            );
+            // The case: still capped, the held place well in the ground.
+            Assert.True(hAsked > hLift + 0.001f, $"raise {raise}: not capped");
+            Assert.True(
+                slope.Depth(hp, hr) > PackStrap.RestDepth + 0.03f,
+                $"raise {raise}: place not in the ground"
+            );
 
-        var p = place;
-        var r = placeRot;
-        rest.Apply(ref p, ref r);
-        TestUtil.Near(real, p);
-        Assert.True(MathF.Abs(Quaternion.Dot(realRot, r)) > 0.99999f);
-
-        // The hand moved and turned: the pack keeps its rest in the place's frame.
-        var moved = new Vector3(-0.3f, 0.4f, 0.8f);
-        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.7f);
-        var movedRot = turn * placeRot;
-        p = moved;
-        r = movedRot;
-        rest.Apply(ref p, ref r);
-        TestUtil.Near(moved + UnityQuat.Rotate(turn, real - place), p);
-        Assert.True(MathF.Abs(Quaternion.Dot(turn * realRot, r)) > 0.99999f);
+            OutOf(slope, at, 30f, lay: true, out var pos, out var rot, out _, out _);
+            Assert.True(
+                StrapY(pos, rot) <= at.Y + 1e-4f,
+                $"raise {raise}: strap {StrapY(pos, rot)} over the fist {at.Y}"
+            );
+            Assert.InRange(slope.Depth(pos, rot), 0f, PackStrap.RestDepth + 1e-4f);
+            // Resting on the slope, not floating over it.
+            Assert.True(
+                slope.Clearance(pos, rot) <= 0.03f,
+                $"raise {raise}: {slope.Clearance(pos, rot)} m over the ground"
+            );
+        }
     }
 
     [Fact]
-    public void NoRestLeavesThePlace()
+    public void APlumbStandInOnLevelGroundLaysOverToo()
     {
-        var p = new Vector3(1f, 2f, 3f);
-        var r = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f);
-        var (p0, r0) = (p, r);
-        Assert.False(PackStrap.Rest.None.Kept);
-        PackStrap.Rest.None.Apply(ref p, ref r);
-        Assert.Equal(p0, p);
-        Assert.Equal(r0, r);
+        var level = new Plane(0.6f, 0f);
+        var fist = new Vector3(0f, 1.05f, 0.3f);
+        OutOf(level, fist, 0f, lay: true, out var pos, out var rot, out _, out _);
+        Assert.True(StrapY(pos, rot) <= fist.Y + 1e-4f);
+        Assert.InRange(level.Depth(pos, rot), 0f, PackStrap.RestDepth + 1e-4f);
+    }
+
+    [Fact]
+    public void TheHeldPackIsNeverLaidOver()
+    {
+        // The real pack's place stays at the cap: the world holds it back where it can rest.
+        var slope = new Plane(0.55f, 0.6f);
+        var fist = new Vector3(0f, 0.95f, 0.3f);
+        OutOf(slope, fist, 30f, lay: false, out var pos, out var rot, out float lift, out _);
+        var start = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 30f * Deg);
+        Assert.True(PackStrap.ToPlumb(rot, out _) <= PackStrap.ToPlumb(start, out _) + 1e-4f);
+        Assert.True(lift >= 0f);
+        Assert.True(slope.Depth(pos, rot) > PackStrap.RestDepth);
+    }
+
+    [Fact]
+    public void AStandInClearOfTheGroundIsNotLaidOver()
+    {
+        var low = new Plane(-1f, 0f);
+        var fist = new Vector3(0f, 1.05f, 0.3f);
+        OutOf(low, fist, 30f, lay: true, out var pos, out var rot, out float lift, out _);
+        Assert.Equal(0f, lift);
+        TestUtil.Near(30f * Deg, PackStrap.ToPlumb(rot, out _), 1e-4f);
+        TestUtil.Near(fist.Y - PackStrap.StrapDrop, StrapY(pos, rot));
     }
 }

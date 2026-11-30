@@ -1556,6 +1556,7 @@ public partial class AvatarPoseDriver
                 hold.StrapFeet,
                 PackStrap.StrapOf(left, hold.GripLocal.N()).U(),
                 fist.y,
+                false,
                 ref pos,
                 ref rot,
                 out float swing,
@@ -1583,13 +1584,10 @@ public partial class AvatarPoseDriver
     /// before its cap (Core <see cref="PackStrap.CappedLift"/>).</summary>
     internal float StrapLiftAsked { get; private set; }
 
-    /// <summary>The swing and the lift of the last <see cref="PackWorldPose"/> (a stand-in's pose).</summary>
+    /// <summary>The swing and the lift of the last <see cref="PackWorldPose"/> (a stand-in's pose); the swing is negative
+    /// when the stand-in was laid over, away from plumb, to rest on the ground.</summary>
     internal float PackPoseSwing { get; private set; }
     internal float PackPoseLift { get; private set; }
-
-    /// <summary>The last <see cref="PackWorldPose"/>'s lift was capped short of what the ground asked
-    /// (Core <see cref="PackStrap.Capped"/>): that place lies in the ground.</summary>
-    internal bool PackPoseCapped { get; private set; }
 
     /// <summary>
     /// Takes the strap pose <paramref name="pos"/>, <paramref name="rot"/> of a pack out of the ground as a bag held
@@ -1602,13 +1600,17 @@ public partial class AvatarPoseDriver
     /// more while the ground is in its way, at most <see cref="PackStrap.SwingSolve.RayBudget"/> raycasts whatever
     /// the pack's collider count, each a single-hit cast per corner with nothing allocated; solved
     /// once a physics tick for <paramref name="pack"/> (the held item, a stand-in's prefab) and reused by every later
-    /// ask of that tick from the same pose.
+    /// ask of that tick from the same pose. With <paramref name="lay"/> (a stand-in, which has no body for the world to
+    /// hold back) a place past the cap is laid over about the strap until no corner lies deeper than
+    /// <see cref="PackStrap.RestDepth"/>, the strap kept at the fist (Core <see cref="PackStrap.OutOfGround{TProbe}"/>);
+    /// the held pack is never laid over: the world holds it.
     /// </summary>
     private void StrapOffGround(
         object pack,
         Vector3[] feet,
         Vector3 top,
         float fistY,
+        bool lay,
         ref Vector3 pos,
         ref Quaternion rot,
         out float swing,
@@ -1628,23 +1630,21 @@ public partial class AvatarPoseDriver
         if (!strapSolved.Holds(frame, tick, pack, p, r, fistY))
         {
             StrapSolves++;
-            var t = top.N();
-            var solve = new PackStrap.SwingSolve(PackStrap.ToPlumb(r, out var axis), feet.Length);
-            while (!solve.Done)
-            {
-                PackStrap.Swing(p, r, t, axis, solve.Angle, out var tryPos, out var tryRot);
-                solve.Feed(StrapDepth(feet, tryPos.U(), tryRot.U()));
-            }
-            var outPos = pos;
-            var outRot = rot;
-            if (solve.Best > 0f)
-            {
-                PackStrap.Swing(p, r, t, axis, solve.Best, out var swungPos, out var swungRot);
-                outPos = swungPos.U();
-                outRot = swungRot.U();
-            }
-            float up = PackStrap.CappedLift(solve.BestDepth, fistY, (outPos + outRot * top).y);
-            outPos.y += up;
+            var probe = new FeetProbe(feet);
+            var outPos = p;
+            var outRot = r;
+            PackStrap.OutOfGround(
+                ref probe,
+                feet.Length,
+                top.N(),
+                fistY,
+                lay,
+                ref outPos,
+                ref outRot,
+                out float swung,
+                out float up,
+                out float rest
+            );
             strapSolved.Keep(
                 frame,
                 tick,
@@ -1652,11 +1652,11 @@ public partial class AvatarPoseDriver
                 p,
                 r,
                 fistY,
-                outPos.N(),
-                outRot.N(),
-                solve.Best * Mathf.Rad2Deg,
+                outPos,
+                outRot,
+                swung * Mathf.Rad2Deg,
                 up,
-                solve.BestDepth
+                rest
             );
         }
         pos = strapSolved.Pos.U();
@@ -1664,6 +1664,17 @@ public partial class AvatarPoseDriver
         swing = strapSolved.Swing;
         lift = strapSolved.Lift;
         asked = strapSolved.Asked;
+    }
+
+    /// <summary><see cref="StrapDepth"/> for Core's solve: a struct, so the generic call allocates nothing.</summary>
+    private readonly struct FeetProbe : PackStrap.IGroundProbe
+    {
+        private readonly Vector3[] feet;
+
+        public FeetProbe(Vector3[] feet) => this.feet = feet;
+
+        public float Depth(System.Numerics.Vector3 pos, System.Numerics.Quaternion rot) =>
+            StrapDepth(feet, pos.U(), rot.U());
     }
 
     /// <summary>The last solve of <see cref="StrapOffGround"/>, reused within its physics tick.</summary>
@@ -2106,15 +2117,15 @@ public partial class AvatarPoseDriver
             strapPrefabFeet,
             PackStrap.StrapOf(left, strapPrefabTop.N()).U(),
             fist.y,
+            true,
             ref pos,
             ref rot,
             out float swing,
             out float lift,
-            out float asked
+            out _
         );
         PackPoseSwing = swing;
         PackPoseLift = lift;
-        PackPoseCapped = PackStrap.Capped(asked, lift);
         return true;
     }
 

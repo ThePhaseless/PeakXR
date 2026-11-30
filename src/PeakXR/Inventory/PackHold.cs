@@ -33,9 +33,6 @@ internal sealed class PackHold : IGripExtension
     private float suppressStartUntil = float.NegativeInfinity;
     private Vector3 lastStandIn;
 
-    /// <summary>Where the Held pack last rested against its capped strap place (<see cref="HeldRest"/>).</summary>
-    private PackStrap.Rest rest = PackStrap.Rest.None;
-
     /// <summary>VR is on and <c>Inventory.PackPanel</c> is on: the carry and the panel replace the wheel.</summary>
     public static bool PanelOn =>
         Installed && VRSession.Active && InventoryConfig.Instance.PackPanel;
@@ -336,34 +333,18 @@ internal sealed class PackHold : IGripExtension
         if (!carry.Active || c == null || c.player == null)
         {
             standIn.Hide();
-            rest = PackStrap.Rest.None;
             return;
         }
         bool left = carry.Left;
         var prefab = c.player.backpackSlot.prefab as Backpack;
         var driver = AvatarPoseDriver.Of(c);
-        bool selected = PackSelected(c);
-        if (selected)
-            rest = HeldRest(c, driver);
         if (
-            !selected
+            !PackSelected(c)
             && prefab != null
             && driver != null
             && driver.PackWorldPose(left, prefab, out var pos, out var rot)
         )
         {
-            // Past the cap the place is in the ground: drawn where the Held pack last rested on it instead. Once a
-            // place clears, so does the rest, as the real pack would hang there.
-            if (driver.PackPoseCapped)
-            {
-                var p = pos.N();
-                var r = rot.N();
-                rest.Apply(ref p, ref r);
-                pos = p.U();
-                rot = r.U();
-            }
-            else
-                rest = PackStrap.Rest.None;
             standIn.Show(prefab, pos, rot);
             lastStandIn = pos;
             return;
@@ -373,26 +354,6 @@ internal sealed class PackHold : IGripExtension
         var hand = rig != null ? rig.Hand(left) : null;
         if (hand != null)
             lastStandIn = hand.position;
-    }
-
-    /// <summary>Where the Held pack rests against its capped strap place (Core <see cref="PackStrap.Rest"/>), kept
-    /// for the Worn stand-in; none while its place is clear of the ground.</summary>
-    private static PackStrap.Rest HeldRest(Character c, AvatarPoseDriver driver)
-    {
-        var held = c.data.currentItem;
-        return
-            driver != null
-            && held is Backpack
-            && held != null
-            && PackStrap.Capped(driver.StrapLiftAsked, driver.StrapLift)
-            && driver.HeldTarget(out var placePos, out var placeRot)
-            ? PackStrap.Rest.Of(
-                placePos.N(),
-                placeRot.N(),
-                held.transform.position.N(),
-                held.transform.rotation.N()
-            )
-            : PackStrap.Rest.None;
     }
 
     private void Start(bool left, bool gripClosed, bool otherEmpty)
