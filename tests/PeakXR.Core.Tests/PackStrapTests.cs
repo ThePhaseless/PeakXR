@@ -277,4 +277,76 @@ public class PackStrapTests
         Assert.Equal(0.2f, solve.BestDepth, 4);
         Assert.Equal(1, probes);
     }
+
+    // The pose is asked for two or three times a physics tick, and a pack in the ground costs up to 72 probes to
+    // solve: one solve serves every ask of its tick (#257).
+
+    private static readonly object Pack = new();
+    private static readonly Vector3 AskPos = new(1f, 2f, 3f);
+    private static readonly Quaternion AskRot = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.5f);
+
+    private static PackStrap.Solved Kept()
+    {
+        var kept = new PackStrap.Solved();
+        kept.Keep(
+            frame: 7,
+            tick: 1.24f,
+            Pack,
+            AskPos,
+            AskRot,
+            fistY: 2.9f,
+            new Vector3(1f, 2.1f, 2.8f),
+            Quaternion.Identity,
+            swing: 21f,
+            lift: 0.01f,
+            asked: 0.01f
+        );
+        return kept;
+    }
+
+    [Fact]
+    public void ASecondAskInTheSameTickReusesTheSolve()
+    {
+        var kept = Kept();
+        Assert.True(kept.Holds(7, 1.24f, Pack, AskPos, AskRot, 2.9f));
+        Assert.Equal(21f, kept.Swing);
+        Assert.Equal(0.01f, kept.Lift);
+        TestUtil.Near(new Vector3(1f, 2.1f, 2.8f), kept.Pos);
+    }
+
+    [Fact]
+    public void NothingIsReusedBeforeAFirstSolve()
+    {
+        Assert.False(new PackStrap.Solved().Holds(0, 0f, null, default, default, 0f));
+    }
+
+    [Fact]
+    public void TheNextPhysicsTickSolvesAgain()
+    {
+        // Two ticks can share a frame: the ground under the pack may have moved between them.
+        Assert.False(Kept().Holds(7, 1.26f, Pack, AskPos, AskRot, 2.9f));
+    }
+
+    [Fact]
+    public void AnUpdateTimeAskInALaterFrameSolvesAgain()
+    {
+        // No physics tick ran in between, so the tick's time alone still reads the same.
+        Assert.False(Kept().Holds(8, 1.24f, Pack, AskPos, AskRot, 2.9f));
+    }
+
+    [Fact]
+    public void AnotherPackSolvesForItself()
+    {
+        Assert.False(Kept().Holds(7, 1.24f, new object(), AskPos, AskRot, 2.9f));
+    }
+
+    [Fact]
+    public void AnAskFromAnotherHandPoseIsNeverGivenTheOldAnswer()
+    {
+        Assert.False(
+            Kept().Holds(7, 1.24f, Pack, AskPos + new Vector3(0f, 0.01f, 0f), AskRot, 2.9f)
+        );
+        Assert.False(Kept().Holds(7, 1.24f, Pack, AskPos, Quaternion.Identity, 2.9f));
+        Assert.False(Kept().Holds(7, 1.24f, Pack, AskPos, AskRot, 2.8f));
+    }
 }

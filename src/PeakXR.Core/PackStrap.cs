@@ -199,4 +199,78 @@ public static class PackStrap
                 Angle = 0.5f * (inGround + Best);
         }
     }
+
+    /// <summary>
+    /// The last strap pose taken out of the ground (<see cref="SwingSolve"/>, <see cref="CappedLift"/>), kept for the
+    /// asks that follow it in the same physics tick: the pose is asked for two or three times a tick (the item's
+    /// frame, the carry, an equip), and a pack in the ground costs up to 72 probes to solve. An ask is given the kept
+    /// answer only for the same frame and physics tick (two ticks can share a frame, and frames pass with no tick,
+    /// so both are read), the same pack, and the very pose and fist height it was solved from: an ask from another
+    /// hand pose is never handed the old place.
+    /// </summary>
+    public sealed class Solved
+    {
+        private bool kept;
+        private int frame;
+        private float tick;
+        private object pack;
+        private Vector3 askPos;
+        private Quaternion askRot;
+        private float askFistY;
+
+        /// <summary>The pose out of the ground.</summary>
+        public Vector3 Pos { get; private set; }
+        public Quaternion Rot { get; private set; }
+
+        /// <summary>How far it was swung toward plumb, in the caller's unit, and lifted, metres.</summary>
+        public float Swing { get; private set; }
+        public float Lift { get; private set; }
+
+        /// <summary>What the swing left for the lift, before its cap, metres.</summary>
+        public float Asked { get; private set; }
+
+        public bool Holds(
+            int frame,
+            float tick,
+            object pack,
+            Vector3 pos,
+            Quaternion rot,
+            float fistY
+        ) =>
+            kept
+            && this.frame == frame
+            && this.tick.Equals(tick)
+            && ReferenceEquals(this.pack, pack)
+            && askPos.Equals(pos)
+            && askRot.Equals(rot)
+            && askFistY.Equals(fistY);
+
+        public void Keep(
+            int frame,
+            float tick,
+            object pack,
+            Vector3 pos,
+            Quaternion rot,
+            float fistY,
+            Vector3 solvedPos,
+            Quaternion solvedRot,
+            float swing,
+            float lift,
+            float asked
+        )
+        {
+            kept = true;
+            this.frame = frame;
+            this.tick = tick;
+            this.pack = pack;
+            askPos = pos;
+            askRot = rot;
+            askFistY = fistY;
+            Pos = solvedPos;
+            Rot = solvedRot;
+            Swing = swing;
+            Lift = lift;
+            Asked = asked;
+        }
+    }
 }

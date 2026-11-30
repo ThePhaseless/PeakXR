@@ -2631,7 +2631,26 @@ internal sealed partial class SelfTestRunner
                 if (!stepOk)
                     yield break;
                 yield return MoveTo(a, () => ChestFront(0.35f), 0.5f);
+                // The strap pose is taken out of the ground once a physics tick, however often it is asked for.
+                var solver = AvatarPoseDriver.Of(c);
+                int asks = solver != null ? solver.StrapAsks : 0;
+                int solves = solver != null ? solver.StrapSolves : 0;
+                int frames = Time.frameCount;
+                float tick = Time.fixedTime;
                 yield return Wait(0.8f);
+                asks = (solver != null ? solver.StrapAsks : 0) - asks;
+                solves = (solver != null ? solver.StrapSolves : 0) - solves;
+                frames = Time.frameCount - frames;
+                int ticks = Mathf.RoundToInt((Time.fixedTime - tick) / Time.fixedDeltaTime);
+                if (asks == 0 || solves > ticks + frames + 2)
+                {
+                    Fail(
+                        F(
+                            $"{type} Held in the {Side(a)} hand: its strap pose was solved {solves} times for {asks} asks in {ticks} physics ticks and {frames} frames (some asks, and at most one solve a tick and one a frame)"
+                        )
+                    );
+                    yield break;
+                }
                 var held = HeldItem();
                 var top = ItemHoldInfo.PackTop(prefab);
                 var fist = DrawnHandBone(c, a);
@@ -2769,7 +2788,7 @@ internal sealed partial class SelfTestRunner
                 }
                 notes.Add(
                     F(
-                        $"{type} {Side(a)}: fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place, Held vs stand-in {gap:0.000} m {turn:0.0} deg"
+                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place, Held vs stand-in {gap:0.000} m {turn:0.0} deg"
                     )
                 );
             }

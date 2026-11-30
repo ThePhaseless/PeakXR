@@ -1491,6 +1491,7 @@ public partial class AvatarPoseDriver
         {
             rig.BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
             StrapOffGround(
+                item,
                 hold.StrapFeet,
                 hold.GripLocal,
                 fist.y,
@@ -1533,9 +1534,12 @@ public partial class AvatarPoseDriver
     /// (<paramref name="fistY"/>, Core <see cref="PackStrap.CappedLift"/>). The hand's tilt swings the pack out, and
     /// with the hand low its far corner lay 0.22 m in the upslope; the carry pressed 50 kg on the terrain and the
     /// pack sat 0.09 m and 24.5 degrees off its place (vr.594). One probe of the corners when the pack hangs clear,
-    /// up to nine while the ground is in its way.
+    /// up to nine while the ground is in its way, each a single-hit raycast per corner with nothing allocated; solved
+    /// once a physics tick for <paramref name="pack"/> (the held item, a stand-in's prefab) and reused by every later
+    /// ask of that tick from the same pose.
     /// </summary>
-    private static void StrapOffGround(
+    private void StrapOffGround(
+        object pack,
         Vector3[] feet,
         Vector3 top,
         float fistY,
@@ -1551,24 +1555,58 @@ public partial class AvatarPoseDriver
             return;
         var p = pos.N();
         var r = rot.N();
-        var t = top.N();
-        var solve = new PackStrap.SwingSolve(PackStrap.ToPlumb(r, out var axis));
-        while (!solve.Done)
+        StrapAsks++;
+        // One solve a physics tick for a pack, however often its pose is asked for (Core PackStrap.Solved).
+        int frame = Time.frameCount;
+        float tick = Time.fixedTime;
+        if (!strapSolved.Holds(frame, tick, pack, p, r, fistY))
         {
-            PackStrap.Swing(p, r, t, axis, solve.Angle, out var tryPos, out var tryRot);
-            solve.Feed(StrapDepth(feet, tryPos.U(), tryRot.U()));
+            StrapSolves++;
+            var t = top.N();
+            var solve = new PackStrap.SwingSolve(PackStrap.ToPlumb(r, out var axis));
+            while (!solve.Done)
+            {
+                PackStrap.Swing(p, r, t, axis, solve.Angle, out var tryPos, out var tryRot);
+                solve.Feed(StrapDepth(feet, tryPos.U(), tryRot.U()));
+            }
+            var outPos = pos;
+            var outRot = rot;
+            if (solve.Best > 0f)
+            {
+                PackStrap.Swing(p, r, t, axis, solve.Best, out var swungPos, out var swungRot);
+                outPos = swungPos.U();
+                outRot = swungRot.U();
+            }
+            float up = PackStrap.CappedLift(solve.BestDepth, fistY, (outPos + outRot * top).y);
+            outPos.y += up;
+            strapSolved.Keep(
+                frame,
+                tick,
+                pack,
+                p,
+                r,
+                fistY,
+                outPos.N(),
+                outRot.N(),
+                solve.Best * Mathf.Rad2Deg,
+                up,
+                solve.BestDepth
+            );
         }
-        if (solve.Best > 0f)
-        {
-            PackStrap.Swing(p, r, t, axis, solve.Best, out var swungPos, out var swungRot);
-            pos = swungPos.U();
-            rot = swungRot.U();
-            swing = solve.Best * Mathf.Rad2Deg;
-        }
-        asked = solve.BestDepth;
-        lift = PackStrap.CappedLift(asked, fistY, (pos + rot * top).y);
-        pos.y += lift;
+        pos = strapSolved.Pos.U();
+        rot = strapSolved.Rot.U();
+        swing = strapSolved.Swing;
+        lift = strapSolved.Lift;
+        asked = strapSolved.Asked;
     }
+
+    /// <summary>The last solve of <see cref="StrapOffGround"/>, reused within its physics tick.</summary>
+    private readonly PackStrap.Solved strapSolved = new();
+
+    /// <summary>Self-test (vr.594): how often a strap pose was asked to be taken out of the ground, and how often
+    /// that was solved anew.</summary>
+    internal int StrapAsks { get; private set; }
+    internal int StrapSolves { get; private set; }
 
     /// <summary>How deep the deepest of a pack's collider corners (<paramref name="feet"/>, item frame) lies under
     /// the ground with the pack at <paramref name="pos"/>, <paramref name="rot"/>, metres; 0 when all are clear (Core
@@ -1998,6 +2036,7 @@ public partial class AvatarPoseDriver
         // Swung and lifted clear of the ground as the held pack is (TryGetItemWorldPose), so the two agree.
         (left ? leftRig : rightRig).BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
         StrapOffGround(
+            prefab,
             strapPrefabFeet,
             strapPrefabTop,
             fist.y,
