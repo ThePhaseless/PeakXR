@@ -392,14 +392,18 @@ public class PackStrapTests
     /// as the driver's probe reads it.</summary>
     private readonly struct Plane : PackStrap.IGroundProbe
     {
-        public Plane(float y0, float grade)
+        public Plane(float y0, float grade, float gradeX = 0f)
         {
             Y0 = y0;
             Grade = grade;
+            GradeX = gradeX;
         }
 
         public float Y0 { get; }
         public float Grade { get; }
+        public float GradeX { get; }
+
+        private float At(Vector3 c) => Y0 + (Grade * c.Z) + (GradeX * c.X);
 
         public float Depth(Vector3 pos, Quaternion rot)
         {
@@ -407,7 +411,7 @@ public class PackStrapTests
             foreach (var f in Box)
             {
                 var c = pos + UnityQuat.Rotate(rot, f);
-                d = MathF.Max(d, Y0 + (Grade * c.Z) - c.Y);
+                d = MathF.Max(d, At(c) - c.Y);
             }
             return d;
         }
@@ -419,7 +423,7 @@ public class PackStrapTests
             foreach (var f in Box)
             {
                 var c = pos + UnityQuat.Rotate(rot, f);
-                least = MathF.Min(least, c.Y - (Y0 + (Grade * c.Z)));
+                least = MathF.Min(least, c.Y - At(c));
             }
             return least;
         }
@@ -442,7 +446,7 @@ public class PackStrapTests
     }
 
     /// <summary>The strap pose for a fist at <paramref name="fist"/>, the pack leaning <paramref name="lean"/> degrees
-    /// about x, then taken out of <paramref name="ground"/>.</summary>
+    /// about x, then taken out of <paramref name="ground"/> with no memory of an earlier solve.</summary>
     private static void OutOf(
         Plane ground,
         Vector3 fist,
@@ -454,9 +458,28 @@ public class PackStrapTests
         float yaw = 0f
     )
     {
+        var memory = default(PackStrap.GroundMemory);
         rot =
             Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw * Deg)
             * Quaternion.CreateFromAxisAngle(Vector3.UnitX, lean * Deg);
+        OutOfWith(ground, fist, rot, ref memory, 0f, out pos, out rot, out lift, out asked);
+    }
+
+    /// <summary>The strap pose for a fist at <paramref name="fist"/> turned by <paramref name="hang"/>, taken out of
+    /// <paramref name="ground"/> at <paramref name="now"/> with <paramref name="memory"/>.</summary>
+    private static void OutOfWith(
+        Plane ground,
+        Vector3 fist,
+        Quaternion hang,
+        ref PackStrap.GroundMemory memory,
+        float now,
+        out Vector3 pos,
+        out Quaternion rot,
+        out float lift,
+        out float asked
+    )
+    {
+        rot = hang;
         pos = fist - new Vector3(0f, PackStrap.StrapDrop, 0f) - UnityQuat.Rotate(rot, PackTop);
         PackStrap.OutOfGround(
             ref ground,
@@ -465,11 +488,17 @@ public class PackStrapTests
             fist.Y,
             ref pos,
             ref rot,
+            ref memory,
+            now,
             out _,
             out lift,
             out asked
         );
     }
+
+    /// <summary>The middle of the box pack at a pose.</summary>
+    private static Vector3 BoxCentre(Vector3 pos, Quaternion rot) =>
+        pos + UnityQuat.Rotate(rot, new Vector3(0f, 0.3f, -0.15f));
 
     private static float StrapY(Vector3 pos, Quaternion rot) =>
         (pos + UnityQuat.Rotate(rot, PackTop)).Y;
@@ -589,5 +618,132 @@ public class PackStrapTests
         }
         Assert.InRange(probes, 1, PackStrap.SwingSolve.Steps + PackStrap.SwingSolve.Halvings);
         Assert.InRange(solve.Best, 80f * Deg, 90f * Deg);
+    }
+
+    // Review r8: the lay side came from the lean's sign, so a capped pack near plumb on level ground jumped 50-70
+    // degrees across its strap on tracking jitter, and the 50 kg pack snapped side to side. The side is kept until the
+    // other clears at least SideMargin deeper ground, and the ground's turn of the pose is rate limited.
+
+    /// <summary>The angle between two rotations, radians.</summary>
+    private static float TurnBetween(Quaternion a, Quaternion b) =>
+        2f * MathF.Acos(MathF.Min(1f, MathF.Abs(Quaternion.Dot(a, b))));
+
+    // A pack near plumb, tipped about x by the hand's jitter.
+    private static Quaternion Tip(float degrees) =>
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX, degrees * Deg);
+
+    [Fact]
+    public void JitterAroundPlumbDoesNotFlipTheLaySide()
+    {
+        // A gentle downslope behind the hand, the fist low: capped, and the two sides lay it down about alike.
+        var slope = new Plane(0.6f, -0.3f);
+        var fist = new Vector3(0f, 0.95f, 0.3f);
+        // Without memory the side follows the lean's sign: a degree of jitter threw the pack across its strap.
+        var none = default(PackStrap.GroundMemory);
+        OutOfWith(slope, fist, Tip(1f), ref none, 0f, out var pa, out var ra, out _, out _);
+        none = default;
+        OutOfWith(slope, fist, Tip(-1f), ref none, 0f, out var pb, out var rb, out _, out _);
+        Assert.True(
+            Vector3.Distance(BoxCentre(pa, ra), BoxCentre(pb, rb)) > 0.3f,
+            "the fresh solves do not flip: the case is not exercised"
+        );
+        // With memory, a second apart (past any turn limit), the side holds through the jitter.
+        var memory = default(PackStrap.GroundMemory);
+        OutOfWith(slope, fist, Tip(1f), ref memory, 0f, out var p0, out var r0, out _, out _);
+        var first = BoxCentre(p0, r0);
+        for (int i = 1; i <= 6; i++)
+        {
+            OutOfWith(
+                slope,
+                fist,
+                Tip(i % 2 == 0 ? 1f : -1f),
+                ref memory,
+                i,
+                out var p,
+                out var r,
+                out _,
+                out _
+            );
+            Assert.True(Vector3.Distance(first, BoxCentre(p, r)) < 0.1f, $"tick {i}: flipped");
+            Assert.InRange(slope.Depth(p, r), 0f, PackStrap.RestDepth + PackStrap.SideMargin);
+        }
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(-1f)]
+    public void AClearlyBetterSideIsTaken(float sign)
+    {
+        var fist = new Vector3(0f, 1.05f, 0.3f);
+        var memory = default(PackStrap.GroundMemory);
+        OutOfWith(new Plane(0.6f, 0f), fist, Tip(0.1f), ref memory, 0f, out _, out _, out _, out _);
+        // A steep slope across the lay: one side runs into it, the other down it. Whichever side was kept, the pack
+        // ends resting.
+        var slope = new Plane(0.6f, 0f, sign * 1.2f);
+        OutOfWith(slope, fist, Tip(0.1f), ref memory, 1f, out var pos, out var rot, out _, out _);
+        Assert.InRange(slope.Depth(pos, rot), 0f, PackStrap.RestDepth + 1e-4f);
+        Assert.True(StrapY(pos, rot) <= fist.Y + 1e-4f);
+    }
+
+    [Fact]
+    public void TheGroundTurnsThePoseNoFasterThanTheLimit()
+    {
+        var fist = new Vector3(0f, 1.05f, 0.3f);
+        var hang = Tip(0.1f);
+        var memory = default(PackStrap.GroundMemory);
+        // Clear of the ground first: the pose hangs as the hand holds it.
+        OutOfWith(
+            new Plane(-1f, 0f),
+            fist,
+            hang,
+            ref memory,
+            0f,
+            out _,
+            out var clear,
+            out _,
+            out _
+        );
+        Assert.True(TurnBetween(clear, hang) < 1e-3f);
+        // A tick later the hand is over ground that lays it far over: it turns at most the limit's share of the tick.
+        const float Tick = 0.02f;
+        OutOfWith(
+            new Plane(0.6f, 0f),
+            fist,
+            hang,
+            ref memory,
+            Tick,
+            out var pos,
+            out var rot,
+            out _,
+            out _
+        );
+        float turned = TurnBetween(rot, hang) / Deg;
+        Assert.InRange(turned, 1f, (PackStrap.MaxGroundTurn * Tick) + 0.01f);
+        // The strap stays at the fist while it turns (raised by the capped lift, never over the fist).
+        Assert.InRange(StrapY(pos, rot), fist.Y - PackStrap.StrapDrop - 1e-4f, fist.Y + 1e-4f);
+        // Given time, it reaches the laid pose.
+        for (int i = 2; i < 60; i++)
+            OutOfWith(
+                new Plane(0.6f, 0f),
+                fist,
+                hang,
+                ref memory,
+                i * Tick,
+                out pos,
+                out rot,
+                out _,
+                out _
+            );
+        Assert.InRange(new Plane(0.6f, 0f).Depth(pos, rot), 0f, PackStrap.RestDepth + 1e-4f);
+    }
+
+    [Fact]
+    public void TheDropRayNeverStartsAboveTheDrawnCentreOrTheHip()
+    {
+        // A branch 1.4 m up over a pack carried at the hip: the ray starts under it.
+        var centre = new Vector3(2f, 1.1f, 3f);
+        var start = PackStrap.DropRayStart(centre, 0.9f);
+        TestUtil.Near(new Vector3(2f, 0.9f, 3f), start);
+        TestUtil.Near(centre, PackStrap.DropRayStart(centre, 1.5f));
     }
 }

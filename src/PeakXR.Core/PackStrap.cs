@@ -124,6 +124,12 @@ public static class PackStrap
     /// (<see cref="OutOfGround{TProbe}"/>). The deepest the self-test lets a held pack's colliders read (vr.594).</summary>
     public const float RestDepth = 0.02f;
 
+    /// <summary>Where the ray that finds the ground under a dropped pack starts: at its drawn
+    /// <paramref name="centre"/>, or the carrier's <paramref name="hipY"/> if that is lower, never above, so a branch
+    /// or a ledge over the carry is not taken for the ground.</summary>
+    public static Vector3 DropRayStart(Vector3 centre, float hipY) =>
+        new(centre.X, MathF.Min(centre.Y, hipY), centre.Z);
+
     /// <summary>A dropped pack's bottom starts this far over the ground under it (m).</summary>
     public const float DropClear = 0.05f;
 
@@ -168,6 +174,100 @@ public static class PackStrap
         float fistY,
         ref Vector3 pos,
         ref Quaternion rot,
+        ref GroundMemory memory,
+        float now,
+        out float swing,
+        out float lift,
+        out float asked
+    )
+        where TProbe : struct, IGroundProbe
+    {
+        var hang = rot;
+        var strap = pos + UnityQuat.Rotate(rot, top);
+        Solve(
+            ref probe,
+            corners,
+            top,
+            fistY,
+            ref pos,
+            ref rot,
+            ref memory,
+            out swing,
+            out lift,
+            out asked
+        );
+        // The ground's turn of the pose (swing and lay together) moves no faster than MaxGroundTurn: a side or a lay
+        // that changes in a tick eases over, so the 50 kg pack is never thrown across its strap. The hand's own turn
+        // is not limited. The strap stays at the fist, raised by the lift.
+        var turn = Quaternion.Normalize(UnityQuat.Mul(rot, Quaternion.Inverse(hang)));
+        if (memory.HasTurn)
+            turn = RotateTowards(
+                memory.Turn,
+                turn,
+                MaxGroundTurn * Rad * MathF.Max(0f, now - memory.At)
+            );
+        memory.HasTurn = true;
+        memory.Turn = turn;
+        memory.At = now;
+        rot = Quaternion.Normalize(UnityQuat.Mul(turn, hang));
+        pos = strap + new Vector3(0f, lift, 0f) - UnityQuat.Rotate(rot, top);
+    }
+
+    /// <summary>The ground's turn of a strap pose (<see cref="OutOfGround{TProbe}"/>) is at most this many degrees a
+    /// second.</summary>
+    public const float MaxGroundTurn = 270f;
+
+    /// <summary>The other lay side is taken only when it leaves the pack at least this much less deep (m): two sides
+    /// that both rest never trade places on tracking jitter.</summary>
+    public const float SideMargin = 0.02f;
+
+    const float Rad = MathF.PI / 180f;
+
+    /// <summary>What <see cref="OutOfGround{TProbe}"/> keeps between solves of one pack: the side it was laid to and
+    /// the ground's last turn of the pose, with when. A new pack starts from <c>default</c>.</summary>
+    public struct GroundMemory : IEquatable<GroundMemory>
+    {
+        internal bool HasSide;
+        internal Vector3 SideAxis;
+        internal bool HasTurn;
+        internal Quaternion Turn;
+        internal float At;
+
+        public readonly bool Equals(GroundMemory other) =>
+            HasSide == other.HasSide
+            && SideAxis.Equals(other.SideAxis)
+            && HasTurn == other.HasTurn
+            && Turn.Equals(other.Turn)
+            && At.Equals(other.At);
+
+        public override readonly bool Equals(object obj) => obj is GroundMemory m && Equals(m);
+
+        public override readonly int GetHashCode() =>
+            HashCode.Combine(HasSide, SideAxis, HasTurn, Turn, At);
+
+        public static bool operator ==(GroundMemory a, GroundMemory b) => a.Equals(b);
+
+        public static bool operator !=(GroundMemory a, GroundMemory b) => !a.Equals(b);
+    }
+
+    /// <summary><paramref name="from"/> turned toward <paramref name="to"/> by at most <paramref name="max"/>
+    /// radians.</summary>
+    static Quaternion RotateTowards(Quaternion from, Quaternion to, float max)
+    {
+        float angle = 2f * MathF.Acos(Math.Clamp(MathF.Abs(Quaternion.Dot(from, to)), 0f, 1f));
+        return angle <= max || angle < 1e-6f
+            ? to
+            : Quaternion.Normalize(Quaternion.Slerp(from, to, max / angle));
+    }
+
+    static void Solve<TProbe>(
+        ref TProbe probe,
+        int corners,
+        Vector3 top,
+        float fistY,
+        ref Vector3 pos,
+        ref Quaternion rot,
+        ref GroundMemory memory,
         out float swing,
         out float lift,
         out float asked
@@ -187,7 +287,10 @@ public static class PackStrap
         lift = CappedLift(asked, fistY, (pos + UnityQuat.Rotate(rot, top)).Y);
         pos.Y += lift;
         if (asked - lift <= RestDepth)
+        {
+            memory.HasSide = false;
             return;
+        }
         // Both ways over, to lying level each way: which side the slope lets the pack down on depends on how the hand
         // faces it. The better wins: within RestDepth by the least angle, else the least depth.
         float lean = ToPlumb(rot, out var toPlumb);
@@ -204,12 +307,27 @@ public static class PackStrap
             (MathF.PI * 0.5f) + lean,
             deep
         );
-        bool awayRests = away.BestDepth <= RestDepth;
-        bool backRests = back.BestDepth <= RestDepth;
-        bool takeBack =
-            backRests && awayRests ? back.Best < away.Best
-            : backRests || awayRests ? backRests
-            : back.BestDepth < away.BestDepth;
+        bool takeBack;
+        if (memory.HasSide)
+        {
+            // The side laid to last, by its world axis (the lean's sign flips the axes near plumb), until the other
+            // leaves the pack SideMargin less deep.
+            bool keptBack = Vector3.Dot(-axisOver, memory.SideAxis) > 0f;
+            var kept = keptBack ? back : away;
+            var other = keptBack ? away : back;
+            takeBack = other.BestDepth <= kept.BestDepth - SideMargin ? !keptBack : keptBack;
+        }
+        else
+        {
+            bool awayRests = away.BestDepth <= RestDepth;
+            bool backRests = back.BestDepth <= RestDepth;
+            takeBack =
+                backRests && awayRests ? back.Best < away.Best
+                : backRests || awayRests ? backRests
+                : back.BestDepth < away.BestDepth;
+        }
+        memory.HasSide = true;
+        memory.SideAxis = takeBack ? -axisOver : axisOver;
         var best = takeBack ? back : away;
         if (best.Best > 0f)
             Swing(pos, rot, top, takeBack ? -axisOver : axisOver, best.Best, out pos, out rot);

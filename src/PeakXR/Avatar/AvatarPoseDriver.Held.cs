@@ -1630,6 +1630,12 @@ public partial class AvatarPoseDriver
         {
             StrapSolves++;
             long solveStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            // The lay side and the ground's last turn are this pack's: another pack starts fresh.
+            if (!ReferenceEquals(groundMemoryPack, pack))
+            {
+                groundMemoryPack = pack;
+                groundMemory = default;
+            }
             var probe = new FeetProbe(feet);
             var outPos = p;
             var outRot = r;
@@ -1640,6 +1646,8 @@ public partial class AvatarPoseDriver
                 fistY,
                 ref outPos,
                 ref outRot,
+                ref groundMemory,
+                Time.time,
                 out float swung,
                 out float up,
                 out float rest
@@ -1691,6 +1699,13 @@ public partial class AvatarPoseDriver
     internal double StrapSolveMsMax { get; private set; }
 
     internal void ResetStrapSolveTime() => StrapSolveMsMax = 0;
+
+    /// <summary>What the strap solve keeps between solves of <see cref="groundMemoryPack"/> (Core
+    /// <see cref="PackStrap.GroundMemory"/>): the lay side, held through tracking jitter, and the ground's last turn of
+    /// the pose, rate limited so the 50 kg pack is never thrown across its strap.</summary>
+    private PackStrap.GroundMemory groundMemory;
+
+    private object groundMemoryPack;
 
     /// <summary>The last solve of <see cref="StrapOffGround"/>, reused within its physics tick.</summary>
     private readonly PackStrap.Solved strapSolved = new();
