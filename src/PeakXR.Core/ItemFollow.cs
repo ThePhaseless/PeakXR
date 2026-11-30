@@ -266,6 +266,19 @@ public static class ItemFollow
     public static bool RidesGameHold(bool localStrap, bool armsCarry, bool handTracked) =>
         localStrap && armsCarry && !handTracked;
 
+    /// <summary>With no hand-carried pose left (the arms let go, the pose stale), a <paramref name="free"/> item
+    /// goes back to a weld only if it is the very item the carry had free (<paramref name="carried"/>). A gate left
+    /// released by the last item must not weld or hand back the next one: its equip runs four ticks with its
+    /// colliders off (CharacterItems.cs:583-633), a body pass set then is dropped and never redone, and a hand-back
+    /// there adds a pair of joints the equip's own attach doubles (#257, the #230 class).</summary>
+    public static bool GoesBackToAWeld(bool free, bool carried) => free && carried;
+
+    /// <summary>How far along its line from the hip the game holds an item whose way meets terrain
+    /// <paramref name="hit"/> m along a cast begun 0.2 m behind the hip (<c>GetItemHoldPos</c> with
+    /// <c>pushOffTerrain</c>, CharacterItems.cs:707-717), metres from the hip; negative puts it behind the hip. Read
+    /// here so the cast can use a cached mask: the game's own builds one per call (:711).</summary>
+    public static float GameHoldReach(float hit) => MathF.Max(hit, 0.2f) - 0.4f;
+
     /// <summary>Farthest (m) the arm reaches past its ragdoll hand while the weld keeps an item the world holds back
     /// (<see cref="HeldBackReach"/>).</summary>
     public const float HeldBackPress = 0.05f;

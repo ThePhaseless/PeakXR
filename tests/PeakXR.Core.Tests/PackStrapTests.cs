@@ -17,13 +17,10 @@ public class PackStrapTests
     )
     {
         PackStrap.InController(Bone, Top, front, out pos, out rot);
-        top = Top;
+        // The left hold is the right one reflected: its strap is the reflected top.
+        top = PackStrap.StrapOf(left, Top);
         if (left)
-        {
             GripMath.MirrorX(ref pos, ref rot);
-            // The left hold is the right one reflected: its strap is the reflected top.
-            top = new Vector3(-Top.X, Top.Y, Top.Z);
-        }
     }
 
     [Theory]
@@ -216,10 +213,11 @@ public class PackStrapTests
     private static PackStrap.SwingSolve Solve(
         float toPlumb,
         Func<float, float> depth,
-        out int probes
+        out int probes,
+        int corners = 8
     )
     {
-        var solve = new PackStrap.SwingSolve(toPlumb);
+        var solve = new PackStrap.SwingSolve(toPlumb, corners);
         probes = 0;
         while (!solve.Done && probes < 100)
         {
@@ -348,5 +346,30 @@ public class PackStrapTests
         );
         Assert.False(Kept().Holds(7, 1.24f, Pack, AskPos, Quaternion.Identity, 2.9f));
         Assert.False(Kept().Holds(7, 1.24f, Pack, AskPos, AskRot, 2.8f));
+    }
+
+    // A solve costs one raycast a corner at every angle it probes: more colliders, fewer angles (#257).
+
+    [Theory]
+    [InlineData(8, 9)]
+    [InlineData(16, 4)]
+    [InlineData(24, 3)]
+    [InlineData(72, 1)]
+    [InlineData(200, 1)]
+    public void ASolveNeverCastsMoreThanItsBudget(int corners, int most)
+    {
+        // Ground that clears only just short of plumb: the longest search there is.
+        Solve(50f * Deg, a => a > 49f * Deg ? 0f : 0.2f, out int probes, corners);
+        Assert.InRange(probes, 1, most);
+        Assert.True(probes * corners <= Math.Max(PackStrap.SwingSolve.RayBudget, corners));
+    }
+
+    [Fact]
+    public void AShortBudgetStillReachesPlumb()
+    {
+        // Three colliders: two steps after the first probe, the last of them plumb, no halvings.
+        var solve = Solve(50f * Deg, a => a > 49f * Deg ? 0f : 0.2f, out _, corners: 24);
+        Assert.Equal(50f * Deg, solve.Best, 4);
+        Assert.InRange(solve.BestDepth, 0f, 0.001f);
     }
 }

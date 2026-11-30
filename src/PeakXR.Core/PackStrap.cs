@@ -66,6 +66,13 @@ public static class PackStrap
     public static float CappedLift(float lift, float fistY, float topY) =>
         MathF.Min(lift, MathF.Max(0f, fistY - topY));
 
+    /// <summary>The strap's point in the item frame for the hand that holds it: <paramref name="top"/> in the right
+    /// hand, its reflection across x = 0 in the <paramref name="left"/>, whose pose is the right one mirrored
+    /// (<see cref="GripMath.MirrorX"/>). A swing or a lift measured about the unreflected top slid the strap about
+    /// 2 cm off the left fist on a pack that is not even across x.</summary>
+    public static Vector3 StrapOf(bool left, Vector3 top) =>
+        left ? new Vector3(-top.X, top.Y, top.Z) : top;
+
     /// <summary>
     /// How far the pack at <paramref name="rot"/> leans off plumb, radians, and the level <paramref name="axis"/> a
     /// turn about which brings its up onto the world's. A pack held by its top strap hangs like a bag: the hand's tilt
@@ -110,8 +117,9 @@ public static class PackStrap
     /// The search for the least swing toward plumb that brings every corner of the pack out of the ground. The ground
     /// is whatever lies under the pack at each angle, so the caller probes: it reads <see cref="Angle"/>, measures how
     /// deep the deepest corner lies there and <see cref="Feed"/>s that, until <see cref="Done"/>. A pack clear as it
-    /// hangs costs one probe. Else <see cref="Steps"/> even steps to plumb find the first clear angle and
-    /// <see cref="Halvings"/> halvings close in on where the ground lets go, erring on the clear side. When no angle
+    /// hangs costs one probe. Else up to <see cref="Steps"/> even steps to plumb find the first clear angle and up to
+    /// <see cref="Halvings"/> halvings close in on where the ground lets go, erring on the clear side, within
+    /// <see cref="RayBudget"/> raycasts whatever the pack's collider count. When no angle
     /// clears (level ground under a low hand, where a plumb pack reaches lower than a tilted one), the angle of
     /// least depth stands and <see cref="BestDepth"/> is left to the lift (<see cref="CappedLift"/>).
     /// </summary>
@@ -124,17 +132,28 @@ public static class PackStrap
         /// to 0.8 degrees, 1.4 cm at the far end of a pack.</summary>
         public const int Halvings = 4;
 
+        /// <summary>The most raycasts one solve may cost: each probe casts once a collider corner, so a pack with
+        /// more colliders is probed at fewer angles (one collider: 9 probes of 8; three: 3 of 24, the hanging pose,
+        /// half way and plumb).</summary>
+        public const int RayBudget = 72;
+
         /// <summary>A corner this deep (m) counts as clear.</summary>
         public const float Clear = 0.001f;
 
         private readonly float toPlumb;
+        private readonly int steps;
+        private int probesLeft;
         private float inGround;
         private int step;
         private int halved;
         private bool found;
 
-        public SwingSolve(float toPlumb)
+        /// <param name="toPlumb"><see cref="ToPlumb"/> of the hanging pose.</param>
+        /// <param name="corners">How many collider corners each probe casts for (<see cref="RayBudget"/>).</param>
+        public SwingSolve(float toPlumb, int corners)
         {
+            probesLeft = Math.Clamp(RayBudget / Math.Max(corners, 1), 1, 1 + Steps + Halvings);
+            steps = Math.Min(Steps, probesLeft - 1);
             this.toPlumb = MathF.Max(toPlumb, 0f);
             inGround = 0f;
             step = 0;
@@ -162,6 +181,7 @@ public static class PackStrap
         {
             if (Done)
                 return;
+            probesLeft--;
             bool clear = depth <= Clear;
             if (found)
             {
@@ -172,14 +192,14 @@ public static class PackStrap
                 }
                 else
                     inGround = Angle;
-                Done = ++halved >= Halvings;
+                Done = ++halved >= Halvings || probesLeft <= 0;
             }
             else if (clear)
             {
                 Best = Angle;
                 BestDepth = depth;
                 found = true;
-                Done = step == 0;
+                Done = step == 0 || probesLeft <= 0;
             }
             else
             {
@@ -190,9 +210,9 @@ public static class PackStrap
                 }
                 inGround = Angle;
                 step++;
-                Done = step > Steps || toPlumb < 1e-4f;
+                Done = step > steps || toPlumb < 1e-4f;
                 if (!Done)
-                    Angle = toPlumb * step / Steps;
+                    Angle = toPlumb * step / steps;
                 return;
             }
             if (!Done)

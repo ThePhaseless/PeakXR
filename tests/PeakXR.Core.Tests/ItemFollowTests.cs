@@ -815,4 +815,29 @@ public class ItemFollowTests
             ItemFollow.RidesGameHold(localStrap: false, armsCarry: true, handTracked: false)
         );
     }
+
+    [Fact]
+    public void AGateLeftReleasedByTheLastItemNeverWeldsTheNext()
+    {
+        // A pack dropped with its hand out of tracking left the gate released; the next item's equip ran four
+        // ticks with its colliders off, and a weld or hand-back there lost its body pass (#257, the #230 class).
+        Assert.False(ItemFollow.GoesBackToAWeld(free: true, carried: false));
+    }
+
+    [Fact]
+    public void TheItemTheCarryHadFreeGoesBackToAWeld()
+    {
+        Assert.True(ItemFollow.GoesBackToAWeld(free: true, carried: true));
+        Assert.False(ItemFollow.GoesBackToAWeld(free: false, carried: true));
+    }
+
+    [Theory]
+    [InlineData(0.9f, 0.5f)]
+    [InlineData(0.45f, 0.05f)]
+    [InlineData(0.1f, -0.2f)]
+    public void TheGamesHoldBacksOffAWallAsTheGameDoes(float hit, float reach)
+    {
+        // CharacterItems.cs:707-717: cast from 0.2 m behind the hip, held at max(hit, 0.2) - 0.4 along it.
+        Assert.Equal(reach, ItemFollow.GameHoldReach(hit), 4);
+    }
 }

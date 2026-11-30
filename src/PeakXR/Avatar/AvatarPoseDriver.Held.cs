@@ -198,7 +198,7 @@ public partial class AvatarPoseDriver
     private void HandBack(Item item)
     {
         var items = Owner.refs.items;
-        var pos = items.GetItemHoldPos(item, true);
+        var pos = GameHoldPos();
         HandBacks++;
         HandBackGap = Vector3.Distance(item.rig.position, pos);
         if (item is Backpack)
@@ -757,10 +757,19 @@ public partial class AvatarPoseDriver
             {
                 weldGate.Reset();
                 remoteFree = false;
-                EndPassBody();
-                // Ours when the pose allows it, else the game's own two-hand weld.
-                if (item != null && item.rig != null && !AttachToHoldingHand(item))
-                    HandBack(item);
+                // Only the item the carry had free: a gate the last item left released must not weld or hand back
+                // the next one in the middle of its equip (Core ItemFollow.GoesBackToAWeld, #257).
+                if (
+                    item != null
+                    && item.rig != null
+                    && ItemFollow.GoesBackToAWeld(true, ReferenceEquals(item, followItem))
+                )
+                {
+                    EndPassBody();
+                    // Ours when the pose allows it, else the game's own two-hand weld.
+                    if (!AttachToHoldingHand(item))
+                        HandBack(item);
+                }
             }
             return false;
         }
@@ -1064,10 +1073,18 @@ public partial class AvatarPoseDriver
     private bool CarryOnGameHold(Item item)
     {
         var body = item.rig;
-        var target = Owner.refs.items.GetItemHoldPos(item, true);
+        var target = GameHoldPos();
         var rot = Quaternion.LookRotation(Owner.data.lookDirection, Owner.data.lookDirection_Up);
         OnGameHold = true;
         haveLastTarget = false;
+        // The carry has this item now, as FollowHeld's own path notes it: a hand-back later is this item's.
+        if (!ReferenceEquals(item, followItem))
+        {
+            followItem = item;
+            remoteFree = false;
+            if (!ReferenceEquals(passItem, item))
+                EndPassBody();
+        }
         if (!weldGate.Released)
             weldGate.LetGo();
         DestroyItemJoint();
@@ -1081,9 +1098,22 @@ public partial class AvatarPoseDriver
         body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
         // The body's own motion stands in for the hand's: the hold moves with the hip.
         var carried = hip.Rig.linearVelocity;
+        // A warp moves the hold past whatever lies between: unguarded then, as on the strap pose (SnapAsks).
+        var probe = ItemFollow.SnapAsks(
+            Vector3.Distance(body.position, target),
+            true,
+            Warped,
+            true,
+            false,
+            0f,
+            false
+        );
         if (
-            ItemFollow.Snaps(Vector3.Distance(body.position, target))
-            && SnapClear(item, PlaceCentre(item, body, target, rot))
+            probe == ItemFollow.SnapProbe.Unguarded
+            || (
+                probe == ItemFollow.SnapProbe.Way
+                && SnapClear(item, PlaceCentre(item, body, target, rot))
+            )
         )
         {
             body.position = target;
@@ -1101,6 +1131,37 @@ public partial class AvatarPoseDriver
         }
         return true;
     }
+
+    /// <summary>Where the game holds an item, pushed off terrain: <c>CharacterItems.GetItemHoldPos(item, true)</c>
+    /// (CharacterItems.cs:707-717) with the game's own cached Terrain and Map mask. The game's method builds that
+    /// mask with <c>LayerMask.GetMask</c> on every call (:711), a params array each physics tick of a lost hand.</summary>
+    private Vector3 GameHoldPos()
+    {
+        var refs = Owner.refs;
+        var at = refs.hip.transform.position;
+        var reach = refs.animationItemTransform.position - refs.animationHipTransform.position;
+        float length = reach.magnitude;
+        if (length < 1e-4f)
+            return at + reach;
+        var along = reach / length;
+        return at
+            + (
+                Physics.Raycast(
+                    at - 0.2f * along,
+                    along,
+                    out var hit,
+                    length + 0.2f,
+                    HelperFunctions.terrainMapMask
+                )
+                    ? ItemFollow.GameHoldReach(hit.distance) * along
+                    : reach
+            );
+    }
+
+    /// <summary>After <c>CharacterItems.UnAttachItem</c> (dropped, thrown, switched): the weld gate starts over, so
+    /// what the last item left in it (a pack riding free with its hand lost keeps it released for as long) never
+    /// reaches the next item's equip (#257).</summary>
+    internal void ResetWeldGate() => weldGate.Reset();
 
     /// <summary>The equip has re-enabled the item's colliders (CharacterItems.cs:612-631, sinceItemAttach reset at
     /// :617): ignore pairs set while they are disabled are dropped by the physics engine. Our weld passes the body at
@@ -1493,7 +1554,7 @@ public partial class AvatarPoseDriver
             StrapOffGround(
                 item,
                 hold.StrapFeet,
-                hold.GripLocal,
+                PackStrap.StrapOf(left, hold.GripLocal.N()).U(),
                 fist.y,
                 ref pos,
                 ref rot,
@@ -1534,7 +1595,8 @@ public partial class AvatarPoseDriver
     /// (<paramref name="fistY"/>, Core <see cref="PackStrap.CappedLift"/>). The hand's tilt swings the pack out, and
     /// with the hand low its far corner lay 0.22 m in the upslope; the carry pressed 50 kg on the terrain and the
     /// pack sat 0.09 m and 24.5 degrees off its place (vr.594). One probe of the corners when the pack hangs clear,
-    /// up to nine while the ground is in its way, each a single-hit raycast per corner with nothing allocated; solved
+    /// more while the ground is in its way, at most <see cref="PackStrap.SwingSolve.RayBudget"/> raycasts whatever
+    /// the pack's collider count, each a single-hit cast per corner with nothing allocated; solved
     /// once a physics tick for <paramref name="pack"/> (the held item, a stand-in's prefab) and reused by every later
     /// ask of that tick from the same pose.
     /// </summary>
@@ -1563,7 +1625,7 @@ public partial class AvatarPoseDriver
         {
             StrapSolves++;
             var t = top.N();
-            var solve = new PackStrap.SwingSolve(PackStrap.ToPlumb(r, out var axis));
+            var solve = new PackStrap.SwingSolve(PackStrap.ToPlumb(r, out var axis), feet.Length);
             while (!solve.Done)
             {
                 PackStrap.Swing(p, r, t, axis, solve.Angle, out var tryPos, out var tryRot);
@@ -2038,7 +2100,7 @@ public partial class AvatarPoseDriver
         StrapOffGround(
             prefab,
             strapPrefabFeet,
-            strapPrefabTop,
+            PackStrap.StrapOf(left, strapPrefabTop.N()).U(),
             fist.y,
             ref pos,
             ref rot,
