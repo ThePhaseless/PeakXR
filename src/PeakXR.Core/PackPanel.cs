@@ -90,8 +90,10 @@ public static class PackPanelLayout
 
 /// <summary>
 /// Where a pocket panel sits: above the carrying hand for your carried pack (the passport's <see cref="BookPose"/>, so
-/// it reads and never covers the pack hanging below the fist), or above a pointed pack's top, nudged toward the eye.
-/// Both face the eyes, world-stable, and size their rows by <see cref="PackPanelLayout.RowHeight"/> where they end up.
+/// it reads and never covers the pack hanging below the fist), lifted over the item the free hand holds
+/// (<see cref="ItemFloor"/>, vr.588: the panel is drawn over everything and hid it), or above a pointed pack's top,
+/// nudged toward the eye. Both face the eyes, world-stable, and size their rows by
+/// <see cref="PackPanelLayout.RowHeight"/> where they end up.
 /// </summary>
 public static class PackPanelPose
 {
@@ -104,6 +106,16 @@ public static class PackPanelPose
     /// not cut into it.</summary>
     public const float TowardEye = 0.15f;
 
+    /// <summary>Degrees between the top of the free hand's item and the carried panel's lower edge, as the eye sees
+    /// them.</summary>
+    public const float ItemMarginDegrees = 2f;
+
+    /// <summary>The highest the carried panel's lower edge is lifted for an item, degrees above the eyes' horizon: an
+    /// item at the mouth or overhead would otherwise send the panel out of view.</summary>
+    public const float HighestFloorDegrees = 0f;
+
+    const float Rad = MathF.PI / 180f;
+
     // The row size depends on the distance, which depends on the size: a few passes settle it well under 0.05 degrees
     // (each pass cuts the error about fivefold at the wheel's width).
     const int Passes = 5;
@@ -111,6 +123,8 @@ public static class PackPanelPose
     /// <param name="hand">The carrying hand's grip position.</param>
     /// <param name="left">The left hand carries: the panel extends to the right.</param>
     /// <param name="scale">Row height in metres (<see cref="PackPanelLayout.RowHeight"/>).</param>
+    /// <param name="floorDegrees">The lowest the panel's lower edge may sit, degrees above the eyes' horizon
+    /// (<see cref="ItemFloor"/>; at most <see cref="HighestFloorDegrees"/>). The panel only ever goes up for it.</param>
     public static void Held(
         Vector3 hand,
         Vector3 eye,
@@ -120,9 +134,11 @@ public static class PackPanelPose
         float textScale,
         out Vector3 position,
         out Quaternion rotation,
-        out float scale
+        out float scale,
+        float floorDegrees = float.NegativeInfinity
     )
     {
+        float floor = MathF.Min(floorDegrees, HighestFloorDegrees) * Rad;
         float distance = MathF.Max(Vector3.Distance(hand, eye), BookPose.MinReach);
         position = hand;
         rotation = Quaternion.Identity;
@@ -142,8 +158,52 @@ public static class PackPanelPose
                 out rotation,
                 size.Y * 0.5f
             );
+            if (Lift(ref position, eye, size.Y * 0.5f, floor))
+                rotation = UnityQuat.LookRotation(position - eye, Up);
             distance = Vector3.Distance(position, eye);
         }
+    }
+
+    /// <summary>The floor <see cref="Held"/> takes for an item drawn within <paramref name="radius"/> m of
+    /// <paramref name="centre"/>: its top as the eye sees it (the sphere's outline) plus <see cref="ItemMarginDegrees"/>,
+    /// degrees above the eyes' horizon; 90 plus the margin when the eye is inside it.</summary>
+    public static float ItemFloor(Vector3 eye, Vector3 centre, float radius)
+    {
+        var to = centre - eye;
+        float d = to.Length();
+        float top =
+            d <= radius
+                ? 90f
+                : (
+                    MathF.Atan2(to.Y, MathF.Sqrt((to.X * to.X) + (to.Z * to.Z)))
+                    + MathF.Asin(radius / d)
+                ) / Rad;
+        return top + ItemMarginDegrees;
+    }
+
+    /// <summary>Raises <paramref name="position"/> (a panel facing the eye, <paramref name="half"/> m half tall) straight
+    /// up until its lower edge's middle sits <paramref name="floor"/> radians above the horizon; true when it moved.
+    /// The edge lies atan(half / distance) under the centre's direction, and the distance shrinks as the panel rises
+    /// toward the eye line, so a few passes settle it.</summary>
+    static bool Lift(ref Vector3 position, Vector3 eye, float half, float floor)
+    {
+        var to = position - eye;
+        float flat = MathF.Sqrt((to.X * to.X) + (to.Z * to.Z));
+        // BookPose keeps MinReach, so a panel straight above or below the eye never comes here.
+        if (flat < 1e-4f || float.IsNegativeInfinity(floor))
+            return false;
+        float y = to.Y;
+        bool moved = false;
+        for (int i = 0; i < 4; i++)
+        {
+            float need = floor + MathF.Atan(half / MathF.Sqrt((flat * flat) + (y * y)));
+            if (MathF.Atan2(y, flat) >= need - 1e-5f)
+                break;
+            y = flat * MathF.Tan(need);
+            moved = true;
+        }
+        position = new Vector3(position.X, eye.Y + y, position.Z);
+        return moved;
     }
 
     /// <param name="packTop">The top of the pointed pack in world.</param>

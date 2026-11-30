@@ -276,7 +276,7 @@ public class PackStrapTests
         Assert.Equal(1, probes);
     }
 
-    // The pose is asked for two or three times a physics tick, and a pack in the ground costs up to 72 probes to
+    // The pose is asked for two or three times a physics tick, and a pack in the ground costs up to 72 raycasts to
     // solve: one solve serves every ask of its tick (#257).
 
     private static readonly object Pack = new();
@@ -362,6 +362,18 @@ public class PackStrapTests
         Solve(50f * Deg, a => a > 49f * Deg ? 0f : 0.2f, out int probes, corners);
         Assert.InRange(probes, 1, most);
         Assert.True(probes * corners <= Math.Max(PackStrap.SwingSolve.RayBudget, corners));
+    }
+
+    [Fact]
+    public void AOneColliderPackGetsTheWholeSearch()
+    {
+        // Every even step and every halving: the budget never shortens a one-collider pack's search.
+        Solve(50f * Deg, a => a > 49f * Deg ? 0f : 0.2f, out int probes, corners: 8);
+        Assert.Equal(1 + PackStrap.SwingSolve.Steps + PackStrap.SwingSolve.Halvings, probes);
+        Assert.Equal(
+            (1 + PackStrap.SwingSolve.Steps + PackStrap.SwingSolve.Halvings) * 8,
+            PackStrap.SwingSolve.RayBudget
+        );
     }
 
     [Fact]

@@ -210,6 +210,16 @@ internal sealed class PackPanel : IGripExtension
     private Backpack visualsOf;
     private BackpackVisuals groundVisuals;
 
+    // The free hand's item under the carried panel (vr.588): measured once when it comes into that hand
+    // (MeasureItem), its drawn centre in its own frame and half its drawn box's largest side at game size; the floor
+    // the panel's lower edge keeps over it, held while the free hand's laser is on the panel.
+    private Item measuredItem;
+    private Vector3 measuredCentre;
+    private float measuredHalf;
+    private float itemFloor = float.NegativeInfinity;
+    private static readonly List<Renderer> measureRenderers = new();
+    private static readonly List<Collider> measureColliders = new();
+
     private static ReachOutTracker NewPoint() =>
         new(PackDrop.PointAcquire, PackDrop.PointHold, PackDrop.PointDwell, ReachOut.Grace);
 
@@ -430,6 +440,8 @@ internal sealed class PackPanel : IGripExtension
         }
         ClearQueue();
         PackHold.Instance.OtherOnPanel = false;
+        measuredItem = null;
+        itemFloor = float.NegativeInfinity;
     }
 
     private void TickCarried(Character c)
@@ -656,7 +668,8 @@ internal sealed class PackPanel : IGripExtension
                     textScale,
                     out var pos,
                     out var rot,
-                    out carried.Scale
+                    out carried.Scale,
+                    FreeItemFloor(c, left, eye)
                 );
                 carried.Position = pos.U();
                 carried.Rotation = rot.U();
@@ -694,6 +707,117 @@ internal sealed class PackPanel : IGripExtension
             PickRow(c, rig, h);
         int other = PackHold.Instance.Active ? (PackHold.Instance.CarryLeft ? 1 : 0) : -1;
         PackHold.Instance.OtherOnPanel = other >= 0 && handPanel[other] == CarriedPanel;
+    }
+
+    /// <summary>
+    /// The floor the carried panel's lower edge keeps over the item the free hand holds (Core
+    /// <see cref="PackPanelPose.ItemFloor"/>), or none. The panel is drawn over everything, so lying on that item it hid
+    /// it (vr.588). The item is measured once, as it comes into the hand (<see cref="MeasureItem"/>); each frame then
+    /// costs one point carried through its transform. While the free hand's laser is on the panel (last frame's pick)
+    /// the floor holds: a panel that rose with an item aimed at it would run from the laser, and the item that arrives
+    /// from a take lands with the laser still on its row.
+    /// </summary>
+    private float FreeItemFloor(Character c, bool carryLeft, Vector3 eye)
+    {
+        var item = c.data.currentItem;
+        bool free = item != null && item is not Backpack && LocalHold.ItemInLeftHand != carryLeft;
+        if (!free)
+            item = null;
+        if (!ReferenceEquals(item, measuredItem))
+        {
+            measuredItem = item;
+            if (item != null)
+                MeasureItem(item);
+        }
+        if (handPanel[carryLeft ? 1 : 0] == CarriedPanel)
+            return itemFloor;
+        if (item == null)
+            itemFloor = float.NegativeInfinity;
+        else
+        {
+            var centre = HeldItemScale.ToVisual(
+                item,
+                item.transform.TransformPoint(measuredCentre)
+            );
+            itemFloor = PackPanelPose.ItemFloor(
+                eye.N(),
+                centre.N(),
+                measuredHalf * HeldItemScale.Factor(item)
+            );
+        }
+        return itemFloor;
+    }
+
+    /// <summary>
+    /// The held item's drawn box, once: the shared-mesh bounds of its own enabled, visible mesh renderers (not
+    /// shadow-only, not under a nested item; particles, lines and trails have no mesh), carried through each renderer's
+    /// transform, or its enabled solid colliders' box when the mesh box is over 1.5 times their largest side (then
+    /// the mesh is not the item's own shape: the Apple's read 0.68 m on a fist-sized fruit). The same ruler as
+    /// vr.588's check. Its centre goes into the item's frame and half its largest side is kept.
+    /// </summary>
+    private void MeasureItem(Item item)
+    {
+        var mesh = default(Bounds);
+        var cols = default(Bounds);
+        bool anyMesh = false,
+            anyCol = false;
+        item.GetComponentsInChildren(measureRenderers);
+        foreach (var r in measureRenderers)
+        {
+            if (
+                !r.enabled
+                || !r.gameObject.activeInHierarchy
+                || r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
+                || r.GetComponentInParent<Item>() != item
+            )
+                continue;
+            Mesh m =
+                r is SkinnedMeshRenderer skin ? skin.sharedMesh
+                : r is MeshRenderer && r.TryGetComponent<MeshFilter>(out var filter)
+                    ? filter.sharedMesh
+                : null;
+            if (m == null)
+                continue;
+            var b = m.bounds;
+            var toWorld = r.transform.localToWorldMatrix;
+            for (int i = 0; i < 8; i++)
+            {
+                var p = toWorld.MultiplyPoint3x4(
+                    b.center
+                        + new Vector3(
+                            (i & 1) == 0 ? -b.extents.x : b.extents.x,
+                            (i & 2) == 0 ? -b.extents.y : b.extents.y,
+                            (i & 4) == 0 ? -b.extents.z : b.extents.z
+                        )
+                );
+                if (!anyMesh)
+                    mesh = new Bounds(p, Vector3.zero);
+                else
+                    mesh.Encapsulate(p);
+                anyMesh = true;
+            }
+        }
+        item.GetComponentsInChildren(measureColliders);
+        foreach (var col in measureColliders)
+        {
+            if (!col.enabled || col.isTrigger || col.GetComponentInParent<Item>() != item)
+                continue;
+            if (!anyCol)
+                cols = col.bounds;
+            else
+                cols.Encapsulate(col.bounds);
+            anyCol = true;
+        }
+        measureRenderers.Clear();
+        measureColliders.Clear();
+        bool bounded = anyCol && (!anyMesh || Largest(mesh) > 1.5f * Largest(cols));
+        var box = bounded ? cols : mesh;
+        measuredCentre = item.transform.InverseTransformPoint(
+            anyMesh || anyCol ? box.center : item.transform.position
+        );
+        measuredHalf = anyMesh || anyCol ? Largest(box) * 0.5f : 0f;
+
+        static float Largest(Bounds b) => Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
     }
 
     private void PickRow(Character c, VRRig rig, int h)

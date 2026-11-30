@@ -133,9 +133,9 @@ public static class PackStrap
         public const int Halvings = 4;
 
         /// <summary>The most raycasts one solve may cost: each probe casts once a collider corner, so a pack with
-        /// more colliders is probed at fewer angles (one collider: 9 probes of 8; three: 3 of 24, the hanging pose,
-        /// half way and plumb).</summary>
-        public const int RayBudget = 72;
+        /// more colliders is probed at fewer angles. One collider (8 corners) gets the whole search, 9 probes of 8;
+        /// two get 4 of 16; three, 3 of 24 (the hanging pose, half way and plumb).</summary>
+        public const int RayBudget = (1 + Steps + Halvings) * 8;
 
         /// <summary>A corner this deep (m) counts as clear.</summary>
         public const float Clear = 0.001f;
@@ -223,7 +223,7 @@ public static class PackStrap
     /// <summary>
     /// The last strap pose taken out of the ground (<see cref="SwingSolve"/>, <see cref="CappedLift"/>), kept for the
     /// asks that follow it in the same physics tick: the pose is asked for two or three times a tick (the item's
-    /// frame, the carry, an equip), and a pack in the ground costs up to 72 probes to solve. An ask is given the kept
+    /// frame, the carry, an equip), and a pack in the ground costs up to <see cref="SwingSolve.RayBudget"/> raycasts to solve. An ask is given the kept
     /// answer only for the same frame and physics tick (two ticks can share a frame, and frames pass with no tick,
     /// so both are read), the same pack, and the very pose and fist height it was solved from: an ask from another
     /// hand pose is never handed the old place.

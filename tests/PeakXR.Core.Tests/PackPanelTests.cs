@@ -258,6 +258,127 @@ public class PackPanelTests
         Assert.True(flat.Length() >= BookPose.MinReach - 1e-4f);
     }
 
+    // vr.588: the free hand's item at rest, drawn 0.16 m about its centre, read 6 degrees into the carried panel.
+    static readonly Vector3 Carrying = Eye + new Vector3(-0.15f, -0.5f, 0.4f);
+    static readonly Vector3 ItemAt = Eye + new Vector3(0.12f, -0.4f, 0.45f);
+    const float ItemRadius = 0.16f;
+
+    /// <summary>Degrees above the eye's horizon.</summary>
+    static float Elevation(Vector3 p)
+    {
+        var to = p - Eye;
+        return MathF.Atan2(to.Y, MathF.Sqrt(to.X * to.X + to.Z * to.Z)) * 180f / MathF.PI;
+    }
+
+    /// <summary>The middle of the panel's lower edge, as posed.</summary>
+    static Vector3 LowerEdge(Vector3 pos, Quaternion rot, int rows, float scale) =>
+        pos + UnityQuat.Rotate(rot, new Vector3(0f, -PackPanelLayout.Size(rows, scale).Y / 2f, 0f));
+
+    [Fact]
+    public void ItemFloor_IsTheItemsDrawnTopPlusTheMargin()
+    {
+        var centre = Eye + new Vector3(0f, 0f, 1f);
+        float floor = PackPanelPose.ItemFloor(Eye, centre, 0.1f);
+        TestUtil.Near(MathF.Asin(0.1f) * 180f / MathF.PI + PackPanelPose.ItemMarginDegrees, floor);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Held_LiftsItsLowerEdgeOverTheFreeHandsItem_ByTheMargin(bool left)
+    {
+        PackPanelPose.Held(
+            Carrying,
+            Eye,
+            Vector3.UnitZ,
+            left,
+            4,
+            1f,
+            out var p0,
+            out var r0,
+            out float s0
+        );
+        float floor = PackPanelPose.ItemFloor(Eye, ItemAt, ItemRadius);
+        // The case the rule is for: unlifted, the panel's lower edge lies below the item's top.
+        Assert.True(Elevation(LowerEdge(p0, r0, 4, s0)) < floor - 2f);
+        PackPanelPose.Held(
+            Carrying,
+            Eye,
+            Vector3.UnitZ,
+            left,
+            4,
+            1f,
+            out var pos,
+            out var rot,
+            out float scale,
+            floor
+        );
+        float edge = Elevation(LowerEdge(pos, rot, 4, scale));
+        Assert.InRange(edge, floor - 0.05f, floor + 0.1f);
+        // Still facing the eyes, and as readable.
+        var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
+        Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
+        AssertReads(pos, rot, 4, scale);
+    }
+
+    [Fact]
+    public void Held_AnItemBelowThePanel_LeavesItWhereItWas()
+    {
+        PackPanelPose.Held(
+            Carrying,
+            Eye,
+            Vector3.UnitZ,
+            true,
+            4,
+            1f,
+            out var p0,
+            out var r0,
+            out _
+        );
+        float floor = PackPanelPose.ItemFloor(Eye, Eye + new Vector3(0.2f, -1.2f, 0.3f), 0.05f);
+        PackPanelPose.Held(
+            Carrying,
+            Eye,
+            Vector3.UnitZ,
+            true,
+            4,
+            1f,
+            out var pos,
+            out var rot,
+            out _,
+            floor
+        );
+        TestUtil.Near(0f, Vector3.Distance(p0, pos), 1e-5f);
+        TestUtil.Near(0f, Quaternion.Dot(r0, rot) - 1f, 1e-5f);
+    }
+
+    [Fact]
+    public void Held_AnItemAtTheMouth_KeepsThePanelInView()
+    {
+        // Inside its own radius from the eye: the item's top is straight up.
+        float floor = PackPanelPose.ItemFloor(Eye, Eye + new Vector3(0f, -0.05f, 0.1f), ItemRadius);
+        PackPanelPose.Held(
+            Carrying,
+            Eye,
+            Vector3.UnitZ,
+            false,
+            4,
+            1f,
+            out var pos,
+            out var rot,
+            out float scale,
+            floor
+        );
+        Assert.True(float.IsFinite(pos.X) && float.IsFinite(pos.Y) && float.IsFinite(pos.Z));
+        float edge = Elevation(LowerEdge(pos, rot, 4, scale));
+        Assert.InRange(
+            edge,
+            PackPanelPose.HighestFloorDegrees - 0.05f,
+            PackPanelPose.HighestFloorDegrees + 0.1f
+        );
+        AssertReads(pos, rot, 4, scale);
+    }
+
     [Theory]
     [InlineData(0.5f)]
     [InlineData(2f)]
