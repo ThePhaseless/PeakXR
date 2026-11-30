@@ -42,6 +42,14 @@ internal sealed partial class SelfTestRunner
     /// than <see cref="StrapInGround"/>, and the Held pack against the Worn stand-in.</summary>
     const float CappedOnFist = 0.02f;
 
+    /// <summary>vr.594, capped: the Worn stand-in has no body and is laid over on its own (Core
+    /// <c>PackStrap.OutOfGround</c>), so it is judged by what the player sees, not against the Held pack. Its strap
+    /// may read this much over the drawn fist (m; the drawn hand bone against the solve's), and its lowest corner
+    /// this far over the ground (m) and still rest on it.</summary>
+    const float StrapOverFist = 0.01f;
+
+    const float StandInRestGap = 0.03f;
+
     static PackHold Carrier => PackHold.Instance;
     static Inventory.PackPanel Panels => Inventory.PackPanel.Instance;
 
@@ -2661,7 +2669,9 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="AvatarPoseDriver.StrapSwing"/>), then lifted no further than the pack's top reaching the fist
     /// (<see cref="AvatarPoseDriver.StrapLift"/>, <see cref="AvatarPoseDriver.StrapLiftAsked"/>): the Held pack must
     /// lie on that swung place (0.02 m, 5 degrees), the place's colliders must not read in the ground unless the
-    /// lift was capped, and the fist and the centre are allowed the lift.
+    /// lift was capped, and the fist and the centre are allowed the lift. Capped, the Held pack and the Worn stand-in
+    /// are each judged by what the player sees (<see cref="CappedOnFist"/>, <see cref="StrapOverFist"/>,
+    /// <see cref="StandInRestGap"/>) and shot from the side; their distance from each other is only noted.
     /// </summary>
     IEnumerator StrapHoldStep()
     {
@@ -2780,6 +2790,11 @@ internal sealed partial class SelfTestRunner
                 bool unscaled =
                     !HeldItemScale.Scaled(held)
                     && Mathf.Approximately(HeldItemScale.Factor(held), 1f);
+                // Capped, the Held pack lies where physics puts it and the stand-in lays over on its own: the lead
+                // compares the two from the side, at the same controller pose.
+                string typeName = type.ToString().ToLowerInvariant();
+                if (capped)
+                    yield return ShotAt($"vr-594-capped-held-{typeName}-{Side(a)}", heldPos, 1f);
                 // The free hand grips beside the pack: no second hand joins.
                 yield return MoveTo(
                     b,
@@ -2835,6 +2850,11 @@ internal sealed partial class SelfTestRunner
                 float gap = Vector3.Distance(sPos, heldPos);
                 float turn = Quaternion.Angle(sRot, heldRot);
                 float sOnFist = Vector3.Distance(sFist, sTop);
+                // Capped, judged by what the player sees: the strap no higher than the fist, and resting on the ground
+                // (its held colliders' corners, what the strap solve probes, neither deeper than StrapInGround nor
+                // all of them more than StandInRestGap over it).
+                float sOverFist = sTop.y - sFist.y;
+                float sClear = FeetClearance(ItemHoldInfo.PackFeet(prefab), sPos, sRot);
                 string why = haveTarget
                     ? F(
                         $"Held pack {Vector3.Distance(heldPos, targetPos):0.000} m {Quaternion.Angle(heldRot, targetRot):0.0} deg from its hold target, stand-in {Vector3.Distance(sPos, targetPos):0.000} m {Quaternion.Angle(sRot, targetRot):0.0} deg from it"
@@ -2843,26 +2863,31 @@ internal sealed partial class SelfTestRunner
                 why += F(
                     $"; controller moved {Vector3.Distance(Script(a).Position, ctrlPos):0.000} m {Quaternion.Angle(Script(a).Rotation, ctrlRot):0.0} deg, rig {Vector3.Distance(VRRig.Instance.Origin.position, rigAt):0.000} m, drawn fist {Vector3.Distance(sFist, fist):0.000} m; {heldWhy}"
                 );
-                yield return ShotAt($"vr-594-{type.ToString().ToLowerInvariant()}-{Side(a)}", sPos);
+                yield return ShotAt($"vr-594-{typeName}-{Side(a)}", sPos);
+                if (capped)
+                    yield return ShotAt($"vr-594-capped-worn-{typeName}-{Side(a)}", sPos, 1f);
                 yield return DropHeld();
                 yield return ClearBack();
-                if (
-                    gap > StrapPoseGap
-                    || turn > StrapPoseTurn
-                    || sOnFist > StrapOnFist + sLift
-                    || !sBelow
-                )
+                bool sOk = capped
+                    ? sOverFist <= StrapOverFist
+                        && !(sClear < -StrapInGround)
+                        && !(sClear > StandInRestGap)
+                    : gap <= StrapPoseGap
+                        && turn <= StrapPoseTurn
+                        && sOnFist <= StrapOnFist + sLift
+                        && sBelow;
+                if (!sOk)
                 {
                     poseFails.Add(
                         F(
-                            $"{type} Worn in the {Side(a)} hand: stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose, swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {StrapOnFist:0.00} plus the lift), centre below the fist {sBelow} ({why})"
+                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); not judged: ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose, swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {StrapOnFist:0.00} plus the lift), centre below the fist {sBelow} ({why})"
                         )
                     );
                     continue;
                 }
                 notes.Add(
                     F(
-                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg"
+                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (not judged, capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
                     )
                 );
             }
@@ -3374,6 +3399,31 @@ internal sealed partial class SelfTestRunner
                 )
                     least = hit.distance - 1f;
             }
+        }
+        return least;
+    }
+
+    /// <summary>How far the lowest of a pack's held collider corners (<see cref="ItemHoldInfo.PackFeet"/>, in its item
+    /// frame, as the strap solve probes them) lies over the terrain or map with the pack at <paramref name="pos"/>,
+    /// <paramref name="rot"/>: negative in the ground, NaN with no ground within 1 m over and 2 m under any corner.
+    /// For a stand-in, which has no colliders of its own.</summary>
+    static float FeetClearance(Vector3[] feet, Vector3 pos, Quaternion rot)
+    {
+        float least = float.NaN;
+        foreach (var f in feet)
+        {
+            var p = pos + (rot * f);
+            if (
+                Physics.Raycast(
+                    p + Vector3.up,
+                    Vector3.down,
+                    out var hit,
+                    3f,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                ) && !(hit.distance - 1f >= least)
+            )
+                least = hit.distance - 1f;
         }
         return least;
     }
