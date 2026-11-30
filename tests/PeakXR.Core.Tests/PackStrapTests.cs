@@ -384,4 +384,54 @@ public class PackStrapTests
         Assert.Equal(50f * Deg, solve.Best, 4);
         Assert.InRange(solve.BestDepth, 0f, 0.001f);
     }
+
+    // A capped lift leaves the place in the ground and the world holds the real pack back where it rests: the Worn
+    // stand-in keeps that rest, not the place, so it is never drawn in the sand (#257, vr.594).
+
+    [Theory]
+    [InlineData(0.1f, 0.1f, false)]
+    [InlineData(0.139f, 0.023f, true)]
+    [InlineData(0.0105f, 0.01f, false)]
+    public void ALiftIsCappedOnlyWhenTheGroundAskedForMore(float asked, float lift, bool capped) =>
+        Assert.Equal(capped, PackStrap.Capped(asked, lift));
+
+    [Fact]
+    public void TheRestRidesThePlaceAsTheHandMoves()
+    {
+        var place = new Vector3(0.2f, 0.5f, 1f);
+        var placeRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.4f);
+        // vr.594: the real pack 0.072 m and 16 degrees off its capped place.
+        var real = place + new Vector3(0.03f, 0.06f, -0.025f);
+        var realRot = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 16f * Deg) * placeRot;
+        var rest = PackStrap.Rest.Of(place, placeRot, real, realRot);
+        Assert.True(rest.Kept);
+
+        var p = place;
+        var r = placeRot;
+        rest.Apply(ref p, ref r);
+        TestUtil.Near(real, p);
+        Assert.True(MathF.Abs(Quaternion.Dot(realRot, r)) > 0.99999f);
+
+        // The hand moved and turned: the pack keeps its rest in the place's frame.
+        var moved = new Vector3(-0.3f, 0.4f, 0.8f);
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.7f);
+        var movedRot = turn * placeRot;
+        p = moved;
+        r = movedRot;
+        rest.Apply(ref p, ref r);
+        TestUtil.Near(moved + UnityQuat.Rotate(turn, real - place), p);
+        Assert.True(MathF.Abs(Quaternion.Dot(turn * realRot, r)) > 0.99999f);
+    }
+
+    [Fact]
+    public void NoRestLeavesThePlace()
+    {
+        var p = new Vector3(1f, 2f, 3f);
+        var r = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f);
+        var (p0, r0) = (p, r);
+        Assert.False(PackStrap.Rest.None.Kept);
+        PackStrap.Rest.None.Apply(ref p, ref r);
+        Assert.Equal(p0, p);
+        Assert.Equal(r0, r);
+    }
 }

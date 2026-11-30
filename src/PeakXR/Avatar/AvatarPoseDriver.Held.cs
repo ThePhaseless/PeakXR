@@ -1587,6 +1587,10 @@ public partial class AvatarPoseDriver
     internal float PackPoseSwing { get; private set; }
     internal float PackPoseLift { get; private set; }
 
+    /// <summary>The last <see cref="PackWorldPose"/>'s lift was capped short of what the ground asked
+    /// (Core <see cref="PackStrap.Capped"/>): that place lies in the ground.</summary>
+    internal bool PackPoseCapped { get; private set; }
+
     /// <summary>
     /// Takes the strap pose <paramref name="pos"/>, <paramref name="rot"/> of a pack out of the ground as a bag held
     /// by its strap comes out of it (#257): swung about the strap, its item-frame <paramref name="top"/>, toward plumb
@@ -2106,10 +2110,11 @@ public partial class AvatarPoseDriver
             ref rot,
             out float swing,
             out float lift,
-            out _
+            out float asked
         );
         PackPoseSwing = swing;
         PackPoseLift = lift;
+        PackPoseCapped = PackStrap.Capped(asked, lift);
         return true;
     }
 

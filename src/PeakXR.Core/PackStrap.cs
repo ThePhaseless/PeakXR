@@ -66,6 +66,59 @@ public static class PackStrap
     public static float CappedLift(float lift, float fistY, float topY) =>
         MathF.Min(lift, MathF.Max(0f, fistY - topY));
 
+    /// <summary>Whether the ground <paramref name="asked"/> for more lift than the strap gave (<paramref name="lift"/>,
+    /// <see cref="CappedLift"/>), past a millimetre: the pack's place then stays in the ground.</summary>
+    public static bool Capped(float asked, float lift) => asked > lift + 0.001f;
+
+    /// <summary>
+    /// Where the real pack rests against its capped place, in the place's frame (#257, vr.594). Past the cap the
+    /// place lies in the ground and the world holds the held pack back where it can rest; a Worn stand-in has no
+    /// body, so drawn at the place it sat in the sand while the real pack had lain on it. The stand-in keeps the
+    /// rest the Held pack last had, riding its own place as the hand moves.
+    /// </summary>
+    public readonly struct Rest
+    {
+        public static readonly Rest None = new(Vector3.Zero, Quaternion.Identity, false);
+
+        private readonly Vector3 offset;
+        private readonly Quaternion turn;
+
+        private Rest(Vector3 offset, Quaternion turn, bool kept)
+        {
+            this.offset = offset;
+            this.turn = turn;
+            Kept = kept;
+        }
+
+        public bool Kept { get; }
+
+        /// <summary>The rest of a pack at <paramref name="realPos"/>, <paramref name="realRot"/> held for the place
+        /// <paramref name="placePos"/>, <paramref name="placeRot"/>.</summary>
+        public static Rest Of(
+            Vector3 placePos,
+            Quaternion placeRot,
+            Vector3 realPos,
+            Quaternion realRot
+        )
+        {
+            var inverse = Quaternion.Inverse(placeRot);
+            return new Rest(
+                UnityQuat.Rotate(inverse, realPos - placePos),
+                UnityQuat.Mul(inverse, realRot),
+                true
+            );
+        }
+
+        /// <summary>Moves a place to where its pack rests; no change without a kept rest.</summary>
+        public void Apply(ref Vector3 pos, ref Quaternion rot)
+        {
+            if (!Kept)
+                return;
+            pos += UnityQuat.Rotate(rot, offset);
+            rot = UnityQuat.Mul(rot, turn);
+        }
+    }
+
     /// <summary>The strap's point in the item frame for the hand that holds it: <paramref name="top"/> in the right
     /// hand, its reflection across x = 0 in the <paramref name="left"/>, whose pose is the right one mirrored
     /// (<see cref="GripMath.MirrorX"/>). A swing or a lift measured about the unreflected top slid the strap about
