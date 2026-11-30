@@ -1556,7 +1556,6 @@ public partial class AvatarPoseDriver
                 hold.StrapFeet,
                 PackStrap.StrapOf(left, hold.GripLocal.N()).U(),
                 fist.y,
-                false,
                 ref pos,
                 ref rot,
                 out float swing,
@@ -1600,17 +1599,17 @@ public partial class AvatarPoseDriver
     /// more while the ground is in its way, at most <see cref="PackStrap.SwingSolve.RayBudget"/> raycasts whatever
     /// the pack's collider count, each a single-hit cast per corner with nothing allocated; solved
     /// once a physics tick for <paramref name="pack"/> (the held item, a stand-in's prefab) and reused by every later
-    /// ask of that tick from the same pose. With <paramref name="lay"/> (a stand-in, which has no body for the world to
-    /// hold back) a place past the cap is laid over about the strap until no corner lies deeper than
-    /// <see cref="PackStrap.RestDepth"/>, the strap kept at the fist (Core <see cref="PackStrap.OutOfGround{TProbe}"/>);
-    /// the held pack is never laid over: the world holds it.
+    /// ask of that tick from the same pose. A place past the cap is laid over about the strap until no corner lies
+    /// deeper than <see cref="PackStrap.RestDepth"/>, the strap kept at the fist (Core
+    /// <see cref="PackStrap.OutOfGround{TProbe}"/>): the held pack is driven there and a stand-in drawn there, so both
+    /// rest on the ground where the player can see them, alike (the capped place left the held pack 0.085 m in the
+    /// sand, vr.594).
     /// </summary>
     private void StrapOffGround(
         object pack,
         Vector3[] feet,
         Vector3 top,
         float fistY,
-        bool lay,
         ref Vector3 pos,
         ref Quaternion rot,
         out float swing,
@@ -1639,7 +1638,6 @@ public partial class AvatarPoseDriver
                 feet.Length,
                 top.N(),
                 fistY,
-                lay,
                 ref outPos,
                 ref outRot,
                 out float swung,
@@ -2134,7 +2132,6 @@ public partial class AvatarPoseDriver
             strapPrefabFeet,
             PackStrap.StrapOf(left, strapPrefabTop.N()).U(),
             fist.y,
-            true,
             ref pos,
             ref rot,
             out float swing,

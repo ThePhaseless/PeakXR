@@ -33,6 +33,11 @@ internal sealed class PackHold : IGripExtension
     private float suppressStartUntil = float.NegativeInfinity;
     private Vector3 lastStandIn;
 
+    // The stand-in's last drawn pose and pack, for a drop (DropPoint); false while only the hand is known.
+    private Quaternion lastStandInRot = Quaternion.identity;
+    private Backpack lastStandInPack;
+    private bool lastStandInDrawn;
+
     /// <summary>VR is on and <c>Inventory.PackPanel</c> is on: the carry and the panel replace the wheel.</summary>
     public static bool PanelOn =>
         Installed && VRSession.Active && InventoryConfig.Instance.PackPanel;
@@ -133,8 +138,9 @@ internal sealed class PackHold : IGripExtension
     /// <summary>A pass-out in Worn armed the pack's drop within 10 s (<c>DropAllItems</c> prefix); consumes it.</summary>
     public bool ConsumePassOutDrop(out Vector3 at)
     {
-        at = lastStandIn + (Vector3.up * 0.25f);
-        return carry.PassOutDrop(Time.time);
+        bool armed = carry.PassOutDrop(Time.time);
+        at = armed ? DropPoint(0.25f) : lastStandIn;
+        return armed;
     }
 
     /// <summary>Ends the carry with nothing sent and drops a pass-out arm (VR stop).</summary>
@@ -295,10 +301,10 @@ internal sealed class PackHold : IGripExtension
                 Haptics.Play(left0, HapticVocabulary.Thunk());
                 break;
             case CarryAct.Drop:
-                DropFromSlot(c, lastStandIn + (Vector3.up * 0.25f));
+                DropFromSlot(c, DropPoint(0.25f));
                 break;
             case CarryAct.DropBelow:
-                DropFromSlot(c, lastStandIn - (Vector3.up * 0.2f));
+                DropFromSlot(c, DropPoint(-0.2f));
                 break;
             case CarryAct.RefuseDrop:
                 Refuse(left0, DenyReason.CantDrop);
@@ -347,13 +353,61 @@ internal sealed class PackHold : IGripExtension
         {
             standIn.Show(prefab, pos, rot);
             lastStandIn = pos;
+            lastStandInRot = rot;
+            lastStandInPack = prefab;
+            lastStandInDrawn = true;
             return;
         }
         standIn.Hide();
         var rig = VRRig.Instance;
         var hand = rig != null ? rig.Hand(left) : null;
         if (hand != null)
+        {
             lastStandIn = hand.position;
+            lastStandInDrawn = false;
+        }
+    }
+
+    /// <summary>
+    /// Where a pack let go from the carry spawns: upright, as the game spawns a slot's item, with its centre where the
+    /// stand-in was drawn and its bottom clear of the ground (Core <see cref="PackStrap.DropRoot"/>). The root of a
+    /// stand-in laid over past the strap's cap is up to 0.8 m from its centre, and the pack spawned upright there
+    /// filled another place, in the ground or the body (vr.590: no pack lay near the stand-in after a pass-out).
+    /// Without a drawn stand-in, <paramref name="handRise"/> m over the hand as before. Once a drop, not per frame.
+    /// </summary>
+    private Vector3 DropPoint(float handRise)
+    {
+        if (!lastStandInDrawn || lastStandInPack == null)
+            return lastStandIn + (Vector3.up * handRise);
+        var feet = ItemHoldInfo.PackFeet(lastStandInPack);
+        if (feet.Length == 0)
+            return lastStandIn + (Vector3.up * handRise);
+        var min = feet[0];
+        var max = feet[0];
+        foreach (var f in feet)
+        {
+            min = Vector3.Min(min, f);
+            max = Vector3.Max(max, f);
+        }
+        var centre = (min + max) * 0.5f;
+        var drawnCentre = lastStandIn + (lastStandInRot * centre);
+        float ground = Physics.Raycast(
+            drawnCentre + Vector3.up,
+            Vector3.down,
+            out var hit,
+            3f,
+            HelperFunctions.terrainMapMask,
+            QueryTriggerInteraction.Ignore
+        )
+            ? hit.point.y
+            : float.NegativeInfinity;
+        var at = PackStrap
+            .DropRoot(lastStandIn.N(), lastStandInRot.N(), centre.N(), min.y, ground)
+            .U();
+        Plugin.Log.LogInfo(
+            $"[inventory] pack drop from the carry at {at} (drawn centre {drawnCentre}, ground {ground:0.00})"
+        );
+        return at;
     }
 
     private void Start(bool left, bool gripClosed, bool otherEmpty)
@@ -366,6 +420,7 @@ internal sealed class PackHold : IGripExtension
         var hand = rig != null ? rig.Hand(left) : null;
         if (hand != null)
             lastStandIn = hand.position;
+        lastStandInDrawn = false;
     }
 
     private void Cleanup()

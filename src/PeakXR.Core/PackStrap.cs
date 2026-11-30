@@ -120,30 +120,52 @@ public static class PackStrap
         float Depth(Vector3 pos, Quaternion rot);
     }
 
-    /// <summary>A pack with no body (the Worn stand-in, a peer's copy) lies at most this deep (m): past the cap it
-    /// is laid over about its strap until it does (<see cref="OutOfGround{TProbe}"/>), as the real pack lies on the
-    /// ground there. The deepest the self-test lets a held pack's colliders read (vr.594).</summary>
+    /// <summary>A pack past the strap's cap lies at most this deep (m): it is laid over about its strap until it does
+    /// (<see cref="OutOfGround{TProbe}"/>). The deepest the self-test lets a held pack's colliders read (vr.594).</summary>
     public const float RestDepth = 0.02f;
+
+    /// <summary>A dropped pack's bottom starts this far over the ground under it (m).</summary>
+    public const float DropClear = 0.05f;
+
+    /// <summary>
+    /// Where a pack let go from a carry spawns (#257): the game spawns a slot's item upright (DropItemFromSlotRPC,
+    /// CharacterItems.cs:358, Quaternion.identity), so its root is put where the upright pack's centre
+    /// (<paramref name="centre"/>, item frame) lands on the centre it was drawn at (<paramref name="drawnPos"/>,
+    /// <paramref name="drawnRot"/>), and raised until its bottom (<paramref name="lowestY"/>, item frame) is
+    /// <see cref="DropClear"/> over <paramref name="groundY"/> (negative infinity: no ground found). At a laid pose's
+    /// root the upright pack filled another place, in the ground or the body.
+    /// </summary>
+    public static Vector3 DropRoot(
+        Vector3 drawnPos,
+        Quaternion drawnRot,
+        Vector3 centre,
+        float lowestY,
+        float groundY
+    )
+    {
+        var root = drawnPos + UnityQuat.Rotate(drawnRot, centre) - centre;
+        root.Y = MathF.Max(root.Y, groundY + DropClear - lowestY);
+        return root;
+    }
 
     /// <summary>
     /// Takes a strap pose <paramref name="pos"/>, <paramref name="rot"/> out of the ground (#257): swung about the
     /// strap, its item-frame <paramref name="top"/>, toward plumb by the least angle that clears every corner
     /// (<see cref="SwingSolve"/>), then lifted by what is left, no further than the top reaching
-    /// <paramref name="fistY"/> (<see cref="CappedLift"/>). Past that cap the place stays in the ground. The real
-    /// pack has a body and the world holds it back there. With <paramref name="lay"/> (a pack with no body) it is
-    /// then laid over about the strap, either way along the swing's axis (searched both ways, the start not probed
-    /// again), by the least angle that leaves no corner deeper than <see cref="RestDepth"/>; the strap stays where it
-    /// is, so it never rises over the fist, and in a ditch too deep for that the angle of least depth stands. Each
-    /// search costs at most <see cref="SwingSolve.RayBudget"/> raycasts, the two lays only past the cap.
-    /// <paramref name="swing"/> is toward plumb, radians, with the lay (negative: laid away from plumb).
-    /// <paramref name="asked"/> is what the swing left for the lift, before its cap.
+    /// <paramref name="fistY"/> (<see cref="CappedLift"/>). Past that cap the place would stay in the ground, out of
+    /// reach: it is laid over about the strap instead, either way along the swing's axis (searched both ways, the
+    /// start not probed again), by the least angle that leaves no corner deeper than <see cref="RestDepth"/>. The
+    /// strap stays where it is, so the pack never rises over the fist, and in a ditch too deep for that the angle of
+    /// least depth stands. The held pack and a stand-in take the same pose, so they agree. Each search costs at most
+    /// <see cref="SwingSolve.RayBudget"/> raycasts, the two lays only past the cap. <paramref name="swing"/> is toward
+    /// plumb, radians, with the lay (negative: laid away from plumb). <paramref name="asked"/> is what the swing left
+    /// for the lift, before its cap.
     /// </summary>
     public static void OutOfGround<TProbe>(
         ref TProbe probe,
         int corners,
         Vector3 top,
         float fistY,
-        bool lay,
         ref Vector3 pos,
         ref Quaternion rot,
         out float swing,
@@ -164,7 +186,7 @@ public static class PackStrap
         asked = solve.BestDepth;
         lift = CappedLift(asked, fistY, (pos + UnityQuat.Rotate(rot, top)).Y);
         pos.Y += lift;
-        if (!lay || asked - lift <= RestDepth)
+        if (asked - lift <= RestDepth)
             return;
         // Both ways over, to lying level each way: which side the slope lets the pack down on depends on how the hand
         // faces it. The better wins: within RestDepth by the least angle, else the least depth.
