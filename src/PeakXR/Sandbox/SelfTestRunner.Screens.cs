@@ -1088,8 +1088,12 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.70: the passport through <c>PassportManager.ToggleOpen</c> (PassportManager.cs:113, what using the
     /// passport item calls, Action_Passport.cs:5); ui.passport places it at the hand: the page centre on the book pose
     /// (BookPose.ComputeHeld through HandBook.TryPose) and the holding hand bone at the canvas's outer edge, where the
-    /// edge hold puts it (the right hand at the right edge, the left at the left, <see cref="BookGrip.EdgeInset"/>
-    /// outside it), unless the pose's readable rule moved the page off a hand held very low or close (noted).</summary>
+    /// edge hold puts it (the right hand at the right edge, the left at the left, <c>BookPose.OpenEdgeGap</c> outside it
+    /// and <c>BookPose.OpenEdgeDrop</c> of the half height below the centre), unless the hand sat too near the eyes for
+    /// the edge (noted); and, as the left eye sees it (<see cref="PageView"/>, logged
+    /// <c>[selftest] page-view Passport &lt;hand&gt;</c>), no page sample covered by a drawn hand or forearm (#221: the
+    /// hand holds the rim from outside) and the page at least <see cref="MasterPassportPageAngle"/> of the view (not
+    /// judged while NaN).</summary>
     IEnumerator PassportShot()
     {
         var passport = PassportManager.instance;
@@ -1113,7 +1117,7 @@ internal sealed partial class SelfTestRunner
         else if (PassportFeature.Settings.PassportAtHand.Value)
         {
             // Held, not floating: the page centre on the book pose (BookPose.ComputeHeld through HandBook.TryPose), and
-            // the hand bone at the page's outer edge: its middle pushed out by the edge hold's inset along the page.
+            // the hand bone at the page's outer edge: its middle pushed out by the open gap along the page, then down.
             bool left = HandBook.BookInLeftHand();
             var centre = CentreOf(canvas.transform);
             HandBook.TryPose(VRRig.Instance, left, true, out var pose, out _);
@@ -1121,19 +1125,34 @@ internal sealed partial class SelfTestRunner
             ((RectTransform)canvas.transform).GetWorldCorners(corners);
             // GetWorldCorners: bottom-left, top-left, top-right, bottom-right.
             var across = (corners[3] - corners[0]).normalized;
+            var upward = corners[1] - corners[0];
+            var drop = upward * (0.5f * BookPose.OpenEdgeDrop);
             var outer = left
-                ? (corners[0] + corners[1]) * 0.5f - across * -BookGrip.EdgeInset
-                : (corners[2] + corners[3]) * 0.5f + across * -BookGrip.EdgeInset;
+                ? (corners[0] + corners[1]) * 0.5f - across * BookPose.OpenEdgeGap - drop
+                : (corners[2] + corners[3]) * 0.5f + across * BookPose.OpenEdgeGap - drop;
             float edge = Vector3.Distance(BoneNow(left), outer);
-            var moved = EdgeHoldMoved(VRRig.Instance, left, HandBook.HalfExtents(true), true);
+            var moved = EdgeHoldMoved(VRRig.Instance, left, true);
+            var why = PageViewJudge(
+                "Passport",
+                left,
+                corners,
+                MasterPassportPageAngle,
+                float.NaN,
+                out var view,
+                out float uncovered
+            );
             float off = Vector3.Distance(centre, pose);
             stepNote = F(
-                $"passport canvas {canvas.renderMode}, {(left ? "left" : "right")} book hand: page centre {Vector3.Distance(centre, hand.position):0.00} m from it, {off:0.000} m off the book pose, hand bone {edge:0.000} m from the outer edge's hand point{(moved != null ? " (" + moved + ", not judged)" : "")}"
+                $"passport canvas {canvas.renderMode}, {(left ? "left" : "right")} book hand: page centre {Vector3.Distance(centre, hand.position):0.00} m from it, {off:0.000} m off the book pose, hand bone {edge:0.000} m from the outer edge's hand point{(moved != null ? " (" + moved + ", not judged)" : "")}{view}"
             );
             if (off > 0.03f)
                 Fail("the passport page is not on the book pose: " + stepNote);
             else if (moved == null && edge > BookOnOpenEdge)
                 Fail("the hand is not at the passport page's outer edge: " + stepNote);
+            else if (!float.IsNaN(uncovered) && uncovered < 1f)
+                Fail("a drawn hand or forearm covers part of the passport page: " + stepNote);
+            else if (why != null)
+                Fail(why);
         }
         else
             stepNote = $"passport canvas {canvas.renderMode} (PassportAtHand off)";
