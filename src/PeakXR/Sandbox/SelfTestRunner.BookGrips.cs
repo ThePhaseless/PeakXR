@@ -1040,7 +1040,7 @@ internal sealed partial class SelfTestRunner
     /// <see cref="ParkFreeHand"/>): the hand at that edge point, the open centre no nearer the eyes
     /// than <c>BookPose.OpenNearest</c>, and the page as the left eye sees it (<see cref="PageView"/>, logged
     /// <c>[selftest] page-view Guidebook &lt;hand&gt;</c>) at least <see cref="MasterGuidebookPageAngle"/> of the view
-    /// and <see cref="MasterGuidebookPageVisible"/> uncovered (not judged while those are NaN). While open it offers no
+    /// and <see cref="MasterGuidebookPageVisible"/> uncovered. While open it offers no
     /// second grip and refuses the free hand's press <c>Occupied</c> (<see cref="ItemHoldInfo.BookPosedAway"/>). Closed,
     /// it grows back to its own size over <c>BookPose.CloseSeconds</c> with no frame's step past the ease's steepest.
     /// </summary>

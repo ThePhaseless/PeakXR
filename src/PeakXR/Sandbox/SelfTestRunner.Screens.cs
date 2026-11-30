@@ -1107,7 +1107,7 @@ internal sealed partial class SelfTestRunner
     /// through HandBook.TryPose), the holding hand bone at the canvas's outer edge where the edge hold puts it (the right
     /// hand at the right edge, the left at the left, <c>BookPose.OpenEdgeGap</c> outside it and
     /// <c>BookPose.OpenEdgeDrop</c> of the half height below the centre), judged whatever the pose says, and the page at
-    /// least <see cref="MasterPassportPageAngle"/> of the view (not judged while NaN). The held passport's renderers are
+    /// least <see cref="MasterPassportPageAngle"/> of the view. The held passport's renderers are
     /// all drawn again after the close, the hide is let go once the item is put away with the page open, and the
     /// passport taken out again is drawn (<see cref="PassportItemDrawnAgain"/>).</summary>
     IEnumerator PassportShot()

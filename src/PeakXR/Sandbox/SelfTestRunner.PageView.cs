@@ -17,16 +17,16 @@ namespace PeakXR.Sandbox;
 internal sealed partial class SelfTestRunner
 {
     /// <summary>The open Guidebook's page as master drew it, the share of the left eye's view it covers (clipped to the
-    /// view), at <c>HoldNaturally</c>. NaN: measured on master in the next rig slot.</summary>
-    const float MasterGuidebookPageAngle = float.NaN;
+    /// view), at <c>HoldNaturally</c>. Measured on master 24b8542d in the rig run of 2026-12-01 (the lower of the two hands).</summary>
+    const float MasterGuidebookPageAngle = 0.305f;
 
     /// <summary>The share of master's open Guidebook page the drawn hands and forearms left uncovered, at
-    /// <c>HoldNaturally</c>. NaN: measured on master in the next rig slot.</summary>
-    const float MasterGuidebookPageVisible = float.NaN;
+    /// <c>HoldNaturally</c>. Measured on master 24b8542d in the rig run of 2026-12-01 (the lower of the two hands).</summary>
+    const float MasterGuidebookPageVisible = 0.99f;
 
-    /// <summary>The passport canvas as master drew it, the share of the left eye's view it covers, in vr.70. NaN:
-    /// measured on master in the next rig slot.</summary>
-    const float MasterPassportPageAngle = float.NaN;
+    /// <summary>The passport canvas as master drew it, the share of the left eye's view it covers, in vr.70. Measured on
+    /// master 24b8542d in the rig run of 2026-12-01.</summary>
+    const float MasterPassportPageAngle = 0.086f;
 
     /// <summary>The open Guidebook spread in <c>bookTransform</c>'s own frame, unscaled (book-grips.md, "Open centre"):
     /// its centre and half size at the open clip's last keyframe. <c>TransformPoint</c> carries any scale.</summary>
