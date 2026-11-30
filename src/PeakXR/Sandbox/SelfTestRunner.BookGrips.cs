@@ -43,6 +43,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>Most <c>ItemHoldInfo.Middle</c> may move against the hand while the book opens, metres.</summary>
     const float BookMiddleDrift = 0.02f;
 
+    /// <summary>Most of one frame's pivot step taken off <c>Middle</c>'s drift, metres: the hold and this step's read
+    /// can see the covers a frame apart, but the decided 0.02 m stays nearly whole.</summary>
+    const float BookSlipCap = 0.005f;
+
     /// <summary>Most the open centre may sit off the two live edges' midpoint at the end of the open, metres.</summary>
     const float BookCentreSlack = 0.05f;
 
@@ -456,6 +460,7 @@ internal sealed partial class SelfTestRunner
             step = 0f,
             stepLimit = 0f,
             drift = 0f,
+            rawDrift = 0f,
             gripOff = 0f,
             fist = 0f,
             heldOff = 0f,
@@ -543,10 +548,11 @@ internal sealed partial class SelfTestRunner
                     * (HeldGestures.ItemMiddle(held, hand, left) - hand.position);
                 // ItemMiddle maps HeldItemPoints' Middle through the driver's hold, and either can read the covers a
                 // frame apart (BookAnchors caches per frame on first read): a pivot step, not a turn, so this frame's
-                // step either way is allowed, as the fist seat allows it.
+                // step either way is allowed, as the fist seat allows it, up to BookSlipCap (the raw drift noted).
                 var slip = driver.HeldItemInController(left, out _, out var xRot)
-                    ? xRot * (pivot - lastPivotRead)
+                    ? Vector3.ClampMagnitude(xRot * (pivot - lastPivotRead), BookSlipCap)
                     : Vector3.zero;
+                rawDrift = Mathf.Max(rawDrift, Vector3.Distance(middle, middle0));
                 drift = Mathf.Max(
                     drift,
                     Mathf.Min(
@@ -591,7 +597,7 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(weld.connectedAnchor, anchor0)
                 : float.NaN;
         var line = F(
-            $"; one-hand open: bone {off:0.000} m off the driver's grip at most (that grip {gripOff:0.000} m off the live HoldPivot at most), fist {fist:0.000} m off the live edge seat at most, largest step {step:0.000} m (limit {stepLimit:0.000}), middle {drift:0.000} m off in the hand while the covers moved ({movingFrames} frames; turn share {share0:0.00} kept within {heldOff:0.000}, then eased {eased:0.00} at {shareRate:0.00}/s at most, limit {rateLimit:0.00}/s), {centreOff:0.000} m off the open centre, free edge travel {travel:0.000} m, weld anchor {back:0.0000} m off after the close"
+            $"; one-hand open: bone {off:0.000} m off the driver's grip at most (that grip {gripOff:0.000} m off the live HoldPivot at most), fist {fist:0.000} m off the live edge seat at most, largest step {step:0.000} m (limit {stepLimit:0.000}), middle {drift:0.000} m off in the hand while the covers moved ({rawDrift:0.000} before this frame's step; {movingFrames} frames; turn share {share0:0.00} kept within {heldOff:0.000}, then eased {eased:0.00} at {shareRate:0.00}/s at most, limit {rateLimit:0.00}/s), {centreOff:0.000} m off the open centre, free edge travel {travel:0.000} m, weld anchor {back:0.0000} m off after the close"
         );
         note(line);
         if (held == null)
@@ -614,6 +620,10 @@ internal sealed partial class SelfTestRunner
                 failures.Add(what + ": the turn share changed while the covers moved" + line);
             if (shareRate > rateLimit)
                 failures.Add(what + ": the turn share snapped after the open" + line);
+            if (float.IsNaN(settledAt))
+                failures.Add(
+                    what + ": the covers never settled, so the share's ease was not judged" + line
+                );
             if (centreOff > BookCentreSlack)
                 failures.Add(what + ": Middle not at the open spread's centre" + line);
             if (weld == null)
@@ -661,6 +671,11 @@ internal sealed partial class SelfTestRunner
         var mainOff = t.InverseTransformPoint(DrawnHandBone(c, left)) - pivot0;
         var inHand0 =
             Quaternion.Inverse(mainHand.rotation) * (DrawnHandBone(c, left) - mainHand.position);
+        // That place judged on its own: the drawn bone where the two-hand hold puts it (the live point it then follows).
+        float seat0 = driver.MainBookGrip(out var mainGrip0)
+            ? Vector3.Distance(DrawnHandBone(c, left), mainGrip0)
+            : float.PositiveInfinity;
+        var freeBone0 = DrawnHandBone(c, free);
         float f = HeldItemScale.Factor(held);
         // The free edge in the main hand's frame (item axes, drawn size), whose growth the free hand may lag by.
         Vector3 FreeFromMain() =>
@@ -717,6 +732,8 @@ internal sealed partial class SelfTestRunner
         }
         float travel =
             held != null ? Vector3.Distance(info.BookPoint(BookHold.Edge, free), freeEdge0) : 0f;
+        // Noted: how far the free bone itself went, against the spread's growth (a hand that stayed put moves 0).
+        float freeMoved = Vector3.Distance(DrawnHandBone(c, free), freeBone0);
         anim.Close();
         float still = Now;
         for (float end = Now + 3f; Now < end && held != null && Now - still < 0.3f; )
@@ -726,7 +743,7 @@ internal sealed partial class SelfTestRunner
                 still = Now;
         }
         var line = F(
-            $"; two-hand open: main bone {main:0.000} m off its live point and {mainSlide:0.000} m off its place on the tracked hand at most, free bone {second:0.000} m off its live point at most and {secondOver:0.000} m past the spread's growth (growth {grow:0.000} m; on {judged} frames with no ghost){BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}"
+            $"; two-hand open: main bone {seat0:0.000} m off the two-hand hold's grip at the start ({mainOff.magnitude:0.000} m off HoldPivot there), {main:0.000} m off its live point and {mainSlide:0.000} m off its place on the tracked hand at most, free bone moved {freeMoved:0.000} m, free bone {second:0.000} m off its live point at most and {secondOver:0.000} m past the spread's growth (growth {grow:0.000} m; on {judged} frames with no ghost){BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}"
         );
         note(line);
         if (held == null || !joined)
@@ -735,6 +752,8 @@ internal sealed partial class SelfTestRunner
             failures.Add(what + ": the book did not open (or its anchors stayed static)" + line);
         else
         {
+            if (!(seat0 <= BookOnPoint))
+                failures.Add(what + ": the main hand was not on its grip as the open began" + line);
             if (main > BookOnPoint || mainSlide > BookOnPoint)
                 failures.Add(what + ": the main hand left its live point" + line);
             if (secondOver > BookOnPoint)
@@ -1017,11 +1036,13 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="GuidebookEdgeMedian"/>) of the hand bone within <see cref="BookOnOpenEdge"/> of the open book's
     /// outer-edge hand point (<see cref="GuidebookEdgeWorld"/>), unless the hand sat too near the eyes for the edge on
     /// most of those frames (<see cref="EdgeHoldMoved"/>, the count noted). Then at the natural hold
-    /// (<c>HoldNaturally</c>, vr.599's comparison pose): the hand at that edge point, the open centre no nearer the eyes
+    /// (<see cref="HoldNaturally"/>, the page comparison pose on both builds, the free hand parked by
+    /// <see cref="ParkFreeHand"/>): the hand at that edge point, the open centre no nearer the eyes
     /// than <c>BookPose.OpenNearest</c>, and the page as the left eye sees it (<see cref="PageView"/>, logged
     /// <c>[selftest] page-view Guidebook &lt;hand&gt;</c>) at least <see cref="MasterGuidebookPageAngle"/> of the view
     /// and <see cref="MasterGuidebookPageVisible"/> uncovered (not judged while those are NaN). While open it offers no
-    /// second grip and refuses the free hand's press <c>Occupied</c> (<see cref="ItemHoldInfo.BookPosedAway"/>).
+    /// second grip and refuses the free hand's press <c>Occupied</c> (<see cref="ItemHoldInfo.BookPosedAway"/>). Closed,
+    /// it grows back to its own size over <c>BookPose.CloseSeconds</c> with no frame's step past the ease's steepest.
     /// </summary>
     IEnumerator BookGuidebookOpen(
         Guidebook book,
@@ -1094,10 +1115,11 @@ internal sealed partial class SelfTestRunner
             $"vr-598-book-{SweepFileName(book.name)}-{(left ? "L" : "R")}-open",
             book.bookTransform.position
         );
-        // At the natural hold (vr.599's comparison pose, ItemFront.ViewDistance before the eyes): the page at least as
+        // At the natural hold (HoldNaturally, ItemFront.ViewDistance before the eyes, where master's page is measured): the page at least as
         // large in the left eye's view and as uncovered as master's page above the hand, the hand still at its edge
         // and the centre no nearer than BookPose.OpenNearest.
         yield return HoldNaturally(left);
+        yield return ParkFreeHand(left);
         yield return LookAtGuidebookPage(book);
         yield return Wait(0.3f);
         yield return GuidebookEdgeMedian(book, info, left);
@@ -1129,18 +1151,60 @@ internal sealed partial class SelfTestRunner
             $"vr-598-book-{SweepFileName(book.name)}-{(left ? "L" : "R")}-open-natural",
             book.bookTransform.position
         );
-        // Closed by the trigger, held for the use time as the open was.
+        // Closed by the trigger, held for the use time as the open was; read at each frame's end until it has grown
+        // home (BookPose.CloseSeconds) and a little after.
+        float from = HandBook.GuidebookScale(book);
+        float rest = book.bookTransform.localScale.x / from;
+        float last = from;
+        float closedAt = float.NaN;
+        float worstStep = 0f,
+            worstAllowed = 0f;
+        int jumps = 0;
+        var endOfFrame = new WaitForEndOfFrame();
         Script(left).Trigger = 1f;
-        yield return WaitFor(
-            () => HandBook.OpenGuidebook() == null,
-            GameTiming.Budget(GameTiming.UseSeconds(book), 1f)
-        );
+        float budget = GameTiming.Budget(GameTiming.UseSeconds(book), 1f);
+        for (float end = Now + budget; Now < end; )
+        {
+            yield return endOfFrame;
+            if (book == null || book.bookTransform == null)
+                break;
+            if (float.IsNaN(closedAt) && HandBook.OpenGuidebook() == null)
+            {
+                closedAt = Now;
+                end = Now + BookPose.CloseSeconds + 0.25f;
+                Script(left).Trigger = 0f;
+            }
+            // The size eases home over the game's close tween: no frame's step past the curve's steepest for that
+            // frame (twice the average rate), with 25% for frame timing.
+            float now = book.bookTransform.localScale.x / rest;
+            float step = Mathf.Abs(now - last);
+            float allowed =
+                2.5f * Mathf.Abs(1f - from) * Time.deltaTime / BookPose.CloseSeconds + 0.005f;
+            if (step - allowed > worstStep - worstAllowed)
+            {
+                worstStep = step;
+                worstAllowed = allowed;
+            }
+            if (step > allowed)
+                jumps++;
+            last = now;
+        }
         Script(left).Trigger = 0f;
         Script(left).TriggerTouch = false;
         SelfTestInputPatch.BlockUse = true;
         if (HandBook.OpenGuidebook() != null)
+        {
             failures.Add(what + ": the second squeeze did not close the guidebook");
-        yield return Wait(0.5f);
+            yield break;
+        }
+        var closing = F(
+            $"; close: drawn at {from:0.00} of its size, then {last:0.00} after {BookPose.CloseSeconds:0.00} s, largest one-frame step {worstStep:0.000} (allowed {worstAllowed:0.000}), {jumps} jumps"
+        );
+        note(closing);
+        if (jumps > 0)
+            failures.Add(what + ": the closing guidebook jumped in size" + closing);
+        else if (!(Mathf.Abs(last - 1f) <= 0.01f))
+            failures.Add(what + ": the closed guidebook did not grow back to its size" + closing);
     }
 
     /// <summary>The Guidebook joined at the free hand's own edge is opened by the main hand's trigger: the join lets go
@@ -1502,13 +1566,17 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// Why the <c>HandBook.TryPose</c> pose does not put the hand bone on its outer edge (Core
     /// <c>BookPose.ComputeHeld</c>: <c>BookPose.OpenEdgeGap</c> past it, <c>BookPose.OpenEdgeDrop</c> of the half height
-    /// below the centre), or null: a hand nearer the eyes than the smallest page needs (about 0.33 m) leaves the edge
-    /// (documented, accepted).
+    /// below the centre), or null. Only a page posed at its smallest (<c>BookPose.MinOpenScale</c>) is excused: a hand
+    /// nearer the eyes than that page needs (about 0.3 m) leaves the edge (documented, accepted); at any larger scale
+    /// the pose puts the hand on the edge exactly, so a miss there is judged.
     /// </summary>
     static string EdgeHoldMoved(VRRig rig, bool left, bool passport)
     {
         if (!HandBook.TryPose(rig, left, passport, out var pose, out var rot, out float scale))
             return "no pose";
+        // Only the smallest page lets the hand leave its edge: anything else off the edge is judged, not excused.
+        if (scale > BookPose.MinOpenScale + 1e-3f)
+            return null;
         var drawn = HandBook.HalfExtents(passport);
         float now = passport
             ? HandBook.PassportScale

@@ -1466,6 +1466,18 @@ public partial class AvatarPoseDriver
         return twoHandOn;
     }
 
+    /// <summary>While both hands hold a book: where <see cref="TwoHandGrip"/> puts the main hand bone (physics space, its
+    /// live point <see cref="twoGrip1"/>), so self-test vr.598 can judge the drawn bone's seat apart from its own
+    /// reference. False when not joined or not a book.</summary>
+    internal bool MainBookGrip(out Vector3 bone)
+    {
+        bone = default;
+        if (!twoHandOn || !hold.IsBook || !TryGetItemWorldPose(out var itemPos, out var itemRot))
+            return false;
+        bone = itemPos + itemRot * twoGrip1;
+        return true;
+    }
+
     /// <summary>
     /// Where a two-hand hold puts the <paramref name="left"/> hand bone (physics space): on its grip of the item
     /// between the hands, the main hand where its one-hand grip is, the second hand on <see cref="twoGrip2"/>; eased in

@@ -492,7 +492,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var rig = VRRig.Instance;
-        // Settle the opening animation and the glance before measuring.
+        // The free hand out of the page's view (both builds park it alike), then settle the opening animation and the
+        // glance before measuring.
+        yield return ParkFreeHand(left);
         LookAtHand(left);
         yield return GlanceSettled(1f);
         yield return Wait(0.3f);

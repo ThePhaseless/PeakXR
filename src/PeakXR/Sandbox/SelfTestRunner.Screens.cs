@@ -26,7 +26,7 @@ internal sealed partial class SelfTestRunner
 {
     IEnumerator AirportScreenSteps()
     {
-        yield return VRStep("vr.70-passport", 10f, PassportShot());
+        yield return ScreenHandStep("vr.70-passport", 15f, PassportShot());
         MenuWindow.CloseAllWindows();
         // The kiosk steps stand at the check-in kiosk, each opening it by hand as a player does; back to spawn after.
         yield return ScreenHandStep("vr.71-kiosk", 25f, KioskShot());
@@ -1086,14 +1086,16 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.70: the passport through <c>PassportManager.ToggleOpen</c> (PassportManager.cs:113, what using the
-    /// passport item calls, Action_Passport.cs:5); ui.passport places it at the hand: the page centre on the book pose
-    /// (BookPose.ComputeHeld through HandBook.TryPose) and the holding hand bone at the canvas's outer edge, where the
-    /// edge hold puts it (the right hand at the right edge, the left at the left, <c>BookPose.OpenEdgeGap</c> outside it
-    /// and <c>BookPose.OpenEdgeDrop</c> of the half height below the centre), unless the hand sat too near the eyes for
-    /// the edge (noted); and, as the left eye sees it (<see cref="PageView"/>, logged
-    /// <c>[selftest] page-view Passport &lt;hand&gt;</c>, the head first turned to the page), no page sample covered by a drawn hand or forearm (#221: the
-    /// hand holds the rim from outside) and the page at least <see cref="MasterPassportPageAngle"/> of the view (not
-    /// judged while NaN).</summary>
+    /// passport item calls, Action_Passport.cs:5); ui.passport places it at the hand. The book hand goes to the natural
+    /// hold (<see cref="HoldNaturally"/>, where vr.598 reads the Guidebook and master's page is measured) and the free
+    /// hand is parked out of view (<see cref="ParkFreeHand"/>): the page centre on the book pose (BookPose.ComputeHeld
+    /// through HandBook.TryPose) and the holding hand bone at the canvas's outer edge, where the edge hold puts it (the
+    /// right hand at the right edge, the left at the left, <c>BookPose.OpenEdgeGap</c> outside it and
+    /// <c>BookPose.OpenEdgeDrop</c> of the half height below the centre), judged whatever the pose says (the hand bone
+    /// there is far enough out for the edge); and, as the left eye sees it (<see cref="PageView"/>, logged
+    /// <c>[selftest] page-view Passport &lt;hand&gt;</c>, the head first turned to the page), no page sample covered by a
+    /// drawn arm, palm or fist (#221: the hand holds the rim from outside) and the page at least
+    /// <see cref="MasterPassportPageAngle"/> of the view (not judged while NaN).</summary>
     IEnumerator PassportShot()
     {
         var passport = PassportManager.instance;
@@ -1119,6 +1121,8 @@ internal sealed partial class SelfTestRunner
             // Held, not floating: the page centre on the book pose (BookPose.ComputeHeld through HandBook.TryPose), and
             // the hand bone at the page's outer edge: its middle pushed out by the open gap along the page, then down.
             bool left = HandBook.BookInLeftHand();
+            yield return HoldNaturally(left);
+            yield return ParkFreeHand(left);
             // A reader looks at the page (the pose follows the eyes, so twice), as the page-view measure does on both
             // builds.
             for (int i = 0; i < 2; i++)
@@ -1155,12 +1159,13 @@ internal sealed partial class SelfTestRunner
             );
             if (off > 0.03f)
                 Fail("the passport page is not on the book pose: " + stepNote);
-            else if (moved == null && edge > BookOnOpenEdge)
+            // Unconditional: at the natural hold the bone is far enough out for the edge, whatever the pose says.
+            else if (!(edge <= BookOnOpenEdge))
                 Fail("the hand is not at the passport page's outer edge: " + stepNote);
-            else if (!float.IsNaN(uncovered) && uncovered < 1f)
-                Fail("a drawn hand or forearm covers part of the passport page: " + stepNote);
             else if (why != null)
                 Fail(why);
+            else if (!(uncovered >= 1f))
+                Fail("a drawn arm, palm or fist covers part of the passport page: " + stepNote);
         }
         else
             stepNote = $"passport canvas {canvas.renderMode} (PassportAtHand off)";
