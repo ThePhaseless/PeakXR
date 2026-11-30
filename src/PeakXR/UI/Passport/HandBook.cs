@@ -488,6 +488,7 @@ internal sealed class HandBookRuntime : MonoBehaviour
         if (!VRSession.Active || rig == null || rig.Head == null)
         {
             passportWasOpen = false;
+            HeldPassport.HideWhileOpen(false);
             HandBook.RestoreGuidebookScale();
             Forget();
             PassportPoke.Reset();
@@ -509,6 +510,8 @@ internal sealed class HandBookRuntime : MonoBehaviour
             && cfg.PassportAtHand.Value
             && UIWorldRuntime.Ready
             && HandBook.PassportCanvas != null;
+        // Open at the hand, the page stands in for the closed passport in the same fist.
+        HeldPassport.HideWhileOpen(passport);
         UnityEngine.Object book = passport ? PassportManager.instance : guidebook;
         // Try-on by touch: the free hand pokes a cosmetic cell (swipe setting or not).
         if (passport)
