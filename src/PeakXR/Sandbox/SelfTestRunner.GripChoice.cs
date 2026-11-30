@@ -653,11 +653,27 @@ internal sealed partial class SelfTestRunner
     /// it, a pickup; without, on the held item. When the item never glows it stays open and sets
     /// <see cref="closeMiss"/>. With <paramref name="aimController"/> the controller goes to the point instead.</summary>
     IEnumerator CloseBoneOn(bool left, Item world, Vector3 bone, bool aimController = false) =>
-        CloseBoneOn(left, world, () => bone, aimController);
+        CloseBoneOnCore(left, world, () => bone, aimController, follow: false);
 
     /// <summary><see cref="CloseBoneOn(bool, Item, Vector3, bool)"/> onto a point re-read every frame, through the
     /// press: a held item's point moves while the head turns to it and the body follows.</summary>
-    IEnumerator CloseBoneOn(bool left, Item world, Func<Vector3> bone, bool aimController = false)
+    IEnumerator CloseBoneOn(
+        bool left,
+        Item world,
+        Func<Vector3> bone,
+        bool aimController = false
+    ) => CloseBoneOnCore(left, world, bone, aimController, follow: true);
+
+    /// <summary>Both <see cref="CloseBoneOn(bool, Item, Vector3, bool)"/>s: with <paramref name="follow"/> the hand
+    /// stays on the point through the close; without, the close leaves the hand alone (GripTo), so a coroutine that
+    /// moves it (vr.596's sway) keeps it through the press.</summary>
+    IEnumerator CloseBoneOnCore(
+        bool left,
+        Item world,
+        Func<Vector3> bone,
+        bool aimController,
+        bool follow
+    )
     {
         HoldTurn(left, Script(left).Rotation);
         LookAtPoint(bone());
@@ -679,6 +695,11 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
+        }
+        if (!follow)
+        {
+            yield return GripTo(left, 1f, 0.1f);
+            yield break;
         }
         // Closed as GripTo(left, 1f, 0.1f) does, still on the point.
         var rig = VRRig.Instance;

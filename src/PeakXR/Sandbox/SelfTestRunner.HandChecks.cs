@@ -454,7 +454,8 @@ internal sealed partial class SelfTestRunner
     /// the <c>HandBook.TryPose</c> centre; the item root stays in the hand. Still, read at the end of
     /// <see cref="GuidebookFrames"/> frames and judged on the medians (<see cref="GuidebookEdgeMedian"/>): the book on
     /// its pose and the hand bone at the open book's outer edge (its edge hold's hand point,
-    /// <see cref="GuidebookEdgeWorld"/>) unless the pose's readable rule moved the book (noted); then after a 0.3 m
+    /// <see cref="GuidebookEdgeWorld"/>) unless the pose's readable rule moved the book on most of those frames (the
+    /// count noted); then after a 0.3 m
     /// sideways move, one frame after a pose.
     /// </summary>
     IEnumerator HandCheckGuidebookStep()
@@ -500,7 +501,6 @@ internal sealed partial class SelfTestRunner
         bool grips = info.Bind(guidebook) && info.IsBook;
         yield return GuidebookEdgeMedian(guidebook, info, bookLeft);
         float gap = guidebookPoseGap;
-        var at = guidebook.bookTransform.position;
         if (!(gap <= 0.05f))
         {
             Fail(
@@ -510,6 +510,7 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        var at = guidebook.bookTransform.position;
         // The hand bone at the open book's outer edge, where the edge hold puts it (HandBook.TryPose's hand point).
         float edgeOff = grips ? guidebookEdgeOff : float.NaN;
         string moved = grips ? guidebookMoved : null;
@@ -545,7 +546,7 @@ internal sealed partial class SelfTestRunner
             shifted = Vector3.Distance(now, at);
         }
         var note = F(
-            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge (medians of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}; after a 0.3 m move {after:0.000} m from the new pose, moved {shifted:0.00} m (PoseGuidebook, HandBook.GuidebookTarget)"
+            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge (medians of {GuidebookFrames} frames, the readable rule moved the book on {guidebookMovedFrames}){(moved != null ? " (" + moved + ", not judged)" : "")}; after a 0.3 m move {after:0.000} m from the new pose, moved {shifted:0.00} m (PoseGuidebook, HandBook.GuidebookTarget)"
         );
         if (after > 0.05f || shifted < 0.2f)
         {
