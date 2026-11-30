@@ -87,11 +87,11 @@ public class PageCoverTests
     [Fact]
     public void ACoverOnlyOverTheEdgeRow_IsSeen()
     {
-        // A capsule along the top edge reaching only about 0.01 m into the page: a 9 x 6 grid of cell centres (its top
-        // row 0.025 m in) saw none of it; the edge row does.
+        // A capsule along the top edge reaching only about 0.003 m into the page: a grid of cell centres (the old
+        // 9 x 6 one's top row 0.025 m in, even a 0.01 m one's 0.005 m in) sees none of it; the edge row does.
         var top = new PageCapsule[]
         {
-            new(new Vector3(-0.1f, 0.185f, 0.45f), new Vector3(0.1f, 0.185f, 0.45f), 0.08f, false),
+            new(new Vector3(-0.1f, 0.195f, 0.45f), new Vector3(0.1f, 0.195f, 0.45f), 0.08f, false),
         };
         var result = Measure(Flat, false, top);
         Assert.True(result.Covered > 0, $"{result}");
@@ -209,6 +209,35 @@ public class PageCoverTests
         var holding = Measure(corners, false, Hand(grip, rot, false, true));
         Assert.True(free.Covered >= 1, $"free arm {free}");
         Assert.True(holding.Covered == 0, $"holding hand {holding}");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ThePassportAtVr70sStartPose_CoversNothingPastTheRimStrip(bool left)
+    {
+        // vr.70's first read: the book hand where the rig's own controllers stood, the free one parked out of view,
+        // the passport posed by today's edge hold.
+        RigStart(left, out var grip, out var rot);
+        var bone = grip + UnityQuat.Rotate(rot, GripFrame.Forearm * WristBack);
+        BookPose.ComputeHeld(
+            bone,
+            Eye,
+            Vector3.UnitZ,
+            left,
+            BookHold.Edge,
+            PassportHalf,
+            0.15f,
+            out var centre,
+            out var page,
+            out float scale
+        );
+        var result = Measure(
+            Corners(centre, page, PassportHalf * scale),
+            left,
+            Hand(grip, rot, left, true)
+        );
+        Assert.True(result.Covered == 0, $"{result}");
     }
 
     [Fact]

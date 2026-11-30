@@ -73,7 +73,8 @@ internal sealed partial class SelfTestRunner
     /// <see cref="PageCover.Measure"/> of the page sampled edge to edge against the drawn upper arm, forearm, palm and
     /// fist of either side and the held item's drawn meshes (other than the page's own, under <paramref name="own"/>):
     /// only the holding arm may cover it, inside <see cref="PageCover.RimStrip"/> along the holding edge (the fingers
-    /// wrap the rim). <paramref name="visible"/> is the share of samples nothing covers.
+    /// wrap the rim). <paramref name="visible"/> is the share of samples left uncovered or covered only by that allowed
+    /// rim cover, so a page whose hand wraps the rim reads 1, as master's page clear of the hand does.
     /// <para>The arm is modelled as capsules: the upper arm and forearm about the drawn bones (<c>DrawnHands.DrawnBone</c>
     /// of the ragdoll's <c>Arm</c>, <c>Elbow</c> and <c>Hand</c> parts), the palm and the closed fist from the drawn
     /// wrist along the controller's grip frame (<see cref="PageArm"/>): within about 0.03 m of the drawn mesh's
@@ -154,7 +155,7 @@ internal sealed partial class SelfTestRunner
             pageBoxes,
             boxes
         );
-        visible = (float)cover.Clear / cover.Samples;
+        visible = (float)(cover.Clear + cover.Rim) / cover.Samples;
         return true;
     }
 
