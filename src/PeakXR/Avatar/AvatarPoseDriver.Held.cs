@@ -1630,6 +1630,7 @@ public partial class AvatarPoseDriver
         if (!strapSolved.Holds(frame, tick, pack, p, r, fistY))
         {
             StrapSolves++;
+            long solveStart = System.Diagnostics.Stopwatch.GetTimestamp();
             var probe = new FeetProbe(feet);
             var outPos = p;
             var outRot = r;
@@ -1658,6 +1659,13 @@ public partial class AvatarPoseDriver
                 up,
                 rest
             );
+            double ms =
+                (System.Diagnostics.Stopwatch.GetTimestamp() - solveStart)
+                * 1000.0
+                / System.Diagnostics.Stopwatch.Frequency;
+            StrapSolveMsLast = ms;
+            if (ms > StrapSolveMsMax)
+                StrapSolveMsMax = ms;
         }
         pos = strapSolved.Pos.U();
         rot = strapSolved.Rot.U();
@@ -1676,6 +1684,15 @@ public partial class AvatarPoseDriver
         public float Depth(System.Numerics.Vector3 pos, System.Numerics.Quaternion rot) =>
             StrapDepth(feet, pos.U(), rot.U());
     }
+
+    /// <summary>Wall time of the last strap solve and the most since <see cref="ResetStrapSolveTime"/>, in ms:
+    /// a capped stand-in may cast up to three ray budgets in one solve (self-test readout).</summary>
+    internal double StrapSolveMsLast { get; private set; }
+
+    /// <inheritdoc cref="StrapSolveMsLast"/>
+    internal double StrapSolveMsMax { get; private set; }
+
+    internal void ResetStrapSolveTime() => StrapSolveMsMax = 0;
 
     /// <summary>The last solve of <see cref="StrapOffGround"/>, reused within its physics tick.</summary>
     private readonly PackStrap.Solved strapSolved = new();

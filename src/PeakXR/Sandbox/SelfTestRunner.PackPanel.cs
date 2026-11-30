@@ -2688,6 +2688,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var notes = new List<string>();
+        var timed = AvatarPoseDriver.Of(c);
+        if (timed != null)
+            timed.ResetStrapSolveTime();
         // A Worn mismatch is noted and the next hand still runs: whether it is one hand or both says where it comes from.
         var poseFails = new List<string>();
         foreach (
@@ -2894,6 +2897,13 @@ internal sealed partial class SelfTestRunner
                 );
             }
         }
+        // Recorded, not judged: the strap solve's worst wall time (a capped stand-in may cast three ray budgets).
+        if (timed != null)
+            notes.Add(
+                F(
+                    $"strap solve at most {timed.StrapSolveMsMax:0.000} ms (last {timed.StrapSolveMsLast:0.000} ms)"
+                )
+            );
         if (poseFails.Count > 0)
         {
             Fail(string.Join("; ", poseFails) + "; passed: " + string.Join("; ", notes));
