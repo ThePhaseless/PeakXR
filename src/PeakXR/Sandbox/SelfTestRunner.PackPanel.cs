@@ -2869,7 +2869,9 @@ internal sealed partial class SelfTestRunner
                 yield return DropHeld();
                 yield return ClearBack();
                 bool sOk = capped
+                    // A NaN clearance means no ground under any corner: not a pass.
                     ? sOverFist <= StrapOverFist
+                        && !float.IsNaN(sClear)
                         && !(sClear < -StrapInGround)
                         && !(sClear > StandInRestGap)
                     : gap <= StrapPoseGap
