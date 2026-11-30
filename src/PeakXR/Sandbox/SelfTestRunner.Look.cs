@@ -80,7 +80,8 @@ internal sealed partial class SelfTestRunner
     readonly List<bool> hiddenWas = new();
 
     /// <summary>Turns the local character's renderers and its held item's off for a shot (<c>forceRenderingOff</c>,
-    /// which nothing else in PeakXR drives), or back to how they were.</summary>
+    /// which OwnHead, EyeOnly and HeldPassport also drive: take no such shot across a passport page opening or
+    /// closing), or back to how they were.</summary>
     void HideBody(bool hide)
     {
         if (!hide)

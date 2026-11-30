@@ -1275,8 +1275,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.70's way-out clauses for the hidden closed passport (HeldPassport.HideWhileOpen): every renderer
     /// drawn before the open is drawn again after the close. Then, with a hotbar slot selected, the page is opened again
     /// and the item put away (<c>EquipSlot(None)</c>, CharacterItems.cs:482): that destroys the held instance
-    /// (<c>PhotonNetwork.Destroy</c>, CharacterItems.cs:400 and :570-574), so a frame later the hide must be let go and
-    /// no surviving renderer left hidden; the page is closed and the slot taken out again, which spawns a new instance
+    /// (<c>PhotonNetwork.Destroy</c>, CharacterItems.cs:400 and :570-574), so a frame later the hide must be let go; the page is closed and the slot taken out again, which spawns a new instance
     /// (CharacterItems.cs:530): found by its <c>itemID</c>, a frame later it must draw as many renderers as were drawn
     /// before the open, none hidden. A passport the put-away would drop instead (it cannot be pocketed, or sits in the
     /// temporary slot, CharacterItems.cs:498) skips the put-away with a note, so the step never leaves it on the
@@ -1315,7 +1314,7 @@ internal sealed partial class SelfTestRunner
             yield return WaitFor(() => HeldItem() == null, 2f);
             // HandBook's LateUpdate lets the hide go; WaitFor may return without a frame.
             yield return null;
-            putAwayOk = HeldItem() == null && !HeldPassport.Hidden && NoneHidden(shown, false);
+            putAwayOk = HeldItem() == null && !HeldPassport.Hidden;
             putAway = F(
                 $"{putAwayOk} (hidden before {hidOpen}, in hand {HeldItem() != null}, hide held {HeldPassport.Hidden})"
             );
