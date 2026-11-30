@@ -828,4 +828,29 @@ public class PackStrapTests
         }
         Assert.True(TurnBetween(last, hang) / Deg < 0.1f, "never came back to hanging");
     }
+
+    [Fact]
+    public void APackTakenFromTheGameWeldEasesFromWhereTheWeldHeldIt()
+    {
+        // vr.594b: at a get-up the game's weld holds the pack where it chose; the free carry then drove it straight to
+        // its laid place and the hip spiked to 3.1 m/s. Seeded with the welded pose, the ground's turn eases from it.
+        var high = new Vector3(0f, 2f, 0.3f);
+        var hang = Tip(5f);
+        var welded = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 80f * Deg) * hang;
+        var memory = default(PackStrap.GroundMemory);
+        memory.Seed(hang, welded, 0f);
+        OutOfWith(
+            new Plane(-1f, 0f),
+            high,
+            hang,
+            ref memory,
+            Tick,
+            out _,
+            out var rot,
+            out _,
+            out _
+        );
+        float turned = TurnBetween(rot, welded) / Deg;
+        Assert.InRange(turned, 1f, (PackStrap.MaxGroundTurn * Tick) + 0.01f);
+    }
 }

@@ -1561,7 +1561,13 @@ public partial class AvatarPoseDriver
                 ref rot,
                 out float swing,
                 out float lift,
-                out float asked
+                out float asked,
+                // While the game's weld holds it (an equip as the arms blend back), the ground's turn eases from where
+                // the weld put it once the carry takes it, instead of jumping to its laid place (vr.594b).
+                GameWeld(BodypartType.Hand_L, item.rig, false)
+                || GameWeld(BodypartType.Hand_R, item.rig, false)
+                    ? item.rig
+                    : null
             );
             StrapSwing = swing;
             StrapLift = lift;
@@ -1616,7 +1622,8 @@ public partial class AvatarPoseDriver
         ref Quaternion rot,
         out float swing,
         out float lift,
-        out float asked
+        out float asked,
+        Rigidbody welded = null
     )
     {
         swing = lift = asked = 0f;
@@ -1645,6 +1652,8 @@ public partial class AvatarPoseDriver
             groundMemoryId = packId;
             groundMemoryPack = pack;
             groundMemoryAt = now;
+            if (welded != null)
+                groundMemory.Seed(r, welded.rotation.N(), now);
             var probe = new FeetProbe(feet);
             var outPos = p;
             var outRot = r;

@@ -243,6 +243,16 @@ public static class PackStrap
         internal Quaternion Turn;
         internal float At;
 
+        /// <summary>The pose is held by something else now (the game's weld): the ground's next turn eases from
+        /// <paramref name="current"/>, the pack's rotation, for a hand whose strap pose is <paramref name="hang"/>,
+        /// instead of jumping to the solved place when the carry takes it (vr.594b).</summary>
+        public void Seed(Quaternion hang, Quaternion current, float now)
+        {
+            HasTurn = true;
+            Turn = Quaternion.Normalize(UnityQuat.Mul(Quaternion.Inverse(hang), current));
+            At = now;
+        }
+
         public readonly bool Equals(GroundMemory other) =>
             HasSide == other.HasSide
             && SideAxis.Equals(other.SideAxis)
