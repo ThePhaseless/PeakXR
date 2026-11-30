@@ -37,13 +37,13 @@ internal sealed partial class SelfTestRunner
     /// lift and the check probe the same collider boxes, a few frames apart.</summary>
     const float StrapInGround = 0.02f;
 
-    /// <summary>vr.594: with the lift capped the pack's place stays in the ground, out of the player's reach, and the
-    /// step judges what the player sees instead: the fist this near the top strap (m), the pack as it lies no deeper
-    /// than <see cref="StrapInGround"/>, and the Held pack against the Worn stand-in.</summary>
+    /// <summary>vr.594: with the lift capped the place is laid over to rest on the ground, and the step judges what
+    /// the player sees: the fist this near the top strap (m), the pack as it lies no deeper than
+    /// <see cref="StrapInGround"/>, and the Held pack against the Worn stand-in.</summary>
     const float CappedOnFist = 0.02f;
 
-    /// <summary>vr.594, capped: the Worn stand-in has no body and is laid over on its own (Core
-    /// <c>PackStrap.OutOfGround</c>), so it is judged by what the player sees, not against the Held pack. Its strap
+    /// <summary>vr.594, capped: the Worn stand-in is laid over by the same solve as the Held pack (Core
+    /// <c>PackStrap.OutOfGround</c>) and is judged by what the player sees as well as against the Held pack. Its strap
     /// may read this much over the drawn fist (m; the drawn hand bone against the solve's), and its lowest corner
     /// this far over the ground (m) and still rest on it.</summary>
     const float StrapOverFist = 0.01f;
@@ -425,17 +425,40 @@ internal sealed partial class SelfTestRunner
         }
         // The head ray's first hit must be the pack before the hover is waited for: a miss there is the aim's, not
         // the game's pick.
-        bool RayOnTarget() =>
-            MainCamera.instance != null
-            && Physics.Raycast(
-                MainCamera.instance.transform.position,
-                MainCamera.instance.transform.forward,
-                out var first,
+        bool RayOnTarget()
+        {
+            var mc = MainCamera.instance;
+            var me = Character.localCharacter;
+            if (mc == null || me == null)
+                return false;
+            // The game's pick skips the player's own ragdoll and held item (Interaction.cs:224): so does this (its
+            // ragdoll list is private; the player's own colliders sit under its Character).
+            var hits = Physics.RaycastAll(
+                mc.transform.position,
+                mc.transform.forward,
                 Interaction.instance != null ? Interaction.instance.distance : 2f,
                 HelperFunctions.GetMask(HelperFunctions.LayerType.AllPhysical),
                 QueryTriggerInteraction.Collide
-            )
-            && first.collider.GetComponentInParent<Item>() == target;
+            );
+            Collider nearest = null;
+            float best = float.MaxValue;
+            foreach (var h in hits)
+            {
+                if (
+                    h.distance >= best
+                    || h.collider.GetComponentInParent<Character>() == me
+                    || (
+                        Item.TryGetItemFromCollider(h.collider, out var own)
+                        && own != null
+                        && own == me.data.currentItem
+                    )
+                )
+                    continue;
+                best = h.distance;
+                nearest = h.collider;
+            }
+            return nearest != null && nearest.GetComponentInParent<Item>() == target;
+        }
         yield return WaitFor(RayOnTarget, 1f);
         if (!RayOnTarget())
         {
@@ -2741,7 +2764,7 @@ internal sealed partial class SelfTestRunner
     /// lie on that swung place (0.02 m, 5 degrees), the place's colliders must not read in the ground unless the
     /// lift was capped, and the fist and the centre are allowed the lift. Capped, the Held pack and the Worn stand-in
     /// are each judged by what the player sees (<see cref="CappedOnFist"/>, <see cref="StrapOverFist"/>,
-    /// <see cref="StandInRestGap"/>) and shot from the side; their distance from each other is only noted.
+    /// <see cref="StandInRestGap"/>), must still match each other (they share one solve), and are shot from the side.
     /// </summary>
     IEnumerator StrapHoldStep()
     {
@@ -2949,28 +2972,28 @@ internal sealed partial class SelfTestRunner
                     yield return ShotAt($"vr-594-capped-worn-{typeName}-{Side(a)}", sPos, 1f);
                 yield return DropHeld();
                 yield return ClearBack();
+                // Held and Worn share one solve, capped too: they match either way (0.02 m, 5 degrees).
+                bool matched = gap <= StrapPoseGap && turn <= StrapPoseTurn;
                 bool sOk = capped
                     // A NaN clearance means no ground under any corner: not a pass.
-                    ? sOverFist <= StrapOverFist
+                    ? matched
+                        && sOverFist <= StrapOverFist
                         && !float.IsNaN(sClear)
                         && !(sClear < -StrapInGround)
                         && !(sClear > StandInRestGap)
-                    : gap <= StrapPoseGap
-                        && turn <= StrapPoseTurn
-                        && sOnFist <= StrapOnFist + sLift
-                        && sBelow;
+                    : matched && sOnFist <= StrapOnFist + sLift && sBelow;
                 if (!sOk)
                 {
                     poseFails.Add(
                         F(
-                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); not judged: ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose, swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {StrapOnFist:0.00} plus the lift), centre below the fist {sBelow} ({why})"
+                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {StrapOnFist:0.00} plus the lift), centre below the fist {sBelow} ({why})"
                         )
                     );
                     continue;
                 }
                 notes.Add(
                     F(
-                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist and laid over" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (not judged, capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
+                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist and laid over" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
                     )
                 );
             }
