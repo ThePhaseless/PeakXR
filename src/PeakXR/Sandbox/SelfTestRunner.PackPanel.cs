@@ -396,7 +396,22 @@ internal sealed partial class SelfTestRunner
         bool Hovered() =>
             Interaction.instance != null
             && ReferenceEquals(Interaction.instance.currentHovered, target);
-        yield return WaitFor(Hovered, 1.5f);
+        // What the head sees each frame of the wait, kept only when it changes: the hovered target, the game's head
+        // ray's first hit (MainCamera, as DoInteractableRaycasts casts while no hand aims) and the open panels.
+        var seen = new List<string>();
+        string last = null;
+        for (float end = Now + 1.5f; ; )
+        {
+            string now = HoverFrame(target);
+            if (now != last)
+                seen.Add(F($"{Now - end + 1.5f:0.00}s {now}"));
+            last = now;
+            if (Hovered() || Now > end)
+                break;
+            yield return null;
+        }
+        string trace = string.Join(" | ", seen);
+        Plugin.Log.LogInfo($"[selftest] fallback hover on {target.name}: {trace}");
         if (!Hovered())
         {
             // A same-named label alone ("hovers Backpack(Clone)") hid that it was another pack: name the instance.
@@ -407,7 +422,7 @@ internal sealed partial class SelfTestRunner
                     : Label(hovered);
             Fail(
                 F(
-                    $"the head on the {target.name} (id {target.GetInstanceID()}, {Vector3.Distance(VRRig.Instance.Head.position, target.Center()):0.00} m) did not hover it within 1.5 s: it hovers {what} (aim hand {PhysicalInteraction.AimHand}): "
+                    $"the head on the {target.name} (id {target.GetInstanceID()}, {Vector3.Distance(VRRig.Instance.Head.position, target.Center()):0.00} m) did not hover it within 1.5 s: it hovers {what} (aim hand {PhysicalInteraction.AimHand}); the wait, as it changed: {trace}: "
                 ) + PackNote()
             );
             EndGlance();
@@ -415,6 +430,44 @@ internal sealed partial class SelfTestRunner
         }
         if (close)
             yield return GripTo(left, 1f, 0.1f);
+    }
+
+    /// <summary>One frame of <see cref="FallbackGrip"/>'s hover wait: the hovered target (name, instance id, distance
+    /// from the head), the head ray's first hit within the game's 2 m (collider, its interactible, distance), the aim
+    /// hand and the open panels with the hand on each.</summary>
+    static string HoverFrame(Item target)
+    {
+        var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+        var mc = MainCamera.instance;
+        var eye = mc != null ? mc.transform.position : VRRig.Instance.Head.position;
+        string hover =
+            hovered is Component h && h != null
+                ? F(
+                    $"{h.name} #{h.GetInstanceID()} {Vector3.Distance(eye, h.transform.position):0.00} m{(ReferenceEquals(hovered, target) ? " (the target)" : "")}"
+                )
+                : Label(hovered);
+        string ray = "no ray";
+        if (mc != null)
+        {
+            var t = mc.transform;
+            ray = Physics.Raycast(
+                t.position,
+                t.forward,
+                out var hit,
+                Interaction.instance != null ? Interaction.instance.distance : 2f,
+                HelperFunctions.GetMask(HelperFunctions.LayerType.AllPhysical),
+                QueryTriggerInteraction.Collide
+            )
+                ? F(
+                    $"{hit.collider.name} ({(hit.collider.GetComponentInParent<IInteractible>() is Component owner && owner != null ? owner.name : "no interactible")}) {hit.distance:0.00} m"
+                )
+                : "nothing";
+        }
+        const int pointed = Inventory.PackPanel.PointedPanel;
+        var pack = Panels.PointedPack;
+        return F(
+            $"hovers {hover}; head ray hits {ray}; aim hand {PhysicalInteraction.AimHand}; carried panel {Panels.Panel(Inventory.PackPanel.CarriedPanel).Open}, pointed {Panels.Panel(pointed).Open} ({(pack != null ? pack.name + " #" + pack.GetInstanceID() : "none")}, point hand {Panels.PointHand}); L on panel {Panels.HandPanel(true)} row {Panels.HandRow(true)}, R on panel {Panels.HandPanel(false)} row {Panels.HandRow(false)}"
+        );
     }
 
     /// <summary>Aims <paramref name="left"/>'s laser at <paramref name="row"/> of a panel, re-aimed every frame (the
