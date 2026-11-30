@@ -1277,8 +1277,10 @@ internal sealed partial class SelfTestRunner
     /// and the item put away (<c>EquipSlot(None)</c>, CharacterItems.cs:482): that destroys the held instance
     /// (<c>PhotonNetwork.Destroy</c>, CharacterItems.cs:400 and :570-574), so a frame later the hide must be let go and
     /// no surviving renderer left hidden; the page is closed and the slot taken out again, which spawns a new instance
-    /// (CharacterItems.cs:530): found by its <c>itemID</c>, a frame later it must have drawn renderers and none
-    /// hidden.</summary>
+    /// (CharacterItems.cs:530): found by its <c>itemID</c>, a frame later it must draw as many renderers as were drawn
+    /// before the open, none hidden. A passport the put-away would drop instead (it cannot be pocketed, or sits in the
+    /// temporary slot, CharacterItems.cs:498) skips the put-away with a note, so the step never leaves it on the
+    /// floor; at the end the passport must be in the hand for the steps after.</summary>
     IEnumerator PassportItemDrawnAgain(PassportManager passport, Item item, List<Renderer> shown)
     {
         bool afterClose = NoneHidden(shown, true);
@@ -1289,7 +1291,19 @@ internal sealed partial class SelfTestRunner
         string back = "not checked (no hotbar slot selected)";
         bool putAwayOk = true,
             backOk = true;
-        if (slot.IsSome)
+        var player = Character.localCharacter.player;
+        bool drops =
+            slot.IsSome
+            && (
+                !item.UIData.canPocket
+                || (
+                    slot.Value == 250 && player != null && !player.GetItemSlot(slot.Value).IsEmpty()
+                )
+            );
+        if (drops)
+            putAway = back =
+                "not judged (the put-away would drop it: it cannot be pocketed from this slot)";
+        else if (slot.IsSome)
         {
             passport.ToggleOpen();
             yield return Until(() => HandBook.PassportOpen, 2f, "passport did not open again");
@@ -1316,9 +1330,7 @@ internal sealed partial class SelfTestRunner
             yield return null;
             var again = HeldItem();
             if (again == null || again.itemID != id)
-                // A passport that cannot be pocketed, or one in the temporary slot, is dropped by the put-away
-                // (CharacterItems.cs:498), so the slot cannot give it back.
-                back = "not judged (the slot did not give the passport back)";
+                back = "False (the slot did not give the passport back)";
             else
             {
                 int drawn = 0,
@@ -1332,12 +1344,14 @@ internal sealed partial class SelfTestRunner
                     else
                         drawn++;
                 }
-                backOk = drawn > 0 && hidden == 0 && !HeldPassport.Hidden;
-                back = F($"{backOk} ({drawn} drawn, {hidden} hidden, {shown.Count} before)");
+                backOk = drawn == shown.Count && hidden == 0 && !HeldPassport.Hidden;
+                back = F($"{backOk} ({drawn} drawn, {hidden} hidden, {shown.Count} drawn before)");
             }
         }
+        var held = HeldItem();
+        bool inHand = held != null && held.itemID == id;
         var line = F(
-            $"; closed passport item drawn again after the close {afterClose}, hide let go after it was put away with the page open {putAway}, drawn when taken out again {back}"
+            $"; closed passport item drawn again after the close {afterClose}, hide let go after it was put away with the page open {putAway}, drawn when taken out again {back}, in the hand at the end {inHand}"
         );
         stepNote += line;
         if (!afterClose)
@@ -1345,7 +1359,9 @@ internal sealed partial class SelfTestRunner
         else if (!putAwayOk)
             Fail("the closed passport item's hide was not let go after it was put away" + line);
         else if (!backOk)
-            Fail("the passport taken out again is not drawn" + line);
+            Fail("the passport taken out again is not drawn as before" + line);
+        else if (!inHand)
+            Fail("the passport is not back in the hand at the end of the step" + line);
     }
 
     /// <summary>vr.71: the boarding pass opened by hand at the check-in kiosk (<see cref="OpenKioskByHand"/>); ui.lobby
