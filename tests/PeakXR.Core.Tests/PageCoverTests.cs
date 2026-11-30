@@ -111,19 +111,13 @@ public class PageCoverTests
         return least;
     }
 
-    /// <summary>The between-steps hands of a VR run (SelfTestRunner.ApplyIdle), where d2346377's vr.70 held the
-    /// passport: 0.18 m to the side, 0.25 m down, 0.35 m ahead, fingers ahead, the wrist rolled 30 degrees.</summary>
-    static void Idle(bool left, out Vector3 grip, out Quaternion rot)
+    /// <summary>The rig's own controllers as vr.70 began on the run whose shot showed the passport covered (no hand
+    /// step before it, so SteamVR-MCP's default pose): 0.20 m to the side, 0.40 m below the eyes, 0.41 m ahead, identity
+    /// rotation, times the rig's 1.031 world scale.</summary>
+    static void RigStart(bool left, out Vector3 grip, out Quaternion rot)
     {
-        float side = left ? -1f : 1f;
-        grip = new Vector3(0.18f * side, -0.25f, 0.35f);
-        rot = UnityQuat.Mul(
-            UnityQuat.Mul(
-                UnityQuat.LookRotation(Vector3.UnitZ, Up),
-                UnityQuat.Euler(0f, 0f, 30f * side)
-            ),
-            Quaternion.Inverse(GripFrame.FromHand)
-        );
+        grip = new Vector3(left ? -0.2f : 0.2f, -0.4f, 0.41f) * 1.031f;
+        rot = Quaternion.Identity;
     }
 
     /// <summary>d2346377's edge hold (BookPose.ComputeHeld then): the centre level with the hand bone, half a page less
@@ -170,16 +164,18 @@ public class PageCoverTests
     }
 
     [Fact]
-    public void D2346377_Vr70_TheFreeHandsFistCoveredThePassport_NotTheHoldingHand()
+    public void D2346377_Vr70_TheFreeArmCoveredThePassport_TheHoldingHandDidNot()
     {
-        // d2346377's vr.70 shot (the passport held in the right hand at the idle pose) shows both fists over the page.
-        // In this model the free hand's fist and palm, 0.11 m in front of the page, reach 0.06 m into the lines to 6 of its 54 samples; the holding
-        // hand, its bone 0.08 m outside the edge in the page's plane, keeps clear: the shot's cover at the right edge
-        // is mostly the closed passport item in that fist, which no capsule here stands for.
-        Idle(false, out var grip, out var rot);
+        // 1a98e41f's vr.70 shot (d2346377 poses the passport alike) showed the free hand and the closed passport item
+        // in the right fist over the page, 0.66 m out. In this model the free arm reaches into the page's lines; the
+        // holding hand's capsules, its bone 0.08 m outside the edge in the page's plane, stay clear. What lay over the
+        // page's corner there is the closed item, which the self-test reads from its renderers (PageView.PageItem) and
+        // the hand now hides while the page is open (HeldPassport.HideWhileOpen): only the rig shows its depth.
+        RigStart(false, out var grip, out var rot);
         var bone = grip + UnityQuat.Rotate(rot, GripFrame.Forearm * WristBack);
         EdgeHoldThen(bone, false, PassportHalf, out var centre, out var page);
-        Idle(true, out var freeGrip, out var freeRot);
+        Assert.InRange(centre.Length(), 0.6f, 0.7f);
+        RigStart(true, out var freeGrip, out var freeRot);
         float free = Least(
             centre,
             page,
@@ -188,11 +184,81 @@ public class PageCoverTests
             out int hidden
         );
         float holding = Least(centre, page, PassportHalf, Hand(grip, rot, false), out int held);
-        Assert.True(free < -CoverSlack && hidden >= 5, $"free hand {free} m, {hidden} samples");
+        Assert.True(free < -CoverSlack && hidden >= 1, $"free arm {free} m, {hidden} samples");
         Assert.True(
             holding > -CoverSlack && held == 0,
             $"holding hand {holding} m, {held} samples"
         );
+    }
+
+    /// <summary>How far the box <paramref name="half"/> about <paramref name="centre"/> (world axes) stays off the line
+    /// from the eye to <paramref name="p"/> stopped short of the page (PageView.PageBoxMiss): the least growth at which
+    /// they touch, by halving between -0.1 and 0.2 m.</summary>
+    static float BoxMiss(Vector3 p, Vector3 centre, Vector3 half)
+    {
+        var to = p - Eye;
+        float length = to.Length();
+        var end = Eye + to * ((length - RayStop) / length);
+        float lo = -0.1f,
+            hi = 0.2f;
+        if (!Hits(end, half + new Vector3(hi)))
+            return float.PositiveInfinity;
+        if (Hits(end, half + new Vector3(lo)))
+            return lo;
+        for (int i = 0; i < 14; i++)
+        {
+            float mid = (lo + hi) * 0.5f;
+            if (Hits(end, half + new Vector3(mid)))
+                hi = mid;
+            else
+                lo = mid;
+        }
+        return hi;
+
+        bool Hits(Vector3 b, Vector3 h)
+        {
+            h = Vector3.Max(h, Vector3.Zero);
+            float t0 = 0f,
+                t1 = 1f;
+            var d = b - Eye;
+            var from = Eye - centre;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float f = from[axis],
+                    along = d[axis],
+                    size = h[axis];
+                if (MathF.Abs(along) < 1e-9f)
+                {
+                    if (MathF.Abs(f) > size)
+                        return false;
+                    continue;
+                }
+                float near = (-size - f) / along;
+                float far = (size - f) / along;
+                if (near > far)
+                    (near, far) = (far, near);
+                t0 = MathF.Max(t0, near);
+                t1 = MathF.Min(t1, far);
+                if (t0 > t1)
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    [Fact]
+    public void AHeldItemsBox_InFrontOfThePage_CoversIt_BehindItHidesNothing()
+    {
+        // A closed passport drawn 0.12 x 0.16 x 0.015 m over the page's lower-right corner sample, 0.03 m in front of
+        // the page: its outline reaches 0.03 m past that sample's line (thin as it is, a side shrunk to nothing stays a
+        // face). 0.03 m behind the page it never touches a line that stops short of the page.
+        var p = new Vector3(0.18f, -0.08f, 0.5f);
+        var half = new Vector3(0.06f, 0.08f, 0.0075f);
+        Assert.True(BoxMiss(p, new Vector3(0.2f, -0.06f, 0.47f), half) < -CoverSlack);
+        Assert.True(BoxMiss(p, new Vector3(0.2f, -0.06f, 0.53f), half) > 0f);
+        // Beside the line by 0.05 m, in front: clear by about that much.
+        float beside = BoxMiss(p, new Vector3(0.18f + 0.06f + 0.05f * 1.06f, -0.08f, 0.47f), half);
+        Assert.InRange(beside, 0.04f, 0.06f);
     }
 
     [Theory]
