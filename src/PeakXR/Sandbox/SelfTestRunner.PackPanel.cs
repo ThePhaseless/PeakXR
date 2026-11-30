@@ -372,9 +372,15 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(Hovered, 1.5f);
         if (!Hovered())
         {
+            // A same-named label alone ("hovers Backpack(Clone)") hid that it was another pack: name the instance.
+            var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+            string what =
+                hovered is Component h && h != null
+                    ? $"another {h.GetType().Name} on {h.name} (id {h.GetInstanceID()}, {Vector3.Distance(h.transform.position, target.transform.position):0.00} m from it)"
+                    : Label(hovered);
             Fail(
                 F(
-                    $"the head on the {target.name} hovers {(Interaction.instance != null ? Label(Interaction.instance.currentHovered) : "nothing")} (aim hand {PhysicalInteraction.AimHand}): "
+                    $"the head on the {target.name} (id {target.GetInstanceID()}, {Vector3.Distance(VRRig.Instance.Head.position, target.Center()):0.00} m) did not hover it within 1.5 s: it hovers {what} (aim hand {PhysicalInteraction.AimHand}): "
                 ) + PackNote()
             );
             EndGlance();
@@ -1384,6 +1390,77 @@ internal sealed partial class SelfTestRunner
     /// <summary>Where <see cref="FreeHandClear"/>'s last item radius came from: renderer, drawn size, scale.</summary>
     string freeItemSource;
 
+    /// <summary>A held <paramref name="item"/>'s box as drawn (shrunk about the grip by <see cref="HeldItemScale"/>):
+    /// the shared-mesh bounds of its own enabled, visible mesh renderers (MeshRenderer or SkinnedMeshRenderer, not
+    /// shadow-only, not under a nested item; particles, lines and trails skipped), carried through each renderer's
+    /// transform. Its enabled solid colliders bound it: a mesh box over 1.5x the colliders' largest side is not the
+    /// item's own shape, and the colliders' box stands in. <paramref name="note"/> names the renderers and gives both
+    /// sizes and which was used.</summary>
+    static Bounds ItemDrawnBox(Item item, out string note)
+    {
+        var mesh = default(Bounds);
+        var cols = default(Bounds);
+        bool anyMesh = false,
+            anyCol = false;
+        var names = new List<string>();
+        foreach (var r in item.GetComponentsInChildren<Renderer>())
+        {
+            if (
+                !r.enabled
+                || !r.gameObject.activeInHierarchy
+                || r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
+                || r.GetComponentInParent<Item>() != item
+            )
+                continue;
+            Mesh m =
+                r is SkinnedMeshRenderer skin ? skin.sharedMesh
+                : r is MeshRenderer && r.TryGetComponent<MeshFilter>(out var filter)
+                    ? filter.sharedMesh
+                : null;
+            if (m == null)
+                continue;
+            var b = m.bounds;
+            var toWorld = r.transform.localToWorldMatrix;
+            for (int i = 0; i < 8; i++)
+            {
+                var p = toWorld.MultiplyPoint3x4(
+                    b.center
+                        + new Vector3(
+                            (i & 1) == 0 ? -b.extents.x : b.extents.x,
+                            (i & 2) == 0 ? -b.extents.y : b.extents.y,
+                            (i & 4) == 0 ? -b.extents.z : b.extents.z
+                        )
+                );
+                if (!anyMesh)
+                    mesh = new Bounds(p, Vector3.zero);
+                else
+                    mesh.Encapsulate(p);
+                anyMesh = true;
+            }
+            names.Add(r.name);
+        }
+        foreach (var col in item.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger || col.GetComponentInParent<Item>() != item)
+                continue;
+            if (!anyCol)
+                cols = col.bounds;
+            else
+                cols.Encapsulate(col.bounds);
+            anyCol = true;
+        }
+        static float Largest(Bounds b) => Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+        bool bounded = anyCol && (!anyMesh || Largest(mesh) > 1.5f * Largest(cols));
+        var box = bounded ? cols : mesh;
+        float f = HeldItemScale.Factor(item);
+        static string Size(Bounds b, float f) =>
+            $"{b.size.x * f:0.00} x {b.size.y * f:0.00} x {b.size.z * f:0.00} m";
+        note = F(
+            $"mesh {(anyMesh ? string.Join("+", names) + " " + Size(mesh, f) : "none")}, colliders {(anyCol ? Size(cols, f) : "none")}, drawn x{f:0.00}, {(bounded ? "colliders used" : "mesh used")}"
+        );
+        return new Bounds(HeldItemScale.ToVisual(item, box.center), box.size * f);
+    }
+
     /// <summary>
     /// The free hand <paramref name="left"/> at its rest and in front (<see cref="HandFront"/>), and the item it
     /// holds (widened by its drawn radius), outside the carried panel's box in the view, and its laser at rest off
@@ -1416,19 +1493,13 @@ internal sealed partial class SelfTestRunner
                 );
             if (item != null)
             {
-                // The item as drawn: its mainRenderer (the one Center() reads, Item.cs:666-673), its largest half
-                // size, shrunk about the grip at render time by HeldItemScale. The first child Renderer's game-size box
-                // diagonal read 36 deg for an Apple at arm's length.
-                var r = item.mainRenderer;
-                float scale = HeldItemScale.Factor(item);
-                var centre = HeldItemScale.ToVisual(item, item.Center());
-                var size = r != null ? r.bounds.size * scale : Vector3.zero;
-                float half = Mathf.Max(size.x, Mathf.Max(size.y, size.z)) * 0.5f;
+                // The item as drawn (ItemDrawnBox): its largest half side about its drawn centre. The mainRenderer's
+                // world box read an Apple 0.45 x 0.50 m drawn while the shot showed it a fist across.
+                var drawn = ItemDrawnBox(item, out freeItemSource);
+                var centre = drawn.center;
+                float half = Mathf.Max(drawn.size.x, Mathf.Max(drawn.size.y, drawn.size.z)) * 0.5f;
                 float radius =
                     Mathf.Atan2(half, Vector3.Distance(centre, eye.position)) * Mathf.Rad2Deg;
-                freeItemSource = F(
-                    $"{(r != null ? r.name : "no mainRenderer")} {size.x:0.00} x {size.y:0.00} x {size.z:0.00} m drawn (x{scale:0.00})"
-                );
                 var at = ViewAngles(centre);
                 if (
                     at.x + radius > box.xMin
@@ -1772,6 +1843,10 @@ internal sealed partial class SelfTestRunner
 
             // #253: an Apple in B, the back empty, A's fallback interact carries it Worn.
             yield return ClearBack();
+            // The 3 m pack and the dropped Bandages still lie about: a rig run's head hovered another Backpack(Clone)
+            // here, never this one. Only this part's pack on the ground, so the hover can only land on it.
+            SweepNewItems();
+            yield return Wait(0.3f);
             var pack2 = SpawnPack(prefab, PropSetOut + 0.3f);
             if (pack2 == null)
                 yield break;
