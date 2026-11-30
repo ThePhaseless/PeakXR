@@ -223,6 +223,24 @@ Open half-size, book frame and also at `bookTransform`'s lossy scale (1, 1, 1): 
 
 The Guidebook's clip decodes, so the fallback of twice the closed page width is not needed.
 
+## Holding the book while it opens
+
+These rules come from the first rig runs (2026-11-29 and -30), not from the asset.
+
+- **The front turn's share.** The forearm guard measures how much of the front turn a book may take (`HoldGuard.LargestShare`). Re-measured the frame the covers settled, the share jumped, and the open spread's middle, about 0.5 m from the fist, swung 0.03-0.08 m in the hand at drawn size 0.75 and 0.07-0.18 m at 1. The swing tracked one minus the share at pickup (about 0.4 m per unit of share at 1), so the share was the cause. Now, while `BookAnchors.Moving` holds, the share measured before the open stands. Once the covers settle it is measured again and eased in linearly over 0.3 s (Core `ShareHold`), never faster than its change over 0.3 s per second. `Moving` now counts the first frame of an open, so the kept share is the closed book's.
+- **Two hands.** `TwoHandPose.Solve` put the midpoint of the grips on the midpoint of the hands. As the spread grew about 0.34 m between still hands, the book slid half of that through the main hand. A book now passes `holdFirst`: the main grip sits on the main hand, and the free hand's point runs off with the whole growth. The free hand still draws on its live point; its distance from its own controller grows by that much. The 0.053-0.067 m that vr.598 read for the main hand was its reference, the bare `HoldPivot`, which the front turn about the fist puts 0.04-0.07 m off the grip a join holds. The split itself never showed in that number.
+
+## The open book at the hand
+
+`BookPose.ComputeHeld` by the edge (the Guidebook and the passport canvas):
+
+- The page faces the eye. The hand bone sits `OpenEdgeGap` = 0.13 m past the outer edge and `OpenEdgeDrop` = half the half-height below the centre. The fist, 0.07 m ahead of the bone, stays about 0.06 m clear of the page, so it holds the rim from outside. The page stands above the hand, and the forearm runs off below and outside it.
+- With the hand D from the eye, side w = W s + 0.13 and drop v = 0.5 H s, the centre sits d = sqrt(D² - w² - v²) from the eye, pitched and yawed so the hand lands exactly on that point. W, H are the open half size, 0.4069 × 0.2574 m.
+- At full size w = 0.537 m, more than D at any comfortable reach, so a full-size page cannot face the eye with the hand at its edge. The book is drawn at scale s = `OpenScale(D)`: the largest (at most 1) that keeps d at `OpenNearest` = 0.25 m (the user's choice, 2026-11-30, over 0.30 m, which left the page about 15% smaller than master's at the natural hold). Below `MinOpenScale` = 0.2, at a hand within about 0.3 m of the eye, the hand leaves the edge.
+- The Guidebook is drawn smaller by scaling `bookTransform`. Vanilla never scales it and only moves it home on close (Guidebook.cs:167-168), so HandBook puts its own scale back once the book closes, leaves the hand or VR stops. The passport canvas is placed at the scaled width.
+- Against master's page above the hand (0.27 m over the hand, 0.08 m toward the free hand, full size), from the eye at vr.599's natural hold (the fist 0.45 m out): master 1.37 sr at 0.447 m, this rule 1.45 sr at 0.25 m with s = 0.58. Under vr.587's chin pose (0.36 m), master's page is wider than the view (2.07 sr) and this rule gives s = 0.31. So vr.598 judges the page against master at the natural hold, and vr.587 only logs it.
+- `Readable` (0.3 m and 35°) no longer applies to the edge hold: it moved the edge off the hand. The tray hold keeps it.
+
 ## Single pages and the scroll
 
 `GuidebookPage*` (`isSinglePage` true) and `GuidebookPageScroll Variant` keep their own corner grips and today's `BookPose.Compute` path, so they get no book grips and no table entry.

@@ -188,7 +188,14 @@ public class BookPoseHeldTests
     static readonly Vector3 HeadForward = new(0f, 0f, 1f);
     static readonly Vector2 Half = new(0.4069f, 0.2574f);
 
-    static Vector3 Held(Vector3 hand, bool leftHand, BookHold hold, float lift = 0.15f)
+    static Vector3 Held(
+        Vector3 hand,
+        bool leftHand,
+        BookHold hold,
+        out Quaternion rot,
+        out float scale,
+        float maxScale = 1f
+    )
     {
         BookPose.ComputeHeld(
             hand,
@@ -197,60 +204,131 @@ public class BookPoseHeldTests
             leftHand,
             hold,
             Half,
-            lift,
+            0.15f,
             out var pos,
-            out _
+            out rot,
+            out scale,
+            maxScale
         );
         return pos;
     }
 
-    [Theory]
-    [InlineData(true, 1f)]
-    [InlineData(false, -1f)]
-    public void Edge_TheCentreLiesTowardTheFreeHandAtTheHandsHeight(bool leftHand, float sign)
+    /// <summary>Where the edge rule puts the hand bone on the posed page: past the outer edge by
+    /// <see cref="BookPose.OpenEdgeGap"/>, <see cref="BookPose.OpenEdgeDrop"/> of the half height below the centre.</summary>
+    static Vector3 EdgeHand(Vector3 pos, Quaternion rot, float scale, bool leftHand, Vector2 half)
     {
-        // Hand at eye height and 0.5 m ahead: Readable stays out. The reader's right is +X.
-        var hand = new Vector3(0f, 0f, 0.5f);
-        float side = Half.X - BookGrip.EdgeInset;
-        Assert.Equal(0.4869f, side, 4);
-        TestUtil.Near(hand + new Vector3(sign * side, 0f, 0f), Held(hand, leftHand, BookHold.Edge));
+        float w = half.X * scale + BookPose.OpenEdgeGap;
+        float v = BookPose.OpenEdgeDrop * half.Y * scale;
+        return pos + UnityQuat.Rotate(rot, new Vector3(leftHand ? -w : w, -v, 0f));
+    }
+
+    /// <summary>The solid angle of a rectangle with half sides <paramref name="a"/>, <paramref name="b"/> seen
+    /// face-on from <paramref name="d"/>, steradians.</summary>
+    static float FaceOnSolidAngle(float a, float b, float d) =>
+        4f * MathF.Asin(MathF.Sin(MathF.Atan(a / d)) * MathF.Sin(MathF.Atan(b / d)));
+
+    public static TheoryData<bool, float, float, float> EdgePoses =>
+        new()
+        {
+            { false, 0.092f, -0.152f, 0.414f },
+            { true, -0.092f, -0.152f, 0.414f },
+            { false, 0.15f, -0.15f, 0.35f },
+            { true, -0.2f, -0.25f, 0.45f },
+            { false, 0.3f, -0.2f, 0.35f },
+            { true, 0f, 0f, 0.7f },
+            { false, 0.4f, 0.1f, 0.6f },
+        };
+
+    [Theory]
+    [MemberData(nameof(EdgePoses))]
+    public void Edge_TheHandSitsPastTheOuterEdge_BelowTheCentre(
+        bool leftHand,
+        float x,
+        float y,
+        float z
+    )
+    {
+        var hand = new Vector3(x, y, z);
+        var pos = Held(hand, leftHand, BookHold.Edge, out var rot, out float scale);
+        TestUtil.Near(hand, EdgeHand(pos, rot, scale, leftHand, Half), 1e-4f);
     }
 
     [Theory]
-    [InlineData(true, 0f, 0f, 0.5f)]
-    [InlineData(false, 0f, 0f, 0.5f)]
-    [InlineData(true, -0.2f, -0.25f, 0.45f)]
-    [InlineData(false, 0.3f, -0.2f, 0.35f)]
-    public void Edge_TheHandSitsOnTheDrawnOuterEdge(bool leftHand, float x, float y, float z)
+    [MemberData(nameof(EdgePoses))]
+    public void Edge_ThePageFacesTheEye_NoNearerThanOpenNearest(
+        bool leftHand,
+        float x,
+        float y,
+        float z
+    )
     {
-        // Readable stays out of these poses, so the hand bone is -EdgeInset past the outer edge, along the page's own
-        // width axis: toward the left edge for a left hand.
-        var hand = new Vector3(x, y, z);
-        BookPose.ComputeHeld(
-            hand,
-            Head,
-            HeadForward,
-            leftHand,
-            BookHold.Edge,
-            Half,
-            0.15f,
-            out var pos,
-            out var rot
-        );
-        var width = UnityQuat.Rotate(rot, Vector3.UnitX);
-        float side = Half.X - BookGrip.EdgeInset;
-        TestUtil.Near(pos - (leftHand ? 1f : -1f) * side * width, hand);
-        Assert.True(Vector3.Dot(UnityQuat.Rotate(rot, Vector3.UnitZ), pos - Head) > 0f);
+        var pos = Held(new Vector3(x, y, z), leftHand, BookHold.Edge, out var rot, out float scale);
+        TestUtil.Near(Vector3.Normalize(pos - Head), UnityQuat.Rotate(rot, Vector3.UnitZ), 1e-4f);
+        Assert.True(Vector3.Distance(pos, Head) >= BookPose.OpenNearest - 1e-4f, $"{pos}");
+        Assert.InRange(scale, BookPose.MinOpenScale, 1f);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Edge_TheCentreLiesTowardTheFreeHand(bool leftHand)
+    {
+        var hand = new Vector3(leftHand ? -0.1f : 0.1f, -0.15f, 0.45f);
+        var pos = Held(hand, leftHand, BookHold.Edge, out var rot, out _);
+        float across = Vector3.Dot(pos - hand, UnityQuat.Rotate(rot, Vector3.UnitX));
+        Assert.True(leftHand ? across > 0.2f : across < -0.2f, $"{across}");
+        // The hand holds the lower part of the edge: the page rises above it.
+        Assert.True(pos.Y > hand.Y, $"{pos}");
     }
 
     [Fact]
-    public void Edge_ReadableStillLiftsALowHand()
+    public void Edge_FarHands_GetTheWholeBook_NearOnesASmallerOne()
     {
-        var hand = new Vector3(0f, -0.6f, 0.2f);
-        var pos = Held(hand, true, BookHold.Edge);
-        float reach = MathF.Sqrt(pos.X * pos.X + pos.Z * pos.Z);
-        Assert.True(pos.Y > hand.Y + 0.1f, $"{pos}");
-        Assert.Equal(-MathF.Tan(BookPose.MaxBelowDegrees * MathF.PI / 180f) * reach, pos.Y, 4);
+        Held(new Vector3(0.3f, -0.1f, 0.7f), false, BookHold.Edge, out _, out float far);
+        Held(new Vector3(0.1f, -0.15f, 0.4f), false, BookHold.Edge, out _, out float near);
+        Assert.Equal(1f, far, 5);
+        Assert.True(near < 0.9f && near > BookPose.MinOpenScale, $"{near}");
+        Held(new Vector3(0.3f, -0.1f, 0.7f), false, BookHold.Edge, out _, out float capped, 0.5f);
+        Assert.Equal(0.5f, capped, 5);
+    }
+
+    [Fact]
+    public void Edge_TheScaleGrowsSmoothlyWithReach()
+    {
+        float last = 0f;
+        for (float z = 0.15f; z <= 0.9f; z += 0.001f)
+        {
+            Held(new Vector3(0.1f, -0.15f, z), false, BookHold.Edge, out _, out float scale);
+            Assert.True(scale >= last - 1e-5f, $"{scale} after {last} at {z}");
+            if (last > 0f)
+                Assert.True(scale - last < 0.01f, $"{scale} after {last} at {z}");
+            last = scale;
+        }
+    }
+
+    [Fact]
+    public void Edge_AtTheNaturalHold_IsAtLeastAsLargeAsTheOldPageAboveTheHand()
+    {
+        // vr.599's natural hold, the self-tests' page comparison pose: the old pose (BookPose.Compute, the page 0.27 m
+        // above the hand at full size) against the edge hold, both seen from the eye.
+        var hand = new Vector3(0.092f, -0.152f, 0.414f);
+        BookPose.Compute(hand, Head, HeadForward, false, 0.15f, 0.08f, out var old, out _, 0.17f);
+        float before = FaceOnSolidAngle(Half.X, Half.Y, Vector3.Distance(old, Head));
+        var pos = Held(hand, false, BookHold.Edge, out _, out float scale);
+        float after = FaceOnSolidAngle(Half.X * scale, Half.Y * scale, Vector3.Distance(pos, Head));
+        Assert.True(after >= before, $"edge {after} sr at scale {scale} against {before} sr");
+    }
+
+    [Theory]
+    [InlineData(0f, 0f, 0f)]
+    [InlineData(0f, -0.3f, 0f)]
+    [InlineData(0.05f, -0.05f, 0.05f)]
+    public void Edge_AHandAtTheEyesStaysFinite(float x, float y, float z)
+    {
+        var pos = Held(new Vector3(x, y, z), false, BookHold.Edge, out var rot, out float scale);
+        Assert.True(float.IsFinite(pos.X) && float.IsFinite(pos.Y) && float.IsFinite(pos.Z));
+        Assert.True(float.IsFinite(rot.W) && float.IsFinite(scale));
+        Assert.Equal(BookPose.MinOpenScale, scale, 5);
     }
 
     [Theory]
@@ -271,8 +349,10 @@ public class BookPoseHeldTests
                 Half,
                 0.15f,
                 out var pos,
-                out var rot
+                out var rot,
+                out float scale
             );
+            Assert.Equal(1f, scale);
             BookPose.Compute(
                 hand,
                 Head,
@@ -301,7 +381,8 @@ public class BookPoseHeldTests
             Half,
             0.15f,
             out var pos,
-            out var rot
+            out var rot,
+            out _
         );
         TestUtil.Near(
             Vector3.Normalize(pos - Head),
