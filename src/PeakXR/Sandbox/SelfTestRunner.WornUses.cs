@@ -192,6 +192,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float fuelBefore = fuel.Value;
+        // The strap solve runs only for a pack in a hand (Held, or a Worn carry's stand-in): with the jetpack worn and
+        // no carry, and in flight, it must cost nothing (a low frame rate here once looked like it).
+        var solver = Avatar.AvatarPoseDriver.Of(c);
+        int solvesBefore = solver != null ? solver.StrapSolves : 0;
         // The jetpack moves the body; the teardown's WarpBack brings it home.
         warpedForProp = true;
         // A plain jump first, the button tapped (TryJetpack waits 0.3 s, CharacterMovement.cs:444): the bar the
@@ -243,10 +247,13 @@ internal sealed partial class SelfTestRunner
             : fuelBefore;
         yield return WaitFor(() => c.data.isGrounded, 5f);
         float need = plain + WornJetLift;
+        int strapSolves = (solver != null ? solver.StrapSolves : 0) - solvesBefore;
         var note = F(
-            $"{item.name} worn ({wornPick}); rose {top - y0:0.00} m on the jump button held, a plain jump {plain:0.00} m (needs {need:0.00} m), {frames / Mathf.Max(heldFor, 1e-3f):0} fps while held, fuel {fuelBefore:0.0} to {fuelAfter:0.0}"
+            $"{item.name} worn ({wornPick}); rose {top - y0:0.00} m on the jump button held, a plain jump {plain:0.00} m (needs {need:0.00} m), {frames / Mathf.Max(heldFor, 1e-3f):0} fps while held, fuel {fuelBefore:0.0} to {fuelAfter:0.0}, {strapSolves} strap solves over both jumps"
         );
-        if (top - y0 < need)
+        if (strapSolves != 0)
+            Fail("the strap solve ran with the jetpack worn and no carry: " + note);
+        else if (top - y0 < need)
             Fail(F($"the jetpack did not climb {WornJetLift:0.0} m past a plain jump: ") + note);
         else if (fuelAfter >= fuelBefore)
             Fail("the jetpack burned no fuel: " + note);

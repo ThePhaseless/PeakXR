@@ -2097,17 +2097,24 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>As <see cref="LookAtHand"/>, toward a world point: the control a laser presses, a kiosk walked up
     /// to. A player looks at the button they press (run 50: vr.130's ring 53 degrees off a level view).</summary>
-    void LookAtPoint(Vector3 world)
+    /// <param name="exact">The head points straight at it, none of the angle left to the eyes: for the game's head
+    /// ray, which must land on the point (vr.589's fallback interact on a ground pack).</param>
+    void LookAtPoint(Vector3 world, bool exact = false)
     {
         LookAtHand(false);
         glancePoint = world;
+        glanceExact = exact;
     }
+
+    /// <summary><see cref="LookAtPoint"/>'s exact aim.</summary>
+    bool glanceExact;
 
     void EndGlance()
     {
         glanceHand = null;
         glancePoint = null;
         glanceHeading = null;
+        glanceExact = false;
     }
 
     void BeginHands()
@@ -2207,7 +2214,10 @@ internal sealed partial class SelfTestRunner
                 glancePoint is { } world && origin != null ? origin.InverseTransformPoint(world)
                 : glanceAlong ? hand.Position + Rig.GripAxes.Fingers(hand.Rotation) * 3f
                 : hand.Position;
-            glanceWant = HeadGlance.Aim(heading.N(), (target - VRInput.HeadPosition).N()).U();
+            glanceWant =
+                glanceExact && glancePoint != null
+                    ? (target - VRInput.HeadPosition).normalized
+                    : HeadGlance.Aim(heading.N(), (target - VRInput.HeadPosition).N()).U();
             glanceDir = Vector3.Slerp(glanceDir, glanceWant, 1f - Mathf.Exp(-10f * dt));
             VRInput.HeadRotation = Quaternion.LookRotation(glanceDir, Vector3.up);
         }

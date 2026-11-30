@@ -179,6 +179,25 @@ internal sealed partial class SelfTestRunner
         return -1;
     }
 
+    /// <summary>Every Backpack in the scene with its state and distance from <paramref name="near"/> (flat, and up),
+    /// for a drop that landed nowhere near: whether it spawned far off, fell through, or never spawned.</summary>
+    static string GroundPacksNote(Vector3 near)
+    {
+        var parts = new List<string>();
+        foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+        {
+            if (b == null)
+                continue;
+            var at = b.Center();
+            parts.Add(
+                F(
+                    $"{b.name} #{b.GetInstanceID()} {b.itemState} {FlatDistance(at, near):0.00} m flat, {at.y - near.y:0.00} m up"
+                )
+            );
+        }
+        return parts.Count == 0 ? "no Backpack in the scene" : string.Join(", ", parts);
+    }
+
     /// <summary>The ground pack nearest <paramref name="near"/> within <paramref name="within"/> m, or null.</summary>
     static Backpack GroundPackNear(Vector3 near, float within)
     {
@@ -378,7 +397,10 @@ internal sealed partial class SelfTestRunner
     IEnumerator FallbackGrip(bool left, Item target, bool close = true)
     {
         yield return OpenFirst(left);
-        LookAtPoint(target.Center());
+        // Straight at the pack's colliders, what the game's ray hits: a glance that leaves the last part to the eyes
+        // put the head ray over a pack 1.35 m off and onto the ground 2 m out (after7).
+        var aimAt = ColliderCentre(target);
+        LookAtPoint(aimAt, exact: true);
         HeadFrame(out var head, out var forward, out var right);
         var side = left ? -right : right;
         yield return MoveTrack(
@@ -398,6 +420,30 @@ internal sealed partial class SelfTestRunner
         );
         if (!stepOk)
         {
+            EndGlance();
+            yield break;
+        }
+        // The head ray's first hit must be the pack before the hover is waited for: a miss there is the aim's, not
+        // the game's pick.
+        bool RayOnTarget() =>
+            MainCamera.instance != null
+            && Physics.Raycast(
+                MainCamera.instance.transform.position,
+                MainCamera.instance.transform.forward,
+                out var first,
+                Interaction.instance != null ? Interaction.instance.distance : 2f,
+                HelperFunctions.GetMask(HelperFunctions.LayerType.AllPhysical),
+                QueryTriggerInteraction.Collide
+            )
+            && first.collider.GetComponentInParent<Item>() == target;
+        yield return WaitFor(RayOnTarget, 1f);
+        if (!RayOnTarget())
+        {
+            Fail(
+                F(
+                    $"the head aimed at the {target.name}'s colliders ({Vector3.Distance(VRRig.Instance.Head.position, aimAt):0.00} m) does not hit it first: "
+                ) + HoverFrame(target)
+            );
             EndGlance();
             yield break;
         }
@@ -438,6 +484,25 @@ internal sealed partial class SelfTestRunner
         }
         if (close)
             yield return GripTo(left, 1f, 0.1f);
+    }
+
+    /// <summary>The centre of <paramref name="item"/>'s enabled solid colliders' world box (its position without
+    /// any): where the game's interact ray finds it.</summary>
+    static Vector3 ColliderCentre(Item item)
+    {
+        bool any = false;
+        var box = default(Bounds);
+        foreach (var col in item.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger)
+                continue;
+            if (!any)
+                box = col.bounds;
+            else
+                box.Encapsulate(col.bounds);
+            any = true;
+        }
+        return any ? box.center : item.transform.position;
     }
 
     /// <summary>One frame of <see cref="FallbackGrip"/>'s hover wait: the hovered target (name, instance id, distance
@@ -2394,9 +2459,13 @@ internal sealed partial class SelfTestRunner
                 // The carrying hand in front, where a player holds the pack while the other points at its panel.
                 yield return MoveTo(a, () => HandFront(a), 0.5f);
                 yield return Wait(0.3f);
+                // Where the stand-in is drawn (its centre): the dropped pack spawns upright with its centre there
+                // (Core PackStrap.DropRoot), whatever the pose put the stand-in's root.
                 var standIn = GameObject.Find(StandInName);
                 var standAt =
-                    standIn != null ? standIn.transform.position : VRRig.Instance.Hand(a).position;
+                    standIn != null && DrawnCentre(standIn, out var drawnAt) ? drawnAt
+                    : standIn != null ? standIn.transform.position
+                    : VRRig.Instance.Hand(a).position;
                 OnRestore(() =>
                 {
                     if (c != null && c.data.fullyPassedOut)
@@ -2421,7 +2490,8 @@ internal sealed partial class SelfTestRunner
                     {
                         Fail(
                             lying == null
-                                ? "no pack on the ground after the pass-out"
+                                ? "no pack on the ground after the pass-out: "
+                                    + GroundPacksNote(standAt)
                                 : F(
                                     $"the pack lies {Vector3.Distance(lying.Center(), standAt):0.00} m from the stand-in"
                                 )
@@ -2691,6 +2761,14 @@ internal sealed partial class SelfTestRunner
         var timed = AvatarPoseDriver.Of(c);
         if (timed != null)
             timed.ResetStrapSolveTime();
+        // Recorded, not judged: the strap solve's worst wall time (past the cap it casts up to three ray budgets), in
+        // a pass's note and in every failure.
+        string SolveTime() =>
+            timed != null
+                ? F(
+                    $"strap solve at most {timed.StrapSolveMsMax:0.000} ms (last {timed.StrapSolveMsLast:0.000} ms)"
+                )
+                : "no driver to time the strap solve";
         // A Worn mismatch is noted and the next hand still runs: whether it is one hand or both says where it comes from.
         var poseFails = new List<string>();
         foreach (
@@ -2736,8 +2814,8 @@ internal sealed partial class SelfTestRunner
                 {
                     Fail(
                         F(
-                            $"{type} Held in the {Side(a)} hand: its strap pose was solved {solves} times for {asks} asks in {ticks} physics ticks and {frames} frames (some asks, and at most one solve a tick and one a frame)"
-                        )
+                            $"{type} Held in the {Side(a)} hand: its strap pose was solved {solves} times for {asks} asks in {ticks} physics ticks and {frames} frames (some asks, and at most one solve a tick and one a frame); "
+                        ) + SolveTime()
                     );
                     yield break;
                 }
@@ -2820,8 +2898,8 @@ internal sealed partial class SelfTestRunner
                 {
                     Fail(
                         F(
-                            $"{type} Held in the {Side(a)} hand: strap pose swung {swing:0.0} deg about the strap toward plumb to clear the ground, then lifted {lift:0.000} m of the {asked:0.000} m the ground still asks{(capped ? F($" (capped where the pack's top reaches the fist, so its place stays in the ground: judged instead the fist on the strap, limit {CappedOnFist:0.00} m, and the pack's colliders as it lies, {asLies:0.000} m over the ground, at least -{StrapInGround:0.00})") : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg{(capped ? ", not judged" : "")}), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {StrapOnFist:0.00} plus the lift{(capped ? F($", {CappedOnFist:0.00} capped") : "")}), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy})"
-                        )
+                            $"{type} Held in the {Side(a)} hand: strap pose swung {swing:0.0} deg about the strap toward plumb to clear the ground, then lifted {lift:0.000} m of the {asked:0.000} m the ground still asks{(capped ? F($" (capped where the pack's top reaches the fist, then laid over about the strap to rest on the ground: judged the fist on the strap, limit {CappedOnFist:0.00} m, and the pack's colliders as it lies, {asLies:0.000} m over the ground, at least -{StrapInGround:0.00})") : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg{(capped ? ", not judged" : "")}), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {StrapOnFist:0.00} plus the lift{(capped ? F($", {CappedOnFist:0.00} capped") : "")}), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy}); "
+                        ) + SolveTime()
                     );
                     yield break;
                 }
@@ -2892,18 +2970,12 @@ internal sealed partial class SelfTestRunner
                 }
                 notes.Add(
                     F(
-                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (not judged, capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
+                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist and laid over" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (not judged, capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
                     )
                 );
             }
         }
-        // Recorded, not judged: the strap solve's worst wall time (a capped stand-in may cast three ray budgets).
-        if (timed != null)
-            notes.Add(
-                F(
-                    $"strap solve at most {timed.StrapSolveMsMax:0.000} ms (last {timed.StrapSolveMsLast:0.000} ms)"
-                )
-            );
+        notes.Add(SolveTime());
         if (poseFails.Count > 0)
         {
             Fail(string.Join("; ", poseFails) + "; passed: " + string.Join("; ", notes));
