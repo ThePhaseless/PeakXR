@@ -32,10 +32,13 @@ internal static class HandBook
     internal static float PassportScale = 1f;
 
     // The open guidebook drawn smaller at a near hand (BookPose.OpenScale): its bookTransform and that transform's own
-    // scale before, put back once the book is no longer posed at the hand. Vanilla never scales it and only moves it
-    // home on close (A/Guidebook.cs:167-168).
+    // scale before, eased back once the book is no longer posed at the hand. Vanilla never scales it and only moves it
+    // home on close (A/Guidebook.cs:167-168), over the same BookPose.CloseSeconds; the ease's start (Time.time, -1
+    // while posed) and the share it started from.
     private static Transform scaledBook;
     private static Vector3 scaledRest;
+    private static float easeStart = -1f;
+    private static float easeFrom = 1f;
 
     internal static void Init(Action<Guidebook> right, Action<Guidebook> left)
     {
@@ -189,15 +192,47 @@ internal static class HandBook
             scaledBook = book;
             scaledRest = book.localScale;
         }
-        book.localScale = scaledRest * scale;
+        easeStart = -1f;
+        SetScale(book, scaledRest * scale);
     }
 
-    /// <summary>Puts the last scaled guidebook back at its own size: it closed, left the hand or VR stopped.</summary>
+    /// <summary>Grows the last scaled guidebook back to its own size over <see cref="BookPose.CloseSeconds"/>, a step
+    /// each frame it is no longer posed at the hand (it closed or left the hand): the game carries it home over the same
+    /// time, so it never jumps in size before the eyes.</summary>
+    internal static void EaseGuidebookScaleHome()
+    {
+        if (scaledBook == null)
+        {
+            scaledBook = null;
+            return;
+        }
+        if (easeStart < 0f)
+        {
+            easeStart = Time.time;
+            easeFrom = scaledRest.x > 1e-6f ? scaledBook.localScale.x / scaledRest.x : 1f;
+        }
+        float elapsed = Time.time - easeStart;
+        if (elapsed >= BookPose.CloseSeconds)
+            RestoreGuidebookScale();
+        else
+            SetScale(scaledBook, scaledRest * BookPose.CloseScale(easeFrom, elapsed));
+    }
+
+    /// <summary>Puts the last scaled guidebook back at its own size at once: VR stopped, or the hand pose failed and the
+    /// game's own reading pose takes it (A/Guidebook.cs:176-182).</summary>
     internal static void RestoreGuidebookScale()
     {
         if (scaledBook != null)
-            scaledBook.localScale = scaledRest;
+            SetScale(scaledBook, scaledRest);
         scaledBook = null;
+        easeStart = -1f;
+    }
+
+    // Written only on a change: LateUpdate and the before-render pose both set it each frame.
+    private static void SetScale(Transform book, Vector3 want)
+    {
+        if (book.localScale != want)
+            book.localScale = want;
     }
 
     private static bool Pose(
@@ -466,7 +501,7 @@ internal sealed class HandBookRuntime : MonoBehaviour
         if (guidebook != null)
             PoseGuidebook(guidebook, rig, left);
         else
-            HandBook.RestoreGuidebookScale();
+            HandBook.EaseGuidebookScaleHome();
 
         // The passport window wins; it blocks player input, so no guidebook is being read meanwhile.
         var passport =
@@ -578,7 +613,16 @@ internal sealed class HandBookRuntime : MonoBehaviour
             && canvas != null
             && HandBook.PassportOpen
             && WorldCanvases.IsConverted(canvas)
-            && HandBook.TryPose(rig, left, true, out var position, out var rotation)
+            && HandBook.TryPose(
+                rig,
+                left,
+                true,
+                out var position,
+                out var rotation,
+                out float scale
+            )
+            // The canvas stays at the width Place set this frame: a pose for another size would sit the page off it.
+            && Mathf.Abs(scale - HandBook.PassportScale) <= 0.01f * HandBook.PassportScale
         )
             canvas.transform.SetPositionAndRotation(
                 HandBook.PivotFor(
@@ -612,6 +656,9 @@ internal sealed class HandBookRuntime : MonoBehaviour
             HandBook.ApplyGuidebookScale(book, scale);
             book.SetPositionAndRotation(position, rotation);
         }
+        // No hand pose (no tracked hand this frame): the game's own reading pose takes the book, at its own size.
+        else if (book != null)
+            HandBook.RestoreGuidebookScale();
     }
 
     private void Forget()

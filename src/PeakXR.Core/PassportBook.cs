@@ -69,11 +69,13 @@ public static class BookPose
                 : UnityQuat.LookRotation(headForward, Up);
     }
 
-    /// <summary>How far past the open page's outer edge the hand bone sits, metres: the fist, 0.07 m ahead of the
-    /// bone, stays about 0.06 m clear of the page, so no part of the hand covers it from the eye (#221). The closed
-    /// book's grip seats the fist on the cover (<see cref="BookGrip.EdgeInset"/>); open, the hand holds the rim from
-    /// outside.</summary>
-    public const float OpenEdgeGap = 0.13f;
+    /// <summary>How far past the open page's outer edge the hand bone sits, metres: the fingers wrap the rim, so the fist
+    /// sits beside it (#221). Held up to read, the forearm runs back toward the eyes and the fist, 0.07 m ahead of the
+    /// bone, lies behind the page's plane as the eye sees it, so the page hides it rather than the other way round.
+    /// The closed book's grip seats the fist on the cover (<see cref="BookGrip.EdgeInset"/>). Small enough that at the
+    /// natural hold (<c>ItemFront.NaturalGrip</c>, the hand bone 0.38 m out) the open Guidebook covers more of the eye
+    /// than the page above the hand did (book-grips.md, "Open hold").</summary>
+    public const float OpenEdgeGap = 0.03f;
 
     /// <summary>How far below the page's centre the hand holds its outer edge, as a share of the half height: the
     /// lower part of the edge, so the page stands above the hand and the forearm runs off below it.</summary>
@@ -86,23 +88,59 @@ public static class BookPose
     /// <summary>The smallest an open book held by its edge is drawn, a share of its size: a hand at the eyes.</summary>
     public const float MinOpenScale = 0.2f;
 
+    /// <summary>The steepest the open page held by its edge tilts up to face the eyes, degrees: a hand raised above the
+    /// eyes keeps the page's centre far enough out that it never tips over the head (<see cref="OpenScale"/>).</summary>
+    public const float MaxOpenPitch = 75f;
+
     /// <summary>
-    /// How large an open page held by its outer edge is drawn (a share of its size, up to <paramref name="maxScale"/>)
-    /// with the hand <paramref name="reach"/> metres from the eyes: the largest that keeps its centre
-    /// <see cref="OpenNearest"/> away with the page facing the eyes and the hand <see cref="OpenEdgeGap"/> past its
-    /// edge, <see cref="OpenEdgeDrop"/> below the centre. A spread 0.81 m wide cannot face the eyes from a hand 0.45 m
-    /// away with that hand at its edge, so a hand held in draws a smaller page nearer, about as large to the eye.
+    /// How large an open page held by its outer edge is drawn, a share of its size (never above 1), with the hand
+    /// <paramref name="toHand"/> from the eyes: the largest that keeps its centre at least <see cref="OpenNearest"/>
+    /// away with the page facing the eyes and the hand <see cref="OpenEdgeGap"/> past its edge,
+    /// <see cref="OpenEdgeDrop"/> below the centre. A spread 0.81 m wide cannot face the eyes from a hand 0.45 m away
+    /// with that hand at its edge, so a hand held in draws a smaller page nearer, about as large to the eye. A hand
+    /// above the eyes keeps the centre farther out (<see cref="MaxOpenPitch"/>); a hand low under the eyes draws the page
+    /// no wider than its level distance allows, so the hand stays on the edge.
     /// </summary>
-    public static float OpenScale(float reach, Vector2 halfSize, float maxScale = 1f)
+    public static float OpenScale(Vector3 toHand, Vector2 halfSize)
     {
+        float reach = toHand.Length();
+        float nearest = OpenNearestAt(toHand.Y);
         // (W s + gap)^2 + (drop H s)^2 + nearest^2 = reach^2, for s.
         float w = halfSize.X;
         float h = OpenEdgeDrop * halfSize.Y;
         float a = w * w + h * h;
         float b = 2f * w * OpenEdgeGap;
-        float c = OpenEdgeGap * OpenEdgeGap + OpenNearest * OpenNearest - reach * reach;
+        float c = OpenEdgeGap * OpenEdgeGap + nearest * nearest - reach * reach;
         float s = a > 1e-8f ? (-b + MathF.Sqrt(MathF.Max(b * b - 4f * a * c, 0f))) / (2f * a) : 1f;
-        return Math.Clamp(s, MinOpenScale, MathF.Max(maxScale, MinOpenScale));
+        // The edge sits W s + gap aside of the centre's line, level: no further than the hand's level distance.
+        if (w > 1e-6f)
+            s = MathF.Min(
+                s,
+                (MathF.Sqrt(toHand.X * toHand.X + toHand.Z * toHand.Z) - OpenEdgeGap) / w
+            );
+        return Math.Clamp(s, MinOpenScale, 1f);
+    }
+
+    /// <summary>The nearest the open page's centre may come for a hand <paramref name="handHeight"/> metres above the
+    /// eyes: <see cref="OpenNearest"/>, or far enough out that the page tilts at most <see cref="MaxOpenPitch"/>.</summary>
+    static float OpenNearestAt(float handHeight) =>
+        MathF.Max(
+            OpenNearest,
+            handHeight > 0f ? handHeight / MathF.Sin(MaxOpenPitch * MathF.PI / 180f) : 0f
+        );
+
+    /// <summary>How long a closed book drawn smaller at the hand takes to grow back to its own size, seconds: as long as
+    /// the game's own close tween that carries the Guidebook home (A/Guidebook.cs:167-168), so it never jumps in size
+    /// before the eyes.</summary>
+    public const float CloseSeconds = 0.25f;
+
+    /// <summary>The share of its size a book drawn at <paramref name="from"/> when it closed is drawn at
+    /// <paramref name="elapsed"/> seconds later: eased out to 1 over <see cref="CloseSeconds"/>, with the game's tween
+    /// curve (DOTween's default, out-quad), so size and travel home move together.</summary>
+    public static float CloseScale(float from, float elapsed)
+    {
+        float t = Math.Clamp(elapsed / CloseSeconds, 0f, 1f);
+        return from + (1f - from) * (1f - (1f - t) * (1f - t));
     }
 
     /// <summary>
@@ -110,9 +148,10 @@ public static class BookPose
     /// eyes, drawn <paramref name="scale"/> times its size (<see cref="OpenScale"/>), its outer edge
     /// <see cref="OpenEdgeGap"/> inside the hand bone, the hand <see cref="OpenEdgeDrop"/> of the half height below
     /// the centre: the centre lies toward the free hand and a little above the hand. Solved exactly, the hand on the
-    /// edge and the page square to the line of sight, whenever the hand is farther from the eyes than the smallest
-    /// page needs (about 0.33 m); nearer, the smallest page stays <see cref="OpenNearest"/> out facing the eyes and the
-    /// hand comes off its edge. On the tray it is <see cref="Compute"/> with side 0, lifted at least half the height plus
+    /// edge and the page square to the line of sight, wherever the drawn page is larger than its smallest
+    /// (<see cref="MinOpenScale"/>), from a hand at the waist to one above the eyes; a hand nearer the eyes than the
+    /// smallest page needs (about 0.3 m) leaves the edge, the page staying <see cref="OpenNearest"/> out facing the
+    /// eyes. On the tray it is <see cref="Compute"/> with side 0, lifted at least half the height plus
     /// <see cref="HandClearance"/>, at full size.
     /// </summary>
     /// <param name="hand">The holding hand's bone.</param>
@@ -125,7 +164,6 @@ public static class BookPose
     /// <param name="position">Book centre.</param>
     /// <param name="rotation">Book rotation; +Z points away from the eyes, +X to the reader's right.</param>
     /// <param name="scale">The share of its size the book is drawn at.</param>
-    /// <param name="maxScale">The largest share the edge hold may draw (1: never larger than the book).</param>
     public static void ComputeHeld(
         Vector3 hand,
         Vector3 head,
@@ -136,8 +174,7 @@ public static class BookPose
         float lift,
         out Vector3 position,
         out Quaternion rotation,
-        out float scale,
-        float maxScale = 1f
+        out float scale
     )
     {
         if (hold == BookHold.Tray)
@@ -158,19 +195,23 @@ public static class BookPose
         }
         var a = hand - head;
         float reach = a.Length();
-        scale = OpenScale(reach, halfSize, maxScale);
+        scale = OpenScale(a, halfSize);
         // The hand in the page's frame, (side w, down v): a page square to the eye's line has its centre d away.
         float w = halfSize.X * scale + OpenEdgeGap;
         float v = OpenEdgeDrop * halfSize.Y * scale;
-        // At the smallest page and a hand nearer still, the page keeps its distance and the hand leaves the edge.
-        float d = MathF.Max(MathF.Sqrt(MathF.Max(reach * reach - w * w - v * v, 0f)), OpenNearest);
+        // At the smallest page and a hand nearer still, the page keeps its distance and the hand leaves the edge; a hand
+        // far below or above the eyes keeps the centre far enough out that the hand's height can be reached.
+        float d = MathF.Max(
+            MathF.Sqrt(MathF.Max(reach * reach - w * w - v * v, 0f)),
+            MathF.Max(OpenNearestAt(a.Y), MathF.Sqrt(MathF.Max(a.Y * a.Y - v * v, 0f)))
+        );
         // Pitch: the hand's height is d sin(pitch) - v cos(pitch).
         float rho = MathF.Sqrt(d * d + v * v);
         float pitch = MathF.Atan2(v, d) + MathF.Asin(Math.Clamp(a.Y / rho, -1f, 1f));
         // Yaw: flat, the hand lies k ahead along the page's facing and w toward the reader's right (or left).
         float k = d * MathF.Cos(pitch) + v * MathF.Sin(pitch);
         var flat = new Vector2(a.X, a.Z);
-        if (flat.LengthSquared() < 1e-6f)
+        if (flat.LengthSquared() < 1e-4f)
             flat = new Vector2(headForward.X, headForward.Z);
         float yawHand = flat.LengthSquared() > 1e-8f ? MathF.Atan2(flat.X, flat.Y) : 0f;
         float yaw = yawHand - MathF.Atan2(leftHand ? -w : w, k);

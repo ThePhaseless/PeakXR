@@ -51,6 +51,8 @@ internal sealed class BookAnchors
     private Vector3 centreBook;
     private float movedAt = float.NegativeInfinity;
     private Vector3 movedRef;
+    private Vector3 movedRefRight;
+    private Vector3 movedRefLeft;
     private float movedRefAt;
 
     /// <summary>The bound book's anchors come from its cover bones now (not the static closed points).</summary>
@@ -63,9 +65,10 @@ internal sealed class BookAnchors
         }
     }
 
-    /// <summary>The live open centre moved more than <see cref="ArmReach.AnchorStep"/> from a reference at most
-    /// <see cref="MovingLatch"/> old, within the last <see cref="MovingLatch"/>: the book is opening or
-    /// closing.</summary>
+    /// <summary>The live open centre or either edge moved more than <see cref="ArmReach.AnchorStep"/> from a reference at
+    /// most <see cref="MovingLatch"/> old, within the last <see cref="MovingLatch"/>: the book is opening or closing.
+    /// The edges count too: an edge travels about 7 times as far as the centre over an open, and the hold's pivot is
+    /// an edge (ItemHoldInfo's guard keeps its share while this holds).</summary>
     public bool Moving
     {
         get
@@ -186,10 +189,14 @@ internal sealed class BookAnchors
         BookGrip.Points(sl, el, sr, er, uBook, out var r, out var l, out var c);
         var t = BookGrip.TrayPoint(c, vBook, entry.TrayDrop);
         var cItem = NVector3.Transform(c, rest).U();
+        var rItem = NVector3.Transform(r, rest).U();
+        var lItem = NVector3.Transform(l, rest).U();
         float now = Time.unscaledTime;
         if (!ReferenceEquals(readItem, item))
         {
             movedRef = cItem;
+            movedRefRight = rItem;
+            movedRefLeft = lItem;
             movedRefAt = now;
         }
         else
@@ -199,17 +206,25 @@ internal sealed class BookAnchors
             if (now - movedRefAt > MovingLatch)
             {
                 movedRef = centre;
+                movedRefRight = right;
+                movedRefLeft = left;
                 movedRefAt = now;
             }
-            if (ArmReach.AnchorMoved(movedRef.N(), cItem.N()))
+            if (
+                ArmReach.AnchorMoved(movedRef.N(), cItem.N())
+                || ArmReach.AnchorMoved(movedRefRight.N(), rItem.N())
+                || ArmReach.AnchorMoved(movedRefLeft.N(), lItem.N())
+            )
             {
                 movedAt = now;
                 movedRef = cItem;
+                movedRefRight = rItem;
+                movedRefLeft = lItem;
                 movedRefAt = now;
             }
         }
-        right = NVector3.Transform(r, rest).U();
-        left = NVector3.Transform(l, rest).U();
+        right = rItem;
+        left = lItem;
         tray = NVector3.Transform(t, rest).U();
         centre = cItem;
         centreBook = c.U();
