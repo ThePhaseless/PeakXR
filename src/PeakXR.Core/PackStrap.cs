@@ -65,4 +65,138 @@ public static class PackStrap
     /// </summary>
     public static float CappedLift(float lift, float fistY, float topY) =>
         MathF.Min(lift, MathF.Max(0f, fistY - topY));
+
+    /// <summary>
+    /// How far the pack at <paramref name="rot"/> leans off plumb, radians, and the level <paramref name="axis"/> a
+    /// turn about which brings its up onto the world's. A pack held by its top strap hangs like a bag: the hand's tilt
+    /// swings it out (the strap pose puts its up on the controller's), and where the ground is then in its way it
+    /// swings back toward plumb about the strap (<see cref="Swing"/>, <see cref="SwingSolve"/>). 0 with no axis for a
+    /// pack already plumb, or upside down, where no way round is the shorter.
+    /// </summary>
+    public static float ToPlumb(Quaternion rot, out Vector3 axis)
+    {
+        var up = UnityQuat.Rotate(rot, Vector3.UnitY);
+        axis = Vector3.Cross(up, Vector3.UnitY);
+        float sin = axis.Length();
+        if (sin < 1e-4f)
+        {
+            axis = Vector3.Zero;
+            return 0f;
+        }
+        axis /= sin;
+        return MathF.Atan2(sin, up.Y);
+    }
+
+    /// <summary>The strap pose <paramref name="pos"/>, <paramref name="rot"/> swung by <paramref name="angle"/>
+    /// (radians) about <paramref name="axis"/> (<see cref="ToPlumb"/>) through its strap, the item-frame
+    /// <paramref name="top"/>, which stays where it is: under the fist. World space, so either hand's pose swings
+    /// alike.</summary>
+    public static void Swing(
+        Vector3 pos,
+        Quaternion rot,
+        Vector3 top,
+        Vector3 axis,
+        float angle,
+        out Vector3 swungPos,
+        out Quaternion swungRot
+    )
+    {
+        var strap = pos + UnityQuat.Rotate(rot, top);
+        swungRot = Quaternion.Normalize(Quaternion.CreateFromAxisAngle(axis, angle) * rot);
+        swungPos = strap - UnityQuat.Rotate(swungRot, top);
+    }
+
+    /// <summary>
+    /// The search for the least swing toward plumb that brings every corner of the pack out of the ground. The ground
+    /// is whatever lies under the pack at each angle, so the caller probes: it reads <see cref="Angle"/>, measures how
+    /// deep the deepest corner lies there and <see cref="Feed"/>s that, until <see cref="Done"/>. A pack clear as it
+    /// hangs costs one probe. Else <see cref="Steps"/> even steps to plumb find the first clear angle and
+    /// <see cref="Halvings"/> halvings close in on where the ground lets go, erring on the clear side. When no angle
+    /// clears (level ground under a low hand, where a plumb pack reaches lower than a tilted one), the angle of
+    /// least depth stands and <see cref="BestDepth"/> is left to the lift (<see cref="CappedLift"/>).
+    /// </summary>
+    public struct SwingSolve
+    {
+        /// <summary>Even steps from the hanging pose to plumb.</summary>
+        public const int Steps = 4;
+
+        /// <summary>Halvings between the last step in the ground and the first clear: a 50 degree lean is solved
+        /// to 0.8 degrees, 1.4 cm at the far end of a pack.</summary>
+        public const int Halvings = 4;
+
+        /// <summary>A corner this deep (m) counts as clear.</summary>
+        public const float Clear = 0.001f;
+
+        private readonly float toPlumb;
+        private float inGround;
+        private int step;
+        private int halved;
+        private bool found;
+
+        public SwingSolve(float toPlumb)
+        {
+            this.toPlumb = MathF.Max(toPlumb, 0f);
+            inGround = 0f;
+            step = 0;
+            halved = 0;
+            found = false;
+            Angle = 0f;
+            Best = 0f;
+            BestDepth = float.PositiveInfinity;
+            Done = false;
+        }
+
+        /// <summary>The swing to probe next, radians.</summary>
+        public float Angle { get; private set; }
+
+        public bool Done { get; private set; }
+
+        /// <summary>The swing to use, radians, once <see cref="Done"/>.</summary>
+        public float Best { get; private set; }
+
+        /// <summary>How deep the deepest corner lies at <see cref="Best"/>, metres.</summary>
+        public float BestDepth { get; private set; }
+
+        /// <summary>How deep the deepest corner lies under the ground at <see cref="Angle"/>, metres (0: clear).</summary>
+        public void Feed(float depth)
+        {
+            if (Done)
+                return;
+            bool clear = depth <= Clear;
+            if (found)
+            {
+                if (clear)
+                {
+                    Best = Angle;
+                    BestDepth = depth;
+                }
+                else
+                    inGround = Angle;
+                Done = ++halved >= Halvings;
+            }
+            else if (clear)
+            {
+                Best = Angle;
+                BestDepth = depth;
+                found = true;
+                Done = step == 0;
+            }
+            else
+            {
+                if (depth < BestDepth)
+                {
+                    Best = Angle;
+                    BestDepth = depth;
+                }
+                inGround = Angle;
+                step++;
+                Done = step > Steps || toPlumb < 1e-4f;
+                if (!Done)
+                    Angle = toPlumb * step / Steps;
+                return;
+            }
+            if (!Done)
+                Angle = 0.5f * (inGround + Best);
+        }
+    }
 }

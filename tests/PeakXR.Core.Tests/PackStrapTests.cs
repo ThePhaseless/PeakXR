@@ -131,4 +131,150 @@ public class PackStrapTests
         // A hand turned over: the pack's top stands above it, and the lift never pulls a pose down either.
         Assert.Equal(0f, PackStrap.CappedLift(0.4f, fistY: 1f, topY: 1.05f));
     }
+
+    // A pack held by its top strap hangs like a bag: where the ground is in its way it swings about the strap toward
+    // plumb, only as far as the ground asks, its top staying at the fist (#257).
+
+    private const float Deg = MathF.PI / 180f;
+
+    // A hand that tilts the pack 50 degrees forward and rolls it a little, as a controller is held.
+    private static readonly Quaternion Tilt =
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX, 50f * Deg)
+        * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 12f * Deg);
+
+    private static void WorldHold(bool left, out Vector3 pos, out Quaternion rot, out Vector3 top)
+    {
+        Hold(left, Front, out var p, out var r, out top);
+        var ctrl = left ? new Quaternion(Tilt.X, -Tilt.Y, -Tilt.Z, Tilt.W) : Tilt;
+        rot = Quaternion.Normalize(ctrl * r);
+        pos = UnityQuat.Rotate(ctrl, p);
+    }
+
+    private static float Lean(Quaternion rot) =>
+        MathF.Acos(Math.Clamp(UnityQuat.Rotate(rot, Vector3.UnitY).Y, -1f, 1f));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ASwingKeepsTheStrapAtTheFist(bool left)
+    {
+        WorldHold(left, out var pos, out var rot, out var top);
+        float toPlumb = PackStrap.ToPlumb(rot, out var axis);
+        PackStrap.Swing(pos, rot, top, axis, 0.6f * toPlumb, out var p, out var r);
+        Assert.NotEqual(rot, r);
+        TestUtil.Near(pos + UnityQuat.Rotate(rot, top), p + UnityQuat.Rotate(r, top));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFullSwingHangsThePackPlumb(bool left)
+    {
+        WorldHold(left, out var pos, out var rot, out var top);
+        float toPlumb = PackStrap.ToPlumb(rot, out var axis);
+        Assert.Equal(Lean(rot), toPlumb, 3);
+        Assert.True(toPlumb > 40f * Deg);
+        PackStrap.Swing(pos, rot, top, axis, toPlumb, out _, out var r);
+        TestUtil.Near(Vector3.UnitY, UnityQuat.Rotate(r, Vector3.UnitY));
+    }
+
+    [Fact]
+    public void APartSwingLeansThePackThatMuchLess()
+    {
+        WorldHold(false, out var pos, out var rot, out var top);
+        float toPlumb = PackStrap.ToPlumb(rot, out var axis);
+        PackStrap.Swing(pos, rot, top, axis, 20f * Deg, out _, out var r);
+        Assert.Equal(toPlumb - 20f * Deg, Lean(r), 3);
+    }
+
+    [Fact]
+    public void TheLeftHandSwingsAsTheRightMirrored()
+    {
+        WorldHold(false, out var posR, out var rotR, out var topR);
+        WorldHold(true, out var posL, out var rotL, out var topL);
+        float plumbR = PackStrap.ToPlumb(rotR, out var axisR);
+        float plumbL = PackStrap.ToPlumb(rotL, out var axisL);
+        Assert.Equal(plumbR, plumbL, 4);
+        PackStrap.Swing(posR, rotR, topR, axisR, 0.4f, out var pR, out var rR);
+        PackStrap.Swing(posL, rotL, topL, axisL, 0.4f, out var pL, out var rL);
+        Assert.NotEqual(posR, pR);
+        TestUtil.Near(new Vector3(-pR.X, pR.Y, pR.Z), pL);
+        var mirrored = rR;
+        var unused = Vector3.Zero;
+        GripMath.MirrorX(ref unused, ref mirrored);
+        foreach (var v in new[] { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ })
+            TestUtil.Near(UnityQuat.Rotate(mirrored, v), UnityQuat.Rotate(rL, v));
+    }
+
+    [Fact]
+    public void AnUprightPackHasNoSwingLeft()
+    {
+        Assert.Equal(0f, PackStrap.ToPlumb(Quaternion.Identity, out _), 4);
+    }
+
+    /// <summary>Runs the search against <paramref name="depth"/>: how deep the deepest corner lies at a swing angle.</summary>
+    private static PackStrap.SwingSolve Solve(
+        float toPlumb,
+        Func<float, float> depth,
+        out int probes
+    )
+    {
+        var solve = new PackStrap.SwingSolve(toPlumb);
+        probes = 0;
+        while (!solve.Done && probes < 100)
+        {
+            probes++;
+            solve.Feed(depth(solve.Angle));
+        }
+        return solve;
+    }
+
+    [Fact]
+    public void APackClearOfTheGroundIsNotSwung()
+    {
+        var solve = Solve(50f * Deg, _ => 0f, out int probes);
+        Assert.Equal(0f, solve.Best);
+        Assert.Equal(1, probes);
+    }
+
+    [Fact]
+    public void ThePackSwingsOnlyAsFarAsTheGroundAsks()
+    {
+        // vr.594: 0.22 m in the upslope as the hand tilts it; here the corner comes out of the ground 20 degrees on.
+        var solve = Solve(
+            50f * Deg,
+            a => MathF.Max(0f, 0.22f * (1f - a / (20f * Deg))),
+            out int probes
+        );
+        Assert.InRange(solve.Best, 20f * Deg, 21f * Deg);
+        Assert.InRange(solve.BestDepth, 0f, 0.001f);
+        Assert.InRange(probes, 2, 9);
+    }
+
+    [Fact]
+    public void GroundTheSwingOnlyDeepensLeavesThePackAsItHangs()
+    {
+        // Level ground under a low hand: a plumb pack reaches lower than a tilted one.
+        var solve = Solve(50f * Deg, a => 0.3f + 0.1f * a, out _);
+        Assert.Equal(0f, solve.Best);
+        Assert.Equal(0.3f, solve.BestDepth, 4);
+    }
+
+    [Fact]
+    public void GroundNoSwingClearsLeavesTheLeastDepthForTheLift()
+    {
+        var solve = Solve(50f * Deg, a => 0.3f - 0.2f * a / (50f * Deg), out int probes);
+        Assert.Equal(50f * Deg, solve.Best, 4);
+        Assert.Equal(0.1f, solve.BestDepth, 4);
+        Assert.InRange(probes, 2, 9);
+    }
+
+    [Fact]
+    public void AnUprightPackInTheGroundIsLeftToTheLift()
+    {
+        var solve = Solve(0f, _ => 0.2f, out int probes);
+        Assert.Equal(0f, solve.Best);
+        Assert.Equal(0.2f, solve.BestDepth, 4);
+        Assert.Equal(1, probes);
+    }
 }

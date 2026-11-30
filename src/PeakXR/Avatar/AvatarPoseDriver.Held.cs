@@ -1486,58 +1486,95 @@ public partial class AvatarPoseDriver
         if (!pose.TwoHandHold)
             pos += HeldEaseShift(left);
         // A pack's place hangs clear of the ground, on every client alike (the map is the same on each).
-        StrapLift = StrapLiftAsked = 0f;
+        StrapSwing = StrapLift = StrapLiftAsked = 0f;
         if (hold.Strap)
         {
             rig.BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
-            StrapLift = StrapGroundLift(
+            StrapOffGround(
                 hold.StrapFeet,
-                pos,
-                rot,
+                hold.GripLocal,
                 fist.y,
-                (pos + rot * hold.GripLocal).y,
+                ref pos,
+                ref rot,
+                out float swing,
+                out float lift,
                 out float asked
             );
+            StrapSwing = swing;
+            StrapLift = lift;
             StrapLiftAsked = asked;
         }
-        pos.y += StrapLift;
         haveItemTarget = true;
         itemTargetPos = pos;
         itemTargetRot = rot;
         return true;
     }
 
-    /// <summary>How far the held pack's strap pose was last lifted to clear the ground, metres (0: not at all, or no
-    /// pack). Read by the self-test (vr.594).</summary>
+    /// <summary>How far the held pack's strap pose was last swung about its strap toward plumb to clear the ground,
+    /// degrees (0: not at all, or no pack). Read by the self-test (vr.594).</summary>
+    internal float StrapSwing { get; private set; }
+
+    /// <summary>How far it was then lifted, metres: the last resort, capped where the pack's top reaches the fist.</summary>
     internal float StrapLift { get; private set; }
 
-    /// <summary>How far the ground asked it to be lifted, before the cap at the fist (Core
-    /// <see cref="PackStrap.CappedLift"/>).</summary>
+    /// <summary>How deep the swing left the pack's deepest corner in the ground, metres: what the lift was asked for,
+    /// before its cap (Core <see cref="PackStrap.CappedLift"/>).</summary>
     internal float StrapLiftAsked { get; private set; }
 
-    /// <summary>The same for the last <see cref="PackWorldPose"/> (a stand-in's pose).</summary>
+    /// <summary>The swing and the lift of the last <see cref="PackWorldPose"/> (a stand-in's pose).</summary>
+    internal float PackPoseSwing { get; private set; }
     internal float PackPoseLift { get; private set; }
 
     /// <summary>
-    /// How far a pack whose collider corners are <paramref name="feet"/> (item frame) is lifted from the strap pose
-    /// <paramref name="pos"/>, <paramref name="rot"/> so none of them lies under the ground (Core
-    /// <see cref="PackStrap.GroundLift"/>, #257). With the hand low the pack's place was in the ground: the carry
-    /// pressed 50 kg on the terrain and the pack lay 0.09 m and 24.5 degrees off it (vr.594). No further than its top
-    /// (<paramref name="topY"/>) reaching the fist (<paramref name="fistY"/>, Core <see cref="PackStrap.CappedLift"/>);
-    /// <paramref name="asked"/> is what the ground asked for.
+    /// Takes the strap pose <paramref name="pos"/>, <paramref name="rot"/> of a pack out of the ground as a bag held
+    /// by its strap comes out of it (#257): swung about the strap, its item-frame <paramref name="top"/>, toward plumb
+    /// by the least angle that clears every collider corner (Core <see cref="PackStrap.SwingSolve"/>, each angle
+    /// probed by <see cref="StrapDepth"/>), then lifted by what is left, no further than its top reaching the fist
+    /// (<paramref name="fistY"/>, Core <see cref="PackStrap.CappedLift"/>). The hand's tilt swings the pack out, and
+    /// with the hand low its far corner lay 0.22 m in the upslope; the carry pressed 50 kg on the terrain and the
+    /// pack sat 0.09 m and 24.5 degrees off its place (vr.594). One probe of the corners when the pack hangs clear,
+    /// up to nine while the ground is in its way.
     /// </summary>
-    private static float StrapGroundLift(
+    private static void StrapOffGround(
         Vector3[] feet,
-        Vector3 pos,
-        Quaternion rot,
+        Vector3 top,
         float fistY,
-        float topY,
+        ref Vector3 pos,
+        ref Quaternion rot,
+        out float swing,
+        out float lift,
         out float asked
     )
     {
-        asked = 0f;
+        swing = lift = asked = 0f;
         if (feet == null || feet.Length == 0)
-            return 0f;
+            return;
+        var p = pos.N();
+        var r = rot.N();
+        var t = top.N();
+        var solve = new PackStrap.SwingSolve(PackStrap.ToPlumb(r, out var axis));
+        while (!solve.Done)
+        {
+            PackStrap.Swing(p, r, t, axis, solve.Angle, out var tryPos, out var tryRot);
+            solve.Feed(StrapDepth(feet, tryPos.U(), tryRot.U()));
+        }
+        if (solve.Best > 0f)
+        {
+            PackStrap.Swing(p, r, t, axis, solve.Best, out var swungPos, out var swungRot);
+            pos = swungPos.U();
+            rot = swungRot.U();
+            swing = solve.Best * Mathf.Rad2Deg;
+        }
+        asked = solve.BestDepth;
+        lift = PackStrap.CappedLift(asked, fistY, (pos + rot * top).y);
+        pos.y += lift;
+    }
+
+    /// <summary>How deep the deepest of a pack's collider corners (<paramref name="feet"/>, item frame) lies under
+    /// the ground with the pack at <paramref name="pos"/>, <paramref name="rot"/>, metres; 0 when all are clear (Core
+    /// <see cref="PackStrap.GroundLift"/>).</summary>
+    private static float StrapDepth(Vector3[] feet, Vector3 pos, Quaternion rot)
+    {
         float top = float.NegativeInfinity;
         for (int i = 0; i < feet.Length; i++)
             top = Mathf.Max(top, (pos + rot * feet[i]).y);
@@ -1563,8 +1600,7 @@ public partial class AvatarPoseDriver
                     : -1f
             );
         }
-        asked = lift;
-        return PackStrap.CappedLift(lift, fistY, topY);
+        return lift;
     }
 
     /// <summary>
@@ -1959,17 +1995,20 @@ public partial class AvatarPoseDriver
         var ctrlPos = left ? pose.LeftHandPosition : pose.RightHandPosition;
         rot = ctrlRot * xRot;
         pos = ctrlPos + ctrlRot * xPos;
-        // Lifted clear of the ground as the held pack is, under the same cap (TryGetItemWorldPose), so the two agree.
+        // Swung and lifted clear of the ground as the held pack is (TryGetItemWorldPose), so the two agree.
         (left ? leftRig : rightRig).BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
-        PackPoseLift = StrapGroundLift(
+        StrapOffGround(
             strapPrefabFeet,
-            pos,
-            rot,
+            strapPrefabTop,
             fist.y,
-            (pos + rot * strapPrefabTop).y,
+            ref pos,
+            ref rot,
+            out float swing,
+            out float lift,
             out _
         );
-        pos.y += PackPoseLift;
+        PackPoseSwing = swing;
+        PackPoseLift = lift;
         return true;
     }
 

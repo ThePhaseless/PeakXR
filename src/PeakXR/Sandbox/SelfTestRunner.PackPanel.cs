@@ -2580,10 +2580,11 @@ internal sealed partial class SelfTestRunner
     /// 0.06 m of the pack's top (<see cref="ItemHoldInfo.PackTop"/>), the drawn pack's centre below the fist; the Held
     /// pack and the Worn stand-in take the same pose for the same controller pose (0.02 m, 5 degrees); the free
     /// hand's grip beside the Held pack joins no second hand, and the pack draws at game size
-    /// (<see cref="HeldItemScale"/>). The strap pose is lifted clear of the ground, no further than the pack's top
-    /// reaching the fist (<see cref="AvatarPoseDriver.StrapLift"/>, <see cref="AvatarPoseDriver.StrapLiftAsked"/>):
-    /// the Held pack must lie on that lifted place (0.02 m, 5 degrees), the place's colliders must not read in the
-    /// ground unless the lift was capped, and the fist and the centre are allowed the lift.
+    /// (<see cref="HeldItemScale"/>). The strap pose is swung about the strap toward plumb until it clears the ground
+    /// (<see cref="AvatarPoseDriver.StrapSwing"/>), then lifted no further than the pack's top reaching the fist
+    /// (<see cref="AvatarPoseDriver.StrapLift"/>, <see cref="AvatarPoseDriver.StrapLiftAsked"/>): the Held pack must
+    /// lie on that swung place (0.02 m, 5 degrees), the place's colliders must not read in the ground unless the
+    /// lift was capped, and the fist and the centre are allowed the lift.
     /// </summary>
     IEnumerator StrapHoldStep()
     {
@@ -2646,6 +2647,7 @@ internal sealed partial class SelfTestRunner
                 bool haveTarget = driver != null && driver.HeldTarget(out targetPos, out targetRot);
                 // The hold lifts the strap pose until the pack clears the ground: the target is the lifted one.
                 // No further than the pack's top reaching the fist: past that the place stays in the ground.
+                float swing = driver != null ? driver.StrapSwing : 0f;
                 float lift = driver != null ? driver.StrapLift : 0f;
                 float asked = driver != null ? driver.StrapLiftAsked : 0f;
                 bool capped = asked > lift + 0.001f;
@@ -2671,7 +2673,7 @@ internal sealed partial class SelfTestRunner
                 {
                     bool havePose = driver.PackWorldPose(a, prefab, out var nowPos, out var nowRot);
                     heldWhy = F(
-                        $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.HandWelded(true, held) || driver.HandWelded(false, held)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {GroundClearance(held.gameObject, Matrix4x4.identity):0.00} m over the ground ({atTarget:0.00} m at the target, the stand-in's pose lifted {driver.PackPoseLift:0.000} m); {driver.WeldWhy()}"
+                        $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.HandWelded(true, held) || driver.HandWelded(false, held)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {GroundClearance(held.gameObject, Matrix4x4.identity):0.00} m over the ground ({atTarget:0.00} m at the target, the stand-in's pose swung {driver.PackPoseSwing:0.0} deg and lifted {driver.PackPoseLift:0.000} m); {driver.WeldWhy()}"
                     );
                 }
                 var rigAt = VRRig.Instance.Origin.position;
@@ -2707,7 +2709,7 @@ internal sealed partial class SelfTestRunner
                 {
                     Fail(
                         F(
-                            $"{type} Held in the {Side(a)} hand: strap pose lifted {lift:0.000} m of the {asked:0.000} m the ground asks{(capped ? " (capped where the pack's top reaches the fist, so its place stays in the ground)" : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {StrapOnFist:0.00} plus the lift), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy})"
+                            $"{type} Held in the {Side(a)} hand: strap pose swung {swing:0.0} deg about the strap toward plumb to clear the ground, then lifted {lift:0.000} m of the {asked:0.000} m the ground still asks{(capped ? " (capped where the pack's top reaches the fist, so its place stays in the ground)" : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {StrapOnFist:0.00} plus the lift), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy})"
                         )
                     );
                     yield break;
@@ -2734,6 +2736,7 @@ internal sealed partial class SelfTestRunner
                 var sRot = standIn.transform.rotation;
                 var sTop = Matrix4x4.TRS(sPos, sRot, scale).MultiplyPoint3x4(top);
                 var sFist = DrawnHandBone(c, a);
+                float sSwing = driver != null ? driver.PackPoseSwing : 0f;
                 float sLift = driver != null ? driver.PackPoseLift : 0f;
                 bool sBelow = DrawnCentre(standIn, out var sCentre) && sCentre.y < sFist.y + sLift;
                 float gap = Vector3.Distance(sPos, heldPos);
@@ -2759,14 +2762,14 @@ internal sealed partial class SelfTestRunner
                 {
                     poseFails.Add(
                         F(
-                            $"{type} Worn in the {Side(a)} hand: stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose, lifted {sLift:0.000} m to clear the ground (the Held pose {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {StrapOnFist:0.00} plus the lift), centre below the fist {sBelow} ({why})"
+                            $"{type} Worn in the {Side(a)} hand: stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose, swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {StrapOnFist:0.00} plus the lift), centre below the fist {sBelow} ({why})"
                         )
                     );
                     continue;
                 }
                 notes.Add(
                     F(
-                        $"{type} {Side(a)}: fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place, Held vs stand-in {gap:0.000} m {turn:0.0} deg"
+                        $"{type} {Side(a)}: fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place, Held vs stand-in {gap:0.000} m {turn:0.0} deg"
                     )
                 );
             }
