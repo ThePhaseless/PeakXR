@@ -109,4 +109,26 @@ public class PackStrapTests
             lift = PackStrap.GroundLift(lift, top: 2f, cornerY: 1f, hit);
         Assert.Equal(0.4f, lift, 4);
     }
+
+    // The lift ends where the pack's top reaches the fist: the strap cannot push the pack up (#257).
+
+    [Fact]
+    public void ATargetDeepInTheGroundLiftsOnlyUntilTheTopReachesTheFist()
+    {
+        // A hand at the ground: the ground asks for the pack's whole height, the strap has 0.03 m of slack.
+        Assert.Equal(0.03f, PackStrap.CappedLift(0.9f, fistY: 1f, topY: 0.97f), 4);
+    }
+
+    [Fact]
+    public void ALiftWithinTheStrapsSlackIsKeptWhole()
+    {
+        Assert.Equal(0.01f, PackStrap.CappedLift(0.01f, fistY: 1f, topY: 0.97f), 4);
+    }
+
+    [Fact]
+    public void ATopAlreadyOverTheFistIsNotLiftedAtAll()
+    {
+        // A hand turned over: the pack's top stands above it, and the lift never pulls a pose down either.
+        Assert.Equal(0f, PackStrap.CappedLift(0.4f, fistY: 1f, topY: 1.05f));
+    }
 }

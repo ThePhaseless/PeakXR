@@ -2580,9 +2580,10 @@ internal sealed partial class SelfTestRunner
     /// 0.06 m of the pack's top (<see cref="ItemHoldInfo.PackTop"/>), the drawn pack's centre below the fist; the Held
     /// pack and the Worn stand-in take the same pose for the same controller pose (0.02 m, 5 degrees); the free
     /// hand's grip beside the Held pack joins no second hand, and the pack draws at game size
-    /// (<see cref="HeldItemScale"/>). The strap pose is lifted clear of the ground
-    /// (<see cref="AvatarPoseDriver.StrapLift"/>): the Held pack must lie on that lifted place (0.02 m, 5 degrees),
-    /// the place's colliders must not read in the ground, and the fist and the centre are allowed the lift.
+    /// (<see cref="HeldItemScale"/>). The strap pose is lifted clear of the ground, no further than the pack's top
+    /// reaching the fist (<see cref="AvatarPoseDriver.StrapLift"/>, <see cref="AvatarPoseDriver.StrapLiftAsked"/>):
+    /// the Held pack must lie on that lifted place (0.02 m, 5 degrees), the place's colliders must not read in the
+    /// ground unless the lift was capped, and the fist and the centre are allowed the lift.
     /// </summary>
     IEnumerator StrapHoldStep()
     {
@@ -2644,7 +2645,10 @@ internal sealed partial class SelfTestRunner
                 var targetRot = Quaternion.identity;
                 bool haveTarget = driver != null && driver.HeldTarget(out targetPos, out targetRot);
                 // The hold lifts the strap pose until the pack clears the ground: the target is the lifted one.
+                // No further than the pack's top reaching the fist: past that the place stays in the ground.
                 float lift = driver != null ? driver.StrapLift : 0f;
+                float asked = driver != null ? driver.StrapLiftAsked : 0f;
+                bool capped = asked > lift + 0.001f;
                 float offTarget = haveTarget ? Vector3.Distance(heldPos, targetPos) : float.NaN;
                 float turnTarget = haveTarget ? Quaternion.Angle(heldRot, targetRot) : float.NaN;
                 float atTarget = haveTarget
@@ -2691,7 +2695,7 @@ internal sealed partial class SelfTestRunner
                 yield return StandUp(b);
                 // NaN (no hold target, no ground under the pack) fails the first and passes the second.
                 bool onTarget = offTarget <= StrapPoseGap && turnTarget <= StrapPoseTurn;
-                bool clear = !(atTarget < -StrapInGround);
+                bool clear = capped || !(atTarget < -StrapInGround);
                 if (
                     onFist > StrapOnFist + lift
                     || !below
@@ -2703,7 +2707,7 @@ internal sealed partial class SelfTestRunner
                 {
                     Fail(
                         F(
-                            $"{type} Held in the {Side(a)} hand: strap pose lifted {lift:0.000} m to clear the ground, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00}), fist {onFist:0.000} m from the top strap (limit {StrapOnFist:0.00} plus the lift), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy})"
+                            $"{type} Held in the {Side(a)} hand: strap pose lifted {lift:0.000} m of the {asked:0.000} m the ground asks{(capped ? " (capped where the pack's top reaches the fist, so its place stays in the ground)" : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {StrapOnFist:0.00} plus the lift), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy})"
                         )
                     );
                     yield break;
@@ -2762,7 +2766,7 @@ internal sealed partial class SelfTestRunner
                 }
                 notes.Add(
                     F(
-                        $"{type} {Side(a)}: fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose lifted {lift:0.000}/{sLift:0.000} m off the ground, Held {offTarget:0.000} m {turnTarget:0.0} deg from its place, Held vs stand-in {gap:0.000} m {turn:0.0} deg"
+                        $"{type} {Side(a)}: fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place, Held vs stand-in {gap:0.000} m {turn:0.0} deg"
                     )
                 );
             }

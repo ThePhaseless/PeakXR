@@ -55,4 +55,14 @@ public static class PackStrap
     /// </summary>
     public static float GroundLift(float lift, float top, float cornerY, float hit) =>
         hit < 0f ? lift : MathF.Max(lift, top - hit - cornerY);
+
+    /// <summary>
+    /// The <paramref name="lift"/> the strap allows: only until the pack's top (<paramref name="topY"/>, at the
+    /// unlifted pose) reaches the height of the fist that holds it (<paramref name="fistY"/>). A strap pulls and
+    /// never pushes, so a hand in a ditch or under a ledge cannot send the pack up through its own arm; past the cap
+    /// the pack's place stays in the ground and the world holds the pack back, as it does any item. The top hangs
+    /// <see cref="StrapDrop"/> under the fist, so the cap is that slack as the hand's tilt leaves it.
+    /// </summary>
+    public static float CappedLift(float lift, float fistY, float topY) =>
+        MathF.Min(lift, MathF.Max(0f, fistY - topY));
 }

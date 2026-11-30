@@ -1486,7 +1486,20 @@ public partial class AvatarPoseDriver
         if (!pose.TwoHandHold)
             pos += HeldEaseShift(left);
         // A pack's place hangs clear of the ground, on every client alike (the map is the same on each).
-        StrapLift = hold.Strap ? StrapGroundLift(hold.StrapFeet, pos, rot) : 0f;
+        StrapLift = StrapLiftAsked = 0f;
+        if (hold.Strap)
+        {
+            rig.BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
+            StrapLift = StrapGroundLift(
+                hold.StrapFeet,
+                pos,
+                rot,
+                fist.y,
+                (pos + rot * hold.GripLocal).y,
+                out float asked
+            );
+            StrapLiftAsked = asked;
+        }
         pos.y += StrapLift;
         haveItemTarget = true;
         itemTargetPos = pos;
@@ -1498,6 +1511,10 @@ public partial class AvatarPoseDriver
     /// pack). Read by the self-test (vr.594).</summary>
     internal float StrapLift { get; private set; }
 
+    /// <summary>How far the ground asked it to be lifted, before the cap at the fist (Core
+    /// <see cref="PackStrap.CappedLift"/>).</summary>
+    internal float StrapLiftAsked { get; private set; }
+
     /// <summary>The same for the last <see cref="PackWorldPose"/> (a stand-in's pose).</summary>
     internal float PackPoseLift { get; private set; }
 
@@ -1505,10 +1522,20 @@ public partial class AvatarPoseDriver
     /// How far a pack whose collider corners are <paramref name="feet"/> (item frame) is lifted from the strap pose
     /// <paramref name="pos"/>, <paramref name="rot"/> so none of them lies under the ground (Core
     /// <see cref="PackStrap.GroundLift"/>, #257). With the hand low the pack's place was in the ground: the carry
-    /// pressed 50 kg on the terrain and the pack lay 0.09 m and 24.5 degrees off it (vr.594).
+    /// pressed 50 kg on the terrain and the pack lay 0.09 m and 24.5 degrees off it (vr.594). No further than its top
+    /// (<paramref name="topY"/>) reaching the fist (<paramref name="fistY"/>, Core <see cref="PackStrap.CappedLift"/>);
+    /// <paramref name="asked"/> is what the ground asked for.
     /// </summary>
-    private static float StrapGroundLift(Vector3[] feet, Vector3 pos, Quaternion rot)
+    private static float StrapGroundLift(
+        Vector3[] feet,
+        Vector3 pos,
+        Quaternion rot,
+        float fistY,
+        float topY,
+        out float asked
+    )
     {
+        asked = 0f;
         if (feet == null || feet.Length == 0)
             return 0f;
         float top = float.NegativeInfinity;
@@ -1536,7 +1563,8 @@ public partial class AvatarPoseDriver
                     : -1f
             );
         }
-        return lift;
+        asked = lift;
+        return PackStrap.CappedLift(lift, fistY, topY);
     }
 
     /// <summary>
@@ -1928,10 +1956,19 @@ public partial class AvatarPoseDriver
         }
         StrapInController(left, strapPrefabTop, strapPrefabFront, out var xPos, out var xRot);
         var ctrlRot = left ? pose.LeftHandRotation : pose.RightHandRotation;
+        var ctrlPos = left ? pose.LeftHandPosition : pose.RightHandPosition;
         rot = ctrlRot * xRot;
-        pos = (left ? pose.LeftHandPosition : pose.RightHandPosition) + ctrlRot * xPos;
-        // Lifted clear of the ground as the held pack is (TryGetItemWorldPose), so the two agree.
-        PackPoseLift = StrapGroundLift(strapPrefabFeet, pos, rot);
+        pos = ctrlPos + ctrlRot * xPos;
+        // Lifted clear of the ground as the held pack is, under the same cap (TryGetItemWorldPose), so the two agree.
+        (left ? leftRig : rightRig).BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
+        PackPoseLift = StrapGroundLift(
+            strapPrefabFeet,
+            pos,
+            rot,
+            fist.y,
+            (pos + rot * strapPrefabTop).y,
+            out _
+        );
         pos.y += PackPoseLift;
         return true;
     }
