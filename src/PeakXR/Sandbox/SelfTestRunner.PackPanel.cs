@@ -26,9 +26,10 @@ internal sealed partial class SelfTestRunner
     /// <summary>The local stand-in's object (<see cref="PackStandIn"/>, named by PackHold).</summary>
     const string StandInName = "PeakXR_PackStandIn";
 
-    /// <summary>vr.594: the drawn fist this near the pack's top strap (m), and the Held pose and the Worn stand-in
-    /// this near each other for the same controller pose (m, degrees).</summary>
-    const float StrapOnFist = 0.06f;
+    /// <summary>vr.594: the drawn fist this near the pack's top strap (m), capped or not: the strap hangs
+    /// <c>PackStrap.StrapDrop</c> (0.03 m) under the fist and a capped lift only closes that. And the Held pose and the
+    /// Worn stand-in this near each other for the same controller pose (m, degrees).</summary>
+    const float FistOnStrap = 0.03f;
 
     const float StrapPoseGap = 0.02f;
     const float StrapPoseTurn = 5f;
@@ -36,11 +37,6 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.594: the held pack's place may read this far in the ground (m) and still count as clear of it: the
     /// lift and the check probe the same collider boxes, a few frames apart.</summary>
     const float StrapInGround = 0.02f;
-
-    /// <summary>vr.594: with the lift capped the place is laid over to rest on the ground, and the step judges what
-    /// the player sees: the fist this near the top strap (m), the pack as it lies no deeper than
-    /// <see cref="StrapInGround"/>, and the Held pack against the Worn stand-in.</summary>
-    const float CappedOnFist = 0.02f;
 
     /// <summary>vr.594, capped: the Worn stand-in is laid over by the same solve as the Held pack (Core
     /// <c>PackStrap.OutOfGround</c>) and is judged by what the player sees as well as against the Held pack. Its strap
@@ -357,6 +353,73 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>Where a hand grips <paramref name="pack"/> as a player would: the point of its colliders' boxes nearest
+    /// the eye, 5 cm in toward its centre. A dropped pack lay 1.12 m out (vr.29, after8): its centre was past a
+    /// player's 1.0 m reach while its near side was not.</summary>
+    static Vector3 NearSide(Item pack)
+    {
+        var eye = VRRig.Instance.Head.position;
+        var centre = pack.Center();
+        var best = centre;
+        float nearest = float.MaxValue;
+        foreach (var col in pack.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger)
+                continue;
+            var p = col.ClosestPointOnBounds(eye);
+            float d = Vector3.Distance(p, eye);
+            if (d < nearest)
+            {
+                nearest = d;
+                best = p;
+            }
+        }
+        return Vector3.MoveTowards(best, centre, 0.05f);
+    }
+
+    /// <summary>
+    /// A pack spawned on the ground for a hand to reach (<paramref name="outward"/> m ahead): once it has settled it
+    /// must lie within a player's reach and the pointed panel's 2 m. On a slope it rolled 2 m off in 0.8 s and the
+    /// panel never opened for the hand pointed at it (vr.590, after8, the scripted grip 1.97 m from the eye), so it is
+    /// put back where it was spawned, stilled, up to twice. Null after a setup failure.
+    /// </summary>
+    IEnumerator SettledPack(Backpack prefab, float outward, Action<Backpack> got)
+    {
+        var pack = SpawnPack(prefab, outward);
+        got(null);
+        if (pack == null)
+            yield break;
+        var spot = pack.transform.position;
+        for (int tries = 0; ; tries++)
+        {
+            yield return Wait(0.8f);
+            if (pack == null)
+            {
+                Fail("the spawned ground pack is gone");
+                yield break;
+            }
+            float off = FlatDistance(pack.Center(), VRRig.Instance.Head.position);
+            if (off <= MaxHandFromEye * 0.9f)
+            {
+                got(pack);
+                yield break;
+            }
+            if (tries == 2)
+            {
+                SetupFailed(
+                    F(
+                        $"the ground pack spawned {outward:0.00} m ahead rolled to {off:0.00} m (flat) from the eye, three times"
+                    )
+                );
+                yield break;
+            }
+            pack.rig.linearVelocity = Vector3.zero;
+            pack.rig.angularVelocity = Vector3.zero;
+            pack.rig.position = spot;
+            pack.transform.position = spot;
+        }
+    }
+
     /// <summary>The hand moves to <paramref name="at"/>, stops (no throw) and opens slowly.</summary>
     IEnumerator SlowOpenAt(bool left, Func<Vector3> at)
     {
@@ -366,13 +429,14 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.2f);
     }
 
-    /// <summary>A ground pack gripped by <paramref name="left"/> (the game's pickup into the back slot): waits for the
-    /// slot and stands up again with the grip still closed.</summary>
+    /// <summary>A ground pack gripped by <paramref name="left"/> (the game's pickup into the back slot), on its side
+    /// nearest the eye (<see cref="NearSide"/>): waits for the slot and stands up again with the grip still
+    /// closed.</summary>
     IEnumerator GroundGrip(bool left, Item pack)
     {
         yield return OpenFirst(left);
-        var at = pack.Center();
-        yield return ReachDown(left, () => pack != null ? at = pack.Center() : at, 0.6f);
+        var at = NearSide(pack);
+        yield return ReachDown(left, () => pack != null ? at = NearSide(pack) : at, 0.6f);
         if (OverReach(left) is { } far)
         {
             Fail(far);
@@ -389,9 +453,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The fallback interact (#253): the head on <paramref name="target"/>, the hand out to the side in open
     /// air, away from any grab target, and its grip closed (left open with <paramref name="close"/> false, for a caller
-    /// that marks the cue log first). The other hand, and what it holds, is parked up and out on its own side, its aim
-    /// on open sky, and the pointed panel must close (1.5 s) before the hover is asked: a rig run's vr.589 had the other
-    /// hand's laser on the target's panel and the head hovering nothing. It stays parked for the caller's grip. Fails
+    /// that marks the cue log first). Both hands, and what they hold, are parked out on their own sides, their aim on
+    /// open sky, the pointed panels closed (<see cref="Inventory.PackPanel.Reset"/>) and checked to stay closed before
+    /// the hover is asked: rig runs had a hand's laser on the target's panel. They stay parked for the caller's grip. Fails
     /// unless the game hovers <paramref name="target"/>: the interact picks what it hovers, and a rig run's vr.589
     /// picked up the Apple an earlier part left on the ground instead.</summary>
     IEnumerator FallbackGrip(bool left, Item target, bool close = true)
@@ -403,9 +467,11 @@ internal sealed partial class SelfTestRunner
         LookAtPoint(aimAt, exact: true);
         HeadFrame(out var head, out var forward, out var right);
         var side = left ? -right : right;
+        // Both hands parked out on their own sides, aimed (along the eye's line through each) at open sky: the
+        // gripping hand low and out aimed at the pack and opened its panel itself (after8, point hand 1).
         yield return MoveTrack(
             left,
-            head + side * 0.35f + forward * 0.15f + Vector3.down * 0.45f,
+            head + side * 0.4f + forward * 0.1f + Vector3.up * 0.05f,
             0.4f
         );
         yield return MoveTrack(
@@ -413,10 +479,13 @@ internal sealed partial class SelfTestRunner
             head - side * 0.4f + forward * 0.1f + Vector3.up * 0.25f,
             0.3f
         );
+        // Then every pointed panel closed by hand, so none is left from an earlier aim; it must stay closed.
+        Panels.Reset();
+        yield return Wait(0.3f);
         yield return UntilPack(
             () => !Panels.Panel(Inventory.PackPanel.PointedPanel).Open,
-            1.5f,
-            $"the pointed panel stayed open with the {Side(!left)} hand parked on open sky before the head's hover"
+            1.2f,
+            "the pointed panel opened again with both hands parked on open sky before the head's hover"
         );
         if (!stepOk)
         {
@@ -2353,11 +2422,11 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
 
-            // PocketsFull: a ground grip with the back full.
-            var ground = SpawnPack(prefab, PropSetOut);
-            if (ground == null)
+            // PocketsFull: a ground grip with the back full, on a pack that stayed in reach.
+            Backpack ground = null;
+            yield return SettledPack(prefab, PropSetOut, settled => ground = settled);
+            if (ground == null || !stepOk)
                 yield break;
-            yield return Wait(0.8f);
             float mark = CueMark();
             var at = ground.Center();
             yield return ReachDown(a, () => at, 0.6f);
@@ -2763,7 +2832,7 @@ internal sealed partial class SelfTestRunner
     /// (<see cref="AvatarPoseDriver.StrapLift"/>, <see cref="AvatarPoseDriver.StrapLiftAsked"/>): the Held pack must
     /// lie on that swung place (0.02 m, 5 degrees), the place's colliders must not read in the ground unless the
     /// lift was capped, and the fist and the centre are allowed the lift. Capped, the Held pack and the Worn stand-in
-    /// are each judged by what the player sees (<see cref="CappedOnFist"/>, <see cref="StrapOverFist"/>,
+    /// are each judged by what the player sees (<see cref="FistOnStrap"/>, <see cref="StrapOverFist"/>,
     /// <see cref="StandInRestGap"/>), must still match each other (they share one solve), and are shot from the side.
     /// </summary>
     IEnumerator StrapHoldStep()
@@ -2915,13 +2984,14 @@ internal sealed partial class SelfTestRunner
                 bool onTarget = offTarget <= StrapPoseGap && turnTarget <= StrapPoseTurn;
                 // Capped, the place lies in the ground where the pack cannot go: its distance is noted, not judged.
                 bool placed = capped
-                    ? onFist <= CappedOnFist && !(asLies < -StrapInGround)
+                    ? !(asLies < -StrapInGround)
                     : onTarget && !(atTarget < -StrapInGround);
-                if (onFist > StrapOnFist + lift || !below || joined || !unscaled || !placed)
+                // A millimetre over: the drawn hand bone against the solve's, and float.
+                if (onFist > FistOnStrap + 0.001f || !below || joined || !unscaled || !placed)
                 {
                     Fail(
                         F(
-                            $"{type} Held in the {Side(a)} hand: strap pose swung {swing:0.0} deg about the strap toward plumb to clear the ground, then lifted {lift:0.000} m of the {asked:0.000} m the ground still asks{(capped ? F($" (capped where the pack's top reaches the fist, then laid over about the strap to rest on the ground: judged the fist on the strap, limit {CappedOnFist:0.00} m, and the pack's colliders as it lies, {asLies:0.000} m over the ground, at least -{StrapInGround:0.00})") : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg{(capped ? ", not judged" : "")}), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {StrapOnFist:0.00} plus the lift{(capped ? F($", {CappedOnFist:0.00} capped") : "")}), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy}); "
+                            $"{type} Held in the {Side(a)} hand: strap pose swung {swing:0.0} deg about the strap toward plumb to clear the ground, then lifted {lift:0.000} m of the {asked:0.000} m the ground still asks{(capped ? F($" (capped where the pack's top reaches the fist, then laid over about the strap to rest on the ground: judged the fist on the strap as uncapped, and the pack's colliders as it lies, {asLies:0.000} m over the ground, at least -{StrapInGround:0.00})") : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg{(capped ? ", not judged" : "")}), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {FistOnStrap:0.00}, capped or not), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy}); "
                         ) + SolveTime()
                     );
                     yield break;
@@ -2981,12 +3051,12 @@ internal sealed partial class SelfTestRunner
                         && !float.IsNaN(sClear)
                         && !(sClear < -StrapInGround)
                         && !(sClear > StandInRestGap)
-                    : matched && sOnFist <= StrapOnFist + sLift && sBelow;
+                    : matched && sOnFist <= FistOnStrap + 0.001f && sBelow;
                 if (!sOk)
                 {
                     poseFails.Add(
                         F(
-                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {StrapOnFist:0.00} plus the lift), centre below the fist {sBelow} ({why})"
+                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {FistOnStrap:0.00}), centre below the fist {sBelow} ({why})"
                         )
                     );
                     continue;
@@ -3344,24 +3414,58 @@ internal sealed partial class SelfTestRunner
         int free = 0;
         bool gameWeld = false;
         inBody = 0;
+        // Each frame of the equip, for a spike: the hip's level speed, the arms, the welds, whether the carry has it,
+        // and the pack against its hold target (where the free carry drives it) with its own speed.
+        var trace = new List<string>();
+        int peakFrame = -1;
+        float peakSpeed = -1f;
+        float pressAt = Now;
         end = Now + 1.5f;
         while (Now < end)
         {
             var it = HeldItem();
+            string packNote = "no pack held";
             if (it is Backpack)
             {
                 if (armAt < 0f)
                     armAt = driver.ArmWeight;
-                gameWeld |= driver.HandWelded(true, it) || driver.HandWelded(false, it);
+                bool wl = driver.HandWelded(true, it),
+                    wr = driver.HandWelded(false, it);
+                gameWeld |= wl || wr;
                 if (driver.HeldReleased)
                     free++;
                 if (RidesInBody(driver, it))
                     inBody++;
+                packNote = driver.HeldTarget(out var tp, out var tr)
+                    ? F(
+                        $"weld L {wl} R {wr}, free {driver.HeldReleased}, pass {driver.BodyPassOn(it)}, pack {Vector3.Distance(it.rig.position, tp):0.00} m {Quaternion.Angle(it.rig.rotation, tr):0} deg off its target at {it.rig.linearVelocity.magnitude:0.0} m/s, swing {driver.StrapSwing:0} lift {driver.StrapLift:0.000}"
+                    )
+                    : F($"weld L {wl} R {wr}, free {driver.HeldReleased}, no target");
             }
+            float hipSpeed = LevelSpeed(hip);
+            if (hipSpeed > peakSpeed)
+            {
+                peakSpeed = hipSpeed;
+                peakFrame = trace.Count;
+            }
+            trace.Add(
+                F(
+                    $"{Now - pressAt:0.000}s hip {hipSpeed:0.0} m/s arms {driver.ArmWeight:0.00}: {packNote}"
+                )
+            );
             equipped = Mathf.Max(equipped, FlatDistance(hip.position, from));
-            equippedSpeed = Mathf.Max(equippedSpeed, LevelSpeed(hip));
+            equippedSpeed = Mathf.Max(equippedSpeed, hipSpeed);
             yield return null;
         }
+        Plugin.Log.LogInfo(
+            "[selftest] vr.594b equip at the get-up, per frame: " + string.Join(" | ", trace)
+        );
+        // The frames around the hip's peak, for the note.
+        int from0 = Mathf.Max(0, peakFrame - 4);
+        string around = string.Join(
+            " | ",
+            trace.GetRange(from0, Mathf.Min(trace.Count, peakFrame + 5) - from0)
+        );
         // The part tests nothing unless the game welded the pack first and the carry then took it.
         declines = driver.GameWeldEquips - declines;
         string equipTravel = F(
@@ -3377,14 +3481,14 @@ internal sealed partial class SelfTestRunner
         {
             Fail(
                 F(
-                    $"slot 3 selected as the arms blend back (arms {armsThen:0.00} at the press, {armAt:0.00} when the pack was first held): the game welded it at the equip {declines} times (1 expected), {free} frames carried free after (some expected), {inBody} frames free in its holder without the body pass, {equipTravel} (at most {StandingShove:0.0} m and {ShoveSpeed:0.0} m/s more), game weld seen {gameWeld}; {driver.WeldWhy()}"
+                    $"slot 3 selected as the arms blend back (arms {armsThen:0.00} at the press, {armAt:0.00} when the pack was first held): the game welded it at the equip {declines} times (1 expected), {free} frames carried free after (some expected), {inBody} frames free in its holder without the body pass, {equipTravel} (at most {StandingShove:0.0} m and {ShoveSpeed:0.0} m/s more), game weld seen {gameWeld}; {driver.WeldWhy()}; around the hip's peak: {around}"
                 )
             );
             yield break;
         }
         notes.Add(
             F(
-                $"equip at the get-up: arms {armAt:0.00} when first held, the game welded it first, {free} frames carried free, {equipTravel}"
+                $"equip at the get-up: arms {armAt:0.00} when first held, the game welded it first, {free} frames carried free, {equipTravel}; around the hip's peak: {around}"
             )
         );
         yield return ClearBack();
