@@ -30,8 +30,8 @@ internal static class HeldPassport
     private static bool currentLeft;
     private static bool currentIsPassport;
 
-    // The renderers HideWhileOpen turned off (each was on), to turn back on exactly those; the scratch list they are
-    // found through.
+    // The renderers HideWhileOpen forced off (each was drawn by that flag before), to let exactly those draw again; the
+    // scratch list they are found through.
     private static readonly List<Renderer> hidden = new();
     private static readonly List<Renderer> found = new();
     private static bool hiding;
@@ -80,7 +80,9 @@ internal static class HeldPassport
     /// Per frame, after <see cref="Update"/>: the local VR player's held passport is not drawn while
     /// <paramref name="open"/> (its page is open at the hand), and drawn again on every way out: the page closing, the
     /// item leaving the hand or changing (<see cref="Update"/>), VR stopping (Update with false). Only renderers'
-    /// <c>enabled</c> flags change, so colliders, the game's logic and peers are untouched.
+    /// <c>forceRenderingOff</c> flags change, never <c>enabled</c>, which the game owns (Item.HideRenderers,
+    /// Item.cs:789-795) and which the hold reads (the weld's <c>mainRenderer.bounds</c>, ItemGrabShape): colliders,
+    /// bounds, the game's logic and peers are untouched.
     /// </summary>
     public static void HideWhileOpen(bool open)
     {
@@ -96,9 +98,9 @@ internal static class HeldPassport
         current.GetComponentsInChildren(true, found);
         foreach (var r in found)
         {
-            if (r != null && r.enabled)
+            if (r != null && !r.forceRenderingOff)
             {
-                r.enabled = false;
+                r.forceRenderingOff = true;
                 hidden.Add(r);
             }
         }
@@ -114,7 +116,7 @@ internal static class HeldPassport
         foreach (var r in hidden)
         {
             if (r != null)
-                r.enabled = true;
+                r.forceRenderingOff = false;
         }
         hidden.Clear();
         hiding = false;

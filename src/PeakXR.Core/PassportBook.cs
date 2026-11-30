@@ -88,8 +88,10 @@ public static class BookPose
     /// <summary>The smallest an open book held by its edge is drawn, a share of its size: a hand at the eyes.</summary>
     public const float MinOpenScale = 0.2f;
 
-    /// <summary>The steepest the open page held by its edge tilts up to face the eyes, degrees: a hand raised above the
-    /// eyes keeps the page's centre far enough out that it never tips over the head (<see cref="OpenScale"/>).</summary>
+    /// <summary>The steepest a hand raised above the eyes tilts the open page held by its edge, degrees: its centre
+    /// stays far enough out that the hand's height alone pitches it no more than this. The edge drop's own angle
+    /// (atan of the drop over the centre's distance) adds to it, so the page tilts up to about 86 degrees at most,
+    /// below 90: it never tips over the head (<see cref="OpenScale"/>).</summary>
     public const float MaxOpenPitch = 75f;
 
     /// <summary>
@@ -122,7 +124,8 @@ public static class BookPose
     }
 
     /// <summary>The nearest the open page's centre may come for a hand <paramref name="handHeight"/> metres above the
-    /// eyes: <see cref="OpenNearest"/>, or far enough out that the page tilts at most <see cref="MaxOpenPitch"/>.</summary>
+    /// eyes: <see cref="OpenNearest"/>, or far enough out that the hand's height tilts the page at most
+    /// <see cref="MaxOpenPitch"/> (plus the edge drop's angle).</summary>
     static float OpenNearestAt(float handHeight) =>
         MathF.Max(
             OpenNearest,
@@ -149,9 +152,10 @@ public static class BookPose
     /// <see cref="OpenEdgeGap"/> inside the hand bone, the hand <see cref="OpenEdgeDrop"/> of the half height below
     /// the centre: the centre lies toward the free hand and a little above the hand. Solved exactly, the hand on the
     /// edge and the page square to the line of sight, wherever the drawn page is larger than its smallest
-    /// (<see cref="MinOpenScale"/>), from a hand at the waist to one above the eyes; a hand nearer the eyes than the
-    /// smallest page needs (about 0.3 m) leaves the edge, the page staying <see cref="OpenNearest"/> out facing the
-    /// eyes. On the tray it is <see cref="Compute"/> with side 0, lifted at least half the height plus
+    /// (<see cref="MinOpenScale"/>), from a hand at the waist to one above the eyes. Where the page is at its smallest
+    /// the hand may leave the edge, the page staying <see cref="OpenNearest"/> out facing the eyes: a hand nearer the
+    /// eyes than the smallest page needs (about 0.3 m), and a hand almost straight below the eyes, even 0.35 m or more
+    /// away, whose level distance leaves no room for a wider page (<see cref="OpenScale"/>'s level limit). On the tray it is <see cref="Compute"/> with side 0, lifted at least half the height plus
     /// <see cref="HandClearance"/>, at full size.
     /// </summary>
     /// <param name="hand">The holding hand's bone.</param>
