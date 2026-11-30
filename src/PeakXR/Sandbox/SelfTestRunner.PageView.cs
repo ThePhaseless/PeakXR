@@ -1,3 +1,4 @@
+using System.Collections;
 using PeakXR.Avatar;
 using PeakXR.VR;
 using UnityEngine;
@@ -72,7 +73,8 @@ internal sealed partial class SelfTestRunner
     /// own view and projection, clipped to the view); <paramref name="solid"/>, the solid angle it subtends,
     /// steradians; and <paramref name="visible"/>, the share of a <see cref="PageViewColumns"/> x
     /// <see cref="PageViewRows"/> grid of page points whose line from the eye no drawn upper arm, forearm or hand of
-    /// either side crosses first.
+    /// either side crosses first. <paramref name="margin"/> is the least clearance between a sample's line and a
+    /// capsule, metres (negative: covered), so a pass or failure near the model's error shows as such.
     /// <para>The arm is modelled as capsules about the drawn bones (<c>DrawnHands.DrawnBone</c> of the ragdoll's
     /// <c>Arm</c>, <c>Elbow</c> and <c>Hand</c> parts), the hand one <see cref="PageHandLength"/> past the wrist bone along
     /// the forearm: within about 0.03 m of the drawn mesh's outline, so a sample that close to a hand's edge may be
@@ -80,9 +82,16 @@ internal sealed partial class SelfTestRunner
     /// ragdoll's bodies (a stretched or proxied hand), and the eye sees the drawn one.</para>
     /// False with no rig, head camera or character.
     /// </summary>
-    static bool PageView(Vector3[] corners, out float angle, out float visible, out float solid)
+    static bool PageView(
+        Vector3[] corners,
+        out float angle,
+        out float visible,
+        out float solid,
+        out float margin
+    )
     {
         angle = visible = solid = float.NaN;
+        margin = float.PositiveInfinity;
         var rig = VRRig.Instance;
         var cam = rig != null ? rig.HeadCamera : null;
         var c = Character.localCharacter;
@@ -138,10 +147,14 @@ internal sealed partial class SelfTestRunner
             for (int j = 0; j < PageViewRows; j++)
             {
                 var p = Vector3.Lerp(bottom, top, (j + 0.5f) / PageViewRows);
-                bool covered = false;
-                for (int k = 0; k < arms && !covered; k++)
-                    covered = PageBlocks(eye, p, pageArmA[k], pageArmB[k], pageArmR[k]);
-                if (!covered)
+                float least = float.PositiveInfinity;
+                for (int k = 0; k < arms; k++)
+                    least = Mathf.Min(
+                        least,
+                        PageMiss(eye, p, pageArmA[k], pageArmB[k], pageArmR[k])
+                    );
+                margin = Mathf.Min(margin, least);
+                if (!(least < 0f))
                     clear++;
             }
         }
@@ -183,12 +196,13 @@ internal sealed partial class SelfTestRunner
         count++;
     }
 
-    /// <summary>The capsule <paramref name="a"/>-<paramref name="b"/> of radius <paramref name="r"/> crosses the line
-    /// from <paramref name="eye"/> to the page point <paramref name="p"/> before it reaches the page.</summary>
-    static bool PageBlocks(Vector3 eye, Vector3 p, Vector3 a, Vector3 b, float r)
+    /// <summary>How far the capsule <paramref name="a"/>-<paramref name="b"/> of radius <paramref name="r"/> stays off
+    /// the line from <paramref name="eye"/> to the page point <paramref name="p"/> before it reaches the page, metres;
+    /// negative when it crosses it, infinite when it is nearest only at or past the page.</summary>
+    static float PageMiss(Vector3 eye, Vector3 p, Vector3 a, Vector3 b, float r)
     {
         ClosestOnSegments(eye, p, a, b, out float s, out var onRay, out var onArm);
-        return s < 0.999f && (onRay - onArm).sqrMagnitude < r * r;
+        return s < 0.999f ? Vector3.Distance(onRay, onArm) - r : float.PositiveInfinity;
     }
 
     /// <summary>The closest points of segments <paramref name="p0"/>-<paramref name="p1"/> and
@@ -296,11 +310,12 @@ internal sealed partial class SelfTestRunner
         Vector3[] corners,
         float masterAngle,
         float masterVisible,
+        string where,
         out string note,
         out float visible
     )
     {
-        if (!PageView(corners, out float angle, out visible, out float solid))
+        if (!PageView(corners, out float angle, out visible, out float solid, out float margin))
         {
             note = "; page-view not measured (no head camera or character)";
             return null;
@@ -308,7 +323,7 @@ internal sealed partial class SelfTestRunner
         string hand = left ? "left" : "right";
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] page-view {item} {hand}: angle {angle:0.000} of the view ({solid:0.00} sr) visible {visible:0.00}"
+                $"[selftest] page-view {item} {hand}: angle {angle:0.000} of the view ({solid:0.00} sr) visible {visible:0.00} (nearest arm {margin:0.000} m off a sample's line) at {where}"
             )
         );
         string against =
@@ -316,7 +331,7 @@ internal sealed partial class SelfTestRunner
                 ? "master's not measured yet, not judged"
                 : F($"master's {masterAngle:0.000} and {masterVisible:0.00}");
         note = F(
-            $"; page-view {item} {hand}: angle {angle:0.000} of the view ({solid:0.00} sr), visible {visible:0.00} ({against})"
+            $"; page-view {item} {hand} at {where}: angle {angle:0.000} of the view ({solid:0.00} sr), visible {visible:0.00}, nearest arm {margin:0.000} m off a sample's line ({against})"
         );
         if (!float.IsNaN(masterAngle) && !(angle >= masterAngle))
             return F($"{item} {hand}: the page fills less of the view than master's") + note;
@@ -325,12 +340,25 @@ internal sealed partial class SelfTestRunner
         return null;
     }
 
+    /// <summary>The head turned to the open Guidebook's page centre and settled, twice (the page at the hand is posed
+    /// from the eyes, so it moves a little as they turn): a reader looks at the page, not at the hand holding it. Used
+    /// before every judged page-view on both builds.</summary>
+    IEnumerator LookAtGuidebookPage(Guidebook book)
+    {
+        for (int i = 0; i < 2 && GuidebookPage(book, pageCorners); i++)
+        {
+            LookAtPoint((pageCorners[0] + pageCorners[2]) * 0.5f);
+            yield return GlanceSettled(1f);
+        }
+    }
+
     /// <summary><see cref="PageViewJudge"/> on the open Guidebook (<see cref="GuidebookPage"/>).</summary>
     static string GuidebookPageViewJudge(
         Guidebook book,
         bool left,
         float masterAngle,
         float masterVisible,
+        string where,
         out string note
     )
     {
@@ -342,6 +370,7 @@ internal sealed partial class SelfTestRunner
                 pageCorners,
                 masterAngle,
                 masterVisible,
+                where,
                 out note,
                 out _
             )

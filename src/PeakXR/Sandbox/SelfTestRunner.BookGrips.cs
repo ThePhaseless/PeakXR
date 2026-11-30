@@ -1038,7 +1038,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         // Up before the eyes on its own side, far enough that the edge hold keeps the hand on the page's edge (a hand
-        // nearer than about 0.3 m comes off it, BookPose.ComputeHeld).
+        // nearer than about 0.33 m comes off it, BookPose.ComputeHeld).
         HeadFrame(out var head, out var forward, out var right);
         yield return MoveTrack(
             left,
@@ -1098,8 +1098,7 @@ internal sealed partial class SelfTestRunner
         // large in the left eye's view and as uncovered as master's page above the hand, the hand still at its edge
         // and the centre no nearer than BookPose.OpenNearest.
         yield return HoldNaturally(left);
-        LookAtHand(left);
-        yield return GlanceSettled(1f);
+        yield return LookAtGuidebookPage(book);
         yield return Wait(0.3f);
         yield return GuidebookEdgeMedian(book, info, left);
         float natural = guidebookEdgeOff;
@@ -1109,6 +1108,7 @@ internal sealed partial class SelfTestRunner
             left,
             MasterGuidebookPageAngle,
             MasterGuidebookPageVisible,
+            "the natural hold, looking at the page (vr.598)",
             out var view
         );
         var held = F(
@@ -1325,8 +1325,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The book held in the <paramref name="left"/> hand turned level so its two edge hand points run along the
-    /// shoulder line, then carried so the main point and the free point's middle over a full open (the free edge
-    /// spreads <see cref="BookOpenGrowth"/> from the main hand, TwoHandPose's holdFirst) sit about the chest, 0.3 m
+    /// shoulder line, then carried so the main point and the free point's middle over a full open (on the Book of Bones,
+    /// opened in both hands, the free edge spreads <see cref="BookOpenGrowth"/> from the main hand, TwoHandPose's
+    /// holdFirst) sit about the chest, 0.3 m
     /// before it: the main point, the free point and the free point opened each within reach of its own hand's
     /// shoulder (<see cref="BookChestReach"/>, a failure past it), whichever way the hold lays the book. Posed again
     /// after looking at the free point, as the join's close does: the head turns to it and the body, whose shoulders
@@ -1351,10 +1352,13 @@ internal sealed partial class SelfTestRunner
                 held.transform.TransformPoint(info.BookPoint(BookHold.Edge, hand))
             );
         Vector3 Shoulder(bool hand) => ReachShoulder(c, driver, hand);
+        // Only the Book of Bones is opened in both hands; the joined Guidebook lets go as it opens.
+        var growth =
+            held.GetComponentInChildren<Action_BookOfBonesAnim>(true) != null
+                ? BookOpenGrowth(held, left)
+                : Vector3.zero;
         Vector3 Opened() =>
-            Point(free)
-            + held.transform.TransformVector(BookOpenGrowth(held, left))
-                * HeldItemScale.Factor(held);
+            Point(free) + held.transform.TransformVector(growth) * HeldItemScale.Factor(held);
         float main = 0f,
             other = 0f,
             opened = 0f;
@@ -1498,7 +1502,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// Why the <c>HandBook.TryPose</c> pose does not put the hand bone on its outer edge (Core
     /// <c>BookPose.ComputeHeld</c>: <c>BookPose.OpenEdgeGap</c> past it, <c>BookPose.OpenEdgeDrop</c> of the half height
-    /// below the centre), or null: a hand nearer the eyes than the smallest page needs (about 0.3 m) leaves the edge
+    /// below the centre), or null: a hand nearer the eyes than the smallest page needs (about 0.33 m) leaves the edge
     /// (documented, accepted).
     /// </summary>
     static string EdgeHoldMoved(VRRig rig, bool left, bool passport)

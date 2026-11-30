@@ -1091,7 +1091,7 @@ internal sealed partial class SelfTestRunner
     /// edge hold puts it (the right hand at the right edge, the left at the left, <c>BookPose.OpenEdgeGap</c> outside it
     /// and <c>BookPose.OpenEdgeDrop</c> of the half height below the centre), unless the hand sat too near the eyes for
     /// the edge (noted); and, as the left eye sees it (<see cref="PageView"/>, logged
-    /// <c>[selftest] page-view Passport &lt;hand&gt;</c>), no page sample covered by a drawn hand or forearm (#221: the
+    /// <c>[selftest] page-view Passport &lt;hand&gt;</c>, the head first turned to the page), no page sample covered by a drawn hand or forearm (#221: the
     /// hand holds the rim from outside) and the page at least <see cref="MasterPassportPageAngle"/> of the view (not
     /// judged while NaN).</summary>
     IEnumerator PassportShot()
@@ -1119,6 +1119,13 @@ internal sealed partial class SelfTestRunner
             // Held, not floating: the page centre on the book pose (BookPose.ComputeHeld through HandBook.TryPose), and
             // the hand bone at the page's outer edge: its middle pushed out by the open gap along the page, then down.
             bool left = HandBook.BookInLeftHand();
+            // A reader looks at the page (the pose follows the eyes, so twice), as the page-view measure does on both
+            // builds.
+            for (int i = 0; i < 2; i++)
+            {
+                LookAtPoint(CentreOf(canvas.transform));
+                yield return GlanceSettled(1f);
+            }
             var centre = CentreOf(canvas.transform);
             HandBook.TryPose(VRRig.Instance, left, true, out var pose, out _);
             var corners = new Vector3[4];
@@ -1138,6 +1145,7 @@ internal sealed partial class SelfTestRunner
                 corners,
                 MasterPassportPageAngle,
                 float.NaN,
+                "the open passport (vr.70)",
                 out var view,
                 out float uncovered
             );
