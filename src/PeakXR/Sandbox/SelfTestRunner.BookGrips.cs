@@ -462,7 +462,12 @@ internal sealed partial class SelfTestRunner
             );
             // Judged apart from the driver's grip: the drawn fist on the seat the live edge gives it (the front turn
             // pivots about the fist, so it stays there).
-            fist = Mathf.Max(fist, BookFistOff(c, driver, held, info, left, BookHold.Edge));
+            // Against this frame's seat and last frame's: the drawn fist follows the driver's read, which can lag
+            // this info's by one frame of the open.
+            fist = Mathf.Max(
+                fist,
+                BookFistOff(c, driver, held, info, left, BookHold.Edge, pivot - lastPivot)
+            );
             // Noted: the driver's grip itself rides the live edge (off it by the front turn about the fist only).
             gripOff = Mathf.Max(
                 gripOff,
@@ -567,6 +572,7 @@ internal sealed partial class SelfTestRunner
         bool free = !left;
         var endOfFrame = new WaitForEndOfFrame();
         var freeEdge0 = info.BookPoint(BookHold.Edge, free);
+        var lastOwn = freeEdge0;
         float main = 0f,
             second = 0f,
             grip = 0f;
@@ -589,14 +595,23 @@ internal sealed partial class SelfTestRunner
             if (ghost.Read(driver, free))
             {
                 judged++;
+                // This frame's edge or last frame's: the drawn hand follows the driver's read, up to a frame behind.
+                var bone = DrawnHandBone(c, free);
                 second = Mathf.Max(
                     second,
-                    Vector3.Distance(
-                        DrawnHandBone(c, free),
-                        HeldItemScale.ToVisual(held, held.transform.TransformPoint(own))
+                    Mathf.Min(
+                        Vector3.Distance(
+                            bone,
+                            HeldItemScale.ToVisual(held, held.transform.TransformPoint(own))
+                        ),
+                        Vector3.Distance(
+                            bone,
+                            HeldItemScale.ToVisual(held, held.transform.TransformPoint(lastOwn))
+                        )
                     )
                 );
             }
+            lastOwn = own;
             if (driver.SecondGripItemLocal(out var g, out _))
                 grip = Mathf.Max(grip, Vector3.Distance(g, own));
         }
@@ -933,7 +948,7 @@ internal sealed partial class SelfTestRunner
         float off = guidebookEdgeOff;
         string moved = guidebookMoved;
         var line = F(
-            $"; trigger open: hand bone {off:0.000} m off the open outer edge (median of {GuidebookFrames} frames at their end, pose gap {guidebookPoseGap:0.000} m, the readable rule moved the book on {guidebookMovedFrames})"
+            $"; trigger open: hand bone {off:0.000} m off the open outer edge (median of {GuidebookFrames} frames at their end, pose gap {guidebookPoseGap:0.000} m, the readable rule moved the book on {guidebookMovedFrames} of {GuidebookFrames} frames)"
         );
         if (moved != null)
             line += " (" + moved + ", not judged)";
@@ -1129,7 +1144,8 @@ internal sealed partial class SelfTestRunner
         Item held,
         ItemHoldInfo info,
         bool left,
-        BookHold hold
+        BookHold hold,
+        Vector3 step = default
     )
     {
         var rig = HandRig.Built(left);
@@ -1138,7 +1154,12 @@ internal sealed partial class SelfTestRunner
         var want = held.transform.TransformPoint(
             FistOnGrip(info.BookPoint(hold, left), info.BookRotFor(hold, left), rig)
         );
-        return Vector3.Distance(DrawnFist(c, driver, left), want);
+        var fist = DrawnFist(c, driver, left);
+        // FistOnGrip is linear in the grip point, so last frame's seat is this one less the point's step.
+        return Mathf.Min(
+            Vector3.Distance(fist, want),
+            Vector3.Distance(fist, want - held.transform.TransformVector(step))
+        );
     }
 
     /// <summary>

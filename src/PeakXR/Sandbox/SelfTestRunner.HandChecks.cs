@@ -546,7 +546,7 @@ internal sealed partial class SelfTestRunner
             shifted = Vector3.Distance(now, at);
         }
         var note = F(
-            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge (medians of {GuidebookFrames} frames, the readable rule moved the book on {guidebookMovedFrames}){(moved != null ? " (" + moved + ", not judged)" : "")}; after a 0.3 m move {after:0.000} m from the new pose, moved {shifted:0.00} m (PoseGuidebook, HandBook.GuidebookTarget)"
+            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge (medians of {GuidebookFrames} frames, the readable rule moved the book on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}; after a 0.3 m move {after:0.000} m from the new pose, moved {shifted:0.00} m (PoseGuidebook, HandBook.GuidebookTarget)"
         );
         if (after > 0.05f || shifted < 0.2f)
         {
