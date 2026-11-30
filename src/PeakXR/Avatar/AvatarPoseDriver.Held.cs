@@ -125,10 +125,11 @@ public partial class AvatarPoseDriver
                     $"[avatar.local] {item.name} attach: put on the {(Pose.ItemInLeftHand ? "left" : "right")} hand's pose first, the equip had placed it for the other hand"
                 );
         }
-        if (StrapCarried(item))
+        if (StrapCarried(item) || (armBlend.Weight >= 1f && RidesGameHold(item)))
         {
-            // No weld, ours or the game's: FollowHeld carries the pack free from its next tick. It passes the body
-            // from here, as a welded item does from its weld (the equip has just turned its colliders back on).
+            // No weld, ours or the game's: FollowHeld carries the pack free from its next tick, on its strap pose or,
+            // with its hand out of tracking, on the game's hold. It passes the body from here, as a welded item does
+            // from its weld (the equip has just turned its colliders back on).
             DestroyItemJoint();
             weldGate.LetGo();
             if (!ReferenceEquals(passItem, item))
@@ -189,9 +190,10 @@ public partial class AvatarPoseDriver
     /// <summary>
     /// A free item goes back to the game's own two-hand weld (CharacterItems.AttachItem, CharacterItems.cs:641; its
     /// prefix falls through to vanilla while our attach declines). That attach puts both ragdoll hands on the item's
-    /// grips wherever it lies (:643-646). A pack rides free on every tick, so each fall, pass-out and lost hand comes
-    /// here with it hanging at its strap pose, in its holder's legs: it first goes where the game holds it, as the
-    /// equip places it (:618), or the 50 kg weld made off the arms throws the body (#230, #257).
+    /// grips wherever it lies (:643-646). A pack rides free on every tick, so each fall, pass-out and emote comes here
+    /// with it hanging at its strap pose, in its holder's legs: it first goes where the game holds it, as the equip
+    /// places it (:618), or the 50 kg weld made off the arms throws the body (#230, #257). A hand lost with the arms
+    /// still driven never comes here (<see cref="CarryOnGameHold"/>).
     /// </summary>
     private void HandBack(Item item)
     {
@@ -245,15 +247,7 @@ public partial class AvatarPoseDriver
         rig = null;
         xPos = default;
         xRot = Quaternion.identity;
-        if (
-            !HasFreshPose
-            || ArmsSuspended
-            || item == null
-            || !AvatarConfig.Instance.RetargetItems
-            || !EnsureRig()
-            || !hold.Bind(item)
-            || RocketLit(item)
-        )
+        if (!ArmsCarry(item))
             return false;
         var pose = Pose;
         left = pose.ItemInLeftHand;
@@ -262,6 +256,17 @@ public partial class AvatarPoseDriver
         rig = left ? leftRig : rightRig;
         return ItemInController(rig, out xPos, out xRot);
     }
+
+    /// <summary><see cref="HandCarries"/> but for the holding hand's own tracking: the arms are driven and may carry
+    /// <paramref name="item"/>.</summary>
+    private bool ArmsCarry(Item item) =>
+        HasFreshPose
+        && !ArmsSuspended
+        && item != null
+        && AvatarConfig.Instance.RetargetItems
+        && EnsureRig()
+        && hold.Bind(item)
+        && !RocketLit(item);
 
     private Item rocketOf;
     private Rocketpack rocket;
@@ -735,6 +740,7 @@ public partial class AvatarPoseDriver
     internal bool FollowHeld(Item item)
     {
         HeldItemGap = -1f;
+        OnGameHold = false;
         if (
             item == null
             || item.rig == null
@@ -742,6 +748,9 @@ public partial class AvatarPoseDriver
             || !TryGetItemWorldPose(out var target, out var targetRot)
         )
         {
+            // Only the holding hand is missing, the arms still driven: a local strap pack keeps riding free.
+            if (RidesGameHold(item))
+                return CarryOnGameHold(item);
             // No hand-carried pose (arms ragdolled, no tracking): back to vanilla's weld, body collisions restored.
             haveLastTarget = false;
             if (weldGate.Released || remoteFree)
@@ -1024,6 +1033,71 @@ public partial class AvatarPoseDriver
                     )
                 );
             }
+        }
+        return true;
+    }
+
+    /// <summary>Self-test (vr.594b): the last physics tick carried the local pack free on the game's hold
+    /// (<see cref="CarryOnGameHold"/>).</summary>
+    internal bool OnGameHold { get; private set; }
+
+    /// <summary>The local strap pack <paramref name="item"/> has its holding hand out of tracking while the arms are
+    /// driven at all (Core <see cref="ItemFollow.RidesGameHold"/>).</summary>
+    private bool RidesGameHold(Item item)
+    {
+        bool arms = item != null && item.rig != null && armBlend.Weight > 0f && ArmsCarry(item);
+        var pose = Pose;
+        return ItemFollow.RidesGameHold(
+            arms && Owner.IsLocal && hold.Strap,
+            arms,
+            pose.ItemInLeftHand ? pose.HasLeftHand : pose.HasRightHand
+        );
+    }
+
+    /// <summary>
+    /// The local strap pack with its holding hand out of tracking and the arms still driven (Core
+    /// <see cref="ItemFollow.RidesGameHold"/>): it rides free on the game's own hold (CharacterItems.cs:707-717, the
+    /// look rotation), where the game's arm animation puts that hand, and keeps passing its holder's body until the
+    /// hand is back. Any game weld on it goes at once (an equip made with the hand lost), each tick it is looked
+    /// for, since the equip's attach can come at any tick. True skips vanilla's spring.
+    /// </summary>
+    private bool CarryOnGameHold(Item item)
+    {
+        var body = item.rig;
+        var target = Owner.refs.items.GetItemHoldPos(item, true);
+        var rot = Quaternion.LookRotation(Owner.data.lookDirection, Owner.data.lookDirection_Up);
+        OnGameHold = true;
+        haveLastTarget = false;
+        if (!weldGate.Released)
+            weldGate.LetGo();
+        DestroyItemJoint();
+        bool gameLeft = GameWeld(BodypartType.Hand_L, body, true, true);
+        bool gameRight = GameWeld(BodypartType.Hand_R, body, true, true);
+        if (
+            !ReferenceEquals(passItem, item)
+            && ItemFollow.PassesBodyFree(EquipSettled, gameLeft || gameRight)
+        )
+            PassBody(item);
+        body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+        // The body's own motion stands in for the hand's: the hold moves with the hip.
+        var carried = hip.Rig.linearVelocity;
+        if (
+            ItemFollow.Snaps(Vector3.Distance(body.position, target))
+            && SnapClear(item, PlaceCentre(item, body, target, rot))
+        )
+        {
+            body.position = target;
+            body.rotation = rot;
+            body.linearVelocity = carried;
+            body.angularVelocity = Vector3.zero;
+        }
+        else
+        {
+            float dt = Time.fixedDeltaTime;
+            body.linearVelocity = ItemFollow
+                .Velocity(body.position.N(), target.N(), carried.N(), dt)
+                .U();
+            body.angularVelocity = ItemFollow.Spin(body.rotation.N(), rot.N(), dt).U();
         }
         return true;
     }

@@ -777,4 +777,42 @@ public class ItemFollowTests
         // equip's settle rode free in its holder's legs until the settle ended.
         Assert.True(ItemFollow.PassesBodyFree(equipSettled: false, fromGameWeld: true));
     }
+
+    [Fact]
+    public void AStrapPackWhoseHoldingHandIsLostRidesTheGamesHoldFree()
+    {
+        // The other arm is still tracked: the game's two-hand weld would tie it to 50 kg held where the game holds it,
+        // and the hip went 0.44 m at 2 m/s around such a weld (vr.594b).
+        Assert.True(
+            ItemFollow.RidesGameHold(localStrap: true, armsCarry: true, handTracked: false)
+        );
+    }
+
+    [Fact]
+    public void AStrapPackInATrackedHandRidesItsStrapPose()
+    {
+        Assert.False(
+            ItemFollow.RidesGameHold(localStrap: true, armsCarry: true, handTracked: true)
+        );
+    }
+
+    [Fact]
+    public void AStrapPackWithTheArmsLetGoGoesBackToTheGamesWeld()
+    {
+        // A fall, a pass-out, an emote, a stale pose: no tracked arm is left to pull on that weld.
+        Assert.False(
+            ItemFollow.RidesGameHold(localStrap: true, armsCarry: false, handTracked: false)
+        );
+        Assert.False(
+            ItemFollow.RidesGameHold(localStrap: true, armsCarry: false, handTracked: true)
+        );
+    }
+
+    [Fact]
+    public void AnyOtherItemWithItsHandLostKeepsItsWeld()
+    {
+        Assert.False(
+            ItemFollow.RidesGameHold(localStrap: false, armsCarry: true, handTracked: false)
+        );
+    }
 }

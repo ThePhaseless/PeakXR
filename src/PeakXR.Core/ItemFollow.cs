@@ -257,6 +257,15 @@ public static class ItemFollow
     public static bool PassesBodyFree(bool equipSettled, bool fromGameWeld) =>
         equipSettled || fromGameWeld;
 
+    /// <summary>The local pack on its strap (<paramref name="localStrap"/>) rides free on the game's own hold: its
+    /// holding hand is out of tracking while the arms are still driven (<paramref name="armsCarry"/>). The game's
+    /// two-hand weld would tie the other, tracked arm to 50 kg held where the game holds it; around such a weld the hip
+    /// went 0.44 m at 2 m/s (vr.594b, #257). With the arms let go (a fall, a pass-out, an emote, a stale pose) no arm
+    /// pulls on that weld and the pack goes back to it; any other item keeps its one-hand weld, which follows the
+    /// game's arm.</summary>
+    public static bool RidesGameHold(bool localStrap, bool armsCarry, bool handTracked) =>
+        localStrap && armsCarry && !handTracked;
+
     /// <summary>Farthest (m) the arm reaches past its ragdoll hand while the weld keeps an item the world holds back
     /// (<see cref="HeldBackReach"/>).</summary>
     public const float HeldBackPress = 0.05f;
