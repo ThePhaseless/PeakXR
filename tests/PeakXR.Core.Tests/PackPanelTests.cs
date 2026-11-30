@@ -274,12 +274,55 @@ public class PackPanelTests
     static Vector3 LowerEdge(Vector3 pos, Quaternion rot, int rows, float scale) =>
         pos + UnityQuat.Rotate(rot, new Vector3(0f, -PackPanelLayout.Size(rows, scale).Y / 2f, 0f));
 
+    // A panel 0.5 m ahead and 0.3 m down, 0.2 m half wide: about 22 degrees either side.
+    static readonly Vector3 PanelAhead = Eye + new Vector3(0f, -0.3f, 0.5f);
+    const float PanelHalfWidth = 0.2f;
+
     [Fact]
     public void ItemFloor_IsTheItemsDrawnTopPlusTheMargin()
     {
         var centre = Eye + new Vector3(0f, 0f, 1f);
-        float floor = PackPanelPose.ItemFloor(Eye, centre, 0.1f);
+        float floor = PackPanelPose.ItemFloor(Eye, centre, 0.1f, PanelAhead, PanelHalfWidth);
         TestUtil.Near(MathF.Asin(0.1f) * 180f / MathF.PI + PackPanelPose.ItemMarginDegrees, floor);
+    }
+
+    [Theory]
+    [InlineData(60f)]
+    [InlineData(-60f)]
+    [InlineData(180f)]
+    public void ItemFloor_AnItemOffToTheSideOfThePanel_LiftsNothing(float azimuth)
+    {
+        float a = azimuth * MathF.PI / 180f;
+        var centre = Eye + new Vector3(MathF.Sin(a) * 0.6f, -0.3f, MathF.Cos(a) * 0.6f);
+        Assert.True(
+            float.IsNegativeInfinity(
+                PackPanelPose.ItemFloor(Eye, centre, 0.1f, PanelAhead, PanelHalfWidth)
+            )
+        );
+    }
+
+    [Fact]
+    public void ItemFloor_AnItemOverlappingAtTheEdge_StillLifts()
+    {
+        // Centre 30 degrees out, its 10-degree radius reaching into the panel's 22.
+        float a = 30f * MathF.PI / 180f;
+        var centre = Eye + new Vector3(MathF.Sin(a) * 0.6f, -0.3f, MathF.Cos(a) * 0.6f);
+        float r = MathF.Sin(10f * MathF.PI / 180f) * Vector3.Distance(centre, Eye);
+        Assert.True(
+            float.IsFinite(PackPanelPose.ItemFloor(Eye, centre, r, PanelAhead, PanelHalfWidth))
+        );
+    }
+
+    [Fact]
+    public void ItemFloor_AnItemAtTheFace_LiftsNothing()
+    {
+        // At the mouth (eaten, drunk): nearer than a book ever comes, filling the view whatever the panel does.
+        var centre = Eye + new Vector3(0f, -0.1f, 0.15f);
+        Assert.True(
+            float.IsNegativeInfinity(
+                PackPanelPose.ItemFloor(Eye, centre, ItemRadius, PanelAhead, PanelHalfWidth)
+            )
+        );
     }
 
     [Theory]
@@ -298,7 +341,15 @@ public class PackPanelTests
             out var r0,
             out float s0
         );
-        float floor = PackPanelPose.ItemFloor(Eye, ItemAt, ItemRadius);
+        // The item under the panel, on whichever side it hangs.
+        var item = new Vector3(p0.X, ItemAt.Y, ItemAt.Z);
+        float floor = PackPanelPose.ItemFloor(
+            Eye,
+            item,
+            ItemRadius,
+            p0,
+            PackPanelLayout.Size(4, s0).X / 2f
+        );
         // The case the rule is for: unlifted, the panel's lower edge lies below the item's top.
         Assert.True(Elevation(LowerEdge(p0, r0, 4, s0)) < floor - 2f);
         PackPanelPose.Held(
@@ -333,9 +384,16 @@ public class PackPanelTests
             1f,
             out var p0,
             out var r0,
-            out _
+            out float s0
         );
-        float floor = PackPanelPose.ItemFloor(Eye, Eye + new Vector3(0.2f, -1.2f, 0.3f), 0.05f);
+        float floor = PackPanelPose.ItemFloor(
+            Eye,
+            new Vector3(p0.X, Eye.Y - 1.2f, p0.Z),
+            0.05f,
+            p0,
+            PackPanelLayout.Size(4, s0).X / 2f
+        );
+        Assert.True(float.IsFinite(floor));
         PackPanelPose.Held(
             Carrying,
             Eye,
@@ -353,10 +411,10 @@ public class PackPanelTests
     }
 
     [Fact]
-    public void Held_AnItemAtTheMouth_KeepsThePanelInView()
+    public void Held_AFloorOverhead_KeepsThePanelInView()
     {
-        // Inside its own radius from the eye: the item's top is straight up.
-        float floor = PackPanelPose.ItemFloor(Eye, Eye + new Vector3(0f, -0.05f, 0.1f), ItemRadius);
+        // An item held high over the panel: its top far above the eye line.
+        const float floor = 60f;
         PackPanelPose.Held(
             Carrying,
             Eye,

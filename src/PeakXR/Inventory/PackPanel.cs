@@ -720,7 +720,8 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>
     /// The floor the carried panel's lower edge keeps over the item the free hand holds (Core
     /// <see cref="PackPanelPose.ItemFloor"/>), or none. The panel is drawn over everything, so lying on that item it hid
-    /// it (vr.588). The item is measured once, as it comes into the hand (<see cref="MeasureItem"/>; again for up to
+    /// it (vr.588). Only for an item under the panel in azimuth and away from the face, and never while it is being
+    /// used (Core <see cref="PackPanelPose.ItemFloor"/>). The item is measured once, as it comes into the hand (<see cref="MeasureItem"/>; again for up to
     /// <see cref="RemeasureSeconds"/> while its colliders are off); each frame then costs one point carried through its
     /// transform. While the free hand's laser is on the panel (last frame's pick)
     /// the floor holds: a panel that rose with an item aimed at it would run from the laser, and the item that arrives
@@ -745,10 +746,18 @@ internal sealed class PackPanel : IGripExtension
             remeasureUntil = 0f;
         if (handPanel[carryLeft ? 1 : 0] == CarriedPanel)
             return itemFloor;
-        if (item == null)
+        // Being used (eaten at the mouth, a use in progress): the item is where the use needs it, not under the panel.
+        if (
+            item == null
+            || item.isUsingPrimary
+            || item.isUsingSecondary
+            || PhysicalInteraction.PrimaryAtMouth
+        )
             itemFloor = float.NegativeInfinity;
         else
         {
+            // Against last frame's panel: the lift moves it only up, so its span in azimuth stays.
+            var carried = panels[CarriedPanel];
             var centre = HeldItemScale.ToVisual(
                 item,
                 item.transform.TransformPoint(measuredCentre)
@@ -756,7 +765,9 @@ internal sealed class PackPanel : IGripExtension
             itemFloor = PackPanelPose.ItemFloor(
                 eye.N(),
                 centre.N(),
-                measuredHalf * HeldItemScale.Factor(item)
+                measuredHalf * HeldItemScale.Factor(item),
+                carried.Position.N(),
+                PackPanelLayout.Size(carried.Rows, carried.Scale).X * 0.5f
             );
         }
         return itemFloor;

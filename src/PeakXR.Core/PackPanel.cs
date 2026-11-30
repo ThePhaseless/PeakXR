@@ -90,8 +90,8 @@ public static class PackPanelLayout
 
 /// <summary>
 /// Where a pocket panel sits: above the carrying hand for your carried pack (the passport's <see cref="BookPose"/>, so
-/// it reads and never covers the pack hanging below the fist), lifted over the item the free hand holds
-/// (<see cref="ItemFloor"/>, vr.588: the panel is drawn over everything and hid it), or above a pointed pack's top,
+/// it reads and never covers the pack hanging below the fist), lifted over the item the free hand holds when that
+/// item is under it (<see cref="ItemFloor"/>, vr.588: the panel is drawn over everything and hid it), or above a pointed pack's top,
 /// nudged toward the eye. Both face the eyes, world-stable, and size their rows by
 /// <see cref="PackPanelLayout.RowHeight"/> where they end up.
 /// </summary>
@@ -164,20 +164,38 @@ public static class PackPanelPose
         }
     }
 
-    /// <summary>The floor <see cref="Held"/> takes for an item drawn within <paramref name="radius"/> m of
+    /// <summary>
+    /// The floor <see cref="Held"/> takes for an item drawn within <paramref name="radius"/> m of
     /// <paramref name="centre"/>: its top as the eye sees it (the sphere's outline) plus <see cref="ItemMarginDegrees"/>,
-    /// degrees above the eyes' horizon; 90 plus the margin when the eye is inside it.</summary>
-    public static float ItemFloor(Vector3 eye, Vector3 centre, float radius)
+    /// degrees above the eyes' horizon; 90 plus the margin when the eye is inside it. None (negative infinity) when it
+    /// cannot be under the panel: off to the side of the panel at <paramref name="panel"/>,
+    /// <paramref name="panelHalfWidth"/> m half wide (their spans in azimuth from the eye do not meet), or at the face,
+    /// nearer than <see cref="BookPose.MinReach"/> (eaten, drunk, looked through), where it fills the view whatever
+    /// the panel does and a lift would only put the panel in front of the eyes.
+    /// </summary>
+    public static float ItemFloor(
+        Vector3 eye,
+        Vector3 centre,
+        float radius,
+        Vector3 panel,
+        float panelHalfWidth
+    )
     {
         var to = centre - eye;
         float d = to.Length();
-        float top =
-            d <= radius
-                ? 90f
-                : (
-                    MathF.Atan2(to.Y, MathF.Sqrt((to.X * to.X) + (to.Z * to.Z)))
-                    + MathF.Asin(radius / d)
-                ) / Rad;
+        float flat = MathF.Sqrt((to.X * to.X) + (to.Z * to.Z));
+        var toPanel = panel - eye;
+        float panelFlat = MathF.Sqrt((toPanel.X * toPanel.X) + (toPanel.Z * toPanel.Z));
+        if (d < BookPose.MinReach || panelFlat < 1e-4f)
+            return float.NegativeInfinity;
+        // The panel faces the eye with a level right edge, so its half width spans atan(half / flat) in azimuth.
+        float itemHalf = flat <= radius ? MathF.PI : MathF.Asin(radius / flat);
+        float panelHalf = MathF.Atan(panelHalfWidth / panelFlat);
+        float apart = MathF.Atan2(to.X, to.Z) - MathF.Atan2(toPanel.X, toPanel.Z);
+        apart = MathF.Abs(MathF.Atan2(MathF.Sin(apart), MathF.Cos(apart)));
+        if (apart >= itemHalf + panelHalf)
+            return float.NegativeInfinity;
+        float top = d <= radius ? 90f : (MathF.Atan2(to.Y, flat) + MathF.Asin(radius / d)) / Rad;
         return top + ItemMarginDegrees;
     }
 
