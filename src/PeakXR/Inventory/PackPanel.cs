@@ -130,6 +130,10 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>A take from the carried pack waits this long for the pack to go back on and its item to spawn.</summary>
     private const float TakeWait = 3f;
 
+    /// <summary>How long a held item is measured again while it has no solid collider on (<see cref="FreeItemFloor"/>);
+    /// past it the mesh box stands.</summary>
+    private const float RemeasureSeconds = 1f;
+
     /// <summary>A friend's pack opened through the social hold (<see cref="OpenFor"/>) stays open this long before
     /// it needs a hand's laser on it (shortcut: a fixed hold; tie it to the social hold's hand if it closes too soon).</summary>
     private const float ForcedHold = 1.5f;
@@ -210,12 +214,16 @@ internal sealed class PackPanel : IGripExtension
     private Backpack visualsOf;
     private BackpackVisuals groundVisuals;
 
-    // The free hand's item under the carried panel (vr.588): measured once when it comes into that hand
-    // (MeasureItem), its drawn centre in its own frame and half its drawn box's largest side at game size; the floor
+    // The free hand's item under the carried panel (vr.588): measured when it comes into that hand (MeasureItem, again
+    // each frame for up to RemeasureSeconds while it has no solid collider on), its drawn centre in its own frame and half its drawn box's largest side at game size; the floor
     // the panel's lower edge keeps over it, held while the free hand's laser is on the panel.
     private Item measuredItem;
     private Vector3 measuredCentre;
     private float measuredHalf;
+
+    /// <summary>Until when the item is measured again each frame: it found no enabled solid collider yet (an item
+    /// mid-equip or mid-warp has them off, and its mesh box alone reads far larger than it is drawn).</summary>
+    private float remeasureUntil;
     private float itemFloor = float.NegativeInfinity;
     private static readonly List<Renderer> measureRenderers = new();
     private static readonly List<Collider> measureColliders = new();
@@ -712,8 +720,9 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>
     /// The floor the carried panel's lower edge keeps over the item the free hand holds (Core
     /// <see cref="PackPanelPose.ItemFloor"/>), or none. The panel is drawn over everything, so lying on that item it hid
-    /// it (vr.588). The item is measured once, as it comes into the hand (<see cref="MeasureItem"/>); each frame then
-    /// costs one point carried through its transform. While the free hand's laser is on the panel (last frame's pick)
+    /// it (vr.588). The item is measured once, as it comes into the hand (<see cref="MeasureItem"/>; again for up to
+    /// <see cref="RemeasureSeconds"/> while its colliders are off); each frame then costs one point carried through its
+    /// transform. While the free hand's laser is on the panel (last frame's pick)
     /// the floor holds: a panel that rose with an item aimed at it would run from the laser, and the item that arrives
     /// from a take lands with the laser still on its row.
     /// </summary>
@@ -726,9 +735,14 @@ internal sealed class PackPanel : IGripExtension
         if (!ReferenceEquals(item, measuredItem))
         {
             measuredItem = item;
-            if (item != null)
-                MeasureItem(item);
+            remeasureUntil = Time.unscaledTime + RemeasureSeconds;
         }
+        if (
+            item != null
+            && remeasureUntil > 0f
+            && (MeasureItem(item) || Time.unscaledTime > remeasureUntil)
+        )
+            remeasureUntil = 0f;
         if (handPanel[carryLeft ? 1 : 0] == CarriedPanel)
             return itemFloor;
         if (item == null)
@@ -753,9 +767,10 @@ internal sealed class PackPanel : IGripExtension
     /// shadow-only, not under a nested item; particles, lines and trails have no mesh), carried through each renderer's
     /// transform, or its enabled solid colliders' box when the mesh box is over 1.5 times their largest side (then
     /// the mesh is not the item's own shape: the Apple's read 0.68 m on a fist-sized fruit). The same ruler as
-    /// vr.588's check. Its centre goes into the item's frame and half its largest side is kept.
+    /// vr.588's check. Its centre goes into the item's frame and half its largest side is kept. True when a solid
+    /// collider bounded it.
     /// </summary>
-    private void MeasureItem(Item item)
+    private bool MeasureItem(Item item)
     {
         var mesh = default(Bounds);
         var cols = default(Bounds);
@@ -816,6 +831,7 @@ internal sealed class PackPanel : IGripExtension
             anyMesh || anyCol ? box.center : item.transform.position
         );
         measuredHalf = anyMesh || anyCol ? Largest(box) * 0.5f : 0f;
+        return anyCol;
 
         static float Largest(Bounds b) => Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
     }
