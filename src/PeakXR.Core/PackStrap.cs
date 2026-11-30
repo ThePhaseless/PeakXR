@@ -131,10 +131,11 @@ public static class PackStrap
     /// (<see cref="SwingSolve"/>), then lifted by what is left, no further than the top reaching
     /// <paramref name="fistY"/> (<see cref="CappedLift"/>). Past that cap the place stays in the ground. The real
     /// pack has a body and the world holds it back there. With <paramref name="lay"/> (a pack with no body) it is
-    /// then laid over about the strap, away from plumb, by the least angle that leaves no corner deeper than
-    /// <see cref="RestDepth"/>; the strap stays where it is, so it never rises over the fist, and in a ditch too
-    /// deep for that the angle of least depth stands. Each search costs at most <see cref="SwingSolve.RayBudget"/>
-    /// raycasts, the lay only past the cap. <paramref name="swing"/> is toward plumb, radians (less the lay).
+    /// then laid over about the strap, either way along the swing's axis (searched both ways, the start not probed
+    /// again), by the least angle that leaves no corner deeper than <see cref="RestDepth"/>; the strap stays where it
+    /// is, so it never rises over the fist, and in a ditch too deep for that the angle of least depth stands. Each
+    /// search costs at most <see cref="SwingSolve.RayBudget"/> raycasts, the two lays only past the cap.
+    /// <paramref name="swing"/> is toward plumb, radians, with the lay (negative: laid away from plumb).
     /// <paramref name="asked"/> is what the swing left for the lift, before its cap.
     /// </summary>
     public static void OutOfGround<TProbe>(
@@ -165,17 +166,56 @@ public static class PackStrap
         pos.Y += lift;
         if (!lay || asked - lift <= RestDepth)
             return;
+        // Both ways over, to lying level each way: which side the slope lets the pack down on depends on how the hand
+        // faces it. The better wins: within RestDepth by the least angle, else the least depth.
         float lean = ToPlumb(rot, out var toPlumb);
-        var away = lean > 1e-4f ? -toPlumb : LevelAxis(rot);
-        var over = new SwingSolve((MathF.PI * 0.5f) - lean, corners, RestDepth);
+        var axisOver = lean > 1e-4f ? -toPlumb : LevelAxis(rot);
+        float deep = asked - lift;
+        var away = Lay(ref probe, corners, top, pos, rot, axisOver, (MathF.PI * 0.5f) - lean, deep);
+        var back = Lay(
+            ref probe,
+            corners,
+            top,
+            pos,
+            rot,
+            -axisOver,
+            (MathF.PI * 0.5f) + lean,
+            deep
+        );
+        bool awayRests = away.BestDepth <= RestDepth;
+        bool backRests = back.BestDepth <= RestDepth;
+        bool takeBack =
+            backRests && awayRests ? back.Best < away.Best
+            : backRests || awayRests ? backRests
+            : back.BestDepth < away.BestDepth;
+        var best = takeBack ? back : away;
+        if (best.Best > 0f)
+            Swing(pos, rot, top, takeBack ? -axisOver : axisOver, best.Best, out pos, out rot);
+        swing += takeBack ? best.Best : -best.Best;
+    }
+
+    /// <summary>The least lay about <paramref name="axis"/>, up to <paramref name="range"/> radians, that leaves no
+    /// corner deeper than <see cref="RestDepth"/>; the start, already <paramref name="deep"/>, is not probed.</summary>
+    static SwingSolve Lay<TProbe>(
+        ref TProbe probe,
+        int corners,
+        Vector3 top,
+        Vector3 pos,
+        Quaternion rot,
+        Vector3 axis,
+        float range,
+        float deep
+    )
+        where TProbe : struct, IGroundProbe
+    {
+        var over = new SwingSolve(range, corners, RestDepth);
+        over.Known(deep);
         while (!over.Done)
         {
-            Swing(pos, rot, top, away, over.Angle, out var tryPos, out var tryRot);
+            Swing(pos, rot, top, axis, over.Angle, out var tryPos, out var tryRot);
             over.Feed(probe.Depth(tryPos, tryRot));
         }
-        if (over.Best > 0f)
-            Swing(pos, rot, top, away, over.Best, out pos, out rot);
-        swing -= over.Best;
+        return over;
     }
 
     /// <summary>A level axis to lay a plumb pack over about: its own x, flattened.</summary>
@@ -258,6 +298,14 @@ public static class PackStrap
         public float BestDepth { get; private set; }
 
         /// <summary>How deep the deepest corner lies under the ground at <see cref="Angle"/>, metres (0: clear).</summary>
+        /// <summary>Feeds the depth at the first angle (0) when the caller already knows it: costs no probe, and the
+        /// next <see cref="Angle"/> is the first step.</summary>
+        public void Known(float depth)
+        {
+            probesLeft++;
+            Feed(depth);
+        }
+
         public void Feed(float depth)
         {
             if (Done)

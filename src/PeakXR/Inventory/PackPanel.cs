@@ -667,18 +667,41 @@ internal sealed class PackPanel : IGripExtension
                 carried.Close();
             else
             {
+                // The base placement first: the item gate reads it, so a lifted panel (nearer, wider) never holds
+                // itself up.
+                var handAt = hand.position.N();
+                var forward = rig.Head.forward.N();
                 PackPanelPose.Held(
-                    hand.position.N(),
+                    handAt,
                     eye.N(),
-                    rig.Head.forward.N(),
+                    forward,
                     left,
                     carried.Rows,
                     textScale,
                     out var pos,
                     out var rot,
-                    out carried.Scale,
-                    FreeItemFloor(c, left, eye)
+                    out carried.Scale
                 );
+                float floor = FreeItemFloor(
+                    c,
+                    left,
+                    eye,
+                    pos,
+                    PackPanelLayout.Size(carried.Rows, carried.Scale).X * 0.5f
+                );
+                if (!float.IsNegativeInfinity(floor))
+                    PackPanelPose.Held(
+                        handAt,
+                        eye.N(),
+                        forward,
+                        left,
+                        carried.Rows,
+                        textScale,
+                        out pos,
+                        out rot,
+                        out carried.Scale,
+                        floor
+                    );
                 carried.Position = pos.U();
                 carried.Rotation = rot.U();
             }
@@ -727,7 +750,13 @@ internal sealed class PackPanel : IGripExtension
     /// the floor holds: a panel that rose with an item aimed at it would run from the laser, and the item that arrives
     /// from a take lands with the laser still on its row.
     /// </summary>
-    private float FreeItemFloor(Character c, bool carryLeft, Vector3 eye)
+    private float FreeItemFloor(
+        Character c,
+        bool carryLeft,
+        Vector3 eye,
+        System.Numerics.Vector3 panel,
+        float panelHalfWidth
+    )
     {
         var item = c.data.currentItem;
         bool free = item != null && item is not Backpack && LocalHold.ItemInLeftHand != carryLeft;
@@ -756,8 +785,6 @@ internal sealed class PackPanel : IGripExtension
             itemFloor = float.NegativeInfinity;
         else
         {
-            // Against last frame's panel: the lift moves it only up, so its span in azimuth stays.
-            var carried = panels[CarriedPanel];
             var centre = HeldItemScale.ToVisual(
                 item,
                 item.transform.TransformPoint(measuredCentre)
@@ -766,8 +793,8 @@ internal sealed class PackPanel : IGripExtension
                 eye.N(),
                 centre.N(),
                 measuredHalf * HeldItemScale.Factor(item),
-                carried.Position.N(),
-                PackPanelLayout.Size(carried.Rows, carried.Scale).X * 0.5f
+                panel,
+                panelHalfWidth
             );
         }
         return itemFloor;

@@ -451,10 +451,13 @@ public class PackStrapTests
         out Vector3 pos,
         out Quaternion rot,
         out float lift,
-        out float asked
+        out float asked,
+        float yaw = 0f
     )
     {
-        rot = Quaternion.CreateFromAxisAngle(Vector3.UnitX, lean * Deg);
+        rot =
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw * Deg)
+            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, lean * Deg);
         pos = fist - new Vector3(0f, PackStrap.StrapDrop, 0f) - UnityQuat.Rotate(rot, PackTop);
         PackStrap.OutOfGround(
             ref ground,
@@ -545,5 +548,42 @@ public class PackStrapTests
         Assert.Equal(0f, lift);
         TestUtil.Near(30f * Deg, PackStrap.ToPlumb(rot, out _), 1e-4f);
         TestUtil.Near(fist.Y - PackStrap.StrapDrop, StrapY(pos, rot));
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(90f)]
+    [InlineData(180f)]
+    [InlineData(270f)]
+    public void APlumbStandInOnASlopeLaysOverWhicheverWayItFaces(float yaw)
+    {
+        // Review r6: turned 180 degrees, the one way searched laid it to 90 degrees still 0.09 m in the slope.
+        var slope = new Plane(0.55f, 0.6f);
+        var fist = new Vector3(0f, 1.05f, 0.3f);
+        OutOf(slope, fist, 0f, lay: false, out var hp, out var hr, out _, out _, yaw);
+        Assert.True(
+            slope.Depth(hp, hr) > PackStrap.RestDepth + 0.02f,
+            $"yaw {yaw}: the place is not in the slope"
+        );
+        OutOf(slope, fist, 0f, lay: true, out var pos, out var rot, out _, out _, yaw);
+        Assert.True(StrapY(pos, rot) <= fist.Y + 1e-4f, $"yaw {yaw}: strap over the fist");
+        Assert.InRange(slope.Depth(pos, rot), 0f, PackStrap.RestDepth + 1e-4f);
+    }
+
+    [Fact]
+    public void AKnownStartIsNotProbedAgain()
+    {
+        // The lay starts from a pose already known to be too deep: it costs no probe and is not asked for again.
+        var solve = new PackStrap.SwingSolve(MathF.PI / 2f, 8, PackStrap.RestDepth);
+        solve.Known(0.2f);
+        int probes = 0;
+        while (!solve.Done)
+        {
+            Assert.True(solve.Angle > 0f);
+            probes++;
+            solve.Feed(solve.Angle > 80f * Deg ? 0f : 0.2f);
+        }
+        Assert.InRange(probes, 1, PackStrap.SwingSolve.Steps + PackStrap.SwingSolve.Halvings);
+        Assert.InRange(solve.Best, 80f * Deg, 90f * Deg);
     }
 }
