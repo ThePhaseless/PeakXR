@@ -517,7 +517,8 @@ internal sealed partial class SelfTestRunner
         var at = guidebook.bookTransform.position;
         // Under the chin the book is drawn smaller rather than nearer: its centre stays BookPose.OpenNearest away.
         float near = grips ? GuidebookCentreFromEyes(guidebook, info) : float.NaN;
-        GuidebookPageViewJudge(
+        // Not judged against master here (NaN), so any reason it returns is that the page was not measured.
+        var viewWhy = GuidebookPageViewJudge(
             guidebook,
             bookLeft,
             float.NaN,
@@ -525,6 +526,11 @@ internal sealed partial class SelfTestRunner
             "the chin, looking at the hand (vr.587)",
             out var view
         );
+        if (viewWhy != null)
+        {
+            Fail(viewWhy);
+            yield break;
+        }
         if (grips && !(near >= BookPose.OpenNearest - OpenNearestSlack))
         {
             Fail(

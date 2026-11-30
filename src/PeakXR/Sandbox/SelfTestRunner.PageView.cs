@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using PeakXR.Avatar;
+using PeakXR.Core;
 using PeakXR.VR;
 using UnityEngine;
 
@@ -10,8 +11,8 @@ namespace PeakXR.Sandbox;
 /// How much of a held page the left eye sees (#221): its size in the view and the share of it the drawn hands and
 /// forearms leave uncovered. One measure for the open Guidebook and the passport canvas, in vr.587, vr.598 and vr.70.
 /// It reads only what master 24b8542d also has (<c>Guidebook.bookTransform</c>, <c>VRRig.HeadCamera</c>, the ragdoll's
-/// arm parts through <c>DrawnHands.DrawnBone</c>), so the same file measures master's page for the
-/// <c>Master*</c> constants.
+/// arm parts through <c>DrawnHands.DrawnBone</c>) and Core <see cref="PageCover"/> (copied along), so the same file
+/// measures master's page for the <c>Master*</c> constants.
 /// </summary>
 internal sealed partial class SelfTestRunner
 {
@@ -33,49 +34,19 @@ internal sealed partial class SelfTestRunner
 
     static readonly Vector2 GuidebookPageHalf = new(0.4069f, 0.2574f);
 
-    /// <summary>The page's sample grid, columns by rows, each sample at its cell's centre.</summary>
-    const int PageViewColumns = 9;
-
-    const int PageViewRows = 6;
-
-    // The drawn arm as capsules, metres: the upper arm and forearm about their drawn bones (the scout's arm meshes are
-    // 0.08-0.10 thick), and the closed hand about the controller's grip frame, as the drawn hand is posed from it
-    // (HandRig.BoneFromController: the wrist bone Avatar.WristBack back along the forearm). The fist is the scout's
-    // palm (Core HandScale.References: 0.178 across the fingers, 0.106 thick) closed on the handle: a capsule along the
-    // handle through a point a little toward the back of the hand, and the palm from the wrist to it, both drawn at
-    // Avatar.HandScale about the grip. Core PageCoverTests mirrors these.
-    const float PageUpperArmRadius = 0.05f;
-    const float PageForearmRadius = 0.045f;
-    const float PagePalmRadius = 0.055f;
-    const float PageFistRadius = 0.065f;
-    const float PageFistHalfLength = 0.035f;
-    const float PageFistBack = 0.025f;
-
-    /// <summary>How far short of the page a sample's line from the eye stops, metres: a capsule touching that line
-    /// anywhere before it covers the sample, also one whose axis lies in or behind the page.</summary>
-    const float PageRayStop = 0.005f;
-
-    /// <summary>How far into a sample's line a capsule must reach before the sample counts as covered, metres: the
-    /// capsules sit within about 0.03 m of the drawn mesh, so a graze is not judged.</summary>
-    const float PageCoverSlack = 0.02f;
-
     /// <summary>The capsules a measure needs: four per arm (upper arm, forearm, palm, fist), both arms.</summary>
     const int PageArmCapsules = 8;
 
     static readonly Vector3[] pageCorners = new Vector3[4];
     static readonly Vector4[] pageClipA = new Vector4[16];
     static readonly Vector4[] pageClipB = new Vector4[16];
-    static readonly Vector3[] pageArmA = new Vector3[PageArmCapsules];
-    static readonly Vector3[] pageArmB = new Vector3[PageArmCapsules];
-    static readonly float[] pageArmR = new float[PageArmCapsules];
+    static readonly PageCapsule[] pageArms = new PageCapsule[PageArmCapsules];
 
     /// <summary>The most held-item boxes a measure counts: the passport and the Guidebook draw a handful of meshes.</summary>
     const int PageItemBoxes = 16;
 
-    // The held item's drawn meshes as boxes: each renderer's local bounds in its own transform (null: a world-axis box,
-    // for a renderer whose local bounds sit in another frame), with the scratch list they are read through.
-    static readonly Transform[] pageBoxFrame = new Transform[PageItemBoxes];
-    static readonly Bounds[] pageBoxBounds = new Bounds[PageItemBoxes];
+    // The held item's drawn meshes as boxes, with the scratch list they are read through.
+    static readonly PageBox[] pageBoxes = new PageBox[PageItemBoxes];
     static readonly List<Renderer> pageItemRenderers = new();
 
     /// <summary>The open Guidebook's four page corners, world (bottom-left, top-left, top-right, bottom-right, as
@@ -95,15 +66,14 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// The page with world <paramref name="corners"/> (bottom-left, top-left, top-right, bottom-right) as the left eye
-    /// sees it: <paramref name="angle"/>, the share of that eye's view its outline covers (projected through the eye's
-    /// own view and projection, clipped to the view); <paramref name="solid"/>, the solid angle it subtends,
-    /// steradians; and <paramref name="visible"/>, the share of a <see cref="PageViewColumns"/> x
-    /// <see cref="PageViewRows"/> grid of page points whose line from the eye no drawn upper arm, forearm, palm or fist
-    /// of either side, and no drawn mesh of the held item (other than the page's own, under <paramref name="own"/>),
-    /// reaches into by more than <see cref="PageCoverSlack"/> before the page. <paramref name="margin"/> is the least
-    /// clearance between a sample's line and a capsule or box, metres (negative: it reaches into it), so a pass or
-    /// failure near the model's error shows as such.
+    /// The page with world <paramref name="corners"/> (bottom-left, top-left, top-right, bottom-right), held at its
+    /// <paramref name="left"/> edge, as the left eye sees it: <paramref name="angle"/>, the share of that eye's view its
+    /// outline covers (projected through the eye's own view and projection, clipped to the view);
+    /// <paramref name="solid"/>, the solid angle it subtends, steradians; and <paramref name="cover"/>, Core
+    /// <see cref="PageCover.Measure"/> of the page sampled edge to edge against the drawn upper arm, forearm, palm and
+    /// fist of either side and the held item's drawn meshes (other than the page's own, under <paramref name="own"/>):
+    /// only the holding arm may cover it, inside <see cref="PageCover.RimStrip"/> along the holding edge (the fingers
+    /// wrap the rim). <paramref name="visible"/> is the share of samples nothing covers.
     /// <para>The arm is modelled as capsules: the upper arm and forearm about the drawn bones (<c>DrawnHands.DrawnBone</c>
     /// of the ragdoll's <c>Arm</c>, <c>Elbow</c> and <c>Hand</c> parts), the palm and the closed fist from the drawn
     /// wrist along the controller's grip frame (<see cref="PageArm"/>): within about 0.03 m of the drawn mesh's
@@ -116,14 +86,15 @@ internal sealed partial class SelfTestRunner
     static bool PageView(
         Vector3[] corners,
         Transform own,
+        bool left,
         out float angle,
         out float visible,
         out float solid,
-        out float margin
+        out PageCoverResult cover
     )
     {
         angle = visible = solid = float.NaN;
-        margin = float.PositiveInfinity;
+        cover = default;
         var rig = VRRig.Instance;
         var cam = rig != null ? rig.HeadCamera : null;
         var c = Character.localCharacter;
@@ -142,7 +113,7 @@ internal sealed partial class SelfTestRunner
             proj = cam.projectionMatrix;
         }
         int arms = 0;
-        if (!PageArm(c, rig, true, ref arms) || !PageArm(c, rig, false, ref arms))
+        if (!PageArm(c, rig, true, left, ref arms) || !PageArm(c, rig, false, left, ref arms))
             return false;
         int boxes = PageItem(c, own);
         var eye = view.inverse.MultiplyPoint(Vector3.zero);
@@ -171,40 +142,26 @@ internal sealed partial class SelfTestRunner
         solid =
             Mathf.Abs(TriangleSolidAngle(eye, corners[0], corners[1], corners[2]))
             + Mathf.Abs(TriangleSolidAngle(eye, corners[0], corners[2], corners[3]));
-        int clear = 0;
-        for (int i = 0; i < PageViewColumns; i++)
-        {
-            float u = (i + 0.5f) / PageViewColumns;
-            var bottom = Vector3.Lerp(corners[0], corners[3], u);
-            var top = Vector3.Lerp(corners[1], corners[2], u);
-            for (int j = 0; j < PageViewRows; j++)
-            {
-                var p = Vector3.Lerp(bottom, top, (j + 0.5f) / PageViewRows);
-                float least = float.PositiveInfinity;
-                for (int k = 0; k < arms; k++)
-                    least = Mathf.Min(
-                        least,
-                        PageMiss(eye, p, pageArmA[k], pageArmB[k], pageArmR[k])
-                    );
-                for (int k = 0; k < boxes; k++)
-                    least = Mathf.Min(
-                        least,
-                        PageBoxMiss(eye, p, pageBoxFrame[k], pageBoxBounds[k])
-                    );
-                margin = Mathf.Min(margin, least);
-                if (!(least < -PageCoverSlack))
-                    clear++;
-            }
-        }
-        visible = (float)clear / (PageViewColumns * PageViewRows);
+        cover = PageCover.Measure(
+            eye.N(),
+            corners[0].N(),
+            corners[1].N(),
+            corners[2].N(),
+            corners[3].N(),
+            left,
+            pageArms,
+            arms,
+            pageBoxes,
+            boxes
+        );
+        visible = (float)cover.Clear / cover.Samples;
         return true;
     }
 
-    /// <summary>The <paramref name="left"/> drawn arm's four capsules (upper arm, forearm, palm, fist), added after
-    /// <paramref name="count"/>; false, adding none, for a missing part or controller. The fist hangs off the drawn
-    /// wrist as the drawn hand hangs off the controller (HandRig.BoneFromController), turned by the controller, so a
-    /// hand drawn short of its controller carries its fist with it.</summary>
-    static bool PageArm(Character c, VRRig rig, bool left, ref int count)
+    /// <summary>The <paramref name="left"/> drawn arm's four capsules (upper arm, forearm, palm, fist,
+    /// <see cref="PageCover.AddHand"/>), added after <paramref name="count"/>, marked as the holding arm when it is the
+    /// <paramref name="holdingLeft"/> one; false, adding none, for a missing part or controller.</summary>
+    static bool PageArm(Character c, VRRig rig, bool left, bool holdingLeft, ref int count)
     {
         var parts = c.refs != null && c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
         var controller = rig.Hand(left);
@@ -222,24 +179,26 @@ internal sealed partial class SelfTestRunner
         var shoulder = DrawnHands.DrawnBone(upper.transform).position;
         var elbow = DrawnHands.DrawnBone(fore.transform).position;
         var wrist = DrawnHands.DrawnBone(hand.transform).position;
-        var grip = controller.rotation;
-        float size = AvatarConfig.Instance.HandScale;
-        var fist =
-            wrist
-            - grip * Core.GripFrame.Forearm.U() * AvatarConfig.Instance.WristBack
-            + grip * Core.GripFrame.BackOfHand(left).U() * (PageFistBack * size);
-        var along = grip * Core.GripFrame.ThumbSide.U() * (PageFistHalfLength * size);
-        PageCapsule(shoulder, elbow, PageUpperArmRadius, ref count);
-        PageCapsule(elbow, wrist, PageForearmRadius, ref count);
-        PageCapsule(wrist, fist, PagePalmRadius * size, ref count);
-        PageCapsule(fist - along, fist + along, PageFistRadius * size, ref count);
+        bool rim = left == holdingLeft;
+        pageArms[count++] = new PageCapsule(shoulder.N(), elbow.N(), PageCover.UpperArmRadius, rim);
+        pageArms[count++] = new PageCapsule(elbow.N(), wrist.N(), PageCover.ForearmRadius, rim);
+        count = PageCover.AddHand(
+            wrist.N(),
+            controller.rotation.N(),
+            left,
+            AvatarConfig.Instance.HandScale,
+            AvatarConfig.Instance.WristBack,
+            rim,
+            pageArms,
+            count
+        );
         return true;
     }
 
-    /// <summary>The held item's enabled mesh renderers as boxes (<see cref="pageBoxFrame"/>,
-    /// <see cref="pageBoxBounds"/>), but none under <paramref name="own"/> (the open page itself); their count. A
-    /// mesh renderer's local bounds sit in its own transform; any other renderer's world bounds stand in, axis-aligned.
-    /// A renderer the game or HandBook turned off is not drawn, so it hides nothing.</summary>
+    /// <summary>The held item's drawn mesh renderers as boxes (<see cref="pageBoxes"/>), but none under
+    /// <paramref name="own"/> (the open page itself); their count. A mesh renderer's local bounds sit in its own
+    /// transform; any other renderer's world bounds stand in, axis-aligned. A renderer the game turned off
+    /// (<c>enabled</c>) or HeldPassport hid (<c>forceRenderingOff</c>) is not drawn, so it hides nothing.</summary>
     static int PageItem(Character c, Transform own)
     {
         var item = c.data != null ? c.data.currentItem : null;
@@ -254,161 +213,65 @@ internal sealed partial class SelfTestRunner
             if (
                 r == null
                 || !r.enabled
+                || r.forceRenderingOff
                 || r is not (MeshRenderer or SkinnedMeshRenderer)
                 || (own != null && r.transform.IsChildOf(own))
             )
                 continue;
-            bool local = r is MeshRenderer;
-            pageBoxFrame[n] = local ? r.transform : null;
-            pageBoxBounds[n] = local ? r.localBounds : r.bounds;
-            n++;
+            if (r is MeshRenderer)
+            {
+                var t = r.transform;
+                var b = r.localBounds;
+                pageBoxes[n++] = new PageBox(
+                    NumericsMatrix(t.worldToLocalMatrix),
+                    b.center.N(),
+                    b.extents.N(),
+                    PerMetre(t.lossyScale).N()
+                );
+            }
+            else
+            {
+                var b = r.bounds;
+                pageBoxes[n++] = new PageBox(
+                    System.Numerics.Matrix4x4.Identity,
+                    b.center.N(),
+                    b.extents.N(),
+                    System.Numerics.Vector3.One
+                );
+            }
         }
         pageItemRenderers.Clear();
         return n;
     }
 
-    /// <summary>How far the box <paramref name="bounds"/> in <paramref name="frame"/> (world axes when null) stays off
-    /// the line from <paramref name="eye"/> to the page point <paramref name="p"/>, stopped
-    /// <see cref="PageRayStop"/> short of the page, metres: the least growth of the box, every side moved out alike in
-    /// world metres, at which the line touches it (negative: the box must shrink, so it reaches that far into the
-    /// line; a side shrunk to nothing stays a face, so a thin cover reads by its outline). Found by halving between -0.1 and 0.2 m; past 0.2 m it reads infinite.</summary>
-    static float PageBoxMiss(Vector3 eye, Vector3 p, Transform frame, Bounds bounds)
-    {
-        var to = p - eye;
-        float length = to.magnitude;
-        if (length <= PageRayStop)
-            return float.PositiveInfinity;
-        var end = eye + to * ((length - PageRayStop) / length);
-        var a = frame != null ? frame.InverseTransformPoint(eye) : eye;
-        var b = frame != null ? frame.InverseTransformPoint(end) : end;
-        var scale = frame != null ? frame.lossyScale : Vector3.one;
-        var perMetre = new Vector3(
+    /// <summary>A Unity matrix (column vectors) as System.Numerics takes it (row vectors): its transpose.</summary>
+    static System.Numerics.Matrix4x4 NumericsMatrix(Matrix4x4 m) =>
+        new(
+            m.m00,
+            m.m10,
+            m.m20,
+            m.m30,
+            m.m01,
+            m.m11,
+            m.m21,
+            m.m31,
+            m.m02,
+            m.m12,
+            m.m22,
+            m.m32,
+            m.m03,
+            m.m13,
+            m.m23,
+            m.m33
+        );
+
+    /// <summary>A frame's own units per world metre along each axis, for its lossy <paramref name="scale"/>.</summary>
+    static Vector3 PerMetre(Vector3 scale) =>
+        new(
             1f / Mathf.Max(Mathf.Abs(scale.x), 1e-6f),
             1f / Mathf.Max(Mathf.Abs(scale.y), 1e-6f),
             1f / Mathf.Max(Mathf.Abs(scale.z), 1e-6f)
         );
-        float lo = -0.1f,
-            hi = 0.2f;
-        if (!SegmentHitsBox(a, b, bounds.center, bounds.extents + perMetre * hi))
-            return float.PositiveInfinity;
-        if (SegmentHitsBox(a, b, bounds.center, bounds.extents + perMetre * lo))
-            return lo;
-        for (int i = 0; i < 14; i++)
-        {
-            float mid = (lo + hi) * 0.5f;
-            if (SegmentHitsBox(a, b, bounds.center, bounds.extents + perMetre * mid))
-                hi = mid;
-            else
-                lo = mid;
-        }
-        return hi;
-    }
-
-    /// <summary>Whether segment <paramref name="a"/>-<paramref name="b"/> meets the box about
-    /// <paramref name="centre"/> with half sizes <paramref name="half"/> (slabs). A side shrunk past nothing stays a
-    /// flat face: a thin cover still hides what lies behind its outline.</summary>
-    static bool SegmentHitsBox(Vector3 a, Vector3 b, Vector3 centre, Vector3 half)
-    {
-        half = Vector3.Max(half, Vector3.zero);
-        float t0 = 0f,
-            t1 = 1f;
-        var d = b - a;
-        for (int axis = 0; axis < 3; axis++)
-        {
-            float from = a[axis] - centre[axis];
-            float along = d[axis];
-            if (Mathf.Abs(along) < 1e-9f)
-            {
-                if (Mathf.Abs(from) > half[axis])
-                    return false;
-                continue;
-            }
-            float near = (-half[axis] - from) / along;
-            float far = (half[axis] - from) / along;
-            if (near > far)
-                (near, far) = (far, near);
-            t0 = Mathf.Max(t0, near);
-            t1 = Mathf.Min(t1, far);
-            if (t0 > t1)
-                return false;
-        }
-        return true;
-    }
-
-    static void PageCapsule(Vector3 a, Vector3 b, float r, ref int count)
-    {
-        pageArmA[count] = a;
-        pageArmB[count] = b;
-        pageArmR[count] = r;
-        count++;
-    }
-
-    /// <summary>How far the capsule <paramref name="a"/>-<paramref name="b"/> of radius <paramref name="r"/> stays off
-    /// the line from <paramref name="eye"/> to the page point <paramref name="p"/>, stopped <see cref="PageRayStop"/>
-    /// short of the page, metres; negative when it reaches into that line.</summary>
-    static float PageMiss(Vector3 eye, Vector3 p, Vector3 a, Vector3 b, float r)
-    {
-        var to = p - eye;
-        float length = to.magnitude;
-        if (length <= PageRayStop)
-            return float.PositiveInfinity;
-        ClosestOnSegments(
-            eye,
-            eye + to * ((length - PageRayStop) / length),
-            a,
-            b,
-            out _,
-            out var onRay,
-            out var onArm
-        );
-        return Vector3.Distance(onRay, onArm) - r;
-    }
-
-    /// <summary>The closest points of segments <paramref name="p0"/>-<paramref name="p1"/> and
-    /// <paramref name="q0"/>-<paramref name="q1"/>, and the first one's parameter <paramref name="s"/>.</summary>
-    static void ClosestOnSegments(
-        Vector3 p0,
-        Vector3 p1,
-        Vector3 q0,
-        Vector3 q1,
-        out float s,
-        out Vector3 onP,
-        out Vector3 onQ
-    )
-    {
-        var d1 = p1 - p0;
-        var d2 = q1 - q0;
-        var r = p0 - q0;
-        float a = Vector3.Dot(d1, d1);
-        float e = Vector3.Dot(d2, d2);
-        float f = Vector3.Dot(d2, r);
-        float t;
-        if (e <= 1e-10f)
-        {
-            t = 0f;
-            s = a > 1e-10f ? Mathf.Clamp01(-Vector3.Dot(d1, r) / a) : 0f;
-        }
-        else
-        {
-            float c = Vector3.Dot(d1, r);
-            float b = Vector3.Dot(d1, d2);
-            float denom = a * e - b * b;
-            s = denom > 1e-10f ? Mathf.Clamp01((b * f - c * e) / denom) : 0f;
-            t = (b * s + f) / e;
-            if (t < 0f)
-            {
-                t = 0f;
-                s = a > 1e-10f ? Mathf.Clamp01(-c / a) : 0f;
-            }
-            else if (t > 1f)
-            {
-                t = 1f;
-                s = a > 1e-10f ? Mathf.Clamp01((b - c) / a) : 0f;
-            }
-        }
-        onP = p0 + d1 * s;
-        onQ = q0 + d2 * t;
-    }
 
     /// <summary>Sutherland-Hodgman: the polygon <paramref name="from"/> (<paramref name="n"/> clip-space points) cut to
     /// where <c>kx x + ky y + kw w &gt;= min</c>, into <paramref name="into"/>; its point count.</summary>
@@ -459,10 +322,11 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// Measures the page (<paramref name="corners"/>) the <paramref name="left"/> hand holds and logs
     /// <c>[selftest] page-view &lt;item&gt; &lt;hand&gt;: angle &lt;share of the view&gt; (&lt;sr&gt;) visible
-    /// &lt;share&gt;</c>, the uncovered share in <paramref name="visible"/> (NaN unmeasured). Returns why it falls
-    /// short of master's <paramref name="masterAngle"/> or <paramref name="masterVisible"/> (NaN: not judged, said so
-    /// in <paramref name="note"/>), or that it could not be measured (no head camera, character, drawn arm part or
-    /// controller: a VR run always has them), else null.
+    /// &lt;share&gt;, rim &lt;samples&gt;, covered &lt;samples&gt; of &lt;samples&gt;</c>, the cover in
+    /// <paramref name="cover"/> (its <see cref="PageCoverResult.Covered"/> is what the rim rule fails on; the caller
+    /// judges it). Returns why it falls short of master's <paramref name="masterAngle"/> or
+    /// <paramref name="masterVisible"/> (NaN: not judged, said so in <paramref name="note"/>), or that it could not be
+    /// measured (no head camera, character, drawn arm part or controller: a VR run always has them), else null.
     /// </summary>
     static string PageViewJudge(
         string item,
@@ -473,11 +337,19 @@ internal sealed partial class SelfTestRunner
         float masterVisible,
         string where,
         out string note,
-        out float visible
+        out PageCoverResult cover
     )
     {
         if (
-            !PageView(corners, own, out float angle, out visible, out float solid, out float margin)
+            !PageView(
+                corners,
+                own,
+                left,
+                out float angle,
+                out float visible,
+                out float solid,
+                out cover
+            )
         )
         {
             note =
@@ -485,9 +357,12 @@ internal sealed partial class SelfTestRunner
             return item + ": the page was not measured" + note;
         }
         string hand = left ? "left" : "right";
+        string covers = F(
+            $"visible {visible:0.00}, rim {cover.Rim}, covered {cover.Covered} of {cover.Samples} samples (deepest cover {cover.Reach:0.000} m in from the holding edge; nearest arm or held item {cover.Least:0.000} m off a sample's line)"
+        );
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] page-view {item} {hand}: angle {angle:0.000} of the view ({solid:0.00} sr) visible {visible:0.00} (nearest arm or held item {margin:0.000} m off a sample's line) at {where}"
+                $"[selftest] page-view {item} {hand}: angle {angle:0.000} of the view ({solid:0.00} sr) {covers} at {where}"
             )
         );
         string against =
@@ -495,7 +370,7 @@ internal sealed partial class SelfTestRunner
                 ? "master's not measured yet, not judged"
                 : F($"master's {masterAngle:0.000} and {masterVisible:0.00}");
         note = F(
-            $"; page-view {item} {hand} at {where}: angle {angle:0.000} of the view ({solid:0.00} sr), visible {visible:0.00}, nearest arm or held item {margin:0.000} m off a sample's line ({against})"
+            $"; page-view {item} {hand} at {where}: angle {angle:0.000} of the view ({solid:0.00} sr), {covers} ({against})"
         );
         if (!float.IsNaN(masterAngle) && !(angle >= masterAngle))
             return F($"{item} {hand}: the page fills less of the view than master's") + note;
@@ -526,6 +401,17 @@ internal sealed partial class SelfTestRunner
         for (int i = 0; i < 2 && GuidebookPage(book, pageCorners); i++)
         {
             LookAtPoint((pageCorners[0] + pageCorners[2]) * 0.5f);
+            yield return GlanceSettled(1f);
+        }
+    }
+
+    /// <summary>The head turned to the passport page's centre and settled, twice (the pose follows the eyes). Used
+    /// before every judged passport page-view on both builds.</summary>
+    IEnumerator LookAtPassport(Canvas canvas)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            LookAtPoint(CentreOf(canvas.transform));
             yield return GlanceSettled(1f);
         }
     }

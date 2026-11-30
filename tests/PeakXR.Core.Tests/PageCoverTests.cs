@@ -1,20 +1,13 @@
 namespace PeakXR.Core.Tests;
 
 /// <summary>
-/// The page-view's cover model (self-test <c>SelfTestRunner.PageView</c>, #221), mirrored here in System.Numerics with
-/// its constants: which page samples a drawn arm, palm or fist hides from the eye. The self-test copy stays Unity-only
-/// so the same file measures master's page; these tests pin its geometry against the poses the rig ran.
+/// The page-view's cover model (Core <see cref="PageCover"/>, measured by self-test <c>SelfTestRunner.PageView</c>,
+/// #221): which page samples a drawn arm, palm, fist or held item hides from the eye, and the rim rule: only the
+/// holding arm may cover the page, and only inside <see cref="PageCover.RimStrip"/> along the holding edge.
 /// </summary>
 public class PageCoverTests
 {
-    // SelfTestRunner.PageView's capsules and thresholds, metres, at Avatar.HandScale 1.
-    const float ForearmRadius = 0.045f;
-    const float PalmRadius = 0.055f;
-    const float FistRadius = 0.065f;
-    const float FistHalfLength = 0.035f;
-    const float FistBack = 0.025f;
-    const float RayStop = 0.005f;
-    const float CoverSlack = 0.02f;
+    /// <summary><c>Avatar.WristBack</c>'s default, metres.</summary>
     const float WristBack = 0.07f;
 
     /// <summary>A stand-in for the drawn elbow: the forearm runs this far back along the grip's forearm axis, toward
@@ -24,91 +17,141 @@ public class PageCoverTests
     static readonly Vector3 Eye = Vector3.Zero;
     static readonly Vector3 Up = Vector3.UnitY;
 
-    /// <summary>How far the capsule a-b of radius r stays off the line from the eye to page point p, stopped
-    /// <see cref="RayStop"/> short of the page (PageView.PageMiss); negative when it reaches into that line.</summary>
-    static float Miss(Vector3 p, Vector3 a, Vector3 b, float r)
-    {
-        var to = p - Eye;
-        float length = to.Length();
-        var end = Eye + to * ((length - RayStop) / length);
-        return SegmentDistance(Eye, end, a, b) - r;
-    }
+    /// <summary>A page 0.5 m ahead, square to the eye, 0.4 x 0.3 m, corners as the reader sees them.</summary>
+    static readonly Vector3[] Flat =
+    [
+        new(-0.2f, -0.15f, 0.5f),
+        new(-0.2f, 0.15f, 0.5f),
+        new(0.2f, 0.15f, 0.5f),
+        new(0.2f, -0.15f, 0.5f),
+    ];
 
-    static float SegmentDistance(Vector3 p0, Vector3 p1, Vector3 q0, Vector3 q1)
-    {
-        var d1 = p1 - p0;
-        var d2 = q1 - q0;
-        var r = p0 - q0;
-        float a = Vector3.Dot(d1, d1);
-        float e = Vector3.Dot(d2, d2);
-        float f = Vector3.Dot(d2, r);
-        float c = Vector3.Dot(d1, r);
-        float b = Vector3.Dot(d1, d2);
-        float denom = a * e - b * b;
-        float s = denom > 1e-10f ? Math.Clamp((b * f - c * e) / denom, 0f, 1f) : 0f;
-        float t = e > 1e-10f ? (b * s + f) / e : 0f;
-        if (t < 0f)
-        {
-            t = 0f;
-            s = Math.Clamp(-c / a, 0f, 1f);
-        }
-        else if (t > 1f)
-        {
-            t = 1f;
-            s = Math.Clamp((b - c) / a, 0f, 1f);
-        }
-        return Vector3.Distance(p0 + d1 * s, q0 + d2 * t);
-    }
+    static PageCoverResult Measure(
+        Vector3[] page,
+        bool leftHolds,
+        PageCapsule[] capsules,
+        params PageBox[] boxes
+    ) =>
+        PageCover.Measure(
+            Eye,
+            page[0],
+            page[1],
+            page[2],
+            page[3],
+            leftHolds,
+            capsules,
+            capsules.Length,
+            boxes,
+            boxes.Length
+        );
 
-    /// <summary>The hand's capsules for a controller at <paramref name="grip"/>, turned <paramref name="rot"/>
-    /// (PageView.PageArm): the forearm from the wrist bone, the palm from the wrist to the fist, the fist along the
-    /// handle a little toward the back of the hand.</summary>
-    static (Vector3 A, Vector3 B, float R)[] Hand(Vector3 grip, Quaternion rot, bool left)
+    static Vector3[] Corners(Vector3 centre, Quaternion rot, Vector2 half) =>
+        [
+            centre + UnityQuat.Rotate(rot, new Vector3(-half.X, -half.Y, 0f)),
+            centre + UnityQuat.Rotate(rot, new Vector3(-half.X, half.Y, 0f)),
+            centre + UnityQuat.Rotate(rot, new Vector3(half.X, half.Y, 0f)),
+            centre + UnityQuat.Rotate(rot, new Vector3(half.X, -half.Y, 0f)),
+        ];
+
+    /// <summary>The arm for a controller at <paramref name="grip"/>, turned <paramref name="rot"/>: a forearm from
+    /// the wrist bone back <see cref="ForearmLength"/>, then the palm and fist as PageView builds them
+    /// (<see cref="PageCover.AddHand"/>); <paramref name="rim"/> for the holding arm.</summary>
+    static PageCapsule[] Hand(Vector3 grip, Quaternion rot, bool left, bool rim)
     {
         var wrist = grip + UnityQuat.Rotate(rot, GripFrame.Forearm * WristBack);
-        var fist = grip + UnityQuat.Rotate(rot, GripFrame.BackOfHand(left) * FistBack);
-        var along = UnityQuat.Rotate(rot, GripFrame.ThumbSide * FistHalfLength);
-        return
-        [
-            (
-                wrist,
-                wrist + UnityQuat.Rotate(rot, GripFrame.Forearm * ForearmLength),
-                ForearmRadius
-            ),
-            (wrist, fist, PalmRadius),
-            (fist - along, fist + along, FistRadius),
-        ];
+        var arm = new PageCapsule[3];
+        arm[0] = new PageCapsule(
+            wrist,
+            wrist + UnityQuat.Rotate(rot, GripFrame.Forearm * ForearmLength),
+            PageCover.ForearmRadius,
+            rim
+        );
+        Assert.Equal(3, PageCover.AddHand(wrist, rot, left, 1f, WristBack, rim, arm, 1));
+        return arm;
     }
 
-    /// <summary>The least margin of the page's 9 x 6 sample grid against <paramref name="capsules"/> (PageView), and
-    /// how many samples they cover past <see cref="CoverSlack"/>.</summary>
-    static float Least(
-        Vector3 centre,
-        Quaternion rot,
-        Vector2 half,
-        (Vector3 A, Vector3 B, float R)[] capsules,
-        out int covered
-    )
+    /// <summary>A vertical capsule 0.45 m ahead (0.05 m before the flat page), its axis at <paramref name="x"/>.</summary>
+    static PageCapsule[] Post(float x, float radius, bool rim) =>
+        [new(new Vector3(x, -0.3f, 0.45f), new Vector3(x, 0.3f, 0.45f), radius, rim)];
+
+    [Fact]
+    public void SideSamples_IncludeBothEnds_NoFurtherApartThanTheSpacing()
     {
-        float least = float.PositiveInfinity;
-        covered = 0;
-        for (int i = 0; i < 9; i++)
-        for (int j = 0; j < 6; j++)
+        Assert.Equal(2, PageCover.SideSamples(0f));
+        Assert.Equal(41, PageCover.SideSamples(0.4f));
+        Assert.True(0.45f / (PageCover.SideSamples(0.45f) - 1) <= PageCover.Spacing);
+        Assert.Equal(PageCover.MaxSide, PageCover.SideSamples(5f));
+        Assert.True(PageCover.Spacing < PageCover.RimStrip);
+    }
+
+    [Fact]
+    public void ACoverOnlyOverTheEdgeRow_IsSeen()
+    {
+        // A capsule along the top edge reaching only about 0.01 m into the page: a 9 x 6 grid of cell centres (its top
+        // row 0.025 m in) saw none of it; the edge row does.
+        var top = new PageCapsule[]
         {
-            var local = new Vector3(
-                ((i + 0.5f) / 9f * 2f - 1f) * half.X,
-                ((j + 0.5f) / 6f * 2f - 1f) * half.Y,
-                0f
-            );
-            var p = centre + UnityQuat.Rotate(rot, local);
-            float m = float.PositiveInfinity;
-            foreach (var (a, b, r) in capsules)
-                m = MathF.Min(m, Miss(p, a, b, r));
-            least = MathF.Min(least, m);
-            if (m < -CoverSlack)
-                covered++;
-        }
-        return least;
+            new(new Vector3(-0.1f, 0.185f, 0.45f), new Vector3(0.1f, 0.185f, 0.45f), 0.08f, false),
+        };
+        var result = Measure(Flat, false, top);
+        Assert.True(result.Covered > 0, $"{result}");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheHoldingArm_MayCoverTheRimStrip_AlongItsOwnEdgeOnly(bool left)
+    {
+        // Sight lines cross z = 0.45 at 0.9 of the page's x: a post at 0.23 with radius 0.08 reaches 0.02 into those
+        // within about 0.011 m of the edge at 0.2.
+        float side = left ? -1f : 1f;
+        var rim = Measure(Flat, left, Post(0.23f * side, 0.08f, true));
+        Assert.True(rim.Rim > 0 && rim.Covered == 0, $"{rim}");
+        Assert.InRange(rim.Reach, 0f, PageCover.RimStrip);
+        // The same cover at the other edge is not the rim the hand holds.
+        var other = Measure(Flat, !left, Post(0.23f * side, 0.08f, true));
+        Assert.True(other.Covered > 0 && other.Rim == 0, $"{other}");
+        // Nor may the free arm or a held item cover the strip.
+        var free = Measure(Flat, left, Post(0.23f * side, 0.08f, false));
+        Assert.True(free.Covered > 0, $"{free}");
+    }
+
+    [Fact]
+    public void TheHoldingArm_DeeperThanTheStrip_OrOnTheTopEdge_Fails()
+    {
+        // The post 0.03 m further in reaches about 0.044 m into the page: past the strip.
+        var deep = Measure(Flat, false, Post(0.2f, 0.08f, true));
+        Assert.True(deep.Covered > 0 && deep.Reach > PageCover.RimStrip, $"{deep}");
+        // The holding arm along the top edge, far from the holding edge.
+        var top = new PageCapsule[]
+        {
+            new(new Vector3(-0.1f, 0.185f, 0.45f), new Vector3(0.1f, 0.185f, 0.45f), 0.08f, true),
+        };
+        Assert.True(Measure(Flat, false, top).Covered > 0);
+        Assert.True(Measure(Flat, true, top).Covered > 0);
+    }
+
+    [Fact]
+    public void AFistWhoseAxisLiesInThePagesPlane_CoversWhatItsSurfaceReaches()
+    {
+        // The axis 0.03 m past the page's right edge, in its plane: nearest at the page itself, which the old measure
+        // (closest approach at or past the page: never covering) could not see. Its surface reaches the last column.
+        var page = Corners(
+            new Vector3(0f, 0f, 0.4f),
+            Quaternion.Identity,
+            new Vector2(0.2f, 0.15f)
+        );
+        var inPlane = new PageCapsule[]
+        {
+            new(new Vector3(0.23f, 0f, 0.4f), new Vector3(0.35f, 0f, 0.4f), 0.07f, false),
+        };
+        Assert.True(Measure(page, false, inPlane).Least < 0f);
+        // Behind the page by more than its radius, the same capsule hides nothing.
+        var behind = new PageCapsule[]
+        {
+            new(new Vector3(0.1f, 0f, 0.5f), new Vector3(0.3f, 0f, 0.5f), 0.07f, false),
+        };
+        Assert.True(Measure(page, false, behind).Least > 0f);
     }
 
     /// <summary>The rig's own controllers as vr.70 began on the run whose shot showed the passport covered (no hand
@@ -148,127 +191,79 @@ public class PageCoverTests
     static readonly Vector2 GuidebookHalf = new(0.4069f, 0.2574f);
 
     [Fact]
-    public void AFistWhoseAxisLiesInThePagesPlane_CoversWhatItsSurfaceReaches()
-    {
-        // The axis 0.03 m past the page's right edge, in its plane: nearest at the page itself, which the old measure
-        // (closest approach at or past the page: never covering) could not see. Its surface reaches the last column.
-        var centre = new Vector3(0f, 0f, 0.4f);
-        var capsule = new[] { (new Vector3(0.23f, 0f, 0.4f), new Vector3(0.35f, 0f, 0.4f), 0.07f) };
-        float least = Least(centre, Quaternion.Identity, new Vector2(0.2f, 0.15f), capsule, out _);
-        Assert.True(least < 0f, $"{least}");
-        // Behind the page by more than its radius, the same capsule hides nothing.
-        var behind = new[] { (new Vector3(0.1f, 0f, 0.5f), new Vector3(0.3f, 0f, 0.5f), 0.07f) };
-        Assert.True(
-            Least(centre, Quaternion.Identity, new Vector2(0.2f, 0.15f), behind, out _) > 0f
-        );
-    }
-
-    [Fact]
     public void D2346377_Vr70_TheFreeArmCoveredThePassport_TheHoldingHandDidNot()
     {
         // 1a98e41f's vr.70 shot (d2346377 poses the passport alike) showed the free hand and the closed passport item
         // in the right fist over the page, 0.66 m out. In this model the free arm reaches into the page's lines; the
-        // holding hand's capsules, its bone 0.08 m outside the edge in the page's plane, stay clear. What lay over the
-        // page's corner there is the closed item, which the self-test reads from its renderers (PageView.PageItem) and
-        // the hand now hides while the page is open (HeldPassport.HideWhileOpen): only the rig shows its depth.
+        // holding hand's capsules, its bone 0.08 m outside the edge in the page's plane, cover nothing past the rim
+        // strip. What lay over the page's corner there is the closed item, which the self-test reads from its
+        // renderers (PageView) and the hand now hides while the page is open (HeldPassport.HideWhileOpen): only the
+        // rig shows its depth.
         RigStart(false, out var grip, out var rot);
         var bone = grip + UnityQuat.Rotate(rot, GripFrame.Forearm * WristBack);
         EdgeHoldThen(bone, false, PassportHalf, out var centre, out var page);
         Assert.InRange(centre.Length(), 0.6f, 0.7f);
+        var corners = Corners(centre, page, PassportHalf);
         RigStart(true, out var freeGrip, out var freeRot);
-        float free = Least(
-            centre,
-            page,
-            PassportHalf,
-            Hand(freeGrip, freeRot, true),
-            out int hidden
-        );
-        float holding = Least(centre, page, PassportHalf, Hand(grip, rot, false), out int held);
-        Assert.True(free < -CoverSlack && hidden >= 1, $"free arm {free} m, {hidden} samples");
-        Assert.True(
-            holding > -CoverSlack && held == 0,
-            $"holding hand {holding} m, {held} samples"
-        );
-    }
-
-    /// <summary>How far the box <paramref name="half"/> about <paramref name="centre"/> (world axes) stays off the line
-    /// from the eye to <paramref name="p"/> stopped short of the page (PageView.PageBoxMiss): the least growth at which
-    /// they touch, by halving between -0.1 and 0.2 m.</summary>
-    static float BoxMiss(Vector3 p, Vector3 centre, Vector3 half)
-    {
-        var to = p - Eye;
-        float length = to.Length();
-        var end = Eye + to * ((length - RayStop) / length);
-        float lo = -0.1f,
-            hi = 0.2f;
-        if (!Hits(end, half + new Vector3(hi)))
-            return float.PositiveInfinity;
-        if (Hits(end, half + new Vector3(lo)))
-            return lo;
-        for (int i = 0; i < 14; i++)
-        {
-            float mid = (lo + hi) * 0.5f;
-            if (Hits(end, half + new Vector3(mid)))
-                hi = mid;
-            else
-                lo = mid;
-        }
-        return hi;
-
-        bool Hits(Vector3 b, Vector3 h)
-        {
-            h = Vector3.Max(h, Vector3.Zero);
-            float t0 = 0f,
-                t1 = 1f;
-            var d = b - Eye;
-            var from = Eye - centre;
-            for (int axis = 0; axis < 3; axis++)
-            {
-                float f = from[axis],
-                    along = d[axis],
-                    size = h[axis];
-                if (MathF.Abs(along) < 1e-9f)
-                {
-                    if (MathF.Abs(f) > size)
-                        return false;
-                    continue;
-                }
-                float near = (-size - f) / along;
-                float far = (size - f) / along;
-                if (near > far)
-                    (near, far) = (far, near);
-                t0 = MathF.Max(t0, near);
-                t1 = MathF.Min(t1, far);
-                if (t0 > t1)
-                    return false;
-            }
-            return true;
-        }
+        var free = Measure(corners, false, Hand(freeGrip, freeRot, true, false));
+        var holding = Measure(corners, false, Hand(grip, rot, false, true));
+        Assert.True(free.Covered >= 1, $"free arm {free}");
+        Assert.True(holding.Covered == 0, $"holding hand {holding}");
     }
 
     [Fact]
     public void AHeldItemsBox_InFrontOfThePage_CoversIt_BehindItHidesNothing()
     {
-        // A closed passport drawn 0.12 x 0.16 x 0.015 m over the page's lower-right corner sample, 0.03 m in front of
-        // the page: its outline reaches 0.03 m past that sample's line (thin as it is, a side shrunk to nothing stays a
-        // face). 0.03 m behind the page it never touches a line that stops short of the page.
+        // A closed passport drawn 0.12 x 0.16 x 0.015 m over a page point, 0.03 m in front of the page: its outline
+        // reaches 0.03 m past that point's line (thin as it is, a side shrunk to nothing stays a face). 0.03 m behind
+        // the page it never touches a line that stops short of the page.
         var p = new Vector3(0.18f, -0.08f, 0.5f);
         var half = new Vector3(0.06f, 0.08f, 0.0075f);
-        Assert.True(BoxMiss(p, new Vector3(0.2f, -0.06f, 0.47f), half) < -CoverSlack);
-        Assert.True(BoxMiss(p, new Vector3(0.2f, -0.06f, 0.53f), half) > 0f);
+        Assert.True(
+            PageCover.BoxMiss(Eye, p, WorldBox(new(0.2f, -0.06f, 0.47f), half)) < -PageCover.Slack
+        );
+        Assert.True(PageCover.BoxMiss(Eye, p, WorldBox(new(0.2f, -0.06f, 0.53f), half)) > 0f);
         // Beside the line by 0.05 m, in front: clear by about that much.
-        float beside = BoxMiss(p, new Vector3(0.18f + 0.06f + 0.05f * 1.06f, -0.08f, 0.47f), half);
+        float beside = PageCover.BoxMiss(
+            Eye,
+            p,
+            WorldBox(new(0.18f + 0.06f + 0.05f * 1.06f, -0.08f, 0.47f), half)
+        );
         Assert.InRange(beside, 0.04f, 0.06f);
+        // A box in a turned, scaled frame reads in world metres: the same box, its frame scaled 2 and turned 90
+        // degrees about the eye's line, half sizes halved and swapped.
+        var turn = Matrix4x4.CreateRotationZ(MathF.PI / 2f);
+        var frame =
+            Matrix4x4.CreateScale(2f) * turn * Matrix4x4.CreateTranslation(0.2f, -0.06f, 0.47f);
+        Assert.True(Matrix4x4.Invert(frame, out var toLocal));
+        var turned = new PageBox(
+            toLocal,
+            Vector3.Zero,
+            new Vector3(half.Y, half.X, half.Z) * 0.5f,
+            new Vector3(0.5f)
+        );
+        Assert.InRange(
+            PageCover.BoxMiss(Eye, p, turned),
+            PageCover.BoxMiss(Eye, p, WorldBox(new(0.2f, -0.06f, 0.47f), half)) - 0.001f,
+            PageCover.BoxMiss(Eye, p, WorldBox(new(0.2f, -0.06f, 0.47f), half)) + 0.001f
+        );
+        // The box over the flat page's lower right counts as cover anywhere, also inside the rim strip.
+        var result = Measure(Flat, false, [], WorldBox(new(0.2f, -0.06f, 0.47f), half));
+        Assert.True(result.Covered > 0 && result.Rim == 0, $"{result}");
     }
+
+    static PageBox WorldBox(Vector3 centre, Vector3 half) =>
+        new(Matrix4x4.Identity, centre, half, Vector3.One);
 
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(true, false)]
-    public void TheEdgeHoldAtTheNaturalHold_LeavesThePageUncovered(bool left, bool passport)
+    public void TheEdgeHoldAtTheNaturalHold_CoversNothingPastTheRimStrip(bool left, bool passport)
     {
-        // The holding hand at the natural hold (vr.70, vr.598), the free one parked out of view: no sample covered.
+        // The holding hand at the natural hold (vr.70, vr.598), the free one parked out of view: on a grid that
+        // includes the edges, the hand wrapping the rim may cover the strip along its own edge, and nothing else.
         BookPoseHeldTests.NaturalHold(left, out var grip, out var bone, out var rot);
         var half = passport ? PassportHalf : GuidebookHalf;
         BookPose.ComputeHeld(
@@ -283,7 +278,11 @@ public class PageCoverTests
             out var page,
             out float scale
         );
-        float least = Least(centre, page, half * scale, Hand(grip, rot, left), out int covered);
-        Assert.True(covered == 0 && least > 0f, $"{least} m, {covered} samples");
+        var result = Measure(
+            Corners(centre, page, half * scale),
+            left,
+            Hand(grip, rot, left, true)
+        );
+        Assert.True(result.Covered == 0 && result.Reach <= PageCover.RimStrip, $"{result}");
     }
 }
