@@ -136,10 +136,10 @@ internal sealed class PackHold : IGripExtension
     }
 
     /// <summary>A pass-out in Worn armed the pack's drop within 10 s (<c>DropAllItems</c> prefix); consumes it.</summary>
-    public bool ConsumePassOutDrop(Character c, out Vector3 at)
+    public bool ConsumePassOutDrop(out Vector3 at)
     {
         bool armed = carry.PassOutDrop(Time.time);
-        at = armed ? DropPoint(c, 0.25f) : lastStandIn;
+        at = armed ? DropPoint(0.25f) : lastStandIn;
         return armed;
     }
 
@@ -301,10 +301,10 @@ internal sealed class PackHold : IGripExtension
                 Haptics.Play(left0, HapticVocabulary.Thunk());
                 break;
             case CarryAct.Drop:
-                DropFromSlot(c, DropPoint(c, 0.25f));
+                DropFromSlot(c, DropPoint(0.25f));
                 break;
             case CarryAct.DropBelow:
-                DropFromSlot(c, DropPoint(c, -0.2f));
+                DropFromSlot(c, DropPoint(-0.2f));
                 break;
             case CarryAct.RefuseDrop:
                 Refuse(left0, DenyReason.CantDrop);
@@ -375,7 +375,7 @@ internal sealed class PackHold : IGripExtension
     /// filled another place, in the ground or the body (vr.590: no pack lay near the stand-in after a pass-out).
     /// Without a drawn stand-in, <paramref name="handRise"/> m over the hand as before. Once a drop, not per frame.
     /// </summary>
-    private Vector3 DropPoint(Character c, float handRise)
+    private Vector3 DropPoint(float handRise)
     {
         if (!lastStandInDrawn || lastStandInPack == null)
             return lastStandIn + (Vector3.up * handRise);
@@ -391,12 +391,9 @@ internal sealed class PackHold : IGripExtension
         }
         var centre = (min + max) * 0.5f;
         var drawnCentre = lastStandIn + (lastStandInRot * centre);
-        // Down from the drawn centre, or the hip if lower, never from above: a branch or a ledge over the carry is
-        // not the ground (Core PackStrap.DropRayStart).
-        var hip = c.refs.hip;
-        float hipY = hip != null ? hip.transform.position.y : drawnCentre.y;
+        // Down from the drawn centre, never from above: a branch or a ledge over the carry is not the ground.
         float ground = Physics.Raycast(
-            PackStrap.DropRayStart(drawnCentre.N(), hipY).U(),
+            drawnCentre,
             Vector3.down,
             out var hit,
             3f,
@@ -429,6 +426,11 @@ internal sealed class PackHold : IGripExtension
 
     private void Cleanup()
     {
+        // The carry ended: the next carry's strap solve starts with no lay side or turn of this one.
+        var driver =
+            Character.localCharacter != null ? AvatarPoseDriver.Of(Character.localCharacter) : null;
+        if (driver != null)
+            driver.ForgetGround();
         LocalHold.PackHand = 0;
         standIn.Hide();
     }

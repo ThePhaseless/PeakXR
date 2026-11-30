@@ -124,12 +124,6 @@ public static class PackStrap
     /// (<see cref="OutOfGround{TProbe}"/>). The deepest the self-test lets a held pack's colliders read (vr.594).</summary>
     public const float RestDepth = 0.02f;
 
-    /// <summary>Where the ray that finds the ground under a dropped pack starts: at its drawn
-    /// <paramref name="centre"/>, or the carrier's <paramref name="hipY"/> if that is lower, never above, so a branch
-    /// or a ledge over the carry is not taken for the ground.</summary>
-    public static Vector3 DropRayStart(Vector3 centre, float hipY) =>
-        new(centre.X, MathF.Min(centre.Y, hipY), centre.Z);
-
     /// <summary>A dropped pack's bottom starts this far over the ground under it (m).</summary>
     public const float DropClear = 0.05f;
 
@@ -196,21 +190,35 @@ public static class PackStrap
             out lift,
             out asked
         );
-        // The ground's turn of the pose (swing and lay together) moves no faster than MaxGroundTurn: a side or a lay
-        // that changes in a tick eases over, so the 50 kg pack is never thrown across its strap. The hand's own turn
-        // is not limited. The strap stays at the fist, raised by the lift.
-        var turn = Quaternion.Normalize(UnityQuat.Mul(rot, Quaternion.Inverse(hang)));
+        // The ground's turn of the pose (swing and lay together), in the hand's frame so the hand's own turn passes
+        // at once, moves no faster than MaxGroundTurn: a lay that changes in a tick eases over and the 50 kg pack is
+        // never thrown across its strap. Never into the ground, though: an eased pose deeper than RestDepth (a hand
+        // dropped onto the ground, which only a full lay clears) gives way to the solved one. The strap stays at the
+        // fist, raised by the lift.
+        var turn = Quaternion.Normalize(UnityQuat.Mul(Quaternion.Inverse(hang), rot));
+        var raised = strap + new Vector3(0f, lift, 0f);
         if (memory.HasTurn)
-            turn = RotateTowards(
+        {
+            var eased = RotateTowards(
                 memory.Turn,
                 turn,
                 MaxGroundTurn * Rad * MathF.Max(0f, now - memory.At)
             );
+            if (!eased.Equals(turn))
+            {
+                var easedRot = Quaternion.Normalize(UnityQuat.Mul(hang, eased));
+                var easedPos = raised - UnityQuat.Rotate(easedRot, top);
+                if (probe.Depth(easedPos, easedRot) <= RestDepth)
+                {
+                    turn = eased;
+                    rot = easedRot;
+                    pos = easedPos;
+                }
+            }
+        }
         memory.HasTurn = true;
         memory.Turn = turn;
         memory.At = now;
-        rot = Quaternion.Normalize(UnityQuat.Mul(turn, hang));
-        pos = strap + new Vector3(0f, lift, 0f) - UnityQuat.Rotate(rot, top);
     }
 
     /// <summary>The ground's turn of a strap pose (<see cref="OutOfGround{TProbe}"/>) is at most this many degrees a
@@ -224,7 +232,9 @@ public static class PackStrap
     const float Rad = MathF.PI / 180f;
 
     /// <summary>What <see cref="OutOfGround{TProbe}"/> keeps between solves of one pack: the side it was laid to and
-    /// the ground's last turn of the pose, with when. A new pack starts from <c>default</c>.</summary>
+    /// the ground's last turn of the pose in the hand's frame, with when. It belongs to the pack, not the object drawn,
+    /// so the Held pack and its Worn stand-in share it; a new pack, a warp or the end of the carry start from
+    /// <c>default</c>.</summary>
     public struct GroundMemory : IEquatable<GroundMemory>
     {
         internal bool HasSide;

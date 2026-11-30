@@ -685,65 +685,147 @@ public class PackStrapTests
         Assert.True(StrapY(pos, rot) <= fist.Y + 1e-4f);
     }
 
+    // Review r9: the memory belongs to the pack, not to the object solved, so Held and Worn share it; the limit works in
+    // the hand's frame (the hand's own turn passes) and never leaves the pose in the ground.
+
+    const float Tick = 0.02f;
+
     [Fact]
-    public void TheGroundTurnsThePoseNoFasterThanTheLimit()
+    public void HeldToWornAndBackKeepsTheSideAndTurnsNoFasterThanTheLimit()
     {
-        var fist = new Vector3(0f, 1.05f, 0.3f);
-        var hang = Tip(0.1f);
+        var slope = new Plane(0.6f, -0.3f);
+        var fist = new Vector3(0f, 0.95f, 0.3f);
         var memory = default(PackStrap.GroundMemory);
-        // Clear of the ground first: the pose hangs as the hand holds it.
+        // Held picks a side.
+        OutOfWith(slope, fist, Tip(1f), ref memory, 0f, out var ph, out var rh, out _, out _);
+        var side = BoxCentre(ph, rh);
+        // Worn, a tick later, the hand a degree the other way: a fresh solve takes the other side, the pack's memory
+        // does not.
+        OutOfWith(slope, fist, Tip(-1f), ref memory, Tick, out var pw, out var rw, out _, out _);
+        Assert.True(
+            Vector3.Distance(side, BoxCentre(pw, rw)) < 0.1f,
+            "the stand-in took the other side"
+        );
+        // Held again: the same side, turned no more than the limit allows in a tick.
         OutOfWith(
-            new Plane(-1f, 0f),
+            slope,
             fist,
-            hang,
+            Tip(1f),
             ref memory,
-            0f,
-            out _,
-            out var clear,
+            2f * Tick,
+            out var p2,
+            out var r2,
             out _,
             out _
         );
-        Assert.True(TurnBetween(clear, hang) < 1e-3f);
-        // A tick later the hand is over ground that lays it far over: it turns at most the limit's share of the tick.
-        const float Tick = 0.02f;
-        OutOfWith(
-            new Plane(0.6f, 0f),
-            fist,
-            hang,
-            ref memory,
-            Tick,
-            out var pos,
-            out var rot,
-            out _,
-            out _
+        Assert.True(
+            Vector3.Distance(side, BoxCentre(p2, r2)) < 0.1f,
+            "Held again took the other side"
         );
-        float turned = TurnBetween(rot, hang) / Deg;
-        Assert.InRange(turned, 1f, (PackStrap.MaxGroundTurn * Tick) + 0.01f);
-        // The strap stays at the fist while it turns (raised by the capped lift, never over the fist).
-        Assert.InRange(StrapY(pos, rot), fist.Y - PackStrap.StrapDrop - 1e-4f, fist.Y + 1e-4f);
-        // Given time, it reaches the laid pose.
-        for (int i = 2; i < 60; i++)
+        Assert.True(TurnBetween(r2, rw) / Deg <= (PackStrap.MaxGroundTurn * Tick) + 2f + 0.01f);
+    }
+
+    [Fact]
+    public void AFastHandDropOntoLevelGroundStaysOutOfIt()
+    {
+        var level = new Plane(0.6f, 0f);
+        var memory = default(PackStrap.GroundMemory);
+        var hang = Tip(5f);
+        // High and clear, then dropped low in one tick, then held there.
+        for (int i = 0; i < 20; i++)
+        {
+            var fist = new Vector3(0f, i == 0 ? 2f : 1.05f, 0.3f);
             OutOfWith(
-                new Plane(0.6f, 0f),
+                level,
                 fist,
                 hang,
                 ref memory,
                 i * Tick,
-                out pos,
-                out rot,
+                out var pos,
+                out var rot,
                 out _,
                 out _
             );
-        Assert.InRange(new Plane(0.6f, 0f).Depth(pos, rot), 0f, PackStrap.RestDepth + 1e-4f);
+            Assert.InRange(level.Depth(pos, rot), 0f, PackStrap.RestDepth + 1e-4f);
+            Assert.True(StrapY(pos, rot) <= fist.Y + 1e-4f, $"tick {i}: strap over the fist");
+        }
     }
 
     [Fact]
-    public void TheDropRayNeverStartsAboveTheDrawnCentreOrTheHip()
+    public void ASnapTurnOfTheHandIsFollowedAtOnce()
     {
-        // A branch 1.4 m up over a pack carried at the hip: the ray starts under it.
-        var centre = new Vector3(2f, 1.1f, 3f);
-        var start = PackStrap.DropRayStart(centre, 0.9f);
-        TestUtil.Near(new Vector3(2f, 0.9f, 3f), start);
-        TestUtil.Near(centre, PackStrap.DropRayStart(centre, 1.5f));
+        var level = new Plane(0.6f, 0f);
+        var fist = new Vector3(0f, 1.05f, 0.3f);
+        var memory = default(PackStrap.GroundMemory);
+        var hang = Tip(5f);
+        Quaternion rot = default;
+        for (int i = 0; i < 10; i++)
+            OutOfWith(level, fist, hang, ref memory, i * Tick, out _, out rot, out _, out _);
+        // A 45 degree snap turn about the vertical through the strap: the laid pack turns with the hand that tick.
+        var snap = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 45f * Deg);
+        OutOfWith(
+            level,
+            fist,
+            snap * hang,
+            ref memory,
+            10 * Tick,
+            out var p,
+            out var r,
+            out _,
+            out _
+        );
+        Assert.True(
+            TurnBetween(r, snap * rot) / Deg < 1f,
+            $"{TurnBetween(r, snap * rot) / Deg} deg off the turned pose"
+        );
+        Assert.InRange(level.Depth(p, r), 0f, PackStrap.RestDepth + 1e-4f);
+    }
+
+    [Fact]
+    public void AHandRaisedOffTheGroundLetsThePackHangAtTheLimit()
+    {
+        var level = new Plane(0.6f, 0f);
+        var memory = default(PackStrap.GroundMemory);
+        var hang = Tip(5f);
+        Quaternion last = default;
+        for (int i = 0; i < 10; i++)
+            OutOfWith(
+                level,
+                new Vector3(0f, 1.05f, 0.3f),
+                hang,
+                ref memory,
+                i * Tick,
+                out _,
+                out last,
+                out _,
+                out _
+            );
+        Assert.True(
+            TurnBetween(last, hang) / Deg > 30f,
+            "not laid over: the case is not exercised"
+        );
+        // The hand comes up clear in one tick: the pack swings back toward hanging, a tick's share at a time.
+        var high = new Vector3(0f, 2f, 0.3f);
+        for (int i = 10; i < 80; i++)
+        {
+            OutOfWith(
+                level,
+                high,
+                hang,
+                ref memory,
+                i * Tick,
+                out var pos,
+                out var rot,
+                out _,
+                out _
+            );
+            Assert.True(
+                TurnBetween(rot, last) / Deg <= (PackStrap.MaxGroundTurn * Tick) + 0.01f,
+                $"tick {i}"
+            );
+            Assert.InRange(level.Depth(pos, rot), 0f, PackStrap.RestDepth + 1e-4f);
+            last = rot;
+        }
+        Assert.True(TurnBetween(last, hang) / Deg < 0.1f, "never came back to hanging");
     }
 }

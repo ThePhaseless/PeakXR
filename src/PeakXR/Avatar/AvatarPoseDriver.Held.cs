@@ -1553,6 +1553,7 @@ public partial class AvatarPoseDriver
             rig.BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
             StrapOffGround(
                 item,
+                item.data != null ? item.data.guid : System.Guid.Empty,
                 hold.StrapFeet,
                 PackStrap.StrapOf(left, hold.GripLocal.N()).U(),
                 fist.y,
@@ -1607,6 +1608,7 @@ public partial class AvatarPoseDriver
     /// </summary>
     private void StrapOffGround(
         object pack,
+        System.Guid packId,
         Vector3[] feet,
         Vector3 top,
         float fistY,
@@ -1630,12 +1632,19 @@ public partial class AvatarPoseDriver
         {
             StrapSolves++;
             long solveStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            // The lay side and the ground's last turn are this pack's: another pack starts fresh.
-            if (!ReferenceEquals(groundMemoryPack, pack))
-            {
-                groundMemoryPack = pack;
+            // The lay side and the ground's last turn belong to the pack (its instance data's guid), not to the object
+            // solved, so the Held pack and its Worn stand-in share them across a switch. A new pack, a warp or a
+            // pause in the solves past GroundMemoryGap (the carry ended) start fresh.
+            float now = Time.time;
+            bool same =
+                packId != System.Guid.Empty
+                    ? packId == groundMemoryId
+                    : ReferenceEquals(groundMemoryPack, pack);
+            if (!same || Warped || now - groundMemoryAt > GroundMemoryGap)
                 groundMemory = default;
-            }
+            groundMemoryId = packId;
+            groundMemoryPack = pack;
+            groundMemoryAt = now;
             var probe = new FeetProbe(feet);
             var outPos = p;
             var outRot = r;
@@ -1647,7 +1656,7 @@ public partial class AvatarPoseDriver
                 ref outPos,
                 ref outRot,
                 ref groundMemory,
-                Time.time,
+                now,
                 out float swung,
                 out float up,
                 out float rest
@@ -1700,12 +1709,21 @@ public partial class AvatarPoseDriver
 
     internal void ResetStrapSolveTime() => StrapSolveMsMax = 0;
 
-    /// <summary>What the strap solve keeps between solves of <see cref="groundMemoryPack"/> (Core
+    /// <summary>What the strap solve keeps between solves of one pack (Core
     /// <see cref="PackStrap.GroundMemory"/>): the lay side, held through tracking jitter, and the ground's last turn of
     /// the pose, rate limited so the 50 kg pack is never thrown across its strap.</summary>
     private PackStrap.GroundMemory groundMemory;
 
+    private System.Guid groundMemoryId;
     private object groundMemoryPack;
+    private float groundMemoryAt = float.NegativeInfinity;
+
+    /// <summary>Solves further apart than this (s) start the ground memory fresh: the carry ended in between. A Held to
+    /// Worn switch leaves a frame or a few.</summary>
+    private const float GroundMemoryGap = 1f;
+
+    /// <summary>The carry ended (PackHold): the next solve starts the ground memory fresh.</summary>
+    internal void ForgetGround() => groundMemory = default;
 
     /// <summary>The last solve of <see cref="StrapOffGround"/>, reused within its physics tick.</summary>
     private readonly PackStrap.Solved strapSolved = new();
@@ -2142,8 +2160,14 @@ public partial class AvatarPoseDriver
         pos = ctrlPos + ctrlRot * xPos;
         // Swung and lifted clear of the ground as the held pack is (TryGetItemWorldPose), so the two agree.
         (left ? leftRig : rightRig).BoneFromController(ctrlPos, ctrlRot, out var fist, out _);
+        // The pack this stand-in draws is the one in the back slot: its memory is the Held pack's.
+        var slotData =
+            Owner.player != null && Owner.player.backpackSlot != null
+                ? Owner.player.backpackSlot.data
+                : null;
         StrapOffGround(
             prefab,
+            slotData != null ? slotData.guid : System.Guid.Empty,
             strapPrefabFeet,
             PackStrap.StrapOf(left, strapPrefabTop.N()).U(),
             fist.y,
