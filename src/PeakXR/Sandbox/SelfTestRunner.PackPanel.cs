@@ -1934,9 +1934,10 @@ internal sealed partial class SelfTestRunner
             yield return GiveTo(b, apple);
             if (!stepOk)
                 yield break;
-            // B's Apple out wide on its own side, in the frame the head turns to for A's grip: within 0.2 m of A's
-            // hand (0.25 m of its second grip) A's grip joins the Apple before the interact fallback is asked
-            // (GripIntent.OnPress; an earlier rig run read R grip SecondHand here).
+            // B's Apple kept away from A's grip: within 0.2 m of A's hand (0.25 m of its second grip) A's grip joins
+            // the Apple before the interact fallback is asked (GripIntent.OnPress; an earlier rig run read R grip
+            // SecondHand here). It goes out wide on B's side here, then FallbackGrip parks B up and out on that side
+            // for the hover and the grip, and leaves it there: a later part that wants B at rest moves it.
             LookAtPoint(pack2.Center());
             yield return Wait(0.4f);
             HeadFrame(out var turnedHead, out var turnedForward, out var turnedRight);
