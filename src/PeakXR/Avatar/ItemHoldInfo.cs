@@ -2693,6 +2693,10 @@ internal sealed class ItemHoldInfo
         public float Limit;
         public bool HasShare;
         public float Share;
+
+        /// <summary>The share the turn shows: <see cref="Share"/> eased in on a book (Core <see cref="ShareHold"/>),
+        /// at once otherwise.</summary>
+        public ShareHold Shown;
         public float ShareDepth;
         public bool HasSlide;
         public Vector3 Aim;
@@ -2709,34 +2713,32 @@ internal sealed class ItemHoldInfo
     private bool GuardMeasurable() => Measurable() && Left().Ready;
 
     /// <summary>True when <paramref name="slot"/> was measured for these inputs; otherwise starts it afresh for them
-    /// and returns false.</summary>
+    /// and returns false. A book whose covers move keeps its slot (Core <see cref="ShareHold"/>).</summary>
     private bool Keep(ref GuardSlot slot, bool left, float s, Vector3 lp, Quaternion lr)
     {
         int scale = Mathf.RoundToInt(s * 100f);
         bool shrunk = HeldPassport.Shrunk(item);
-        // A book's pivot rides its covers (plan assumption 16): its slot is kept while they move, so the 2 s open runs
-        // no scan per frame, and re-measured once they settle with the pivot moved.
         bool isBook = IsBook;
         var pivot = isBook ? HoldPivot(left) : Vector3.zero;
-        bool opening = isBook && anchors.Moving;
         // The guards measure about the chosen grip (HoldPivot).
         sbyte choice = Choice;
-        if (
+        bool sameKey =
             slot.Keyed
             && slot.Id == item.itemID
             && slot.Scale == scale
             && slot.Shrunk == shrunk
-            && slot.Choice == choice
-            && (
-                opening
-                || (
-                    (lp - slot.Lp).sqrMagnitude <= 1e-6f
-                    && Quaternion.Angle(lr, slot.Lr) <= 0.5f
-                    && !ArmReach.AnchorMoved(slot.Pivot.N(), pivot.N())
-                )
-            )
-        )
+            && slot.Choice == choice;
+        bool changed =
+            (lp - slot.Lp).sqrMagnitude > 1e-6f
+            || Quaternion.Angle(lr, slot.Lr) > 0.5f
+            || ArmReach.AnchorMoved(slot.Pivot.N(), pivot.N());
+        if (sameKey && !changed)
             return true;
+        // A book's pivot rides its covers: while they move the share measured before the open stands (no scan per
+        // frame, no swing of the spread in the hand); once they settle it is measured again and eased in.
+        if (sameKey && isBook && slot.HasShare && !slot.Shown.Remeasure(anchors.Moving, changed))
+            return true;
+        var shown = sameKey && isBook ? slot.Shown : default;
         slot = new GuardSlot
         {
             Keyed = true,
@@ -2748,6 +2750,7 @@ internal sealed class ItemHoldInfo
             Lr = lr,
             Pivot = pivot,
             Limit = HoldGuard.Limit(GameDrawnDepth(s)),
+            Shown = shown,
         };
         return false;
     }
@@ -2756,7 +2759,9 @@ internal sealed class ItemHoldInfo
     /// Keeps the largest share of the front turn (from <paramref name="pos0"/>, <paramref name="rot0"/> to the turned
     /// <paramref name="pos"/>, <paramref name="rot"/>, about the fist) whose drawn forearm depth stays within the
     /// guard limit (Core <see cref="HoldGuard.LargestShare"/>). Measured once per item, hand, scale and wrist offsets;
-    /// while the item cannot be measured the last share of the same item stands, else the full turn.
+    /// while the item cannot be measured the last share of the same item stands, else the full turn. A book keeps the
+    /// share measured before an open while its covers move and eases to the one measured once they settle over
+    /// <see cref="ShareHold.EaseSeconds"/> (Core <see cref="ShareHold"/>, #221).
     /// </summary>
     internal void LimitFrontTurn(
         HandRig rig,
@@ -2777,15 +2782,17 @@ internal sealed class ItemHoldInfo
             {
                 slot.Share = MeasureShare(rig, s, pos0, rot0, rot, slot.Limit, out slot.ShareDepth);
                 slot.HasShare = true;
+                slot.Shown.Set(slot.Share, Time.unscaledTime);
                 // The slide was measured on the turned pose.
                 slot.HasSlide = false;
             }
         }
         else if (!(slot.Keyed && slot.Id == item.itemID && slot.HasShare))
             return;
-        if (slot.Share >= 1f)
+        float share = slot.Shown.At(Time.unscaledTime);
+        if (share >= 1f)
             return;
-        HoldGuard.TurnPart(pos0.N(), rot0.N(), rot.N(), slot.Share, out var p, out var r);
+        HoldGuard.TurnPart(pos0.N(), rot0.N(), rot.N(), share, out var p, out var r);
         pos = p.U();
         rot = r.U();
     }
@@ -2884,8 +2891,8 @@ internal sealed class ItemHoldInfo
     }
 
     /// <summary>The <paramref name="left"/> hand's guard results on the bound item (self-test vr.504): the share of
-    /// the front turn kept, the barrel slide and the model's forearm depth at the guarded pose. False when neither
-    /// guard has measured this item.</summary>
+    /// the front turn shown now (eased in on a book, <see cref="ShareHold"/>), the barrel slide and the model's
+    /// forearm depth at the guarded pose. False when neither guard has measured this item.</summary>
     internal bool Guard(bool left, out float share, out float slide, out float modelDepth)
     {
         ref var slot = ref Slot(left);
@@ -2894,7 +2901,7 @@ internal sealed class ItemHoldInfo
             && slot.Keyed
             && slot.Id == item.itemID
             && (slot.HasShare || slot.HasSlide);
-        share = any && slot.HasShare ? slot.Share : 1f;
+        share = any && slot.HasShare ? slot.Shown.At(Time.unscaledTime) : 1f;
         slide = any && slot.HasSlide ? slot.Slide : 0f;
         modelDepth =
             !any ? float.NaN

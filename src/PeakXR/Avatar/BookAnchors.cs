@@ -187,16 +187,26 @@ internal sealed class BookAnchors
         var t = BookGrip.TrayPoint(c, vBook, entry.TrayDrop);
         var cItem = NVector3.Transform(c, rest).U();
         float now = Time.unscaledTime;
-        if (!ReferenceEquals(readItem, item) || now - movedRefAt > MovingLatch)
+        if (!ReferenceEquals(readItem, item))
         {
             movedRef = cItem;
             movedRefAt = now;
         }
-        else if (ArmReach.AnchorMoved(movedRef.N(), cItem.N()))
+        else
         {
-            movedAt = now;
-            movedRef = cItem;
-            movedRefAt = now;
+            // A stale reference restarts from the last read, so the first frame of an open already counts: the
+            // front-turn share is then kept from the closed book (ItemHoldInfo.Keep), not re-measured a frame in.
+            if (now - movedRefAt > MovingLatch)
+            {
+                movedRef = centre;
+                movedRefAt = now;
+            }
+            if (ArmReach.AnchorMoved(movedRef.N(), cItem.N()))
+            {
+                movedAt = now;
+                movedRef = cItem;
+                movedRefAt = now;
+            }
         }
         right = NVector3.Transform(r, rest).U();
         left = NVector3.Transform(l, rest).U();

@@ -62,6 +62,40 @@ public class TwoHandPoseTests
         TestUtil.Near((h1 + h2) * 0.5f, (g1 + g2) * 0.5f);
     }
 
+    [Theory]
+    [InlineData(0.6f)]
+    [InlineData(0.3f)]
+    public void HoldFirst_KeepsTheFirstGripOnItsHand_TheSecondTakesTheMismatch(float spacing)
+    {
+        // A book opening between still hands: its grips spread 0.4 m apart against hands `spacing` apart.
+        var h1 = new Vector3(0f, 1f, 0f);
+        var h2 = new Vector3(spacing, 1f, 0f);
+        Solve(h1, h2, GripA, GripB, out _, out var split);
+        var axis = Vector3.Normalize(h2 - h1);
+        var up = Up;
+        TwoHandPose.Solve(
+            h1,
+            h2,
+            Up,
+            Up,
+            GripA,
+            GripB,
+            Up,
+            ref axis,
+            ref up,
+            out var pos,
+            out var rot,
+            holdFirst: true
+        );
+        TestUtil.Near(h1, pos + UnityQuat.Rotate(rot, GripA));
+        TestUtil.Near(
+            MathF.Abs(spacing - 0.4f),
+            Vector3.Distance(h2, pos + UnityQuat.Rotate(rot, GripB))
+        );
+        // The turn is the split solve's: only where the item sits along the hands changes.
+        TestUtil.Near(1f, MathF.Abs(Quaternion.Dot(split, rot)), 1e-5f);
+    }
+
     [Fact]
     public void BothHandsRoll_TheItemRollsWithThem_OneHandRolls_Half()
     {

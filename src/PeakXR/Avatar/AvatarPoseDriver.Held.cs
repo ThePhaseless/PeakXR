@@ -1346,7 +1346,9 @@ public partial class AvatarPoseDriver
             ref axis,
             ref up,
             out var tp,
-            out var tr
+            out var tr,
+            // A book's main hand stays on its live point while the spread grows: the free hand takes the slide.
+            holdFirst: hold.IsBook
         );
         twoAxis = axis.U();
         twoUp = up.U();
@@ -1487,6 +1489,10 @@ public partial class AvatarPoseDriver
                 return;
             var ctrlRot = itemRot * Quaternion.Inverse(xRot);
             rig.BoneFromController(itemPos - ctrlRot * xPos, ctrlRot, out p, out r);
+            // A book's main bone on the grip the solve and the weld hold (its live point), not the one-hand pose's,
+            // whose front turn can move as the covers settle.
+            if (hold.IsBook)
+                p = itemPos + itemRot * twoGrip1;
         }
         else
         {
@@ -1629,6 +1635,10 @@ public partial class AvatarPoseDriver
     /// measured it.</summary>
     internal bool HeldGuard(bool left, out float share, out float slide, out float modelDepth) =>
         hold.Guard(left, out share, out slide, out modelDepth);
+
+    /// <summary>Self-test (vr.598): the held book's covers move as the hold reads them, the window in which its
+    /// front-turn share is kept (ItemHoldInfo.Keep); another info's read can run a latch apart.</summary>
+    internal bool HeldBookMoving => hold.BookMoving;
 
     /// <summary>Self-test: the held barrel item's one-hand rotation in the <paramref name="left"/> controller's frame
     /// (its barrel or blade along +Z) and how far that hold turns its grip out of the fist, degrees (0 with
