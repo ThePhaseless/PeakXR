@@ -454,8 +454,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>The fallback interact (#253): the head on <paramref name="target"/>, the hand out to the side in open
     /// air, away from any grab target, and its grip closed (left open with <paramref name="close"/> false, for a caller
     /// that marks the cue log first). Both hands, and what they hold, are parked out on their own sides, their aim on
-    /// open sky, the pointed panels closed (<see cref="Inventory.PackPanel.Reset"/>) and checked to stay closed before
-    /// the hover is asked: rig runs had a hand's laser on the target's panel. They stay parked for the caller's grip. Fails
+    /// open sky, and the pointed panel must close on its own within 1.5 s (its grace and a margin) before the hover is
+    /// asked: rig runs had a hand's laser on the target's panel. They stay parked for the caller's grip. Fails
     /// unless the game hovers <paramref name="target"/>: the interact picks what it hovers, and a rig run's vr.589
     /// picked up the Apple an earlier part left on the ground instead.</summary>
     IEnumerator FallbackGrip(bool left, Item target, bool close = true)
@@ -479,13 +479,14 @@ internal sealed partial class SelfTestRunner
             head - side * 0.4f + forward * 0.1f + Vector3.up * 0.25f,
             0.3f
         );
-        // Then every pointed panel closed by hand, so none is left from an earlier aim; it must stay closed.
-        Panels.Reset();
-        yield return Wait(0.3f);
+        // With both hands on open sky the pointed panel must close on its own, within its grace (ReachOut.Grace) and
+        // a margin: one that lingers is a product fault, named by its owner, not one to clear by hand.
         yield return UntilPack(
             () => !Panels.Panel(Inventory.PackPanel.PointedPanel).Open,
-            1.2f,
-            "the pointed panel opened again with both hands parked on open sky before the head's hover"
+            1.5f,
+            F(
+                $"the pointed panel stayed open 1.5 s with both hands parked on open sky (grace {ReachOut.Grace:0.00} s), owned by the {(Panels.PointHand == 0 ? "left" : Panels.PointHand == 1 ? "right" : "no")} hand, before the head's hover"
+            )
         );
         if (!stepOk)
         {
@@ -2981,7 +2982,12 @@ internal sealed partial class SelfTestRunner
                 yield return GripTo(b, 0f, 0.1f);
                 yield return StandUp(b);
                 // NaN (no hold target, no ground under the pack) fails the first and passes the second.
-                bool onTarget = offTarget <= StrapPoseGap && turnTarget <= StrapPoseTurn;
+                // Only a pack the free carry holds: under a lingering weld the target is seeded with the pack's own
+                // pose (GroundMemory.Seed) and would match it trivially.
+                bool welded =
+                    driver != null
+                    && (driver.HandWelded(true, held) || driver.HandWelded(false, held));
+                bool onTarget = !welded && offTarget <= StrapPoseGap && turnTarget <= StrapPoseTurn;
                 // Capped, the place lies in the ground where the pack cannot go: its distance is noted, not judged.
                 bool placed = capped
                     ? !(asLies < -StrapInGround)
@@ -2991,7 +2997,7 @@ internal sealed partial class SelfTestRunner
                 {
                     Fail(
                         F(
-                            $"{type} Held in the {Side(a)} hand: strap pose swung {swing:0.0} deg about the strap toward plumb to clear the ground, then lifted {lift:0.000} m of the {asked:0.000} m the ground still asks{(capped ? F($" (capped where the pack's top reaches the fist, then laid over about the strap to rest on the ground: judged the fist on the strap as uncapped, and the pack's colliders as it lies, {asLies:0.000} m over the ground, at least -{StrapInGround:0.00})") : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg{(capped ? ", not judged" : "")}), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {FistOnStrap:0.00}, capped or not), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy}); "
+                            $"{type} Held in the {Side(a)} hand: strap pose swung {swing:0.0} deg about the strap toward plumb to clear the ground, then lifted {lift:0.000} m of the {asked:0.000} m the ground still asks{(capped ? F($" (capped where the pack's top reaches the fist, then laid over about the strap to rest on the ground: judged the fist on the strap as uncapped, and the pack's colliders as it lies, {asLies:0.000} m over the ground, at least -{StrapInGround:0.00})") : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (a weld on it {welded}; limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg{(capped ? ", not judged" : "")}), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {FistOnStrap:0.00}, capped or not), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy}); "
                         ) + SolveTime()
                     );
                     yield break;
