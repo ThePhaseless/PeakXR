@@ -39,6 +39,9 @@ internal sealed class ItemHoldInfo
 
     private Vector3 strapTop;
 
+    /// <summary>A pack's collider corners in its item frame (<see cref="PackFeet"/>); null for any other item.</summary>
+    internal Vector3[] StrapFeet;
+
     /// <summary>The drawn meshes' bounds in the item's own frame (the grips' preview hands are inactive by then,
     /// HandVisual.cs:9). Zero size when the item draws nothing.</summary>
     public Vector3 BoundsMin;
@@ -268,6 +271,7 @@ internal sealed class ItemHoldInfo
         public Vector3 Front;
         public bool Strap;
         public Vector3 Top;
+        public Vector3[] Feet;
         public Vector3 Min;
         public Vector3 Max;
     }
@@ -1090,6 +1094,7 @@ internal sealed class ItemHoldInfo
             entry.Barrel = entry.Aimed || target.GetComponent<ClimbingSpikeComponent>() != null;
             entry.Strap = target is Backpack;
             entry.Top = target is Backpack pack ? PackTop(pack) : Vector3.zero;
+            entry.Feet = target is Backpack worn ? PackFeet(worn) : null;
             // A pack's front only aims its strap hold outward (PackStrap): it never turns to the eyes.
             entry.HasFront = ItemFront.TryGet(target.name, out var front) && !entry.Strap;
             entry.Front = front.U();
@@ -1114,6 +1119,7 @@ internal sealed class ItemHoldInfo
         Front = entry.Front;
         Strap = entry.Strap;
         strapTop = entry.Top;
+        StrapFeet = entry.Feet;
         BoundsMin = entry.Min;
         BoundsMax = entry.Max;
         _ = FitReady;
@@ -1203,6 +1209,66 @@ internal sealed class ItemHoldInfo
             $"[avatar] pack strap {key}: top {top} from {(any ? from : "nothing, the origin")}"
         );
         return top;
+    }
+
+    private static readonly Dictionary<string, Vector3[]> packFeet = new(
+        System.StringComparer.Ordinal
+    );
+
+    /// <summary>
+    /// The corners of a pack's solid held colliders, each collider's own box, in the item frame: what the strap hold
+    /// keeps out of the ground (Core <see cref="PackStrap.GroundLift"/>, #257). The colliders under its
+    /// <c>heldMesh</c> (inactive on the ground and on a prefab, so read with the inactive ones), else all of the
+    /// item's. Cached by prefab name, as <see cref="PackTop"/>, so the held pack and the stand-ins lift alike.
+    /// </summary>
+    internal static Vector3[] PackFeet(Backpack pack)
+    {
+        var key = ItemFront.Key(pack.name);
+        if (packFeet.TryGetValue(key, out var feet))
+            return feet;
+        var corners = new List<Vector3>();
+        var toItem = pack.transform.worldToLocalMatrix;
+        if (pack.heldMesh != null)
+            AddCorners(toItem, pack.heldMesh, corners);
+        if (corners.Count == 0)
+            AddCorners(toItem, pack.gameObject, corners);
+        feet = corners.ToArray();
+        packFeet[key] = feet;
+        Plugin.Log.LogDebug(
+            $"[avatar] pack strap {key}: {feet.Length / 8} held colliders kept out of the ground"
+        );
+        return feet;
+    }
+
+    /// <summary>shortcut: mesh and box colliders only (every pack's are convex meshes), and a box reaches a little
+    /// past a rounded hull, so a pack can hang a few cm over the ground; read the hull's own points if that shows.</summary>
+    private static void AddCorners(Matrix4x4 toItem, GameObject part, List<Vector3> corners)
+    {
+        foreach (var col in part.GetComponentsInChildren<Collider>(true))
+        {
+            Bounds box;
+            if (col.isTrigger)
+                continue;
+            if (col is MeshCollider mesh && mesh.sharedMesh != null)
+                box = mesh.sharedMesh.bounds;
+            else if (col is BoxCollider b)
+                box = new Bounds(b.center, b.size);
+            else
+                continue;
+            var m = toItem * col.transform.localToWorldMatrix;
+            var c = box.center;
+            var e = box.extents;
+            for (int i = 0; i < 8; i++)
+                corners.Add(
+                    m.MultiplyPoint3x4(
+                        new Vector3(
+                            c.x + ((i & 1) == 0 ? -e.x : e.x),
+                            c.y + ((i & 2) == 0 ? -e.y : e.y),
+                            c.z + ((i & 4) == 0 ? -e.z : e.z)
+                        )
+                    )
+                );
+        }
     }
 
     private static void Add(Matrix4x4 m, Bounds b, ref Vector3 min, ref Vector3 max)

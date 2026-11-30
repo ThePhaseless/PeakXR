@@ -78,4 +78,35 @@ public class PackStrapTests
         Hold(left, new Vector3(-0.7f, 0.1f, 0.2f), out _, out var rot, out _);
         Assert.Equal(1f, rot.Length(), 4);
     }
+
+    // The strap pose is lifted until no corner of the pack's colliders lies under the ground (#257): each corner is
+    // probed straight down from the height of the pack's highest corner.
+
+    [Fact]
+    public void ACornerInTheGroundLiftsThePackByItsDepth()
+    {
+        // The probe starts 1 m over the corner and meets the ground after 0.78 m: the corner is 0.22 m under it.
+        Assert.Equal(0.22f, PackStrap.GroundLift(0f, top: 2f, cornerY: 1f, hit: 0.78f), 4);
+    }
+
+    [Fact]
+    public void ACornerWithNoGroundOverItLiftsNothing()
+    {
+        Assert.Equal(0f, PackStrap.GroundLift(0f, top: 2f, cornerY: 1f, hit: -1f));
+    }
+
+    [Fact]
+    public void ACornerRestingOnTheGroundLiftsNothing()
+    {
+        Assert.Equal(0f, PackStrap.GroundLift(0f, top: 2f, cornerY: 1f, hit: 1f), 4);
+    }
+
+    [Fact]
+    public void TheDeepestCornerDecidesTheLift()
+    {
+        float lift = 0f;
+        foreach (float hit in new[] { 0.9f, 0.6f, -1f, 0.85f })
+            lift = PackStrap.GroundLift(lift, top: 2f, cornerY: 1f, hit);
+        Assert.Equal(0.4f, lift, 4);
+    }
 }

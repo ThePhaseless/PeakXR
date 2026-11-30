@@ -925,8 +925,11 @@ public partial class AvatarPoseDriver
         if (!wasFree || itemJoint != null || strapLetGo)
         {
             DestroyItemJoint();
-            gameLeft = GameWeld(BodypartType.Hand_L, body, true);
-            gameRight = GameWeld(BodypartType.Hand_R, body, true);
+            // The game's welds go at once, not at the end of the frame as Destroy leaves them: the snap below puts
+            // the pack up to half a metre off, and with both hands still jointed to its 50 kg for the physics steps
+            // left in the frame that threw the body at 2 m/s, 0.44 m (vr.594b: a lost hand's return, a get-up; #230).
+            gameLeft = GameWeld(BodypartType.Hand_L, body, true, true);
+            gameRight = GameWeld(BodypartType.Hand_R, body, true, true);
         }
         if (
             !ReferenceEquals(passItem, item)
@@ -1333,8 +1336,9 @@ public partial class AvatarPoseDriver
     private static readonly System.Collections.Generic.List<FixedJoint> HandJoints = new();
 
     /// <summary>The game's weld (a FixedJoint, CharacterItems.cs:649-652) ties this hand to <paramref name="itemRig"/>;
-    /// optionally removed. Every FixedJoint on the hand is read, not only its first.</summary>
-    private bool GameWeld(BodypartType part, Rigidbody itemRig, bool destroy)
+    /// optionally removed, <paramref name="now"/> for a caller that moves the item in the same physics tick. Every
+    /// FixedJoint on the hand is read, not only its first.</summary>
+    private bool GameWeld(BodypartType part, Rigidbody itemRig, bool destroy, bool now = false)
     {
         Owner.refs.ragdoll.partDict[part].Rig.GetComponents(HandJoints);
         bool found = false;
@@ -1343,7 +1347,9 @@ public partial class AvatarPoseDriver
             if (joint.connectedBody != itemRig)
                 continue;
             found = true;
-            if (destroy)
+            if (destroy && now)
+                DestroyImmediate(joint);
+            else if (destroy)
                 Destroy(joint);
         }
         HandJoints.Clear();
@@ -1405,10 +1411,58 @@ public partial class AvatarPoseDriver
         // The item rides the hand's shift while it eases out, so vanilla's spring and the weld pull the same way.
         if (!pose.TwoHandHold)
             pos += HeldEaseShift(left);
+        // A pack's place hangs clear of the ground, on every client alike (the map is the same on each).
+        StrapLift = hold.Strap ? StrapGroundLift(hold.StrapFeet, pos, rot) : 0f;
+        pos.y += StrapLift;
         haveItemTarget = true;
         itemTargetPos = pos;
         itemTargetRot = rot;
         return true;
+    }
+
+    /// <summary>How far the held pack's strap pose was last lifted to clear the ground, metres (0: not at all, or no
+    /// pack). Read by the self-test (vr.594).</summary>
+    internal float StrapLift { get; private set; }
+
+    /// <summary>The same for the last <see cref="PackWorldPose"/> (a stand-in's pose).</summary>
+    internal float PackPoseLift { get; private set; }
+
+    /// <summary>
+    /// How far a pack whose collider corners are <paramref name="feet"/> (item frame) is lifted from the strap pose
+    /// <paramref name="pos"/>, <paramref name="rot"/> so none of them lies under the ground (Core
+    /// <see cref="PackStrap.GroundLift"/>, #257). With the hand low the pack's place was in the ground: the carry
+    /// pressed 50 kg on the terrain and the pack lay 0.09 m and 24.5 degrees off it (vr.594).
+    /// </summary>
+    private static float StrapGroundLift(Vector3[] feet, Vector3 pos, Quaternion rot)
+    {
+        if (feet == null || feet.Length == 0)
+            return 0f;
+        float top = float.NegativeInfinity;
+        for (int i = 0; i < feet.Length; i++)
+            top = Mathf.Max(top, (pos + rot * feet[i]).y);
+        float lift = 0f;
+        for (int i = 0; i < feet.Length; i++)
+        {
+            var p = pos + rot * feet[i];
+            float reach = top - p.y;
+            lift = PackStrap.GroundLift(
+                lift,
+                top,
+                p.y,
+                reach > 1e-3f
+                && Physics.Raycast(
+                    new Vector3(p.x, top, p.z),
+                    Vector3.down,
+                    out var hit,
+                    reach,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+                    ? hit.distance
+                    : -1f
+            );
+        }
+        return lift;
     }
 
     /// <summary>
@@ -1775,6 +1829,7 @@ public partial class AvatarPoseDriver
     private Backpack strapPrefab;
     private Vector3 strapPrefabTop;
     private Vector3 strapPrefabFront;
+    private Vector3[] strapPrefabFeet;
 
     /// <summary>
     /// Where the <paramref name="left"/> hand of this driver's pose holds a pack like <paramref name="prefab"/> by its
@@ -1795,11 +1850,15 @@ public partial class AvatarPoseDriver
             strapPrefab = prefab;
             strapPrefabTop = ItemHoldInfo.PackTop(prefab);
             strapPrefabFront = front.U();
+            strapPrefabFeet = ItemHoldInfo.PackFeet(prefab);
         }
         StrapInController(left, strapPrefabTop, strapPrefabFront, out var xPos, out var xRot);
         var ctrlRot = left ? pose.LeftHandRotation : pose.RightHandRotation;
         rot = ctrlRot * xRot;
         pos = (left ? pose.LeftHandPosition : pose.RightHandPosition) + ctrlRot * xPos;
+        // Lifted clear of the ground as the held pack is (TryGetItemWorldPose), so the two agree.
+        PackPoseLift = StrapGroundLift(strapPrefabFeet, pos, rot);
+        pos.y += PackPoseLift;
         return true;
     }
 

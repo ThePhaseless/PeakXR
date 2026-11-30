@@ -42,4 +42,17 @@ public static class PackStrap
         );
         pos = bonePos - new Vector3(0f, StrapDrop, 0f) - UnityQuat.Rotate(rot, top);
     }
+
+    /// <summary>
+    /// How far the strap pose is lifted so the pack hangs clear of the ground: the lift so far, raised for one corner
+    /// of the pack's colliders. A hand held low puts the hanging pack's place in the ground, where no carry can bring
+    /// it: the Backpack then lay 0.09 m and 24.5 degrees off its hold with its colliders 0.22 m under the ground at
+    /// their place (vr.594). The game's own hold stays out of terrain too (CharacterItems.cs:707-717). Each corner
+    /// is probed straight down from <paramref name="top"/>, the height of the pack's highest corner, so only ground
+    /// the pack stands over counts, never a wall it is held against or a roof above it; <paramref name="hit"/> is how
+    /// far down that probe met the ground (negative: nothing down to the corner). The pose moves straight up by the
+    /// deepest corner's depth and no further, so the strap leaves the fist by no more than the ground takes.
+    /// </summary>
+    public static float GroundLift(float lift, float top, float cornerY, float hit) =>
+        hit < 0f ? lift : MathF.Max(lift, top - hit - cornerY);
 }
