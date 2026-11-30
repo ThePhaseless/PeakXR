@@ -319,6 +319,28 @@ public class BookPoseHeldTests
         Assert.True(after >= before, $"edge {after} sr at scale {scale} against {before} sr");
     }
 
+    [Fact]
+    public void Edge_TheCentreNeverComesNearerThanOpenNearest_AtAnyReach()
+    {
+        // A hand pulled in past where even the smallest page fits leaves the edge; the page never comes to the face.
+        for (float z = 0.02f; z <= 0.9f; z += 0.005f)
+        {
+            var hand = new Vector3(0.05f, -0.1f, z);
+            var pos = Held(hand, false, BookHold.Edge, out var rot, out float scale);
+            Assert.True(
+                Vector3.Distance(pos, Head) >= BookPose.OpenNearest - 1e-4f,
+                $"centre {Vector3.Distance(pos, Head)} m out at reach {hand.Length()}"
+            );
+            TestUtil.Near(
+                Vector3.Normalize(pos - Head),
+                UnityQuat.Rotate(rot, Vector3.UnitZ),
+                1e-4f
+            );
+            if (scale > BookPose.MinOpenScale + 1e-4f)
+                TestUtil.Near(hand, EdgeHand(pos, rot, scale, false, Half), 1e-4f);
+        }
+    }
+
     [Theory]
     [InlineData(0f, 0f, 0f)]
     [InlineData(0f, -0.3f, 0f)]

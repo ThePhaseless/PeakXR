@@ -111,8 +111,8 @@ public static class BookPose
     /// <see cref="OpenEdgeGap"/> inside the hand bone, the hand <see cref="OpenEdgeDrop"/> of the half height below
     /// the centre: the centre lies toward the free hand and a little above the hand. Solved exactly, the hand on the
     /// edge and the page square to the line of sight, whenever the hand is farther from the eyes than the smallest
-    /// page needs (about 0.3 m); nearer, the page keeps facing the eyes at a few centimetres and the hand comes off its
-    /// edge. On the tray it is <see cref="Compute"/> with side 0, lifted at least half the height plus
+    /// page needs (about 0.33 m); nearer, the smallest page stays <see cref="OpenNearest"/> out facing the eyes and the
+    /// hand comes off its edge. On the tray it is <see cref="Compute"/> with side 0, lifted at least half the height plus
     /// <see cref="HandClearance"/>, at full size.
     /// </summary>
     /// <param name="hand">The holding hand's bone.</param>
@@ -162,7 +162,8 @@ public static class BookPose
         // The hand in the page's frame, (side w, down v): a page square to the eye's line has its centre d away.
         float w = halfSize.X * scale + OpenEdgeGap;
         float v = OpenEdgeDrop * halfSize.Y * scale;
-        float d = MathF.Sqrt(MathF.Max(reach * reach - w * w - v * v, 1e-4f));
+        // At the smallest page and a hand nearer still, the page keeps its distance and the hand leaves the edge.
+        float d = MathF.Max(MathF.Sqrt(MathF.Max(reach * reach - w * w - v * v, 0f)), OpenNearest);
         // Pitch: the hand's height is d sin(pitch) - v cos(pitch).
         float rho = MathF.Sqrt(d * d + v * v);
         float pitch = MathF.Atan2(v, d) + MathF.Asin(Math.Clamp(a.Y / rho, -1f, 1f));
