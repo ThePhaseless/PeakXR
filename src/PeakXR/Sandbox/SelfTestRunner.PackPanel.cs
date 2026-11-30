@@ -2925,12 +2925,14 @@ internal sealed partial class SelfTestRunner
                     );
                     yield break;
                 }
-                // The hip at rest first, or what is left of the get-up reads as the lost hand's doing.
+                // The hip at rest first, or what is left of the get-up reads as the lost hand's doing. And the view
+                // back on the body: detached, the pose keeps the hands it remembered on the body
+                // (LocalAvatar.HoldHandsOnBody), so on e96a2764 the lost hand reached the carry 0.3-0.5 s late.
                 float calm = Now;
                 end = Now + 5f;
                 while (Now < end && Now - calm < 0.5f)
                 {
-                    if (LevelSpeed(hip) > 0.15f)
+                    if (LevelSpeed(hip) > 0.15f || !Rig.RigDriver.ViewOnBody)
                         calm = Now;
                     yield return null;
                 }
@@ -2982,7 +2984,7 @@ internal sealed partial class SelfTestRunner
                 int n = driver.HandBacks - backs;
                 float backOn = driver.HeldItemGap;
                 string travel = F(
-                    $"the hip went {shoved:0.00} m level and up to {shovedSpeed:0.0} m/s in 1.5 s, against {rest:0.00} m and {restSpeed:0.0} m/s in the 1.5 s before with the hand tracked (hip at rest before both {atRest})"
+                    $"the hip went {shoved:0.00} m level and up to {shovedSpeed:0.0} m/s in 1.5 s, against {rest:0.00} m and {restSpeed:0.0} m/s in the 1.5 s before with the hand tracked (hip at rest and the view on the body before both {atRest})"
                 );
                 if (
                     n != 0
