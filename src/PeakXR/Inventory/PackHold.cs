@@ -208,18 +208,26 @@ internal sealed class PackHold : IGripExtension
         var c = ctx.Character;
         if (!PackSelected(c))
             return true;
-        if (!ctx.ThisHandHolds || !IsHeldCarry(ctx.HeldItem))
-            return false;
-        return BodyInventory.Instance.AtPackAnchor(ctx.Left) && WearInZone(c, ctx.Left);
+        return ctx.ThisHandHolds && HeldAtAnchor(ctx.Left, ctx.HeldItem) && WearInZone(c, ctx.Left);
     }
 
-    /// <summary>A grab-held (ground pickup, held X, regrip) Held carry opened at the shoulder: it goes back on.</summary>
+    /// <summary>A grab-held (ground pickup, held X, regrip) Held carry opened at the shoulder: it goes back on (a
+    /// <see cref="GripHookContext.Preview"/> only answers that it would).</summary>
     public bool TryHeldRelease(in GripHookContext ctx) =>
-        Carrying(ctx.Left)
-        && ctx.ThisHandHolds
-        && IsHeldCarry(ctx.HeldItem)
-        && BodyInventory.Instance.AtPackAnchor(ctx.Left)
-        && WearInZone(ctx.Character, ctx.Left);
+        ctx.ThisHandHolds
+        && HeldAtAnchor(ctx.Left, ctx.HeldItem)
+        && (ctx.Preview || WearInZone(ctx.Character, ctx.Left));
+
+    /// <summary>Opening this hand now would wear its carried pack: the test <see cref="EndPress"/> and
+    /// <see cref="TryHeldRelease"/> pass before <see cref="WearInZone"/>, which then wears unless switching is blocked.
+    /// For BodyInventory's stow cue, so it ticks exactly when this release wears.</summary>
+    internal bool WouldWear(Character c, bool left) =>
+        HeldAtAnchor(left, c.data.currentItem) && !BodyInventory.SwitchBlocked(c);
+
+    /// <summary>This hand carries <paramref name="held"/> as the Held pack, at the shoulder anchor: where both releases
+    /// reach <see cref="WearInZone"/>.</summary>
+    private bool HeldAtAnchor(bool left, Item held) =>
+        Carrying(left) && IsHeldCarry(held) && BodyInventory.Instance.AtPackAnchor(left);
 
     private bool WearInZone(Character c, bool left)
     {

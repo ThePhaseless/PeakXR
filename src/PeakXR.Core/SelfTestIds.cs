@@ -284,6 +284,7 @@ public static class SelfTestIds
         "vr.423-reach-out-hands-full",
         "vr.424-reach-out-far",
         "vr.450-throw-over-slot",
+        "vr.601-stow-ghost",
         "vr.451-slot-yields-to-item",
         "vr.269-end-screen-head",
         "vr.270-banner-head-card",

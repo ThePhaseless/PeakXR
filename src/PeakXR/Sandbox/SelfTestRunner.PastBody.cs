@@ -369,7 +369,7 @@ internal sealed partial class SelfTestRunner
             );
             if (!stepOk)
                 yield break;
-            // The stash goes through the game's StashInBackpack (BodyInventory.ReleaseAtShoulder), a frame or more.
+            // The stash goes through the game's StashInBackpack (BodyInventory.TryHeldRelease), a frame or more.
             yield return Until(
                 () => (PackMask() & ~before) != 0,
                 1f,

@@ -101,6 +101,8 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.265-hand-reticle", 31f, HandReticleStep());
         yield return HandStep("vr.20-holster", 30f, HolsterStep());
         yield return HandStep("vr.450-throw-over-slot", 20f, ThrowOverSlotStep());
+        // Restoring: its Chest repeat switches Inventory.SlotLayout, which goes back after it.
+        yield return Restoring("vr.601-stow-ghost", 150f, StowGhostStep());
         // The pack carry and its panels (#257), each hand in turn. Restoring: vr.29 and vr.32 turn
         // Interaction.ReleaseToDrop off and vr.29 GripMode to Toggle for a part; vr.588 stops VR; vr.590 changes an
         // item's canBackpack and may pass out. They go back after each step.

@@ -92,6 +92,12 @@ internal static class PhysicalInteraction
         public Item ReleaseItem;
         public Vector3 ReleaseVelocity;
 
+        /// <summary>The held-release hook that would take this holding hand's release if its grip opened now, or null
+        /// (<see cref="UpdateReleaseTaker"/>); <see cref="ReleaseOwnGrip"/>: it is the hand's own Extension grip, whose
+        /// <c>EndPress</c> decides.</summary>
+        public IGripExtension ReleaseTaker;
+        public bool ReleaseOwnGrip;
+
         /// <summary>The unconfirmed pickup has had its one interact-up frame for a press the game would not take.</summary>
         public bool Gapped;
 
@@ -375,6 +381,8 @@ internal static class PhysicalInteraction
                 hand.Release.Clear();
                 hand.ReleaseItem = null;
                 hand.Preview = hand.Shown = null;
+                hand.ReleaseTaker = null;
+                hand.ReleaseOwnGrip = false;
             }
             physicalClimb = false;
             Climb.ClimbHands.Forget();
@@ -408,6 +416,8 @@ internal static class PhysicalInteraction
         }
         UpdatePreview(LeftHand, c, rig, cfg, active);
         UpdatePreview(RightHand, c, rig, cfg, active);
+        UpdateReleaseTaker(LeftHand, c, rig, cfg, active);
+        UpdateReleaseTaker(RightHand, c, rig, cfg, active);
         RetryClimb(LeftHand, c, rig, cfg, now);
         RetryClimb(RightHand, c, rig, cfg, now);
         UpdateHover(LeftHand, c, rig, cfg, now);
@@ -1827,14 +1837,7 @@ internal static class PhysicalInteraction
                     break;
                 // The primary hand opens while the other hand still grips the item as its second hand: the item
                 // stays held and passes to that hand, which becomes the primary (no drop, throw or holster).
-                if (
-                    thisHolds
-                    && HoldHands.HandOff(
-                        LocalHold.TwoHand,
-                        Other(hand).Grip.Held,
-                        Other(hand).Action == GripPressAction.SecondHand
-                    )
-                )
+                if (thisHolds && HandsOff(hand))
                 {
                     HandOff(Other(hand), item);
                     break;
@@ -1846,15 +1849,7 @@ internal static class PhysicalInteraction
                 var handVelocity = HandVelocity(hand, rig);
                 // A throw is never offered to the extensions: their release hook holsters or stashes as it claims
                 // (issue #83).
-                bool throws =
-                    hand.Armed
-                    && GripIntent.Throws(
-                        item.UIData.canDrop,
-                        item.UIData.canThrow,
-                        handVelocity.magnitude,
-                        cfg.ThrowSpeed,
-                        cfg.PhysicalThrow
-                    );
+                bool throws = Throws(hand, item, handVelocity, cfg);
                 var result = GripIntent.OnRelease(
                     true,
                     item.UIData.canDrop,
@@ -1862,7 +1857,7 @@ internal static class PhysicalInteraction
                     cfg.ThrowSpeed,
                     cfg.PhysicalThrow,
                     cfg.ReleaseToDrop,
-                    action != GripPressAction.Extension && !throws && GripHooks.HeldRelease(hook),
+                    GripIntent.ReleaseOffersHooks(action, throws) && GripHooks.HeldRelease(hook),
                     hand.Armed
                 );
                 if (
@@ -2027,6 +2022,82 @@ internal static class PhysicalInteraction
     }
 
     private static Hand Other(Hand hand) => hand.Left ? RightHand : LeftHand;
+
+    /// <summary>A release of this armed hand at this speed throws the item (<see cref="OnGripRelease"/> and its preview).</summary>
+    private static bool Throws(Hand hand, Item item, Vector3 velocity, InteractConfig cfg) =>
+        hand.Armed
+        && GripIntent.Throws(
+            item.UIData.canDrop,
+            item.UIData.canThrow,
+            velocity.magnitude,
+            cfg.ThrowSpeed,
+            cfg.PhysicalThrow
+        );
+
+    /// <summary>The holding hand opening now passes the item to the other hand, its second grip (no drop, throw or
+    /// holster).</summary>
+    private static bool HandsOff(Hand hand) =>
+        HoldHands.HandOff(
+            LocalHold.TwoHand,
+            Other(hand).Grip.Held,
+            Other(hand).Action == GripPressAction.SecondHand
+        );
+
+    /// <summary>
+    /// Which held-release hook would take this hand's release if its grip opened this frame: the steps of
+    /// <see cref="OnGripRelease"/> (the Extension grip's own <c>EndPress</c>, the hand-off, <c>active</c>, the throw
+    /// gate, then <see cref="GripHooks.HeldReleaseBy"/> as a <see cref="GripHookContext.Preview"/>), so the stow cue
+    /// (BodyInventory) answers from the release's own decision. Runs after <c>UpdateHand</c> sampled the throw speed.
+    /// </summary>
+    private static void UpdateReleaseTaker(
+        Hand hand,
+        Character c,
+        VRRig rig,
+        InteractConfig cfg,
+        bool active
+    )
+    {
+        hand.ReleaseTaker = null;
+        hand.ReleaseOwnGrip = false;
+        if (!Holding(c, out var item) || LocalHold.ItemInLeftHand != hand.Left)
+            return;
+        if (hand.Action == GripPressAction.Extension)
+        {
+            // OnGripRelease asks the owning extension's EndPress first, with no throw or active gate.
+            hand.ReleaseOwnGrip = true;
+            hand.ReleaseTaker = hand.Extension;
+            return;
+        }
+        if (!active || HandsOff(hand))
+            return;
+        if (
+            !GripIntent.ReleaseOffersHooks(
+                hand.Action,
+                Throws(hand, item, HandVelocity(hand, rig), cfg)
+            )
+        )
+            return;
+        var t = rig.Hand(hand.Left);
+        hand.ReleaseTaker = GripHooks.HeldReleaseBy(
+            new GripHookContext(
+                c,
+                hand.Left,
+                t != null ? t.position : Vector3.zero,
+                item,
+                true,
+                preview: true
+            )
+        );
+    }
+
+    /// <summary>The hook that would take this holding hand's release this frame, or null; <paramref name="ownGrip"/>:
+    /// it is the hand's own Extension grip, whose <c>EndPress</c> decides (<see cref="UpdateReleaseTaker"/>).</summary>
+    internal static IGripExtension HeldReleaseTaker(bool left, out bool ownGrip)
+    {
+        var hand = left ? LeftHand : RightHand;
+        ownGrip = hand.ReleaseOwnGrip;
+        return hand.ReleaseTaker;
+    }
 
     /// <summary>
     /// The held item passes to <paramref name="to"/>, the hand that kept gripping it as the second hand, which is its

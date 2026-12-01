@@ -810,4 +810,25 @@ public class GestureInteractTests
             refused,
             GripIntent.DropRefused(canDrop, armed, speed, 2f, true, releaseToDrop)
         );
+
+    [Theory]
+    [InlineData(GripPressAction.GrabItem, false, true)]
+    [InlineData(GripPressAction.Regrip, false, true)]
+    [InlineData(GripPressAction.GrabItem, true, false)]
+    [InlineData(GripPressAction.Regrip, true, false)]
+    [InlineData(GripPressAction.Extension, false, false)]
+    [InlineData(GripPressAction.Interact, false, false)]
+    [InlineData(GripPressAction.GrabInteractible, false, false)]
+    [InlineData(GripPressAction.Climb, false, false)]
+    [InlineData(GripPressAction.SecondHand, false, false)]
+    [InlineData(GripPressAction.None, false, false)]
+    public void ReleaseOffersHooks_OnlyASlowOwnGrip(
+        GripPressAction action,
+        bool throws,
+        bool offers
+    )
+    {
+        // OnGripRelease (PhysicalInteraction.cs:1858) asks the held-release hooks only for its own grip that does not throw.
+        Assert.Equal(offers, GripIntent.ReleaseOffersHooks(action, throws));
+    }
 }
