@@ -209,65 +209,101 @@ public class BookGripTests
         );
     }
 
-    [Theory]
-    [InlineData("BookOfBones")]
-    [InlineData("Guidebook")]
-    public void LeftHold_StaysRigidToCoverR_ThroughAnOpenThatMovesBothCovers(string name)
+    /// <summary>
+    /// Both cover bones at fraction <paramref name="t"/> of an open in which, as BookOfBones' clip does, cover R turns
+    /// 19 degrees back about the spine and the whole book slides 0.21 m along u, while cover L swings 162 degrees.
+    /// </summary>
+    static void OpenBones(BookGripEntry e, float t, out Matrix4x4 boneL, out Matrix4x4 boneR)
     {
-        // #221 round 7: the left hand held the left outer edge, which rides cover L, the front cover that swings open;
-        // in the rig it stepped four times as far per frame as the right edge (0.30 m against 0.07 at the close). The
-        // left hand holds cover R, the back cover, instead: its point keeps its place on cover R through an open in
-        // which cover R itself turns and the whole book slides (BookOfBones' clip turns cover R 19 degrees and slides
-        // the book 0.21 m along u), and it steps no faster than the right edge.
-        var e = Get(name);
         var closed = ClosedBoneMatrix(e);
         var hinge = Vector3.Transform(Vector3.Zero, closed);
         var axis = Vector3.Normalize(e.V);
         var about = Matrix4x4.CreateTranslation(-hinge);
         float rad = MathF.PI / 180f;
-        Vector3 lastLeft = default,
-            lastRight = default;
-        float stepLeft = 0f,
-            stepRight = 0f;
+        var book =
+            about
+            * Matrix4x4.CreateFromAxisAngle(axis, -19f * t * rad)
+            * Matrix4x4.CreateTranslation(hinge + 0.21f * t * e.U);
+        boneR = closed * book;
+        boneL =
+            closed
+            * about
+            * Matrix4x4.CreateFromAxisAngle(axis, 162f * t * rad)
+            * Matrix4x4.CreateTranslation(hinge)
+            * book;
+    }
+
+    /// <summary>The reflection across x = 0, the books' left-hold plane.</summary>
+    static Vector3 Mirror(Vector3 p) => new(-p.X, p.Y, p.Z);
+
+    [Theory]
+    [InlineData("BookOfBones", 0.75f)]
+    [InlineData("BookOfBones", 1f)]
+    [InlineData("Guidebook", 1f)]
+    public void LeftPose_IsTheMirrorOfTheRight_ClosedAndOpened(string name, float factor)
+    {
+        // #221 round 8: with the left hand on a point of cover R by the spine (937851a3) the closed Book of Bones sat
+        // 0.0385 m off the right hold's mirror, and the open book's middle, which the front turn spins about, sat by
+        // the fist instead of half a spread inside it: the closed book turned into the face (rig: eye to nearest
+        // 0.007 m against the right's 0.367) and a read started at rest. The left hand's bone point and the middle the
+        // front turn aims are the right hold's mirror across x = 0 within 0.01 m, closed, opened and on the way.
+        var e = Get(name);
         for (int i = 0; i <= 60; i++)
         {
-            float t = i / 60f;
-            var book =
-                about
-                * Matrix4x4.CreateFromAxisAngle(axis, -19f * t * rad)
-                * Matrix4x4.CreateTranslation(hinge + 0.21f * t * e.U);
-            var boneR = closed * book;
-            var boneL =
-                closed
-                * about
-                * Matrix4x4.CreateFromAxisAngle(axis, 162f * t * rad)
-                * Matrix4x4.CreateTranslation(hinge)
-                * book;
-            BookGrip.Points(e, boneL, boneR, e.U, out var right, out var left, out var centre);
-            Assert.True(Matrix4x4.Invert(boneR, out var inv));
-            TestUtil.Near(e.LeftHold, Vector3.Transform(left, inv), 1e-3f);
-            // The centre (and the tray under it) still comes from the two outer edges.
-            var outerLeft = BookGrip.EdgePoint(
-                Vector3.Transform(e.SpineL, boneL),
-                Vector3.Transform(e.EdgeL, boneL),
-                e.U,
-                -1f
+            OpenBones(e, i / 60f, out var boneL, out var boneR);
+            BookGrip.Points(e, boneL, boneR, e.U, out var right, out var left, out _);
+            var handR = right + e.HandOffset(BookHold.Edge, false, factor);
+            var handL = left + e.HandOffset(BookHold.Edge, true, factor);
+            var middleR = handR + e.OpenOffset(BookHold.Edge, false, factor);
+            var middleL = handL + e.OpenOffset(BookHold.Edge, true, factor);
+            Assert.True(
+                Vector3.Distance(Mirror(handR), handL) <= 0.01f,
+                $"{name} x{factor} at {i}/60: left hand {handL}, the right's mirror {Mirror(handR)}"
             );
-            TestUtil.Near((right + outerLeft) * 0.5f, centre, 1e-4f);
-            if (i == 0)
-                TestUtil.Near(e.ClosedLeft, left, 0.002f);
-            else
-            {
-                stepLeft = MathF.Max(stepLeft, Vector3.Distance(left, lastLeft));
-                stepRight = MathF.Max(stepRight, Vector3.Distance(right, lastRight));
-            }
+            Assert.True(
+                Vector3.Distance(Mirror(middleR), middleL) <= 0.01f,
+                $"{name} x{factor} at {i}/60: left middle {middleL}, the right's mirror {Mirror(middleR)}"
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData("BookOfBones")]
+    [InlineData("Guidebook")]
+    public void TwoHandGripAxis_KeepsItsDirectionThroughTheOpen(string name)
+    {
+        // #221 round 8, the two-hand release pop: the two-hand pose lays the book's grip axis (the free hand's point
+        // less the main hand's) along the line between the two still hands (TwoHandPose.Solve). With both points on
+        // cover R (937851a3) that axis turned with cover R's 19 degrees, so the book turned against the main hand and
+        // the release eased it back 0.075-0.098 m (vr.598 runs 17 and 18). On the mirror the axis is the width itself
+        // in either hand, through the whole open, and the left steps exactly as the right does.
+        var e = Get(name);
+        OpenBones(e, 0f, out var l0, out var r0);
+        BookGrip.Points(e, l0, r0, e.U, out var right0, out var left0, out _);
+        var axis0 = Vector3.Normalize(left0 - right0);
+        Vector3 lastLeft = left0,
+            lastRight = right0;
+        float turn = 0f,
+            stepGap = 0f;
+        for (int i = 1; i <= 60; i++)
+        {
+            OpenBones(e, i / 60f, out var boneL, out var boneR);
+            BookGrip.Points(e, boneL, boneR, e.U, out var right, out var left, out _);
+            turn = MathF.Max(
+                turn,
+                MathF.Acos(Math.Clamp(Vector3.Dot(axis0, Vector3.Normalize(left - right)), -1f, 1f))
+                    * 180f
+                    / MathF.PI
+            );
+            stepGap = MathF.Max(
+                stepGap,
+                MathF.Abs(Vector3.Distance(lastRight, right) - Vector3.Distance(lastLeft, left))
+            );
             lastLeft = left;
             lastRight = right;
         }
-        Assert.True(
-            stepLeft <= 1.5f * stepRight,
-            $"{name}: left step {stepLeft} against right {stepRight}"
-        );
+        Assert.True(turn <= 1f, $"{name}: the grip axis turned {turn} deg through the open");
+        Assert.True(stepGap <= 1e-4f, $"{name}: the left and right steps differ by {stepGap} m");
     }
 
     [Fact]
@@ -285,13 +321,11 @@ public class BookGripTests
         out Vector3 right,
         out Vector3 left,
         out Vector3 centre,
-        out Vector3 tray,
-        out Vector3 leftHold
+        out Vector3 tray
     )
     {
         if (name == "BookOfBones")
         {
-            leftHold = new(-0.0322f, -0.0717f, 0.1797f);
             right = new(0.378107f, -0.003340f, 0.051437f);
             left = new(-0.365026f, -0.006573f, 0.057585f);
             centre = new(0.006541f, -0.004956f, 0.054511f);
@@ -299,7 +333,6 @@ public class BookGripTests
         }
         else
         {
-            leftHold = new(-0.0194f, 0.0102f, -0.0061f);
             right = new(0.406874f, 0.010246f, -0.027796f);
             left = new(-0.406874f, 0.010246f, -0.027796f);
             centre = new(0f, 0.010246f, -0.027796f);
@@ -314,55 +347,34 @@ public class BookGripTests
     public void OpenOffset_FromTheHandReachesTheOpenCentre(string name, float factor)
     {
         var e = Get(name);
-        OpenEnd(name, out var right, out _, out var centre, out var tray, out var left);
+        OpenEnd(name, out var right, out _, out var centre, out var tray);
         TestUtil.Near(tray, BookGrip.TrayPoint(centre, e.V, e.TrayDrop), 0.005f);
         var rest = e.BookRestInItem;
         foreach (bool forLeft in new[] { false, true })
         {
             foreach (var hold in new[] { BookHold.Edge, BookHold.Tray })
             {
+                // The left hand holds the right edge's mirror, and its middle is the right one's mirror: within
+                // 0.013 m of the open centre, which sits 0.0065 m off x = 0 on BookOfBones.
                 var anchor =
                     hold == BookHold.Tray ? tray
-                    : forLeft ? left
+                    : forLeft ? BookGrip.LeftOf(right)
                     : right;
                 var hand = Vector3.Transform(anchor, rest) + e.HandOffset(hold, forLeft, factor);
                 TestUtil.Near(
                     Vector3.Transform(centre, rest),
                     hand + e.OpenOffset(hold, forLeft, factor),
-                    0.005f
+                    forLeft && hold == BookHold.Edge ? 0.015f : 0.005f
                 );
             }
         }
     }
 
     [Theory]
-    // books.py's OpenOffset (open centre minus the hand bone), item frame; the left hand's from its hold on cover R
-    // (the open centre minus the hold, less the mirrored edge offset).
-    [InlineData(
-        "BookOfBones",
-        0.75f,
-        -0.4782f,
-        -0.0016f,
-        0.0031f,
-        0.2737f,
-        0.2021f,
-        0.1455f,
-        0.0667f,
-        -0.1252f
-    )]
-    [InlineData(
-        "BookOfBones",
-        1f,
-        -0.4516f,
-        -0.0016f,
-        0.0031f,
-        0.2563f,
-        0.1928f,
-        0.1188f,
-        0.0667f,
-        -0.1252f
-    )]
-    [InlineData("Guidebook", 1f, -0.4869f, 0f, 0f, 0.3169f, 0.0495f, 0.0994f, 0f, -0.0217f)]
+    // books.py's OpenOffset (open centre minus the hand bone), item frame; the left hand's is its mirror.
+    [InlineData("BookOfBones", 0.75f, -0.4782f, -0.0016f, 0.0031f, 0.2737f, 0.2021f)]
+    [InlineData("BookOfBones", 1f, -0.4516f, -0.0016f, 0.0031f, 0.2563f, 0.1928f)]
+    [InlineData("Guidebook", 1f, -0.4869f, 0f, 0f, 0.3169f, 0.0495f)]
     public void OpenOffset_MatchesTheMeasurement(
         string name,
         float factor,
@@ -370,10 +382,7 @@ public class BookGripTests
         float ry,
         float rz,
         float ty,
-        float tz,
-        float lx,
-        float ly,
-        float lz
+        float tz
     )
     {
         var e = Get(name);
@@ -386,7 +395,7 @@ public class BookGripTests
             0.001f
         );
         TestUtil.Near(
-            new Vector3(lx, ly, lz) + drop,
+            new Vector3(-rx, ry, rz) + drop,
             e.OpenOffset(BookHold.Edge, true, factor),
             0.001f
         );
@@ -652,8 +661,8 @@ public class BookGripTests
         // driver's own two-hand chain (AvatarPoseDriver.FollowBookGrips, then TwoHandPose.Solve with holdFirst), with
         // still hands mirrored across the body, the main hand stays on its live point exactly for either hand: the
         // shared math has no mirror error. What differed was the book: the left outer edge rides cover L, which
-        // swings, and stepped about four times as far per frame as the right edge. The left hand now holds cover R
-        // (round 7), so its point steps no faster than the right edge.
+        // swings, and stepped about four times as far per frame as the right edge. The left hand now holds the right
+        // edge's mirror (round 8), which cover R carries, so its point steps exactly as the right edge does.
         var e = Get(name);
         float[] largest = new float[2];
         for (int h = 0; h < 2; h++)

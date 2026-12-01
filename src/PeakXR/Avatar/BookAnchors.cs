@@ -7,9 +7,10 @@ using NVector3 = System.Numerics.Vector3;
 namespace PeakXR.Avatar;
 
 /// <summary>
-/// A held book's live grip anchors (plan assumptions 7 and 15): its right outer edge, the left hand's hold on cover R
-/// (Core <see cref="BookGripEntry.LeftHold"/>, #221 round 7), the tray and the centre, read from the two cover bones so
-/// the right hand stays on the edge the player sees and the left on the back cover while the book opens. Item frame
+/// A held book's live grip anchors (plan assumptions 7 and 15): its right outer edge, the left hand's point (that edge's
+/// mirror across the left-hold plane, Core <see cref="BookGrip.LeftOf"/>, #221 round 8), the tray and the centre, read
+/// from the two cover bones so the right hand stays on the edge the player sees and the left holds the book as its
+/// mirror while the book opens. Item frame
 /// at game size; for the Guidebook also <c>bookTransform</c>'s own local frame, mapped to the item frame by the rest
 /// matrix (<see cref="BookGripEntry.BookRestInItem"/>), so where vanilla or HandBook puts the open book never reaches the
 /// item hold. One per <see cref="ItemHoldInfo"/>.
@@ -158,7 +159,7 @@ internal sealed class BookAnchors
         ).sqrMagnitude
         <= BindTolerance * BindTolerance;
 
-    /// <summary>The live right edge, left hand's hold, tray and centre (item frame, game size), or the static closed
+    /// <summary>The live right edge, left hand's point, tray and centre (item frame, game size), or the static closed
     /// points.</summary>
     public void Points(out Vector3 r, out Vector3 l, out Vector3 t, out Vector3 c)
     {
@@ -211,13 +212,14 @@ internal sealed class BookAnchors
             Rows(toFrame * boneR.localToWorldMatrix),
             uBook,
             out var r,
-            out var l,
+            out _,
             out var c
         );
         var t = BookGrip.TrayPoint(c, vBook, entry.TrayDrop);
         var cItem = NVector3.Transform(c, rest).U();
         var rItem = NVector3.Transform(r, rest).U();
-        var lItem = NVector3.Transform(l, rest).U();
+        // The left hand's point mirrors the right edge across the item frame's left-hold plane.
+        var lItem = BookGrip.LeftOf(rItem.N()).U();
         float now = Time.unscaledTime;
         if (!ReferenceEquals(readItem, item))
         {

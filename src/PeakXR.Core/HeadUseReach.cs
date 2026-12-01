@@ -45,10 +45,10 @@ public static class HeadUseReach
 
     /// <summary>
     /// The read's reach for a book held by its edge, metres: <see cref="Beside"/> taken at the hand moved onto the open
-    /// spread's middle by its lead. The right hand holds the outer edge, beside the page, and the left the back cover by
-    /// the spine, about 0.14 m behind it (#221, #185); measured from the middle, both read at the same distance. The
-    /// right lead lies along the width, so its reach is the width-only one it always had. All vectors in tracking
-    /// metres; <paramref name="handToMiddle"/> is the drawn book's middle less the hand point.
+    /// spread's middle by its lead. Each hand holds the book as the other's mirror, beside the page (#221, #185 round
+    /// 8); measured from the middle, a hand off that place (a point behind the page, as round 7's left hold by the spine
+    /// was) still reads at the same distance. A lead along the width gives the width-only reach it always had. All
+    /// vectors in tracking metres; <paramref name="handToMiddle"/> is the drawn book's middle less the hand point.
     /// </summary>
     public static float Read(Vector3 handFromEyes, Vector3 handToMiddle, Vector3 across) =>
         Beside(handFromEyes + handToMiddle, across);

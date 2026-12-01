@@ -556,8 +556,8 @@ internal static class HeldGestures
     /// <summary>
     /// The read's hand to eyes, tracking-space metres (<see cref="HeadUseReach"/>, #229): for a book held by its edge
     /// the eye-to-hand vector moved onto the open spread's middle by the hand's lead, less its part along the book's
-    /// width axis (<see cref="HeadUseReach.Read"/>, plan assumption 10). The right hand sits beside the page and the
-    /// left behind it by the spine, so both read at the same distance; else <see cref="HandToEyes"/>. The lead and
+    /// width axis (<see cref="HeadUseReach.Read"/>, plan assumption 10). Either hand sits beside the page, the left as
+    /// the right's mirror, so both read at the same distance; else <see cref="HandToEyes"/>. The lead and
     /// the width axis are the drawn book's, taken into tracking space through the rig origin.
     /// </summary>
     internal static float ReadHandToEyes(VRRig rig, bool left, Item item)

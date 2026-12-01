@@ -3423,8 +3423,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Where the read aims the held book's middle, real metres from the tracked <paramref name="eyes"/>. A book
     /// with book grips (ItemHoldInfo.IsBook) held by its edge has its middle at the open spread's centre, rigid to the
-    /// hand: the right hand half a spread (about 0.36 m drawn on the Book of Bones) beside it, the left by the spine,
-    /// about 0.11 m behind it and 0.11 m beside. Aimed <see cref="BookReadBack"/> short of the read spot and <see cref="BookReadUp"/>
+    /// hand: either hand half a spread (about 0.36 m drawn on the Book of Bones) beside it, the left as the right's
+    /// mirror. Aimed <see cref="BookReadBack"/> short of the read spot and <see cref="BookReadUp"/>
     /// above it (0.072 m off, inside its 0.16 radius) with the width level along the head's right
     /// (<see cref="ReadTurn"/>), the read's reach (eye to the middle less its part along the book's width,
     /// HeldGestures.ReadHandToEyes) is about 0.30 m in either hand, inside <see cref="HeadUseReach.Enter"/>.
@@ -3446,8 +3446,8 @@ internal sealed partial class SelfTestRunner
     const float BookReadUp = 0.04f;
 
     /// <summary>The scripted hand's turn for the read: an edge-held book (<see cref="BookReadAim"/>) turned so its
-    /// drawn width axis runs level along the head's right in either hand, so the right hand sits beside the page and
-    /// the left behind it by the spine (#221); any other read lays the drawn middle's lead along
+    /// drawn width axis runs level along the head's right in either hand, so each hand sits beside the page on its own
+    /// side (#221); any other read lays the drawn middle's lead along
     /// <see cref="RaisedRead.Lead"/>, tilted up and across (#229). The hand has been still since it closed on the book,
     /// so the drawn points belong to the present turn.</summary>
     Quaternion ReadTurn(Item item, bool left)
@@ -4205,8 +4205,8 @@ internal sealed partial class SelfTestRunner
     /// hand (ItemHoldInfo.Middle). Lowered after that (at 0.3 at the earliest) it is called off
     /// (<c>CancelUsePrimary</c>, Item.cs:918) with the cancel feel, the player not a skeleton
     /// (<c>CharacterData.isSkeleton</c>, CharacterData.cs:308, set by Action_BecomeSkeleton.cs:7) and the book
-    /// still held. In the right hand, then the left, the same clauses each, one note per hand: the left holds the back
-    /// cover by the spine, behind the page, and reads at the same reach (#221, #185).</summary>
+    /// still held. In the right hand, then the left, the same clauses each, one note per hand: the left holds the book
+    /// as the right hand's mirror and reads at the same reach (#221, #185).</summary>
     IEnumerator ReadCancelStep(Item prefab)
     {
         if (!FaceReady(read: true))

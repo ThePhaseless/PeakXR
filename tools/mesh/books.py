@@ -790,8 +790,8 @@ def measure(bk):
 
 
 CLOSE_CLIP = {"BookOfBones": "BookOfBonesClose", "Guidebook": "Guidebook_Close"}
-# (out along -u, back along +n), metres at game size: the chosen standoff per book (book-grips.md, The left hand on the
-# back cover) and the plain out-only one beside it.
+# (out along -u, back along +n), metres at game size: round 7's standoff per book (book-grips.md, The left hand on the
+# back cover) and the plain out-only one beside it. Round 8 holds the right edge's mirror instead; this stays as the record.
 STANDOFFS = {"BookOfBones": ((0.054, 0.02), (0.054, 0.0)), "Guidebook": ((0.025, 0.0), (0.025, 0.02))}
 
 

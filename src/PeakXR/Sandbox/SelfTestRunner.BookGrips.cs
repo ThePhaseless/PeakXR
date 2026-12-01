@@ -86,13 +86,15 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// vr.598, with no use reaching the game (<see cref="SelfTestInputPatch.BlockUse"/>; lifted only for the
-    /// Guidebook's trigger open) and every Book of Bones it opened closed again. For each book in Core
+    /// Guidebook's trigger open and the natural hold's rest windows) and every Book of Bones it opened closed again. For each book in Core
     /// <see cref="BookGrip.Items"/>, in the right hand, then the left:
     /// <list type="bullet">
     /// <item>picked up off the air with the bone at its own edge: the choice is 0 (<see cref="LocalHold.GripChoice"/>)
     /// and the drawn bone lands within <see cref="BookOnPoint"/> of the driver's grip; the free hand is offered only
     /// its own edge or the tray (<c>SecondGrip</c>, <c>SecondLineHold</c>, <c>SecondSpotHold</c>), never the holding
     /// hand's edge;</item>
+    /// <item>at vr.599's natural hold, closed and open, no nearer the eyes than master's in that hand less 0.03 m, and
+    /// with the use block off for 3 s no read starts and the player stays flesh (<see cref="BookNaturalRest"/>);</item>
     /// <item>the Book of Bones opened (<c>Action_BookOfBonesAnim.Open(usingOnSkeleton: true)</c>, so its own Update
     /// does not shut it, Action_BookOfBonesAnim.cs:14-27) and closed (<c>Close()</c>): the hand on its live edge, no
     /// step faster than <see cref="BookStepRate"/>, <c>Middle</c> rigid to the hand and at the open centre, the weld's
@@ -174,6 +176,10 @@ internal sealed partial class SelfTestRunner
         var held = HeldItem();
         bool free = !left;
         BookOffers(info, held, left, item, failures);
+        // At vr.599's natural hold, closed and open: no nearer the eyes than master's, and no read at rest (round 8).
+        yield return BookNaturalRest(held, left, failures, s => item += s);
+        if (!stepOk)
+            yield break;
         if (held is Guidebook guidebook)
             yield return BookGuidebookOpen(guidebook, info, left, failures, s => item += s);
         else
@@ -227,11 +233,14 @@ internal sealed partial class SelfTestRunner
             failures,
             s => item += s
         );
-        // (b) the holding hand's edge, the bone half way out to where that hand would sit on it.
+        // (b) the holding hand's edge, the bone half way out to where that hand would sit on it along the width, at the
+        // seat's height: half of the Guidebook's 0.2 m edge drop as well put the probe 0.108 m from the seat, past the
+        // 0.10 m clear, and it read OutOfReach (runs 13-18).
+        var seatOut = mainEdge - mainEdgeAnchor;
         yield return BookRefused(
             held,
             free,
-            (mainEdgeAnchor + mainEdge) * 0.5f,
+            mainEdge - 0.5f * Vector3.Project(seatOut, entry.U.U()),
             DenyReason.Occupied,
             "at the holding hand's edge",
             failures,
@@ -776,8 +785,7 @@ internal sealed partial class SelfTestRunner
             var own = info.BookPoint(BookHold.Edge, free);
             var mainBone = DrawnHandBone(c, left);
             // This frame's live point or last frame's, as the free bone below: the driver's hold reads the covers up to
-            // a frame before this info does (BookAnchors caches per frame on first read), and the left edge, on the
-            // swinging cover L, steps about four times as far per frame as the right (Core BookGripTests).
+            // a frame before this info does (BookAnchors caches per frame on first read).
             var pivot = info.HoldPivot(left);
             float mainNow = Vector3.Distance(mainBone, t.TransformPoint(pivot + mainOff));
             mainRaw = Mathf.Max(mainRaw, mainNow);
@@ -1742,12 +1750,13 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The free hand of a book held in the <paramref name="left"/> hand brought open onto <paramref name="aim"/> while
-    /// looking at it, the head and body settled, then both tracked bones judged from their shoulders as the ghost judges
+    /// looking at the middle between the main bone and it (round 8: a look at the free point turned the body away from
+    /// the main hand), the head and body settled, then both tracked bones judged from their shoulders as the ghost judges
     /// reach (<see cref="ReachShoulder"/>), the free one also where a Book of Bones' open carries it
     /// (<see cref="BookOpenGrowth"/>): each within <see cref="BookChestReach"/>, a failure past it. The body follows a
     /// turned head, so a book posed within reach before the chest sat 0.71-0.84 m from a shoulder once the free hand
     /// reached for its point (run 5): while over, the book is carried again so both bones and the opened point sit
-    /// about the chest (<see cref="BookChestAhead"/>), up to three passes, the free hand following its point. Only a
+    /// about the chest (<see cref="BookChestAhead"/> along the view), up to three passes, the free hand following its point. Only a
     /// step that <paramref name="opens"/> the book in both hands adds the open's growth: the tray hand change never
     /// opens it, and the growth on its tray left the opened point over reach on every pass (run 6: 0.53-0.61 m). The
     /// pass with the nearest worst hand is kept: a later carry that ended farther (run 6: a left bone 0.93-1.09 m after
@@ -1783,10 +1792,13 @@ internal sealed partial class SelfTestRunner
         int passes = 0;
         IEnumerator Reach()
         {
-            LookAtPoint(aim());
+            // Looking at the two hands' middle, not at the free hand's point: a look off to one side turned the body
+            // after it, and each carry then went where the shoulders had been (run 7: a bone 0.24 m, then 1.13 m from
+            // its shoulder over the passes). The torso then settles on both hands before the read.
+            LookAtPoint((BoneNow(left) + aim()) * 0.5f);
             yield return GlanceSettled(1f);
             yield return MoveTo(free, () => ControllerFor(free, aim()), CloseApproach);
-            yield return Wait(0.3f);
+            yield return Wait(0.6f);
             main = Vector3.Distance(BoneNow(left), Shoulder(left));
             other = Vector3.Distance(BoneNow(free), Shoulder(free));
             opened = Vector3.Distance(Opened(), Shoulder(free));
@@ -1809,12 +1821,9 @@ internal sealed partial class SelfTestRunner
             }
             if (worst <= BookChestReach || passes == 3)
                 break;
-            var level = Shoulder(false) - Shoulder(true);
-            level.y = 0f;
-            var ahead =
-                level.sqrMagnitude > 1e-4f
-                    ? Vector3.Cross(level, Vector3.up).normalized
-                    : Flat(VRRig.Instance.Head.forward);
+            // Ahead of the shoulders along the view, which looks at the hands' middle: the carried pair then lies
+            // where the next look goes, so the body does not turn away under it.
+            var ahead = Flat(VRRig.Instance.Head.forward);
             var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * BookChestAhead;
             var lift = (BoneNow(left) + Opened()) * 0.5f - BoneNow(left);
             yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
