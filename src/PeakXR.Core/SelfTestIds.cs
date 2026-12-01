@@ -34,9 +34,11 @@ public static class SelfTestIds
     public static readonly string[] Known =
     {
         "00-title",
+        "00b-flat-vanilla",
         "01-airport",
         "01b-item-room-props",
         "01c-item-room-layout",
+        "01d-flat-idle",
         "02-settings-vr",
         "04-beach",
         "04b-bug-report",
@@ -161,6 +163,8 @@ public static class SelfTestIds
         "vr.14b-two-hand-between",
         "vr.14c-second-grip-ring",
         "vr.14d-grip-ring-shots",
+        "vr.597-fore-grip",
+        "vr.596-grip-choice",
         "vr.15-climb",
         "vr.442-empty-trigger-no-climb",
         "vr.150-pre-pass-out",
@@ -358,6 +362,7 @@ public static class SelfTestIds
         "vr.44f-spike-second-slot",
         "vr.45-lean",
         "vr.45b-head-turn",
+        "vr.45c-torso-cases",
         "vr.46-lunge",
         "vr.46b-lunge-too-soon",
         "vr.46c-reach-no-lunge",

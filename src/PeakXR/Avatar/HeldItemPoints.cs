@@ -71,13 +71,14 @@ internal static class HeldItemPoints
     }
 
     /// <summary>Where a held item with no flame transform burns or is struck (a flare): the end of its longest side
-    /// away from the grip, on the item as it lies and as it is drawn. Its centre when it has no shape.</summary>
+    /// away from the game's grip (a moved or chosen grip never flips it), on the item as it lies and as it is drawn.
+    /// Its centre when it has no shape.</summary>
     public static Vector3 Tip(Item item)
     {
         if (!info.Bind(item) || info.BoundsMax == info.BoundsMin)
             return item.Center();
         var local = HeldItemShape
-            .FarEnd(info.BoundsMin.N(), info.BoundsMax.N(), info.GripLocal.N())
+            .FarEnd(info.BoundsMin.N(), info.BoundsMax.N(), info.GameGripLocal.N())
             .U();
         return HeldItemScale.ToVisual(item, item.transform.TransformPoint(local));
     }
@@ -91,7 +92,7 @@ internal static class HeldItemPoints
         var min = info.BoundsMin.N();
         var max = info.BoundsMax.N();
         var local = HeldItemShape
-            .FarEnd(min, max, HeldItemShape.FarEnd(min, max, info.GripLocal.N()))
+            .FarEnd(min, max, HeldItemShape.FarEnd(min, max, info.GameGripLocal.N()))
             .U();
         return HeldItemScale.ToVisual(item, item.transform.TransformPoint(local));
     }

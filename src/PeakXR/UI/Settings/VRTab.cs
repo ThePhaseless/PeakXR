@@ -237,8 +237,6 @@ internal static class VRTab
         return false;
     }
 
-    private static Guide.GuideRow tryVR;
-
     /// <summary>The runtime, then every feature with failed ones first; returns how many failed.</summary>
     private static int AppendCompat(List<Setting> result)
     {
@@ -250,23 +248,6 @@ internal static class VRTab
                 false
             )
         );
-        if (XR.XRStartSentinel.Tripped)
-            result.Add(
-                tryVR ??= new Guide.GuideRow(
-                    Guide.GuideAction.Run,
-                    GuideTopic.Count,
-                    Loc.Set("PEAKXR_TRY_VR", "VR crashed on start"),
-                    "Try VR again"
-                )
-                {
-                    Run = (_, _) =>
-                    {
-                        XR.XRStartSentinel.Retry();
-                        // The row is built only while the guard is tripped: refill the tab so it goes.
-                        Guide.GuideRows.Rebuild();
-                    },
-                }
-            );
         int failed = 0;
         // Failed features first, so a broken install is visible without scrolling.
         foreach (
@@ -296,7 +277,7 @@ internal static class VRTab
         return failed;
     }
 
-    /// <summary>Rows per page of the single column (flat play, or <see cref="VRTabGrid"/> could not lay the tab out):
+    /// <summary>Rows per page of the single column (a forced start that is not rendering, or <see cref="VRTabGrid"/> could not lay the tab out):
     /// the settings window has no scroll view (SettingsPageShared/Content/Parent is a bare VerticalLayoutGroup), and on a world panel the rows past the screen's bottom edge hang below
     /// it into the scene instead of being cut off. Measured from the window when it fills.</summary>
     public static int PageRows = 7;
@@ -352,14 +333,17 @@ internal static class VRTab
         return page;
     }
 
-    /// <summary>Requested runtime, whether it is rendering, and the XR device name when there is one.</summary>
+    /// <summary>Requested runtime, whether it is rendering, the XR device name when there is one, and why the preloader
+    /// started it (detected or forced, #260).</summary>
     private static string RuntimeText()
     {
         var requested = VRSession.Requested;
         if (requested == VRRuntime.Disabled)
             return "Flat (VR disabled)";
         var device = UnityEngine.XR.XRSettings.loadedDeviceName;
-        var state = VRSession.Active ? "rendering" : "not rendering";
+        var state =
+            (VRSession.Active ? "rendering" : "not rendering")
+            + $" ({VRSession.Start.ToString().ToLowerInvariant()})";
         return string.IsNullOrEmpty(device)
             ? $"{requested}, {state}"
             : $"{requested} ({device}), {state}";

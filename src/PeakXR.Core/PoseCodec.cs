@@ -50,6 +50,11 @@ public struct PosePacket
     public Quaternion LeftAimInGrip;
     public Quaternion RightAimInGrip;
 
+    /// <summary>Trailing extension bit 1 (<see cref="PoseCodec.GripSize"/> byte): the main grip the holder chose, in
+    /// centimetres along the item's grip line from its default grip (on the Cursed Skull, 1 is the jaw). 0 is the default
+    /// grip and sends no byte. It comes off the network, so receivers clamp it to the item's own range.</summary>
+    public sbyte GripChoice;
+
     /// <summary>Extension bit 2: the hand carrying the wearer's own pack beside a held item (0 none, 1 left, 2 right), so
     /// a modded peer draws the pack at that hand while vanilla peers keep seeing it on the back (#257). A decoder
     /// turns any other value into 0.</summary>
@@ -86,9 +91,15 @@ public struct PosePacket
 /// minor bump would split this build from the released ones, which compare all 16 handshake bits.</para>
 /// <para>Bit order rule: the extension flags byte is followed by the bytes of each set bit, in bit order. Bit 0 carries 8
 /// bytes; every bit above 0 carries exactly one byte, so a decoder skips the byte of a set bit it does not know and
-/// still finds the later ones. Bit 1 is reserved (one byte, the grip choice on the grip-points branch). Bit 2
-/// (<see cref="PackSize"/>) is <see cref="PosePacket.PackHand"/>. A released decoder checks only bit 0 and a length of
-/// at least <see cref="AimSize"/>, so a pack-only extension reads as no aim and an aim+pack one as the same aim.</para>
+/// still finds the later ones. A part cut short ends the read: the place of what follows it is unknown.</para>
+/// <para>Extension byte bit 1 (<see cref="GripSize"/>): the chosen grip, one signed byte after the aim (or straight after
+/// the extension byte when bit 0 is clear). A grip-only packet is two bytes longer than the parts, too short for the aim,
+/// so a build that reads only bit 0 sees no aim in it and reads the aim from a packet with both; no minor bump either.</para>
+/// <para>Extension byte bit 2 (<see cref="PackSize"/>): <see cref="PosePacket.PackHand"/>, one byte after the aim and
+/// bit 1's byte, whichever of them are there. A released decoder checks only bit 0 and a length of at least
+/// <see cref="AimSize"/>, so a grip and pack extension without the aim (at most three bytes) reads as no aim and one
+/// with the aim as the same aim. A build that reads bits 0 and 1 finds the grip byte where it always was and ignores
+/// the byte after it.</para>
 /// </remarks>
 public static class PoseCodec
 {
@@ -99,9 +110,7 @@ public static class PoseCodec
     public const int MaxSize = HeaderSize + 3 * PartSize + FingersSize;
 
     const byte AimBit = 1;
-
-    /// <summary>Extension bit 1, reserved: one byte this build skips (see the remarks).</summary>
-    const byte ReservedBit1 = 2;
+    const byte GripBit = 2;
 
     /// <summary>Extension bit 2: <see cref="PosePacket.PackHand"/>.</summary>
     public const byte PackBit = 4;
@@ -111,11 +120,14 @@ public static class PoseCodec
 
     const int AimBytes = 2 * 4;
 
-    /// <summary>Bytes <see cref="PosePacket.PackHand"/> adds after the extension flags byte.</summary>
+    /// <summary>Trailing bytes the chosen grip takes after the extension byte and any aim.</summary>
+    public const int GripSize = 1;
+
+    /// <summary>Bytes <see cref="PosePacket.PackHand"/> adds after the aim and the chosen grip.</summary>
     public const int PackSize = 1;
 
-    /// <summary>Longest packet this build encodes: every part, the aim offsets and the pack hand.</summary>
-    public const int MaxEncodedSize = MaxSize + AimSize + PackSize;
+    /// <summary>Longest packet this build encodes: every part, the aim offsets, the chosen grip and the pack hand.</summary>
+    public const int MaxEncodedSize = MaxSize + AimSize + GripSize + PackSize;
 
     /// <summary>Largest packet a receiver accepts: <see cref="MaxSize"/> plus room for trailing extension data.</summary>
     public const int MaxPacketSize = 128;
@@ -127,10 +139,15 @@ public static class PoseCodec
     /// <summary>Encodes into <paramref name="buffer"/> at index 0. Returns the length, or 0 if the buffer is too small.</summary>
     public static int Encode(in PosePacket p, byte[] buffer)
     {
+        bool grip = p.GripChoice != 0;
         bool hasPack = p.PackHand != 0;
-        bool ext = p.HasAim || hasPack;
+        bool ext = p.HasAim || grip || hasPack;
         int size =
-            SizeFor(p.Flags) + (ext ? 1 : 0) + (p.HasAim ? AimBytes : 0) + (hasPack ? PackSize : 0);
+            SizeFor(p.Flags)
+            + (ext ? 1 : 0)
+            + (p.HasAim ? AimBytes : 0)
+            + (grip ? GripSize : 0)
+            + (hasPack ? PackSize : 0);
         if (buffer == null || buffer.Length < size)
             return 0;
 
@@ -151,13 +168,17 @@ public static class PoseCodec
         }
         if (!ext)
             return o;
-        buffer[o++] = (byte)((p.HasAim ? AimBit : 0) | (hasPack ? PackBit : 0));
+        buffer[o++] = (byte)(
+            (p.HasAim ? AimBit : 0) | (grip ? GripBit : 0) | (hasPack ? PackBit : 0)
+        );
         if (p.HasAim)
         {
             WriteU32(buffer, o, PackRotation(p.LeftAimInGrip));
             WriteU32(buffer, o + 4, PackRotation(p.RightAimInGrip));
             o += AimBytes;
         }
+        if (grip)
+            buffer[o++] = (byte)p.GripChoice;
         if (hasPack)
             buffer[o++] = p.PackHand;
         return o;
@@ -217,8 +238,12 @@ public static class PoseCodec
             p.RightAimInGrip = UnpackRotation(ReadU32(data, q + 4));
             q += AimBytes;
         }
-        if ((ext & ReservedBit1) != 0)
-            q++;
+        if ((ext & GripBit) != 0)
+        {
+            if (length <= q)
+                return;
+            p.GripChoice = (sbyte)data[q++];
+        }
         if ((ext & PackBit) != 0 && length > q && data[q] is 1 or 2)
             p.PackHand = data[q];
     }

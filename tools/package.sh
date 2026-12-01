@@ -52,12 +52,13 @@ cp "$PRELOADER_BIN/PeakXR.Preloader.dll" "$PATCHER_DIR/"
 cp "$ROOT"/deps/xr/managed/*.dll "$PLUGIN_DIR/RuntimeDeps/"
 # Native runtimes, installed into <Game>_Data by the preloader.
 cp "$ROOT"/deps/xr/native/* "$PATCHER_DIR/RuntimeDeps/OpenXR/"
-if [[ -f "$ROOT/deps/openvr/managed/Unity.XR.OpenVR.dll" ]]; then
+# The preloader's Auto detection loads RuntimeDeps/OpenVR/openvr_api.dll, so a package without it never starts VR.
+if [[ -f "$ROOT/deps/openvr/managed/Unity.XR.OpenVR.dll" && -f "$ROOT/deps/openvr/native/openvr_api.dll" ]]; then
     mkdir -p "$PATCHER_DIR/RuntimeDeps/OpenVR"
     cp "$ROOT"/deps/openvr/managed/*.dll "$PLUGIN_DIR/RuntimeDeps/"
     cp "$ROOT"/deps/openvr/native/* "$PATCHER_DIR/RuntimeDeps/OpenVR/"
 else
-    log "warning: OpenVR deps missing; packaging without the OpenVR fallback"
+    die "OpenVR deps missing; Auto detection needs openvr_api.dll; run 'mise run deps'"
 fi
 cp "$ROOT"/deps/licenses/* "$PLUGIN_DIR/licenses/"
 # Controller models, committed in assets/controllers/ by `mise run models`.

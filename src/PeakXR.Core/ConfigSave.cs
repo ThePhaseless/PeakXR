@@ -22,11 +22,12 @@ public static class ConfigSave
         Save,
     }
 
-    /// <summary>The save after features install: always in VR, in flat only when it strips no description or a
-    /// migration changed the file this launch (its values and markers must persist; the descriptions come back at
-    /// the next VR launch).</summary>
-    public static bool AtStartup(bool vrEnabled, int unboundKeys, bool migrated) =>
-        vrEnabled || unboundKeys == 0 || migrated;
+    /// <summary>The save after features install: always in VR. A flat startup writes only to create a missing file or
+    /// to persist a migration once (its values and markers must stick; the descriptions come back at the next VR
+    /// launch), so flat play otherwise leaves the file as vanilla would (#260).</summary>
+    /// <param name="fileExisted">The file was on disk before anything bound this launch.</param>
+    public static bool AtStartup(bool vrEnabled, bool fileExisted, bool migrated) =>
+        vrEnabled || !fileExisted || migrated;
 
     /// <param name="saveOn">The file's save switch before the run turned it off.</param>
     /// <param name="writes">Values the restore wrote.</param>

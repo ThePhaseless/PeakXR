@@ -80,7 +80,7 @@ public static class PoseBlend
 {
     /// <summary>
     /// Interpolates two poses. Parts present in both are blended; a part present in only one side
-    /// takes that side's value. Flags and sequence switch from <paramref name="a"/> to
+    /// takes that side's value. Flags, sequence and the chosen grip switch from <paramref name="a"/> to
     /// <paramref name="b"/> at the halfway point.
     /// </summary>
     public static PosePacket Lerp(in PosePacket a, in PosePacket b, float t)
@@ -172,8 +172,9 @@ public static class PoseBlend
 
     /// <summary>
     /// True when <paramref name="b"/> differs from <paramref name="a"/> enough to be worth sending:
-    /// different flags or pack hand, a present part moved more than <paramref name="posEps"/> metres or turned more than
-    /// <paramref name="rotEpsDeg"/> degrees, or a finger curl changed more than <paramref name="fingerEps"/>.
+    /// different flags, chosen grip or pack hand, a present part moved more than <paramref name="posEps"/> metres or
+    /// turned more than <paramref name="rotEpsDeg"/> degrees, or a finger curl changed more than
+    /// <paramref name="fingerEps"/>.
     /// </summary>
     public static bool Differs(
         in PosePacket a,
@@ -183,7 +184,7 @@ public static class PoseBlend
         float fingerEps
     )
     {
-        if (a.Flags != b.Flags || a.PackHand != b.PackHand)
+        if (a.Flags != b.Flags || a.GripChoice != b.GripChoice || a.PackHand != b.PackHand)
             return true;
         float minDot = MathF.Cos(rotEpsDeg * 0.5f * UnityQuat.Deg2Rad);
         float posEpsSq = posEps * posEps;

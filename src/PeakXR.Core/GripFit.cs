@@ -39,6 +39,8 @@ public static class GripFit
         "ScoutmasterSoul", // fist 0.119: fingers point away, the hand rests on it
         "Stone", // fist 0.092: fingers point away, the fist 5 cm farther off than the wrist
         "ClimbingChalk", // fist 0.142: fingers point away from the bag
+        // The round pawns take GripMove's neck grip, which wins over close-in; they stay here for the second grip
+        // and for the fit the forearm guard falls back to when it drops the move.
         "C_Pawn B", // fist 0.124: held off, the hand resting on the piece's side
         "C_Pawn W", // fist 0.124: same as C_Pawn B
         "C_Pawn_m Variant", // fist 0.124: same as C_Pawn B

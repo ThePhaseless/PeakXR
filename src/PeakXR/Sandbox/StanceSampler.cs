@@ -90,6 +90,10 @@ internal static class StanceSampler
     /// <summary>The physical torso's level offset from the physical hip in the body's heading frame (z forward).</summary>
     internal static Vector3 TorsoHip { get; private set; }
 
+    /// <summary>The drawn hip's level offset from <see cref="Root"/> in the body's heading frame: a rigid body turn or a
+    /// pivot piece leaves it, the arms' recoil on the hip moves it (vr.45b-arm-drag, #183).</summary>
+    internal static Vector3 HipRoot { get; private set; }
+
     /// <summary>I4's baseline (<see cref="StanceJudges.Baseline"/>), null until taken.</summary>
     internal static Vector3? Baseline { get; set; }
 
@@ -491,12 +495,17 @@ internal static class StanceSampler
             || c.refs.hip == null
         )
             return Vector3.zero;
-        var off = torso.Rig.position - c.refs.hip.Rig.position;
+        return InHeading(c, torso.Rig.position - c.refs.hip.Rig.position);
+    }
+
+    /// <summary><paramref name="off"/> made level and turned into the body's heading frame (z forward).</summary>
+    static Vector3 InHeading(Character c, Vector3 off)
+    {
         off.y = 0f;
-        // The heading the parts stand on: between a snap and the physics step that counts it the body's heading has
+        // The hips the parts stand on: between a snap and the physics step that counts it the body's heading has
         // turned and the parts have not, and the torso's 0.04 m ahead of the hip read rotated by the snap (vr.300:
         // 0.031 m at 45 degrees, #169).
-        float heading = c.IsLocal ? Avatar.AvatarPatches.BodyFacing.StepHeading : float.NaN;
+        float heading = c.IsLocal ? Avatar.AvatarPatches.BodyFacing.StepHips : float.NaN;
         if (float.IsNaN(heading))
             heading = RigDriver.BodyHeading(c, 0f);
         return Quaternion.Euler(0f, -heading, 0f) * off;
@@ -511,6 +520,8 @@ internal static class StanceSampler
         Applied = Avatar.AvatarPatches.BodyFacing.Applied;
         Drawn = RigDriver.PivotDrawn;
         TorsoHip = TorsoHipOf(c);
+        HipRoot =
+            c.refs.hip != null ? InHeading(c, c.refs.hip.transform.position - Root) : Vector3.zero;
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
         var footL =
             parts != null && parts.TryGetValue(BodypartType.Foot_L, out var l) && l != null
@@ -1035,6 +1046,9 @@ internal static class StanceSampler
     /// <summary>How long after a heading change the rigid turn did not write (s) I4 reads no torso offset.</summary>
     const float RestTurnGrace = 0.1f;
 
+    /// <summary>The most chest twist over the hips (degrees, <c>BodyFacing.Twist</c>) a frame of an I4 rest stands with.</summary>
+    const float RestTwistMost = 3f;
+
     static void TrackRest(Character c, float now, Vector3 head, Quaternion headRot, bool own)
     {
         bool walking = RigDriver.StanceWalking;
@@ -1048,7 +1062,9 @@ internal static class StanceSampler
         bool was = AtRest;
         // A deliberate lean inside the band bends the torso by design; a rest is the body standing (I4 at ~14 s).
         bool standing = Level(RigDriver.LeanOffset) < 0.01f;
-        if (!(own && RestGate(c) && still && !walking && standing))
+        // A chest twisted over the hips (#183) leans the torso off the hip by design: no rest. NaN (no model) rests.
+        bool untwisted = !(Mathf.Abs(Avatar.AvatarPatches.BodyFacing.Twist) > RestTwistMost);
+        if (!(own && RestGate(c) && still && !walking && standing && untwisted))
         {
             stillSince = now;
             AtRest = false;
@@ -1205,6 +1221,12 @@ internal sealed class StanceWindow
     internal float RootOffPiecesMost { get; private set; }
 
     internal float RootOffPieces { get; private set; }
+
+    /// <summary>vr.45b-arm-drag: the largest level change of <see cref="StanceSampler.HipRoot"/> from the window's first
+    /// frame (m): hands swinging round a body that has not turned push its hip off the still mass centre (#183).</summary>
+    internal float HipDragMost { get; private set; }
+
+    Vector3 hipRoot0;
 
     /// <summary>The first <see cref="StanceSampler.Pushes"/> entry inside this window.</summary>
     internal int PushIndex0 { get; }
@@ -1432,6 +1454,9 @@ internal sealed class StanceWindow
         float rootSpeed
     )
     {
+        if (Frames == 0)
+            hipRoot0 = StanceSampler.HipRoot;
+        HipDragMost = Mathf.Max(HipDragMost, Level(StanceSampler.HipRoot - hipRoot0));
         Frames++;
         Seconds += dt;
         FrameMost = Mathf.Max(FrameMost, dt);

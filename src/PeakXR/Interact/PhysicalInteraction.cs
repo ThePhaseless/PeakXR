@@ -167,6 +167,14 @@ internal static class PhysicalInteraction
     private static Item lastItem;
     private static bool pendingLeft;
     private static float pendingTime = -10f;
+
+    /// <summary>The pickup grab of an item whose main grip follows where the hand closed (Core GripAlong.AtPickup):
+    /// the grabbing hand's bone in the item's frame, the item, the hand and when. Kept apart from
+    /// <see cref="pendingTime"/>, which the arrival resets, until the fit can read it (<see cref="ApplyGrabChoice"/>).</summary>
+    private static Vector3 grabPoint;
+    private static Item grabItem;
+    private static bool grabLeft;
+    private static float grabTime = -10f;
     private static bool physicalClimb;
     private static Vector2 climbInput;
 
@@ -372,6 +380,7 @@ internal static class PhysicalInteraction
             Climb.ClimbHands.Forget();
             climbInput = Vector2.zero;
             lastItem = null;
+            grabItem = null;
             LocalHold.Reset();
             GripRing.Reset();
             AimHand = -1;
@@ -386,6 +395,7 @@ internal static class PhysicalInteraction
 
         bool wheelAtStart = c.data.usingBackpackWheel;
         TrackHeldItem(c, now);
+        ApplyGrabChoice(c, now);
         TrackFall(c, dt);
         UpdateHand(LeftHand, c, rig, cfg, active, dt, now);
         UpdateHand(RightHand, c, rig, cfg, active, dt, now);
@@ -455,6 +465,8 @@ internal static class PhysicalInteraction
             LogItemLeft(c, lastItem);
         lastItem = item;
         LocalHold.TwoHand = false;
+        // A new item starts on its default grip; a pending pickup grab (grabItem) still sets it.
+        LocalHold.GripChoice = 0;
         EndAction(LeftHand, GripPressAction.SecondHand);
         EndAction(RightHand, GripPressAction.SecondHand);
         Mouth.Reset();
@@ -1113,6 +1125,7 @@ internal static class PhysicalInteraction
                 {
                     pendingLeft = hand.Left;
                     pendingTime = now;
+                    NoteGrab(hand.Left, target, now);
                 }
                 BeginPickup(hand, c, target, now, pocketing);
                 break;
@@ -1308,9 +1321,71 @@ internal static class PhysicalInteraction
                 return false;
             pendingLeft = hand.Left;
             pendingTime = Time.time;
+            NoteGrab(hand.Left, item, Time.time);
             return true;
         }
         return true;
+    }
+
+    /// <summary>
+    /// Keeps where the <paramref name="left"/> hand closed on <paramref name="target"/> at a pickup, when the item's
+    /// main grip follows it, kept apart from <see cref="pendingTime"/>, which the arrival resets: the hand bone as an
+    /// item-frame point, at game size since the item is not held yet. A hand farther than <see cref="HeldSurfaceReach"/> off the item (a pointed pickup) keeps the
+    /// default grip: its point would only pin the grip to an end of the line.
+    /// </summary>
+    private static void NoteGrab(bool left, IInteractible target, float now)
+    {
+        grabItem = null;
+        if (target is not Item item || item == null)
+            return;
+        bool picks = GripAlong.TryGet(item.name, out var line) && line.AtPickup;
+        var t = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
+        var bones = HandRig.Built(left);
+        if (!picks || t == null || bones == null || !NearItem(item, t.position, HeldSurfaceReach))
+            return;
+        bones.BoneFromController(t.position, t.rotation, out var bone, out _);
+        grabPoint = item.transform.InverseTransformPoint(bone);
+        grabItem = item;
+        grabLeft = left;
+        grabTime = now;
+        GrabFrame = Time.frameCount;
+    }
+
+    /// <summary>Self-test vr.596: the frame the last pickup choice point was taken (<see cref="NoteGrab"/>).</summary>
+    internal static int GrabFrame { get; private set; } = -1;
+
+    /// <summary>
+    /// Once the grabbed item is in the hand that grabbed it and its fit and main line are in, its main grip goes where that hand
+    /// closed (<see cref="ItemHoldInfo.ChoiceAt"/>), within <see cref="PendingSeconds"/> of the grab; past that the
+    /// default grip stays, logged once.
+    /// </summary>
+    private static void ApplyGrabChoice(Character c, float now)
+    {
+        if ((object)grabItem == null)
+            return;
+        var item = c.data.currentItem;
+        bool arrived = item != null && SameInstance(grabItem, item);
+        if (now - grabTime >= PendingSeconds)
+        {
+            if (arrived)
+                Plugin.Log.LogInfo(
+                    $"[interact] grip choice {item.name}: fit or main line not ready in {PendingSeconds:0} s, default grip"
+                );
+            grabItem = null;
+            return;
+        }
+        if (!arrived)
+            return;
+        if (LocalHold.GripChoice != 0 || LocalHold.ItemInLeftHand != grabLeft)
+        {
+            grabItem = null;
+            return;
+        }
+        // The main line is walked over the frames after the fit (ItemHoldInfo.MainWalk): until then every choice is 0.
+        if (!Hold.Bind(item) || !Hold.FitReady || Hold.MainLinePending)
+            return;
+        LocalHold.GripChoice = Hold.ChoiceAt(grabPoint, grabLeft);
+        grabItem = null;
     }
 
     /// <summary>
@@ -1906,6 +1981,16 @@ internal static class PhysicalInteraction
     /// </summary>
     private static void HandOff(Hand to, Item item)
     {
+        // Read before the hand flips, while the old two-hand join still holds: the new main hand keeps the point it
+        // closed on, measured in the new hold from its default grip.
+        if (GripAlong.TryGet(item.name, out _) && Hold.Bind(item))
+        {
+            var driver = AvatarPoseDriver.Of(Character.localCharacter);
+            LocalHold.GripChoice =
+                driver != null && driver.SecondGripItemLocal(out var grip, out _)
+                    ? Hold.ChoiceAt(grip, to.Left)
+                    : (sbyte)0;
+        }
         LocalHold.ItemInLeftHand = to.Left;
         LocalHold.TwoHand = false;
         to.Action = GripPressAction.GrabItem;
@@ -1945,11 +2030,11 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// The free hand near a held item it can join: the small teal ring alone where that hand would close
-    /// (Core <see cref="SecondGripRing"/>), at the nearest point of the item's second-grip line
-    /// (ItemHoldInfo.SecondLineWorld, a single point on most items). Shown within 0.35 m, kept to 0.40 m, faded in
-    /// and out; gone while that hand grips, climbs or is claimed, and once it joins. No line, chevron, label or sound
-    /// (the user asked for the ring only). Items without a <c>Hand_L</c> grip show nothing: the hand joins them
-    /// anywhere on the body. UI.ActionHints off hides it. It is drawn over the world, so a window that blocks input
+    /// (Core <see cref="SecondGripRing"/>), at the point <see cref="SecondGripSpot"/> gives
+    /// (ItemHoldInfo.SecondSpotWorld, the SecondSpotHold rule; a single point on most items). Shown within 0.35 m,
+    /// kept to 0.40 m, faded in and out; gone while that hand grips, climbs or is claimed, and once it joins. No line,
+    /// chevron, label or sound (the user asked for the ring only). Items without a <c>Hand_L</c> grip show nothing: the
+    /// hand joins them anywhere on the body. UI.ActionHints off hides it. It is drawn over the world, so a window that blocks input
     /// (the pause menu, a wheel: <paramref name="active"/> false, Character.CanDoInput, Character.cs:1754) or the
     /// menu laser hides it at once. Right after a refused two-handed use the ring shows at full whatever the
     /// distance; an item with no second grip gets a coaching ring on it instead, both for the refusal's fade.
@@ -2034,17 +2119,11 @@ internal static class PhysicalInteraction
     private static bool AtSecondGrip(Vector3 pos, float reach = SecondGripReach) =>
         SecondGripSpot(pos, out var grip) && (grip - pos).sqrMagnitude <= reach * reach;
 
-    /// <summary>Where a hand at <paramref name="pos"/> would close on the held item's second grip: the nearest point
-    /// of its line as drawn (ItemHoldInfo.SecondLineWorld, Core <see cref="TwoHandPose.NearestOnLine"/>, as
-    /// AvatarPoseDriver.JoinTwoHand places it), the single grip on most items. False without a second grip.</summary>
-    private static bool SecondGripSpot(Vector3 pos, out Vector3 spot)
-    {
-        spot = default;
-        if (!Hold.SecondLineWorld(LocalHold.ItemInLeftHand, out var a, out var b))
-            return false;
-        spot = TwoHandPose.NearestOnLine(pos.N(), a.N(), b.N()).U();
-        return true;
-    }
+    /// <summary>Where a hand at <paramref name="pos"/> would close on the held item's second grip, as drawn: the rule
+    /// AvatarPoseDriver.JoinTwoHand places it by (ItemHoldInfo.SecondSpotHold), the nearest point of its line on most
+    /// sticks, the single grip on most items. False without a second grip.</summary>
+    private static bool SecondGripSpot(Vector3 pos, out Vector3 spot) =>
+        Hold.SecondSpotWorld(LocalHold.ItemInLeftHand, pos, out spot);
 
     /// <summary>Where the game's own aim rays start: the camera, or the tracked head before it exists. While the head
     /// is inside a wall, rig.camera keeps the camera on the body's side of it (RigDriver.CheckHeadInWall), so these
@@ -2055,6 +2134,13 @@ internal static class PhysicalInteraction
     /// <summary>What a grip of the <paramref name="left"/> hand would grab right now, by the press's own decision
     /// (<see cref="Decide"/>, read each frame while the hand is open, free and tracked), for the pre-grip glow (ui.spatial
     /// GripGlow). Null when the grip would grab nothing, or physical grab is off.</summary>
+    /// <summary>Self-test vr.596: why this hand shows no glow: its press state and the last preview's decision.</summary>
+    internal static string PreviewNote(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        return $"action {hand.Action}, grip held {hand.Grip.Held}, tracked {VRInput.Hand(left).Tracked}, previewed {Time.frameCount - hand.PreviewFrame} frames ago, any target {hand.PreviewAny}, preview {(hand.Preview is Object o && o != null ? o.name : "none")}";
+    }
+
     internal static IInteractible GripPreview(bool left)
     {
         var hand = left ? LeftHand : RightHand;

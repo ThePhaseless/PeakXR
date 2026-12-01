@@ -128,9 +128,16 @@ foveation needs `-force-vulkan`.
 ### Check that it works
 
 - In the headset you stand on the beach with the title menu in front of you.
-- `BepInEx/LogOutput.log` has a line starting with `[xr.bootstrap] VR active`. If it says
-  `[xr.bootstrap] No XR runtime started`, the runtime was not running when the game started, or it is not
-  set as the OpenXR runtime. The title screen then says that VR didn't start, with the runtime's error.
+- `BepInEx/LogOutput.log` has a line starting with `[xr.bootstrap] VR active`. If the game started flat
+  instead, the `[detect]` line near the top of the log says why. `NoHeadset` means SteamVR was not running,
+  reported no headset, or did not answer in time when the game started: start SteamVR and the headset first, then the game. With
+  a forced runtime (see [Settings](#settings)) that did not start, the log says
+  `[xr.bootstrap] No XR runtime started` and the title screen says that VR didn't start, with the
+  runtime's error. [docs/debugging.md](docs/debugging.md#startup-the-detect-line) explains the
+  `[detect]` line.
+- If the game crashes while it starts, add `-peakxr-novr` to the launch options. That launch plays flat
+  and loads nothing VR, so the game starts again. Then report the crash with `BepInEx/PeakXR-probe.log`
+  (the last step of the SteamVR check, written before the crash) and `BepInEx/LogOutput.log`.
 - If the view is dimmed and the controllers do nothing, SteamVR's dashboard is open on top of the game.
   Close it with the controller's system button.
 - Click both sticks in and hold them for a second to recenter your view and recalibrate eye height. This
@@ -143,7 +150,8 @@ Friends don't need PeakXR. Toward players without it, the game's network traffic
 unmodded game, and they see you as a normal player. Friends who also run PeakXR, in VR or on a flat
 screen, see your head and hands where you hold them.
 
-To play on a flat screen with PeakXR installed, set `Mode = Disabled` in
+To play on a flat screen with PeakXR installed, start PEAK while SteamVR is not running: the game then
+plays like the unmodded one. To stay flat while SteamVR runs, set `Mode = Disabled` in
 `BepInEx/config/PeakXR.Preloader.cfg`, or add `-peakxr-novr` to the launch options for one run.
 
 ### Uninstall
@@ -157,13 +165,13 @@ every mod-manager profile:
   `UnitySubsystemsManifest.json` each
 - `PEAK_Data/PeakXR.Preloader.state`: the list of those files with their hashes
 
-To remove them, start the game once with `-peakxr-novr` (or `Mode = Disabled`) before you uninstall: the
-preloader then deletes every file in its list whose bytes are still its own, and the list itself. Or delete
+To remove them, start the game once without VR before you uninstall (with `-peakxr-novr`, with
+`Mode = Disabled`, or under `Mode = Auto` with SteamVR not running): the preloader then deletes every file in its list whose bytes are still its own, and the list itself. Or delete
 them by hand.
 
-PeakXR also adds one line, `gc-max-time-slice=3`, to `PEAK_Data/boot.config` (see Settings). To take it out,
-set `[Render] IncrementalGC = Off` and start the game once, delete the line by hand, or let Steam verify the
-game files. Left in, it keeps Unity's incremental collector on in the unmodded game and does nothing else.
+PeakXR also adds one line, `gc-max-time-slice=3`, to `PEAK_Data/boot.config` on VR launches (see Settings).
+A launch without VR takes it out again. You can also set `[Render] IncrementalGC = Off` and start the
+game once, delete the line by hand, or let Steam verify the game files. Left in, it keeps Unity's incremental collector on in the unmodded game and does nothing else.
 
 Then delete `BepInEx/plugins/PeakXR`, `BepInEx/patchers/PeakXR`, `BepInEx/config/PeakXR.Preloader.cfg`,
 `BepInEx/config/com.thephaseless.peakxr.cfg` and, if present, `BepInEx/config/PeakXR-xr-start.txt`,
@@ -172,11 +180,30 @@ delete the `BepInEx` folder, `winhttp.dll` and `doorstop_config.ini`, and on Lin
 
 ## Settings
 
-The runtime is set in `BepInEx/config/PeakXR.Preloader.cfg` (`[Runtime] Mode = OpenXR | OpenVR |
-Disabled`). The launch options `-peakxr-openxr`, `-peakxr-openvr` and `-peakxr-novr` override it for one
-run. With `Mode = OpenXR` and `OpenVRFallback = true` (the default), the OpenVR plugin is installed too:
+The runtime is set in `BepInEx/config/PeakXR.Preloader.cfg` (`[Runtime] Mode = Auto | OpenXR | OpenVR |
+Disabled`):
+
+- `Auto` (default): as the game starts, PeakXR checks once whether SteamVR is already running and tracks a
+  headset. If it does, VR starts. If not, the game plays flat, like the unmodded game, and PeakXR takes out
+  the files and the line it added on earlier VR launches. PeakXR never starts SteamVR itself, so start
+  SteamVR and the headset first, then the game. The `[detect]` line in `BepInEx/LogOutput.log` says what
+  the check found.
+- `OpenXR`: always start VR through the system's active OpenXR runtime, which may start SteamVR.
+- `OpenVR`: always start VR through SteamVR's OpenVR, which may start SteamVR.
+- `Disabled`: always play flat.
+
+Auto only recognises SteamVR. A headset used without SteamVR (through Meta Link, Windows Mixed Reality,
+Virtual Desktop's VDXR, Pimax, Varjo, or WiVRn or Monado on Linux) starts flat under Auto. For those runtimes set `Mode = OpenXR`;
+none of them has been tested.
+
+The launch options `-peakxr-openxr`, `-peakxr-openvr` and `-peakxr-novr` override `Mode` for one run, and
+`-peakxr-novr` wins over the other two. A config file from a version without Auto is updated once: a saved
+`Mode = OpenXR`, the old default, becomes `Auto`. If you chose OpenXR on purpose, set it again.
+
+When VR starts through OpenXR and `OpenVRFallback = true` (the default), the OpenVR plugin is installed too:
 if OpenXR does not start within `[XR] StartTimeoutSeconds`, the game tries OpenVR, and if that fails as
-well it runs flat.
+well it runs flat. With a forced `Mode` or launch option the title screen then says that VR didn't start.
+Under Auto the log has one warning and the title screen stays as it is.
 
 If the game ends while VR is starting, twice in a row, later launches start flat and say so on the title
 screen. PeakXR writes `BepInEx/config/PeakXR-xr-start.txt` just before the first VR runtime starts and deletes
@@ -185,8 +212,8 @@ crashing, or when the game quits normally. Under OpenVR that report is SteamVR's
 OpenXR it is the session reaching VISIBLE or FOCUSED. If no report comes within 10 s of rendering, PeakXR
 deletes the file anyway and logs a warning that no frame was reported shown. The start includes the wait for the headset (up to `[XR] StartTimeoutSeconds` per
 runtime) and the OpenVR fallback, so a kill in that time counts too, such as Steam's Stop or ending the game
-from a task manager. Once SteamVR or the headset is fixed, press Try VR again on the VR settings tab (or
-delete the file) and restart. Test launches (`-peakxr-selftest`, `-peakxr-mptest`, `-peakxr-compat`) skip this guard.
+from a task manager. Once SteamVR or the headset is fixed, press Try VR again on that title screen notice
+(or delete the file) and restart. Test launches (`-peakxr-selftest`, `-peakxr-mptest`, `-peakxr-compat`) skip this guard.
 
 PEAK ships with Unity's incremental garbage collector off, so about once a minute one frame stalls while the
 game frees memory. Unity can only switch that collector on before the game starts. On a VR launch where
@@ -196,20 +223,25 @@ the launch, before Steam and VR start, and the log of the restarted game says so
 earlier `Player.log`, as `Player-prev.log`, so after the restart that file holds the first second of the
 same launch, not the session before it. Later launches read the
 line and start as usual. A game update or Steam's "Verify integrity of game files" puts the original file
-back; the next VR launch then adds the line and restarts once more. `[Render] IncrementalGC` in
+back; the next VR launch then adds the line and restarts once more. A launch without VR takes the line out
+again, so switching from flat to VR launches costs one restart each time. `[Render] IncrementalGC` in
 `com.thephaseless.peakxr.cfg` changes this:
 
 - `Auto` (default): add the line and restart that one time.
 - `NoRestart`: add the line only. It applies from the next launch.
 - `Off`: remove the line again, if it is exactly the one PeakXR writes, and leave the file alone.
 
+A line you wrote yourself with exactly that text counts as PeakXR's and goes too; a line with another value
+stays.
+
 Case does not matter, and `off`, `false`, `no`, `none` and `disabled` all mean `Off`. A value PeakXR cannot
-read changes nothing on that launch and is saved as `Off`, with a warning in the log.
+read changes nothing on a VR launch and is saved as `Off`, with a warning in the log.
 
 To get the same collector with no file changed, set `IncrementalGC = Off` (add the key under `[Render]` if
 the file does not have it yet) and add `-gc-max-time-slice 3` to the launch options in Steam or in the mod
-manager, with a space and no `=`. Flat launches (`-peakxr-novr`, `Mode = Disabled`) and test launches
-change nothing, except that `Off` still removes the line. If the file cannot be written, the log has one
+manager, with a space and no `=`. Launches without VR (no headset under Auto, `-peakxr-novr`,
+`Mode = Disabled`) remove PeakXR's line whatever this setting says. Test launches change nothing, except
+that `Off` still removes the line, and a flat test launch removes it with `-peakxr-incgc-test`. If the file cannot be written, the log has one
 warning and `Render.GCBudgetMB` keeps moving the stalls to hidden moments as before.
 
 When SteamVR quits during play, OpenXR leaves the game running flat. Valve's OpenVR plugin quits the game

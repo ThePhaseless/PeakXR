@@ -92,6 +92,84 @@ public static class BodyLean
             && Vector3.Dot(head - pivot, up) > 1e-4f;
     }
 
+    /// <summary>How much of the twist's swing the lean aims back (<see cref="TwistBack"/>): over 1, as the lean loses its
+    /// deadband and its leg shift takes the hip back by 0.30 of the eyes' move (vr.45 forward lean: want 0.183, eye
+    /// shift 0.163, leg shift 0.049 m). At the 25 degree twist limit this tilts the spine about 10 degrees and leaves
+    /// under 0.04 m.</summary>
+    public const float TwistShare = 1.25f;
+
+    /// <summary>
+    /// What the lean's target stands back by under a chest twist of <paramref name="degrees"/> (level x, z): against
+    /// the swing of the <paramref name="neck"/> point (the eyes less the neck offset) round the vertical through the
+    /// spine joint <paramref name="pivot"/>, times <see cref="TwistShare"/>. The scout's neck point stands 0.24 m ahead
+    /// of its upright spine, so a twisted chest carries the shoulders out from under a view that turned in place
+    /// (0.17 m at 40 degrees, #183); the feet stay, so the spine bends back. A twist past <see cref="BodyTurn.TwistLimit"/>
+    /// counts as the limit: the feet are stepping under it. Zero for a twist that is 0 or not finite.
+    /// </summary>
+    public static Vector2 TwistBack(Vector2 neck, Vector2 pivot, float degrees) =>
+        -TwistShare
+        * BodyPivot.TurnAbout(
+            neck,
+            pivot,
+            Math.Clamp(degrees, -BodyTurn.TwistLimit, BodyTurn.TwistLimit)
+        );
+
+    /// <summary>How fast the twist's lean lets go (m/s): 0.13 m in half a second. At <see cref="TwistBackRate"/> the
+    /// shoulders came back under a hand holding an item fast enough to wobble it against the hand
+    /// (vr.311-walk-turn).</summary>
+    public const float TwistReleaseRate = 0.25f;
+
+    /// <summary>
+    /// The twist's lean the target stands back by, <paramref name="dt"/> on: toward <paramref name="want"/>
+    /// (<see cref="TwistBack"/>), taken up at <see cref="TwistBackRate"/> and let go at
+    /// <see cref="TwistReleaseRate"/>. While a twist is being closed with the body not just standing
+    /// (<paramref name="catchingUp"/>, <see cref="BodyTurn.ClosingTwist"/>) a lean that would shrink is kept, and let go
+    /// once the twist is closed: it goes out in a few steps there, and the shoulders moving with it wobbled a held
+    /// item 0.05 m against its hand.
+    /// </summary>
+    public static Vector2 TwistHeld(Vector2 held, Vector2 want, bool catchingUp, float dt)
+    {
+        // Letting go: a shorter lean to the same side. A want to the other side is a twist being made.
+        bool shrinks = want.LengthSquared() < held.LengthSquared() && Vector2.Dot(want, held) >= 0f;
+        if (catchingUp && shrinks)
+            return held;
+        float maxStep = (shrinks ? TwistReleaseRate : TwistBackRate) * dt;
+        var d = want - held;
+        float len = d.Length();
+        return len <= maxStep ? want : held + d * (maxStep / len);
+    }
+
+    /// <summary>The most the spine tilts with a twist's lean in it (degrees): the user's pick is about 10 at the twist
+    /// limit (#183). The swing alone asked 13-15 with the stance's own lean and 19 under a held item's stoop.</summary>
+    public const float TwistTiltMost = 12f;
+
+    /// <summary>The level want (m) that bends a spine <paramref name="reach"/> long (spine joint to head joint) by
+    /// <see cref="TwistTiltMost"/>: the lean drops <see cref="WantDeadband"/> first.</summary>
+    public static float TwistTiltReach(float reach) =>
+        reach * MathF.Sin(TwistTiltMost * Deg2Rad) + WantDeadband;
+
+    /// <summary>
+    /// As much of <paramref name="twist"/> (<see cref="TwistBack"/>) as keeps the lean's whole want, the
+    /// <paramref name="stance"/>'s own plus it, within <paramref name="most"/> (level m): shortened, never turned. A
+    /// stance lean already past <paramref name="most"/> stays whole (the player leans that far), and the twist then
+    /// only counts as far as it adds no tilt.
+    /// </summary>
+    public static Vector2 TwistWithin(Vector2 stance, Vector2 twist, float most)
+    {
+        float tt = twist.LengthSquared();
+        if (!(tt > 1e-12f))
+            return Vector2.Zero;
+        float st = Vector2.Dot(stance, twist);
+        float ss = stance.LengthSquared();
+        float room = MathF.Max(most * most - ss, 0f);
+        float k = (-st + MathF.Sqrt(st * st + tt * room)) / tt;
+        return Math.Clamp(k, 0f, 1f) * twist;
+    }
+
+    /// <summary>How fast the lean's target takes <see cref="TwistBack"/> up (m/s): over a hand-led twist
+    /// (25 degrees in 0.3 s is 0.131 m of want, <see cref="TwistShare"/> in it: 0.44 m/s), under a twist's jump (a model that halts, a rig turn's rebase).</summary>
+    public const float TwistBackRate = 0.6f;
+
     /// <summary>
     /// Horizontal shift of the legs' animated pose (relative to the hip) that keeps the mass centre over the
     /// planted feet while the upper body bends. The ragdoll pulls every part toward hip + its animated offset

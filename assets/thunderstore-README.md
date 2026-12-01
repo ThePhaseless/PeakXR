@@ -9,7 +9,8 @@ This is an early release. Almost all testing so far has been on SteamVR, mostly 
 - Head tracking drives the camera, and your tracked hands are your character's arms.
 - Climb walls, ropes, vines and pitons by gripping them. Grab, eat, throw and use items with your hands. Each action also has a button fallback.
 - Menus and the HUD are panels in the world. The title menu puts you on the beach, and head tracking keeps running on loading screens.
-- A VR tab in the game's settings menu holds every PeakXR setting.
+- In VR, a VR tab in the game's settings menu holds every PeakXR setting.
+- Without a running headset the game plays flat, like the unmodded game.
 - Comfort options: snap or smooth turning, a vignette, fades in place of camera shake, seated mode and room-scale walking. The defaults lean toward comfort.
 - Multiplayer works with unmodded players. They see your head direction and basic reaching. Players who also run PeakXR, in VR or flat, see your full head, hands and fingers.
 
@@ -18,7 +19,7 @@ This is an early release. Almost all testing so far has been on SteamVR, mostly 
 1. Install PeakXR with r2modman or the Thunderstore Mod Manager. It pulls in BepInExPack_PEAK for you.
 2. Set SteamVR as your OpenXR runtime (SteamVR settings, OpenXR, "Set SteamVR as OpenXR runtime"). Other OpenXR runtimes have their own switch.
 3. Set the launch options below.
-4. Start SteamVR, put the headset on, then press "Start modded" in the mod manager.
+4. Start SteamVR, put the headset on, then press "Start modded" in the mod manager. Do it in this order: the game checks for the headset once, as it starts, and never starts SteamVR itself. Started without SteamVR, it plays flat.
 
 ### Launch options
 
@@ -42,7 +43,7 @@ The DLL override lets BepInEx load under Proton. On NVIDIA, Vulkan VR crashes in
 
 ### Check that it works
 
-You should stand on the beach with the title menu in front of you. If the game starts flat, look in `BepInEx/LogOutput.log`: `[xr.bootstrap] VR active` means VR started, and `[xr.bootstrap] No XR runtime started` means the runtime was not running or is not set as the OpenXR runtime. To play flat without uninstalling, launch with `-peakxr-novr`.
+You should stand on the beach with the title menu in front of you. If the game starts flat, look in `BepInEx/LogOutput.log`. `[xr.bootstrap] VR active` means VR started. Otherwise the `[detect]` line near the top says why: `NoHeadset` means SteamVR was not running, reported no headset, or did not answer in time when the game started. Start SteamVR and the headset first, then the game. To play flat while SteamVR runs, launch with `-peakxr-novr`. If the game crashes while it starts, `-peakxr-novr` also gets you back in: that launch loads nothing VR. Attach `BepInEx/PeakXR-probe.log` to the report: its last line names the step of the SteamVR check the game died in.
 
 ## Controls
 
@@ -59,10 +60,10 @@ The full table, the item and emote wheels, the passport and notes for Index, Viv
 
 ## Known limitations
 
-- Only SteamVR has been tested. Other OpenXR runtimes and controllers may not work.
+- Only SteamVR has been tested, and only SteamVR is detected by itself. For another OpenXR runtime (Meta Link, Windows Mixed Reality, Virtual Desktop, WiVRn, Monado), set `Mode = OpenXR` in `BepInEx/config/PeakXR.Preloader.cfg`. Those runtimes and their controllers are untested and may not work.
 - OpenXR under Proton is new and may not work on every setup.
 - The on-screen keyboard has no symbol layer.
-- A game update can break a feature. PeakXR turns off only the broken feature and keeps running. The compat list in the VR tab shows which ones are off.
+- A game update can break a feature. PeakXR turns off only the broken feature and keeps running. The compat list in the VR tab shows which ones are off. In a flat launch, the `[compat]` lines in `BepInEx/LogOutput.log` show it.
 
 ## Reporting bugs
 

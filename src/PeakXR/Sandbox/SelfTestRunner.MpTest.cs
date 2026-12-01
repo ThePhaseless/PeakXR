@@ -199,7 +199,7 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// <c>vr.306-glance-peer</c>: A glances 70 degrees, holding each under <see cref="BodyTurn.QuietSeconds"/> so its body
+    /// <c>vr.306-glance-peer</c>: A glances 70 degrees, holding each under <see cref="BodyTurn.NeckLimit"/> so its body
     /// stays on its heading, and names when it held in the checkpoint's <c>glances</c> (Unix seconds, from once the pose
     /// buffer has caught up). A modded B logs the bend of A's copy, which faces the look (CharacterSyncer.cs:33-55), and
     /// mp-check judges it there: read on the look, the head asks that copy for 0.27 m. Each whole glance, 0 to 1.05 s,
@@ -1146,6 +1146,8 @@ internal sealed partial class SelfTestRunner
         bool item = c.data.currentItem != null;
         j.Bool("holdL", item && (driver.Pose.TwoHandHold || driver.Pose.ItemInLeftHand))
             .Bool("holdR", item && (driver.Pose.TwoHandHold || !driver.Pose.ItemInLeftHand))
+            // The main grip A chose on it (AvatarPose.GripChoice), which a modded B draws from the pose stream.
+            .Num("gripChoice", item ? driver.Pose.GripChoice : 0)
             // The hand a Worn pack carry draws the pack at (#257): 0 none, 1 left, 2 right, as the pose byte sends it.
             .Num("packHand", driver.Pose.PackHand);
     }

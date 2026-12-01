@@ -278,70 +278,6 @@ public class BodyPivotTests
     }
 
     [Fact]
-    public void StillShare_MovesTheRestSoTheWholeCentreStillTravelsThePiece()
-    {
-        // A body of 20 with a held item of 5 kept on its controller through a body turn's piece (vr.311, #169).
-        var piece = new Vector2(0.03f, -0.04f);
-        var moved = BodyPivot.StillShare(piece, allMass: 25f, movedMass: 20f);
-        var centre = (moved * 20f + Vector2.Zero * 5f) / 25f;
-        Assert.Equal(piece.X, centre.X, 5);
-        Assert.Equal(piece.Y, centre.Y, 5);
-    }
-
-    [Theory]
-    [InlineData(25f, 25f)]
-    [InlineData(25f, 0f)]
-    [InlineData(25f, float.NaN)]
-    public void StillShare_IsThePiece_WhenNothingStaysOrNothingMoves(float all, float moved)
-    {
-        var piece = new Vector2(0.03f, -0.04f);
-        Assert.Equal(piece, BodyPivot.StillShare(piece, all, moved));
-    }
-
-    [Fact]
-    public void StillMove_TurnShiftIsThePartsCentresTravelLessThePiece()
-    {
-        // Parts of 20 (hands 2 of it) and a welded item of 5: the hands and the item stay (vr.311, #169).
-        var piece = new Vector2(0.01f, -0.02f);
-        var move = BodyPivot.StillMove(
-            piece,
-            allMass: 25f,
-            movedMass: 18f,
-            partsMass: 20f,
-            out var shift
-        );
-        Assert.Equal(piece * (25f / 18f), move);
-        var partsCentre = move * 18f / 20f;
-        Assert.Equal((partsCentre - piece).X, shift.X, 5);
-        Assert.Equal((partsCentre - piece).Y, shift.Y, 5);
-    }
-
-    [Fact]
-    public void StillMove_WithNoWeldedItem_ShiftsTheHoldByNothing()
-    {
-        var piece = new Vector2(0.01f, -0.02f);
-        BodyPivot.StillMove(piece, allMass: 20f, movedMass: 18f, partsMass: 20f, out var shift);
-        Assert.Equal(0f, shift.X, 5);
-        Assert.Equal(0f, shift.Y, 5);
-    }
-
-    [Fact]
-    public void StillMove_ClampsTheScaledMoveToMaxPiece_AndShiftsTheHoldByWhatMoved()
-    {
-        // A full piece scaled by 25/18 would pass what the ledge guard and the sweep checked.
-        var piece = new Vector2(0f, BodyPivot.MaxPiece);
-        var move = BodyPivot.StillMove(
-            piece,
-            allMass: 25f,
-            movedMass: 18f,
-            partsMass: 20f,
-            out var shift
-        );
-        Assert.Equal(BodyPivot.MaxPiece, move.Length(), 5);
-        Assert.Equal(move.Y * 18f / 20f - piece.Y, shift.Y, 5);
-    }
-
-    [Fact]
     public void TheCapKeepsUp_At150DegPerSecondAnd720DegPerSecondCatchUps()
     {
         // A 150 deg/s smooth rig turn on the 0.45 m bound (eye term, neck and Start).
@@ -405,6 +341,156 @@ public class BodyPivotTests
         );
         var kept = Vector2.Normalize(debt) * Start;
         Near(YawMath.Rotate(kept, rigTurn) + (debt - kept), after, 1e-4f);
+    }
+
+    /// <summary>The stance's D0 as RigDriver measures it: the drawn neck at the chest's heading, less the held twist.</summary>
+    static Vector2 StanceDebt(
+        Vector2 head,
+        float headYaw,
+        Vector2 root,
+        float hips,
+        float torso,
+        float eyeLessNeck,
+        Vector2 owed
+    ) =>
+        Debt(head, headYaw, root, torso, eyeLessNeck, owed)
+        - BodyPivot.HeldTwist(hips, torso, eyeLessNeck);
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(-40f)]
+    [InlineData(90f)]
+    public void AChestOnlyTurn_QueuesNothing_AndKeepsTheDebt(float twist)
+    {
+        const float eye = 0.155f;
+        var root = new Vector2(0.4f, -2f);
+        const float hips = 30f;
+        var debt = new Vector2(0.03f, -0.05f);
+        var head = HeadFor(debt, hips, root, hips, eye);
+        Near(debt, StanceDebt(head, hips, root, hips, hips, eye, Vector2.Zero), 1e-5f, "untwisted");
+        for (int s = 1; s <= 10; s++)
+        {
+            float torso = hips + twist * s / 10f;
+            Assert.Equal(
+                Vector2.Zero,
+                BodyPivot.StepShift(0f, hips, hips, root, head, debt, Start, eye)
+            );
+            Near(
+                debt,
+                StanceDebt(head, hips, root, hips, torso, eye, Vector2.Zero),
+                1e-5f,
+                $"step {s}"
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(25f)]
+    [InlineData(-40f)]
+    [InlineData(90f)]
+    public void TheHipsSteppingOntoTheChest_QueueWhatTheOldChestTurnDid(float twist)
+    {
+        const float eye = 0.155f;
+        var root = new Vector2(-3f, 1.5f);
+        const float t0 = -20f;
+        float torso = t0 + twist;
+        var debt = new Vector2(-0.04f, 0.02f);
+        // The chest turned first under a still head and queued nothing: the drawn neck sits off by the held twist.
+        var head = HeadFor(debt, t0, root, t0, eye);
+        Near(debt, StanceDebt(head, t0, root, t0, torso, eye, Vector2.Zero), 1e-5f, "held");
+
+        var queue = new PivotQueue();
+        var total = Vector2.Zero;
+        float hips = t0;
+        float time = 0f;
+        while (MathF.Abs(BodySlotLayout.DeltaAngle(hips, torso)) > 1e-4f)
+        {
+            float step = Math.Clamp(BodySlotLayout.DeltaAngle(hips, torso), -2.4f, 2.4f);
+            var shift = BodyPivot.StepShift(0f, hips, hips + step, root, head, debt, Start, eye);
+            total += shift;
+            hips += step;
+            queue.Step(time, shift, true, false, out var piece);
+            root += piece;
+            time += Step;
+            Near(
+                debt,
+                StanceDebt(head, t0, root, hips, torso, eye, queue.Pending),
+                1e-4f,
+                $"hips {hips}"
+            );
+        }
+        Near(BodyPivot.BodyShift(twist, t0, eye), total, 1e-4f, "total");
+        Near(Vector2.Zero, BodyPivot.HeldTwist(hips, torso, eye), 1e-4f, "twist left");
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(25f)]
+    [InlineData(-40f)]
+    [InlineData(90f)]
+    [InlineData(180f)]
+    public void TheHeldTwist_IsTheChordOfTheNeckRound(float twist)
+    {
+        const float eye = 0.155f;
+        float size = BodyPivot.HeldTwist(70f, 70f + twist, eye).Length();
+        Assert.Equal(2f * eye * MathF.Abs(MathF.Sin(twist * UnityQuat.Deg2Rad / 2f)), size, 1e-5f);
+    }
+
+    [Theory]
+    [InlineData(float.NaN, 10f)]
+    [InlineData(10f, float.NaN)]
+    [InlineData(float.PositiveInfinity, 10f)]
+    public void TheHeldTwist_OfNoHeading_IsZero(float hips, float torso) =>
+        Assert.Equal(Vector2.Zero, BodyPivot.HeldTwist(hips, torso, 0.155f));
+
+    [Fact]
+    public void AStepShift_FromNoHips_IsZero() =>
+        Assert.Equal(
+            Vector2.Zero,
+            BodyPivot.StepShift(
+                45f,
+                float.NaN,
+                10f,
+                Vector2.One,
+                Vector2.Zero,
+                Vector2.Zero,
+                Start,
+                0.155f
+            )
+        );
+
+    [Theory]
+    [InlineData(45f)]
+    [InlineData(-90f)]
+    [InlineData(180f)]
+    public void ARigTurnWhileTwisted_CountsTheTwistOnce(float snap)
+    {
+        const float eye = 0.2f;
+        var root = new Vector2(2f, -1f);
+        const float hips = 10f;
+        const float torso = 50f;
+        // Inside the band, but past it with the 0.137 m held twist added: counted twice, part of it would stay behind.
+        var held = BodyPivot.HeldTwist(hips, torso, eye);
+        var debt = Vector2.Normalize(held) * 0.1f;
+        Assert.True((debt + held).Length() > Start);
+        var head = HeadFor(debt, hips, root, hips, eye);
+        Near(debt, StanceDebt(head, hips, root, hips, torso, eye, Vector2.Zero), 1e-5f, "before");
+
+        var shift = BodyPivot.StepShift(snap, hips, hips + snap, root, head, debt, Start, eye);
+        Near(BodyPivot.RigShift(snap, root, head, debt, Start), shift, 1e-6f, "queued");
+        var after = StanceDebt(
+            head,
+            hips + snap,
+            root + shift,
+            hips + snap,
+            torso + snap,
+            eye,
+            Vector2.Zero
+        );
+        Near(YawMath.Rotate(debt, snap), after, 1e-4f, "after");
+
+        var twice = BodyPivot.RigShift(snap, root, head, debt + held, Start);
+        Assert.True(Vector2.Distance(shift, twice) > 0.005f, "the drawn debt would count it twice");
     }
 
     [Theory]
@@ -863,4 +949,20 @@ public class BodyPivotTests
     [Fact]
     public void TheRecentre_WithNoMass_IsZero() =>
         Assert.Equal(Vector2.Zero, BodyPivot.Recentre(new Vector2(0.1f, 0.2f), 0f));
+
+    [Theory]
+    [InlineData(40f, 0.166f)]
+    [InlineData(-40f, 0.166f)]
+    [InlineData(20f, 0.084f)]
+    public void AChestTwist_SwingsTheNeckPointRoundTheSpine(float twist, float chord)
+    {
+        // The scout's neck point (its eyes less the neck offset) stands 0.243 m ahead of the spine joint (vr.303):
+        // the lean takes this swing back out (AvatarPoseDriver.ApplyTorsoTwist), measured 0.166 m at 40 degrees.
+        var spine = new Vector2(3f, -2f);
+        var swing = BodyPivot.TurnAbout(spine + new Vector2(0f, 0.243f), spine, twist);
+        Assert.Equal(chord, swing.Length(), 3);
+        // Toward the side the chest turned to, and back.
+        Assert.Equal(MathF.Sign(twist), MathF.Sign(swing.X));
+        Assert.True(swing.Y < 0f);
+    }
 }

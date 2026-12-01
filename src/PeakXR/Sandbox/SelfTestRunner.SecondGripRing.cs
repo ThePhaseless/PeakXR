@@ -14,8 +14,8 @@ internal sealed partial class SelfTestRunner
 {
     /// <summary>Items vr.14c tries, each with its main hand: a single second grip (BingBong) and a second-grip line
     /// (the torch's <c>Hand_L</c> slid along its stick, ItemHoldInfo.SecondLine), in the right hand and the mirrored
-    /// left, then a TwoHandPole line from grip to grip (the checkpoint flag) in the right, when the database has
-    /// it.</summary>
+    /// left, then a TwoHandPole line from grip to grip (the checkpoint flag) in the right, and the rope spool's
+    /// opposite rim in both hands, when the database has them.</summary>
     static readonly (string Item, bool PrimaryLeft, bool Optional, bool Hold)[] RingPasses =
     {
         ("BingBong", false, false, true),
@@ -23,6 +23,9 @@ internal sealed partial class SelfTestRunner
         ("Torch", false, false, true),
         ("Torch", true, false, false),
         ("Checkpoint", false, true, false),
+        // The spool's free hand on the opposite rim (GripMove.OppositeRim), both hands, for its joined shot.
+        ("RopeSpool", false, true, false),
+        ("RopeSpool", true, true, false),
     };
 
     /// <summary>How far (m) the drawn ring may sit from the point it marks: PoseRing lifts it toward the eye by

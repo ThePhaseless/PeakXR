@@ -9,3 +9,6 @@ obj/
 dist/
 .claude/
 TestResults/
+
+# Python bytecode from tools/
+__pycache__/

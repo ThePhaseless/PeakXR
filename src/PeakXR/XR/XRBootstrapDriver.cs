@@ -176,11 +176,20 @@ sealed class XRBootstrapDriver : MonoBehaviour
         }
 
         EndGuard();
+        VRSession.Running = VRRuntime.Disabled;
         var notice = XRStartFailure.Notice(failures);
+        // Only a player who asked for VR gets the modal; a detected headset that then fails stays quiet (#260).
+        if (VRSession.Start != XRStartReason.Forced)
+        {
+            Plugin.Log.LogWarning(
+                $"{Tag} the headset was seen at launch but no XR runtime started; VR stays off. Restart the game "
+                    + $"once the headset is on. Why: {notice}"
+            );
+            yield break;
+        }
         Plugin.Log.LogError(
             $"{Tag} No XR runtime started; VR stays off and the game runs flat. Title notice: {notice}"
         );
-        VRSession.Running = VRRuntime.Disabled;
         XRStartSentinel.NoticeNoRuntime(notice);
     }
 

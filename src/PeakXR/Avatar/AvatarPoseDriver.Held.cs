@@ -72,6 +72,7 @@ public partial class AvatarPoseDriver
                 ConfigurableJointMotion.Locked;
         itemJoint = joint;
         itemJointLeft = left;
+        weldChoice = hold.Choice;
         // Every caller runs after the equip has turned the colliders back on (CharacterItems.cs:626-633, then AttachItem
         // :634-637), so the pass need not wait 0.5 s with a 2 m Glider wing in its holder's body. What threw the
         // Glider's holder was the weld made a metre off its arm (AttachAtEquip, #230), not that overlap.
@@ -1376,7 +1377,11 @@ public partial class AvatarPoseDriver
             return;
         if (itemJoint != null)
         {
-            if (itemJointLeft != Pose.ItemInLeftHand)
+            // A chosen grip (a pickup choke-up, a hand change, a peer's late byte) moves the grip the weld holds.
+            if (
+                itemJointLeft != Pose.ItemInLeftHand
+                || (hold.Bind(item) && weldChoice != hold.Choice)
+            )
                 AttachToHoldingHand(item);
             return;
         }
@@ -1395,6 +1400,9 @@ public partial class AvatarPoseDriver
             AttachToHoldingHand(item);
         }
     }
+
+    /// <summary>The chosen grip (<see cref="ItemHoldInfo.Choice"/>) the weld was made on.</summary>
+    private sbyte weldChoice;
 
     /// <summary>The holding hand changed before this item's equip attached it (<see cref="AttachAtEquip"/>).</summary>
     private bool equipPick;
@@ -1800,6 +1808,12 @@ public partial class AvatarPoseDriver
 
     /// <summary>The second hand's grip in the item frame, as drawn (HeldItemScale about the main grip).</summary>
     private Vector3 twoGrip2;
+
+    /// <summary>At the join: the main grip the drawn shrink was about, the shrink, and the second hand bone it was
+    /// placed from (item frame, game size), for <see cref="SecondGripItemLocal"/>.</summary>
+    private Vector3 twoPivot;
+    private float twoScale = 1f;
+    private Vector3 twoQuery;
     private Vector3 twoUpLocal;
     private Vector3 twoUp1;
     private Vector3 twoUp2;
@@ -1918,18 +1932,16 @@ public partial class AvatarPoseDriver
         var inv = Quaternion.Inverse(rot);
         var handLocal = inv * (b2 - pos);
         var main = inv * (b1 - pos);
-        // The second grip is a segment on a stick or pole (ItemHoldInfo.SecondLine), a point elsewhere; both ends map
-        // through the hold and the drawn shrink, which are linear, so it stays a segment.
-        bool hasGrip = hold.SecondLine(out var lineA, out var lineB);
+        // Where the hand closes (ItemHoldInfo.SecondSpotHold, the rule the ring and AtSecondGrip read), asked at game
+        // size and drawn about the main grip, the shrink being linear; a hand beyond reach of it stays where it closed.
         float f = HeldItemScale.Factor(item);
-        lineA = grip1 + (hold.HoldLocal(lineA, left, primaryGrip: false) - grip1) * f;
-        lineB = grip1 + (hold.HoldLocal(lineB, left, primaryGrip: false) - grip1) * f;
+        var query = grip1 + (handLocal - grip1) / f;
+        bool hasGrip = hold.SecondSpotHold(left, query, out var spot);
         twoGrip2 = TwoHandPose
-            .SecondGripOnLine(
+            .SecondGrip(
                 handLocal.N(),
                 hasGrip,
-                lineA.N(),
-                lineB.N(),
+                (grip1 + (spot - grip1) * f).N(),
                 TwoHandPose.SecondGripReach
             )
             .U();
@@ -1974,7 +1986,20 @@ public partial class AvatarPoseDriver
         twoHand2Rot = Quaternion.Inverse(r0.U()) * b2Rot;
         twoHandOn = true;
         twoHandAt = Time.time;
+        twoPivot = grip1;
+        twoScale = f;
+        twoQuery = query;
         return true;
+    }
+
+    /// <summary>While both hands hold the item: where the second hand holds it (<paramref name="grip"/>) and the hand
+    /// bone that was placed from (<paramref name="query"/>), both in the item frame of the hold at the join, at game
+    /// size. A hand change measures the new main grip from it; self-test vr.596. False when not joined.</summary>
+    public bool SecondGripItemLocal(out Vector3 grip, out Vector3 query)
+    {
+        grip = twoPivot + (twoGrip2 - twoPivot) / twoScale;
+        query = twoQuery;
+        return twoHandOn;
     }
 
     /// <summary>
@@ -2052,8 +2077,9 @@ public partial class AvatarPoseDriver
         }
 
         // Same convention as CharacterItems.GetItemPosRight/GetItemRotRight (CharacterItems.cs:879-894), on the
-        // effective grip: the game's Hand_R plus its close-in shift on the few items whose grip is off (Core GripFit).
-        var gripPos = hold.GripLocal;
+        // effective grip: the game's Hand_R plus its close-in shift on the few items whose grip is off (Core GripFit),
+        // or its move, or the grip the player chose, as the right hold the left one mirrors (ItemHoldInfo.GripLocalFor).
+        var gripPos = hold.GripLocalFor(rig.IsLeft);
         var gripRot = hold.GripRotLocal;
 
         rightRig.ControllerToBone(out var tPos, out var tRot);
@@ -2099,6 +2125,7 @@ public partial class AvatarPoseDriver
             // Only as much of the turn as keeps the item out of the drawn forearm (Core HoldGuard, #221).
             hold.LimitFrontTurn(rig, HeldItemScale.Factor(item), pos0, rot0, ref pos, ref rot);
         }
+        float slide = 0f;
         if (hold.Barrel && AvatarConfig.Instance.AimHoldAlignment)
         {
             // Its barrel or blade along the hand's aim, turned about the fist (Core GripMath.AlongAim): the game's
@@ -2114,7 +2141,11 @@ public partial class AvatarPoseDriver
             lastAimTilt = GripMath.FistTilt(turn);
             // Then forward along the aim, the fist kept on the item, as far as clears the drawn forearm (#221).
             hold.SlideBarrel(rig, HeldItemScale.Factor(item), aim, ref pos, ref rot);
+            hold.Guard(rig.IsLeft, out _, out slide, out _);
         }
+        // Every other instance's fore-grip line on the local player's item follows the slide drawn here.
+        if (hold.Barrel && Owner.IsLocal)
+            ItemHoldInfo.PublishLocalSlide(item, rig.IsLeft, slide);
         return true;
     }
 

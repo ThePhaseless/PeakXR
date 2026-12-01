@@ -114,6 +114,29 @@ internal static class StanceJudges
         // #169 M12: the fixed VR idle keeps the stance through a pickup and a drop, and the eye model re-learns on
         // still stands, so neither starts a walk.
         "vr.314-item-switch",
+        // #183/#169 torso model: the hands drive the chest, the neck limits it, a look down at the body holds it.
+        "vr.45b-feet-twist",
+        "vr.45b-eyes-twist",
+        "vr.45b-twist-mirror",
+        "vr.311-twist-item",
+        "vr.311-walk-mirror",
+        "vr.45c-glance-still",
+        "vr.45c-point-self",
+        "vr.45c-hand-face",
+        "vr.45c-hands-down-60",
+        "vr.45c-reach-side",
+        "vr.45c-slots-32",
+        "vr.45c-pack-60",
+        "vr.45c-pack-120",
+        "vr.45c-crossed",
+        "vr.45c-look-belt",
+        "vr.45c-look-deep",
+        "vr.45c-look-ahead",
+        "vr.45c-look-turn",
+        "vr.45c-cliff",
+        "vr.45c-slope",
+        "vr.45c-aim-down",
+        "vr.45c-walk-release",
     };
 
     /// <summary>Qualified keys a bare <see cref="Asserting"/> key does not cover yet: the step waits on a later unit.</summary>
@@ -148,6 +171,13 @@ internal static class StanceJudges
     /// <summary>I17: the debt's largest jump in one turning frame beyond the head's own motion (m). I17's starting
     /// value; a still head's per-frame debt change is its floor.</summary>
     internal const float I17TurnJump = 0.01f;
+
+    /// <summary>vr.45b-arm-drag: the hip's largest level move off the mass centre in the body's heading frame through a
+    /// head turn (m). The hands following the head swing round a body that has not turned, and the game answers each
+    /// part's pull on the hip (Bodypart.cs:193-206). The u5 calibration run read 0.040, 0.074, 0.098 and 0.067 m (turns
+    /// 40, 90, 180, 70 at 20 deg/s): the limit is the worst plus a third, so it flags a drag grown past today's and
+    /// records until #183's decision (a fix tightens it).</summary>
+    internal const float ArmDragMost = 0.13f;
 
     /// <summary>I1: the view's largest level artificial step in one judged frame (m). I1's starting value; per frame,
     /// so its floor is read at the window's fps.</summary>
@@ -184,6 +214,7 @@ internal static class StanceJudges
         "vr.40-physical-crouch",
         "vr.45-lean",
         "vr.45b-head-turn",
+        "vr.45c-torso-cases",
         "vr.273-look-down-step-back",
         "vr.300-snap-turn-step",
         "vr.301-room-step",
@@ -226,6 +257,7 @@ internal static class StanceJudges
         ["I5"] = new[]
         {
             "vr.45b-head-turn",
+            "vr.45c-torso-cases",
             "vr.300-snap-turn-step",
             "vr.302-glance-still",
             "vr.311-item-snap",
@@ -257,6 +289,7 @@ internal static class StanceJudges
             "vr.45-lean",
             "vr.307-ledge-lean",
             "vr.45b-head-turn",
+            "vr.45c-torso-cases",
             "vr.300-snap-turn-step",
             "vr.301-room-step",
             "vr.302-glance-still",
@@ -933,7 +966,9 @@ internal static class StanceJudges
         Judge(
             "I17",
             w.DebtJumpTurn <= I17TurnJump,
-            F($"{at}: debt jumped {w.DebtJumpTurn:0.000} m in a turning frame"),
+            F(
+                $"{at}: debt jumped {w.DebtJumpTurn:0.000} m in a turning frame, {w.DebtJumpOther:0.000} m in one with no turn"
+            ),
             F($"{I17TurnJump:0.000} m"),
             fails,
             notes,

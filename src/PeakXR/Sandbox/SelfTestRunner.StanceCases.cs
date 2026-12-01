@@ -188,11 +188,18 @@ internal sealed partial class SelfTestRunner
         return false;
     }
 
-    /// <summary>No edge near: the climb test ledge (vr.54's, #142), 1.7 m high, wider and deeper so the feet have room
-    /// on top. Its stand is <see cref="EdgeBack"/> short of its far edge, facing out. Removed after the step.</summary>
-    void TestLedge(Character c, Vector3 forward, out Vector3 stand, out Vector3 outward)
+    /// <summary>No edge near: the climb test ledge (vr.54's, #142), <paramref name="height"/> m over
+    /// <paramref name="feet"/> (1.7 for vr.307), wider and deeper so the feet have room on top; its foot stays 1.3 m
+    /// under the feet whatever the height. Its stand is <see cref="EdgeBack"/> short of its far edge, facing out.
+    /// Removed after the step; the block is returned for a caller that tries another.</summary>
+    GameObject TestLedge(
+        Vector3 feet,
+        Vector3 forward,
+        float height,
+        out Vector3 stand,
+        out Vector3 outward
+    )
     {
-        var feet = Feet(c);
         var block = GameObject.CreatePrimitive(PrimitiveType.Cube);
         block.name = "PeakXR_TestLedge";
         block.layer = LayerMask.NameToLayer("Map");
@@ -202,13 +209,15 @@ internal sealed partial class SelfTestRunner
                 UnityEngine.Object.Destroy(block);
         });
         var center = feet + forward * 2.75f;
-        center.y = feet.y + 1.7f - 1.5f;
+        float tall = height + 1.3f;
+        center.y = feet.y + height - tall / 2f;
         block.transform.SetPositionAndRotation(center, Quaternion.LookRotation(forward));
-        block.transform.localScale = new Vector3(3f, 3f, 2.5f);
+        block.transform.localScale = new Vector3(3f, tall, 2.5f);
         Physics.SyncTransforms();
         stand = feet + forward * (2.75f + 1.25f - EdgeBack);
-        stand.y = feet.y + 1.7f;
+        stand.y = feet.y + height;
         outward = forward;
+        return block;
     }
 
     /// <summary>Turns (deg) off the start's heading that vr.307 tries for its slope slab, in order.</summary>
@@ -355,7 +364,7 @@ internal sealed partial class SelfTestRunner
             where = "an edge of the map";
         else
         {
-            TestLedge(c, ahead, out stand, out outward);
+            _ = TestLedge(Feet(c), ahead, 1.7f, out stand, out outward);
             where = "the climb test ledge";
         }
         var edge = stand + outward * EdgeBack;
@@ -1436,7 +1445,7 @@ internal sealed partial class SelfTestRunner
         var turn = StanceSampler.Open();
         watch.Judging = false;
         watch.Phase = "the settled hold";
-        int stillTurns0 = AvatarPatches.Pivot.StillTurns;
+        int lowerTurns0 = AvatarPatches.Pivot.LowerTurns;
         yield return TurnHead(home, level, hands, 0f, 90f, 0f);
         float settleAt = Now;
         yield return WaitFor(() => watch.SteadyFor >= 0.2f, 1f);
@@ -1445,9 +1454,11 @@ internal sealed partial class SelfTestRunner
         watch.Judging = true;
         yield return Wait(Mathf.Max(0f, 4f - (Now - settleAt)));
         watch.Judging = false;
+        // Read at the end of the 90 degree turn's hold, the hips 25 degrees behind the chest.
+        JudgeTwistItem(c, 1f, fails, notes);
         yield return TurnHead(home, level, hands, 90f, 0f, 0f);
         StanceSampler.Close(turn);
-        int stillTurns = AvatarPatches.Pivot.StillTurns - stillTurns0;
+        int lowerTurns = AvatarPatches.Pivot.LowerTurns - lowerTurns0;
         StanceJudges.I5("a held 90 degree head turn", turn, fails, notes);
         watch.On = false;
         bool gapSeen = watch.GapSeen;
@@ -1458,7 +1469,7 @@ internal sealed partial class SelfTestRunner
                 : watch.Most <= 0.02f,
             gapSeen
                 ? F(
-                    $"through the snaps (from {SnapItemGrace:0.00} s after each one's last pivot piece) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps before then; the peak in {watch.GapMostPhase}, the body's heading turning {watch.GapMostSwing:0} deg/s), {(watch.TurnGapMost >= 0f ? F($"{watch.TurnGapMost:0.000} m") : "none seen")} while the body's own heading turned ({stillTurns} steps under still hands)"
+                    $"through the snaps (from {SnapItemGrace:0.00} s after each one's last pivot piece) and the settled hold the item {watch.GapMost:0.000} m off its controller-held pose (the hand bone {watch.Most:0.000} m; {watch.SnapGapMost:0.000} m in the snaps before then; the peak in {watch.GapMostPhase}, the body's heading turning {watch.GapMostSwing:0} deg/s), {(watch.TurnGapMost >= 0f ? F($"{watch.TurnGapMost:0.000} m") : "none seen")} while the body's own heading turned ({lowerTurns} lower-body turns)"
                 )
                 : F(
                     $"through the snaps and the settled hold the item moved {watch.Most:0.000} m off its place on the hand"
@@ -1486,40 +1497,143 @@ internal sealed partial class SelfTestRunner
             notes
         );
         BepInEx.Logging.Logger.Listeners.Remove(weld);
-        // After the weld judge: the catch-up's rigid turns swing the item with the body, by design.
-        yield return WalkTurnItem(c, item, home, level, hands, fails, notes);
+        // After the weld judge: the catch-up turns the hips under the item, by design.
+        // The same held twist to the left, which the 90 degree turn above never makes (#183: both ways).
+        yield return TurnHead(home, level, hands, 0f, -90f, 0f);
+        yield return Wait(2f);
+        JudgeTwistItem(c, -1f, fails, notes);
+        yield return TurnHead(home, level, hands, -90f, 0f, 0f);
+        // Outward (toward the holding hand's side), then inward across the body; then the true mirror of the first:
+        // the item in the other hand, turned to that hand's side (#183, handedness).
+        float out0 = VRInput.LeftHanded ? -1f : 1f;
+        yield return WalkTurnItem(c, item, home, level, hands, out0, "outward", fails, notes);
+        float outwardPeak = walkTurnPeak;
+        yield return WalkTurnItem(c, item, home, level, hands, -out0, "inward", fails, notes);
+        yield return DropHeld();
+        if (SetForStep("Input", "DominantHand", VRInput.LeftHanded ? "Right" : "Left") == null)
+            notes.Add("vr.311-walk-turn mirror: skipped, no Input.DominantHand setting");
+        else
+        {
+            yield return null;
+            yield return GiveAndHold(FindItem(SandboxActions.Items, AppleFragment));
+            yield return Wait(1f);
+            var other = HeldItem();
+            bool swapped = other != null && LocalHold.ItemInLeftHand == out0 > 0f;
+            if (swapped)
+            {
+                // The scripted hands as they stand with the item in this hand.
+                yield return WalkTurnItem(
+                    c,
+                    other,
+                    home,
+                    level,
+                    HandsNow(),
+                    -out0,
+                    "outward",
+                    fails,
+                    notes
+                );
+            }
+            StanceJudges.Judge(
+                "vr.311-walk-mirror",
+                swapped && Mathf.Abs(outwardPeak - walkTurnPeak) <= WalkTurnMirror,
+                swapped
+                    ? F(
+                        $"the gap's peak {outwardPeak:0.000} m outward with the item in the {(out0 > 0f ? "right" : "left")} hand, {walkTurnPeak:0.000} m in the other"
+                    )
+                    : "the item did not come to the other hand after the dominant hand changed",
+                F($"{WalkTurnMirror:0.000} m apart"),
+                fails,
+                notes
+            );
+        }
         yield return DropHeld();
         ReleaseHead();
         Conclude(fails, notes);
     }
 
-    /// <summary>vr.311-walk-turn: the head's turn on its neck (degrees), inside the glance band so the standing body
-    /// keeps its heading, the stick's push (forward, short of a full walk so the body stays on a slab) and how long it is
-    /// held (s): the catch-up at <c>BodyTurn.CatchUpRate</c> takes 5 physics steps, the rest reads the item settling.</summary>
+    /// <summary>vr.311-walk-turn: the head's and hands' turn (degrees), past <c>BodyTurn.TwistLimit</c> so the hips
+    /// trail the chest, the stick's push (forward, short of a full walk so the body stays on a slab) and how long it is
+    /// held (s): the hips' catch-up at <c>BodyTurn.CatchUpRate</c> takes 3 physics steps or more, the rest reads the
+    /// item settling.</summary>
     const float WalkTurnDegrees = 70f;
     const float WalkTurnStick = 0.4f;
     const float WalkTurnSeconds = 0.5f;
 
     /// <summary>vr.311-walk-turn: the least step-to-step change of the item's gap (m) that counts toward a reversal,
-    /// and the most reversals allowed through the catch-up (from the step before its first rigid turn to the step
+    /// and the most reversals allowed through the catch-up (from the step before its first lower-body turn to the step
     /// after its last). One path for the whole catch-up gives one: the gap grows 0.03-0.14 m a step with the turn
     /// (0.097 to 0.57 m over 6 turns) and falls once the turns end; a step with no new rendered frame reads on the
     /// same curve. A path that alternates step to step flips on every step of it (#169).</summary>
     const float WalkTurnJitter = 0.005f;
     const int WalkTurnReversals = 1;
 
+    /// <summary>vr.311-walk-turn: the most the item's gap reads (m) from the catch-up's first step until the twist's
+    /// lean has let go after it (#183). Read in game: 0.034 and 0.038 m without a twist lean (40 degree twist limit);
+    /// 0.056 and 0.051 m with the lean letting go as the hips turned; 0.037, 0.049 and 0.055 m with the lean kept
+    /// through the catch-up and let go at <c>BodyLean.TwistReleaseRate</c>. Kept, the release adds no second hump; the
+    /// catch-up's own hump scatters 0.037-0.055 m run to run, and reads 0.064 m with the lean forced to zero, so it is
+    /// not the lean's (#265). The reversal
+    /// count stays on the catch-up's steps, between steps with a new rendered frame (<see cref="GapReversals"/>).</summary>
+    const float WalkTurnGapMost = 0.06f;
+
+    /// <summary>vr.311-walk-turn turned inward, the item hand swinging across the body: the gap is already 0.06-0.08 m
+    /// when the stick is pushed, before the catch-up does anything. Read 0.083 and 0.092 m with the twist's lean and
+    /// 0.102 m without it (the lean forced to zero), so the lean adds nothing to it; its own limit from that baseline
+    /// (#265).</summary>
+    const float WalkTurnGapInward = 0.12f;
+
+    /// <summary>vr.311-walk-mirror: the most the outward walk-turn's gap peak differs between the item in one hand and
+    /// in the other (#183, handedness), both from an untwisted stand: the shoulders' mirror tolerance.</summary>
+    const float WalkTurnMirror = 0.015f;
+
+    /// <summary>The last <see cref="WalkTurnItem"/>'s gap peak (m), for the mirror clause.</summary>
+    float walkTurnPeak;
+
     /// <summary>vr.311-walk-turn: the fewest of the catch-up's steps that must read a gap, so an item that left the
     /// hand, or a hold with no controller-held pose, cannot pass with nothing counted.</summary>
     const int WalkTurnGaps = 3;
 
+    /// <summary><c>vr.311-twist-item</c>: the twist's lean under a held item's stoop, where the swing is past the tilt
+    /// cap: the cap holds the spine at <c>BodyLean.TwistTiltMost</c> and leaves more of the swing than with empty hands
+    /// (0.074 and 0.083 m at 12 degrees, accepted on #183). Needs the twist at the limit, or the eyes pass on a body
+    /// that is not twisted, and the lean within the cap.</summary>
+    static void JudgeTwistItem(Character c, float side, List<string> fails, List<string> notes)
+    {
+        var driver = AvatarPoseDriver.Of(c);
+        float eyes = StanceJudges.EyesOff(c, out _);
+        float twist = AvatarPatches.BodyFacing.Twist;
+        float lean = driver != null ? driver.LeanDegrees : float.NaN;
+        StanceJudges.Judge(
+            "vr.311-twist-item",
+            eyes <= 0.09f
+                // To the side asked, at the limit and not past it.
+                && side * twist >= BodyTurn.TwistLimit - 1f
+                && side * twist <= BodyTurn.TwistLimit + 1f
+                && lean <= BodyLean.TwistTiltMost + 0.5f,
+            F(
+                $"{(side > 0f ? "right" : "left")}: the drawn eyes {eyes:0.000} m off the view at a {twist:0.0} deg twist with an item, lean {lean:0.0} deg"
+            ),
+            F(
+                $"0.09 m, a twist of {BodyTurn.TwistLimit:0} ± 1 deg to that side, {BodyLean.TwistTiltMost + 0.5f:0.0} deg of lean"
+            ),
+            fails,
+            notes
+        );
+    }
+
     /// <summary>
-    /// <c>vr.311-walk-turn</c> (#169): the head turns 70 degrees on its neck, then the stick pushes before the body has
-    /// settled, so the body catches up under move input at <c>BodyTurn.CatchUpRate</c>, 14.4 degrees a step. That
-    /// catch-up turns the hands and the item with the body every step (<c>Pivot.RigidTurns</c> up, at least 3) and never
-    /// leaves them in place (<c>Pivot.StillTurns</c> unchanged): that path is for the free standing turn only, and a
-    /// mix of the two jolted the item step to step. The item's gap, read every physics step, reverses at most
+    /// <c>vr.311-walk-turn</c> (#169, #183): the head and hands turn 70 degrees, which brings the chest round on the
+    /// hands while the hips trail it by up to <c>BodyTurn.TwistLimit</c>; then the stick pushes before they have
+    /// settled, so the hips catch up under move input at <c>BodyTurn.CatchUpRate</c>, 14.4 degrees a step. That
+    /// catch-up turns only the hip and the legs (<c>Pivot.LowerTurns</c> up, at least 3) and leaves the upper body, the
+    /// hands and the item on their controllers; no rig turns, so <c>Pivot.RigidTurns</c> stays unchanged (a body-only
+    /// turn of the item mixed with a rigid one jolted it step to step). The item's gap, read every physics step, reverses at most
     /// <see cref="WalkTurnReversals"/> time by <see cref="WalkTurnJitter"/> or more through the catch-up, with the item
     /// still held and a gap read on at least <see cref="WalkTurnGaps"/> of those steps; the series is in the value.
+    /// Run to the right and to the left (<paramref name="side"/>).
+    /// The gap's peak is judged on through the twist's lean letting go after the catch-up
+    /// (<see cref="WalkTurnGapMost"/>, #183).
     /// </summary>
     IEnumerator WalkTurnItem(
         Character c,
@@ -1527,52 +1641,81 @@ internal sealed partial class SelfTestRunner
         Vector3 home,
         Quaternion level,
         HandPoses hands,
+        float side,
+        string way,
         List<string> fails,
         List<string> notes
     )
     {
         var driver = AvatarPoseDriver.Of(c);
-        // The held turn's return: the body back on the head first.
+        // Every run starts untwisted, so the three are the same turn (the outward run in the other hand started
+        // twisted away from its turn and the first one toward it: 0.014 against 0.030 m on the first step). A short
+        // stick push is not standing, so both headings catch up to the look (as vr.45c clears a twist).
+        if (Mathf.Abs(AvatarPatches.BodyFacing.Twist) > 3f)
+            LocomotionInput.TestPush(new Vector2(0f, 0.3f), 0.15f);
         yield return Wait(2f);
-        yield return TurnHead(home, level, hands, 0f, WalkTurnDegrees, 0f);
+        float twist0 = AvatarPatches.BodyFacing.Twist;
+        yield return TurnHead(home, level, hands, 0f, side * WalkTurnDegrees, 0f);
         int rigid0 = AvatarPatches.Pivot.RigidTurns;
-        int still0 = AvatarPatches.Pivot.StillTurns;
+        int lower0 = AvatarPatches.Pivot.LowerTurns;
         bool hand = !VRInput.LeftHanded;
         var gaps = new List<float>();
         var fresh = new List<bool>();
         int frame = Time.frameCount;
         var tick = new WaitForFixedUpdate();
-        // The catch-up's steps: from its first rigid turn to the one after its last. The steps before it still close
-        // the head turn's own 0.1 m (0.110 to 0.097 m in one), which is no reversal of the catch-up.
+        // The catch-up's steps: from its first lower-body turn to the one after its last, for the reversal count. The
+        // steps before it still close the head turn's own gap, which is no reversal of the catch-up; the peak runs on
+        // through the lean's release (released).
         int from = -1;
         int turning = 0;
-        int turns = rigid0;
+        int released = 0;
+        int turns = lower0;
         Script(hand).Stick = new Vector2(0f, WalkTurnStick);
         float t0 = Now;
-        while (Now - t0 < WalkTurnSeconds)
+        // The twist's lean is kept while the twist is being closed and lets go after (BodyLean.TwistHeld): the steps go on until it
+        // has, so the judge covers the shoulders coming back under the hand, which the player sees too.
+        bool leaning = driver != null && driver.TwistLean > 1e-4f;
+        bool leaned = leaning;
+        while (Now - t0 < WalkTurnSeconds || (leaning && Now - t0 < WalkTurnSeconds + 1.5f))
         {
             yield return tick;
+            if (Now - t0 >= WalkTurnSeconds)
+                Script(hand).Stick = Vector2.zero;
             gaps.Add(driver != null ? driver.HeldItemGap : -1f);
             // The gap's target follows the controller's pose, which is new once a rendered frame.
             fresh.Add(Time.frameCount != frame);
             frame = Time.frameCount;
-            if (AvatarPatches.Pivot.RigidTurns != turns)
+            if (AvatarPatches.Pivot.LowerTurns != turns)
             {
-                turns = AvatarPatches.Pivot.RigidTurns;
+                turns = AvatarPatches.Pivot.LowerTurns;
                 if (from < 0)
                     from = Mathf.Max(0, gaps.Count - 2);
                 turning = gaps.Count + 1;
             }
+            bool was = leaning;
+            leaning = driver != null && driver.TwistLean > 1e-4f;
+            leaned |= leaning;
+            if (from >= 0 && (leaning || was))
+                released = gaps.Count + 1;
         }
         Script(hand).Stick = Vector2.zero;
         int rigid = AvatarPatches.Pivot.RigidTurns - rigid0;
-        int still = AvatarPatches.Pivot.StillTurns - still0;
+        int lower = AvatarPatches.Pivot.LowerTurns - lower0;
         int to = Mathf.Min(turning, gaps.Count);
         from = Mathf.Clamp(from, 0, to);
-        int reversals = GapReversals(gaps, from, to, WalkTurnJitter);
+        int reversals = GapReversals(gaps, fresh, from, to, WalkTurnJitter);
+        // Through the catch-up and the lean's release after it: how far the item stood off the hand at most.
+        int through = Mathf.Min(Mathf.Max(released, to), gaps.Count);
+        float peak = 0f;
+        for (int i = from; i < through; i++)
+            if (fresh[i])
+                peak = Mathf.Max(peak, gaps[i]);
+        walkTurnPeak = peak;
+        bool inward = string.Equals(way, "inward", System.StringComparison.Ordinal);
         int seen = 0;
+        // Judged steps only: those with a new rendered frame (GapReversals).
         for (int i = from; i < to; i++)
-            if (gaps[i] >= 0f)
+            if (gaps[i] >= 0f && fresh[i])
                 seen++;
         bool held = HeldItem() == item;
         var series = new System.Text.StringBuilder();
@@ -1585,25 +1728,34 @@ internal sealed partial class SelfTestRunner
             "vr.311-walk-turn",
             held
                 && seen >= WalkTurnGaps
-                && still == 0
-                && rigid >= 3
-                && reversals <= WalkTurnReversals,
+                && rigid == 0
+                && lower >= 3
+                && reversals <= WalkTurnReversals
+                && peak <= (inward ? WalkTurnGapInward : WalkTurnGapMost)
+                // A lean still held when the steps ran out never let go: the shoulders stay off the hips. One that
+                // was never there let nothing go, and a run that started twisted is another turn.
+                && leaned
+                && !leaning
+                && Mathf.Abs(twist0) <= 3f,
             F(
-                $"the stick pushed {WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {rigid} rigid turns, {still} of them under still hands, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them (per step over {gaps.Count}, = on a step with no new frame: {series})"
+                $"{way}, the item in the {(LocalHold.ItemInLeftHand ? "left" : "right")} hand, from a {twist0:0.0} deg twist, the stick pushed {side * WalkTurnDegrees:0} degrees into a head turn: the item {(held ? "still held" : "no longer held")}, {lower} lower-body turns, {rigid} rigid turns, the item's gap read on {seen} of the catch-up's steps {from + 1}-{to} and reversed {reversals} times by {WalkTurnJitter:0.000} m or more over them, at most {peak:0.000} m through steps {from + 1}-{through} (the catch-up and the twist lean's release, {(leaning ? "the lean still held at the end" : leaned ? "the lean let go" : "no lean seen")}; per step over {gaps.Count}, = on a step with no new frame: {series})"
             ),
             F(
-                $"held, a gap on at least {WalkTurnGaps} steps, 0 under still hands, at least 3 rigid turns, {WalkTurnReversals} reversal"
+                $"held, a gap on at least {WalkTurnGaps} steps, at least 3 lower-body turns, 0 rigid turns, {WalkTurnReversals} reversal, {(inward ? WalkTurnGapInward : WalkTurnGapMost):0.000} m, the lean there and let go, from at most 3 deg of twist"
             ),
             fails,
             notes
         );
-        yield return TurnHead(home, level, hands, WalkTurnDegrees, 0f, 0f);
+        yield return TurnHead(home, level, hands, side * WalkTurnDegrees, 0f, 0f);
         yield return Wait(1f);
     }
 
     /// <summary>How often steps <paramref name="from"/> to <paramref name="count"/> of a per-step series flip direction, counting only
-    /// changes of <paramref name="least"/> or more and skipping steps with no gap (negative).</summary>
-    static int GapReversals(List<float> gaps, int from, int count, float least)
+    /// changes of <paramref name="least"/> or more and skipping steps with no gap (negative). Only steps with a new
+    /// rendered frame (<paramref name="fresh"/>) count: the gap's target is the controller's pose, which is new once
+    /// a frame, so a physics step between two frames reads the item against a stale target (0.004-0.013 m off its
+    /// neighbours in the vr.311 runs) and the player never sees it.</summary>
+    static int GapReversals(List<float> gaps, List<bool> fresh, int from, int count, float least)
     {
         int flips = 0;
         int sign = 0;
@@ -1611,7 +1763,7 @@ internal sealed partial class SelfTestRunner
         for (int i = from; i < count; i++)
         {
             float g = gaps[i];
-            if (g < 0f)
+            if (g < 0f || !fresh[i])
                 continue;
             float d = g - last;
             if (Mathf.Abs(d) >= least)

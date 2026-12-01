@@ -76,6 +76,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>A VR runtime was requested and XR may start (not the compat probe).</summary>
     static bool VRRun => VRSession.Requested != VRRuntime.Disabled && !VRSession.CompatProbe;
 
+    static string FlatSkip => $"VR-only step on a flat launch (start {VRSession.Start})";
+
     IEnumerator VRStep(string id, float timeout, IEnumerator body)
     {
         if (VRStepRuns(id))
@@ -86,8 +88,15 @@ internal sealed partial class SelfTestRunner
     /// the step.</summary>
     bool VRStepRuns(string id)
     {
-        if (Filtered(id) || !VRRun)
+        if (Filtered(id))
             return false;
+        if (!VRRun)
+        {
+            // An unfiltered flat run lists no VR step; one the filter names gets a line, or the run passes on its setup.
+            if (filter != null)
+                Skip(id, FlatSkip);
+            return false;
+        }
         if (VRSession.Active)
             return true;
         Skip(id, "VR not active");

@@ -152,9 +152,15 @@ internal sealed class RigDriver : MonoBehaviour
     internal static Vector3 PivotDrawn { get; private set; }
 
     /// <summary>The body's neck less the player's (world, level): where the body the player sees stands against the
-    /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. Zero while the view is
-    /// elsewhere.</summary>
+    /// head's neck, so the body slots (inventory.body) sit on it from the tracked neck. The hips' neck, the held twist
+    /// taken out (<see cref="BodyPivot.HeldTwist"/>): the belt rides it. Zero while the view is elsewhere.</summary>
     internal static Vector3 BodyFromView;
+
+    /// <summary>The drawn chest's neck less the player's (world, level): <see cref="BodyFromView"/> plus what the lean
+    /// left of the twist's swing (<see cref="Avatar.AvatarPoseDriver.TwistSwingLeft"/>), where the shoulder anchors and
+    /// the chest layout sit. The same point while the lean takes the swing; off it with the lean closed or under the
+    /// tilt cap. Zero while the view is elsewhere.</summary>
+    internal static Vector3 ChestFromView;
 
     /// <summary>The local avatar's eyes have been measured (avatar.local holds the lean until then).</summary>
     internal static bool EyeCalibrated => instance != null && instance.massEyes.Converged;
@@ -583,7 +589,7 @@ internal sealed class RigDriver : MonoBehaviour
         StancePlaceRefused = AvatarPatches.Pivot.PlaceRefused;
         HeadOffBodyDebt = 0f;
         ArtificialViewStep = Vector3.zero;
-        BodyFromView = Vector3.zero;
+        BodyFromView = ChestFromView = Vector3.zero;
         Pivot = default;
         PivotOwed = Vector3.zero;
         if (rig.OriginOverride)
@@ -793,6 +799,8 @@ internal sealed class RigDriver : MonoBehaviour
             // Past BodyTurn's band a turn is due: within it the body stands on its own heading, which the sample uses.
             || Mathf.Abs(Mathf.DeltaAngle(BodyHeading(c, 0f), LookHeading(c, 0f)))
                 > BodyTurn.HeadSlack
+            // A chest twisted over the hips skews the torso the sample is taken in (NaN while off: no twist).
+            || Mathf.Abs(AvatarPatches.BodyFacing.Twist) > BodyTurn.HeadSlack
             // A pivot on its way moves the body under the eyes, and a heading that just turned has not settled.
             || PivotOwed.sqrMagnitude > 1e-6f
             || AvatarPatches.BodyFacing.HeadingStillSeconds < 0.6f
@@ -1316,7 +1324,7 @@ internal sealed class RigDriver : MonoBehaviour
         lastGoal = goal;
         lastRawGoal = rawGoal;
         haveLastGoal = true;
-        DrawPivot(goal, shownKind == ViewKind.FirstPerson && !snap);
+        DrawPivot(c, goal, shownKind == ViewKind.FirstPerson && !snap);
         // The stance walk or the pivot moves the feet under a still head, so the stride bob stays out of the view.
         bool feetMoving = RigMath.MovesTheFeet(
             StanceWalking,
@@ -1638,7 +1646,12 @@ internal sealed class RigDriver : MonoBehaviour
         float bodyYaw = BodyHeading(c, yaw);
         var bodyForward = Quaternion.Euler(0f, bodyYaw, 0f) * Vector3.forward;
         var bodyNeck = BodyStance.BodyNeck(
-            (BodyEye(c, bodyYaw) + Locomotion.LocomotionInput.StanceRestAhead).N(),
+            (
+                BodyEye(c, bodyYaw)
+                + Locomotion.LocomotionInput.StanceRestAhead
+                // The stance owes D0 against the hips' neck (UpdateStance), so a placement while twisted lands there.
+                + HeldTwist(bodyYaw, EyeLessNeck)
+            ).N(),
             bodyForward.N(),
             HeadNeck.Offset,
             rig.Scale
@@ -1681,14 +1694,18 @@ internal sealed class RigDriver : MonoBehaviour
     private System.Numerics.Vector2 ledgerBooked;
     private Vector3 ledgerGoal;
     private bool haveLedgerGoal;
+    private Rigidbody ledgerItem;
+    private Vector3 ledgerItemShift;
 
     /// <summary>
     /// The pivot ledger's step, on the follow chain after the goal: the part of the root's drawn level travel
     /// along L becomes a rigid shift, so the view stays still however Unity draws a pivot piece; 0.1 s after the last
     /// piece what the body has not shown is dropped, with a line past 0.005 m. Off the body (<paramref name="draw"/>
-    /// false, a placement among them) the ledger books nothing and starts over.
+    /// false, a placement among them) the ledger books nothing and starts over. On a frame where the welded item
+    /// changes, the travel leaves the item out: the weld adding or dropping its mass moves the root with no body travel
+    /// (vr.315 I15: a 0.08 m grip snap booked and then dropped, #169).
     /// </summary>
-    private void DrawPivot(Vector3 goal, bool draw)
+    private void DrawPivot(Character c, Vector3 goal, bool draw)
     {
         var applied = AvatarPatches.BodyFacing.Applied;
         var total = new System.Numerics.Vector2(applied.x, applied.z);
@@ -1703,9 +1720,16 @@ internal sealed class RigDriver : MonoBehaviour
         {
             if (fresh != System.Numerics.Vector2.Zero)
                 ledger.Book(fresh, AvatarPatches.BodyFacing.LastPieceAt);
+            ViewRoot(c);
+            var itemShift = rootLatch.OnTorso ? Vector3.zero : rootItemShift;
             var travel = haveLedgerGoal ? goal - ledgerGoal : Vector3.zero;
+            // Identity, not Unity's ==: a destroyed item that leaves the weld is still a change.
+            if (haveLedgerGoal && !ReferenceEquals(rootItem, ledgerItem))
+                travel -= itemShift - ledgerItemShift;
             ledgerGoal = goal;
             haveLedgerGoal = true;
+            ledgerItem = rootItem;
+            ledgerItemShift = itemShift;
             var rigid = ledger.Draw(
                 new System.Numerics.Vector2(travel.x, travel.z),
                 Time.time,
@@ -1951,16 +1975,34 @@ internal sealed class RigDriver : MonoBehaviour
             HeadNeck.Offset,
             rig.Scale
         );
-        BodyFromView = new Vector3(-viewDebt.X, 0f, -viewDebt.Z);
+        // The held twist W: the chest turned over still hips swings the neck point round the spine, and the pieces
+        // follow the hips (Pivot.Shift), so a glance moves no foot; the lean bends the chest back by the swing
+        // (AvatarPoseDriver.ApplyTorsoTwist), so the body's neck stays the hips' one. T and H at this frame's rig yaw:
+        // the twist is the same after a rig turn, where StepHips misses one the next step has not counted yet.
+        float eyeLessNeck = EyeLessNeck;
+        var held = HeldTwist(bodyYaw, eyeLessNeck);
+        BodyFromView = new Vector3(-viewDebt.X, 0f, -viewDebt.Z) + held;
+        var twistDriver = AvatarPoseDriver.Of(c);
+        // What the lean left is the last physics step's: a rig turn no step has counted yet turns it with the body.
+        float uncountedTurn = Mathf.DeltaAngle(AvatarPatches.BodyFacing.CountedRigYaw, yaw);
+        ChestFromView =
+            BodyFromView
+            + (
+                twistDriver != null && !float.IsNaN(uncountedTurn)
+                    ? Quaternion.AngleAxis(uncountedTurn, Vector3.up) * twistDriver.TwistSwingLeft
+                    : Vector3.zero
+            );
         // On a wall, rope or vine, or carried, the body faces its hold, not the look (Character.SetRotation,
         // Character.cs:1569-1586): nothing to step under. Before the first eye sample the eyes are a guess, which the
         // sample then replaces behind a blink: no walk on the guess.
         bool stands = !c.data.isClimbingAnything && c.data.carrier == null && massEyes.Have;
         float back = stands ? BodyStance.StepBack(c.data.lookValues.y, RootEyes.Offset.X) : 0f;
-        var d0 = BodyStance
-            .NeckDebt(head, headRot, eye.N(), bodyForward.N(), HeadNeck.Offset, rig.Scale)
-            .U();
-        d0 -= PivotTerms(c, yaw, head, stands, d0);
+        // D0 is owed against the hips' neck: the held twist is no step to walk (the lean takes its swing).
+        var d0 =
+            BodyStance
+                .NeckDebt(head, headRot, eye.N(), bodyForward.N(), HeadNeck.Offset, rig.Scale)
+                .U() - held;
+        d0 -= PivotTerms(c, yaw, head, stands, d0, eyeLessNeck);
         HeadOffBodyDebt = d0.magnitude / Mathf.Max(rig.Scale, 0.01f);
         HeadOffBody = stands ? d0 : Vector3.zero;
         StanceDebt = HeadOffBody - bodyForward * back;
@@ -2060,19 +2102,32 @@ internal sealed class RigDriver : MonoBehaviour
     /// <summary>The walk fade (<see cref="BodyStance.WalkFade"/>).</summary>
     private float walkFade = 1f;
 
+    /// <summary>The eye model's forward term less the neck's level offset (m): the body's neck ahead of its root.</summary>
+    private float EyeLessNeck => RootEyes.Offset.X + HeadNeck.Offset.Z * rig.Scale;
+
+    /// <summary>The held twist W (<see cref="BodyPivot.HeldTwist"/>) at the chest heading <paramref name="bodyYaw"/>,
+    /// level world; zero while the model is off.</summary>
+    private static Vector3 HeldTwist(float bodyYaw, float eyeLessNeck)
+    {
+        var w = BodyPivot.HeldTwist(bodyYaw - AvatarPatches.BodyFacing.Twist, bodyYaw, eyeLessNeck);
+        return new Vector3(w.X, 0f, w.Y);
+    }
+
     /// <summary>
     /// P and L in the stance, what D0 leaves out of <paramref name="drawnDebt"/> (the neck less the
-    /// drawn body's), the body standing where the pivot puts it: the queued P, L, and the provisional pivot, the rig turn
-    /// no physics step has counted yet (<see cref="Avatar.AvatarPatches.BodyFacing.CountedRigYaw"/>) from the debt before
-    /// that turn, so a snap moves no debt between its Update and the step. The provisional part is queued only while the
-    /// gate was last open, as a closed one refuses it. Publishes <see cref="Pivot"/> and <see cref="PivotOwed"/>.
+    /// drawn body's, the held twist already out), the body standing where the pivot puts it: the queued P, L, and the
+    /// provisional pivot, the rig turn no physics step has counted yet
+    /// (<see cref="Avatar.AvatarPatches.BodyFacing.CountedRigYaw"/>) from the debt before that turn, so a snap moves no
+    /// debt between its Update and the step. The provisional part is queued only while the gate was last open, as a
+    /// closed one refuses it. Publishes <see cref="Pivot"/> and <see cref="PivotOwed"/>.
     /// </summary>
     private Vector3 PivotTerms(
         Character c,
         float yaw,
         System.Numerics.Vector3 head,
         bool stands,
-        Vector3 drawnDebt
+        Vector3 drawnDebt,
+        float eyeLessNeck
     )
     {
         var facing = AvatarPatches.BodyFacing.Pending;
@@ -2097,7 +2152,7 @@ internal sealed class RigDriver : MonoBehaviour
             Root = r,
             Head = h,
             Debt = before,
-            EyeLessNeck = RootEyes.Offset.X + HeadNeck.Offset.Z * rig.Scale,
+            EyeLessNeck = eyeLessNeck,
             Start = start,
         };
         var provisional = valid
@@ -2442,17 +2497,18 @@ internal sealed class RigDriver : MonoBehaviour
             : RigMath.EyeAnchor(ViewRoot(c).N(), yaw, massEyes.Offset).U();
 
     /// <summary>The heading the body faces, the frame the eyes are measured in (<see cref="UpdateEyeOffset"/>): the local
-    /// VR body's own (<see cref="Avatar.AvatarPatches.BodyFacing"/>), else its flat look (Character.cs:1393), or
-    /// <paramref name="fallback"/> without one.</summary>
+    /// VR body's chest heading (T, <see cref="Avatar.AvatarPatches.BodyFacing.Heading"/>), else its flat look
+    /// (Character.cs:1393), or <paramref name="fallback"/> without one.</summary>
     internal static float BodyHeading(Character c, float fallback)
     {
         float own = c.IsLocal ? Avatar.AvatarPatches.BodyFacing.Heading : float.NaN;
         return float.IsNaN(own) ? LookHeading(c, fallback) : own;
     }
 
-    /// <summary>What a tracking-space <see cref="BodyYaw"/> (the belt, a friend reach's shoulders) follows: looking level
-    /// the heading the avatar's hips stand on, so a glance turns neither off them; looking down, or with the body on the
-    /// look, the head as ever.</summary>
+    /// <summary>What a tracking-space <see cref="BodyYaw"/> (the belt, a friend reach's shoulders) follows: looking level,
+    /// the chest heading (T, <see cref="Avatar.AvatarPatches.BodyFacing.Heading"/>) the eyes and the pose stand on, so a
+    /// glance turns neither off it; looking down (from <paramref name="lookDownPitch"/>) or without a heading, the head,
+    /// which <see cref="BodyYaw"/> then holds.</summary>
     internal static float BodyYawInput(System.Numerics.Quaternion headRot, float lookDownPitch)
     {
         float head = BodySlotLayout.HeadYawDeg(headRot);
@@ -2477,6 +2533,10 @@ internal sealed class RigDriver : MonoBehaviour
     private static int rootFrame = -1;
     private static Vector3 rootCached;
 
+    /// <summary>The welded item <see cref="ViewRoot"/> counted last, and how far its mass moved that root.</summary>
+    private static Rigidbody rootItem;
+    private static Vector3 rootItemShift;
+
     /// <summary>
     /// The point the first-person view rides: the ragdoll's level mass centre at hip height (<see cref="MassCentre"/>).
     /// Under control the parts are slippery (CharacterRagdoll.cs:93-100) and only pull on each other, with half of each
@@ -2497,7 +2557,13 @@ internal sealed class RigDriver : MonoBehaviour
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partList : null;
         var hip = c.refs.hip;
         if (parts == null || hip == null)
+        {
+            // No cache for the stand-in, so the item fields never speak for another character's cached root.
+            rootFrame = -1;
+            rootItem = null;
+            rootItemShift = Vector3.zero;
             return c.VirtualCenter;
+        }
         var centre = new MassCentre();
         for (int i = 0; i < parts.Count; i++)
         {
@@ -2507,9 +2573,12 @@ internal sealed class RigDriver : MonoBehaviour
             if (body != null)
                 centre.Add(DrawnCentre(body).N(), body.mass);
         }
+        var bare = centre.Root(0f);
         var itemBody = WeldedItem(c);
         if (itemBody != null)
             centre.Add(DrawnCentre(itemBody).N(), itemBody.mass);
+        rootItem = itemBody;
+        rootItemShift = (centre.Root(0f) - bare).U();
         rootCharacter = c;
         rootFrame = Time.frameCount;
         rootCached = centre.Root(hip.transform.position.y).U() + (c.VirtualCenter - c.Center);

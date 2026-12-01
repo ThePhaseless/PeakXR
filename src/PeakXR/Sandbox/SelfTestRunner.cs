@@ -111,6 +111,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         SelfTestCampfirePatch.Hold = false;
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
+        Avatar.ItemHoldInfo.LogDrawnPlanes = false;
         SelfTestInputPatch.DropOnce = false;
         Interact.Binoculars.BinocularsConfig.ForceHold = false;
         StopCoverage();
@@ -161,6 +162,14 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 );
                 return;
             }
+            // A launch that Auto started flat runs no VR-only step and would end green on the setup alone.
+            if (!VRRun && !VRSession.CompatProbe && FirstVROnly(parsed) is { } vrOnly)
+            {
+                Abort(
+                    $"{SelfTestFeature.OnlyFlag}: filter names VR steps ({vrOnly}) but this launch started flat (start {VRSession.Start}); start SteamVR first or add -peakxr-openxr"
+                );
+                return;
+            }
             filter = parsed;
             Plugin.Log.LogInfo(
                 $"[selftest] only {string.Join(", ", parsed.Patterns)}, setup still runs"
@@ -189,6 +198,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (VRRun && !hold)
             VR.VRInput.TestOverride = IdleHands;
         yield return Run("00-title", 180f, Title());
+        if (FlatRun)
+            yield return Run("00b-flat-vanilla", 10f, FlatVanillaCheck());
+        else if (VRSession.CompatProbe)
+            Skip("00b-flat-vanilla", CompatFlatSkip);
         if (VRRun)
             yield return Run("vr.00-session", 60f, Session());
         yield return VRStep("vr.01-rig", 20f, RigCheck());
@@ -206,6 +219,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             Finish();
             yield break;
         }
+        if (FlatRun)
+            yield return Run("01d-flat-idle", 10f, FlatIdleCheck());
+        else if (VRSession.CompatProbe)
+            Skip("01d-flat-idle", CompatFlatSkip);
         SandboxActions.SetGodMode(true);
         yield return VRStep("vr.03-canvases", 20f, CanvasCheck());
         yield return Run("01b-item-room-props", 15f, RoomPropsCheck());
@@ -398,9 +415,19 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
     /// <summary>
     /// Pause menu through <c>GUIManager.UpdatePaused</c> (GUIManager.cs:446, the Esc path), then its settings page
     /// (PauseMenuSettingsMenuPage.cs:10 <c>sharedSettingsMenu</c>) and the ui.settings VR tab via <c>TABS.Select</c>.
+    /// While no tab is due (flat, or VR neither active nor forced) it checks the tab is absent instead.
     /// </summary>
     IEnumerator SettingsVR()
     {
+        if (!UISettingsFeature.ShowsTab)
+        {
+            yield return SettingsNoVRTab();
+            if (!stepOk)
+                yield break;
+            ClosePause();
+            yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
+            yield break;
+        }
         yield return OpenVRTab();
         if (!stepOk)
             yield break;
@@ -415,9 +442,10 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return Until(() => !GUIManager.InPauseMenu, 3f, "pause menu did not close");
     }
 
-    /// <summary>Opens the pause menu, its settings page and the VR tab; leaves it open.</summary>
-    IEnumerator OpenVRTab()
+    /// <summary>Opens the pause menu and its settings page into <see cref="openedSettings"/>; leaves it open.</summary>
+    IEnumerator OpenSettingsPage()
     {
+        openedSettings = null;
         var gui = GUIManager.instance;
         var c = Character.localCharacter;
         if (gui == null || c == null)
@@ -438,14 +466,30 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
         var page = FindAnyObjectByType<PauseMenuHandler>()
             .TransistionToPage<PauseMenuSettingsMenuPage>();
-        var settings = page != null ? page.sharedSettingsMenu : null;
-        if (settings == null || UISettingsFeature.TabsRef == null)
+        openedSettings = page != null ? page.sharedSettingsMenu : null;
+        if (openedSettings == null)
         {
-            Fail("no settings menu, or ui.settings inactive");
+            Fail("no settings menu");
             yield break;
         }
         yield return Wait(0.5f);
+    }
 
+    /// <summary>The settings window <see cref="OpenSettingsPage"/> opened last.</summary>
+    SharedSettingsMenu openedSettings;
+
+    /// <summary>Opens the pause menu, its settings page and the VR tab; leaves it open.</summary>
+    IEnumerator OpenVRTab()
+    {
+        if (UISettingsFeature.TabsRef == null)
+        {
+            Fail("ui.settings inactive");
+            yield break;
+        }
+        yield return OpenSettingsPage();
+        if (!stepOk)
+            yield break;
+        var settings = openedSettings;
         var tabs = UISettingsFeature.TabsRef(settings);
         SettingsTABSButton vr = null;
         if (tabs != null)
@@ -698,6 +742,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             );
             SelfTestInputPatch.HoldPrimary = false;
             SelfTestInputPatch.BlockUse = false;
+            Avatar.ItemHoldInfo.LogDrawnPlanes = false;
             // SpoolUse scripts the hands; a failed or timed-out step leaves them scripted.
             if (VRRun)
             {
@@ -862,6 +907,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 yield return Run("mob." + entry.Name, 30f, Isolated(body));
                 SelfTestInputPatch.HoldPrimary = false;
                 SelfTestInputPatch.BlockUse = false;
+                Avatar.ItemHoldInfo.LogDrawnPlanes = false;
             }
             else
                 yield return Run("mob." + entry.Name, 20f, Isolated(Mob(entry)));
@@ -1258,6 +1304,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return Guard(body, Now + timeout, OnStepFailure);
         // vr.504 blocks every use while it runs; a sweep that failed or ran out of time must not leave it on.
         SelfTestInputPatch.BlockUse = false;
+        Avatar.ItemHoldInfo.LogDrawnPlanes = false;
         // Before the verdict, so a step that timed out or threw still gets its whole-step verdicts and stops the
         // sampler; a skipped step writes none unless it set stepSkipJudged.
         if (stance)
@@ -1698,6 +1745,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         RestoreScriptedInput();
         SelfTestInputPatch.HoldPrimary = false;
         SelfTestInputPatch.BlockUse = false;
+        Avatar.ItemHoldInfo.LogDrawnPlanes = false;
         // Hold mode keeps the offline sandbox for live-input tests; SandboxActions drops it once online.
         if (!SelfTestFeature.Hold)
             SandboxActions.Forced = false;
@@ -1805,7 +1853,23 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     static string Header() =>
         $"PeakXR self-test {MyPluginInfo.PLUGIN_VERSION}, game {Application.version}, "
-        + $"VR {VR.VRSession.Active}, {DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture)}";
+        + $"VR {VR.VRSession.Active}, start {VR.VRSession.Start}, {DateTime.UtcNow.ToString("u", CultureInfo.InvariantCulture)}";
+
+    /// <summary>The <c>vr.*</c> steps that also run flat (<see cref="VRRun"/> false).</summary>
+    static readonly string[] FlatVRSteps = ["vr.274-own-head-hidden", "vr.390-walk-legs-flat"];
+
+    /// <summary>The first known VR-only step <paramref name="parsed"/> selects, or null.</summary>
+    static string FirstVROnly(StepFilter parsed)
+    {
+        foreach (var id in SelfTestIds.Known)
+            if (
+                id.StartsWith("vr.", StringComparison.Ordinal)
+                && Array.IndexOf(FlatVRSteps, id) < 0
+                && parsed.Matches(id)
+            )
+                return id;
+        return null;
+    }
 
     static bool InScene(string name) =>
         SceneManager.GetActiveScene().name.Contains(name, StringComparison.Ordinal);

@@ -540,6 +540,8 @@ internal sealed partial class SelfTestRunner
         var forward = level * Vector3.forward;
         var hands = HandsNow();
         ScriptHead(home, level);
+        // Recenter on the scripted head, so the glances start with no debt from the switch to it (rig run 1).
+        yield return RecenterHead(rig);
         var fails = new List<string>();
         var notes = new List<string>();
         yield return Witness("C10-before");

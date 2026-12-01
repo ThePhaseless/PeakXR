@@ -547,6 +547,8 @@ public partial class AvatarPoseDriver
             UnleanedEye = null;
             ShiftLegs(Vector3.zero);
             leanWeight = 0f;
+            torsoTwist = 0f;
+            twistBack = twistSwing = TwistSwingLeft = Vector3.zero;
             LeanGate = "stale pose";
             SpreadTwist(true, false);
             SpreadTwist(false, false);
@@ -578,6 +580,7 @@ public partial class AvatarPoseDriver
         // emote's bow would linger in the low-pass).
         if (cfg.ArmIK && !ArmsSuspended && w > 0f)
             MeasureEyeDepth();
+        ApplyTorsoTwist();
         bool leaned = ApplyLean(w);
         if (Owner.IsLocal)
             HoldBody();
@@ -694,6 +697,8 @@ public partial class AvatarPoseDriver
         EyeLeanShift = Vector3.zero;
         LeanDegrees = 0f;
         LeanShoulderShift = Vector3.zero;
+        // Until the bend below takes some of it: a closed lean leaves the whole swing.
+        TwistSwingLeft = twistSwing;
         ShiftLegs(Vector3.zero);
         UnleanedEye = null;
         headOffBody = Vector3.zero;
@@ -705,13 +710,23 @@ public partial class AvatarPoseDriver
             return false;
         }
         var c = Owner;
-        var forward = bodyFrame.forward;
+        // The chest's forward: the hips' frame turned by the twist the spine just took (T for the local VR body).
+        var forward = Quaternion.AngleAxis(torsoTwist, Vector3.up) * bodyFrame.forward;
         forward.y = 0f;
         var eye = head.transform.TransformPoint(eyeInHead);
         UnleanedEye = eye - hip.transform.position;
         UnleanedYaw = Rig.RigDriver.BodyHeading(c, 0f);
         var target = Pose.HeadPosition + AnimatedOffset();
         headOffBody = target - eye;
+        // Back by the twist's swing of the neck point, so a chest turned over still hips keeps under the view, as far
+        // as the whole bend stays within BodyLean.TwistTiltMost.
+        var back = BodyLean.TwistWithin(
+            new System.Numerics.Vector2(headOffBody.x, headOffBody.z),
+            new System.Numerics.Vector2(twistBack.x, twistBack.z),
+            BodyLean.TwistTiltReach((head.transform.position - spine.transform.position).magnitude)
+        );
+        var twistKept = new Vector3(back.X, 0f, back.Y);
+        target += twistKept;
         LeanGate = ClosedGate(c, w, forward);
         bool allowed = false;
         if (
@@ -755,6 +770,8 @@ public partial class AvatarPoseDriver
             moment += bentMass[i] * (bentParts[i].position - bentBefore[i]);
         ShiftLegs(BodyLean.LegShift(moment.N(), bodyMass, legMass).U());
         EyeLeanShift = head.transform.TransformPoint(eyeInHead) - eye;
+        // The lean aims TwistShare of the swing to take all of it: what it kept, at its weight, is that much taken.
+        TwistSwingLeft = twistSwing + twistKept * (amount / BodyLean.TwistShare);
         LeanShoulderShift = ShoulderMid() - shoulders;
         LeanDegrees = Quaternion.Angle(Quaternion.identity, q);
         TraceLean(target - eye, forward);

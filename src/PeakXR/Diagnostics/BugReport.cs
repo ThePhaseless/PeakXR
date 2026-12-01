@@ -279,6 +279,7 @@ internal static class BugReport
     {
         const string s = "VR";
         Try(info, s, "requested", () => VRSession.Requested.ToString());
+        Try(info, s, "start", () => VRSession.Start.ToString());
         Try(info, s, "running", () => $"{VRSession.Running}, active {VRSession.Active}");
         Try(info, s, "runtime", () => XRRuntimeInfo.Description);
         Try(info, s, "devices", XRInputSampler.DeviceNames);

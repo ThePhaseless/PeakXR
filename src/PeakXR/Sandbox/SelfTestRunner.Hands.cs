@@ -73,10 +73,10 @@ internal sealed partial class SelfTestRunner
         yield return HandStep("vr.14-two-hand", 25f, TwoHandStep());
         yield return HandStep("vr.14b-two-hand-between", 45f, TwoHandBetweenStep());
         // Restoring: it turns UI.ActionHints and UI.ActionHintText on, which go back after it.
-        // 70 s of checks; the shot holds that run when it is chosen by name add about 50 s.
+        // 100 s of checks with the two spool passes; the shot holds that run when it is chosen by name add about 50 s.
         yield return Restoring(
             "vr.14c-second-grip-ring",
-            RingHolds ? 170f : 100f,
+            RingHolds ? 210f : 140f,
             SecondGripRingStep()
         );
         yield return HandStep(
@@ -84,6 +84,10 @@ internal sealed partial class SelfTestRunner
             60f,
             GripRingShotsStep("vr.14d-grip-ring-shots", "beach")
         );
+        // Restoring: it turns Interaction.RequireTwoHands and UI.ActionHints on, which go back after it.
+        yield return Restoring("vr.597-fore-grip", 300f, ForeGripStep());
+        // Restoring: it turns UI.ActionHints and the use block on, which go back after it.
+        yield return Restoring("vr.596-grip-choice", 450f, GripChoiceStep());
         yield return HandStep("vr.15-climb", 40f, ClimbStep());
         yield return HandStep("vr.442-empty-trigger-no-climb", 10f, EmptyTriggerNoClimbStep());
         yield return HandStep("vr.16-snap-turn", 15f, SnapTurnStep());

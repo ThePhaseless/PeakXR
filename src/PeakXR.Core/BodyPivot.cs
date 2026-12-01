@@ -48,15 +48,56 @@ public static class BodyPivot
         * (MathF.PI / 180f);
 
     /// <summary>
-    /// For the heading's own change <paramref name="headingDeltaDeg"/> under a still head:
+    /// For the hips' own change <paramref name="headingDeltaDeg"/> under a still head:
     /// <c>-(R(dh) - I)·R(h)·eyeLessNeck·forward</c>, the body turning about its own neck point so the debt stays.
-    /// <paramref name="headingAfterDeg"/> is h, the heading after the rig's turn this step and before this change;
+    /// <paramref name="headingAfterDeg"/> is h, the hips after the rig's turn this step and before this change;
     /// <paramref name="eyeLessNeck"/> is the eye model's forward term less the neck's level offset, in metres.
     /// </summary>
     public static Vector2 BodyShift(float headingDeltaDeg, float headingAfterDeg, float eyeLessNeck)
     {
         var neck = YawMath.Rotate(new Vector2(0f, eyeLessNeck), headingAfterDeg);
         return neck - YawMath.Rotate(neck, headingDeltaDeg);
+    }
+
+    /// <summary>
+    /// The pivot's shift for one physics step: <see cref="RigShift"/> for the rig's turn plus <see cref="BodyShift"/>
+    /// for the hips' own change, <paramref name="hipsBeforeDeg"/> + <paramref name="rigTurnDeg"/> to
+    /// <paramref name="hipsAfterDeg"/>. The pieces follow the hips the feet stand on: the chest turning alone moves
+    /// no piece, its neck's chord is <see cref="HeldTwist"/>, so a glance leaves the feet in place. Zero with no hips.
+    /// </summary>
+    public static Vector2 StepShift(
+        float rigTurnDeg,
+        float hipsBeforeDeg,
+        float hipsAfterDeg,
+        Vector2 root,
+        Vector2 head,
+        Vector2 debt,
+        float start,
+        float eyeLessNeck
+    )
+    {
+        if (!float.IsFinite(hipsBeforeDeg) || !float.IsFinite(hipsAfterDeg))
+            return Vector2.Zero;
+        float turned = hipsBeforeDeg + rigTurnDeg;
+        return RigShift(rigTurnDeg, root, head, debt, start)
+            + BodyShift(BodySlotLayout.DeltaAngle(turned, hipsAfterDeg), turned, eyeLessNeck);
+    }
+
+    /// <summary>
+    /// The held twist W = n(hips) - n(torso), n(a) the neck <paramref name="eyeLessNeck"/> ahead of the root at a,
+    /// <c>2E·sin(twist/2)</c> long: the turn of the eye model's frame (the chest's) over still hips. The stance takes
+    /// it out of its debt, so the head is owed against the hips' neck and a chest-only twist walks no step; the pieces
+    /// never queued it, and a hips step onto the chest queues it then (<see cref="StepShift"/>). The drawn neck point
+    /// swings further than this (it stands 0.24 m ahead of the spine, not E ahead of the root), and the lean bends it
+    /// back (<see cref="BodyLean.TwistBack"/>). Closed form in the two headings, so a rig turn turns it with them. Zero
+    /// with either heading not finite (the model off), as a NaN would teleport the body.
+    /// </summary>
+    public static Vector2 HeldTwist(float hipsDeg, float torsoDeg, float eyeLessNeck)
+    {
+        if (!float.IsFinite(hipsDeg) || !float.IsFinite(torsoDeg))
+            return Vector2.Zero;
+        var forward = new Vector2(0f, eyeLessNeck);
+        return YawMath.Rotate(forward, hipsDeg) - YawMath.Rotate(forward, torsoDeg);
     }
 
     /// <summary>The vertical part that keeps a level <paramref name="piece"/> on the ground's plane:
@@ -193,36 +234,6 @@ public static class BodyPivot
     {
         float length = v.Length();
         return length > 1e-6f ? v.Y / length : 0f;
-    }
-
-    /// <summary>
-    /// The shift for the parts that move when some of the body's mass stays where it is (the hands and a held item
-    /// on still controllers through the body's own turn): <paramref name="piece"/> scaled by
-    /// <paramref name="allMass"/> over <paramref name="movedMass"/>, so the whole mass centre, the stance's root,
-    /// still travels the piece. The piece itself when nothing stays or the masses give no ratio.
-    /// </summary>
-    public static Vector2 StillShare(Vector2 piece, float allMass, float movedMass) =>
-        movedMass > 0f && allMass > movedMass ? piece * (allMass / movedMass) : piece;
-
-    /// <summary>
-    /// The moved parts' level shift for a turn under still hands: <see cref="StillShare"/>, clamped to
-    /// <see cref="MaxPiece"/> so it never passes what the ledge guard and the sweep checked by more than the step's
-    /// limit. <paramref name="turnShift"/> is the parts-only mass centre's travel (the moved share over
-    /// <paramref name="partsMass"/>, the hands staying) less the piece, which the queue's applied total already counts:
-    /// what <see cref="BodyHold"/>'s anchor has to add. Zero with no welded item, where the parts are all the mass,
-    /// unless the clamp bites: then the centre travels less than the piece and this is the shortfall.
-    /// </summary>
-    public static Vector2 StillMove(
-        Vector2 piece,
-        float allMass,
-        float movedMass,
-        float partsMass,
-        out Vector2 turnShift
-    )
-    {
-        var move = ClampMagnitude(StillShare(piece, allMass, movedMass), MaxPiece);
-        turnShift = partsMass > 0f ? move * (movedMass / partsMass) - piece : Vector2.Zero;
-        return move;
     }
 
     static Vector2 ClampMagnitude(Vector2 v, float max)
