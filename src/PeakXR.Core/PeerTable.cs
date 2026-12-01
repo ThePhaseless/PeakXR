@@ -6,23 +6,29 @@ namespace PeakXR.Core;
 /// <summary>
 /// The <c>PeakXR</c> Photon player property. Its value is an int: the low 16 bits hold the pose
 /// protocol (bits 0-7 the major version, which is the packet's version byte; bits 8-15 a minor version),
-/// bit 16 says the player is in VR right now, bits 17-30 are reserved and ignored. Vanilla clients ignore
-/// unknown player properties, so this is how modded peers find each other without touching vanilla traffic.
+/// bit 16 says the player is in VR right now, bit 17 says the build reads (and may send) the pose as the trailing
+/// item of the character's serialization, and bits 18-30 are reserved and ignored. Vanilla clients ignore unknown
+/// player properties, so this is how modded peers find each other without touching vanilla traffic.
 /// </summary>
 /// <remarks>
 /// Peers with the same major version talk; the minor is free for additive changes (trailing packet data, see
 /// <see cref="PoseCodec"/>), so a build that adds one still talks to this one. The current value is unchanged
 /// from the first release (major 1, minor 0), so older builds still pair with it; they compare all 16 bits,
-/// so a future minor pairs only with this build and later.
+/// so a future minor pairs only with this build and later. Releases v0.1.0 to v0.3.2 reject <c>raw &lt;= 0</c> and mask
+/// with <c>raw &amp; 0xFFFF</c> before any compare, so they ignore the ride bit.
 /// </remarks>
 public static class Handshake
 {
     public const string Key = "PeakXR";
     public const int Protocol = PoseCodec.Version;
     const int VrBit = 1 << 16;
+    public const int RideBit = 1 << 17;
     const int MajorMask = 0xFF;
 
-    public static int Encode(bool vrActive) => Protocol | (vrActive ? VrBit : 0);
+    public static int Encode(bool vrActive) => Encode(vrActive, false);
+
+    public static int Encode(bool vrActive, bool rides) =>
+        Protocol | (vrActive ? VrBit : 0) | (rides ? RideBit : 0);
 
     /// <summary>True when a peer that announced <paramref name="protocol"/> can exchange poses with this build.</summary>
     public static bool Compatible(int protocol) => (protocol & MajorMask) == (Protocol & MajorMask);
@@ -34,52 +40,74 @@ public static class Handshake
     public static bool Mismatch(object value, out int protocol) =>
         TryParse(value, out protocol, out _) && !Compatible(protocol);
 
-    public static bool TryParse(object value, out int protocol, out bool vrActive)
+    public static bool TryParse(object value, out int protocol, out bool vrActive) =>
+        TryParse(value, out protocol, out vrActive, out _);
+
+    public static bool TryParse(object value, out int protocol, out bool vrActive, out bool rides)
     {
         protocol = 0;
         vrActive = false;
+        rides = false;
         if (!(value is int raw) || raw <= 0)
             return false;
         protocol = raw & 0xFFFF;
         vrActive = (raw & VrBit) != 0;
+        rides = (raw & RideBit) != 0;
         return protocol > 0;
     }
 }
 
 /// <summary>
 /// Remote players that announced a compatible PeakXR protocol. <see cref="Targets"/> is the actor
-/// list for <c>RaiseEventOptions.TargetActors</c>; it is rebuilt only when membership changes.
+/// list for <c>RaiseEventOptions.TargetActors</c>; it and the ride split are rebuilt only when membership or a
+/// peer's ride flag changes, never per frame.
 /// </summary>
 public sealed class PeerTable
 {
-    readonly Dictionary<int, bool> peers = new Dictionary<int, bool>();
+    const byte VrFlag = 1;
+    const byte RideFlag = 2;
+
+    readonly Dictionary<int, byte> peers = new Dictionary<int, byte>();
+    int[] nonRiders = Array.Empty<int>();
 
     public int[] Targets { get; private set; } = Array.Empty<int>();
 
     public int Count => peers.Count;
 
+    /// <summary>Peers that announced <see cref="Handshake.RideBit"/>: they read the pose from the character's serialization.</summary>
+    public int RideCount { get; private set; }
+
     public bool IsPeer(int actor) => peers.ContainsKey(actor);
 
-    public bool IsVr(int actor) => peers.TryGetValue(actor, out bool vr) && vr;
+    public bool IsVr(int actor) => peers.TryGetValue(actor, out byte f) && (f & VrFlag) != 0;
+
+    public bool Rides(int actor) => peers.TryGetValue(actor, out byte f) && (f & RideFlag) != 0;
+
+    /// <summary>Who still needs the pose event: every peer while this client is not riding, else only the peers
+    /// without the ride bit (empty when all ride). Cached; do not modify.</summary>
+    public int[] EventTargets(bool riding) => riding ? nonRiders : Targets;
 
     /// <summary>Applies an actor's <see cref="Handshake.Key"/> property value (null when absent). Returns true when anything changed.</summary>
     public bool Set(int actor, object propertyValue)
     {
         if (
-            !Handshake.TryParse(propertyValue, out int protocol, out bool vr)
+            !Handshake.TryParse(propertyValue, out int protocol, out bool vr, out bool rides)
             || !Handshake.Compatible(protocol)
         )
             return Remove(actor);
 
-        if (peers.TryGetValue(actor, out bool oldVr))
+        byte flags = (byte)((vr ? VrFlag : 0) | (rides ? RideFlag : 0));
+        if (peers.TryGetValue(actor, out byte old))
         {
-            if (oldVr == vr)
+            if (old == flags)
                 return false;
-            peers[actor] = vr;
+            peers[actor] = flags;
+            if (((old ^ flags) & RideFlag) != 0)
+                Rebuild();
             return true;
         }
 
-        peers.Add(actor, vr);
+        peers.Add(actor, flags);
         Rebuild();
         return true;
     }
@@ -101,10 +129,22 @@ public sealed class PeerTable
     void Rebuild()
     {
         var targets = new int[peers.Count];
-        int i = 0;
-        foreach (var actor in peers.Keys)
-            targets[i++] = actor;
+        int i = 0,
+            riders = 0;
+        foreach (var pair in peers)
+        {
+            targets[i++] = pair.Key;
+            if ((pair.Value & RideFlag) != 0)
+                riders++;
+        }
+        var others = new int[peers.Count - riders];
+        int j = 0;
+        foreach (var pair in peers)
+            if ((pair.Value & RideFlag) == 0)
+                others[j++] = pair.Key;
         Targets = targets;
+        nonRiders = others;
+        RideCount = riders;
     }
 }
 
@@ -122,8 +162,9 @@ public enum PoseAccept
 /// </summary>
 public sealed class RemotePoseStream
 {
-    /// <summary>Senders are capped at 30 Hz; this leaves room for jitter bunching.</summary>
-    public const int MaxPacketsPerSecond = 40;
+    /// <summary>Event senders run at up to 30 Hz and the ride at up to <see cref="PoseRate.RideRate"/>; <see cref="Burst"/>
+    /// absorbs bunching, and the cap sits well above the ride so the bucket refills after a receiver hitch drains it.</summary>
+    public const int MaxPacketsPerSecond = 60;
     public const int Burst = 10;
 
     /// <summary>Head and hands farther than this from the hip (metres) are treated as garbage.</summary>

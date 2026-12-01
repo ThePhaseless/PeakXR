@@ -72,7 +72,8 @@ public sealed class MpTestFeature : Feature
 
 /// <summary>
 /// Counts what this client raises, per event code: <c>PhotonNetwork.RaiseEvent</c> (PhotonUnityNetworking.dll), the
-/// path net.pose sends event 151 on (Net/NetPoseSync.cs:306). With a vanilla host it must stay at zero for 151.
+/// path net.pose sends event 151 on (Net/NetPoseSync.cs:336). With a vanilla host it must stay at zero for 151. The pose
+/// ride travels in PUN's own serialization, not RaiseEvent: <c>NetPoseSync.RideSent</c> counts the rides.
 /// </summary>
 [HarmonyPatch]
 static class MpSendProbe

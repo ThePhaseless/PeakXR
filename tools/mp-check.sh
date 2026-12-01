@@ -15,11 +15,20 @@
 # Tolerances: POS_TOL (m, default 1.0) for the player's position, LAND_TOL (m, default 1.5) for dropped/thrown items
 # and the ping point, LAG_TOL (s, default 1.0) for B to receive what A did after the checkpoint, HOLD (s, default 2.0,
 # A's CheckpointHold) for how late B may answer a checkpoint while A still stands still.
-# --modded-b: B ran PeakXR flat (docs/testing.md, "Modded B"). Instead of "no event 151 anywhere" it checks B's
-# handshake, the 151 stream from A (mean rate over the seconds with packets between RATE_MIN and RATE_MAX per second,
-# defaults 2 and 30), A's avatar hands on B within HAND_TOL (m, default 0.25) of A's tracked hands, A's avatar on B
+# --modded-b: B ran PeakXR flat (docs/testing.md, "Modded B"). Instead of "no pose anywhere" it checks B's
+# handshake, the pose stream from A on either path: event 151 (to older PeakXR builds) or the ride, the trailing item
+# of A's character update (to peers with handshake bit 17). The mean rate over the seconds with packets must lie
+# between RATE_MIN and RATE_MAX per second, defaults 2 and 45: the ride runs at up to 40/s plus at most one tick of
+# grace duplicates. Then A's avatar hands on B within HAND_TOL (m, default 0.25) of A's tracked hands, A's avatar on B
 # bending at most GLANCE_LEAN (degrees, default 6) while A glances, that B sent no 151, ran flat and logged no mod
-# errors. Every other check is the same as the default (vanilla B) mode.
+# errors. The ride itself is asserted: B counted ride updates (b-summary.json ride), A counted sentRide (a-done.json),
+# and net.pose on B carries no "pose ride off" reason. Every other check is the same as the default (vanilla B) mode,
+# which instead requires no event 151 and no ride on B, and no pose sent by A.
+# Three clients (docs/testing.md, "Three clients"): with a c-summary.json from the vanilla third observer C
+# (-mprole c), C is judged only when the file belongs to this run: its lobbyTime within 1 s of B's, or C never joined
+# and ended at or after B's lobby time. An older one prints one INFO line and is ignored; one jq cannot read FAILs.
+# A current one needs --modded-b, and then C must have joined, run vanilla, seen A and B, logged no errors and no
+# event 151, kept its quicksave, and seen A's rides go by.
 # Stance judges (design 7.2, 7.4: vr.306, vr.316, vr.314 on an MP run) print one line per window under a judge word.
 # A word in ASSERTING prints PASS or FAIL and counts toward the exit status; any other prints RECORD <word> <value> and
 # does not. RECORD_ONLY words are record-only by design and never assert. The last line lists the words that recorded
@@ -43,7 +52,7 @@ LAG_TOL="${LAG_TOL:-1.0}"
 HOLD="${HOLD:-2.0}"
 HAND_TOL="${HAND_TOL:-0.25}"
 RATE_MIN="${RATE_MIN:-2}"
-RATE_MAX="${RATE_MAX:-30}"
+RATE_MAX="${RATE_MAX:-45}"
 GLANCE_LEAN="${GLANCE_LEAN:-6}"
 SYNC_DELAY="${SYNC_DELAY:-0.15}"
 POSE_DELAY="${POSE_DELAY:-0.1}"
@@ -86,10 +95,11 @@ def hs_vr: ((. / 65536) | floor) % 2 == 1;
 # Checkpoints where A stands still with tracked arms (no ragdoll, emote, climb or carry), for the hand comparison.
 def handcps: ["walk-to-host", "ping", "regroup", "grab", "pickup", "holster", "two-hand"];
 # --modded-b: B runs PeakXR flat. Its own side of the pose sync, read from b-summary.json and the handshake and
-# checkpoint lines; replaces the vanilla "B received no event 151" check.
+# checkpoint lines; replaces the vanilla "B received no event 151" check. The pose block counts both paths (event 151
+# and the ride); an older observer wrote only pose151.
 def moddedb:
-  ($s[0]) as $sum | ($sum.peakxr // {}) as $px | ($px.pose151 // {}) as $ps | ($ps.results // {}) as $res
-  | ($done[0].sent151 // 0) as $sent
+  ($s[0]) as $sum | ($sum.peakxr // {}) as $px | ($px.pose // $px.pose151 // {}) as $ps | ($ps.results // {}) as $res
+  | (($done[0].sent151 // 0) + ($done[0].sentRide // 0)) as $sent
   | [$b[] | select(.type == "handshake")] as $hs
   | ([$b[] | select(.type == "checkpoint")] | map({key: .name, value: .}) | from_entries) as $bcp
   | if $sum.peakxrLoaded == null then "FAIL b-summary.json has no modded-B fields (old observer? mise run build-observer)"
@@ -114,7 +124,7 @@ def moddedb:
        else "PASS handshake: B \($mine.b) (flat), A \($theirs.a) (VR), protocol \($mine.b | hs_protocol)" end),
     (($res.Accepted // 0) as $acc
      | if ($px.acceptProbe | not) then "FAIL B could not probe PeakXR.Core.RemotePoseStream.Accept"
-       elif ($ps.received // 0) == 0 then "FAIL B received no event 151 from A"
+       elif ($ps.received // 0) == 0 then "FAIL B received no pose from A (event 151 or ride)"
        elif $acc == 0 then "FAIL PeakXR on B accepted none of the \($ps.received) pose packets"
        else "PASS B received \($ps.received) pose packets from A, PeakXR accepted \($acc)" end),
     (if ($res.Malformed // 0) > 0 then "FAIL PeakXR on B rejected \($res.Malformed) pose packet(s) from A as malformed or implausible" else empty end),
@@ -123,10 +133,19 @@ def moddedb:
      then "PASS pose rate on B: \($ps.meanBusy | r2)/s over the \($ps.busySeconds) s with packets (limits \($rateMin) to \($rateMax))"
      else "FAIL pose rate on B: \($ps.meanBusy | r2)/s over the \($ps.busySeconds) s with packets, outside \($rateMin) to \($rateMax)" end),
     # Received time is B main-thread time: a screenshot or a level load bunches packets, and the bucket then limits them.
-    "INFO pose stream on B: peak \($ps.peak1s // 0) in 1 s (receiver cap 40/s, burst 10), \($res.RateLimited // 0) rate-limited, \($res.OutOfOrder // 0) out of order, \(($ps.received // 0) - ([$res[]] | add // 0)) dropped before the stream",
+    "INFO pose stream on B: peak \($ps.peak1s // 0) in 1 s (receiver cap 60/s, burst 10), \($res.RateLimited // 0) rate-limited, \($res.OutOfOrder // 0) out of order, \(($ps.received // 0) - ([$res[]] | add // 0)) dropped before the stream",
     (if $sent == 0 then empty
      elif ($ps.received // 0) * 2 >= $sent then "PASS B received \($ps.received) of the \($sent) pose packets A sent"
      else "FAIL B received only \($ps.received) of the \($sent) pose packets A sent" end),
+    # The ride (#267): the pose of A as the trailing item of its character update, counted by RideProbe on B.
+    (if $sum.ride == null then "FAIL b-summary.json has no ride count (old observer? mise run build-observer)"
+     elif ($sum.ride.updates // 0) == 0 then "FAIL B received no pose ride (A sent event 151 only, or the ride is off: see the [compat] reason of net.pose on both sides)"
+     else "PASS B received \($sum.ride.updates) pose rides (\($sum.ride.bytes) bytes) from actor \($sum.ride.actor)" end),
+    (if ($done[0] | length) > 0 and ($done[0].sentRide // 0) == 0
+     then "FAIL A sent no pose ride: the pose went as event 151 only (see the [compat] reason of net.pose on A)" else empty end),
+    (([$px.features[]? | select(.id == "net.pose" and ((.reason // "") | startswith("pose ride off")))] | first) as $off
+     | if $off == null then empty else "FAIL net.pose on B: \($off.reason)" end),
+    "INFO pose paths on B: \($sum.ride.updates // 0) character updates carried a ride, \($px.pose151.received // 0) event 151",
     ([$a[] | select(.status == "pass" and (.name as $n | handcps | index($n)))
       | . as $x | $bcp[$x.name] as $y
       | if $x.poseL == null or $x.poseR == null then "UNTESTED \($x.name) hands: the arms of A were off the tracked pose"
@@ -629,8 +648,12 @@ def peers:
     (if $sum.unknownEventErrors == 0 then "PASS B logged no unknown-event errors"
      else "FAIL B logged \($sum.unknownEventErrors) unknown-event error(s)" end),
     (if $modded then moddedb
-     elif $sum.event151 == 0 then "PASS B received no event 151"
-     else "FAIL B received event 151 \($sum.event151) time(s)" end),
+     else
+       (if $sum.event151 == 0 then "PASS B received no event 151" else "FAIL B received event 151 \($sum.event151) time(s)" end),
+       (if $sum.ride == null then "FAIL b-summary.json has no ride count (old observer? mise run build-observer)"
+        elif ($sum.ride.updates // 0) == 0 then "PASS B received no pose ride"
+        else "FAIL B received \($sum.ride.updates) pose rides with no PeakXR peer in the room" end)
+     end),
     (if $modded or $sum.peakxrLoaded != true then empty
      else "FAIL B has PeakXR loaded: switch it back to vanilla (docs/testing.md, Modded B) or pass --modded-b" end),
     "INFO B ended: \($sum.endReason); \($sum.checkpoints) checkpoints, \($sum.samples) samples, \($sum.errors) logged errors",
@@ -641,9 +664,15 @@ def peers:
 
 if [[ -s "$DONE" ]]; then
     # A run without VR skips every VR step, and one that stopped early never reached the rest: neither proves the mod.
-    # A modded B is a handshake peer, so net.pose on A streams to it; a vanilla B never is one.
+    # A modded B is a handshake peer, so net.pose on A streams to it (rides, plus a few events in the grace window);
+    # a vanilla B never is one, so A sends no pose at all.
     jq -r --argjson modded "$MODDED" \
-        '"\(if (.sent151 == 0) != $modded then "PASS" else "FAIL" end) A sent event 151 \(.sent151) time(s)",
+        '(.sent151 // 0) as $e | (.sentRide // 0) as $r
+        | (if $modded then
+             (if $e + $r > 0 then "PASS A sent \($e + $r) pose packets (event 151: \($e), ride: \($r))"
+              else "FAIL A sent no pose packets to the modded B (event 151: 0, ride: 0)" end)
+           elif $e == 0 and $r == 0 then "PASS A sent no pose (event 151: 0, ride: 0)"
+           else "FAIL A sent pose packets with no PeakXR peer in the room (event 151: \($e), ride: \($r))" end),
         (if .reason == "script done" then "PASS A finished its script" else "FAIL A stopped early: \(.reason)" end),
         (if .vr then "PASS A ran in VR" else "FAIL A ran without VR: every VR step skipped" end),
         (if .fail == 0 then empty else "FAIL A logged \(.fail) failed step(s) (see a-mptest.log)" end),
@@ -651,6 +680,49 @@ if [[ -s "$DONE" ]]; then
         || echo "FAIL a-done.json: jq could not read it (cut short?)"
 else
     echo "FAIL a-done.json missing: the VR side did not finish"
+fi
+
+# The vanilla third observer C (-mprole c), only when its summary belongs to this run: both observers copy the same
+# lobby.json time into lobbyTime (B as host or joiner, C as joiner), or C never joined and ended during this run.
+local csum="$DIR/c-summary.json" own
+if [[ -s "$csum" ]]; then
+    # Under set -e a failing jq in a bare assignment would end the script: a cut-short file is a FAIL, not a stop.
+    own="$(jq -rn --slurpfile b "$SUM" --slurpfile c "$csum" '
+        $b[0].lobbyTime as $bl | $c[0].lobbyTime as $cl | $c[0].t as $ct
+        | if ($bl != null and $cl != null and (($cl - $bl) | fabs) < 1)
+             or ($cl == null and ($bl == null or ($ct != null and $ct >= $bl)))
+          then "current"
+          else "INFO c-summary.json is from an earlier run (C lobby \($cl), this run \($bl)): ignored" end' 2>/dev/null)" \
+        || own=unreadable
+    if [[ "$own" == unreadable ]]; then
+        echo "FAIL c-summary.json: jq could not read it (cut short?)"
+    elif [[ "$own" != current ]]; then
+        echo "$own"
+    elif [[ "$MODDED" != true ]]; then
+        echo "FAIL c-summary.json present: the three-client run needs --modded-b (B modded)"
+    else
+        jq -r '
+          (if .lobbyTime == null then "FAIL C never joined the host'"'"'s lobby: \(.endReason)"
+           else
+             (if .ride == null then "FAIL c-summary.json has no ride count (old observer? mise run build-observer)" else empty end),
+             (if .peakxrLoaded == true then "FAIL C has PeakXR loaded: C must run vanilla" else empty end),
+             (if (.remotePlayersSeen // 0) >= 2 then empty
+              else "FAIL C saw \(.remotePlayersSeen // 0) remote player(s); the three-client run needs A and B" end),
+             (if .exceptions == 0 then "PASS C logged no exceptions"
+              else "FAIL C logged \(.exceptions) exception(s): \(.firstExceptions // [] | map(.e) | join(" | "))" end),
+             (if .unknownEventErrors == 0 then "PASS C logged no unknown-event errors"
+              else "FAIL C logged \(.unknownEventErrors) unknown-event error(s)" end),
+             (if .event151 == 0 then "PASS C received no event 151" else "FAIL C received event 151 \(.event151) time(s)" end),
+             (if .saveSame == null then "FAIL C logged no quicksave fingerprints (observer without the progress guard?)"
+              elif .saveSame then "PASS C quicksave unchanged: \(.saveEnd)"
+              else "FAIL C quicksave changed: \(.saveStart) -> \(.saveEnd)" end),
+             (if .ride == null then empty
+              elif (.ride.updates // 0) > 0 then "PASS C ignored \(.ride.updates) pose rides (\(.ride.bytes) bytes) from actor \(.ride.actor)"
+              else "FAIL C saw no pose ride: A never rode (B not modded, or the ride off on A: see its [compat] line)" end)
+           end),
+          "INFO C ended: \(.endReason); \(.checkpoints) checkpoints seen"' "$csum" 2>/dev/null \
+            || echo "FAIL c-summary.json: jq could not read it (cut short?)"
+    fi
 fi
 }
 

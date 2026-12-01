@@ -506,6 +506,24 @@ public class PoseSendGateTests
                 gate.MarkSent(t, p);
         }
     }
+
+    [Theory]
+    [InlineData(0.025001)]
+    [InlineData(0.0278)]
+    [InlineData(0.0333)]
+    public void RideGate_SendsOnEveryPunTick(double gap)
+    {
+        // PUN ticks at SerializationRate 30 are never closer than 1000 / 30 - 8 ms apart (PhotonHandler restarts its
+        // stopwatch after RunViewUpdate), so a gate at RideRate must never skip one.
+        var gate = new PoseSendGate { Rate = PoseRate.RideRate };
+        for (int tick = 0; tick < 200; tick++)
+        {
+            double t = tick * gap;
+            var p = Hand(tick);
+            Assert.True(gate.ShouldSend(t, p), $"tick {tick} at {t:F4} s skipped");
+            gate.MarkSent(t, p);
+        }
+    }
 }
 
 public class HandshakeTests
@@ -536,6 +554,36 @@ public class HandshakeTests
     public void ProtocolMatchesCodecVersion()
     {
         Assert.Equal(PoseCodec.Version, Handshake.Protocol);
+    }
+
+    [Fact]
+    public void RideBit_RoundTrips()
+    {
+        Assert.True(
+            Handshake.TryParse(Handshake.Encode(true, true), out _, out bool vr, out bool rides)
+        );
+        Assert.True(vr);
+        Assert.True(rides);
+        Assert.True(Handshake.TryParse(Handshake.Encode(false, true), out _, out vr, out rides));
+        Assert.False(vr);
+        Assert.True(rides);
+        Assert.True(Handshake.TryParse(Handshake.Encode(true), out _, out vr, out rides));
+        Assert.True(vr);
+        Assert.False(rides);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RideBit_InvisibleToReleasedBuilds(bool vr)
+    {
+        // The parse every release from v0.1.0 to v0.3.2 runs, written out so a change to TryParse cannot hide a break.
+        int raw = Handshake.Encode(vr, true);
+        Assert.True(raw > 0);
+        int protocol = raw & 0xFFFF;
+        Assert.Equal(Handshake.Protocol, protocol);
+        Assert.Equal(vr, (raw & (1 << 16)) != 0);
+        Assert.True(Handshake.Compatible(protocol));
     }
 }
 
@@ -596,6 +644,65 @@ public class PeerTableTests
         Assert.Equal(new[] { 6 }, peers.Targets);
         peers.Clear();
         Assert.Empty(peers.Targets);
+    }
+
+    [Fact]
+    public void AllRidePeers_NeedNoPoseEvent()
+    {
+        var peers = new PeerTable();
+        Assert.True(peers.Set(5, Handshake.Encode(true, true)));
+        Assert.True(peers.Set(7, Handshake.Encode(false, true)));
+        Assert.Equal(2, peers.RideCount);
+        Assert.True(peers.Rides(5));
+        Assert.True(peers.Rides(7));
+        Assert.Empty(peers.EventTargets(true));
+        Assert.Equal(new[] { 5, 7 }, peers.EventTargets(false).OrderBy(x => x));
+    }
+
+    [Fact]
+    public void OldPeer_StillGetsTheEvent()
+    {
+        var peers = new PeerTable();
+        peers.Set(5, Handshake.Encode(true, true));
+        peers.Set(7, Handshake.Encode(false, true));
+        Assert.True(peers.Set(9, Handshake.Encode(false)));
+        Assert.Equal(2, peers.RideCount);
+        Assert.False(peers.Rides(9));
+        Assert.Equal(new[] { 9 }, peers.EventTargets(true));
+        Assert.Equal(new[] { 5, 7, 9 }, peers.EventTargets(false).OrderBy(x => x));
+    }
+
+    [Fact]
+    public void RideFlagFlip_IsAChange()
+    {
+        var peers = new PeerTable();
+        peers.Set(5, Handshake.Encode(true));
+        Assert.Equal(new[] { 5 }, peers.EventTargets(true));
+        Assert.True(peers.Set(5, Handshake.Encode(true, true)));
+        Assert.True(peers.Rides(5));
+        Assert.Empty(peers.EventTargets(true));
+        Assert.False(peers.Set(5, Handshake.Encode(true, true)));
+        Assert.True(peers.Set(5, Handshake.Encode(true)));
+        Assert.False(peers.Rides(5));
+        Assert.Equal(0, peers.RideCount);
+        Assert.Equal(new[] { 5 }, peers.EventTargets(true));
+    }
+
+    [Fact]
+    public void RemoveAndClear_UpdateRides()
+    {
+        var peers = new PeerTable();
+        peers.Set(5, Handshake.Encode(true, true));
+        peers.Set(6, Handshake.Encode(true));
+        peers.Set(7, Handshake.Encode(false, true));
+        Assert.True(peers.Remove(5));
+        Assert.Equal(1, peers.RideCount);
+        Assert.False(peers.Rides(5));
+        Assert.Equal(new[] { 6 }, peers.EventTargets(true));
+        peers.Clear();
+        Assert.Equal(0, peers.RideCount);
+        Assert.Empty(peers.EventTargets(true));
+        Assert.Empty(peers.EventTargets(false));
     }
 }
 
@@ -735,6 +842,15 @@ public class PoseRateTests
     {
         Assert.Equal(0.1, PoseRate.Delay(0.1, 0), 6);
         Assert.Equal(1.5 / PoseRate.MinRate, PoseRate.Delay(0.1, 7), 6);
+    }
+
+    [Fact]
+    public void RideRate_CoversPunTicksWithinTheReceiverCap()
+    {
+        // The most PUN ticks a second at SerializationRate 30, with headroom under the receiver cap so the bucket
+        // refills after a hitch drains its burst.
+        Assert.True(PoseRate.RideRate >= 1000f / (1000 / 30 - 8));
+        Assert.True(PoseRate.RideRate * 1.25f <= RemotePoseStream.MaxPacketsPerSecond);
     }
 }
 

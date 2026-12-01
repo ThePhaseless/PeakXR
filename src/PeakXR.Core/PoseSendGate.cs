@@ -49,13 +49,18 @@ public sealed class PoseSendGate
 }
 
 /// <summary>
-/// Pose send rate for the number of PeakXR peers. Photon counts one message per send plus one per receiver, so
-/// a room where all N players are in VR carries rate * N^2 pose messages a second. The rate shrinks to keep that
-/// near <see cref="RoomBudget"/>, half of Photon's ~500 msg/s room guideline (Photon docs), and receivers stretch
-/// their interpolation delay to match so hands stay smooth at the lower rate.
+/// Pose send rates. Updated peers (<see cref="Handshake.RideBit"/>) get the pose as a trailing item of the character's
+/// own PUN serialization, which costs zero Photon messages, at up to <see cref="RideRate"/>. The rest sizes only the
+/// event path to older builds: Photon counts one message per send plus one per receiver, so <see cref="ForPeers"/>
+/// shrinks the event rate to keep a room near <see cref="RoomBudget"/>, half of Photon's ~500 msg/s room guideline
+/// (Photon docs), and <see cref="Delay"/> matches the interpolation delay those receivers compute.
 /// </summary>
 public static class PoseRate
 {
+    /// <summary>Ride cap: the most PUN ticks a second at SerializationRate 30, 1000 / (1000/30 - 8), since PhotonHandler
+    /// restarts its stopwatch after RunViewUpdate. It never skips a tick at 30 Hz and caps the ride if the rate rises.</summary>
+    public const float RideRate = 40f;
+
     public const float RoomBudget = 250f;
 
     /// <summary>Floor: an interval under the 0.25 s gap <see cref="PoseBuffer"/> learns and the keepalive.</summary>
