@@ -64,14 +64,18 @@ public sealed class ObserverPlugin : BaseUnityPlugin
         ProgressGuard.Arm(harmony, guarded);
         Harmony.CreateAndPatchAll(typeof(RpcProbe), MyPluginInfo.PLUGIN_GUID);
         Harmony.CreateAndPatchAll(typeof(SendProbe), MyPluginInfo.PLUGIN_GUID);
+        Harmony.CreateAndPatchAll(typeof(RideProbe), MyPluginInfo.PLUGIN_GUID);
         var go = new GameObject("MpObserver") { hideFlags = HideFlags.HideAndDontSave };
         DontDestroyOnLoad(go);
         var observer = go.AddComponent<Observer>();
         observer.Dir = dir;
         // -mprole a-host: A hosts and B joins A's lobby (docs/testing.md, Launch); without it B hosts as before.
         observer.AHosts = MpRole.AHosts(args);
+        // -mprole c: the third client of the three-client run (docs/testing.md, "Three clients"), vanilla C.
+        int role = Array.IndexOf(args, MpRole.Flag);
+        observer.Third = role >= 0 && role + 1 < args.Length && args[role + 1] == "c";
         Log.LogInfo(
-            $"observing, files in {dir}; {(observer.AHosts ? "A hosts, B joins" : "B hosts")}"
+            $"observing, files in {dir}; {(observer.Third ? "C joins the lobby in the folder, observes only" : observer.AHosts ? "A hosts, B joins" : "B hosts")}"
         );
     }
 }
@@ -159,10 +163,12 @@ static class SendProbe
 /// PeakXR's verdict on each pose packet it receives: postfix on <c>PeakXR.Core.RemotePoseStream.Accept</c>
 /// (src/PeakXR.Core/PeerTable.cs), which returns a <c>PoseAccept</c> (Accepted, RateLimited, Malformed, OutOfOrder).
 /// Found by name, because the observer never references PeakXR; patched only when PeakXR is loaded. Read only.
+/// <see cref="Window"/> times every verdict, so the pose rate covers both paths (event 151 and the ride).
 /// </summary>
 static class AcceptProbe
 {
     internal static readonly Dictionary<string, int> Results = new(StringComparer.Ordinal);
+    internal static readonly RateWindow Window = new(1.0);
 
     internal static MethodBase Target()
     {
@@ -176,6 +182,52 @@ static class AcceptProbe
         var key = __result?.ToString() ?? "null";
         Results.TryGetValue(key, out int n);
         Results[key] = n + 1;
+        Window.Add(Time.realtimeSinceStartupAsDouble);
+    }
+}
+
+/// <summary>
+/// Character updates that carry PeakXR's pose ride: a postfix on <c>PhotonView.DeserializeView(PhotonStream,
+/// PhotonMessageInfo)</c> (PUN, PhotonView.cs:364, ilspycmd) counting each update of a Character view that ends with
+/// exactly one unread <c>byte[]</c> (<c>Count == currentItem + 1</c>, PhotonStream.cs:14, :20, :82) after the game
+/// read its own items. Patched in every mode: a vanilla B or C must see the rides too and ignore them. Read only: it
+/// peeks and never advances the stream.
+/// </summary>
+[HarmonyPatch]
+static class RideProbe
+{
+    internal static int Updates;
+    internal static long Bytes;
+
+    /// <summary>The first sender whose update carried a ride, 0 before any.</summary>
+    internal static int Actor;
+
+    static readonly AccessTools.FieldRef<PhotonStream, int> CurrentItem =
+        AccessTools.FieldRefAccess<PhotonStream, int>("currentItem");
+
+    static MethodBase TargetMethod() =>
+        AccessTools.Method(
+            typeof(PhotonView),
+            nameof(PhotonView.DeserializeView),
+            new[] { typeof(PhotonStream), typeof(PhotonMessageInfo) }
+        );
+
+    static void Postfix(PhotonView __instance, PhotonStream stream, PhotonMessageInfo info)
+    {
+        if (
+            stream.IsWriting
+            || stream.Count != CurrentItem(stream) + 1
+            || stream.PeekNext() is not byte[] blob
+            || __instance.GetComponent<Character>() == null
+        )
+            return;
+        Updates++;
+        Bytes += blob.Length;
+#pragma warning disable Harmony003 // false positive: reads info.Sender, never assigns it
+        var sender = info.Sender;
+#pragma warning restore Harmony003
+        if (Actor == 0 && sender != null)
+            Actor = sender.ActorNumber;
     }
 }
 

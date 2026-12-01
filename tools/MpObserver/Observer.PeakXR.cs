@@ -15,8 +15,9 @@ namespace MpObserver;
 
 /// <summary>
 /// The modded-B mode (docs/testing.md, "Modded B"): when B runs PeakXR flat, the observer also records PeakXR's side
-/// of the pose sync, read only. The handshake property both players carry, every event 151 from A with PeakXR's
-/// verdict on it (<see cref="AcceptProbe"/>), A's avatar head and hand bones in A's body frame (<see cref="MpPoseFrame"/>,
+/// of the pose sync, read only. The handshake property both players carry, A's poses on both paths (event 151, and the
+/// ride: the trailing item of A's character update, <see cref="RideProbe"/>) with PeakXR's verdict on each
+/// (<see cref="AcceptProbe"/>: the <c>pose</c> block counts both paths, <c>pose151</c> the events alone), A's avatar head and hand bones in A's body frame (<see cref="MpPoseFrame"/>,
 /// the frame A's checkpoints use), what B raises itself (<see cref="SendProbe"/>), mod errors (<see cref="ModLog"/>), and
 /// whether XR, a stereo camera or PeakXR's VR session ever ran on B. PeakXR is reached by name and reflection only.
 /// </summary>
@@ -363,6 +364,8 @@ internal sealed partial class Observer
             var results = new JsonLine();
             foreach (var kv in AcceptProbe.Results)
                 results.Num(kv.Key, kv.Value);
+            var verdicts = results.ToString();
+            var both = AcceptProbe.Window;
             j.Raw(
                 "peakxr",
                 new JsonLine()
@@ -381,7 +384,17 @@ internal sealed partial class Observer
                             .Num("peak1s", rate151.Peak)
                             .Num("busySeconds", rate151.BusySeconds)
                             .Num("meanBusy", rate151.MeanBusy)
-                            .Raw("results", results.ToString())
+                            .Raw("results", verdicts)
+                            .ToString()
+                    )
+                    .Raw(
+                        "pose",
+                        new JsonLine()
+                            .Num("received", both.Count)
+                            .Num("peak1s", both.Peak)
+                            .Num("busySeconds", both.BusySeconds)
+                            .Num("meanBusy", both.MeanBusy)
+                            .Raw("results", verdicts)
                             .ToString()
                     )
                     .ToString()
