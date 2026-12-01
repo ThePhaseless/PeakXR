@@ -70,7 +70,7 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.164-commune-guard", "Cursed Skull", 25f, CommuneGuardStep);
         yield return Restoring("vr.164b-amulet-petrify", 60f, AmuletPetrifyStep());
         yield return WarpBack();
-        yield return ItemStep("vr.165-read-cancel", "Book of Bones", 20f, ReadCancelStep);
+        yield return ItemStep("vr.165-read-cancel", "Book of Bones", 45f, ReadCancelStep);
         yield return ItemStep("vr.166-eat-cancel", AppleFragment, 20f, EatCancelStep);
         yield return HandStep("vr.167-secondary-deny", 20f, SecondaryDenyStep());
         yield return ItemStep("vr.168-shoot-hand", "RopeShooter", 30f, ShootHandStep);
@@ -3422,11 +3422,12 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Where the read aims the held book's middle, real metres from the tracked <paramref name="eyes"/>. A book
-    /// with book grips (ItemHoldInfo.IsBook) held by its edge has its middle at the open spread's centre, half a spread
-    /// (about 0.36 m drawn on the Book of Bones) beside the hand: aimed <see cref="BookReadBack"/> short of the read
-    /// spot and <see cref="BookReadUp"/> above it (0.072 m off, inside its 0.16 radius) with the lead level across the
-    /// body (<see cref="ReadTurn"/>), the hand sits beside the spot, and the read's reach (eye to hand less its part
-    /// along the book's width, HeldGestures.ReadHandToEyes) is about 0.30 m, inside <see cref="HeadUseReach.Enter"/>.
+    /// with book grips (ItemHoldInfo.IsBook) held by its edge has its middle at the open spread's centre, rigid to the
+    /// hand: the right hand half a spread (about 0.36 m drawn on the Book of Bones) beside it, the left by the spine,
+    /// about 0.11 m behind it and 0.11 m beside. Aimed <see cref="BookReadBack"/> short of the read spot and <see cref="BookReadUp"/>
+    /// above it (0.072 m off, inside its 0.16 radius) with the width level along the head's right
+    /// (<see cref="ReadTurn"/>), the read's reach (eye to the middle less its part along the book's width,
+    /// HeldGestures.ReadHandToEyes) is about 0.30 m in either hand, inside <see cref="HeadUseReach.Enter"/>.
     /// Any other read: <see cref="RaisedRead.Aim"/>, above and beyond the spot.</summary>
     static System.Numerics.Vector3 BookReadAim(Item item, Vector3 eyes, Vector3 forward)
     {
@@ -3444,28 +3445,38 @@ internal sealed partial class SelfTestRunner
     /// <summary>... and this far above it, metres.</summary>
     const float BookReadUp = 0.04f;
 
-    /// <summary>The scripted hand's turn that lays the drawn book's middle along the read's lead: an edge-held book
-    /// (<see cref="BookReadAim"/>) level across the body, away from the holding hand's side, so the hand sits beside
-    /// the page it reads; any other read along <see cref="RaisedRead.Lead"/>, tilted up and across (#229). The hand
-    /// has been still since it closed on the book, so the drawn lead belongs to the present turn.</summary>
+    /// <summary>The scripted hand's turn for the read: an edge-held book (<see cref="BookReadAim"/>) turned so its
+    /// drawn width axis runs level along the head's right in either hand, so the right hand sits beside the page and
+    /// the left behind it by the spine (#221); any other read lays the drawn middle's lead along
+    /// <see cref="RaisedRead.Lead"/>, tilted up and across (#229). The hand has been still since it closed on the book,
+    /// so the drawn points belong to the present turn.</summary>
     Quaternion ReadTurn(Item item, bool left)
     {
         var rig = VRRig.Instance;
         var hand = rig.Hand(left);
         if (item == null || hand == null)
             return Script(left).Rotation;
+        HeadFrame(out _, out var forward, out var right);
+        var info = HeldItemPoints.Info(item);
+        if (info != null && info.IsBook && info.Choice == 0)
+        {
+            var p = info.HoldPivot(left);
+            if (
+                BookGrip.TryGet(item.name, out var entry)
+                && HeldItemPoints.World(item, hand, left, p, out var a)
+                && HeldItemPoints.World(item, hand, left, p + entry.U.U(), out var b)
+            )
+                return Quaternion.FromToRotation(rig.Origin.InverseTransformVector(b - a), right)
+                    * Script(left).Rotation;
+            return Script(left).Rotation;
+        }
         var lead = rig.Origin.InverseTransformVector(
             HeldGestures.ItemMiddle(item, hand, left) - hand.position
         );
-        HeadFrame(out _, out var forward, out var right);
         var outward = left ? -right : right;
-        var info = HeldItemPoints.Info(item);
-        var want =
-            info != null && info.IsBook && info.Choice == 0
-                ? -outward
-                : RaisedRead.Lead(forward.N(), outward.N()).U();
         return lead.sqrMagnitude > 1e-6f
-            ? Quaternion.FromToRotation(lead, want) * Script(left).Rotation
+            ? Quaternion.FromToRotation(lead, RaisedRead.Lead(forward.N(), outward.N()).U())
+                * Script(left).Rotation
             : Script(left).Rotation;
     }
 
@@ -3500,7 +3511,7 @@ internal sealed partial class SelfTestRunner
     float faceHandOn;
 
     /// <summary><see cref="faceHandClosest"/> is the read's own reach (HeldGestures.ReadHandToEyes: an edge-held
-    /// book's eye to hand less its part along the book's width), not the bare distance.</summary>
+    /// book's eye to its middle less its part along the book's width), not the bare distance.</summary>
     bool faceReadReach;
 
     /// <summary>The hand-to-eyes part of the vr.164 and vr.165 notes: for a read, the read reach (the bare distance
@@ -3610,7 +3621,7 @@ internal sealed partial class SelfTestRunner
             faceContactSeen |= HeldGestures.FaceContact;
             faceDwellPeak = Mathf.Max(faceDwellPeak, HeldGestures.FaceDwellFraction);
             facePutAwaySeen |= HeldGestures.FacePutAway;
-            // As the read measures it (HeldGestures.ReadHandToEyes): an edge-held book's hand sits beside the page.
+            // As the read measures it (HeldGestures.ReadHandToEyes): an edge-held book's reach runs to its middle.
             float handEyes = read
                 ? HeldGestures.ReadHandToEyes(rig, left, item)
                 : HeldGestures.HandToEyes(left);
@@ -4194,11 +4205,46 @@ internal sealed partial class SelfTestRunner
     /// hand (ItemHoldInfo.Middle). Lowered after that (at 0.3 at the earliest) it is called off
     /// (<c>CancelUsePrimary</c>, Item.cs:918) with the cancel feel, the player not a skeleton
     /// (<c>CharacterData.isSkeleton</c>, CharacterData.cs:308, set by Action_BecomeSkeleton.cs:7) and the book
-    /// still held.</summary>
+    /// still held. In the right hand, then the left, the same clauses each, one note per hand: the left holds the back
+    /// cover by the spine, behind the page, and reads at the same reach (#221, #185).</summary>
     IEnumerator ReadCancelStep(Item prefab)
     {
         if (!FaceReady(read: true))
             yield break;
+        var notes = new List<string>();
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 1;
+            if (h > 0)
+            {
+                // The right pass's book goes, and the hands start again from the rest.
+                yield return ReleaseHeld();
+                BeginHands();
+                yield return Wait(0.3f);
+            }
+            stepNote = null;
+            yield return ReadCancelIn(prefab, left);
+            if (!stepOk)
+            {
+                failNote =
+                    $"{Side(left)} hand: {failNote}"
+                    + (notes.Count > 0 ? "; passed before: " + string.Join("; ", notes) : "");
+                yield break;
+            }
+            if (stepSkip != null)
+            {
+                stepSkip = $"{Side(left)} hand: {stepSkip}";
+                yield break;
+            }
+            notes.Add($"{Side(left)}: {stepNote}");
+        }
+        stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>One <see cref="ReadCancelStep"/> pass: the book given and moved to the <paramref name="left"/> hand,
+    /// as vr.161's drink pass does.</summary>
+    IEnumerator ReadCancelIn(Item prefab, bool left)
+    {
         var c = Character.localCharacter;
         if (c.data.isSkeleton)
         {
@@ -4208,8 +4254,25 @@ internal sealed partial class SelfTestRunner
         yield return GiveAndHold(prefab);
         if (!stepOk)
             yield break;
+        if (LocalHold.ItemInLeftHand != left)
+        {
+            LocalHold.ItemInLeftHand = left;
+            PhysicalInteraction.ItemArrived(left);
+            yield return Wait(0.8f);
+        }
         var item = HeldItem();
-        bool left = LocalHold.ItemInLeftHand;
+        if (item == null)
+        {
+            Fail("the book left the hand before the pass");
+            yield break;
+        }
+        // An edge-held book reads by its own reach; a tray hold would measure the bare distance and prove nothing.
+        var info = HeldItemPoints.Info(item);
+        if (info != null && info.IsBook && info.Choice != 0)
+        {
+            Fail($"{item.name} is held on its tray (choice {info.Choice}), not by its edge");
+            yield break;
+        }
         float useTime = GameTiming.UseSeconds(item);
         if (useTime < MinCancelSeconds)
         {

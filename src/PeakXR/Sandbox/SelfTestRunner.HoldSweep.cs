@@ -200,7 +200,7 @@ internal sealed partial class SelfTestRunner
         bool other = GestureRequests.PrimaryHeld && !face;
         bool trigger = PhysicalInteraction.PrimaryDown;
         var use = ItemGestures.UseOf(item);
-        // The read's own reach: an edge-held book's hand sits half a spread beside the page it reads.
+        // The read's own reach: an edge-held book's runs to its middle, beside or in front of the hand.
         float handEyes =
             use == UseGesture.Read
                 ? HeldGestures.ReadHandToEyes(rig, left, item)

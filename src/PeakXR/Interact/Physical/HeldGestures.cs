@@ -555,9 +555,10 @@ internal static class HeldGestures
 
     /// <summary>
     /// The read's hand to eyes, tracking-space metres (<see cref="HeadUseReach"/>, #229): for a book held by its edge
-    /// the eye-to-hand vector less its part along the book's width axis (<see cref="HeadUseReach.Beside"/>, plan
-    /// assumption 10), since that hand sits half a spread beside the page it reads; else <see cref="HandToEyes"/>.
-    /// The width axis is the drawn book's, taken into tracking space through the rig origin's rotation.
+    /// the eye-to-hand vector moved onto the open spread's middle by the hand's lead, less its part along the book's
+    /// width axis (<see cref="HeadUseReach.Read"/>, plan assumption 10). The right hand sits beside the page and the
+    /// left behind it by the spine, so both read at the same distance; else <see cref="HandToEyes"/>. The lead and
+    /// the width axis are the drawn book's, taken into tracking space through the rig origin.
     /// </summary>
     internal static float ReadHandToEyes(VRRig rig, bool left, Item item)
     {
@@ -575,11 +576,13 @@ internal static class HeldGestures
         if (
             !HeldItemPoints.World(item, hand, left, p, out var a)
             || !HeldItemPoints.World(item, hand, left, p + readAcross, out var b)
+            || !HeldItemPoints.World(item, hand, left, info.Middle(left), out var m)
         )
             return HandToEyes(left);
         var across = Quaternion.Inverse(rig.Origin.rotation) * (b - a);
-        return HeadUseReach.Beside(
+        return HeadUseReach.Read(
             (VRInput.Hand(left).Position - VRInput.HeadPosition).N(),
+            rig.Origin.InverseTransformVector(m - a).N(),
             across.N()
         );
     }

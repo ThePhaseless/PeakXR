@@ -29,8 +29,8 @@ public static class HeadUseReach
         use is UseGesture.Eat or UseGesture.Inflate or UseGesture.Read or UseGesture.Commune;
 
     /// <summary>
-    /// The eyes-to-hand distance less its part along <paramref name="across"/>, metres: the read's reach for a book held
-    /// by its edge, whose hand sits half a spread beside the page it reads (plan assumption 10). The #229 guard is
+    /// The eyes-to-hand distance less its part along <paramref name="across"/>, metres: <see cref="Read"/> without the
+    /// lead, so a book's middle off to the side of the eyes' line does not count (plan assumption 10). The #229 guard is
     /// about a low, close hand, not a side one, so a low hand still reads its full distance. Both vectors are in
     /// tracking space: <paramref name="handFromEyes"/> is <c>VRInput.Hand(left).Position - VRInput.HeadPosition</c>,
     /// and <paramref name="across"/> is the book's width axis, any length. A zero axis reads the full distance.
@@ -42,6 +42,16 @@ public static class HeadUseReach
             return handFromEyes.Length();
         return (handFromEyes - Vector3.Dot(handFromEyes, across) / len2 * across).Length();
     }
+
+    /// <summary>
+    /// The read's reach for a book held by its edge, metres: <see cref="Beside"/> taken at the hand moved onto the open
+    /// spread's middle by its lead. The right hand holds the outer edge, beside the page, and the left the back cover by
+    /// the spine, about 0.14 m behind it (#221, #185); measured from the middle, both read at the same distance. The
+    /// right lead lies along the width, so its reach is the width-only one it always had. All vectors in tracking
+    /// metres; <paramref name="handToMiddle"/> is the drawn book's middle less the hand point.
+    /// </summary>
+    public static float Read(Vector3 handFromEyes, Vector3 handToMiddle, Vector3 across) =>
+        Beside(handFromEyes + handToMiddle, across);
 
     /// <param name="use">The held item's use.</param>
     /// <param name="handToEyes">Tracking-space metres.</param>

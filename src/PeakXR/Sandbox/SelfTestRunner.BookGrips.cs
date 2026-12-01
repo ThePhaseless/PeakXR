@@ -1751,7 +1751,7 @@ internal sealed partial class SelfTestRunner
     /// step that <paramref name="opens"/> the book in both hands adds the open's growth: the tray hand change never
     /// opens it, and the growth on its tray left the opened point over reach on every pass (run 6: 0.53-0.61 m). The
     /// pass with the nearest worst hand is kept: a later carry that ended farther (run 6: a left bone 0.93-1.09 m after
-    /// three) goes back to it. Each pass is logged.
+    /// three) goes back to it, the main hand to its place and turn there, and the note says so. Each pass is logged.
     /// </summary>
     IEnumerator BookHandsInReach(
         Item held,
@@ -1778,6 +1778,8 @@ internal sealed partial class SelfTestRunner
             opened = 0f;
         float best = float.PositiveInfinity;
         var bestMain = Script(left).Position;
+        var bestTurn = Script(left).Rotation;
+        int bestPass = 0;
         int passes = 0;
         IEnumerator Reach()
         {
@@ -1802,6 +1804,8 @@ internal sealed partial class SelfTestRunner
             {
                 best = worst;
                 bestMain = Script(left).Position;
+                bestTurn = Script(left).Rotation;
+                bestPass = passes;
             }
             if (worst <= BookChestReach || passes == 3)
                 break;
@@ -1815,14 +1819,19 @@ internal sealed partial class SelfTestRunner
             var lift = (BoneNow(left) + Opened()) * 0.5f - BoneNow(left);
             yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
         }
+        string carried = F($"the book carried again {passes} time(s)");
         if (Mathf.Max(main, Mathf.Max(other, opened)) > best + 0.01f)
         {
-            // The carries went the wrong way: back to the nearest pass, the free hand on its point again.
+            // The carries went the wrong way: back to the nearest pass, the main hand at its place and turn there (the
+            // head has moved since, so SetHand's aim from it would turn the hand another way), the free hand on its
+            // point again.
             yield return MoveTrack(left, bestMain, 0.4f);
+            Script(left).Rotation = bestTurn;
             yield return Reach();
+            carried += F($", then back to pass {bestPass}");
         }
         var reach = F(
-            $"; before the grip closes: main bone {main:0.00} m, free bone {other:0.00} m ({opened:0.00} m opened) from their shoulders, the book carried again {passes} time(s)"
+            $"; before the grip closes: main bone {main:0.00} m, free bone {other:0.00} m ({opened:0.00} m opened) from their shoulders, {carried}"
         );
         note(reach);
         if (!(Mathf.Max(main, Mathf.Max(other, opened)) <= BookChestReach))
