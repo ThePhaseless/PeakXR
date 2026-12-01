@@ -88,7 +88,7 @@ internal sealed class WitnessCamera
         }
     }
 
-    /// <summary>Terrain, map geometry and Default-layer props: the palm trunk in vr.265/vr.430's side shots stood
+    /// <summary>Terrain, map geometry and Default-layer props: the palm trunk in vr.265's side shots stood
     /// between the camera and the body while the old single centre ray on terrain and map missed it.</summary>
     static readonly int ViewMask = LayerMask.GetMask("Terrain", "Map", "Default");
     const float NearDistance = 1.6f;

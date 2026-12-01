@@ -566,4 +566,296 @@ public class ItemFollowTests
             Assert.True(g.Update(0.05f, 0.05f, 0.02f));
         }
     }
+
+    [Fact]
+    public void APackOnItsStrapNeverRidesTheHandWeld()
+    {
+        // #257, vr.594: a 50 kg pack welded by its top strap sat 0.43-0.69 m and 30-38 degrees off its hold.
+        Assert.True(ItemFollow.RidesFree(local: true, strap: true));
+    }
+
+    [Fact]
+    public void AnyOtherLocalItemIsLeftToTheWeldGate()
+    {
+        Assert.False(ItemFollow.RidesFree(local: true, strap: false));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APeersCopyAlwaysRidesFree(bool strap)
+    {
+        Assert.True(ItemFollow.RidesFree(local: false, strap));
+    }
+
+    // The strap pack never meets the weld gate, so what the gate did for a held-back item is ruled here (#257).
+
+    [Fact]
+    public void AStrapPackStuckInTheMapAsksForItsPlaceOncePastTheSnapGap()
+    {
+        // Its centre in a rock (room 0) it gets no velocity, and no gate welds it to an arm that brings it away.
+        Assert.Equal(
+            ItemFollow.SnapProbe.Place,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap: true,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: false
+            )
+        );
+    }
+
+    [Fact]
+    public void AStuckStrapPackWithinTheSnapGapStaysWhereItIs()
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                ItemFollow.SnapGap,
+                local: true,
+                warped: false,
+                strap: true,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: false
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(0.02f)]
+    [InlineData(float.PositiveInfinity)]
+    public void AStrapPackPressedOnAWallOrAFriendNeverJumpsThrough(float room)
+    {
+        // Room left along the sweep is a wall ahead (#206); unbounded room is another player's body (#119).
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap: true,
+                itemBlocked: true,
+                room,
+                placeBlocked: false
+            )
+        );
+    }
+
+    [Fact]
+    public void AnyOtherStuckItemIsLeftToItsWeldGate()
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap: false,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: false
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFreeItemWithNothingInItsWayAsksOnlyForTheWay(bool strap)
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.Way,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap,
+                itemBlocked: false,
+                room: 0f,
+                placeBlocked: false
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void APeersCopyAndAWarpedItemSnapUnguarded(bool local, bool warped)
+    {
+        Assert.Equal(
+            ItemFollow.SnapProbe.Unguarded,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local,
+                warped,
+                strap: true,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: false
+            )
+        );
+    }
+
+    [Fact]
+    public void AStrapPackTheWorldHoldsBackShowsTheGhostThoughItRidesFree()
+    {
+        Assert.True(ItemFollow.ArmHeldBack(itemBlocked: true, free: true, strap: true));
+    }
+
+    [Fact]
+    public void AnyOtherFreeItemHeldBackLeavesTheArmAlone()
+    {
+        Assert.False(ItemFollow.ArmHeldBack(itemBlocked: true, free: true, strap: false));
+        Assert.True(ItemFollow.ArmHeldBack(itemBlocked: true, free: false, strap: false));
+        Assert.False(ItemFollow.ArmHeldBack(itemBlocked: false, free: true, strap: true));
+    }
+
+    [Fact]
+    public void AStrapPackFlushOnAThinWallNeverJumpsToItsFarSide()
+    {
+        // Touching a wall already reads room 0 (the probe reaches past a turned pack's face), and the far side of a
+        // fence or a rock fin is clear: only the line from the shoulder to the place tells it from a pack in a rock.
+        Assert.Equal(
+            ItemFollow.SnapProbe.None,
+            ItemFollow.SnapAsks(
+                0.5f,
+                local: true,
+                warped: false,
+                strap: true,
+                itemBlocked: true,
+                room: 0f,
+                placeBlocked: true
+            )
+        );
+    }
+
+    [Fact]
+    public void APackLeftToTheGameWeldAtAnEquipPassesTheBodyFromItsAttach()
+    {
+        // The arms still blending back: the carry frees it a tick later, inside its holder's legs.
+        Assert.True(
+            ItemFollow.PassesBodyAtAttach(localPack: true, handCarries: true, handBack: false)
+        );
+    }
+
+    [Fact]
+    public void APackEquippedWithItsHandOutOfTrackingMeetsTheBodyAsInFlatPlay()
+    {
+        // No carry takes it until the hand is back: the game's weld would hold it through its holder meanwhile.
+        Assert.False(
+            ItemFollow.PassesBodyAtAttach(localPack: true, handCarries: false, handBack: false)
+        );
+    }
+
+    [Fact]
+    public void APackHandedBackToTheGameWeldMeetsItsHoldersBodyAgain()
+    {
+        // A fall or a pass-out with the hand still tracked: the game holds it as in flat play.
+        Assert.False(
+            ItemFollow.PassesBodyAtAttach(localPack: true, handCarries: true, handBack: true)
+        );
+    }
+
+    [Fact]
+    public void AnyOtherItemTheGameWeldsWaitsForItsEquipToSettle()
+    {
+        Assert.False(
+            ItemFollow.PassesBodyAtAttach(localPack: false, handCarries: true, handBack: false)
+        );
+        Assert.False(ItemFollow.PassesBodyFree(equipSettled: false, fromGameWeld: false));
+        Assert.True(ItemFollow.PassesBodyFree(equipSettled: true, fromGameWeld: false));
+    }
+
+    [Fact]
+    public void AnItemFreedFromTheGameWeldPassesTheBodyAtOnce()
+    {
+        // The game's weld means its attach has run and the colliders are on: a pack whose hand came back inside the
+        // equip's settle rode free in its holder's legs until the settle ended.
+        Assert.True(ItemFollow.PassesBodyFree(equipSettled: false, fromGameWeld: true));
+    }
+
+    [Fact]
+    public void AStrapPackWhoseHoldingHandIsLostRidesTheGamesHoldFree()
+    {
+        // The other arm is still tracked: the game's two-hand weld would tie it to 50 kg held where the game holds it,
+        // and the hip went 0.44 m at 2 m/s around such a weld (vr.594b).
+        Assert.True(
+            ItemFollow.RidesGameHold(localStrap: true, armsCarry: true, handTracked: false)
+        );
+    }
+
+    [Fact]
+    public void AStrapPackInATrackedHandRidesItsStrapPose()
+    {
+        Assert.False(
+            ItemFollow.RidesGameHold(localStrap: true, armsCarry: true, handTracked: true)
+        );
+    }
+
+    [Fact]
+    public void AStrapPackWithTheArmsLetGoGoesBackToTheGamesWeld()
+    {
+        // A fall, a pass-out, an emote, a stale pose: no tracked arm is left to pull on that weld.
+        Assert.False(
+            ItemFollow.RidesGameHold(localStrap: true, armsCarry: false, handTracked: false)
+        );
+        Assert.False(
+            ItemFollow.RidesGameHold(localStrap: true, armsCarry: false, handTracked: true)
+        );
+    }
+
+    [Fact]
+    public void AnyOtherItemWithItsHandLostKeepsItsWeld()
+    {
+        Assert.False(
+            ItemFollow.RidesGameHold(localStrap: false, armsCarry: true, handTracked: false)
+        );
+    }
+
+    [Fact]
+    public void AGateLeftReleasedByTheLastItemNeverWeldsTheNext()
+    {
+        // A pack dropped with its hand out of tracking left the gate released; the next item's equip ran four
+        // ticks with its colliders off, and a weld or hand-back there lost its body pass (#257, the #230 class).
+        Assert.False(ItemFollow.GoesBackToAWeld(free: true, carried: false));
+    }
+
+    [Fact]
+    public void TheItemTheCarryHadFreeGoesBackToAWeld()
+    {
+        Assert.True(ItemFollow.GoesBackToAWeld(free: true, carried: true));
+        Assert.False(ItemFollow.GoesBackToAWeld(free: false, carried: true));
+    }
+
+    [Theory]
+    [InlineData(0.9f, 0.5f)]
+    [InlineData(0.45f, 0.05f)]
+    [InlineData(0.1f, -0.2f)]
+    public void TheGamesHoldBacksOffAWallAsTheGameDoes(float hit, float reach)
+    {
+        // CharacterItems.cs:707-717: cast from 0.2 m behind the hip, held at max(hit, 0.2) - 0.4 along it.
+        Assert.Equal(reach, ItemFollow.GameHoldReach(hit), 4);
+    }
+
+    // vr.594b (after11): the free carry took the pack from the game's weld at arms 0.12, mid-blend; breaking both joints
+    // kicked the ragdoll to 2.2 m/s while the pack sat still on its target. It waits on the weld for the blend's end.
+
+    [Theory]
+    [InlineData(0.12f, false, true)]
+    [InlineData(0.99f, false, true)]
+    [InlineData(1f, false, false)]
+    [InlineData(0.5f, true, false)]
+    public void APackOnTheGameWeldWaitsForTheArmsToFinishBlending(
+        float arms,
+        bool free,
+        bool waits
+    ) => Assert.Equal(waits, ItemFollow.StrapWaitsOnWeld(strap: true, free, arms));
+
+    [Fact]
+    public void OnlyAStrapPackWaitsOnTheWeld() =>
+        Assert.False(ItemFollow.StrapWaitsOnWeld(strap: false, free: false, arms: 0.5f));
 }

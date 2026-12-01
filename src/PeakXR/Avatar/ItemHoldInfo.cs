@@ -41,6 +41,16 @@ internal sealed class ItemHoldInfo
     public bool HasFront;
     public Vector3 Front;
 
+    /// <summary>A pack (any <see cref="Backpack"/>): it hangs from the fist by its top (Core <see cref="PackStrap"/>,
+    /// <see cref="PackTop"/>), in either hand, the left the plain mirror; it has no second grip and no front turn, and
+    /// <see cref="Front"/> only aims it outward.</summary>
+    internal bool Strap;
+
+    private Vector3 strapTop;
+
+    /// <summary>A pack's collider corners in its item frame (<see cref="PackFeet"/>); null for any other item.</summary>
+    internal Vector3[] StrapFeet;
+
     /// <summary>The drawn meshes' bounds in the item's own frame (the grips' preview hands are inactive by then,
     /// HandVisual.cs:9). Zero size when the item draws nothing.</summary>
     public Vector3 BoundsMin;
@@ -283,10 +293,12 @@ internal sealed class ItemHoldInfo
 
     /// <summary>The item offers a second grip, its <c>Hand_L</c> or the one <see cref="GripMove"/> gives it: vanilla
     /// never joins a left hand to a <c>rightHandOnly</c> item (CharacterItems.cs:641-651), and the dagger's
-    /// <c>Hand_L</c> sits 0.5 m off it. Reads no fit: the fit itself asks it.</summary>
+    /// <c>Hand_L</c> sits 0.5 m off it. Never a pack, which hangs from its strap (<see cref="Strap"/>). Reads no fit:
+    /// the fit itself asks it.</summary>
     internal bool HasSecondGrip =>
         item != null
         && !item.rightHandOnly
+        && !Strap
         && (
             GripLeft != null
             || (hasMove && moveEntry.Second != SecondGripKind.Game && GripRight != null)
@@ -400,6 +412,9 @@ internal sealed class ItemHoldInfo
     {
         if (!primaryLeft || item == null)
             return gameLocal;
+        // The strap hold's left hand is the plain mirror across x = 0, once (PackStrap.StrapOf).
+        if (Strap)
+            return PackStrap.StrapOf(true, gameLocal.N()).U();
         ref readonly var left = ref Left();
         return LeftHold.Reflect(gameLocal.N(), left.Mirror).U()
             + (primaryGrip ? left.Shift : left.SecondShift);
@@ -569,6 +584,9 @@ internal sealed class ItemHoldInfo
     {
         if (!primaryLeft || item == null)
             return holdLocal;
+        // The strap hold's plain mirror (HoldLocal) is its own inverse too.
+        if (Strap)
+            return PackStrap.StrapOf(true, holdLocal.N()).U();
         ref readonly var left = ref Left();
         // The reflection is its own inverse.
         return LeftHold
@@ -700,10 +718,11 @@ internal sealed class ItemHoldInfo
     }
 
     /// <summary>The grip the holding hand takes (the effective <c>Hand_R</c>: the game's plus its close-in shift or
-    /// its <see cref="GripMove"/>, else <c>Hand_L</c>; mirrored for the left hand), in the item frame: the pivot the
-    /// item is drawn smaller about.</summary>
+    /// its <see cref="GripMove"/>, else <c>Hand_L</c>; a pack's top, <see cref="PackTop"/>; mirrored for the left
+    /// hand), in the item frame: the pivot the item is drawn smaller about.</summary>
     public Vector3 GripLocal =>
-        GripRight != null ? GripRight.localPosition + RightShift
+        Strap ? strapTop
+        : GripRight != null ? GripRight.localPosition + RightShift
         : GripLeft != null ? GripLeft.localPosition + LeftGripShift
         : Vector3.zero;
 
@@ -754,6 +773,9 @@ internal sealed class ItemHoldInfo
         public bool Barrel;
         public bool HasFront;
         public Vector3 Front;
+        public bool Strap;
+        public Vector3 Top;
+        public Vector3[] Feet;
         public Vector3 Min;
         public Vector3 Max;
         public bool HasMove;
@@ -2631,6 +2653,7 @@ internal sealed class ItemHoldInfo
         if (target == null)
         {
             item = null;
+            Strap = false;
             poseChoiceSet = false;
             return false;
         }
@@ -2648,7 +2671,11 @@ internal sealed class ItemHoldInfo
             var traits = Traits(target, any, entry.Max - entry.Min, out entry.Edible);
             entry.Aimed = (traits & ItemTraits.Shooter) != 0;
             entry.Barrel = entry.Aimed || target.GetComponent<ClimbingSpikeComponent>() != null;
-            entry.HasFront = ItemFront.TryGet(target.name, out var front);
+            entry.Strap = target is Backpack;
+            entry.Top = target is Backpack pack ? PackTop(pack) : Vector3.zero;
+            entry.Feet = target is Backpack worn ? PackFeet(worn) : null;
+            // A pack's front only aims its strap hold outward (PackStrap): it never turns to the eyes.
+            entry.HasFront = ItemFront.TryGet(target.name, out var front) && !entry.Strap;
             entry.HasMove = GripMove.TryGet(target.name, out entry.Move);
             entry.HasFore = ForeGrip.TryGet(target.name, out entry.Fore);
             entry.HasAlong = GripAlong.TryGet(target.name, out entry.Along);
@@ -2672,6 +2699,9 @@ internal sealed class ItemHoldInfo
         Barrel = entry.Barrel;
         HasFront = entry.HasFront;
         Front = entry.Front;
+        Strap = entry.Strap;
+        strapTop = entry.Top;
+        StrapFeet = entry.Feet;
         BoundsMin = entry.Min;
         BoundsMax = entry.Max;
         hasMove = entry.HasMove;
@@ -2686,12 +2716,23 @@ internal sealed class ItemHoldInfo
 
     /// <summary>Bounds of the active meshes in the item's frame, every corner carried through its own transform: a
     /// mesh turned on its child (a bottle lying in the prefab) keeps its true extents.</summary>
-    private static bool LocalBounds(Item item, out Vector3 min, out Vector3 max)
+    private static bool LocalBounds(Item item, out Vector3 min, out Vector3 max) =>
+        LocalBounds(item.transform, item.gameObject, false, out min, out max);
+
+    /// <summary><see cref="LocalBounds(Item, out Vector3, out Vector3)"/> of the meshes under <paramref name="part"/>,
+    /// in <paramref name="itemRoot"/>'s frame, with or without the inactive ones.</summary>
+    private static bool LocalBounds(
+        Transform itemRoot,
+        GameObject part,
+        bool inactive,
+        out Vector3 min,
+        out Vector3 max
+    )
     {
         min = Vector3.positiveInfinity;
         max = Vector3.negativeInfinity;
-        var toItem = item.transform.worldToLocalMatrix;
-        item.GetComponentsInChildren(false, filters);
+        var toItem = itemRoot.worldToLocalMatrix;
+        part.GetComponentsInChildren(inactive, filters);
         foreach (var filter in filters)
         {
             if (filter.sharedMesh != null)
@@ -2702,7 +2743,7 @@ internal sealed class ItemHoldInfo
                     ref max
                 );
         }
-        item.GetComponentsInChildren(false, skins);
+        part.GetComponentsInChildren(inactive, skins);
         foreach (var skin in skins)
         {
             // Skinned bounds are in the root bone's frame (the renderer's own without one).
@@ -2715,6 +2756,110 @@ internal sealed class ItemHoldInfo
             return true;
         min = max = Vector3.zero;
         return false;
+    }
+
+    private static readonly Dictionary<string, Vector3> packTops = new(
+        System.StringComparer.Ordinal
+    );
+
+    /// <summary>
+    /// The top centre of a pack's drawn box in its item frame, where the strap hold hangs it from (Core
+    /// <see cref="PackStrap"/>): the box of its <c>heldMesh</c> (Backpack.cs:18, inactive on the ground and on a
+    /// prefab, so read with the inactive parts), else of the item's own meshes, else the ground box the data has
+    /// (<see cref="ItemDrawnBox"/>). Cached by prefab name, so an instance and its prefab agree (the held pack and the
+    /// stand-ins). Mesh bounds are readable without Read/Write. Its x is the pack's mirror plane, x = 0, not the box's
+    /// middle: the left hand holds the plain mirror (<see cref="PackStrap.StrapOf"/>), which puts the fist on the
+    /// strap point reflected, so a point off the plane lands the left fist twice its offset from the strap. The
+    /// Fannypack is even about x = 0 but for its buckle (docs/research/item-left-holds.csv: mirror asymmetry 0.027 m,
+    /// vertex centre x 0.007, plane Origin), and its box middle drew the left fist 0.046-0.051 m from the strap against
+    /// 0.025 in the right (vr.594); the Backpack and Jetpack measure 0.000 there.
+    /// </summary>
+    internal static Vector3 PackTop(Backpack pack)
+    {
+        var key = ItemFront.Key(pack.name);
+        if (packTops.TryGetValue(key, out var top))
+            return top;
+        var root = pack.transform;
+        bool any =
+            pack.heldMesh != null
+                ? LocalBounds(root, pack.heldMesh, true, out var min, out var max)
+                : LocalBounds(root, pack.gameObject, false, out min, out max);
+        string from = pack.heldMesh != null ? "heldMesh" : "item meshes";
+        if (!any && ItemDrawnBox.TryGet(key, out var lo, out var hi))
+        {
+            // That box keeps the root's scale; the item frame does not.
+            var s = root.lossyScale;
+            min = new Vector3(lo.X / s.x, lo.Y / s.y, lo.Z / s.z);
+            max = new Vector3(hi.X / s.x, hi.Y / s.y, hi.Z / s.z);
+            any = true;
+            from = "drawn box data";
+        }
+        top = any ? new Vector3(0f, max.y, (min.z + max.z) * 0.5f) : Vector3.zero;
+        packTops[key] = top;
+        Plugin.Log.LogDebug(
+            $"[avatar] pack strap {key}: top {top} from {(any ? from : "nothing, the origin")}"
+        );
+        return top;
+    }
+
+    private static readonly Dictionary<string, Vector3[]> packFeet = new(
+        System.StringComparer.Ordinal
+    );
+
+    /// <summary>
+    /// The corners of a pack's solid held colliders, each collider's own box, in the item frame: what the strap hold
+    /// keeps out of the ground (Core <see cref="PackStrap.GroundLift"/>, #257). The colliders under its
+    /// <c>heldMesh</c> (inactive on the ground and on a prefab, so read with the inactive ones), else all of the
+    /// item's. Cached by prefab name, as <see cref="PackTop"/>, so the held pack and the stand-ins lift alike.
+    /// </summary>
+    internal static Vector3[] PackFeet(Backpack pack)
+    {
+        var key = ItemFront.Key(pack.name);
+        if (packFeet.TryGetValue(key, out var feet))
+            return feet;
+        var corners = new List<Vector3>();
+        var toItem = pack.transform.worldToLocalMatrix;
+        if (pack.heldMesh != null)
+            AddCorners(toItem, pack.heldMesh, corners);
+        if (corners.Count == 0)
+            AddCorners(toItem, pack.gameObject, corners);
+        feet = corners.ToArray();
+        packFeet[key] = feet;
+        Plugin.Log.LogDebug(
+            $"[avatar] pack strap {key}: {feet.Length / 8} held colliders kept out of the ground"
+        );
+        return feet;
+    }
+
+    /// <summary>shortcut: mesh and box colliders only (every pack's are convex meshes), and a box reaches a little
+    /// past a rounded hull, so a pack can hang a few cm over the ground; read the hull's own points if that shows.</summary>
+    private static void AddCorners(Matrix4x4 toItem, GameObject part, List<Vector3> corners)
+    {
+        foreach (var col in part.GetComponentsInChildren<Collider>(true))
+        {
+            Bounds box;
+            if (col.isTrigger)
+                continue;
+            if (col is MeshCollider mesh && mesh.sharedMesh != null)
+                box = mesh.sharedMesh.bounds;
+            else if (col is BoxCollider b)
+                box = new Bounds(b.center, b.size);
+            else
+                continue;
+            var m = toItem * col.transform.localToWorldMatrix;
+            var c = box.center;
+            var e = box.extents;
+            for (int i = 0; i < 8; i++)
+                corners.Add(
+                    m.MultiplyPoint3x4(
+                        new Vector3(
+                            c.x + ((i & 1) == 0 ? -e.x : e.x),
+                            c.y + ((i & 2) == 0 ? -e.y : e.y),
+                            c.z + ((i & 4) == 0 ? -e.z : e.z)
+                        )
+                    )
+                );
+        }
     }
 
     private static void Add(Matrix4x4 m, Bounds b, ref Vector3 min, ref Vector3 max)

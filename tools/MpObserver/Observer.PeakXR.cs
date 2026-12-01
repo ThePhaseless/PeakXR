@@ -33,6 +33,8 @@ internal sealed partial class Observer
     string peakxrVersion;
     PropertyInfo vrActive;
     PropertyInfo driverFresh;
+    PropertyInfo driverPose;
+    FieldInfo posePackHand;
     PropertyInfo driverLean;
     bool vrEverActive;
     bool xrEverActive;
@@ -301,20 +303,27 @@ internal sealed partial class Observer
     static float Pitch(Vector3 forward) =>
         -Mathf.Asin(Mathf.Clamp(forward.y, -1f, 1f)) * Mathf.Rad2Deg;
 
-    /// <summary>A's avatar on B: whether PeakXR drives it from A's poses, and its head and hand bones in A's frame
-    /// (hip rigidbody, look yaw), the way A writes its own in a-checkpoints.jsonl.</summary>
+    /// <summary>A's avatar on B: whether PeakXR drives it from A's poses, the pack hand B decoded from them
+    /// (<c>AvatarPose.PackHand</c>, -1 unread), and its head and hand bones in A's frame (hip rigidbody, look yaw), the
+    /// way A writes its own in a-checkpoints.jsonl.</summary>
     void PoseFields(JsonLine j, Character c)
     {
         if (!modded)
             return;
         var driver = c.GetComponent("AvatarPoseDriver");
         bool fresh = false;
+        int packHand = -1;
         if (driver != null)
         {
             driverFresh ??= driver.GetType().GetProperty("HasFreshPose");
             fresh = driverFresh != null && driverFresh.GetValue(driver) is true;
+            driverPose ??= driver.GetType().GetProperty("Pose");
+            var pose = driverPose?.GetValue(driver);
+            posePackHand ??= pose?.GetType().GetField("PackHand");
+            if (pose != null && posePackHand?.GetValue(pose) is byte b)
+                packHand = b;
         }
-        j.Bool("vrDriven", fresh).Num("acc151", Result("Accepted"));
+        j.Bool("vrDriven", fresh).Num("acc151", Result("Accepted")).Num("packHand", packHand);
         var rig = c.refs.hip != null ? c.refs.hip.Rig : null;
         var parts = c.refs.ragdoll != null ? c.refs.ragdoll.partDict : null;
         if (rig == null || parts == null)

@@ -20,6 +20,7 @@ public class AffordanceVocabularyTests
     [InlineData(DenyReason.HandsFull, CueGlyph.Slash)]
     [InlineData(DenyReason.CantHolster, CueGlyph.Slash)]
     [InlineData(DenyReason.PackFull, CueGlyph.Slash)]
+    [InlineData(DenyReason.PocketFull, CueGlyph.Slash)]
     [InlineData(DenyReason.CantSwitch, CueGlyph.Slash)]
     [InlineData(DenyReason.Blocked, CueGlyph.Slash)]
     [InlineData(DenyReason.InTheWay, CueGlyph.Slash)]
@@ -79,7 +80,20 @@ public class AffordanceVocabularyTests
         Assert.Equal(DenyReason.CantDrop + 1, DenyReason.WouldPetrify);
         Assert.Equal(DenyReason.WouldPetrify + 1, DenyReason.InTheWay);
         Assert.Equal(DenyReason.InTheWay + 1, DenyReason.Coach);
-        Assert.Equal(DenyReason.Coach + 1, DenyReason.Count);
+        Assert.Equal(DenyReason.Coach + 1, DenyReason.PocketFull);
+        Assert.Equal(DenyReason.PocketFull + 1, DenyReason.Count);
+    }
+
+    [Fact]
+    public void PocketFull_PointsAtAnEmptyPocket()
+    {
+        Assert.Equal("Pocket taken", DenyText.Label(DenyReason.PocketFull));
+        // Not to be read as the belt's "Pockets full".
+        Assert.NotEqual(
+            DenyText.Label(DenyReason.PocketsFull),
+            DenyText.Label(DenyReason.PocketFull)
+        );
+        Assert.Equal("Pick an empty pocket", DenyText.Hint(DenyReason.PocketFull));
     }
 
     [Fact]

@@ -55,6 +55,11 @@ public struct PosePacket
     /// grip and sends no byte. It comes off the network, so receivers clamp it to the item's own range.</summary>
     public sbyte GripChoice;
 
+    /// <summary>Extension bit 2: the hand carrying the wearer's own pack beside a held item (0 none, 1 left, 2 right), so
+    /// a modded peer draws the pack at that hand while vanilla peers keep seeing it on the back (#257). A decoder
+    /// turns any other value into 0.</summary>
+    public byte PackHand;
+
     public bool HasHead => (Flags & PoseFlags.Head) != 0;
     public bool HasLeftHand => (Flags & PoseFlags.LeftHand) != 0;
     public bool HasRightHand => (Flags & PoseFlags.RightHand) != 0;
@@ -68,7 +73,8 @@ public struct PosePacket
 /// Compact little-endian binary codec for <see cref="PosePacket"/>.
 /// Layout: version (1), flags (1), sequence (2), then only the parts present, in order:
 /// head, left hand, right hand (each: 3 x int16 millimetres + 4-byte smallest-three rotation),
-/// fingers (5 bytes left, 5 bytes right, 0..255). Full packet = 44 bytes.
+/// fingers (5 bytes left, 5 bytes right, 0..255): 44 bytes with every part (<see cref="MaxSize"/>). The trailing
+/// extension (aim, grip, pack hand) brings the longest packet to 55 bytes (<see cref="MaxEncodedSize"/>).
 /// </summary>
 /// <remarks>
 /// <see cref="Version"/> stays 1 for the hold bits (<see cref="PoseFlags.ItemInLeftHand"/>,
@@ -84,9 +90,17 @@ public struct PosePacket
 /// <para>Extension byte bit 0 (<see cref="AimSize"/>): the left then right aim-in-grip rotations, 4 bytes each. Every
 /// released build (0.1.0 on) reads only the parts and accepts the longer packet, so no minor bump is needed: a
 /// minor bump would split this build from the released ones, which compare all 16 handshake bits.</para>
+/// <para>Bit order rule: the extension flags byte is followed by the bytes of each set bit, in bit order. Bit 0 carries 8
+/// bytes; every bit above 0 carries exactly one byte, so a decoder skips the byte of a set bit it does not know and
+/// still finds the later ones. A part cut short ends the read: the place of what follows it is unknown.</para>
 /// <para>Extension byte bit 1 (<see cref="GripSize"/>): the chosen grip, one signed byte after the aim (or straight after
 /// the extension byte when bit 0 is clear). A grip-only packet is two bytes longer than the parts, too short for the aim,
 /// so a build that reads only bit 0 sees no aim in it and reads the aim from a packet with both; no minor bump either.</para>
+/// <para>Extension byte bit 2 (<see cref="PackSize"/>): <see cref="PosePacket.PackHand"/>, one byte after the aim and
+/// bit 1's byte, whichever of them are there. A released decoder checks only bit 0 and a length of at least
+/// <see cref="AimSize"/>, so a grip and pack extension without the aim (at most three bytes) reads as no aim and one
+/// with the aim as the same aim. A build that reads bits 0 and 1 finds the grip byte where it always was and ignores
+/// the byte after it.</para>
 /// </remarks>
 public static class PoseCodec
 {
@@ -99,14 +113,22 @@ public static class PoseCodec
     const byte AimBit = 1;
     const byte GripBit = 2;
 
+    /// <summary>Extension bit 2: <see cref="PosePacket.PackHand"/>.</summary>
+    public const byte PackBit = 4;
+
     /// <summary>Trailing bytes the aim offsets take: the extension flags byte and two rotations.</summary>
-    public const int AimSize = 1 + 2 * 4;
+    public const int AimSize = 1 + AimBytes;
+
+    const int AimBytes = 2 * 4;
 
     /// <summary>Trailing bytes the chosen grip takes after the extension byte and any aim.</summary>
     public const int GripSize = 1;
 
-    /// <summary>Longest packet this build encodes: every part, the aim offsets and the chosen grip.</summary>
-    public const int MaxEncodedSize = MaxSize + AimSize + GripSize;
+    /// <summary>Bytes <see cref="PosePacket.PackHand"/> adds after the aim and the chosen grip.</summary>
+    public const int PackSize = 1;
+
+    /// <summary>Longest packet this build encodes: every part, the aim offsets, the chosen grip and the pack hand.</summary>
+    public const int MaxEncodedSize = MaxSize + AimSize + GripSize + PackSize;
 
     /// <summary>Largest packet a receiver accepts: <see cref="MaxSize"/> plus room for trailing extension data.</summary>
     public const int MaxPacketSize = 128;
@@ -119,9 +141,14 @@ public static class PoseCodec
     public static int Encode(in PosePacket p, byte[] buffer)
     {
         bool grip = p.GripChoice != 0;
-        bool ext = p.HasAim || grip;
+        bool hasPack = p.PackHand != 0;
+        bool ext = p.HasAim || grip || hasPack;
         int size =
-            SizeFor(p.Flags) + (ext ? 1 : 0) + (p.HasAim ? AimSize - 1 : 0) + (grip ? GripSize : 0);
+            SizeFor(p.Flags)
+            + (ext ? 1 : 0)
+            + (p.HasAim ? AimBytes : 0)
+            + (grip ? GripSize : 0)
+            + (hasPack ? PackSize : 0);
         if (buffer == null || buffer.Length < size)
             return 0;
 
@@ -140,16 +167,21 @@ public static class PoseCodec
             o = WriteFingers(buffer, o, p.LeftFingers);
             o = WriteFingers(buffer, o, p.RightFingers);
         }
-        if (ext)
-            buffer[o++] = (byte)((p.HasAim ? AimBit : 0) | (grip ? GripBit : 0));
+        if (!ext)
+            return o;
+        buffer[o++] = (byte)(
+            (p.HasAim ? AimBit : 0) | (grip ? GripBit : 0) | (hasPack ? PackBit : 0)
+        );
         if (p.HasAim)
         {
             WriteU32(buffer, o, PackRotation(p.LeftAimInGrip));
             WriteU32(buffer, o + 4, PackRotation(p.RightAimInGrip));
-            o += AimSize - 1;
+            o += AimBytes;
         }
         if (grip)
             buffer[o++] = (byte)p.GripChoice;
+        if (hasPack)
+            buffer[o++] = p.PackHand;
         return o;
     }
 
@@ -164,6 +196,8 @@ public static class PoseCodec
             HeadRotation = Quaternion.Identity,
             LeftHandRotation = Quaternion.Identity,
             RightHandRotation = Quaternion.Identity,
+            LeftAimInGrip = Quaternion.Identity,
+            RightAimInGrip = Quaternion.Identity,
         };
         if (data == null || length < HeaderSize || length > data.Length || data[0] != Version)
             return false;
@@ -186,16 +220,33 @@ public static class PoseCodec
             o = ReadFingers(data, o, out p.LeftFingers);
             o = ReadFingers(data, o, out p.RightFingers);
         }
-        int ext = length > o ? data[o] : 0;
-        p.HasAim = (ext & AimBit) != 0 && length >= o + AimSize;
-        p.LeftAimInGrip = p.HasAim ? UnpackRotation(ReadU32(data, o + 1)) : Quaternion.Identity;
-        p.RightAimInGrip = p.HasAim ? UnpackRotation(ReadU32(data, o + 5)) : Quaternion.Identity;
-        // A cut-short aim drops the choice too: its byte's place is unknown.
-        int g = o + (p.HasAim ? AimSize : 1);
-        bool grip =
-            (ext & GripBit) != 0 && ((ext & AimBit) == 0 || p.HasAim) && length >= g + GripSize;
-        p.GripChoice = grip ? (sbyte)data[g] : (sbyte)0;
+        if (length > o)
+            ReadExtension(data, length, o, ref p);
         return true;
+    }
+
+    /// <summary>Reads the trailing extension at <paramref name="o"/> by the bit order rule; a part cut short ends it.</summary>
+    static void ReadExtension(byte[] data, int length, int o, ref PosePacket p)
+    {
+        int ext = data[o];
+        int q = o + 1;
+        if ((ext & AimBit) != 0)
+        {
+            if (length < o + AimSize)
+                return;
+            p.HasAim = true;
+            p.LeftAimInGrip = UnpackRotation(ReadU32(data, q));
+            p.RightAimInGrip = UnpackRotation(ReadU32(data, q + 4));
+            q += AimBytes;
+        }
+        if ((ext & GripBit) != 0)
+        {
+            if (length <= q)
+                return;
+            p.GripChoice = (sbyte)data[q++];
+        }
+        if ((ext & PackBit) != 0 && length > q && data[q] is 1 or 2)
+            p.PackHand = data[q];
     }
 
     /// <summary>True when sequence <paramref name="a"/> is newer than <paramref name="b"/>, allowing for wraparound.</summary>

@@ -289,22 +289,76 @@ public class GuideTests
     }
 
     [Fact]
-    public void BackpackDemo_AlsoLetsAHeldItemGoIntoAPack()
+    public void BackpackDemo_CarriesThePackAndTakesAndPutsThroughItsPanel()
     {
-        // Issue #47: the demo showed only the wheel; an item opened into a pack goes in (PackStash).
+        // Issue #257: the off hand takes the pack off the shoulder, the other hand points at a pocket row: grip takes,
+        // open puts; the off hand opens over the shoulder again to wear it.
         var demo = GuideTable.Get(GuideTopic.Backpack);
-        var held = Array.Find(demo.Props, p => p.Track.Keys[0].Anchor == GuideAnchor.Right);
-        Assert.NotNull(held);
-        Assert.True(held.From > 0f && held.To > held.From, "the item shows only for the stash");
-        // The grip opens as the item leaves the hand, with the would-work note there.
+        Assert.Contains("pack", demo.Caption, StringComparison.Ordinal);
+
+        var pack = Array.Find(
+            demo.Props,
+            p =>
+                p.Shape == GuideShape.Box
+                && Array.Exists(p.Track.Keys, k => k.Anchor == GuideAnchor.Left)
+        );
+        Assert.NotNull(pack);
+        var carried = Array.FindAll(pack.Track.Keys, k => k.Anchor == GuideAnchor.Left);
+        float carryFrom = carried[0].Time;
+        float carryTo = carried[^1].Time;
+        Assert.Equal(GuideAnchor.Free, pack.Track.Keys[0].Anchor);
+        Assert.Equal(GuideAnchor.Free, pack.Track.Keys[^1].Anchor);
+
+        // The left grip closes before the carry and stays closed through it; it opens only after the pack is back on.
+        Assert.All(
+            Array.FindAll(demo.Left.Keys, k => k.Time >= carryFrom && k.Time <= carryTo),
+            k => Assert.Equal(1f, k.Grip)
+        );
+        var leftOpen = Array.Find(demo.Left.Keys, k => k.Time > carryTo && k.Grip == 0f);
+        Assert.True(
+            leftOpen.Time > carryTo && leftOpen.Time <= carryTo + 0.3f,
+            "the left hand opens at the shoulder"
+        );
+        Assert.True(leftOpen.Pos.Z < 0f, "the pack goes back on behind the shoulder");
         Assert.Contains(
-            demo.Right.Keys,
-            k => k.Time >= held.To && k.Grip == 0f && k.Time <= held.To + 0.3f
+            demo.Sounds,
+            s => s.Sound == CueSound.WouldWork && Math.Abs(s.Time - leftOpen.Time) < 0.01f
+        );
+
+        // A panel and a laser show while the pack is in hand.
+        var panel = Array.Find(demo.Props, p => p.Shape == GuideShape.Panel);
+        var laser = Array.Find(demo.Props, p => p.Shape == GuideShape.Laser);
+        Assert.NotNull(panel);
+        Assert.NotNull(laser);
+        Assert.Equal(GuideAnchor.Right, laser.Track.Keys[0].Anchor);
+        Assert.True(
+            panel.From >= carryFrom && panel.To <= carryTo,
+            "the panel shows only with the pack in hand"
+        );
+        Assert.True(
+            laser.From >= panel.From && laser.To <= panel.To,
+            "the laser points only at a shown panel"
+        );
+
+        // The take: the right grip closes on a row and an item shows in that hand until the put, where it opens.
+        var item = Array.Find(
+            demo.Props,
+            p => p.Shape == GuideShape.Ball && p.Track.Keys[0].Anchor == GuideAnchor.Right
+        );
+        Assert.NotNull(item);
+        Assert.True(
+            item.From > laser.From && item.To < laser.To,
+            "the item moves while the laser points"
+        );
+        Assert.Contains(demo.Right.Keys, k => Math.Abs(k.Time - item.From) < 0.01f && k.Grip == 1f);
+        Assert.Contains(demo.Right.Keys, k => Math.Abs(k.Time - item.To) < 0.01f && k.Grip == 0f);
+        Assert.Contains(
+            demo.Sounds,
+            s => s.Sound == CueSound.WouldWork && Math.Abs(s.Time - item.From) < 0.01f
         );
         Assert.Contains(
             demo.Sounds,
-            s => s.Sound == CueSound.WouldWork && Math.Abs(s.Time - held.To) < 0.01f
+            s => s.Sound == CueSound.WouldWork && Math.Abs(s.Time - item.To) < 0.01f
         );
-        Assert.Contains("pack", demo.Caption, StringComparison.Ordinal);
     }
 }

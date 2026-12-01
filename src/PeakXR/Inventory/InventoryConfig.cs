@@ -11,10 +11,8 @@ internal sealed class InventoryConfig
     private ConfigEntry<bool> bodySlots,
         holsterOnRelease,
         backpackOverShoulder,
-        ghosts,
-        wheelByHand,
-        stashIntoPacks,
-        pointToOpenPack;
+        packPanel,
+        ghosts;
     private ConfigEntry<string> layout;
     private ConfigEntry<float> radius,
         height;
@@ -22,10 +20,8 @@ internal sealed class InventoryConfig
     public bool BodySlots => bodySlots?.Value ?? true;
     public bool HolsterOnRelease => holsterOnRelease?.Value ?? true;
     public bool BackpackOverShoulder => backpackOverShoulder?.Value ?? true;
+    public bool PackPanel => packPanel?.Value ?? true;
     public bool Ghosts => ghosts?.Value ?? true;
-    public bool WheelByHand => wheelByHand?.Value ?? true;
-    public bool StashIntoPacks => stashIntoPacks?.Value ?? true;
-    public bool PointToOpenPack => pointToOpenPack?.Value ?? true;
     public string Layout => layout?.Value ?? BodySlotLayout.Belt;
     public float Radius => radius?.Value ?? 0.12f;
     public float Height => height?.Value ?? 0f;
@@ -85,33 +81,22 @@ internal sealed class InventoryConfig
                 s,
                 "BackpackOverShoulder",
                 true,
-                "Reach over a shoulder and hold the grip to open your backpack; move the hand toward a pocket and "
-                    + "let go to take or stash. Open the held item's grip over the shoulder to stash it. Grip both "
-                    + "shoulders to take the pack off. While carrying a friend, the shoulder grip drops them."
+                "Grip over a shoulder: with Inventory PackPanel on, take your pack into that hand; off, open its "
+                    + "wheel. Let go of a held item there to put it in a free pocket. While carrying a friend, the "
+                    + "grip drops them."
             ),
-            wheelByHand = file.Bind(
+            packPanel = file.Bind(
                 s,
-                "WheelByHand",
+                "PackPanel",
                 true,
-                "While a backpack wheel is open and a grip is held, moving that hand selects the pocket in that direction."
-            ),
-            stashIntoPacks = file.Bind(
-                s,
-                "StashIntoPacks",
-                true,
-                "Bring the held item into a backpack on the ground or on a friend's back (from behind them) and open "
-                    + "the grip: it goes into the free pocket nearest your hand. A pin on that pocket shows it would go "
-                    + "in; a red ring says why not (full, an item packs refuse, or their front), and the item stays in "
-                    + "your hand."
-            ),
-            pointToOpenPack = file.Bind(
-                s,
-                "PointToOpenPack",
-                true,
-                "With an item in one hand, point the other hand at a backpack on the ground or on a friend's back "
-                    + "(from behind) within reach and pull that hand's trigger: the pack's wheel opens. Move that hand "
-                    + "toward a pocket and let go of the trigger to put the item in. A red ring says why not. Needs "
-                    + "Inventory.BodySlots and Inventory.WheelByHand."
+                "Backpacks open as a panel of pockets. Grip over your shoulder to take your pack into that hand, or "
+                    + "grip a pack on the ground to pick it up. Let go behind your back to put it on, anywhere else to "
+                    + "drop it (with Interaction ReleaseToDrop off, a pack you hold beside an item goes back on "
+                    + "instead). Point at a pack on the ground or on a friend's back to open it from up to 2 m. Point "
+                    + "at a pocket and grip to take its item; let go of a held item over an empty pocket to put it in. "
+                    + "Carrying a pack in one hand needs Inventory BodySlots on; without it a pack you pick up goes "
+                    + "on your back and holding X gives the game's held pack. "
+                    + "Off: the game's backpack wheel, picked with the stick or laser."
             ),
             ghosts = file.Bind(
                 s,

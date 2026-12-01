@@ -111,10 +111,44 @@ public class ItemHoldTableTests
     }
 
     [Fact]
+    public void SecondHand_NeverForAPackHangingFromItsStrap()
+    {
+        // #257: the Held carry pack is not rightHandOnly, so vanilla's both-hands rule joined a free hand gripping
+        // beside it (vr.594) or on its panel (vr.588).
+        Assert.False(
+            ItemHoldTable.AcceptsSecondHand(
+                Handedness.OneHand,
+                vanillaBothHands: true,
+                strapCarry: true
+            )
+        );
+        Assert.False(
+            ItemHoldTable.AcceptsSecondHand(
+                Handedness.TwoHanded,
+                vanillaBothHands: true,
+                strapCarry: true
+            )
+        );
+    }
+
+    [Fact]
     public void BingBong_TakesASecondHand() =>
         Assert.True(
             ItemHoldTable.AcceptsSecondHand(
                 ItemHoldTable.Classify("BingBong(Clone)", ItemTraits.None).Handedness
             )
         );
+
+    [Theory]
+    [InlineData("Backpack Backpack(Clone)")]
+    [InlineData("Fanny Pack Fannypack(Clone)")]
+    [InlineData("Jetpack Jetpack")]
+    [InlineData("Rocket Pack Rocketpack(Clone)")]
+    public void Packs_HangFromOneFistByTheStrap(string name)
+    {
+        // #257: a pack is carried in one hand by its top strap (Core PackStrap), even one long enough to read as a pole.
+        var p = ItemHoldTable.Classify(name, ItemTraits.Backpack | ItemTraits.Elongated);
+        Assert.Equal(new HoldProfile(Handedness.OneHand, GripPreset.Cylinder), p);
+        Assert.Equal(p, ItemHoldTable.Infer(ItemTraits.Backpack));
+    }
 }

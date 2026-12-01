@@ -13,10 +13,15 @@ internal static class LocalHold
     /// main line, 1 for the Cursed Skull's jaw); 0 is the default grip. Set at pickup and at a hand change.</summary>
     public static sbyte GripChoice;
 
+    /// <summary>Your pack in a Worn carry (#257): 0 none, 1 left, 2 right. Written by <c>PackHold</c>, sent in the pose
+    /// packet so modded peers draw the pack at that hand while vanilla shows it worn.</summary>
+    public static byte PackHand;
+
     public static void Reset()
     {
         ItemInLeftHand = false;
         TwoHand = false;
         GripChoice = 0;
+        PackHand = 0;
     }
 }

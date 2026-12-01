@@ -93,6 +93,8 @@ internal static class HeldItemScale
             && item.GetComponentInChildren<Action_Passport>() == null
             && item.GetComponentInChildren<Action_Guidebook>() == null
             && item is not Guidebook
+            // A pack in a hand and its stand-ins (PackStrap) draw at game size, so they match.
+            && item is not Backpack
             && item.GetComponentInChildren<Action_ShowBinocularOverlay>() == null
             && item.GetComponent<Parasol>() == null
             // Held lights keep their size: their flame is where fuses and fires are lit (FireGestures, HandLights)

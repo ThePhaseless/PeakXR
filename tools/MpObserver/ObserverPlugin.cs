@@ -81,7 +81,10 @@ public sealed class ObserverPlugin : BaseUnityPlugin
 /// has already applied it. Decomp lines (Assembly-CSharp): CharacterAnimations.cs:417, PointPinger.cs:84,
 /// CharacterItems.cs:385 and :546, CharacterClimbing.cs:349, Item.cs:996 and :1096, Character.cs:993, :1646 and :1752,
 /// Luggage.cs:72, CharacterMovement.cs:626 (JumpRpc, true for a pal jump), CharacterCarrying.cs:56 and :92,
-/// Campfire.cs:462, TriggerRelay.cs:14, CharacterBackpackHandler.cs:181.
+/// Campfire.cs:462, TriggerRelay.cs:14, CharacterBackpackHandler.cs:181. The pack carry (#257): CharacterItems.cs:349
+/// (<c>DropItemFromSlotRPC</c>, a pack let go beside a held item or on a pass-out) and Item.cs:606
+/// (<c>RequestPickup</c>, a ground pack gripped; the master's, so only a hosting B sees it, logged on the item with
+/// actor -1 since its argument is the asking view).
 /// </summary>
 [HarmonyPatch]
 static class RpcProbe
@@ -94,6 +97,8 @@ static class RpcProbe
         yield return AccessTools.Method(typeof(PointPinger), "ReceivePoint_Rpc");
         yield return AccessTools.Method(typeof(CharacterItems), "DropItemRpc");
         yield return AccessTools.Method(typeof(CharacterItems), "EquipSlotRpc");
+        yield return AccessTools.Method(typeof(CharacterItems), "DropItemFromSlotRPC");
+        yield return AccessTools.Method(typeof(Item), "RequestPickup");
         yield return AccessTools.Method(typeof(CharacterClimbing), "StartClimbRpc");
         yield return AccessTools.Method(typeof(Item), "SendFeedDataRPC");
         yield return AccessTools.Method(typeof(Item), "Consume");

@@ -90,7 +90,6 @@ public static class ItemHoldTable
         ("ropespool", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.Cylinder)),
         ("rescuehook", new HoldProfile(Handedness.TwoHanded, GripPreset.TwoHandPole)),
         ("rescueclaw", new HoldProfile(Handedness.TwoHanded, GripPreset.TwoHandPole)),
-        ("backpack", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm)),
         ("guidebook", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm)),
         ("book", new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm)),
         ("passport", new HoldProfile(Handedness.OneHand, GripPreset.FlatPalm)),
@@ -146,10 +145,11 @@ public static class ItemHoldTable
         // A long item is held like a pole, but the game needs no second hand for any item (it only joins one when
         // the item is not rightHandOnly, CharacterItems.cs:641-651): one hand still uses it. Only the named
         // two-handed tools above require both.
+        // A pack hangs from one fist by its top strap (Core PackStrap), whatever its size: the Backpack is 0.92 m wide.
+        if (has(ItemTraits.Backpack))
+            return new HoldProfile(Handedness.OneHand, GripPreset.Cylinder);
         if (has(ItemTraits.Elongated))
             return new HoldProfile(Handedness.OptionalTwoHand, GripPreset.TwoHandPole);
-        if (has(ItemTraits.Backpack))
-            return new HoldProfile(Handedness.OptionalTwoHand, GripPreset.FlatPalm);
         if (has(ItemTraits.Shooter))
             return new HoldProfile(Handedness.OptionalTwoHand, GripPreset.Cylinder);
 
@@ -174,9 +174,13 @@ public static class ItemHoldTable
 
     /// <summary>Whether the free hand gripping the held item becomes a two-hand hold: any item the table allows
     /// a second hand on, and any the game itself holds in both hands (<paramref name="vanillaBothHands"/>: not
-    /// <c>rightHandOnly</c>, CharacterItems.cs:641-651), whatever the table says.</summary>
-    public static bool AcceptsSecondHand(Handedness handedness, bool vanillaBothHands = false) =>
-        vanillaBothHands || handedness != Handedness.OneHand;
+    /// <c>rightHandOnly</c>, CharacterItems.cs:641-651), whatever the table says. Never a held backpack
+    /// (<paramref name="strapCarry"/>, #257), carried or not: it hangs from one fist by its strap, though the game holds it in both.</summary>
+    public static bool AcceptsSecondHand(
+        Handedness handedness,
+        bool vanillaBothHands = false,
+        bool strapCarry = false
+    ) => !strapCarry && (vanillaBothHands || handedness != Handedness.OneHand);
 
     /// <summary>Lowercase letters and digits only, with a Unity "(Clone)" suffix removed.</summary>
     public static string Normalize(string name)
