@@ -162,7 +162,10 @@ internal sealed partial class SelfTestRunner
             SetHand(false, rig.Origin.InverseTransformPoint(at));
             yield return Wait(0.2f);
             var hand = rig.Hand(false).position;
-            var taken = PhysicalInteraction.GripPreview(false);
+            // A pointed pick past the hand is the aim's glow, not a grab from empty air (#270).
+            var taken = PhysicalInteraction.PreviewPointed(false)
+                ? null
+                : PhysicalInteraction.GripPreview(false);
             string note = F(
                 $"{item.name} {where}: drawn {DrawnGap(drawn, hand):0.00} m, collider {SolidGap(item, hand):0.00} m, hand off target {Vector3.Distance(hand, at):0.00} m, preview {Label(taken)}"
             );

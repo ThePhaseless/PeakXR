@@ -68,6 +68,7 @@ public static class DenyGlyph
             or DenyReason.CantHolster
             or DenyReason.PackFull
             or DenyReason.PocketFull
+            or DenyReason.OutOfSight
             or DenyReason.CantSwitch
             or DenyReason.Blocked
             or DenyReason.InTheWay

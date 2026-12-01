@@ -21,6 +21,7 @@ public class AffordanceVocabularyTests
     [InlineData(DenyReason.CantHolster, CueGlyph.Slash)]
     [InlineData(DenyReason.PackFull, CueGlyph.Slash)]
     [InlineData(DenyReason.PocketFull, CueGlyph.Slash)]
+    [InlineData(DenyReason.OutOfSight, CueGlyph.Slash)]
     [InlineData(DenyReason.CantSwitch, CueGlyph.Slash)]
     [InlineData(DenyReason.Blocked, CueGlyph.Slash)]
     [InlineData(DenyReason.InTheWay, CueGlyph.Slash)]
@@ -81,7 +82,8 @@ public class AffordanceVocabularyTests
         Assert.Equal(DenyReason.WouldPetrify + 1, DenyReason.InTheWay);
         Assert.Equal(DenyReason.InTheWay + 1, DenyReason.Coach);
         Assert.Equal(DenyReason.Coach + 1, DenyReason.PocketFull);
-        Assert.Equal(DenyReason.PocketFull + 1, DenyReason.Count);
+        Assert.Equal(DenyReason.PocketFull + 1, DenyReason.OutOfSight);
+        Assert.Equal(DenyReason.OutOfSight + 1, DenyReason.Count);
     }
 
     [Fact]
@@ -94,6 +96,13 @@ public class AffordanceVocabularyTests
             DenyText.Label(DenyReason.PocketFull)
         );
         Assert.Equal("Pick an empty pocket", DenyText.Hint(DenyReason.PocketFull));
+    }
+
+    [Fact]
+    public void OutOfSight_AsksToStepWhereTheEyesSeeIt()
+    {
+        Assert.Equal("Can't see it", DenyText.Label(DenyReason.OutOfSight));
+        Assert.Equal("Step where you see it", DenyText.Hint(DenyReason.OutOfSight));
     }
 
     [Fact]

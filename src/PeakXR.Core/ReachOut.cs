@@ -118,14 +118,24 @@ public sealed class ReachOutTracker
     readonly float holdDegrees;
     readonly float dwell;
     readonly float grace;
+    readonly float switchDegrees;
 
     /// <summary>The reach-out's own angles, dwell and grace (<see cref="ReachOut"/>).</summary>
     public ReachOutTracker()
         : this(ReachOut.AcquireDegrees, ReachOut.HoldDegrees, ReachOut.Dwell, ReachOut.Grace) { }
 
     /// <summary>The same pick for another target (a pointed-at backpack, PackDrop.Point*).</summary>
-    public ReachOutTracker(float acquireDegrees, float holdDegrees, float dwell, float grace)
+    /// <param name="switchDegrees">A ready pick this many degrees nearer the aim than the current one takes over;
+    /// infinity keeps the current one while it holds (a pointed item, PointPick).</param>
+    public ReachOutTracker(
+        float acquireDegrees,
+        float holdDegrees,
+        float dwell,
+        float grace,
+        float switchDegrees = float.PositiveInfinity
+    )
     {
+        this.switchDegrees = switchDegrees;
         this.acquireDegrees = acquireDegrees;
         this.holdDegrees = holdDegrees;
         this.dwell = dwell;
@@ -204,7 +214,14 @@ public sealed class ReachOutTracker
         bool canAcquire =
             open && stretch >= enterStretch && best >= 0 && bestAngle <= acquireDegrees;
         bool wasArmed = armed;
-        if (canAcquire && (!holds || (!curInRange && bestInRange)))
+        if (
+            canAcquire
+            && (
+                !holds
+                || (!curInRange && bestInRange)
+                || (bestAngle + switchDegrees < curAngle && (bestInRange || !curInRange))
+            )
+        )
         {
             // Before Lose, which overwrites lost*: B to A to B within Grace keeps B's dwell.
             float pick = best == lostFriend && now - lostAt <= grace ? lostPickAt : now;
