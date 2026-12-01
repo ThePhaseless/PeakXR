@@ -77,6 +77,11 @@ public sealed class BookGripEntry
     public float UToPlaneDegrees =>
         MathF.Acos(Math.Clamp(Math.Abs(Vector3.Normalize(U).X), 0f, 1f)) / UnityQuat.Deg2Rad;
 
+    /// <summary>How far below the cover's middle the edge grip holds, metres along -<see cref="V"/> at game size: low on
+    /// the edge, so the closed book stands above the fist as the game's own corner grip held it (book-grips.md, The
+    /// closed book at the hand). 0 holds at mid-height.</summary>
+    public float EdgeDrop { get; init; }
+
     /// <summary>The edge grip's fist tube (<see cref="GripFrame.ThumbSide"/>): along the edge, <see cref="V"/>.</summary>
     public Vector3 EdgeTube { get; init; }
 
@@ -117,15 +122,16 @@ public sealed class BookGripEntry
     /// <summary>
     /// The hand bone minus the book point the hand takes, item frame, game size, for drawn scale
     /// <paramref name="factor"/> (<c>HeldItemScale.Factor</c>, 1 for the exempt Guidebook): the fist sits on the drawn
-    /// edge or tray, and the bone 0.07 m behind it along the forearm. The left hand takes the right's reflection
-    /// across x = 0, the books' left-hold plane.
+    /// edge or tray, and the bone 0.07 m behind it along the forearm; on the edge <see cref="EdgeDrop"/> below the
+    /// cover's middle. The left hand takes the right's reflection across x = 0, the books' left-hold plane.
     /// </summary>
     public Vector3 HandOffset(BookHold hold, bool forLeft, float factor)
     {
         var o =
             hold == BookHold.Tray
                 ? TrayHandA + TrayHandB / factor
-                : new Vector3(-BookGrip.EdgeInset / factor, 0f, 0f);
+                : new Vector3(-BookGrip.EdgeInset / factor, 0f, 0f)
+                    - EdgeDrop * Vector3.Normalize(V);
         return forLeft ? new Vector3(-o.X, o.Y, o.Z) : o;
     }
 
@@ -263,6 +269,8 @@ public static class BookGrip
             HalfSize = new(0.4069f, CoverHalfHeight),
             TrayHandA = new(0f, -0.0595f, -0.0495f),
             TrayHandB = Vector3.Zero,
+            // Low on the edge: the fist's 0.035 m half length clear of the bottom corner by 0.022 m, the cover above it.
+            EdgeDrop = 0.2f,
             OpenRight = new(-0.4069f, 0f, 0f),
             OpenLeft = new(0.4069f, 0f, 0f),
             OpenTray = new(0f, CoverHalfHeight, 0f),

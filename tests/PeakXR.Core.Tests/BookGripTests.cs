@@ -259,9 +259,16 @@ public class BookGripTests
     )
     {
         var e = Get(name);
-        TestUtil.Near(new Vector3(rx, ry, rz), e.OpenOffset(BookHold.Edge, false, factor), 0.001f);
+        // books.py measured the edge hand at mid-height: the edge drop lowers the hand, so the centre sits that much
+        // higher above it.
+        var drop = e.EdgeDrop * Vector3.Normalize(e.V);
         TestUtil.Near(
-            new Vector3(-rx, -ry, -rz),
+            new Vector3(rx, ry, rz) + drop,
+            e.OpenOffset(BookHold.Edge, false, factor),
+            0.001f
+        );
+        TestUtil.Near(
+            new Vector3(-rx, -ry, -rz) + drop,
             e.OpenOffset(BookHold.Edge, true, factor),
             0.001f
         );
@@ -272,16 +279,18 @@ public class BookGripTests
     [Fact]
     public void HandOffset_EdgeSeatsTheFistOutsideTheEdgeAtDrawnSize()
     {
-        // The bone sits -EdgeInset (drawn) beyond the edge: 0.08 / f at game size, mirrored for the left hand.
+        // The bone sits -EdgeInset (drawn) beyond the edge: 0.08 / f at game size, mirrored for the left hand, and
+        // EdgeDrop below the cover's middle.
         foreach (var name in Books)
         {
             var e = Get(name);
+            var drop = e.EdgeDrop * Vector3.Normalize(e.V);
             TestUtil.Near(
-                new Vector3(-BookGrip.EdgeInset / 0.75f, 0f, 0f),
+                new Vector3(-BookGrip.EdgeInset / 0.75f, 0f, 0f) - drop,
                 e.HandOffset(BookHold.Edge, false, 0.75f)
             );
             TestUtil.Near(
-                new Vector3(BookGrip.EdgeInset, 0f, 0f),
+                new Vector3(BookGrip.EdgeInset, 0f, 0f) - drop,
                 e.HandOffset(BookHold.Edge, true, 1f)
             );
         }
