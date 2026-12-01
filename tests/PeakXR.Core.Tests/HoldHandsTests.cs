@@ -83,6 +83,17 @@ public class HoldHandsTests
         Assert.True(AnyJump(0.09f, frame, snapAt: snapAt, snap: 0.06f));
 
     [Fact]
+    public void ReleaseJumped_ATighterMarginCatchesASmallSnap()
+    {
+        // vr.598's book release: a 0.006 m weld write in one 90 Hz frame, the item's own 0.03 m release easing.
+        const float dt = 1f / 90f;
+        float ease = 0.03f * 1.5f * dt / HoldHands.EaseSeconds;
+        Assert.False(HoldHands.ReleaseJumped(ease + 0.006f, dt, 0.03f));
+        Assert.True(HoldHands.ReleaseJumped(ease + 0.006f, dt, 0.03f, 0.005f));
+        Assert.False(HoldHands.ReleaseJumped(ease + 0.004f, dt, 0.03f, 0.005f));
+    }
+
+    [Fact]
     public void ReleaseJumped_TheShiftSnapIsAJump()
     {
         // 5f489a9: the weld's shift snapped 0.095 m in one tick while the rest of the hold eased 0.05 m.

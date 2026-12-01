@@ -53,5 +53,10 @@ public static class HoldHands
     /// it scales with the frame, so a long frame (a hitch) carries more without reading as a jump (vr.14b, #15).
     /// </summary>
     public static bool ReleaseJumped(float step, float dt, float net) =>
-        step > net * MathF.Min(1f, 1.5f * MathF.Max(dt, 0f) / EaseSeconds) + ReleaseJumpMargin;
+        ReleaseJumped(step, dt, net, ReleaseJumpMargin);
+
+    /// <summary><see cref="ReleaseJumped(float, float, float)"/> with its own <paramref name="margin"/>, metres: a
+    /// release with less jitter than a two-hand item's (a welded book's, vr.598) is judged tighter.</summary>
+    public static bool ReleaseJumped(float step, float dt, float net, float margin) =>
+        step > net * MathF.Min(1f, 1.5f * MathF.Max(dt, 0f) / EaseSeconds) + margin;
 }

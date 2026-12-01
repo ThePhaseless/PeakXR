@@ -146,18 +146,66 @@ public class BookClosedHoldTests
         TestUtil.Near(0f, e.HandOffset(BookHold.Edge, false, 0.75f).Y);
     }
 
+    /// <summary><paramref name="e"/> with its <see cref="BookGripEntry.EdgeDrop"/> set to <paramref name="drop"/>,
+    /// every other field copied: the same book held at another height on its edge.</summary>
+    static BookGripEntry WithDrop(BookGripEntry e, float drop)
+    {
+        var twin = new BookGripEntry();
+        foreach (var p in typeof(BookGripEntry).GetProperties())
+        {
+            if (p.SetMethod != null)
+                p.SetValue(twin, p.GetValue(e));
+        }
+        typeof(BookGripEntry).GetProperty(nameof(BookGripEntry.EdgeDrop)).SetValue(twin, drop);
+        return twin;
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Guidebook_Drop_KeepsTheOpenCentreAndTheFrontTurnsMiddle(bool left)
+    public void Guidebook_Drop_MovesTheHandDownTheEdge_NotTheOpenCentre(bool left)
     {
-        // OpenOffset is the open centre less the hand: the hand's drop does not move the read point or Middle.
+        // Against the same book held at mid-edge: the drop lowers the hand point along the cover's up by EdgeDrop and
+        // nothing else, while the read point (the open centre, Middle = hand + OpenOffset) and the tray stay put.
+        var e = Guidebook();
+        var mid = WithDrop(e, 0f);
+        var anchor = left ? e.ClosedLeft : e.ClosedRight;
+        var low = anchor + e.HandOffset(BookHold.Edge, left, 1f);
+        var high = anchor + mid.HandOffset(BookHold.Edge, left, 1f);
+        TestUtil.Near(-e.EdgeDrop * Vector3.Normalize(e.V), low - high);
+        Assert.True(e.EdgeDrop > 0.1f);
+        TestUtil.Near(
+            high + mid.OpenOffset(BookHold.Edge, left, 1f),
+            low + e.OpenOffset(BookHold.Edge, left, 1f)
+        );
+        TestUtil.Near(
+            mid.HandOffset(BookHold.Tray, left, 1f),
+            e.HandOffset(BookHold.Tray, left, 1f)
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Guidebook_TrayChoice_StillTellsTheLoweredEdgeFromTheTray(bool left)
+    {
+        // The lowered edge point moved toward the tray: a hand on either point still takes that point, and a pickup
+        // aimed at the edge keeps the edge (the tray lies past PickupOff from it).
         var e = Guidebook();
         var anchor = left ? e.ClosedLeft : e.ClosedRight;
-        var hand = anchor + e.HandOffset(BookHold.Edge, left, 1f);
-        TestUtil.Near(
-            anchor + (left ? e.OpenLeft : e.OpenRight),
-            hand + e.OpenOffset(BookHold.Edge, left, 1f)
+        var edge = anchor + e.HandOffset(BookHold.Edge, left, 1f);
+        var tray = e.ClosedTray + e.HandOffset(BookHold.Tray, left, 1f);
+        Assert.True(
+            Vector3.Distance(edge, tray) > BookGrip.PickupOff,
+            $"{Vector3.Distance(edge, tray)}"
         );
+        Assert.Equal(BookHold.Edge, BookGrip.Choose(edge, true, edge, tray, BookGrip.PickupOff));
+        Assert.Equal(BookHold.Edge, BookGrip.Choose(edge, true, edge, tray));
+        Assert.Equal(BookHold.Tray, BookGrip.Choose(tray, true, edge, tray, BookGrip.PickupOff));
+        // Just past halfway from the edge to the tray, the tray wins; just short of it, the edge.
+        var half = (edge + tray) * 0.5f;
+        var toTray = Vector3.Normalize(tray - edge) * 0.01f;
+        Assert.Equal(BookHold.Tray, BookGrip.Choose(half + toTray, true, edge, tray));
+        Assert.Equal(BookHold.Edge, BookGrip.Choose(half - toTray, true, edge, tray));
     }
 }
