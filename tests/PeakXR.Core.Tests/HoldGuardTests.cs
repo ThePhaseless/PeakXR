@@ -89,34 +89,6 @@ public class HoldGuardTests
     }
 
     [Fact]
-    public void BoneInItem_FollowsTheTurnsShare_WhileTheFistStays()
-    {
-        // A book's share eases after its open (Core ShareHold): the weld holds the hand bone, which the turn about the
-        // fist carries 0.07 m round, so the weld's item side must follow the bone, not the bare pivot (#221, round 5:
-        // the fist left its seat by 0.071-0.073 m per unit of share eased, the left at drawn size 1 by 0.033).
-        var pos0 = new Vector3(0.05f, -0.02f, 0.12f);
-        var rot0 = UnityQuat.Euler(10f, -30f, 5f);
-        // 60 degrees about the thumb side (controller +Z), across the forearm the bone lies along.
-        var rot1 = UnityQuat.Mul(UnityQuat.Euler(0f, 0f, 60f), rot0);
-        var bone = GripFrame.Forearm * 0.07f;
-        HoldGuard.TurnPart(pos0, rot0, rot1, 0.55f, out var pa, out var ra);
-        HoldGuard.TurnPart(pos0, rot0, rot1, 1f, out var pb, out var rb);
-        var a = HoldGuard.BoneInItem(pa, ra, bone);
-        var b = HoldGuard.BoneInItem(pb, rb, bone);
-        // The bone in the item frame is where the controller-frame pose puts it ...
-        TestUtil.Near(bone, pa + UnityQuat.Rotate(ra, a), 1e-5f);
-        // ... and the eased share moves it by the turn's chord about the fist, 0.07 m away.
-        float chord = 2f * 0.07f * MathF.Sin(0.45f * 60f * UnityQuat.Deg2Rad / 2f);
-        TestUtil.Near(chord, Vector3.Distance(a, b), 1e-4f);
-        // The fist (controller origin) stays on its point of the item.
-        TestUtil.Near(
-            HoldGuard.BoneInItem(pa, ra, Vector3.Zero),
-            HoldGuard.BoneInItem(pb, rb, Vector3.Zero),
-            1e-5f
-        );
-    }
-
-    [Fact]
     public void LargestShare_IsTheWholeTurn_WhenItPasses() =>
         Assert.Equal(1f, HoldGuard.LargestShare(t => 0.05f - 0.1f * t, 0.01f));
 

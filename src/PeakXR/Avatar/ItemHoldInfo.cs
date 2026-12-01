@@ -2694,9 +2694,10 @@ internal sealed class ItemHoldInfo
         public bool HasShare;
         public float Share;
 
-        /// <summary>The share the turn shows: <see cref="Share"/> eased in on a book (Core <see cref="ShareHold"/>),
-        /// at once otherwise.</summary>
+        /// <summary>The share the turn shows: the first <see cref="Share"/>, kept (Core <see cref="ShareHold"/>).</summary>
+#pragma warning disable S3459 // A mutable struct: LimitFrontTurn sets it in place (Shown.Set).
         public ShareHold Shown;
+#pragma warning restore S3459
         public float ShareDepth;
         public bool HasSlide;
         public Vector3 Aim;
@@ -2707,27 +2708,18 @@ internal sealed class ItemHoldInfo
     private GuardSlot rightGuard;
     private GuardSlot leftGuard;
 
-    /// <summary>The item each hand showed the whole front turn on while its guard could not measure it yet
-    /// (<see cref="LimitFrontTurn"/>): a book's first share eases in from that turn.</summary>
-    private Item wholeShownRight;
-    private Item wholeShownLeft;
-
     private ref GuardSlot Slot(bool left) => ref left ? ref leftGuard : ref rightGuard;
 
-    /// <summary>The held item left the hand (a drop, a stow, another item): the slots match on the item type and keep a
-    /// book's shown share across a key change, so a book picked up next would ease in from this hold's share, or from
-    /// the whole turn this one showed. Both hands measure afresh and show the next share at once.</summary>
-    internal void ForgetGuards()
-    {
-        leftGuard = rightGuard = default;
-        wholeShownLeft = wholeShownRight = null;
-    }
+    /// <summary>The held item left the hand (a drop, a stow, another item): the slots match on the item type, and a
+    /// book keeps its share for the whole hold, so a book of the same type picked up next would show this hold's share.
+    /// Both hands measure afresh.</summary>
+    internal void ForgetGuards() => leftGuard = rightGuard = default;
 
     /// <summary>The guards may measure: the fit is in and the item stands at game size with a solid collider.</summary>
     private bool GuardMeasurable() => Measurable() && Left().Ready;
 
     /// <summary>True when <paramref name="slot"/> was measured for these inputs; otherwise starts it afresh for them
-    /// and returns false. A book whose covers move keeps its slot (Core <see cref="ShareHold"/>).</summary>
+    /// and returns false. A book keeps its slot for the hold once it has a share (Core <see cref="ShareHold"/>).</summary>
     private bool Keep(ref GuardSlot slot, bool left, float s, Vector3 lp, Quaternion lr)
     {
         int scale = Mathf.RoundToInt(s * 100f);
@@ -2748,13 +2740,11 @@ internal sealed class ItemHoldInfo
             || ArmReach.AnchorMoved(slot.Pivot.N(), pivot.N());
         if (sameKey && !changed)
             return true;
-        // A book's pivot rides its covers: while they move the share measured before the open stands (no scan per
-        // frame, no swing of the spread in the hand); once they settle it is measured again and eased in.
-        if (sameKey && isBook && slot.HasShare && !slot.Shown.Remeasure(anchors.Moving, changed))
+        // A book's pivot rides its covers, but its share stays the one measured at the hold's start through every open
+        // and close (#221 round 6): the weld is angular-locked to the hand, so a share changed mid-hold left the fist
+        // off its seat. A new key (another grip, drawn size) is a new hold and measures afresh.
+        if (sameKey && isBook && !slot.Shown.Remeasure)
             return true;
-        // A book keeps the share it shows across a new key on the same item too (its drawn scale, the passport
-        // shrink, the choice): the new one eases in from it, as the weld that follows the bone needs (#221).
-        var shown = isBook && slot.Keyed && slot.Id == item.itemID ? slot.Shown : default;
         slot = new GuardSlot
         {
             Keyed = true,
@@ -2766,7 +2756,6 @@ internal sealed class ItemHoldInfo
             Lr = lr,
             Pivot = pivot,
             Limit = HoldGuard.Limit(GameDrawnDepth(s)),
-            Shown = shown,
         };
         return false;
     }
@@ -2775,9 +2764,8 @@ internal sealed class ItemHoldInfo
     /// Keeps the largest share of the front turn (from <paramref name="pos0"/>, <paramref name="rot0"/> to the turned
     /// <paramref name="pos"/>, <paramref name="rot"/>, about the fist) whose drawn forearm depth stays within the
     /// guard limit (Core <see cref="HoldGuard.LargestShare"/>). Measured once per item, hand, scale and wrist offsets;
-    /// while the item cannot be measured the last share of the same item stands, else the full turn. A book keeps the
-    /// share measured before an open while its covers move and eases to the one measured once they settle over
-    /// <see cref="ShareHold.EaseSeconds"/> (Core <see cref="ShareHold"/>, #221).
+    /// while the item cannot be measured the last share of the same item stands, else the full turn. A book keeps its
+    /// first share for the whole hold, open or closed (Core <see cref="ShareHold"/>, #221).
     /// </summary>
     internal void LimitFrontTurn(
         HandRig rig,
@@ -2798,28 +2786,14 @@ internal sealed class ItemHoldInfo
             {
                 slot.Share = MeasureShare(rig, s, pos0, rot0, rot, slot.Limit, out slot.ShareDepth);
                 slot.HasShare = true;
-                // A book that showed the whole turn while its guard could not measure eases its first share in from
-                // it: its weld may already follow that bone (AvatarPoseDriver.FollowBookPivot), and the book would pop
-                // in the hand. Measured on its first pose, it never showed the whole turn: shown at once.
-                ref var whole = ref rig.IsLeft ? ref wholeShownLeft : ref wholeShownRight;
-                if (IsBook && whole == item)
-                    slot.Shown.EaseIn(slot.Share, Time.unscaledTime);
-                else
-                    slot.Shown.Set(slot.Share, Time.unscaledTime);
-                whole = null;
+                slot.Shown.Set(slot.Share);
                 // The slide was measured on the turned pose.
                 slot.HasSlide = false;
             }
         }
         else if (!(slot.Keyed && slot.Id == item.itemID && slot.HasShare))
-        {
-            if (rig.IsLeft)
-                wholeShownLeft = item;
-            else
-                wholeShownRight = item;
             return;
-        }
-        float share = slot.Shown.At(Time.unscaledTime);
+        float share = slot.Shown.Shown;
         if (share >= 1f)
             return;
         HoldGuard.TurnPart(pos0.N(), rot0.N(), rot.N(), share, out var p, out var r);
@@ -2920,20 +2894,8 @@ internal sealed class ItemHoldInfo
         float GapOf(float d) => DrawnGap(fist - new Vector3(0f, 0f, d), pivot, s);
     }
 
-    /// <summary>The <paramref name="left"/> hand's front-turn share on the bound item is still easing toward its last
-    /// measure (Core <see cref="ShareHold"/>).</summary>
-    internal bool ShareEasing(bool left)
-    {
-        ref var slot = ref Slot(left);
-        return item != null
-            && slot.Keyed
-            && slot.Id == item.itemID
-            && slot.HasShare
-            && Mathf.Abs(slot.Shown.At(Time.unscaledTime) - slot.Shown.Target) > 1e-4f;
-    }
-
     /// <summary>The <paramref name="left"/> hand's guard results on the bound item (self-test vr.504): the share of
-    /// the front turn shown now (eased in on a book, <see cref="ShareHold"/>), the barrel slide and the model's
+    /// the front turn shown (<see cref="ShareHold"/>), the barrel slide and the model's
     /// forearm depth at the guarded pose. False when neither guard has measured this item.</summary>
     internal bool Guard(bool left, out float share, out float slide, out float modelDepth)
     {
@@ -2943,7 +2905,7 @@ internal sealed class ItemHoldInfo
             && slot.Keyed
             && slot.Id == item.itemID
             && (slot.HasShare || slot.HasSlide);
-        share = any && slot.HasShare ? slot.Shown.At(Time.unscaledTime) : 1f;
+        share = any && slot.HasShare ? slot.Shown.Shown : 1f;
         slide = any && slot.HasSlide ? slot.Slide : 0f;
         modelDepth =
             !any ? float.NaN

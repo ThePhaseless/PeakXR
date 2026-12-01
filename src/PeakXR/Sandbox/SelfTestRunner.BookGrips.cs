@@ -63,19 +63,19 @@ internal sealed partial class SelfTestRunner
     const float BookWeldBack = 0.003f;
 
     /// <summary>Most the main bone's offset from the two-hand hold's grip (AvatarPoseDriver.MainBookGrip) may change
-    /// from the open's start once the covers settle and the share has eased, metres: the weld following the one-hand
-    /// bone there moved it 0.006-0.033 m (#221, round 5). Judged as a change, not a distance: the bone sat 0.016-0.021 m
-    /// off that grip at rest in the round-5 rig runs, before any open.</summary>
+    /// from the open's start once the covers settle, metres: a share re-measured after the open moved it 0.006-0.033 m
+    /// (#221, round 5), and the share is now kept. Judged as a change, not a distance: the bone sat 0.016-0.021 m off
+    /// that grip at rest in the round-5 rig runs, before any open.</summary>
     const float BookTwoHandSettled = 0.01f;
 
     /// <summary>Most one frame of the two-hand release may move the drawn book or the main bone in the still main hand
     /// past what the item's own 0.25 s release ease could carry in it (Core HoldHands.ReleaseJumped), metres: above the
-    /// weld's 2 mm write step (ArmReach.AnchorStep), under the smallest carry measured (0.006 m), so a weld written in
-    /// one step at the release's end reads as a pop.</summary>
+    /// weld's 2 mm write step (ArmReach.AnchorStep), under the smallest carry round 5 measured (0.006 m), so a weld
+    /// written in one step at the release's end reads as a pop.</summary>
     const float BookReleasePop = 0.005f;
 
-    /// <summary>Most the fallback re-weld (AvatarPoseDriver.BookReweldAfterEase) may move the hand body, metres.</summary>
-    const float BookReweldMove = 0.002f;
+    /// <summary>Most the drawn fist may sit off its live edge seat through a one-hand open and close, metres.</summary>
+    const float BookFistSeat = 0.02f;
 
     /// <summary>How long an open is sampled, seconds: BookOfBonesOpen runs 1.98 s.</summary>
     const float BookOpenSeconds = 2.2f;
@@ -439,16 +439,17 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The Book of Bones held by the <paramref name="left"/> hand's edge, opened through its 2 s clip and closed again,
-    /// read at the end of each frame (outside the headset render's scaled window): the drawn bone within
-    /// <see cref="BookOnPoint"/> of the driver's grip this frame (<see cref="HeldGripPoint"/>) and the drawn fist within
-    /// it of the live edge's seat (<see cref="BookFistOff"/>), no step of the live
-    /// <c>HoldPivot</c> faster than <see cref="BookStepRate"/>,
-    /// <c>Middle</c> within <see cref="BookMiddleDrift"/> of where it started in the hand's frame while the hold reads
-    /// the covers moving (the front-turn share kept as before the open; once they settle the share eases in no faster
-    /// than Core <see cref="ShareHold"/> allows, sampled until it has) and, at the end,
-    /// within <see cref="BookCentreSlack"/> of the two edges' midpoint; the free edge travels at least
+    /// read at the end of each frame (outside the headset render's scaled window) through the open, its settle, the
+    /// close and its settle: the drawn bone within <see cref="BookOnPoint"/> of the driver's grip this frame
+    /// (<see cref="HeldGripPoint"/>) while the covers open, the drawn fist within <see cref="BookFistSeat"/> of the live
+    /// edge's seat (<see cref="BookFistOff"/>) on every frame, no step of the live <c>HoldPivot</c> faster than
+    /// <see cref="BookStepRate"/>, the front-turn share the one shown before the open on every frame (Core
+    /// <see cref="ShareHold"/>: kept for the whole hold), <c>Middle</c> within <see cref="BookMiddleDrift"/> of where it
+    /// started in the hand's frame while the hold reads the covers moving and, once open, within
+    /// <see cref="BookCentreSlack"/> of the two edges' midpoint; the free edge travels at least
     /// <see cref="BookMinTravel"/>; after the close the weld's <c>connectedAnchor</c> is back within
-    /// <see cref="BookWeldBack"/>.
+    /// <see cref="BookWeldBack"/>. Noted: the drawn forearm's depth in the book (the guard's measure, #221) closed and
+    /// open, against the depth the guard kept from the hold's start.
     /// </summary>
     IEnumerator BookOpenOneHand(
         Item held,
@@ -486,91 +487,25 @@ internal sealed partial class SelfTestRunner
             rawDrift = 0f,
             gripOff = 0f,
             fist = 0f,
+            fistClose = 0f,
             heldOff = 0f,
-            settleShare = float.NaN,
-            shareRate = 0f,
             share0 = Shown(driver, left),
-            lastShare = share0,
-            settledAt = float.NaN;
+            depthClosed = BookForearmDepth(driver, info, held, left),
+            depthOpen = float.NaN;
+        float keptDepth =
+            driver != null && driver.HeldGuard(left, out _, out _, out float kept)
+                ? kept
+                : float.NaN;
         int movingFrames = 0;
         bool jumped = false;
-        // Over the share's ease after the settle: the fist's seat and the book's turn in the hand, before and after,
-        // with the turn the hold asked for (the weld is angular-locked: does the book turn at all? #221).
-        var handBody = c.refs
-            .ragdoll
-            .partDict[left ? BodypartType.Hand_L : BodypartType.Hand_R]
-            .Rig;
-        float fistBefore = float.NaN;
-        var turn0 = default(BookTurn);
-        // The fallback re-weld (AvatarPoseDriver.BookReweldAfterEase): how many ran and the hand's largest move.
-        int reweld0 = driver != null ? driver.BookReweldCount : 0;
-        float reweldMoved = 0f,
-            reweldTurned = 0f;
-        anim.Open(usingOnSkeleton: true);
-        // Sampled through the open, then until the share has eased in after the covers settle (Core ShareHold).
-        for (
-            float start = Now;
-            held != null
-                && Now - start < BookOpenSeconds + 1.5f
-                && (
-                    Now - start < BookOpenSeconds
-                    || float.IsNaN(settledAt)
-                    || Now - settledAt < ShareHold.EaseSeconds + 0.1f
-                );
-
-        )
+        // One frame's read, shared by the open and the close: the fist on its live seat (this frame's or last frame's:
+        // the drawn fist follows the driver's read, which can lag this info's by a frame), the share kept, the pivot's
+        // step.
+        float ReadFrame()
         {
-            yield return endOfFrame;
-            if (held == null)
-                break;
-            // While the hold reads the covers moving its front-turn share stays the one from before the open; once
-            // they settle it eases to the new one, no faster than ShareHold allows.
-            float shareNow = Shown(driver, left);
-            if (driver != null && driver.HeldBookMoving)
-            {
-                movingFrames++;
-                settledAt = float.NaN;
-                heldOff = Mathf.Max(heldOff, Mathf.Abs(shareNow - share0));
-            }
-            else
-            {
-                if (float.IsNaN(settledAt))
-                    settledAt = Now;
-                if (float.IsNaN(settleShare))
-                {
-                    settleShare = lastShare;
-                    fistBefore = BookFistOff(c, driver, held, info, left, BookHold.Edge);
-                    turn0 = BookTurn.Read(driver, handBody, held, left);
-                }
-                shareRate = Mathf.Max(
-                    shareRate,
-                    Mathf.Abs(shareNow - lastShare) / Mathf.Max(Time.unscaledDeltaTime, 1e-4f)
-                );
-            }
-            lastShare = shareNow;
-            // The bone against the driver's own grip this frame, which placed the drawn hand: this info's read of
-            // the live covers can be a frame ahead of the driver's (BookAnchors caches per frame on first read).
             var pivot = info.HoldPivot(left);
-            off = Mathf.Max(
-                off,
-                Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, held, info, left))
-            );
-            // Judged apart from the driver's grip: the drawn fist on the seat the live edge gives it (the front turn
-            // pivots about the fist, so it stays there).
-            // Against this frame's seat and last frame's: the drawn fist follows the driver's read, which can lag
-            // this info's by one frame of the open.
-            fist = Mathf.Max(
-                fist,
-                BookFistOff(c, driver, held, info, left, BookHold.Edge, pivot - lastPivot)
-            );
-            // Noted: the driver's grip itself rides the live edge (off it by the front turn about the fist only).
-            gripOff = Mathf.Max(
-                gripOff,
-                Vector3.Distance(
-                    HeldGripPoint(c, held, info, left),
-                    held.transform.TransformPoint(pivot)
-                )
-            );
+            float seat = BookFistOff(c, driver, held, info, left, BookHold.Edge, pivot - lastPivot);
+            heldOff = Mathf.Max(heldOff, Mathf.Abs(Shown(driver, left) - share0));
             float s = Vector3.Distance(pivot, lastPivot);
             float limit = Mathf.Max(BookOnPoint, BookStepRate * Time.unscaledDeltaTime);
             if (s > step)
@@ -580,6 +515,43 @@ internal sealed partial class SelfTestRunner
             }
             jumped |= s > limit;
             lastPivot = pivot;
+            return seat;
+        }
+        anim.Open(usingOnSkeleton: true);
+        // Through the open, then until the covers have stood still for 0.3 s.
+        float still = Now;
+        for (
+            float start = Now;
+            held != null
+                && Now - start < BookOpenSeconds + 1.5f
+                && (Now - start < BookOpenSeconds || Now - still < 0.3f);
+
+        )
+        {
+            yield return endOfFrame;
+            if (held == null)
+                break;
+            if (driver != null && driver.HeldBookMoving)
+            {
+                movingFrames++;
+                still = Now;
+            }
+            var pivot = info.HoldPivot(left);
+            // The bone against the driver's own grip this frame, which placed the drawn hand: this info's read of
+            // the live covers can be a frame ahead of the driver's (BookAnchors caches per frame on first read).
+            off = Mathf.Max(
+                off,
+                Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, held, info, left))
+            );
+            // Noted: the driver's grip itself rides the live edge (off it by the front turn about the fist only).
+            gripOff = Mathf.Max(
+                gripOff,
+                Vector3.Distance(
+                    HeldGripPoint(c, held, info, left),
+                    held.transform.TransformPoint(pivot)
+                )
+            );
+            fist = Mathf.Max(fist, ReadFrame());
             if (driver != null && driver.HeldBookMoving)
             {
                 var middle =
@@ -604,18 +576,7 @@ internal sealed partial class SelfTestRunner
                 );
             }
             lastPivotRead = pivot;
-            ReadReweld(driver, reweld0, ref reweldMoved, ref reweldTurned);
         }
-        // Read before the shot and the close: after the share's ease.
-        float fistAfter =
-            held != null ? BookFistOff(c, driver, held, info, left, BookHold.Edge) : float.NaN;
-        var turnNote =
-            held != null && !float.IsNaN(fistBefore)
-                ? turn0.Since(BookTurn.Read(driver, handBody, held, left))
-                : "not read (no settle)";
-        // The ease's own rate: the settled change over ShareHold.EaseSeconds, with a little for frame timing.
-        float eased = float.IsNaN(settleShare) ? 0f : Mathf.Abs(lastShare - settleShare);
-        float rateLimit = Mathf.Max(eased, 0.05f) / ShareHold.EaseSeconds * 1.25f;
         float travel = 0f,
             centreOff = float.PositiveInfinity;
         if (held != null)
@@ -624,33 +585,34 @@ internal sealed partial class SelfTestRunner
             var centre =
                 (info.BookPoint(BookHold.Edge, true) + info.BookPoint(BookHold.Edge, false)) * 0.5f;
             centreOff = Vector3.Distance(info.Middle(left), centre);
+            // The guard measured the closed book at the hold's start and keeps that share: how deep the drawn forearm
+            // sits in the open one is noted, not judged, this round (#221).
+            depthOpen = BookForearmDepth(driver, info, held, left);
             yield return ShotAt(
                 $"vr-598-book-{SweepFileName(held.name)}-{(left ? "L" : "R")}-open",
                 HeldGestures.ItemMiddle(held, hand, left)
             );
         }
         anim.Close();
-        // The close runs its own clip: settled once the anchors stop moving for 0.3 s, then the share's ease back to
-        // the closed book's, which the weld follows (the bone rides the turn), has run its course.
-        float still = Now;
+        // The close runs its own clip: read each frame until the anchors stop moving for 0.3 s.
+        still = Now;
         for (float end = Now + 3f; Now < end && held != null && Now - still < 0.3f; )
         {
-            yield return null;
+            yield return endOfFrame;
+            if (held == null)
+                break;
             if (info.BookMoving)
                 still = Now;
+            fistClose = Mathf.Max(fistClose, ReadFrame());
         }
-        yield return Wait(ShareHold.EaseSeconds + 0.1f);
-        ReadReweld(driver, reweld0, ref reweldMoved, ref reweldTurned);
-        int rewelds = driver != null ? driver.BookReweldCount - reweld0 : 0;
         var weldNow = held != null ? BookWeld(c, held, left) : null;
         float back =
             weld != null && ReferenceEquals(weldNow, weld)
                 ? Vector3.Distance(weld.connectedAnchor, anchor0)
                 : float.NaN;
         var line = F(
-            $"; one-hand open: bone {off:0.000} m off the driver's grip at most (that grip {gripOff:0.000} m off the live HoldPivot at most), fist {fist:0.000} m off the live edge seat at most, largest step {step:0.000} m (limit {stepLimit:0.000}), middle {drift:0.000} m off in the hand while the covers moved ({rawDrift:0.000} before this frame's step; {movingFrames} frames; turn share {share0:0.00} kept within {heldOff:0.000}, then eased {eased:0.00} at {shareRate:0.00}/s at most, limit {rateLimit:0.00}/s), {centreOff:0.000} m off the open centre, free edge travel {travel:0.000} m, weld anchor {back:0.0000} m off after the close; over the share's ease: fist {fistBefore:0.000} -> {fistAfter:0.000} m off its seat, {turnNote}; fallback re-welds {rewelds} (on {AvatarPoseDriver.BookReweldAfterEase}), the hand moved {reweldMoved:0.0000} m and turned {reweldTurned:0.0} deg at most"
+            $"; one-hand open: bone {off:0.000} m off the driver's grip at most (that grip {gripOff:0.000} m off the live HoldPivot at most), fist {fist:0.000} m off the live edge seat at most opening and {fistClose:0.000} closing (limit {BookFistSeat:0.000}), largest step {step:0.000} m (limit {stepLimit:0.000}), middle {drift:0.000} m off in the hand while the covers moved ({rawDrift:0.000} before this frame's step; {movingFrames} frames), turn share {share0:0.00} kept within {heldOff:0.000} through the open and the close, {centreOff:0.000} m off the open centre, free edge travel {travel:0.000} m, weld anchor {back:0.0000} m off after the close; forearm depth in the book {depthClosed:0.000} m closed, {depthOpen:0.000} m open (the guard kept {keptDepth:0.000} at the hold's start)"
         );
-        bool reweld = AvatarPoseDriver.BookReweldAfterEase;
         note(line);
         if (held == null)
             failures.Add(what + ": the book left the hand" + line);
@@ -660,7 +622,7 @@ internal sealed partial class SelfTestRunner
         {
             if (off > BookOnPoint)
                 failures.Add(what + ": the hand left its live edge" + line);
-            if (!(fist <= BookOnPoint))
+            if (!(fist <= BookFistSeat) || !(fistClose <= BookFistSeat))
                 failures.Add(what + ": the fist left its live edge seat" + line);
             if (jumped)
                 failures.Add(what + ": the held point jumped" + line);
@@ -669,30 +631,45 @@ internal sealed partial class SelfTestRunner
             if (movingFrames == 0)
                 failures.Add(what + ": the hold never read the covers moving" + line);
             if (heldOff > 0.001f)
-                failures.Add(what + ": the turn share changed while the covers moved" + line);
-            if (shareRate > rateLimit)
-                failures.Add(what + ": the turn share snapped after the open" + line);
-            if (float.IsNaN(settledAt))
-                failures.Add(
-                    what + ": the covers never settled, so the share's ease was not judged" + line
-                );
+                failures.Add(what + ": the turn share changed during the hold" + line);
             if (centreOff > BookCentreSlack)
                 failures.Add(what + ": Middle not at the open spread's centre" + line);
             if (weld == null)
                 failures.Add(what + ": no weld on the holding hand" + line);
-            else if (reweld)
-            {
-                // The fallback makes a fresh weld after each eased share by design: judged on the re-weld instead.
-                if (rewelds == 0 && eased > 0.01f)
-                    failures.Add(what + ": no fallback re-weld after the share's ease" + line);
-                if (reweldMoved > BookReweldMove)
-                    failures.Add(what + ": the fallback re-weld moved the hand" + line);
-            }
             else if (float.IsNaN(back))
                 failures.Add(what + ": the weld was rebuilt during the open" + line);
             else if (back > BookWeldBack)
                 failures.Add(what + ": the weld anchor did not come back" + line);
         }
+    }
+
+    /// <summary>Scratch for <see cref="BookForearmDepth"/>: the drawn forearm's sample points, controller frame.</summary>
+    static readonly System.Numerics.Vector3[] bookForearm = new System.Numerics.Vector3[
+        HoldGuard.ForearmSamples
+    ];
+
+    /// <summary>How deep the drawn <paramref name="left"/> forearm sits in the held book as the hold poses it now
+    /// (<c>ItemHoldInfo.DrawnDepth</c>, the forearm guard's own measure, against the book's colliders as they stand),
+    /// metres; NaN without a pose.</summary>
+    static float BookForearmDepth(AvatarPoseDriver driver, ItemHoldInfo info, Item held, bool left)
+    {
+        var rig = HandRig.Built(left);
+        if (
+            driver == null
+            || rig == null
+            || held == null
+            || !driver.HeldItemInController(left, out var pos, out var rot)
+        )
+            return float.NaN;
+        rig.ControllerToBone(out var lp, out var lr);
+        HoldGuard.ForearmPoints(lp.N(), (lr * rig.ForearmInBone).N(), bookForearm);
+        return info.DrawnDepth(
+            pos,
+            rot,
+            bookForearm,
+            info.HoldPivot(left),
+            HeldItemScale.Factor(held)
+        );
     }
 
     /// <summary>The Book of Bones held at both edges, opened and closed again (TwoHandPose's holdFirst): the main bone
@@ -702,8 +679,10 @@ internal sealed partial class SelfTestRunner
     /// most the spread's growth so far (that edge's move in the main hand's frame, item axes, drawn size) plus
     /// <see cref="BookOnPoint"/>, counted on the frames it shows no ghost (<see cref="BookGhostPeak"/>), with the
     /// join's grip (AvatarPoseDriver.SecondGripItemLocal) noted against it. The book was posed within reach (<see cref="BookBeforeChest"/>), so a ghost on any frame
-    /// fails. Sampled on until the share has eased after the covers settle: the main bone's offset from
-    /// <c>MainBookGrip</c> changes by <see cref="BookTwoHandSettled"/> at most from the start. Then the free hand lets go
+    /// fails, and either tracked bone past <see cref="BookTwoHandReach"/> of its shoulder fails. Sampled on until the
+    /// covers have stood still for 0.3 s: the main bone's offset from <c>MainBookGrip</c> changes by
+    /// <see cref="BookTwoHandSettled"/> at most from the start, and the front-turn share is the join's (Core
+    /// <see cref="ShareHold"/>). Then the free hand lets go
     /// with the book open (the weld's carry largest): no frame of the drawn book or the main bone steps past the release
     /// ease plus <see cref="BookReleasePop"/>, and the hold left two hands within the window (LocalHold.TwoHand and the
     /// pose's TwoHandHold false). The book is closed in one hand, neither flag set on any frame of the close.</summary>
@@ -741,8 +720,8 @@ internal sealed partial class SelfTestRunner
         float seat0 = seated
             ? Vector3.Distance(DrawnHandBone(c, left), mainGrip0)
             : float.PositiveInfinity;
-        // The same offset in the still main hand's frame: once the covers settle and the share has eased it may change
-        // by BookTwoHandSettled at most (the weld follows the two-hand grip, not the one-hand bone).
+        // The same offset in the still main hand's frame: once the covers settle it may change by BookTwoHandSettled
+        // at most (the share is kept, so the weld's bone and the two-hand grip both ride the bare pivot).
         var seatIn0 = Quaternion.Inverse(mainHand.rotation) * (DrawnHandBone(c, left) - mainGrip0);
         float shareJoin = Shown(driver, left);
         var freeBone0 = DrawnHandBone(c, free);
@@ -770,7 +749,7 @@ internal sealed partial class SelfTestRunner
             settledDrift = 0f,
             settledOff = 0f;
         anim.Open(usingOnSkeleton: true);
-        // Through the open, then until the share has eased in after the covers settle, as the one-hand open samples.
+        // Through the open, then until the covers have stood still for 0.3 s, as the one-hand open samples.
         for (
             float start = Now;
             held != null
@@ -778,7 +757,7 @@ internal sealed partial class SelfTestRunner
                 && (
                     Now - start < BookOpenSeconds
                     || float.IsNaN(settledAt)
-                    || Now - settledAt < ShareHold.EaseSeconds + 0.1f
+                    || Now - settledAt < 0.3f
                 );
 
         )
@@ -859,10 +838,10 @@ internal sealed partial class SelfTestRunner
             held != null ? Vector3.Distance(info.BookPoint(BookHold.Edge, free), freeEdge0) : 0f;
         // Noted: how far the free bone itself went, against the spread's growth (a hand that stayed put moves 0).
         float freeMoved = Vector3.Distance(DrawnHandBone(c, free), freeBone0);
-        // The free hand lets go while the book is open, its share away from the join's: the weld's bone eases from the
-        // two-hand grip onto the one-hand pose with the item (Core WeldFollow), and the drawn main hand, off the ragdoll
-        // now, rides that ease (AvatarPoseDriver.HeldGripBone), so neither the drawn book nor the main bone, both read in
-        // the still main hand, may step past the release ease's own rate plus BookReleasePop. The hold must have left
+        // The free hand lets go while the book is open: the item eases from the two-hand pose onto the one-hand pose,
+        // whose share is the one kept since the hold's start, so the weld's bone is the one-hand bone and the drawn main
+        // hand, off the ragdoll now, lands where the ragdoll hand is. Neither the drawn book nor the main bone, both read
+        // in the still main hand, may step past the release ease's own rate plus BookReleasePop. The hold must have left
         // two hands within the window, or nothing was released.
         var release = new List<Vector3>();
         bool released = false;
@@ -962,7 +941,7 @@ internal sealed partial class SelfTestRunner
             else if (!(settledDrift <= BookTwoHandSettled))
                 failures.Add(
                     what
-                        + ": the main bone left the two-hand hold's grip after the share eased"
+                        + ": the main bone left the two-hand hold's grip once the covers settled"
                         + line
                 );
             if (release.Count == 0)
@@ -973,6 +952,18 @@ internal sealed partial class SelfTestRunner
                 failures.Add(what + ": the book or the main bone popped at the release" + line);
             if (!closedOneHand)
                 failures.Add(what + ": the book was not closed in one hand" + line);
+            if (Mathf.Abs(shareOpen - shareJoin) > 0.001f)
+                failures.Add(
+                    what + ": the turn share changed while both hands held the book" + line
+                );
+            if (!(Mathf.Max(reachMain, reachFree) <= BookTwoHandReach))
+                failures.Add(
+                    what
+                        + F(
+                            $": a tracked hand went past {BookTwoHandReach:0.00} m from its shoulder"
+                        )
+                        + line
+                );
             if (secondOver > BookOnPoint)
                 failures.Add(
                     what + ": the free hand lagged its edge past the spread's growth" + line
@@ -1030,6 +1021,14 @@ internal sealed partial class SelfTestRunner
         }
         var rest = Script(free).Position;
         yield return GripTo(free, 0f, 0.05f);
+        yield return BookHandsInReach(
+            held,
+            left,
+            () => At() + held.transform.TransformDirection(way),
+            what,
+            failures,
+            note
+        );
         yield return CloseBoneOn(free, null, () => At() + held.transform.TransformDirection(way));
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
         yield return Wait(0.3f);
@@ -1140,15 +1139,13 @@ internal sealed partial class SelfTestRunner
         string what = F($"{held.name} {(left ? "left" : "right")} hand change on the tray");
         yield return BookBeforeChest(held, info, left, what, failures, note);
         yield return GripTo(to, 0f, 0.05f);
-        yield return CloseBoneOn(
-            to,
-            null,
-            () =>
-                HeldItemScale.ToVisual(
-                    held,
-                    held.transform.TransformPoint(info.BookPoint(BookHold.Tray, to))
-                )
-        );
+        Vector3 Tray() =>
+            HeldItemScale.ToVisual(
+                held,
+                held.transform.TransformPoint(info.BookPoint(BookHold.Tray, to))
+            );
+        yield return BookHandsInReach(held, left, Tray, what, failures, note);
+        yield return CloseBoneOn(to, null, Tray);
         yield return WaitFor(() => LocalHold.TwoHand, 2f);
         if (!LocalHold.TwoHand)
         {
@@ -1273,13 +1270,26 @@ internal sealed partial class SelfTestRunner
     )
     {
         string what = F($"Guidebook {(left ? "left" : "right")} open");
-        // Closed first, at the natural hold: its front cover at least as large and as uncovered as master's.
+        // Closed first, at the natural hold: its front cover at least as large and as uncovered as master's. Entered as
+        // vr.599 enters it, with no glance left from the pickup: the head back level on the heading the close on the
+        // edge began with (HeadFrame builds the hold from it), then the natural hold settled before the measure's own.
+        if (glanceHeading is { } heading)
+            VRInput.HeadRotation = Quaternion.LookRotation(heading, Vector3.up);
+        EndGlance();
+        yield return HoldNaturally(left);
+        yield return Wait(0.6f);
         yield return GuidebookClosedView(
             book,
             left,
             "the natural hold, closed, looking at the cover (vr.598)"
         );
-        note(guidebookClosedNote);
+        var closedDriver = AvatarPoseDriver.Of(Character.localCharacter);
+        note(
+            guidebookClosedNote
+                + F(
+                    $", turn share {Shown(closedDriver, left):0.00}, fist {BookFistOff(Character.localCharacter, closedDriver, book, info, left, BookHold.Edge):0.000} m off its edge seat"
+                )
+        );
         if (guidebookClosedWhy != null)
             failures.Add(F($"Guidebook {(left ? "left" : "right")} closed: ") + guidebookClosedWhy);
         if (PassportFeature.Settings == null || !PassportFeature.Settings.GuidebookAtHand.Value)
@@ -1491,6 +1501,10 @@ internal sealed partial class SelfTestRunner
     /// drawn arm's 0.60 m reach, so the drawn free hand can land on its point instead of a ghost.</summary>
     const float BookChestReach = 0.5f;
 
+    /// <summary>The drawn arm's reach in a two-hand hold, metres (ArmReach.DrawnOnRagdoll): a tracked hand bone past it
+    /// from its shoulder shows the ghost instead of the drawn hand.</summary>
+    const float BookTwoHandReach = 0.6f;
+
     /// <summary>How far before the shoulders' middle <see cref="BookBeforeChest"/> carries the book, metres: near enough
     /// that a Book of Bones opened at drawn size 1 keeps both edges within <see cref="BookChestReach"/>.</summary>
     const float BookChestAhead = 0.25f;
@@ -1592,72 +1606,6 @@ internal sealed partial class SelfTestRunner
                 : float.NaN;
         fist = BookFistOff(c, driver, held, info, left, hold);
         return F($" ({grip}, turn share {share:0.00}, fist {fist:0.000} m off the {hold} seat)");
-    }
-
-    /// <summary>The fallback re-welds since <paramref name="since"/> (AvatarPoseDriver.BookReweldCount): the hand body's
-    /// largest move and turn at one, kept in <paramref name="moved"/> and <paramref name="turned"/> (read each frame, so
-    /// each re-weld is seen).</summary>
-    static void ReadReweld(AvatarPoseDriver driver, int since, ref float moved, ref float turned)
-    {
-        if (
-            driver == null
-            || driver.BookReweldCount <= since
-            || float.IsNaN(driver.BookReweldMoved)
-        )
-            return;
-        moved = Mathf.Max(moved, driver.BookReweldMoved);
-        turned = Mathf.Max(turned, driver.BookReweldTurn);
-    }
-
-    /// <summary>A held book's turn in the hand at one moment: against the ragdoll hand body the weld holds, against the
-    /// tracked hand bone (HandRig.BoneFromController), and the hold's own pose in the controller
-    /// (AvatarPoseDriver.HeldItemInController), the turn it asks for.</summary>
-    readonly struct BookTurn
-    {
-        readonly Quaternion onBody;
-        readonly Quaternion onBone;
-        readonly Quaternion asked;
-        readonly bool ok;
-
-        BookTurn(Quaternion onBody, Quaternion onBone, Quaternion asked)
-        {
-            this.onBody = onBody;
-            this.onBone = onBone;
-            this.asked = asked;
-            ok = true;
-        }
-
-        public static BookTurn Read(
-            AvatarPoseDriver driver,
-            Rigidbody handBody,
-            Item held,
-            bool left
-        )
-        {
-            var hand = VRRig.Instance.Hand(left);
-            var rig = HandRig.Built(left);
-            if (
-                driver == null
-                || rig == null
-                || !driver.HeldItemInController(left, out _, out var x)
-            )
-                return default;
-            rig.BoneFromController(hand.position, hand.rotation, out _, out var boneRot);
-            var item = held.transform.rotation;
-            return new BookTurn(
-                Quaternion.Inverse(handBody.rotation) * item,
-                Quaternion.Inverse(boneRot) * item,
-                x
-            );
-        }
-
-        /// <summary>How far each turned from this read to <paramref name="later"/>, degrees, as a log clause.</summary>
-        public string Since(BookTurn later) =>
-            ok && later.ok
-                ? F(
-                    $"the book turned {Quaternion.Angle(onBody, later.onBody):0.0} deg on the hand body and {Quaternion.Angle(onBone, later.onBone):0.0} deg against the tracked bone, the hold asked {Quaternion.Angle(asked, later.asked):0.0} deg"
-                )
-                : "the book's turn not read";
     }
 
     /// <summary>The front-turn share the driver's hold shows the <paramref name="left"/> hand now; 1 (the whole turn)
@@ -1772,19 +1720,87 @@ internal sealed partial class SelfTestRunner
             var lift = (Point(left) + Opened()) * 0.5f - BoneNow(left);
             yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
             yield return Wait(0.3f);
-            main = Vector3.Distance(Point(left), Shoulder(left));
+            // The ghost judges the tracked bone, not the drawn book point.
+            main = Vector3.Distance(BoneNow(left), Shoulder(left));
             other = Vector3.Distance(Point(free), Shoulder(free));
             opened = Vector3.Distance(Opened(), Shoulder(free));
             if (pass > 0 && Mathf.Max(main, Mathf.Max(other, opened)) <= BookChestReach)
                 break;
         }
         var reach = F(
-            $"; before the chest: main point {main:0.00} m, free point {other:0.00} m ({opened:0.00} m opened) from their shoulders"
+            $"; before the chest: main bone {main:0.00} m, free point {other:0.00} m ({opened:0.00} m opened) from their shoulders"
         );
         note(reach);
         if (!(Mathf.Max(main, Mathf.Max(other, opened)) <= BookChestReach))
             failures.Add(
                 what + F($": a book point before the chest is over {BookChestReach:0.00} m") + reach
+            );
+    }
+
+    /// <summary>
+    /// The free hand of a book held in the <paramref name="left"/> hand brought open onto <paramref name="aim"/> while
+    /// looking at it, the head and body settled, then both tracked bones judged from their shoulders as the ghost judges
+    /// reach (<see cref="ReachShoulder"/>), the free one also where a Book of Bones' open carries it
+    /// (<see cref="BookOpenGrowth"/>): each within <see cref="BookChestReach"/>, a failure past it. The body follows a
+    /// turned head, so a book posed within reach before the chest sat 0.71-0.84 m from a shoulder once the free hand
+    /// reached for its point (run 5): while over, the book is carried again so both bones and the opened point sit
+    /// about the chest (<see cref="BookChestAhead"/>), up to three passes, the free hand following its point.
+    /// </summary>
+    IEnumerator BookHandsInReach(
+        Item held,
+        bool left,
+        Func<Vector3> aim,
+        string what,
+        List<string> failures,
+        Action<string> note
+    )
+    {
+        var c = Character.localCharacter;
+        var driver = AvatarPoseDriver.Of(c);
+        bool free = !left;
+        var growth =
+            held.GetComponentInChildren<Action_BookOfBonesAnim>(true) != null
+                ? BookOpenGrowth(held, left)
+                : Vector3.zero;
+        Vector3 Shoulder(bool hand) => ReachShoulder(c, driver, hand);
+        Vector3 Opened() =>
+            BoneNow(free) + held.transform.TransformVector(growth) * HeldItemScale.Factor(held);
+        float main = 0f,
+            other = 0f,
+            opened = 0f;
+        int passes = 0;
+        for (; ; passes++)
+        {
+            LookAtPoint(aim());
+            yield return GlanceSettled(1f);
+            yield return MoveTo(free, () => ControllerFor(free, aim()), CloseApproach);
+            yield return Wait(0.3f);
+            main = Vector3.Distance(BoneNow(left), Shoulder(left));
+            other = Vector3.Distance(BoneNow(free), Shoulder(free));
+            opened = Vector3.Distance(Opened(), Shoulder(free));
+            if (Mathf.Max(main, Mathf.Max(other, opened)) <= BookChestReach || passes == 3)
+                break;
+            var level = Shoulder(false) - Shoulder(true);
+            level.y = 0f;
+            var ahead =
+                level.sqrMagnitude > 1e-4f
+                    ? Vector3.Cross(level, Vector3.up).normalized
+                    : Flat(VRRig.Instance.Head.forward);
+            var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * BookChestAhead;
+            var lift = (BoneNow(left) + Opened()) * 0.5f - BoneNow(left);
+            yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
+        }
+        var reach = F(
+            $"; before the grip closes: main bone {main:0.00} m, free bone {other:0.00} m ({opened:0.00} m opened) from their shoulders, the book carried again {passes} time(s)"
+        );
+        note(reach);
+        if (!(Mathf.Max(main, Mathf.Max(other, opened)) <= BookChestReach))
+            failures.Add(
+                what
+                    + F(
+                        $": a hand before the grip closes is over {BookChestReach:0.00} m from its shoulder"
+                    )
+                    + reach
             );
     }
 

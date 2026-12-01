@@ -84,19 +84,6 @@ public static class HoldGuard
     }
 
     /// <summary>
-    /// Where a hand bone that sits at <paramref name="boneInController"/> in the controller's frame (HandRig's
-    /// ControllerToBone) lies in the item frame, for an item posed at <paramref name="itemPos"/>/
-    /// <paramref name="itemRot"/> in that frame: where a weld on the hand bone holds the item. A front turn about the
-    /// fist (<see cref="TurnPart"/>) carries it round the fist, so a weld that follows only the item's grip point
-    /// leaves the fist off its seat as the turn's share changes.
-    /// </summary>
-    public static Vector3 BoneInItem(
-        Vector3 itemPos,
-        Quaternion itemRot,
-        Vector3 boneInController
-    ) => UnityQuat.Rotate(UnityQuat.Inverse(itemRot), boneInController - itemPos);
-
-    /// <summary>
     /// The largest share of the turn whose depth (<paramref name="depthAt"/>) is within <paramref name="limit"/>:
     /// a scan from 1 down to 0 in eighths takes the first passing share, then bisects toward the failing one above
     /// it. Only a share seen passing is returned; 0 when none passes.
