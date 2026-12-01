@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests PeakXR's PUN-facing stream rules against the installed game's Photon DLLs, so it needs
+       the game install (PEAK_DIR) and never runs in GitHub CI (test-core only). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <PeakDir Condition="'$(PeakDir)' == ''">$(PEAK_DIR)</PeakDir>
+    <PeakManaged>$(PeakDir)/PEAK_Data/Managed</PeakManaged>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.3" />
+    <PackageReference Include="coverlet.MTP" Version="10.1.1" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="System" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- Copied into the gitignored bin/ so the test host loads the real PUN types. -->
+  <ItemGroup>
+    <Reference Include="$(PeakManaged)/PhotonUnityNetworking.dll" />
+    <Reference Include="$(PeakManaged)/PhotonRealtime.dll" />
+    <Reference Include="$(PeakManaged)/Photon3Unity3D.dll" />
+    <Reference Include="$(PeakManaged)/UnityEngine.CoreModule.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/PeakXR/Net/RideStream.cs" Link="Net/RideStream.cs" />
+  </ItemGroup>
+</Project>
