@@ -1179,7 +1179,12 @@ internal sealed class ItemHoldInfo
     /// <see cref="PackStrap"/>): the box of its <c>heldMesh</c> (Backpack.cs:18, inactive on the ground and on a
     /// prefab, so read with the inactive parts), else of the item's own meshes, else the ground box the data has
     /// (<see cref="ItemDrawnBox"/>). Cached by prefab name, so an instance and its prefab agree (the held pack and the
-    /// stand-ins). Mesh bounds are readable without Read/Write.
+    /// stand-ins). Mesh bounds are readable without Read/Write. Its x is the pack's mirror plane, x = 0, not the box's
+    /// middle: the left hand holds the plain mirror (<see cref="PackStrap.StrapOf"/>), which puts the fist on the
+    /// strap point reflected, so a point off the plane lands the left fist twice its offset from the strap. The
+    /// Fannypack is even about x = 0 but for its buckle (docs/research/item-left-holds.csv: mirror asymmetry 0.027 m,
+    /// vertex centre x 0.007, plane Origin), and its box middle drew the left fist 0.046-0.051 m from the strap against
+    /// 0.025 in the right (vr.594); the Backpack and Jetpack measure 0.000 there.
     /// </summary>
     internal static Vector3 PackTop(Backpack pack)
     {
@@ -1201,9 +1206,7 @@ internal sealed class ItemHoldInfo
             any = true;
             from = "drawn box data";
         }
-        top = any
-            ? new Vector3((min.x + max.x) * 0.5f, max.y, (min.z + max.z) * 0.5f)
-            : Vector3.zero;
+        top = any ? new Vector3(0f, max.y, (min.z + max.z) * 0.5f) : Vector3.zero;
         packTops[key] = top;
         Plugin.Log.LogDebug(
             $"[avatar] pack strap {key}: top {top} from {(any ? from : "nothing, the origin")}"
