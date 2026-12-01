@@ -2714,6 +2714,15 @@ internal sealed class ItemHoldInfo
 
     private ref GuardSlot Slot(bool left) => ref left ? ref leftGuard : ref rightGuard;
 
+    /// <summary>The held item left the hand (a drop, a stow, another item): the slots match on the item type and keep a
+    /// book's shown share across a key change, so a book picked up next would ease in from this hold's share, or from
+    /// the whole turn this one showed. Both hands measure afresh and show the next share at once.</summary>
+    internal void ForgetGuards()
+    {
+        leftGuard = rightGuard = default;
+        wholeShownLeft = wholeShownRight = null;
+    }
+
     /// <summary>The guards may measure: the fit is in and the item stands at game size with a solid collider.</summary>
     private bool GuardMeasurable() => Measurable() && Left().Ready;
 

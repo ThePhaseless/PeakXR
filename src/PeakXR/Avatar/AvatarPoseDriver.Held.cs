@@ -194,19 +194,37 @@ public partial class AvatarPoseDriver
     /// <summary>Where the held item, as it lies now, puts the <paramref name="left"/> hand bone on its grip, while that
     /// hand holds it alone: the drawn hand stretches to it (<see cref="DrawnHands"/>). False for the other hand, a
     /// two-hand hold or no item, and while the hand does not carry the item (<see cref="ItemFrameOverridden"/> false:
-    /// <c>Avatar.RetargetItems</c> off, the arms released), its grip then lying where the game's own hold puts it.</summary>
+    /// <c>Avatar.RetargetItems</c> off, the arms released), its grip then lying where the game's own hold puts it.
+    /// While a book's weld is off the one-hand bone (Core <see cref="WeldFollow.OffOneHand"/>: easing from the two-hand
+    /// grip after a release, or still joined a tick behind the pose) it is the weld's bone, where the welded ragdoll hand
+    /// is: the drawn hand leaving the ragdoll at a release rides the same ease, not the whole carry in one frame.</summary>
     internal bool HeldGripBone(bool left, out Vector3 bone)
     {
         bone = default;
         var item = Owner.data.currentItem;
         var pose = Pose;
-        return ItemFrameOverridden
-            && item != null
-            && !pose.TwoHandHold
-            && pose.ItemInLeftHand == left
-            && EnsureRig()
-            && hold.Bind(item)
-            && HandBoneOnItem(item, left, out bone, out _);
+        if (
+            !ItemFrameOverridden
+            || item == null
+            || pose.TwoHandHold
+            || pose.ItemInLeftHand != left
+            || !EnsureRig()
+            || !hold.Bind(item)
+        )
+            return false;
+        // The inverse of BoneOnItemLocal's item frame (as weldBone): once settled it is HandBoneOnItem's bone.
+        if (
+            Welds(item.rig)
+            && itemJointLeft == left
+            && hold.IsBook
+            && weldChoice == hold.Choice
+            && weldFollow.OffOneHand(Time.time)
+        )
+        {
+            bone = item.transform.position + item.transform.rotation * weldFollow.Bone.U();
+            return true;
+        }
+        return HandBoneOnItem(item, left, out bone, out _);
     }
 
     /// <summary>Where the <paramref name="left"/> hand bone sits on <paramref name="item"/> as it lies now: the
@@ -1082,7 +1100,8 @@ public partial class AvatarPoseDriver
     /// 0.07 m off per unit of share eased (vr.598, the left hand at drawn size 1: 0.033 m). While both hands hold the
     /// book it follows the two-hand hold's main grip instead (<see cref="FollowBookGrips"/>), which the solve and the
     /// main arm hold: following the one-hand bone there pulled the weld off that grip as the share eased. A join and a
-    /// release ease between the two (Core <see cref="WeldFollow"/>). Only on a real move, measured from the last written
+    /// release ease the gap between the two out (Core <see cref="WeldFollow"/>), and the drawn hand rides it
+    /// (<see cref="HeldGripBone"/>). Only on a real move, measured from the last written
     /// value (ArmReach.AnchorMoved), as FollowHeld gates HeldShift's <c>anchor</c>: a write may rebuild the joint's frame
     /// from the bodies' poses now (#23). Float noise on a still book writes nothing, and a book that closes again lands
     /// within 2 mm of its pivot. Non-book pivots move only with the choice, which re-welds. A wrist offset changed in the
@@ -1222,7 +1241,8 @@ public partial class AvatarPoseDriver
         }
         else if (!same)
         {
-            // Another item: no ease, weld or two-hand hold left over from the last one.
+            // Another item: no ease, weld, two-hand hold or book share left over from the last one.
+            hold.ForgetGuards();
             equipPick = false;
             handoffAt = -10f;
             handoffReweld = false;

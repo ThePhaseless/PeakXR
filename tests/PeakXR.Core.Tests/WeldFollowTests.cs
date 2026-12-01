@@ -2,8 +2,9 @@ namespace PeakXR.Core.Tests;
 
 /// <summary>
 /// The bone a book's weld follows (#221, round 5): the one-hand pose's bone, or while both hands hold the book the
-/// two-hand hold's main grip, which the solve and the main arm also hold. A switch between them eases on the item's
-/// own release curve, so neither the join nor the release moves the weld in one write.
+/// two-hand hold's main grip, which the solve and the main arm also hold. A switch between them eases the gap out on the
+/// item's own release curve, so neither the join nor the release moves the weld in one write, and a target the covers
+/// move mid-ease is tracked, not trailed.
 /// </summary>
 public class WeldFollowTests
 {
@@ -128,6 +129,77 @@ public class WeldFollowTests
         var mid = follow.Step(false, OneHand, TwoHand, 2.1f);
         Assert.True(Vector3.Distance(mid, TwoHand) > 0.001f);
         TestUtil.Near(mid, follow.Step(true, OneHand, TwoHand, 2.1f + Dt));
+    }
+
+    [Fact]
+    public void AReleaseWhileTheOneHandBoneMoves_TracksIt_EasingOnlyTheGap()
+    {
+        // The covers still move at the release: the one-hand bone rides the pivot through the ease. The weld keeps the
+        // gap the switch found and eases that out, so it never trails the moving bone (base: a frozen point did).
+        var follow = Welded(true, TwoHand, 0f);
+        follow.Step(true, OneHand, TwoHand, 1f);
+        follow.Step(false, OneHand, TwoHand, 2f);
+        var gap = TwoHand - OneHand;
+        for (float t = 2f + Dt; t < 2.5f; t += Dt)
+        {
+            var moving = OneHand + new Vector3(0f, 0.12f * (t - 2f), 0f);
+            float w = HoldHands.Ease(t - 2f, HoldHands.EaseSeconds);
+            TestUtil.Near(moving + (1f - w) * gap, follow.Step(false, moving, TwoHand, t));
+        }
+    }
+
+    [Fact]
+    public void AJoinWhileTheCoversMove_TracksTheMovingTwoHandGrip_EasingOnlyTheGap()
+    {
+        var follow = Welded(false, OneHand, 0f);
+        follow.Step(false, OneHand, TwoHand, 1f);
+        follow.Step(true, OneHand, TwoHand, 2f);
+        var gap = OneHand - TwoHand;
+        for (float t = 2f + Dt; t < 2.5f; t += Dt)
+        {
+            var pivotMoved = TwoHand + new Vector3(-0.08f * (t - 2f), 0f, 0.04f * (t - 2f));
+            float w = HoldHands.Ease(t - 2f, HoldHands.EaseSeconds);
+            TestUtil.Near(pivotMoved + (1f - w) * gap, follow.Step(true, OneHand, pivotMoved, t));
+        }
+    }
+
+    [Fact]
+    public void Bone_IsTheLastStep_OffTheOneHandBoneWhileJoinedOrEasing()
+    {
+        // The drawn hand rides Bone while OffOneHand (AvatarPoseDriver.HeldGripBone), as the welded ragdoll hand does.
+        var follow = Welded(false, OneHand, 0f);
+        Assert.False(follow.OffOneHand(Dt));
+        var joined = follow.Step(true, OneHand, TwoHand, 1f);
+        Assert.Equal(joined, follow.Bone);
+        Assert.True(follow.OffOneHand(5f));
+        follow.Step(false, OneHand, TwoHand, 5f);
+        var mid = follow.Step(false, OneHand, TwoHand, 5.1f);
+        Assert.Equal(mid, follow.Bone);
+        Assert.True(follow.OffOneHand(5.1f));
+        TestUtil.Near(OneHand, follow.Step(false, OneHand, TwoHand, 5.3f));
+        Assert.False(follow.OffOneHand(5.3f));
+    }
+
+    [Theory]
+    [InlineData(0.006f)]
+    [InlineData(0.033f)]
+    public void TheReleaseClause_CatchesTheCarryInOneFrame_PassesTheFollowsEase(float carry)
+    {
+        // vr.598's release clause (HoldHands.ReleaseJumped with SelfTestRunner's BookReleasePop, 0.005 m) on the drawn
+        // main bone at 90 Hz: one frame onto the one-hand bone (the drawn hand off the ragdoll, no follow) is a pop at
+        // the smallest measured carry; riding the follow's ease is none.
+        const float pop = 0.005f;
+        var two = OneHand + new Vector3(carry, 0f, 0f);
+        Assert.True(HoldHands.ReleaseJumped(carry, Dt, carry, pop));
+        var follow = Welded(true, two, 0f);
+        follow.Step(true, OneHand, two, 1f);
+        var last = follow.Step(false, OneHand, two, 2f);
+        for (float t = 2f + Dt; t < 2.55f; t += Dt)
+        {
+            var now = follow.Step(false, OneHand, two, t);
+            Assert.False(HoldHands.ReleaseJumped(Vector3.Distance(now, last), Dt, carry, pop));
+            last = now;
+        }
     }
 
     /// <summary>The fastest a 0.033 m switch may move the weld in one 90 Hz tick: smoothstep's peak rate.</summary>

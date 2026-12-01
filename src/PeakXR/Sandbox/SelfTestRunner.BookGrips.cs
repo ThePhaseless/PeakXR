@@ -705,7 +705,8 @@ internal sealed partial class SelfTestRunner
     /// fails. Sampled on until the share has eased after the covers settle: the main bone's offset from
     /// <c>MainBookGrip</c> changes by <see cref="BookTwoHandSettled"/> at most from the start. Then the free hand lets go
     /// with the book open (the weld's carry largest): no frame of the drawn book or the main bone steps past the release
-    /// ease plus <see cref="BookReleasePop"/>. The book is closed in one hand.</summary>
+    /// ease plus <see cref="BookReleasePop"/>, and the hold left two hands within the window (LocalHold.TwoHand and the
+    /// pose's TwoHandHold false). The book is closed in one hand, neither flag set on any frame of the close.</summary>
     IEnumerator BookOpenTwoHands(
         Item held,
         ItemHoldInfo info,
@@ -859,9 +860,12 @@ internal sealed partial class SelfTestRunner
         // Noted: how far the free bone itself went, against the spread's growth (a hand that stayed put moves 0).
         float freeMoved = Vector3.Distance(DrawnHandBone(c, free), freeBone0);
         // The free hand lets go while the book is open, its share away from the join's: the weld's bone eases from the
-        // two-hand grip onto the one-hand pose with the item (Core WeldFollow), so neither the drawn book nor the main
-        // bone, both read in the still main hand, may step past the release ease's own rate plus BookReleasePop.
+        // two-hand grip onto the one-hand pose with the item (Core WeldFollow), and the drawn main hand, off the ragdoll
+        // now, rides that ease (AvatarPoseDriver.HeldGripBone), so neither the drawn book nor the main bone, both read in
+        // the still main hand, may step past the release ease's own rate plus BookReleasePop. The hold must have left
+        // two hands within the window, or nothing was released.
         var release = new List<Vector3>();
+        bool released = false;
         float releaseBookNet = 0f,
             releaseBoneNet = 0f;
         Vector3 InMain(Vector3 p) =>
@@ -881,6 +885,7 @@ internal sealed partial class SelfTestRunner
                 yield return endOfFrame;
                 if (held == null)
                     break;
+                released |= !LocalHold.TwoHand && !PoseOf(c).TwoHandHold;
                 var bookNow = BookNow();
                 var boneNow = InMain(DrawnHandBone(c, left));
                 release.Add(
@@ -904,8 +909,8 @@ internal sealed partial class SelfTestRunner
         bool popped = false;
         foreach (var r in release)
         {
-            // When the largest step came, from the grip opening: a drawn hand leaving the ragdoll lands on the release
-            // frame, a weld written at the hand-off's end about 0.25 s later.
+            // When the largest step came, from the grip opening: a drawn hand put on the one-hand bone at once lands on
+            // the release frame, a weld written at the hand-off's end about 0.25 s later.
             sinceOpen += r.z;
             if (Mathf.Max(r.x, r.y) > Mathf.Max(bookPop, bonePop))
                 popAt = sinceOpen;
@@ -915,16 +920,27 @@ internal sealed partial class SelfTestRunner
                 HoldHands.ReleaseJumped(r.x, r.z, releaseBookNet, BookReleasePop)
                 || HoldHands.ReleaseJumped(r.y, r.z, releaseBoneNet, BookReleasePop);
         }
+        // Whether the clause could see the old pop: the main bone's whole net in one frame of this run's mean length.
+        bool catchesCarry =
+            release.Count > 0
+            && HoldHands.ReleaseJumped(
+                releaseBoneNet,
+                sinceOpen / release.Count,
+                releaseBoneNet,
+                BookReleasePop
+            );
         anim.Close();
+        bool closedOneHand = true;
         float still = Now;
         for (float end = Now + 3f; Now < end && held != null && Now - still < 0.3f; )
         {
             yield return null;
+            closedOneHand &= !LocalHold.TwoHand && !PoseOf(c).TwoHandHold;
             if (info.BookMoving)
                 still = Now;
         }
         var line = F(
-            $"; two-hand open: main bone {seat0:0.000} m off the two-hand hold's grip at the start ({mainOff.magnitude:0.000} m off HoldPivot there), {main:0.000} m off its live point (this frame's or last frame's; {mainRaw:0.000} against this frame's alone) and {mainSlide:0.000} m off its place on the tracked hand at most, tracked bones {reachMain:0.00} m (main) and {reachFree:0.00} m (free) from their shoulders at most, free bone moved {freeMoved:0.000} m, free bone {second:0.000} m off its live point at most and {secondOver:0.000} m past the spread's growth (growth {grow:0.000} m; on {judged} frames with no ghost){BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}; settled ({settledFrames} frames): main bone off the two-hand hold's grip {settledOff:0.000} m at most, changed {settledDrift:0.000} m from the start (limit {BookTwoHandSettled:0.000}), turn share {shareJoin:0.00} at the join, {shareOpen:0.00} open; the free hand let go open: largest step of the drawn book {bookPop:0.000} m of {releaseBookNet:0.000} net, of the main bone {bonePop:0.000} m of {releaseBoneNet:0.000} net, over {release.Count} frames, the largest {popAt:0.00} s after the grip opened (margin {BookReleasePop:0.000})"
+            $"; two-hand open: main bone {seat0:0.000} m off the two-hand hold's grip at the start ({mainOff.magnitude:0.000} m off HoldPivot there), {main:0.000} m off its live point (this frame's or last frame's; {mainRaw:0.000} against this frame's alone) and {mainSlide:0.000} m off its place on the tracked hand at most, tracked bones {reachMain:0.00} m (main) and {reachFree:0.00} m (free) from their shoulders at most, free bone moved {freeMoved:0.000} m, free bone {second:0.000} m off its live point at most and {secondOver:0.000} m past the spread's growth (growth {grow:0.000} m; on {judged} frames with no ghost){BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}; settled ({settledFrames} frames): main bone off the two-hand hold's grip {settledOff:0.000} m at most, changed {settledDrift:0.000} m from the start (limit {BookTwoHandSettled:0.000}), turn share {shareJoin:0.00} at the join, {shareOpen:0.00} open; the free hand let go open: largest step of the drawn book {bookPop:0.000} m of {releaseBookNet:0.000} net, of the main bone {bonePop:0.000} m of {releaseBoneNet:0.000} net, over {release.Count} frames, the largest {popAt:0.00} s after the grip opened (margin {BookReleasePop:0.000}; the main bone's net in one frame would read as a pop: {catchesCarry}), left two hands {released}, closed in one hand {closedOneHand}"
         );
         note(line);
         if (held == null || !joined)
@@ -951,8 +967,12 @@ internal sealed partial class SelfTestRunner
                 );
             if (release.Count == 0)
                 failures.Add(what + ": the release was not read" + line);
+            else if (!released)
+                failures.Add(what + ": the free hand let go but the hold stayed two-handed" + line);
             else if (popped)
                 failures.Add(what + ": the book or the main bone popped at the release" + line);
+            if (!closedOneHand)
+                failures.Add(what + ": the book was not closed in one hand" + line);
             if (secondOver > BookOnPoint)
                 failures.Add(
                     what + ": the free hand lagged its edge past the spread's growth" + line
