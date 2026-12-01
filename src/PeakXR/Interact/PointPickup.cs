@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using PeakXR.Avatar;
 using PeakXR.Core;
@@ -40,6 +41,9 @@ internal static class PointPickup
     /// <summary>How many walks ran (self-test 01d: none in the flat game).</summary>
     internal static int Walks;
 
+    /// <summary>The item the last walk's aim ray hit, per hand (self-test vr.602's diagnosis).</summary>
+    private static readonly Item[] LastOnRay = new Item[2];
+
     private static void Clear(int h)
     {
         Trackers[h].Reset();
@@ -75,6 +79,7 @@ internal static class PointPickup
         )
             ? hit.collider.GetComponentInParent<Item>()
             : null;
+        LastOnRay[h] = onRay;
         RefreshNear(eye);
         var tracker = Trackers[h];
         tracker.Begin();
@@ -136,6 +141,33 @@ internal static class PointPickup
         why = e.Why;
         point = e.At;
         return true;
+    }
+
+    /// <summary>Self-test vr.602: how this hand's walk sees one item now (angle, eye gap, sight, verdict, offered) and
+    /// the tracker's pick. Allocates: never on a hot path.</summary>
+    internal static string Probe(bool left, Item item, VRRig rig)
+    {
+        int h = left ? 0 : 1;
+        var aim = rig != null ? rig.Aim(left) : null;
+        var c = Character.localCharacter;
+        if (item == null || aim == null || Interaction.instance == null)
+            return "no item, aim or Interaction";
+        var eye = PhysicalInteraction.Eye(rig);
+        var centre = item.Center();
+        bool isHit = ReferenceEquals(item, LastOnRay[h]);
+        float angle = PointPick.Angle(isHit, aim.position.N(), aim.forward.N(), centre.N());
+        float raw = ReachOut.AimDegrees(
+            aim.position.N(),
+            (aim.position + aim.forward).N(),
+            centre.N()
+        );
+        float eyeDistance = Judge(eye, item, centre, out _, out bool eyeSees);
+        bool handSees = isHit || PhysicalInteraction.Visible(aim.position, centre, item);
+        var why = PointPick.Verdict(eyeDistance, Interaction.instance.distance, eyeSees);
+        int id = item.photonView != null ? item.photonView.ViewID : -1;
+        return FormattableString.Invariant(
+            $"{item.name} view {id}: loose {Loose(item, c)}, near {Near.Contains(item)}, on ray {isHit}, angle {angle:0.0} (raw {raw:0.0}), eye {eyeDistance:0.00} m, eye sees {eyeSees}, hand sees {handSees}, verdict {why}, offered {PointPick.Offered(eyeSees, handSees)}; tracker pick {Trackers[h].Friend}, armed {Trackers[h].ArmedFriend}, ray hit {(LastOnRay[h] != null ? LastOnRay[h].name + " view " + LastOnRay[h].photonView.ViewID : "none")}"
+        );
     }
 
     /// <summary>The same reach and sight verdict for one item now (Inject's re-check before the game takes it).</summary>

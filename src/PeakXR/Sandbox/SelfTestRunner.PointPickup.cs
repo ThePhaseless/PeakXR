@@ -72,10 +72,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
 
-        // 2. The pair, 0.2 m apart across the view.
+        // 2. The pair, 0.3 m apart across the view: an Apple's solid bounds are about 0.42 m wide.
         var head = rig.Head;
-        var spotA = GroundAhead(0.8f) - Flat(head.right) * 0.10f;
-        var spotB = GroundAhead(0.8f) + Flat(head.right) * 0.10f;
+        var spotA = GroundAhead(0.8f) - Flat(head.right) * 0.15f;
+        var spotB = GroundAhead(0.8f) + Flat(head.right) * 0.15f;
         var a = SpawnTestItem(AppleFragment, spotA);
         var b = a != null ? SpawnTestItem(AppleFragment, spotB) : null;
         if (a == null || b == null)
@@ -88,18 +88,36 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         ushort appleId = a.itemID;
-        float gap = Vector3.Angle(CentreOf(a) - aim.position, CentreOf(b) - aim.position);
-        if (gap < 5f && b.rig != null)
+        // Run 2026-12-01: 6.9 deg apart, the left aim line to B's centre met A first; on the ray, A scored 0 deg and
+        // kept the pick. B moves out along the view until each aim line meets its own Apple.
+        float gap = 0f;
+        string lines = null;
+        int tries = 0;
+        for (; ; tries++)
         {
-            var moved = a.rig.position + Flat(head.right) * 0.2f;
+            gap = Vector3.Angle(CentreOf(a) - aim.position, CentreOf(b) - aim.position);
+            yield return AimFor(rig, true, () => CentreOf(b), 0.1f, null);
+            string lineB = AimLineMeets(rig, true, b, CentreOf(b));
+            yield return AimFor(rig, true, () => CentreOf(a), 0.1f, null);
+            string lineA = AimLineMeets(rig, true, a, CentreOf(a));
+            lines =
+                lineA == null && lineB == null
+                    ? null
+                    : F($"aim line to A meets {lineA ?? "A"}, to B meets {lineB ?? "B"}");
+            if ((gap >= 5f && lines == null) || tries == 2 || b.rig == null)
+                break;
+            var moved = a.rig.position + Flat(head.right) * (0.4f + 0.1f * tries);
             b.rig.position = moved;
             b.transform.position = moved;
             yield return Wait(0.2f);
-            gap = Vector3.Angle(CentreOf(a) - aim.position, CentreOf(b) - aim.position);
         }
-        if (gap < 5f)
+        if (gap < 5f || lines != null)
         {
-            SetupSkip(F($"the two Apples sit {gap:0.0} deg apart from the left aim, under 5"));
+            SetupSkip(
+                F(
+                    $"the two Apples sit {gap:0.0} deg apart from the left aim (5 needed); {lines ?? "lines clear"}"
+                )
+            );
             yield break;
         }
         var eye = EyeNow();
@@ -114,7 +132,7 @@ internal sealed partial class SelfTestRunner
                 BoundsGap(b, rig.Hand(false).position)
             );
         string pairNote = F(
-            $"A {eyeA:0.00} m / B {eyeB:0.00} m from the eye (reach {ia.distance:0.00}), {handA:0.00} / {handB:0.00} m from the hands (grab {cfg.GrabRadius:0.00}), {gap:0.0} deg apart"
+            $"A {eyeA:0.00} m / B {eyeB:0.00} m from the eye (reach {ia.distance:0.00}), {handA:0.00} / {handB:0.00} m from the hands (grab {cfg.GrabRadius:0.00}), {gap:0.0} deg apart, centres {Vector3.Distance(CentreOf(a), CentreOf(b)):0.00} m apart, Apple bounds {PhysicalInteraction.SolidBounds(a, a.Center()).size}, B moved {tries} times"
         );
         notes.Add(pairNote);
         if (
@@ -142,6 +160,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         notes.Add("aim at A armed " + ArmedId(true));
+        yield return ShotAt("vr-602-aim-a", (CentreOf(a) + CentreOf(b)) * 0.5f, 0f, hideBody: true);
 
         // 4. Stability: 1 degree to either side of the midpoint never changes the pick.
         bool side = false;
@@ -167,10 +186,23 @@ internal sealed partial class SelfTestRunner
         yield return AimFor(rig, true, () => CentreOf(b), 0.4f, () => ArmedItem(true) == b);
         if (ArmedItem(true) != b)
         {
-            Fail(F($"aimed at B for 0.4 s, still armed {Label(ArmedItem(true))}"));
+            string probe = F(
+                $"A: {PointPickup.Probe(true, a, rig)}; B: {PointPickup.Probe(true, b, rig)}"
+            );
+            yield return ShotAt(
+                "vr-602-aim-b",
+                (CentreOf(a) + CentreOf(b)) * 0.5f,
+                0f,
+                hideBody: true
+            );
+            Fail(
+                F($"aimed at B for 0.4 s, still armed {Label(ArmedItem(true))}; {probe}; ")
+                    + pairNote
+            );
             yield break;
         }
         notes.Add("aim at B armed " + ArmedId(true));
+        yield return ShotAt("vr-602-aim-b", (CentreOf(a) + CentreOf(b)) * 0.5f, 0f, hideBody: true);
 
         // 6. Grace: a glance up keeps B a moment, then clears it; back at B it arms again.
         for (int f = 0; f < 3; f++)
@@ -341,13 +373,16 @@ internal sealed partial class SelfTestRunner
             yield break;
         DespawnOne(d.gameObject);
 
-        // 10. Refusal: an armed Apple past the eye's reach and the hand pick's says "Too far".
+        // 10. Refusal: an armed Apple past the eye's reach and the hand pick's says "Too far". The head looks level,
+        // away from E: the game's reach is 2.5 m and its sphere cast 0.75 m (Interaction prefab, not the 2 / 0.5 of
+        // Interaction.cs:7-9), so a look at E would hover it out to about 3.6 m, past the 4 m search for an Apple whose
+        // bounds sit 0.27 m nearer than its centre (run 2026-12-01: no such spot).
         var spotE = GroundAhead(3.0f);
         var e = SpawnTestItem(AppleFragment, spotE);
         if (e == null)
             yield break;
         yield return RestWithinReach(e, spotE, 2.8f, 3.2f, 3.0f);
-        LookAtPoint(CentreOf(e));
+        LookAtPoint(EyeNow() + Flat(CentreOf(e) - EyeNow()) * 2f, exact: true);
         yield return Wait(0.3f);
         HandBesideHead(true);
         Script(true).TriggerTouch = true;
@@ -361,11 +396,12 @@ internal sealed partial class SelfTestRunner
         float centreE = Vector3.Distance(eye, CentreOf(e));
         bool seesE = PhysicalInteraction.Visible(eye, CentreOf(e), e);
         string refuseNote = F(
-            $"E {eyeE:0.00} m from the eye (sphere cast {ia.distance + 1.5f * ia.area:0.00}), centre {centreE:0.00} m (search {PointPick.Search:0.0}), {handE:0.00} m from the hand (hand pick {handPickE:0.00}), seen {seesE}"
+            $"E {eyeE:0.00} m from the eye (reach {ia.distance:0.00}), centre {centreE:0.00} m (search {PointPick.Search:0.0}), {handE:0.00} m from the hand (hand pick {handPickE:0.00}), seen {seesE}, hovered {Label(ia.currentHovered)}"
         );
         notes.Add(refuseNote);
         if (
-            eyeE <= ia.distance + 1.5f * ia.area
+            eyeE <= ia.distance + 0.05f
+            || ia.currentHovered != null
             || centreE > PointPick.Search - 0.2f
             || handE - 0.1f <= handPickE
             || !seesE
@@ -403,12 +439,13 @@ internal sealed partial class SelfTestRunner
         yield return GripTo(true, 0f, 0.1f);
         DespawnOne(e.gameObject);
 
-        // 11. Pointing reaches past the glow: the hand-aimed Interact takes F, and the armed "too far" stays quiet.
-        var spotF = GroundAhead(1.55f);
+        // 11. Pointing reaches past the glow: the hand-aimed Interact takes F, and the armed "too far" stays quiet. F
+        // rests past the 2.5 m eye reach (Interaction prefab) and inside the pointing hand's pick, about 3.2 m.
+        var spotF = GroundAhead(2.45f);
         var fItem = SpawnTestItem(AppleFragment, spotF);
         if (fItem == null)
             yield break;
-        yield return RestWithinReach(fItem, spotF, 1.4f, 1.7f, 1.55f);
+        yield return RestWithinReach(fItem, spotF, 2.3f, 2.6f, 2.45f);
         yield return PointFarSetup(rig, ia, fItem, "F", notes);
         if (!pointFarReady)
             yield break;
@@ -448,11 +485,11 @@ internal sealed partial class SelfTestRunner
             yield break;
 
         // 11b. A press landing exactly on 0.6, before the hand reads as pointing, gets no "Too far" either.
-        var spotF2 = GroundAhead(1.55f);
+        var spotF2 = GroundAhead(2.45f);
         var f2 = SpawnTestItem(AppleFragment, spotF2);
         if (f2 == null)
             yield break;
-        yield return RestWithinReach(f2, spotF2, 1.4f, 1.7f, 1.55f);
+        yield return RestWithinReach(f2, spotF2, 2.3f, 2.6f, 2.45f);
         yield return PointFarSetup(rig, ia, f2, "F2", notes);
         if (!pointFarReady)
             yield break;
