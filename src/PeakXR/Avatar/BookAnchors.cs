@@ -7,8 +7,9 @@ using NVector3 = System.Numerics.Vector3;
 namespace PeakXR.Avatar;
 
 /// <summary>
-/// A held book's live grip anchors (plan assumptions 7 and 15): its right and left outer edges, the tray and the
-/// centre, read from the two cover bones so the hand stays on the edge the player sees while the book opens. Item frame
+/// A held book's live grip anchors (plan assumptions 7 and 15): its right outer edge, the left hand's hold on cover R
+/// (Core <see cref="BookGripEntry.LeftHold"/>, #221 round 7), the tray and the centre, read from the two cover bones so
+/// the right hand stays on the edge the player sees and the left on the back cover while the book opens. Item frame
 /// at game size; for the Guidebook also <c>bookTransform</c>'s own local frame, mapped to the item frame by the rest
 /// matrix (<see cref="BookGripEntry.BookRestInItem"/>), so where vanilla or HandBook puts the open book never reaches the
 /// item hold. One per <see cref="ItemHoldInfo"/>.
@@ -130,13 +131,34 @@ internal sealed class BookAnchors
             Plugin.Log.LogInfo($"[avatar] book anchors {target.name}: static");
     }
 
+    /// <summary>A Unity matrix (column vectors) as Core's row-vector <see cref="NMatrix4x4"/>: its transpose.</summary>
+    private static NMatrix4x4 Rows(Matrix4x4 m) =>
+        new(
+            m.m00,
+            m.m10,
+            m.m20,
+            m.m30,
+            m.m01,
+            m.m11,
+            m.m21,
+            m.m31,
+            m.m02,
+            m.m12,
+            m.m22,
+            m.m32,
+            m.m03,
+            m.m13,
+            m.m23,
+            m.m33
+        );
+
     private static bool Near(Matrix4x4 bindpose, NVector3 measured) =>
         (
             bindpose.inverse.GetColumn(3) - new Vector4(measured.X, measured.Y, measured.Z, 1f)
         ).sqrMagnitude
         <= BindTolerance * BindTolerance;
 
-    /// <summary>The live right edge, left edge, tray and centre (item frame, game size), or the static closed
+    /// <summary>The live right edge, left hand's hold, tray and centre (item frame, game size), or the static closed
     /// points.</summary>
     public void Points(out Vector3 r, out Vector3 l, out Vector3 t, out Vector3 c)
     {
@@ -182,11 +204,16 @@ internal sealed class BookAnchors
             return;
         }
         readFrame = Time.frameCount;
-        var sl = frame.InverseTransformPoint(boneL.TransformPoint(entry.SpineL.U())).N();
-        var el = frame.InverseTransformPoint(boneL.TransformPoint(entry.EdgeL.U())).N();
-        var sr = frame.InverseTransformPoint(boneR.TransformPoint(entry.SpineR.U())).N();
-        var er = frame.InverseTransformPoint(boneR.TransformPoint(entry.EdgeR.U())).N();
-        BookGrip.Points(sl, el, sr, er, uBook, out var r, out var l, out var c);
+        var toFrame = frame.worldToLocalMatrix;
+        BookGrip.Points(
+            entry,
+            Rows(toFrame * boneL.localToWorldMatrix),
+            Rows(toFrame * boneR.localToWorldMatrix),
+            uBook,
+            out var r,
+            out var l,
+            out var c
+        );
         var t = BookGrip.TrayPoint(c, vBook, entry.TrayDrop);
         var cItem = NVector3.Transform(c, rest).U();
         var rItem = NVector3.Transform(r, rest).U();

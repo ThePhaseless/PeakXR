@@ -213,11 +213,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         bool free = !left;
         float f = HeldItemScale.Factor(held);
-        // The anchors under the bone points: the bare edges, mid-height, and the closed centre between them.
+        // The anchors under the bone points: the bare main point, mid-height, and the closed centre between the outer edges.
         var mainEdge = info.BookPoint(BookHold.Edge, left);
         var mainEdgeAnchor = mainEdge - entry.HandOffset(BookHold.Edge, left, f).U();
-        var centre =
-            (info.BookPoint(BookHold.Edge, true) + info.BookPoint(BookHold.Edge, false)) * 0.5f;
+        var centre = info.BookCentre;
         // (a) the taken tray: the main fist itself.
         yield return BookRefused(
             held,
@@ -392,8 +391,7 @@ internal sealed partial class SelfTestRunner
             || Vector3.Distance(b, own) > 0.001f
         )
             failures.Add(item + ": SecondLineHold is not the free hand's own edge as one point");
-        var centre =
-            (info.BookPoint(BookHold.Edge, true) + info.BookPoint(BookHold.Edge, false)) * 0.5f;
+        var centre = info.BookCentre;
         foreach (var probe in new[] { wrong, own, tray, centre })
         {
             if (!info.SecondSpotHold(left, probe, out var spot))
@@ -583,8 +581,7 @@ internal sealed partial class SelfTestRunner
         if (held != null)
         {
             travel = Vector3.Distance(info.BookPoint(BookHold.Edge, !left), freeEdge0);
-            var centre =
-                (info.BookPoint(BookHold.Edge, true) + info.BookPoint(BookHold.Edge, false)) * 0.5f;
+            var centre = info.BookCentre;
             centreOff = Vector3.Distance(info.Middle(left), centre);
             // The guard measured the closed book at the hold's start and keeps that share: how deep the drawn forearm
             // sits in the open one is noted, not judged, this round (#221).

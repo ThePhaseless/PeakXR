@@ -95,8 +95,8 @@ public class BookGripTests
         foreach (var name in Books)
         {
             var e = Get(name);
-            Pose(e, 0f, out var sl, out var el, out var sr, out var er);
-            BookGrip.Points(sl, el, sr, er, e.U, out var right, out var left, out var centre);
+            var bone = ClosedBoneMatrix(e);
+            BookGrip.Points(e, bone, bone, e.U, out var right, out var left, out var centre);
             TestUtil.Near(e.ClosedRight, right, 0.002f);
             TestUtil.Near(e.ClosedLeft, left, 0.002f);
             TestUtil.Near(e.ClosedCentre, centre, 0.002f);
@@ -181,6 +181,95 @@ public class BookGripTests
         }
     }
 
+    /// <summary>The closed pose's bone-to-item matrix (row vectors), as <see cref="ClosedBone"/> maps a point.</summary>
+    static Matrix4x4 ClosedBoneMatrix(BookGripEntry e)
+    {
+        const float s = 0.25736f;
+        var n = s * e.N;
+        var u = s * e.U;
+        var v = s * e.V;
+        var o = ClosedBone(e)(Vector3.Zero);
+        return new Matrix4x4(
+            n.X,
+            n.Y,
+            n.Z,
+            0f,
+            u.X,
+            u.Y,
+            u.Z,
+            0f,
+            v.X,
+            v.Y,
+            v.Z,
+            0f,
+            o.X,
+            o.Y,
+            o.Z,
+            1f
+        );
+    }
+
+    [Theory]
+    [InlineData("BookOfBones")]
+    [InlineData("Guidebook")]
+    public void LeftHold_StaysRigidToCoverR_ThroughAnOpenThatMovesBothCovers(string name)
+    {
+        // #221 round 7: the left hand held the left outer edge, which rides cover L, the front cover that swings open;
+        // in the rig it stepped four times as far per frame as the right edge (0.30 m against 0.07 at the close). The
+        // left hand holds cover R, the back cover, instead: its point keeps its place on cover R through an open in
+        // which cover R itself turns and the whole book slides (BookOfBones' clip turns cover R 19 degrees and slides
+        // the book 0.21 m along u), and it steps no faster than the right edge.
+        var e = Get(name);
+        var closed = ClosedBoneMatrix(e);
+        var hinge = Vector3.Transform(Vector3.Zero, closed);
+        var axis = Vector3.Normalize(e.V);
+        var about = Matrix4x4.CreateTranslation(-hinge);
+        float rad = MathF.PI / 180f;
+        Vector3 lastLeft = default,
+            lastRight = default;
+        float stepLeft = 0f,
+            stepRight = 0f;
+        for (int i = 0; i <= 60; i++)
+        {
+            float t = i / 60f;
+            var book =
+                about
+                * Matrix4x4.CreateFromAxisAngle(axis, -19f * t * rad)
+                * Matrix4x4.CreateTranslation(hinge + 0.21f * t * e.U);
+            var boneR = closed * book;
+            var boneL =
+                closed
+                * about
+                * Matrix4x4.CreateFromAxisAngle(axis, 162f * t * rad)
+                * Matrix4x4.CreateTranslation(hinge)
+                * book;
+            BookGrip.Points(e, boneL, boneR, e.U, out var right, out var left, out var centre);
+            Assert.True(Matrix4x4.Invert(boneR, out var inv));
+            TestUtil.Near(e.LeftHold, Vector3.Transform(left, inv), 1e-3f);
+            // The centre (and the tray under it) still comes from the two outer edges.
+            var outerLeft = BookGrip.EdgePoint(
+                Vector3.Transform(e.SpineL, boneL),
+                Vector3.Transform(e.EdgeL, boneL),
+                e.U,
+                -1f
+            );
+            TestUtil.Near((right + outerLeft) * 0.5f, centre, 1e-4f);
+            if (i == 0)
+                TestUtil.Near(e.ClosedLeft, left, 0.002f);
+            else
+            {
+                stepLeft = MathF.Max(stepLeft, Vector3.Distance(left, lastLeft));
+                stepRight = MathF.Max(stepRight, Vector3.Distance(right, lastRight));
+            }
+            lastLeft = left;
+            lastRight = right;
+        }
+        Assert.True(
+            stepLeft <= 1.5f * stepRight,
+            $"{name}: left step {stepLeft} against right {stepRight}"
+        );
+    }
+
     [Fact]
     public void EdgePoint_ZeroLengthCoverIsItsSpine()
     {
@@ -196,11 +285,13 @@ public class BookGripTests
         out Vector3 right,
         out Vector3 left,
         out Vector3 centre,
-        out Vector3 tray
+        out Vector3 tray,
+        out Vector3 leftHold
     )
     {
         if (name == "BookOfBones")
         {
+            leftHold = new(-0.0322f, -0.0717f, 0.1797f);
             right = new(0.378107f, -0.003340f, 0.051437f);
             left = new(-0.365026f, -0.006573f, 0.057585f);
             centre = new(0.006541f, -0.004956f, 0.054511f);
@@ -208,6 +299,7 @@ public class BookGripTests
         }
         else
         {
+            leftHold = new(-0.0194f, 0.0102f, -0.0061f);
             right = new(0.406874f, 0.010246f, -0.027796f);
             left = new(-0.406874f, 0.010246f, -0.027796f);
             centre = new(0f, 0.010246f, -0.027796f);
@@ -222,7 +314,7 @@ public class BookGripTests
     public void OpenOffset_FromTheHandReachesTheOpenCentre(string name, float factor)
     {
         var e = Get(name);
-        OpenEnd(name, out var right, out var left, out var centre, out var tray);
+        OpenEnd(name, out var right, out _, out var centre, out var tray, out var left);
         TestUtil.Near(tray, BookGrip.TrayPoint(centre, e.V, e.TrayDrop), 0.005f);
         var rest = e.BookRestInItem;
         foreach (bool forLeft in new[] { false, true })
@@ -244,10 +336,33 @@ public class BookGripTests
     }
 
     [Theory]
-    // books.py's OpenOffset (open centre minus the hand bone), item frame.
-    [InlineData("BookOfBones", 0.75f, -0.4782f, -0.0016f, 0.0031f, 0.2737f, 0.2021f)]
-    [InlineData("BookOfBones", 1f, -0.4516f, -0.0016f, 0.0031f, 0.2563f, 0.1928f)]
-    [InlineData("Guidebook", 1f, -0.4869f, 0f, 0f, 0.3169f, 0.0495f)]
+    // books.py's OpenOffset (open centre minus the hand bone), item frame; the left hand's from its hold on cover R
+    // (the open centre minus the hold, less the mirrored edge offset).
+    [InlineData(
+        "BookOfBones",
+        0.75f,
+        -0.4782f,
+        -0.0016f,
+        0.0031f,
+        0.2737f,
+        0.2021f,
+        0.1455f,
+        0.0667f,
+        -0.1252f
+    )]
+    [InlineData(
+        "BookOfBones",
+        1f,
+        -0.4516f,
+        -0.0016f,
+        0.0031f,
+        0.2563f,
+        0.1928f,
+        0.1188f,
+        0.0667f,
+        -0.1252f
+    )]
+    [InlineData("Guidebook", 1f, -0.4869f, 0f, 0f, 0.3169f, 0.0495f, 0.0994f, 0f, -0.0217f)]
     public void OpenOffset_MatchesTheMeasurement(
         string name,
         float factor,
@@ -255,7 +370,10 @@ public class BookGripTests
         float ry,
         float rz,
         float ty,
-        float tz
+        float tz,
+        float lx,
+        float ly,
+        float lz
     )
     {
         var e = Get(name);
@@ -268,7 +386,7 @@ public class BookGripTests
             0.001f
         );
         TestUtil.Near(
-            new Vector3(-rx, -ry, -rz) + drop,
+            new Vector3(lx, ly, lz) + drop,
             e.OpenOffset(BookHold.Edge, true, factor),
             0.001f
         );
@@ -507,8 +625,14 @@ public class BookGripTests
         out Vector3 trayL
     )
     {
-        Pose(e, degrees, out var sl, out var el, out var sr, out var er);
-        BookGrip.Points(sl, el, sr, er, e.U, out var r, out var l, out var c);
+        var closed = ClosedBoneMatrix(e);
+        var hinge = Vector3.Transform(Vector3.Zero, closed);
+        var boneL =
+            closed
+            * Matrix4x4.CreateTranslation(-hinge)
+            * Matrix4x4.CreateFromAxisAngle(Vector3.Normalize(e.V), degrees * MathF.PI / 180f)
+            * Matrix4x4.CreateTranslation(hinge);
+        BookGrip.Points(e, boneL, closed, e.U, out var r, out var l, out var c);
         var tray = BookGrip.TrayPoint(c, e.V, e.TrayDrop);
         right = r + e.HandOffset(BookHold.Edge, false, factor);
         left = l + e.HandOffset(BookHold.Edge, true, factor);
@@ -519,7 +643,7 @@ public class BookGripTests
     [Theory]
     [InlineData("BookOfBones", 0.75f)]
     [InlineData("BookOfBones", 1f)]
-    public void TwoHandOpen_EitherMainHand_StaysOnItsLivePoint_WhileTheLeftEdgeStepsFaster(
+    public void TwoHandOpen_EitherMainHand_StaysOnItsLivePoint_AndTheLeftStepsNoFaster(
         string name,
         float factor
     )
@@ -527,8 +651,9 @@ public class BookGripTests
         // vr.598 read the left main hand 0.064 m off its live point and the right 0.019 (#221, round 5). Through the
         // driver's own two-hand chain (AvatarPoseDriver.FollowBookGrips, then TwoHandPose.Solve with holdFirst), with
         // still hands mirrored across the body, the main hand stays on its live point exactly for either hand: the
-        // shared math has no mirror error. What differs is the book: the left edge rides cover L, which swings, and
-        // steps about four times as far per frame as the right edge on cover R, which stays.
+        // shared math has no mirror error. What differed was the book: the left outer edge rides cover L, which
+        // swings, and stepped about four times as far per frame as the right edge. The left hand now holds cover R
+        // (round 7), so its point steps no faster than the right edge.
         var e = Get(name);
         float[] largest = new float[2];
         for (int h = 0; h < 2; h++)
@@ -570,7 +695,7 @@ public class BookGripTests
             }
         }
         Assert.True(
-            largest[1] > 3f * largest[0],
+            largest[1] <= largest[0] + 1e-4f,
             $"left step {largest[1]} against right {largest[0]}"
         );
     }

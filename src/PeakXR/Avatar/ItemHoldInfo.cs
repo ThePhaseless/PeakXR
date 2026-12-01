@@ -677,7 +677,8 @@ internal sealed class ItemHoldInfo
 
     /// <summary>
     /// Where the <paramref name="forLeft"/> hand bone sits on the bound book's <paramref name="hold"/>: its own live
-    /// edge or the tray (<see cref="BookAnchors"/>), plus the fist seated on the drawn book (Core
+    /// edge (for the left hand its hold on cover R, Core <see cref="BookGripEntry.LeftHold"/>) or the tray
+    /// (<see cref="BookAnchors"/>), plus the fist seated on the drawn book (Core
     /// <see cref="BookGripEntry.HandOffset"/> at <see cref="HeldItemScale.Factor"/>). Item frame, game size, as
     /// authored for that hand: no book point mirrors. Zero when the item is no book.
     /// </summary>
@@ -691,6 +692,19 @@ internal sealed class ItemHoldInfo
             : forLeft ? l
             : r;
         return anchor + book.HandOffset(hold, forLeft, HeldItemScale.Factor(item)).U();
+    }
+
+    /// <summary>The bound book's live centre between its two outer edges (item frame, game size), which the left
+    /// hand's hold on cover R no longer marks; zero when the item is no book.</summary>
+    internal Vector3 BookCentre
+    {
+        get
+        {
+            if (!IsBook)
+                return Vector3.zero;
+            anchors.Points(out _, out _, out _, out var c);
+            return c;
+        }
     }
 
     /// <summary>The <paramref name="forLeft"/> hand's rotation on the bound book's <paramref name="hold"/>, item

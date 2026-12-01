@@ -113,6 +113,8 @@ The static closed points, item frame, with assumption 7's `EdgePoint` at the clo
 
 The tray is `centre - drop * v`, with the drop taken as cover R's half height.
 
+These are the two outer edges, which give the centre and the tray. The left hand no longer holds the left outer edge: it holds a point on cover R (see The left hand on the back cover), and the table's `ClosedLeft` is that point.
+
 ## Hand points and rotations
 
 Rotation inputs for `GripMove.Orient(Hand_R rotation, tube, forearm)`, item frame:
@@ -131,7 +133,7 @@ The hand bone is the anchor (the edge point, or the tray) plus an item-frame off
 | Guidebook ×1 | (0.0800, 0, 0) | (0, -0.0595, -0.0495) | (0.2893, 0.0102, 0.0078) | (0.0078, -0.3066, -0.0495) |
 
 - With drawn scale f, BookOfBones' offset is A + B / f. The edge has A = 0 and B = (0.08, 0, 0): the 0.01 m seat plus the 0.07 m fist, both drawn. The tray has A = (0, 0.0230, -0.0438) and B = (0, -0.0522, -0.0279).
-- The left hand takes the right offset reflected across x = 0, at its own anchor.
+- The left hand takes the right offset reflected across x = 0, at its own anchor, the hold on cover R (The left hand on the back cover).
 - These are at mid-height. The Guidebook's edge offset now adds `EdgeDrop` = 0.2 m along -v (see The closed book at the hand); the Book of Bones keeps 0.
 - The model's bone rotations (x, y, z, w), item frame. On BookOfBones, edge (-0.4435, 0.2500, 0.4573, 0.7292) and tray (0.2696, 0.6370, 0.2811, 0.6652). On the Guidebook, edge (-0.6071, 0.3535, 0.3830, 0.5998) and tray (0.1002, 0.6862, 0.1183, 0.7107).
 - These come from `moved.py`'s bone-to-grip estimate. The runtime's `GripMove.Orient` turns the controller frame through the rig's own `ControllerToBone`, so only tube and forearm carry over exactly.
@@ -153,6 +155,7 @@ Depths are in metres, drawn, against the drawn mesh. Positive is into the mesh. 
 - The left fist also sits inside BookOfBones' spine when closed (gap 0). It would seat 0.040 m further out along -u (drawn) at ×0.75, and 0.048 m at ×1. On the Guidebook it seats at 0.010 m on the cover, but the rings meet the line 0.0195 m further out.
 - A spine standoff on the left point fixes BookOfBones (-0.018 and -0.011) and leaves the Guidebook 0.001 m over its limit. The standoff is the seat distance divided by f (game size), applied as standoff × (1 - k) with k EdgePoint's clamp fraction, so it fades out as the left point leaves the spine and stays continuous.
 - Today's game `Hand_L` hold on BookOfBones already reads past the right limit (+0.031 against +0.026).
+- Since round 7 the left hand holds a point on cover R, which includes this standoff as a constant out along -u (The left hand on the back cover). It does not fade: the point never leaves the spine.
 
 Over the open, with each bone riding its live point and the rotation constant in the item frame, the largest depths are:
 
@@ -214,11 +217,11 @@ The open centre is the midpoint of the two live edges at the last keyframe. It i
 
 | Book, scale | Edge right | Edge left | Tray |
 | --- | --- | --- | --- |
-| BookOfBones ×0.75 | (-0.4782, -0.0016, 0.0031) | (0.4782, 0.0016, -0.0031) | (0, 0.2737, 0.2021) |
-| BookOfBones ×1 | (-0.4516, -0.0016, 0.0031) | (0.4516, 0.0016, -0.0031) | (0, 0.2563, 0.1928) |
-| Guidebook ×1 | (-0.4869, 0, 0) | (0.4869, 0, 0) | (0, 0.3169, 0.0495) |
+| BookOfBones ×0.75 | (-0.4782, -0.0016, 0.0031) | (0.1455, 0.0667, -0.1252) | (0, 0.2737, 0.2021) |
+| BookOfBones ×1 | (-0.4516, -0.0016, 0.0031) | (0.1188, 0.0667, -0.1252) | (0, 0.2563, 0.1928) |
+| Guidebook ×1 | (-0.4869, 0, 0) | (0.0994, 0, -0.0217) | (0, 0.3169, 0.0495) |
 
-On BookOfBones the hand offset depends on the drawn scale (A + B / f above), so OpenOffset depends on it as well. With the edge anchor it is the open half-width plus B.x / f along -u for the right hand, and the mirror of that for the left.
+On BookOfBones the hand offset depends on the drawn scale (A + B / f above), so OpenOffset depends on it as well. With the edge anchor it is the open half-width plus B.x / f along -u for the right hand. The left column is the open centre less the left hand's hold on cover R (`OpenLeft`: (0.0388, 0.0667, -0.1252) on BookOfBones, (0.0194, 0, -0.0217) on the Guidebook), plus B.x / f along +u. books.py prints the old outer-edge column as `OpenOffset edge_left`. None of these include the Guidebook's `EdgeDrop`.
 
 Open half-size, book frame and also at `bookTransform`'s lossy scale (1, 1, 1): 0.3716 × 0.2574 m on BookOfBones and 0.4069 × 0.2574 m on the Guidebook. The half-height is the cover's own.
 
@@ -230,11 +233,51 @@ These rules come from the first rig runs (2026-11-29 and -30), not from the asse
 
 - **The front turn's share.** The forearm guard measures how much of the front turn a book may take (`HoldGuard.LargestShare`). Re-measured the frame the covers settled, the share jumped, and the open spread's middle, about 0.5 m from the fist, swung 0.03-0.08 m in the hand at drawn size 0.75 and 0.07-0.18 m at 1. The swing tracked one minus the share at pickup (about 0.4 m per unit of share at 1), so the share was the cause. Round 5 kept the share while the covers moved and eased the next one in once they settled. Since round 6 a book's share is measured once at the hold's start and kept for the whole hold, open or closed (Core `ShareHold`); a new grip (choice) or drawn size is a new hold and measures afresh, and a drop forgets both hands' shares (`ItemHoldInfo.ForgetGuards`).
 - **Two hands.** `TwoHandPose.Solve` put the midpoint of the grips on the midpoint of the hands. As the spread grew about 0.34 m between still hands, the book slid half of that through the main hand. A book now passes `holdFirst`: the main grip sits on the main hand, and the free hand's point runs off with the whole growth. The free hand still draws on its live point; its distance from its own controller grows by that much. The 0.053-0.067 m that vr.598 read for the main hand was its reference, the bare `HoldPivot`, which the front turn about the fist puts 0.04-0.07 m off the grip a join holds. The split itself never showed in that number.
-- **Left against right.** Round 5's run read the left main hand 0.064 m off its live point in a two-hand open and the right 0.019. It is no mirror error: through the driver's own chain (`FollowBookGrips`, then `TwoHandPose.Solve` with `holdFirst`) either main hand stays on its live point exactly (Core `TwoHandOpen_EitherMainHand_StaysOnItsLivePoint_WhileTheLeftEdgeStepsFaster`), and at rest both hands read alike (0.021 against 0.016 m off the join's grip, 0.018 against 0.019 at the edge pickup). The left edge rides cover L, which swings; it steps about four times as far per frame as the right edge on cover R (0.032 against 0.008 m per 90 Hz frame; 0.094 against 0.023 at the rig's 26-35 ms frames). The driver's hold reads the covers once per frame on first read, before the Animator has moved them this frame, so it places the book a frame of the open behind the drawn covers (the first diagnosis saw the step's own read off the driver's by exactly the largest step). vr.598 judges the main bone against this frame's or last frame's live point, as it judges the free bone and the one-hand fist. The lag stays: at 90 Hz it is at most 0.032 m on the left edge and 0.008 m on the right.
+- **Left against right.** Superseded by round 7 (The left hand on the back cover). Round 5's run read the left main hand 0.064 m off its live point in a two-hand open and the right 0.019. It is no mirror error: through the driver's own chain (`FollowBookGrips`, then `TwoHandPose.Solve` with `holdFirst`) either main hand stays on its live point exactly (Core `TwoHandOpen_EitherMainHand_StaysOnItsLivePoint_WhileTheLeftEdgeStepsFaster`), and at rest both hands read alike (0.021 against 0.016 m off the join's grip, 0.018 against 0.019 at the edge pickup). The left edge rides cover L, which swings; it steps about four times as far per frame as the right edge on cover R (0.032 against 0.008 m per 90 Hz frame; 0.094 against 0.023 at the rig's 26-35 ms frames). The driver's hold reads the covers once per frame on first read, before the Animator has moved them this frame, so it places the book a frame of the open behind the drawn covers (the first diagnosis saw the step's own read off the driver's by exactly the largest step). vr.598 judges the main bone against this frame's or last frame's live point, as it judges the free bone and the one-hand fist. The lag stays: at 90 Hz it is at most 0.032 m on the left edge and 0.008 m on the right.
 - **Why the share is kept (round 6).** Round 5 eased the share after an open, which turns the book about the fist and carries the hand bone round it. Three rounds of fixes made the weld follow that carry: the bone where the hold puts it, the two-hand grip while joined with an eased switch at a join or release, the drawn hand riding the weld's ease, and a re-weld after the ease behind a flag. Each added reds, and the rig showed why: the weld is angular-locked, so moving `connectedAnchor` does not turn the book (it turned 0-3.4 degrees of the 5-17 asked, the fist up to 0.033 m off its seat), and the flagged re-weld never fired. The weld only had to follow because the share changed mid-hold. With the share kept, the weld follows the bare pivot as it did in round 4, and that machinery is gone (`WeldFollow`, `HoldGuard.BoneInItem`, `BookReweldAfterEase`, `ShareHold`'s ease).
 - **Open: the forearm in the open book.** The kept share is the closed book's, so the drawn forearm may sit deeper in the open Book of Bones than the guard allows closed. vr.598 logs that depth closed and open, per hand, beside the depth the guard kept; it is not judged yet.
 - **Open: the closed Guidebook's right hold off its pose.** In vr.504 the right hold reads 0.064 m and 20 degrees off its controller pose at both drawn sizes, with the hand not landing within its 2 s (landed 2.01 s) at a share of 0.76. Before the low edge grip (round 4 runs) the same hold read share 1.00, 0.007 m and 0 degrees, landed in 0.02 s. The left hold with the low grip reads share 0.56, 0.010-0.020 m and 0-1 degrees, so the low grip does not put the pose check out of reach; the right one fails because the book lands turned against the hold. The share is not re-measured for a closed Guidebook (its held covers do not move), so it is not the round-5 re-measure. Two causes fit and neither is proven: the first share applied after the weld had locked the whole turn (20 degrees is 0.24 of a turn of about 83 degrees, the turn's size not measured here; round 5's `EaseIn` ran exactly that sequence), or the long lever of the low grip sagging the welded hand body. The next run logs the hand body's turn against the bone at landing.
 - **Version skew.** A peer on an older PeakXR holds the Guidebook at mid-edge. This build applies `EdgeDrop` locally through `BookPoint`, so it draws that peer's book 0.2 m higher against their hand. Item physics is per client; nothing on the wire changes.
+
+## The left hand on the back cover
+
+Round 6's rig run (runs 15 and 16) left five reds, all on the left hand. The left hand held the left outer edge, `EdgePoint` on cover L, the front cover that swings open. Two causes split them.
+
+**The point rode the swinging cover.** The left point stayed at the spine up to 90 degrees of the open, then slid along cover L to its free edge. In `HoldPivot`'s item frame it stepped far faster than the right edge. books.py's 90 Hz steps, in metres:
+
+| Book, clip | Right edge | Left outer edge | Left hold on cover R |
+| --- | --- | --- | --- |
+| BookOfBones open | 0.0077 | 0.0318 | 0.0077 |
+| BookOfBones close (`BookOfBonesClose`) | 0.031 | 0.160 | 0.025 |
+| Guidebook open | 0.0067 | 0.0345 | 0.0067 |
+| Guidebook close (`Guidebook_Close`) | 0.013 | 0.064 | 0.013 |
+
+The close is faster than the open, and vr.598's one-hand step reads both. At the rig's 26-35 ms frames it read 0.318 and 0.297 m (left) against 0.078 and 0.071 m (right), the close's 4-5 to 1. That is "the held point jumped". The two-hand main bone 0.040 m off its live point (right 0.011) is the same lag on a point moving four times as fast.
+
+**The closed spine sat inside the book.** vr.504 holds the book closed and still, so nothing moved there. The left fist sat at -0.207 m on BookOfBones, inside its box collider, which reaches x = -0.208 (item-grab-shapes.csv). The right fist sat 0.021 m outside the collider's +x face. The forearm guard measures against colliders (`ItemHoldInfo.Gap`), so the left forearm read 0.026 m deep against the right's 0.009. The Guidebook's left fist sat 0.004 m inside its collider and beside its rings. Its guard kept a share of 0.56 against the right's 0.76, the cover faced the eyes at 0.67 against 0.79, and it filled 0.058-0.059 of the view against master's 0.067. Forearm depths above measured this and proposed a spine standoff, which was never built.
+
+**The rule since round 7.** The left hand holds a point carried by cover R, `BookGripEntry.LeftHold` in bone R's frame: the closed spine moved out along -u past the drawn spine and the collider. On BookOfBones it also moves back along +n, away from the reader, behind the open front cover's lean. Rigid to the back cover, it steps as the right edge does. The front cover swings away from the left hand as it does from the right. The centre and the tray still come from the two outer edges. Core `BookGripTests.LeftHold_StaysRigidToCoverR_ThroughAnOpenThatMovesBothCovers` turns cover R and slides the book through the open: the point keeps its place in cover R's frame and steps no faster than the right edge.
+
+books.py's `left_hold` section measured the standoffs, in metres at game size. Fist gap and forearm depth are against the drawn mesh, depth over the open and close clips the largest:
+
+| Book, scale | Standoff out, back | Closed fist gap | Closed depth | Open-end depth | Largest depth (close) |
+| --- | --- | --- | --- | --- | --- |
+| BookOfBones ×0.75 | 0, 0 (the old spine, rigid) | 0.000 | +0.022 | +0.081 | +0.090 |
+| BookOfBones ×0.75 | 0.054, 0 | 0.010 | -0.019 | +0.057 | +0.078 |
+| BookOfBones ×0.75 | **0.054, 0.02** | 0.011 | -0.019 | +0.045 | +0.069 |
+| BookOfBones ×1 | **0.054, 0.02** | 0.013 | -0.018 | +0.039 | +0.066 |
+| BookOfBones ×0.75 | 0.054, 0.04 | 0.022 | -0.021 | +0.033 | +0.061 |
+| Guidebook ×1 | **0.025, 0** | 0.012 | -0.012 | +0.100 | +0.100 |
+| Guidebook ×1 | 0.025, 0.02 | 0.013 | -0.013 | +0.089 | +0.089 |
+
+The chosen standoffs are in bold.
+
+- **BookOfBones: 0.054 out, 0.02 back.** 0.054 m is the mesh seat books.py measured at ×0.75 (0.048 at ×1). It also clears the collider: at ×0.75 the fist (0.0133 m beyond the point, game size) ends 0.053 m outside the -x face, against the right fist's 0.021. The 0.02 m back keeps the closed fist seated (0.011 m off the spine against the 0.010 seat) and brings the open end's depth from +0.057 to +0.045. 0.04 m back reaches +0.033, but the closed fist then floats 0.022 m off the spine.
+- **Guidebook: 0.025 out, none back.** 0.025 m clears both the rings (0.0195) and the collider: the fist ends 0.021 m outside its -x face, against the right fist's 0.017. The open Guidebook is posed away from the hand (HandBook), so its open-end depth at the item hold is never drawn. A back offset would only float the closed fist off the rings.
+- **What it costs.** In the guard's 0.10 m tube model, the left forearm now sits nearer the open Book of Bones' front cover than the old outer edge did: +0.045 m at the open end against +0.023, the guard limit +0.026. The front cover opens toward the reader, about 37 degrees off cover R's plane in cover R's frame, so it lies in front of the forearm, and the fist stays outside the mesh through the clips (least gap 0.0085 m). vr.598 notes this depth and does not judge it; the next rig run decides whether it shows.
+- **Not explained.** The scale-1 left release pop: the drawn book stepped 0.008 m in a frame, of 0.026 m net, at the free hand's release, against 0.004 of 0.007 on the right. The lever from the hand to the spread changes with the hold, so the new point may move it, but nothing here traces it.
+
+The constants: `LeftHold` (0.0475, -0.1856, 0.0398) on BookOfBones and (-0.0302, -0.0729, 0.0398) on the Guidebook, bone units. `ClosedLeft` (-0.2478, -0.0647, 0.1666) and (-0.2188, 0.0102, -0.0078), item frame. `OpenLeft` as above.
 
 ## The closed book at the hand
 

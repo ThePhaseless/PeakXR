@@ -47,11 +47,16 @@ public sealed class BookGripEntry
     /// <summary>Cover R's free-edge point, bone frame.</summary>
     public Vector3 EdgeR { get; init; }
 
+    /// <summary>The left hand's hold point in cover R's bone frame (bone units): the closed spine moved out along -u
+    /// past the drawn spine and the collider, and on BookOfBones back along n (book-grips.md, The left hand on the back
+    /// cover). Carried by cover R, the back cover, which the open never swings: the left hand stays on it.</summary>
+    public Vector3 LeftHold { get; init; }
+
     /// <summary>The right edge at the closed pose (<see cref="BookGrip.EdgePoint"/>): used when the bones fail the
     /// bind check.</summary>
     public Vector3 ClosedRight { get; init; }
 
-    /// <summary>The left edge at the closed pose: cover L's spine.</summary>
+    /// <summary>The left hand's hold (<see cref="LeftHold"/>) at the closed pose.</summary>
     public Vector3 ClosedLeft { get; init; }
 
     /// <summary>The live centre at the closed pose.</summary>
@@ -108,7 +113,8 @@ public sealed class BookGripEntry
     /// <summary>The open centre minus the right edge, at the open clip's last keyframe (item frame).</summary>
     public Vector3 OpenRight { get; init; }
 
-    /// <summary>The open centre minus the left edge, at the open clip's last keyframe.</summary>
+    /// <summary>The open centre minus the left hand's hold (<see cref="LeftHold"/>), at the open clip's last
+    /// keyframe.</summary>
     public Vector3 OpenLeft { get; init; }
 
     /// <summary>The open centre minus the tray, at the open clip's last keyframe.</summary>
@@ -226,8 +232,10 @@ public static class BookGrip
             EdgeL = EdgeLBone,
             SpineR = SpineRBone,
             EdgeR = EdgeRBone,
+            // 0.054 m out past the Spine mesh, 0.02 m back behind the open front cover's lean.
+            LeftHold = new(0.0475f, -0.1856f, 0.0398f),
             ClosedRight = new(0.2093f, -0.0626f, 0.1627f),
-            ClosedLeft = new(-0.1938f, -0.0553f, 0.1490f),
+            ClosedLeft = new(-0.2478f, -0.0647f, 0.1666f),
             ClosedCentre = new(0.0078f, -0.0590f, 0.1558f),
             ClosedTray = new(0.0078f, -0.2860f, 0.0347f),
             TrayDrop = CoverHalfHeight,
@@ -242,7 +250,7 @@ public static class BookGrip
             TrayHandA = new(0f, 0.0230f, -0.0438f),
             TrayHandB = new(0f, -0.0522f, -0.0279f),
             OpenRight = new(-0.3716f, -0.0016f, 0.0031f),
-            OpenLeft = new(0.3716f, 0.0016f, -0.0031f),
+            OpenLeft = new(0.0388f, 0.0667f, -0.1252f),
             OpenTray = new(0f, 0.2271f, 0.1211f),
         },
         // Upright; exempt from HeldItemScale (f = 1), so its tray offset is measured at 1 and kept whole in A.
@@ -254,8 +262,10 @@ public static class BookGrip
             EdgeL = EdgeLBone,
             SpineR = SpineRBone,
             EdgeR = EdgeRBone,
+            // 0.025 m out past the Rings and the collider; the open book is posed away from the hand (HandBook).
+            LeftHold = new(-0.0302f, -0.0729f, 0.0398f),
             ClosedRight = new(0.2093f, 0.0102f, 0.0078f),
-            ClosedLeft = new(-0.1938f, 0.0102f, -0.0078f),
+            ClosedLeft = new(-0.2188f, 0.0102f, -0.0078f),
             ClosedCentre = new(0.0078f, 0.0102f, 0f),
             ClosedTray = new(0.0078f, -0.2471f, 0f),
             TrayDrop = CoverHalfHeight,
@@ -272,7 +282,7 @@ public static class BookGrip
             // Low on the edge: the fist's 0.035 m half length clear of the bottom corner by 0.022 m, the cover above it.
             EdgeDrop = 0.2f,
             OpenRight = new(-0.4069f, 0f, 0f),
-            OpenLeft = new(0.4069f, 0f, 0f),
+            OpenLeft = new(0.0194f, 0f, -0.0217f),
             OpenTray = new(0f, CoverHalfHeight, 0f),
         },
     };
@@ -325,6 +335,37 @@ public static class BookGrip
         right = EdgePoint(spineR, edgeR, u, 1f);
         left = EdgePoint(spineL, edgeL, u, -1f);
         centre = (right + left) * 0.5f;
+    }
+
+    /// <summary>
+    /// The live right edge, the left hand's hold and the centre from the two cover bones' frames
+    /// (<paramref name="boneL"/>, <paramref name="boneR"/>: bone units to the book frame, row vectors), with the closed
+    /// width axis <paramref name="u"/>. The left hand holds <see cref="BookGripEntry.LeftHold"/> on cover R, the back
+    /// cover, which the open never swings (#221 round 7): the left outer edge rides cover L, the front cover, and
+    /// stepped about four times as far per frame as the right edge (0.16 m per 90 Hz frame in BookOfBones' close). The
+    /// right edge and the centre still come from the two outer edges, so the tray and the open centre do not move.
+    /// </summary>
+    public static void Points(
+        BookGripEntry e,
+        Matrix4x4 boneL,
+        Matrix4x4 boneR,
+        Vector3 u,
+        out Vector3 right,
+        out Vector3 left,
+        out Vector3 centre
+    )
+    {
+        Points(
+            Vector3.Transform(e.SpineL, boneL),
+            Vector3.Transform(e.EdgeL, boneL),
+            Vector3.Transform(e.SpineR, boneR),
+            Vector3.Transform(e.EdgeR, boneR),
+            u,
+            out right,
+            out _,
+            out centre
+        );
+        left = Vector3.Transform(e.LeftHold, boneR);
     }
 
     /// <summary>The tray: <paramref name="drop"/> metres below <paramref name="centre"/> along the spine

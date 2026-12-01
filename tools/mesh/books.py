@@ -689,6 +689,7 @@ def measure(bk):
                              open_offsets=oo, inset=inset, fist_inset=fist_inset, left_depth0=left_depth0, left_gap0=left_gap0,
                              left_shift=left_shift, both=both, other_gap=other_gap, open_shift=open_shift, left_depth_shift=left_depth_shift, game_left_depth=game_left_depth)
     main_ = per_scale[s]
+    J["left_hold"] = left_hold(bk, pr, open_clip, iL, iR, cpL, pc, wc, u, n_, per_scale, Mx, points)
     # the open spread against the closed axes: the rotation is constant in the item frame (assumption 8)
     BRo, BLo2 = bk.bone_mats(wo)[iR], bk.bone_mats(wo)[iL]
     pe = points(wo)
@@ -786,6 +787,80 @@ def measure(bk):
         "travel_right": f"{trav['right']:.4f}", "travel_left": f"{trav['left']:.4f}", "travel_centre": f"{trav['centre']:.4f}",
     }
     return {"row": row, "json": J}
+
+
+CLOSE_CLIP = {"BookOfBones": "BookOfBonesClose", "Guidebook": "Guidebook_Close"}
+# (out along -u, back along +n), metres at game size: the chosen standoff per book (book-grips.md, The left hand on the
+# back cover) and the plain out-only one beside it.
+STANDOFFS = {"BookOfBones": ((0.054, 0.02), (0.054, 0.0)), "Guidebook": ((0.025, 0.0), (0.025, 0.02))}
+
+
+def left_hold(bk, pr, open_clip, iL, iR, cpL, pc, wc, u, n_, per_scale, Mx, points):
+    """The left hand's point rigid to cover R (#221 round 7): the closed spine point (cover L's, at the closed pose)
+    moved `standoff` metres out along -u and `back` along +n, carried in bone R's frame, so the open and close never move it on the book's
+    back cover. For each standoff and drawn scale: the fist's gap to the drawn mesh and the forearm depth, closed and over
+    the open and close clips; the point's largest 90 Hz step against the right edge's and today's left edge's; and the
+    fully open centre minus the point (OpenLeft)."""
+    BR0 = bk.bone_mats(wc)[iR]
+    inv_r = np.linalg.inv(BR0)
+    close_clip = bk.clips.get(CLOSE_CLIP[bk.name])
+    clips = [("open", open_clip)] + ([("close", close_clip)] if close_clip is not None else [])
+    out = {}
+    for so, back in STANDOFFS[bk.name]:
+        bone_pt = apply(inv_r, (pc["sL"] - so * u + back * n_)[None])[0]  # bone R frame, bone units
+
+        def at(world):
+            return apply(bk.bone_mats(world)[iR], bone_pt[None])[0]
+        rec = {"bone_R_point": bone_pt.tolist()}
+        for sc, d in per_scale.items():
+            off, fo, R = d["off"]["edge"], d["fist_off"]["edge"], d["G"]["edge"]["R"]
+            arm = Mx @ (R @ -F_BONE)
+            gaps, depths, behind, tags = [], [], [], []
+            for tag, cl in [("closed", bk.clips[CLOSED_CLIP[bk.name]])] + clips:
+                ts = [0.0] if tag == "closed" else sorted(set([0.0] + [t for t in cl.times if 0 <= t <= cl.stop] + [cl.stop]))
+                for t in ts:
+                    wt, at_, _ = bk.pose(cl, t)
+                    m = bk.drawn(wt, at_)
+                    bl = at(wt) + Mx @ off
+                    fl = bl + Mx @ fo
+                    gaps.append(float(m.gap(bl + (fl[None] - bl) / sc)[0] * sc))
+                    depths.append(float(depth_dir(m, bl, arm, sc)))
+                    # the fist's side of cover L's live plane: + is cover L's back (the side away from its pages)
+                    B = bk.bone_mats(wt)[iL]
+                    sp = apply(B, cpL["spine"][None])[0]
+                    nl = unit(B[:3, :3] @ np.array([1.0, 0, 0]))
+                    behind.append(float((fl - sp) @ nl))
+                    tags.append((tag, t))
+            rec[str(sc)] = {"closed_gap": gaps[0], "closed_depth": depths[0], "least_gap": min(gaps), "most_depth": max(depths),
+                            "fist_off_cover_L_plane_least": min(behind), "fist_off_cover_L_plane_most": max(behind),
+                            "depth_by_clip": {tg: max(dd for (k, _), dd in zip(tags, depths) if k == tg) for tg in dict(tags)},
+                            "open_end_depth": [dd for (k, _), dd in zip(tags, depths) if k == "open"][-1]}
+        # 90 Hz steps of the point, the right edge and today's left edge over each clip
+        steps = {}
+        for tag, cl in clips:
+            prev, st = None, {"right": 0.0, "left_today": 0.0, "left_hold": 0.0}
+            for t in list(np.arange(0, cl.stop + 1e-6, 1 / 90)) + [cl.stop]:
+                wt = bk.pose(cl, float(t))[0]
+                p = points(wt)
+                cur = {"right": p["right"], "left_today": p["left"], "left_hold": at(wt)}
+                if prev is not None:
+                    for k in st:
+                        st[k] = max(st[k], float(np.linalg.norm(cur[k] - prev[k])))
+                prev = cur
+            steps[tag] = st
+        rec["steps_90hz"] = steps
+        wo = bk.pose(open_clip, open_clip.stop)[0]
+        rec["open_point"] = at(wo).tolist()
+        rec["open_left"] = (points(wo)["centre"] - at(wo)).tolist()  # OpenLeft: the open centre minus the point
+        rec["closed_point"] = at(wc).tolist()
+        out[f"{so} {back}"] = rec
+        pr(f"left hold on cover R, standoff {so:.3f} back {back:.3f}: closed point {r3(at(wc))}, open {r3(at(wo))}, OpenLeft {r3(rec['open_left'])};"
+           f" 90 Hz steps {({k: {q: round(x, 4) for q, x in v.items()} for k, v in steps.items()})}")
+        for sc in per_scale:
+            r = rec[str(sc)]
+            pr(f"  x{sc}: closed fist gap {r['closed_gap']:.4f} depth {r['closed_depth']:+.3f}; over the clips least gap {r['least_gap']:.4f},"
+               f" most depth {r['most_depth']:+.3f} (by clip {({k: round(x, 3) for k, x in r['depth_by_clip'].items()})}, open end {r['open_end_depth']:+.3f}); fist off cover L's plane {r['fist_off_cover_L_plane_least']:+.3f}..{r['fist_off_cover_L_plane_most']:+.3f}")
+    return out
 
 
 def depth_dir(mesh_, bone, toward, s):
