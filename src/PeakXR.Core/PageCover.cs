@@ -180,6 +180,34 @@ public static class PageCover
         return new PageCoverResult(columns * rows, clear, rim, covered, least, reach);
     }
 
+    /// <summary>The distance from <paramref name="eye"/> to the nearest of the page's samples, on the grid
+    /// <see cref="Measure"/> samples (corners as there), metres: how near the eye the page itself comes, where a bounds
+    /// box of an oblique page held near the face can contain the eye (vr.598, #221 round 8).</summary>
+    public static float NearestSample(
+        Vector3 eye,
+        Vector3 bottomLeft,
+        Vector3 topLeft,
+        Vector3 topRight,
+        Vector3 bottomRight
+    )
+    {
+        int columns = SideSamples(Vector3.Distance(bottomLeft, bottomRight));
+        int rows = SideSamples(Vector3.Distance(bottomLeft, topLeft));
+        float least = float.PositiveInfinity;
+        for (int i = 0; i < columns; i++)
+        {
+            float u = (float)i / (columns - 1);
+            var bottom = Vector3.Lerp(bottomLeft, bottomRight, u);
+            var top = Vector3.Lerp(topLeft, topRight, u);
+            for (int j = 0; j < rows; j++)
+                least = MathF.Min(
+                    least,
+                    Vector3.Distance(eye, Vector3.Lerp(bottom, top, (float)j / (rows - 1)))
+                );
+        }
+        return least;
+    }
+
     /// <summary>How far the capsule <paramref name="c"/> stays off the line from <paramref name="eye"/> to the page
     /// point <paramref name="p"/>, stopped <see cref="RayStop"/> short of the page, metres; negative when it reaches
     /// into that line.</summary>

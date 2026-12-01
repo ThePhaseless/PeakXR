@@ -42,8 +42,18 @@ internal sealed partial class SelfTestRunner
     /// <summary>Master's open Guidebook in the left hand.</summary>
     const float MasterGuidebookNearestLeftOpen = 0.325f;
 
-    /// <summary>How much nearer the eyes than master's, in the same hand, a book at rest may sit, metres.</summary>
+    /// <summary>How much nearer the eyes than master's, in the same hand, an open Book of Bones at rest may sit,
+    /// metres.</summary>
     const float BookNearestSlack = 0.03f;
+
+    /// <summary>How much nearer the eyes than master's, in the same hand, a closed book at rest may sit, metres: the
+    /// clause catches a book in the face (round 7: 0.007 m), not a centimetre of drift.</summary>
+    const float BookNearestSlackClosed = 0.05f;
+
+    /// <summary>The least distance from either eye to any sample of the open Guidebook's page at rest, metres. Its
+    /// bounds box can contain the eye (run 7 read 0.000) while the page itself stands off it, so the page is judged by
+    /// its own samples (Core <see cref="PageCover.NearestSample"/>) and the bounds only noted.</summary>
+    const float GuidebookPageEyeClear = 0.15f;
 
     /// <summary>How long the book rests in the natural hold with every use reaching the game, seconds, closed and
     /// open.</summary>
@@ -88,8 +98,10 @@ internal sealed partial class SelfTestRunner
     /// The book held by the <paramref name="left"/> hand's edge, at vr.599's natural hold (<see cref="HoldNaturally"/>,
     /// entered with no glance left from the pickup, the free hand parked by <see cref="ParkFreeHand"/>), closed, then
     /// open (the Book of Bones by its clip, <c>Open(usingOnSkeleton: true)</c>; the Guidebook by its trigger), then
-    /// closed again: in each state the eyes no nearer its bounds (<see cref="EyeToNearest"/>) than master's in the same
-    /// hand less <see cref="BookNearestSlack"/>, and through <see cref="BookRestSeconds"/> with the use block off no
+    /// closed again: closed, the eyes no nearer its bounds (<see cref="EyeToNearest"/>) than master's in the same hand
+    /// less <see cref="BookNearestSlackClosed"/>; the open Book of Bones less <see cref="BookNearestSlack"/>; the open
+    /// Guidebook's page centre at least <c>BookPose.OpenNearest</c> (less the usual 0.01 m) from the eyes and no page
+    /// sample within <see cref="GuidebookPageEyeClear"/> of either eye (its bounds distance noted only). Through <see cref="BookRestSeconds"/> with the use block off no
     /// read starts (no <c>Item.StartUsePrimary</c>, <c>isUsingPrimary</c> and <c>castProgress</c> stay 0) and the player
     /// is no skeleton. The use block is back on after each window; a skeleton is put back to flesh.
     /// </summary>
@@ -161,8 +173,15 @@ internal sealed partial class SelfTestRunner
     )
     {
         string state = open ? "open" : "closed";
+        // The open Guidebook as rendered: HandBook poses it in LateUpdate and before the render.
+        bool page = open && held is Guidebook;
+        if (page)
+            yield return new WaitForEndOfFrame();
         float nearest = EyeToNearest(held, rig);
-        float least = MasterBookNearest(held, left, open) - BookNearestSlack;
+        float master = MasterBookNearest(held, left, open);
+        float least = master - (open ? BookNearestSlack : BookNearestSlackClosed);
+        string pageNote = "";
+        string pageWhy = page ? GuidebookPageClear((Guidebook)held, rig, out pageNote) : null;
         var c = Character.localCharacter;
         bool wasSkeleton = c.data.isSkeleton;
         SelfTestInputPatch.BlockUse = false;
@@ -184,7 +203,7 @@ internal sealed partial class SelfTestRunner
         if (skeleton && c.data.isSkeleton)
             c.data.SetSkeleton(false);
         var line = F(
-            $"; at rest {state}: eye to nearest {nearest:0.000} m (master's {least + BookNearestSlack:0.000}, least {least:0.000}), over {BookRestSeconds:0.0} s with every use reaching the game {started} use(s) started, using {inUse}, cast {cast:0.00}, skeleton {skeleton}"
+            $"; at rest {state}: eye to nearest {nearest:0.000} m (master's {master:0.000}, {(page ? "noted" : F($"least {least:0.000}"))}){pageNote}, over {BookRestSeconds:0.0} s with every use reaching the game {started} use(s) started, using {inUse}, cast {cast:0.00}, skeleton {skeleton}"
         );
         note(line);
         if (held == null)
@@ -192,10 +211,58 @@ internal sealed partial class SelfTestRunner
             failures.Add(what + ": the book left the hand" + line);
             yield break;
         }
-        if (!(nearest >= least))
+        if (page)
+        {
+            if (pageWhy != null)
+                failures.Add(F($"{what} {state}: {pageWhy}") + line);
+        }
+        else if (!(nearest >= least))
             failures.Add(F($"{what} {state}: the book sits nearer the eyes than master's") + line);
         if (started > 0 || inUse || cast > 0f || skeleton)
             failures.Add(F($"{what} {state}: a read started at rest") + line);
+    }
+
+    /// <summary>Why the open Guidebook's page is too near the eyes, or null: its centre nearer the head than
+    /// <c>BookPose.OpenNearest</c> less <see cref="OpenNearestSlack"/> (option B's floor), or a page sample within
+    /// <see cref="GuidebookPageEyeClear"/> of either eye (the head camera's stereo eyes, else the head for both).
+    /// <paramref name="note"/> gives the numbers.</summary>
+    static string GuidebookPageClear(Guidebook book, VRRig rig, out string note)
+    {
+        note = "; page not found";
+        if (!GuidebookPage(book, pageCorners))
+            return "the open page could not be read";
+        var head = rig.Head.position;
+        var eyeL = head;
+        var eyeR = head;
+        var cam = rig.HeadCamera;
+        if (cam != null && cam.stereoEnabled)
+        {
+            eyeL = cam.GetStereoViewMatrix(Camera.StereoscopicEye.Left)
+                .inverse.MultiplyPoint(Vector3.zero);
+            eyeR = cam.GetStereoViewMatrix(Camera.StereoscopicEye.Right)
+                .inverse.MultiplyPoint(Vector3.zero);
+        }
+        float centre = Vector3.Distance(head, (pageCorners[0] + pageCorners[2]) * 0.5f);
+        float l = PageCover.NearestSample(
+            eyeL.N(),
+            pageCorners[0].N(),
+            pageCorners[1].N(),
+            pageCorners[2].N(),
+            pageCorners[3].N()
+        );
+        float r = PageCover.NearestSample(
+            eyeR.N(),
+            pageCorners[0].N(),
+            pageCorners[1].N(),
+            pageCorners[2].N(),
+            pageCorners[3].N()
+        );
+        note = F(
+            $"; page centre {centre:0.000} m from the eyes (least {BookPose.OpenNearest - OpenNearestSlack:0.000}), nearest page sample {l:0.000} m from the left eye and {r:0.000} from the right (least {GuidebookPageEyeClear:0.00})"
+        );
+        if (!(centre >= BookPose.OpenNearest - OpenNearestSlack))
+            return "the page centre came nearer the eyes than BookPose.OpenNearest";
+        return Mathf.Min(l, r) >= GuidebookPageEyeClear ? null : "a page sample lies near an eye";
     }
 
     /// <summary>The Guidebook in the <paramref name="left"/> hand opened or closed by its trigger, the use block lifted

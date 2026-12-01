@@ -314,4 +314,30 @@ public class PageCoverTests
         );
         Assert.True(result.Covered == 0 && result.Reach <= PageCover.RimStrip, $"{result}");
     }
+
+    [Fact]
+    public void NearestSample_IsTheClosestGridSampleToTheEye()
+    {
+        // #221 round 8: an open page held near the face is judged by its own samples, not by a bounds box that can
+        // contain the eye. A page 0.4 x 0.3 m in the plane z = 0.3, the eye straight in front of its left edge's middle,
+        // then beside the page.
+        var bl = new Vector3(-0.2f, -0.15f, 0.3f);
+        var tl = new Vector3(-0.2f, 0.15f, 0.3f);
+        var tr = new Vector3(0.2f, 0.15f, 0.3f);
+        var br = new Vector3(0.2f, -0.15f, 0.3f);
+        TestUtil.Near(
+            0.3f,
+            PageCover.NearestSample(new Vector3(-0.2f, 0f, 0f), bl, tl, tr, br),
+            1e-4f
+        );
+        // Beside the page, 0.1 m off its right edge: the nearest sample is on that edge.
+        TestUtil.Near(
+            MathF.Sqrt(0.1f * 0.1f + 0.3f * 0.3f),
+            PageCover.NearestSample(new Vector3(0.3f, 0f, 0f), bl, tl, tr, br),
+            1e-4f
+        );
+        // Over the page's middle, between samples at most Spacing apart: within half a diagonal of the true distance.
+        float d = PageCover.NearestSample(new Vector3(0.0033f, 0.0047f, 0.2f), bl, tl, tr, br);
+        Assert.InRange(d, 0.1f, 0.1f + PageCover.Spacing);
+    }
 }

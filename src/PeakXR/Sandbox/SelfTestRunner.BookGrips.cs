@@ -93,7 +93,7 @@ internal sealed partial class SelfTestRunner
     /// and the drawn bone lands within <see cref="BookOnPoint"/> of the driver's grip; the free hand is offered only
     /// its own edge or the tray (<c>SecondGrip</c>, <c>SecondLineHold</c>, <c>SecondSpotHold</c>), never the holding
     /// hand's edge;</item>
-    /// <item>at vr.599's natural hold, closed and open, no nearer the eyes than master's in that hand less 0.03 m, and
+    /// <item>at vr.599's natural hold, closed and open, no nearer the eyes than master's in that hand less 0.05 m closed and 0.03 m open (the open Guidebook judged by its page samples instead), and
     /// with the use block off for 3 s no read starts and the player stays flesh (<see cref="BookNaturalRest"/>);</item>
     /// <item>the Book of Bones opened (<c>Action_BookOfBonesAnim.Open(usingOnSkeleton: true)</c>, so its own Update
     /// does not shut it, Action_BookOfBonesAnim.cs:14-27) and closed (<c>Close()</c>): the hand on its live edge, no
