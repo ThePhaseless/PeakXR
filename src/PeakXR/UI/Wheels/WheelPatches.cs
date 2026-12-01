@@ -40,8 +40,8 @@ internal static class HeadLookWhileWheelOpenPatch
 /// <summary>
 /// In VR a wheel's <c>TestSelectSliceGamepad</c> is read in the wheel's plane by <see cref="RadialWheels"/>: the game
 /// compares the vector with each slice's world-space up, which only fits a wheel facing +Z, and a resting stick
-/// would dehover a slice picked by hand every frame. inventory.vr steers the backpack wheel through this same
-/// method (<c>BodyInventory.SelectWheelSlice</c>), so one selector serves both. Wheels not on a VR hand run the
+/// would dehover a slice picked by hand every frame. The backpack wheel (<c>Inventory.PackPanel</c> off) is steered by
+/// its stick through this same method, so one selector serves both. Wheels not on a VR hand run the
 /// game's code. A/EmoteWheel.cs:106 <c>protected override void TestSelectSliceGamepad(Vector2)</c>.
 /// </summary>
 [HarmonyPatch]

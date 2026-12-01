@@ -622,54 +622,81 @@ public static class GuideTable
             )
         );
 
-        var shoulder = V(0.22f, -0.05f, -0.15f);
-        var wheelAt = V(0.15f, -0.4f, 0.38f);
-        var pocket = V(0.27f, -0.33f, 0.38f);
-        // Then an item let go into a friend's pack ahead (PackStash): the pin on the pocket nearest the hand.
-        var friendPack = V(0.05f, -0.3f, 0.65f);
-        var stashAt = friendPack + V(0.08f, 0.02f, -0.12f);
+        // The off hand takes the pack off the shoulder and carries it with its pocket panel; the other hand points at a
+        // row: grip takes, open puts. Let go over the shoulder again and the pack is worn (PackHold, issue #257).
+        var shoulder = V(-0.22f, -0.05f, -0.15f);
+        var onBack = V(0f, -0.35f, -0.25f);
+        var carry = V(-0.18f, -0.4f, 0.4f);
+        var hang = V(0f, -0.17f, 0f);
+        var panelAt = carry + V(0.1f, 0.15f, -0.02f);
+        var takeRow = panelAt + V(0f, 0.04f, 0f);
+        var putRow = panelAt + V(0f, -0.04f, 0f);
+        var pointR = V(0.15f, -0.35f, 0.3f);
         Add(
             new GuideDemo(
                 GuideTopic.Backpack,
                 "Backpack",
-                "Grip over your shoulder to pick a pocket. Let go in a pack.",
-                4.6f,
+                "Grip a shoulder for your pack. Point: grip takes, open puts.",
+                5f,
                 null,
-                restLeft,
+                T(
+                    K(0f, RestL),
+                    K(0.7f, shoulder),
+                    K(0.9f, shoulder, grip: 1f),
+                    K(1.6f, carry, grip: 1f),
+                    K(3.6f, carry, grip: 1f),
+                    K(4.2f, shoulder, grip: 1f),
+                    K(4.4f, shoulder),
+                    K(5f, RestL)
+                ),
                 T(
                     K(0f, RestR),
-                    K(0.8f, shoulder),
-                    K(1f, shoulder, grip: 1f),
-                    K(1.6f, wheelAt, grip: 1f),
-                    K(2.2f, pocket, grip: 1f),
-                    K(2.4f, pocket),
-                    K(2.8f, RestR),
-                    K(2.9f, RestR, grip: 1f),
-                    K(3.7f, stashAt, grip: 1f),
-                    K(3.9f, stashAt),
-                    K(4.6f, RestR)
+                    K(1.6f, RestR),
+                    K(2f, pointR, yaw: -50f, pitch: 5f),
+                    K(2.2f, pointR, grip: 1f, yaw: -50f, pitch: 5f),
+                    K(2.6f, pointR, grip: 1f, yaw: -50f, pitch: -5f),
+                    K(2.8f, pointR, yaw: -50f, pitch: -5f),
+                    K(3.4f, RestR),
+                    K(5f, RestR)
                 ),
                 new[]
                 {
-                    P(GuideShape.Box, 0.3f, V(0f, -0.35f, -0.25f)),
-                    P(GuideShape.Target, 0.12f, shoulder, 0f, 1f),
-                    P(GuideShape.Wheel, 0.25f, wheelAt, 1.6f, 2.4f),
-                    P(GuideShape.Notice, 0.08f, pocket, 1.9f, 2.4f),
-                    P(GuideShape.Box, 0.3f, friendPack, 2.8f, 4.6f),
+                    new GuideProp(
+                        GuideShape.Box,
+                        0.3f,
+                        T(
+                            K(0f, onBack),
+                            K(0.9f, onBack),
+                            K(1.1f, hang, anchor: L),
+                            K(4.2f, hang, anchor: L),
+                            K(4.4f, onBack)
+                        )
+                    ),
+                    P(GuideShape.Target, 0.12f, shoulder, 0f, 0.9f),
+                    P(GuideShape.Panel, 0.2f, panelAt, 1.6f, 3.6f),
+                    new GuideProp(
+                        GuideShape.Laser,
+                        0.5f,
+                        T(K(0f, Vector3.Zero, anchor: R)),
+                        1.8f,
+                        3.2f
+                    ),
+                    P(GuideShape.Notice, 0.04f, takeRow, 2f, 2.2f),
                     new GuideProp(
                         GuideShape.Ball,
                         0.08f,
                         T(K(0f, Vector3.Zero, anchor: R)),
-                        2.9f,
-                        3.9f
+                        2.2f,
+                        2.8f
                     ),
-                    P(GuideShape.Notice, 0.08f, stashAt, 3.4f, 3.9f),
+                    P(GuideShape.Notice, 0.04f, putRow, 2.6f, 2.8f),
+                    P(GuideShape.Target, 0.12f, shoulder, 3.9f, 4.4f),
                 },
                 new[]
                 {
-                    S(1.6f, CueSound.Notice, wheelAt),
-                    S(2.4f, CueSound.WouldWork, pocket),
-                    S(3.9f, CueSound.WouldWork, stashAt),
+                    S(2.2f, CueSound.WouldWork, takeRow),
+                    S(2.8f, CueSound.WouldWork, putRow),
+                    S(4.4f, CueSound.WouldWork, shoulder),
                 }
             )
         );

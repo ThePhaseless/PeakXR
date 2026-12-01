@@ -11,10 +11,11 @@ namespace PeakXR.Net;
 /// <see cref="Avatar.AvatarPoseDriver"/>. Vanilla clients see nothing new: they ignore the property
 /// and are never targeted by the event. What vanilla does see (head direction via <c>lookValues</c>)
 /// is owned by <c>player.look</c>.
-/// No Harmony patches: everything goes through public Photon callbacks and public game members
+/// The pose itself needs no Harmony patches: it goes through public Photon callbacks and public game members
 /// (Character.AllCharacters Character.cs:133, Character.localCharacter :123, data.lookValues
 /// CharacterData.cs:78, refs.hip Character.cs:44 + Bodypart.Rig Bodypart.cs:72, and the ragdoll
 /// state fields passedOut/fullyPassedOut :18-20, fallSeconds :230, isCarried :265, dead :335).
+/// Two patches draw a peer's pack in its hand while the game shows it worn (<see cref="PackPeerView"/>).
 /// </summary>
 public sealed class NetPoseFeature : Feature
 {
@@ -68,5 +69,7 @@ public sealed class NetPoseFeature : Feature
         var host = new GameObject("PeakXR.NetPose") { hideFlags = HideFlags.HideAndDontSave };
         Object.DontDestroyOnLoad(host);
         host.AddComponent<NetPoseSync>();
+        Patch(typeof(PackPeerView.Show));
+        Patch(typeof(PackPeerView.KeepHidden));
     }
 }

@@ -1,0 +1,3842 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using PeakXR.Avatar;
+using PeakXR.Core;
+using PeakXR.Interact;
+using PeakXR.Inventory;
+using PeakXR.VR;
+using TMPro;
+using UnityEngine;
+using Zorro.Core;
+using Object = UnityEngine.Object;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>
+/// The pack carry and the pocket panels (#257), in each hand: a ground pack gripped comes into that hand (Held: slot 3
+/// selected, the game's held pack), a grip over the shoulder takes your own pack off, and letting go behind the back
+/// puts it on (hotbar 4) or elsewhere drops it. Beside an item in the other hand the pack stays worn and a stand-in is
+/// drawn at the hand (Worn). Every pack in a hand shows its panel; a hand's laser on a row takes with a grip and puts
+/// with a slow release (<see cref="Inventory.PackPanel"/>, <see cref="Inventory.PackHold"/>). Steps vr.29, vr.32 and
+/// vr.588-vr.591, vr.594, vr.594b; vr.284 is in SelfTestRunner.Packs.cs and the two-client ones in SelfTestRunner.MpTest.cs.
+/// </summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>The local stand-in's object (<see cref="PackStandIn"/>, named by PackHold).</summary>
+    const string StandInName = "PeakXR_PackStandIn";
+
+    /// <summary>vr.594: the drawn fist this near the pack's top strap (m), capped or not: the strap hangs
+    /// <c>PackStrap.StrapDrop</c> (0.03 m) under the fist and a capped lift only closes that. And the Held pose and the
+    /// Worn stand-in this near each other for the same controller pose (m, degrees).</summary>
+    const float FistOnStrap = 0.03f;
+
+    const float StrapPoseGap = 0.02f;
+    const float StrapPoseTurn = 5f;
+
+    /// <summary>vr.594: the held pack's place may read this far in the ground (m) and still count as clear of it: the
+    /// lift and the check probe the same collider boxes, a few frames apart.</summary>
+    const float StrapInGround = 0.02f;
+
+    /// <summary>vr.594, capped: the Worn stand-in is laid over by the same solve as the Held pack (Core
+    /// <c>PackStrap.OutOfGround</c>) and is judged by what the player sees as well as against the Held pack. Its strap
+    /// may read this much over the drawn fist (m; the drawn hand bone against the solve's), and its lowest corner
+    /// this far over the ground (m) and still rest on it.</summary>
+    const float StrapOverFist = 0.01f;
+
+    const float StandInRestGap = 0.03f;
+
+    static PackHold Carrier => PackHold.Instance;
+    static Inventory.PackPanel Panels => Inventory.PackPanel.Instance;
+
+    /// <summary>What the carry and the panels read now, for a failure note.</summary>
+    static string PackNote()
+    {
+        var c = Character.localCharacter;
+        if (c == null || c.player == null)
+            return "no character";
+        var held = HeldItem();
+        static string Hand(bool left) =>
+            F(
+                $"{(left ? "L" : "R")} panel {Panels.HandPanel(left)} row {Panels.HandRow(left)} {Panels.HandAct(left)}/{Panels.HandVerdict(left)} grip {PhysicalInteraction.HandAction(left)}"
+            );
+        var pointedPack = Panels.PointedPack;
+        return F(
+            $"carry {Carrier.CarryHand}, last act {Carrier.LastAct}, refusal {Carrier.LastRefusal}, presses {Carrier.Presses}, slot 3 selected {PackInHand(c)}, back {(c.player.backpackSlot.IsEmpty() ? "empty" : c.player.backpackSlot.prefab.name)}, held {(held != null ? held.name : "nothing")} in {(LocalHold.ItemInLeftHand ? "L" : "R")}{HeldToHands(held)}, packHand {LocalHold.PackHand}; carried panel {Panels.Panel(Inventory.PackPanel.CarriedPanel).Open}, pointed {Panels.Panel(Inventory.PackPanel.PointedPanel).Open} ({(pointedPack != null ? pointedPack.name + " #" + pointedPack.GetInstanceID() : "none")}, point hand {Panels.PointHand}); {Hand(true)}; {Hand(false)}; queued take {Panels.TakeQueued}, panel refusal {Panels.LastRefusal}, last put {Panels.LastPut}; last {PhysicalInteraction.LastGripNote}"
+        );
+    }
+
+    /// <summary>Where the held item is against the hands (#253: a grip that joined it as a second hand).</summary>
+    static string HeldToHands(Item held)
+    {
+        var rig = VRRig.Instance;
+        if (held == null || rig == null || rig.LeftHand == null || rig.RightHand == null)
+            return "";
+        var at = held.Center();
+        return F(
+            $" ({Vector3.Distance(at, rig.LeftHand.position):0.00} m from L, {Vector3.Distance(at, rig.RightHand.position):0.00} m from R, hands {Vector3.Distance(rig.LeftHand.position, rig.RightHand.position):0.00} m apart)"
+        );
+    }
+
+    /// <summary><see cref="Until"/> whose failure carries <see cref="PackNote"/> as it was at the timeout.</summary>
+    IEnumerator UntilPack(Func<bool> condition, float seconds, string what)
+    {
+        float end = Now + seconds;
+        while (!condition())
+        {
+            if (Now > end)
+            {
+                Fail(what + ": " + PackNote());
+                yield break;
+            }
+            yield return null;
+        }
+    }
+
+    static bool BackFilled(Character c) => c.player != null && !c.player.backpackSlot.IsEmpty();
+
+    /// <summary>A Held carry in <paramref name="left"/>: slot 3 selected, the pack the held item in that hand.</summary>
+    static bool HeldCarry(Character c, bool left) =>
+        Carrier.Carrying(left)
+        && PackInHand(c)
+        && c.data.currentItem is Backpack
+        && LocalHold.ItemInLeftHand == left;
+
+    /// <summary>A Worn carry in <paramref name="left"/>: the pack on the back, drawn at that hand.</summary>
+    static bool WornCarry(Character c, bool left) =>
+        Carrier.Carrying(left) && !PackInHand(c) && BackFilled(c);
+
+    /// <summary>The last pack of <paramref name="type"/> in the item database, or null.</summary>
+    static Backpack PackPrefab(BackpackSlot.BackpackType type)
+    {
+        Backpack found = null;
+        foreach (var it in SandboxActions.Items)
+        {
+            if (it is Backpack b && b.backpackType == type)
+                found = b;
+        }
+        return found;
+    }
+
+    /// <summary>The body slot of the back (game slot 3), or -1 without body slots.</summary>
+    static int PackBodySlot()
+    {
+        var inv = BodyInventory.Instance;
+        for (int i = 0; inv.Valid && i < inv.Count; i++)
+        {
+            if (inv.Slot(i).GameSlot == 3)
+                return i;
+        }
+        return -1;
+    }
+
+    /// <summary>The shoulder pack anchor in world (behind the shoulder), where a grip takes the pack off and a
+    /// release puts it on.</summary>
+    static Vector3 ShoulderWorld() =>
+        VRRig.Instance.Origin.TransformPoint(BodyInventory.Instance.Anchor(PackBodySlot()));
+
+    /// <summary>Half a metre ahead of the eye at chest height, in world: away from the back, a drop's place.</summary>
+    static Vector3 ChestFront(float outward = 0.5f)
+    {
+        HeadFrame(out var head, out var forward, out _);
+        return VRRig.Instance.Origin.TransformPoint(head + forward * outward + Vector3.down * 0.4f);
+    }
+
+    static float Weight(Character c) =>
+        c.refs.afflictions.GetCurrentStatus(CharacterAfflictions.STATUSTYPE.Weight);
+
+    /// <summary>The worn (or carried) pack's pockets.</summary>
+    static BackpackData WornData(Character c) =>
+        BackpackReference.GetFromEquippedBackpack(c).GetData();
+
+    /// <summary>The pocket holding an item <paramref name="id"/>, or -1.</summary>
+    static int PocketOf(BackpackData data, ushort id)
+    {
+        if (data == null)
+            return -1;
+        for (int i = 0; i < data.itemSlots.Length; i++)
+        {
+            var s = data.itemSlots[i];
+            if (s != null && !s.IsEmpty() && s.prefab.itemID == id)
+                return i;
+        }
+        return -1;
+    }
+
+    /// <summary>The first empty pocket of the pack's first <paramref name="count"/> other than
+    /// <paramref name="not"/>, or -1.</summary>
+    static int EmptyPocket(BackpackData data, int count, int not = -1)
+    {
+        for (int i = 0; data != null && i < Mathf.Min(count, data.itemSlots.Length); i++)
+        {
+            if (i != not && data.itemSlots[i] != null && data.itemSlots[i].IsEmpty())
+                return i;
+        }
+        return -1;
+    }
+
+    /// <summary>Every Backpack in the scene with its state and distance from <paramref name="near"/> (flat, and up),
+    /// for a drop that landed nowhere near: whether it spawned far off, fell through, or never spawned.</summary>
+    static string GroundPacksNote(Vector3 near)
+    {
+        var parts = new List<string>();
+        foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+        {
+            if (b == null)
+                continue;
+            var at = b.Center();
+            parts.Add(
+                F(
+                    $"{b.name} #{b.GetInstanceID()} {b.itemState} {FlatDistance(at, near):0.00} m flat, {at.y - near.y:0.00} m up"
+                )
+            );
+        }
+        return parts.Count == 0 ? "no Backpack in the scene" : string.Join(", ", parts);
+    }
+
+    /// <summary>The ground pack nearest <paramref name="near"/> within <paramref name="within"/> m, or null.</summary>
+    static Backpack GroundPackNear(Vector3 near, float within)
+    {
+        Backpack best = null;
+        float bestD = within;
+        foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+        {
+            if (b == null || b.itemState != ItemState.Ground)
+                continue;
+            float d = FlatDistance(b.Center(), near);
+            if (d <= bestD)
+            {
+                bestD = d;
+                best = b;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>Ends any carry and takes the pack off (a slot-3 pack put away first), then opens both scripted hands:
+    /// the next part starts with the back empty and every grip ready for a fresh press. <c>Player.EmptySlot</c>,
+    /// Player.cs:216.</summary>
+    IEnumerator ClearBack()
+    {
+        var c = Character.localCharacter;
+        if (c == null || c.player == null)
+            yield break;
+        if (PackInHand(c))
+        {
+            c.refs.items.EquipSlot(Optionable<byte>.None);
+            yield return Wait(0.3f);
+        }
+        Carrier.End();
+        if (BackFilled(c))
+            c.player.EmptySlot(Optionable<byte>.Some(3));
+        yield return Wait(0.3f);
+        yield return OpenHands();
+    }
+
+    /// <summary>Both scripted grips open (a grip left closed by an earlier part gives the next close no press).</summary>
+    IEnumerator OpenHands()
+    {
+        if (Script(true).Grip <= 0f && Script(false).Grip <= 0f)
+            yield break;
+        Script(true).Grip = 0f;
+        Script(false).Grip = 0f;
+        yield return Wait(0.3f);
+    }
+
+    /// <summary>This scripted grip open first, so its next close is a press.</summary>
+    IEnumerator OpenFirst(bool left)
+    {
+        if (Script(left).Grip <= 0f)
+            yield break;
+        Script(left).Grip = 0f;
+        yield return Wait(0.3f);
+    }
+
+    /// <summary>Every pack this step left on the ground removed (a pass starts with none lying near): those not there
+    /// when the step began (<see cref="SnapshotItems"/> in the hand setup).</summary>
+    void ClearGroundPacks()
+    {
+        foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+        {
+            if (
+                b == null
+                || b.itemState != ItemState.Ground
+                || itemsBefore.Contains(b.GetInstanceID())
+            )
+                continue;
+            var view = b.GetComponent<Photon.Pun.PhotonView>();
+            if (view != null && (view.IsMine || Photon.Pun.PhotonNetwork.IsMasterClient))
+                Photon.Pun.PhotonNetwork.Destroy(b.gameObject);
+        }
+    }
+
+    /// <summary>The carrying hand in front of the chest on its own side, in world: where a player holds a pack while
+    /// the other hand points at its panel.</summary>
+    static Vector3 HandFront(bool left)
+    {
+        HeadFrame(out var head, out var forward, out var right);
+        var side = left ? -right : right;
+        return VRRig.Instance.Origin.TransformPoint(
+            head + forward * 0.35f + side * 0.2f + Vector3.down * 0.35f
+        );
+    }
+
+    /// <summary>Spawns <paramref name="prefab"/> <paramref name="outward"/> m ahead on the ground, or fails.</summary>
+    Backpack SpawnPack(Backpack prefab, float outward)
+    {
+        if (!SandboxActions.SpawnItemAt(prefab, GroundAhead(outward)))
+        {
+            Fail(SandboxActions.LastMessage);
+            return null;
+        }
+        spawned.Add(SandboxActions.LastSpawned);
+        var pack = SandboxActions.LastSpawned.GetComponent<Backpack>();
+        if (pack == null)
+            Fail("the spawned pack has no Backpack");
+        return pack;
+    }
+
+    /// <summary>A fresh <paramref name="prefab"/> on the back by the script (<c>Backpack.Wear</c>, Backpack.cs:51),
+    /// no carry running.</summary>
+    IEnumerator WearNew(Backpack prefab)
+    {
+        yield return ClearBack();
+        var pack = SpawnPack(prefab, PropSetOut);
+        if (pack == null)
+            yield break;
+        yield return Wait(0.4f);
+        pack.Wear(Character.localCharacter);
+        yield return UntilPack(
+            () => BackFilled(Character.localCharacter),
+            3f,
+            prefab.name + " was not worn"
+        );
+        yield return Wait(0.3f);
+    }
+
+    /// <summary>An item given into <paramref name="left"/> and gripped there (during a carry the arrival hand is the
+    /// other one whatever is asked, so ask for the free hand).</summary>
+    IEnumerator GiveTo(bool left, Item prefab)
+    {
+        if (!SandboxActions.GiveItem(prefab, left))
+        {
+            Fail(SandboxActions.LastMessage);
+            yield break;
+        }
+        yield return UntilPack(
+            () => Holding(prefab) && LocalHold.ItemInLeftHand == left,
+            5f,
+            $"{prefab.name} not in the {Side(left)} hand"
+        );
+        if (!stepOk)
+            yield break;
+        yield return null;
+        spawned.Add(HeldItem().gameObject);
+        yield return GripTo(left, 1f, 0.1f);
+    }
+
+    /// <summary>The free hand grips over the shoulder: the carry starts in it (Held when the other hand is empty).</summary>
+    IEnumerator ShoulderGrip(bool left)
+    {
+        if (PackBodySlot() < 0)
+        {
+            Fail("no body slot for the backpack");
+            yield break;
+        }
+        yield return OpenFirst(left);
+        yield return MoveTo(left, ShoulderWorld, 0.5f);
+        yield return GripTo(left, 1f, 0.1f);
+        yield return UntilPack(
+            () => Carrier.Carrying(left),
+            2f,
+            $"the {Side(left)} grip over the shoulder did not take the pack"
+        );
+    }
+
+    /// <summary>Where a hand grips <paramref name="pack"/> as a player would: the point of its colliders nearest the
+    /// eye (their surface, <see cref="SurfacePoint"/>), 2 cm in toward its centre. A dropped pack lay 1.12 m out (vr.29,
+    /// after8): its centre was past a player's 1.0 m reach while its near side was not. A box corner was in the air
+    /// beside a turned pack and the grip fell back to the interact (vr.591, after9).</summary>
+    static Vector3 NearSide(Item pack)
+    {
+        var eye = VRRig.Instance.Head.position;
+        var centre = pack.Center();
+        var best = centre;
+        float nearest = float.MaxValue;
+        foreach (var col in pack.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger)
+                continue;
+            var p = SurfacePoint(col, eye);
+            float d = Vector3.Distance(p, eye);
+            if (d < nearest)
+            {
+                nearest = d;
+                best = p;
+            }
+        }
+        return Vector3.MoveTowards(best, centre, 0.02f);
+    }
+
+    /// <summary>
+    /// A pack spawned on the ground for a hand to reach (<paramref name="outward"/> m ahead): once it has settled it
+    /// must lie within a player's reach and the pointed panel's 2 m. On a slope it rolled 2 m off in 0.8 s and the
+    /// panel never opened for the hand pointed at it (vr.590, after8, the scripted grip 1.97 m from the eye), so it is
+    /// put back where it was spawned, stilled, up to twice. Null after a setup failure.
+    /// </summary>
+    IEnumerator SettledPack(Backpack prefab, float outward, Action<Backpack> got)
+    {
+        var pack = SpawnPack(prefab, outward);
+        got(null);
+        if (pack == null)
+            yield break;
+        var spot = pack.transform.position;
+        for (int tries = 0; ; tries++)
+        {
+            yield return Wait(0.8f);
+            if (pack == null)
+            {
+                Fail("the spawned ground pack is gone");
+                yield break;
+            }
+            float off = FlatDistance(pack.Center(), VRRig.Instance.Head.position);
+            if (off <= MaxHandFromEye * 0.9f)
+            {
+                got(pack);
+                yield break;
+            }
+            if (tries == 2)
+            {
+                SetupFailed(
+                    F(
+                        $"the ground pack spawned {outward:0.00} m ahead rolled to {off:0.00} m (flat) from the eye, three times"
+                    )
+                );
+                yield break;
+            }
+            pack.rig.linearVelocity = Vector3.zero;
+            pack.rig.angularVelocity = Vector3.zero;
+            pack.rig.position = spot;
+            pack.transform.position = spot;
+        }
+    }
+
+    /// <summary>What <see cref="KeepInReach"/> moved this step, for its note.</summary>
+    readonly List<string> reachMoves = new();
+
+    /// <summary>
+    /// <paramref name="pack"/> left on the ground within a player's reach of the eye for the <paramref name="left"/>
+    /// hand (its near side, <see cref="NearSide"/>, within 0.9 m flat): one knocked or rolled further is put back
+    /// 0.55 m out at 45 degrees toward that hand's side, off the step's other props ahead, and stilled, up to twice.
+    /// </summary>
+    IEnumerator KeepInReach(Item pack, bool left)
+    {
+        for (int tries = 0; ; tries++)
+        {
+            if (pack == null)
+            {
+                Fail("the ground pack is gone");
+                yield break;
+            }
+            var eye = VRRig.Instance.Head.position;
+            float off = FlatDistance(NearSide(pack), eye);
+            if (off <= MaxHandFromEye * 0.9f)
+                yield break;
+            if (tries == 2)
+            {
+                SetupFailed(
+                    F($"the {pack.name} on the ground stayed {off:0.00} m (flat) from the eye")
+                );
+                yield break;
+            }
+            // Noted every time: a drop that starts kicking the pack away stays visible though the step passes.
+            reachMoves.Add(F($"{pack.name} put back from {off:0.00} m out"));
+            var ahead =
+                Quaternion.Euler(0f, left ? -45f : 45f, 0f) * Flat(VRRig.Instance.Head.forward);
+            var spot = eye + (ahead * PropSetOut);
+            spot.y = TrackedFloorY() + 0.15f;
+            pack.rig.linearVelocity = Vector3.zero;
+            pack.rig.angularVelocity = Vector3.zero;
+            pack.rig.position = spot;
+            pack.transform.position = spot;
+            yield return Wait(0.8f);
+        }
+    }
+
+    /// <summary>The hand moves to <paramref name="at"/>, stops (no throw) and opens slowly.</summary>
+    IEnumerator SlowOpenAt(bool left, Func<Vector3> at)
+    {
+        yield return MoveTo(left, at, 0.5f);
+        yield return Wait(0.3f);
+        yield return GripTo(left, 0f, 0.4f);
+        yield return Wait(0.2f);
+    }
+
+    /// <summary>A ground pack gripped by <paramref name="left"/> (the game's pickup into the back slot), on its side
+    /// nearest the eye (<see cref="NearSide"/>): waits for the slot and stands up again with the grip still
+    /// closed.</summary>
+    IEnumerator GroundGrip(bool left, Item pack)
+    {
+        yield return OpenFirst(left);
+        var at = NearSide(pack);
+        yield return ReachDown(left, () => pack != null ? at = NearSide(pack) : at, 0.6f);
+        if (OverReach(left) is { } far)
+        {
+            Fail(far);
+            yield break;
+        }
+        yield return GripTo(left, 1f, 0.1f);
+        // The hand's own grab, not the interact fallback (the head's hover), must take it: a grip beside the pack
+        // fell back to the interact and picked nothing (vr.591, after9).
+        var action = PhysicalInteraction.HandAction(left);
+        if (action != GripPressAction.GrabItem)
+        {
+            Fail(
+                F(
+                    $"the {Side(left)} grip on the ground pack was {action}, not its own grab: the hand {DistanceToColliders(pack, VRRig.Instance.Hand(left).position):0.00} m from the pack's colliders: "
+                ) + PackNote()
+            );
+            yield break;
+        }
+        yield return UntilPack(
+            () => BackFilled(Character.localCharacter),
+            3f,
+            $"the {Side(left)} grip on the ground pack did not pick it up"
+        );
+        yield return StandUp(left);
+    }
+
+    /// <summary>How far <paramref name="world"/> lies from the nearest of <paramref name="item"/>'s solid colliders
+    /// (0 inside one).</summary>
+    static float DistanceToColliders(Item item, Vector3 world)
+    {
+        float best = float.MaxValue;
+        foreach (var col in item.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger)
+                continue;
+            best = Mathf.Min(best, Vector3.Distance(world, SurfacePoint(col, world)));
+        }
+        return best;
+    }
+
+    /// <summary>The point of <paramref name="col"/> nearest <paramref name="world"/>: its surface for the shapes
+    /// physics can measure (a pack's convex mesh), its box for a concave mesh.</summary>
+    static Vector3 SurfacePoint(Collider col, Vector3 world) =>
+        col is MeshCollider { convex: false }
+            ? col.ClosestPointOnBounds(world)
+            : col.ClosestPoint(world);
+
+    /// <summary>The fallback interact (#253): the head on <paramref name="target"/>, the hand out to the side in open
+    /// air, away from any grab target, and its grip closed (left open with <paramref name="close"/> false, for a caller
+    /// that marks the cue log first). Both hands, and what they hold, are parked out on their own sides, their aim on
+    /// open sky, and the pointed panel must close on its own within 1.5 s (its grace and a margin) before the hover is
+    /// asked: rig runs had a hand's laser on the target's panel. They stay parked for the caller's grip. Fails
+    /// unless the game hovers <paramref name="target"/>: the interact picks what it hovers, and a rig run's vr.589
+    /// picked up the Apple an earlier part left on the ground instead.</summary>
+    IEnumerator FallbackGrip(bool left, Item target, bool close = true)
+    {
+        yield return OpenFirst(left);
+        // Straight at the pack's colliders, what the game's ray hits: a glance that leaves the last part to the eyes
+        // put the head ray over a pack 1.35 m off and onto the ground 2 m out (after7).
+        var aimAt = ColliderCentre(target);
+        LookAtPoint(aimAt, exact: true);
+        HeadFrame(out var head, out var forward, out var right);
+        var side = left ? -right : right;
+        // Both hands parked out on their own sides, aimed (along the eye's line through each) at open sky: the
+        // gripping hand low and out aimed at the pack and opened its panel itself (after8, point hand 1).
+        yield return MoveTrack(
+            left,
+            head + side * 0.4f + forward * 0.1f + Vector3.up * 0.05f,
+            0.4f
+        );
+        yield return MoveTrack(
+            !left,
+            head - side * 0.4f + forward * 0.1f + Vector3.up * 0.25f,
+            0.3f
+        );
+        // With both hands on open sky the pointed panel must close on its own, within its grace (ReachOut.Grace) and
+        // a margin: one that lingers is a product fault, named by its owner, not one to clear by hand.
+        yield return UntilPack(
+            () => !Panels.Panel(Inventory.PackPanel.PointedPanel).Open,
+            1.5f,
+            F(
+                $"the pointed panel stayed open 1.5 s with both hands parked on open sky (grace {ReachOut.Grace:0.00} s), owned by the {(Panels.PointHand == 0 ? "left" : Panels.PointHand == 1 ? "right" : "no")} hand, before the head's hover"
+            )
+        );
+        if (!stepOk)
+        {
+            EndGlance();
+            yield break;
+        }
+        // The head ray's first hit must be the pack before the hover is waited for: a miss there is the aim's, not
+        // the game's pick.
+        bool RayOnTarget()
+        {
+            var mc = MainCamera.instance;
+            var me = Character.localCharacter;
+            if (mc == null || me == null)
+                return false;
+            // The game's pick skips the player's own ragdoll and held item (Interaction.cs:224): so does this (its
+            // ragdoll list is private; the player's own colliders sit under its Character).
+            var hits = Physics.RaycastAll(
+                mc.transform.position,
+                mc.transform.forward,
+                Interaction.instance != null ? Interaction.instance.distance : 2f,
+                HelperFunctions.GetMask(HelperFunctions.LayerType.AllPhysical),
+                QueryTriggerInteraction.Collide
+            );
+            Collider nearest = null;
+            float best = float.MaxValue;
+            foreach (var h in hits)
+            {
+                if (
+                    h.distance >= best
+                    || h.collider.GetComponentInParent<Character>() == me
+                    || (
+                        Item.TryGetItemFromCollider(h.collider, out var own)
+                        && own != null
+                        && own == me.data.currentItem
+                    )
+                )
+                    continue;
+                best = h.distance;
+                nearest = h.collider;
+            }
+            return nearest != null && nearest.GetComponentInParent<Item>() == target;
+        }
+        yield return WaitFor(RayOnTarget, 1f);
+        if (!RayOnTarget())
+        {
+            Fail(
+                F(
+                    $"the head aimed at the {target.name}'s colliders ({Vector3.Distance(VRRig.Instance.Head.position, aimAt):0.00} m) does not hit it first: "
+                ) + HoverFrame(target)
+            );
+            EndGlance();
+            yield break;
+        }
+        bool Hovered() =>
+            Interaction.instance != null
+            && ReferenceEquals(Interaction.instance.currentHovered, target);
+        // What the head sees each frame of the wait, kept only when it changes: the hovered target, the game's head
+        // ray's first hit (MainCamera, as DoInteractableRaycasts casts while no hand aims) and the open panels.
+        var seen = new List<string>();
+        string last = null;
+        for (float end = Now + 1.5f; ; )
+        {
+            string now = HoverFrame(target);
+            if (now != last)
+                seen.Add(F($"{Now - end + 1.5f:0.00}s {now}"));
+            last = now;
+            if (Hovered() || Now > end)
+                break;
+            yield return null;
+        }
+        string trace = string.Join(" | ", seen);
+        Plugin.Log.LogInfo($"[selftest] fallback hover on {target.name}: {trace}");
+        if (!Hovered())
+        {
+            // A same-named label alone ("hovers Backpack(Clone)") hid that it was another pack: name the instance.
+            var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+            string what =
+                hovered is Component h && h != null
+                    ? $"another {h.GetType().Name} on {h.name} (id {h.GetInstanceID()}, {Vector3.Distance(h.transform.position, target.transform.position):0.00} m from it)"
+                    : Label(hovered);
+            Fail(
+                F(
+                    $"the head on the {target.name} (id {target.GetInstanceID()}, {Vector3.Distance(VRRig.Instance.Head.position, target.Center()):0.00} m) did not hover it within 1.5 s: it hovers {what} (aim hand {PhysicalInteraction.AimHand}); the wait, as it changed: {trace}: "
+                ) + PackNote()
+            );
+            EndGlance();
+            yield break;
+        }
+        if (close)
+            yield return GripTo(left, 1f, 0.1f);
+    }
+
+    /// <summary>The centre of <paramref name="item"/>'s enabled solid colliders' world box (its position without
+    /// any): where the game's interact ray finds it.</summary>
+    static Vector3 ColliderCentre(Item item)
+    {
+        bool any = false;
+        var box = default(Bounds);
+        foreach (var col in item.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger)
+                continue;
+            if (!any)
+                box = col.bounds;
+            else
+                box.Encapsulate(col.bounds);
+            any = true;
+        }
+        return any ? box.center : item.transform.position;
+    }
+
+    /// <summary>One frame of <see cref="FallbackGrip"/>'s hover wait: the hovered target (name, instance id, distance
+    /// from the head), the head ray's first hit within the game's 2 m (collider, its interactible, distance), the aim
+    /// hand and the open panels with the hand on each.</summary>
+    static string HoverFrame(Item target)
+    {
+        var hovered = Interaction.instance != null ? Interaction.instance.currentHovered : null;
+        var mc = MainCamera.instance;
+        var eye = mc != null ? mc.transform.position : VRRig.Instance.Head.position;
+        string hover =
+            hovered is Component h && h != null
+                ? F(
+                    $"{h.name} #{h.GetInstanceID()} {Vector3.Distance(eye, h.transform.position):0.00} m{(ReferenceEquals(hovered, target) ? " (the target)" : "")}"
+                )
+                : Label(hovered);
+        string ray = "no ray";
+        if (mc != null)
+        {
+            var t = mc.transform;
+            ray = Physics.Raycast(
+                t.position,
+                t.forward,
+                out var hit,
+                Interaction.instance != null ? Interaction.instance.distance : 2f,
+                HelperFunctions.GetMask(HelperFunctions.LayerType.AllPhysical),
+                QueryTriggerInteraction.Collide
+            )
+                ? F(
+                    $"{hit.collider.name} ({(hit.collider.GetComponentInParent<IInteractible>() is Component owner && owner != null ? owner.name : "no interactible")}) {hit.distance:0.00} m"
+                )
+                : "nothing";
+        }
+        const int pointed = Inventory.PackPanel.PointedPanel;
+        var pack = Panels.PointedPack;
+        return F(
+            $"hovers {hover}; head ray hits {ray}; aim hand {PhysicalInteraction.AimHand}; carried panel {Panels.Panel(Inventory.PackPanel.CarriedPanel).Open}, pointed {Panels.Panel(pointed).Open} ({(pack != null ? pack.name + " #" + pack.GetInstanceID() : "none")}, point hand {Panels.PointHand}); L on panel {Panels.HandPanel(true)} row {Panels.HandRow(true)}, R on panel {Panels.HandPanel(false)} row {Panels.HandRow(false)}"
+        );
+    }
+
+    /// <summary>Aims <paramref name="left"/>'s laser at <paramref name="row"/> of a panel, re-aimed every frame (the
+    /// panel follows the hand or the pack), until the row is under it and would do <paramref name="act"/>.</summary>
+    IEnumerator AimRow(bool left, int panel, int row, RowAct act, float seconds = 1.5f)
+    {
+        float end = Now + seconds;
+        while (true)
+        {
+            var p = Panels.Panel(panel);
+            if (p.Open)
+            {
+                var at = p.RowWorld(row);
+                float d = Vector3.Distance(VRRig.Instance.Head.position, at);
+                PointAt(left, at, 0f, Mathf.Clamp(d - 0.12f, 0.15f, 0.55f));
+            }
+            yield return null;
+            if (
+                Panels.HandPanel(left) == panel
+                && Panels.HandRow(left) == row
+                && Panels.HandAct(left) == act
+            )
+                yield break;
+            if (Now > end)
+            {
+                Fail(
+                    F($"the {Side(left)} laser did not reach row {row} of panel {panel} ({act}): ")
+                        + PackNote()
+                );
+                yield break;
+            }
+        }
+    }
+
+    /// <summary>Points <paramref name="left"/> at a pack until its panel opens on it, owned by that hand. With
+    /// <paramref name="park"/> the other hand, unless it carries, is parked up and ahead meanwhile so it arms on no
+    /// pack, and put back after; its grip and any item in it stay. Without it the other hand stays where it is, armed
+    /// on the pack or not: the pointing hand must take the panel as the newest to arm (vr.284). Put back where it armed on the pack, it
+    /// may arm again and take the panel's ownership back (the newest arming hand owns it): only the rows, per hand,
+    /// are read after this returns.</summary>
+    IEnumerator PointAtPack(
+        bool left,
+        Func<Vector3> at,
+        Object pack,
+        float seconds = 2f,
+        bool park = true
+    )
+    {
+        bool other = !left;
+        park &= !Carrier.Carrying(other);
+        var wasPosition = Script(other).Position;
+        var wasRotation = Script(other).Rotation;
+        float end = Now + seconds;
+        while (!ReferenceEquals(Panels.PointedPack, pack) || Panels.PointHand != (left ? 0 : 1))
+        {
+            if (park)
+            {
+                HeadFrame(out var head, out var forward, out _);
+                SetHand(other, head + (forward * 0.3f) + (Vector3.up * 0.3f));
+            }
+            PointAt(left, at());
+            if (Now > end)
+            {
+                Fail(
+                    $"pointing the {Side(left)} hand at the pack opened no panel it owns (the target open {ReferenceEquals(Panels.PointedPack, pack)}): "
+                        + PackNote()
+                );
+                break;
+            }
+            yield return null;
+        }
+        if (park)
+        {
+            Script(other).Position = wasPosition;
+            Script(other).Rotation = wasRotation;
+        }
+    }
+
+    /// <summary>The other hand's laser taken off the carried panel after a put (stood back at its rest): the Worn carry
+    /// waits for that before its 1 s idle runs (PackCarry, <see cref="PackHold.OtherOnPanel"/>).</summary>
+    IEnumerator LaserOffCarried(bool left)
+    {
+        yield return StandUp(left);
+        yield return UntilPack(
+            () => Panels.HandPanel(left) != Inventory.PackPanel.CarriedPanel,
+            1f,
+            $"the {Side(left)} laser stayed on the carried panel after the put"
+        );
+    }
+
+    /// <summary>The hand opens slowly with its laser kept on <paramref name="row"/>, a put or a refused one.</summary>
+    IEnumerator ReleaseOnRow(bool left, int panel, int row)
+    {
+        for (float until = Now + 0.4f; Now < until; )
+        {
+            var p = Panels.Panel(panel);
+            if (p.Open)
+            {
+                var at = p.RowWorld(row);
+                float d = Vector3.Distance(VRRig.Instance.Head.position, at);
+                PointAt(left, at, 0f, Mathf.Clamp(d - 0.12f, 0.15f, 0.55f));
+            }
+            Script(left).Grip = Mathf.Max(0f, Script(left).Grip - Time.unscaledDeltaTime / 0.4f);
+            yield return null;
+        }
+        Script(left).Grip = 0f;
+        yield return Wait(0.2f);
+    }
+
+    // ---------------------------------------------------------------- vr.29
+
+    /// <summary>
+    /// vr.29, in each hand: a ground Backpack glows for the open hand, and its grip picks it up into that hand (Held,
+    /// slot 3 selected) with the carried panel open. Opened behind the shoulder it goes on, and no carry starts again
+    /// within 1 s. A grip over the shoulder takes it off (the hand's action stays the shoulder claim), and opened in
+    /// the zone after a move out and back it goes on through <c>PackHold.EndPress</c> (B1); taken off again and opened
+    /// in front it drops within 0.6 m. With <c>Interaction.ReleaseToDrop</c> off the release in front keeps it, carry
+    /// and panel. An open hand at the shoulder with a pack worn gets the shoulder's preview answer. In Toggle grip mode
+    /// the carry holds through the first tap and drops on the next.
+    /// </summary>
+    IEnumerator GroundBackpackStep()
+    {
+        var c = Character.localCharacter;
+        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var drop = InteractConfig.Instance.ReleaseToDropEntry;
+        var mode = InteractConfig.Instance.GripModeEntry;
+        if (prefab == null || PackBodySlot() < 0)
+        {
+            Fail($"needs a Backpack item and body slots (valid {BodyInventory.Instance.Valid})");
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        var rig = VRRig.Instance;
+        // Run 29: the view faced the crashed plane and the pack landed 2.4 m up. Face open ground first.
+        if (!ClearHeading(c, rig, out float turn, out string obstacle))
+        {
+            Fail("no open ground to drop the pack on in any heading: " + obstacle);
+            yield break;
+        }
+        rig.RotateYaw(turn);
+        yield return Wait(0.5f);
+        var notes = new List<string>();
+        foreach (bool left in new[] { true, false })
+        {
+            ClearGroundPacks();
+            yield return ClearBack();
+            var pack = SpawnPack(prefab, PropSetOut);
+            if (pack == null)
+                yield break;
+            yield return Wait(0.6f);
+            // The open hand over the pack glows it: the grip is the game's pickup.
+            var at = pack.Center();
+            yield return ReachDown(left, () => at, 0.6f);
+            yield return WaitFor(
+                () => ReferenceEquals(PhysicalInteraction.GripPreview(left), pack),
+                1f
+            );
+            if (!ReferenceEquals(PhysicalInteraction.GripPreview(left), pack))
+            {
+                Fail(
+                    $"the open {Side(left)} hand over the pack did not glow it (preview {Label(PhysicalInteraction.GripPreview(left))})"
+                );
+                yield break;
+            }
+            yield return GripTo(left, 1f, 0.1f);
+            yield return UntilPack(
+                () => HeldCarry(c, left) && Panels.Panel(Inventory.PackPanel.CarriedPanel).Open,
+                3f,
+                $"the {Side(left)} grip did not pick the pack up into that hand with its panel"
+            );
+            if (!stepOk)
+                yield break;
+            yield return StandUp(left);
+            yield return ShotAt($"vr-29-held-{Side(left)}", rig.Hand(left).position);
+            // Behind the shoulder, then open: on the back.
+            yield return SlowOpenAt(left, ShoulderWorld);
+            yield return UntilPack(
+                () => !PackInHand(c) && BackFilled(c),
+                2f,
+                "the release behind the shoulder did not put the pack on"
+            );
+            if (!stepOk)
+                yield break;
+            bool restarted = false;
+            for (float until = Now + 1f; Now < until; )
+            {
+                restarted |= Carrier.Active;
+                yield return null;
+            }
+            if (restarted)
+            {
+                Fail("a carry started again within 1 s of the wear: " + PackNote());
+                yield break;
+            }
+
+            // B1: taken off over the shoulder (the claim's own release), out and back with the grip closed, opened.
+            yield return ShoulderGrip(left);
+            yield return UntilPack(() => HeldCarry(c, left), 2f, "the take-off is not Held");
+            if (!stepOk)
+                yield break;
+            yield return MoveTo(left, () => ChestFront(0.4f), 0.5f);
+            yield return Wait(0.3f);
+            yield return SlowOpenAt(left, ShoulderWorld);
+            yield return UntilPack(
+                () => !PackInHand(c) && BackFilled(c) && !Carrier.Active,
+                2f,
+                "the shoulder-started Held carry opened in the zone did not go back on"
+            );
+            if (!stepOk)
+                yield break;
+
+            // Off again and opened in front: it drops there.
+            yield return ShoulderGrip(left);
+            yield return UntilPack(() => HeldCarry(c, left), 2f, "the second take-off is not Held");
+            if (!stepOk)
+                yield break;
+            yield return MoveTo(left, () => ChestFront(), 0.6f);
+            yield return Wait(0.3f);
+            // The game spawns a dropped pack at the held item's own origin (0.25 m up, which the level distance below
+            // ignores; CharacterItems.cs:265-272): the let-go point is that origin's last pose before the slot empties,
+            // not the hand.
+            var released = rig.Hand(left).position;
+            // The carry's last velocity and tilt on the held pack: the game spawns a dropped pack with no velocity
+            // (CharacterItems.cs:268-272) at the held pose (:295), so a drift past that is the pose's, not a push.
+            var releaseVel = Vector3.zero;
+            float releaseTilt = 0f;
+            for (float until = Now + 2.4f; Now < until && BackFilled(c); )
+            {
+                if (c.data.currentItem is Backpack inHand && inHand != null)
+                {
+                    released = inHand.transform.position;
+                    releaseVel = inHand.rig.linearVelocity;
+                    releaseTilt = Vector3.Angle(inHand.transform.up, Vector3.up);
+                }
+                Script(left).Grip = Mathf.Max(
+                    0f,
+                    Script(left).Grip - (Time.unscaledDeltaTime / 0.4f)
+                );
+                yield return null;
+            }
+            Script(left).Grip = 0f;
+            if (BackFilled(c))
+            {
+                Fail("the Held pack opened in front did not drop: " + PackNote());
+                yield break;
+            }
+            // Measured once the pack lies still (0.3 s under 5 cm/s), at most 3 s: it falls and tips over first.
+            Backpack dropped = null;
+            bool rested = false;
+            float spawnSpeed = -1f,
+                peakSpeed = 0f;
+            for (float until = Now + 3f, still = Now; Now < until; )
+            {
+                if (dropped != null && dropped.rig != null)
+                    peakSpeed = Mathf.Max(peakSpeed, dropped.rig.linearVelocity.magnitude);
+                if (dropped == null)
+                {
+                    dropped = GroundPackNear(released, 1.5f);
+                    still = Now;
+                    if (dropped != null && dropped.rig != null)
+                        spawnSpeed = dropped.rig.linearVelocity.magnitude;
+                }
+                else if (
+                    dropped.rig != null
+                    && (
+                        dropped.rig.linearVelocity.sqrMagnitude > 0.0025f
+                        || dropped.rig.angularVelocity.sqrMagnitude > 0.04f
+                    )
+                )
+                    still = Now;
+                else if (Now - still >= 0.3f)
+                {
+                    rested = true;
+                    break;
+                }
+                yield return null;
+            }
+            float landed = dropped != null ? FlatDistance(dropped.Center(), released) : -1f;
+            string landNote =
+                dropped == null
+                    ? "no pack on the ground after the drop"
+                    : F(
+                        $"the pack landed {landed:0.00} m from where it let go (its pivot {FlatDistance(dropped.transform.position, released):0.00} m, at rest {rested}); the carry's last velocity on it {releaseVel.magnitude:0.00} m/s, tilted {releaseTilt:0} deg off upright, the dropped pack {spawnSpeed:0.00} m/s when first seen and up to {peakSpeed:0.00} m/s as it fell"
+                    );
+            if (dropped == null || landed > 0.6f)
+            {
+                Fail(landNote);
+                yield break;
+            }
+            spawned.Add(dropped.gameObject);
+
+            // ReleaseToDrop off: the Held release in front keeps the pack, its carry and its panel.
+            if (drop != null)
+            {
+                bool saved = drop.Value;
+                drop.Value = false;
+                OnRestore(() => drop.Value = saved);
+                yield return GroundGrip(left, dropped);
+                yield return UntilPack(() => HeldCarry(c, left), 2f, "the regrip is not Held");
+                if (!stepOk)
+                    yield break;
+                yield return SlowOpenAt(left, () => ChestFront());
+                yield return Wait(0.8f);
+                bool kept =
+                    HeldCarry(c, left) && Panels.Panel(Inventory.PackPanel.CarriedPanel).Open;
+                drop.Value = saved;
+                if (!kept)
+                {
+                    Fail(
+                        "with ReleaseToDrop off the Held release in front did not keep the pack: "
+                            + PackNote()
+                    );
+                    yield break;
+                }
+                // Regripped and opened behind the shoulder: on the back.
+                yield return GripTo(left, 1f, 0.1f);
+                yield return SlowOpenAt(left, ShoulderWorld);
+                yield return UntilPack(
+                    () => !PackInHand(c) && BackFilled(c),
+                    2f,
+                    "the kept pack did not go on behind the shoulder"
+                );
+                if (!stepOk)
+                    yield break;
+            }
+            else
+                yield return ShoulderWearFrom(left, dropped);
+            if (!stepOk)
+                yield break;
+
+            // The open hand at the shoulder with a pack worn: the carry answers the glow's preview there.
+            yield return MoveTo(left, ShoulderWorld, 0.5f);
+            yield return Wait(0.2f);
+            var hand = rig.Hand(left);
+            bool preview =
+                hand != null
+                && Carrier.ClaimPress(
+                    new GripHookContext(c, left, hand.position, null, false, preview: true)
+                );
+            bool busy = PhysicalInteraction.HandBusy(c, left, out _);
+            if (!preview || !busy)
+            {
+                Fail(
+                    $"the open hand at the shoulder got no preview answer (claim {preview}, hand busy {busy})"
+                );
+                yield break;
+            }
+
+            // Toggle: the carry holds through the first tap and drops on the next one, away from the back.
+            if (mode != null)
+            {
+                var savedMode = mode.Value;
+                mode.Value = GripMode.Toggle;
+                OnRestore(() => mode.Value = savedMode);
+                yield return ShoulderGrip(left);
+                yield return GripTo(left, 0f, 0.2f);
+                yield return Wait(0.6f);
+                bool latched = Carrier.Carrying(left) && PackInHand(c);
+                yield return MoveTo(left, () => ChestFront(), 0.6f);
+                yield return Wait(0.3f);
+                yield return GripTo(left, 1f, 0.1f);
+                yield return Wait(0.25f);
+                yield return GripTo(left, 0f, 0.4f);
+                yield return Wait(1f);
+                bool fell = !BackFilled(c);
+                mode.Value = savedMode;
+                if (!latched || !fell)
+                {
+                    Fail(
+                        $"Toggle grip: latched after the first tap {latched}, dropped on the next {fell}: "
+                            + PackNote()
+                    );
+                    yield break;
+                }
+            }
+            yield return StandUp(left);
+            notes.Add(
+                F(
+                    $"{Side(left)}: picked up into the hand, worn behind the shoulder, taken off and worn again, dropped in front ({landed:0.00} m from the let-go, at rest {rested}), kept with ReleaseToDrop off, shoulder preview, Toggle latch"
+                )
+            );
+        }
+        yield return ClearBack();
+        stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>The ground <paramref name="pack"/> gripped by <paramref name="left"/> and opened behind the shoulder:
+    /// on the back.</summary>
+    IEnumerator ShoulderWearFrom(bool left, Item pack)
+    {
+        yield return GroundGrip(left, pack);
+        if (!stepOk)
+            yield break;
+        yield return SlowOpenAt(left, ShoulderWorld);
+        yield return UntilPack(
+            () => !PackInHand(Character.localCharacter) && BackFilled(Character.localCharacter),
+            2f,
+            "the pack did not go on behind the shoulder"
+        );
+    }
+
+    // ---------------------------------------------------------------- vr.32
+
+    /// <summary>
+    /// vr.32, in each hand: a Backpack worn and an Apple in hand B; hand A's grip over the shoulder carries the pack
+    /// Worn (slot 3 not selected, the Apple still held, <see cref="LocalHold.PackHand"/> on A). B's laser on an empty
+    /// pocket and a slow release put the Apple there; within 2 s the carry is Held. Opened in the zone, the pack is on
+    /// with the Apple in its pocket. With <c>Interaction.ReleaseToDrop</c> off, a Worn release in front puts the pack
+    /// back on (nothing dropped).
+    /// </summary>
+    IEnumerator ShoulderStashStep()
+    {
+        var c = Character.localCharacter;
+        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var apple = FindItem(SandboxActions.Items, AppleFragment);
+        var drop = InteractConfig.Instance.ReleaseToDropEntry;
+        if (prefab == null || apple == null || PackBodySlot() < 0)
+        {
+            Fail(
+                $"needs a Backpack and an Apple item and body slots (valid {BodyInventory.Instance.Valid})"
+            );
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        var notes = new List<string>();
+        foreach (bool a in new[] { true, false })
+        {
+            bool b = !a;
+            ClearGroundPacks();
+            yield return WearNew(prefab);
+            yield return GiveTo(b, apple);
+            if (!stepOk)
+                yield break;
+            yield return ShoulderGrip(a);
+            yield return UntilPack(
+                () => WornCarry(c, a) && Holding(apple) && LocalHold.PackHand == (a ? 1 : 2),
+                2f,
+                "the shoulder grip beside the Apple did not carry the pack Worn"
+            );
+            if (!stepOk)
+                yield break;
+            // The carrying hand in front, where a player holds the pack while the other points at its panel.
+            yield return MoveTo(a, () => HandFront(a), 0.5f);
+            int row = EmptyPocket(
+                WornData(c),
+                Panels.Panel(Inventory.PackPanel.CarriedPanel).Pockets
+            );
+            if (row < 0)
+            {
+                Fail("the fresh pack has no empty pocket");
+                yield break;
+            }
+            yield return AimRow(b, Inventory.PackPanel.CarriedPanel, row, RowAct.Put);
+            if (!stepOk)
+                yield break;
+            yield return ShotAt(
+                $"vr-32-worn-{Side(a)}",
+                Panels.Panel(Inventory.PackPanel.CarriedPanel).Position
+            );
+            yield return ReleaseOnRow(b, Inventory.PackPanel.CarriedPanel, row);
+            yield return UntilPack(
+                () => HeldItem() == null || HeldItem() is Backpack,
+                2f,
+                "the Apple stayed in hand over the empty pocket"
+            );
+            if (!stepOk)
+                yield break;
+            if (PocketOf(WornData(c), apple.itemID) != row)
+            {
+                Fail(
+                    F(
+                        $"the Apple went to pocket {PocketOf(WornData(c), apple.itemID)}, the laser was on {row}"
+                    )
+                );
+                yield break;
+            }
+            // The pack stays Worn while B's laser is on its panel (several puts in a row): B stands back first.
+            yield return LaserOffCarried(b);
+            if (!stepOk)
+                yield break;
+            yield return UntilPack(
+                () => HeldCarry(c, a),
+                2.5f,
+                "the carry did not go Held within 2.5 s of the laser leaving the panel after the put"
+            );
+            if (!stepOk)
+                yield break;
+            // Back behind the shoulder, the grip opens and the pack goes on.
+            yield return SlowOpenAt(a, ShoulderWorld);
+            yield return UntilPack(
+                () => !Carrier.Active && !PackInHand(c) && BackFilled(c),
+                2f,
+                "the Held carry opened in the zone did not go on"
+            );
+            if (!stepOk)
+                yield break;
+            if (PocketOf(WornData(c), apple.itemID) != row)
+            {
+                Fail("the Apple left its pocket when the pack went on");
+                yield break;
+            }
+
+            // ReleaseToDrop off: a Worn release in front puts the pack back on, nothing dropped.
+            if (drop != null)
+            {
+                bool saved = drop.Value;
+                drop.Value = false;
+                OnRestore(() => drop.Value = saved);
+                yield return GiveTo(b, apple);
+                yield return ShoulderGrip(a);
+                yield return UntilPack(
+                    () => WornCarry(c, a),
+                    2f,
+                    "the second take-off is not Worn"
+                );
+                if (!stepOk)
+                    yield break;
+                yield return SlowOpenAt(a, () => ChestFront());
+                yield return Wait(0.5f);
+                var wore = Carrier.LastAct;
+                bool ok =
+                    !Carrier.Active
+                    && BackFilled(c)
+                    && GroundPackNear(VRRig.Instance.Hand(a).position, 2f) == null;
+                drop.Value = saved;
+                if (!ok || wore != CarryAct.Wear)
+                {
+                    Fail(
+                        $"with ReleaseToDrop off the Worn release in front did not put the pack back on (last act {wore}): "
+                            + PackNote()
+                    );
+                    yield break;
+                }
+                yield return DropHeld();
+            }
+            yield return StandUp(a);
+            notes.Add(
+                F(
+                    $"{Side(a)} carried Worn beside the Apple, put it into pocket {row}, Held again and worn"
+                )
+            );
+        }
+        yield return ClearBack();
+        stepNote = string.Join("; ", notes);
+    }
+
+    // ---------------------------------------------------------------- vr.588
+
+    /// <summary>
+    /// vr.588's free-hand grab beside the Held carry in hand <paramref name="a"/>: the other hand grabs a Glizzy choked
+    /// up off the ground. The carry sends it to that hand (PackHold.ArrivalHand), and its grip choice is the one
+    /// measured in that hand's hold (vr.596's <see cref="ChokeUpPass"/>, PhysicalInteraction.ApplyGrabChoice: the
+    /// choice follows the item to the hand it lands in). Dropped, the carry is Held again within 2.5 s.
+    /// </summary>
+    IEnumerator GrabBesideCarry(Character c, bool a, List<string> notes)
+    {
+        bool b = !a;
+        var skewer = FindItem(SandboxActions.Items, "Glizzy");
+        if (skewer == null || !string.Equals(skewer.name, "Glizzy", StringComparison.Ordinal))
+        {
+            Fail("needs the Glizzy for the grab beside the carry");
+            yield break;
+        }
+        // No bite or other use while the skewer is in hand.
+        bool wasBlock = SelfTestInputPatch.BlockUse;
+        OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
+        SelfTestInputPatch.BlockUse = true;
+        var fails = new List<string>();
+        var passNotes = new List<string>();
+        SnapshotItems();
+        yield return ChokeUpPass(skewer, b, false, passNotes, fails);
+        SweepNewItems();
+        SelfTestInputPatch.BlockUse = wasBlock;
+        if (!stepOk)
+            yield break;
+        if (fails.Count > 0)
+        {
+            Fail("the grab beside the carry: " + string.Join("; ", fails));
+            yield break;
+        }
+        yield return UntilPack(
+            () => HeldCarry(c, a),
+            2.5f,
+            "the carry did not go Held within 2.5 s of the skewer leaving the other hand"
+        );
+        if (stepOk)
+            notes.Add(
+                $"{Side(a)} carrying, the other hand's grab: " + string.Join("; ", passNotes)
+            );
+    }
+
+    /// <summary>
+    /// vr.588, with each hand carrying: an Apple pre-stashed; the carry Held with the other hand empty. The other
+    /// hand's grab of a Glizzy keeps its grip choice in the hand it lands in (<see cref="GrabBesideCarry"/>). Its grip
+    /// on the Apple's row switches the carry Worn and the Apple arrives in that hand; the weight is the
+    /// same before the take-off, in Held and in Worn (it never leaves <c>backpackSlot</c>). The carried panel's box in
+    /// the view is noted and shot with the carrying hand at rest, at the chest and raised; the free hand (empty, then
+    /// with the Apple) at rest and in front sits outside it, its rest laser off it. Put back, the carry goes
+    /// Held within 2 s. The rows show a uses ring for an item with uses and none for the Apple. The held panel reads.
+    /// With every hotbar slot full a take lands in slot 250, at the same weight, sends no carry press while 250 is
+    /// filled, and the put back empties 250. A worn Jetpack's Fuel row (ring = Fuel / 100) fuels from 250 and from a
+    /// hotbar slot. VR stopping ends a Worn carry.
+    /// </summary>
+    IEnumerator CarriedPanelStep()
+    {
+        var c = Character.localCharacter;
+        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var jet = PackPrefab(BackpackSlot.BackpackType.Jetpack);
+        var apple = FindItem(SandboxActions.Items, AppleFragment);
+        var filler = FindItem(SandboxActions.Items, "Bandages");
+        Item uses = null;
+        foreach (var it in SandboxActions.Items)
+        {
+            if (
+                it is not Backpack
+                && it.totalUses > 1
+                && it.UIData.canBackpack
+                && !it.UIData.hideFuel
+            )
+                uses = it;
+        }
+        if (prefab == null || apple == null || filler == null || PackBodySlot() < 0)
+        {
+            Fail("needs a Backpack, an Apple, Bandages and body slots");
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        OnRestore(() => VRSession.SetActive(true));
+        const int carried = Inventory.PackPanel.CarriedPanel;
+        var notes = new List<string>();
+        // The free hand's misses against the carried panel fail the step after both passes, so each pass's shots
+        // and boxes are taken; the boxes go into the note as they are measured.
+        var viewFails = new List<string>();
+        string allBoxes = "";
+        foreach (bool a in new[] { true, false })
+        {
+            bool b = !a;
+            int missesBefore = viewFails.Count;
+            ClearGroundPacks();
+            EmptyHotbar(c);
+            yield return WearNew(prefab);
+            // Pre-stashed by the game's own call from the hand (CharacterBackpackHandler.StashInBackpack, :127).
+            yield return GiveTo(b, apple);
+            if (!stepOk)
+                yield break;
+            c.refs.backpackHandler.StashInBackpack(c, 0);
+            yield return UntilPack(
+                () => HeldItem() == null && PocketOf(WornData(c), apple.itemID) == 0,
+                2f,
+                "the Apple was not pre-stashed"
+            );
+            if (uses != null)
+            {
+                yield return GiveTo(b, uses);
+                if (!stepOk)
+                    yield break;
+                SetUses(HeldItem().data, 0.5f, 0f);
+                c.refs.backpackHandler.StashInBackpack(c, 1);
+                yield return UntilPack(
+                    () => HeldItem() == null,
+                    2f,
+                    $"the {uses.name} was not pre-stashed"
+                );
+            }
+            Script(b).Grip = 0f;
+            yield return Wait(0.5f);
+            float w0 = Weight(c);
+
+            yield return ShoulderGrip(a);
+            yield return UntilPack(
+                () => HeldCarry(c, a),
+                2f,
+                "the take-off with the other hand empty is not Held"
+            );
+            if (!stepOk)
+                yield break;
+            // The carrying hand in front, where a player holds the pack while the other points at its panel.
+            yield return MoveTo(a, () => HandFront(a), 0.5f);
+            yield return Wait(0.5f);
+            float wHeld = Weight(c);
+            yield return ShotAt($"vr-588-carried-panel-{Side(a)}", Panels.Panel(carried).Position);
+            // Rings: one on the uses item's row at its share, none on the Apple's.
+            var appleRing = PackPanelView.RowRing(carried, 0);
+            var usesRing = PackPanelView.RowRing(carried, 1);
+            if (appleRing == null || appleRing.Drawn)
+            {
+                Fail("the Apple's row shows a uses ring (or has none built)");
+                yield break;
+            }
+            if (
+                uses != null
+                && (usesRing == null || !usesRing.Drawn || Mathf.Abs(usesRing.Value - 0.5f) > 0.02f)
+            )
+            {
+                Fail(
+                    F(
+                        $"the {uses.name} row's ring is not drawn at 0.5 (drawn {usesRing != null && usesRing.Drawn}, {(usesRing != null ? usesRing.Value : -1f):0.00})"
+                    )
+                );
+                yield break;
+            }
+            // The held panel reads.
+            var fails = new List<string>();
+            var panelRoot = PackPanelView.PanelRoot(carried);
+            string read = "no panel text";
+            if (panelRoot != null)
+            {
+                foreach (var t in panelRoot.GetComponentsInChildren<TMP_Text>())
+                {
+                    if (!t.isActiveAndEnabled || string.IsNullOrWhiteSpace(t.text))
+                        continue;
+                    read = Readable(
+                        "carried panel row",
+                        t,
+                        (t.transform.position - VRRig.Instance.Head.position).normalized,
+                        fails
+                    );
+                    break;
+                }
+            }
+            if (panelRoot == null || fails.Count > 0)
+            {
+                Fail(
+                    "the carried panel does not read: "
+                        + (fails.Count > 0 ? string.Join("; ", fails) : read)
+                );
+                yield break;
+            }
+            read += "; " + PanelSize(carried, "carried panel", fails);
+            if (fails.Count > 0)
+            {
+                Fail(string.Join("; ", fails));
+                yield break;
+            }
+
+            // The always-open panel's box in the view with the carrying hand at rest, at the chest and raised, each
+            // shot along the level view (the lead judges its size from these).
+            string boxes = "";
+            for (int pose = 0; pose < 3; pose++)
+            {
+                string poseName = pose switch
+                {
+                    0 => "rest",
+                    1 => "chest",
+                    _ => "raised",
+                };
+                if (pose == 0)
+                    yield return StandUp(a);
+                else if (pose == 1)
+                    yield return MoveTo(a, () => ChestFront(0.3f), 0.5f);
+                else
+                    yield return MoveTo(a, () => RaisedFront(a), 0.5f);
+                yield return Wait(0.5f);
+                boxes += $"{poseName} {BoxText(ViewBox(carried))}; ";
+                yield return ShotAt($"vr-588-panel-{poseName}-{Side(a)}", LevelAhead());
+            }
+            allBoxes += $"{Side(a)} carrying: {boxes}";
+            stepNote = "panel boxes " + allBoxes.TrimEnd(' ', ';');
+            yield return MoveTo(a, () => HandFront(a), 0.5f);
+            yield return Wait(0.5f);
+            yield return FreeHandClear(b, "empty", viewFails);
+            yield return GrabBesideCarry(c, a, notes);
+            if (!stepOk)
+                yield break;
+            yield return MoveTo(a, () => HandFront(a), 0.5f);
+
+            yield return AimRow(b, carried, 0, RowAct.Take);
+            if (!stepOk)
+                yield break;
+            yield return GripTo(b, 1f, 0.1f);
+            yield return UntilPack(
+                () => Holding(apple) && LocalHold.ItemInLeftHand == b && WornCarry(c, a),
+                4f,
+                "the grip on the Apple's row did not bring it into that hand with the carry Worn"
+            );
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.5f);
+            float wWorn = Weight(c);
+            if (Mathf.Abs(wHeld - w0) > 0.001f || Mathf.Abs(wWorn - w0) > 0.001f)
+            {
+                Fail(
+                    F(
+                        $"the weight moved: {w0:0.0000} worn, {wHeld:0.0000} Held, {wWorn:0.0000} Worn with the Apple out"
+                    )
+                );
+                yield break;
+            }
+            yield return FreeHandClear(b, "Apple-holding", viewFails);
+            // Into another pocket: a release on the row it came from keeps the item in hand (PackPanel.EndPress).
+            int back = EmptyPocket(WornData(c), Panels.Panel(carried).Pockets, 0);
+            if (back < 0)
+            {
+                Fail("no second empty pocket to put the Apple back into");
+                yield break;
+            }
+            yield return AimRow(b, carried, back, RowAct.Put);
+            if (!stepOk)
+                yield break;
+            yield return ReleaseOnRow(b, carried, back);
+            yield return UntilPack(
+                () => PocketOf(WornData(c), apple.itemID) == back,
+                2f,
+                F($"the Apple did not go back into pocket {back}")
+            );
+            if (!stepOk)
+                yield break;
+            yield return LaserOffCarried(b);
+            if (!stepOk)
+                yield break;
+            yield return UntilPack(
+                () => HeldCarry(c, a),
+                2.5f,
+                "the carry did not go Held within 2.5 s of the laser leaving the panel after the put"
+            );
+            if (!stepOk)
+                yield break;
+
+            // Slot 250: the belt full, a take lands in the temporary slot, at the same weight.
+            for (int i = 0; i < 3; i++)
+            {
+                var s = c.player.GetItemSlot((byte)i);
+                if (s != null && s.IsEmpty())
+                    c.player.AddItem(filler.itemID, null, out _);
+            }
+            // Vanilla counts pack contents and slot 250 at full weight (CharacterAfflictions.UpdateWeight,
+            // CharacterAfflictions.cs:427-446), so the take keeps the weight. On the master Player.AddItem never
+            // refreshes it (Player.cs:91-115; its sync, :114, goes to others only), so the Bandages count only from the
+            // next refresh: the game's own (CharacterItems.cs:473-479) before reading, as the take's EquipSlot does (:540).
+            c.refs.items.RefreshAllCharacterCarryWeightRPC();
+            yield return Wait(0.5f);
+            float wFull = Weight(c);
+            yield return AimRow(b, carried, back, RowAct.Take);
+            if (!stepOk)
+                yield break;
+            yield return GripTo(b, 1f, 0.1f);
+            yield return UntilPack(
+                () => Holding(apple) && !c.player.GetItemSlot(250).IsEmpty(),
+                4f,
+                "with the belt full the take did not land in slot 250"
+            );
+            if (!stepOk)
+                yield break;
+            int presses = Carrier.Presses;
+            yield return Wait(1.5f);
+            float wTemp = Weight(c);
+            if (Carrier.Presses != presses)
+            {
+                Fail(
+                    F(
+                        $"the carry pressed hotbar 4 {Carrier.Presses - presses} time(s) while slot 250 held the Apple"
+                    )
+                );
+                yield break;
+            }
+            if (Mathf.Abs(wTemp - wFull) > 0.001f)
+            {
+                Fail(
+                    F(
+                        $"the weight with the Apple in slot 250 is {wTemp:0.0000}, {wFull:0.0000} with it in the pack (vanilla counts both in full)"
+                    )
+                );
+                yield break;
+            }
+            yield return AimRow(b, carried, 0, RowAct.Put);
+            if (!stepOk)
+                yield break;
+            yield return ReleaseOnRow(b, carried, 0);
+            yield return UntilPack(
+                () =>
+                    c.player.GetItemSlot(250).IsEmpty() && PocketOf(WornData(c), apple.itemID) == 0,
+                2f,
+                "the put from slot 250 did not empty it into the pocket"
+            );
+            if (!stepOk)
+                yield break;
+
+            // The Jetpack's Fuel row: from slot 250, then from a hotbar slot.
+            string fuelNote = "no Jetpack item";
+            if (jet != null)
+            {
+                yield return ClearBack();
+                yield return WearNew(jet);
+                if (!stepOk)
+                    yield break;
+                var fuelData = c.player.backpackSlot.data;
+                if (!fuelData.TryGetDataEntry<FloatItemData>(DataEntryKey.Fuel, out var start))
+                    start = fuelData.RegisterNewEntry<FloatItemData>(DataEntryKey.Fuel);
+                start.Value = 20f;
+                yield return ShoulderGrip(a);
+                yield return UntilPack(
+                    () => HeldCarry(c, a),
+                    2f,
+                    "the Jetpack take-off is not Held"
+                );
+                if (!stepOk)
+                    yield break;
+                // The carrying hand in front, where a player holds the pack while the other points at its panel.
+                yield return MoveTo(a, () => HandFront(a), 0.5f);
+                int fuelRow = Panels.Panel(carried).Pockets;
+                var ring = PackPanelView.RowRing(carried, fuelRow);
+                yield return Wait(0.3f);
+                if (
+                    ring == null
+                    || !ring.Drawn
+                    || Mathf.Abs(ring.Value - JetFuel(c) / 100f) > 0.02f
+                )
+                {
+                    Fail(
+                        F(
+                            $"the Fuel row's ring is not Fuel / 100 ({(ring != null ? ring.Value : -1f):0.00} for {JetFuel(c):0})"
+                        )
+                    );
+                    yield break;
+                }
+                string from250 = "";
+                foreach (bool temp in new[] { true, false })
+                {
+                    if (!temp)
+                        c.player.EmptySlot(Optionable<byte>.Some(0));
+                    float before = JetFuel(c);
+                    yield return GiveTo(b, filler);
+                    if (!stepOk)
+                        yield break;
+                    if (temp && c.player.GetItemSlot(250).IsEmpty())
+                    {
+                        Fail("with the belt full the given item is not in slot 250");
+                        yield break;
+                    }
+                    yield return AimRow(b, carried, fuelRow, RowAct.Fuel);
+                    if (!stepOk)
+                        yield break;
+                    yield return ReleaseOnRow(b, carried, fuelRow);
+                    yield return UntilPack(
+                        () => JetFuel(c) > before && (HeldItem() == null || HeldItem() is Backpack),
+                        2f,
+                        temp
+                            ? "the Fuel row did not fuel from slot 250"
+                            : "the Fuel row did not fuel from a hotbar slot"
+                    );
+                    if (!stepOk)
+                        yield break;
+                    if (temp && !c.player.GetItemSlot(250).IsEmpty())
+                    {
+                        Fail("fuel from slot 250 left it filled");
+                        yield break;
+                    }
+                    from250 += F($"{(temp ? "250" : "hotbar")} {before:0}->{JetFuel(c):0} ");
+                }
+                fuelNote = "fuel " + from250.Trim();
+            }
+
+            // VR stops with a Worn carry: it ends.
+            yield return GiveTo(b, apple);
+            yield return UntilPack(
+                () => WornCarry(c, a),
+                2f,
+                "the carry is not Worn beside the Apple"
+            );
+            if (!stepOk)
+                yield break;
+            VRSession.SetActive(false);
+            yield return Wait(0.5f);
+            bool ended =
+                LocalHold.PackHand == 0 && !Carrier.Carrying(true) && !Carrier.Carrying(false);
+            VRSession.SetActive(true);
+            yield return Wait(1.5f);
+            if (!ended)
+            {
+                Fail("VR stopped and the Worn carry did not end: " + PackNote());
+                yield break;
+            }
+            yield return DropHeld();
+            yield return ClearBack();
+            EmptyHotbar(c);
+            notes.Add(
+                F(
+                    $"{Side(a)} carrying: weight {w0:0.000} worn, Held and Worn; take into 250 and back; {fuelNote}; {read}; panel box {boxes}free hand and its Apple {(viewFails.Count == missesBefore ? "clear of it, its rest laser off it" : "NOT clear of it")} (item radius from {freeItemSource}); VR stop ended the carry"
+                )
+            );
+        }
+        stepNote = string.Join("; ", notes);
+        if (viewFails.Count > 0)
+            Fail(
+                $"the carried panel covers the free hand: {string.Join("; ", viewFails)}; panel boxes {allBoxes.TrimEnd(' ', ';')}"
+            );
+    }
+
+    static readonly Vector3[] PanelCorners = new Vector3[4];
+
+    /// <summary>A world point's place in the view, degrees: x to the right of the head's level heading, y above the
+    /// horizon, from the eye.</summary>
+    static Vector2 ViewAngles(Vector3 world)
+    {
+        var head = VRRig.Instance.Head;
+        var to = world - head.position;
+        var forward = Flat(head.forward);
+        float x = Vector3.Dot(to, Vector3.Cross(Vector3.up, forward));
+        float z = Vector3.Dot(to, forward);
+        return new Vector2(
+            Mathf.Atan2(x, z) * Mathf.Rad2Deg,
+            Mathf.Atan2(to.y, Mathf.Sqrt((x * x) + (z * z))) * Mathf.Rad2Deg
+        );
+    }
+
+    /// <summary>The drawn panel's box in the view (<see cref="ViewAngles"/> of its plate's corners), or an empty rect
+    /// when it is not drawn.</summary>
+    static Rect ViewBox(int panel)
+    {
+        var root = PackPanelView.PanelRoot(panel);
+        if (root == null || !root.activeInHierarchy)
+            return Rect.zero;
+        ((RectTransform)root.transform).GetWorldCorners(PanelCorners);
+        var min = ViewAngles(PanelCorners[0]);
+        var max = min;
+        for (int i = 1; i < 4; i++)
+        {
+            var at = ViewAngles(PanelCorners[i]);
+            min = Vector2.Min(min, at);
+            max = Vector2.Max(max, at);
+        }
+        return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+    }
+
+    static string BoxText(Rect box) =>
+        box.width <= 0f
+            ? "not drawn"
+            : F(
+                $"{box.width:0} x {box.height:0} deg, {box.xMin:0} to {box.xMax:0} across, {box.yMin:0} to {box.yMax:0} up"
+            );
+
+    /// <summary>The eye's level view 2 m out, in world: a shot aimed there frames what the player sees ahead.</summary>
+    static Vector3 LevelAhead()
+    {
+        var head = VRRig.Instance.Head;
+        return head.position + (Flat(head.forward) * 2f);
+    }
+
+    /// <summary>The carrying hand raised in front on its own side, just under the eyes, in world: a player lifting the
+    /// pack toward the view (ahead of the neck, out of the shoulder catch zone).</summary>
+    static Vector3 RaisedFront(bool left)
+    {
+        HeadFrame(out var head, out var forward, out var right);
+        var side = left ? -right : right;
+        return VRRig.Instance.Origin.TransformPoint(
+            head + (forward * 0.4f) + (side * 0.15f) + (Vector3.down * 0.1f)
+        );
+    }
+
+    /// <summary>Where <see cref="FreeHandClear"/>'s last item radius came from: renderer, drawn size, scale.</summary>
+    string freeItemSource;
+
+    /// <summary>A held <paramref name="item"/>'s box as drawn (shrunk about the grip by <see cref="HeldItemScale"/>):
+    /// the shared-mesh bounds of its own enabled, visible mesh renderers (MeshRenderer or SkinnedMeshRenderer, not
+    /// shadow-only, not under a nested item; particles, lines and trails skipped), carried through each renderer's
+    /// transform. Its enabled solid colliders bound it: a mesh box over 1.5x the colliders' largest side is not the
+    /// item's own shape, and the colliders' box stands in. <paramref name="note"/> names the renderers and gives both
+    /// sizes and which was used.</summary>
+    static Bounds ItemDrawnBox(Item item, out string note)
+    {
+        var mesh = default(Bounds);
+        var cols = default(Bounds);
+        bool anyMesh = false,
+            anyCol = false;
+        var names = new List<string>();
+        foreach (var r in item.GetComponentsInChildren<Renderer>())
+        {
+            if (
+                !r.enabled
+                || !r.gameObject.activeInHierarchy
+                || r.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
+                || r.GetComponentInParent<Item>() != item
+            )
+                continue;
+            Mesh m =
+                r is SkinnedMeshRenderer skin ? skin.sharedMesh
+                : r is MeshRenderer && r.TryGetComponent<MeshFilter>(out var filter)
+                    ? filter.sharedMesh
+                : null;
+            if (m == null)
+                continue;
+            var b = m.bounds;
+            var toWorld = r.transform.localToWorldMatrix;
+            for (int i = 0; i < 8; i++)
+            {
+                var p = toWorld.MultiplyPoint3x4(
+                    b.center
+                        + new Vector3(
+                            (i & 1) == 0 ? -b.extents.x : b.extents.x,
+                            (i & 2) == 0 ? -b.extents.y : b.extents.y,
+                            (i & 4) == 0 ? -b.extents.z : b.extents.z
+                        )
+                );
+                if (!anyMesh)
+                    mesh = new Bounds(p, Vector3.zero);
+                else
+                    mesh.Encapsulate(p);
+                anyMesh = true;
+            }
+            names.Add(r.name);
+        }
+        foreach (var col in item.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger || col.GetComponentInParent<Item>() != item)
+                continue;
+            if (!anyCol)
+                cols = col.bounds;
+            else
+                cols.Encapsulate(col.bounds);
+            anyCol = true;
+        }
+        static float Largest(Bounds b) => Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+        bool bounded = anyCol && (!anyMesh || Largest(mesh) > 1.5f * Largest(cols));
+        var box = bounded ? cols : mesh;
+        float f = HeldItemScale.Factor(item);
+        static string Size(Bounds b, float f) =>
+            $"{b.size.x * f:0.00} x {b.size.y * f:0.00} x {b.size.z * f:0.00} m";
+        note = F(
+            $"mesh {(anyMesh ? string.Join("+", names) + " " + Size(mesh, f) : "none")}, colliders {(anyCol ? Size(cols, f) : "none")}, drawn x{f:0.00}, {(bounded ? "colliders used" : "mesh used")}"
+        );
+        return new Bounds(HeldItemScale.ToVisual(item, box.center), box.size * f);
+    }
+
+    /// <summary>
+    /// The free hand <paramref name="left"/> at its rest and in front (<see cref="HandFront"/>), and the item it
+    /// holds (widened by its drawn radius), outside the carried panel's box in the view, and its laser at rest off
+    /// the panel: the always-open panel, drawn over everything, must not hide the hand or what it holds, nor catch
+    /// its resting aim and keep the carry Worn (#257). Adds a reason to <paramref name="fails"/> for each miss.
+    /// </summary>
+    IEnumerator FreeHandClear(bool left, string what, List<string> fails)
+    {
+        freeItemSource = "no item";
+        const int carried = Inventory.PackPanel.CarriedPanel;
+        var held = HeldItem();
+        var item =
+            held != null && held is not Backpack && LocalHold.ItemInLeftHand == left ? held : null;
+        var eye = VRRig.Instance.Head;
+        for (int pose = 0; pose < 2; pose++)
+        {
+            string where = pose == 0 ? "at rest" : "in front";
+            if (pose == 0)
+                yield return StandUp(left);
+            else
+                yield return MoveTo(left, () => HandFront(left), 0.5f);
+            yield return Wait(0.3f);
+            var box = ViewBox(carried);
+            var hand = ViewAngles(VRRig.Instance.Hand(left).position);
+            if (box.Contains(hand))
+                fails.Add(
+                    F(
+                        $"the {what} {Side(left)} hand {where} sits at {hand.x:0}, {hand.y:0} deg, inside {BoxText(box)}"
+                    )
+                );
+            if (item != null)
+            {
+                // The item as drawn (ItemDrawnBox): its largest half side about its drawn centre. The mainRenderer's
+                // world box read an Apple 0.45 x 0.50 m drawn while the shot showed it a fist across.
+                var drawn = ItemDrawnBox(item, out freeItemSource);
+                var centre = drawn.center;
+                float half = Mathf.Max(drawn.size.x, Mathf.Max(drawn.size.y, drawn.size.z)) * 0.5f;
+                float radius =
+                    Mathf.Atan2(half, Vector3.Distance(centre, eye.position)) * Mathf.Rad2Deg;
+                var at = ViewAngles(centre);
+                if (
+                    at.x + radius > box.xMin
+                    && at.x - radius < box.xMax
+                    && at.y + radius > box.yMin
+                    && at.y - radius < box.yMax
+                )
+                    fails.Add(
+                        F(
+                            $"the {item.name} in the {Side(left)} hand {where} ({at.x:0}, {at.y:0} deg, {radius:0.0} deg radius from {freeItemSource}) overlaps {BoxText(box)}"
+                        )
+                    );
+            }
+            if (pose == 0 && Panels.HandPanel(left) == carried)
+                fails.Add($"the {what} {Side(left)} hand's laser at rest is on the carried panel");
+        }
+    }
+
+    /// <summary>
+    /// A posed pocket panel's size as the eye sees it, measured on what is drawn: every used row's name em (font size
+    /// times its world scale, from its rect's farthest corner) at least <see cref="ReadableText.PromptDegrees"/>, and
+    /// the panel at least <see cref="PackPanelLayout.WheelDegrees"/> across, as large as the wheel it replaced (0.1
+    /// degree slack for the pose's distance passes). Adds a reason to <paramref name="fails"/> for each miss.
+    /// </summary>
+    static string PanelSize(int panel, string what, List<string> fails)
+    {
+        var root = PackPanelView.PanelRoot(panel);
+        if (root == null || !root.activeInHierarchy)
+        {
+            fails.Add(what + " not drawn");
+            return what + " not drawn";
+        }
+        var eye = VRRig.Instance.Head.position;
+        var rect = (RectTransform)root.transform;
+        float distance = Vector3.Distance(rect.position, eye);
+        float across = ReadableText.Degrees(rect.rect.width * rect.lossyScale.x, distance);
+        float em = float.MaxValue;
+        int rows = 0;
+        foreach (var t in root.GetComponentsInChildren<TMP_Text>())
+        {
+            if (!t.isActiveAndEnabled)
+                continue;
+            t.rectTransform.GetWorldCorners(PanelCorners);
+            float far = 0f;
+            foreach (var p in PanelCorners)
+                far = Mathf.Max(far, Vector3.Distance(p, eye));
+            em = Mathf.Min(em, ReadableText.Degrees(t.fontSize * t.transform.lossyScale.y, far));
+            rows++;
+        }
+        if (rows == 0)
+            em = 0f;
+        if (em < ReadableText.PromptDegrees)
+            fails.Add(
+                F(
+                    $"{what} row text {em:0.00} deg em, under {ReadableText.PromptDegrees:0.0} ({rows} rows)"
+                )
+            );
+        if (across < PackPanelLayout.WheelDegrees - 0.1f)
+            fails.Add(
+                F(
+                    $"{what} {across:0.0} deg across, under the wheel's {PackPanelLayout.WheelDegrees:0.0}"
+                )
+            );
+        return F(
+            $"{what} {across:0.0} deg across at {distance:0.00} m, row text {em:0.00} deg em ({rows} rows)"
+        );
+    }
+
+    // ---------------------------------------------------------------- vr.589
+
+    /// <summary>
+    /// vr.589's prompt part: with the panel on, a ground pack on the head's interact ray reads the game's PICKUP
+    /// (InventoryPatches.PickupText) and, as any plain pickup (vr.121), that text hides with <c>UI.TargetNames</c> off
+    /// (TargetPrompt) and shows with it on.
+    /// </summary>
+    IEnumerator GroundPackPromptPart(Backpack prefab, List<string> notes)
+    {
+        // Nothing carried or held from an earlier step: the hover is the head's, on the ground pack alone.
+        yield return ClearBack();
+        yield return DropHeld();
+        ClearGroundPacks();
+        // The game's pick is the head's only while no hand aims it (InteractPatches.Raycasts moves the cast to a
+        // pointing hand, PhysicalInteraction.AimHand): an earlier step's hands left there aimed it at open air.
+        yield return StandUp(true);
+        yield return StandUp(false);
+        yield return UntilPack(
+            () => PhysicalInteraction.AimHand < 0,
+            1f,
+            "a hand still aims the interact ray with both hands open at rest"
+        );
+        if (!stepOk)
+            yield break;
+        var head = VRRig.Instance.Head;
+        var pack = SpawnPack(prefab, 0.8f);
+        if (pack == null)
+            yield break;
+        var verbText = GUIManager.instance.interactPromptText;
+        var names = UI.Spatial.SpatialFeature.Settings.TargetNames;
+        bool namesWas = names.Value;
+        // Put back after the step, a timeout too (Restoring): Guard never runs a dropped step's finally.
+        names.Value = false;
+        bodyRestore += () => names.Value = namesWas;
+        bool Hovered() => ReferenceEquals(Interaction.instance.currentHovered, pack);
+        bool Active() => verbText.gameObject.activeInHierarchy;
+        float Alpha() => verbText.canvasRenderer.GetAlpha();
+        string Terms() =>
+            F(
+                $"hovered {Label(Interaction.instance.currentHovered)} (the pack {Hovered()}), text active {Active()}, alpha {Alpha():0.00}, '{verbText.text}'; aim hand {PhysicalInteraction.AimHand}, grab target {Label(PhysicalInteraction.GrabTarget)}, {(pack != null ? $"pack centre {Vector3.Distance(pack.Center(), head.position):0.00} m from the head" : "the pack destroyed")}"
+            );
+        // Each sample polled with the pack held on the head's ray: the hover must be the pack's for the text's state
+        // to say anything (an inactive text reads hidden whatever hovers). Hidden must hold 0.4 s of hover, so the
+        // frame the hover lands, before the game shows the prompt, does not count; up to 5 s, the hover included.
+        // Frames the pack was hovered, and hovered with the text drawn: a failure tells a hover that never landed
+        // from one that flickered or held with the text shown.
+        bool hidden = false;
+        int frames = 0,
+            hoveredFrames = 0,
+            drawnFrames = 0;
+        for (float until = Now + 5f, since = Now; Now < until && !hidden; )
+        {
+            HoldOnHeadRay(pack, head);
+            yield return null;
+            frames++;
+            bool drawn = Active() && Alpha() > 0.001f;
+            if (Hovered())
+            {
+                hoveredFrames++;
+                if (drawn)
+                    drawnFrames++;
+            }
+            if (!Hovered() || drawn)
+                since = Now;
+            hidden = Now - since >= 0.4f;
+        }
+        if (!hidden)
+        {
+            names.Value = namesWas;
+            Fail(
+                "a ground pack's PICKUP text is not hidden with UI.TargetNames off and the panel on: "
+                    + Terms()
+                    + F(
+                        $"; the pack hovered {hoveredFrames} of {frames} frames, {drawnFrames} with the text drawn"
+                    )
+            );
+            yield break;
+        }
+        names.Value = true;
+        // Active too: a CanvasRenderer of a prompt the game never showed still reads alpha 1.
+        bool shown = false;
+        for (float until = Now + 2f; Now < until && !shown; )
+        {
+            HoldOnHeadRay(pack, head);
+            yield return null;
+            shown = Hovered() && Active() && Alpha() >= 0.99f;
+        }
+        string text = verbText.text;
+        string terms = Terms();
+        names.Value = namesWas;
+        notes.Add(
+            $"ground pack prompt: names off hidden {hidden}, names on shown {shown} '{text}'"
+        );
+        if (
+            !shown
+            || !string.Equals(text, LocalizedText.GetText("PICKUP"), StringComparison.Ordinal)
+        )
+            Fail(
+                $"a ground pack's prompt with UI.TargetNames on is not the shown PICKUP ('{LocalizedText.GetText("PICKUP")}'): "
+                    + terms
+            );
+        ClearGroundPacks();
+    }
+
+    /// <summary>
+    /// vr.589, in each hand: a ground Backpack with an Apple pointed at from 1.5 m opens its panel; an empty hand
+    /// takes into itself, and with the other hand holding an item the take goes to the belt. At 3 m no panel opens.
+    /// A fallback interact on a ground pack with both hands empty picks it up and never opens the wheel. #253: with an
+    /// Apple in the other hand and the back empty, the fallback interact carries the pack Worn in the gripping hand;
+    /// the Apple dropped, the carry goes Held with the grip still closed, and a release in front drops the pack. With a
+    /// pack already worn the fallback interact refuses with the PocketsFull buzz and the ground pack stays. First,
+    /// <see cref="GroundPackPromptPart"/>.
+    /// </summary>
+    IEnumerator GroundPanelStep()
+    {
+        var c = Character.localCharacter;
+        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var apple = FindItem(SandboxActions.Items, AppleFragment);
+        var other = FindItem(SandboxActions.Items, "Bandages");
+        if (prefab == null || apple == null || other == null)
+        {
+            Fail("needs a Backpack, an Apple and Bandages");
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        const int pointed = Inventory.PackPanel.PointedPanel;
+        var rig = VRRig.Instance;
+        var notes = new List<string>();
+        yield return GroundPackPromptPart(prefab, notes);
+        if (!stepOk)
+            yield break;
+        foreach (bool a in new[] { true, false })
+        {
+            bool b = !a;
+            ClearGroundPacks();
+            yield return ClearBack();
+            EmptyHotbar(c);
+            var pack = SpawnPack(prefab, 1.5f);
+            if (pack == null)
+                yield break;
+            yield return Wait(0.8f);
+            yield return GiveTo(a, apple);
+            if (!stepOk)
+                yield break;
+            pack.Stash(c, 0);
+            yield return UntilPack(
+                () => HeldItem() == null,
+                2f,
+                "the Apple was not stashed in the ground pack"
+            );
+            Script(a).Grip = 0f;
+            yield return Wait(0.8f);
+
+            // An empty hand takes into itself.
+            yield return PointAtPack(a, () => pack.Center(), pack);
+            if (!stepOk)
+                yield break;
+            yield return AimRow(a, pointed, 0, RowAct.Take);
+            if (!stepOk)
+                yield break;
+            yield return ShotAt($"vr-589-ground-panel-{Side(a)}", Panels.Panel(pointed).Position);
+            var sizeFails = new List<string>();
+            string size = PanelSize(pointed, "pointed panel", sizeFails);
+            if (sizeFails.Count > 0)
+            {
+                Fail(string.Join("; ", sizeFails));
+                yield break;
+            }
+            yield return GripTo(a, 1f, 0.1f);
+            yield return UntilPack(
+                () => Holding(apple) && LocalHold.ItemInLeftHand == a,
+                4f,
+                "the take from the ground pack did not bring the Apple into the gripping hand"
+            );
+            if (!stepOk)
+                yield break;
+            // Put back, into pocket 1: a release on the row it came from keeps it in hand (PackPanel.EndPress).
+            yield return AimRow(a, pointed, 1, RowAct.Put);
+            if (!stepOk)
+                yield break;
+            yield return ReleaseOnRow(a, pointed, 1);
+            yield return UntilPack(
+                () => HeldItem() == null,
+                2f,
+                "the Apple did not go back into the ground pack"
+            );
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.8f);
+
+            // The other hand holds an item: the take goes to the belt.
+            yield return GiveTo(b, other);
+            if (!stepOk)
+                yield break;
+            yield return PointAtPack(a, () => pack.Center(), pack);
+            yield return AimRow(a, pointed, 1, RowAct.Take);
+            if (!stepOk)
+                yield break;
+            yield return GripTo(a, 1f, 0.1f);
+            bool Belted()
+            {
+                foreach (var s in c.player.itemSlots)
+                {
+                    if (s != null && !s.IsEmpty() && s.prefab.itemID == apple.itemID)
+                        return true;
+                }
+                return false;
+            }
+            yield return UntilPack(
+                () => Belted() && Holding(other) && LocalHold.ItemInLeftHand == b,
+                4f,
+                "with the other hand holding Bandages the take did not go to the belt"
+            );
+            if (!stepOk)
+                yield break;
+            Script(a).Grip = 0f;
+            yield return DropHeld();
+            EmptyHotbar(c);
+
+            // 3 m: no panel.
+            rig.RotateYaw(90f);
+            yield return Wait(0.5f);
+            var far = SpawnPack(prefab, 3f);
+            if (far == null)
+                yield break;
+            yield return Wait(0.8f);
+            bool farOpened = false;
+            for (float until = Now + 1.2f; Now < until; )
+            {
+                PointAt(a, far.Center());
+                farOpened |= ReferenceEquals(Panels.PointedPack, far);
+                yield return null;
+            }
+            if (farOpened)
+            {
+                Fail(
+                    F(
+                        $"a pack {Vector3.Distance(c.Head, far.Center()):0.00} m away opened its panel"
+                    )
+                );
+                yield break;
+            }
+            rig.RotateYaw(-90f);
+            yield return StandUp(a);
+            yield return Wait(0.5f);
+
+            // The fallback interact with both hands empty: picked up, never the wheel.
+            bool wheel = false;
+            yield return FallbackGrip(a, pack);
+            if (!stepOk)
+                yield break;
+            for (float until = Now + 3f; Now < until && !BackFilled(c); )
+            {
+                wheel |= c.data.usingBackpackWheel;
+                yield return null;
+            }
+            wheel |= c.data.usingBackpackWheel;
+            EndGlance();
+            if (!BackFilled(c) || wheel)
+            {
+                Fail(
+                    $"the fallback interact on the ground pack: back filled {BackFilled(c)}, wheel opened {wheel}: "
+                        + PackNote()
+                );
+                yield break;
+            }
+            Script(a).Grip = 0f;
+            yield return Wait(0.5f);
+
+            // #253: an Apple in B, the back empty, A's fallback interact carries it Worn.
+            yield return ClearBack();
+            // The 3 m pack and the dropped Bandages still lie about: a rig run's head hovered another Backpack(Clone)
+            // here, never this one. Only this part's pack on the ground, so the hover can only land on it.
+            SweepNewItems();
+            yield return Wait(0.3f);
+            var pack2 = SpawnPack(prefab, PropSetOut + 0.3f);
+            if (pack2 == null)
+                yield break;
+            yield return Wait(0.8f);
+            yield return GiveTo(b, apple);
+            if (!stepOk)
+                yield break;
+            // B's Apple kept away from A's grip: within 0.2 m of A's hand (0.25 m of its second grip) A's grip joins
+            // the Apple before the interact fallback is asked (GripIntent.OnPress; an earlier rig run read R grip
+            // SecondHand here). It goes out wide on B's side here, then FallbackGrip parks B up and out on that side
+            // for the hover and the grip, and leaves it there: a later part that wants B at rest moves it.
+            LookAtPoint(pack2.Center());
+            yield return Wait(0.4f);
+            HeadFrame(out var turnedHead, out var turnedForward, out var turnedRight);
+            yield return MoveTrack(
+                b,
+                turnedHead
+                    + ((b ? -turnedRight : turnedRight) * 0.45f)
+                    + (turnedForward * 0.2f)
+                    + (Vector3.down * 0.3f),
+                0.4f
+            );
+            yield return FallbackGrip(a, pack2);
+            if (!stepOk)
+                yield break;
+            string appleAtGrip = "the Apple at the grip" + HeldToHands(HeldItem());
+            yield return UntilPack(
+                () => WornCarry(c, a) && Holding(apple) && LocalHold.ItemInLeftHand == b,
+                3f,
+                $"#253: the fallback interact beside the Apple did not carry the pack Worn in that hand ({appleAtGrip})"
+            );
+            EndGlance();
+            if (!stepOk)
+                yield break;
+            // The Apple dropped, the carry goes Held with A's grip still closed: a release in front drops it.
+            yield return DropHeld();
+            yield return UntilPack(
+                () => HeldCarry(c, a),
+                2.5f,
+                "the carry did not go Held after the Apple left"
+            );
+            if (!stepOk)
+                yield break;
+            yield return SlowOpenAt(a, () => ChestFront());
+            yield return UntilPack(
+                () => !BackFilled(c),
+                2f,
+                "the Held pack (switched with the grip closed) did not drop on a release in front"
+            );
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.8f);
+
+            // A pack worn: the fallback interact refuses with PocketsFull and the ground pack stays. The #253 part's
+            // pack and Apple lie in front first: removed, or the interact picks the Apple up.
+            SweepNewItems();
+            yield return WearNew(prefab);
+            var pack3 = SpawnPack(prefab, PropSetOut + 0.3f);
+            if (pack3 == null)
+                yield break;
+            yield return Wait(0.8f);
+            yield return FallbackGrip(a, pack3, close: false);
+            if (!stepOk)
+                yield break;
+            float mark = CueMark();
+            yield return GripTo(a, 1f, 0.1f);
+            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
+            EndGlance();
+            Script(a).Grip = 0f;
+            if (!stepOk)
+                yield break;
+            if (pack3 == null || pack3.itemState != ItemState.Ground)
+            {
+                Fail("the refused fallback interact took the ground pack");
+                yield break;
+            }
+            yield return StandUp(a);
+            notes.Add(
+                $"{Side(a)}: {size}; took into the hand and to the belt, no panel at 3 m, fallback picks up without the wheel, #253 carry Worn ({appleAtGrip}) then Held and dropped, PocketsFull with a pack worn"
+            );
+        }
+        yield return ClearBack();
+        stepNote = string.Join("; ", notes);
+    }
+
+    // ---------------------------------------------------------------- vr.590
+
+    /// <summary>
+    /// vr.590's Occupied part: a friend's pack this client draws in their hand (its worn view hidden, PackPeerView)
+    /// opens no panel when the social hold's cast finishes (<see cref="Inventory.PackPanel.OpenFor"/>), and that hand
+    /// gets the whole Occupied cue, kept although the budget lists Occupied (the finished cast opened nothing). A solo
+    /// run has no friend: the local worn pack stands in, its view hidden for the call, with an inactive stand-in
+    /// character as the one whose cast finished.
+    /// </summary>
+    IEnumerator OccupiedPart(Backpack prefab, List<string> notes)
+    {
+        var c = Character.localCharacter;
+        yield return DropHeld();
+        yield return WearNew(prefab);
+        var worn =
+            c.refs.backpackHandler != null ? c.refs.backpackHandler.activeBackpackVisuals : null;
+        if (worn == null || worn.view == null)
+        {
+            Fail("Occupied: no worn pack visuals");
+            yield break;
+        }
+        var fake = new GameObject("PeakXR_TestInteractor");
+        fake.SetActive(false);
+        var other = fake.AddComponent<Character>();
+        bool viewWas = worn.view.activeSelf;
+        OnRestore(() =>
+        {
+            if (worn != null && worn.view != null)
+                worn.view.SetActive(viewWas);
+            Object.Destroy(fake);
+        });
+        // No pointed panel left from WearNew's ground pack or an earlier part: what opens after the call is OpenFor's.
+        ClearGroundPacks();
+        yield return StandUp(true);
+        yield return StandUp(false);
+        var p = Panels.Panel(Inventory.PackPanel.PointedPanel);
+        yield return UntilPack(
+            () => !p.Open,
+            1f,
+            "Occupied: the pointed panel stayed open with no ground pack and both hands at rest"
+        );
+        if (!stepOk)
+            yield break;
+        UI.Affordances.Affordance.ResetGate();
+        float mark = CueMark();
+        int before = UI.Affordances.Affordance.Count;
+        // In one frame: the game's LateUpdate shows the view again (CharacterBackpackHandler.cs:77).
+        worn.view.SetActive(false);
+        Panels.OpenFor(worn, other);
+        worn.view.SetActive(viewWas);
+        // An accepted cast only queues the pick (PackPanel.OpenFor's forcedPick), which TickPoint opens on a later
+        // frame and keeps 1.5 s: watched for a while, on this wearer's pack only.
+        bool OnWearer() =>
+            p.Open && (ReferenceEquals(p.Wearer, c) || ReferenceEquals(p.Visuals, worn));
+        bool opened = OnWearer();
+        for (float until = Now + 0.3f; Now < until && !opened; )
+        {
+            yield return null;
+            opened = OnWearer();
+        }
+        if (UI.Affordances.Affordance.Count == before)
+        {
+            Fail("Occupied: the hidden pack's finished cast gave no refusal");
+            yield break;
+        }
+        bool hand = UI.Affordances.Affordance.LastLeft;
+        yield return ExpectCue(hand, DenyReason.Occupied, mark, 1f, seen: false);
+        if (stepOk && opened)
+            Fail("Occupied: a panel opened on a pack drawn in a friend's hand");
+        if (stepOk)
+            notes.Add($"Occupied at the {Side(hand)} hand: {cueNote}");
+        yield return ClearBack();
+    }
+
+    /// <summary>
+    /// vr.590, in each hand: the refusals of the panel and the carry, each with nothing moved and the laser's dot red
+    /// on the row (<see cref="Inventory.PackPanel.HandVerdict"/>): PocketFull, CantHolster and PackFull on the carried
+    /// panel; PocketsFull for a ground grip with the back full and for a take with the belt full beside a held item.
+    /// The arrival hand: an item lands in the hand that does not carry, the pack in the one that does. Held X
+    /// (<see cref="VRAction.Backpack"/>) starts a Held carry with its panel, which a release in front drops; Held X
+    /// again while Held puts it away and ends the carry. A pass-out in Worn drops the pack within 1 m of the stand-in.
+    /// A climb ends a Held carry, and a shoulder grip while climbing is NotWhileClimbing. A climb ends a Worn carry
+    /// too: the item hand puts its item into the carried panel and grips the wall inside the 1 s idle
+    /// (<see cref="PackCarry.IdleSeconds"/>), before the pack would come into the carrying hand; a pocketable pack stays
+    /// worn with slot 3 not selected, any other drops (<see cref="CarryAct.DropBelow"/>). Then
+    /// <see cref="OccupiedPart"/>.
+    /// </summary>
+    IEnumerator PanelRefusalsStep()
+    {
+        var c = Character.localCharacter;
+        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var apple = FindItem(SandboxActions.Items, AppleFragment);
+        var filler = FindItem(SandboxActions.Items, "Bandages");
+        if (prefab == null || apple == null || filler == null || PackBodySlot() < 0)
+        {
+            Fail("needs a Backpack, an Apple, Bandages and body slots");
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        const int carried = Inventory.PackPanel.CarriedPanel;
+        const int pointed = Inventory.PackPanel.PointedPanel;
+        var notes = new List<string>();
+        // Open ground ahead and on both sides: an item given into a hand beside a climbable wall was a climb, not a
+        // grip on the item (after11, master's spot).
+        if (
+            !ClearHeading(c, VRRig.Instance, out float clearTurn, out string walls, bothSides: true)
+        )
+        {
+            SetupFailed("no heading with open ground ahead and on both sides: " + walls);
+            yield break;
+        }
+        VRRig.Instance.RotateYaw(clearTurn);
+        yield return Wait(0.5f);
+
+        IEnumerator Refused(bool left, int panel, int row, RowAct act, DenyReason want, string what)
+        {
+            yield return AimRow(left, panel, row, act);
+            if (!stepOk)
+                yield break;
+            yield return WaitFor(() => Panels.HandVerdict(left) == want, 0.5f);
+            if (Panels.HandVerdict(left) != want)
+            {
+                Fail($"{what}: the row reads {Panels.HandVerdict(left)}, not {want} (no red dot)");
+                yield break;
+            }
+            var heldBefore = HeldItem();
+            float mark = CueMark();
+            if (act == RowAct.Take)
+            {
+                yield return GripTo(left, 1f, 0.1f);
+                yield return Wait(0.5f);
+                Script(left).Grip = 0f;
+            }
+            else
+                yield return ReleaseOnRow(left, panel, row);
+            yield return ExpectCue(left, want, mark, 1.5f, seen: false);
+            if (stepOk && HeldItem() != heldBefore)
+                Fail(
+                    $"{what}: the refused {act} moved {(heldBefore != null ? heldBefore.name : "nothing")}"
+                );
+            // The refused put leaves the item in the open hand: closed on it again.
+            if (act != RowAct.Take)
+                yield return GripTo(left, 1f, 0.1f);
+        }
+
+        foreach (bool a in new[] { true, false })
+        {
+            bool b = !a;
+            ClearGroundPacks();
+            EmptyHotbar(c);
+            // The carried panel: pocket 0 filled, the Apple in B, A carrying Worn.
+            yield return WearNew(prefab);
+            yield return GiveTo(b, filler);
+            if (!stepOk)
+                yield break;
+            c.refs.backpackHandler.StashInBackpack(c, 0);
+            yield return UntilPack(() => HeldItem() == null, 2f, "Bandages not pre-stashed");
+            // Arrival hand: Held in A, an item asked for A lands in B; the pack back in A.
+            Script(b).Grip = 0f;
+            yield return ShoulderGrip(a);
+            yield return UntilPack(() => HeldCarry(c, a), 2f, "the take-off is not Held");
+            if (!stepOk)
+                yield break;
+            // The carrying hand in front, where a player holds the pack while the other points at its panel.
+            yield return MoveTo(a, () => HandFront(a), 0.5f);
+            SandboxActions.GiveItem(apple, a);
+            yield return UntilPack(
+                () => Holding(apple) && LocalHold.ItemInLeftHand == b && WornCarry(c, a),
+                5f,
+                "an item asked for the carrying hand did not land in the other one"
+            );
+            if (!stepOk)
+                yield break;
+            spawned.Add(HeldItem().gameObject);
+            yield return GripTo(b, 1f, 0.1f);
+
+            yield return Refused(
+                b,
+                carried,
+                0,
+                RowAct.Put,
+                DenyReason.PocketFull,
+                "a filled pocket"
+            );
+            if (!stepOk)
+                yield break;
+            var held = HeldItem();
+            bool canBackpack = held.UIData.canBackpack;
+            held.UIData.canBackpack = false;
+            OnRestore(() =>
+            {
+                if (held != null)
+                    held.UIData.canBackpack = canBackpack;
+            });
+            yield return Refused(
+                b,
+                carried,
+                1,
+                RowAct.Put,
+                DenyReason.CantHolster,
+                "an item packs refuse"
+            );
+            held.UIData.canBackpack = canBackpack;
+            if (!stepOk)
+                yield break;
+            // Every pocket filled by the game's own stash, then the Apple refused: PackFull.
+            int pockets = Panels.Panel(carried).Pockets;
+            yield return DropHeld();
+            for (int i = 1; i < pockets; i++)
+            {
+                yield return GiveTo(b, filler);
+                if (!stepOk)
+                    yield break;
+                c.refs.backpackHandler.StashInBackpack(c, (byte)i);
+                yield return UntilPack(
+                    () => HeldItem() == null || HeldItem() is Backpack,
+                    2f,
+                    F($"pocket {i} not filled")
+                );
+            }
+            yield return GiveTo(b, apple);
+            if (!stepOk)
+                yield break;
+            yield return UntilPack(
+                () => WornCarry(c, a),
+                2f,
+                "the carry is not Worn beside the Apple"
+            );
+            yield return Refused(b, carried, 0, RowAct.Put, DenyReason.PackFull, "a full pack");
+            if (!stepOk)
+                yield break;
+            yield return DropHeld();
+            yield return LaserOffCarried(b);
+            if (!stepOk)
+                yield break;
+            // The pack back in the carrying hand once the other hand is empty and its laser off the panel.
+            yield return UntilPack(
+                () => HeldCarry(c, a),
+                2.5f,
+                "the pack did not come back into the carrying hand within 2.5 s of the other hand emptying with its laser off the panel"
+            );
+            if (!stepOk)
+                yield break;
+            yield return SlowOpenAt(a, ShoulderWorld);
+            yield return UntilPack(
+                () => !Carrier.Active && BackFilled(c),
+                2f,
+                "the pack did not go on"
+            );
+            if (!stepOk)
+                yield break;
+
+            // PocketsFull: a ground grip with the back full, on a pack that stayed in reach.
+            Backpack ground = null;
+            yield return SettledPack(prefab, PropSetOut, settled => ground = settled);
+            if (ground == null || !stepOk)
+                yield break;
+            float mark = CueMark();
+            var at = ground.Center();
+            yield return ReachDown(a, () => at, 0.6f);
+            yield return GripTo(a, 1f, 0.1f);
+            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
+            Script(a).Grip = 0f;
+            if (!stepOk)
+                yield break;
+            if (ground.itemState != ItemState.Ground)
+            {
+                Fail("the refused ground grip took the pack");
+                yield break;
+            }
+            yield return StandUp(a);
+            // PocketsFull: the belt full and B holding an item, A's take from the ground pack.
+            yield return ClearBack();
+            yield return GiveTo(a, apple);
+            if (!stepOk)
+                yield break;
+            ground.Stash(c, 0);
+            yield return UntilPack(
+                () => HeldItem() == null,
+                2f,
+                "the Apple was not stashed in the ground pack"
+            );
+            Script(a).Grip = 0f;
+            yield return GiveTo(b, filler);
+            if (!stepOk)
+                yield break;
+            for (int i = 0; i < 3; i++)
+            {
+                var s = c.player.GetItemSlot((byte)i);
+                if (s != null && s.IsEmpty())
+                    c.player.AddItem(filler.itemID, null, out _);
+            }
+            yield return Wait(0.6f);
+            yield return PointAtPack(a, () => ground.Center(), ground);
+            if (!stepOk)
+                yield break;
+            yield return Refused(
+                a,
+                pointed,
+                0,
+                RowAct.Take,
+                DenyReason.PocketsFull,
+                "a take with the belt full"
+            );
+            if (!stepOk)
+                yield break;
+            Script(a).Grip = 0f;
+            yield return DropHeld();
+            EmptyHotbar(c);
+
+            // Held X: the binding starts a Held carry with its panel; a release in front drops it.
+            yield return WearNew(prefab);
+            if (
+                !ControllerLabels.ForAction(
+                    VRAction.Backpack,
+                    VRInput.LeftHanded,
+                    LocalHold.ItemInLeftHand,
+                    out bool xLeft,
+                    out var xControl
+                )
+                || xControl != VRControl.Primary
+            )
+            {
+                Fail("no Backpack binding on a primary button");
+                yield break;
+            }
+            yield return HeldX(xLeft);
+            yield return UntilPack(
+                () => Carrier.Active && PackInHand(c) && Panels.Panel(carried).Open,
+                2f,
+                "held X did not start a Held carry with its panel"
+            );
+            if (!stepOk)
+                yield break;
+            bool xHand = Carrier.CarryLeft;
+            yield return MoveTo(xHand, () => ChestFront(), 0.5f);
+            yield return GripTo(xHand, 1f, 0.1f);
+            yield return Wait(0.3f);
+            yield return GripTo(xHand, 0f, 0.4f);
+            yield return UntilPack(
+                () => !BackFilled(c),
+                2f,
+                "the held-X pack did not drop on a release in front"
+            );
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.5f);
+            // Held X again while Held: put away, the carry ends.
+            yield return WearNew(prefab);
+            yield return HeldX(xLeft);
+            yield return UntilPack(
+                () => Carrier.Active && PackInHand(c),
+                2f,
+                "held X did not start a carry"
+            );
+            yield return Wait(0.6f);
+            yield return HeldX(xLeft);
+            yield return UntilPack(
+                () => !Carrier.Active && !PackInHand(c) && BackFilled(c),
+                2f,
+                "held X again did not put the pack away and end the carry"
+            );
+            if (!stepOk)
+                yield break;
+
+            // Pass-out in Worn: the pack drops by the stand-in (solo only).
+            string passNote = "pass-out skipped (not solo)";
+            if (Photon.Pun.PhotonNetwork.PlayerList.Length <= 1)
+            {
+                yield return GiveTo(b, apple);
+                yield return ShoulderGrip(a);
+                yield return UntilPack(
+                    () => WornCarry(c, a),
+                    2f,
+                    "the carry is not Worn beside the Apple"
+                );
+                if (!stepOk)
+                    yield break;
+                // The carrying hand in front, where a player holds the pack while the other points at its panel.
+                yield return MoveTo(a, () => HandFront(a), 0.5f);
+                yield return Wait(0.3f);
+                // Where the stand-in is drawn (its centre): the dropped pack spawns upright with its centre there
+                // (Core PackStrap.DropRoot), whatever the pose put the stand-in's root.
+                var standIn = GameObject.Find(StandInName);
+                var standAt =
+                    standIn != null && DrawnCentre(standIn, out var drawnAt) ? drawnAt
+                    : standIn != null ? standIn.transform.position
+                    : VRRig.Instance.Hand(a).position;
+                OnRestore(() =>
+                {
+                    if (c != null && c.data.fullyPassedOut)
+                        SandboxActions.Revive();
+                });
+                if (!SandboxActions.PassOut())
+                    passNote = "pass-out unavailable";
+                else
+                {
+                    yield return UntilPack(
+                        () => !BackFilled(c),
+                        5f,
+                        "the pass-out in Worn did not drop the pack"
+                    );
+                    yield return Wait(1f);
+                    Item lying = GroundPackNear(standAt, 2f);
+                    SandboxActions.Revive();
+                    yield return WaitFor(() => !c.data.passedOut && !c.data.fullyPassedOut, 6f);
+                    if (!stepOk)
+                        yield break;
+                    if (lying == null || Vector3.Distance(lying.Center(), standAt) > 1f)
+                    {
+                        Fail(
+                            lying == null
+                                ? "no pack on the ground after the pass-out: "
+                                    + GroundPacksNote(standAt)
+                                : F(
+                                    $"the pack lies {Vector3.Distance(lying.Center(), standAt):0.00} m from the stand-in"
+                                )
+                        );
+                        yield break;
+                    }
+                    passNote = F(
+                        $"pass-out dropped it {Vector3.Distance(lying.Center(), standAt):0.00} m from the stand-in"
+                    );
+                }
+            }
+
+            yield return ClearBack();
+            notes.Add(
+                $"{Side(a)}: PocketFull, CantHolster, PackFull, PocketsFull (ground grip, full belt), arrival hands, held X carry, drop and put away, {passNote}"
+            );
+        }
+
+        yield return OccupiedPart(prefab, notes);
+        if (!stepOk)
+            yield break;
+
+        // At the wall, once both hands' other parts are done: a climb ends a Held carry, and a shoulder grip while
+        // climbing is NotWhileClimbing; then a climb ends a Worn carry. LetGoAll warps back to spawn, so each part
+        // goes to the wall again.
+        // LetGoAll opens the grips but leaves the scripted hands where they were, in tracking space: back at the same
+        // wall, the hand that gripped it is on the hold again, and GiveTo's close there climbed (the Apple fell, and
+        // the shoulder take-off read NotWhileClimbing). Both hands go to rest, and the body must not be climbing.
+        IEnumerator OffTheWall()
+        {
+            yield return OpenHands();
+            yield return StandUp(true);
+            yield return StandUp(false);
+            yield return UntilPack(
+                () => !c.data.isClimbing,
+                2f,
+                "still climbing at the wall with both hands open at rest"
+            );
+        }
+
+        foreach (bool a in new[] { true, false })
+        {
+            bool b = !a;
+            yield return ToWall();
+            if (!wallReady)
+                yield break;
+            yield return OffTheWall();
+            if (!stepOk)
+                yield break;
+            yield return DropHeld();
+            yield return WearNew(prefab);
+            yield return ShoulderGrip(a);
+            yield return UntilPack(() => HeldCarry(c, a), 2f, "the take-off is not Held");
+            if (!stepOk)
+                yield break;
+            yield return GripWall(b);
+            if (!stepOk)
+                yield break;
+            yield return UntilPack(
+                () => !Carrier.Active && BackFilled(c) && !PackInHand(c),
+                2f,
+                "the climb did not end the Held carry with the pack worn"
+            );
+            if (!stepOk)
+                yield break;
+            Script(a).Grip = 0f;
+            yield return Wait(0.3f);
+            float climbMark = CueMark();
+            yield return MoveTo(a, ShoulderWorld, 0.5f);
+            yield return GripTo(a, 1f, 0.1f);
+            yield return ExpectBuzz(a, DenyReason.NotWhileClimbing, climbMark, 1.5f);
+            Script(a).Grip = 0f;
+            yield return LetGoAll(c);
+            if (!stepOk)
+                yield break;
+            yield return ClearBack();
+
+            // Worn: B's Apple goes into a pocket of the carried panel, then B grips the wall within the idle.
+            yield return ToWall();
+            if (!wallReady)
+                yield break;
+            yield return OffTheWall();
+            if (!stepOk)
+                yield break;
+            yield return WearNew(prefab);
+            yield return GiveTo(b, apple);
+            if (!stepOk)
+                yield break;
+            if (c.data.isClimbing)
+            {
+                Fail($"the {Side(b)} grip on the given Apple climbed: " + PackNote());
+                yield break;
+            }
+            yield return ShoulderGrip(a);
+            yield return UntilPack(
+                () => WornCarry(c, a),
+                2f,
+                "at the wall the take-off beside the Apple is not Worn"
+            );
+            if (!stepOk)
+                yield break;
+            // No carry press from here on: a switch to Held before the climb would pass through the Held path.
+            int presses = Carrier.Presses;
+            yield return MoveTo(a, () => HandFront(a), 0.5f);
+            int pocket = EmptyPocket(WornData(c), Panels.Panel(carried).Pockets);
+            if (pocket < 0)
+            {
+                Fail("the fresh pack has no empty pocket");
+                yield break;
+            }
+            yield return AimRow(b, carried, pocket, RowAct.Put);
+            if (!stepOk)
+                yield break;
+            yield return ReleaseOnRow(b, carried, pocket);
+            yield return UntilPack(
+                () => HeldItem() == null && WornCarry(c, a),
+                1f,
+                "the Apple did not go into the carried pack with the carry still Worn"
+            );
+            if (!stepOk)
+                yield break;
+            bool pocketable = prefab.UIData.canPocket;
+            yield return GripWall(b);
+            if (!stepOk)
+                yield break;
+            if (Carrier.Presses != presses)
+            {
+                Fail(
+                    "the Worn carry switched to Held before the climb (the idle ran out first): "
+                        + PackNote()
+                );
+                yield break;
+            }
+            yield return UntilPack(
+                () =>
+                    !Carrier.Active
+                    && !PackInHand(c)
+                    && (pocketable ? BackFilled(c) : !BackFilled(c)),
+                2f,
+                pocketable
+                    ? "the climb did not end the Worn carry with the pack worn and slot 3 not selected"
+                    : "the climb did not drop the Worn non-pocketable pack"
+            );
+            Script(a).Grip = 0f;
+            yield return LetGoAll(c);
+            if (!stepOk)
+                yield break;
+            yield return ClearBack();
+            notes.Add(
+                $"{Side(a)}: climb ends Held, NotWhileClimbing, climb ends Worn ({(pocketable ? "worn on" : "dropped")})"
+            );
+        }
+        stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>A long press of the Backpack binding (held X, <see cref="VRAction.Backpack"/>, past the 0.5 s
+    /// long press).</summary>
+    IEnumerator HeldX(bool left)
+    {
+        Script(left).Primary = true;
+        yield return Wait(0.7f);
+        Script(left).Primary = false;
+        yield return Wait(0.3f);
+    }
+
+    // ---------------------------------------------------------------- vr.591
+
+    /// <summary>
+    /// vr.591, in each hand: a Backpack worn and a Fannypack ahead. The grip on the Fannypack refuses with
+    /// PocketsFull; the Backpack taken off and dropped in front, the Fannypack picked up (Held) and opened behind the
+    /// shoulder is the one on the back.
+    /// </summary>
+    IEnumerator PackSwapStep()
+    {
+        var c = Character.localCharacter;
+        var first = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var second = PackPrefab(BackpackSlot.BackpackType.Fannypack);
+        if (first == null || second == null || PackBodySlot() < 0)
+        {
+            Fail("needs a Backpack, a Fannypack and body slots");
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        var notes = new List<string>();
+        foreach (bool a in new[] { true, false })
+        {
+            ClearGroundPacks();
+            reachMoves.Clear();
+            yield return WearNew(first);
+            var other = SpawnPack(second, PropSetOut + 0.2f);
+            if (other == null)
+                yield break;
+            yield return Wait(0.8f);
+            float mark = CueMark();
+            var at = other.Center();
+            yield return ReachDown(a, () => at, 0.6f);
+            yield return GripTo(a, 1f, 0.1f);
+            yield return ExpectBuzz(a, DenyReason.PocketsFull, mark, 1.5f);
+            Script(a).Grip = 0f;
+            if (!stepOk)
+                yield break;
+            yield return StandUp(a);
+            yield return ShoulderGrip(a);
+            yield return UntilPack(() => HeldCarry(c, a), 2f, "the take-off is not Held");
+            if (!stepOk)
+                yield break;
+            yield return SlowOpenAt(a, () => ChestFront());
+            yield return UntilPack(() => !BackFilled(c), 2f, "the Backpack did not drop in front");
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.8f);
+            // The dropped Backpack can knock the Fannypack past a player's reach (after11: its near side 1.03 m out).
+            yield return KeepInReach(other, a);
+            if (!stepOk)
+                yield break;
+            yield return GroundGrip(a, other);
+            yield return UntilPack(() => HeldCarry(c, a), 2f, "the Fannypack pickup is not Held");
+            if (!stepOk)
+                yield break;
+            yield return SlowOpenAt(a, ShoulderWorld);
+            yield return UntilPack(
+                () =>
+                    !Carrier.Active
+                    && BackFilled(c)
+                    && c.player.backpackSlot.prefab.itemID == second.itemID,
+                2f,
+                "the Fannypack is not the pack on the back"
+            );
+            if (!stepOk)
+                yield break;
+            yield return StandUp(a);
+            notes.Add(
+                $"{Side(a)}: PocketsFull, Backpack dropped, Fannypack worn{(reachMoves.Count > 0 ? " (" + string.Join(", ", reachMoves) + ")" : "")}"
+            );
+            reachMoves.Clear();
+        }
+        yield return ClearBack();
+        stepNote = string.Join("; ", notes);
+    }
+
+    // ---------------------------------------------------------------- vr.594
+
+    /// <summary>
+    /// vr.594: for the Backpack, Fannypack and Jetpack, in each hand, Held then Worn: the drawn fist lies within
+    /// 0.06 m of the pack's top (<see cref="ItemHoldInfo.PackTop"/>), the drawn pack's centre below the fist; the Held
+    /// pack and the Worn stand-in take the same pose for the same controller pose (0.02 m, 5 degrees); the free
+    /// hand's grip beside the Held pack joins no second hand, and the pack draws at game size
+    /// (<see cref="HeldItemScale"/>). The strap pose is swung about the strap toward plumb until it clears the ground
+    /// (<see cref="AvatarPoseDriver.StrapSwing"/>), then lifted no further than the pack's top reaching the fist
+    /// (<see cref="AvatarPoseDriver.StrapLift"/>, <see cref="AvatarPoseDriver.StrapLiftAsked"/>): the Held pack must
+    /// lie on that swung place (0.02 m, 5 degrees), the place's colliders must not read in the ground unless the
+    /// lift was capped, and the fist and the centre are allowed the lift. Capped, the Held pack and the Worn stand-in
+    /// are each judged by what the player sees (<see cref="FistOnStrap"/>, <see cref="StrapOverFist"/>,
+    /// <see cref="StandInRestGap"/>), must still match each other (they share one solve), and are shot from the side.
+    /// </summary>
+    IEnumerator StrapHoldStep()
+    {
+        var c = Character.localCharacter;
+        var apple = FindItem(SandboxActions.Items, AppleFragment);
+        if (apple == null || PackBodySlot() < 0)
+        {
+            Fail("needs an Apple and body slots");
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        var notes = new List<string>();
+        var timed = AvatarPoseDriver.Of(c);
+        if (timed != null)
+            timed.ResetStrapSolveTime();
+        // Recorded, not judged: the strap solve's worst wall time (past the cap it casts up to three ray budgets), in
+        // a pass's note and in every failure.
+        string SolveTime() =>
+            timed != null
+                ? F(
+                    $"strap solve at most {timed.StrapSolveMsMax:0.000} ms (last {timed.StrapSolveMsLast:0.000} ms)"
+                )
+                : "no driver to time the strap solve";
+        // A Worn mismatch is noted and the next hand still runs: whether it is one hand or both says where it comes from.
+        var poseFails = new List<string>();
+        foreach (
+            var type in new[]
+            {
+                BackpackSlot.BackpackType.Backpack,
+                BackpackSlot.BackpackType.Fannypack,
+                BackpackSlot.BackpackType.Jetpack,
+            }
+        )
+        {
+            var prefab = PackPrefab(type);
+            if (prefab == null)
+            {
+                notes.Add($"no {type}");
+                continue;
+            }
+            foreach (bool a in new[] { true, false })
+            {
+                bool b = !a;
+                yield return WearNew(prefab);
+                yield return ShoulderGrip(a);
+                yield return UntilPack(
+                    () => HeldCarry(c, a),
+                    2f,
+                    $"the {type} take-off is not Held"
+                );
+                if (!stepOk)
+                    yield break;
+                yield return MoveTo(a, () => ChestFront(0.35f), 0.5f);
+                // The strap pose is taken out of the ground once a physics tick, however often it is asked for.
+                var solver = AvatarPoseDriver.Of(c);
+                int asks = solver != null ? solver.StrapAsks : 0;
+                int solves = solver != null ? solver.StrapSolves : 0;
+                int frames = Time.frameCount;
+                float tick = Time.fixedTime;
+                yield return Wait(0.8f);
+                asks = (solver != null ? solver.StrapAsks : 0) - asks;
+                solves = (solver != null ? solver.StrapSolves : 0) - solves;
+                frames = Time.frameCount - frames;
+                int ticks = Mathf.RoundToInt((Time.fixedTime - tick) / Time.fixedDeltaTime);
+                if (asks == 0 || solves > ticks + frames + 2)
+                {
+                    Fail(
+                        F(
+                            $"{type} Held in the {Side(a)} hand: its strap pose was solved {solves} times for {asks} asks in {ticks} physics ticks and {frames} frames (some asks, and at most one solve a tick and one a frame); "
+                        ) + SolveTime()
+                    );
+                    yield break;
+                }
+                var held = HeldItem();
+                var top = ItemHoldInfo.PackTop(prefab);
+                var fist = DrawnHandBone(c, a);
+                var heldTop = held.transform.TransformPoint(top);
+                var heldPos = held.transform.position;
+                var heldRot = held.transform.rotation;
+                // What the hold aimed the pack at (before the weld's physics) and the controller then: the stand-in is
+                // posed from the same strap math (AvatarPoseDriver.PackWorldPose and ItemInController share
+                // StrapInController), so a gap to the Held pack shows here as the weld's or the hand's.
+                var driver = AvatarPoseDriver.Of(c);
+                var targetPos = Vector3.zero;
+                var targetRot = Quaternion.identity;
+                bool haveTarget = driver != null && driver.HeldTarget(out targetPos, out targetRot);
+                // The hold lifts the strap pose until the pack clears the ground: the target is the lifted one.
+                // No further than the pack's top reaching the fist: past that the place stays in the ground.
+                float swing = driver != null ? driver.StrapSwing : 0f;
+                float lift = driver != null ? driver.StrapLift : 0f;
+                float asked = driver != null ? driver.StrapLiftAsked : 0f;
+                bool capped = asked > lift + 0.001f;
+                float offTarget = haveTarget ? Vector3.Distance(heldPos, targetPos) : float.NaN;
+                float turnTarget = haveTarget ? Quaternion.Angle(heldRot, targetRot) : float.NaN;
+                float atTarget = haveTarget
+                    ? GroundClearance(
+                        held.gameObject,
+                        Matrix4x4.TRS(targetPos, targetRot, held.transform.lossyScale)
+                            * held.transform.worldToLocalMatrix
+                    )
+                    : float.NaN;
+                float asLies = GroundClearance(held.gameObject, Matrix4x4.identity);
+                var ctrlPos = Script(a).Position;
+                var ctrlRot = Script(a).Rotation;
+                var scale = held.transform.lossyScale;
+                // What tells a hold that is off from a measure that is: the pose the stand-in would take in this very
+                // frame against the hold's target (an easing shift shows here) and against the pack, whether a weld
+                // or the free carry holds it (Core ItemFollow.RidesFree) and why, how far its colliders hang over the
+                // ground as it lies and at its target (a pack pressed on the ground cannot reach it), and where the
+                // rig stood (the stand-in is read seconds later).
+                string heldWhy = "no driver";
+                if (driver != null)
+                {
+                    bool havePose = driver.PackWorldPose(a, prefab, out var nowPos, out var nowRot);
+                    heldWhy = F(
+                        $"in the Held frame: pack {(havePose ? Vector3.Distance(heldPos, nowPos) : float.NaN):0.000} m {(havePose ? Quaternion.Angle(heldRot, nowRot) : float.NaN):0.0} deg and target {(havePose && haveTarget ? Vector3.Distance(targetPos, nowPos) : float.NaN):0.000} m from the stand-in's pose, weld {driver.HandWelded(true, held) || driver.HandWelded(false, held)}, free carry {driver.HeldReleased}, mass {held.rig.mass:0.#} kg, colliders {asLies:0.000} m over the ground ({atTarget:0.00} m at the target, the stand-in's pose swung {driver.PackPoseSwing:0.0} deg and lifted {driver.PackPoseLift:0.000} m); {driver.WeldWhy()}"
+                    );
+                }
+                var rigAt = VRRig.Instance.Origin.position;
+                var rigRotAt = VRRig.Instance.Origin.rotation;
+                bool below =
+                    DrawnCentre(held.gameObject, out var centre) && centre.y < fist.y + lift;
+                float onFist = Vector3.Distance(fist, heldTop);
+                bool unscaled =
+                    !HeldItemScale.Scaled(held)
+                    && Mathf.Approximately(HeldItemScale.Factor(held), 1f);
+                // Capped, the Held pack lies where physics puts it and the stand-in lays over on its own: the lead
+                // compares the two from the side, at the same controller pose.
+                string typeName = type.ToString().ToLowerInvariant();
+                if (capped)
+                    yield return ShotAt($"vr-594-capped-held-{typeName}-{Side(a)}", heldPos, 1f);
+                // The free hand grips beside the pack: no second hand joins.
+                yield return MoveTo(
+                    b,
+                    () =>
+                        held.transform.position + VRRig.Instance.Head.right * (a ? 0.12f : -0.12f),
+                    0.4f
+                );
+                yield return GripTo(b, 1f, 0.1f);
+                yield return Wait(0.4f);
+                bool joined = LocalHold.TwoHand || PoseOf(c).TwoHandHold;
+                yield return GripTo(b, 0f, 0.1f);
+                yield return StandUp(b);
+                // NaN (no hold target, no ground under the pack) fails the first and passes the second.
+                // Only a pack the free carry holds: under a lingering weld the target is seeded with the pack's own
+                // pose (GroundMemory.Seed) and would match it trivially.
+                bool welded =
+                    driver != null
+                    && (driver.HandWelded(true, held) || driver.HandWelded(false, held));
+                bool onTarget = !welded && offTarget <= StrapPoseGap && turnTarget <= StrapPoseTurn;
+                // Capped, the place lies in the ground where the pack cannot go: its distance is noted, not judged.
+                bool placed = capped
+                    ? !(asLies < -StrapInGround)
+                    : onTarget && !(atTarget < -StrapInGround);
+                // A millimetre over: the drawn hand bone against the solve's, and float.
+                if (onFist > FistOnStrap + 0.001f || !below || joined || !unscaled || !placed)
+                {
+                    Fail(
+                        F(
+                            $"{type} Held in the {Side(a)} hand: strap pose swung {swing:0.0} deg about the strap toward plumb to clear the ground, then lifted {lift:0.000} m of the {asked:0.000} m the ground still asks{(capped ? F($" (capped where the pack's top reaches the fist, then laid over about the strap to rest on the ground: judged the fist on the strap as uncapped, and the pack's colliders as it lies, {asLies:0.000} m over the ground, at least -{StrapInGround:0.00})") : "")}, the pack {offTarget:0.000} m {turnTarget:0.0} deg from that place (a weld on it {welded}; limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg{(capped ? ", not judged" : "")}), the place's colliders {atTarget:0.00} m over the ground (at least -{StrapInGround:0.00} unless capped), fist {onFist:0.000} m from the top strap (limit {FistOnStrap:0.00}, capped or not), centre below the fist {below}, second hand joined {joined}, unscaled {unscaled} ({heldWhy}); "
+                        ) + SolveTime()
+                    );
+                    yield break;
+                }
+                // Worn: an item in the other hand, the stand-in at the same controller pose.
+                yield return GiveTo(b, apple);
+                if (!stepOk)
+                    yield break;
+                yield return UntilPack(
+                    () => WornCarry(c, a),
+                    2f,
+                    $"the {type} carry is not Worn beside the Apple"
+                );
+                if (!stepOk)
+                    yield break;
+                yield return Wait(0.5f);
+                var standIn = GameObject.Find(StandInName);
+                if (standIn == null)
+                {
+                    Fail($"no stand-in drawn for the Worn {type}");
+                    yield break;
+                }
+                var sPos = standIn.transform.position;
+                var sRot = standIn.transform.rotation;
+                var sTop = Matrix4x4.TRS(sPos, sRot, scale).MultiplyPoint3x4(top);
+                var sFist = DrawnHandBone(c, a);
+                float sSwing = driver != null ? driver.PackPoseSwing : 0f;
+                float sLift = driver != null ? driver.PackPoseLift : 0f;
+                bool sBelow = DrawnCentre(standIn, out var sCentre) && sCentre.y < sFist.y + sLift;
+                // In the rig's frame, each at its own read: the controller holds still, but the body and rig model
+                // can move the origin between the Held read and the Worn one (0.317 m in after11), carrying the hand
+                // and the stand-in with it.
+                var origin = VRRig.Instance.Origin;
+                var heldLocal = Quaternion.Inverse(rigRotAt) * (heldPos - rigAt);
+                var standLocal = Quaternion.Inverse(origin.rotation) * (sPos - origin.position);
+                float gap = Vector3.Distance(standLocal, heldLocal);
+                float turn = Quaternion.Angle(
+                    Quaternion.Inverse(origin.rotation) * sRot,
+                    Quaternion.Inverse(rigRotAt) * heldRot
+                );
+                float sOnFist = Vector3.Distance(sFist, sTop);
+                // Capped, judged by what the player sees: the strap no higher than the fist, and resting on the ground
+                // (its held colliders' corners, what the strap solve probes, neither deeper than StrapInGround nor
+                // all of them more than StandInRestGap over it).
+                float sOverFist = sTop.y - sFist.y;
+                float sClear = FeetClearance(ItemHoldInfo.PackFeet(prefab), sPos, sRot);
+                string why = haveTarget
+                    ? F(
+                        $"Held pack {Vector3.Distance(heldPos, targetPos):0.000} m {Quaternion.Angle(heldRot, targetRot):0.0} deg from its hold target, stand-in {Vector3.Distance(sPos, targetPos):0.000} m {Quaternion.Angle(sRot, targetRot):0.0} deg from it"
+                    )
+                    : "no Held hold target";
+                why += F(
+                    $"; controller moved {Vector3.Distance(Script(a).Position, ctrlPos):0.000} m {Quaternion.Angle(Script(a).Rotation, ctrlRot):0.0} deg, rig {Vector3.Distance(VRRig.Instance.Origin.position, rigAt):0.000} m, drawn fist {Vector3.Distance(sFist, fist):0.000} m; {heldWhy}"
+                );
+                yield return ShotAt($"vr-594-{typeName}-{Side(a)}", sPos);
+                if (capped)
+                    yield return ShotAt($"vr-594-capped-worn-{typeName}-{Side(a)}", sPos, 1f);
+                yield return DropHeld();
+                yield return ClearBack();
+                // Held and Worn share one solve, capped too: they match either way (0.02 m, 5 degrees).
+                bool matched = gap <= StrapPoseGap && turn <= StrapPoseTurn;
+                bool sOk = capped
+                    // A NaN clearance means no ground under any corner: not a pass.
+                    ? matched
+                        && sOverFist <= StrapOverFist
+                        && !float.IsNaN(sClear)
+                        && !(sClear < -StrapInGround)
+                        && !(sClear > StandInRestGap)
+                    : matched && sOnFist <= FistOnStrap + 0.001f && sBelow;
+                if (!sOk)
+                {
+                    poseFails.Add(
+                        F(
+                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose in the rig's frame (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {FistOnStrap:0.00}), centre below the fist {sBelow} ({why})"
+                        )
+                    );
+                    continue;
+                }
+                notes.Add(
+                    F(
+                        $"{type} {Side(a)}: {solves} solves for {asks} asks of the strap pose in {ticks} ticks, fist {onFist:0.000}/{sOnFist:0.000} m from the strap, strap pose swung {swing:0.0}/{sSwing:0.0} deg toward plumb and lifted {lift:0.000}/{sLift:0.000} m off the ground ({asked:0.000} m asked{(capped ? ", capped at the fist and laid over" : "")}), Held {offTarget:0.000} m {turnTarget:0.0} deg from its place{(capped ? F($" (not judged, capped; colliders {asLies:0.000} m over the ground as it lies)") : "")}, Held vs stand-in {gap:0.000} m {turn:0.0} deg{(capped ? F($" (capped; stand-in strap {sOverFist:0.000} m over the fist, lowest corner {sClear:0.000} m over the ground)") : "")}"
+                    )
+                );
+            }
+        }
+        notes.Add(SolveTime());
+        if (poseFails.Count > 0)
+        {
+            Fail(string.Join("; ", poseFails) + "; passed: " + string.Join("; ", notes));
+            yield break;
+        }
+        stepNote = string.Join("; ", notes);
+    }
+
+    // ---------------------------------------------------------------- vr.594b
+
+    /// <summary>vr.594b: the ragdolled hip's speed in the 0.5 s after the game's weld takes the pack back (m/s; a
+    /// collapse from standing stays near 4, a body thrown by a weld made off its arms goes well past it), the pack
+    /// this near its place once the carry has it again or holds it on the game's hold (m), the dropped pack this near
+    /// the body (m), and how much farther and faster the hip may go level in the 1.5 s of an event (the carry taking
+    /// the pack back at a get-up, a lost hand, an equip while the arms blend back) than in the same 1.5 s without it,
+    /// measured in the same step (m, m/s).</summary>
+    const float HandBackHipSpeed = 6f;
+    const float CarryBackGap = 0.15f;
+    const float PassOutDropNear = 2f;
+    const float StandingShove = 0.3f;
+    const float ShoveSpeed = 1f;
+
+    /// <summary>The held pack rides free of every weld with a solid collider on and without passing its holder's
+    /// body: a velocity-driven 50 kg body in its holder's legs.</summary>
+    static bool RidesInBody(AvatarPoseDriver d, Item held)
+    {
+        if (
+            held == null
+            || held.colliders == null
+            || !d.HeldReleased
+            || d.HandWelded(true, held)
+            || d.HandWelded(false, held)
+            || d.BodyPassOn(held)
+        )
+            return false;
+        foreach (var col in held.colliders)
+        {
+            if (col != null && col.enabled && !col.isTrigger)
+                return true;
+        }
+        return false;
+    }
+
+    static float LevelSpeed(Rigidbody body)
+    {
+        var v = body.linearVelocity;
+        return new Vector2(v.x, v.z).magnitude;
+    }
+
+    /// <summary>A fresh <paramref name="prefab"/> worn, taken off over the shoulder into <paramref name="left"/> (Held)
+    /// and held in front.</summary>
+    IEnumerator TakeOffHeld(Backpack prefab, bool left)
+    {
+        var c = Character.localCharacter;
+        yield return WearNew(prefab);
+        yield return ShoulderGrip(left);
+        yield return UntilPack(
+            () => HeldCarry(c, left),
+            2f,
+            $"the {prefab.name} take-off is not Held"
+        );
+        if (!stepOk)
+            yield break;
+        yield return MoveTo(left, () => HandFront(left), 0.5f);
+        yield return Wait(0.8f);
+    }
+
+    /// <summary>
+    /// vr.594b: what ends and restarts the Held Backpack's free carry (#257). First a 2 s fall with the pack left on
+    /// the back: how far and how fast the hip goes level in the 1.5 s after the arms start to come back, the measure
+    /// every later get-up is held against. In each hand, a 2 s fall: the pack goes back to the game's weld once
+    /// without throwing the body (the hip's speed in the 0.5 s after), the carry taking it back at the get-up moves
+    /// the hip little more than the get-up alone, and the carry then has it at its strap pose. With the hip at rest,
+    /// the same 1.5 s twice, the hand tracked and then out of tracking for 0.5 s: the lost hand must never weld the
+    /// pack, which rides free on the game's hold (<see cref="AvatarPoseDriver.OnGameHold"/>), and the hip goes little
+    /// more than with the hand tracked. Once: slot 3 selected as the arms blend back after a fall, where the game
+    /// must weld the pack first (<see cref="AvatarPoseDriver.GameWeldEquips"/>) and the hip goes little more than in
+    /// the get-up alone. Solo: a pass-out drops it by the body. In every part no frame has the pack free in its holder
+    /// without the body pass.
+    /// </summary>
+    IEnumerator PackCarryFallStep()
+    {
+        var c = Character.localCharacter;
+        var prefab = PackPrefab(BackpackSlot.BackpackType.Backpack);
+        var driver = AvatarPoseDriver.Of(c);
+        if (prefab == null || driver == null || PackBodySlot() < 0)
+        {
+            Fail("needs a Backpack, the avatar driver and body slots");
+            yield break;
+        }
+        if (!PackHold.PanelOn)
+        {
+            stepSkip = "Inventory.PackPanel off";
+            yield break;
+        }
+        OnRestore(() =>
+        {
+            scriptLeft.Tracked = true;
+            scriptRight.Tracked = true;
+            if (c != null && (c.data.passedOut || c.data.fullyPassedOut))
+                SandboxActions.Revive();
+        });
+        var notes = new List<string>();
+        var hip = c.refs.hip.Rig;
+        int backs,
+            inBody;
+        float end;
+
+        // The get-up alone, the pack on the back and both hands empty.
+        yield return WearNew(prefab);
+        if (!stepOk)
+            yield break;
+        c.photonView.RPC("RPCA_Fall", Photon.Pun.RpcTarget.All, 2f, 0f);
+        yield return WaitFor(() => !AvatarPoseDriver.ArmsTracked(c), 2f);
+        yield return WaitFor(() => AvatarPoseDriver.ArmsTracked(c), 8f);
+        if (!AvatarPoseDriver.ArmsTracked(c))
+        {
+            Fail("the body did not get up within 8 s of a 2 s fall with the pack on the back");
+            yield break;
+        }
+        var alone = hip.position;
+        float getUp = 0f,
+            getUpSpeed = 0f;
+        end = Now + 1.5f;
+        while (Now < end)
+        {
+            getUp = Mathf.Max(getUp, FlatDistance(hip.position, alone));
+            getUpSpeed = Mathf.Max(getUpSpeed, LevelSpeed(hip));
+            yield return null;
+        }
+        string aloneNote = F(
+            $"{getUp:0.00} m and up to {getUpSpeed:0.0} m/s in a get-up with the pack on the back"
+        );
+        notes.Add("get-up alone: hip " + aloneNote);
+
+        foreach (bool a in new[] { true, false })
+        {
+            yield return TakeOffHeld(prefab, a);
+            if (!stepOk)
+                yield break;
+            var held = HeldItem();
+            backs = driver.HandBacks;
+            inBody = 0;
+            bool down = false,
+                welded = false;
+            float backAt = -1f,
+                thrown = 0f,
+                upAt = -1f,
+                upTravel = 0f,
+                upSpeed = 0f;
+            var upFrom = hip.position;
+            c.photonView.RPC("RPCA_Fall", Photon.Pun.RpcTarget.All, 2f, 0f);
+            end = Now + 10f;
+            // Until 1.5 s after the arms start to come back: the carry takes the pack from the game's weld then.
+            while (Now < end && !(upAt >= 0f && Now - upAt >= 1.5f))
+            {
+                down |= driver.ArmWeight <= 0f;
+                welded |=
+                    held != null
+                    && (driver.HandWelded(true, held) || driver.HandWelded(false, held));
+                if (RidesInBody(driver, HeldItem()))
+                    inBody++;
+                if (driver.HandBacks > backs)
+                {
+                    if (backAt < 0f)
+                        backAt = Now;
+                    if (Now - backAt <= 0.5f)
+                        thrown = Mathf.Max(thrown, hip.linearVelocity.magnitude);
+                }
+                if (down && upAt < 0f && AvatarPoseDriver.ArmsTracked(c))
+                {
+                    upAt = Now;
+                    upFrom = hip.position;
+                }
+                if (upAt >= 0f)
+                {
+                    upTravel = Mathf.Max(upTravel, FlatDistance(hip.position, upFrom));
+                    upSpeed = Mathf.Max(upSpeed, LevelSpeed(hip));
+                }
+                yield return null;
+            }
+            int fell = driver.HandBacks - backs;
+            float fromAfar = driver.HandBackGap;
+            string up = F(
+                $"as the carry took it back the hip went {upTravel:0.00} m level and up to {upSpeed:0.0} m/s in 1.5 s, against {aloneNote}"
+            );
+            if (
+                !down
+                || upAt < 0f
+                || fell != 1
+                || thrown > HandBackHipSpeed
+                || upTravel > getUp + StandingShove
+                || upSpeed > getUpSpeed + ShoveSpeed
+                || inBody > 0
+            )
+            {
+                Fail(
+                    F(
+                        $"a fall with the pack Held in the {Side(a)} hand: arms let go {down} and came back {upAt >= 0f}, handed back to the game's weld {fell} times (1 expected) from {fromAfar:0.00} m off the game's hold, the hip then at up to {thrown:0.0} m/s within 0.5 s (limit {HandBackHipSpeed:0.0}); {up} (at most {StandingShove:0.0} m and {ShoveSpeed:0.0} m/s more); game weld seen {welded}, {inBody} frames free in its holder without the body pass; {driver.WeldWhy()}"
+                    )
+                );
+                yield break;
+            }
+            // The carry takes the pack back onto its strap pose.
+            bool still = held != null && HeldItem() == held;
+            float gap = -1f;
+            string lost = "the fall ended the carry: no get-up or hand-loss check";
+            if (still)
+            {
+                end = Now + 3f;
+                while (
+                    Now < end
+                    && !(
+                        driver.HeldReleased
+                        && driver.HeldItemGap >= 0f
+                        && driver.HeldItemGap <= CarryBackGap
+                    )
+                )
+                {
+                    if (RidesInBody(driver, held))
+                        inBody++;
+                    yield return null;
+                }
+                gap = driver.HeldItemGap;
+                if (!driver.HeldReleased || gap < 0f || gap > CarryBackGap || inBody > 0)
+                {
+                    Fail(
+                        F(
+                            $"after the get-up the pack in the {Side(a)} hand is not carried again: free carry {driver.HeldReleased}, {gap:0.000} m from its strap pose (limit {CarryBackGap:0.00}, -1 not hand-carried), {inBody} frames free in its holder without the body pass; {driver.WeldWhy()}"
+                        )
+                    );
+                    yield break;
+                }
+                // The hip at rest first, or what is left of the get-up reads as the lost hand's doing. And the view
+                // back on the body: detached, the pose keeps the hands it remembered on the body
+                // (LocalAvatar.HoldHandsOnBody), so on e96a2764 the lost hand reached the carry 0.3-0.5 s late.
+                float calm = Now;
+                end = Now + 5f;
+                while (Now < end && Now - calm < 0.5f)
+                {
+                    if (LevelSpeed(hip) > 0.15f || !Rig.RigDriver.ViewOnBody)
+                        calm = Now;
+                    yield return null;
+                }
+                bool atRest = Now - calm >= 0.5f;
+                // The same 1.5 s twice: the hand tracked, then out of tracking for the first 0.5 s.
+                backs = driver.HandBacks;
+                float rest = 0f,
+                    restSpeed = 0f,
+                    shoved = 0f,
+                    shovedSpeed = 0f,
+                    onHold = -1f;
+                int gameHold = 0,
+                    weldFrames = 0;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    var stood = hip.position;
+                    float moved = 0f,
+                        speed = 0f;
+                    Script(a).Tracked = pass == 0;
+                    end = Now + 1.5f;
+                    while (Now < end)
+                    {
+                        if (pass == 1 && !Script(a).Tracked)
+                        {
+                            // Read while the hand is lost, the last read just before it comes back.
+                            if (driver.OnGameHold)
+                                gameHold++;
+                            onHold = Vector3.Distance(
+                                held.rig.position,
+                                c.refs.items.GetItemHoldPos(held, true)
+                            );
+                        }
+                        if (Now > end - 1f)
+                            Script(a).Tracked = true;
+                        if (driver.HandWelded(true, held) || driver.HandWelded(false, held))
+                            weldFrames++;
+                        if (RidesInBody(driver, held))
+                            inBody++;
+                        moved = Mathf.Max(moved, FlatDistance(hip.position, stood));
+                        speed = Mathf.Max(speed, LevelSpeed(hip));
+                        yield return null;
+                    }
+                    Script(a).Tracked = true;
+                    if (pass == 0)
+                        (rest, restSpeed) = (moved, speed);
+                    else
+                        (shoved, shovedSpeed) = (moved, speed);
+                }
+                int n = driver.HandBacks - backs;
+                float backOn = driver.HeldItemGap;
+                string travel = F(
+                    $"the hip went {shoved:0.00} m level and up to {shovedSpeed:0.0} m/s in 1.5 s, against {rest:0.00} m and {restSpeed:0.0} m/s in the 1.5 s before with the hand tracked (hip at rest and the view on the body before both {atRest})"
+                );
+                if (
+                    n != 0
+                    || weldFrames > 0
+                    || gameHold == 0
+                    || !(onHold <= CarryBackGap)
+                    || shoved > rest + StandingShove
+                    || shovedSpeed > restSpeed + ShoveSpeed
+                    || backOn < 0f
+                    || backOn > CarryBackGap
+                    || inBody > 0
+                )
+                {
+                    Fail(
+                        F(
+                            $"the {Side(a)} hand out of tracking for 0.5 s with the pack Held: handed back to the game's weld {n} times (never, with the other arm tracked), a weld on it in {weldFrames} frames (none expected), carried on the game's hold in {gameHold} frames (some expected), {onHold:0.00} m from that hold as the hand came back (limit {CarryBackGap:0.00}), {travel} (at most {StandingShove:0.0} m and {ShoveSpeed:0.0} m/s more), {backOn:0.00} m from its strap pose 1 s after (limit {CarryBackGap:0.00}), {inBody} frames free in its holder without the body pass"
+                        )
+                    );
+                    yield break;
+                }
+                lost = F(
+                    $"hand lost 0.5 s: on the game's hold in {gameHold} frames, {onHold:0.00} m from it, no weld; {travel}; then {backOn:0.00} m from its strap pose"
+                );
+            }
+            yield return ClearBack();
+            yield return GripTo(a, 0f, 0.1f);
+            yield return StandUp(a);
+            notes.Add(
+                F(
+                    $"{Side(a)}: fall handed back {fell}x from {fromAfar:0.00} m off the game's hold, hip then up to {thrown:0.0} m/s (game weld seen {welded}); {up}; carried again {gap:0.00} m from its strap pose; {lost}"
+                )
+            );
+        }
+
+        // Slot 3 selected as the arms blend back: the game welds the pack (our attach declines) and the carry frees
+        // it a tick later, inside the equip's settle.
+        yield return WearNew(prefab);
+        if (!stepOk)
+            yield break;
+        c.photonView.RPC("RPCA_Fall", Photon.Pun.RpcTarget.All, 2f, 0f);
+        yield return WaitFor(() => !AvatarPoseDriver.ArmsTracked(c), 2f);
+        yield return WaitFor(() => AvatarPoseDriver.ArmsTracked(c), 8f);
+        int declines = driver.GameWeldEquips;
+        float armsThen = driver.ArmWeight;
+        c.refs.items.EquipSlot(Optionable<byte>.Some(3));
+        var from = hip.position;
+        float equipped = 0f,
+            equippedSpeed = 0f,
+            armAt = -1f;
+        int free = 0;
+        bool gameWeld = false;
+        inBody = 0;
+        // Each frame of the equip, for a spike: the hip's level speed, the arms, the welds, whether the carry has it,
+        // and the pack against its hold target (where the free carry drives it) with its own speed.
+        var trace = new List<string>();
+        int peakFrame = -1;
+        float peakSpeed = -1f;
+        float pressAt = Now;
+        end = Now + 1.5f;
+        while (Now < end)
+        {
+            var it = HeldItem();
+            string packNote = "no pack held";
+            if (it is Backpack)
+            {
+                if (armAt < 0f)
+                    armAt = driver.ArmWeight;
+                bool wl = driver.HandWelded(true, it),
+                    wr = driver.HandWelded(false, it);
+                gameWeld |= wl || wr;
+                if (driver.HeldReleased)
+                    free++;
+                if (RidesInBody(driver, it))
+                    inBody++;
+                packNote = driver.HeldTarget(out var tp, out var tr)
+                    ? F(
+                        $"weld L {wl} R {wr}, free {driver.HeldReleased}, pass {driver.BodyPassOn(it)}, pack {Vector3.Distance(it.rig.position, tp):0.00} m {Quaternion.Angle(it.rig.rotation, tr):0} deg off its target at {it.rig.linearVelocity.magnitude:0.0} m/s, swing {driver.StrapSwing:0} lift {driver.StrapLift:0.000}"
+                    )
+                    : F($"weld L {wl} R {wr}, free {driver.HeldReleased}, no target");
+            }
+            float hipSpeed = LevelSpeed(hip);
+            if (hipSpeed > peakSpeed)
+            {
+                peakSpeed = hipSpeed;
+                peakFrame = trace.Count;
+            }
+            trace.Add(
+                F(
+                    $"{Now - pressAt:0.000}s hip {hipSpeed:0.0} m/s arms {driver.ArmWeight:0.00}: {packNote}"
+                )
+            );
+            equipped = Mathf.Max(equipped, FlatDistance(hip.position, from));
+            equippedSpeed = Mathf.Max(equippedSpeed, hipSpeed);
+            yield return null;
+        }
+        Plugin.Log.LogInfo(
+            "[selftest] vr.594b equip at the get-up, per frame: " + string.Join(" | ", trace)
+        );
+        // The frames around the hip's peak, for the note.
+        int from0 = Mathf.Max(0, peakFrame - 4);
+        string around = string.Join(
+            " | ",
+            trace.GetRange(from0, Mathf.Min(trace.Count, peakFrame + 5) - from0)
+        );
+        // The part tests nothing unless the game welded the pack first and the carry then took it.
+        declines = driver.GameWeldEquips - declines;
+        string equipTravel = F(
+            $"the hip went {equipped:0.00} m level and up to {equippedSpeed:0.0} m/s in 1.5 s, against {aloneNote}"
+        );
+        if (
+            declines != 1
+            || free == 0
+            || inBody > 0
+            || equipped > getUp + StandingShove
+            || equippedSpeed > getUpSpeed + ShoveSpeed
+        )
+        {
+            Fail(
+                F(
+                    $"slot 3 selected as the arms blend back (arms {armsThen:0.00} at the press, {armAt:0.00} when the pack was first held): the game welded it at the equip {declines} times (1 expected), {free} frames carried free after (some expected), {inBody} frames free in its holder without the body pass, {equipTravel} (at most {StandingShove:0.0} m and {ShoveSpeed:0.0} m/s more), game weld seen {gameWeld}; {driver.WeldWhy()}; around the hip's peak: {around}"
+                )
+            );
+            yield break;
+        }
+        notes.Add(
+            F(
+                $"equip at the get-up: arms {armAt:0.00} when first held, the game welded it first, {free} frames carried free, {equipTravel}; around the hip's peak: {around}"
+            )
+        );
+        yield return ClearBack();
+
+        // A pass-out drops the Held pack by the body (solo only, as vr.590's).
+        string passNote = "pass-out skipped (not solo)";
+        if (Photon.Pun.PhotonNetwork.PlayerList.Length <= 1)
+        {
+            yield return TakeOffHeld(prefab, false);
+            if (!stepOk)
+                yield break;
+            var before = new HashSet<Backpack>(
+                Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None)
+            );
+            backs = driver.HandBacks;
+            inBody = 0;
+            if (!SandboxActions.PassOut())
+                passNote = "pass-out unavailable";
+            else
+            {
+                var hipAt = hip.position;
+                float backAt = -1f,
+                    thrown = 0f;
+                end = Now + 8f;
+                while (Now < end && BackFilled(c))
+                {
+                    if (RidesInBody(driver, HeldItem()))
+                        inBody++;
+                    if (driver.HandBacks > backs)
+                    {
+                        if (backAt < 0f)
+                            backAt = Now;
+                        if (Now - backAt <= 0.5f)
+                            thrown = Mathf.Max(thrown, hip.linearVelocity.magnitude);
+                    }
+                    hipAt = hip.position;
+                    yield return null;
+                }
+                bool dropped = !BackFilled(c);
+                yield return Wait(1f);
+                Backpack lying = null;
+                foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+                {
+                    if (b != null && b.itemState == ItemState.Ground && !before.Contains(b))
+                        lying = b;
+                }
+                float far = lying != null ? FlatDistance(lying.Center(), hipAt) : -1f;
+                int fell = driver.HandBacks - backs;
+                SandboxActions.Revive();
+                yield return WaitFor(() => !c.data.passedOut && !c.data.fullyPassedOut, 6f);
+                if (
+                    !dropped
+                    || lying == null
+                    || far > PassOutDropNear
+                    || fell > 1
+                    || thrown > HandBackHipSpeed
+                    || inBody > 0
+                )
+                {
+                    Fail(
+                        F(
+                            $"a pass-out with the pack Held: dropped {dropped}, the pack lies {far:0.00} m from the body (limit {PassOutDropNear:0.0}, -1 none found), handed back to the game's weld {fell} times (at most 1) from {driver.HandBackGap:0.00} m off the game's hold, the hip then at up to {thrown:0.0} m/s within 0.5 s (limit {HandBackHipSpeed:0.0}), {inBody} frames free in its holder without the body pass"
+                        )
+                    );
+                    yield break;
+                }
+                passNote = F(
+                    $"pass-out handed back {fell}x, hip then up to {thrown:0.0} m/s, and dropped it {far:0.00} m from the body"
+                );
+            }
+        }
+        notes.Add(passNote);
+        yield return ClearBack();
+        yield return GripTo(false, 0f, 0.1f);
+        yield return StandUp(false);
+        stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>How far the corner of <paramref name="root"/>'s solid mesh and box colliders that sits deepest lies
+    /// over the terrain or map under it (their own boxes, so a little under a rounded hull), with the item moved by
+    /// <paramref name="move"/> (identity: as it lies). Negative in the ground; every corner is probed, since on a slope
+    /// the lowest one need not be the deepest. NaN with no such collider or no ground within 1 m over and 2 m under
+    /// any corner.</summary>
+    static float GroundClearance(GameObject root, Matrix4x4 move)
+    {
+        float least = float.NaN;
+        foreach (var col in root.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger)
+                continue;
+            Bounds box;
+            if (col is MeshCollider mesh && mesh.sharedMesh != null)
+                box = mesh.sharedMesh.bounds;
+            else if (col is BoxCollider b)
+                box = new Bounds(b.center, b.size);
+            else
+                continue;
+            var toWorld = move * col.transform.localToWorldMatrix;
+            for (int i = 0; i < 8; i++)
+            {
+                var e = box.extents;
+                var p = toWorld.MultiplyPoint3x4(
+                    box.center
+                        + new Vector3(
+                            (i & 1) == 0 ? -e.x : e.x,
+                            (i & 2) == 0 ? -e.y : e.y,
+                            (i & 4) == 0 ? -e.z : e.z
+                        )
+                );
+                if (
+                    Physics.Raycast(
+                        p + Vector3.up,
+                        Vector3.down,
+                        out var hit,
+                        3f,
+                        HelperFunctions.terrainMapMask,
+                        QueryTriggerInteraction.Ignore
+                    ) && !(hit.distance - 1f >= least)
+                )
+                    least = hit.distance - 1f;
+            }
+        }
+        return least;
+    }
+
+    /// <summary>How far the lowest of a pack's held collider corners (<see cref="ItemHoldInfo.PackFeet"/>, in its item
+    /// frame, as the strap solve probes them) lies over the terrain or map with the pack at <paramref name="pos"/>,
+    /// <paramref name="rot"/>: negative in the ground, NaN with no ground within 1 m over and 2 m under any corner.
+    /// For a stand-in, which has no colliders of its own.</summary>
+    static float FeetClearance(Vector3[] feet, Vector3 pos, Quaternion rot)
+    {
+        float least = float.NaN;
+        foreach (var f in feet)
+        {
+            var p = pos + (rot * f);
+            if (
+                Physics.Raycast(
+                    p + Vector3.up,
+                    Vector3.down,
+                    out var hit,
+                    3f,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                ) && !(hit.distance - 1f >= least)
+            )
+                least = hit.distance - 1f;
+        }
+        return least;
+    }
+
+    /// <summary>The worn Jetpack's fuel (0-100), read fresh: the slot's data entry (CharacterBackpackHandler.cs:138).</summary>
+    static float JetFuel(Character c) =>
+        c.player.backpackSlot.data != null
+        && c.player.backpackSlot.data.TryGetDataEntry<FloatItemData>(DataEntryKey.Fuel, out var f)
+            ? f.Value
+            : 0f;
+
+    /// <summary>The centre of <paramref name="root"/>'s enabled renderers' world bounds.</summary>
+    static bool DrawnCentre(GameObject root, out Vector3 centre)
+    {
+        centre = default;
+        bool any = false;
+        var bounds = default(Bounds);
+        foreach (var r in root.GetComponentsInChildren<Renderer>())
+        {
+            if (!r.enabled || !r.gameObject.activeInHierarchy || r is ParticleSystemRenderer)
+                continue;
+            if (!any)
+                bounds = r.bounds;
+            else
+                bounds.Encapsulate(r.bounds);
+            any = true;
+        }
+        if (any)
+            centre = bounds.center;
+        return any;
+    }
+}

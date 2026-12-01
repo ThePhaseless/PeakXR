@@ -143,6 +143,22 @@ public class HandOverTests
         Assert.False(atFriend);
     }
 
+    [Theory]
+    [InlineData(DenyReason.PocketFull, true, true)]
+    [InlineData(DenyReason.PackFull, true, false)]
+    [InlineData(DenyReason.NotHere, false, true)]
+    public void OnAPocketPanelRow_ThePanelsRefusalStands(
+        DenyReason own,
+        bool atMouth,
+        bool nearMouth
+    )
+    {
+        // A put on a pack's pocket at a friend's mouth is the panel's refusal, never "can't feed this".
+        var r = HandOver.Context(own, atMouth, nearMouth, out bool atFriend, onPanelRow: true);
+        Assert.Equal(own, r);
+        Assert.False(atFriend);
+    }
+
     [Fact]
     public void ContextNeverInventsARefusal()
     {

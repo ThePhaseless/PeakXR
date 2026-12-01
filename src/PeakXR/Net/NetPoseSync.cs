@@ -32,15 +32,17 @@ namespace PeakXR.Net;
 /// that fails is logged.
 ///
 /// Packet size and bandwidth: the payload is a <see cref="PoseCodec"/> blob, 44 bytes with head, both
-/// hands and fingers (4 header + 3 x 10 pose + 10 fingers). Photon adds about 30 bytes of event and
+/// hands and fingers (4 header + 3 x 10 pose + 10 fingers), up to 55 with the trailing extension (flags byte, aim 8,
+/// grip 1, pack hand 1; <see cref="PoseCodec.MaxEncodedSize"/>). Photon adds about 30 bytes of event and
 /// command framing (byte[] type tag and length, event code, target list, reliable/unreliable command
 /// header); UDP/IP headers are shared with the vanilla 30 Hz CharacterSyncer traffic batched into the
-/// same datagrams. At the 25 Hz default that is about 25 x 75 B = 1.9 KB/s (15 kbit/s) upload per VR
+/// same datagrams. At the 25 Hz default that is at most about 25 x 85 B = 2.1 KB/s (17 kbit/s) upload per VR
 /// player, sent once to the server, and the same per VR sender on each modded receiver's download.
 /// Unchanged poses are skipped (keepalive every 0.25 s), so a still player costs about 4 packets/s.
-/// Photon message count: each event costs 1 + receivers messages; four VR players at 25 Hz add at most
-/// 4 x 25 x 4 = 400 msg/s to the room, on top of vanilla's ~480 msg/s, which is why the rate tops out
-/// at 30 Hz and unchanged poses are not sent.
+/// Photon message count: each event costs 1 + receivers messages, so N VR players sending at rate r add about
+/// r x N^2 msg/s to the room. <see cref="PoseRate.ForPeers"/> lowers the rate as peers join to keep that near
+/// <see cref="PoseRate.RoomBudget"/> (250 msg/s), on top of vanilla's ~480 msg/s; the sum can still pass Photon's
+/// ~500 msg/s room guideline, which is why unchanged poses are not sent.
 /// </remarks>
 internal sealed class NetPoseSync
     : MonoBehaviour,
@@ -108,6 +110,8 @@ internal sealed class NetPoseSync
 
     void Update()
     {
+        // Before the room check: a peer that left or respawned mid-carry must not leave its pack drawn.
+        PackPeerView.Sweep();
         if (!PhotonNetwork.InRoom)
             return;
         double now = Time.realtimeSinceStartupAsDouble;
@@ -341,6 +345,7 @@ internal sealed class NetPoseSync
         p.LeftAimInGrip = pose.LeftAimInGrip.N();
         p.RightAimInGrip = pose.RightAimInGrip.N();
         p.GripChoice = pose.GripChoice;
+        p.PackHand = pose.PackHand;
         return p;
     }
 
@@ -468,7 +473,10 @@ internal sealed class NetPoseSync
             if (remote.Driver == null || remote.Driver.gameObject != character.gameObject)
                 remote.Driver = AvatarPoseDriver.For(character);
             var world = PoseFrame.ToWorld(local, root, playbackYaw, yaw);
-            remote.Driver.SetPose(ToAvatarPose(world), root.U());
+            var avatar = ToAvatarPose(world);
+            // The newest packet's, not the delayed sample's: the pack follows the sender's slot switch (PackPeerView).
+            avatar.PackHand = remote.Stream.LatestPackHand;
+            remote.Driver.SetPose(avatar, root.U());
         }
     }
 
@@ -492,6 +500,7 @@ internal sealed class NetPoseSync
             LeftAimInGrip = p.LeftAimInGrip.U(),
             RightAimInGrip = p.RightAimInGrip.U(),
             GripChoice = p.GripChoice,
+            PackHand = p.PackHand,
         };
 
     /// <summary>

@@ -172,8 +172,9 @@ public static class PoseBlend
 
     /// <summary>
     /// True when <paramref name="b"/> differs from <paramref name="a"/> enough to be worth sending:
-    /// different flags or chosen grip, a present part moved more than <paramref name="posEps"/> metres or turned more than
-    /// <paramref name="rotEpsDeg"/> degrees, or a finger curl changed more than <paramref name="fingerEps"/>.
+    /// different flags, chosen grip or pack hand, a present part moved more than <paramref name="posEps"/> metres or
+    /// turned more than <paramref name="rotEpsDeg"/> degrees, or a finger curl changed more than
+    /// <paramref name="fingerEps"/>.
     /// </summary>
     public static bool Differs(
         in PosePacket a,
@@ -183,7 +184,7 @@ public static class PoseBlend
         float fingerEps
     )
     {
-        if (a.Flags != b.Flags || a.GripChoice != b.GripChoice)
+        if (a.Flags != b.Flags || a.GripChoice != b.GripChoice || a.PackHand != b.PackHand)
             return true;
         float minDot = MathF.Cos(rotEpsDeg * 0.5f * UnityQuat.Deg2Rad);
         float posEpsSq = posEps * posEps;

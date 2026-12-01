@@ -360,6 +360,36 @@ public class GripIntentTests
     }
 
     [Fact]
+    public void FreeHandBesideTheHeldCarryPack_IsNoSecondHand()
+    {
+        // vr.594: the Held pack hangs from one fist by its strap, though the game holds it in both hands.
+        var c = Empty();
+        c.HoldingItem = true;
+        c.NearHeldItem = true;
+        c.AtSecondGrip = true;
+        c.HeldHandedness = Handedness.OneHand;
+        c.HeldBothHandsInGame = true;
+        c.HeldStrapCarry = true;
+        // Nothing else at the hand: the game's interact, as beside any item nothing may join.
+        Assert.Equal(GripPressAction.Interact, GripIntent.OnPress(c));
+    }
+
+    [Fact]
+    public void ALaserOnAPanelRow_BeatsSecondHand()
+    {
+        // vr.588: the free hand's laser on the carried pack's row takes the row, also right at the held item.
+        var c = Empty();
+        c.HoldingItem = true;
+        c.NearHeldItem = true;
+        c.AtSecondGrip = true;
+        c.AtSecondGripTight = true;
+        c.HeldHandedness = Handedness.TwoHanded;
+        c.OnPanelRow = true;
+        c.ExtensionClaim = true;
+        Assert.Equal(GripPressAction.Extension, GripIntent.OnPress(c));
+    }
+
+    [Fact]
     public void ReachingOutPastAOneHandItem_DoesNotTakeItAsASecondGrip()
     {
         // #149: a hand stretched at a friend, passing a held Compass, closed on the Compass and no HandsFull came.

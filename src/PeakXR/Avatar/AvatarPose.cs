@@ -41,4 +41,8 @@ public struct AvatarPose
     /// <summary>The main grip chosen on the held item (<see cref="LocalHold.GripChoice"/>): a modded peer cannot
     /// derive it from the hands, so it rides the pose stream; 0 is the default grip.</summary>
     public sbyte GripChoice;
+
+    /// <summary>The worn pack is carried in a hand beside the held item (#257): 0 none, 1 left, 2 right. Modded peers
+    /// draw it there (<c>PackPeerView</c>); vanilla peers keep seeing it worn.</summary>
+    public byte PackHand;
 }

@@ -87,9 +87,11 @@ internal sealed class SocialHands : IGripExtension
 
     // ------------------------------------------------------------------ grip hooks
 
+    // A hand whose laser is on a pocket panel row grips for that row (Inventory.PackPanel, registered after this).
     public bool ClaimPress(in GripHookContext ctx) =>
         Ready(ctx.Character)
         && !ctx.ThisHandHolds
+        && !Inventory.PackPanel.Instance.OnRow(ctx.Left)
         && Find(ctx.Character, ctx.HandPosition, out _, out _, out _, out _, out _);
 
     public void BeginPress(in GripHookContext ctx)
@@ -760,8 +762,11 @@ internal sealed class SocialHands : IGripExtension
                         && ReachOut.Learns(shoulder, hand, yaw),
                     dt
                 );
-            // A hand whose trigger a pointed-at pack owns yields, and drops its grace too (#71, #79).
-            bool packPoint = Inventory.PackStash.Instance.PointHand == h;
+            // The hand that owns a pointed pack's panel yields, and drops its grace too (#71, #79, #257), and so does
+            // any other hand that holds the pack: the owner flips as a resting hand's pick lapses and comes back.
+            bool packPoint =
+                Inventory.PackPanel.Instance.PointHand == h
+                || Inventory.PackPanel.Instance.HoldsPointed(h);
             bool skip =
                 !state.Tracked || kinds[h] != SocialKind.None || glowed[h] || holder || packPoint;
             if (packPoint)
@@ -1605,7 +1610,8 @@ internal sealed class SocialHands : IGripExtension
             reason,
             self.atFriendMouth,
             self.nearFriendMouth,
-            out bool atFriend
+            out bool atFriend,
+            Inventory.PackPanel.Instance.OnRow(left)
         );
         // "Closer", with the ring on the friend's mouth the item should go to.
         if (atFriend && self.nearFriendSpot is { } spot)

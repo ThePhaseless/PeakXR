@@ -264,7 +264,8 @@ internal static class PhysicalInteraction
     /// <summary>
     /// This hand holds something through its grip, so opening it lets go: a wall climb (through its top-out walk), a
     /// rope, vine or handle, the second hand on the held item, the held item itself when opening drops it
-    /// (<c>ReleaseToDrop</c>, armed), or a friend it lifts. What <see cref="GripToggle"/> may latch.
+    /// (<c>ReleaseToDrop</c>, armed), a friend it lifts, or your own pack it carries (Inventory.PackHold, Held or
+    /// Worn). What <see cref="GripToggle"/> may latch.
     /// </summary>
     internal static bool GripHolds(bool left)
     {
@@ -277,7 +278,29 @@ internal static class PhysicalInteraction
                 && LocalHold.ItemInLeftHand == left
                 && hand.Armed
                 && InteractConfig.Instance.ReleaseToDrop
-            ) || WorldGripHolds(left);
+            )
+            || WorldGripHolds(left)
+            || Inventory.PackHold.Instance.Carrying(left);
+    }
+
+    /// <summary>This hand's grip is closed (latched by <see cref="GripToggle"/>), as this frame's grip edges saw it.</summary>
+    internal static bool GripClosed(bool left) => (left ? LeftHand : RightHand).Grip.Held;
+
+    /// <summary>This hand's grip is still closed on the pickup it made: a grab, or a fallback interact. A pack picked
+    /// up so becomes a carry in that hand (Inventory.PackHold.PickedUp).</summary>
+    internal static bool StillGrabbing(bool left)
+    {
+        var hand = left ? LeftHand : RightHand;
+        return hand.Grip.Held
+            && hand.Action is GripPressAction.GrabItem or GripPressAction.Interact;
+    }
+
+    /// <summary>The hand the next held item is expected in (<see cref="ExpectItemIn"/>, a grab or an interact pickup),
+    /// while that still holds.</summary>
+    internal static bool PendingHand(out bool left)
+    {
+        left = pendingLeft;
+        return Time.time - pendingTime < PendingSeconds;
     }
 
     /// <summary><see cref="GripHolds"/> without the held item's own armed grip: this hand holds the world (a wall
@@ -307,6 +330,35 @@ internal static class PhysicalInteraction
     {
         pendingLeft = left;
         pendingTime = Time.time;
+    }
+
+    /// <summary>
+    /// A take from a pack's pocket panel (Inventory.PackPanel): this hand asks for <paramref name="item"/> (a pocket
+    /// item the pack spawned) through the game's own pickup, <c>Item.Interact</c> (Item.cs:578-596), as the wheel does
+    /// (BackpackWheel.cs:144-147), and the master's answer runs as a grab's would: the success tick, the Swapped notice,
+    /// <see cref="PickupDenied"/>. <paramref name="pocketing"/>: the other hand holds an item, which stays there
+    /// (<see cref="InteractPatches.KeepHeldOnPocket"/>); else the item lands in this hand.
+    /// </summary>
+    internal static void ExpectPickup(bool left, Item item, bool pocketing)
+    {
+        var c = Character.localCharacter;
+        if (item == null || c == null)
+            return;
+        var hand = left ? LeftHand : RightHand;
+        float now = Time.time;
+        hand.Pocketing = pocketing;
+        hand.Confirmed = false;
+        pickupHand = hand;
+        pickupItem = item;
+        pickupUntil = now + 3f;
+        if (pocketing)
+            pocketingUntil = now + 3f;
+        else
+        {
+            pendingLeft = left;
+            pendingTime = now;
+        }
+        item.Interact(c);
     }
 
     public static void Tick(Character c, CharacterInput input, bool active)
@@ -364,10 +416,11 @@ internal static class PhysicalInteraction
         UpdateAim(cfg);
         UpdateClimb(c, rig, cfg, active, dt, now);
         Climb.ClimbHands.Update(c, rig, cfg, active, dt);
-        // A grip on a ground backpack opens its wheel (Backpack.Interact, Backpack.cs:34), which makes CanDoInput
-        // false (Character.cs:1756) so Inject stops; the wheel then closes on interact up (BackpackWheel.cs:96) and
-        // the still-closed grip reopens it every other frame. The grip that opened it holds interact until it opens.
-        // A wheel opened during this frame's grips (the shoulder reach, BodyInventory) holds interact itself.
+        // With Inventory.PackPanel off, a grip on a ground backpack opens its wheel (Backpack.Interact, Backpack.cs:34),
+        // which makes CanDoInput false (Character.cs:1756) so Inject stops; the wheel then closes on interact up
+        // (BackpackWheel.cs:96) and the still-closed grip reopens it every other frame. The grip that opened it holds
+        // interact until it opens. A wheel opened during this frame's grips (the shoulder reach, BodyInventory) holds
+        // interact itself. With the panel on, the ground pack's interact is its pickup (InventoryPatches).
         bool wheel = c.data.usingBackpackWheel;
         WheelHold.Update(
             wheel,
@@ -423,13 +476,26 @@ internal static class PhysicalInteraction
         dropPending = false;
         if (item != null)
         {
-            LocalHold.ItemInLeftHand =
-                now - pendingTime < PendingSeconds ? pendingLeft : VRInput.LeftHanded;
+            bool arrive = now - pendingTime < PendingSeconds ? pendingLeft : VRInput.LeftHanded;
+            // A pack carry: the pack into the carrying hand, anything else into the other one.
+            Inventory.PackHold.Instance.ArrivalHand(item, ref arrive);
+            LocalHold.ItemInLeftHand = arrive;
+            // The pickup's grip choice follows the item to the hand it lands in (ApplyGrabChoice), not the hand that
+            // grabbed: a pack carry sends anything but the pack to the free hand.
+            if ((object)grabItem != null && SameInstance(grabItem, item))
+                grabLeft = arrive;
             // Here, not in HeldGestures.Tick: that ran earlier this frame, with the hand the last item was in (#147).
             ItemArrived(LocalHold.ItemInLeftHand);
             var into = LocalHold.ItemInLeftHand ? LeftHand : RightHand;
             bool grabbed = into.Target is Item wanted && SameInstance(wanted, item);
             into.Armed = ReleaseArming.OnArrive(into.Grip.Held, into.Action, grabbed);
+            // A carried pack switched into the hand that has gripped it since the carry began is that grip's own: its
+            // release away from the back drops it, as a pack grabbed off the ground would be.
+            if (into.Grip.Held && Inventory.PackHold.Instance.ArmsArrival(item, into.Left))
+            {
+                into.Armed = true;
+                grabbed = true;
+            }
             // A fallback grip whose interact picked this item up (InteractPicking) holds it from now on as a grab: its
             // release lets go of it, and the other hand's grab no longer takes its interact away (FreeInteract).
             if (grabbed && into.Grip.Held && into.Action == GripPressAction.Interact)
@@ -785,7 +851,8 @@ internal static class PhysicalInteraction
         return OnClimb(hand) || (hand.Trigger.Held && !hand.Use.Down);
     }
 
-    /// <summary>A grip latch holds the open backpack wheel (self-test vr.430: a trigger-opened wheel needs none).</summary>
+    /// <summary>A grip latch holds the open backpack wheel (<c>Inventory.PackPanel</c> off: a ground pack's grip opens the
+    /// game's wheel and holds interact until it opens).</summary>
     internal static bool WheelHeld => WheelHold.Holds;
 
     /// <summary>This hand is posed for a gesture a fist belongs to: the thumbs-up's fist (emotes) or a hand at the
@@ -898,6 +965,14 @@ internal static class PhysicalInteraction
             // a join here would pre-empt (extensions are never asked once the press is SecondHand). Only while the
             // runner can claim it (ParasolRunner.ClaimPress: grounded, not climbing): mid-glide the hand joins.
             HeldBothHandsInGame = holding && BothHandsInGame(c, item),
+            // A held pack hangs from its strap (carried or not, the panel on or off), and a laser on a row that would
+            // take claims the grip: neither joins the held item (#257, vr.594 and vr.588; PackPanel.ClaimPress, which
+            // claims only a Take row, is asked instead).
+            HeldStrapCarry = holding && item is Backpack,
+            OnPanelRow =
+                Inventory.PackHold.PanelOn
+                && Inventory.PackPanel.Instance.OnRow(hand.Left)
+                && Inventory.PackPanel.Instance.HandAct(hand.Left) == Inventory.RowAct.Take,
             NearHeldItem = holding && !thisHolds && NearItem(item, pos, HeldSurfaceReach),
             AtSecondGrip = holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t)),
             BodyClimbing =
@@ -1043,9 +1118,17 @@ internal static class PhysicalInteraction
                 extension.BeginPress(hook);
                 break;
             case GripPressAction.GrabItem:
+                // Beside a Held pack carry the grab goes into this hand, as the game's equip does (Inventory.PackHold).
+                bool pocketing =
+                    holding && !Inventory.PackHold.Instance.IsHeldCarry(c.data.currentItem);
                 // A free hand's pocketing grab with every pocket full would land in the game's temporary slot
                 // (Player.cs:137-141), which vanilla only fills with the item it then puts in hand (CharacterItems.cs:457).
-                if (holding && target is Item stow && stow is not Backpack && !PocketFree(c.player))
+                if (
+                    pocketing
+                    && target is Item stow
+                    && stow is not Backpack
+                    && !PocketFree(c.player)
+                )
                 {
                     Affordance.Deny(
                         hand.Left,
@@ -1061,13 +1144,13 @@ internal static class PhysicalInteraction
                 hand.Target = target;
                 FreeInteract(hand);
                 // A free hand's grab while another item is held goes to the pockets: the held hand stays as it is.
-                if (!holding)
+                if (!pocketing)
                 {
                     pendingLeft = hand.Left;
                     pendingTime = now;
                     NoteGrab(hand.Left, target, now);
                 }
-                BeginPickup(hand, c, target, now, holding);
+                BeginPickup(hand, c, target, now, pocketing);
                 break;
             case GripPressAction.GrabInteractible:
                 hand.Target = target;
@@ -1229,11 +1312,26 @@ internal static class PhysicalInteraction
     /// hand drops or throws it. Before this a pickup by the head's or a pointing hand's aim went to the dominant hand
     /// and stayed there until the grip closed once more.
     /// </summary>
-    internal static void InteractPicking(Item item)
+    /// <returns>Whether the game may go on with the pickup: false for a ground pack refused with the back full.</returns>
+    internal static bool InteractPicking(Item item)
     {
         var c = Character.localCharacter;
-        if (item == null || c == null || c.data.currentItem != null)
-            return;
+        if (
+            item == null
+            || c == null
+            || (
+                c.data.currentItem != null
+                && !Inventory.PackHold.Instance.IsHeldCarry(c.data.currentItem)
+            )
+        )
+            return true;
+        // A pack with the back slot full: Item.Interact returns before any RPC (Item.cs:578-581; HasEmptySlot is the
+        // back slot for a Backpack, Player.cs:278-281), so no DenyPickupRPC comes and the cue goes here.
+        bool backFull =
+            item is Backpack
+            && Inventory.PackHold.PanelOn
+            && c.player != null
+            && !c.player.HasEmptySlot(item.itemID);
         foreach (var hand in Hands)
         {
             if (!hand.Injected)
@@ -1241,14 +1339,24 @@ internal static class PhysicalInteraction
             // A posed tap (TapPending) presses with the grip already open: no grab to hand over, but the item still
             // goes to the hand that tapped (#141).
             if (hand.Action == GripPressAction.Interact)
+            {
+                // Interact repeats every frame the grip holds it: one cue per grip (the release clears Target).
+                if (backFull && !ReferenceEquals(hand.Target, item))
+                    Affordance.Deny(hand.Left, item.Center(), DenyReason.PocketsFull);
                 hand.Target = item;
+            }
             else if (hand.Action != GripPressAction.None)
                 continue;
+            else if (backFull)
+                Affordance.Deny(hand.Left, item.Center(), DenyReason.PocketsFull, default, item);
+            if (backFull)
+                return false;
             pendingLeft = hand.Left;
             pendingTime = Time.time;
             NoteGrab(hand.Left, item, Time.time);
-            return;
+            return true;
         }
+        return true;
     }
 
     /// <summary>
@@ -1300,9 +1408,10 @@ internal static class PhysicalInteraction
     internal static int GrabFrame { get; private set; } = -1;
 
     /// <summary>
-    /// Once the grabbed item is in the hand that grabbed it and its fit and main line are in, its main grip goes where that hand
-    /// closed (<see cref="ItemHoldInfo.ChoiceAt"/>), within <see cref="PendingSeconds"/> of the grab; past that the
-    /// default grip stays, logged once.
+    /// Once the grabbed item is in hand and its fit and main line are in, its main grip goes where the grabbing hand
+    /// closed (<see cref="ItemHoldInfo.ChoiceAt"/>), measured in the hold of the hand it landed in
+    /// (<see cref="TrackHeldItem"/> moves <see cref="grabLeft"/> there), within <see cref="PendingSeconds"/> of the
+    /// grab; past that the default grip stays, logged once. A hand change before the choice is in (HandOff) drops it.
     /// </summary>
     private static void ApplyGrabChoice(Character c, float now)
     {
@@ -1339,13 +1448,21 @@ internal static class PhysicalInteraction
     /// pick up <paramref name="item"/>, the one the head or a pointing hand hovers (and the game lights). It goes to the
     /// pockets as a free hand's grab of it would (<see cref="BeginPickup"/>, kept out of the hand by
     /// <see cref="InteractPatches.KeepHeldOnPocket"/>), or is refused with its reason. Before, the grip did nothing on
-    /// it, without a cue (issue #13).
+    /// it, without a cue (issue #13). With <c>Inventory.PackPanel</c> on a ground pack is picked up too: it goes to the
+    /// back slot (or is refused, the back full), and a grip still closed carries it (#253).
     /// </summary>
     /// <returns>Whether the game may go on with the pickup.</returns>
     internal static bool InteractPocketing(Item item)
     {
         var c = Character.localCharacter;
-        if (item == null || c == null || c.data.currentItem == null || item is Backpack)
+        bool pack = item is Backpack;
+        if (
+            item == null
+            || c == null
+            || c.data.currentItem == null
+            || Inventory.PackHold.Instance.IsHeldCarry(c.data.currentItem)
+            || (pack && !Inventory.PackHold.PanelOn)
+        )
             return false;
         foreach (var hand in Hands)
         {
@@ -1362,7 +1479,8 @@ internal static class PhysicalInteraction
                 Affordance.Deny(hand.Left, item.Center(), DenyReason.InTheWay, default, item);
                 return false;
             }
-            if (!PocketFree(c.player))
+            // A pack goes to the back slot, not a hotbar pocket: BeginPickup checks that one.
+            if (!pack && !PocketFree(c.player))
             {
                 Affordance.Deny(hand.Left, item.Center(), DenyReason.PocketsFull, default, item);
                 return false;
@@ -1416,7 +1534,9 @@ internal static class PhysicalInteraction
     /// A pickup grip, before the game decides (Item.Interact, Item.cs:578-596). A pickup it would ignore gets its
     /// refusal now: no free slot, or a non-pocketable item while climbing (it only falls, :584-588). Otherwise the
     /// success tick waits until the item is really taken (<see cref="ConfirmPickup"/>), so the hand never feels a
-    /// grab that did not happen. A ground backpack opens its wheel instead (Backpack.cs:32-35): ticked at once.
+    /// grab that did not happen. With <c>Inventory.PackPanel</c> off a ground backpack opens its wheel instead
+    /// (Backpack.cs:32-35): ticked at once. With it on the pack is a pickup into the back slot like any other, refused
+    /// up front when that slot is full (HasEmptySlot checks only it for a Backpack, Player.cs:278-281).
     /// </summary>
     private static void BeginPickup(
         Hand hand,
@@ -1431,11 +1551,12 @@ internal static class PhysicalInteraction
         hand.Retried = false;
         hand.Gapped = false;
         hand.RetryAt = now + PickupRetry;
-        // A worn backpack's slot is the one HasEmptySlot checks for a Backpack (Player.cs:278); the ground one is no pickup.
-        if (target is Backpack)
+        // A worn backpack's slot is the one HasEmptySlot checks for a Backpack (Player.cs:278); with the wheel the
+        // ground one is no pickup.
+        if (target is Backpack && !Inventory.PackHold.PanelOn)
             Haptics.Play(hand.Left, HapticVocabulary.Thunk());
         else if (target is Item wanted && c.player != null && !c.player.HasEmptySlot(wanted.itemID))
-            Affordance.Deny(hand.Left, wanted.Center(), DenyReason.PocketsFull, default, wanted);
+            Affordance.Deny(hand.Left, wanted.Center(), DenyReason.PocketsFull);
         else if (target is Item loose && c.data.isClimbing && !loose.UIData.canPocket)
             Affordance.Deny(hand.Left, loose.Center(), DenyReason.NotWhileClimbing, default, loose);
         else
@@ -2008,7 +2129,8 @@ internal static class PhysicalInteraction
             && free.Action == GripPressAction.None;
         bool takes = ItemHoldTable.AcceptsSecondHand(
             Hold.Profile.Handedness,
-            BothHandsInGame(c, item)
+            BothHandsInGame(c, item),
+            item is Backpack
         );
         float alpha = GripRing.Step(
             Affordance.Hints
@@ -3704,13 +3826,6 @@ internal static class PhysicalInteraction
         PrimaryDown = primaryDown;
         PrimaryAtMouth = atMouth;
         PrimaryEdge.Update(primaryDown || atMouth || Physical.GestureRequests.PrimaryHeld, dt);
-        // An armed pack pick takes the free trigger's whole pull (#71); called every frame so its latch sees the release.
-        secondaryDown &= !Inventory.PackStash.Instance.ClaimTrigger(
-            c,
-            Other(primaryHand).Left,
-            Other(primaryHand).Use.Down,
-            holding
-        );
         SecondaryEdge.Update(secondaryDown, dt);
         if (PrimaryEdge.Pressed && holding)
         {

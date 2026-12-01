@@ -338,6 +338,7 @@ internal static class AvatarPatches
                 {
                     d.DestroyItemJoint();
                     d.EndPassBody();
+                    d.ResetWeldGate();
                 }
             }
             catch (System.Exception e)

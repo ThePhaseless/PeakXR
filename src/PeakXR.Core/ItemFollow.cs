@@ -183,6 +183,109 @@ public static class ItemFollow
 
     public static bool Snaps(float gap) => gap > SnapGap;
 
+    /// <summary>The held item is never welded to its hand and rides the free carry: a peer's copy (not
+    /// <paramref name="local"/>) always, and the local player's pack on the <paramref name="strap"/> hold (#257). A pack
+    /// weighs 50 kg where every other holdable but the Ancient Idol weighs 5 or 1 (<c>Item.mass</c>, Item.cs:117, as
+    /// serialized on the prefabs), and its strap is 0.23-0.45 m from its held collider's centre: a weld there ties
+    /// the light ragdoll hand to it. Welded, the Backpack sat 0.43-0.69 m and 30-38 degrees off its hold and the
+    /// Jetpack 0.13-0.28 m (vr.594). The free carry writes the velocity itself, whatever the mass.</summary>
+    public static bool RidesFree(bool local, bool strap) => !local || strap;
+
+    /// <summary>A <paramref name="strap"/> pack the game's weld holds (not <paramref name="free"/> yet, an equip as the
+    /// arms come back after a fall) stays on that weld until the arms have finished blending in
+    /// (<paramref name="arms"/> at 1): breaking both hands' joints mid-blend, at arms 0.12, kicked the ragdoll to
+    /// 2.2 m/s while the pack sat still on its target (vr.594b). A pack already free keeps riding free.</summary>
+    public static bool StrapWaitsOnWeld(bool strap, bool free, float arms) =>
+        strap && !free && arms < 1f;
+
+    /// <summary>What must be clear before a free item past <see cref="SnapGap"/> is put in its place at once
+    /// (<see cref="SnapAsks"/>).</summary>
+    public enum SnapProbe
+    {
+        /// <summary>No snap: the item chases its place, or stays where the world holds it.</summary>
+        None,
+
+        /// <summary>Snap whatever lies between.</summary>
+        Unguarded,
+
+        /// <summary>Snap when nothing of the map lies between the item and its place.</summary>
+        Way,
+
+        /// <summary>Snap when the place itself is clear of the map.</summary>
+        Place,
+    }
+
+    /// <summary>Which probe decides the snap of a free item <paramref name="gap"/> from its place. A peer's copy and a
+    /// <paramref name="warped"/> item snap unguarded, and an item nothing holds back snaps along a clear way (#206).
+    /// One the world holds back does not snap: its weld gate takes it back to the hand. A pack on its
+    /// <paramref name="strap"/> has no gate (<see cref="RidesFree"/>), so with its centre in the map
+    /// (<paramref name="room"/> 0: no velocity either) it would hang there for good; it goes to its place once that is
+    /// clear (#257). With room left (a wall ahead) or unbounded (another player's body) it stays, as any item, and so
+    /// it does with its place shut off (<paramref name="placeBlocked"/>): flush on a wall already reads room 0, and
+    /// the far side of a fence or a rock fin is clear, so a hand reached 0.3 m through one took the pack with it.</summary>
+    /// <param name="room">How far the sweep found the way clear, metres; read only with
+    /// <paramref name="itemBlocked"/>.</param>
+    /// <param name="placeBlocked">Terrain between the shoulder and the item's place, or a body in the sweep, as
+    /// <see cref="WeldGate.Update"/> takes it.</param>
+    public static SnapProbe SnapAsks(
+        float gap,
+        bool local,
+        bool warped,
+        bool strap,
+        bool itemBlocked,
+        float room,
+        bool placeBlocked
+    ) =>
+        !Snaps(gap) ? SnapProbe.None
+        : !local || warped ? SnapProbe.Unguarded
+        : !itemBlocked ? SnapProbe.Way
+        : strap && room <= 0f && !placeBlocked ? SnapProbe.Place
+        : SnapProbe.None;
+
+    /// <summary>The world holds the item off its controller and the hand stays with it: the arm reaches no further
+    /// (<see cref="HeldBackReach"/>) and the ghost hand shows the controller. A welded item, and a pack on its
+    /// <paramref name="strap"/>, which rides <paramref name="free"/> but hangs from that hand all the same (#257).</summary>
+    public static bool ArmHeldBack(bool itemBlocked, bool free, bool strap) =>
+        itemBlocked && (!free || strap);
+
+    /// <summary>A <paramref name="localPack"/> the game welds at an equip passes its holder's body from that attach,
+    /// where the equip has just turned its colliders on: with the hand carrying it (<paramref name="handCarries"/>) the
+    /// free carry takes it over a tick later, in its holder's legs (an equip while the arms blend back after a
+    /// get-up, #257). Not with the hand out of tracking, when the game goes on holding it, nor on a
+    /// <paramref name="handBack"/> (a fall, a pass-out): the game holds that one as in flat play. Any other item the
+    /// game welds waits (<see cref="PassesBodyFree"/>).</summary>
+    public static bool PassesBodyAtAttach(bool localPack, bool handCarries, bool handBack) =>
+        localPack && handCarries && !handBack;
+
+    /// <summary>A free item starts passing its holder's body once its equip has settled (the equip turns the item's
+    /// colliders off and a pass set meanwhile is lost), or at once when it comes <paramref name="fromGameWeld"/>: that
+    /// weld is made after the colliders are back on (CharacterItems.cs:626-637), and a pack whose hand came back
+    /// inside the settle rode free in its holder's legs until it ended (#257).</summary>
+    public static bool PassesBodyFree(bool equipSettled, bool fromGameWeld) =>
+        equipSettled || fromGameWeld;
+
+    /// <summary>The local pack on its strap (<paramref name="localStrap"/>) rides free on the game's own hold: its
+    /// holding hand is out of tracking while the arms are still driven (<paramref name="armsCarry"/>). The game's
+    /// two-hand weld would tie the other, tracked arm to 50 kg held where the game holds it; around such a weld the hip
+    /// went 0.44 m at 2 m/s (vr.594b, #257). With the arms let go (a fall, a pass-out, an emote, a stale pose) no arm
+    /// pulls on that weld and the pack goes back to it; any other item keeps its one-hand weld, which follows the
+    /// game's arm.</summary>
+    public static bool RidesGameHold(bool localStrap, bool armsCarry, bool handTracked) =>
+        localStrap && armsCarry && !handTracked;
+
+    /// <summary>With no hand-carried pose left (the arms let go, the pose stale), a <paramref name="free"/> item
+    /// goes back to a weld only if it is the very item the carry had free (<paramref name="carried"/>). A gate left
+    /// released by the last item must not weld or hand back the next one: its equip runs four ticks with its
+    /// colliders off (CharacterItems.cs:583-633), a body pass set then is dropped and never redone, and a hand-back
+    /// there adds a pair of joints the equip's own attach doubles (#257, the #230 class).</summary>
+    public static bool GoesBackToAWeld(bool free, bool carried) => free && carried;
+
+    /// <summary>How far along its line from the hip the game holds an item whose way meets terrain
+    /// <paramref name="hit"/> m along a cast begun 0.2 m behind the hip (<c>GetItemHoldPos</c> with
+    /// <c>pushOffTerrain</c>, CharacterItems.cs:707-717), metres from the hip; negative puts it behind the hip. Read
+    /// here so the cast can use a cached mask: the game's own builds one per call (:711).</summary>
+    public static float GameHoldReach(float hit) => MathF.Max(hit, 0.2f) - 0.4f;
+
     /// <summary>Farthest (m) the arm reaches past its ragdoll hand while the weld keeps an item the world holds back
     /// (<see cref="HeldBackReach"/>).</summary>
     public const float HeldBackPress = 0.05f;

@@ -20,9 +20,6 @@ internal sealed partial class SelfTestRunner
     /// <summary>A glide's mean descent may be at most this share of a free fall's over the same airborne time.</summary>
     const float WornGlideDescent = 0.6f;
 
-    /// <summary>Hand travel (m) across the backpack wheel: past DriveWheel's 0.06 m deadzone, as vr.32's sweep.</summary>
-    const float WornWheelTravel = 0.15f;
-
     /// <summary>Seconds from <c>Rocketpack.lit</c> to its push: 2.9 s, then 0.1 s more (Rocketpack.cs:44-48).</summary>
     const float WornRocketFuse = 3f;
 
@@ -165,8 +162,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// Fannypack or Jetpack worn by hand: the ground pack gripped opens its wheel (Backpack.Interact, Backpack.cs:32),
-    /// the hand picks the Wear slice and opening the grip wears it (BackpackWheel.Choose, BackpackWheel.cs:122-133).
+    /// Fannypack or Jetpack worn by hand: the ground pack gripped comes into that hand (the pack carry, #257) and
+    /// opening the grip behind the shoulder puts it on (<see cref="WornWear"/>).
     /// A jetpack then climbs on the held jump button (CharacterMovement.cs:205-212, TryJetpack :426-466, the push in
     /// JetpackRPC :585-616) and burns fuel. God mode stays on, so the drop after costs nothing.
     /// </summary>
@@ -186,7 +183,7 @@ internal sealed partial class SelfTestRunner
         }
         if (type != BackpackSlot.BackpackType.Jetpack)
         {
-            stepNote = $"{item.name} worn through the wheel's Wear slice ({wornPick})";
+            stepNote = $"{item.name} worn ({wornPick})";
             yield break;
         }
         if (!slot.data.TryGetDataEntry<FloatItemData>(DataEntryKey.Fuel, out var fuel))
@@ -195,6 +192,10 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         float fuelBefore = fuel.Value;
+        // The strap solve runs only for a pack in a hand (Held, or a Worn carry's stand-in): with the jetpack worn and
+        // no carry, and in flight, it must cost nothing (a low frame rate here once looked like it).
+        var solver = Avatar.AvatarPoseDriver.Of(c);
+        int solvesBefore = solver != null ? solver.StrapSolves : 0;
         // The jetpack moves the body; the teardown's WarpBack brings it home.
         warpedForProp = true;
         // A plain jump first, the button tapped (TryJetpack waits 0.3 s, CharacterMovement.cs:444): the bar the
@@ -246,10 +247,13 @@ internal sealed partial class SelfTestRunner
             : fuelBefore;
         yield return WaitFor(() => c.data.isGrounded, 5f);
         float need = plain + WornJetLift;
+        int strapSolves = (solver != null ? solver.StrapSolves : 0) - solvesBefore;
         var note = F(
-            $"{item.name} worn ({wornPick}); rose {top - y0:0.00} m on the jump button held, a plain jump {plain:0.00} m (needs {need:0.00} m), {frames / Mathf.Max(heldFor, 1e-3f):0} fps while held, fuel {fuelBefore:0.0} to {fuelAfter:0.0}"
+            $"{item.name} worn ({wornPick}); rose {top - y0:0.00} m on the jump button held, a plain jump {plain:0.00} m (needs {need:0.00} m), {frames / Mathf.Max(heldFor, 1e-3f):0} fps while held, fuel {fuelBefore:0.0} to {fuelAfter:0.0}, {strapSolves} strap solves over both jumps"
         );
-        if (top - y0 < need)
+        if (strapSolves != 0)
+            Fail("the strap solve ran with the jetpack worn and no carry: " + note);
+        else if (top - y0 < need)
             Fail(F($"the jetpack did not climb {WornJetLift:0.0} m past a plain jump: ") + note);
         else if (fuelAfter >= fuelBefore)
             Fail("the jetpack burned no fuel: " + note);
@@ -370,14 +374,15 @@ internal sealed partial class SelfTestRunner
         stepNote = noteA + "; " + stepNote + held;
     }
 
-    /// <summary>Which way the hand found the Wear slice, for the note.</summary>
+    /// <summary>How the pack was put on, for the note.</summary>
     string wornPick = "";
 
     /// <summary>
-    /// Wears <paramref name="prefab"/> the player's way: spawned on the ground ahead, gripped with the
-    /// <paramref name="left"/> hand until its wheel opens (as vr.29), the Wear slice hovered by moving that hand
-    /// (BackpackWheelSlice.isBackpackWear, BackpackWheelSlice.cs:92) and the grip opened, which chooses it
-    /// (BackpackWheel.Update :96-99). Sets <see cref="useRowWore"/> once the slot fills.
+    /// Wears <paramref name="prefab"/> the player's way: spawned on the ground ahead and gripped with the
+    /// <paramref name="left"/> hand, which picks it up into that hand (the game's pickup into the back slot, then held
+    /// as a pack carry, Inventory.PackHold); the hand goes behind the shoulder and opens, which puts it on (hotbar 4,
+    /// <c>EquipSlot(None)</c>). With <c>Inventory.PackPanel</c> off the script wears it (<c>Backpack.Wear</c>,
+    /// Backpack.cs:51-54), as the wheel's Wear slice would. Sets <see cref="useRowWore"/> once it is on the back.
     /// </summary>
     IEnumerator WornWear(Item prefab, bool left)
     {
@@ -422,6 +427,15 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
+        if (!Inventory.PackHold.PanelOn)
+        {
+            pack.Wear(c);
+            wornPick = "worn by the script, Inventory.PackPanel off";
+            yield return Until(() => !c.player.backpackSlot.IsEmpty(), 3f, "the pack was not worn");
+            useRowWore = !c.player.backpackSlot.IsEmpty();
+            yield return Wait(0.5f);
+            yield break;
+        }
         var at = pack.Center();
         yield return ReachDown(left, () => pack != null ? at = pack.Center() : at, 0.6f);
         if (OverReach(left) is { } far)
@@ -430,75 +444,51 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return GripTo(left, 1f, 0.1f);
-        // The pack's own hold before its wheel opens (openRadialMenuTime, Backpack.cs:14).
         yield return Until(
-            () => c.data.usingBackpackWheel,
-            GameTiming.Budget(pack.GetInteractTime(c), 1f),
-            "the backpack wheel did not open on the grip"
-        );
-        if (!stepOk)
-            yield break;
-        yield return WornPickWear(left);
-        if (!stepOk)
-            yield break;
-        yield return GripTo(left, 0f, 0.1f);
-        yield return Until(() => !c.player.backpackSlot.IsEmpty(), 3f, "the pack was not worn");
-        useRowWore = !c.player.backpackSlot.IsEmpty();
-        if (!stepOk)
-            yield break;
-        yield return Until(
-            () => !c.data.usingBackpackWheel,
-            1f,
-            "the wheel stayed open after the wear"
+            () => !c.player.backpackSlot.IsEmpty(),
+            3f,
+            "the grip did not pick the pack up"
         );
         if (!stepOk)
             yield break;
         yield return StandUp(left);
+        var inv = Inventory.BodyInventory.Instance;
+        int shoulder = -1;
+        for (int i = 0; i < inv.Count; i++)
+        {
+            if (inv.Slot(i).GameSlot == 3)
+                shoulder = i;
+        }
+        if (shoulder < 0)
+        {
+            Fail("no body slot for the backpack");
+            yield break;
+        }
+        // Behind the shoulder with the grip still closed, then open: the carry puts the pack on.
+        yield return MoveTo(left, () => rig.Origin.TransformPoint(inv.Anchor(shoulder)), 0.6f);
+        wornPick = "picked up into the hand and put on behind the shoulder";
+        yield return GripTo(left, 0f, 0.1f);
+        yield return Until(
+            () => !c.player.backpackSlot.IsEmpty() && !PackInHand(c),
+            3f,
+            "the pack was not put on behind the shoulder"
+        );
+        useRowWore = !c.player.backpackSlot.IsEmpty();
+        if (!stepOk)
+        {
+            stepNote = F(
+                $"slot 3 selected {PackInHand(c)}, carry {Inventory.PackHold.Instance.CarryHand}, last act {Inventory.PackHold.Instance.LastAct}, refusal {Inventory.PackHold.Instance.LastRefusal}"
+            );
+            yield break;
+        }
         yield return Wait(0.5f);
     }
 
-    /// <summary>
-    /// Moves the hand on the open backpack wheel until the Wear slice is hovered. BodyInventory.DriveWheel reads the
-    /// hand's travel head-relative and hands it to the game's gamepad pick, which takes the slice whose
-    /// <c>GetUpVector</c> is nearest (BackpackWheel.TestSelectSliceGamepad, BackpackWheel.cs:253-279): the hand moves
-    /// along the Wear slice's, then sweeps round as vr.32 does if that missed.
-    /// </summary>
-    IEnumerator WornPickWear(bool left)
+    /// <summary>The pack is the held item (slot 3 selected), not on the back.</summary>
+    static bool PackInHand(Character c)
     {
-        var wheel = GUIManager.instance.backpackWheel;
-        bool WearChosen() => wheel.chosenSlice.IsSome && wheel.chosenSlice.Value.isBackpackWear;
-        BackpackWheelSlice wear = null;
-        foreach (var s in wheel.slices)
-        {
-            if (s != null && s.isBackpackWear)
-                wear = s;
-        }
-        if (wear == null)
-        {
-            Fail("the backpack wheel has no Wear slice");
-            yield break;
-        }
-        var start = Script(left).Position;
-        var up = wear.GetUpVector();
-        var aim = new Vector3(up.x, up.y, 0f).normalized;
-        yield return MoveTrack(left, start + VRInput.HeadRotation * aim * WornWheelTravel, 0.2f);
-        yield return Wait(0.3f);
-        wornPick = "aimed along the Wear slice";
-        for (int deg = 0; deg < 360 && !WearChosen(); deg += 30)
-        {
-            float a = deg * Mathf.Deg2Rad;
-            SetHand(
-                left,
-                start
-                    + VRInput.HeadRotation
-                        * new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f)
-                        * WornWheelTravel
-            );
-            yield return Wait(0.15f);
-            wornPick = F($"swept to {deg} degrees after the aimed move missed");
-        }
-        if (!WearChosen())
-            Fail("the hand hovered no Wear slice on the pack's wheel");
+        var s = c.refs.items.currentSelectedSlot;
+        return s.IsSome && s.Value == 3;
     }
 
     /// <summary>The worn fuse's collider as FireGestures' touch search sees it: an overlap on

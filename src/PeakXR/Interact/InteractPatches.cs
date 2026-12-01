@@ -184,10 +184,12 @@ internal static class InteractPatches
             // the game's pick stops at the nearest hit (Interaction.cs:225-241), and the Strange Gem on the scout
             // statue's gemSpot (Peak/ScoutStatue.cs:78-89, pickable by Item.IsInteractible, Item.cs:690-704) hid the
             // socket the hand pointed at, so the hold dropped a frame after it started, without a cue (#251). A plain
-            // fallback grip at the item still pockets it, even with a full altar behind it.
+            // fallback grip at the item still pockets it, even with a full altar behind it. A Held pack carry is no
+            // such item: the pick goes into the free hand (Inventory.PackHold, InteractPicking below).
             if (
                 PhysicalInteraction.GripInteractActive
                 && c.data.currentItem != null
+                && !Inventory.PackHold.Instance.IsHeldCarry(c.data.currentItem)
                 && interactableResult is Item other
                 && other != c.data.currentItem
             )
@@ -216,14 +218,15 @@ internal static class InteractPatches
             State.KeepPointedHold(__instance, c, ref interactableResult, __state);
             // A fallback grip's press that DoInteraction turns into Item.Interact this frame (Interaction.cs:108-125:
             // interact held and readyToInteract, not only its press edge, so a grip already holding interact counts):
-            // the pickup belongs to that grip's hand.
+            // the pickup belongs to that grip's hand. A ground pack refused there (the back full) is no target.
             if (
                 c.input.interactIsPressed
                 && __instance.readyToInteract
                 && PhysicalInteraction.GripInteractActive
                 && interactableResult is Item picked
+                && !PhysicalInteraction.InteractPicking(picked)
             )
-                PhysicalInteraction.InteractPicking(picked);
+                interactableResult = null;
         }
 
         private static Exception Finalizer(
@@ -412,7 +415,9 @@ internal static class InteractPatches
     /// instead (CharacterItems.cs:445-452): that hand gets the pockets-full cue (the grip refuses both up front; this
     /// covers pockets filled while the answer was on its way). Core <see cref="GripIntent.PickupAnswer"/> picks the
     /// cue; the success tick is <see cref="PhysicalInteraction.PickupAccepted"/>. Local only: the equip is the
-    /// owner's own call.
+    /// owner's own call. For slot 3 (a pack) vanilla equips nothing and drops a carried friend (CharacterItems.cs:459-462);
+    /// the hand that asked starts its carry there (Inventory.PackHold.PickedUp). Beside a Held pack carry the held
+    /// pack counts as no item: the pickup goes into the hand.
     /// </summary>
     [HarmonyPatch]
     internal static class KeepHeldOnPocket
@@ -436,9 +441,17 @@ internal static class InteractPatches
                     slotID,
                     c.data.isClimbingAnything,
                     c.data.currentItem != null
+                        && !Inventory.PackHold.Instance.IsHeldCarry(c.data.currentItem)
                 );
                 bool? asked = PhysicalInteraction.PickupAccepted(cue: cue == PickupCue.Success);
                 bool left = asked ?? !LocalHold.ItemInLeftHand;
+                if (slotID == 3)
+                {
+                    if (asked.HasValue)
+                        Inventory.PackHold.Instance.PickedUp(asked.Value);
+                    else if (PhysicalInteraction.PendingHand(out bool pending))
+                        Inventory.PackHold.Instance.PickedUp(pending);
+                }
                 if (cue == PickupCue.Dropped)
                     Affordance.DenyAtHand(left, DenyReason.PocketsFull);
                 else if (cue == PickupCue.Swapped)

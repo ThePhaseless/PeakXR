@@ -141,6 +141,10 @@ public enum DenyReason : byte
     /// <summary>A coaching mark, not a refusal: where the hand should go or the gesture to make.</summary>
     Coach,
 
+    /// <summary>A pack's pocket that already holds an item while another pocket is free: the put goes into an empty
+    /// one (the pocket panel, #257). <see cref="PackFull"/> when none is free.</summary>
+    PocketFull,
+
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
 }
@@ -200,6 +204,7 @@ public static class DenyText
             DenyReason.CantDrop => "Can't drop this",
             DenyReason.WouldPetrify => "Would petrify you",
             DenyReason.InTheWay => "Something in the way",
+            DenyReason.PocketFull => "Pocket taken",
             _ => "",
         };
 
@@ -228,6 +233,7 @@ public static class DenyText
             DenyReason.NothingHeld => "Ping on the other hand",
             DenyReason.CantDrop => "It stays in your hand",
             DenyReason.InTheWay => "Aim past it",
+            DenyReason.PocketFull => "Pick an empty pocket",
             _ => "",
         };
 

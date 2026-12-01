@@ -633,6 +633,15 @@ internal sealed partial class SelfTestRunner
             return;
         var at = head.position + head.forward * 0.8f;
         item.transform.position += at - item.Center();
+        // The game's cast this LateUpdate reads the body, which takes a moved transform only at the next physics step,
+        // and a pack never sleeps (Backpack.AddPhysics, Backpack.cs:26-30): put the body there too, as Item.Move does
+        // (Item.cs:706-714), without the fall it gathered since the last move.
+        if (item.rig != null && !item.rig.isKinematic)
+        {
+            item.rig.position = item.transform.position;
+            item.rig.linearVelocity = Vector3.zero;
+            item.rig.angularVelocity = Vector3.zero;
+        }
     }
 
     /// <summary>ui.02: holding an Apple shows its use prompt (<c>itemPromptMain</c>, GUIManager.cs:102) beside the
