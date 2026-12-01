@@ -148,6 +148,19 @@ public static class DrawnPixels
     /// <summary>Whether a panel is in the eye: <paramref name="signal"/> is the share changed by hiding it,
     /// <paramref name="noise"/> the share changed by one more frame with it shown.</summary>
     public static bool PanelDrawn(float noise, float signal) => signal - noise >= MinShare;
+
+    /// <summary>Share of a see-through thing's own silhouette that hiding it must change for its shape to read
+    /// (vr.601's stow ghost, #271). Box shares miss a thing as pale as the ground: the first stow ghost changed 2.3 %
+    /// of its box against <see cref="MinShare"/>'s 1 % while the sand swallowed it, about a quarter of its silhouette
+    /// (edges). Its dark rim and pale fill each move a channel by <see cref="ChannelStep"/> on sand and in shadow, so a
+    /// drawn ghost scores near 1; the rim band alone is about a quarter.</summary>
+    public const float MinShapeShare = 0.5f;
+
+    /// <summary>The share of a thing's silhouette that hiding it changed: <paramref name="signal"/> (hiding it) less
+    /// <paramref name="noise"/> (one more frame shown) over <paramref name="silhouette"/> (drawing it opaque instead),
+    /// all <see cref="ChangedShare"/>s of one image; 0 with no silhouette.</summary>
+    public static float ShapeShare(float noise, float signal, float silhouette) =>
+        silhouette > 0f ? (signal - noise) / silhouette : 0f;
 }
 
 /// <summary>Frames since a panel's look last changed; the look is any number that differs when the panel does.</summary>

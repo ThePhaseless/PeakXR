@@ -74,6 +74,23 @@ public class DrawnPixelsTests
         bool drawn
     ) => Assert.Equal(drawn, DrawnPixels.PanelDrawn(noise, signal));
 
+    [Theory]
+    [InlineData(0.001f, 0.023f, 0.09f, false)] // #271's first ghost: 2.3 % of the box over a silhouette of about 9 %
+    [InlineData(0.001f, 0.085f, 0.09f, true)] // rim and fill both past the step: nearly the whole silhouette
+    [InlineData(0.001f, 0.025f, 0.09f, false)] // the rim band alone (a quarter of the silhouette) is not the shape
+    [InlineData(0.03f, 0.06f, 0.09f, false)] // moving scene: a third of the silhouette beyond what a frame moves
+    [InlineData(0f, 0.05f, 0f, false)] // no silhouette to read
+    public void ShapeReadsOnlyWhenHidingItChangesMostOfItsSilhouette(
+        float noise,
+        float signal,
+        float silhouette,
+        bool read
+    ) =>
+        Assert.Equal(
+            read,
+            DrawnPixels.ShapeShare(noise, signal, silhouette) >= DrawnPixels.MinShapeShare
+        );
+
     [Fact]
     public void SteadyFramesCountsFramesSinceTheLastChange()
     {

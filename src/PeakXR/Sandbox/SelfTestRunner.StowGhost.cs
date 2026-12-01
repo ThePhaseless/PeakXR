@@ -363,8 +363,9 @@ internal sealed partial class SelfTestRunner
             Fail($"{label}: ghost slot {pinGs} and stow target {pinTarget}, want slot {own}");
     }
 
-    /// <summary>Right-hand (a): a probe camera at the eye, time held, proves the ghost is drawn: its pixels change
-    /// when only the ghost is hidden, more than in the frame before.</summary>
+    /// <summary>Right-hand (a): a probe camera at the eye, time held, proves the ghost's shape reads: hiding only the
+    /// ghost changes most of its own silhouette (drawn opaque for one render) beyond what the frame before changed
+    /// (Core <see cref="DrawnPixels.ShapeShare"/>). A share of its box passed a ghost the sand swallowed (#271).</summary>
     IEnumerator GhostPixels(int own)
     {
         var rig = VRRig.Instance;
@@ -406,6 +407,11 @@ internal sealed partial class SelfTestRunner
             yield return stowEndOfFrame;
             probe.Render();
             var shown = ReadRect(texture, rect);
+            // Same frame: only the colours differ, and they are back before the eye renders.
+            SlotGhosts.StowGhostSolidForTest(true);
+            probe.Render();
+            var solid = ReadRect(texture, rect);
+            SlotGhosts.StowGhostSolidForTest(false);
             SlotGhosts.StowGhostHiddenForTest = true;
             // That frame's LateUpdate turns the ghost root off.
             yield return stowEndOfFrame;
@@ -418,15 +424,17 @@ internal sealed partial class SelfTestRunner
             var off = ReadRect(texture, rect);
             float noise = DrawnPixels.ChangedShare(before, shown);
             float signal = DrawnPixels.ChangedShare(shown, off);
+            float silhouette = DrawnPixels.ChangedShare(solid, off);
+            float shape = DrawnPixels.ShapeShare(noise, signal, silhouette);
             stowNotes.Add(
                 F(
-                    $"pixels: hiding the ghost changed {signal:P1} of its {rect.width}x{rect.height} px, the frame before {noise:P1}"
+                    $"pixels: hiding the ghost changed {signal:P1} of its {rect.width}x{rect.height} px, the frame before {noise:P1}, its silhouette {silhouette:P1}: {shape:P0} of its shape reads"
                 )
             );
-            if (!DrawnPixels.PanelDrawn(noise, signal))
+            if (shape < DrawnPixels.MinShapeShare)
                 Fail(
                     F(
-                        $"pixel proof: the ghost is not drawn: hiding it changed {signal:P1} against {noise:P1}"
+                        $"pixel proof: the ghost's shape does not read: hiding it changed {shape:P0} of its silhouette ({signal:P1} of the box against {noise:P1}, silhouette {silhouette:P1}), want {DrawnPixels.MinShapeShare:P0}"
                     )
                 );
         }
@@ -435,6 +443,7 @@ internal sealed partial class SelfTestRunner
             Time.timeScale = saved;
             ReachGhost.HiddenForTest = false;
             SlotGhosts.StowGhostHiddenForTest = false;
+            SlotGhosts.StowGhostSolidForTest(false);
             UnityEngine.Object.Destroy(go);
             texture.Release();
             UnityEngine.Object.Destroy(texture);

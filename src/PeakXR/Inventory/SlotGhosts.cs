@@ -16,7 +16,8 @@ namespace PeakXR.Inventory;
 /// <see cref="BodyInventory"/>. Icons change only when a slot's item does. An item with fuel or uses left (the value
 /// the flat hotbar's fuel bar shows, A/InventoryItemUI.cs:159-181) gets a rimmed ring round its slot
 /// (<see cref="UsesRingView"/>), redrawn only when the value moves. While letting go would stow the held item
-/// (<see cref="BodyInventory.StowTarget"/>), a pale flat ghost of it stands in for the icon of the slot it will land in.
+/// (<see cref="BodyInventory.StowTarget"/>), a flat ghost of it stands in for the icon of the slot it will land in: a
+/// pale fill over a dark rim, two tones as the slot ring has, so one of them stands off sand, snow, shadow or rock.
 /// </summary>
 internal sealed class SlotGhosts : MonoBehaviour
 {
@@ -64,13 +65,26 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly UsesRingView[] uses = new UsesRingView[Max];
     private bool menu;
 
-    /// <summary>The stow ghost's tint: the controller ghosts' body (ControllerGhosts.cs:107, :295).</summary>
-    private static readonly Color GhostTint = new(0.85f, 0.92f, 1f, 0.32f);
+    /// <summary>The stow ghost's fill: the controller ghosts' body tint (ControllerGhosts.cs:107, :295). Alone at 0.32 it
+    /// vanished on beach sand (#271): the bright ground sits near the tonemap's top, where a pale layer adds nothing.
+    /// Over the rim 18 % of the ground still shows through.</summary>
+    private static readonly Color GhostTint = new(0.85f, 0.92f, 1f, 0.4f);
+
+    /// <summary>The stow ghost's rim, drawn under the fill and <see cref="RimGrow"/> times its size, like the slot ring's
+    /// dark band (Core <see cref="SlotRing"/>): darkening scales the ground, so it reads on bright ground where the
+    /// fill cannot, and the fill reads on dark ground where the rim cannot.</summary>
+    private static readonly Color GhostRim = new(0f, 0f, 0f, 0.7f);
+
+    private const float RimGrow = 1.15f;
+
+    /// <summary>Self-test: the colour that draws the stow ghost's whole silhouette.</summary>
+    private static readonly Color GhostSolid = new(1f, 0f, 1f, 1f);
 
     /// <summary>Stow ghosts built so far, by item id: built once, rebuilt only when a part's mesh died.</summary>
     private readonly Dictionary<ushort, Ghost> ghosts = new();
-    private readonly Dictionary<int, Material[]> matsBySubmeshes = new();
+    private readonly Dictionary<(Material, int), Material[]> matsBySubmeshes = new();
     private Material ghostMat;
+    private Material rimMat;
     private Transform shownGhost;
     private int ghostAt = -1;
 
@@ -98,6 +112,16 @@ internal sealed class SlotGhosts : MonoBehaviour
     /// <summary>Self-test: turns off only the stow ghost (from the next LateUpdate); the slot's icon stays hidden,
     /// so frames with and without it differ only by the ghost.</summary>
     internal static bool StowGhostHiddenForTest { get; set; }
+
+    /// <summary>Self-test: draws the stow ghost opaque (for the next render, no frame needed), so a probe sees its whole
+    /// silhouette; false puts its colours back.</summary>
+    internal static void StowGhostSolidForTest(bool solid)
+    {
+        if (instance == null)
+            return;
+        instance.ghostMat.color = solid ? GhostSolid : GhostTint;
+        instance.rimMat.color = solid ? GhostSolid : GhostRim;
+    }
 
     /// <summary>Self-test: slot <paramref name="i"/>'s uses ring while drawn, with its value; else null.</summary>
     internal static Transform UsesDrawn(int i, out float value)
@@ -149,10 +173,9 @@ internal sealed class SlotGhosts : MonoBehaviour
         Destroy(quad);
         if (ringTexture == null)
             ringTexture = MakeRing(256);
-        // As ControllerGhosts.NewMaterial (ControllerGhosts.cs:339-345).
-        ghostMat = UIMaterials.Create(GhostTint, drawOnTop: true, renderQueue: 3002);
-        ghostMat.SetInt("_Cull", (int)CullMode.Back); // far faces stay hidden under ZTest Always
-        ghostMat.hideFlags = HideFlags.HideAndDontSave;
+        // The rim's queue draws it under the fill.
+        rimMat = GhostMaterial(GhostRim, 3002);
+        ghostMat = GhostMaterial(GhostTint, 3003);
         for (int i = 0; i < Max; i++)
         {
             var root = new GameObject($"Slot{i}").transform;
@@ -196,6 +219,8 @@ internal sealed class SlotGhosts : MonoBehaviour
         }
         if (ghostMat != null)
             Destroy(ghostMat);
+        if (rimMat != null)
+            Destroy(rimMat);
         if (instance == this)
             instance = null;
     }
@@ -284,73 +309,103 @@ internal sealed class SlotGhosts : MonoBehaviour
     }
 
     /// <summary>An inactive ghost of <paramref name="item"/>'s active meshes (the set <see cref="ItemHoldInfo"/>'s bounds
-    /// read), laid flat with its thinnest side toward the eye and its longest side at the ring's size (Core
-    /// <see cref="SlotStow.Axes"/>, <see cref="SlotStow.FitScale"/>). Default when the item has no usable bounds.</summary>
+    /// read), laid flat with its thinnest side toward the eye, twice: a dark rim whose longest side is the icon's size,
+    /// and the pale fill inside it (Core <see cref="SlotStow.Axes"/>, <see cref="SlotStow.FitScale"/>). The icon's
+    /// size keeps a round item inside the ring's white band, which the rim would otherwise cover. Default when the
+    /// item has no usable bounds.</summary>
     private Ghost Build(Item item)
     {
         var info = HeldItemPoints.Info(item);
         if (info == null)
             return default;
         var size = (info.BoundsMax - info.BoundsMin).N();
-        float scale = SlotStow.FitScale(size, RingSize);
+        float scale = SlotStow.FitScale(size, IconSize / RimGrow);
         if (scale <= 0f)
             return default;
         SlotStow.Axes(size, out int thin, out int mid);
         var root = new GameObject($"StowGhost{item.itemID}");
         root.SetActive(false);
         root.transform.SetParent(transform, false);
-        var parts = new GameObject("Parts").transform;
-        parts.SetParent(root.transform, false);
         var rot = Quaternion.Inverse(Quaternion.LookRotation(Axis(thin), Axis(mid)));
         var centre = (info.BoundsMin + info.BoundsMax) * 0.5f;
-        // The bounds centre on the slot centre, lifted toward the viewer (-Z) above the ring, as the icon is.
-        parts.SetLocalPositionAndRotation(
-            new Vector3(0f, 0f, -0.03f) - rot * (centre * scale),
-            rot
-        );
-        parts.localScale = new Vector3(scale, scale, scale);
         var toItem = item.transform.worldToLocalMatrix;
-        var made = new List<MeshFilter>();
-        foreach (var filter in item.GetComponentsInChildren<MeshFilter>())
-        {
-            if (filter.sharedMesh != null)
-                made.Add(
-                    AddPart(filter.sharedMesh, toItem * filter.transform.localToWorldMatrix, parts)
-                );
-        }
+        var filters = item.GetComponentsInChildren<MeshFilter>();
         // Skinned meshes in their bind pose, placed by their renderer.
-        foreach (var skin in item.GetComponentsInChildren<SkinnedMeshRenderer>())
-        {
-            if (skin.sharedMesh != null)
-                made.Add(
-                    AddPart(skin.sharedMesh, toItem * skin.transform.localToWorldMatrix, parts)
-                );
-        }
+        var skins = item.GetComponentsInChildren<SkinnedMeshRenderer>();
+        var made = new List<MeshFilter>();
+        Layer("Rim", scale * RimGrow, rimMat);
+        Layer("Fill", scale, ghostMat);
         return new Ghost(root.transform, made.ToArray());
+
+        void Layer(string name, float s, Material material)
+        {
+            var layer = new GameObject(name).transform;
+            layer.SetParent(root.transform, false);
+            // The bounds centre on the slot centre, lifted toward the viewer (-Z) above the ring, as the icon is; both
+            // layers grow about it.
+            layer.SetLocalPositionAndRotation(
+                new Vector3(0f, 0f, -0.03f) - rot * (centre * s),
+                rot
+            );
+            layer.localScale = new Vector3(s, s, s);
+            foreach (var filter in filters)
+            {
+                if (filter.sharedMesh != null)
+                    made.Add(
+                        AddPart(
+                            filter.sharedMesh,
+                            toItem * filter.transform.localToWorldMatrix,
+                            layer,
+                            material
+                        )
+                    );
+            }
+            foreach (var skin in skins)
+            {
+                if (skin.sharedMesh != null)
+                    made.Add(
+                        AddPart(
+                            skin.sharedMesh,
+                            toItem * skin.transform.localToWorldMatrix,
+                            layer,
+                            material
+                        )
+                    );
+            }
+        }
     }
 
-    private MeshFilter AddPart(Mesh mesh, Matrix4x4 toItem, Transform parent)
+    private MeshFilter AddPart(Mesh mesh, Matrix4x4 toItem, Transform parent, Material material)
     {
-        var go = UIMaterials.MeshObject(mesh.name, mesh, ghostMat, parent);
+        var go = UIMaterials.MeshObject(mesh.name, mesh, material, parent);
         go.transform.SetLocalPositionAndRotation(toItem.GetPosition(), toItem.rotation);
         go.transform.localScale = toItem.lossyScale;
         var renderer = go.GetComponent<MeshRenderer>();
-        renderer.sharedMaterials = GhostMaterials(Mathf.Max(1, mesh.subMeshCount));
+        renderer.sharedMaterials = GhostMaterials(material, Mathf.Max(1, mesh.subMeshCount));
         renderer.sortingOrder = DrawOrder.HandUi;
         return go.GetComponent<MeshFilter>();
     }
 
-    /// <summary>The ghost material once per submesh (as ReachGhost sizes its array), one shared array per count.</summary>
-    private Material[] GhostMaterials(int submeshes)
+    /// <summary>A ghost material once per submesh (as ReachGhost sizes its array), one shared array per material and count.</summary>
+    private Material[] GhostMaterials(Material material, int submeshes)
     {
-        if (!matsBySubmeshes.TryGetValue(submeshes, out var mats))
+        if (!matsBySubmeshes.TryGetValue((material, submeshes), out var mats))
         {
             mats = new Material[submeshes];
             for (int i = 0; i < submeshes; i++)
-                mats[i] = ghostMat;
-            matsBySubmeshes[submeshes] = mats;
+                mats[i] = material;
+            matsBySubmeshes[(material, submeshes)] = mats;
         }
         return mats;
+    }
+
+    /// <summary>As ControllerGhosts.NewMaterial (ControllerGhosts.cs:339-345): drawn over the body, far faces culled.</summary>
+    private static Material GhostMaterial(Color tint, int queue)
+    {
+        var material = UIMaterials.Create(tint, drawOnTop: true, renderQueue: queue);
+        material.SetInt("_Cull", (int)CullMode.Back); // far faces stay hidden under ZTest Always
+        material.hideFlags = HideFlags.HideAndDontSave;
+        return material;
     }
 
     private static Vector3 Axis(int i) =>
