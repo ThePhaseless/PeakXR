@@ -840,4 +840,22 @@ public class ItemFollowTests
         // CharacterItems.cs:707-717: cast from 0.2 m behind the hip, held at max(hit, 0.2) - 0.4 along it.
         Assert.Equal(reach, ItemFollow.GameHoldReach(hit), 4);
     }
+
+    // vr.594b (after11): the free carry took the pack from the game's weld at arms 0.12, mid-blend; breaking both joints
+    // kicked the ragdoll to 2.2 m/s while the pack sat still on its target. It waits on the weld for the blend's end.
+
+    [Theory]
+    [InlineData(0.12f, false, true)]
+    [InlineData(0.99f, false, true)]
+    [InlineData(1f, false, false)]
+    [InlineData(0.5f, true, false)]
+    public void APackOnTheGameWeldWaitsForTheArmsToFinishBlending(
+        float arms,
+        bool free,
+        bool waits
+    ) => Assert.Equal(waits, ItemFollow.StrapWaitsOnWeld(strap: true, free, arms));
+
+    [Fact]
+    public void OnlyAStrapPackWaitsOnTheWeld() =>
+        Assert.False(ItemFollow.StrapWaitsOnWeld(strap: false, free: false, arms: 0.5f));
 }

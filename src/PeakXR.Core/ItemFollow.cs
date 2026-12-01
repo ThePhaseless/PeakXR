@@ -191,6 +191,13 @@ public static class ItemFollow
     /// Jetpack 0.13-0.28 m (vr.594). The free carry writes the velocity itself, whatever the mass.</summary>
     public static bool RidesFree(bool local, bool strap) => !local || strap;
 
+    /// <summary>A <paramref name="strap"/> pack the game's weld holds (not <paramref name="free"/> yet, an equip as the
+    /// arms come back after a fall) stays on that weld until the arms have finished blending in
+    /// (<paramref name="arms"/> at 1): breaking both hands' joints mid-blend, at arms 0.12, kicked the ragdoll to
+    /// 2.2 m/s while the pack sat still on its target (vr.594b). A pack already free keeps riding free.</summary>
+    public static bool StrapWaitsOnWeld(bool strap, bool free, float arms) =>
+        strap && !free && arms < 1f;
+
     /// <summary>What must be clear before a free item past <see cref="SnapGap"/> is put in its place at once
     /// (<see cref="SnapAsks"/>).</summary>
     public enum SnapProbe

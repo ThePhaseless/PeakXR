@@ -811,6 +811,10 @@ public partial class AvatarPoseDriver
         // neither its rejoin nor ReconcileWeld welds it, and a weld that predates the carry (the game's two-hand one,
         // made with no fresh pose) goes on this tick.
         bool strap = Owner.IsLocal && hold.Strap;
+        // On the game's weld while the arms blend back (an equip at a get-up): taken mid-blend, both joints broke under
+        // a half-driven arm and kicked the hip to 2.2 m/s (vr.594b). The free carry takes it at the blend's end.
+        if (ItemFollow.StrapWaitsOnWeld(strap, weldGate.Released, armBlend.Weight))
+            return false;
         bool strapLetGo = strap && !weldGate.Released;
         if (strapLetGo)
             weldGate.LetGo();
