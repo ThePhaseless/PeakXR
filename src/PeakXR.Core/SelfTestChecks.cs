@@ -138,6 +138,23 @@ public static class SelfTestChecks
         return ThrowVerdict.ShortOnFlat;
     }
 
+    /// <summary>How long after a heading change the rigid turn did not write (s) I4 reads no torso offset (#169).</summary>
+    public const float RestTurnGrace = 0.1f;
+
+    /// <summary>How long after either hand moved (s) I4 reads no torso offset: the physical torso follows the
+    /// arms, and vr.45c's scripted hand drop swung it 0.02-0.04 m over the hip (#268).</summary>
+    public const float RestHandGrace = 0.5f;
+
+    /// <summary>A hand moved this frame: 1 mm or more. NaN (untracked) reads as still, so it never blocks a read.</summary>
+    public static bool HandMoved(Vector3 move) => move.LengthSquared() >= 1e-6f;
+
+    /// <summary>
+    /// The torso offset an I4 rest frame reads: none within <see cref="RestTurnGrace"/> of an unwritten heading turn
+    /// or <see cref="RestHandGrace"/> of a hand moving, since the body swings by design then; the rest itself goes on.
+    /// </summary>
+    public static float RestOffset(float off, float sinceTurn, float sinceHands) =>
+        sinceTurn < RestTurnGrace || sinceHands < RestHandGrace ? 0f : off;
+
     /// <summary>Seconds to fall <paramref name="height"/> from rest: free fall up to
     /// <paramref name="terminalSpeed"/>, then at that speed.</summary>
     public static float FallSeconds(float height, float gravity, float terminalSpeed)
