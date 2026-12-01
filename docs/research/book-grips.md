@@ -132,6 +132,7 @@ The hand bone is the anchor (the edge point, or the tray) plus an item-frame off
 
 - With drawn scale f, BookOfBones' offset is A + B / f. The edge has A = 0 and B = (0.08, 0, 0): the 0.01 m seat plus the 0.07 m fist, both drawn. The tray has A = (0, 0.0230, -0.0438) and B = (0, -0.0522, -0.0279).
 - The left hand takes the right offset reflected across x = 0, at its own anchor.
+- These are at mid-height. The Guidebook's edge offset now adds `EdgeDrop` = 0.2 m along -v (see The closed book at the hand); the Book of Bones keeps 0.
 - The model's bone rotations (x, y, z, w), item frame. On BookOfBones, edge (-0.4435, 0.2500, 0.4573, 0.7292) and tray (0.2696, 0.6370, 0.2811, 0.6652). On the Guidebook, edge (-0.6071, 0.3535, 0.3830, 0.5998) and tray (0.1002, 0.6862, 0.1183, 0.7107).
 - These come from `moved.py`'s bone-to-grip estimate. The runtime's `GripMove.Orient` turns the controller frame through the rig's own `ControllerToBone`, so only tube and forearm carry over exactly.
 
@@ -229,6 +230,33 @@ These rules come from the first rig runs (2026-11-29 and -30), not from the asse
 
 - **The front turn's share.** The forearm guard measures how much of the front turn a book may take (`HoldGuard.LargestShare`). Re-measured the frame the covers settled, the share jumped, and the open spread's middle, about 0.5 m from the fist, swung 0.03-0.08 m in the hand at drawn size 0.75 and 0.07-0.18 m at 1. The swing tracked one minus the share at pickup (about 0.4 m per unit of share at 1), so the share was the cause. Now, while `BookAnchors.Moving` holds, the share measured before the open stands. Once the covers settle it is measured again and eased in linearly over 0.3 s (Core `ShareHold`), never faster than its change over 0.3 s per second. `Moving` now counts the first frame of an open, so the kept share is the closed book's.
 - **Two hands.** `TwoHandPose.Solve` put the midpoint of the grips on the midpoint of the hands. As the spread grew about 0.34 m between still hands, the book slid half of that through the main hand. A book now passes `holdFirst`: the main grip sits on the main hand, and the free hand's point runs off with the whole growth. The free hand still draws on its live point; its distance from its own controller grows by that much. The 0.053-0.067 m that vr.598 read for the main hand was its reference, the bare `HoldPivot`, which the front turn about the fist puts 0.04-0.07 m off the grip a join holds. The split itself never showed in that number.
+- **Left against right.** Round 5's run read the left main hand 0.064 m off its live point in a two-hand open and the right 0.019. It is no mirror error: through the driver's own chain (`FollowBookGrips`, then `TwoHandPose.Solve` with `holdFirst`) either main hand stays on its live point exactly (Core `TwoHandOpen_EitherMainHand_StaysOnItsLivePoint_WhileTheLeftEdgeStepsFaster`), and at rest both hands read alike (0.021 against 0.016 m off the join's grip, 0.018 against 0.019 at the edge pickup). The left edge rides cover L, which swings; it steps about four times as far per frame as the right edge on cover R (0.032 against 0.008 m per 90 Hz frame; 0.094 against 0.023 at the rig's 26-35 ms frames). The driver's hold reads the covers once per frame on first read, before the Animator has moved them this frame, so it places the book a frame of the open behind the drawn covers (the first diagnosis saw the step's own read off the driver's by exactly the largest step). vr.598 judges the main bone against this frame's or last frame's live point, as it judges the free bone and the one-hand fist. The lag stays: at 90 Hz it is at most 0.032 m on the left edge and 0.008 m on the right.
+- **The weld follows the turn.** After the open the guard's share eases to the open book's (Core `ShareHold`), which turns the book about the fist and so carries the hand bone round it. The weld's item side followed only the bare pivot, so the fist ended off its seat by 0.071-0.073 m per unit of share eased, the same ratio in all four book, hand and scale runs (0.006, 0.020, 0.013, 0.033 m for eases of 0.08, 0.27, 0.18, 0.45); `HeldGripBone` reads off `HoldPivot` by the same 0.071 per unit of share. The left eases more because closed its edge is the spine, where the Book of Bones' spine mesh stands out, so the guard keeps less of the turn there (0.73 and 0.55 against 0.92 and 0.82). The weld now follows the bone where the hold puts it (Core `HoldGuard.BoneInItem`).
+
+## The closed book at the hand
+
+The first rig runs (2026-11-29 to 12-01, sheet3-guide) showed the closed Guidebook at the natural hold smaller, lower and half behind the fists against master's tall cover standing above the fist. Master holds it by the game's `Hand_R`, (0.255, -0.325, -0.005): below the bottom right corner, the fist 0.06 m under the cover. The edge grip held it at mid-height, so the fist sat level with the cover's middle and half the cover hung below the hand.
+
+The fix holds the Guidebook low on its edge: the hand bone 0.2 m below the cover's middle along -v (`BookGripEntry.EdgeDrop`), the fist's 0.035 m half length clear of the bottom corner by 0.022 m. Checked against each rule before the change:
+
+- **Per-hand edges.** The point stays on the hand's own edge, lower down it; each edge is still its own hand's only, and both hands drop alike (v has no x part, so the left reflection keeps it).
+- **The tray.** Untouched: the drop is on the edge offset only. The pickup's choice still takes the edge: the edge pickup's aim, half way from the edge to its hand point, sits 0.33 m from the tray's hand point, past `PickupOff` (0.2 m).
+- **The read point at the open centre.** `OpenOffset` is the open centre less `HandOffset`, so `HoldPivot + OpenOffset` (`ItemHoldInfo.Middle`, the read point and the front turn's spin target) stays the anchor plus the open centre's offset whatever the drop (Core `Guidebook_Drop_KeepsTheOpenCentreAndTheFrontTurnsMiddle`). The Book of Bones, the book that is read, keeps 0.
+- **The open-book pose (option B).** HandBook poses the open Guidebook from the hand bone it computes from the controller (`BookPose.ComputeHeld`), and its centre from the live open centre in `bookTransform`'s frame; neither reads `BookPoint` or `HandOffset`, so the open pose, its 0.25 m floor and its page numbers do not move.
+- **Depth.** The forearm runs out along +u, away from the cover, and the cover is uniform along v, so the right edge's depth is unchanged. On the left edge the Guidebook's rings stand along the spine; the depth there at the lower point is not measured offline (books.py measured mid-height), so the guard's share decides it in game.
+
+Core `BookClosedHoldTests` models the closed hold through the driver's chain at the natural hold (`HoldNaturally`): the edge grip's rotation (`GripMove.Orient`, which leaves no rig term in the item's turn in the hand), the bone 0.07 m back along the forearm, the left hand's x mirror, `ItemFront.Turn` about the fist and `HoldGuard.TurnPart` for the guard's share. The front cover, seen from the eyes:
+
+| Hold | Share 1.0 | Share 0.8 | Fist over the cover's bottom edge |
+| --- | --- | --- | --- |
+| Mid-edge, right | 0.59 sr | 0.48 sr | 0.257 m |
+| 0.2 m low, right | 0.69 sr | 0.58 sr | 0.057 m |
+| Mid-edge, left | 0.57 sr | 0.46 sr | 0.257 m |
+| 0.2 m low, left | 0.66 sr | 0.56 sr | 0.057 m |
+
+The test asserts the fist in the cover's lowest half of its half height, at least 10% more solid angle than mid-edge, and the cover facing the eyes. The model's branch hold matches the rig's vr.599 numbers (controller to centre 0.213 m against 0.221 measured), not its master hold: master's `Hand_R` turn goes through the rig's own bone-to-controller rotation, which the model can only estimate (`moved.py`), and it needs a guard share near 0.3 to match master's measured 0.571 m eye to centre. So master's cover is measured in game with the same code (`SelfTestRunner.GuidebookClosedView`, vr.598's `page-view Guidebook-closed` line) before vr.598 judges against it.
+
+A larger lever, the forearm hint itself (now +u), was not needed: a forearm toward the reader would put the arm between the eyes and the cover, and any other hint rewrites `HandOffset`, `OpenOffset`, `EdgeInset` and the depth tables for both books.
 
 ## The open book at the hand
 
@@ -258,5 +286,5 @@ To revisit this, see #221.
 
 - The forearm is the straight `HoldGuard` model, not the drawn arm that vr.504 reads (up to 0.022 m apart, per tools/mesh/README.md).
 - The bone rotations use `moved.py`'s fixed bone-to-grip estimate, not each rig's `ControllerToBone`.
-- The front turn is not modelled.
+- The front turn is not modelled here (Core `BookClosedHoldTests` models it for the closed Guidebook).
 - The covers are read from the asset. A different armature in a future game version fails assumption 15's check and drops to the static points.

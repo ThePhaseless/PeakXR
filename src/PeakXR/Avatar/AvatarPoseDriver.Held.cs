@@ -61,8 +61,8 @@ public partial class AvatarPoseDriver
         joint.anchor = Vector3.zero;
         var connected = item.rig.transform.InverseTransformPoint(bonePos);
         joint.connectedAnchor = connected;
-        // The pivot the weld was made on, for the book follow in ReconcileWeld.
-        weldPivot = hold.HoldPivot(left);
+        // The bone's place on the item the weld was made on, for the book follow in ReconcileWeld.
+        weldBone = BoneOnItemLocal(left, out var boneLocal) ? boneLocal : hold.HoldPivot(left);
         weldAnchor = weldWritten = connected;
         joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Locked;
         joint.angularXMotion =
@@ -1021,15 +1021,18 @@ public partial class AvatarPoseDriver
     /// <summary>The chosen grip (<see cref="ItemHoldInfo.Choice"/>) the weld was made on.</summary>
     private sbyte weldChoice;
 
-    /// <summary>The hold pivot the weld was made on (item frame, game size), the <c>connectedAnchor</c> it set, and the
-    /// last one written (<see cref="FollowBookPivot"/>).</summary>
-    private Vector3 weldPivot;
+    /// <summary>The hand bone's place on the item the weld was made on (item frame, game size: the pivot plus the front
+    /// turn's carry), the <c>connectedAnchor</c> it set, and the last one written (<see cref="FollowBookPivot"/>).</summary>
+    private Vector3 weldBone;
     private Vector3 weldAnchor;
     private Vector3 weldWritten;
 
     /// <summary>
-    /// A book's pivot rides its covers while it opens (ItemHoldInfo.BookPoint, plan assumption 13): the weld's item
-    /// side follows it, so the hand stays on the live edge without a snap or a new weld. Only on a real move, measured
+    /// A book's pivot rides its covers while it opens (ItemHoldInfo.BookPoint, plan assumption 13), and its front-turn
+    /// share eases once they settle (Core ShareHold), which carries the hand bone round the fist (Core
+    /// <see cref="HoldGuard.BoneInItem"/>): the weld's item side follows the bone where the hold puts it now, so the hand
+    /// stays on the live edge, its fist on its seat, without a snap or a new weld. Following the bare pivot left the fist
+    /// 0.07 m off per unit of share eased (vr.598, the left hand at drawn size 1: 0.033 m). Only on a real move, measured
     /// from the last written value (ArmReach.AnchorMoved), as HeldShift gates the hand side at Held.cs:716: a write may
     /// rebuild the joint's frame from the bodies' poses now (#23). Float noise on a still book writes nothing, and a
     /// book that closes again lands within 2 mm of its pivot. HeldShift keeps writing <c>anchor</c>, so the two never
@@ -1038,17 +1041,36 @@ public partial class AvatarPoseDriver
     private void FollowBookPivot(Item item)
     {
         // A choice change is the re-weld's, never the follow's: a declined re-weld must not jump the old weld.
-        if (itemJoint == null || !hold.Bind(item) || !hold.IsBook || weldChoice != hold.Choice)
+        if (
+            itemJoint == null
+            || !hold.Bind(item)
+            || !hold.IsBook
+            || weldChoice != hold.Choice
+            || !BoneOnItemLocal(itemJointLeft, out var bone)
+        )
             return;
         var target =
             weldAnchor
             + item.rig.transform.InverseTransformVector(
-                item.transform.TransformVector(hold.HoldPivot(itemJointLeft) - weldPivot)
+                item.transform.TransformVector(bone - weldBone)
             );
         if (!ArmReach.AnchorMoved(weldWritten.N(), target.N()))
             return;
         itemJoint.connectedAnchor = target;
         weldWritten = target;
+    }
+
+    /// <summary>Where the <paramref name="left"/> hand bone lies on the held item as the hold poses it now (item frame,
+    /// game size; Core <see cref="HoldGuard.BoneInItem"/> of <see cref="ItemInController"/>); false without a pose.</summary>
+    private bool BoneOnItemLocal(bool left, out Vector3 local)
+    {
+        local = default;
+        var rig = left ? leftRig : rightRig;
+        if (rig == null || !ItemInController(rig, out var xPos, out var xRot))
+            return false;
+        rig.ControllerToBone(out var lp, out _);
+        local = HoldGuard.BoneInItem(xPos.N(), xRot.N(), lp.N()).U();
+        return true;
     }
 
     /// <summary>The holding hand changed before this item's equip attached it (<see cref="AttachAtEquip"/>).</summary>
