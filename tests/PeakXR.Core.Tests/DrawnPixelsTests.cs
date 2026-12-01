@@ -74,22 +74,52 @@ public class DrawnPixelsTests
         bool drawn
     ) => Assert.Equal(drawn, DrawnPixels.PanelDrawn(noise, signal));
 
+    // Ten pixels: 0-1 off the ghost, 2-4 its rim band, 5-9 its fill. Hidden, every pixel is 100.
+    private static byte[] Ghost(byte off, byte band, byte fill)
+    {
+        var data = Image(10, off);
+        Array.Fill(data, band, 2 * 4, 3 * 4);
+        Array.Fill(data, fill, 5 * 4, 5 * 4);
+        return data;
+    }
+
+    private static readonly byte[] Hidden = Image(10, 100);
+    private static readonly byte[] Solid = Ghost(100, 255, 255);
+    private static readonly byte[] FillSolid = Ghost(100, 100, 255);
+
     [Theory]
-    [InlineData(0.001f, 0.023f, 0.09f, false)] // #271's first ghost: 2.3 % of the box over a silhouette of about 9 %
-    [InlineData(0.001f, 0.085f, 0.09f, true)] // rim and fill both past the step: nearly the whole silhouette
-    [InlineData(0.001f, 0.025f, 0.09f, false)] // the rim band alone (a quarter of the silhouette) is not the shape
-    [InlineData(0.03f, 0.06f, 0.09f, false)] // moving scene: a third of the silhouette beyond what a frame moves
-    [InlineData(0f, 0.05f, 0f, false)] // no silhouette to read
-    public void ShapeReadsOnlyWhenHidingItChangesMostOfItsSilhouette(
-        float noise,
-        float signal,
-        float silhouette,
-        bool read
-    ) =>
+    [InlineData(110, 110, false)] // #271's pale ghost: nothing past the step
+    [InlineData(30, 160, true)] // rim band and fill both read
+    [InlineData(30, 120, true)] // a ground the fill matches: the rim band alone outlines the shape
+    [InlineData(110, 160, true)] // dark ground: the fill alone
+    public void ShapeReadsWhenItsRimBandOrItsFillMostlyChanges(int band, int fill, bool read)
+    {
+        var shown = Ghost(100, (byte)band, (byte)fill);
         Assert.Equal(
             read,
-            DrawnPixels.ShapeShare(noise, signal, silhouette) >= DrawnPixels.MinShapeShare
+            DrawnPixels.ShapeReads(shown, shown, Hidden, Solid, FillSolid, out _, out _)
         );
+    }
+
+    [Fact]
+    public void ShapeReadsCountsPerPart()
+    {
+        DrawnPixels.ShapeReads(
+            Ghost(100, 30, 160),
+            Ghost(100, 30, 120),
+            Hidden,
+            Solid,
+            FillSolid,
+            out var rim,
+            out var fill
+        );
+        Assert.Equal(1f, rim);
+        Assert.Equal(0f, fill); // the fill moved past the step the frame before: scene motion, not the ghost
+    }
+
+    [Fact]
+    public void ShapeReadsNothingWithoutASilhouette() =>
+        Assert.False(DrawnPixels.ShapeReads(Hidden, Hidden, Hidden, Hidden, Hidden, out _, out _));
 
     [Fact]
     public void SteadyFramesCountsFramesSinceTheLastChange()

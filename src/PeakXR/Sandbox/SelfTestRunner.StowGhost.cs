@@ -364,8 +364,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>Right-hand (a): a probe camera at the eye, time held, proves the ghost's shape reads: hiding only the
-    /// ghost changes most of its own silhouette (drawn opaque for one render) beyond what the frame before changed
-    /// (Core <see cref="DrawnPixels.ShapeShare"/>). A share of its box passed a ghost the sand swallowed (#271).</summary>
+    /// ghost changes most of its rim band or most of its fill, each found by drawing it opaque for one render (Core
+    /// <see cref="DrawnPixels.ShapeReads"/>). A share of its box passed a ghost the sand swallowed (#271).</summary>
     IEnumerator GhostPixels(int own)
     {
         var rig = VRRig.Instance;
@@ -408,9 +408,12 @@ internal sealed partial class SelfTestRunner
             probe.Render();
             var shown = ReadRect(texture, rect);
             // Same frame: only the colours differ, and they are back before the eye renders.
-            SlotGhosts.StowGhostSolidForTest(true);
+            SlotGhosts.StowGhostSolidForTest(true, rim: true);
             probe.Render();
             var solid = ReadRect(texture, rect);
+            SlotGhosts.StowGhostSolidForTest(true, rim: false);
+            probe.Render();
+            var fillSolid = ReadRect(texture, rect);
             SlotGhosts.StowGhostSolidForTest(false);
             SlotGhosts.StowGhostHiddenForTest = true;
             // That frame's LateUpdate turns the ghost root off.
@@ -424,18 +427,22 @@ internal sealed partial class SelfTestRunner
             var off = ReadRect(texture, rect);
             float noise = DrawnPixels.ChangedShare(before, shown);
             float signal = DrawnPixels.ChangedShare(shown, off);
-            float silhouette = DrawnPixels.ChangedShare(solid, off);
-            float shape = DrawnPixels.ShapeShare(noise, signal, silhouette);
-            stowNotes.Add(
-                F(
-                    $"pixels: hiding the ghost changed {signal:P1} of its {rect.width}x{rect.height} px, the frame before {noise:P1}, its silhouette {silhouette:P1}: {shape:P0} of its shape reads"
-                )
+            bool reads = DrawnPixels.ShapeReads(
+                before,
+                shown,
+                off,
+                solid,
+                fillSolid,
+                out float rim,
+                out float fill
             );
-            if (shape < DrawnPixels.MinShapeShare)
+            string read = F(
+                $"hiding the ghost changed {rim:P0} of its rim band and {fill:P0} of its fill ({signal:P1} of its {rect.width}x{rect.height} px, the frame before {noise:P1})"
+            );
+            stowNotes.Add("pixels: " + read);
+            if (!reads)
                 Fail(
-                    F(
-                        $"pixel proof: the ghost's shape does not read: hiding it changed {shape:P0} of its silhouette ({signal:P1} of the box against {noise:P1}, silhouette {silhouette:P1}), want {DrawnPixels.MinShapeShare:P0}"
-                    )
+                    $"pixel proof: the ghost's shape does not read: {read}; want {DrawnPixels.MinShapeShare:P0} of either"
                 );
         }
         finally

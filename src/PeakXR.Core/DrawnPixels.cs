@@ -149,18 +149,66 @@ public static class DrawnPixels
     /// <paramref name="noise"/> the share changed by one more frame with it shown.</summary>
     public static bool PanelDrawn(float noise, float signal) => signal - noise >= MinShare;
 
-    /// <summary>Share of a see-through thing's own silhouette that hiding it must change for its shape to read
-    /// (vr.601's stow ghost, #271). Box shares miss a thing as pale as the ground: the first stow ghost changed 2.3 %
-    /// of its box against <see cref="MinShare"/>'s 1 % while the sand swallowed it, about a quarter of its silhouette
-    /// (edges). Its dark rim and pale fill each move a channel by <see cref="ChannelStep"/> on sand and in shadow, so a
-    /// drawn ghost scores near 1; the rim band alone is about a quarter.</summary>
+    /// <summary>Share of a part of the stow ghost's silhouette (vr.601, #271) that hiding the ghost must change for that
+    /// part to outline the item. Box shares miss a ghost as pale as the ground: the first one changed 2.3 % of its
+    /// padded box (bar 1 %) while the beach sand swallowed it; its silhouette was not measured, about 9 % of that box
+    /// by its projected size, so roughly a quarter of it moved, at its edges.</summary>
     public const float MinShapeShare = 0.5f;
 
-    /// <summary>The share of a thing's silhouette that hiding it changed: <paramref name="signal"/> (hiding it) less
-    /// <paramref name="noise"/> (one more frame shown) over <paramref name="silhouette"/> (drawing it opaque instead),
-    /// all <see cref="ChangedShare"/>s of one image; 0 with no silhouette.</summary>
-    public static float ShapeShare(float noise, float signal, float silhouette) =>
-        silhouette > 0f ? (signal - noise) / silhouette : 0f;
+    /// <summary>Whether a two-tone see-through thing's shape reads: its dark rim band or its fill, each judged alone,
+    /// mostly changed (<see cref="MinShapeShare"/>) between <paramref name="shown"/> and <paramref name="hidden"/>,
+    /// counting only pixels that had not moved since <paramref name="before"/> (the scene's own motion). The parts are
+    /// the pixels <paramref name="solid"/> (all drawn opaque) and <paramref name="fillSolid"/> (only the fill opaque)
+    /// change from <paramref name="hidden"/>. One part is enough: the rim reads where the ground is bright, the fill
+    /// where it is dark, and some ground between matches the fill. <paramref name="rim"/> and <paramref name="fill"/>
+    /// are the shares that changed, 0 for a part with no pixels.</summary>
+    public static bool ShapeReads(
+        byte[] before,
+        byte[] shown,
+        byte[] hidden,
+        byte[] solid,
+        byte[] fillSolid,
+        out float rim,
+        out float fill
+    )
+    {
+        rim = fill = 0f;
+        if (
+            before == null
+            || shown == null
+            || hidden == null
+            || solid == null
+            || fillSolid == null
+            || before.Length != shown.Length
+            || hidden.Length != shown.Length
+            || solid.Length != shown.Length
+            || fillSolid.Length != shown.Length
+        )
+            return false;
+        int band = 0,
+            inner = 0,
+            bandRead = 0,
+            innerRead = 0;
+        for (int i = 0; i + 3 < shown.Length; i += 4)
+        {
+            if (!Moved(solid, hidden, i))
+                continue;
+            bool read = Moved(shown, hidden, i) && !Moved(before, shown, i);
+            if (Moved(fillSolid, hidden, i))
+            {
+                inner++;
+                innerRead += read ? 1 : 0;
+            }
+            else
+            {
+                band++;
+                bandRead += read ? 1 : 0;
+            }
+        }
+        rim = band > 0 ? (float)bandRead / band : 0f;
+        fill = inner > 0 ? (float)innerRead / inner : 0f;
+        return rim >= MinShapeShare || fill >= MinShapeShare;
+    }
 }
 
 /// <summary>Frames since a panel's look last changed; the look is any number that differs when the panel does.</summary>

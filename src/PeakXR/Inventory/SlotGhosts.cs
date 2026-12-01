@@ -113,14 +113,17 @@ internal sealed class SlotGhosts : MonoBehaviour
     /// so frames with and without it differ only by the ghost.</summary>
     internal static bool StowGhostHiddenForTest { get; set; }
 
-    /// <summary>Self-test: draws the stow ghost opaque (for the next render, no frame needed), so a probe sees its whole
-    /// silhouette; false puts its colours back.</summary>
-    internal static void StowGhostSolidForTest(bool solid)
+    /// <summary>Self-test: draws the stow ghost's fill opaque, and its rim too or not at all (for the next render, no
+    /// frame needed), so a probe finds its silhouette and the fill's part of it; false puts the colours back.</summary>
+    internal static void StowGhostSolidForTest(bool solid, bool rim = true)
     {
         if (instance == null)
             return;
         instance.ghostMat.color = solid ? GhostSolid : GhostTint;
-        instance.rimMat.color = solid ? GhostSolid : GhostRim;
+        instance.rimMat.color =
+            !solid ? GhostRim
+            : rim ? GhostSolid
+            : Color.clear;
     }
 
     /// <summary>Self-test: slot <paramref name="i"/>'s uses ring while drawn, with its value; else null.</summary>
