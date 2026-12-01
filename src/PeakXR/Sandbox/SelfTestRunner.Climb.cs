@@ -79,6 +79,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.47-climb-deny-reach", 30f, ClimbDenyReachStep());
         yield return Restoring("vr.47b-free-hand-pocket", 25f, FreeHandPocketStep());
         yield return Restoring("vr.460-point-at-item", 25f, PointAtItemStep());
+        yield return Restoring("vr.602-point-pickup", 130f, PointPickupStep());
         yield return Restoring("vr.47e-arrive-in-closed-grip", 30f, ArriveInClosedGripStep());
         yield return Restoring("vr.238-grip-toggle-item", 25f, GripToggleItemStep());
         yield return Restoring(

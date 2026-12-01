@@ -133,7 +133,7 @@ internal sealed class InteractConfig
                 s,
                 "HandAimedInteract",
                 true,
-                "Point (grip closed, index straight) to aim interaction with that hand instead of your head."
+                "Aim interaction with your hand instead of your head: point (grip closed, index straight) at a target, or aim an open hand at a loose item within the game's reach and grip to take it into that hand."
             ),
             eatAtMouth = file.Bind(
                 s,

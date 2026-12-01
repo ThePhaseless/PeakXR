@@ -302,7 +302,9 @@ internal sealed class GestureEmotes : MonoBehaviour
             MidGrab(left),
             AtHold(hand),
             Interact.Climb.ClimbHover.Shown(left),
+            // A pointed pick's glow is the aim's, not the hand's: the wave and thumbs-up still read (#270).
             PhysicalInteraction.GripPreview(left) != null
+                && !PhysicalInteraction.PreviewPointed(left)
         );
 
     /// <summary>This hand's grip took or started something (PhysicalInteraction.HandAction: a grab, climb, second

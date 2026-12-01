@@ -141,6 +141,9 @@ public struct GripContext
     /// <summary>This arm is stretched at a friend it would reach for, ring and all (<see cref="ReachOut"/>).</summary>
     public bool ReachingOut;
 
+    /// <summary>An open hand's aim armed a loose item within the game's reach and in sight of the eyes (#270).</summary>
+    public bool PointedItem;
+
     /// <summary>Pointing at an item taker: a deliberate aim with the item it takes in hand, which beats a
     /// climbable in reach and a body-slot claim (only those).</summary>
     public readonly bool PointedAtTaker => Pointing && Aimed == AimedTarget.ItemTaker;
@@ -287,8 +290,11 @@ public static class GripIntent
         // pointing hand aimed at, it picked up items in view instead of catching the wall. It gets the hold's refusal.
         // In the air it is a catch the body may still fly into (vr.251: closed just short of the wall a hook pull
         // carried it to, it pressed interact and never caught).
-        return c.PhysicalClimb && (c.OnWall || c.Airborne)
-            ? GripPressAction.None
+        if (c.PhysicalClimb && (c.OnWall || c.Airborne))
+            return GripPressAction.None;
+        // Every rule above (hand reach, climbs, claims, takers) wins first.
+        return c.PhysicalGrab && c.PointedItem && !c.BodyClimbing
+            ? GripPressAction.GrabItem
             : GripPressAction.Interact;
     }
 

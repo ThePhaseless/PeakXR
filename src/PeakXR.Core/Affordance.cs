@@ -145,6 +145,9 @@ public enum DenyReason : byte
     /// one (the pocket panel, #257). <see cref="PackFull"/> when none is free.</summary>
     PocketFull,
 
+    /// <summary>An item the pointing hand sees but the eyes do not: the game takes only what it can see (#270).</summary>
+    OutOfSight,
+
     /// <summary>Number of reasons; not a reason.</summary>
     Count,
 }
@@ -205,6 +208,7 @@ public static class DenyText
             DenyReason.WouldPetrify => "Would petrify you",
             DenyReason.InTheWay => "Something in the way",
             DenyReason.PocketFull => "Pocket taken",
+            DenyReason.OutOfSight => "Can't see it",
             _ => "",
         };
 
@@ -234,6 +238,7 @@ public static class DenyText
             DenyReason.CantDrop => "It stays in your hand",
             DenyReason.InTheWay => "Aim past it",
             DenyReason.PocketFull => "Pick an empty pocket",
+            DenyReason.OutOfSight => "Step where you see it",
             _ => "",
         };
 

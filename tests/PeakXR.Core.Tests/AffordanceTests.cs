@@ -435,6 +435,7 @@ public class AffordanceTests
     [InlineData(DenyReason.WouldPetrify)]
     [InlineData(DenyReason.InTheWay)]
     [InlineData(DenyReason.PocketFull)]
+    [InlineData(DenyReason.OutOfSight)]
     public void Budget_KeepsTheFullCue(DenyReason reason) =>
         Assert.False(CueBudget.HapticOnly(reason));
 
