@@ -1762,6 +1762,12 @@ internal sealed partial class SelfTestRunner
     /// opens it, and the growth on its tray left the opened point over reach on every pass (run 6: 0.53-0.61 m). The
     /// pass with the nearest worst hand is kept: a later carry that ended farther (run 6: a left bone 0.93-1.09 m after
     /// three) goes back to it, the main hand to its place and turn there, and the note says so. Each pass is logged.
+    /// Run 8 (#221): looking at the hands' middle swung the head's yaw (neck glance yaw 122-128, the body facing 75-90
+    /// degrees off) and the body leaned about 0.25 m after it; carried along that head's level forward, the passes
+    /// alternated (BookOfBones join: opened 0.60, then main 0.63 and free 0.71) and
+    /// the Guidebook's tray change ended 0.77 m out. So the step keeps one heading, square to the shoulder line when it
+    /// starts, looks along it past the chest at every pass, and each carry turns the book level (the main point to the
+    /// free or opened point along the shoulder line, as <see cref="BookBeforeChest"/> does) before it centres the pair.
     /// </summary>
     IEnumerator BookHandsInReach(
         Item held,
@@ -1781,8 +1787,16 @@ internal sealed partial class SelfTestRunner
                 ? BookOpenGrowth(held, left)
                 : Vector3.zero;
         Vector3 Shoulder(bool hand) => ReachShoulder(c, driver, hand);
-        Vector3 Opened() =>
-            BoneNow(free) + held.transform.TransformVector(growth) * HeldItemScale.Factor(held);
+        Vector3 Growth() => held.transform.TransformVector(growth) * HeldItemScale.Factor(held);
+        Vector3 Opened() => BoneNow(free) + Growth();
+        // One heading for every pass, square to the shoulder line now (as BookBeforeChest levels the book).
+        var level = Shoulder(false) - Shoulder(true);
+        level.y = 0f;
+        var heading =
+            level.sqrMagnitude > 1e-4f
+                ? Vector3.Cross(level, Vector3.up).normalized
+                : Flat(VRRig.Instance.Head.forward);
+        Vector3 Chest() => (Shoulder(true) + Shoulder(false)) * 0.5f + heading * BookChestAhead;
         float main = 0f,
             other = 0f,
             opened = 0f;
@@ -1793,10 +1807,11 @@ internal sealed partial class SelfTestRunner
         int passes = 0;
         IEnumerator Reach()
         {
-            // Looking at the two hands' middle, not at the free hand's point: a look off to one side turned the body
-            // after it, and each carry then went where the shoulders had been (run 7: a bone 0.24 m, then 1.13 m from
-            // its shoulder over the passes). The torso then settles on both hands before the read.
-            LookAtPoint((BoneNow(left) + aim()) * 0.5f);
+            // Looking along the heading, past the chest at shoulder height: a look at the hands' middle, under the chin,
+            // swung the head's yaw and the body after it (run 8), and a look off to one side turned the body away from
+            // the main hand (run 7: a bone 0.24 m, then 1.13 m from its shoulder over the passes). The torso then
+            // settles on both hands before the read.
+            LookAtPoint(Chest() + heading * BookChestAhead);
             yield return GlanceSettled(1f);
             yield return MoveTo(free, () => ControllerFor(free, aim()), CloseApproach);
             yield return Wait(0.6f);
@@ -1822,12 +1837,26 @@ internal sealed partial class SelfTestRunner
             }
             if (worst <= BookChestReach || passes == 3)
                 break;
-            // Ahead of the shoulders along the view, which looks at the hands' middle: the carried pair then lies
-            // where the next look goes, so the body does not turn away under it.
-            var ahead = Flat(VRRig.Instance.Head.forward);
-            var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * BookChestAhead;
-            var lift = (BoneNow(left) + Opened()) * 0.5f - BoneNow(left);
-            yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
+            // The book turned level about the main hand: the main point to the free (or opened) point along the
+            // shoulder line, so neither point lies ahead of the other. Read from the aim, which rides the book, not the
+            // free bone, which stays where it is until the next reach.
+            var across = aim() + Growth() - BoneNow(left);
+            var line = Shoulder(free) - Shoulder(left);
+            across.y = 0f;
+            line.y = 0f;
+            if (across.sqrMagnitude > 1e-4f && line.sqrMagnitude > 1e-4f)
+            {
+                var yaw = Quaternion.AngleAxis(
+                    Vector3.SignedAngle(across, line, Vector3.up),
+                    Vector3.up
+                );
+                var o = VRRig.Instance.Origin.rotation;
+                HoldTurn(left, Quaternion.Inverse(o) * yaw * o * Script(left).Rotation);
+                yield return Wait(0.3f);
+            }
+            // The main and the free (or opened) point about the chest along the heading the look keeps.
+            var target = Chest() - (aim() + Growth() - BoneNow(left)) * 0.5f;
+            yield return MoveTo(left, () => ControllerFor(left, target), 0.4f);
         }
         string carried = F($"the book carried again {passes} time(s)");
         if (Mathf.Max(main, Mathf.Max(other, opened)) > best + 0.01f)
@@ -1836,7 +1865,7 @@ internal sealed partial class SelfTestRunner
             // head has moved since, so SetHand's aim from it would turn the hand another way), the free hand on its
             // point again.
             yield return MoveTrack(left, bestMain, 0.4f);
-            Script(left).Rotation = bestTurn;
+            HoldTurn(left, bestTurn);
             yield return Reach();
             carried += F($", then back to pass {bestPass}");
         }
