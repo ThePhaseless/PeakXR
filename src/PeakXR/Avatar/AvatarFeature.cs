@@ -64,5 +64,7 @@ public sealed class AvatarFeature : Feature
         HeldItemScale.Install();
         OwnHead.Install();
         AvatarPatches.CharacterStart.AddToLocal();
+        // The drawn-surface table the hold fit reads (#261), parsed now rather than on the first held item.
+        ItemSurface.Warm();
     }
 }

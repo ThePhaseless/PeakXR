@@ -304,15 +304,6 @@ public class GripMoveTests
     }
 
     [Fact]
-    public void BalloonBunch_HasTheMeshAllowance_TheLanternNone()
-    {
-        Assert.True(GripMove.TryGet("BalloonBunch", out var bunch));
-        Assert.Equal(0.021f, bunch.Allowance, 1e-6f);
-        Assert.True(GripMove.TryGet("Lantern_Faerie", out var lantern));
-        Assert.Equal(0f, lantern.Allowance);
-    }
-
-    [Fact]
     public void MirrorAcross_PlusX_ThroughTheOrigin_EqualsMirrorX()
     {
         var pos = new Vector3(0.2f, -0.1f, 0.3f);

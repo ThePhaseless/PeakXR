@@ -5,14 +5,17 @@ using System.Numerics;
 namespace PeakXR.Core;
 
 /// <summary>
-/// The left-hold mirror plane of items whose colliders pick the wrong one, by name (<see cref="LeftHold"/>). The fit
-/// reads symmetry from collider probes, which cannot see a blade's lean or a knight's muzzle. Most planes were
-/// measured from collider probes over every plane normal in the vr.504 sweeps (#254, run 5) and kept only where the
-/// right shot and the flipped left shot match; the knights take an x plane through their middle. The rest come from
-/// the drawn meshes (UnityPy, docs/research/item-left-meshes.csv): the plane the mesh is even about, where the
-/// collider plane put the hand on another part or showed the item turned. Shell Big, a spiral, has no such plane: its
-/// plane keeps the shell's point the way it faces in the right hand. Item frame, game size; the same for every
-/// drawn scale. An item not listed keeps the collider rule, with no search at runtime.
+/// The left-hold mirror plane of items whose drawn surface picks the wrong one, by name (<see cref="LeftHold"/>). The
+/// fit reads symmetry from probes on the drawn surface (the drawn-surface table, #261; the colliders for an item with no
+/// matching entry), and the planes below were measured before that table, from collider probes, which cannot see a
+/// blade's lean or a knight's muzzle. Most planes were measured from collider probes over every plane normal in the
+/// vr.504 sweeps (#254, run 5) and kept only where the right shot and the flipped left shot match; the knights take an
+/// x plane through their middle. The rest come from the drawn meshes (UnityPy, docs/research/item-left-meshes.csv):
+/// the plane the mesh is even about, where the collider plane put the hand on another part or showed the item turned.
+/// Shell Big, a spiral, has no such plane: its plane keeps the shell's point the way it faces in the right hand. The
+/// planes that depend on the drawn mesh (<see cref="FromMesh"/>) stand only while the item's drawn-surface entry
+/// matches the game. Item frame, game size; the same for every drawn scale. An item not listed keeps the rule on the
+/// drawn surface, with no search at runtime.
 /// </summary>
 public static class ItemMirror
 {
@@ -52,6 +55,21 @@ public static class ItemMirror
         ["Shell Big"] = new(new Vector3(-0.170f, 0.859f, 0.482f), 0.146f),
     };
 
+    /// <summary>The listed items whose plane depends on the drawn mesh (the knights' middles and the item-left-meshes.csv
+    /// planes): tools/mesh/surfaces.py's FROM_MESH gives each a drawn-surface entry, so a game update to the mesh shows
+    /// as a mismatch and the plane gives way to the rule (ItemHoldInfo). Keep both lists equal.</summary>
+    private static readonly HashSet<string> MeshNames = new(StringComparer.Ordinal)
+    {
+        "Amulet_Clone",
+        "Pepper Berry",
+        "Mushroom Glow",
+        "Shell Big",
+        "C_Knight",
+        "C_Knight B",
+        "C_Knight W",
+        "C_Knight Variant",
+    };
+
     /// <summary>The prefab names that have a listed plane.</summary>
     public static IReadOnlyCollection<string> Names => Planes.Keys;
 
@@ -61,5 +79,16 @@ public static class ItemMirror
         var key = ItemFront.Key(name);
         plane = default;
         return key != null && Planes.TryGetValue(key, out plane);
+    }
+
+    /// <summary>The prefab names of <see cref="FromMesh"/>.</summary>
+    public static IReadOnlyCollection<string> FromMeshNames => MeshNames;
+
+    /// <summary>The listed plane of the item named <paramref name="name"/> (an instance or prefab name) depends on its
+    /// drawn mesh.</summary>
+    public static bool FromMesh(string name)
+    {
+        var key = ItemFront.Key(name);
+        return key != null && MeshNames.Contains(key);
     }
 }

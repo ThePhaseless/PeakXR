@@ -24,6 +24,11 @@
       Exclude="../PeakXR.Core/obj/**;../PeakXR.Core/bin/**"
       LinkBase="Core"
     />
+    <!-- The drawn-surface table, under the name DrawnSurface reads in both assemblies. -->
+    <EmbeddedResource
+      Include="../PeakXR.Core/Data/drawn-surfaces.bin"
+      LogicalName="PeakXR.Core.drawn-surfaces.bin"
+    />
   </ItemGroup>
 
   <Import Project="../XRDeps.props" Condition="Exists('../XRDeps.props')" />

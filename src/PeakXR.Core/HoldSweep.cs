@@ -22,11 +22,12 @@ public enum HoldClass
 /// (no axis), no second grip.</summary>
 public struct HoldReading
 {
-    /// <summary>The drawn fist off the drawn item's solid colliders.</summary>
+    /// <summary>The drawn fist off the drawn item's surface (the table; colliders when the item has no matching
+    /// entry).</summary>
     public float Gap;
 
     /// <summary>The game's own fist (the controller origin with the hand bone on the grip, unturned) off the same
-    /// colliders, at the drawn size.</summary>
+    /// surface, at the drawn size.</summary>
     public float GameGap;
 
     /// <summary>The drawn hand bone off the grip the hold puts it on.</summary>
@@ -56,26 +57,12 @@ public struct HoldReading
     /// gate's own lag); NaN when not read. A weld made on an item still on its way leaves it far off (#230).</summary>
     public float HandLag;
 
-    /// <summary>The drawn hand bone (the wrist end of the fist) off the item's solid colliders.</summary>
+    /// <summary>The drawn hand bone (the wrist end of the fist) off the item's drawn surface.</summary>
     public float Wrist;
 
     /// <summary>How squarely the item's front (Core <see cref="ItemFront"/>) faces the eyes, -1 to 1; NaN for an item
     /// with no front.</summary>
     public float Facing;
-}
-
-/// <summary>A left hold known to differ from the right on the forearm alone (<see cref="HoldSweep.KnownLeft"/>):
-/// why, and the deepest the left forearm may reach before it fails again.</summary>
-public readonly struct KnownLeftHold
-{
-    public readonly string Reason;
-    public readonly float MaxDepth;
-
-    public KnownLeftHold(string reason, float maxDepth)
-    {
-        Reason = reason;
-        MaxDepth = maxDepth;
-    }
 }
 
 /// <summary>A <see cref="HoldReading"/> judged: its class, every clause that put it there and a score that ranks
@@ -166,30 +153,6 @@ public static class HoldSweep
         }
     }
 
-    /// <summary>Left holds known to differ from the right on the forearm alone, by prefab name, with the measured
-    /// reason and a bound (#254): vr.504 forgives only that clause, only up to the bound, and fails a listed item that
-    /// stops differing, so an entry cannot outlive its cause.</summary>
-    private static readonly System.Collections.Generic.Dictionary<
-        string,
-        KnownLeftHold
-    > KnownLeftHolds = new(StringComparer.Ordinal)
-    {
-        // Mirrored at last (the half turn showed the muzzle the other way), the knight's collider reaches 0.060-0.061 m
-        // into the left forearm in vr.504 (0.066 by the fit's straight forearm) against the right hold's 0.019, and
-        // LeftHold.Clear finds no move that keeps the fist within the mirror gap. The drawn knight does not: its mesh
-        // reaches 0.038 m into the left forearm against 0.028 in the right (item-left-meshes.csv). The convex collider
-        // fills the gap under the horse's head, and the mesh's own leaning plane turns the head (#254).
-        ["C_Knight B"] = new(Knight, KnightDepth),
-        ["C_Knight W"] = new(Knight, KnightDepth),
-        ["C_Knight Variant"] = new(Knight, KnightDepth),
-    };
-
-    private const string Knight =
-        "the mirrored knight's collider reaches about 0.06 m into the left forearm (right 0.019), its drawn mesh 0.038 (right 0.028); no move within the mirror gap clears it";
-
-    /// <summary>The knights' measured 0.061 m plus 0.01 m.</summary>
-    private const float KnightDepth = 0.071f;
-
     /// <summary>vr.504's budget for one left-hold fit and for one frame's slice of the main-line walks,
     /// milliseconds: a fit runs on the frame an item is first held at a grip pose (#254), and a stick's main line is
     /// walked over the frames after it (#221).</summary>
@@ -207,31 +170,10 @@ public static class HoldSweep
     public static bool RetimedOverBudget(float a, float b, float c) =>
         float.IsNaN(a) || float.IsNaN(b) || float.IsNaN(c) || Median(a, b, c) > FitBudgetMs;
 
-    /// <summary>The known difference of the left hold of <paramref name="item"/> (a prefab name), or null when it is
-    /// judged in full.</summary>
-    public static KnownLeftHold? KnownLeft(string item) =>
-        item != null && KnownLeftHolds.TryGetValue(item, out var known) ? known : null;
-
-    /// <summary>The left reading with its forearm depth forgiven up to <paramref name="maxDepth"/> (taken as the right
-    /// hold's): every other clause still judges it, and a deeper forearm still fails.</summary>
-    public static HoldReading Exempt(HoldReading right, HoldReading left, float maxDepth)
-    {
-        if (left.ForearmDepth <= maxDepth)
-        {
-            left.ForearmDepth = right.ForearmDepth;
-            left.GameForearmDepth = right.GameForearmDepth;
-        }
-        return left;
-    }
-
-    /// <summary>A listed left hold no longer differs on the forearm: its entry is stale.</summary>
-    public static bool Stale(HoldReading right, HoldReading left) =>
-        Math.Abs(left.ForearmDepth - right.ForearmDepth) <= MirrorDepth;
-
     /// <summary>Longest side over the next for an item to count as a stick whose axis the fist should follow.</summary>
     public const float StickRatio = 2f;
 
-    /// <summary>Judges one hold. Infinity or NaN in <see cref="HoldReading.Gap"/> (no collider) fails.</summary>
+    /// <summary>Judges one hold. Infinity or NaN in <see cref="HoldReading.Gap"/> (nothing to measure) fails.</summary>
     public static HoldSweepVerdict Judge(HoldReading r)
     {
         var fails = new StringBuilder();

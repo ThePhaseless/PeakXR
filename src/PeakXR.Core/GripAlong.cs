@@ -64,9 +64,10 @@ public readonly struct GripAlongEntry
     /// canopy).</summary>
     public bool SecondAbove { get; }
 
-    /// <summary>The line is named (<see cref="Low"/>, <see cref="U"/>, <see cref="Length"/>), not walked from the
-    /// colliders: a skewer's convex hulls cover stick, twig and food alike, and a parasol's cover its folded canopy
-    /// (#221).</summary>
+    /// <summary>The line is named (<see cref="Low"/>, <see cref="U"/>, <see cref="Length"/>), not walked: a skewer's
+    /// convex hulls cover stick, twig and food alike, and a parasol's cover its folded canopy (#221). The drawn-surface
+    /// table does not replace them (#261): Glizzy, Marshmallow and both parasols have no entry, and on
+    /// Glizzy_CattailVariant's a seeded walk finds a line 20 degrees off this one (item-left-holds.md).</summary>
     public bool Named { get; }
 
     /// <summary>A named line's low end, item frame at game size.</summary>
