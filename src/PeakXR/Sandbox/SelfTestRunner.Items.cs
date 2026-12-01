@@ -70,7 +70,7 @@ internal sealed partial class SelfTestRunner
         yield return ItemStep("vr.164-commune-guard", "Cursed Skull", 25f, CommuneGuardStep);
         yield return Restoring("vr.164b-amulet-petrify", 60f, AmuletPetrifyStep());
         yield return WarpBack();
-        yield return ItemStep("vr.165-read-cancel", "Book of Bones", 20f, ReadCancelStep);
+        yield return ItemStep("vr.165-read-cancel", "Book of Bones", 45f, ReadCancelStep);
         yield return ItemStep("vr.166-eat-cancel", AppleFragment, 20f, EatCancelStep);
         yield return HandStep("vr.167-secondary-deny", 20f, SecondaryDenyStep());
         yield return ItemStep("vr.168-shoot-hand", "RopeShooter", 30f, ShootHandStep);
@@ -240,14 +240,17 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>Where the held item puts the <paramref name="left"/> hand bone, world space: the driver's own grip
     /// (AvatarPoseDriver.HeldGripBone), which a front item turns about the fist and so off <c>Hand_R</c>, else the
-    /// hold's grip on the item (<paramref name="info"/> bound to <paramref name="item"/>).</summary>
+    /// hold's grip on the item (<paramref name="info"/> bound to <paramref name="item"/>): on a book its chosen live
+    /// edge or tray for that hand (<c>ItemHoldInfo.HoldPivot</c>), which no mirror of a corner grip gives.</summary>
     internal static Vector3 HeldGripPoint(Character c, Item item, ItemHoldInfo info, bool left)
     {
         var driver = AvatarPoseDriver.Of(c);
         if (driver != null && driver.HeldGripBone(left, out var bone))
             return bone;
         return item.transform.TransformPoint(
-            info.HoldLocal(info.GripLocal, left, primaryGrip: true)
+            info.IsBook
+                ? info.HoldPivot(left)
+                : info.HoldLocal(info.GripLocal, left, primaryGrip: true)
         );
     }
 
@@ -318,7 +321,7 @@ internal sealed partial class SelfTestRunner
                 }
                 var hand = rig.Hand(left);
                 var head = rig.Head;
-                var middle = (info.BoundsMin + info.BoundsMax) * 0.5f;
+                var middle = info.Middle(left);
                 var far = HeldItemShape
                     .FarEnd(info.BoundsMin.N(), info.BoundsMax.N(), info.GripLocal.N())
                     .U();
@@ -3399,10 +3402,9 @@ internal sealed partial class SelfTestRunner
     static Vector3 FaceSpot(Transform head, bool read) => HeldGestures.FaceSpot(head, read);
 
     /// <summary>Tracking-space hand goal that puts the held item where HeldGestures measures it: a read by the book's
-    /// middle (<see cref="HeldGestures.ItemMiddle"/>, a hand-to-middle lead of about 0.4 m on the Book of Bones),
-    /// aimed at <see cref="RaisedRead.Aim"/> (inside the read radius, above and beyond the spot), so the hand lands one
-    /// lead short of it, re-read each frame: out to its side under the chin, within <see cref="HeadUseReach.Enter"/>
-    /// (#229). A commune item by its nearest point, so the hand goes to the spot itself.</summary>
+    /// middle (<see cref="HeldGestures.ItemMiddle"/>), aimed at <see cref="BookReadAim"/> (inside the read radius), so
+    /// the hand lands one lead short of it, re-read each frame, within <see cref="HeadUseReach.Enter"/> as the read
+    /// measures it (#229). A commune item by its nearest point, so the hand goes to the spot itself.</summary>
     static Vector3 FaceGoal(Item item, bool left, bool read)
     {
         var rig = VRRig.Instance;
@@ -3411,7 +3413,7 @@ internal sealed partial class SelfTestRunner
         {
             // Placed as HeldGestures.FaceSpot places the read spot, so the aim is measured as the gesture measures it.
             var head = rig.Head.position;
-            var aim = RealScale.World(RaisedRead.Aim(head.N(), rig.Head.forward.N()).U(), head);
+            var aim = RealScale.World(BookReadAim(item, head, rig.Head.forward).U(), head);
             return rig.Origin.InverseTransformPoint(
                 aim - (HeldGestures.ItemMiddle(item, hand, left) - hand.position)
             );
@@ -3419,22 +3421,62 @@ internal sealed partial class SelfTestRunner
         return rig.Origin.InverseTransformPoint(FaceSpot(rig.Head, read));
     }
 
-    /// <summary>The scripted hand's turn that lays the drawn book's middle along <see cref="RaisedRead.Lead"/>: tilted
-    /// up and across the body, away from the holding hand's side (#229). The hand has been still since it closed on
-    /// the book, so the drawn lead belongs to the present turn.</summary>
+    /// <summary>Where the read aims the held book's middle, real metres from the tracked <paramref name="eyes"/>. A book
+    /// with book grips (ItemHoldInfo.IsBook) held by its edge has its middle at the open spread's centre, rigid to the
+    /// hand: either hand half a spread (about 0.36 m drawn on the Book of Bones) beside it, the left as the right's
+    /// mirror. Aimed <see cref="BookReadBack"/> short of the read spot and <see cref="BookReadUp"/>
+    /// above it (0.072 m off, inside its 0.16 radius) with the width level along the head's right
+    /// (<see cref="ReadTurn"/>), the read's reach (eye to the middle less its part along the book's width,
+    /// HeldGestures.ReadHandToEyes) is about 0.30 m in either hand, inside <see cref="HeadUseReach.Enter"/>.
+    /// Any other read: <see cref="RaisedRead.Aim"/>, above and beyond the spot.</summary>
+    static System.Numerics.Vector3 BookReadAim(Item item, Vector3 eyes, Vector3 forward)
+    {
+        var info = HeldItemPoints.Info(item);
+        if (info == null || !info.IsBook || info.Choice != 0)
+            return RaisedRead.Aim(eyes.N(), forward.N());
+        return ReadZone.Spot(eyes.N(), forward.N())
+            - forward.N() * BookReadBack
+            + System.Numerics.Vector3.UnitY * BookReadUp;
+    }
+
+    /// <summary>An edge-held book's middle aimed this far short of the read spot along the head's forward, metres.</summary>
+    const float BookReadBack = 0.06f;
+
+    /// <summary>... and this far above it, metres.</summary>
+    const float BookReadUp = 0.04f;
+
+    /// <summary>The scripted hand's turn for the read: an edge-held book (<see cref="BookReadAim"/>) turned so its
+    /// drawn width axis runs level along the head's right in either hand, so each hand sits beside the page on its own
+    /// side (#221); any other read lays the drawn middle's lead along
+    /// <see cref="RaisedRead.Lead"/>, tilted up and across (#229). The hand has been still since it closed on the book,
+    /// so the drawn points belong to the present turn.</summary>
     Quaternion ReadTurn(Item item, bool left)
     {
         var rig = VRRig.Instance;
         var hand = rig.Hand(left);
         if (item == null || hand == null)
             return Script(left).Rotation;
+        HeadFrame(out _, out var forward, out var right);
+        var info = HeldItemPoints.Info(item);
+        if (info != null && info.IsBook && info.Choice == 0)
+        {
+            var p = info.HoldPivot(left);
+            if (
+                BookGrip.TryGet(item.name, out var entry)
+                && HeldItemPoints.World(item, hand, left, p, out var a)
+                && HeldItemPoints.World(item, hand, left, p + entry.U.U(), out var b)
+            )
+                return Quaternion.FromToRotation(rig.Origin.InverseTransformVector(b - a), right)
+                    * Script(left).Rotation;
+            return Script(left).Rotation;
+        }
         var lead = rig.Origin.InverseTransformVector(
             HeldGestures.ItemMiddle(item, hand, left) - hand.position
         );
-        HeadFrame(out _, out var forward, out var right);
-        var want = RaisedRead.Lead(forward.N(), (left ? -right : right).N()).U();
+        var outward = left ? -right : right;
         return lead.sqrMagnitude > 1e-6f
-            ? Quaternion.FromToRotation(lead, want) * Script(left).Rotation
+            ? Quaternion.FromToRotation(lead, RaisedRead.Lead(forward.N(), outward.N()).U())
+                * Script(left).Rotation
             : Script(left).Rotation;
     }
 
@@ -3468,17 +3510,60 @@ internal sealed partial class SelfTestRunner
     /// <inheritdoc cref="faceHandClosest"/>
     float faceHandOn;
 
-    /// <summary>The hand-to-eyes part of the vr.164 and vr.165 notes.</summary>
+    /// <summary><see cref="faceHandClosest"/> is the read's own reach (HeldGestures.ReadHandToEyes: an edge-held
+    /// book's eye to its middle less its part along the book's width), not the bare distance.</summary>
+    bool faceReadReach;
+
+    /// <summary>The hand-to-eyes part of the vr.164 and vr.165 notes: for a read, the read reach (the bare distance
+    /// for any but an edge-held book).</summary>
     string FaceHandNote =>
         F(
-            $"hand {faceHandOn:0.000} m from the eyes while on, closest {faceHandClosest:0.000} (reach {HeadUseReach.Enter:0.00}/{HeadUseReach.Exit:0.00})"
+            $"hand {faceHandOn:0.000} m from the eyes {(faceReadReach ? "(read reach) " : "")}while on, closest {faceHandClosest:0.000} (reach {HeadUseReach.Enter:0.00}/{HeadUseReach.Exit:0.00})"
         );
+
+    /// <summary>How long the read's open window is sampled (<see cref="FaceCastUntil"/>'s openFor), seconds:
+    /// BookOfBonesOpen runs 1.98 s.</summary>
+    const float ReadOpenSeconds = 2f;
+
+    /// <summary>BookOfBonesOpen's length, seconds (docs/research/book-grips.md), for the note's unsampled tail.</summary>
+    const float BookOfBonesClip = 1.98f;
+
+    /// <summary>The cast the read is pulled away at, at the latest, to sample the open window: a finished Book of
+    /// Bones makes a skeleton (Action_BecomeSkeleton.cs:7).</summary>
+    const float ReadOpenSafe = 0.85f;
+
+    /// <summary>How far past <see cref="ReadZone.Radius"/> the read's contact holds, metres (HeldGestures.ReadExit).</summary>
+    const float ReadOpenExit = 0.06f;
+
+    /// <summary>Seconds of the open window <see cref="FaceCastUntil"/> sampled, the largest
+    /// <see cref="HeldGestures.FaceDistance"/> in them, whether the read stayed under way (<c>isUsingPrimary</c>)
+    /// through every one of them, and whether the cast's safety stop cut the window short.</summary>
+    float faceOpenSeconds;
+
+    /// <inheritdoc cref="faceOpenSeconds"/>
+    float faceOpenMax;
+
+    /// <inheritdoc cref="faceOpenSeconds"/>
+    bool faceOpenHeld;
+
+    /// <inheritdoc cref="faceOpenSeconds"/>
+    bool faceOpenCut;
 
     /// <summary>Carries the held item to its face spot and holds it there until the cast (<c>Item.castProgress</c>,
     /// Item.cs:344) passes <paramref name="stopAt"/>, then pulls the hand away in that same frame, long before the
     /// cast could finish (a finished Cursed Skull kills, Action_Die.cs:7; a finished Book of Bones makes a skeleton,
-    /// Action_BecomeSkeleton.cs:7). Sets <see cref="faceProgress"/> and <see cref="faceSeen"/>.</summary>
-    IEnumerator FaceCastUntil(Item item, bool left, bool read, float stopAt, bool trace = false)
+    /// Action_BecomeSkeleton.cs:7). Sets <see cref="faceProgress"/> and <see cref="faceSeen"/>. With
+    /// <paramref name="openFor"/>, it holds on past <paramref name="stopAt"/> until that many seconds have passed since
+    /// the use got under way (the read opens the Book of Bones, Action_BookOfBonesAnim.cs:16-26), sampling
+    /// <see cref="faceOpenSeconds"/> and its kin every frame, but never past <see cref="ReadOpenSafe"/>.</summary>
+    IEnumerator FaceCastUntil(
+        Item item,
+        bool left,
+        bool read,
+        float stopAt,
+        bool trace = false,
+        float openFor = 0f
+    )
     {
         var c = Character.localCharacter;
         faceProgress = 0f;
@@ -3486,12 +3571,19 @@ internal sealed partial class SelfTestRunner
         faceDanger = false;
         faceHandClosest = float.PositiveInfinity;
         faceHandOn = 0f;
+        faceReadReach = read && HeldItemPoints.Info(item) is { IsBook: true };
+        faceOpenSeconds = 0f;
+        faceOpenMax = 0f;
+        faceOpenHeld = true;
+        faceOpenCut = false;
+        float openFrom = -1f;
+        var rig = VRRig.Instance;
         float dangerMark = CueMark();
         faceClosest = float.PositiveInfinity;
         faceContactSeen = false;
         faceDwellPeak = 0f;
         facePutAwaySeen = false;
-        float end = Now + GameTiming.Budget(GameTiming.UseSeconds(item) * stopAt, 2f);
+        float end = Now + GameTiming.Budget(GameTiming.UseSeconds(item) * stopAt, 2f) + openFor;
         // #198: the read's goal leads the hand by the book (hand.rotation times a game-sized offset), and SetHand
         // re-aims the hand from the head each frame. At rig x0.91 that put the hand almost under the eyes, where the
         // aim is near-degenerate, so the goal chased itself and the 0.05 m dwell never held. As the drink does: the
@@ -3502,18 +3594,37 @@ internal sealed partial class SelfTestRunner
             EndGlance();
             HoldTurn(left, ReadTurn(item, left));
         }
-        while (
-            Now < end && item != null && c.data.currentItem == item && item.castProgress < stopAt
-        )
+        bool KeepHolding() =>
+            item.castProgress < stopAt
+            || (
+                openFor > 0f
+                && item.castProgress < ReadOpenSafe
+                && (openFrom < 0f || Now - openFrom < openFor)
+            );
+        while (Now < end && item != null && c.data.currentItem == item && KeepHolding())
         {
             ApproachHand(left, FaceGoal(item, left, read));
+            if (openFor > 0f)
+            {
+                if (openFrom < 0f && item.isUsingPrimary)
+                    openFrom = Now;
+                if (openFrom >= 0f && Now - openFrom < openFor)
+                {
+                    faceOpenSeconds = Now - openFrom;
+                    faceOpenMax = Mathf.Max(faceOpenMax, HeldGestures.FaceDistance);
+                    faceOpenHeld &= item.isUsingPrimary;
+                }
+            }
             faceSeen |= HeldGestures.AtFace;
             faceProgress = Mathf.Max(faceProgress, item.castProgress);
             faceClosest = Mathf.Min(faceClosest, HeldGestures.FaceDistance);
             faceContactSeen |= HeldGestures.FaceContact;
             faceDwellPeak = Mathf.Max(faceDwellPeak, HeldGestures.FaceDwellFraction);
             facePutAwaySeen |= HeldGestures.FacePutAway;
-            float handEyes = HeldGestures.HandToEyes(left);
+            // As the read measures it (HeldGestures.ReadHandToEyes): an edge-held book's reach runs to its middle.
+            float handEyes = read
+                ? HeldGestures.ReadHandToEyes(rig, left, item)
+                : HeldGestures.HandToEyes(left);
             faceHandClosest = Mathf.Min(faceHandClosest, handEyes);
             if (HeldGestures.AtFace)
                 faceHandOn = Mathf.Max(faceHandOn, handEyes);
@@ -3524,6 +3635,7 @@ internal sealed partial class SelfTestRunner
             FreeTurn(left);
         if (item != null)
             faceProgress = Mathf.Max(faceProgress, item.castProgress);
+        faceOpenCut = openFor > 0f && item != null && item.castProgress >= ReadOpenSafe;
         faceDanger = CueLog.Capture.Felt(left, CueFeel.Danger, dangerMark, out _);
         facePullMark = CueMark();
         PullAway(left, lower: read);
@@ -4084,15 +4196,55 @@ internal sealed partial class SelfTestRunner
             Note(note);
     }
 
-    /// <summary>vr.165: a Book of Bones (<c>ItemTags.BookOfBones</c>, Item.cs:31) held open in front of the eyes
-    /// runs its cast (<c>castProgress</c>, Item.cs:344) with <see cref="HeldGestures.AtFace"/>; lowered at 0.3 it is
-    /// called off (<c>CancelUsePrimary</c>, Item.cs:918) with the cancel feel, the player not a skeleton
+    /// <summary>vr.165: a Book of Bones (<c>ItemTags.BookOfBones</c>, Item.cs:31) held by its edge in front of the eyes
+    /// runs its cast (<c>castProgress</c>, Item.cs:344) with <see cref="HeldGestures.AtFace"/>; the read opens the book
+    /// (Action_BookOfBonesAnim.cs:16-26), and through the first <see cref="ReadOpenSeconds"/> of it (cut to
+    /// <see cref="ReadOpenSafe"/> of the cast, the hold's safety stop) the read point
+    /// stays within the read's contact (<see cref="HeldGestures.FaceDistance"/> under <c>ReadZone.Radius</c> +
+    /// <see cref="ReadOpenExit"/> every frame) and the read stays under way, since the open centre is rigid to the
+    /// hand (ItemHoldInfo.Middle). Lowered after that (at 0.3 at the earliest) it is called off
+    /// (<c>CancelUsePrimary</c>, Item.cs:918) with the cancel feel, the player not a skeleton
     /// (<c>CharacterData.isSkeleton</c>, CharacterData.cs:308, set by Action_BecomeSkeleton.cs:7) and the book
-    /// still held.</summary>
+    /// still held. In the right hand, then the left, the same clauses each, one note per hand: the left holds the book
+    /// as the right hand's mirror and reads at the same reach (#221, #185).</summary>
     IEnumerator ReadCancelStep(Item prefab)
     {
         if (!FaceReady(read: true))
             yield break;
+        var notes = new List<string>();
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 1;
+            if (h > 0)
+            {
+                // The right pass's book goes, and the hands start again from the rest.
+                yield return ReleaseHeld();
+                BeginHands();
+                yield return Wait(0.3f);
+            }
+            stepNote = null;
+            yield return ReadCancelIn(prefab, left);
+            if (!stepOk)
+            {
+                failNote =
+                    $"{Side(left)} hand: {failNote}"
+                    + (notes.Count > 0 ? "; passed before: " + string.Join("; ", notes) : "");
+                yield break;
+            }
+            if (stepSkip != null)
+            {
+                stepSkip = $"{Side(left)} hand: {stepSkip}";
+                yield break;
+            }
+            notes.Add($"{Side(left)}: {stepNote}");
+        }
+        stepNote = string.Join("; ", notes);
+    }
+
+    /// <summary>One <see cref="ReadCancelStep"/> pass: the book given and moved to the <paramref name="left"/> hand,
+    /// as vr.161's drink pass does.</summary>
+    IEnumerator ReadCancelIn(Item prefab, bool left)
+    {
         var c = Character.localCharacter;
         if (c.data.isSkeleton)
         {
@@ -4102,8 +4254,25 @@ internal sealed partial class SelfTestRunner
         yield return GiveAndHold(prefab);
         if (!stepOk)
             yield break;
+        if (LocalHold.ItemInLeftHand != left)
+        {
+            LocalHold.ItemInLeftHand = left;
+            PhysicalInteraction.ItemArrived(left);
+            yield return Wait(0.8f);
+        }
         var item = HeldItem();
-        bool left = LocalHold.ItemInLeftHand;
+        if (item == null)
+        {
+            Fail("the book left the hand before the pass");
+            yield break;
+        }
+        // An edge-held book reads by its own reach; a tray hold would measure the bare distance and prove nothing.
+        var info = HeldItemPoints.Info(item);
+        if (info != null && info.IsBook && info.Choice != 0)
+        {
+            Fail($"{item.name} is held on its tray (choice {info.Choice}), not by its edge");
+            yield break;
+        }
         float useTime = GameTiming.UseSeconds(item);
         if (useTime < MinCancelSeconds)
         {
@@ -4112,7 +4281,7 @@ internal sealed partial class SelfTestRunner
         }
         bool canUse = item.CanUsePrimary();
         yield return GripTo(left, 1f, 0.1f);
-        yield return FaceCastUntil(item, left, read: true, 0.3f);
+        yield return FaceCastUntil(item, left, read: true, 0.3f, openFor: ReadOpenSeconds);
         // No cast, nothing to cancel: let the checks below name why (run 17 reported only the missing Cancel).
         if (faceSeen)
             yield return ExpectFeel(left, CueFeel.Cancel, facePullMark, 1f);
@@ -4121,11 +4290,25 @@ internal sealed partial class SelfTestRunner
         // Run 18: the read went on after the hand came back to the rest, 1.3 s short of a skeleton.
         bool reading = item != null && item.isUsingPrimary;
         var note =
-            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, hold closest {faceClosest:0.000} m, contact {faceContactSeen}, dwell peak {faceDwellPeak:0.00}, put away {facePutAwaySeen}, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}), {FaceHandNote}: still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
+            $"{prefab.name} ({ItemGestures.UseOf(item)}, usable {canUse}): AtFace {faceSeen}, cast {faceProgress:0.00} of {useTime:0.0} s, hold closest {faceClosest:0.000} m, contact {faceContactSeen}, dwell peak {faceDwellPeak:0.00}, put away {facePutAwaySeen}, lowered to {facePulledTo:0.000} m from the read spot (contact ends past {HeldGestures.FaceReach:0.000}), {FaceHandNote}, open window {faceOpenSeconds:0.00} s with the read point at most {faceOpenMax:0.000} m from the spot (under way throughout {faceOpenHeld}{(faceOpenCut ? ", cut at the cast's safety stop" : "")}): still reading {reading} (face hold {HeldGestures.AtFace}), skeleton {c.data.isSkeleton}, still held {kept}";
+        // The window actually sampled: the safety stop (ReadOpenSafe of the cast) ends a 2 s cast at 1.7 s, so the
+        // clip's last BookOfBonesClip - window seconds go unsampled; a stop there is judged over that span.
+        float openWindow = Mathf.Min(ReadOpenSeconds, ReadOpenSafe * useTime);
+        note += F(
+            $"; open window judged over {openWindow:0.00} s, the clip's last {Mathf.Max(0f, BookOfBonesClip - openWindow):0.00} s unsampled"
+        );
+        bool openKept =
+            faceOpenSeconds >= openWindow - 0.1f
+            && faceOpenHeld
+            && faceOpenMax < ReadZone.Radius + ReadOpenExit;
         if (reading)
             Fail("the read went on after the book was lowered: " + note);
         else if (faceProgress < 0.3f)
             Fail("the cast did not run in front of the eyes: " + note);
+        else if (faceSeen && faceOpenSeconds <= 0f)
+            Fail("the read's open window was never sampled: " + note);
+        else if (faceSeen && !openKept)
+            Fail("the read did not hold through the book's open: " + note);
         else if (Affordance.Enabled && !faceDanger)
             Fail("no danger warning as the face hold started: " + note);
         else if (!faceSeen)

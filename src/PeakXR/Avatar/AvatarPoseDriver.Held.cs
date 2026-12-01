@@ -64,7 +64,11 @@ public partial class AvatarPoseDriver
         joint.autoConfigureConnectedAnchor = false;
         joint.connectedBody = item.rig;
         joint.anchor = Vector3.zero;
-        joint.connectedAnchor = item.rig.transform.InverseTransformPoint(bonePos);
+        var connected = item.rig.transform.InverseTransformPoint(bonePos);
+        joint.connectedAnchor = connected;
+        // The pivot the weld was made on, for the book follow in ReconcileWeld.
+        weldPivot = hold.HoldPivot(left);
+        weldAnchor = weldWritten = connected;
         joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Locked;
         joint.angularXMotion =
             joint.angularYMotion =
@@ -1391,6 +1395,7 @@ public partial class AvatarPoseDriver
                 || (hold.Bind(item) && weldChoice != hold.Choice)
             )
                 AttachToHoldingHand(item);
+            FollowBookPivot(item);
             return;
         }
         // No weld of ours: vanilla's, once its attach has settled (CharacterItems.cs:617, then :632).
@@ -1411,6 +1416,37 @@ public partial class AvatarPoseDriver
 
     /// <summary>The chosen grip (<see cref="ItemHoldInfo.Choice"/>) the weld was made on.</summary>
     private sbyte weldChoice;
+
+    /// <summary>The hold pivot the weld was made on (item frame, game size), the <c>connectedAnchor</c> it set, and the
+    /// last one written (<see cref="FollowBookPivot"/>).</summary>
+    private Vector3 weldPivot;
+    private Vector3 weldAnchor;
+    private Vector3 weldWritten;
+
+    /// <summary>
+    /// A book's pivot rides its covers while it opens (ItemHoldInfo.BookPoint, plan assumption 13): the weld's item
+    /// side follows it, so the hand stays on the live edge without a snap or a new weld. The pivot is all that moves:
+    /// the book's front-turn share is kept for the whole hold (Core ShareHold, #221 round 6). Only on a real move, measured
+    /// from the last written value (ArmReach.AnchorMoved), as HeldShift gates the hand side at Held.cs:716: a write may
+    /// rebuild the joint's frame from the bodies' poses now (#23). Float noise on a still book writes nothing, and a
+    /// book that closes again lands within 2 mm of its pivot. HeldShift keeps writing <c>anchor</c>, so the two never
+    /// fight. Non-book pivots move only with the choice, which re-welds.
+    /// </summary>
+    private void FollowBookPivot(Item item)
+    {
+        // A choice change is the re-weld's, never the follow's: a declined re-weld must not jump the old weld.
+        if (itemJoint == null || !hold.Bind(item) || !hold.IsBook || weldChoice != hold.Choice)
+            return;
+        var target =
+            weldAnchor
+            + item.rig.transform.InverseTransformVector(
+                item.transform.TransformVector(hold.HoldPivot(itemJointLeft) - weldPivot)
+            );
+        if (!ArmReach.AnchorMoved(weldWritten.N(), target.N()))
+            return;
+        itemJoint.connectedAnchor = target;
+        weldWritten = target;
+    }
 
     /// <summary>The holding hand changed before this item's equip attached it (<see cref="AttachAtEquip"/>).</summary>
     private bool equipPick;
@@ -1468,7 +1504,8 @@ public partial class AvatarPoseDriver
         }
         else if (!same)
         {
-            // Another item: no ease, weld or two-hand hold left over from the last one.
+            // Another item: no ease, weld, two-hand hold or kept front-turn share left over from the last one.
+            hold.ForgetGuards();
             equipPick = false;
             handoffAt = -10f;
             handoffReweld = false;
@@ -1822,6 +1859,13 @@ public partial class AvatarPoseDriver
     private Vector3 twoPivot;
     private float twoScale = 1f;
     private Vector3 twoQuery;
+
+    /// <summary>A book's two-hand join (<see cref="FollowBookGrips"/>): the pivot and main bone at the join, the book
+    /// point the second hand took, and whether it snapped there.</summary>
+    private Vector3 twoPivot0;
+    private Vector3 twoMain0;
+    private BookHold twoBookHold;
+    private bool twoSnapped;
     private Vector3 twoUpLocal;
     private Vector3 twoUp1;
     private Vector3 twoUp2;
@@ -1896,6 +1940,8 @@ public partial class AvatarPoseDriver
             )
         )
             return;
+        if (hold.IsBook)
+            FollowBookGrips(item, left);
         var axis = twoAxis.N();
         var up = twoUp.N();
         TwoHandPose.Solve(
@@ -1909,7 +1955,9 @@ public partial class AvatarPoseDriver
             ref axis,
             ref up,
             out var tp,
-            out var tr
+            out var tr,
+            // A book's main hand stays on its live point while the spread grows: the free hand takes the slide.
+            holdFirst: hold.IsBook
         );
         twoAxis = axis.U();
         twoUp = up.U();
@@ -1945,14 +1993,15 @@ public partial class AvatarPoseDriver
         float f = HeldItemScale.Factor(item);
         var query = grip1 + (handLocal - grip1) / f;
         bool hasGrip = hold.SecondSpotHold(left, query, out var spot);
+        var drawnSpot = grip1 + (spot - grip1) * f;
         twoGrip2 = TwoHandPose
-            .SecondGrip(
-                handLocal.N(),
-                hasGrip,
-                (grip1 + (spot - grip1) * f).N(),
-                TwoHandPose.SecondGripReach
-            )
+            .SecondGrip(handLocal.N(), hasGrip, drawnSpot.N(), TwoHandPose.SecondGripReach)
             .U();
+        // TwoHandPose.SecondGrip's own test: a hand that closed beyond reach keeps where it closed, on a peer too.
+        twoSnapped = hasGrip && (handLocal - drawnSpot).magnitude <= TwoHandPose.SecondGripReach;
+        twoBookHold = hold.IsBook ? hold.BookSecondHold(query, left) : BookHold.Edge;
+        twoPivot0 = grip1;
+        twoMain0 = main;
         var a = twoGrip2 - main;
         if (a.magnitude < TwoHandPose.MinSpacing)
             return false;
@@ -2000,6 +2049,22 @@ public partial class AvatarPoseDriver
         return true;
     }
 
+    /// <summary>
+    /// Both hands on a book follow their live points while it opens (plan assumption 14): the main bone rides the
+    /// pivot, the drawn shrink's fixed point, so its delta is not scaled; a second hand that snapped rides its book
+    /// point drawn about the pivot at <see cref="HeldItemScale.Factor"/>; one that did not keeps where it closed.
+    /// </summary>
+    private void FollowBookGrips(Item item, bool left)
+    {
+        var pivotNow = hold.HoldPivot(left);
+        float f = HeldItemScale.Factor(item);
+        twoGrip1 = twoMain0 + (pivotNow - twoPivot0);
+        if (twoSnapped)
+            twoGrip2 = pivotNow + (hold.BookPoint(twoBookHold, !left) - pivotNow) * f;
+        twoPivot = pivotNow;
+        twoScale = f;
+    }
+
     /// <summary>While both hands hold the item: where the second hand holds it (<paramref name="grip"/>) and the hand
     /// bone that was placed from (<paramref name="query"/>), both in the item frame of the hold at the join, at game
     /// size. A hand change measures the new main grip from it; self-test vr.596. False when not joined.</summary>
@@ -2008,6 +2073,18 @@ public partial class AvatarPoseDriver
         grip = twoPivot + (twoGrip2 - twoPivot) / twoScale;
         query = twoQuery;
         return twoHandOn;
+    }
+
+    /// <summary>While both hands hold a book: where <see cref="TwoHandGrip"/> puts the main hand bone (physics space, its
+    /// live point <see cref="twoGrip1"/>), so self-test vr.598 can judge the drawn bone's seat apart from its own
+    /// reference. False when not joined or not a book.</summary>
+    internal bool MainBookGrip(out Vector3 bone)
+    {
+        bone = default;
+        if (!twoHandOn || !hold.IsBook || !TryGetItemWorldPose(out var itemPos, out var itemRot))
+            return false;
+        bone = itemPos + itemRot * twoGrip1;
+        return true;
     }
 
     /// <summary>
@@ -2033,6 +2110,10 @@ public partial class AvatarPoseDriver
                 return;
             var ctrlRot = itemRot * Quaternion.Inverse(xRot);
             rig.BoneFromController(itemPos - ctrlRot * xPos, ctrlRot, out p, out r);
+            // A book's main bone on the grip the solve and the weld hold (its live point), not the one-hand pose's,
+            // whose front turn can move as the covers settle.
+            if (hold.IsBook)
+                p = itemPos + itemRot * twoGrip1;
         }
         else
         {
@@ -2120,7 +2201,7 @@ public partial class AvatarPoseDriver
                 rot.N(),
                 fist.N(),
                 hold.HoldPivot(rig.IsLeft).N(),
-                ((hold.BoundsMin + hold.BoundsMax) * 0.5f).N(),
+                hold.Middle(rig.IsLeft).N(),
                 HeldItemScale.Factor(item),
                 hold.Front.N(),
                 ItemFront.EyePoint(rig.IsLeft),
@@ -2255,6 +2336,10 @@ public partial class AvatarPoseDriver
     /// measured it.</summary>
     internal bool HeldGuard(bool left, out float share, out float slide, out float modelDepth) =>
         hold.Guard(left, out share, out slide, out modelDepth);
+
+    /// <summary>Self-test (vr.598): the held book's covers move as the hold reads them, the window in which its
+    /// front-turn share is kept (ItemHoldInfo.Keep); another info's read can run a latch apart.</summary>
+    internal bool HeldBookMoving => hold.BookMoving;
 
     /// <summary>Self-test: the held barrel item's one-hand rotation in the <paramref name="left"/> controller's frame
     /// (its barrel or blade along +Z) and how far that hold turns its grip out of the fist, degrees (0 with

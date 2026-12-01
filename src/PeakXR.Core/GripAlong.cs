@@ -21,8 +21,9 @@ public enum LineSeed
 /// <summary>One <see cref="GripAlong"/> table entry.</summary>
 public readonly struct GripAlongEntry
 {
-    public GripAlongEntry(LineSeed seed, bool atPickup, bool secondAbove)
+    public GripAlongEntry(LineSeed seed, bool atPickup, bool secondAbove, GripSide? side = null)
     {
+        Side = side ?? GripHands.Main;
         Seed = seed;
         AtPickup = atPickup;
         SecondAbove = secondAbove;
@@ -30,8 +31,16 @@ public readonly struct GripAlongEntry
 
     /// <summary>A named line: the stick measured on the drawn mesh, from <paramref name="low"/> along
     /// <paramref name="u"/> (normalised here) for <paramref name="length"/> metres, item frame at game size.</summary>
-    public GripAlongEntry(bool atPickup, bool secondAbove, Vector3 low, Vector3 u, float length)
+    public GripAlongEntry(
+        bool atPickup,
+        bool secondAbove,
+        Vector3 low,
+        Vector3 u,
+        float length,
+        GripSide? side = null
+    )
     {
+        Side = side ?? GripHands.Main;
         AtPickup = atPickup;
         SecondAbove = secondAbove;
         Named = true;
@@ -39,6 +48,10 @@ public readonly struct GripAlongEntry
         U = Vector3.Normalize(u);
         Length = length;
     }
+
+    /// <summary>The chosen grip's hand option (<see cref="GripHands.Resolve"/>): <see cref="GripHands.Main"/> unless
+    /// tagged.</summary>
+    public GripSide Side { get; }
 
     /// <summary>How the walk's first pass is aimed.</summary>
     public LineSeed Seed { get; }

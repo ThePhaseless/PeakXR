@@ -8,7 +8,8 @@ namespace PeakXR.Core;
 /// A held item with both hands on it sits between them: the middle of its two grips on the middle of the two hands,
 /// its grip-to-grip axis along the hand-to-hand axis, and its roll about that axis read from both hands. When the
 /// real hands are farther apart or closer than the grips, each hand is off its grip by half the difference, so neither
-/// hand is exact while the other carries all the error. The roll is each hand's own "up" captured at the join
+/// hand is exact while the other carries all the error; a book is the exception, its main hand exact
+/// (<see cref="Solve"/>'s <c>holdFirst</c>). The roll is each hand's own "up" captured at the join
 /// (<see cref="Capture"/>) and summed, so turning both wrists rolls the item with them and turning one rolls it half
 /// as far. The main hand still drives use and handoff (<see cref="HoldHands"/>); only the pose changes.
 /// </summary>
@@ -26,7 +27,10 @@ public static class TwoHandPose
     /// at <paramref name="hand1"/> and <paramref name="hand2"/>. <paramref name="up1"/> and <paramref name="up2"/> are
     /// each hand's captured up in the world now; <paramref name="upLocal"/> is the item direction across its grip axis
     /// that follows them. <paramref name="axis"/> and <paramref name="up"/> carry the last good hand-to-hand axis and
-    /// up: they are kept when the hands meet or their ups run along the axis, and updated otherwise.
+    /// up: they are kept when the hands meet or their ups run along the axis, and updated otherwise. With
+    /// <paramref name="holdFirst"/> the first grip sits on the first hand and the second grip takes the whole spacing
+    /// mismatch (the turn is the same): a book's spread grows between still hands as it opens, and the hand holding it
+    /// stays on its point while the free hand takes the slide (#221).
     /// </summary>
     public static void Solve(
         Vector3 hand1,
@@ -39,7 +43,8 @@ public static class TwoHandPose
         ref Vector3 axis,
         ref Vector3 up,
         out Vector3 pos,
-        out Quaternion rot
+        out Quaternion rot,
+        bool holdFirst = false
     )
     {
         var span = hand2 - hand1;
@@ -59,7 +64,9 @@ public static class TwoHandPose
         rot = Quaternion.Normalize(
             UnityQuat.Mul(Basis(axis, up), Quaternion.Inverse(Basis(a, UpLocal(a, upLocal))))
         );
-        pos = (hand1 + hand2) * 0.5f - UnityQuat.Rotate(rot, (grip1 + grip2) * 0.5f);
+        pos = holdFirst
+            ? hand1 - UnityQuat.Rotate(rot, grip1)
+            : (hand1 + hand2) * 0.5f - UnityQuat.Rotate(rot, (grip1 + grip2) * 0.5f);
     }
 
     /// <summary>

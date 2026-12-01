@@ -26,7 +26,10 @@ internal sealed partial class SelfTestRunner
         var r = FrameClock.Summarize(FrameClock.Step);
         if (r.Interval.Empty)
             return;
-        Plugin.Log.LogInfo($"[selftest] frames {id}: {r.Line(RenderDriver.CurrentScale)}");
+        // The day-cycle hour at the step's end (DayNightManager.cs:51), as the shots' manifest carries it.
+        var day = DayNightManager.instance;
+        string hour = day != null ? F($", day time {day.timeOfDay:0.00} h") : "";
+        Plugin.Log.LogInfo($"[selftest] frames {id}: {r.Line(RenderDriver.CurrentScale)}{hour}");
         if (r.BudgetMs <= 0f || !r.Trusted)
             return;
         frameSteps++;

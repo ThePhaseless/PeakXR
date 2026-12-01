@@ -181,6 +181,437 @@ public class BookPoseReadingTests
     }
 }
 
+/// <summary>The open book held by its edge or on its tray (#221): the hand bone just past the outer edge, or below.</summary>
+public class BookPoseHeldTests
+{
+    static readonly Vector3 Head = Vector3.Zero;
+    static readonly Vector3 HeadForward = new(0f, 0f, 1f);
+    static readonly Vector2 Half = new(0.4069f, 0.2574f);
+
+    static Vector3 Held(
+        Vector3 hand,
+        bool leftHand,
+        BookHold hold,
+        out Quaternion rot,
+        out float scale
+    )
+    {
+        BookPose.ComputeHeld(
+            hand,
+            Head,
+            HeadForward,
+            leftHand,
+            hold,
+            Half,
+            0.15f,
+            out var pos,
+            out rot,
+            out scale
+        );
+        return pos;
+    }
+
+    /// <summary>Where the edge rule puts the hand bone on the posed page: past the outer edge by
+    /// <see cref="BookPose.OpenEdgeGap"/>, <see cref="BookPose.OpenEdgeDrop"/> of the half height below the centre.</summary>
+    static Vector3 EdgeHand(Vector3 pos, Quaternion rot, float scale, bool leftHand, Vector2 half)
+    {
+        float w = half.X * scale + BookPose.OpenEdgeGap;
+        float v = BookPose.OpenEdgeDrop * half.Y * scale;
+        return pos + UnityQuat.Rotate(rot, new Vector3(leftHand ? -w : w, -v, 0f));
+    }
+
+    /// <summary>Whether the page stands upright as the edge rule meant it (the solve's pitch within 90 degrees): past
+    /// 90 it tips over the head, and its frame turns over, the hand landing above the centre on the far side.</summary>
+    static bool Upright(Vector3 hand, Vector3 pos, Quaternion rot, bool leftHand)
+    {
+        var local = UnityQuat.Rotate(Quaternion.Inverse(rot), hand - pos);
+        return (leftHand ? local.X < 0f : local.X > 0f) && local.Y < 0f;
+    }
+
+    public static TheoryData<bool, float, float, float> EdgePoses =>
+        new()
+        {
+            { false, 0.092f, -0.152f, 0.414f },
+            { true, -0.092f, -0.152f, 0.414f },
+            { false, 0.15f, -0.15f, 0.35f },
+            { true, -0.2f, -0.25f, 0.45f },
+            { false, 0.3f, -0.2f, 0.35f },
+            { true, 0f, 0f, 0.7f },
+            { false, 0.4f, 0.1f, 0.6f },
+            // At the waist and above the eyes: the hand stays on its edge and the page never tips over the head.
+            { false, 0.15f, -0.4f, 0.3f },
+            { true, -0.1f, -0.4f, 0.35f },
+            { false, 0.15f, 0.3f, 0.3f },
+            { false, 0.1f, 0.3f, 0.4f },
+        };
+
+    [Theory]
+    [MemberData(nameof(EdgePoses))]
+    public void Edge_TheHandSitsPastTheOuterEdge_BelowTheCentre(
+        bool leftHand,
+        float x,
+        float y,
+        float z
+    )
+    {
+        var hand = new Vector3(x, y, z);
+        var pos = Held(hand, leftHand, BookHold.Edge, out var rot, out float scale);
+        TestUtil.Near(hand, EdgeHand(pos, rot, scale, leftHand, Half), 1e-4f);
+    }
+
+    [Theory]
+    [MemberData(nameof(EdgePoses))]
+    public void Edge_ThePageFacesTheEye_NoNearerThanOpenNearest(
+        bool leftHand,
+        float x,
+        float y,
+        float z
+    )
+    {
+        var pos = Held(new Vector3(x, y, z), leftHand, BookHold.Edge, out var rot, out float scale);
+        var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
+        TestUtil.Near(Vector3.Normalize(pos - Head), forward, 1e-4f);
+        Assert.True(Vector3.Distance(pos, Head) >= BookPose.OpenNearest - 1e-4f, $"{pos}");
+        Assert.InRange(scale, BookPose.MinOpenScale, 1f);
+        // Not tipped over the head (the solve's cos(pitch) > 0): upright, the hand on its own side, below the centre.
+        Assert.True(
+            Upright(new Vector3(x, y, z), pos, rot, leftHand),
+            $"tipped over: {pos}, {forward}"
+        );
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Edge_TheCentreLiesTowardTheFreeHand(bool leftHand)
+    {
+        var hand = new Vector3(leftHand ? -0.1f : 0.1f, -0.15f, 0.45f);
+        var pos = Held(hand, leftHand, BookHold.Edge, out var rot, out _);
+        float across = Vector3.Dot(pos - hand, UnityQuat.Rotate(rot, Vector3.UnitX));
+        Assert.True(leftHand ? across > 0.2f : across < -0.2f, $"{across}");
+        // The hand holds the lower part of the edge: the page rises above it.
+        Assert.True(pos.Y > hand.Y, $"{pos}");
+    }
+
+    [Fact]
+    public void Edge_FarHands_GetTheWholeBook_NearOnesASmallerOne()
+    {
+        Held(new Vector3(0.3f, -0.1f, 0.7f), false, BookHold.Edge, out _, out float far);
+        Held(new Vector3(0.1f, -0.15f, 0.4f), false, BookHold.Edge, out _, out float near);
+        Assert.Equal(1f, far, 5);
+        Assert.True(near < 0.9f && near > BookPose.MinOpenScale, $"{near}");
+    }
+
+    [Fact]
+    public void Edge_TheScaleGrowsSmoothlyWithReach()
+    {
+        float last = 0f;
+        for (float z = 0.15f; z <= 0.9f; z += 0.001f)
+        {
+            Held(new Vector3(0.1f, -0.15f, z), false, BookHold.Edge, out _, out float scale);
+            Assert.True(scale >= last - 1e-5f, $"{scale} after {last} at {z}");
+            if (last > 0f)
+                Assert.True(scale - last < 0.01f, $"{scale} after {last} at {z}");
+            last = scale;
+        }
+    }
+
+    /// <summary>The natural hold (<c>HoldNaturally</c>, Core <see cref="ItemFront.NaturalGrip"/>), the self-tests' page
+    /// comparison pose, from eyes at the origin looking along +Z: the controller (the fist) 0.45 m out, a little low and
+    /// to its own side, and the hand bone HandBook poses the book from (<c>HandRig.BoneFromController</c>: the
+    /// default 0.07 m <c>Avatar.WristBack</c> back along the forearm, toward the eyes).</summary>
+    internal static void NaturalHold(
+        bool left,
+        out Vector3 fist,
+        out Vector3 bone,
+        out Quaternion grip
+    )
+    {
+        float side = left ? -1f : 1f;
+        var toEyes = Vector3.Normalize(new Vector3(-0.2f * side, 0.33f, -0.9f));
+        fist = -toEyes * ItemFront.ViewDistance;
+        grip = ItemFront.NaturalGrip(toEyes, Vector3.UnitY, left);
+        bone = fist + UnityQuat.Rotate(grip, GripFrame.Forearm * WristBack);
+    }
+
+    /// <summary><c>Avatar.WristBack</c>'s default, metres.</summary>
+    const float WristBack = 0.07f;
+
+    /// <summary>The open Guidebook spread's centre in <c>bookTransform</c>'s frame (book-grips.md, "Open centre"): where
+    /// master's page sat off the pose it gave <c>bookTransform</c>.</summary>
+    static readonly Vector3 SpreadCentre = new(0f, 0.0102f, -0.0278f);
+
+    /// <summary>The solid angle of the page centred on <paramref name="centre"/>, turned <paramref name="rot"/>, half
+    /// sides <paramref name="half"/>, seen from the eyes at the origin, steradians.</summary>
+    internal static float PageSolidAngle(Vector3 centre, Quaternion rot, Vector2 half)
+    {
+        var right = UnityQuat.Rotate(rot, new Vector3(half.X, 0f, 0f));
+        var up = UnityQuat.Rotate(rot, new Vector3(0f, half.Y, 0f));
+        return Triangle(centre - right - up, centre - right + up, centre + right + up)
+            + Triangle(centre - right - up, centre + right + up, centre + right - up);
+
+        static float Triangle(Vector3 a, Vector3 b, Vector3 c)
+        {
+            float la = a.Length(),
+                lb = b.Length(),
+                lc = c.Length();
+            float num = Vector3.Dot(a, Vector3.Cross(b, c));
+            float den =
+                la * lb * lc
+                + Vector3.Dot(a, b) * lc
+                + Vector3.Dot(a, c) * lb
+                + Vector3.Dot(b, c) * la;
+            return MathF.Abs(2f * MathF.Atan2(num, den));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Edge_AtTheNaturalHold_IsAtLeastAsLargeAsMastersPageAboveTheHand(bool left)
+    {
+        // Master posed bookTransform above the controller (BookPose.Compute, the page 0.27 m over it, 0.08 m toward the
+        // free hand, full size) and drew the spread 0.028 m nearer the eyes; the edge hold poses from the hand bone.
+        NaturalHold(left, out var fist, out var bone, out _);
+        BookPose.Compute(
+            fist,
+            Head,
+            HeadForward,
+            left,
+            0.15f,
+            0.08f,
+            out var old,
+            out var oldRot,
+            0.17f
+        );
+        float master = PageSolidAngle(old + UnityQuat.Rotate(oldRot, SpreadCentre), oldRot, Half);
+        var pos = Held(bone, left, BookHold.Edge, out var rot, out float scale);
+        float edge = PageSolidAngle(pos, rot, Half * scale);
+        Assert.True(
+            edge >= master,
+            $"edge {edge} sr at scale {scale} against master's {master} sr"
+        );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Edge_AtTheNaturalHold_TheFistLiesBehindThePage(bool left)
+    {
+        // The fingers wrap the rim, the fist beside it: seen from the eyes the fist lies behind the page's plane, so
+        // no page sample lies behind the fist (#221). Half a fist's thickness (0.06 m at the game's hand) is no
+        // nearer: its front face, the back of the bone's own wrist, sits in the plane.
+        NaturalHold(left, out var fist, out var bone, out _);
+        var pos = Held(bone, left, BookHold.Edge, out var rot, out _);
+        var facing = UnityQuat.Rotate(rot, Vector3.UnitZ);
+        float behind = Vector3.Dot(fist - pos, facing);
+        Assert.True(behind > 0.04f, $"the fist {behind} m behind the page's plane");
+        TestUtil.Near(0f, Vector3.Dot(bone - pos, facing), 1e-4f);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Edge_ThePassportAtTheNaturalHold_IsAtLeastAsLargeAsMasters(bool left)
+    {
+        // The passport canvas (UI.Passport.PassportWidth 0.45 m, 16:9) master placed above the controller at full size
+        // (BookPose.Compute with its half height); the edge hold draws it from the hand bone.
+        var half = new Vector2(0.225f, 0.225f * 9f / 16f);
+        NaturalHold(left, out var fist, out var bone, out _);
+        BookPose.Compute(
+            fist,
+            Head,
+            HeadForward,
+            left,
+            0.15f,
+            0.08f,
+            out var old,
+            out var oldRot,
+            half.Y
+        );
+        float master = PageSolidAngle(old, oldRot, half);
+        BookPose.ComputeHeld(
+            bone,
+            Head,
+            HeadForward,
+            left,
+            BookHold.Edge,
+            half,
+            0.15f,
+            out var pos,
+            out var rot,
+            out float scale
+        );
+        float edge = PageSolidAngle(pos, rot, half * scale);
+        Assert.True(
+            edge >= master,
+            $"edge {edge} sr at scale {scale} against master's {master} sr"
+        );
+    }
+
+    [Fact]
+    public void Edge_AnyHandFromTheWaistToAboveTheEyes_StaysOnItsEdge_AndNeverTipsOver()
+    {
+        // Hands 0.35-0.75 m from the eyes, from 0.6 m below them to 0.3 m above, ahead and to either side.
+        int hands = 0,
+            misses = 0,
+            flips = 0;
+        string worst = "";
+        float worstOff = 0f;
+        foreach (bool left in new[] { false, true })
+        {
+            for (float y = -0.6f; y <= 0.301f; y += 0.025f)
+            for (float x = -0.5f; x <= 0.501f; x += 0.025f)
+            for (float z = 0.1f; z <= 0.601f; z += 0.025f)
+            {
+                var hand = new Vector3(x, y, z);
+                float reach = hand.Length();
+                if (reach < 0.35f || reach > 0.75f)
+                    continue;
+                hands++;
+                var pos = Held(hand, left, BookHold.Edge, out var rot, out float scale);
+                var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
+                if (
+                    !Upright(hand, pos, rot, left)
+                    || Vector3.Dot(Vector3.Normalize(pos - Head), forward) < 0.9999f
+                )
+                    flips++;
+                float off = Vector3.Distance(hand, EdgeHand(pos, rot, scale, left, Half));
+                if (scale > BookPose.MinOpenScale + 1e-4f && off > 1e-3f)
+                {
+                    misses++;
+                    if (off > worstOff)
+                    {
+                        worstOff = off;
+                        worst = $"{hand} {(left ? "left" : "right")}";
+                    }
+                }
+            }
+        }
+        Assert.True(hands > 1000, $"{hands}");
+        Assert.True(
+            misses == 0 && flips == 0,
+            $"{misses} of {hands} hands off their edge (worst {worstOff} m at {worst}), {flips} tipped over"
+        );
+    }
+
+    [Fact]
+    public void Edge_TheCentreNeverComesNearerThanOpenNearest_AtAnyReach()
+    {
+        // A hand pulled in past where even the smallest page fits leaves the edge; the page never comes to the face.
+        for (float z = 0.02f; z <= 0.9f; z += 0.005f)
+        {
+            var hand = new Vector3(0.05f, -0.1f, z);
+            var pos = Held(hand, false, BookHold.Edge, out var rot, out float scale);
+            Assert.True(
+                Vector3.Distance(pos, Head) >= BookPose.OpenNearest - 1e-4f,
+                $"centre {Vector3.Distance(pos, Head)} m out at reach {hand.Length()}"
+            );
+            TestUtil.Near(
+                Vector3.Normalize(pos - Head),
+                UnityQuat.Rotate(rot, Vector3.UnitZ),
+                1e-4f
+            );
+            if (scale > BookPose.MinOpenScale + 1e-4f)
+                TestUtil.Near(hand, EdgeHand(pos, rot, scale, false, Half), 1e-4f);
+        }
+    }
+
+    [Fact]
+    public void Close_GrowsHomeSmoothly_OverTheGamesCloseTween()
+    {
+        // From the natural hold's scale: no jump at the close, 1 once the game's 0.25 s tween ends, and no frame's step
+        // faster than the curve's steepest (out-quad: twice the average rate, at the start).
+        const float from = 0.39f;
+        Assert.Equal(from, BookPose.CloseScale(from, 0f), 5);
+        Assert.Equal(1f, BookPose.CloseScale(from, BookPose.CloseSeconds), 5);
+        Assert.Equal(1f, BookPose.CloseScale(from, 1f), 5);
+        const float dt = 1f / 90f;
+        float last = from;
+        for (float t = dt; t <= BookPose.CloseSeconds + dt; t += dt)
+        {
+            float now = BookPose.CloseScale(from, t);
+            Assert.True(now >= last - 1e-6f, $"{now} after {last} at {t}");
+            Assert.True(
+                now - last <= 2f * (1f - from) * dt / BookPose.CloseSeconds + 1e-5f,
+                $"{now - last} in a frame at {t}"
+            );
+            last = now;
+        }
+    }
+
+    [Theory]
+    [InlineData(0f, 0f, 0f)]
+    [InlineData(0f, -0.3f, 0f)]
+    [InlineData(0.05f, -0.05f, 0.05f)]
+    public void Edge_AHandAtTheEyesStaysFinite(float x, float y, float z)
+    {
+        var pos = Held(new Vector3(x, y, z), false, BookHold.Edge, out var rot, out float scale);
+        Assert.True(float.IsFinite(pos.X) && float.IsFinite(pos.Y) && float.IsFinite(pos.Z));
+        Assert.True(float.IsFinite(rot.W) && float.IsFinite(scale));
+        Assert.Equal(BookPose.MinOpenScale, scale, 5);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Tray_IsComputeWithNoSideAndHalfHeight(bool leftHand)
+    {
+        foreach (
+            var hand in new[] { new Vector3(0f, -0.35f, 0.4f), new Vector3(0.1f, -0.9f, 0.3f) }
+        )
+        {
+            BookPose.ComputeHeld(
+                hand,
+                Head,
+                HeadForward,
+                leftHand,
+                BookHold.Tray,
+                Half,
+                0.15f,
+                out var pos,
+                out var rot,
+                out float scale
+            );
+            Assert.Equal(1f, scale);
+            BookPose.Compute(
+                hand,
+                Head,
+                HeadForward,
+                leftHand,
+                0.15f,
+                0f,
+                out var want,
+                out var wantRot,
+                Half.Y
+            );
+            TestUtil.Near(want, pos);
+            TestUtil.SameRotation(wantRot, rot);
+        }
+    }
+
+    [Fact]
+    public void Tray_FacesTheEyes()
+    {
+        BookPose.ComputeHeld(
+            new Vector3(0f, -0.3f, 0.4f),
+            Head,
+            HeadForward,
+            false,
+            BookHold.Tray,
+            Half,
+            0.15f,
+            out var pos,
+            out var rot,
+            out _
+        );
+        TestUtil.Near(
+            Vector3.Normalize(pos - Head),
+            UnityQuat.Rotate(rot, new Vector3(0f, 0f, 1f))
+        );
+    }
+}
+
 public class PageSwipeTests
 {
     const float Dt = 1f / 90f;

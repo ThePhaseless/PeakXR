@@ -274,4 +274,57 @@ public class HeadUseReachTests
         Assert.False(HeadUseReach.HandReaches(UseGesture.Eat, 0.527f, underWay: false));
         Assert.False(HeadUseReach.HandReaches(UseGesture.Eat, 0.527f, underWay: true));
     }
+
+    [Fact]
+    public void Beside_DropsTheSideOfAnEdgeHeldBook() =>
+        // Half a spread to the side and 0.3 m ahead reads as 0.3 m.
+        Assert.Equal(0.3f, HeadUseReach.Beside(new Vector3(0.45f, 0f, 0.3f), Right), 4);
+
+    [Fact]
+    public void Beside_ALowHandStillReadsItsFullDistance()
+    {
+        var low = new Vector3(0f, -0.5f, 0.2f);
+        Assert.Equal(low.Length(), HeadUseReach.Beside(low, Right), 4);
+    }
+
+    /// <summary>The left hand holds a book's back cover beside the spine, about 0.14 m behind the page; the right hand
+    /// holds the outer edge, beside it. With the open spread's middle at the same (mirrored) place before the eyes,
+    /// both hands read at the same distance, and the right hand's reach is the width-only one it always had.</summary>
+    [Theory]
+    [InlineData(0.75f, 0f)]
+    [InlineData(1f, 0f)]
+    [InlineData(0.75f, 0.05f)]
+    [InlineData(1f, 0.08f)]
+    public void Read_LeftAndRightHandsReadAtTheSameDistance(float factor, float outward)
+    {
+        Assert.True(BookGrip.TryGet("BookOfBones", out var e));
+        // The book faces the eyes: its width along +X, spine up, cover R's thin axis ahead (away from the reader).
+        Vector3 World(Vector3 item) =>
+            Vector3.Dot(item, e.U) * Vector3.UnitX
+            + Vector3.Dot(item, e.V) * Vector3.UnitY
+            + Vector3.Dot(item, e.N) * Vector3.UnitZ;
+        var spot = ReadZone.Spot(Eyes, Vector3.UnitZ);
+        float Reach(bool left)
+        {
+            // The middle sits out to the holding hand's side, mirrored between hands.
+            var middle = spot + (left ? -outward : outward) * Vector3.UnitX;
+            var lead = factor * World(e.OpenOffset(BookHold.Edge, left, factor));
+            var hand = middle - lead;
+            return HeadUseReach.Read(hand - Eyes, lead, Right);
+        }
+        float right = Reach(false);
+        Assert.Equal(right, Reach(true), 2);
+        var rightLead = factor * World(e.OpenOffset(BookHold.Edge, false, factor));
+        var rightHand = spot + outward * Vector3.UnitX - rightLead;
+        Assert.Equal(HeadUseReach.Beside(rightHand - Eyes, Right), right, 2);
+        Assert.True(right <= HeadUseReach.Enter, $"the read spot reads {right:0.000} m");
+    }
+
+    [Fact]
+    public void Beside_TheAxisLengthDoesNotMatter()
+    {
+        var hand = new Vector3(0.45f, -0.1f, 0.3f);
+        Assert.Equal(HeadUseReach.Beside(hand, Right), HeadUseReach.Beside(hand, -3f * Right), 4);
+        Assert.Equal(hand.Length(), HeadUseReach.Beside(hand, Vector3.Zero), 4);
+    }
 }

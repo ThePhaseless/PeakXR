@@ -455,6 +455,12 @@ internal static class Affordance
         }
     }
 
+    /// <summary>A refusal at the hand felt only, whatever <see cref="CueBudget.HapticOnly"/> says of its reason: for a
+    /// site whose missing cue already tells the player (a book's join with no second-grip ring). Recorded as any
+    /// haptic-only refusal. True when this report was felt.</summary>
+    public static bool BuzzAtHand(bool left, DenyReason reason) =>
+        Enabled && BuzzAttempt(left, HandPosition(left), reason);
+
     /// <summary>Deny at the hand itself, for refusals with no spot in the world (two-handed use, a throw).</summary>
     public static bool DenyAtHand(bool left, DenyReason reason, DenyHint hint = default) =>
         DenyAtHand(left, reason, hint, null);

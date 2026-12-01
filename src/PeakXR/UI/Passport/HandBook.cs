@@ -17,7 +17,7 @@ namespace PeakXR.UI.Passport;
 /// </summary>
 internal static class HandBook
 {
-    // Rough half extents of an open guidebook spread, metres; only bound the swipe zone.
+    // Rough half extents of an open guidebook spread, metres, for a guidebook with no book grips (GuidebookHalf).
     private const float GuidebookHalfWidth = 0.25f;
     private const float GuidebookHalfHeight = 0.17f;
 
@@ -26,6 +26,19 @@ internal static class HandBook
 
     /// <summary>The passport canvas, set once ui.world places it through <see cref="PassportPlacement"/>.</summary>
     internal static Canvas PassportCanvas;
+
+    /// <summary>The share of its set width the passport canvas was last placed at (Core
+    /// <see cref="BookPose.OpenScale"/>): a hand held in draws a smaller page nearer.</summary>
+    internal static float PassportScale = 1f;
+
+    // The open guidebook drawn smaller at a near hand (BookPose.OpenScale): its bookTransform and that transform's own
+    // scale before, eased back once the book is no longer posed at the hand. Vanilla never scales it and only moves it
+    // home on close (A/Guidebook.cs:167-168), over the same BookPose.CloseSeconds; the ease's start (Time.time, -1
+    // while posed) and the share it started from.
+    private static Transform scaledBook;
+    private static Vector3 scaledRest;
+    private static float easeStart = -1f;
+    private static float easeFrom = 1f;
 
     internal static void Init(Action<Guidebook> right, Action<Guidebook> left)
     {
@@ -84,34 +97,196 @@ internal static class HandBook
         return !holding || LocalHold.ItemInLeftHand;
     }
 
-    /// <summary>Reading pose above the book hand, facing the eyes, its lower edge clear of the hand
-    /// (<see cref="BookPose"/> with the book's half height).</summary>
+    /// <summary>
+    /// Reading pose at the book hand, facing the eyes (<see cref="BookPose.ComputeHeld"/>): the passport canvas and an
+    /// open double-page guidebook by the hand's outer edge, the guidebook on the tray when its grip choice is 1
+    /// (<see cref="LocalHold.GripChoice"/>); single pages keep <see cref="BookPose.Compute"/> above the hand. By the
+    /// edge the page faces the eyes with the hand holding its rim from outside, drawn smaller for a hand held in so its
+    /// centre stays <see cref="BookPose.OpenNearest"/> from the eyes (<see cref="BookPose.OpenScale"/>). The hand point
+    /// is the hand bone (<see cref="HandRig.BoneFromController"/>); the controller without a built rig. The position is
+    /// the spread's centre, not <c>bookTransform</c>'s origin (<see cref="GuidebookTarget"/>).
+    /// </summary>
     internal static bool TryPose(
         VRRig rig,
         bool left,
         bool passport,
         out Vector3 position,
         out Quaternion rotation
+    ) => TryPose(rig, left, passport, out position, out rotation, out _);
+
+    /// <summary><see cref="TryPose(VRRig, bool, bool, out Vector3, out Quaternion)"/> with the share of its size the
+    /// book or canvas is drawn at (<see cref="BookPose.OpenScale"/>).</summary>
+    internal static bool TryPose(
+        VRRig rig,
+        bool left,
+        bool passport,
+        out Vector3 position,
+        out Quaternion rotation,
+        out float scale
+    ) =>
+        Pose(
+            rig,
+            left,
+            passport ? null : OpenGuidebook(),
+            passport,
+            out position,
+            out rotation,
+            out scale
+        );
+
+    /// <summary>
+    /// Where <paramref name="book"/>'s <c>bookTransform</c> goes so its live open centre (ItemHoldInfo.BookCentreInBook,
+    /// <c>bookTransform</c>-local) lands on the <see cref="TryPose"/> centre: <c>centre - R * (lossyScale x
+    /// centreLocal)</c> at the posed scale, rotation R. The pose itself for a single page, or while
+    /// the book's anchors are static.
+    /// </summary>
+    internal static bool GuidebookTarget(
+        VRRig rig,
+        bool left,
+        Guidebook book,
+        out Vector3 position,
+        out Quaternion rotation
+    ) => GuidebookTarget(rig, left, book, out position, out rotation, out _);
+
+    /// <summary><see cref="GuidebookTarget(VRRig, bool, Guidebook, out Vector3, out Quaternion)"/> with the share of
+    /// its size <c>bookTransform</c> is drawn at there (<see cref="ApplyGuidebookScale"/>).</summary>
+    internal static bool GuidebookTarget(
+        VRRig rig,
+        bool left,
+        Guidebook book,
+        out Vector3 position,
+        out Quaternion rotation,
+        out float scale
+    )
+    {
+        if (!Pose(rig, left, book, false, out position, out rotation, out scale))
+            return false;
+        var info = book != null && book.bookTransform != null ? HeldItemPoints.Info(book) : null;
+        if (info != null && info.BookCentreInBook(out var centre))
+            position -=
+                rotation
+                * Vector3.Scale(
+                    book.bookTransform.lossyScale * (scale / GuidebookScale(book)),
+                    centre
+                );
+        return true;
+    }
+
+    /// <summary>The share of its own size <paramref name="book"/>'s <c>bookTransform</c> is drawn at now (1 when
+    /// HandBook has not scaled it).</summary>
+    internal static float GuidebookScale(Guidebook book) =>
+        book != null
+        && book.bookTransform != null
+        && book.bookTransform == scaledBook
+        && scaledRest.x > 1e-6f
+            ? scaledBook.localScale.x / scaledRest.x
+            : 1f;
+
+    /// <summary>Draws <paramref name="book"/> at <paramref name="scale"/> of its own size, keeping its own scale to
+    /// put back (<see cref="RestoreGuidebookScale"/>).</summary>
+    internal static void ApplyGuidebookScale(Transform book, float scale)
+    {
+        if (book != scaledBook)
+        {
+            RestoreGuidebookScale();
+            scaledBook = book;
+            scaledRest = book.localScale;
+        }
+        easeStart = -1f;
+        SetScale(book, scaledRest * scale);
+    }
+
+    /// <summary>Grows the last scaled guidebook back to its own size over <see cref="BookPose.CloseSeconds"/>, a step
+    /// each frame it is no longer posed at the hand (it closed or left the hand): the game carries it home over the same
+    /// time, so it never jumps in size before the eyes.</summary>
+    internal static void EaseGuidebookScaleHome()
+    {
+        if (scaledBook == null)
+        {
+            scaledBook = null;
+            return;
+        }
+        if (easeStart < 0f)
+        {
+            easeStart = Time.time;
+            easeFrom = scaledRest.x > 1e-6f ? scaledBook.localScale.x / scaledRest.x : 1f;
+        }
+        float elapsed = Time.time - easeStart;
+        if (elapsed >= BookPose.CloseSeconds)
+            RestoreGuidebookScale();
+        else
+            SetScale(scaledBook, scaledRest * BookPose.CloseScale(easeFrom, elapsed));
+    }
+
+    /// <summary>Puts the last scaled guidebook back at its own size at once: VR stopped, or the hand pose failed and the
+    /// game's own reading pose takes it (A/Guidebook.cs:176-182).</summary>
+    internal static void RestoreGuidebookScale()
+    {
+        if (scaledBook != null)
+            SetScale(scaledBook, scaledRest);
+        scaledBook = null;
+        easeStart = -1f;
+    }
+
+    // Written only on a change: LateUpdate and the before-render pose both set it each frame.
+    private static void SetScale(Transform book, Vector3 want)
+    {
+        if (book.localScale != want)
+            book.localScale = want;
+    }
+
+    private static bool Pose(
+        VRRig rig,
+        bool left,
+        Guidebook book,
+        bool passport,
+        out Vector3 position,
+        out Quaternion rotation,
+        out float scale
     )
     {
         position = default;
         rotation = Quaternion.identity;
+        scale = 1f;
         var hand = rig != null ? rig.Hand(left) : null;
         if (hand == null || rig.Head == null)
             return false;
+        var bone = hand.position;
+        var built = HandRig.Built(left);
+        built?.BoneFromController(hand.position, hand.rotation, out bone, out _);
         var cfg = PassportFeature.Settings;
         var head = rig.Head;
-        BookPose.Compute(
-            hand.position.ToNumerics(),
-            head.position.ToNumerics(),
-            head.forward.ToNumerics(),
-            left,
-            cfg.BookLift.Value,
-            cfg.BookSide.Value,
-            out var pos,
-            out var rot,
-            HalfExtents(passport).y
-        );
+        // The full size: the rule picks the share it is drawn at.
+        var half = passport ? PassportHalf() : GuidebookHalf(book) / GuidebookScale(book);
+        System.Numerics.Vector3 pos;
+        System.Numerics.Quaternion rot;
+        // Only the two-page Guidebook has book grips (Core BookGrip); single pages and the scroll sit above the hand.
+        var info = passport || book == null ? null : HeldItemPoints.Info(book);
+        if (passport || (info != null && info.IsBook))
+            BookPose.ComputeHeld(
+                bone.ToNumerics(),
+                head.position.ToNumerics(),
+                head.forward.ToNumerics(),
+                left,
+                !passport && LocalHold.GripChoice == 1 ? BookHold.Tray : BookHold.Edge,
+                new System.Numerics.Vector2(half.x, half.y),
+                cfg.BookLift.Value,
+                out pos,
+                out rot,
+                out scale
+            );
+        else
+            BookPose.Compute(
+                bone.ToNumerics(),
+                head.position.ToNumerics(),
+                head.forward.ToNumerics(),
+                left,
+                cfg.BookLift.Value,
+                cfg.BookSide.Value,
+                out pos,
+                out rot,
+                half.y
+            );
         position = pos.ToUnity();
         rotation = new Quaternion(rot.X, rot.Y, rot.Z, rot.W);
         return true;
@@ -136,11 +311,13 @@ internal static class HandBook
             : centre;
     }
 
-    /// <summary>Half size of the open book for the swipe zone, metres.</summary>
-    internal static Vector2 HalfExtents(bool passport)
+    /// <summary>Half size of the open book as drawn, metres: the swipe zone.</summary>
+    internal static Vector2 HalfExtents(bool passport) =>
+        passport ? PassportHalf() * PassportScale : GuidebookHalf(OpenGuidebook());
+
+    /// <summary>The passport canvas's half size at its set width, metres.</summary>
+    private static Vector2 PassportHalf()
     {
-        if (!passport)
-            return new Vector2(GuidebookHalfWidth, GuidebookHalfHeight);
         var halfWidth = 0.5f * PassportFeature.Settings.PassportWidth.Value;
         var aspect = 9f / 16f;
         if (PassportCanvas != null)
@@ -150,6 +327,16 @@ internal static class HandBook
                 aspect = size.y / size.x;
         }
         return new Vector2(halfWidth, halfWidth * aspect);
+    }
+
+    /// <summary>The open guidebook's half size (ItemHoldInfo.BookHalfSize, metres at <c>bookTransform</c>'s world
+    /// scale), else the rough constants.</summary>
+    private static Vector2 GuidebookHalf(Guidebook book)
+    {
+        var info = book != null ? HeldItemPoints.Info(book) : null;
+        return info != null && info.BookHalfSize(out var half)
+            ? half
+            : new Vector2(GuidebookHalfWidth, GuidebookHalfHeight);
     }
 
     private static bool FlipPassport(PassportManager passport, int dir)
@@ -220,15 +407,19 @@ internal sealed class PassportPlacement : ICanvasPlacement
                 HandBook.BookInLeftHand(),
                 true,
                 out position,
-                out rotation
+                out rotation,
+                out float scale
             )
         )
         {
             Uncrop();
+            HandBook.PassportScale = 1f;
             position = default;
             rotation = Quaternion.identity;
             return PlacementResult.Default;
         }
+        HandBook.PassportScale = scale;
+        widthMeters *= scale;
         position = HandBook.PivotFor(
             (RectTransform)canvas.transform,
             position,
@@ -297,6 +488,8 @@ internal sealed class HandBookRuntime : MonoBehaviour
         if (!VRSession.Active || rig == null || rig.Head == null)
         {
             passportWasOpen = false;
+            HeldPassport.HideWhileOpen(false);
+            HandBook.RestoreGuidebookScale();
             Forget();
             PassportPoke.Reset();
             return;
@@ -308,6 +501,8 @@ internal sealed class HandBookRuntime : MonoBehaviour
         var guidebook = cfg.GuidebookAtHand.Value ? HandBook.OpenGuidebook() : null;
         if (guidebook != null)
             PoseGuidebook(guidebook, rig, left);
+        else
+            HandBook.EaseGuidebookScaleHome();
 
         // The passport window wins; it blocks player input, so no guidebook is being read meanwhile.
         var passport =
@@ -315,6 +510,8 @@ internal sealed class HandBookRuntime : MonoBehaviour
             && cfg.PassportAtHand.Value
             && UIWorldRuntime.Ready
             && HandBook.PassportCanvas != null;
+        // Open at the hand, the page stands in for the closed passport in the same fist.
+        HeldPassport.HideWhileOpen(passport);
         UnityEngine.Object book = passport ? PassportManager.instance : guidebook;
         // Try-on by touch: the free hand pokes a cosmetic cell (swipe setting or not).
         if (passport)
@@ -357,9 +554,12 @@ internal sealed class HandBookRuntime : MonoBehaviour
         if (free == null)
             return;
         var local = Quaternion.Inverse(rotation) * (free.position - position);
-        // A pointing index presses a cell (PassportPoke), it does not turn the page.
+        // A pointing index presses a cell (PassportPoke), it does not turn the page. A closing grip reaches for the
+        // book's edge or tray, which the open spread's swipe zone covers (the open guidebook takes no second hand,
+        // ItemHoldInfo.BookPosedAway, so no join outlasts it).
         var blocked =
             VRInput.Hand(freeLeft).Trigger > TriggerBlock
+            || VRInput.Hand(freeLeft).Grip > TriggerBlock
             || (passport && PassportPoke.Pointing(freeLeft));
         var dir = swipe.Update(local.ToNumerics(), blocked, Time.unscaledDeltaTime);
         if (dir == 0)
@@ -416,14 +616,23 @@ internal sealed class HandBookRuntime : MonoBehaviour
             && canvas != null
             && HandBook.PassportOpen
             && WorldCanvases.IsConverted(canvas)
-            && HandBook.TryPose(rig, left, true, out var position, out var rotation)
+            && HandBook.TryPose(
+                rig,
+                left,
+                true,
+                out var position,
+                out var rotation,
+                out float scale
+            )
+            // The canvas stays at the width Place set this frame: a pose for another size would sit the page off it.
+            && Mathf.Abs(scale - HandBook.PassportScale) <= 0.01f * HandBook.PassportScale
         )
             canvas.transform.SetPositionAndRotation(
                 HandBook.PivotFor(
                     (RectTransform)canvas.transform,
                     position,
                     rotation,
-                    cfg.PassportWidth.Value
+                    cfg.PassportWidth.Value * HandBook.PassportScale
                 ),
                 rotation
             );
@@ -434,8 +643,25 @@ internal sealed class HandBookRuntime : MonoBehaviour
     private static void PoseGuidebook(Guidebook guidebook, VRRig rig, bool left)
     {
         var book = guidebook.bookTransform;
-        if (book != null && HandBook.TryPose(rig, left, false, out var position, out var rotation))
+        if (
+            book != null
+            && HandBook.GuidebookTarget(
+                rig,
+                left,
+                guidebook,
+                out var position,
+                out var rotation,
+                out float scale
+            )
+        )
+        {
+            // Scaled first: the target already places the centre at this scale.
+            HandBook.ApplyGuidebookScale(book, scale);
             book.SetPositionAndRotation(position, rotation);
+        }
+        // No hand pose (no tracked hand this frame): the game's own reading pose takes the book, at its own size.
+        else if (book != null)
+            HandBook.RestoreGuidebookScale();
     }
 
     private void Forget()

@@ -199,8 +199,13 @@ internal sealed partial class SelfTestRunner
         bool face = HeldGestures.AtFace;
         bool other = GestureRequests.PrimaryHeld && !face;
         bool trigger = PhysicalInteraction.PrimaryDown;
-        float handEyes = HeldGestures.HandToEyes(left);
-        bool reach = HeadUseReach.HandReaches(ItemGestures.UseOf(item), handEyes, false);
+        var use = ItemGestures.UseOf(item);
+        // The read's own reach: an edge-held book's runs to its middle, beside or in front of the hand.
+        float handEyes =
+            use == UseGesture.Read
+                ? HeldGestures.ReadHandToEyes(rig, left, item)
+                : HeldGestures.HandToEyes(left);
+        bool reach = HeadUseReach.HandReaches(use, handEyes, false);
         sweepGesture.Mouth |= mouth;
         sweepGesture.Face |= face;
         sweepGesture.Other |= other;
@@ -911,7 +916,8 @@ internal sealed partial class SelfTestRunner
             Wrist = float.NaN,
             Facing = float.NaN,
         };
-        var mid = (info.BoundsMin + info.BoundsMax) * 0.5f;
+        // A book's middle is its open spread's centre, rigid to the hand (ItemHoldInfo.Middle).
+        var mid = info.Middle(left);
         middle = t.TransformPoint(mid);
         if (vr != null)
             HeldItemPoints.World(item, vr.Hand(left), left, mid, out middle);
@@ -1045,14 +1051,30 @@ internal sealed partial class SelfTestRunner
                     info.GripLeft.localPosition,
                     s
                 );
-            var effL = info.SecondGripLocal;
-            var second = FistOnGrip(effL, info.SecondGripRotLocal, leftRig);
-            r.SecondGap = DrawnGap(
-                item,
-                info.HoldLocal(second, left, primaryGrip: false),
-                info.HoldLocal(effL, left, primaryGrip: false),
-                s
-            );
+            if (info.IsBook)
+            {
+                // A book's free hand takes its own edge as authored, in its own rig: no point of it mirrors.
+                var freeRig = driver.HandRigOf(!left);
+                var edge = info.BookPoint(BookHold.Edge, !left);
+                if (freeRig != null)
+                    r.SecondGap = DrawnGap(
+                        item,
+                        FistOnGrip(edge, info.BookRotFor(BookHold.Edge, !left), freeRig),
+                        edge,
+                        s
+                    );
+            }
+            else
+            {
+                var effL = info.SecondGripLocal;
+                var second = FistOnGrip(effL, info.SecondGripRotLocal, leftRig);
+                r.SecondGap = DrawnGap(
+                    item,
+                    info.HoldLocal(second, left, primaryGrip: false),
+                    info.HoldLocal(effL, left, primaryGrip: false),
+                    s
+                );
+            }
         }
         // The game's fists as the right hold read them: the passport shrinks about the hand that holds it
         // (HeldPassport), so in the left hand the game's right-hold points lie off its shrunk colliders (its left hold
@@ -1076,7 +1098,10 @@ internal sealed partial class SelfTestRunner
                 : float.NaN;
         var fistLocal = t.InverseTransformPoint(HeldItemScale.FromVisual(item, fist));
         var nearLocal = t.InverseTransformPoint(near);
-        var eff = info.GripLocal;
+        // A book's grip is its chosen live edge or tray for this hand, as authored (ItemHoldInfo.BookPoint).
+        var eff = info.IsBook
+            ? info.BookPoint(info.Choice == 1 ? BookHold.Tray : BookHold.Edge, left)
+            : info.GripLocal;
         var gameR = info.GripRight != null ? info.GripRight.localPosition : Vector3.zero;
         float shiftL = info.HasSecondGrip ? info.LeftGripShift.magnitude : float.NaN;
         string moved =

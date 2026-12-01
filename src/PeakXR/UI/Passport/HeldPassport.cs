@@ -12,7 +12,9 @@ namespace PeakXR.UI.Passport;
 /// the local holder's copy shrinks about the holding hand's grip (ItemHoldInfo.HoldPivot: <c>Hand_R</c>, or where the
 /// left hold puts it) to palm size. Only this client's visuals and
 /// collider change (its body keeps game-size mass properties); peers keep their own vanilla copy, and the item is
-/// restored the moment it leaves the hand.
+/// restored the moment it leaves the hand. While its page is open at the hand (HandBook) the closed copy is not drawn
+/// at all: the open booklet stands in for it, and the closed one in the same fist would lie over the page's corner
+/// (#221).
 /// </summary>
 internal static class HeldPassport
 {
@@ -26,6 +28,13 @@ internal static class HeldPassport
     private static readonly List<MeshFilter> filters = new();
     private static Item current;
     private static bool currentLeft;
+    private static bool currentIsPassport;
+
+    // The renderers HideWhileOpen forced off (each was drawn by that flag before), to let exactly those draw again; the
+    // scratch list they are found through.
+    private static readonly List<Renderer> hidden = new();
+    private static readonly List<Renderer> found = new();
+    private static bool hiding;
     private static bool waitLogged;
     private static readonly ItemHoldInfo hold = new();
     private static Rigidbody body;
@@ -44,10 +53,12 @@ internal static class HeldPassport
         Restore();
         current = item;
         currentLeft = left;
+        currentIsPassport = false;
         // Action_Passport (A/Action_Passport.cs:1) marks the passport whatever the item is called; the game finds
         // item actions in children too (Item.cs:520).
         if (item == null || item.GetComponentInChildren<Action_Passport>() == null)
             return;
+        currentIsPassport = true;
         // The pivot is the holding hand's grip, which needs the grip fit, measured at game size: wait for it while
         // one can come. Without both hand rigs none will, and the game grip (or its plain mirror) stands in.
         if (
@@ -63,6 +74,52 @@ internal static class HeldPassport
         }
         waitLogged = false;
         Shrink(item, hold.HoldPivot(left).ToNumerics());
+    }
+
+    /// <summary>
+    /// Per frame, after <see cref="Update"/>: the local VR player's held passport is not drawn while
+    /// <paramref name="open"/> (its page is open at the hand), and drawn again on every way out: the page closing, the
+    /// item leaving the hand or changing (<see cref="Update"/>), VR stopping (Update with false). Only renderers'
+    /// <c>forceRenderingOff</c> flags change, never <c>enabled</c>, which the game owns (Item.HideRenderers,
+    /// Item.cs:789-795) and which the hold reads (the weld's <c>mainRenderer.bounds</c>, ItemGrabShape): colliders,
+    /// bounds, the game's logic and peers are untouched.
+    /// </summary>
+    public static void HideWhileOpen(bool open)
+    {
+        bool want = open && currentIsPassport && current != null;
+        if (want == hiding)
+            return;
+        if (!want)
+        {
+            Unhide();
+            return;
+        }
+        hiding = true;
+        current.GetComponentsInChildren(true, found);
+        foreach (var r in found)
+        {
+            if (r != null && !r.forceRenderingOff)
+            {
+                r.forceRenderingOff = true;
+                hidden.Add(r);
+            }
+        }
+        found.Clear();
+    }
+
+    /// <summary>True while HandBook keeps the held passport's closed copy out of sight (self-test vr.70).</summary>
+    internal static bool Hidden => hiding;
+
+    private static void Unhide()
+    {
+        // A despawned item (scene load, drop into the void) takes its renderers with it.
+        foreach (var r in hidden)
+        {
+            if (r != null)
+                r.forceRenderingOff = false;
+        }
+        hidden.Clear();
+        hiding = false;
     }
 
     /// <summary>True while <paramref name="item"/> is the held passport drawn smaller: its colliders are shrunk then,
@@ -132,6 +189,7 @@ internal static class HeldPassport
 
     private static void Restore()
     {
+        Unhide();
         for (int i = 0; i < parts.Count; i++)
         {
             // A despawned item takes its parts with it.

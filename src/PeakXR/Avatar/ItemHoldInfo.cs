@@ -71,16 +71,33 @@ internal sealed class ItemHoldInfo
     public bool SecondGrip(bool primaryLeft, out Vector3 world)
     {
         world = default;
-        if (!HasSecondGrip)
+        if (!HasSecondGrip || !SecondOffered(primaryLeft))
             return false;
-        world = HeldItemScale.ToVisual(
-            item,
-            item.transform.TransformPoint(
-                HoldLocal(SecondGripLocal, primaryLeft, primaryGrip: false)
-            )
-        );
+        // A book's free hand takes its own live edge, as authored: its edges never mirror (plan assumption 9a).
+        var local = IsBook
+            ? BookPoint(BookHold.Edge, !primaryLeft)
+            : HoldLocal(SecondGripLocal, primaryLeft, primaryGrip: false);
+        world = HeldItemScale.ToVisual(item, item.transform.TransformPoint(local));
         return true;
     }
+
+    /// <summary>The second point resolves for the free hand of the <paramref name="primaryLeft"/> hold
+    /// (<see cref="GripHands.Resolve"/>): a point that is <see cref="GripTake.None"/> for it is not offered, so it
+    /// shows no ring and takes no snap. A book's free hand has its own edge, unless the book is
+    /// <see cref="BookPosedAway"/>.</summary>
+    private bool SecondOffered(bool primaryLeft) =>
+        IsBook ? !BookPosedAway : GripHands.Resolve(SecondSide, !primaryLeft) != GripTake.None;
+
+    /// <summary>The local holder's open Guidebook: vanilla (Guidebook.cs:176-182) or HandBook.PoseGuidebook moves
+    /// <c>bookTransform</c> off its rest, while the book points stay in the item frame through the rest matrix
+    /// (<see cref="BookGripEntry.BookRestInItem"/>). A second grip there would sit in empty air, so none is offered and
+    /// the press is refused (<see cref="JoinRefusedAt"/>). Books only: a single-page guidebook keeps its plain second
+    /// grip.</summary>
+    internal bool BookPosedAway =>
+        IsBook
+        && item is Guidebook { isOpen: true } g
+        && g.holderCharacter != null
+        && g.holderCharacter.IsLocal;
 
     /// <summary>
     /// World ends of the segment the secondary hand may close on (<see cref="SecondLineHold"/>), where the item is
@@ -153,6 +170,14 @@ internal sealed class ItemHoldInfo
     internal bool SecondSpotHold(bool primaryLeft, Vector3 hand, out Vector3 spot)
     {
         spot = default;
+        if (IsBook)
+        {
+            // The nearer offered point: the free hand's own edge, or the tray while the main point leaves it free.
+            if (!HasSecondGrip || !SecondOffered(primaryLeft))
+                return false;
+            spot = BookPoint(BookSecondHold(hand, primaryLeft), !primaryLeft);
+            return true;
+        }
         if (!SecondLineHold(primaryLeft, out var a, out var b))
             return false;
         spot = TwoHandPose.NearestOnLine(hand.N(), a.N(), b.N()).U();
@@ -208,8 +233,16 @@ internal sealed class ItemHoldInfo
     internal bool SecondLineHold(bool primaryLeft, out Vector3 a, out Vector3 b, out bool fore)
     {
         fore = false;
-        if (!SecondLine(out a, out b))
+        a = b = default;
+        if (!SecondOffered(primaryLeft) || !SecondLine(out a, out b))
             return false;
+        if (IsBook)
+        {
+            // The free hand's own edge as a single point, never mirrored: the open spine sits at x = -0.2, off the
+            // books' x = 0 left-hold plane.
+            a = b = BookPoint(BookHold.Edge, !primaryLeft);
+            return true;
+        }
         if (hasFore && ForeEnds(primaryLeft, out var fa, out var fb))
         {
             a = fa;
@@ -300,31 +333,38 @@ internal sealed class ItemHoldInfo
         && !item.rightHandOnly
         && !Strap
         && (
-            GripLeft != null
+            book != null
+            || GripLeft != null
             || (hasMove && moveEntry.Second != SecondGripKind.Game && GripRight != null)
         );
 
     /// <summary>The second grip in the item frame for a right-primary hold at game size: <c>Hand_L</c>, or the grip
-    /// <see cref="SecondKind"/> names, plus its close-in shift; else the effective primary grip.</summary>
+    /// <see cref="SecondKind"/> names, plus its close-in shift; else the effective primary grip. Right-primary frame;
+    /// for a book (the live left edge), hand-aware callers use <see cref="BookPoint"/>/<see cref="BookRotFor"/>.</summary>
     internal Vector3 SecondGripLocal
     {
         get
         {
             if (!HasSecondGrip)
                 return GripLocal;
+            if (IsBook)
+                return BookPoint(BookHold.Edge, forLeft: true);
             SecondBase(SecondKind, out var pos, out _);
             return pos + LeftGripShift;
         }
     }
 
     /// <summary>The second grip's rotation in the item frame, right-primary frame like <see cref="SecondGripLocal"/>:
-    /// <c>Hand_L</c>'s, or the mirrored <c>Hand_R</c> pose's (<see cref="SecondKind"/>); else the holding grip's.</summary>
+    /// <c>Hand_L</c>'s, or the mirrored <c>Hand_R</c> pose's (<see cref="SecondKind"/>); else the holding grip's.
+    /// Right-primary frame; for a book, hand-aware callers use <see cref="BookPoint"/>/<see cref="BookRotFor"/>.</summary>
     internal Quaternion SecondGripRotLocal
     {
         get
         {
             if (!HasSecondGrip)
                 return GripRotLocal;
+            if (IsBook)
+                return BookRotFor(BookHold.Edge, forLeft: true);
             SecondBase(SecondKind, out _, out var rot);
             return rot;
         }
@@ -392,6 +432,12 @@ internal sealed class ItemHoldInfo
         a = b = default;
         if (!HasSecondGrip)
             return false;
+        if (IsBook)
+        {
+            // The free hand's edge in the right-primary frame: the left edge, one point.
+            a = b = BookPoint(BookHold.Edge, forLeft: true);
+            return true;
+        }
         ref readonly var f = ref Left();
         if (f.HasLine)
         {
@@ -408,23 +454,57 @@ internal sealed class ItemHoldInfo
     /// <c>Hand_L</c> for the second) where this hold has it: reflected across the item's left-hold plane and shifted
     /// back onto the item for a left-primary hold (<see cref="LeftHold"/>).
     /// </summary>
-    public Vector3 HoldLocal(Vector3 gameLocal, bool primaryLeft, bool primaryGrip)
+    public Vector3 HoldLocal(Vector3 gameLocal, bool primaryLeft, bool primaryGrip) =>
+        primaryGrip
+            ? HoldLocal(gameLocal, MainSide, primaryLeft, primaryGrip: true)
+            : HoldLocal(gameLocal, SecondSide, !primaryLeft, primaryGrip: false);
+
+    /// <summary>
+    /// A grip point of <paramref name="side"/>, authored in the right-primary frame, where the
+    /// <paramref name="takerLeft"/> hand takes it (<see cref="GripHands.Resolve"/>): unchanged as authored, reflected
+    /// across the item's left-hold plane plus <c>Shift</c> (<paramref name="primaryGrip"/>) or <c>SecondShift</c> when
+    /// mirrored. A point that resolves <see cref="GripTake.None"/> comes back unchanged: callers gate on it first.
+    /// </summary>
+    public Vector3 HoldLocal(Vector3 point, in GripSide side, bool takerLeft, bool primaryGrip)
     {
-        if (!primaryLeft || item == null)
-            return gameLocal;
-        // The strap hold's left hand is the plain mirror across x = 0, once (PackStrap.StrapOf).
+        if (item == null)
+            return point;
+        // The strap carry (GripHands.Strap: either hand, as authored) is no reflection across the left-hold plane: the
+        // holding hand takes its own strap point, which for the left is the plain mirror across x = 0, once
+        // (PackStrap.StrapOf).
         if (Strap)
-            return PackStrap.StrapOf(true, gameLocal.N()).U();
+            return PackStrap.StrapOf(primaryGrip ? takerLeft : !takerLeft, point.N()).U();
+        if (GripHands.Resolve(side, takerLeft) != GripTake.Mirrored)
+            return point;
         ref readonly var left = ref Left();
-        return LeftHold.Reflect(gameLocal.N(), left.Mirror).U()
+        return LeftHold.Reflect(point.N(), left.Mirror).U()
             + (primaryGrip ? left.Shift : left.SecondShift);
     }
+
+    /// <summary>The main point's hand option: a pack's <see cref="GripHands.Strap"/> (#257), the move's, the chosen grip
+    /// along a stick's, else <see cref="GripHands.Main"/>. Never consulted for a book, whose callers take the book
+    /// branch first.</summary>
+    internal GripSide MainSide =>
+        Strap ? GripHands.Strap
+        : hasMove ? moveEntry.Side
+        : hasAlong ? alongEntry.Side
+        : GripHands.Main;
+
+    /// <summary>The second point's hand option: the fore line's, else the second kind's. The kind the entry names, not
+    /// <see cref="SecondKind"/>, so a side never reads the fit; every kind's side is <see cref="GripHands.Second"/>
+    /// today.</summary>
+    internal GripSide SecondSide =>
+        hasFore
+            ? foreEntry.Side
+            : GripHands.SecondSide(hasMove ? moveEntry.Second : SecondGripKind.Game);
 
     /// <summary>How far this hold's fist (the holding hand's with <paramref name="primaryGrip"/>, else the second
     /// hand's: the controller origin with that hand's bone on the effective grip) is from the item's colliders,
     /// metres; NaN without that grip, an enabled collider or the fit. Self-test vr.244.</summary>
     internal float HoldGap(bool primaryLeft, bool primaryGrip)
     {
+        if (IsBook)
+            return BookHoldGap(primaryLeft, primaryGrip);
         var rig = HandRig.Built(!primaryGrip);
         if (item == null || rig == null || (primaryGrip ? GripRight == null : !HasSecondGrip))
             return float.NaN;
@@ -434,6 +514,19 @@ internal sealed class ItemHoldInfo
             ? Fist(rig, GripLocal, GripRotLocal)
             : Fist(rig, SecondGripLocal, SecondGripRotLocal);
         float gap = Gap(HoldLocal(fist, primaryLeft, primaryGrip), out _);
+        return float.IsInfinity(gap) ? float.NaN : gap;
+    }
+
+    /// <summary><see cref="HoldGap"/> on a book: the taker's own fist on its point as authored (the chosen hold for the
+    /// main hand, the free hand's own edge for the second), with no mirror.</summary>
+    private float BookHoldGap(bool primaryLeft, bool primaryGrip)
+    {
+        bool taker = primaryGrip ? primaryLeft : !primaryLeft;
+        var rig = HandRig.Built(taker);
+        if (rig == null || !FitReady || HeldItemScale.Scaled(item))
+            return float.NaN;
+        var h = primaryGrip ? ChoiceHold : BookHold.Edge;
+        float gap = Gap(Fist(rig, BookPoint(h, taker), BookRotFor(h, taker)), out _);
         return float.IsInfinity(gap) ? float.NaN : gap;
     }
 
@@ -553,7 +646,7 @@ internal sealed class ItemHoldInfo
             if (!Left().LongAxis)
                 return true;
             ref readonly var left = ref Left();
-            var grip = GripLocal.N();
+            var grip = (IsBook ? HoldPivot(false) : GripLocal).N();
             return LeftHold.TurnsEnd(
                 left.Mirror,
                 grip,
@@ -566,11 +659,198 @@ internal sealed class ItemHoldInfo
     /// pivot the item is drawn smaller about.</summary>
     public Vector3 HoldPivot(bool primaryLeft)
     {
-        var pivot = HoldLocal(GripLocal, primaryLeft, primaryGrip: true);
+        if (IsBook)
+            return BookPoint(ChoiceHold, primaryLeft);
+        var side = MainSide;
+        var pivot =
+            GripHands.Resolve(side, primaryLeft) == GripTake.None
+                ? NoMainPoint(primaryLeft)
+                : HoldLocal(GripLocal, side, primaryLeft, primaryGrip: true);
         sbyte choice = Choice;
         if (choice == 0)
             return pivot;
         return pivot + ChosenAlong(primaryLeft, choice) * Left().MainU;
+    }
+
+    /// <summary>No main point resolves for the <paramref name="primaryLeft"/> hand (plan assumption 2; no table entry
+    /// does this): it keeps the reflected game grip, logged once per item.</summary>
+    private Vector3 NoMainPoint(bool primaryLeft)
+    {
+        if (noMainLogged.Add(item.itemID * 2 + (primaryLeft ? 1 : 0)))
+            Plugin.Log.LogInfo(
+                $"[avatar] grip side {item.name}: no point for {(primaryLeft ? "left" : "right")}"
+            );
+        return HoldLocal(GripLocal, GripHands.Main, primaryLeft, primaryGrip: true);
+    }
+
+    private static readonly HashSet<int> noMainLogged = new();
+
+    /// <summary>The bound item has book grips (Core <see cref="BookGrip"/>: the Book of Bones and the double-page
+    /// Guidebook): an outer edge per hand and the tray, live from the cover bones, in place of the game's corner
+    /// grips. Every book caller takes its book branch before <see cref="MainSide"/>/<see cref="SecondSide"/>.</summary>
+    internal bool IsBook => item != null && book != null;
+
+    /// <summary>The bound book's covers are opening or closing (<see cref="BookAnchors.Moving"/>).</summary>
+    internal bool BookMoving => IsBook && anchors.Moving;
+
+    /// <summary>The book hold the main hand's choice names.</summary>
+    private BookHold ChoiceHold => Choice == 1 ? BookHold.Tray : BookHold.Edge;
+
+    /// <summary>
+    /// Where the <paramref name="forLeft"/> hand bone sits on the bound book's <paramref name="hold"/>: its own live
+    /// edge (for the left hand the right edge's mirror, Core <see cref="BookGrip.LeftOf"/>) or the tray
+    /// (<see cref="BookAnchors"/>), plus the fist seated on the drawn book (Core
+    /// <see cref="BookGripEntry.HandOffset"/> at <see cref="HeldItemScale.Factor"/>). Item frame, game size, as
+    /// authored for that hand: no book point mirrors. Zero when the item is no book.
+    /// </summary>
+    internal Vector3 BookPoint(BookHold hold, bool forLeft)
+    {
+        if (!IsBook)
+            return Vector3.zero;
+        anchors.Points(out var r, out var l, out var t, out _);
+        var anchor =
+            hold == BookHold.Tray ? t
+            : forLeft ? l
+            : r;
+        return anchor + book.HandOffset(hold, forLeft, HeldItemScale.Factor(item)).U();
+    }
+
+    /// <summary>The bound book's live centre between its two outer edges (item frame, game size), which the two hands'
+    /// points (the right edge and its mirror) mark only within BookOfBones' 0.0065 m centre offset; zero when the item
+    /// is no book.</summary>
+    internal Vector3 BookCentre
+    {
+        get
+        {
+            if (!IsBook)
+                return Vector3.zero;
+            anchors.Points(out _, out _, out _, out var c);
+            return c;
+        }
+    }
+
+    /// <summary>The <paramref name="forLeft"/> hand's rotation on the bound book's <paramref name="hold"/>, item
+    /// frame, as drawn: the right-frame grip (Core <see cref="BookGripEntry.BoneRotation"/> from <c>Hand_R</c>, through
+    /// the right rig's controller grip; with no rig built yet, the game's rotation, as items keep before
+    /// <c>MeasureFit</c>) for the
+    /// right hand, its <see cref="GripMove.MirroredHandR"/> for the left, which the driver's left mirror gives (both
+    /// books' width axis lies on the x = 0 left-hold plane's normal, book-grips.md).</summary>
+    internal Quaternion BookRotFor(BookHold hold, bool forLeft)
+    {
+        if (!IsBook)
+            return Quaternion.identity;
+        var grip = GripRight != null ? GripRight : GripLeft;
+        var game =
+            grip != null
+                ? Quaternion.Inverse(item.transform.rotation) * grip.rotation
+                : Quaternion.identity;
+        // Through the controller grip, as MovedRotation turns a moved grip: the right rig's bone sits lr off it, and the
+        // left takes the right's mirror below.
+        var rig = HandRig.Built(false);
+        var r = game.N();
+        if (rig != null)
+        {
+            rig.ControllerToBone(out _, out var lr);
+            r = book.BoneRotation(hold, game.N(), lr.N());
+        }
+        if (forLeft)
+        {
+            var p = NVector3.Zero;
+            GripMove.MirroredHandR(ref p, ref r);
+        }
+        return r.U();
+    }
+
+    /// <summary>The tray is offered to the free hand of the <paramref name="primaryLeft"/> hold: it resolves for that
+    /// hand and the main hand's point is not exclusive (plan assumption 6).</summary>
+    private bool TrayOffered(bool primaryLeft) =>
+        GripHands.Resolve(BookGrip.Tray, !primaryLeft) != GripTake.None
+        && !BookGrip.Side(ChoiceHold, rightEdge: !primaryLeft).Exclusive;
+
+    /// <summary>The offered book point the free hand of the <paramref name="primaryLeft"/> hold takes from
+    /// <paramref name="handLocal"/> (item frame, game size): its own edge, or the tray when offered and nearer.</summary>
+    internal BookHold BookSecondHold(Vector3 handLocal, bool primaryLeft)
+    {
+        bool free = !primaryLeft;
+        return BookGrip.Choose(
+            handLocal.N(),
+            TrayOffered(primaryLeft),
+            BookPoint(BookHold.Edge, free).N(),
+            BookPoint(BookHold.Tray, free).N()
+        );
+    }
+
+    /// <summary>
+    /// Whether the free hand's press at <paramref name="handLocal"/> (its bone, item frame, game size) is refused on
+    /// the bound book held in the <paramref name="primaryLeft"/> hand, and <paramref name="why"/> (Core
+    /// <see cref="BookGrip.JoinRefusal"/>): the taken tray, the other hand's edge or a <see cref="BookPosedAway"/> book is
+    /// <see cref="DenyReason.Occupied"/>, no offered point in reach <see cref="DenyReason.OutOfReach"/>. A book has no
+    /// body join. The drawn reach and clear are divided by the drawn scale, as PhysicalInteraction.NearItem divides
+    /// its radius, and the ring and PhysicalInteraction.AtSecondGrip measure a book from the same hand bone, so a
+    /// hand the ring shows in reach is in reach here. False for any other item.
+    /// </summary>
+    internal bool JoinRefusedAt(Vector3 handLocal, bool primaryLeft, out DenyReason why)
+    {
+        why = DenyReason.None;
+        if (!IsBook)
+            return false;
+        if (BookPosedAway)
+        {
+            // The open book is read at the hand: it takes no second hand until it closes.
+            why = DenyReason.Occupied;
+            return true;
+        }
+        float f = HeldItemScale.Factor(item);
+        bool free = !primaryLeft;
+        var hand = handLocal.N();
+        float gap = NVector3.Distance(hand, BookPoint(BookHold.Edge, free).N());
+        if (TrayOffered(primaryLeft))
+            gap = Mathf.Min(gap, NVector3.Distance(hand, BookPoint(BookHold.Tray, free).N()));
+        why = BookGrip.JoinRefusal(
+            hand,
+            HoldPivot(primaryLeft).N(),
+            ChoiceHold,
+            BookPoint(BookHold.Edge, primaryLeft).N(),
+            gap,
+            TwoHandPose.SecondGripReach / f,
+            TwoHandPose.LineMainClear / f
+        );
+        return why != DenyReason.None;
+    }
+
+    /// <summary>
+    /// The item's middle for the <paramref name="primaryLeft"/> hold, item frame, game size: the bounds' middle, or
+    /// for a book the fully open spread's centre rigid to the hand (<see cref="HoldPivot"/> plus Core
+    /// <see cref="BookGripEntry.OpenOffset"/>; plan assumption 9). The hand's rotation on a book is constant, so the
+    /// point does not move while the book opens. Closed, it lies where the open spread's centre will be, half a page
+    /// beside the closed book: accepted, so the read point never drifts.
+    /// </summary>
+    internal Vector3 Middle(bool primaryLeft) =>
+        IsBook
+            ? HoldPivot(primaryLeft)
+                + book.OpenOffset(ChoiceHold, primaryLeft, HeldItemScale.Factor(item)).U()
+            : (BoundsMin + BoundsMax) * 0.5f;
+
+    /// <summary>The open Guidebook's half width and half height in metres at <c>bookTransform</c>'s world scale (its
+    /// lossy scale times the book-frame half size). The table's size holds whatever the bones do, so static anchors
+    /// keep it. False for any other item.</summary>
+    internal bool BookHalfSize(out Vector2 half)
+    {
+        half = default;
+        if (!IsBook || item is not Guidebook)
+            return false;
+        var frame = anchors.BookFrame != null ? anchors.BookFrame : item.transform;
+        var s = frame.lossyScale;
+        half = new Vector2(book.HalfSize.X * s.x, book.HalfSize.Y * s.y);
+        return true;
+    }
+
+    /// <summary>The Guidebook's live open centre in <c>bookTransform</c>'s own local frame (no rest matrix), for
+    /// HandBook to place <c>bookTransform</c> by. False for any other item, or while its anchors are static.</summary>
+    internal bool BookCentreInBook(out Vector3 centre)
+    {
+        centre = default;
+        return IsBook && item is Guidebook && anchors.CentreInBook(out centre);
     }
 
     /// <summary>The right-frame grip whose <see cref="HoldLocal"/> is the chosen <see cref="HoldPivot"/>: what the
@@ -606,18 +886,21 @@ internal sealed class ItemHoldInfo
     /// The main grip chosen on the bound item: centimetres along its main line from the default grip
     /// (<see cref="GripAlong"/>), 0 for the default grip. From the pose when the driver
     /// set one (<see cref="SetPoseChoice"/>), else <see cref="LocalHold.GripChoice"/> on the local player's held item,
-    /// else 0; kept within the item's line (it may come from the network) and 0 until the fit is in.
+    /// else 0; kept within the item's line (it may come from the network) and 0 until the fit is in. On a book 0 is the
+    /// edge and 1 the tray (<see cref="BookHold"/>), with no fit wait.
     /// </summary>
     internal sbyte Choice
     {
         get
         {
-            if (item == null || !hasAlong)
+            if (item == null)
                 return 0;
-            sbyte raw =
-                poseChoiceSet ? poseChoice
-                : LocalItem() ? LocalHold.GripChoice
-                : (sbyte)0;
+            // A book: 0 the edge, 1 the tray (BookHold); anything else from the network is the edge.
+            if (book != null)
+                return RawChoice() == 1 ? (sbyte)1 : (sbyte)0;
+            if (!hasAlong)
+                return 0;
+            sbyte raw = RawChoice();
             if (raw == 0)
                 return 0;
             ref readonly var f = ref Left();
@@ -631,6 +914,11 @@ internal sealed class ItemHoldInfo
                 );
         }
     }
+
+    private sbyte RawChoice() =>
+        poseChoiceSet ? poseChoice
+        : LocalItem() ? LocalHold.GripChoice
+        : (sbyte)0;
 
     /// <summary>The bound item is the local player's held item.</summary>
     private bool LocalItem()
@@ -658,6 +946,19 @@ internal sealed class ItemHoldInfo
     /// </summary>
     internal sbyte ChoiceAt(Vector3 point, bool primaryLeft)
     {
+        // A book: the nearer of the points that resolve for the hand (its own edge, the tray); a pointed pickup more
+        // than BookGrip.PickupOff from the tray keeps the edge.
+        if (IsBook)
+            return
+                BookGrip.Choose(
+                    point.N(),
+                    GripHands.Resolve(BookGrip.Tray, primaryLeft) != GripTake.None,
+                    BookPoint(BookHold.Edge, primaryLeft).N(),
+                    BookPoint(BookHold.Tray, primaryLeft).N(),
+                    BookGrip.PickupOff
+                ) == BookHold.Tray
+                ? (sbyte)1
+                : (sbyte)0;
         if (!FitReady || !hasAlong)
             return 0;
         ref readonly var f = ref Left();
@@ -743,6 +1044,8 @@ internal sealed class ItemHoldInfo
             var grip = GripRight != null ? GripRight : GripLeft;
             if (item == null || grip == null)
                 return Quaternion.identity;
+            if (IsBook)
+                return BookRotFor(ChoiceHold, forLeft: false);
             if (GripRight != null)
             {
                 ref readonly var f = ref Left();
@@ -782,6 +1085,7 @@ internal sealed class ItemHoldInfo
         public GripMoveEntry Move;
         public bool HasAlong;
         public GripAlongEntry Along;
+        public BookGripEntry Book;
     }
 
     /// <summary>The grips of an item id at one drawn scale, measured once its colliders are on.</summary>
@@ -924,6 +1228,8 @@ internal sealed class ItemHoldInfo
     private ForeGripEntry foreEntry;
     private bool hasAlong;
     private GripAlongEntry alongEntry;
+    private BookGripEntry book;
+    private readonly BookAnchors anchors = new();
     private sbyte poseChoice;
     private bool poseChoiceSet;
 
@@ -2424,9 +2730,16 @@ internal sealed class ItemHoldInfo
         public sbyte Choice;
         public Vector3 Lp;
         public Quaternion Lr;
+
+        /// <summary>A book's <see cref="HoldPivot"/> when measured; zero for other items.</summary>
+        public Vector3 Pivot;
         public float Limit;
         public bool HasShare;
-        public float Share;
+
+        /// <summary>The share the turn shows: the first one measured, kept (Core <see cref="ShareHold"/>).</summary>
+#pragma warning disable S3459 // A mutable struct: LimitFrontTurn sets it in place (Shown.Set).
+        public ShareHold Shown;
+#pragma warning restore S3459
         public float ShareDepth;
         public bool HasSlide;
         public Vector3 Aim;
@@ -2439,26 +2752,38 @@ internal sealed class ItemHoldInfo
 
     private ref GuardSlot Slot(bool left) => ref left ? ref leftGuard : ref rightGuard;
 
+    /// <summary>The held item left the hand (a drop, a stow, another item): the slots match on the item type, and a
+    /// book keeps its share for the whole hold, so a book of the same type picked up next would show this hold's share.
+    /// Both hands measure afresh.</summary>
+    internal void ForgetGuards() => leftGuard = rightGuard = default;
+
     /// <summary>The guards may measure: the fit is in and the item stands at game size with a solid collider.</summary>
     private bool GuardMeasurable() => Measurable() && Left().Ready;
 
     /// <summary>True when <paramref name="slot"/> was measured for these inputs; otherwise starts it afresh for them
-    /// and returns false.</summary>
-    private bool Keep(ref GuardSlot slot, float s, Vector3 lp, Quaternion lr)
+    /// and returns false. A book keeps its slot for the hold once it has a share (Core <see cref="ShareHold"/>).</summary>
+    private bool Keep(ref GuardSlot slot, bool left, float s, Vector3 lp, Quaternion lr)
     {
         int scale = Mathf.RoundToInt(s * 100f);
         bool shrunk = HeldPassport.Shrunk(item);
+        bool isBook = IsBook;
+        var pivot = isBook ? HoldPivot(left) : Vector3.zero;
         // The guards measure about the chosen grip (HoldPivot).
         sbyte choice = Choice;
-        if (
+        bool sameKey =
             slot.Keyed
             && slot.Id == item.itemID
             && slot.Scale == scale
             && slot.Shrunk == shrunk
-            && slot.Choice == choice
-            && (lp - slot.Lp).sqrMagnitude <= 1e-6f
-            && Quaternion.Angle(lr, slot.Lr) <= 0.5f
-        )
+            && slot.Choice == choice;
+        bool changed =
+            (lp - slot.Lp).sqrMagnitude > 1e-6f
+            || Quaternion.Angle(lr, slot.Lr) > 0.5f
+            || ArmReach.AnchorMoved(slot.Pivot.N(), pivot.N());
+        // A book's pivot rides its covers, but its share stays the one measured at the hold's start through every open
+        // and close (#221 round 6): the weld is angular-locked to the hand, so a share changed mid-hold left the fist
+        // off its seat. A new key (another grip, drawn size) is a new hold and measures afresh.
+        if (slot.Shown.KeepsSlot(sameKey, changed, isBook))
             return true;
         slot = new GuardSlot
         {
@@ -2469,6 +2794,7 @@ internal sealed class ItemHoldInfo
             Choice = choice,
             Lp = lp,
             Lr = lr,
+            Pivot = pivot,
             Limit = HoldGuard.Limit(GameDrawnDepth(s)),
         };
         return false;
@@ -2478,7 +2804,8 @@ internal sealed class ItemHoldInfo
     /// Keeps the largest share of the front turn (from <paramref name="pos0"/>, <paramref name="rot0"/> to the turned
     /// <paramref name="pos"/>, <paramref name="rot"/>, about the fist) whose drawn forearm depth stays within the
     /// guard limit (Core <see cref="HoldGuard.LargestShare"/>). Measured once per item, hand, scale and wrist offsets;
-    /// while the item cannot be measured the last share of the same item stands, else the full turn.
+    /// while the item cannot be measured the last share of the same item stands within a hold (a drop forgets it:
+    /// <see cref="ForgetGuards"/>), else the full turn. A book keeps its first share for the whole hold, open or closed (Core <see cref="ShareHold"/>, #221).
     /// </summary>
     internal void LimitFrontTurn(
         HandRig rig,
@@ -2495,19 +2822,29 @@ internal sealed class ItemHoldInfo
         if (GuardMeasurable())
         {
             rig.ControllerToBone(out var lp, out var lr);
-            if (!Keep(ref slot, s, lp, lr) || !slot.HasShare)
+            if (!Keep(ref slot, rig.IsLeft, s, lp, lr) || !slot.HasShare)
             {
-                slot.Share = MeasureShare(rig, s, pos0, rot0, rot, slot.Limit, out slot.ShareDepth);
+                float share = MeasureShare(
+                    rig,
+                    s,
+                    pos0,
+                    rot0,
+                    rot,
+                    slot.Limit,
+                    out slot.ShareDepth
+                );
                 slot.HasShare = true;
+                slot.Shown.Set(share);
                 // The slide was measured on the turned pose.
                 slot.HasSlide = false;
             }
         }
         else if (!(slot.Keyed && slot.Id == item.itemID && slot.HasShare))
             return;
-        if (slot.Share >= 1f)
+        float shown = slot.Shown.Shown;
+        if (shown >= 1f)
             return;
-        HoldGuard.TurnPart(pos0.N(), rot0.N(), rot.N(), slot.Share, out var p, out var r);
+        HoldGuard.TurnPart(pos0.N(), rot0.N(), rot.N(), shown, out var p, out var r);
         pos = p.U();
         rot = r.U();
     }
@@ -2543,7 +2880,7 @@ internal sealed class ItemHoldInfo
     /// Slides a barrel item forward along its own +Z (the aim) by the least distance that brings the drawn forearm
     /// within the guard limit while the fist stays on the item (Core <see cref="HoldGuard.SmallestSlide"/>). Measured
     /// once per item, hand, scale, wrist offsets and aim (2 degrees); while the item cannot be measured the last slide
-    /// of the same item stands, else none.
+    /// of the same item stands within a hold (a drop forgets it: <see cref="ForgetGuards"/>), else none.
     /// </summary>
     internal void SlideBarrel(
         HandRig rig,
@@ -2559,7 +2896,11 @@ internal sealed class ItemHoldInfo
         if (GuardMeasurable())
         {
             rig.ControllerToBone(out var lp, out var lr);
-            if (!Keep(ref slot, s, lp, lr) || !slot.HasSlide || Vector3.Angle(aim, slot.Aim) > 2f)
+            if (
+                !Keep(ref slot, rig.IsLeft, s, lp, lr)
+                || !slot.HasSlide
+                || Vector3.Angle(aim, slot.Aim) > 2f
+            )
             {
                 slot.Slide = MeasureSlide(rig, s, pos, rot, slot.Limit, out slot.SlideDepth);
                 slot.Aim = aim;
@@ -2602,8 +2943,9 @@ internal sealed class ItemHoldInfo
     }
 
     /// <summary>The <paramref name="left"/> hand's guard results on the bound item (self-test vr.504): the share of
-    /// the front turn kept, the barrel slide and the model's forearm depth at the guarded pose. False when neither
-    /// guard has measured this item.</summary>
+    /// the front turn shown (<see cref="ShareHold"/>), the barrel slide and the model's
+    /// forearm depth at the guarded pose. False when neither guard has measured this item; the share is NaN until
+    /// the front-turn guard has measured one.</summary>
     internal bool Guard(bool left, out float share, out float slide, out float modelDepth)
     {
         ref var slot = ref Slot(left);
@@ -2612,7 +2954,7 @@ internal sealed class ItemHoldInfo
             && slot.Keyed
             && slot.Id == item.itemID
             && (slot.HasShare || slot.HasSlide);
-        share = any && slot.HasShare ? slot.Share : 1f;
+        share = any && slot.HasShare ? slot.Shown.Shown : float.NaN;
         slide = any && slot.HasSlide ? slot.Slide : 0f;
         modelDepth =
             !any ? float.NaN
@@ -2655,6 +2997,8 @@ internal sealed class ItemHoldInfo
             item = null;
             Strap = false;
             poseChoiceSet = false;
+            book = null;
+            anchors.Bind(null, null);
             return false;
         }
         if (target == item)
@@ -2679,6 +3023,7 @@ internal sealed class ItemHoldInfo
             entry.HasMove = GripMove.TryGet(target.name, out entry.Move);
             entry.HasFore = ForeGrip.TryGet(target.name, out entry.Fore);
             entry.HasAlong = GripAlong.TryGet(target.name, out entry.Along);
+            BookGrip.TryGet(target.name, out entry.Book);
             entry.Front = front.U();
             entry.Profile = ItemHoldTable.Classify(
                 target.UIData?.itemName + " " + target.name,
@@ -2710,6 +3055,8 @@ internal sealed class ItemHoldInfo
         foreEntry = entry.Fore;
         hasAlong = entry.HasAlong;
         alongEntry = entry.Along;
+        book = entry.Book;
+        anchors.Bind(target, book);
         _ = FitReady;
         return true;
     }

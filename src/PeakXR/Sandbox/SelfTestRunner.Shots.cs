@@ -35,7 +35,8 @@ namespace PeakXR.Sandbox;
 /// to the manifest only. Called between steps, a shot belongs to the last recorded step. Never yield a blocking
 /// shot between the start of a sampled window and its judgment: the step stops sampling while it waits.
 ///
-/// Manifest keys beyond the name: <c>faded</c>, <c>loadingRoom</c>, <c>renderScale</c> and <c>veil</c> (the
+/// Manifest keys beyond the name: <c>faded</c>, <c>loadingRoom</c>, <c>renderScale</c>, <c>dayTime</c> (the game's
+/// day-cycle hour, <c>DayNightManager.timeOfDay</c>, where a level has one) and <c>veil</c> (the
 /// GUIManager screen effects on at 0.05 or more, plus <c>blind</c>; the witness hides head-locked overlays, the
 /// status rim among them, from its render) on every eye, screen and witness line. Witness lines add <c>distance</c>,
 /// <c>heading</c>, <c>occluded</c>, <c>blocked</c> (what hides the body when occluded) and <c>headDrawn</c>: the
@@ -298,7 +299,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>The <c>veil</c> entries of one manifest line, reused.</summary>
     static readonly List<string> veil = new();
 
-    /// <summary>Fade, loading room, render scale and any status veil at capture time.</summary>
+    /// <summary>Fade, loading room, render scale, the day-cycle hour and any status veil at capture time.</summary>
     static void AddFrameState(JsonLine meta)
     {
         if (VRSession.Active && FadeView.Alpha >= 0.01f)
@@ -306,6 +307,10 @@ internal sealed partial class SelfTestRunner
         if (LoadingSpace.RoomUp)
             meta.Bool("loadingRoom", true);
         meta.Num("renderScale", RenderDriver.CurrentScale);
+        // The game's day-cycle hour (DayNightManager.cs:51): the sky's tint in a shot follows it.
+        var day = DayNightManager.instance;
+        if (day != null)
+            meta.Num("dayTime", day.timeOfDay);
         veil.Clear();
         var gui = GUIManager.instance;
         if (gui != null)

@@ -395,6 +395,7 @@ internal static class PhysicalInteraction
 
         bool wheelAtStart = c.data.usingBackpackWheel;
         TrackHeldItem(c, now);
+        DropPosedBookJoin(c);
         ApplyGrabChoice(c, now);
         TrackFall(c, dt);
         UpdateHand(LeftHand, c, rig, cfg, active, dt, now);
@@ -548,6 +549,23 @@ internal static class PhysicalInteraction
                 $"[interact] held item left the hand: {(was != null ? was.name : "destroyed")}, {cause}; hanging {d.currentClimbHandle != null}, grips L {LeftHand.Action}/{LeftHand.Grip.Held} R {RightHand.Action}/{RightHand.Grip.Held}"
             )
         );
+    }
+
+    /// <summary>A join made before the held Guidebook opened lets go: posed away from the item hold
+    /// (<see cref="ItemHoldInfo.BookPosedAway"/>), it offers no second grip, so the free hand would hold empty
+    /// air.</summary>
+    private static void DropPosedBookJoin(Character c)
+    {
+        if (
+            !LocalHold.TwoHand
+            || c.data.currentItem is not Guidebook { isOpen: true } book
+            || !Hold.Bind(book)
+            || !Hold.BookPosedAway
+        )
+            return;
+        LocalHold.TwoHand = false;
+        EndAction(LeftHand, GripPressAction.SecondHand);
+        EndAction(RightHand, GripPressAction.SecondHand);
     }
 
     private static void EndAction(Hand hand, GripPressAction action)
@@ -956,7 +974,7 @@ internal static class PhysicalInteraction
                 && Inventory.PackPanel.Instance.OnRow(hand.Left)
                 && Inventory.PackPanel.Instance.HandAct(hand.Left) == Inventory.RowAct.Take,
             NearHeldItem = holding && !thisHolds && NearItem(item, pos, HeldSurfaceReach),
-            AtSecondGrip = holding && !thisHolds && AtSecondGrip(pos),
+            AtSecondGrip = holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t)),
             BodyClimbing =
                 c.data.isClimbing || !GripIntent.OnFeet(c.data.isGrounded, c.data.sinceGrounded),
             OnWall = c.data.isClimbing,
@@ -965,7 +983,8 @@ internal static class PhysicalInteraction
         ctx.Pointing = GripIntent.IsPointing(LocalAvatar.ControllerCurls(hand.Left));
         ctx.Aimed = AimedAt(hand.Left, ctx.Pointing, rig, c, cfg, out var aimedTarget);
         // Right at the held item's second grip, within the grab radius: the one place a pointing hand still joins it.
-        ctx.AtSecondGripTight = holding && !thisHolds && AtSecondGrip(pos, cfg.GrabRadius);
+        ctx.AtSecondGripTight =
+            holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t), cfg.GrabRadius);
         ctx.ReachingOut = !thisHolds && Social.SocialHands.Instance.ReachOutArmed(hand.Left);
         if (cfg.PhysicalClimb)
         {
@@ -1141,6 +1160,15 @@ internal static class PhysicalInteraction
                     Haptics.Play(hand.Left, HapticVocabulary.Thunk());
                 break;
             case GripPressAction.SecondHand:
+                // A book has no body join: away from a point offered to this hand, the press joins nothing.
+                if (BookJoinRefused(c, hand.Left, t, out var why))
+                {
+                    // Both book refusals are haptic only (cue-audit R1, R31): no second-grip ring there already says so.
+                    Affordance.BuzzAtHand(hand.Left, why);
+                    hand.Action = GripPressAction.None;
+                    hand.AimedTaker = false;
+                    return;
+                }
                 LocalHold.TwoHand = true;
                 Haptics.Play(hand.Left, HapticVocabulary.Tick);
                 break;
@@ -1333,16 +1361,19 @@ internal static class PhysicalInteraction
 
     /// <summary>
     /// Keeps where the <paramref name="left"/> hand closed on <paramref name="target"/> at a pickup, when the item's
-    /// main grip follows it, kept apart from <see cref="pendingTime"/>, which the arrival resets: the hand bone as an
-    /// item-frame point, at game size since the item is not held yet. A hand farther than <see cref="HeldSurfaceReach"/> off the item (a pointed pickup) keeps the
-    /// default grip: its point would only pin the grip to an end of the line.
+    /// main grip follows it (a grip along a line, or a book's edge or tray), kept apart from <see cref="pendingTime"/>,
+    /// which the arrival resets: the hand bone as an item-frame point, at game size since the item is not held yet. A
+    /// hand farther than <see cref="HeldSurfaceReach"/> off the item (a pointed pickup) keeps the default grip: its
+    /// point would only pin the grip to an end of the line.
     /// </summary>
     private static void NoteGrab(bool left, IInteractible target, float now)
     {
         grabItem = null;
         if (target is not Item item || item == null)
             return;
-        bool picks = GripAlong.TryGet(item.name, out var line) && line.AtPickup;
+        bool picks =
+            (GripAlong.TryGet(item.name, out var line) && line.AtPickup)
+            || BookGrip.TryGet(item.name, out _);
         var t = VRRig.Instance != null ? VRRig.Instance.Hand(left) : null;
         var bones = HandRig.Built(left);
         if (!picks || t == null || bones == null || !NearItem(item, t.position, HeldSurfaceReach))
@@ -1353,6 +1384,24 @@ internal static class PhysicalInteraction
         grabLeft = left;
         grabTime = now;
         GrabFrame = Time.frameCount;
+    }
+
+    /// <summary>
+    /// The free hand's press on the held book is refused (<see cref="ItemHoldInfo.JoinRefusedAt"/>, with
+    /// <paramref name="why"/>): the taken tray or the other hand's edge, or no point offered to it in reach. The hand
+    /// bone (<see cref="SecondGripProbe"/>, as the ring and <see cref="AtSecondGrip"/> measure a book), mapped from its
+    /// drawn place to game size in the item frame as <see cref="ItemHoldInfo.SecondSpotWorld"/> maps it. False for any
+    /// other item.
+    /// </summary>
+    private static bool BookJoinRefused(Character c, bool left, Transform t, out DenyReason why)
+    {
+        why = DenyReason.None;
+        var item = c.data.currentItem;
+        if (item == null || !Hold.Bind(item) || !Hold.IsBook)
+            return false;
+        var bone = SecondGripProbe(left, t);
+        var local = item.transform.InverseTransformPoint(HeldItemScale.FromVisual(item, bone));
+        return Hold.JoinRefusedAt(local, LocalHold.ItemInLeftHand, out why);
     }
 
     /// <summary>Self-test vr.596: the frame the last pickup choice point was taken (<see cref="NoteGrab"/>).</summary>
@@ -1387,7 +1436,8 @@ internal static class PhysicalInteraction
             return;
         }
         // The main line is walked over the frames after the fit (ItemHoldInfo.MainWalk): until then every choice is 0.
-        if (!Hold.Bind(item) || !Hold.FitReady || Hold.MainLinePending)
+        // A book has no main line: its choice is its edge or tray.
+        if (!Hold.Bind(item) || !Hold.FitReady || (!Hold.IsBook && Hold.MainLinePending))
             return;
         LocalHold.GripChoice = Hold.ChoiceAt(grabPoint, grabLeft);
         grabItem = null;
@@ -1987,8 +2037,12 @@ internal static class PhysicalInteraction
     private static void HandOff(Hand to, Item item)
     {
         // Read before the hand flips, while the old two-hand join still holds: the new main hand keeps the point it
-        // closed on, measured in the new hold from its default grip.
-        if (GripAlong.TryGet(item.name, out _) && Hold.Bind(item))
+        // closed on, measured in the new hold from its default grip. On a book that is the tray when the second hand
+        // was nearer it than its own edge, else the edge (ItemHoldInfo.ChoiceAt).
+        if (
+            (GripAlong.TryGet(item.name, out _) || BookGrip.TryGet(item.name, out _))
+            && Hold.Bind(item)
+        )
         {
             var driver = AvatarPoseDriver.Of(Character.localCharacter);
             LocalHold.GripChoice =
@@ -2061,7 +2115,8 @@ internal static class PhysicalInteraction
             gripRingLeft = free.Left;
             return;
         }
-        if (!SecondGripSpot(t.position, out var spot))
+        var hand = SecondGripProbe(free.Left, t);
+        if (!SecondGripSpot(hand, out var spot))
         {
             if (asked && Affordance.Hints)
                 Affordance.Mark(free.Left, item.Center(), DenyHint.On(item.transform));
@@ -2077,7 +2132,6 @@ internal static class PhysicalInteraction
             BothHandsInGame(c, item),
             item is Backpack
         );
-        var hand = t.position;
         float alpha = GripRing.Step(
             Affordance.Hints
                 && (asked || SecondGripRing.Eligible(takes, handFree, LocalHold.TwoHand)),
@@ -2123,6 +2177,19 @@ internal static class PhysicalInteraction
     /// <c>Hand_L</c> have no second grip point.</summary>
     private static bool AtSecondGrip(Vector3 pos, float reach = SecondGripReach) =>
         SecondGripSpot(pos, out var grip) && (grip - pos).sqrMagnitude <= reach * reach;
+
+    /// <summary>The point the second grip measures the <paramref name="left"/> hand from: on a book the hand bone
+    /// (<see cref="HandRig.BoneFromController"/>), which the join puts on the book's point and its refusal
+    /// (<see cref="BookJoinRefused"/>) judges, so the ring and the press agree; the controller for any other item or
+    /// without a built hand rig. <see cref="Hold"/> is bound to the held item.</summary>
+    private static Vector3 SecondGripProbe(bool left, Transform t)
+    {
+        var bones = Hold.IsBook ? HandRig.Built(left) : null;
+        if (bones == null)
+            return t.position;
+        bones.BoneFromController(t.position, t.rotation, out var bone, out _);
+        return bone;
+    }
 
     /// <summary>Where a hand at <paramref name="pos"/> would close on the held item's second grip, as drawn: the rule
     /// AvatarPoseDriver.JoinTwoHand places it by (ItemHoldInfo.SecondSpotHold), the nearest point of its line on most

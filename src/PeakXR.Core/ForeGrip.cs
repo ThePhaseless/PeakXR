@@ -6,12 +6,17 @@ namespace PeakXR.Core;
 /// <summary>One <see cref="ForeGrip"/> table entry, metres along the item's +Z.</summary>
 public readonly struct ForeGripEntry
 {
-    public ForeGripEntry(float aheadNear, float aheadFar, float muzzleZ)
+    public ForeGripEntry(float aheadNear, float aheadFar, float muzzleZ, GripSide? side = null)
     {
+        Side = side ?? GripHands.Second;
         AheadNear = aheadNear;
         AheadFar = aheadFar;
         MuzzleZ = muzzleZ;
     }
+
+    /// <summary>The fore line's hand option, <see cref="GripHands.Second"/> unless tagged: only the
+    /// <see cref="GripTake.None"/> gate, since the line is measured per hand.</summary>
+    public GripSide Side { get; }
 
     /// <summary>Where the fore line starts, ahead of the main fist.</summary>
     public float AheadNear { get; }

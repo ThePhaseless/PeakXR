@@ -28,6 +28,31 @@ public static class HeadUseReach
     public static bool NeedsHand(UseGesture use) =>
         use is UseGesture.Eat or UseGesture.Inflate or UseGesture.Read or UseGesture.Commune;
 
+    /// <summary>
+    /// The eyes-to-hand distance less its part along <paramref name="across"/>, metres: <see cref="Read"/> without the
+    /// lead, so a book's middle off to the side of the eyes' line does not count (plan assumption 10). The #229 guard is
+    /// about a low, close hand, not a side one, so a low hand still reads its full distance. Both vectors are in
+    /// tracking space: <paramref name="handFromEyes"/> is <c>VRInput.Hand(left).Position - VRInput.HeadPosition</c>,
+    /// and <paramref name="across"/> is the book's width axis, any length. A zero axis reads the full distance.
+    /// </summary>
+    public static float Beside(Vector3 handFromEyes, Vector3 across)
+    {
+        float len2 = across.LengthSquared();
+        if (len2 < 1e-12f)
+            return handFromEyes.Length();
+        return (handFromEyes - Vector3.Dot(handFromEyes, across) / len2 * across).Length();
+    }
+
+    /// <summary>
+    /// The read's reach for a book held by its edge, metres: <see cref="Beside"/> taken at the hand moved onto the open
+    /// spread's middle by its lead. Each hand holds the book as the other's mirror, beside the page (#221, #185 round
+    /// 8); measured from the middle, a hand off that place (a point behind the page, as round 7's left hold by the spine
+    /// was) still reads at the same distance. A lead along the width gives the width-only reach it always had. All
+    /// vectors in tracking metres; <paramref name="handToMiddle"/> is the drawn book's middle less the hand point.
+    /// </summary>
+    public static float Read(Vector3 handFromEyes, Vector3 handToMiddle, Vector3 across) =>
+        Beside(handFromEyes + handToMiddle, across);
+
     /// <param name="use">The held item's use.</param>
     /// <param name="handToEyes">Tracking-space metres.</param>
     /// <param name="underWay">The use is held (<see cref="SelfUseDwell.Active"/>).</param>

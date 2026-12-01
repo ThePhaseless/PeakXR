@@ -88,6 +88,8 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.597-fore-grip", 300f, ForeGripStep());
         // Restoring: it turns UI.ActionHints and the use block on, which go back after it.
         yield return Restoring("vr.596-grip-choice", 450f, GripChoiceStep());
+        // Restoring: it turns the use block on, which goes back after it, and closes any Book of Bones it opened.
+        yield return Restoring("vr.598-book-grips", 420f, BookGripsStep());
         yield return HandStep("vr.15-climb", 40f, ClimbStep());
         yield return HandStep("vr.442-empty-trigger-no-climb", 10f, EmptyTriggerNoClimbStep());
         yield return HandStep("vr.16-snap-turn", 15f, SnapTurnStep());

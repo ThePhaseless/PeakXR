@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using HarmonyLib;
 using PeakXR.Avatar;
 using PeakXR.Core;
@@ -26,7 +27,10 @@ internal sealed partial class SelfTestRunner
 {
     IEnumerator AirportScreenSteps()
     {
-        yield return VRStep("vr.70-passport", 10f, PassportShot());
+        // Where the controllers stand as vr.70 begins, before its scripted hands take them (PassportShot's first pose).
+        passportStartLeft = VRInput.Left;
+        passportStartRight = VRInput.Right;
+        yield return ScreenHandStep("vr.70-passport", 30f, PassportShot());
         MenuWindow.CloseAllWindows();
         // The kiosk steps stand at the check-in kiosk, each opening it by hand as a player does; back to spawn after.
         yield return ScreenHandStep("vr.71-kiosk", 25f, KioskShot());
@@ -1085,9 +1089,27 @@ internal sealed partial class SelfTestRunner
             };
     }
 
+    /// <summary>The controllers as vr.70 began (tracking space), before <see cref="ScreenHandStep"/> scripted them: on a
+    /// run that starts with it, the rig's own pose, the one in which an earlier build's shot showed the closed passport
+    /// item over the open page (#221).</summary>
+    HandState passportStartLeft,
+        passportStartRight;
+
     /// <summary>vr.70: the passport through <c>PassportManager.ToggleOpen</c> (PassportManager.cs:113, what using the
-    /// passport item calls, Action_Passport.cs:5); ui.passport places it at the hand: the page centre on the book pose
-    /// (BookPose) and its lower edge just over the holding hand.</summary>
+    /// passport item calls, Action_Passport.cs:5); ui.passport places it at the hand. Read twice as the left eye sees it
+    /// (<see cref="PageView"/>, logged <c>[selftest] page-view Passport &lt;hand&gt;</c>, the head first turned to the page,
+    /// the free hand parked out of view by <see cref="ParkFreeHand"/>): with the book hand where the controllers stood as
+    /// the step began, and at the natural hold (<see cref="HoldNaturally"/>, where vr.598 reads the Guidebook and master's
+    /// page is measured). At both, no page sample covered by a drawn arm, palm, fist or the held item, except the
+    /// holding arm inside <see cref="PageCover.RimStrip"/> along the holding edge (#221: the hand holds the rim from
+    /// outside and its fingers wrap it; the closed passport in that fist is not drawn while its page is open,
+    /// HeldPassport.HideWhileOpen). At the natural hold also the page centre on the book pose (BookPose.ComputeHeld
+    /// through HandBook.TryPose), the holding hand bone at the canvas's outer edge where the edge hold puts it (the right
+    /// hand at the right edge, the left at the left, <c>BookPose.OpenEdgeGap</c> outside it and
+    /// <c>BookPose.OpenEdgeDrop</c> of the half height below the centre), judged whatever the pose says, and the page at
+    /// least <see cref="MasterPassportPageAngle"/> of the view. The held passport's renderers are
+    /// all drawn again after the close, the hide is let go once the item is put away with the page open, and the
+    /// passport taken out again is drawn (<see cref="PassportItemDrawnAgain"/>).</summary>
     IEnumerator PassportShot()
     {
         var passport = PassportManager.instance;
@@ -1096,6 +1118,19 @@ internal sealed partial class SelfTestRunner
             stepSkip = "no PassportManager or character here";
             yield break;
         }
+        // The held passport's renderers drawn before the open, which the open hides and every way out draws again.
+        var item = HeldItem();
+        var shown = new List<Renderer>();
+        if (item != null && item.GetComponentInChildren<Action_Passport>() != null)
+        {
+            foreach (var r in item.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r.enabled && !r.forceRenderingOff)
+                    shown.Add(r);
+            }
+        }
+        else
+            item = null;
         if (!passport.isOpen)
             passport.ToggleOpen();
         yield return Until(() => HandBook.PassportOpen, 2f, "passport did not open");
@@ -1110,28 +1145,88 @@ internal sealed partial class SelfTestRunner
             Fail($"passport canvas placed {canvas != null}, book hand {hand != null}");
         else if (PassportFeature.Settings.PassportAtHand.Value)
         {
-            // Held, not floating: the page centre on the book pose (BookPose through HandBook.TryPose), and its lower
-            // edge just over the hand, clear of it by BookPose.HandClearance but no higher than the lift setting puts it.
-            var cfg = PassportFeature.Settings;
             bool left = HandBook.BookInLeftHand();
+            var corners = new Vector3[4];
+            // First where the controllers stood as the step began, the free hand parked.
+            var start = left ? passportStartLeft : passportStartRight;
+            HoldTurn(left, start.Rotation);
+            yield return MoveTrack(left, start.Position, 0.3f);
+            yield return ParkFreeHand(left);
+            yield return LookAtPassport(canvas);
+            ((RectTransform)canvas.transform).GetWorldCorners(corners);
+            var startWhy = PageViewJudge(
+                "Passport",
+                left,
+                corners,
+                null,
+                float.NaN,
+                float.NaN,
+                "the step's start pose (vr.70)",
+                out var startView,
+                out var startCover
+            );
+            bool hiddenOpen = item == null || (HeldPassport.Hidden && AllOff(shown));
+            string hiddenNote =
+                item == null
+                    ? "not judged (no held passport)"
+                    : F($"{hiddenOpen} ({shown.Count} renderers)");
+            FreeTurn(left);
+            // Then at the natural hold. Held, not floating: the page centre on the book pose, and the hand bone at the
+            // page's outer edge: its middle pushed out by the open gap along the page, then down.
+            yield return HoldNaturally(left);
+            yield return ParkFreeHand(left);
+            yield return LookAtPassport(canvas);
             var centre = CentreOf(canvas.transform);
             HandBook.TryPose(VRRig.Instance, left, true, out var pose, out _);
-            var corners = new Vector3[4];
             ((RectTransform)canvas.transform).GetWorldCorners(corners);
-            float edge = Mathf.Min(corners[0].y, corners[3].y) - hand.position.y;
-            float half = HandBook.HalfExtents(true).y;
-            float lowest = BookPose.HandClearance - 0.02f;
-            float highest = Mathf.Max(cfg.BookLift.Value - half, BookPose.HandClearance) + 0.05f;
+            // GetWorldCorners: bottom-left, top-left, top-right, bottom-right.
+            var across = (corners[3] - corners[0]).normalized;
+            var upward = corners[1] - corners[0];
+            var drop = upward * (0.5f * BookPose.OpenEdgeDrop);
+            var outer = left
+                ? (corners[0] + corners[1]) * 0.5f - across * BookPose.OpenEdgeGap - drop
+                : (corners[2] + corners[3]) * 0.5f + across * BookPose.OpenEdgeGap - drop;
+            float edge = Vector3.Distance(BoneNow(left), outer);
+            var moved = EdgeHoldMoved(VRRig.Instance, left, true);
+            var why = PageViewJudge(
+                "Passport",
+                left,
+                corners,
+                null,
+                MasterPassportPageAngle,
+                float.NaN,
+                "the natural hold (vr.70)",
+                out var view,
+                out var cover
+            );
             float off = Vector3.Distance(centre, pose);
             stepNote = F(
-                $"passport canvas {canvas.renderMode}, {(left ? "left" : "right")} book hand: page centre {Vector3.Distance(centre, hand.position):0.00} m from it, {off:0.000} m off the book pose, lower edge {edge:0.00} m over the hand (allowed {lowest:0.00}-{highest:0.00})"
+                $"passport canvas {canvas.renderMode}, {(left ? "left" : "right")} book hand: page centre {Vector3.Distance(centre, hand.position):0.00} m from it, {off:0.000} m off the book pose, hand bone {edge:0.000} m from the outer edge's hand point{(moved != null ? " (" + moved + ")" : "")}{view}{startView}, closed passport item hidden while open {hiddenNote}"
             );
             if (off > 0.03f)
                 Fail("the passport page is not on the book pose: " + stepNote);
-            else if (edge < lowest)
-                Fail("the hand covers the passport page: " + stepNote);
-            else if (edge > highest)
-                Fail("the passport page floats above the hand holding it: " + stepNote);
+            // Unconditional: at the natural hold the bone is far enough out for the edge, whatever the pose says.
+            else if (!(edge <= BookOnOpenEdge))
+                Fail("the hand is not at the passport page's outer edge: " + stepNote);
+            else if (startWhy != null)
+                Fail(startWhy);
+            else if (why != null)
+                Fail(why);
+            else if (startCover.Covered > 0)
+                Fail(
+                    "a drawn arm, hand or the held item covers the passport page past the rim strip at the step's start pose: "
+                        + stepNote
+                );
+            else if (cover.Covered > 0)
+                Fail(
+                    "a drawn arm, hand or the held item covers the passport page past the rim strip at the natural hold: "
+                        + stepNote
+                );
+            else if (!hiddenOpen)
+                Fail(
+                    "the closed passport item is still drawn while its page is open at the hand: "
+                        + stepNote
+                );
         }
         else
             stepNote = $"passport canvas {canvas.renderMode} (PassportAtHand off)";
@@ -1147,6 +1242,125 @@ internal sealed partial class SelfTestRunner
         yield return Until(() => !passport.isOpen, 2f, "passport did not close");
         // CloseRoutine ignores toggles for 0.5 s (PassportManager.cs:152).
         yield return Wait(0.6f);
+        if (item != null && stepOk)
+            yield return PassportItemDrawnAgain(passport, item, shown);
+        else if (item == null)
+            stepNote += "; closed passport item drawn again: not judged (no held passport)";
+    }
+
+    /// <summary>Every live renderer of <paramref name="renderers"/> hidden by HeldPassport (<c>forceRenderingOff</c>;
+    /// the game owns <c>enabled</c>).</summary>
+    static bool AllOff(List<Renderer> renderers)
+    {
+        foreach (var r in renderers)
+        {
+            if (r != null && !r.forceRenderingOff)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>No renderer of <paramref name="renderers"/> left hidden (<c>forceRenderingOff</c>); a destroyed one
+    /// counts as not drawn when <paramref name="alive"/>, else it is skipped.</summary>
+    static bool NoneHidden(List<Renderer> renderers, bool alive)
+    {
+        foreach (var r in renderers)
+        {
+            if (r == null ? alive : r.forceRenderingOff)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>vr.70's way-out clauses for the hidden closed passport (HeldPassport.HideWhileOpen): every renderer
+    /// drawn before the open is drawn again after the close. Then, with a hotbar slot selected, the page is opened again
+    /// and the item put away (<c>EquipSlot(None)</c>, CharacterItems.cs:482): that destroys the held instance
+    /// (<c>PhotonNetwork.Destroy</c>, CharacterItems.cs:400 and :570-574), so a frame later the hide must be let go; the page is closed and the slot taken out again, which spawns a new instance
+    /// (CharacterItems.cs:530): found by its <c>itemID</c>, a frame later it must draw as many renderers as were drawn
+    /// before the open, none hidden. A passport the put-away would drop instead (it cannot be pocketed, or sits in the
+    /// temporary slot, CharacterItems.cs:498) skips the put-away with a note, so the step never leaves it on the
+    /// floor; at the end the passport must be in the hand for the steps after.</summary>
+    IEnumerator PassportItemDrawnAgain(PassportManager passport, Item item, List<Renderer> shown)
+    {
+        bool afterClose = NoneHidden(shown, true);
+        var items = Character.localCharacter.refs.items;
+        var slot = items.currentSelectedSlot;
+        ushort id = item.itemID;
+        string putAway = "not checked (no hotbar slot selected)";
+        string back = "not checked (no hotbar slot selected)";
+        bool putAwayOk = true,
+            backOk = true;
+        var player = Character.localCharacter.player;
+        bool drops =
+            slot.IsSome
+            && (
+                !item.UIData.canPocket
+                || (
+                    slot.Value == 250 && player != null && !player.GetItemSlot(slot.Value).IsEmpty()
+                )
+            );
+        if (drops)
+            putAway = back =
+                "not judged (the put-away would drop it: it cannot be pocketed from this slot)";
+        else if (slot.IsSome)
+        {
+            passport.ToggleOpen();
+            yield return Until(() => HandBook.PassportOpen, 2f, "passport did not open again");
+            if (!stepOk)
+                yield break;
+            yield return Wait(0.3f);
+            bool hidOpen = HeldPassport.Hidden;
+            items.EquipSlot(Zorro.Core.Optionable<byte>.None);
+            yield return WaitFor(() => HeldItem() == null, 2f);
+            // HandBook's LateUpdate lets the hide go; WaitFor may return without a frame.
+            yield return null;
+            putAwayOk = HeldItem() == null && !HeldPassport.Hidden;
+            putAway = F(
+                $"{putAwayOk} (hidden before {hidOpen}, in hand {HeldItem() != null}, hide held {HeldPassport.Hidden})"
+            );
+            if (passport.isOpen)
+            {
+                passport.ToggleOpen();
+                yield return Until(() => !passport.isOpen, 2f, "passport did not close again");
+                yield return Wait(0.6f);
+            }
+            items.EquipSlot(slot);
+            yield return WaitFor(() => HeldItem() != null && HeldItem().itemID == id, 2f);
+            yield return null;
+            var again = HeldItem();
+            if (again == null || again.itemID != id)
+                back = "False (the slot did not give the passport back)";
+            else
+            {
+                int drawn = 0,
+                    hidden = 0;
+                foreach (var r in again.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (!r.enabled)
+                        continue;
+                    if (r.forceRenderingOff)
+                        hidden++;
+                    else
+                        drawn++;
+                }
+                backOk = drawn == shown.Count && hidden == 0 && !HeldPassport.Hidden;
+                back = F($"{backOk} ({drawn} drawn, {hidden} hidden, {shown.Count} drawn before)");
+            }
+        }
+        var held = HeldItem();
+        bool inHand = held != null && held.itemID == id;
+        var line = F(
+            $"; closed passport item drawn again after the close {afterClose}, hide let go after it was put away with the page open {putAway}, drawn when taken out again {back}, in the hand at the end {inHand}"
+        );
+        stepNote += line;
+        if (!afterClose)
+            Fail("the closed passport item was not drawn again after the close" + line);
+        else if (!putAwayOk)
+            Fail("the closed passport item's hide was not let go after it was put away" + line);
+        else if (!backOk)
+            Fail("the passport taken out again is not drawn as before" + line);
+        else if (!inHand)
+            Fail("the passport is not back in the hand at the end of the step" + line);
     }
 
     /// <summary>vr.71: the boarding pass opened by hand at the check-in kiosk (<see cref="OpenKioskByHand"/>); ui.lobby
