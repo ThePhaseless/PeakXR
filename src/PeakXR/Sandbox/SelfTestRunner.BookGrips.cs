@@ -1054,7 +1054,7 @@ internal sealed partial class SelfTestRunner
         var ghost = default(BookGhostPeak);
         bool clear = ghost.Read(driver, free);
         var line = F(
-            $"; join {away:0.00} m off: TwoHand {LocalHold.TwoHand}, pose TwoHandHold {posed}, grip {spot:0.000} m off the own edge, free bone {bone:0.000} m off it{BookGhostNote(ghost)}"
+            $"; join {away:0.00} m off: TwoHand {LocalHold.TwoHand}, pose TwoHandHold {posed}, grip {spot:0.000} m off the own edge, free bone {bone:0.000} m off it{BookGhostNote(ghost)}{BookReachAfterClose(c, driver, left)}"
         );
         note(line);
         if (!LocalHold.TwoHand || !posed || !gripped)
@@ -1168,6 +1168,7 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return Wait(0.3f);
+        note("; at the tray join" + BookReachAfterClose(c, AvatarPoseDriver.Of(c), left));
         yield return GripTo(left, 0f, 0.2f);
         yield return WaitFor(() => LocalHold.ItemInLeftHand == to, 1f);
         FreeTurn(left);
@@ -1852,6 +1853,14 @@ internal sealed partial class SelfTestRunner
                     + reach
             );
     }
+
+    /// <summary>Both tracked bones' distances from their shoulders once the grip has closed (the close looks at the
+    /// free point, so the body may have turned since <see cref="BookHandsInReach"/> judged them): noted, not judged,
+    /// round 8.</summary>
+    static string BookReachAfterClose(Character c, AvatarPoseDriver driver, bool left) =>
+        F(
+            $", after the close main bone {Vector3.Distance(BoneNow(left), ReachShoulder(c, driver, left)):0.00} m and free bone {Vector3.Distance(BoneNow(!left), ReachShoulder(c, driver, !left)):0.00} m from their shoulders"
+        );
 
     /// <summary>How far a full open moves the free edge of a book held in the <paramref name="left"/> hand's edge
     /// away from the main edge, item frame, game size (Core <see cref="BookGripEntry"/>'s open and closed edges); zero

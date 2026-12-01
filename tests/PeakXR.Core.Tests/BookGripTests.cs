@@ -243,9 +243,9 @@ public class BookGripTests
     public void LeftPose_IsTheMirrorOfTheRight_ClosedAndOpened(string name, float factor)
     {
         // #221 round 8: with the left hand on a point of cover R by the spine (937851a3) the closed Book of Bones sat
-        // 0.0385 m off the right hold's mirror, and the open book's middle, which the front turn spins about, sat by
-        // the fist instead of half a spread inside it: the closed book turned into the face (rig: eye to nearest
-        // 0.007 m against the right's 0.367) and a read started at rest. The left hand's bone point and the middle the
+        // 0.0385 m off the right hold's mirror, and the open book's middle (the read point and the front turn's spin
+        // target) sat 0.20 m toward the reader instead of half a spread inside the hand: a read started at rest and
+        // opened the book into the face (rig: eye to nearest 0.007 m against the right's 0.367). The left hand's bone point and the middle the
         // front turn aims are the right hold's mirror across x = 0 within 0.01 m, closed, opened and on the way.
         var e = Get(name);
         for (int i = 0; i <= 60; i++)
