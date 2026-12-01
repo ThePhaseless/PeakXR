@@ -146,6 +146,9 @@ internal static class StanceSampler
     static float lastRightFeel;
     static float stillSince;
     static float walkEndedAt;
+    static Vector3 lastLeftHand;
+    static Vector3 lastRightHand;
+    static float handsMovedAt;
     static int stepLines;
     static int switchLines;
     static RigDriver.ViewStepTrace lastStep;
@@ -375,6 +378,7 @@ internal static class StanceSampler
         ringCount = ringNext = 0;
         startedAt = stillSince = Clock;
         walkEndedAt = float.NegativeInfinity;
+        handsMovedAt = float.NegativeInfinity;
         lastPushes = StanceCounters.Pushes;
         lastLeftFeel = FeelAt(true);
         lastRightFeel = FeelAt(false);
@@ -696,6 +700,16 @@ internal static class StanceSampler
         }
         Ticks(now);
         PushEpisodes(now);
+        Vector3 leftHand = VRInput.Left.Position;
+        Vector3 rightHand = VRInput.Right.Position;
+        if (
+            haveLast
+            && (
+                SelfTestChecks.HandMoved((leftHand - lastLeftHand).N())
+                || SelfTestChecks.HandMoved((rightHand - lastRightHand).N())
+            )
+        )
+            handsMovedAt = now;
         TrackRest(c, now, head, headRot, own);
         RootRing(now);
         float rootSpeed = RootSpeed(now);
@@ -709,6 +723,8 @@ internal static class StanceSampler
         lastOrigin = origin;
         lastHead = head;
         lastHeadRot = headRot;
+        lastLeftHand = leftHand;
+        lastRightHand = rightHand;
         lastRoot = Root;
         lastView = view;
         lastDebt = Debt;
@@ -1043,9 +1059,6 @@ internal static class StanceSampler
         stillSince = Clock;
     }
 
-    /// <summary>How long after a heading change the rigid turn did not write (s) I4 reads no torso offset.</summary>
-    const float RestTurnGrace = 0.1f;
-
     /// <summary>The most chest twist over the hips (degrees, <c>BodyFacing.Twist</c>) a frame of an I4 rest stands with.</summary>
     const float RestTwistMost = 3f;
 
@@ -1077,11 +1090,13 @@ internal static class StanceSampler
             return;
         // After a step that turned the heading and not the pose (a closed gate, a refused turn), the game swings the
         // parts round over the next steps: until then the torso's 0.04 m ahead of the hip reads rotated by the turn
-        // (0.031 m at 45 degrees, 0.057 m at 90), so those frames read no offset.
-        float off =
-            now - Avatar.AvatarPatches.BodyFacing.UnturnedAt < RestTurnGrace
-                ? 0f
-                : Level(TorsoHip - baseline);
+        // (0.031 m at 45 degrees, 0.057 m at 90), so those frames read no offset. The torso also follows the arms: a
+        // scripted hand drop under a still head swung it 0.02-0.04 m (#268), so frames just after a hand moved read none.
+        float off = SelfTestChecks.RestOffset(
+            Level(TorsoHip - baseline),
+            now - Avatar.AvatarPatches.BodyFacing.UnturnedAt,
+            now - handsMovedAt
+        );
         if (!was)
             Rests.Add(new Rest { At = now - startedAt, Most = off });
         else if (Rests.Count > 0)
