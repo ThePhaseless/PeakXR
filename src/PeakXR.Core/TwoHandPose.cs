@@ -122,15 +122,15 @@ public static class TwoHandPose
     public const float LineMinLength = 0.06f;
 
     /// <summary>A game grip whose own fist is farther off the item than this (metres) gets no line: with nothing
-    /// under the fist every step reads as near as the grip (the Glider's, 0.270 m off its collider, walked the whole
-    /// 1.2 m).</summary>
+    /// under the fist every step reads as near as the grip (the Glider's, 0.270 m off its collider when the walk read
+    /// colliders, walked the whole 1.2 m).</summary>
     public const float LineMaxGap = 0.10f;
 
     /// <summary>
     /// A fist slid along the line still holds the item: no farther off than the game grip's fist
     /// (<paramref name="gap0"/>, itself within <see cref="LineMaxGap"/>) plus <see cref="LineGapSlack"/>, and not
-    /// inside it (a gap of 0) unless the game grip already is, since a collider's closest point reads 0 anywhere
-    /// inside.
+    /// inside it (a gap of 0) unless the game grip already is, since the surface's closest point reads 0 anywhere
+    /// inside it (table or collider).
     /// </summary>
     public static bool LineFistOk(float gap, float gap0) =>
         gap0 <= LineMaxGap && gap <= gap0 + LineGapSlack && (gap > 0f || gap0 <= 0.001f);

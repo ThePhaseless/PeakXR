@@ -29,11 +29,9 @@ public readonly struct GripMoveEntry
         bool eitherSign,
         Vector3 forearm,
         SecondGripKind second,
-        float allowance = 0f,
         GripSide? side = null
     )
     {
-        Allowance = allowance;
         Side = side ?? GripHands.Main;
         Moves = moves;
         Fist = fist;
@@ -65,10 +63,6 @@ public readonly struct GripMoveEntry
     /// tagged; the knot and the bail, on the mirror plane, are Both + Mirrors.</summary>
     public GripSide Side { get; }
 
-    /// <summary>Metres added to the forearm guard's limit for this move: how much deeper the item's convex collider
-    /// hull reads than its drawn mesh at the moved grip, measured offline on the mesh (#221).</summary>
-    public float Allowance { get; }
-
     /// <summary>The moved fist's rotation from the game grip's <paramref name="gameRot"/> (<see cref="GripMove.Orient"/>).</summary>
     public Quaternion Rotation(Quaternion gameRot)
     {
@@ -98,8 +92,8 @@ public static class GripMove
     // 0.034-0.094 m into each, past its limit, at every tilt that keeps the item the right way up.
     private static readonly Dictionary<string, GripMoveEntry> Moves = new(StringComparer.Ordinal)
     {
-        // The knot, the balloons above the thumb. Its collider hull reads 0.021 m deeper than the drawn mesh at the
-        // 20-degree tilt that clears the mesh (0.063 against 0.042 m, extra-grips.md): that is its allowance.
+        // The knot, the balloons above the thumb. The guard reads the drawn-surface table (#261), where a 10-20
+        // degree tilt clears the forearm limit (item-left-holds.md).
         ["BalloonBunch"] = new(
             true,
             new Vector3(0f, -0.30f, 0.04f),
@@ -107,8 +101,7 @@ public static class GripMove
             false,
             Vector3.Zero,
             SecondGripKind.Game,
-            0.021f,
-            Either
+            side: Either
         ),
         // The fist on the bail's top with the bail above the thumb: the body hangs below the fist like the
         // Lantern's in a level, thumb-up hold (a forearm along +y laid it on its side).
@@ -211,7 +204,7 @@ public static class GripMove
                 if (Vector3.Dot(UnityQuat.Rotate(q, keepAxis), key) < keepCos)
                     continue;
                 // Negated: a NaN depth (nothing to measure) refuses nothing. The first that clears wins: each depth
-                // reads the item's colliders, and the fit runs on the frame the item is first held.
+                // reads the item's drawn surface, and the fit runs on the frame the item is first held.
                 if (!(depth(q) > limit))
                 {
                     degrees = a;

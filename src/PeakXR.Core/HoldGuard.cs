@@ -8,7 +8,8 @@ namespace PeakXR.Core;
 /// off the game's hold, and both can push it into the arm the self-test judge (vr.504) reads. The forearm is sampled
 /// as that judge samples it, and every limit sits <see cref="DepthSlack"/> inside the judge's own, so one measure
 /// serves the turn limit, the barrel slide and the left hold's plane choice. The caller measures depths on the
-/// item's colliders; a NaN depth (nothing to measure) never rules a pose out.
+/// item's drawn surface (the table; colliders when the item has no matching entry); a NaN depth (nothing to measure)
+/// never rules a pose out.
 /// </summary>
 public static class HoldGuard
 {

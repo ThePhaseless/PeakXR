@@ -499,8 +499,9 @@ internal sealed class ItemHoldInfo
             : GripHands.SecondSide(hasMove ? moveEntry.Second : SecondGripKind.Game);
 
     /// <summary>How far this hold's fist (the holding hand's with <paramref name="primaryGrip"/>, else the second
-    /// hand's: the controller origin with that hand's bone on the effective grip) is from the item's colliders,
-    /// metres; NaN without that grip, an enabled collider or the fit. Self-test vr.244.</summary>
+    /// hand's: the controller origin with that hand's bone on the effective grip) is from the item's drawn surface
+    /// (the table; colliders when the item has no matching entry), metres; NaN without that grip, anything to measure
+    /// or the fit. Self-test vr.244.</summary>
     internal float HoldGap(bool primaryLeft, bool primaryGrip)
     {
         if (IsBook)
@@ -552,13 +553,6 @@ internal sealed class ItemHoldInfo
 
     /// <summary>The close-in shift of the second grip in the item frame; zero for most items.</summary>
     internal Vector3 LeftGripShift => item != null ? Left().LeftGripShift : Vector3.zero;
-
-    /// <summary>The bound item's move allowance (Core <see cref="GripMoveEntry.Allowance"/>) while its move is in use:
-    /// how much deeper its collider hull reads than its drawn mesh at the moved grip; 0 otherwise.</summary>
-    internal float MoveAllowance =>
-        item != null && hasMove && moveEntry.Moves && FitReady && Left().Moved
-            ? moveEntry.Allowance
-            : 0f;
 
     /// <summary>The bound item's main grip moved by <see cref="GripMove"/> (self-test vr.504): its fist target, the
     /// turn off the game's rotation in degrees, and whether the guard dropped the move. False without a move, while
@@ -647,13 +641,39 @@ internal sealed class ItemHoldInfo
                 return true;
             ref readonly var left = ref Left();
             var grip = (IsBook ? HoldPivot(false) : GripLocal).N();
-            return LeftHold.TurnsEnd(
-                left.Mirror,
-                grip,
-                HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip)
-            );
+            return LeftHold.TurnsEnd(left.Mirror, grip, FarEndLocal(grip.U()).N());
         }
     }
+
+    /// <summary>The bound item's end away from <paramref name="from"/> (item frame): on the drawn surface's spheres
+    /// (Core <see cref="DrawnSurface.FarEnd"/>), the drawn box's end when the table cannot be read.</summary>
+    internal Vector3 FarEndLocal(Vector3 from)
+    {
+        surface ??= new ItemSurface();
+        return surface.Ready(item)
+            ? surface.FarEnd(BoundsMin, BoundsMax, from)
+            : HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), from.N()).U();
+    }
+
+    /// <summary>Self-tests vr.504 and vr.244: a world point's gap to the bound item's drawn surface, as the hold
+    /// reads it (<see cref="Gap(Vector3, out Vector3)"/>), with the nearest point in world and whether the table
+    /// answered (false: the colliders).</summary>
+    internal float SurfaceGapWorld(Vector3 world, out Vector3 nearestWorld, out bool onTable)
+    {
+        var t = item.transform;
+        float gap = Gap(t.InverseTransformPoint(world), out var closest, out onTable);
+        nearestWorld = t.TransformPoint(closest);
+        return gap;
+    }
+
+    /// <summary>Why the bound item's drawn-surface entry does not match the game, or null (vr.504 fails on it).</summary>
+    internal string SurfaceMismatch => item != null ? ItemSurface.MismatchFor(item) : null;
+
+    /// <summary>What the bound item's hold readings measure (<see cref="ItemSurface.SourceFor"/>).</summary>
+    internal string SurfaceSource => item != null ? ItemSurface.SourceFor(item) : null;
+
+    /// <summary>Why the last reading of a table item fell back on the colliders, or null.</summary>
+    internal string SurfaceFallback => surface?.LastFallback;
 
     /// <summary>The holding hand's grip in the item frame for this hold, the chosen one (<see cref="Choice"/>): the
     /// pivot the item is drawn smaller about.</summary>
@@ -1151,7 +1171,7 @@ internal sealed class ItemHoldInfo
         /// <summary>The plane of a <see cref="LeftPlane.Named"/> fit (Core <see cref="ItemMirror"/>).</summary>
         public MirrorPlane Named;
 
-        /// <summary>What a named plane breaks that the collider rules keep (its far end, the forearm limit), or null.</summary>
+        /// <summary>What a named plane breaks that the rule's planes keep (its far end, the forearm limit), or null.</summary>
         public string NamedProblem;
 
         /// <summary>The plane the left hold mirrors across: the axis plane, or the named one.</summary>
@@ -1194,7 +1214,7 @@ internal sealed class ItemHoldInfo
         public float Hi;
     }
 
-    /// <summary>How far off the colliders a fore-grip fist may sit, metres; nearer when the main fist sits nearer.</summary>
+    /// <summary>How far off the drawn surface a fore-grip fist may sit, metres; nearer when the main fist sits nearer.</summary>
     private const float ForeSeatGap = 0.03f;
 
     private static readonly Fit Unmeasured;
@@ -1222,6 +1242,10 @@ internal sealed class ItemHoldInfo
     private static readonly List<SkinnedMeshRenderer> skins = new();
 
     private Item item;
+
+    /// <summary>The bound item's drawn surface, made on the first <see cref="Gap(Vector3, out Vector3)"/>; a walk's
+    /// copy makes its own (<see cref="MeasureFit(float, bool)"/>).</summary>
+    private ItemSurface surface;
     private bool hasMove;
     private GripMoveEntry moveEntry;
     private bool hasFore;
@@ -1761,8 +1785,9 @@ internal sealed class ItemHoldInfo
         col != null && col.enabled && !col.isTrigger && col.gameObject.activeInHierarchy;
 
     /// <summary>
-    /// Fits the hold to the item's colliders (the drawn meshes are not readable at runtime; the colliders of most
-    /// items are their own convex meshes), at game size, from local values only (the accessors read this fit):
+    /// Fits the hold to the item's drawn surface (<see cref="Gap(Vector3, out Vector3)"/>: the sphere table fitted
+    /// offline from the game's meshes, #261; colliders when the item has no matching entry or a frame cannot read it),
+    /// at game size, from local values only (the accessors read this fit):
     /// 0. on the items <see cref="GripMove"/> names, the main fist moved onto the part a person takes, turned onto its
     ///    axis, and the second grip taken from the mirrored <c>Hand_R</c>; the move is dropped when it puts a drawn
     ///    forearm past the game hold's guard limit (logged once);
@@ -1779,6 +1804,8 @@ internal sealed class ItemHoldInfo
     private Fit MeasureFit(float s, bool useMove)
     {
         var result = new Fit { Ready = true, PlaneDepth = float.NaN };
+        // A plane decided while some reading fell back on the colliders is not kept (below).
+        int fallbacksAtStart = surface?.Fallbacks ?? 0;
         if (GripRight == null)
             return result;
         var rightRig = HandRig.Built(false);
@@ -1842,9 +1869,13 @@ internal sealed class ItemHoldInfo
         // Only an item with a long axis has a far end to keep: a ball or a plush as wide as it is tall has none (vr.244:
         // the CactusBall's "far end" swung round across x and nothing a player sees changed).
         var grip = gripR.N();
-        // The items whose colliders pick the wrong plane, by name (Core ItemMirror, #254).
-        bool listed = ItemMirror.TryGet(item.name, out var namedPlane);
-        var end = HeldItemShape.FarEnd(BoundsMin.N(), BoundsMax.N(), grip);
+        // The items whose rule picks the wrong plane, by name (Core ItemMirror, #254; re-measured on the drawn-surface
+        // table, every one stays, #261); a plane measured on the drawn mesh gives way to the rule once the item's mesh
+        // no longer matches the table.
+        bool listed =
+            ItemMirror.TryGet(item.name, out var namedPlane)
+            && !(ItemMirror.FromMesh(item.name) && SurfaceMismatch != null);
+        var end = FarEndLocal(gripR).N();
         result.LongAxis = LeftHold.HasLongAxis(size.N());
         float asymZ = Asym(LeftPlane.CentreZ);
         // An item whose front and back differ keeps the side the right hold shows the player: no half turn (vr.244:
@@ -1961,7 +1992,7 @@ internal sealed class ItemHoldInfo
                     );
             }
         }
-        // A named plane skips the rules the collider planes pass (Choose's far end and depth): check them, so a game update
+        // A named plane skips the rules the rule's planes pass (Choose's far end and depth): check them, so a game update
         // that moves an item's grip or mesh off its listed plane shows (vr.504 fails on it, #254).
         if (listed)
         {
@@ -1982,11 +2013,10 @@ internal sealed class ItemHoldInfo
         {
             // A NaN depth (nothing to measure) compares false and refuses nothing.
             float depthR = DepthAt(armRight, gripR, s);
-            float moveLimit = limit + moveEntry.Allowance;
-            if (depthR > moveLimit || result.PlaneDepth > moveLimit)
+            if (depthR > limit || result.PlaneDepth > limit)
             {
                 Plugin.Log.LogInfo(
-                    $"[avatar] grip move {item.name} dropped: forearm x{s:0.00} R {depthR:0.000} L {result.PlaneDepth:0.000} m against the limit {moveLimit:0.000}; the game's grip stays"
+                    $"[avatar] grip move {item.name} dropped: forearm x{s:0.00} R {depthR:0.000} L {result.PlaneDepth:0.000} m against the limit {limit:0.000}; the game's grip stays"
                 );
                 var game = MeasureFit(s, false);
                 game.MoveDropped = true;
@@ -1994,7 +2024,9 @@ internal sealed class ItemHoldInfo
             }
         }
         // Kept once the move stands: a dropped move's own fit decides the game grip's plane.
-        if (decided)
+        // Only a plane read wholly on the item's own source: one decided while a live part with no spheres sent some
+        // reading to the colliders is decided again at the next fit.
+        if (decided && (surface?.Fallbacks ?? 0) == fallbacksAtStart)
         {
             planeCache.Remember(item.itemID, poseCell, useMove, result.Plane, result.PlanesOut);
             Plugin.Log.LogInfo(
@@ -2003,6 +2035,10 @@ internal sealed class ItemHoldInfo
                 )
             );
         }
+        else if (decided)
+            Plugin.Log.LogDebug(
+                $"[avatar] left plane {item.name}: {result.Plane} not kept, colliders this fit ({surface.LastFallback})"
+            );
         var fistL = second ? Fist(leftRig, gripL, rotL) : fistR;
         if (second)
             result.SecondShift = ShiftAcross(fistL, Gap(fistL, out _), result.Mirror);
@@ -2038,6 +2074,8 @@ internal sealed class ItemHoldInfo
                         Walker = (ItemHoldInfo)MemberwiseClone(),
                         Result = result,
                     };
+                    // Its own placed spheres: the copy's probes run over later frames, beside this info's.
+                    walk.Walker.surface = null;
                     walk.Steps = walk.Walker.MainSteps(
                         walk,
                         size,
@@ -2198,9 +2236,7 @@ internal sealed class ItemHoldInfo
         var tube = moveEntry.Rotation((gameRotR * Quaternion.Inverse(lr)).N());
         // Tilted off the forearm's way when the nominal turn lays a level forearm on the item's body (#221): the
         // guard (A9) below stays the judge.
-        // The item's allowance (Core GripMoveEntry.Allowance): its collider hull reads deeper than its drawn mesh.
-        float limitR =
-            HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s)) + moveEntry.Allowance;
+        float limitR = HoldGuard.Limit(GameDepth(rightRig, gameR, gameRotR, s));
         float least = float.PositiveInfinity;
         // The key axis (opening, balloon, head, bail on the thumb side) stays within MoveKeepDegrees, so a tilt
         // never shows a wrong pose: past it the move drops.
@@ -2229,9 +2265,9 @@ internal sealed class ItemHoldInfo
 
     /// <summary>
     /// A launcher's fore-grip line for the hold whose main fist is at <paramref name="fist"/> (and grip at
-    /// <paramref name="pivot"/>): the support fist at that fist's x and y, seated onto the colliders to the main fist's
-    /// gap (at most <see cref="ForeSeatGap"/>) at both seed ends, from just ahead of the stock to the muzzle cap, then
-    /// carried to the support bone by <paramref name="bone"/>. None without a measurable collider.
+    /// <paramref name="pivot"/>): the support fist at that fist's x and y, seated onto the drawn surface to the main
+    /// fist's gap (at most <see cref="ForeSeatGap"/>) at both seed ends, from just ahead of the stock to the muzzle cap,
+    /// then carried to the support bone by <paramref name="bone"/>. None with nothing to measure.
     /// </summary>
     private ForeLine ForeLineAt(Vector3 fist, Vector3 pivot, Vector3 bone)
     {
@@ -2386,7 +2422,7 @@ internal sealed class ItemHoldInfo
             // and the box's own axes are tried, and the longest seat wins.
             if (hi1 - lo1 < TwoHandPose.LineMinLength)
             {
-                // The fist's seat to the collider surface nearest the far end first: on a straight stick that is the stick.
+                // The fist's seat to the drawn surface nearest the far end first: on a straight stick that is the stick.
                 Gap(fistR, out var seatAt);
                 Gap(gripR + toward, out var tip);
                 var along = tip - seatAt;
@@ -2407,7 +2443,7 @@ internal sealed class ItemHoldInfo
                         yield return 0;
                     if (run.Hi - run.Lo > hi1 - lo1)
                         (seed, lo1, hi1) = (dir, run.Lo, run.Hi);
-                    // The first long enough wins: each seat pass reads the colliders.
+                    // The first long enough wins: each seat pass reads the drawn surface.
                     if (hi1 - lo1 >= TwoHandPose.LineMinLength)
                         break;
                 }
@@ -2469,7 +2505,7 @@ internal sealed class ItemHoldInfo
             var bone = h == 0 ? gripL : LeftHold.Reflect(gripL.N(), plane).U() + second;
             float lo = 0f,
                 hi = 0f;
-            // A parasol's second hand also takes the shaft above the handle (SecondAbove): walked on the colliders.
+            // A parasol's second hand also takes the shaft above the handle (SecondAbove): walked on the drawn surface.
             if (named && !alongEntry.SecondAbove)
                 GripAlong.NamedRange(alongEntry, fist.N(), out lo, out hi);
             else
@@ -2568,7 +2604,7 @@ internal sealed class ItemHoldInfo
 
     /// <summary>The <see cref="GripMove"/> of <c>Hand_R</c> (at <paramref name="gameGrip"/>) as a shift: the bone grip
     /// at <paramref name="rot"/> that puts <paramref name="rig"/>'s fist on the move's target, seated to
-    /// <see cref="GripFit.CloseInGap"/> off the colliders when it sits farther out.</summary>
+    /// <see cref="GripFit.CloseInGap"/> off the drawn surface when it sits farther out.</summary>
     private Vector3 MoveShift(HandRig rig, Vector3 gameGrip, Quaternion rot)
     {
         var fist = moveEntry.Fist.U();
@@ -2579,7 +2615,7 @@ internal sealed class ItemHoldInfo
         return fist - Fist(rig, Vector3.zero, rot) - gameGrip;
     }
 
-    /// <summary>Diagnostics for a move the tilt does not clear (#221): the target's gap to the colliders, which
+    /// <summary>Diagnostics for a move the tilt does not clear (#221): the target's gap to the drawn surface, which
     /// forearm sample (0 elbow end, 8 wrist end) reaches deepest and how deep, at rotation <paramref name="rot"/>.</summary>
     private string MoveDiag(HandRig rig, Vector3 gameGrip, Quaternion rot, float s)
     {
@@ -2606,7 +2642,7 @@ internal sealed class ItemHoldInfo
         var grip = gameGrip + MoveShift(rig, gameGrip, rot);
         HoldGuard.ForearmPoints(grip.N(), (rot * rig.ForearmInBone).N(), armScratch);
         float right = DepthAt(armScratch, grip, s);
-        // Past the limit already: the left forearm cannot bring it back, and each depth reads the colliders.
+        // Past the limit already: the left forearm cannot bring it back, and each depth reads the drawn surface.
         if (right > limit)
             return right;
         // The left hold's forearm too, mirrored across x = 0 where every move target lies (its plane and shift are
@@ -2623,8 +2659,8 @@ internal sealed class ItemHoldInfo
             : Mathf.Max(right, left);
     }
 
-    /// <summary>The close-in move of one grip (<see cref="GripFit.CloseInShift"/>): along the fist-to-nearest-collider
-    /// direction, as far as the wrist keeps its clearance and that hand's forearm, drawn at <paramref name="s"/>,
+    /// <summary>The close-in move of one grip (<see cref="GripFit.CloseInShift"/>): along the direction from the fist to
+    /// the nearest point of the drawn surface, as far as the wrist keeps its clearance and that hand's forearm, drawn at <paramref name="s"/>,
     /// is no deeper than <paramref name="cap"/> (<see cref="GripFit.ForearmCap"/>; NaN for no cap).</summary>
     private Vector3 CloseIn(HandRig rig, Vector3 grip, Quaternion rot, float s, float cap)
     {
@@ -2682,7 +2718,7 @@ internal sealed class ItemHoldInfo
 
     /// <summary>How deep the forearm <paramref name="points"/> (item frame, game size) reach into the item drawn
     /// <paramref name="s"/> times smaller about <paramref name="pivot"/>: the forearm radius less the least drawn gap;
-    /// NaN with no collider to measure.</summary>
+    /// NaN with nothing to measure.</summary>
     private float DepthAt(NVector3[] points, Vector3 pivot, float s)
     {
         float least = float.PositiveInfinity;
@@ -2701,7 +2737,7 @@ internal sealed class ItemHoldInfo
     /// How deep a forearm reaches into the item posed at <paramref name="itemPos"/>, <paramref name="itemRot"/> in
     /// the controller frame and drawn <paramref name="s"/> times smaller about <paramref name="pivot"/>: the forearm
     /// <paramref name="ctrlPoints"/> are in the controller frame (Core <see cref="HoldGuard.ForearmPoints"/>). NaN with
-    /// no collider.
+    /// nothing to measure.
     /// </summary>
     internal float DrawnDepth(
         Vector3 itemPos,
@@ -2963,9 +2999,21 @@ internal sealed class ItemHoldInfo
         return any;
     }
 
+    /// <summary>Distance from an item-frame point to the item's drawn surface, metres, and the nearest point on it
+    /// (the point itself inside): the drawn-surface table (<see cref="ItemSurface"/>, #261), falling back to the solid
+    /// colliders (Collider.ClosestPoint) when the item has no matching entry or this frame cannot read it.</summary>
+    private float Gap(Vector3 local, out Vector3 closest) => Gap(local, out closest, out _);
+
+    private float Gap(Vector3 local, out Vector3 closest, out bool onTable)
+    {
+        surface ??= new ItemSurface();
+        onTable = surface.Ready(item);
+        return onTable ? surface.Gap(local, out closest) : ColliderGap(local, out closest);
+    }
+
     /// <summary>Distance from an item-frame point to the item's solid colliders, and the nearest point on them
     /// (Collider.ClosestPoint: the point itself inside one).</summary>
-    private float Gap(Vector3 local, out Vector3 closest)
+    private float ColliderGap(Vector3 local, out Vector3 closest)
     {
         var t = item.transform;
         var world = t.TransformPoint(local);

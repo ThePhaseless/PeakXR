@@ -11,4 +11,12 @@
     <!-- Tests reach internals; production code must not rely on this (sources are linked into the plugin). -->
     <InternalsVisibleTo Include="PeakXR.Core.Tests" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- The drawn-surface table (DrawnSurface.ResourceName); PeakXR.csproj embeds it under the same name. -->
+    <EmbeddedResource
+      Include="Data/drawn-surfaces.bin"
+      LogicalName="PeakXR.Core.drawn-surfaces.bin"
+    />
+  </ItemGroup>
 </Project>

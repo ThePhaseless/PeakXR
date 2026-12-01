@@ -1,6 +1,6 @@
 # Mesh tools
 
-These scripts read the game's item prefabs (drawn meshes, colliders, grips) offline and compare PeakXR's holds against what the player sees. They produced `docs/research/item-left-meshes.csv` and `docs/research/item-left-holds.md` (#254). The drawn-surface table in #261 will build on them.
+These scripts read the game's item prefabs (drawn meshes, colliders, grips) offline and compare PeakXR's holds against what the player sees. They produced `docs/research/item-left-meshes.csv` and `docs/research/item-left-holds.md` (#254), and they build the drawn-surface table (#261, below).
 
 The game files are only ever read. Extracted data goes to a scratch folder outside the repo: `$PEAKXR_MESH_DATA`, by default `peakxr-mesh` in the system temp folder (`/tmp/peakxr-mesh` on Linux). Commit only derived numbers (planes, depths, axes), never meshes or game data.
 
@@ -37,9 +37,11 @@ Without the `-I` flag a script would also see the current folder. Run the tools 
 
 | File | What it does |
 | --- | --- |
-| `extract.py` | Writes `<item>.npz` (drawn vertices and triangles in the item root's frame, game size) and `<item>.json` (active colliders, `Hand_R` and `Hand_L`, runtime-style bounds). It follows the rules of `item-grab-shapes.md`: no preview hands, active objects only, skinned meshes posed by their bones. |
+| `extract.py` | Writes `<item>.npz` (drawn vertices and triangles in the item root's frame, game size) and `<item>.json` (active colliders, `Hand_R` and `Hand_L`, runtime-style bounds). It follows the rules of `item-grab-shapes.md`: no preview hands, active objects only, skinned meshes posed by their bones. For the drawn-surface table it also writes every counted renderer, inactive ones included (json `parts_all`, `hand_r`, `pack`; npz `pa<i>_V`, `pa<i>_T` and, for skinned parts, `pa<i>_bi`, `pa<i>_bw`). `fingerprint(env, name)` and `pack_state(env, root)` are what `surfaces.py --check` calls. |
+| `surfaces.py` | Fits the drawn-surface table: spheres that fill each item's drawn mesh, written to `src/PeakXR.Core/Data/drawn-surfaces.bin` and `docs/research/item-surfaces.csv`. `--dump` also writes `<item>.npz` (item-frame spheres per group, anchors) to `$PEAKXR_MESH_DATA/surfaces`, and `--check` compares the committed table with the game. See below. |
+| `surface_check.py` | The offline re-measure on the table (#261): every item fitted on the colliders and on the table, both hands read with vr.504's gap clauses on each source and on the drawn mesh; the near-region coverage of every point a hold or a walked main line reads, interior pockets, vr.501 on the Compass, PIN, EXCLUDE, UNLIST or KEEP for each listed plane, KnownLeft, the BalloonBunch allowance, the box chess pieces, the named lines against a seeded walk, the Parasol and the far ends. Writes `docs/research/item-surface-holds.csv` and prints the decisions and any `EXTRA_ANCHORS` to add. Run it after `mise run surfaces`; after an `EXCLUDE`, `EXTRA_ANCHORS` or `SKIP_PARTS` change, run both again (the check takes a few minutes on 16 cores, `mise run surfaces` about 25). Packs and books are read on the generic `Hand_R` hold: their strap and `BookPoint` holds are not ported, so the script stops if one of them gets a full entry. |
 | `geom.py` | Distance to a triangle mesh with a winding-number inside test, and closest points on box, sphere, capsule and convex-hull colliders (GJK). |
-| `runtime.py` | An offline copy of `ItemHoldInfo.MeasureFit` at master 07e0abd3: close-in, probes, `LeftHold.Choose`, `ItemMirror`, `ShiftAcross`, `Clear` and `HoldGuard`'s straight forearm. Also reads a hold against the mesh (`mesh_reading`). Keep it in step with the C# when those rules change. |
+| `runtime.py` | An offline copy of `ItemHoldInfo.MeasureFit` at 9681e3e5: the `GripMove` grips with `ClearForearm`'s tilt, close-in, probes, `LeftHold.Choose` at the x0.75 decision size, `ItemMirror` (with the four mesh planes), `ShiftAcross`, `Clear`, the named-plane check, the second grip and `HoldGuard`'s straight forearm. `Item(..., source)` picks what `Gap` reads: `colliders` (today), `table` (the dumped spheres; an item without a full entry reads its colliders, as the runtime does) or `mesh` (the fitted parts at the held pose, for readings only). `fit(unlisted=True)` runs the collider rule on a listed item. `reading` gives vr.504's gap readings of a hold on any source, `judge` and `unlike` its gap clauses. Packs' strap holds and books' `BookPoint`s are not modelled. Keep it in step with the C# when those rules change. |
 | `planes.py` | Symmetry planes of a point sample: a scan over 300 normals, then ICP on mirror pairs. |
 | `analyze.py` | Runs the above for every item in parallel and writes `all.jsonl`. |
 | `cmp_all.py`, `cmp.py`, `scan_c.py` | The look of each plane (the flipped-back left item against the right one) and the hold readings, for all items or for the planes you name. |
@@ -56,3 +58,75 @@ Plane specs are `"nx ny nz d"` in the item frame (`n·q = d`). Add `:none` to sk
 - The front turn is not modelled.
 - Grips come from the prefab pose, so an animated item (the ritual dagger) sits elsewhere in play.
 - A convex mesh collider is taken as the hull of its vertices.
+
+## The drawn-surface table (#261)
+
+The hold fit, the forearm guards, the main-line walk and vr.504 measure an item's surface. The game's colliders are often a box or a hull around the drawn shape, so the table gives those readings a set of spheres that fill the drawn mesh instead. The runtime reads the spheres only when the item matches its fingerprint, and falls back to the colliders otherwise.
+
+```sh
+mise run surfaces      # extract, then fit every item (about 25 min on 16 cores); writes the .bin, the CSV and the dumps
+```
+
+The task needs `uv` on PATH. uv comes from your own mise config, not this repo's. Run the task twice and `cmp` the .bin: the output is deterministic (seed 261 per item, fixed sample counts, one numpy thread per worker).
+
+### Which renderers count
+
+A MeshRenderer or SkinnedMeshRenderer under the item root counts unless the root's child on its path is `Hand_R` or `Hand_L` (the preview hands), or its name starts with `PeakXR`. This is Core `DrawnSurface.Counted`, copied as `extract.counted`. Change both together.
+
+Each counted renderer is judged at the item's held pose. That is the prefab's active flags, with two overrides:
+
+- A pack (an item with a `Backpack` MonoBehaviour) gets what `Backpack.Update` does while it is held (Backpack.cs:37-45): `heldMesh` on and `groundMesh` off, except on the Rocketpack (`backpackType` 4), which switches neither. The script has no type tree, so `pack_state` reads the two PPtrs, `slotCount` and `backpackType` from the last 32 bytes of the MonoBehaviour's raw data, in the field order of Backpack.cs:12-22. It checks them (both GameObjects under the root, `slotCount` 0-16, `backpackType` within the enum) and falls back to the names `Mesh_Ground` and `Mesh_Worn`. The CSV records which method was used.
+- `SKIP_PARTS` in `surfaces.py` switches off parts that are active in the prefab but off while held. Each entry needs a decompile citation.
+
+Each renderer is one of three kinds:
+
+| Kind | When | In the table |
+| --- | --- | --- |
+| fitted | has a mesh, active in the hierarchy and enabled at the held pose | groups with spheres |
+| unfitted | has a mesh, but inactive, disabled, switched off by the pack override, or in `SKIP_PARTS` | one empty group in its own frame: while it is live, the item reads its colliders |
+| meshless | no mesh (the text objects) | its path only |
+
+An item with no fitted part gets no entry, unless it is in `FROM_MESH`.
+
+### The fit
+
+- 6000 surface samples and 4000 candidates per item, split across the fitted parts by area (at least 32 per part).
+- Faces buried inside another closed shell of the same part (inside on both sides, as on the chess pieces' overlapping shells) are not drawn surface: they get no samples, and distances are measured to the other faces. The inside test still uses the whole part.
+- Each candidate is the largest ball inside its part that touches the surface at a sample: the radius is bisected against the mesh distance to 0.5 mm. A sample with no clean inside side within 1 mm, or a part where most samples have none (an open sheet), gets a 2 mm sphere on the surface instead. Every radius is at least 2 mm.
+- A greedy set cover picks up to 512 spheres per item from one pool. A part's samples count as covered only by that part's spheres. A sample is covered within 5 mm when it lies within 0.35 m of an anchor, and within 20 mm elsewhere.
+- Gates, per fitted part, on its own coverage samples: near p90 at most 5 mm, near max at most 20 mm, far p90 at most 20 mm. Those are the samples the cover picked for, so the p90 reads about 1 mm lower than on fresh samples. A sphere may stick out of the mesh by at most 3 mm. An item that misses a gate, has more than 32 groups or is in `EXCLUDE` gets no entry. An item in `FROM_MESH` still gets an entry, with its renderers and no groups ("fingerprint only").
+- Interior underfill is reported, not gated: 2000 points inside each closed part, measured against that part's spheres.
+
+Anchors, in the item frame at the held pose:
+
+- `Hand_R`, `Hand_L` and the main fist from `hold-points.csv`.
+- The copied grip tables: `GripMove` fists, `GripAlong` named lines, `ForeGrip` spans and `BookGrip` closed points. Each is copied at a commit named in `surfaces.py`. Re-copy them when the Core tables change.
+- For every `GripAlong` item, its line across the whole drawn box.
+- The pack strap top, from `ItemHoldInfo.PackTop`.
+- `EXTRA_ANCHORS`.
+- All of the above mirrored across the three axis planes and each plane in `MIRROR_PLANES`. That list only grows: it keeps every plane a left hold has used.
+
+`FROM_MESH` must equal Core `ItemMirror.FromMesh`.
+
+### Groups and the byte format
+
+A fitted MeshRenderer is one group in its own frame. A fitted skinned part gets one group per bone: each sphere goes to the bone with the most vertex weight within its radius plus 5 mm. If the item would then have more than 32 groups, the part falls back to its root bone. Centres are stored in the frame's local space. Radii are divided by the frame's largest column scale at the prefab pose, and the runtime multiplies them by the live one. The CSV's `nonorthogonal_frames` lists frames whose scale or shear makes that inexact.
+
+Inside each group, spheres are written in cluster order. Sorting along the longest box axis and splitting at the multiple of 16 nearest the middle, recursively, makes every run of 16 a compact cluster. Each run of 16 is halved the same way down to 4, so clusters of 8 stay compact too.
+
+Format v1, little-endian (`DrawnSurface.Parse` reads it):
+
+```
+file     := "PXDS" u16 version=1 u16 itemCount item*
+item     := str name  u8 hasHandR f32[3] pos f32[4] rot(x,y,z,w)  u8 rendererCount renderer*  u8 groupCount group*
+renderer := path u8 hasMesh [f32[3] boundsCentre f32[3] boundsExtents u32 vertexCount]   (only when hasMesh = 1)
+group    := u8 rendererIndex path f32 unit u16 sphereCount (i16 x, i16 y, i16 z, i16 r)*  (value = i16 * unit)
+path     := u8 depth u8[depth] childIndex str leafName     (GetChild chain from the root)
+str      := u8 byteLength UTF-8 bytes
+```
+
+Entry names are prefab names. Bounds are the mesh's own `m_LocalAABB`, so the pose does not change them. The writer writes a temp file and renames it over the table.
+
+### `--check`
+
+`surfaces.py --check` reads `$PEAK_DIR/PEAK_Data/resources.assets` directly and never the extracted data. For each entry it compares the item with the table, using the runtime fingerprint's rules: `Hand_R` within 1 mm and 0.5 degrees, every renderer path and leaf, vertex count and bounds, every group frame, and the counted-renderer total. It prints the game version, `drawn surfaces: M of N entries match` and one line per mismatch. It exits 0 on mismatches, and non-zero only when it cannot run. `tools/compat-check.sh` runs it after a game update and prints a skip line when it fails to run. A mismatched item reads its colliders in game, and vr.504 fails it. The fix is `mise run surfaces`.

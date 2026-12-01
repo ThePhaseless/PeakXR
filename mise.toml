@@ -76,6 +76,17 @@ run = "bash tools/deploy.sh"
 description = "Re-decompile Assembly-CSharp and Zorro.* into decomp/ (after a game update)"
 run = "bash tools/decompile.sh"
 
+[tasks.surfaces]
+description = "Fit the drawn-surface sphere table from the game's item meshes (#261): src/PeakXR.Core/Data/drawn-surfaces.bin and docs/research/item-surfaces.csv; needs uv"
+run = """
+set -e
+command -v uv >/dev/null || { echo "mise run surfaces: uv is not on PATH; it comes from your own mise config, not this repo's" >&2; exit 1; }
+cd tools/mesh
+py() { uv run --offline --no-project --with UnityPy==1.25.4 --with numpy==2.5.5 python -I "$@"; }
+py extract.py "$PEAK_DIR" ../../docs/research/hold-points.csv "${PEAKXR_MESH_DATA:-${TMPDIR:-/tmp}/peakxr-mesh}/items"
+py surfaces.py --dump
+"""
+
 [tasks.compat-check]
 description = "Print game, Unity and XR deps versions; check patch targets against decomp/ (and decomp.prev/)"
 run = "bash tools/compat-check.sh"

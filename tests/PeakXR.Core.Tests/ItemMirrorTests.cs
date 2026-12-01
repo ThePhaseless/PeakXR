@@ -72,6 +72,33 @@ public class ItemMirrorTests
         // Their collider-measured leaning planes showed the profile or hid the leaf in the left hand (review sheets,
         // #254); Amulet_Clone now has its mesh plane, which holds its face in the plane.
         Assert.False(ItemMirror.TryGet(name, out _));
+
+    [Theory]
+    [InlineData("Shell Big")]
+    [InlineData("Shell Big(Clone)")]
+    [InlineData("C_Knight B(Clone)")]
+    [InlineData("Amulet_Clone")]
+    public void MeshPlanes_AreFromMesh_ByPrefabOrInstanceName(string name) =>
+        Assert.True(ItemMirror.FromMesh(name));
+
+    [Theory]
+    [InlineData("RitualDagger")]
+    [InlineData("Compass")]
+    [InlineData(null)]
+    public void OtherItems_AreNotFromMesh(string name) => Assert.False(ItemMirror.FromMesh(name));
+
+    [Fact]
+    public void EveryFromMeshItem_IsListed_AndHasADrawnSurfaceEntry()
+    {
+        // surfaces.py's FROM_MESH gives each one an entry (fingerprint only at worst), so a game update that changes
+        // its mesh shows as a mismatch instead of a silent plane on another shape (#261).
+        Assert.NotEmpty(ItemMirror.FromMeshNames);
+        foreach (var name in ItemMirror.FromMeshNames)
+        {
+            Assert.True(ItemMirror.TryGet(name, out _), name);
+            Assert.True(DrawnSurface.TryGet(name, out _), name);
+        }
+    }
 }
 
 public class ItemMirrorRulesTests

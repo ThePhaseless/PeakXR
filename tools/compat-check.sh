@@ -45,6 +45,16 @@ if [[ -f "$ROOT/decomp/VERSION" ]]; then
     [[ "$decomp_version" == "$game_version" ]] || echo "WARNING: decomp/ is from game $decomp_version; run 'mise run decompile'" >&2
 fi
 
+# The drawn-surface table (#261) against the game's item meshes; informational, so it never fails this script.
+echo
+if command -v uv >/dev/null; then
+    if ! (cd "$ROOT/tools/mesh" && uv run --offline --no-project --with UnityPy==1.25.4 --with numpy==2.5.5 python -I surfaces.py --check); then
+        echo "drawn surfaces: check failed to run (skipped)" >&2
+    fi
+else
+    echo "drawn surfaces: uv not on PATH (skipped)"
+fi
+
 echo
 echo "Patch targets and name lookups in src/PeakXR vs $DECOMP${BASELINE:+ (baseline $BASELINE)}:"
 echo "  MISSING-*, PARAMS-MISMATCH, AMBIGUOUS break a feature; SIGNATURE-CHANGED and body-changed need a read."
