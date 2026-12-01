@@ -458,7 +458,10 @@ internal sealed partial class SelfTestRunner
     /// (the count noted), and the open centre no nearer the eyes than <c>BookPose.OpenNearest</c>; the page as the left
     /// eye sees it logged (<see cref="PageView"/>, <c>[selftest] page-view Guidebook &lt;hand&gt;</c>), not judged
     /// against master at this pose under the chin (vr.598 judges it at the natural hold); then after a 0.3 m sideways
-    /// move, one frame after a pose.
+    /// hand move, read again in the same phase, the book within <see cref="GuidebookOnPose"/> of its pose (median) and
+    /// its travel within <see cref="GuidebookOnPose"/> of the pose's own, which itself travels at least
+    /// <see cref="GuidebookMinPoseTravel"/>: near the chin the 0.25 m eye floor (option B) moves the pose less than the
+    /// hand, so the hand's 0.3 m is no measure of the book's.
     /// </summary>
     IEnumerator HandCheckGuidebookStep()
     {
@@ -491,7 +494,6 @@ internal sealed partial class SelfTestRunner
             Fail($"the trigger did not open the guidebook (use way {WayOf(guidebook)})");
             yield break;
         }
-        var rig = VRRig.Instance;
         // The free hand out of the page's view (both builds park it alike), then settle the opening animation and the
         // glance before measuring.
         yield return ParkFreeHand(left);
@@ -514,7 +516,9 @@ internal sealed partial class SelfTestRunner
             );
             yield break;
         }
-        var at = guidebook.bookTransform.position;
+        // Where the book and its pose were in that phase: the follow below is judged against the pose's own travel.
+        var at = guidebookAt;
+        var wantAt = guidebookWant;
         // Under the chin the book is drawn smaller rather than nearer: its centre stays BookPose.OpenNearest away.
         float near = grips ? GuidebookCentreFromEyes(guidebook, info) : float.NaN;
         // Not judged against master here (NaN), so any reason it returns is that the page was not measured.
@@ -555,29 +559,21 @@ internal sealed partial class SelfTestRunner
         HeadFrame(out _, out _, out var right);
         var to = Script(left).Position + right * (left ? -0.3f : 0.3f);
         yield return MoveTrack(left, to, 0.2f);
-        float shifted = 0f;
-        float after = float.MaxValue;
-        for (float end = Now + 0.5f; Now < end && (after > 0.05f || shifted < 0.2f); )
-        {
-            if (
-                !HandBook.GuidebookTarget(
-                    rig,
-                    HandBook.BookInLeftHand(),
-                    guidebook,
-                    out var want,
-                    out _
-                )
-            )
-                break;
-            yield return null;
-            var now = guidebook.bookTransform.position;
-            after = Vector3.Distance(now, want);
-            shifted = Vector3.Distance(now, at);
-        }
+        yield return Wait(0.3f);
+        // Read in the same phase as before the move (each frame's end, medians): under option B the book keeps its
+        // centre 0.25 m from the eyes, so it travels as far as its pose does, not as far as the hand.
+        yield return GuidebookEdgeMedian(guidebook, info, bookLeft);
+        float after = guidebookPoseGap;
+        float shifted = Vector3.Distance(guidebookAt, at);
+        float poseTravel = Vector3.Distance(guidebookWant, wantAt);
         var note = F(
-            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge's hand point (medians of {GuidebookFrames} frames, the hand too near the eyes for the edge on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}, centre {near:0.000} m from the eyes at {HandBook.GuidebookScale(guidebook):0.00} of its size{view}; after a 0.3 m move {after:0.000} m from the new pose, moved {shifted:0.00} m (PoseGuidebook, HandBook.GuidebookTarget)"
+            $"{gap:0.000} m from the pose at the hand, hand bone {edgeOff:0.000} m from the outer edge's hand point (medians of {GuidebookFrames} frames, the hand too near the eyes for the edge on {guidebookMovedFrames} of {GuidebookFrames} frames){(moved != null ? " (" + moved + ", not judged)" : "")}, centre {near:0.000} m from the eyes at {HandBook.GuidebookScale(guidebook):0.00} of its size{view}; after a 0.3 m hand move {after:0.000} m from the new pose (median of {GuidebookFrames} frames), moved {shifted:0.000} m against the pose's own {poseTravel:0.000} m (PoseGuidebook, HandBook.GuidebookTarget)"
         );
-        if (after > 0.05f || shifted < 0.2f)
+        if (
+            !(after <= GuidebookOnPose)
+            || !(Mathf.Abs(shifted - poseTravel) <= GuidebookOnPose)
+            || !(poseTravel >= GuidebookMinPoseTravel)
+        )
         {
             Fail("the guidebook did not follow the hand: " + note);
             yield break;

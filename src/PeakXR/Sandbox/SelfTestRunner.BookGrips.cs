@@ -28,6 +28,14 @@ internal sealed partial class SelfTestRunner
     /// (HandBook), metres.</summary>
     const float BookOnOpenEdge = 0.05f;
 
+    /// <summary>Most the open Guidebook may sit off its pose after vr.587's move, and its travel off the pose's own,
+    /// metres (medians read at each frame's end, where the pose and the book stand as rendered).</summary>
+    const float GuidebookOnPose = 0.01f;
+
+    /// <summary>The least vr.587's 0.3 m hand move must carry the pose itself, metres: under it a book frozen in place
+    /// would pass, 0 against 0.</summary>
+    const float GuidebookMinPoseTravel = 0.05f;
+
     /// <summary>How far (drawn) from its own edge the free hand closes in the far join on the Book of Bones, metres:
     /// inside the ring's 0.25 m reach (TwoHandPose.SecondGripReach).</summary>
     const float BookFarJoin = 0.22f;
@@ -583,7 +591,8 @@ internal sealed partial class SelfTestRunner
             );
         }
         anim.Close();
-        // The close runs its own clip: settled once the anchors stop moving for 0.3 s.
+        // The close runs its own clip: settled once the anchors stop moving for 0.3 s, then the share's ease back to
+        // the closed book's, which the weld follows (the bone rides the turn), has run its course.
         float still = Now;
         for (float end = Now + 3f; Now < end && held != null && Now - still < 0.3f; )
         {
@@ -591,6 +600,7 @@ internal sealed partial class SelfTestRunner
             if (info.BookMoving)
                 still = Now;
         }
+        yield return Wait(ShareHold.EaseSeconds + 0.1f);
         var weldNow = held != null ? BookWeld(c, held, left) : null;
         float back =
             weld != null && ReferenceEquals(weldNow, weld)
@@ -637,7 +647,8 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>The Book of Bones held at both edges, opened and closed again (TwoHandPose's holdFirst): the main bone
     /// within <see cref="BookOnPoint"/> of its live point (its place on the book at the open's start, kept on the live
-    /// <c>HoldPivot</c>) and of its place on its still tracked hand; the free bone off its own <c>BookPoint</c> by at
+    /// <c>HoldPivot</c>; this frame's or last frame's, as the free bone, since the driver reads the covers up to a frame
+    /// before this info) and of its place on its still tracked hand, both tracked bones' reach noted; the free bone off its own <c>BookPoint</c> by at
     /// most the spread's growth so far (that edge's move in the main hand's frame, item axes, drawn size) plus
     /// <see cref="BookOnPoint"/>, counted on the frames it shows no ghost (<see cref="BookGhostPeak"/>), with the
     /// join's grip (AvatarPoseDriver.SecondGripItemLocal) noted against it. The book was posed within reach (<see cref="BookBeforeChest"/>), so a ghost on any frame
@@ -681,7 +692,11 @@ internal sealed partial class SelfTestRunner
         Vector3 FreeFromMain() =>
             (info.BookPoint(BookHold.Edge, free) - info.HoldPivot(left)) * f - mainOff;
         var spread0 = FreeFromMain();
+        var lastPivot = pivot0;
         float main = 0f,
+            mainRaw = 0f,
+            reachMain = 0f,
+            reachFree = 0f,
             mainSlide = 0f,
             second = 0f,
             secondOver = float.NegativeInfinity,
@@ -699,9 +714,28 @@ internal sealed partial class SelfTestRunner
             joined &= LocalHold.TwoHand;
             var own = info.BookPoint(BookHold.Edge, free);
             var mainBone = DrawnHandBone(c, left);
+            // This frame's live point or last frame's, as the free bone below: the driver's hold reads the covers up to
+            // a frame before this info does (BookAnchors caches per frame on first read), and the left edge, on the
+            // swinging cover L, steps about four times as far per frame as the right (Core BookGripTests).
+            var pivot = info.HoldPivot(left);
+            float mainNow = Vector3.Distance(mainBone, t.TransformPoint(pivot + mainOff));
+            mainRaw = Mathf.Max(mainRaw, mainNow);
             main = Mathf.Max(
                 main,
-                Vector3.Distance(mainBone, t.TransformPoint(info.HoldPivot(left) + mainOff))
+                Mathf.Min(
+                    mainNow,
+                    Vector3.Distance(mainBone, t.TransformPoint(lastPivot + mainOff))
+                )
+            );
+            lastPivot = pivot;
+            // Both tracked hand bones against their shoulders as the ghost judges reach, noted.
+            reachMain = Mathf.Max(
+                reachMain,
+                Vector3.Distance(BoneNow(left), ReachShoulder(c, driver, left))
+            );
+            reachFree = Mathf.Max(
+                reachFree,
+                Vector3.Distance(BoneNow(free), ReachShoulder(c, driver, free))
             );
             mainSlide = Mathf.Max(
                 mainSlide,
@@ -743,7 +777,7 @@ internal sealed partial class SelfTestRunner
                 still = Now;
         }
         var line = F(
-            $"; two-hand open: main bone {seat0:0.000} m off the two-hand hold's grip at the start ({mainOff.magnitude:0.000} m off HoldPivot there), {main:0.000} m off its live point and {mainSlide:0.000} m off its place on the tracked hand at most, free bone moved {freeMoved:0.000} m, free bone {second:0.000} m off its live point at most and {secondOver:0.000} m past the spread's growth (growth {grow:0.000} m; on {judged} frames with no ghost){BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}"
+            $"; two-hand open: main bone {seat0:0.000} m off the two-hand hold's grip at the start ({mainOff.magnitude:0.000} m off HoldPivot there), {main:0.000} m off its live point (this frame's or last frame's; {mainRaw:0.000} against this frame's alone) and {mainSlide:0.000} m off its place on the tracked hand at most, tracked bones {reachMain:0.00} m (main) and {reachFree:0.00} m (free) from their shoulders at most, free bone moved {freeMoved:0.000} m, free bone {second:0.000} m off its live point at most and {secondOver:0.000} m past the spread's growth (growth {grow:0.000} m; on {judged} frames with no ghost){BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}"
         );
         note(line);
         if (held == null || !joined)
@@ -1031,7 +1065,10 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// The Guidebook held by the <paramref name="left"/> hand's edge, opened by its trigger as vr.587 does (the use
+    /// The Guidebook held by the <paramref name="left"/> hand's edge, first closed at the natural hold: its front cover
+    /// as the left eye sees it (<see cref="GuidebookClosedView"/>, logged <c>[selftest] page-view Guidebook-closed
+    /// &lt;hand&gt;</c>) at least <see cref="MasterGuidebookCoverAngle"/> of the view and
+    /// <see cref="MasterGuidebookCoverVisible"/> uncovered (not judged while those are NaN). Then opened by its trigger as vr.587 does (the use
     /// block lifted for it) and closed again the same way: the median over <see cref="GuidebookFrames"/> frame ends
     /// (<see cref="GuidebookEdgeMedian"/>) of the hand bone within <see cref="BookOnOpenEdge"/> of the open book's
     /// outer-edge hand point (<see cref="GuidebookEdgeWorld"/>), unless the hand sat too near the eyes for the edge on
@@ -1053,6 +1090,15 @@ internal sealed partial class SelfTestRunner
     )
     {
         string what = F($"Guidebook {(left ? "left" : "right")} open");
+        // Closed first, at the natural hold: its front cover at least as large and as uncovered as master's.
+        yield return GuidebookClosedView(
+            book,
+            left,
+            "the natural hold, closed, looking at the cover (vr.598)"
+        );
+        note(guidebookClosedNote);
+        if (guidebookClosedWhy != null)
+            failures.Add(F($"Guidebook {(left ? "left" : "right")} closed: ") + guidebookClosedWhy);
         if (PassportFeature.Settings == null || !PassportFeature.Settings.GuidebookAtHand.Value)
         {
             note("; open not judged: UI.Passport GuidebookAtHand is off");
@@ -1262,6 +1308,10 @@ internal sealed partial class SelfTestRunner
     /// drawn arm's 0.60 m reach, so the drawn free hand can land on its point instead of a ghost.</summary>
     const float BookChestReach = 0.5f;
 
+    /// <summary>How far before the shoulders' middle <see cref="BookBeforeChest"/> carries the book, metres: near enough
+    /// that a Book of Bones opened at drawn size 1 keeps both edges within <see cref="BookChestReach"/>.</summary>
+    const float BookChestAhead = 0.25f;
+
     /// <summary>Frames <see cref="GuidebookEdgeMedian"/> reads.</summary>
     const int GuidebookFrames = 10;
 
@@ -1273,6 +1323,11 @@ internal sealed partial class SelfTestRunner
         guidebookPoseGap;
     int guidebookMovedFrames;
     string guidebookMoved;
+
+    /// <summary>The last <see cref="GuidebookEdgeMedian"/> frame's <c>bookTransform</c> position and the pose
+    /// (<c>HandBook.GuidebookTarget</c>) read in the same phase, world (vr.587's follow).</summary>
+    Vector3 guidebookAt,
+        guidebookWant;
 
     /// <summary>A hand's worst ghost gap over the frames read (AvatarPoseDriver.ReachGap: the arm's shortfall, with
     /// DrawnHands.Miss in it), with that frame's controller bone distance from the ghost's shoulder
@@ -1389,10 +1444,9 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>
     /// The book held in the <paramref name="left"/> hand turned level so its two edge hand points run along the
-    /// shoulder line, then carried so the main point and the free point's middle over a full open (on the Book of Bones,
-    /// opened in both hands, the free edge spreads <see cref="BookOpenGrowth"/> from the main hand, TwoHandPose's
-    /// holdFirst) sit about the chest, 0.3 m
-    /// before it: the main point, the free point and the free point opened each within reach of its own hand's
+    /// shoulder line, then carried so the main point and the free point fully opened (on the Book of Bones, opened in
+    /// both hands, the free edge spreads <see cref="BookOpenGrowth"/> from the main hand, TwoHandPose's holdFirst) sit
+    /// either side of the chest, <see cref="BookChestAhead"/> before it: the main point, the free point and the free point opened each within reach of its own hand's
     /// shoulder (<see cref="BookChestReach"/>, a failure past it), whichever way the hold lays the book. Posed again
     /// after looking at the free point, as the join's close does: the head turns to it and the body, whose shoulders
     /// the ghost judges reach from, follows (a free point 0.43 m from its shoulder here was 0.75 m at the join).
@@ -1436,7 +1490,9 @@ internal sealed partial class SelfTestRunner
                     ? Vector3.Cross(level, Vector3.up).normalized
                     : Flat(rig.Head.forward);
             LookAtPoint(
-                pass == 0 ? (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * 0.3f : Point(free)
+                pass == 0
+                    ? (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * BookChestAhead
+                    : Point(free)
             );
             yield return GlanceSettled(1f);
             yield return Wait(0.3f);
@@ -1459,9 +1515,11 @@ internal sealed partial class SelfTestRunner
             level.y = 0f;
             if (level.sqrMagnitude > 1e-4f)
                 ahead = Vector3.Cross(level, Vector3.up).normalized;
-            var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * 0.3f;
-            // The main point and the free point's open-time middle about the chest: the open spreads the free edge on.
-            var lift = (Point(left) + (Point(free) + Opened()) * 0.5f) * 0.5f - BoneNow(left);
+            var chest = (Shoulder(true) + Shoulder(false)) * 0.5f + ahead * BookChestAhead;
+            // The main point and the opened free point about the chest, each as far out: the open spreads the free edge
+            // on (at drawn size 1 by 0.34 m), and centring on the closed and open free points' mean left the opened
+            // point 0.17 m farther out than the main one (0.51 m from its shoulder).
+            var lift = (Point(left) + Opened()) * 0.5f - BoneNow(left);
             yield return MoveTo(left, () => ControllerFor(left, chest - lift), 0.4f);
             yield return Wait(0.3f);
             main = Vector3.Distance(Point(left), Shoulder(left));
@@ -1513,9 +1571,10 @@ internal sealed partial class SelfTestRunner
             yield return endOfFrame;
             if (book == null || book.bookTransform == null)
                 break;
-            gaps[n] = HandBook.GuidebookTarget(rig, left, book, out var want, out _)
-                ? Vector3.Distance(book.bookTransform.position, want)
-                : float.PositiveInfinity;
+            guidebookAt = book.bookTransform.position;
+            bool posed = HandBook.GuidebookTarget(rig, left, book, out var want, out _);
+            guidebookWant = posed ? want : guidebookAt;
+            gaps[n] = posed ? Vector3.Distance(guidebookAt, want) : float.PositiveInfinity;
             edges[n] = Vector3.Distance(BoneNow(left), GuidebookEdgeWorld(book, info, left));
             var why = EdgeHoldMoved(rig, left, false);
             if (why != null)

@@ -516,6 +516,65 @@ public class BookGripTests
         trayL = tray + e.HandOffset(BookHold.Tray, true, factor);
     }
 
+    [Theory]
+    [InlineData("BookOfBones", 0.75f)]
+    [InlineData("BookOfBones", 1f)]
+    public void TwoHandOpen_EitherMainHand_StaysOnItsLivePoint_WhileTheLeftEdgeStepsFaster(
+        string name,
+        float factor
+    )
+    {
+        // vr.598 read the left main hand 0.064 m off its live point and the right 0.019 (#221, round 5). Through the
+        // driver's own two-hand chain (AvatarPoseDriver.FollowBookGrips, then TwoHandPose.Solve with holdFirst), with
+        // still hands mirrored across the body, the main hand stays on its live point exactly for either hand: the
+        // shared math has no mirror error. What differs is the book: the left edge rides cover L, which swings, and
+        // steps about four times as far per frame as the right edge on cover R, which stays.
+        var e = Get(name);
+        float[] largest = new float[2];
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 1;
+            float side = left ? -1f : 1f;
+            var hand1 = new Vector3(0.25f * side, 1f, 0.4f);
+            var hand2 = new Vector3(-0.25f * side, 1f, 0.4f);
+            HandPoints(e, 0f, factor, out var r0, out var l0, out _, out _);
+            var pivot0 = left ? l0 : r0;
+            var main0 = pivot0;
+            var axis = Vector3.Normalize(hand2 - hand1);
+            var up = Vector3.UnitY;
+            var last = pivot0;
+            for (float deg = 0f; deg <= 162f; deg += 162f / 60f)
+            {
+                HandPoints(e, deg, factor, out var r, out var l, out _, out _);
+                var pivot = left ? l : r;
+                var free = left ? r : l;
+                var grip1 = main0 + (pivot - pivot0);
+                var grip2 = pivot + (free - pivot) * factor;
+                TwoHandPose.Solve(
+                    hand1,
+                    hand2,
+                    Vector3.UnitY,
+                    Vector3.UnitY,
+                    grip1,
+                    grip2,
+                    -e.N,
+                    ref axis,
+                    ref up,
+                    out var pos,
+                    out var rot,
+                    holdFirst: true
+                );
+                TestUtil.Near(hand1, pos + UnityQuat.Rotate(rot, pivot), 1e-4f);
+                largest[h] = MathF.Max(largest[h], Vector3.Distance(pivot, last));
+                last = pivot;
+            }
+        }
+        Assert.True(
+            largest[1] > 3f * largest[0],
+            $"left step {largest[1]} against right {largest[0]}"
+        );
+    }
+
     /// <summary>What a free hand at <paramref name="hand"/> is refused, with the offered points of assumption 6: its
     /// own edge, plus the tray unless the main hand's point is exclusive.</summary>
     static DenyReason Refusal(

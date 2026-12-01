@@ -9,7 +9,8 @@ namespace PeakXR.Sandbox;
 
 /// <summary>
 /// How much of a held page the left eye sees (#221): its size in the view and the share of it the drawn hands and
-/// forearms leave uncovered. One measure for the open Guidebook and the passport canvas, in vr.587, vr.598 and vr.70.
+/// forearms leave uncovered. One measure for the open Guidebook, its closed front cover and the passport canvas, in
+/// vr.587, vr.598 and vr.70.
 /// It reads only what master 24b8542d also has (<c>Guidebook.bookTransform</c>, <c>VRRig.HeadCamera</c>, the ragdoll's
 /// arm parts through <c>DrawnHands.DrawnBone</c>) and Core <see cref="PageCover"/> (copied along), so the same file
 /// measures master's page for the <c>Master*</c> constants.
@@ -27,6 +28,98 @@ internal sealed partial class SelfTestRunner
     /// <summary>The passport canvas as master drew it, the share of the left eye's view it covers, in vr.70. Measured on
     /// master 24b8542d in the rig run of 2026-12-01.</summary>
     const float MasterPassportPageAngle = 0.086f;
+
+    /// <summary>The closed Guidebook's front cover as master drew it, the share of the left eye's view it covers, at
+    /// <c>HoldNaturally</c>. NaN: measured on master in the next rig slot (PageView.cs and Core PageCover.cs copied onto
+    /// 24b8542d, <see cref="GuidebookClosedView"/> run there); until then logged, not judged.</summary>
+    const float MasterGuidebookCoverAngle = float.NaN;
+
+    /// <summary>The share of master's closed Guidebook cover the drawn hands and forearms left uncovered, at
+    /// <c>HoldNaturally</c>. NaN: measured on master in the next rig slot, as <see cref="MasterGuidebookCoverAngle"/>.</summary>
+    const float MasterGuidebookCoverVisible = float.NaN;
+
+    /// <summary>The closed Guidebook's front cover (cover L, on the reader's side) in <c>bookTransform</c>'s own frame,
+    /// which rests on the item root while the book is closed (book-grips.md, bookTransform and Points on the covers):
+    /// the spine at x -0.1938 to the free edge at 0.2093, the cover's full height about y 0.0102, its outer face at
+    /// z -0.015 (cover L's vertices lie 0.0005-0.0149 m before the bones' origin, toward the reader at -z).</summary>
+    static readonly Vector3 GuidebookCoverCentre = new(0.00775f, 0.0102f, -0.015f);
+
+    static readonly Vector2 GuidebookCoverHalf = new(0.20155f, 0.2574f);
+
+    /// <summary>The closed Guidebook's front cover's four corners, world (bottom-left, top-left, top-right,
+    /// bottom-right as the reader sees it), and how squarely it faces the eyes (<c>VRRig.Head</c>): the cosine between
+    /// its outward normal and the way to the eyes, negative when the back cover faces them. False without its
+    /// <c>bookTransform</c> or the rig.</summary>
+    static bool GuidebookClosedCover(Guidebook book, Vector3[] corners, out float facing)
+    {
+        facing = float.NaN;
+        var rig = VRRig.Instance;
+        if (book == null || book.bookTransform == null || rig == null || rig.Head == null)
+            return false;
+        var t = book.bookTransform;
+        var c = GuidebookCoverCentre;
+        var h = GuidebookCoverHalf;
+        corners[0] = t.TransformPoint(c + new Vector3(-h.x, -h.y, 0f));
+        corners[1] = t.TransformPoint(c + new Vector3(-h.x, h.y, 0f));
+        corners[2] = t.TransformPoint(c + new Vector3(h.x, h.y, 0f));
+        corners[3] = t.TransformPoint(c + new Vector3(h.x, -h.y, 0f));
+        facing = Vector3.Dot(
+            t.rotation * Vector3.back,
+            (rig.Head.position - t.TransformPoint(c)).normalized
+        );
+        return true;
+    }
+
+    /// <summary>The last <see cref="GuidebookClosedView"/>: why it fell short (or null) and its note.</summary>
+    string guidebookClosedWhy,
+        guidebookClosedNote;
+
+    /// <summary>
+    /// The closed Guidebook in the <paramref name="left"/> hand at the natural hold (<see cref="HoldNaturally"/>, the
+    /// free hand parked by <see cref="ParkFreeHand"/>, the head turned to the cover twice), its front cover measured as
+    /// the open page is (<see cref="PageViewJudge"/>, logged <c>[selftest] page-view Guidebook-closed &lt;hand&gt;</c>)
+    /// against <see cref="MasterGuidebookCoverAngle"/> and <see cref="MasterGuidebookCoverVisible"/> (NaN: noted, not
+    /// judged). A cover turned away from the eyes counts as none of the view. Reads only what master 24b8542d has, so
+    /// the same coroutine measures master's cover. Sets <see cref="guidebookClosedWhy"/> and
+    /// <see cref="guidebookClosedNote"/>.
+    /// </summary>
+    IEnumerator GuidebookClosedView(Guidebook book, bool left, string where)
+    {
+        guidebookClosedWhy = null;
+        guidebookClosedNote = "";
+        yield return HoldNaturally(left);
+        yield return ParkFreeHand(left);
+        for (int i = 0; i < 2 && GuidebookClosedCover(book, pageCorners, out _); i++)
+        {
+            LookAtPoint((pageCorners[0] + pageCorners[2]) * 0.5f);
+            yield return GlanceSettled(1f);
+        }
+        yield return Wait(0.3f);
+        if (!GuidebookClosedCover(book, pageCorners, out float facing))
+        {
+            guidebookClosedNote = "; page-view Guidebook-closed not measured (no bookTransform)";
+            guidebookClosedWhy =
+                "Guidebook-closed: the cover was not measured" + guidebookClosedNote;
+            yield break;
+        }
+        guidebookClosedWhy = PageViewJudge(
+            "Guidebook-closed",
+            left,
+            pageCorners,
+            book.bookTransform,
+            MasterGuidebookCoverAngle,
+            MasterGuidebookCoverVisible,
+            where,
+            out guidebookClosedNote,
+            out _
+        );
+        guidebookClosedNote += F($", the front cover facing the eyes at {facing:0.00}");
+        // The angle and solid angle are unsigned: a back cover turned to the eyes would score as the front.
+        if (guidebookClosedWhy == null && !(facing > 0f))
+            guidebookClosedWhy =
+                F($"Guidebook-closed {(left ? "left" : "right")}: the front cover faces away")
+                + guidebookClosedNote;
+    }
 
     /// <summary>The open Guidebook spread in <c>bookTransform</c>'s own frame, unscaled (book-grips.md, "Open centre"):
     /// its centre and half size at the open clip's last keyframe. <c>TransformPoint</c> carries any scale.</summary>
