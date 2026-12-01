@@ -479,6 +479,10 @@ internal static class PhysicalInteraction
             // A pack carry: the pack into the carrying hand, anything else into the other one.
             Inventory.PackHold.Instance.ArrivalHand(item, ref arrive);
             LocalHold.ItemInLeftHand = arrive;
+            // The pickup's grip choice follows the item to the hand it lands in (ApplyGrabChoice), not the hand that
+            // grabbed: a pack carry sends anything but the pack to the free hand.
+            if ((object)grabItem != null && SameInstance(grabItem, item))
+                grabLeft = arrive;
             // Here, not in HeldGestures.Tick: that ran earlier this frame, with the hand the last item was in (#147).
             ItemArrived(LocalHold.ItemInLeftHand);
             var into = LocalHold.ItemInLeftHand ? LeftHand : RightHand;
@@ -1355,9 +1359,10 @@ internal static class PhysicalInteraction
     internal static int GrabFrame { get; private set; } = -1;
 
     /// <summary>
-    /// Once the grabbed item is in the hand that grabbed it and its fit and main line are in, its main grip goes where that hand
-    /// closed (<see cref="ItemHoldInfo.ChoiceAt"/>), within <see cref="PendingSeconds"/> of the grab; past that the
-    /// default grip stays, logged once.
+    /// Once the grabbed item is in hand and its fit and main line are in, its main grip goes where the grabbing hand
+    /// closed (<see cref="ItemHoldInfo.ChoiceAt"/>), measured in the hold of the hand it landed in
+    /// (<see cref="TrackHeldItem"/> moves <see cref="grabLeft"/> there), within <see cref="PendingSeconds"/> of the
+    /// grab; past that the default grip stays, logged once. A hand change before the choice is in (HandOff) drops it.
     /// </summary>
     private static void ApplyGrabChoice(Character c, float now)
     {

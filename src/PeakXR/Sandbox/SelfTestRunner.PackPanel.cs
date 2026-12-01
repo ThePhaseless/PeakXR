@@ -1211,8 +1211,52 @@ internal sealed partial class SelfTestRunner
     // ---------------------------------------------------------------- vr.588
 
     /// <summary>
+    /// vr.588's free-hand grab beside the Held carry in hand <paramref name="a"/>: the other hand grabs a Glizzy choked
+    /// up off the ground. The carry sends it to that hand (PackHold.ArrivalHand), and its grip choice is the one
+    /// measured in that hand's hold (vr.596's <see cref="ChokeUpPass"/>, PhysicalInteraction.ApplyGrabChoice: the
+    /// choice follows the item to the hand it lands in). Dropped, the carry is Held again within 2.5 s.
+    /// </summary>
+    IEnumerator GrabBesideCarry(Character c, bool a, List<string> notes)
+    {
+        bool b = !a;
+        var skewer = FindItem(SandboxActions.Items, "Glizzy");
+        if (skewer == null || !string.Equals(skewer.name, "Glizzy", StringComparison.Ordinal))
+        {
+            Fail("needs the Glizzy for the grab beside the carry");
+            yield break;
+        }
+        // No bite or other use while the skewer is in hand.
+        bool wasBlock = SelfTestInputPatch.BlockUse;
+        OnRestore(() => SelfTestInputPatch.BlockUse = wasBlock);
+        SelfTestInputPatch.BlockUse = true;
+        var fails = new List<string>();
+        var passNotes = new List<string>();
+        SnapshotItems();
+        yield return ChokeUpPass(skewer, b, false, passNotes, fails);
+        SweepNewItems();
+        SelfTestInputPatch.BlockUse = wasBlock;
+        if (!stepOk)
+            yield break;
+        if (fails.Count > 0)
+        {
+            Fail("the grab beside the carry: " + string.Join("; ", fails));
+            yield break;
+        }
+        yield return UntilPack(
+            () => HeldCarry(c, a),
+            2.5f,
+            "the carry did not go Held within 2.5 s of the skewer leaving the other hand"
+        );
+        if (stepOk)
+            notes.Add(
+                $"{Side(a)} carrying, the other hand's grab: " + string.Join("; ", passNotes)
+            );
+    }
+
+    /// <summary>
     /// vr.588, with each hand carrying: an Apple pre-stashed; the carry Held with the other hand empty. The other
-    /// hand's grip on the Apple's row switches the carry Worn and the Apple arrives in that hand; the weight is the
+    /// hand's grab of a Glizzy keeps its grip choice in the hand it lands in (<see cref="GrabBesideCarry"/>). Its grip
+    /// on the Apple's row switches the carry Worn and the Apple arrives in that hand; the weight is the
     /// same before the take-off, in Held and in Worn (it never leaves <c>backpackSlot</c>). The carried panel's box in
     /// the view is noted and shot with the carrying hand at rest, at the chest and raised; the free hand (empty, then
     /// with the Apple) at rest and in front sits outside it, its rest laser off it. Put back, the carry goes
@@ -1383,6 +1427,10 @@ internal sealed partial class SelfTestRunner
             yield return MoveTo(a, () => HandFront(a), 0.5f);
             yield return Wait(0.5f);
             yield return FreeHandClear(b, "empty", viewFails);
+            yield return GrabBesideCarry(c, a, notes);
+            if (!stepOk)
+                yield break;
+            yield return MoveTo(a, () => HandFront(a), 0.5f);
 
             yield return AimRow(b, carried, 0, RowAct.Take);
             if (!stepOk)
