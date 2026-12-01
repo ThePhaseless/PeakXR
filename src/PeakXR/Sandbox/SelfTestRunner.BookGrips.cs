@@ -505,7 +505,8 @@ internal sealed partial class SelfTestRunner
         {
             var pivot = info.HoldPivot(left);
             float seat = BookFistOff(c, driver, held, info, left, BookHold.Edge, pivot - lastPivot);
-            heldOff = Mathf.Max(heldOff, Mathf.Abs(Shown(driver, left) - share0));
+            float shareOff = Mathf.Abs(Shown(driver, left) - share0);
+            heldOff = Mathf.Max(heldOff, float.IsNaN(shareOff) ? float.PositiveInfinity : shareOff);
             float s = Vector3.Distance(pivot, lastPivot);
             float limit = Mathf.Max(BookOnPoint, BookStepRate * Time.unscaledDeltaTime);
             if (s > step)
@@ -630,7 +631,9 @@ internal sealed partial class SelfTestRunner
                 failures.Add(what + ": Middle moved against the hand" + line);
             if (movingFrames == 0)
                 failures.Add(what + ": the hold never read the covers moving" + line);
-            if (heldOff > 0.001f)
+            if (float.IsNaN(share0))
+                failures.Add(what + ": the guard never measured a turn share" + line);
+            else if (heldOff > 0.001f)
                 failures.Add(what + ": the turn share changed during the hold" + line);
             if (centreOff > BookCentreSlack)
                 failures.Add(what + ": Middle not at the open spread's centre" + line);
@@ -952,7 +955,9 @@ internal sealed partial class SelfTestRunner
                 failures.Add(what + ": the book or the main bone popped at the release" + line);
             if (!closedOneHand)
                 failures.Add(what + ": the book was not closed in one hand" + line);
-            if (Mathf.Abs(shareOpen - shareJoin) > 0.001f)
+            if (float.IsNaN(shareJoin) || float.IsNaN(shareOpen))
+                failures.Add(what + ": the guard never measured a turn share" + line);
+            else if (Mathf.Abs(shareOpen - shareJoin) > 0.001f)
                 failures.Add(
                     what + ": the turn share changed while both hands held the book" + line
                 );
@@ -1608,10 +1613,10 @@ internal sealed partial class SelfTestRunner
         return F($" ({grip}, turn share {share:0.00}, fist {fist:0.000} m off the {hold} seat)");
     }
 
-    /// <summary>The front-turn share the driver's hold shows the <paramref name="left"/> hand now; 1 (the whole turn)
-    /// unmeasured.</summary>
+    /// <summary>The front-turn share the driver's hold shows the <paramref name="left"/> hand now; NaN when the guard
+    /// never measured one, which fails the share clauses.</summary>
     static float Shown(AvatarPoseDriver driver, bool left) =>
-        driver != null && driver.HeldGuard(left, out float share, out _, out _) ? share : 1f;
+        driver != null && driver.HeldGuard(left, out float share, out _, out _) ? share : float.NaN;
 
     /// <summary>The drawn <paramref name="left"/> fist (the controller origin, the front turn's pivot) off the seat
     /// the book's live <paramref name="hold"/> gives it: FistOnGrip of <c>BookPoint</c> and <c>BookRotFor</c>, item

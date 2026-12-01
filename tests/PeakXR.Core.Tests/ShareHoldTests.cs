@@ -28,9 +28,30 @@ public class ShareHoldTests
             {
                 if (hold.Remeasure)
                     hold.Set(measured);
-                hold.Set(measured);
                 Assert.Equal(0.7f, hold.Shown, 6);
             }
         }
+    }
+
+    [Theory]
+    [InlineData(true, false, false, false, true)] // unchanged inputs: any item keeps its slot
+    [InlineData(true, false, true, true, true)]
+    [InlineData(true, true, true, true, true)] // a moved wrist: a book with a share still keeps it
+    [InlineData(true, true, true, false, false)] // ... a book with none measures
+    [InlineData(true, true, false, true, false)] // ... another item measures afresh
+    [InlineData(false, false, true, true, false)] // a new key is a new hold, book or not
+    [InlineData(false, true, true, true, false)]
+    public void KeepsSlot_OnlyABookWithAShareOutlastsAMovedGrip(
+        bool sameKey,
+        bool changed,
+        bool isBook,
+        bool hasShare,
+        bool expected
+    )
+    {
+        var hold = default(ShareHold);
+        if (hasShare)
+            hold.Set(0.7f);
+        Assert.Equal(expected, hold.KeepsSlot(sameKey, changed, isBook));
     }
 }

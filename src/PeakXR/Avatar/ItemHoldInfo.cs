@@ -2692,9 +2692,8 @@ internal sealed class ItemHoldInfo
         public Vector3 Pivot;
         public float Limit;
         public bool HasShare;
-        public float Share;
 
-        /// <summary>The share the turn shows: the first <see cref="Share"/>, kept (Core <see cref="ShareHold"/>).</summary>
+        /// <summary>The share the turn shows: the first one measured, kept (Core <see cref="ShareHold"/>).</summary>
 #pragma warning disable S3459 // A mutable struct: LimitFrontTurn sets it in place (Shown.Set).
         public ShareHold Shown;
 #pragma warning restore S3459
@@ -2738,12 +2737,10 @@ internal sealed class ItemHoldInfo
             (lp - slot.Lp).sqrMagnitude > 1e-6f
             || Quaternion.Angle(lr, slot.Lr) > 0.5f
             || ArmReach.AnchorMoved(slot.Pivot.N(), pivot.N());
-        if (sameKey && !changed)
-            return true;
         // A book's pivot rides its covers, but its share stays the one measured at the hold's start through every open
         // and close (#221 round 6): the weld is angular-locked to the hand, so a share changed mid-hold left the fist
         // off its seat. A new key (another grip, drawn size) is a new hold and measures afresh.
-        if (sameKey && isBook && !slot.Shown.Remeasure)
+        if (slot.Shown.KeepsSlot(sameKey, changed, isBook))
             return true;
         slot = new GuardSlot
         {
@@ -2764,8 +2761,8 @@ internal sealed class ItemHoldInfo
     /// Keeps the largest share of the front turn (from <paramref name="pos0"/>, <paramref name="rot0"/> to the turned
     /// <paramref name="pos"/>, <paramref name="rot"/>, about the fist) whose drawn forearm depth stays within the
     /// guard limit (Core <see cref="HoldGuard.LargestShare"/>). Measured once per item, hand, scale and wrist offsets;
-    /// while the item cannot be measured the last share of the same item stands, else the full turn. A book keeps its
-    /// first share for the whole hold, open or closed (Core <see cref="ShareHold"/>, #221).
+    /// while the item cannot be measured the last share of the same item stands within a hold (a drop forgets it:
+    /// <see cref="ForgetGuards"/>), else the full turn. A book keeps its first share for the whole hold, open or closed (Core <see cref="ShareHold"/>, #221).
     /// </summary>
     internal void LimitFrontTurn(
         HandRig rig,
@@ -2784,19 +2781,27 @@ internal sealed class ItemHoldInfo
             rig.ControllerToBone(out var lp, out var lr);
             if (!Keep(ref slot, rig.IsLeft, s, lp, lr) || !slot.HasShare)
             {
-                slot.Share = MeasureShare(rig, s, pos0, rot0, rot, slot.Limit, out slot.ShareDepth);
+                float share = MeasureShare(
+                    rig,
+                    s,
+                    pos0,
+                    rot0,
+                    rot,
+                    slot.Limit,
+                    out slot.ShareDepth
+                );
                 slot.HasShare = true;
-                slot.Shown.Set(slot.Share);
+                slot.Shown.Set(share);
                 // The slide was measured on the turned pose.
                 slot.HasSlide = false;
             }
         }
         else if (!(slot.Keyed && slot.Id == item.itemID && slot.HasShare))
             return;
-        float share = slot.Shown.Shown;
-        if (share >= 1f)
+        float shown = slot.Shown.Shown;
+        if (shown >= 1f)
             return;
-        HoldGuard.TurnPart(pos0.N(), rot0.N(), rot.N(), share, out var p, out var r);
+        HoldGuard.TurnPart(pos0.N(), rot0.N(), rot.N(), shown, out var p, out var r);
         pos = p.U();
         rot = r.U();
     }
@@ -2832,7 +2837,7 @@ internal sealed class ItemHoldInfo
     /// Slides a barrel item forward along its own +Z (the aim) by the least distance that brings the drawn forearm
     /// within the guard limit while the fist stays on the item (Core <see cref="HoldGuard.SmallestSlide"/>). Measured
     /// once per item, hand, scale, wrist offsets and aim (2 degrees); while the item cannot be measured the last slide
-    /// of the same item stands, else none.
+    /// of the same item stands within a hold (a drop forgets it: <see cref="ForgetGuards"/>), else none.
     /// </summary>
     internal void SlideBarrel(
         HandRig rig,
@@ -2896,7 +2901,8 @@ internal sealed class ItemHoldInfo
 
     /// <summary>The <paramref name="left"/> hand's guard results on the bound item (self-test vr.504): the share of
     /// the front turn shown (<see cref="ShareHold"/>), the barrel slide and the model's
-    /// forearm depth at the guarded pose. False when neither guard has measured this item.</summary>
+    /// forearm depth at the guarded pose. False when neither guard has measured this item; the share is NaN until
+    /// the front-turn guard has measured one.</summary>
     internal bool Guard(bool left, out float share, out float slide, out float modelDepth)
     {
         ref var slot = ref Slot(left);
@@ -2905,7 +2911,7 @@ internal sealed class ItemHoldInfo
             && slot.Keyed
             && slot.Id == item.itemID
             && (slot.HasShare || slot.HasSlide);
-        share = any && slot.HasShare ? slot.Shown.Shown : 1f;
+        share = any && slot.HasShare ? slot.Shown.Shown : float.NaN;
         slide = any && slot.HasSlide ? slot.Slide : 0f;
         modelDepth =
             !any ? float.NaN
