@@ -6,7 +6,8 @@ namespace PeakXR.Core;
 /// <summary>
 /// Moves a held item's grip toward the fist on the few items whose game grip is clearly wrong: the game holds them a
 /// hand's width off or with the fingers pointing away (docs/research/hold-points.md, "Top suspected problems" 4-9).
-/// The table names items only; the shift itself is measured at runtime from the item's colliders, so a future game
+/// The table names items only; the shift itself is measured at runtime on the item's drawn surface (the table;
+/// colliders when the item has no matching entry), so a future game
 /// version that fixes a grip gets no move. The rotation stays the game's.
 /// </summary>
 public static class GripFit
@@ -14,7 +15,7 @@ public static class GripFit
     /// <summary>The fist gap a close-in shift aims for, metres.</summary>
     public const float CloseInGap = 0.03f;
 
-    /// <summary>The wrist keeps at least this collider gap (or its game gap, if smaller), metres.</summary>
+    /// <summary>The wrist keeps at least this gap to the drawn surface (or its game gap, if smaller), metres.</summary>
     public const float WristClear = 0.005f;
 
     /// <summary>How much deeper than the game's hold the right forearm may sit after a shift, metres.</summary>
@@ -59,12 +60,12 @@ public static class GripFit
     }
 
     /// <summary>
-    /// How far to move a grip along the fist-to-nearest-collider direction: the largest <c>s</c> in
+    /// How far to move a grip along the direction from the fist to the nearest point of the drawn surface: the largest <c>s</c> in
     /// [0, <paramref name="fistGap"/> - <see cref="CloseInGap"/>] that <paramref name="allowed"/> accepts, found by an
     /// <see cref="CoarseSteps"/>-step scan from 0 and <see cref="Bisections"/> bisections after the first refused
     /// step. Zero when the fist is already within <see cref="CloseInGap"/> + 0.02 of the item. Runs once per equip.
     /// </summary>
-    /// <param name="fistGap">The game grip's fist-to-collider gap, metres.</param>
+    /// <param name="fistGap">The game grip's fist gap to the drawn surface, metres.</param>
     /// <param name="allowed">Whether a shift of <c>s</c> keeps the wrist and forearm clear.</param>
     public static float CloseInShift(float fistGap, Func<float, bool> allowed)
     {

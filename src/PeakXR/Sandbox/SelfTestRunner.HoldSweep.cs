@@ -60,6 +60,9 @@ internal sealed partial class SelfTestRunner
         public HoldReading R;
         public HoldSweepVerdict V;
         public string Brief;
+
+        /// <summary>Why some reading of a drawn-surface table item fell back on the colliders this frame, or null.</summary>
+        public string Fallback;
     }
 
     /// <summary>What asked for the held item's use during one hold, read every input frame while
@@ -254,7 +257,7 @@ internal sealed partial class SelfTestRunner
             HasLeft && Left.V.Class > Right.V.Class ? Left.V.Class : Right.V.Class;
     }
 
-    /// <summary>vr.504: named left planes that broke a rule the collider planes keep.</summary>
+    /// <summary>vr.504: named left planes that broke a rule the rule's own planes keep.</summary>
     readonly List<string> sweepNamedProblems = new();
 
     /// <summary>vr.504: moved grips (GripMove) the forearm guard refused, so the game's grip stays.</summary>
@@ -262,6 +265,12 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>vr.504: items whose left hold mirrors across another plane at the drawn size than at game size.</summary>
     readonly List<string> sweepPlaneMismatch = new();
+
+    /// <summary>vr.504: items whose drawn-surface table entry does not match the game (ItemHoldInfo.SurfaceMismatch).</summary>
+    readonly List<string> sweepSurfaceMismatch = new();
+
+    /// <summary>vr.504: holds of table items where some reading fell back on the colliders (listed, not failed).</summary>
+    readonly List<string> sweepSurfaceFallbacks = new();
 
     IEnumerator HoldSweepStep()
     {
@@ -331,6 +340,8 @@ internal sealed partial class SelfTestRunner
         sweepNamedProblems.Clear();
         sweepDroppedGrips.Clear();
         sweepPlaneMismatch.Clear();
+        sweepSurfaceMismatch.Clear();
+        sweepSurfaceFallbacks.Clear();
         var info = new ItemHoldInfo();
         var components = new HashSet<string>(StringComparer.Ordinal);
         var all = new List<Item>(SandboxActions.Items);
@@ -409,43 +420,19 @@ internal sealed partial class SelfTestRunner
         var worst = new List<string>();
         // The player's handedness must not change how an item sits: the left hold mirrors the right.
         var unlike = new List<string>();
-        var knownLeft = new List<string>();
-        var staleKnown = new List<string>();
         for (int i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
-            // A left hold known to differ on the forearm (Core HoldSweep.KnownLeft) is forgiven that clause up to its
-            // bound and judged on every other; one that no longer differs fails as a stale entry.
-            var known = row.HasLeft ? HoldSweep.KnownLeft(row.Item) : null;
-            var leftR = row.HasLeft ? row.Left.R : default;
-            var cls = row.Class;
-            if (known != null)
-            {
-                if (HoldSweep.Stale(row.Right.R, row.Left.R))
-                    staleKnown.Add(
-                        F(
-                            $"{row.Item}: left forearm {row.Left.R.ForearmDepth:0.000} m, right {row.Right.R.ForearmDepth:0.000}"
-                        )
-                    );
-                leftR = HoldSweep.Exempt(row.Right.R, row.Left.R, known.Value.MaxDepth);
-                var leftClass = HoldSweep.Judge(leftR).Class;
-                cls = leftClass > row.Right.V.Class ? leftClass : row.Right.V.Class;
-                knownLeft.Add(
-                    F(
-                        $"{row.Item} (left forearm {row.Left.R.ForearmDepth:0.000} m of {known.Value.MaxDepth:0.000}): {known.Value.Reason}"
-                    )
-                );
-            }
-            string differs = row.HasLeft ? HoldSweep.Unlike(row.Right.R, leftR) : null;
+            string differs = row.HasLeft ? HoldSweep.Unlike(row.Right.R, row.Left.R) : null;
             if (differs != null)
                 unlike.Add($"{row.Item}: {differs}");
-            fail += cls == HoldClass.Fail ? 1 : 0;
-            game += cls == HoldClass.Game ? 1 : 0;
+            fail += row.Class == HoldClass.Fail ? 1 : 0;
+            game += row.Class == HoldClass.Game ? 1 : 0;
             string line = F(
                 $"{row.Item} {row.Class} score {row.Score:0.0} ({row.Lead}): R {row.Right.Brief}{(row.HasLeft ? " | L " + row.Left.Brief : "")}"
             );
             Plugin.Log.LogInfo(F($"[selftest] vr.504 rank {i + 1}: {line}"));
-            if (cls == HoldClass.Fail && worst.Count < SweepWorst)
+            if (row.Class == HoldClass.Fail && worst.Count < SweepWorst)
                 worst.Add(line);
         }
         Plugin.Log.LogInfo(
@@ -507,16 +494,24 @@ internal sealed partial class SelfTestRunner
                 + (retimed.Count > 0 ? string.Join("; ", retimed) : "none")
         );
         Plugin.Log.LogInfo(
-            F($"[selftest] vr.504 left hold known to differ ({knownLeft.Count}): ")
-                + (knownLeft.Count > 0 ? string.Join("; ", knownLeft) : "none")
-        );
-        Plugin.Log.LogInfo(
-            F($"[selftest] vr.504 known left hold no longer differs ({staleKnown.Count}): ")
-                + (staleKnown.Count > 0 ? string.Join("; ", staleKnown) : "none")
-        );
-        Plugin.Log.LogInfo(
             F($"[selftest] vr.504 left hold unlike the right ({unlike.Count}): ")
                 + (unlike.Count > 0 ? string.Join("; ", unlike) : "none")
+        );
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.504 drawn surface table does not match ({sweepSurfaceMismatch.Count}): "
+            ) + (sweepSurfaceMismatch.Count > 0 ? string.Join("; ", sweepSurfaceMismatch) : "none")
+        );
+        // A note, never a failure: a part with no spheres showed while held, so that frame read the colliders (#261).
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.504 note: table items read on the colliders this frame ({sweepSurfaceFallbacks.Count}): "
+            )
+                + (
+                    sweepSurfaceFallbacks.Count > 0
+                        ? string.Join("; ", sweepSurfaceFallbacks)
+                        : "none"
+                )
         );
         string tally = F(
             $"{rows.Count} items held: {fail} fail, {game} as the game itself holds them (off the hand, across the fist or into the forearm), {rows.Count - fail - game} ok; {skipped.Count} not held (see the 'not held' line), {lost.Count} lost, {atRest.Count} hold(s) asked for the item's use at rest (see the 'use asked for at rest' line), {offGround.Count} hold(s) left the ground, {unlike.Count} left hold(s) unlike the right"
@@ -529,10 +524,10 @@ internal sealed partial class SelfTestRunner
             || atRest.Count > 0
             || offGround.Count > 0
             || unlike.Count > 0
-            || staleKnown.Count > 0
             || sweepNamedProblems.Count > 0
             || sweepDroppedGrips.Count > 0
             || sweepPlaneMismatch.Count > 0
+            || sweepSurfaceMismatch.Count > 0
             || overMedian.Count > 0
             || died != null
         )
@@ -557,12 +552,6 @@ internal sealed partial class SelfTestRunner
                             : ""
                     )
                     + (
-                        staleKnown.Count > 0
-                            ? "; a known left hold no longer differs (drop its HoldSweep.KnownLeft entry): "
-                                + string.Join("; ", staleKnown)
-                            : ""
-                    )
-                    + (
                         sweepNamedProblems.Count > 0
                             ? "; a named left plane breaks a rule: "
                                 + string.Join("; ", sweepNamedProblems)
@@ -572,6 +561,13 @@ internal sealed partial class SelfTestRunner
                         sweepPlaneMismatch.Count > 0
                             ? "; left plane differs between the drawn size and game size: "
                                 + string.Join("; ", sweepPlaneMismatch)
+                            : ""
+                    )
+                    + (
+                        sweepSurfaceMismatch.Count > 0
+                            ? "; drawn surface table does not match the game: "
+                                + string.Join("; ", sweepSurfaceMismatch)
+                                + " (mise run surfaces)"
                             : ""
                     )
                     + (
@@ -757,6 +753,13 @@ internal sealed partial class SelfTestRunner
             Plugin.Log.LogInfo(
                 F($"[selftest] vr.504 {prefab.name} {(left ? "left" : "right")}: {hold.Brief}")
             );
+            // The table no longer matches the game's item: its readings fall back on the colliders (#261).
+            if (!left && info.SurfaceMismatch != null)
+                sweepSurfaceMismatch.Add($"{prefab.name}: {info.SurfaceMismatch}");
+            if (hold.Fallback != null)
+                sweepSurfaceFallbacks.Add(
+                    $"{prefab.name} {(left ? "left" : "right")}: {hold.Fallback}"
+                );
             if (sweepGesture.Any)
                 atRest.Add($"{prefab.name} {(left ? "left" : "right")}: {sweepGesture.Text}");
             if (sweepGesture.InZone)
@@ -773,15 +776,9 @@ internal sealed partial class SelfTestRunner
                 row.Left = hold;
                 row.HasLeft = true;
                 // A named plane that breaks the far end or the forearm limit (ItemHoldInfo.LeftNamedProblem): a game
-                // update moved the item off its listed plane. The known knights' depth is vr.504's own bounded clause.
+                // update moved the item off its listed plane.
                 string named = info.LeftNamedProblem;
-                if (
-                    named != null
-                    && !(
-                        HoldSweep.KnownLeft(prefab.name) != null
-                        && !named.Contains("far end", StringComparison.Ordinal)
-                    )
-                )
+                if (named != null)
                     sweepNamedProblems.Add($"{prefab.name}: {named}");
             }
             else
@@ -883,7 +880,8 @@ internal sealed partial class SelfTestRunner
     /// Reads one hold as drawn. The fist is where the drawn hand closes on its controller's grip (DrawnHands.Pose at
     /// <see cref="DrawnHands.Factor"/>), taken from the drawn bone, never from the hold's own grip, which would read 0 by
     /// construction. Points on the drawn item map back to game size (<see cref="HeldItemScale.FromVisual"/>) for the
-    /// colliders, and their gaps scale back to the drawn size.
+    /// drawn surface the hold reads (ItemHoldInfo.SurfaceGapWorld: the table, the colliders without a matching entry),
+    /// and their gaps scale back to the drawn size. The colliders' own numbers stay in the log.
     /// </summary>
     static SweepHold SweepRead(
         Character c,
@@ -935,6 +933,19 @@ internal sealed partial class SelfTestRunner
             || !DrawnArm(c, left, out _, out var fore, out var hand)
         )
             return Judged(r, "no drawn arm or hand rig");
+        // Every gap reads the drawn surface as the hold does; a table item's reading that fell back keeps its reason.
+        string offTable = null;
+        float SurfaceGap(Vector3 world, out Vector3 nearest)
+        {
+            float g = info.SurfaceGapWorld(world, out nearest, out bool onTable);
+            if (!onTable)
+                offTable ??= info.SurfaceFallback;
+            return g;
+        }
+        // A point of the item frame (game size) off the drawn surface as drawn: the item shrinks by sc about pivot and
+        // the hand does not, so the point maps out from the pivot and the gap scales back.
+        float DrawnGap(Vector3 local, Vector3 pivot, float sc) =>
+            SurfaceGap(t.TransformPoint(pivot + (local - pivot) / sc), out _) * sc;
         var tip = DrawnHands.DrawnBone(hand.transform);
         var elbow = DrawnHands.DrawnBone(fore.transform);
         rig.ControllerToBone(out var lp, out var lr);
@@ -943,15 +954,15 @@ internal sealed partial class SelfTestRunner
         // Levitation: the drawn fist off the drawn item, against the game's own fist: where the controller's origin
         // sits in the game's right hold, Hand_R on the hand bone, before any front or barrel turn. The game's preview
         // hand is no baseline: its bounds centre lies on the forearm, 0.14 m behind the wrist (hold-points.md).
-        r.Gap =
-            ItemSolidGap(item, HeldItemScale.FromVisual(item, fist), out int solid, out var near)
-            * s;
+        var fistGame = HeldItemScale.FromVisual(item, fist);
+        r.Gap = SurfaceGap(fistGame, out var near) * s;
+        float colliderGap = ItemSolidGap(item, fistGame, out int solid, out var colliderNear) * s;
         if (solid == 0)
             r.Gap = float.PositiveInfinity;
         // The game baselines are drawn about the game's own Hand_R, so a close-in shift (GripFit) cannot move them.
         var pivotR = info.GripRight != null ? info.GripRight.localPosition : info.HoldPivot(false);
         var gameFist = info.GripRight != null ? FistOnGrip(t, info.GripRight, rightRig) : pivotR;
-        r.GameGap = DrawnGap(item, gameFist, pivotR, s);
+        r.GameGap = DrawnGap(gameFist, pivotR, s);
         r.HandOff = Vector3.Distance(DrawnHandBone(c, left), HeldGripPoint(c, item, info, left));
 
         // The forearm's centre line, elbow toward the wrist, against the item; for the right hand also with that arm,
@@ -962,34 +973,34 @@ internal sealed partial class SelfTestRunner
             gripR != null ? Quaternion.Inverse(t.rotation) * gripR.rotation : Quaternion.identity;
         var boneInv = Quaternion.Inverse(tip.rotation);
         float clear = float.PositiveInfinity,
-            gameClear = float.PositiveInfinity;
+            gameClear = float.PositiveInfinity,
+            colliderClear = float.PositiveInfinity;
         for (int i = 0; i <= 8; i++)
         {
-            var p = Vector3.Lerp(elbow.position, tip.position, SweepForearmShare * i / 8f);
-            clear = Mathf.Min(
-                clear,
-                ItemSolidGap(item, HeldItemScale.FromVisual(item, p), out _) * s
-            );
+            // The game hold's offset is the drawn one (v): DrawnGap maps it to game size itself.
+            var v = Vector3.Lerp(elbow.position, tip.position, SweepForearmShare * i / 8f);
+            var p = HeldItemScale.FromVisual(item, v);
+            clear = Mathf.Min(clear, SurfaceGap(p, out _) * s);
+            colliderClear = Mathf.Min(colliderClear, ItemSolidGap(item, p, out _) * s);
             if (!left && gripR != null)
                 gameClear = Mathf.Min(
                     gameClear,
                     DrawnGap(
-                        item,
-                        gripR.localPosition + gripRot * (boneInv * (p - tip.position)),
+                        gripR.localPosition + gripRot * (boneInv * (v - tip.position)),
                         pivotR,
                         s
                     )
                 );
         }
-        // A moved grip's allowance (Core GripMoveEntry.Allowance): the collider hull reads that much deeper than the
-        // drawn mesh there, measured offline (the BalloonBunch's knot, #221), so the guard and this judge agree.
         if (!float.IsInfinity(clear))
-            r.ForearmDepth = radius - clear - info.MoveAllowance;
+            r.ForearmDepth = radius - clear;
         r.GameForearmDepth =
             left ? right?.GameForearmDepth ?? float.NaN
             : float.IsInfinity(gameClear) ? float.NaN
             : radius - gameClear;
-        float wrist = ItemSolidGap(item, HeldItemScale.FromVisual(item, tip.position), out _) * s;
+        var wristGame = HeldItemScale.FromVisual(item, tip.position);
+        float wrist = SurfaceGap(wristGame, out _) * s;
+        float colliderWrist = ItemSolidGap(item, wristGame, out _) * s;
         r.Wrist = wrist;
 
         // A stick's long axis against the fist's tube (the grip's +Z), and in the game's own right hold: Hand_R on the
@@ -1046,7 +1057,6 @@ internal sealed partial class SelfTestRunner
             // The second bone sits on its grip as drawn (AvatarPoseDriver.JoinTwoHand), so the grip itself is the pivot.
             if (info.GripLeft != null)
                 r.GameSecondGap = DrawnGap(
-                    item,
                     FistOnGrip(t, info.GripLeft, leftRig),
                     info.GripLeft.localPosition,
                     s
@@ -1058,7 +1068,6 @@ internal sealed partial class SelfTestRunner
                 var edge = info.BookPoint(BookHold.Edge, !left);
                 if (freeRig != null)
                     r.SecondGap = DrawnGap(
-                        item,
                         FistOnGrip(edge, info.BookRotFor(BookHold.Edge, !left), freeRig),
                         edge,
                         s
@@ -1069,7 +1078,6 @@ internal sealed partial class SelfTestRunner
                 var effL = info.SecondGripLocal;
                 var second = FistOnGrip(effL, info.SecondGripRotLocal, leftRig);
                 r.SecondGap = DrawnGap(
-                    item,
                     info.HoldLocal(second, left, primaryGrip: false),
                     info.HoldLocal(effL, left, primaryGrip: false),
                     s
@@ -1077,9 +1085,9 @@ internal sealed partial class SelfTestRunner
             }
         }
         // The game's fists as the right hold read them: the passport shrinks about the hand that holds it
-        // (HeldPassport), so in the left hand the game's right-hold points lie off its shrunk colliders (its left hold
+        // (HeldPassport), so in the left hand the game's right-hold points lie off its shrunk surface (its left hold
         // read game gap 0.261 and game second 0.020 against the right hold's 0.033 and 0.250). The same numbers for
-        // every other item, whose colliders do not move.
+        // every other item, whose surface does not move.
         if (left && right.HasValue)
         {
             r.GameGap = right.Value.GameGap;
@@ -1090,14 +1098,16 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(info.GripLeft.localPosition, info.GripRight.localPosition)
                 : float.NaN;
 
-        // The drawn box too: a collider can stand off what is drawn (item-grab-shapes.csv), a box gap of 0 is
-        // inconclusive and the shot decides.
+        // The drawn box too: an item read on its colliders (no matching table entry) can stand off what is drawn
+        // (item-grab-shapes.csv), a box gap of 0 is inconclusive and the shot decides.
         float box =
             vr != null
                 ? Vector3.Distance(fist, HeldItemPoints.Nearest(item, vr.Hand(left), left, fist))
                 : float.NaN;
         var fistLocal = t.InverseTransformPoint(HeldItemScale.FromVisual(item, fist));
         var nearLocal = t.InverseTransformPoint(near);
+        var colliderLocal = t.InverseTransformPoint(colliderNear);
+        bool fellBack = offTable != null && info.SurfaceSource == ItemSurface.TableSource;
         // A book's grip is its chosen live edge or tray for this hand, as authored (ItemHoldInfo.BookPoint).
         var eff = info.IsBook
             ? info.BookPoint(info.Choice == 1 ? BookHold.Tray : BookHold.Edge, left)
@@ -1118,12 +1128,14 @@ internal sealed partial class SelfTestRunner
             : foreLine ? "fore"
             : line > 0f ? "walked"
             : "point";
-        return Judged(
+        var read = Judged(
             r,
             F(
-                $"head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest collider ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {lineKind} {line:0.000} m ({lineA.x:0.000}, {lineA.y:0.000}, {lineA.z:0.000}) to ({lineB.x:0.000}, {lineB.y:0.000}, {lineB.z:0.000}), rho {item.rightHandOnly}, planes out at x{LeftPlaneCache.DecideScale:0.00} {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}, move {moved}, second grip {info.SecondKind}"
+                $"surface {info.SurfaceSource}{(fellBack ? ", colliders this frame: " + offTable : "")}; collider gap {colliderGap:0.000} m, forearm depth {radius - colliderClear:0.000}, wrist {colliderWrist:0.000}, nearest ({colliderLocal.x:0.000}, {colliderLocal.y:0.000}, {colliderLocal.z:0.000}); head off body {Locomotion.LocomotionInput.HeadOffBody:0.000} m, box {box:0.000} m, wrist {wrist:0.000} m, forearm r {radius:0.000}, pose {poseAngle:0} deg, second spacing {spacing:0.000} m (min {TwoHandPose.MinSpacing:0.00}), {info.Profile}, front {info.HasFront}, barrel {info.Barrel}, plane {info.LeftPlaneUsed}, x{s:0.00}, landed {landed:0.00} s; fist in item ({fistLocal.x:0.000}, {fistLocal.y:0.000}, {fistLocal.z:0.000}), nearest surface ({nearLocal.x:0.000}, {nearLocal.y:0.000}, {nearLocal.z:0.000}), grip eff ({eff.x:0.000}, {eff.y:0.000}, {eff.z:0.000}), game Hand_R{(info.GripRight != null ? F($" ({gameR.x:0.000}, {gameR.y:0.000}, {gameR.z:0.000})") : " none")}, shift R {info.RightShift.magnitude:0.000} L {shiftL:0.000}, turn share {share:0.00}, slide {slide:0.000} m, model depth {modelDepth:0.000}, line {lineKind} {line:0.000} m ({lineA.x:0.000}, {lineA.y:0.000}, {lineA.z:0.000}) to ({lineB.x:0.000}, {lineB.y:0.000}, {lineB.z:0.000}), rho {item.rightHandOnly}, planes out at x{LeftPlaneCache.DecideScale:0.00} {info.LeftPlanesOut}, plane depth {info.LeftPlaneDepth:0.000}, move {moved}, second grip {info.SecondKind}"
             )
         );
+        read.Fallback = fellBack ? offTable : null;
+        return read;
     }
 
     static SweepHold Judged(HoldReading r, string extra)
@@ -1153,12 +1165,6 @@ internal sealed partial class SelfTestRunner
         GripMath.ItemInHand(gripPos.N(), gripRot.N(), lp.N(), lr.N(), out var pos, out var rot);
         return Quaternion.Inverse(rot.U()) * -pos.U();
     }
-
-    /// <summary>A point of the item frame (game size) off the item's colliders as drawn: the item shrinks by
-    /// <paramref name="s"/> about <paramref name="pivot"/> and the hand does not, so the point maps out from the pivot
-    /// and the gap scales back.</summary>
-    static float DrawnGap(Item item, Vector3 local, Vector3 pivot, float s) =>
-        ItemSolidGap(item, item.transform.TransformPoint(pivot + (local - pivot) / s), out _) * s;
 
     /// <summary>The ragdoll forearm's capsule radius, metres, at its scale: 0.100, as thick as the drawn forearm's skin
     /// (0.101 median off the bone line in the scout's bind pose, hold-points.md).</summary>

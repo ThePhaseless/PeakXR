@@ -581,12 +581,19 @@ internal sealed partial class SelfTestRunner
         yield return WaitFor(() => Off() <= HoldSweep.MaxHandOff, 2f);
         float off = Off();
         var read = SweepRead(c, driver, held, info, left, 0f, null, out _, out _).R;
+        // Like for like on a named line: the game's own fist slid along it by the choice, on the same surface.
+        // vr.504's baseline (the game's fist at its own grip) holds along a stick only on a convex hull; on the drawn
+        // cattail a twig sits beside the default grip (0.052 m there, 0.067-0.082 along the bare stick, #261). The
+        // line is pinned by GripAlongTests.TryGet_NamedLines_AreTheDrawnStick, so this catches a lifted or turned hand.
+        float gameGap = ChosenGameGap(held, info, driver.HandRigOf(false));
+        if (float.IsNaN(gameGap))
+            gameGap = read.GameGap;
         float limit = ArmPoseJudge.ItemGapLimit(
-            (float.IsNaN(read.GameGap) ? 0f : read.GameGap) + HoldSweep.GapSlack
+            (float.IsNaN(gameGap) ? 0f : gameGap) + HoldSweep.GapSlack
         );
         note(
             F(
-                $"; hand {off:0.000} m off the chosen grip, lag {lag:0.000} m, fist gap {read.Gap:0.000} m"
+                $"; hand {off:0.000} m off the chosen grip, lag {lag:0.000} m, fist gap {read.Gap:0.000} m (game's fist there {gameGap:0.000})"
             )
         );
         if (off > HoldSweep.MaxHandOff)
@@ -601,6 +608,29 @@ internal sealed partial class SelfTestRunner
             );
         if (!(read.Gap <= limit))
             failures.Add(F($"{item}: the fist {read.Gap:0.000} m off the item > {limit:0.000}"));
+    }
+
+    /// <summary>The game's own right fist (<c>Hand_R</c> on the hand bone) slid by the chosen grip's offset along the
+    /// named line, off the drawn surface as drawn about the slid grip: the gap the choice keeps if the hand stays on
+    /// its line. NaN on a book (its choice is the tray, not a slide), a walked line, without a choice, <c>Hand_R</c> or
+    /// a rig.</summary>
+    static float ChosenGameGap(Item item, ItemHoldInfo info, HandRig rightRig)
+    {
+        // A walked line has no pinned direction: its fist keeps vr.504's baseline, so a walk off the item still fails.
+        if (
+            info.IsBook
+            || info.Choice == 0
+            || info.GripRight == null
+            || rightRig == null
+            || !(GripAlong.TryGet(item.name, out var line) && line.Named)
+        )
+            return float.NaN;
+        var t = item.transform;
+        float s = HeldItemScale.Factor(item);
+        var slide = info.HoldPivot(false) - info.GripLocal;
+        var pivot = info.GripRight.localPosition + slide;
+        var fist = FistOnGrip(t, info.GripRight, rightRig) + slide;
+        return info.SurfaceGapWorld(t.TransformPoint(pivot + (fist - pivot) / s), out _, out _) * s;
     }
 
     /// <summary>A step cut short by a harness failure keeps the pass failures recorded before it in its note.</summary>

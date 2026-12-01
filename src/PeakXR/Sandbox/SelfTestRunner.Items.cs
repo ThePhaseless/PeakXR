@@ -199,14 +199,14 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>How much farther than the right hold's a left hold may put a fist from the item, metres (the fist: the
     /// controller origin with the hand bone on the hold's grip, ItemHoldInfo.HoldGap). A relative bound: the game's own
-    /// grips stand off some items' colliders in its right hold, so no fixed distance works. The absolute anchor is
+    /// grips stand off some items' drawn surface in its right hold, so no fixed distance works. The absolute anchor is
     /// <see cref="GameGripTolerance"/>: the right hold must be the game's own.</summary>
     const float LeftHoldSlack = 0.02f;
 
     /// <summary>Most the welded right hand may sit off the item's own <c>Hand_R</c> (where vanilla puts the hand,
     /// CharacterItems.cs:861) plus its close-in shift (ItemHoldInfo.RightShift), metres: a break that moved both hands'
     /// holds alike passes the left-against-right checks, never this one. The shift is checked on its own, against the
-    /// item's colliders: only a <see cref="GripFit"/> item has one, and it brings the fist nearer the item by no more
+    /// item's drawn surface (the table, the colliders without a matching entry): only a <see cref="GripFit"/> item has one, and it brings the fist nearer the item by no more
     /// than the game fist's gap less <see cref="GripFit.CloseInGap"/>.</summary>
     const float GameGripTolerance = 0.04f;
 
@@ -257,7 +257,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.244: each item in the left hand, then the right (ItemHoldInfo.HoldLocal, Core LeftHold). The holding fist and
     /// the second hand's fist (each the controller origin with its hand bone on the hold's grip) are as near the item's
-    /// colliders on the left as on the right, within <see cref="LeftHoldSlack"/>; the welded hand sits on the hold's
+    /// drawn surface (ItemHoldInfo.HoldGap) on the left as on the right, within <see cref="LeftHoldSlack"/>; the welded hand sits on the hold's
     /// grip; and the item's middle and far end lie on the same side of the hand toward the face, inward and up, in
     /// both.
     /// </summary>
@@ -322,9 +322,8 @@ internal sealed partial class SelfTestRunner
                 var hand = rig.Hand(left);
                 var head = rig.Head;
                 var middle = info.Middle(left);
-                var far = HeldItemShape
-                    .FarEnd(info.BoundsMin.N(), info.BoundsMax.N(), info.GripLocal.N())
-                    .U();
+                // The far end on the drawn surface, as the left hold's fit reads it (ItemHoldInfo.FarEndLocal, #261).
+                var far = info.FarEndLocal(info.GripLocal);
                 HeldItemPoints.World(item, hand, left, middle, out var mid);
                 HeldItemPoints.World(item, hand, left, far, out var end);
                 // The item's +Z as drawn, against the way to the eyes: which of its sides faces the player.
@@ -345,19 +344,20 @@ internal sealed partial class SelfTestRunner
                 // The hand as the player sees it, which reaches past an arm too short for the hold's controller onto
                 // the item the weld carries out there (HeldShift, #66).
                 var drawnBone = DrawnHandBone(c, left);
-                // The game fist's gap, from the item's own Hand_R and the right rig only (not ItemHoldInfo): the
-                // close-in shift is judged against it.
+                // The game fist's gap, from the item's own Hand_R and the right rig only (not ItemHoldInfo's grips),
+                // on the drawn surface the hold reads (ItemHoldInfo.SurfaceGapWorld): the close-in shift is judged
+                // against it.
                 var rightRig = HandRig.Built(false);
                 float gameFistGap = float.NaN;
                 if (gameGrip != null && rightRig != null)
                 {
                     rightRig.ControllerToBone(out var glp, out var glr);
                     var gameRot = Quaternion.Inverse(item.transform.rotation) * gameGrip.rotation;
-                    gameFistGap = ItemSolidGap(
-                        item,
+                    gameFistGap = info.SurfaceGapWorld(
                         item.transform.TransformPoint(
                             gameGrip.localPosition + gameRot * (Quaternion.Inverse(glr) * -glp)
                         ),
+                        out _,
                         out _
                     );
                 }
@@ -423,15 +423,14 @@ internal sealed partial class SelfTestRunner
             );
             notes.Add(note);
             string verdict =
-                float.IsNaN(l.Palm) || float.IsNaN(r.Palm)
-                    ? "no collider to measure the fist against"
+                float.IsNaN(l.Palm) || float.IsNaN(r.Palm) ? "nothing to measure the fist against"
                 : float.IsNaN(l.HandOff) || float.IsNaN(r.HandOff)
                     ? "the hand on the grip was not measured (the weld let the item go)"
                 : l.Palm > r.Palm + LeftHoldSlack
                     ? F(
                         $"the left fist is off the item: {l.Palm:0.000} m against the game's right hold's {r.Palm:0.000} m"
                     )
-                // Collider.ClosestPoint reads 0 inside: a fist sunk into the item (the CactusBall's plain mirror).
+                // The surface's closest point reads 0 inside: a fist sunk into the item (the CactusBall's plain mirror).
                 : l.Palm < r.Palm - LeftHold.DeepTolerance ? "the left fist sinks into the item"
                 : !float.IsNaN(l.Second) && l.Second > r.Second + LeftHoldSlack
                     ? "the left hold's second grip is off the item"
@@ -699,7 +698,7 @@ internal sealed partial class SelfTestRunner
         /// <summary>Right hand only: the length of the close-in shift (ItemHoldInfo.RightShift), metres.</summary>
         public float Shift;
 
-        /// <summary>Right hand only: the game fist's gap to the item's colliders (the controller origin with the right
+        /// <summary>Right hand only: the game fist's gap to the item's drawn surface (the controller origin with the right
         /// hand bone on the item's own <c>Hand_R</c>), metres.</summary>
         public float GameFistGap;
 

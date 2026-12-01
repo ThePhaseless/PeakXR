@@ -194,7 +194,6 @@ public class GripHandsTests
             knot.EitherSign,
             knot.Forearm,
             knot.Second,
-            knot.Allowance,
             new GripSide(GripHand.Right, false, false)
         );
         Assert.Equal(GripTake.None, GripHands.Resolve(right.Side, takerLeft: true));

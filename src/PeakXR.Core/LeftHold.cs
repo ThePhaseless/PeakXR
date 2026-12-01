@@ -34,7 +34,7 @@ public static class LeftHold
     public const float Tolerance = 0.01f;
 
     /// <summary>A left fist this much nearer the item than the right one (the fist reference sunk into it, where
-    /// <c>Collider.ClosestPoint</c> reads 0) is a different hold, metres: the CactusBall, drawn 0.1 m off its pivot,
+    /// the surface's closest point reads 0) is a different hold, metres: the CactusBall, drawn 0.1 m off its pivot,
     /// put the plain mirror's hand inside the ball (vr.244, measured at the palm: 0.000 m left, 0.121 m right).</summary>
     public const float DeepTolerance = 0.06f;
 
