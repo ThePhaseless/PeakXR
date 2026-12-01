@@ -1,17 +1,21 @@
 using BepInEx.Configuration;
 using PeakXR.Framework;
+using Photon.Pun;
 using UnityEngine;
 
 namespace PeakXR.Net;
 
 /// <summary>
 /// Multiplayer pose sync between PeakXR clients. Peers find each other through the <c>PeakXR</c>
-/// Photon player property; VR players stream head, hands and fingers with <c>RaiseEvent</c> to those
-/// peers only, and every modded client (VR or flat) drives remote characters through
-/// <see cref="Avatar.AvatarPoseDriver"/>. Vanilla clients see nothing new: they ignore the property
-/// and are never targeted by the event. What vanilla does see (head direction via <c>lookValues</c>)
-/// is owned by <c>player.look</c>.
-/// The pose itself needs no Harmony patches: it goes through public Photon callbacks and public game members
+/// Photon player property; VR players stream head, hands and fingers to them, and every modded client (VR or flat)
+/// drives remote characters through <see cref="Avatar.AvatarPoseDriver"/>. Peers with the ride bit get the pose as a
+/// trailing item of the VR player's own character serialization (zero extra Photon messages); older builds get
+/// <c>RaiseEvent</c> 151. Vanilla clients ignore the property and are never targeted by the event; while a ride peer
+/// is in the room they receive the trailing item too, and PUN never hands it to game code. What vanilla does see
+/// (head direction via <c>lookValues</c>) is owned by <c>player.look</c>.
+/// Two read-only PUN postfixes carry the ride (<see cref="PoseRide"/>); when they cannot be applied the feature stays
+/// Active with the reason "pose ride off" and every peer gets event 151. The rest goes through public Photon callbacks
+/// and public game members
 /// (Character.AllCharacters Character.cs:133, Character.localCharacter :123, data.lookValues
 /// CharacterData.cs:78, refs.hip Character.cs:44 + Bodypart.Rig Bodypart.cs:72, and the ragdoll
 /// state fields passedOut/fullyPassedOut :18-20, fallSeconds :230, isCarried :265, dead :335).
@@ -36,7 +40,7 @@ public sealed class NetPoseFeature : Feature
             "SendPose",
             true,
             new ConfigDescription(
-                "Send your tracked head, hands and fingers to other PeakXR players while in VR. Vanilla players never receive it."
+                "Send your tracked head, hands and fingers to other PeakXR players while in VR. Vanilla players' games ignore it."
             )
         );
         ShowRemotePoses = Plugin.Settings.Bind(
@@ -52,7 +56,7 @@ public sealed class NetPoseFeature : Feature
             "PoseSendRate",
             25,
             new ConfigDescription(
-                "Most pose packets per second. Only changed poses are sent, and lobbies with 4 or more PeakXR players send fewer; lower values save bandwidth.",
+                "Most pose packets per second sent to players on older PeakXR builds. Newer builds get the pose inside the game's own character update (30-40 a second) at no extra Photon messages.",
                 new AcceptableValueRange<int>(20, 30)
             )
         );
@@ -71,5 +75,19 @@ public sealed class NetPoseFeature : Feature
         host.AddComponent<NetPoseSync>();
         Patch(typeof(PackPeerView.Show));
         Patch(typeof(PackPeerView.KeepHidden));
+        // Fail-soft: without the ride this client neither advertises the ride bit nor rides, and peers send it event 151.
+        try
+        {
+            PoseRide.CurrentItem = GameMember.Field<PhotonStream, int>("currentItem");
+            Patch(typeof(PoseRide.Write));
+            Patch(typeof(PoseRide.Read));
+            PoseRide.Ready = true;
+        }
+        catch (System.Exception e)
+        {
+            FailureReason =
+                "pose ride off, event 151 to every peer: " + e.GetBaseException().Message;
+            Plugin.Log.LogWarning("[net.pose] " + FailureReason);
+        }
     }
 }

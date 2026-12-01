@@ -24,6 +24,9 @@ namespace MpObserver;
 /// <c>b-shots.jsonl</c>.
 /// It reads <c>a-checkpoints.jsonl</c>, <c>a-requests.jsonl</c> and <c>a-done.json</c> from the VR side and answers
 /// requests in <c>b-acks.jsonl</c>.
+/// Under <c>-mprole c</c> (<see cref="Third"/>) it is C, the vanilla third client of the three-client run: it joins
+/// whichever side hosts through <see cref="JoinLobby"/>, logs to <c>c-observer.jsonl</c> and <c>c-summary.json</c>,
+/// takes no shots, answers no checkpoint or request, and ends on <c>a-done.json</c>.
 /// </summary>
 internal sealed partial class Observer : MonoBehaviour
 {
@@ -38,6 +41,11 @@ internal sealed partial class Observer : MonoBehaviour
 
     /// <summary><c>-mprole a-host</c> (<see cref="MpRole"/>): A hosts and B joins; false keeps B hosting.</summary>
     internal bool AHosts;
+
+    /// <summary><c>-mprole c</c>: C, the third observer. It only joins and watches, and never touches B's files.</summary>
+    internal bool Third;
+
+    string Prefix => Third ? "c-" : "b-";
 
     /// <summary>When B started (Unix seconds): under <see cref="AHosts"/> B takes only a <c>lobby.json</c> written
     /// after it.</summary>
@@ -104,29 +112,39 @@ internal sealed partial class Observer : MonoBehaviour
         if (clear)
         {
             File.WriteAllText(marker, "");
-            foreach (var old in Directory.GetFiles(Dir, "b-*"))
+            foreach (var old in Directory.GetFiles(Dir, Prefix + "*"))
                 File.Delete(old);
             // Under a-host lobby.json is A's: A deletes the old one and writes its own, maybe before B gets here.
-            if (!AHosts)
+            // C never deletes it: B or A writes it, maybe before C gets here.
+            if (!AHosts && !Third)
                 File.Delete(Path.Combine(Dir, "lobby.json"));
         }
         else
             ObserverPlugin.Log.LogWarning(
-                $"not deleting old b-* files in {Dir}: the test did not make that folder; use an empty one"
+                $"not deleting old {Prefix}* files in {Dir}: the test did not make that folder; use an empty one"
             );
-        outPath = Path.Combine(Dir, "b-observer.jsonl");
-        shots = new ShotWriter(Dir, ShotManifest.B, m => ObserverPlugin.Log.LogWarning(m));
+        outPath = Path.Combine(Dir, Prefix + "observer.jsonl");
+        // C takes no shots and is never asked to walk.
+        if (!Third)
+        {
+            shots = new ShotWriter(Dir, ShotManifest.B, m => ObserverPlugin.Log.LogWarning(m));
+            Harmony.CreateAndPatchAll(typeof(WalkHold), MyPluginInfo.PLUGIN_GUID);
+        }
         Application.logMessageReceived += OnLog;
         PhotonNetwork.NetworkingClient.EventReceived += OnEvent;
         RpcProbe.Seen = OnRpc;
-        Harmony.CreateAndPatchAll(typeof(WalkHold), MyPluginInfo.PLUGIN_GUID);
         Write(
             new JsonLine()
                 .Str("type", "start")
                 .Num("t", Unix)
                 .Str("game", Application.version)
                 .Str("dir", Dir)
-                .Str("role", AHosts ? MpRole.AHost : "b-host")
+                .Str(
+                    "role",
+                    Third ? "c"
+                        : AHosts ? MpRole.AHost
+                        : "b-host"
+                )
         );
         Write(
             new JsonLine()
@@ -179,7 +197,7 @@ internal sealed partial class Observer : MonoBehaviour
             yield return null;
         }
         yield return new WaitForSecondsRealtime(5f);
-        yield return AHosts ? JoinLobby() : HostLobby(page);
+        yield return AHosts || Third ? JoinLobby() : HostLobby(page);
         if (finished)
             yield break;
 
@@ -210,7 +228,8 @@ internal sealed partial class Observer : MonoBehaviour
                 nextPoll = Now + PollInterval;
                 FlushLines();
                 yield return PollCheckpoints();
-                PollRequests();
+                if (!Third)
+                    PollRequests();
                 if (DoneWritten())
                 {
                     Finish("vr side done");
@@ -295,13 +314,18 @@ internal sealed partial class Observer : MonoBehaviour
     /// data, compares <c>PeakVersion</c> (:306, :332-349), joins (:357) and asks the host for the Photon room
     /// (NetworkConnector.cs:158-170). The island is A's to load as master (AirportCheckInKiosk.cs:117-152): B never
     /// loads one either way. A timeout or a refusal ends the run through <see cref="Finish"/> with the reason.
+    /// C (<see cref="Third"/>) joins the same way, whichever side hosts.
     /// </summary>
     IEnumerator JoinLobby()
     {
         var path = Path.Combine(Dir, "lobby.json");
-        var waiting = FormattableString.Invariant(
-            $"waiting for a lobby.json written after {startTime:0.###}; start A after B"
-        );
+        var waiting = Third
+            ? FormattableString.Invariant(
+                $"waiting for a lobby.json written after {startTime:0.###}; start C before the host writes lobby.json (before B hosts, or before A hosts under -mprole a-host)"
+            )
+            : FormattableString.Invariant(
+                $"waiting for a lobby.json written after {startTime:0.###}; start A after B"
+            );
         string line;
         ulong lobbyId;
         double hostTime;
@@ -334,7 +358,7 @@ internal sealed partial class Observer : MonoBehaviour
         var lobby = new CSteamID(lobbyId);
         var lobbies = GameHandler.GetService<SteamLobbyHandler>();
         lobbies.TryJoinLobby(lobby);
-        Note($"joining A's lobby {lobbyId}");
+        Note($"joining the host's lobby {lobbyId}");
         var ours = new BuildVersion(Application.version).ToMatchmaking();
         CSteamID current;
         end = Now + 240f;
@@ -352,6 +376,11 @@ internal sealed partial class Observer : MonoBehaviour
             {
                 Finish(
                     $"A's Airport room not joined in 240 s (lobby version {SteamMatchmaking.GetLobbyData(lobby, "PeakVersion")}, ours {ours})"
+                        + (
+                            Third
+                                ? "; C's Steam account must be a Steam friend of the host's: the lobby is Friends-only"
+                                : ""
+                        )
                 );
                 yield break;
             }
@@ -364,7 +393,7 @@ internal sealed partial class Observer : MonoBehaviour
                 .Str("type", "lobby")
                 .Num("t", lobbyTime)
                 .Raw("lobby", line.Trim())
-                .Str("role", MpRole.AHost)
+                .Str("role", Third ? "c" : MpRole.AHost)
                 .Str("lobbyVersion", theirs)
                 .Str("localVersion", ours)
                 .Bool("masterIsHost", master != null && master == host)
@@ -374,7 +403,7 @@ internal sealed partial class Observer : MonoBehaviour
         else if (master != host)
             Finish($"the master {master} is not the host {host}");
         else
-            Note($"joined A's lobby {lobbyId}, version {ours}, master is the host");
+            Note($"joined the host's lobby {lobbyId}, version {ours}, master is the host");
     }
 
     /// <summary>The <c>lobby.json</c> text, or null while it is missing or being replaced.</summary>
@@ -392,9 +421,12 @@ internal sealed partial class Observer : MonoBehaviour
 
     // ------------------------------------------------------------------ samples
 
-    /// <summary>Logs every remote character; true when at least one is present.</summary>
+    /// <summary>Logs a join line for every remote character and a sample of the one FirstRemote picks (A); true when
+    /// any remote is present.</summary>
     bool SampleAll()
     {
+        // One pick per pass: in the three-client run B's samples (and mp-check's checks on them) stay on A, never C.
+        var first = FirstRemote();
         bool any = false;
         foreach (var c in Character.AllCharacters)
         {
@@ -415,10 +447,12 @@ internal sealed partial class Observer : MonoBehaviour
                         .Str("scene", SceneManager.GetActiveScene().name)
                 );
             }
+            if (c != first)
+                continue;
             samples++;
             Write(Snapshot(new JsonLine().Str("type", "sample").Num("t", Unix), c));
         }
-        SampleFlat(FirstRemote());
+        SampleFlat(first);
         return any;
     }
 
@@ -499,6 +533,13 @@ internal sealed partial class Observer : MonoBehaviour
             var line = lines[checkpointLines.Next];
             if (!JsonLine.TryReadNumber(line, "t", out var t) || t < lobbyTime)
                 continue;
+            // C only counts A's progress for the run limit: no snapshot, no shot.
+            if (Third)
+            {
+                checkpoints++;
+                lastCheckpointAt = Now;
+                continue;
+            }
             var id = JsonLine.ReadString(line, "name") ?? "unnamed";
             yield return Checkpoint(id, line);
         }
@@ -1004,6 +1045,14 @@ internal sealed partial class Observer : MonoBehaviour
             .Num("samples", samples)
             .Num("checkpoints", checkpoints)
             .Num("event151", Count(151))
+            .Raw(
+                "ride",
+                new JsonLine()
+                    .Num("updates", RideProbe.Updates)
+                    .Num("bytes", RideProbe.Bytes)
+                    .Num("actor", RideProbe.Actor)
+                    .ToString()
+            )
             .Num("eventsTotal", TotalEvents())
             .Raw("eventCounts", events.Append('}').ToString())
             .Raw("rpcCounts", rpcs.ToString())
@@ -1017,7 +1066,10 @@ internal sealed partial class Observer : MonoBehaviour
         SummaryFlat(summary);
         try
         {
-            File.WriteAllText(Path.Combine(Dir, "b-summary.json"), summary.ToString() + "\n");
+            File.WriteAllText(
+                Path.Combine(Dir, Prefix + "summary.json"),
+                summary.ToString() + "\n"
+            );
         }
         catch (IOException e)
         {
@@ -1441,14 +1493,27 @@ internal sealed partial class Observer : MonoBehaviour
             pack.Wear(c);
     }
 
+    /// <summary>The remote the observer follows: the first with a VR PeakXR handshake (bit 16, A), else the first with
+    /// any PeakXR handshake, else the first non-bot remote. B never follows vanilla C in the three-client run, even
+    /// when C spawned first (<c>Character.AllCharacters</c> keeps spawn order). Allocation-free: it runs every frame.</summary>
     internal static Character FirstRemote()
     {
+        Character peakxr = null;
+        Character first = null;
         foreach (var c in Character.AllCharacters)
         {
-            if (c != null && !c.IsLocal && !c.isBot)
+            if (c == null || c.IsLocal || c.isBot)
+                continue;
+            var owner = c.refs.view.Owner;
+            object hs = owner?.CustomProperties?[HandshakeKey];
+            if (hs is int i && i > 0 && (i & (1 << 16)) != 0)
                 return c;
+            if (hs != null && peakxr == null)
+                peakxr = c;
+            if (first == null)
+                first = c;
         }
-        return null;
+        return peakxr != null ? peakxr : first;
     }
 
     int Count(byte code) => eventCounts.TryGetValue(code, out int n) ? n : 0;
