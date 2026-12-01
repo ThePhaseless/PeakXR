@@ -421,6 +421,43 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>
+    /// <paramref name="pack"/> left on the ground within a player's reach of the eye for the <paramref name="left"/>
+    /// hand (its near side, <see cref="NearSide"/>, within 0.9 m flat): one knocked or rolled further is put back
+    /// 0.55 m out at 45 degrees toward that hand's side, off the step's other props ahead, and stilled, up to twice.
+    /// </summary>
+    IEnumerator KeepInReach(Item pack, bool left)
+    {
+        for (int tries = 0; ; tries++)
+        {
+            if (pack == null)
+            {
+                Fail("the ground pack is gone");
+                yield break;
+            }
+            var eye = VRRig.Instance.Head.position;
+            float off = FlatDistance(NearSide(pack), eye);
+            if (off <= MaxHandFromEye * 0.9f)
+                yield break;
+            if (tries == 2)
+            {
+                SetupFailed(
+                    F($"the {pack.name} on the ground stayed {off:0.00} m (flat) from the eye")
+                );
+                yield break;
+            }
+            var ahead =
+                Quaternion.Euler(0f, left ? -45f : 45f, 0f) * Flat(VRRig.Instance.Head.forward);
+            var spot = eye + (ahead * PropSetOut);
+            spot.y = TrackedFloorY() + 0.15f;
+            pack.rig.linearVelocity = Vector3.zero;
+            pack.rig.angularVelocity = Vector3.zero;
+            pack.rig.position = spot;
+            pack.transform.position = spot;
+            yield return Wait(0.8f);
+        }
+    }
+
     /// <summary>The hand moves to <paramref name="at"/>, stops (no throw) and opens slowly.</summary>
     IEnumerator SlowOpenAt(bool left, Func<Vector3> at)
     {
@@ -894,10 +931,18 @@ internal sealed partial class SelfTestRunner
             // ignores; CharacterItems.cs:265-272): the let-go point is that origin's last pose before the slot empties,
             // not the hand.
             var released = rig.Hand(left).position;
+            // The carry's last velocity and tilt on the held pack: the game spawns a dropped pack with no velocity
+            // (CharacterItems.cs:268-272) at the held pose (:295), so a drift past that is the pose's, not a push.
+            var releaseVel = Vector3.zero;
+            float releaseTilt = 0f;
             for (float until = Now + 2.4f; Now < until && BackFilled(c); )
             {
                 if (c.data.currentItem is Backpack inHand && inHand != null)
+                {
                     released = inHand.transform.position;
+                    releaseVel = inHand.rig.linearVelocity;
+                    releaseTilt = Vector3.Angle(inHand.transform.up, Vector3.up);
+                }
                 Script(left).Grip = Mathf.Max(
                     0f,
                     Script(left).Grip - (Time.unscaledDeltaTime / 0.4f)
@@ -913,12 +958,18 @@ internal sealed partial class SelfTestRunner
             // Measured once the pack lies still (0.3 s under 5 cm/s), at most 3 s: it falls and tips over first.
             Backpack dropped = null;
             bool rested = false;
+            float spawnSpeed = -1f,
+                peakSpeed = 0f;
             for (float until = Now + 3f, still = Now; Now < until; )
             {
+                if (dropped != null && dropped.rig != null)
+                    peakSpeed = Mathf.Max(peakSpeed, dropped.rig.linearVelocity.magnitude);
                 if (dropped == null)
                 {
                     dropped = GroundPackNear(released, 1.5f);
                     still = Now;
+                    if (dropped != null && dropped.rig != null)
+                        spawnSpeed = dropped.rig.linearVelocity.magnitude;
                 }
                 else if (
                     dropped.rig != null
@@ -940,7 +991,7 @@ internal sealed partial class SelfTestRunner
                 dropped == null
                     ? "no pack on the ground after the drop"
                     : F(
-                        $"the pack landed {landed:0.00} m from where it let go (its pivot {FlatDistance(dropped.transform.position, released):0.00} m, at rest {rested})"
+                        $"the pack landed {landed:0.00} m from where it let go (its pivot {FlatDistance(dropped.transform.position, released):0.00} m, at rest {rested}); the carry's last velocity on it {releaseVel.magnitude:0.00} m/s, tilted {releaseTilt:0} deg off upright, the dropped pack {spawnSpeed:0.00} m/s when first seen and up to {peakSpeed:0.00} m/s as it fell"
                     );
             if (dropped == null || landed > 0.6f)
             {
@@ -2366,6 +2417,17 @@ internal sealed partial class SelfTestRunner
         const int carried = Inventory.PackPanel.CarriedPanel;
         const int pointed = Inventory.PackPanel.PointedPanel;
         var notes = new List<string>();
+        // Open ground ahead and on both sides: an item given into a hand beside a climbable wall was a climb, not a
+        // grip on the item (after11, master's spot).
+        if (
+            !ClearHeading(c, VRRig.Instance, out float clearTurn, out string walls, bothSides: true)
+        )
+        {
+            SetupFailed("no heading with open ground ahead and on both sides: " + walls);
+            yield break;
+        }
+        VRRig.Instance.RotateYaw(clearTurn);
+        yield return Wait(0.5f);
 
         IEnumerator Refused(bool left, int panel, int row, RowAct act, DenyReason want, string what)
         {
@@ -2881,6 +2943,10 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return Wait(0.8f);
+            // The dropped Backpack can knock the Fannypack past a player's reach (after11: its near side 1.03 m out).
+            yield return KeepInReach(other, a);
+            if (!stepOk)
+                yield break;
             yield return GroundGrip(a, other);
             yield return UntilPack(() => HeldCarry(c, a), 2f, "the Fannypack pickup is not Held");
             if (!stepOk)
@@ -3040,6 +3106,7 @@ internal sealed partial class SelfTestRunner
                     );
                 }
                 var rigAt = VRRig.Instance.Origin.position;
+                var rigRotAt = VRRig.Instance.Origin.rotation;
                 bool below =
                     DrawnCentre(held.gameObject, out var centre) && centre.y < fist.y + lift;
                 float onFist = Vector3.Distance(fist, heldTop);
@@ -3109,8 +3176,17 @@ internal sealed partial class SelfTestRunner
                 float sSwing = driver != null ? driver.PackPoseSwing : 0f;
                 float sLift = driver != null ? driver.PackPoseLift : 0f;
                 bool sBelow = DrawnCentre(standIn, out var sCentre) && sCentre.y < sFist.y + sLift;
-                float gap = Vector3.Distance(sPos, heldPos);
-                float turn = Quaternion.Angle(sRot, heldRot);
+                // In the rig's frame, each at its own read: the controller holds still, but the body and rig model
+                // can move the origin between the Held read and the Worn one (0.317 m in after11), carrying the hand
+                // and the stand-in with it.
+                var origin = VRRig.Instance.Origin;
+                var heldLocal = Quaternion.Inverse(rigRotAt) * (heldPos - rigAt);
+                var standLocal = Quaternion.Inverse(origin.rotation) * (sPos - origin.position);
+                float gap = Vector3.Distance(standLocal, heldLocal);
+                float turn = Quaternion.Angle(
+                    Quaternion.Inverse(origin.rotation) * sRot,
+                    Quaternion.Inverse(rigRotAt) * heldRot
+                );
                 float sOnFist = Vector3.Distance(sFist, sTop);
                 // Capped, judged by what the player sees: the strap no higher than the fist, and resting on the ground
                 // (its held colliders' corners, what the strap solve probes, neither deeper than StrapInGround nor
@@ -3144,7 +3220,7 @@ internal sealed partial class SelfTestRunner
                 {
                     poseFails.Add(
                         F(
-                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {FistOnStrap:0.00}), centre below the fist {sBelow} ({why})"
+                            $"{type} Worn in the {Side(a)} hand: {(capped ? F($"capped, judged as seen: strap {sOverFist:0.000} m over the fist (limit {StrapOverFist:0.00}), lowest corner {sClear:0.000} m over the ground (from -{StrapInGround:0.00} to {StandInRestGap:0.00}); ") : "")}stand-in {gap:0.000} m and {turn:0.0} deg from the Held pose in the rig's frame (limits {StrapPoseGap:0.00} m, {StrapPoseTurn:0} deg), swung {sSwing:0.0} deg and lifted {sLift:0.000} m to clear the ground (the Held pose {swing:0.0} deg, {lift:0.000} m), fist {sOnFist:0.000} m from its top (limit {FistOnStrap:0.00}), centre below the fist {sBelow} ({why})"
                         )
                     );
                     continue;

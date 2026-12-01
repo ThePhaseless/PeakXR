@@ -791,6 +791,7 @@ internal sealed partial class SelfTestRunner
     /// (1.3 m for the forward, far and sideways leans) with 0.8 m to the right, probed with 0.3 m spheres from the torso
     /// and the head. With <paramref name="levelFor"/> the ground ahead also stays within 0.2 m of the ground underfoot
     /// at each metre up to it (vr.305's wind, which threw the body up rising ground 1.6 s in).
+    /// With <paramref name="bothSides"/> the left is checked as the right (both hands grip near the body).
     /// False with the colliders in the way ("ground" for a slope or a gap) when no heading of 16 is clear.
     /// </summary>
     static bool ClearHeading(
@@ -799,7 +800,8 @@ internal sealed partial class SelfTestRunner
         out float turn,
         out string blocked,
         float distance = 1.3f,
-        float levelFor = 0f
+        float levelFor = 0f,
+        bool bothSides = false
     )
     {
         var facing = Flat(rig.Head.forward);
@@ -815,6 +817,7 @@ internal sealed partial class SelfTestRunner
                 && Open(c.Head, f, distance, seen)
                 && Open(c.Center, r, 0.8f, seen)
                 && Open(c.Head, r, 0.8f, seen)
+                && (!bothSides || (Open(c.Center, -r, 0.8f, seen) && Open(c.Head, -r, 0.8f, seen)))
                 && Level(c.Center, f, g0, levelFor, seen)
             )
             {
