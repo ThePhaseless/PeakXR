@@ -304,6 +304,11 @@ public static class GripIntent
         bool throwEnabled
     ) => canDrop && canThrow && throwEnabled && speed >= throwSpeed;
 
+    /// <summary>Whether a release of the hand's own grip goes to the held-release hooks (a body slot, a pack): only an
+    /// item grip that does not <see cref="Throws"/>. One gate for the release and its per-frame stow preview.</summary>
+    public static bool ReleaseOffersHooks(GripPressAction action, bool throws) =>
+        action is GripPressAction.GrabItem or GripPressAction.Regrip && !throws;
+
     /// <summary>How long after a gesture pose ends a waiting fallback interact comes due (<see cref="GestureInteractAt"/>).</summary>
     public const float GestureWindow = 0.25f;
 

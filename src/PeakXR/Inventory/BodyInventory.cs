@@ -80,6 +80,7 @@ internal sealed class BodyInventory : IGripExtension
     private readonly SlotIntent[] intent = { new(), new() };
     private readonly NVector3[] lastHand = new NVector3[2];
     private readonly bool[] lastHandOk = new bool[2];
+    private readonly StowCue[] stowCue = { new(), new() };
 
     // This frame's and the last frame's anchors and head level frame (the stance's neck, the head's yaw), for
     // SlotIntent.ReachedIn: whether a hand entering a slot reached in or the slot came onto it.
@@ -99,6 +100,14 @@ internal sealed class BodyInventory : IGripExtension
 
     /// <summary>Anchors are valid for this frame (VR active, head tracked, feature on).</summary>
     public bool Valid { get; private set; }
+
+    /// <summary>The body slot where the held item would land if its hand opened this frame (the stow ghost), -1 for
+    /// none: from the release's own decision (<see cref="UpdateStow"/>). -1 too for a held pack going on the back from
+    /// a belt slot, which stows with no slot to show.</summary>
+    internal int StowTarget { get; private set; } = -1;
+
+    /// <summary>Stow-start ticks played so far (the self-test counts them).</summary>
+    internal int StowTicks { get; private set; }
 
     /// <summary>Anchors in the current layout: the game's hotbar slots, then the two shoulder anchors.</summary>
     public int Count => slots.Length;
@@ -166,9 +175,13 @@ internal sealed class BodyInventory : IGripExtension
             intent[1].Reset();
             anchorsOk = lastHandOk[0] = lastHandOk[1] = false;
             bodyYaw.Reset();
+            stowCue[0].Reset();
+            stowCue[1].Reset();
+            StowTarget = -1;
             return;
         }
 
+        UpdateStow(c);
         UpdateAnchors(c, cfg, dt);
         UpdateHand(c, 0, dt);
         UpdateHand(c, 1, dt);
@@ -253,9 +266,10 @@ internal sealed class BodyInventory : IGripExtension
         }
         if (near >= 0 && near != nearSlot[hand])
         {
-            // Tick on entering a slot this hand can use: a filled one to draw, any one to put the held item in.
+            // Tick on entering a slot this free hand can draw from; the holding hand ticks only where a release would
+            // stow (UpdateStow), so a refused slot or a fast pass stays quiet (#172, #271).
             var look = Look(c, near);
-            if (look is SlotLook.Filled or SlotLook.Full || (holds && look != SlotLook.Hidden))
+            if (!holds && look is SlotLook.Filled or SlotLook.Full)
                 Haptics.Play(hand == 0, HapticVocabulary.Tick);
         }
         // Only a hand that reached in, or closes its grip, holds the chest: the slots step back for a look down and
@@ -401,28 +415,161 @@ internal sealed class BodyInventory : IGripExtension
         drawSlot[hand] = -1;
         if (!ctx.ThisHandHolds)
             return true;
+        return OwnGripTaker(ctx, drawn, leftSlot) != null;
+    }
+
+    /// <summary>Who takes the holding hand's release of this draw grip (<see cref="EndPress"/> past its early returns,
+    /// and its preview in <see cref="UpdateStow"/>), or null to let it drop or throw.</summary>
+    private IGripExtension OwnGripTaker(in GripHookContext ctx, int drawn, bool leftSlot)
+    {
         // A drawn item let go with its laser on a pocket row goes in there (PackPanel): this grip is ours, so the
         // held-release hooks are never offered it.
         if (PackPanel.Instance.TryHeldRelease(ctx))
-            return true;
+            return PackPanel.Instance;
         // Changed your mind: the drawn item goes back if the grip opens over a slot after leaving it.
-        if (drawn >= 0 && leftSlot && TryHeldRelease(ctx))
-            return true;
-        return false;
+        return drawn >= 0 && leftSlot && TryHeldRelease(ctx) ? this : null;
     }
 
+    /// <summary>A release at a body slot (<see cref="ReleaseAt"/>): a refusal keeps the item; a stow holsters it, puts
+    /// the held pack back on or stashes it in the worn one. With <see cref="GripHookContext.Preview"/> it only answers.</summary>
     public bool TryHeldRelease(in GripHookContext ctx)
     {
+        if (!ctx.ThisHandHolds)
+            return false;
         var c = ctx.Character;
-        if (!Ready(c) || !InventoryConfig.Instance.HolsterOnRelease || !ctx.ThisHandHolds)
+        var verdict = ReleaseAt(c, ctx.Left, out int i, out var why);
+        if (verdict == SlotRelease.Pass)
             return false;
-        int i = Find(VRInput.Hand(ctx.Left).Position.N(), ReleaseReach);
-        if (i < 0)
-            return false;
-        if (slots[i].GameSlot == PackSlot)
-            return ReleaseAtShoulder(c, ctx.Left);
-        Holster(c, ctx.Left);
+        if (ctx.Preview)
+            return true;
+        if (verdict == SlotRelease.Refuse)
+        {
+            // Vanilla drops overflow and non-pocketable items instead of stowing them (CharacterItems.cs:495); keep
+            // them in hand and say no. The wheel refuses the same items (BackpackWheelSlice.cs:84, Item.cs:69).
+            Refuse(ctx.Left, why);
+            return true;
+        }
+        var selected = c.refs.items.currentSelectedSlot;
+        if (slots[i].GameSlot != PackSlot)
+        {
+            // Pressing the selected slot again holsters (CharacterItems.cs:794); for the held pack, onto the back.
+            PressKey(selected.Value, ctx.Left);
+            Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
+        }
+        else if (selected.Value == PackSlot)
+            // The pack itself is in hand: put it back on.
+            WearHeldPack(ctx.Left);
+        else
+        {
+            // The wheel's stash path for a worn pack (BackpackWheel.TryStash -> CharacterBackpackHandler.cs:127).
+            c.refs.backpackHandler.StashInBackpack(c, (byte)FreePocket(c));
+            Haptics.Play(ctx.Left, HapticVocabulary.Thunk());
+        }
         return true;
+    }
+
+    /// <summary>What letting go of the held item with this hand does now, and at which slot <paramref name="i"/> (-1
+    /// none): the one decision the release (<see cref="TryHeldRelease"/>) and the stow cue (<see cref="UpdateStow"/>)
+    /// share.</summary>
+    private SlotRelease ReleaseAt(Character c, bool left, out int i, out DenyReason why)
+    {
+        i = -1;
+        why = DenyReason.None;
+        if (
+            c == null
+            || c.data.currentItem == null
+            || !Ready(c)
+            || !InventoryConfig.Instance.HolsterOnRelease
+        )
+            return SlotRelease.Pass;
+        i = Find(VRInput.Hand(left).Position.N(), ReleaseReach);
+        return i < 0 ? SlotRelease.Pass : VerdictAt(c, i, out why);
+    }
+
+    /// <summary>The held item's release verdict at slot <paramref name="i"/> (Core <see cref="SlotStow.Verdict"/>).</summary>
+    private SlotRelease VerdictAt(Character c, int i, out DenyReason why)
+    {
+        var item = c.data.currentItem;
+        var selected = c.refs.items.currentSelectedSlot;
+        var pack = c.player.backpackSlot;
+        var f = new StowFacts
+        {
+            AtShoulder = slots[i].GameSlot == PackSlot,
+            OwnSlot = selected.IsSome && selected.Value <= PackSlot,
+            CanPocket = item.UIData.canPocket,
+            Blocked = SwitchBlocked(c) ? BlockReason(c) : DenyReason.None,
+            OverShoulder = InventoryConfig.Instance.BackpackOverShoulder,
+            HoldingPack = selected.IsSome && selected.Value == PackSlot,
+            PackWorn = !pack.IsEmpty(),
+            Rocketpack = pack.backpackType == BackpackSlot.BackpackType.Rocketpack,
+            CanBackpack = item.UIData.canBackpack,
+        };
+        // The pocket lookup reads the worn pack's data: only where a stash could happen.
+        f.HasFreePocket = f.AtShoulder && f.PackWorn && FreePocket(c) >= 0;
+        return SlotStow.Verdict(f, out why);
+    }
+
+    /// <summary>
+    /// The stow cue, per frame before the anchors move (the release reads them as they are): a holding hand whose
+    /// release this frame would stow (<see cref="PhysicalInteraction.HeldReleaseTaker"/> names this feature, and for
+    /// its own draw grip <see cref="OwnGripTaker"/> agrees, or names <see cref="PackHold"/> wearing the carried pack)
+    /// ticks once (<see cref="StowCue"/>) and sets <see cref="StowTarget"/>.
+    /// </summary>
+    private void UpdateStow(Character c)
+    {
+        int target = -1;
+        var rig = VRRig.Instance;
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 0;
+            var taker = PhysicalInteraction.HeldReleaseTaker(left, out bool own);
+            bool reaches = taker == this;
+            if (reaches && own)
+            {
+                var t = rig != null ? rig.Hand(left) : null;
+                var ctx = new GripHookContext(
+                    c,
+                    left,
+                    t != null ? t.position : Vector3.zero,
+                    c.data.currentItem,
+                    true,
+                    preview: true
+                );
+                // EndPress consumes a shoulder grip's release with no stow.
+                reaches =
+                    !shoulderGrip[h] && OwnGripTaker(ctx, drawSlot[h], leftDrawSlot[h]) == this;
+            }
+            var verdict = ReleaseAt(c, left, out int at, out _);
+            bool stows = reaches && verdict == SlotRelease.Stow;
+            // A carried pack let go at the shoulder goes back on through PackHold's own release, not this one.
+            if (taker == PackHold.Instance && PackHold.Instance.WouldWear(c, left))
+            {
+                stows = true;
+                at = Find(VRInput.Hand(left).Position.N(), ReleaseReach);
+            }
+            if (stowCue[h].Update(stows, at >= 0))
+            {
+                Haptics.Play(left, HapticVocabulary.Tick);
+                StowTicks++;
+            }
+            if (stows)
+                target = TargetSlot(c, at);
+        }
+        StowTarget = target;
+    }
+
+    /// <summary>The body slot a stow at slot <paramref name="at"/> shows its ghost in: where the item lands.</summary>
+    private int TargetSlot(Character c, int at)
+    {
+        if (slots[at].GameSlot == PackSlot)
+            return at;
+        // A belt stow has an own slot (SlotStow.Verdict): the key press puts the item back there, whichever slot the
+        // hand is in.
+        var s = c.refs.items.currentSelectedSlot;
+        // The held pack goes on the back, which has no belt slot to show.
+        if (s.Value == PackSlot)
+            return -1;
+        return s.Value < hotbarCount ? s.Value : at;
     }
 
     /// <summary>Opening this hand's grip here answers for the held item: a body slot (<see cref="TryHeldRelease"/>) or a
@@ -456,98 +603,13 @@ internal sealed class BodyInventory : IGripExtension
             : -1;
     }
 
-    /// <summary>What a release at <see cref="HeldSlot"/> <paramref name="i"/> would say: None when it stows, else
-    /// <see cref="Holster"/>'s or <see cref="ReleaseAtShoulder"/>'s refusal for this item.</summary>
-    internal DenyReason StowRefusal(Character c, int i)
-    {
-        var ui = c.data.currentItem.UIData;
-        var selected = c.refs.items.currentSelectedSlot;
-        bool ownSlot = selected.IsSome && selected.Value <= PackSlot;
-        if (slots[i].GameSlot != PackSlot)
-            return ownSlot && ui.canPocket ? DenyReason.None : DenyReason.CantHolster;
-        if (selected.IsSome && selected.Value == PackSlot)
-            return DenyReason.None;
-        if (FreePocket(c) < 0)
-            return DenyReason.PackFull;
-        return
-            ownSlot
-            && ui.canBackpack
-            && c.player.backpackSlot.backpackType != BackpackSlot.BackpackType.Rocketpack
-            ? DenyReason.None
-            : DenyReason.CantHolster;
-    }
+    /// <summary>What a release at <see cref="HeldSlot"/> <paramref name="i"/> would say: the refusal
+    /// <see cref="VerdictAt"/> (Core <see cref="SlotStow.Verdict"/>) gives for this item, None when it stows or
+    /// passes.</summary>
+    internal DenyReason StowRefusal(Character c, int i) =>
+        VerdictAt(c, i, out var why) == SlotRelease.Refuse ? why : DenyReason.None;
 
     // ------------------------------------------------------------------ actions
-
-    private void Holster(Character c, bool left)
-    {
-        var item = c.data.currentItem;
-        var selected = c.refs.items.currentSelectedSlot;
-        // Vanilla drops overflow and non-pocketable items instead of stowing them (CharacterItems.cs:495); keep them
-        // in hand and say no.
-        if (
-            item == null
-            || selected.IsNone
-            || selected.Value > PackSlot
-            || !item.UIData.canPocket
-            || SwitchBlocked(c)
-        )
-        {
-            Refuse(
-                left,
-                item != null
-                && (selected.IsNone || selected.Value > PackSlot || !item.UIData.canPocket)
-                    ? DenyReason.CantHolster
-                    : BlockReason(c)
-            );
-            return;
-        }
-        // Pressing the selected slot again holsters (CharacterItems.cs:794).
-        PressKey(selected.Value, left);
-        Haptics.Play(left, HapticVocabulary.Thunk());
-    }
-
-    private bool ReleaseAtShoulder(Character c, bool left)
-    {
-        if (!InventoryConfig.Instance.BackpackOverShoulder)
-            return false;
-        var selected = c.refs.items.currentSelectedSlot;
-        if (selected.IsSome && selected.Value == PackSlot)
-        {
-            // The pack itself is in hand: put it back on.
-            if (SwitchBlocked(c))
-                Refuse(left, BlockReason(c));
-            else
-                WearHeldPack(left);
-            return true;
-        }
-        if (c.player.backpackSlot.IsEmpty())
-            return false;
-        int free = FreePocket(c);
-        if (
-            free < 0
-            || selected.IsNone
-            || selected.Value > PackSlot
-            || SwitchBlocked(c)
-            || c.player.backpackSlot.backpackType == BackpackSlot.BackpackType.Rocketpack
-            // The wheel refuses these too (BackpackWheelSlice.cs:84, Item.cs:69).
-            || c.data.currentItem == null
-            || !c.data.currentItem.UIData.canBackpack
-        )
-        {
-            Refuse(
-                left,
-                SwitchBlocked(c) ? BlockReason(c)
-                    : free < 0 ? DenyReason.PackFull
-                    : DenyReason.CantHolster
-            );
-            return true;
-        }
-        // The wheel's stash path for a worn pack (BackpackWheel.TryStash -> CharacterBackpackHandler.cs:127).
-        c.refs.backpackHandler.StashInBackpack(c, (byte)free);
-        Haptics.Play(left, HapticVocabulary.Thunk());
-        return true;
-    }
 
     private void BeginShoulder(Character c, bool left)
     {

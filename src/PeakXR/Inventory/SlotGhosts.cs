@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.UI.Common;
 using PeakXR.VR;
@@ -13,7 +15,8 @@ namespace PeakXR.Inventory;
 /// cannot see them. Children of <see cref="VRRig.Origin"/>, placed at the tracking-space anchors of
 /// <see cref="BodyInventory"/>. Icons change only when a slot's item does. An item with fuel or uses left (the value
 /// the flat hotbar's fuel bar shows, A/InventoryItemUI.cs:159-181) gets a rimmed ring round its slot
-/// (<see cref="UsesRingView"/>), redrawn only when the value moves.
+/// (<see cref="UsesRingView"/>), redrawn only when the value moves. While letting go would stow the held item
+/// (<see cref="BodyInventory.StowTarget"/>), a pale flat ghost of it stands in for the icon of the slot it will land in.
 /// </summary>
 internal sealed class SlotGhosts : MonoBehaviour
 {
@@ -60,6 +63,41 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly Item[] shown = new Item[Max];
     private readonly UsesRingView[] uses = new UsesRingView[Max];
     private bool menu;
+
+    /// <summary>The stow ghost's tint: the controller ghosts' body (ControllerGhosts.cs:107, :295).</summary>
+    private static readonly Color GhostTint = new(0.85f, 0.92f, 1f, 0.32f);
+
+    /// <summary>Stow ghosts built so far, by item id: built once, rebuilt only when a part's mesh died.</summary>
+    private readonly Dictionary<ushort, Ghost> ghosts = new();
+    private readonly Dictionary<int, Material[]> matsBySubmeshes = new();
+    private Material ghostMat;
+    private Transform shownGhost;
+    private int ghostAt = -1;
+
+    /// <summary>One cached stow ghost: its root and the parts whose meshes it borrows from the item.</summary>
+    private readonly struct Ghost(Transform root, MeshFilter[] parts)
+    {
+        public readonly Transform Root = root;
+        public readonly MeshFilter[] Parts = parts;
+    }
+
+    /// <summary>Self-test: the stow ghost while it is drawn, with its slot; else null and -1.</summary>
+    internal static Transform StowGhostDrawn(out int slot)
+    {
+        slot = -1;
+        if (
+            instance == null
+            || instance.shownGhost == null
+            || !instance.shownGhost.gameObject.activeInHierarchy
+        )
+            return null;
+        slot = instance.ghostAt;
+        return instance.shownGhost;
+    }
+
+    /// <summary>Self-test: turns off only the stow ghost (from the next LateUpdate); the slot's icon stays hidden,
+    /// so frames with and without it differ only by the ghost.</summary>
+    internal static bool StowGhostHiddenForTest { get; set; }
 
     /// <summary>Self-test: slot <paramref name="i"/>'s uses ring while drawn, with its value; else null.</summary>
     internal static Transform UsesDrawn(int i, out float value)
@@ -111,6 +149,10 @@ internal sealed class SlotGhosts : MonoBehaviour
         Destroy(quad);
         if (ringTexture == null)
             ringTexture = MakeRing(256);
+        // As ControllerGhosts.NewMaterial (ControllerGhosts.cs:339-345).
+        ghostMat = UIMaterials.Create(GhostTint, drawOnTop: true, renderQueue: 3002);
+        ghostMat.SetInt("_Cull", (int)CullMode.Back); // far faces stay hidden under ZTest Always
+        ghostMat.hideFlags = HideFlags.HideAndDontSave;
         for (int i = 0; i < Max; i++)
         {
             var root = new GameObject($"Slot{i}").transform;
@@ -147,6 +189,13 @@ internal sealed class SlotGhosts : MonoBehaviour
                 Destroy(iconMats[i]);
             uses[i]?.Destroy();
         }
+        foreach (var ghost in ghosts.Values)
+        {
+            if (ghost.Root != null)
+                Destroy(ghost.Root.gameObject);
+        }
+        if (ghostMat != null)
+            Destroy(ghostMat);
         if (instance == this)
             instance = null;
     }
@@ -158,10 +207,14 @@ internal sealed class SlotGhosts : MonoBehaviour
         bool show = inv.Valid && Showing && VRSession.Active && c != null && c.data.fullyConscious;
         int count = show ? inv.Count : 0;
         menu = UsesRingView.MenuOpen;
+        // The slot a release would stow into shows the ghost in place of its icon.
+        int at = show ? inv.StowTarget : -1;
+        if (at >= count)
+            at = -1;
         for (int i = 0; i < Max; i++)
         {
             var look = i < count ? inv.Look(c, i) : SlotLook.Hidden;
-            if (look == SlotLook.Hidden || !Pose(inv, c, i, look))
+            if (look == SlotLook.Hidden || !Pose(inv, c, i, look, at))
             {
                 if (roots[i].gameObject.activeSelf)
                     roots[i].gameObject.SetActive(false);
@@ -170,10 +223,147 @@ internal sealed class SlotGhosts : MonoBehaviour
             if (!roots[i].gameObject.activeSelf)
                 roots[i].gameObject.SetActive(true);
         }
+        // A shoulder anchor faded out (Pose false) has nothing to show the ghost on.
+        if (at >= 0 && !roots[at].gameObject.activeSelf)
+            at = -1;
+        PoseGhost(at, at >= 0 ? c.data.currentItem : null);
     }
 
-    /// <summary>Places and colours one slot; false when it should not be drawn this frame.</summary>
-    private bool Pose(BodyInventory inv, Character c, int i, SlotLook look)
+    /// <summary>Shows the held item's ghost on slot <paramref name="at"/> (none for -1); Unity calls only on a change.</summary>
+    private void PoseGhost(int at, Item item)
+    {
+        Transform g = null;
+        if (at >= 0 && item != null && !StowGhostHiddenForTest)
+            g = GhostOf(item);
+        if (g == shownGhost && at == ghostAt)
+            return;
+        if (shownGhost != null)
+            shownGhost.gameObject.SetActive(false);
+        if (g != null)
+        {
+            g.SetParent(roots[at], false);
+            g.gameObject.SetActive(true);
+        }
+        shownGhost = g;
+        ghostAt = g != null ? at : -1;
+    }
+
+    /// <summary>The cached ghost of <paramref name="item"/>'s id, built or rebuilt as needed; null when it has no shape.</summary>
+    private Transform GhostOf(Item item)
+    {
+        if (ghosts.TryGetValue(item.itemID, out var ghost))
+        {
+            if (!Stale(ghost))
+                return ghost.Root;
+            if (ghost.Root != null)
+            {
+                if (shownGhost == ghost.Root)
+                    shownGhost = null;
+                Destroy(ghost.Root.gameObject);
+            }
+            ghosts.Remove(item.itemID);
+        }
+        var built = Build(item);
+        if (built.Root == null)
+            return null;
+        ghosts[item.itemID] = built;
+        return built.Root;
+    }
+
+    /// <summary>A part's mesh went with its item instance (a runtime mesh), so the ghost must be built again.</summary>
+    private static bool Stale(Ghost ghost)
+    {
+        if (ghost.Root == null)
+            return true;
+        for (int i = 0; i < ghost.Parts.Length; i++)
+        {
+            if (ghost.Parts[i] == null || ghost.Parts[i].sharedMesh == null)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>An inactive ghost of <paramref name="item"/>'s active meshes (the set <see cref="ItemHoldInfo"/>'s bounds
+    /// read), laid flat with its thinnest side toward the eye and its longest side at the ring's size (Core
+    /// <see cref="SlotStow.Axes"/>, <see cref="SlotStow.FitScale"/>). Default when the item has no usable bounds.</summary>
+    private Ghost Build(Item item)
+    {
+        var info = HeldItemPoints.Info(item);
+        if (info == null)
+            return default;
+        var size = (info.BoundsMax - info.BoundsMin).N();
+        float scale = SlotStow.FitScale(size, RingSize);
+        if (scale <= 0f)
+            return default;
+        SlotStow.Axes(size, out int thin, out int mid);
+        var root = new GameObject($"StowGhost{item.itemID}");
+        root.SetActive(false);
+        root.transform.SetParent(transform, false);
+        var parts = new GameObject("Parts").transform;
+        parts.SetParent(root.transform, false);
+        var rot = Quaternion.Inverse(Quaternion.LookRotation(Axis(thin), Axis(mid)));
+        var centre = (info.BoundsMin + info.BoundsMax) * 0.5f;
+        // The bounds centre on the slot centre, lifted toward the viewer (-Z) above the ring, as the icon is.
+        parts.SetLocalPositionAndRotation(
+            new Vector3(0f, 0f, -0.03f) - rot * (centre * scale),
+            rot
+        );
+        parts.localScale = new Vector3(scale, scale, scale);
+        var toItem = item.transform.worldToLocalMatrix;
+        var made = new List<MeshFilter>();
+        foreach (var filter in item.GetComponentsInChildren<MeshFilter>())
+        {
+            if (filter.sharedMesh != null)
+                made.Add(
+                    AddPart(filter.sharedMesh, toItem * filter.transform.localToWorldMatrix, parts)
+                );
+        }
+        // Skinned meshes in their bind pose, placed by their renderer.
+        foreach (var skin in item.GetComponentsInChildren<SkinnedMeshRenderer>())
+        {
+            if (skin.sharedMesh != null)
+                made.Add(
+                    AddPart(skin.sharedMesh, toItem * skin.transform.localToWorldMatrix, parts)
+                );
+        }
+        return new Ghost(root.transform, made.ToArray());
+    }
+
+    private MeshFilter AddPart(Mesh mesh, Matrix4x4 toItem, Transform parent)
+    {
+        var go = UIMaterials.MeshObject(mesh.name, mesh, ghostMat, parent);
+        go.transform.SetLocalPositionAndRotation(toItem.GetPosition(), toItem.rotation);
+        go.transform.localScale = toItem.lossyScale;
+        var renderer = go.GetComponent<MeshRenderer>();
+        renderer.sharedMaterials = GhostMaterials(Mathf.Max(1, mesh.subMeshCount));
+        renderer.sortingOrder = DrawOrder.HandUi;
+        return go.GetComponent<MeshFilter>();
+    }
+
+    /// <summary>The ghost material once per submesh (as ReachGhost sizes its array), one shared array per count.</summary>
+    private Material[] GhostMaterials(int submeshes)
+    {
+        if (!matsBySubmeshes.TryGetValue(submeshes, out var mats))
+        {
+            mats = new Material[submeshes];
+            for (int i = 0; i < submeshes; i++)
+                mats[i] = ghostMat;
+            matsBySubmeshes[submeshes] = mats;
+        }
+        return mats;
+    }
+
+    private static Vector3 Axis(int i) =>
+        i switch
+        {
+            0 => Vector3.right,
+            1 => Vector3.up,
+            _ => Vector3.forward,
+        };
+
+    /// <summary>Places and colours one slot; false when it should not be drawn this frame. Slot <paramref name="at"/>
+    /// hides its icon for the stow ghost.</summary>
+    private bool Pose(BodyInventory inv, Character c, int i, SlotLook look, int at)
     {
         var slot = inv.Slot(i);
         bool hovered = inv.Hovered(i);
@@ -215,7 +405,8 @@ internal sealed class SlotGhosts : MonoBehaviour
             shown[i] = item;
             iconMats[i].mainTexture = item != null ? item.UIData.GetIcon() : null;
         }
-        bool hasIcon = item != null && iconMats[i].mainTexture != null;
+        // The stow ghost stands in for the icon of the slot it shows on.
+        bool hasIcon = item != null && i != at && iconMats[i].mainTexture != null;
         if (icons[i].enabled != hasIcon)
             icons[i].enabled = hasIcon;
         // The item that is out in a hand leaves a faded icon behind: its slot is still taken.

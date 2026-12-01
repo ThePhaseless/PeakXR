@@ -73,7 +73,9 @@ internal interface IGripExtension
     /// </summary>
     bool EndPress(in GripHookContext ctx);
 
-    /// <summary>The holding hand opened a grip no extension owned. True consumes it (e.g. holstering over a slot).</summary>
+    /// <summary>The holding hand opened a grip no extension owned. True consumes it (e.g. holstering over a slot). With
+    /// <see cref="GripHookContext.Preview"/> set (the per-frame stow cue) it only answers whether it would consume the
+    /// release: no action, cue, note or log.</summary>
     bool TryHeldRelease(in GripHookContext ctx);
 }
 
@@ -115,18 +117,22 @@ internal static class GripHooks
     }
 
     /// <summary>True when an extension consumed the holding hand's release.</summary>
-    public static bool HeldRelease(in GripHookContext ctx)
+    public static bool HeldRelease(in GripHookContext ctx) => HeldReleaseBy(ctx) != null;
+
+    /// <summary>The extension that takes the holding hand's release, or null: the release itself and its per-frame
+    /// preview (<see cref="GripHookContext.Preview"/>) walk the same order.</summary>
+    internal static IGripExtension HeldReleaseBy(in GripHookContext ctx)
     {
         for (int i = 0; i < Extensions.Count; i++)
         {
             if (Extensions[i].TryHeldRelease(ctx))
-                return true;
+                return Extensions[i];
         }
         for (int i = 0; i < Fallbacks.Count; i++)
         {
             if (Fallbacks[i].TryHeldRelease(ctx))
-                return true;
+                return Fallbacks[i];
         }
-        return false;
+        return null;
     }
 }

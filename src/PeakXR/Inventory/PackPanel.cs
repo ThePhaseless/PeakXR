@@ -391,6 +391,9 @@ internal sealed class PackPanel : IGripExtension
         var why = Verdict(c, p, row, ctx.Left, false, out var act);
         if (act is not (RowAct.Put or RowAct.Fuel))
             return false;
+        // The stow cue's preview: this row takes the release, refused or not; nothing happens yet.
+        if (ctx.Preview)
+            return true;
         if (why != DenyReason.None)
         {
             // The item stays in hand.
