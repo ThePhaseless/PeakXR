@@ -123,7 +123,8 @@ internal sealed partial class SelfTestRunner
         {
             anim.Open(usingOnSkeleton: true);
             yield return Wait(2.2f);
-            opened = true;
+            // Judged open only once the clip runs: the animator's Using flag (Action_BookOfBonesAnim.cs:42-46).
+            opened = anim.anim != null && anim.anim.GetBool("Using");
         }
         else if (held is Guidebook book)
         {
