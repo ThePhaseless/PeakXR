@@ -29,14 +29,17 @@ internal sealed partial class SelfTestRunner
     /// master 24b8542d in the rig run of 2026-12-01.</summary>
     const float MasterPassportPageAngle = 0.086f;
 
-    /// <summary>The closed Guidebook's front cover as master drew it, the share of the left eye's view it covers, at
-    /// <c>HoldNaturally</c>. NaN: measured on master in the next rig slot (PageView.cs and Core PageCover.cs copied onto
-    /// 24b8542d, <see cref="GuidebookClosedView"/> run there); until then logged, not judged.</summary>
-    const float MasterGuidebookCoverAngle = float.NaN;
+    /// <summary>The closed Guidebook's front cover as master drew it in the right hand, the share of the left eye's view
+    /// it covers, at <c>HoldNaturally</c> with the time of day pinned at midday. Measured on master 24b8542d in the rig
+    /// run of 2026-12-01; each hand is judged against master's own.</summary>
+    const float MasterGuidebookCoverAngleRight = 0.081f;
 
-    /// <summary>The share of master's closed Guidebook cover the drawn hands and forearms left uncovered, at
-    /// <c>HoldNaturally</c>. NaN: measured on master in the next rig slot, as <see cref="MasterGuidebookCoverAngle"/>.</summary>
-    const float MasterGuidebookCoverVisible = float.NaN;
+    /// <summary>As <see cref="MasterGuidebookCoverAngleRight"/>, in the left hand.</summary>
+    const float MasterGuidebookCoverAngleLeft = 0.067f;
+
+    /// <summary>The share of master's closed Guidebook cover the drawn hands and forearms left uncovered (1.00 in both
+    /// hands on master; 0.99 leaves one grazed sample in a hundred).</summary>
+    const float MasterGuidebookCoverVisible = 0.99f;
 
     /// <summary>The closed Guidebook's front cover (cover L, on the reader's side) in <c>bookTransform</c>'s own frame,
     /// which rests on the item root while the book is closed (book-grips.md, bookTransform and Points on the covers):
@@ -78,8 +81,8 @@ internal sealed partial class SelfTestRunner
     /// The closed Guidebook in the <paramref name="left"/> hand at the natural hold (<see cref="HoldNaturally"/>, the
     /// free hand parked by <see cref="ParkFreeHand"/>, the head turned to the cover twice), its front cover measured as
     /// the open page is (<see cref="PageViewJudge"/>, logged <c>[selftest] page-view Guidebook-closed &lt;hand&gt;</c>)
-    /// against <see cref="MasterGuidebookCoverAngle"/> and <see cref="MasterGuidebookCoverVisible"/> (NaN: noted, not
-    /// judged). A cover turned away from the eyes counts as none of the view. Reads only what master 24b8542d has, so
+    /// against <see cref="MasterGuidebookCoverAngleRight"/> or <see cref="MasterGuidebookCoverAngleLeft"/> and
+    /// <see cref="MasterGuidebookCoverVisible"/>. A cover turned away from the eyes counts as none of the view. Reads only what master 24b8542d has, so
     /// the same coroutine measures master's cover. Sets <see cref="guidebookClosedWhy"/> and
     /// <see cref="guidebookClosedNote"/>.
     /// </summary>
@@ -107,7 +110,7 @@ internal sealed partial class SelfTestRunner
             left,
             pageCorners,
             book.bookTransform,
-            MasterGuidebookCoverAngle,
+            left ? MasterGuidebookCoverAngleLeft : MasterGuidebookCoverAngleRight,
             MasterGuidebookCoverVisible,
             where,
             out guidebookClosedNote,

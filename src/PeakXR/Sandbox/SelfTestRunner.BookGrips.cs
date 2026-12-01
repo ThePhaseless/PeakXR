@@ -1230,8 +1230,8 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// The Guidebook held by the <paramref name="left"/> hand's edge, first closed at the natural hold: its front cover
     /// as the left eye sees it (<see cref="GuidebookClosedView"/>, logged <c>[selftest] page-view Guidebook-closed
-    /// &lt;hand&gt;</c>) at least <see cref="MasterGuidebookCoverAngle"/> of the view and
-    /// <see cref="MasterGuidebookCoverVisible"/> uncovered (not judged while those are NaN). Then opened by its trigger as vr.587 does (the use
+    /// &lt;hand&gt;</c>) at least master's own hand's share of the view (<see cref="MasterGuidebookCoverAngleRight"/>,
+    /// <see cref="MasterGuidebookCoverAngleLeft"/>) and <see cref="MasterGuidebookCoverVisible"/> uncovered. Then opened by its trigger as vr.587 does (the use
     /// block lifted for it) and closed again the same way: the median over <see cref="GuidebookFrames"/> frame ends
     /// (<see cref="GuidebookEdgeMedian"/>) of the hand bone within <see cref="BookOnOpenEdge"/> of the open book's
     /// outer-edge hand point (<see cref="GuidebookEdgeWorld"/>), unless the hand sat too near the eyes for the edge on
