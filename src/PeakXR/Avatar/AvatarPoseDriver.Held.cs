@@ -61,9 +61,14 @@ public partial class AvatarPoseDriver
         joint.anchor = Vector3.zero;
         var connected = item.rig.transform.InverseTransformPoint(bonePos);
         joint.connectedAnchor = connected;
-        // The bone's place on the item the weld was made on, for the book follow in ReconcileWeld.
-        weldBone = BoneOnItemLocal(left, out var boneLocal) ? boneLocal : hold.HoldPivot(left);
+        // The bone's place on the item the weld was made on (item frame, game size), for the book follow in
+        // ReconcileWeld: the same bone HandBoneOnItem placed the hand on, so the two cannot diverge (HoldGuard.BoneInItem
+        // of the same ItemInController pose).
+        weldBone =
+            Quaternion.Inverse(item.transform.rotation) * (bonePos - item.transform.position);
         weldAnchor = weldWritten = connected;
+        weldFollow.Start(weldBone.N(), twoHandOn, Time.time);
+        hold.Guard(left, out weldShare, out _, out _);
         joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Locked;
         joint.angularXMotion =
             joint.angularYMotion =
@@ -979,7 +984,20 @@ public partial class AvatarPoseDriver
         )
             handoffReweld = false;
         if (HandingOff)
+        {
+            // A two-hand release keeps the weld on this hand and eases the item onto the one-hand pose: the weld's bone
+            // eases with it (WeldFollow), or it moved in one write once the ease ended. A hand change has no weld here.
+            if (
+                itemJoint != null
+                && itemJointLeft == Pose.ItemInLeftHand
+                && !ArmsSuspended
+                && armBlend.Weight >= 1f
+                && !remoteFree
+                && !weldGate.Released
+            )
+                FollowBookPivot(item);
             return;
+        }
         // A peer carries the item free of the hand, and a local item the gate let go is FollowHeld's: no weld to
         // reconcile. Re-welding a free local item here left it welded while FollowHeld still drove it by velocity,
         // dragging the body so both arms hung 0.2-0.6 m under the tracked hands (MP run 20, the passport).
@@ -1027,16 +1045,44 @@ public partial class AvatarPoseDriver
     private Vector3 weldAnchor;
     private Vector3 weldWritten;
 
+    /// <summary>Which bone the book weld follows and the ease across a join or a release (Core <see cref="WeldFollow"/>).</summary>
+#pragma warning disable S3459 // A mutable struct: Start and Step assign it in place.
+    private WeldFollow weldFollow;
+#pragma warning restore S3459
+
+    /// <summary>The front-turn share shown when the weld was made (<see cref="ItemHoldInfo.Guard"/>): the fallback
+    /// re-weld (<see cref="BookReweldAfterEase"/>) runs once a later share has eased in.</summary>
+    private float weldShare;
+
+    /// <summary>
+    /// Rig experiment for #221's plausible second finding: the weld is angular-locked, so moving <c>connectedAnchor</c>
+    /// may not turn the book in the hand as the share eases, leaving the fist off its seat. On: once a share's ease ends
+    /// on a book held in one hand, the weld is made afresh at the eased pose (<see cref="AttachToHoldingHand"/>), only
+    /// with no anchor shift on (its write would undo HeldShift) and outside any follow ease. vr.598 then judges the
+    /// hand's move at that re-weld (at most 2 mm) and, with this on, no longer the kept weld. Off by default.
+    /// </summary>
+    internal const bool BookReweldAfterEase = false;
+
+    /// <summary>Self-test vr.598: how many fallback re-welds ran (<see cref="BookReweldAfterEase"/>) and how far the
+    /// last one moved the hand body, metres.</summary>
+    internal int BookReweldCount { get; private set; }
+
+    /// <inheritdoc cref="BookReweldCount"/>
+    internal float BookReweldMoved { get; private set; } = float.NaN;
+
     /// <summary>
     /// A book's pivot rides its covers while it opens (ItemHoldInfo.BookPoint, plan assumption 13), and its front-turn
     /// share eases once they settle (Core ShareHold), which carries the hand bone round the fist (Core
     /// <see cref="HoldGuard.BoneInItem"/>): the weld's item side follows the bone where the hold puts it now, so the hand
     /// stays on the live edge, its fist on its seat, without a snap or a new weld. Following the bare pivot left the fist
-    /// 0.07 m off per unit of share eased (vr.598, the left hand at drawn size 1: 0.033 m). Only on a real move, measured
-    /// from the last written value (ArmReach.AnchorMoved), as HeldShift gates the hand side at Held.cs:716: a write may
-    /// rebuild the joint's frame from the bodies' poses now (#23). Float noise on a still book writes nothing, and a
-    /// book that closes again lands within 2 mm of its pivot. HeldShift keeps writing <c>anchor</c>, so the two never
-    /// fight. Non-book pivots move only with the choice, which re-welds.
+    /// 0.07 m off per unit of share eased (vr.598, the left hand at drawn size 1: 0.033 m). While both hands hold the
+    /// book it follows the two-hand hold's main grip instead (<see cref="FollowBookGrips"/>), which the solve and the
+    /// main arm hold: following the one-hand bone there pulled the weld off that grip as the share eased. A join and a
+    /// release ease between the two (Core <see cref="WeldFollow"/>). Only on a real move, measured from the last written
+    /// value (ArmReach.AnchorMoved), as FollowHeld gates HeldShift's <c>anchor</c>: a write may rebuild the joint's frame
+    /// from the bodies' poses now (#23). Float noise on a still book writes nothing, and a book that closes again lands
+    /// within 2 mm of its pivot. Non-book pivots move only with the choice, which re-welds. A wrist offset changed in the
+    /// settings moves the bone in the controller, and the item's own pose with it, in one step: not eased.
     /// </summary>
     private void FollowBookPivot(Item item)
     {
@@ -1046,9 +1092,18 @@ public partial class AvatarPoseDriver
             || !hold.Bind(item)
             || !hold.IsBook
             || weldChoice != hold.Choice
-            || !BoneOnItemLocal(itemJointLeft, out var bone)
+            || !BoneOnItemLocal(itemJointLeft, out var oneHand)
         )
             return;
+        float now = Time.time;
+        // The two-hand grip as FollowBookGrips sets it this tick: this runs before TryGetItemWorldPose, and the left
+        // edge steps up to 0.03 m a frame while the covers swing.
+        var twoHand = twoHandOn ? twoMain0 + (hold.HoldPivot(itemJointLeft) - twoPivot0) : oneHand;
+        var bone = weldFollow.Step(twoHandOn, oneHand.N(), twoHand.N(), now).U();
+#pragma warning disable CS0162, S2583, S2589 // BookReweldAfterEase is a const switch the rig session flips.
+        if (BookReweldAfterEase && !twoHandOn && ReweldAfterEase(item, now))
+            return;
+#pragma warning restore CS0162, S2583, S2589
         var target =
             weldAnchor
             + item.rig.transform.InverseTransformVector(
@@ -1058,6 +1113,38 @@ public partial class AvatarPoseDriver
             return;
         itemJoint.connectedAnchor = target;
         weldWritten = target;
+    }
+
+    /// <summary><see cref="BookReweldAfterEase"/>: a fresh weld at the eased pose, once per eased share, through the
+    /// attach path; true when it re-welded.</summary>
+    private bool ReweldAfterEase(Item item, float now)
+    {
+        bool left = itemJointLeft;
+        if (
+            weldFollow.Easing(now)
+            || HandingOff
+            || hold.BookMoving
+            || hold.ShareEasing(left)
+            || !hold.Guard(left, out float shown, out _, out _)
+            || Mathf.Abs(shown - weldShare) < 1e-3f
+            // A shifted anchor (HeldShift) is undone by the attach, which zeroes it: no re-weld then (#23, no kick).
+            || ArmReach.AnchorMoved(itemJoint.anchor.N(), System.Numerics.Vector3.Zero)
+        )
+            return false;
+        var hand = HandBody(left).transform;
+        var before = hand.position;
+        float from = weldShare;
+        if (!AttachToHoldingHand(item))
+            return false;
+        BookReweldMoved = Vector3.Distance(before, hand.position);
+        BookReweldCount++;
+        if (Owner.IsLocal)
+            Plugin.Log.LogInfo(
+                System.FormattableString.Invariant(
+                    $"[avatar.local] {item.name} re-welded at the eased pose (share {from:0.00} -> {shown:0.00}): hand moved {BookReweldMoved:0.0000} m"
+                )
+            );
+        return true;
     }
 
     /// <summary>Where the <paramref name="left"/> hand bone lies on the held item as the hold poses it now (item frame,

@@ -96,4 +96,31 @@ public class ShareHoldTests
         hold.Set(0.6f, 3f);
         Assert.Equal(0.6f, hold.At(3f), 6);
     }
+
+    [Fact]
+    public void FirstShareEased_StartsFromTheWholeTurnShownBeforeIt()
+    {
+        // A book shows the whole turn until its guard first measures; a weld made then would jump by the chord if the
+        // first share showed at once (#221, round 5).
+        var hold = default(ShareHold);
+        hold.EaseIn(0.55f, 4f);
+        Assert.True(hold.Has);
+        Assert.Equal(1f, hold.At(4f), 6);
+        Assert.Equal(0.775f, hold.At(4f + ShareHold.EaseSeconds * 0.5f), 5);
+        Assert.Equal(0.55f, hold.At(4f + ShareHold.EaseSeconds), 5);
+        Assert.Equal(0.55f, hold.Target, 6);
+    }
+
+    [Fact]
+    public void LaterShareEased_IsTheSameEaseAsSet()
+    {
+        var a = default(ShareHold);
+        var b = default(ShareHold);
+        a.Set(0.9f, 0f);
+        b.Set(0.9f, 0f);
+        a.Set(0.3f, 1f);
+        b.EaseIn(0.3f, 1f);
+        for (float t = 1f; t < 1.5f; t += 0.05f)
+            Assert.Equal(a.At(t), b.At(t), 6);
+    }
 }

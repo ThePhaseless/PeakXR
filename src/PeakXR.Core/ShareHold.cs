@@ -37,6 +37,17 @@ public struct ShareHold
         Has = true;
     }
 
+    /// <summary>A share measured at <paramref name="now"/>, eased in from the share shown then even when it is the first
+    /// (the whole turn, 1): a book's first measure can come after its weld, and showing it at once moved the weld's
+    /// bone by the chord in one write.</summary>
+    public void EaseIn(float measured, float now)
+    {
+        from = At(now);
+        to = measured;
+        since = now;
+        Has = true;
+    }
+
     /// <summary>The share shown at <paramref name="now"/>; the whole turn (1) before any is set.</summary>
     public readonly float At(float now)
     {

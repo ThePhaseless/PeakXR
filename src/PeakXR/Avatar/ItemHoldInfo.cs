@@ -2738,7 +2738,9 @@ internal sealed class ItemHoldInfo
         // frame, no swing of the spread in the hand); once they settle it is measured again and eased in.
         if (sameKey && isBook && slot.HasShare && !slot.Shown.Remeasure(anchors.Moving, changed))
             return true;
-        var shown = sameKey && isBook ? slot.Shown : default;
+        // A book keeps the share it shows across a new key on the same item too (its drawn scale, the passport
+        // shrink, the choice): the new one eases in from it, as the weld that follows the bone needs (#221).
+        var shown = isBook && slot.Keyed && slot.Id == item.itemID ? slot.Shown : default;
         slot = new GuardSlot
         {
             Keyed = true,
@@ -2782,7 +2784,12 @@ internal sealed class ItemHoldInfo
             {
                 slot.Share = MeasureShare(rig, s, pos0, rot0, rot, slot.Limit, out slot.ShareDepth);
                 slot.HasShare = true;
-                slot.Shown.Set(slot.Share, Time.unscaledTime);
+                // A book's first share eases in from the whole turn it showed until now: its weld may already
+                // follow that bone (AvatarPoseDriver.FollowBookPivot), and the item would pop in the hand.
+                if (IsBook)
+                    slot.Shown.EaseIn(slot.Share, Time.unscaledTime);
+                else
+                    slot.Shown.Set(slot.Share, Time.unscaledTime);
                 // The slide was measured on the turned pose.
                 slot.HasSlide = false;
             }
@@ -2888,6 +2895,18 @@ internal sealed class ItemHoldInfo
         float DepthOf(float d) => DrawnDepth(pos + forward * d, rot, armControl, pivot, s);
 
         float GapOf(float d) => DrawnGap(fist - new Vector3(0f, 0f, d), pivot, s);
+    }
+
+    /// <summary>The <paramref name="left"/> hand's front-turn share on the bound item is still easing toward its last
+    /// measure (Core <see cref="ShareHold"/>).</summary>
+    internal bool ShareEasing(bool left)
+    {
+        ref var slot = ref Slot(left);
+        return item != null
+            && slot.Keyed
+            && slot.Id == item.itemID
+            && slot.HasShare
+            && Mathf.Abs(slot.Shown.At(Time.unscaledTime) - slot.Shown.Target) > 1e-4f;
     }
 
     /// <summary>The <paramref name="left"/> hand's guard results on the bound item (self-test vr.504): the share of
