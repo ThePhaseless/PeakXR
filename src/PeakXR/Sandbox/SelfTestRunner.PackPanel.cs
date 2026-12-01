@@ -353,9 +353,10 @@ internal sealed partial class SelfTestRunner
         );
     }
 
-    /// <summary>Where a hand grips <paramref name="pack"/> as a player would: the point of its colliders' boxes nearest
-    /// the eye, 5 cm in toward its centre. A dropped pack lay 1.12 m out (vr.29, after8): its centre was past a
-    /// player's 1.0 m reach while its near side was not.</summary>
+    /// <summary>Where a hand grips <paramref name="pack"/> as a player would: the point of its colliders nearest the
+    /// eye (their surface, <see cref="SurfacePoint"/>), 2 cm in toward its centre. A dropped pack lay 1.12 m out (vr.29,
+    /// after8): its centre was past a player's 1.0 m reach while its near side was not. A box corner was in the air
+    /// beside a turned pack and the grip fell back to the interact (vr.591, after9).</summary>
     static Vector3 NearSide(Item pack)
     {
         var eye = VRRig.Instance.Head.position;
@@ -366,7 +367,7 @@ internal sealed partial class SelfTestRunner
         {
             if (!col.enabled || col.isTrigger)
                 continue;
-            var p = col.ClosestPointOnBounds(eye);
+            var p = SurfacePoint(col, eye);
             float d = Vector3.Distance(p, eye);
             if (d < nearest)
             {
@@ -374,7 +375,7 @@ internal sealed partial class SelfTestRunner
                 best = p;
             }
         }
-        return Vector3.MoveTowards(best, centre, 0.05f);
+        return Vector3.MoveTowards(best, centre, 0.02f);
     }
 
     /// <summary>
@@ -443,6 +444,18 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         yield return GripTo(left, 1f, 0.1f);
+        // The hand's own grab, not the interact fallback (the head's hover), must take it: a grip beside the pack
+        // fell back to the interact and picked nothing (vr.591, after9).
+        var action = PhysicalInteraction.HandAction(left);
+        if (action != GripPressAction.GrabItem)
+        {
+            Fail(
+                F(
+                    $"the {Side(left)} grip on the ground pack was {action}, not its own grab: the hand {DistanceToColliders(pack, VRRig.Instance.Hand(left).position):0.00} m from the pack's colliders: "
+                ) + PackNote()
+            );
+            yield break;
+        }
         yield return UntilPack(
             () => BackFilled(Character.localCharacter),
             3f,
@@ -450,6 +463,27 @@ internal sealed partial class SelfTestRunner
         );
         yield return StandUp(left);
     }
+
+    /// <summary>How far <paramref name="world"/> lies from the nearest of <paramref name="item"/>'s solid colliders
+    /// (0 inside one).</summary>
+    static float DistanceToColliders(Item item, Vector3 world)
+    {
+        float best = float.MaxValue;
+        foreach (var col in item.GetComponentsInChildren<Collider>())
+        {
+            if (!col.enabled || col.isTrigger)
+                continue;
+            best = Mathf.Min(best, Vector3.Distance(world, SurfacePoint(col, world)));
+        }
+        return best;
+    }
+
+    /// <summary>The point of <paramref name="col"/> nearest <paramref name="world"/>: its surface for the shapes
+    /// physics can measure (a pack's convex mesh), its box for a concave mesh.</summary>
+    static Vector3 SurfacePoint(Collider col, Vector3 world) =>
+        col is MeshCollider { convex: false }
+            ? col.ClosestPointOnBounds(world)
+            : col.ClosestPoint(world);
 
     /// <summary>The fallback interact (#253): the head on <paramref name="target"/>, the hand out to the side in open
     /// air, away from any grab target, and its grip closed (left open with <paramref name="close"/> false, for a caller
