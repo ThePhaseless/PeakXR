@@ -412,9 +412,9 @@ internal sealed class ItemHoldInfo
     {
         if (!primaryLeft || item == null)
             return gameLocal;
-        // The strap hold's left hand is the plain mirror across x = 0 (PackStrap).
+        // The strap hold's left hand is the plain mirror across x = 0, once (PackStrap.StrapOf).
         if (Strap)
-            return new Vector3(-gameLocal.x, gameLocal.y, gameLocal.z);
+            return PackStrap.StrapOf(true, gameLocal.N()).U();
         ref readonly var left = ref Left();
         return LeftHold.Reflect(gameLocal.N(), left.Mirror).U()
             + (primaryGrip ? left.Shift : left.SecondShift);
@@ -586,7 +586,7 @@ internal sealed class ItemHoldInfo
             return holdLocal;
         // The strap hold's plain mirror (HoldLocal) is its own inverse too.
         if (Strap)
-            return new Vector3(-holdLocal.x, holdLocal.y, holdLocal.z);
+            return PackStrap.StrapOf(true, holdLocal.N()).U();
         ref readonly var left = ref Left();
         // The reflection is its own inverse.
         return LeftHold

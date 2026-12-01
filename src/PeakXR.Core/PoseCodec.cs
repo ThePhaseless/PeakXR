@@ -73,7 +73,8 @@ public struct PosePacket
 /// Compact little-endian binary codec for <see cref="PosePacket"/>.
 /// Layout: version (1), flags (1), sequence (2), then only the parts present, in order:
 /// head, left hand, right hand (each: 3 x int16 millimetres + 4-byte smallest-three rotation),
-/// fingers (5 bytes left, 5 bytes right, 0..255). Full packet = 44 bytes.
+/// fingers (5 bytes left, 5 bytes right, 0..255): 44 bytes with every part (<see cref="MaxSize"/>). The trailing
+/// extension (aim, grip, pack hand) brings the longest packet to 55 bytes (<see cref="MaxEncodedSize"/>).
 /// </summary>
 /// <remarks>
 /// <see cref="Version"/> stays 1 for the hold bits (<see cref="PoseFlags.ItemInLeftHand"/>,

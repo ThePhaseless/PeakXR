@@ -76,6 +76,32 @@ public class PackStrapTests
         Assert.Equal(1f, rot.Length(), 4);
     }
 
+    [Fact]
+    public void TheLeftStrapIsMirroredExactlyOnce()
+    {
+        // ItemHoldInfo draws a left pack's strap at StrapOf(true, top) (HoldLocal) and gets the game's top back with the
+        // same call (GameLocal); the driver builds the right pose on that unmirrored top and mirrors it once (MirrorX).
+        Assert.NotEqual(0f, Top.X);
+        var held = PackStrap.StrapOf(true, Top);
+        TestUtil.Near(Top, PackStrap.StrapOf(true, held));
+        TestUtil.Near(Top, PackStrap.StrapOf(false, Top));
+        PackStrap.InController(
+            Bone,
+            PackStrap.StrapOf(true, held),
+            Front,
+            out var pos,
+            out var rot
+        );
+        GripMath.MirrorX(ref pos, ref rot);
+        var fist = new Vector3(-Bone.X, Bone.Y, Bone.Z) - new Vector3(0f, PackStrap.StrapDrop, 0f);
+        TestUtil.Near(fist, pos + UnityQuat.Rotate(rot, held));
+        // Mirrored a second time, the strap would miss the left fist by twice the top's offset off the plane.
+        TestUtil.Near(
+            2f * MathF.Abs(Top.X),
+            Vector3.Distance(fist, pos + UnityQuat.Rotate(rot, Top))
+        );
+    }
+
     // The strap pose is lifted until no corner of the pack's colliders lies under the ground (#257): each corner is
     // probed straight down from the height of the pack's highest corner.
 
