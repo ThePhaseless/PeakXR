@@ -30,6 +30,16 @@ public class WeldFollowTests
     }
 
     [Fact]
+    public void AOneHandWeld_FollowsAMovingBoneAtOnce()
+    {
+        // A weld made mid-open (the weld gate's re-weld): its bone is the live one, so nothing trails the pivot.
+        var follow = Welded(false, OneHand, 0f);
+        var moved = OneHand + new Vector3(0.03f, 0f, 0f);
+        TestUtil.Near(moved, follow.Step(false, moved, TwoHand, Dt));
+        Assert.False(follow.Easing(Dt));
+    }
+
+    [Fact]
     public void Join_StepsNothingOnItsTick_ThenHoldsTheTwoHandGrip()
     {
         var follow = Welded(false, OneHand, 0f);

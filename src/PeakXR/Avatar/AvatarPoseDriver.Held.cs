@@ -1070,6 +1070,10 @@ public partial class AvatarPoseDriver
     /// <inheritdoc cref="BookReweldCount"/>
     internal float BookReweldMoved { get; private set; } = float.NaN;
 
+    /// <summary>How far the last fallback re-weld turned the hand body, degrees: with the angular lock holding, the
+    /// attach can put the hand's origin back within 2 mm and still snap its rotation by the turn the book missed.</summary>
+    internal float BookReweldTurn { get; private set; } = float.NaN;
+
     /// <summary>
     /// A book's pivot rides its covers while it opens (ItemHoldInfo.BookPoint, plan assumption 13), and its front-turn
     /// share eases once they settle (Core ShareHold), which carries the hand bone round the fist (Core
@@ -1133,15 +1137,17 @@ public partial class AvatarPoseDriver
             return false;
         var hand = HandBody(left).transform;
         var before = hand.position;
+        var beforeRot = hand.rotation;
         float from = weldShare;
         if (!AttachToHoldingHand(item))
             return false;
         BookReweldMoved = Vector3.Distance(before, hand.position);
+        BookReweldTurn = Quaternion.Angle(beforeRot, hand.rotation);
         BookReweldCount++;
         if (Owner.IsLocal)
             Plugin.Log.LogInfo(
                 System.FormattableString.Invariant(
-                    $"[avatar.local] {item.name} re-welded at the eased pose (share {from:0.00} -> {shown:0.00}): hand moved {BookReweldMoved:0.0000} m"
+                    $"[avatar.local] {item.name} re-welded at the eased pose (share {from:0.00} -> {shown:0.00}): hand moved {BookReweldMoved:0.0000} m, turned {BookReweldTurn:0.0} deg"
                 )
             );
         return true;

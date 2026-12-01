@@ -17,12 +17,13 @@ public struct WeldFollow
     float since;
     bool joined;
 
-    /// <summary>A new weld made on <paramref name="bone"/> at <paramref name="now"/>: the follow starts there and eases
-    /// onto the bone the hold gives (<paramref name="joined"/>: both hands on the book).</summary>
+    /// <summary>A new weld made on <paramref name="bone"/> at <paramref name="now"/>. In one hand that is the live bone,
+    /// followed at once (an ease would trail a pivot moving mid-open); while <paramref name="joined"/> it eases from there
+    /// onto the two-hand grip (a join during a hand change's ease, or a re-weld while both hands hold).</summary>
     public void Start(Vector3 bone, bool joined, float now)
     {
         from = last = bone;
-        since = now;
+        since = joined ? now : float.NegativeInfinity;
         this.joined = joined;
     }
 

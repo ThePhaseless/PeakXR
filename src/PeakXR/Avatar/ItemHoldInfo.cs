@@ -2707,6 +2707,11 @@ internal sealed class ItemHoldInfo
     private GuardSlot rightGuard;
     private GuardSlot leftGuard;
 
+    /// <summary>The item each hand showed the whole front turn on while its guard could not measure it yet
+    /// (<see cref="LimitFrontTurn"/>): a book's first share eases in from that turn.</summary>
+    private Item wholeShownRight;
+    private Item wholeShownLeft;
+
     private ref GuardSlot Slot(bool left) => ref left ? ref leftGuard : ref rightGuard;
 
     /// <summary>The guards may measure: the fit is in and the item stands at game size with a solid collider.</summary>
@@ -2784,18 +2789,27 @@ internal sealed class ItemHoldInfo
             {
                 slot.Share = MeasureShare(rig, s, pos0, rot0, rot, slot.Limit, out slot.ShareDepth);
                 slot.HasShare = true;
-                // A book's first share eases in from the whole turn it showed until now: its weld may already
-                // follow that bone (AvatarPoseDriver.FollowBookPivot), and the item would pop in the hand.
-                if (IsBook)
+                // A book that showed the whole turn while its guard could not measure eases its first share in from
+                // it: its weld may already follow that bone (AvatarPoseDriver.FollowBookPivot), and the book would pop
+                // in the hand. Measured on its first pose, it never showed the whole turn: shown at once.
+                ref var whole = ref rig.IsLeft ? ref wholeShownLeft : ref wholeShownRight;
+                if (IsBook && whole == item)
                     slot.Shown.EaseIn(slot.Share, Time.unscaledTime);
                 else
                     slot.Shown.Set(slot.Share, Time.unscaledTime);
+                whole = null;
                 // The slide was measured on the turned pose.
                 slot.HasSlide = false;
             }
         }
         else if (!(slot.Keyed && slot.Id == item.itemID && slot.HasShare))
+        {
+            if (rig.IsLeft)
+                wholeShownLeft = item;
+            else
+                wholeShownRight = item;
             return;
+        }
         float share = slot.Shown.At(Time.unscaledTime);
         if (share >= 1f)
             return;

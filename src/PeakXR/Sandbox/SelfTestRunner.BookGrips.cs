@@ -504,7 +504,8 @@ internal sealed partial class SelfTestRunner
         var turn0 = default(BookTurn);
         // The fallback re-weld (AvatarPoseDriver.BookReweldAfterEase): how many ran and the hand's largest move.
         int reweld0 = driver != null ? driver.BookReweldCount : 0;
-        float reweldMoved = 0f;
+        float reweldMoved = 0f,
+            reweldTurned = 0f;
         anim.Open(usingOnSkeleton: true);
         // Sampled through the open, then until the share has eased in after the covers settle (Core ShareHold).
         for (
@@ -603,7 +604,7 @@ internal sealed partial class SelfTestRunner
                 );
             }
             lastPivotRead = pivot;
-            ReadReweld(driver, reweld0, ref reweldMoved);
+            ReadReweld(driver, reweld0, ref reweldMoved, ref reweldTurned);
         }
         // Read before the shot and the close: after the share's ease.
         float fistAfter =
@@ -639,7 +640,7 @@ internal sealed partial class SelfTestRunner
                 still = Now;
         }
         yield return Wait(ShareHold.EaseSeconds + 0.1f);
-        ReadReweld(driver, reweld0, ref reweldMoved);
+        ReadReweld(driver, reweld0, ref reweldMoved, ref reweldTurned);
         int rewelds = driver != null ? driver.BookReweldCount - reweld0 : 0;
         var weldNow = held != null ? BookWeld(c, held, left) : null;
         float back =
@@ -647,7 +648,7 @@ internal sealed partial class SelfTestRunner
                 ? Vector3.Distance(weld.connectedAnchor, anchor0)
                 : float.NaN;
         var line = F(
-            $"; one-hand open: bone {off:0.000} m off the driver's grip at most (that grip {gripOff:0.000} m off the live HoldPivot at most), fist {fist:0.000} m off the live edge seat at most, largest step {step:0.000} m (limit {stepLimit:0.000}), middle {drift:0.000} m off in the hand while the covers moved ({rawDrift:0.000} before this frame's step; {movingFrames} frames; turn share {share0:0.00} kept within {heldOff:0.000}, then eased {eased:0.00} at {shareRate:0.00}/s at most, limit {rateLimit:0.00}/s), {centreOff:0.000} m off the open centre, free edge travel {travel:0.000} m, weld anchor {back:0.0000} m off after the close; over the share's ease: fist {fistBefore:0.000} -> {fistAfter:0.000} m off its seat, {turnNote}; fallback re-welds {rewelds} (on {AvatarPoseDriver.BookReweldAfterEase}), the hand moved {reweldMoved:0.0000} m at most"
+            $"; one-hand open: bone {off:0.000} m off the driver's grip at most (that grip {gripOff:0.000} m off the live HoldPivot at most), fist {fist:0.000} m off the live edge seat at most, largest step {step:0.000} m (limit {stepLimit:0.000}), middle {drift:0.000} m off in the hand while the covers moved ({rawDrift:0.000} before this frame's step; {movingFrames} frames; turn share {share0:0.00} kept within {heldOff:0.000}, then eased {eased:0.00} at {shareRate:0.00}/s at most, limit {rateLimit:0.00}/s), {centreOff:0.000} m off the open centre, free edge travel {travel:0.000} m, weld anchor {back:0.0000} m off after the close; over the share's ease: fist {fistBefore:0.000} -> {fistAfter:0.000} m off its seat, {turnNote}; fallback re-welds {rewelds} (on {AvatarPoseDriver.BookReweldAfterEase}), the hand moved {reweldMoved:0.0000} m and turned {reweldTurned:0.0} deg at most"
         );
         bool reweld = AvatarPoseDriver.BookReweldAfterEase;
         note(line);
@@ -897,10 +898,17 @@ internal sealed partial class SelfTestRunner
             releaseBoneNet = Vector3.Distance(lastBone, bone0);
         }
         float bookPop = 0f,
-            bonePop = 0f;
+            bonePop = 0f,
+            popAt = 0f,
+            sinceOpen = 0f;
         bool popped = false;
         foreach (var r in release)
         {
+            // When the largest step came, from the grip opening: a drawn hand leaving the ragdoll lands on the release
+            // frame, a weld written at the hand-off's end about 0.25 s later.
+            sinceOpen += r.z;
+            if (Mathf.Max(r.x, r.y) > Mathf.Max(bookPop, bonePop))
+                popAt = sinceOpen;
             bookPop = Mathf.Max(bookPop, r.x);
             bonePop = Mathf.Max(bonePop, r.y);
             popped |=
@@ -916,7 +924,7 @@ internal sealed partial class SelfTestRunner
                 still = Now;
         }
         var line = F(
-            $"; two-hand open: main bone {seat0:0.000} m off the two-hand hold's grip at the start ({mainOff.magnitude:0.000} m off HoldPivot there), {main:0.000} m off its live point (this frame's or last frame's; {mainRaw:0.000} against this frame's alone) and {mainSlide:0.000} m off its place on the tracked hand at most, tracked bones {reachMain:0.00} m (main) and {reachFree:0.00} m (free) from their shoulders at most, free bone moved {freeMoved:0.000} m, free bone {second:0.000} m off its live point at most and {secondOver:0.000} m past the spread's growth (growth {grow:0.000} m; on {judged} frames with no ghost){BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}; settled ({settledFrames} frames): main bone off the two-hand hold's grip {settledOff:0.000} m at most, changed {settledDrift:0.000} m from the start (limit {BookTwoHandSettled:0.000}), turn share {shareJoin:0.00} at the join, {shareOpen:0.00} open; the free hand let go open: largest step of the drawn book {bookPop:0.000} m of {releaseBookNet:0.000} net, of the main bone {bonePop:0.000} m of {releaseBoneNet:0.000} net, over {release.Count} frames (margin {BookReleasePop:0.000})"
+            $"; two-hand open: main bone {seat0:0.000} m off the two-hand hold's grip at the start ({mainOff.magnitude:0.000} m off HoldPivot there), {main:0.000} m off its live point (this frame's or last frame's; {mainRaw:0.000} against this frame's alone) and {mainSlide:0.000} m off its place on the tracked hand at most, tracked bones {reachMain:0.00} m (main) and {reachFree:0.00} m (free) from their shoulders at most, free bone moved {freeMoved:0.000} m, free bone {second:0.000} m off its live point at most and {secondOver:0.000} m past the spread's growth (growth {grow:0.000} m; on {judged} frames with no ghost){BookGhostNote(ghost)}, join grip {grip:0.000} m off the free edge, free edge travel {travel:0.000} m, joined throughout {joined}; settled ({settledFrames} frames): main bone off the two-hand hold's grip {settledOff:0.000} m at most, changed {settledDrift:0.000} m from the start (limit {BookTwoHandSettled:0.000}), turn share {shareJoin:0.00} at the join, {shareOpen:0.00} open; the free hand let go open: largest step of the drawn book {bookPop:0.000} m of {releaseBookNet:0.000} net, of the main bone {bonePop:0.000} m of {releaseBoneNet:0.000} net, over {release.Count} frames, the largest {popAt:0.00} s after the grip opened (margin {BookReleasePop:0.000})"
         );
         note(line);
         if (held == null || !joined)
@@ -1566,16 +1574,19 @@ internal sealed partial class SelfTestRunner
         return F($" ({grip}, turn share {share:0.00}, fist {fist:0.000} m off the {hold} seat)");
     }
 
-    /// <summary>The fallback re-welds since <paramref name="since"/> (AvatarPoseDriver.BookReweldCount): the hand's
-    /// largest move at one, kept in <paramref name="moved"/> (read each frame, so each re-weld is seen).</summary>
-    static void ReadReweld(AvatarPoseDriver driver, int since, ref float moved)
+    /// <summary>The fallback re-welds since <paramref name="since"/> (AvatarPoseDriver.BookReweldCount): the hand body's
+    /// largest move and turn at one, kept in <paramref name="moved"/> and <paramref name="turned"/> (read each frame, so
+    /// each re-weld is seen).</summary>
+    static void ReadReweld(AvatarPoseDriver driver, int since, ref float moved, ref float turned)
     {
         if (
-            driver != null
-            && driver.BookReweldCount > since
-            && !float.IsNaN(driver.BookReweldMoved)
+            driver == null
+            || driver.BookReweldCount <= since
+            || float.IsNaN(driver.BookReweldMoved)
         )
-            moved = Mathf.Max(moved, driver.BookReweldMoved);
+            return;
+        moved = Mathf.Max(moved, driver.BookReweldMoved);
+        turned = Mathf.Max(turned, driver.BookReweldTurn);
     }
 
     /// <summary>A held book's turn in the hand at one moment: against the ragdoll hand body the weld holds, against the
