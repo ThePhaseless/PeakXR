@@ -16,6 +16,31 @@ public class SelfTestChecksTests
         Assert.Equal(expected, SelfTestChecks.WalkableStep(rise, run));
 
     [Theory]
+    // #268: the torso swings 0.02-0.04 m with the arms as vr.45c's scripted hands drop; 0.2 s on reads nothing.
+    [InlineData(0.042f, 10f, 0.2f, 0f)]
+    [InlineData(0.042f, 10f, 0.49f, 0f)]
+    [InlineData(0.042f, 10f, 0.5f, 0.042f)]
+    // The turn grace, kept.
+    [InlineData(0.042f, 0.05f, 10f, 0f)]
+    [InlineData(0.042f, 0.1f, 10f, 0.042f)]
+    // Never turned or moved.
+    [InlineData(0.02f, float.PositiveInfinity, float.PositiveInfinity, 0.02f)]
+    public void RestOffset_ReadsNothingRightAfterAHandMoved(
+        float off,
+        float sinceTurn,
+        float sinceHands,
+        float expected
+    ) => Assert.Equal(expected, SelfTestChecks.RestOffset(off, sinceTurn, sinceHands));
+
+    [Theory]
+    [InlineData(0.002f, true)]
+    [InlineData(0.0005f, false)]
+    [InlineData(0f, false)]
+    [InlineData(float.NaN, false)]
+    public void HandMoved_CountsAMillimetreAFrame(float x, bool expected) =>
+        Assert.Equal(expected, SelfTestChecks.HandMoved(new Vector3(x, 0f, 0f)));
+
+    [Theory]
     [InlineData(1f, true)]
     [InlineData(0.1f, true)]
     [InlineData(-1.84f, false)]
