@@ -256,9 +256,11 @@ public class BookGripTests
             var handL = left + e.HandOffset(BookHold.Edge, true, factor);
             var middleR = handR + e.OpenOffset(BookHold.Edge, false, factor);
             var middleL = handL + e.OpenOffset(BookHold.Edge, true, factor);
+            // Round 9: the left bone stands exactly the spine standoff further out; only the fist moves.
+            var standoff = new Vector3(BookGrip.LeftSpineStandoff / factor, 0f, 0f);
             Assert.True(
-                Vector3.Distance(Mirror(handR), handL) <= 0.01f,
-                $"{name} x{factor} at {i}/60: left hand {handL}, the right's mirror {Mirror(handR)}"
+                Vector3.Distance(Mirror(handR) - standoff, handL) <= 0.01f,
+                $"{name} x{factor} at {i}/60: left hand {handL}, the right's mirror {Mirror(handR)} less the standoff"
             );
             Assert.True(
                 Vector3.Distance(Mirror(middleR), middleL) <= 0.01f,
@@ -394,8 +396,9 @@ public class BookGripTests
             e.OpenOffset(BookHold.Edge, false, factor),
             0.001f
         );
+        // The left bone stands LeftSpineStandoff further out, so its middle is that much further in from it.
         TestUtil.Near(
-            new Vector3(-rx, ry, rz) + drop,
+            new Vector3(-rx + BookGrip.LeftSpineStandoff / factor, ry, rz) + drop,
             e.OpenOffset(BookHold.Edge, true, factor),
             0.001f
         );
@@ -406,8 +409,8 @@ public class BookGripTests
     [Fact]
     public void HandOffset_EdgeSeatsTheFistOutsideTheEdgeAtDrawnSize()
     {
-        // The bone sits -EdgeInset (drawn) beyond the edge: 0.08 / f at game size, mirrored for the left hand, and
-        // EdgeDrop below the cover's middle.
+        // The bone sits -EdgeInset (drawn) beyond the edge: 0.08 / f at game size, mirrored for the left hand (and
+        // LeftSpineStandoff further out), and EdgeDrop below the cover's middle.
         foreach (var name in Books)
         {
             var e = Get(name);
@@ -417,11 +420,36 @@ public class BookGripTests
                 e.HandOffset(BookHold.Edge, false, 0.75f)
             );
             TestUtil.Near(
-                new Vector3(BookGrip.EdgeInset, 0f, 0f) - drop,
+                new Vector3(BookGrip.EdgeInset - BookGrip.LeftSpineStandoff, 0f, 0f) - drop,
                 e.HandOffset(BookHold.Edge, true, 1f)
             );
         }
         TestUtil.Near(0.08f, -BookGrip.EdgeInset);
+    }
+
+    [Theory]
+    [InlineData("BookOfBones", 0.75f)]
+    [InlineData("BookOfBones", 1f)]
+    [InlineData("Guidebook", 1f)]
+    public void LeftEdge_StandsOffTheSpine_AndOnlyTheFistMoves(string name, float factor)
+    {
+        // #221 round 9: the left hand holds the right edge's mirror, beside the spine, where the right hand holds the
+        // free edge. vr.504 read the Book of Bones' left forearm 0.022 m deep against a limit of 0.020 at x0.75 (0.017
+        // at x1; right 0.009): the left fist sat 0.015 m off the collider's -x face, the right 0.021 off its +x face.
+        // The left bone stands 0.006 m (drawn) further out along -u; the middle (the read point and the front turn's
+        // spin target) stays the right one's mirror, and the tray is untouched.
+        var e = Get(name);
+        var right = e.HandOffset(BookHold.Edge, false, factor);
+        var left = e.HandOffset(BookHold.Edge, true, factor);
+        TestUtil.Near(BookGrip.LeftOf(right) - new Vector3(0.006f / factor, 0f, 0f), left);
+        TestUtil.Near(
+            BookGrip.LeftOf(right + e.OpenOffset(BookHold.Edge, false, factor)),
+            left + e.OpenOffset(BookHold.Edge, true, factor)
+        );
+        TestUtil.Near(
+            e.HandOffset(BookHold.Tray, false, factor),
+            e.HandOffset(BookHold.Tray, true, factor)
+        );
     }
 
     [Theory]

@@ -126,7 +126,8 @@ public sealed class BookGripEntry
     /// The hand bone minus the book point the hand takes, item frame, game size, for drawn scale
     /// <paramref name="factor"/> (<c>HeldItemScale.Factor</c>, 1 for the exempt Guidebook): the fist sits on the drawn
     /// edge or tray, and the bone 0.07 m behind it along the forearm; on the edge <see cref="EdgeDrop"/> below the
-    /// cover's middle. The left hand takes the right's reflection across x = 0, the books' left-hold plane.
+    /// cover's middle. The left hand takes the right's reflection across x = 0, the books' left-hold plane, and on the
+    /// edge stands <see cref="BookGrip.LeftSpineStandoff"/> further out, off the spine.
     /// </summary>
     public Vector3 HandOffset(BookHold hold, bool forLeft, float factor)
     {
@@ -135,7 +136,10 @@ public sealed class BookGripEntry
                 ? TrayHandA + TrayHandB / factor
                 : new Vector3(-BookGrip.EdgeInset / factor, 0f, 0f)
                     - EdgeDrop * Vector3.Normalize(V);
-        return forLeft ? new Vector3(-o.X, o.Y, o.Z) : o;
+        if (!forLeft)
+            return o;
+        float standoff = hold == BookHold.Edge ? BookGrip.LeftSpineStandoff / factor : 0f;
+        return new Vector3(-o.X - standoff, o.Y, o.Z);
     }
 
     /// <summary>
@@ -196,6 +200,13 @@ public static class BookGrip
     /// outside it by the 0.01 m seat plus the 0.07 m fist (book-grips.md, Edge inset). The Guidebook and the Passport
     /// canvas that <see cref="BookPose.ComputeHeld"/> poses are never shrunk, so drawn is game size there.</summary>
     public const float EdgeInset = -0.08f;
+
+    /// <summary>How much further out along -u the left hand's bone stands than the right one's mirror, drawn metres
+    /// (#221 round 9). The left hand holds the right edge's mirror, beside the spine, which is not the free edge: the
+    /// Book of Bones' collider reaches 0.006 m further out on the spine side, and vr.504 read the left forearm 0.022 m
+    /// deep against 0.020 at x0.75. Only the fist moves: <see cref="BookGripEntry.OpenOffset"/> subtracts it back, so
+    /// the middle stays the right one's mirror (book-grips.md, The left hand as the right's mirror).</summary>
+    public const float LeftSpineStandoff = 0.006f;
 
     /// <summary>A pickup more than this far from the tray keeps the edge, m: a pointed pickup from afar takes the
     /// default. The pickup passes it to <see cref="Choose"/>; the free hand's join, which has its own reach, does

@@ -133,7 +133,7 @@ The hand bone is the anchor (the edge point, or the tray) plus an item-frame off
 | Guidebook ×1 | (0.0800, 0, 0) | (0, -0.0595, -0.0495) | (0.2893, 0.0102, 0.0078) | (0.0078, -0.3066, -0.0495) |
 
 - With drawn scale f, BookOfBones' offset is A + B / f. The edge has A = 0 and B = (0.08, 0, 0): the 0.01 m seat plus the 0.07 m fist, both drawn. The tray has A = (0, 0.0230, -0.0438) and B = (0, -0.0522, -0.0279).
-- The left hand takes the right offset reflected across x = 0, at its own anchor, the right edge's mirror (The left hand as the right's mirror), so its bone point is the right one's mirror.
+- The left hand takes the right offset reflected across x = 0, at its own anchor, the right edge's mirror (The left hand as the right's mirror), so its bone point is the right one's mirror, plus the spine standoff (The spine standoff, round 9).
 - These are at mid-height. The Guidebook's edge offset now adds `EdgeDrop` = 0.2 m along -v (see The closed book at the hand); the Book of Bones keeps 0.
 - The model's bone rotations (x, y, z, w), item frame. On BookOfBones, edge (-0.4435, 0.2500, 0.4573, 0.7292) and tray (0.2696, 0.6370, 0.2811, 0.6652). On the Guidebook, edge (-0.6071, 0.3535, 0.3830, 0.5998) and tray (0.1002, 0.6862, 0.1183, 0.7107).
 - These come from `moved.py`'s bone-to-grip estimate. The runtime's `GripMove.Orient` turns the controller frame through the rig's own `ControllerToBone`, so only tube and forearm carry over exactly.
@@ -296,6 +296,22 @@ Run 7 (branch 42276ed4, 2026-12-01, sheet5-left) showed what round 7's hold cost
 - **vr.504.** The left fist moves from -0.261 m (run 17) to the mirror of the right's 0.223, -0.223 at ×0.75. The box collider's -x face is at -0.208 and its +x face at 0.202, so the left gap should read about 0.015 m against the right's 0.016 (the 0.02 m mirror rule passes). The forearm depth should land between run 15's 0.026 (fist 0.001 m inside) and the right's 0.009 (0.021 m outside): about 0.014, under the 0.02 m mark past the game's -0.001. These are predictions from runs 15 and 17, not measured.
 - **The spine and the rings.** The point is the bare mirror, without round 7's standoff. Interpolated from Forearm depths above (drawn mesh), the closed left forearm reads about +0.010 m on BookOfBones ×0.75 (limit +0.026) but about +0.021 at ×1 (limit +0.007). On the Guidebook a point 0.010 m out read -0.007 against a limit of -0.008, and the mirror, 0.0155 m out, still sits 0.004 m inside the rings' reach. Where it is over, the guard keeps less of the left front turn than of the right, and the left book is then not quite the right one's mirror. The guard measures colliders, not this mesh, so only the rig can tell. vr.598 notes each hand's share.
 - **The open Guidebook.** At the natural hold it sits at option B's 0.25 m floor (`BookPose.OpenNearest`; run 17: centre 0.250 m from the eyes), and its bounds box contains the eye (eye to nearest 0.000 against master's 0.313 and 0.325) while the page stands off it. vr.598 notes that bounds distance and judges the page by its own samples instead: the centre at the floor and no sample within 0.15 m of either eye. Closed books are judged against master less 0.05 m, the open Book of Bones less 0.03 m.
+
+## The spine standoff (round 9)
+
+Run 8 (branch 9cbe505c, runs 19 and 20) read vr.504's Book of Bones left forearm 0.022 m deep against a limit of 0.020 at ×0.75, and 0.017 at ×1; the right reads 0.009 and 0.001. The left hand holds the right edge's mirror, beside the spine, and the spine side is not the free edge: the book's box collider reaches x = -0.208 there against +0.202 at the free edge, so the left fist sat 0.015 m off the collider (game size) where the right one sat 0.021 off.
+
+The left hand's bone now stands `BookGrip.LeftSpineStandoff` = 0.006 m (drawn) further out along -u than the right one's mirror, on the edge only, on both books (`BookGripEntry.HandOffset`; game size 0.006 / f). `OpenOffset` subtracts the hand offset, so the middle (the read point and the front turn's spin target) stays the right one's mirror: only the fist moves off the spine. The tray is untouched. Core `BookGripTests.LeftEdge_StandsOffTheSpine_AndOnlyTheFistMoves` went red first; `LeftPose_IsTheMirrorOfTheRight_ClosedAndOpened` allows exactly the standoff on the hand and none on the middle.
+
+books.py's `left mirror with a spine standoff` line, the straight forearm against the drawn mesh at the mirror point, forearm depth (fist gap) in drawn metres:
+
+| Book, scale | Limit | 0 | 0.003 | 0.005 | **0.006** | 0.0075 | 0.010 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| BookOfBones ×0.75 | +0.026 | +0.010 (0.000) | +0.007 | +0.005 (0.001) | **+0.004 (0.002)** | +0.002 | 0.000 (0.004) |
+| BookOfBones ×1 | +0.007 | +0.020 (0.000) | +0.017 | +0.015 | **+0.014 (0.000)** | +0.013 | +0.010 (0.001) |
+| Guidebook ×1 | -0.008 | -0.003 (0.010) | -0.006 | -0.008 | **-0.009 (0.011)** | -0.010 | -0.013 (0.013) |
+
+The depth falls 1:1 with the standoff on both scales (the forearm leaves along -u, the face's normal). vr.504 reads the drawn arm against the collider, not this mesh, so the prediction is run 8's reading less the standoff: about **0.016 m at ×0.75** (limit 0.020, margin 0.004, about the spread the right hand reads across runs 9-19, 0.009-0.013) and **0.011 at ×1**. The Guidebook's left read 0.001-0.002 (limit 0.020) and falls alike. 0.005 m would leave 0.017 at ×0.75, a margin of 0.003. The left fist gap in vr.504 should read about 0.019 against the right's 0.016-0.019, well inside the 0.02 m mirror rule. Not yet measured in game.
 
 ## The closed book at the hand
 

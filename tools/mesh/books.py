@@ -632,6 +632,16 @@ def measure(bk):
            f" ({'passes' if left_depth_shift <= limit else 'FAILS'}); the game's Hand_L hold reads {game_left_depth:+.3f}")
         pr(f"  left edge at the closed spine (mirrored right grip): fist gap {left_gap0:.4f}, forearm depth {left_depth0:+.3f}"
            f" ({'passes' if left_depth0 <= limit else 'FAILS'}); the fist would seat {left_shift:.4f} m further out along -u (drawn)")
+        # Round 9: the left hand on the right edge's mirror (BookGrip.LeftOf), with a spine standoff out along -u
+        # (drawn metres; BookGrip.LeftSpineStandoff): forearm depth and fist gap on the drawn mesh per standoff.
+        bm, fm = Mx @ (pc["right"] + off["edge"]), Mx @ fist_off["edge"]
+        toward_l = Mx @ (G["edge"]["R"] @ -F_BONE)
+        mirror_so = {}
+        for so in (0.0, 0.003, 0.005, 0.006, 0.0075, 0.01):
+            b = bm - so / sc * u
+            mirror_so[so] = (float(depth_dir(mesh_c, b, toward_l, sc)), float(mesh_c.gap(b + (b + fm - b)[None] / sc)[0] * sc))
+        pr("  left mirror with a spine standoff (drawn m: forearm depth, fist gap):"
+           f" {({so: (round(d, 4), round(g, 4)) for so, (d, g) in mirror_so.items()})}")
         # one tilt for both edges: the shared right rotation tilted, the left its mirror, both within the limit
         both = None
         R0 = G["edge"]["R"]
