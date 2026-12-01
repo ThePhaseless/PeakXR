@@ -1077,6 +1077,10 @@ public partial class AvatarPoseDriver
     /// </summary>
     private bool CarryOnGameHold(Item item)
     {
+        // On the game's weld while the arms blend back, as FollowHeld's own path: a get-up with the holding hand out of
+        // tracking broke both joints mid-blend the same way (Core ItemFollow.StrapWaitsOnWeld, vr.594b).
+        if (ItemFollow.StrapWaitsOnWeld(true, weldGate.Released, armBlend.Weight))
+            return false;
         var body = item.rig;
         var target = GameHoldPos();
         var rot = Quaternion.LookRotation(Owner.data.lookDirection, Owner.data.lookDirection_Up);

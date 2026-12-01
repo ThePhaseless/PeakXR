@@ -421,6 +421,9 @@ internal sealed partial class SelfTestRunner
         }
     }
 
+    /// <summary>What <see cref="KeepInReach"/> moved this step, for its note.</summary>
+    readonly List<string> reachMoves = new();
+
     /// <summary>
     /// <paramref name="pack"/> left on the ground within a player's reach of the eye for the <paramref name="left"/>
     /// hand (its near side, <see cref="NearSide"/>, within 0.9 m flat): one knocked or rolled further is put back
@@ -446,6 +449,8 @@ internal sealed partial class SelfTestRunner
                 );
                 yield break;
             }
+            // Noted every time: a drop that starts kicking the pack away stays visible though the step passes.
+            reachMoves.Add(F($"{pack.name} put back from {off:0.00} m out"));
             var ahead =
                 Quaternion.Euler(0f, left ? -45f : 45f, 0f) * Flat(VRRig.Instance.Head.forward);
             var spot = eye + (ahead * PropSetOut);
@@ -2920,6 +2925,7 @@ internal sealed partial class SelfTestRunner
         foreach (bool a in new[] { true, false })
         {
             ClearGroundPacks();
+            reachMoves.Clear();
             yield return WearNew(first);
             var other = SpawnPack(second, PropSetOut + 0.2f);
             if (other == null)
@@ -2963,7 +2969,10 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             yield return StandUp(a);
-            notes.Add($"{Side(a)}: PocketsFull, Backpack dropped, Fannypack worn");
+            notes.Add(
+                $"{Side(a)}: PocketsFull, Backpack dropped, Fannypack worn{(reachMoves.Count > 0 ? " (" + string.Join(", ", reachMoves) + ")" : "")}"
+            );
+            reachMoves.Clear();
         }
         yield return ClearBack();
         stepNote = string.Join("; ", notes);
