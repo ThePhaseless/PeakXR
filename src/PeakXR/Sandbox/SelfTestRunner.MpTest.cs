@@ -9,6 +9,7 @@ using PeakXR.Core;
 using PeakXR.Diagnostics;
 using PeakXR.Framework;
 using PeakXR.Locomotion;
+using PeakXR.Net;
 using PeakXR.Rig;
 using PeakXR.Social;
 using PeakXR.UI.Affordances;
@@ -1090,7 +1091,8 @@ internal sealed partial class SelfTestRunner
                     : -1
             )
             .Str("scene", UnityEngine.SceneManagement.SceneManager.GetActiveScene().name)
-            .Num("sent151", MpSendProbe.Sent.TryGetValue(151, out int n) ? n : 0);
+            .Num("sent151", MpSendProbe.Sent.TryGetValue(151, out int n) ? n : 0)
+            .Num("sentRide", NetPoseSync.RideSent);
         foreach (var kv in cpExtra)
             j.Raw(kv.Key, kv.Value);
         try
@@ -1183,6 +1185,7 @@ internal sealed partial class SelfTestRunner
             .Num("skip", report.Skipped)
             .Bool("vr", VRSession.Active)
             .Num("sent151", MpSendProbe.Sent.TryGetValue(151, out int n) ? n : 0)
+            .Num("sentRide", NetPoseSync.RideSent)
             .Raw("sent", sent.Append('}').ToString());
         try
         {
@@ -3613,15 +3616,21 @@ internal sealed partial class SelfTestRunner
 
     // ---------------------------------------------------------------- world queries
 
-    /// <summary>The other player: the first non-bot remote character (Character.cs:133 AllCharacters).</summary>
+    /// <summary>The other player: the first non-bot remote character whose owner carries the PeakXR handshake, else the
+    /// first non-bot remote (Character.cs:133 AllCharacters). In a three-client run that is modded B, never vanilla C.</summary>
     static Character Host()
     {
+        Character first = null;
         foreach (var c in Character.AllCharacters)
         {
-            if (c != null && !c.IsLocal && !c.isBot)
+            if (c == null || c.IsLocal || c.isBot)
+                continue;
+            if (c.photonView.Owner?.CustomProperties?[Handshake.Key] != null)
                 return c;
+            if (first == null)
+                first = c;
         }
-        return null;
+        return first;
     }
 
     static Vector3 HostCenter()
