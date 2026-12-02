@@ -404,7 +404,8 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>vr.119: a 4-character dialog typed by poking with the right fingertip ("ab12"), a fifth key refused
-    /// as full (PackFull: its ring, no tint) with the text unchanged, then Done submits it.</summary>
+    /// as full (PackFull: its ring, no tint) with the text unchanged, Shift on with its label at 4.5:1 on the key
+    /// (shot), then Done submits it.</summary>
     IEnumerator KeyboardTypeStep()
     {
         string result = null;
@@ -451,6 +452,41 @@ internal sealed partial class SelfTestRunner
             yield break;
         }
         var note = cueNote;
+        // Shift on turns its key cream: its label must turn navy with it, or it vanishes (types nothing).
+        if (!VRKeyboard.TryKeyLook(KeyKind.Shift, out var shiftOff, out _))
+        {
+            Fail("no Shift key to read");
+            yield break;
+        }
+        yield return PokeKey('\0', KeyKind.Shift);
+        if (!stepOk)
+            yield break;
+        // The fingertip rests 5 cm over Shift after the poke: drop it out of the shot (the next poke re-measures it).
+        TipTo(
+            VRKeyboard.PanelPosition
+                - VRKeyboard.PanelRotation * Vector3.forward * 0.15f
+                + Vector3.down * 0.3f
+        );
+        yield return Wait(0.2f);
+        VRKeyboard.TryKeyLook(KeyKind.Shift, out var shiftKey, out var shiftLabel);
+        if (shiftKey == shiftOff)
+        {
+            Fail("Shift did not turn on: its key kept its colour");
+            yield break;
+        }
+        float shiftContrast = Contrast.Ratio(
+            new System.Numerics.Vector3(shiftLabel.r, shiftLabel.g, shiftLabel.b),
+            new System.Numerics.Vector3(shiftKey.r, shiftKey.g, shiftKey.b)
+        );
+        yield return ShotAt("vr-119-keyboard-shift", VRKeyboard.PanelPosition);
+        if (shiftContrast < Contrast.MinText)
+        {
+            Fail(
+                $"Shift-on label contrast {shiftContrast:0.0}:1 on its key, under {Contrast.MinText}:1"
+            );
+            yield break;
+        }
+        yield return PokeKey('\0', KeyKind.Shift);
         yield return PokeKey('\0', KeyKind.Done);
         yield return Until(() => result != null, 1f, "Done did not close the dialog");
         if (!stepOk)
@@ -458,7 +494,8 @@ internal sealed partial class SelfTestRunner
         if (!submitted || result != "ab12")
             Fail($"submitted {submitted} '{result}'");
         else
-            stepNote = $"typed and submitted 'ab12'; fifth key: {note}";
+            stepNote =
+                $"typed and submitted 'ab12'; fifth key: {note}; Shift-on label {shiftContrast:0.0}:1";
     }
 
     /// <summary>One poke of the right fingertip (<c>VRKeyboard</c>'s tip, <see cref="Avatar.DrawnHands.PokeTip"/>) on a key: from
