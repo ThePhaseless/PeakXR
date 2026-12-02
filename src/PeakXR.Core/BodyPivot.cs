@@ -19,7 +19,8 @@ public static class BodyPivot
     /// with <c>Dk = ClampMagnitude(debt, start)</c>. The body turns with the room only by its eye term and the debt
     /// up to <paramref name="start"/>, so after the turn <c>D0 = R(turn)·Dk + (debt - Dk)</c>; the excess stays in
     /// the world for the walk or the lean. Also the provisional pivot: called with the turn the next step has not
-    /// counted yet, from the same root, head and debt, it is what that step will queue.
+    /// counted yet, from the same root, head and debt, it is what that step will queue. A non-finite angle gives
+    /// zero, as in <see cref="TurnAbout"/>.
     /// </summary>
     public static Vector2 RigShift(
         float turnDeg,
@@ -29,6 +30,8 @@ public static class BodyPivot
         float start
     )
     {
+        if (!float.IsFinite(turnDeg))
+            return Vector2.Zero;
         var v = root - head + debt - ClampMagnitude(debt, start);
         return YawMath.Rotate(v, turnDeg) - v;
     }
@@ -51,10 +54,13 @@ public static class BodyPivot
     /// For the hips' own change <paramref name="headingDeltaDeg"/> under a still head:
     /// <c>-(R(dh) - I)·R(h)·eyeLessNeck·forward</c>, the body turning about its own neck point so the debt stays.
     /// <paramref name="headingAfterDeg"/> is h, the hips after the rig's turn this step and before this change;
-    /// <paramref name="eyeLessNeck"/> is the eye model's forward term less the neck's level offset, in metres.
+    /// <paramref name="eyeLessNeck"/> is the eye model's forward term less the neck's level offset, in metres. Either
+    /// angle not finite gives zero, as in <see cref="TurnAbout"/>.
     /// </summary>
     public static Vector2 BodyShift(float headingDeltaDeg, float headingAfterDeg, float eyeLessNeck)
     {
+        if (!float.IsFinite(headingDeltaDeg) || !float.IsFinite(headingAfterDeg))
+            return Vector2.Zero;
         var neck = YawMath.Rotate(new Vector2(0f, eyeLessNeck), headingAfterDeg);
         return neck - YawMath.Rotate(neck, headingDeltaDeg);
     }
