@@ -45,6 +45,38 @@ internal static class LocomotionPatches
     }
 
     /// <summary>
+    /// CharacterSyncer.GetDataToWrite() (CharacterSyncer.cs:32-55, public override): the owner's sync data, read once
+    /// per write by PhotonBinaryStreamSerializer.cs:30, its only caller. It copies <c>input.movementInput</c> (:38),
+    /// which CharacterSyncData.Serialize keeps as one sign bit per axis past 0.01 (CharacterSyncData.cs:68-83) and
+    /// Deserialize turns back into ±1 (:121-139); the copy writes that into its input (CharacterSyncer.cs:106) and its
+    /// animator strides at full gait (CharacterAnimations.cs:185-196). While a stance push slides (#50), this sends the
+    /// input without the stance's share, so peers' copies slide by the hip sync, as a pushed body does in vanilla.
+    /// </summary>
+    [HarmonyPatch]
+    internal static class SyncInput
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(CharacterSyncer), nameof(CharacterSyncer.GetDataToWrite));
+
+        private static void Postfix(CharacterSyncer __instance, ref CharacterSyncData __result)
+        {
+            try
+            {
+                if (
+                    VRSession.Active
+                    && __instance == LocomotionInput.LocalSyncer
+                    && LocomotionInput.SlideSync(out var sent)
+                )
+                    __result.movementInput = sent;
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<LocomotionFeature>(e);
+            }
+        }
+    }
+
+    /// <summary>
     /// Character.AddForce(Vector3, float, float) (Character.cs:1439, internal): the game's whole-body push, used by
     /// AOE blasts, waterfalls, tornadoes, move zones, launches, knockback collisions, Bing Bong and lava
     /// (AOE.cs:172, WaterfallPusher.cs:32, Tornado.cs:301, PlayerMoveZone.cs:44, CollisionModifier.cs:79). Marks an

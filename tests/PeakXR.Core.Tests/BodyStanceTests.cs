@@ -745,6 +745,120 @@ public class StanceWalkTests
     }
 
     [Fact]
+    public void HeldDebt_SlidesForPeers()
+    {
+        // #50: a correction the walk waited out keeps its input out of the character sync, so peers see a slide.
+        var w = new StanceWalk();
+        Hold(w, new Vector2(0.25f, 0f), w.Delay + 0.1f);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.True(w.Slides);
+        Assert.False(w.PushStepped);
+    }
+
+    [Fact]
+    public void AtOnceDebt_StepsForPeers()
+    {
+        // A debt the head forced past AtOnce is a real walk in the room: peers see the gait.
+        var w = new StanceWalk();
+        w.Update(new Vector2(w.AtOnce + 0.1f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.False(w.Slides);
+        Assert.True(w.PushStepped);
+    }
+
+    [Fact]
+    public void HeldDebtPastSlideMax_Steps()
+    {
+        // A raised lean limit lifts AtOnce, but a held correction past SlideMax still steps.
+        var w = new StanceWalk { AtOnce = 0.6f };
+        Hold(w, new Vector2(0.45f, 0f), w.Delay + 0.1f);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.False(w.Slides);
+        var fresh = new StanceWalk { AtOnce = 0.6f };
+        Hold(fresh, new Vector2(0.3f, 0f), fresh.Delay + 0.1f);
+        Assert.Equal(StanceWalkPhase.Push, fresh.State);
+        Assert.True(fresh.Slides);
+    }
+
+    [Fact]
+    public void SlidingPush_StepsOnceTheDebtPassesItsBound()
+    {
+        // One way: the sent bits never flicker within a push.
+        var w = new StanceWalk();
+        Hold(w, new Vector2(0.25f, 0f), w.Delay + 0.1f);
+        Assert.True(w.Slides);
+        w.Update(new Vector2(w.SlideBound + 0.05f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.False(w.Slides);
+        Hold(w, new Vector2(0.25f, 0f), 0.1f);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.False(w.Slides);
+        Assert.True(w.PushStepped);
+    }
+
+    [Fact]
+    public void SlidingPush_ADebtJumpOnItsEndingFrame_StaysSlid()
+    {
+        // The switch happens only on a frame that still sends a request.
+        var w = new StanceWalk();
+        Hold(w, new Vector2(0.25f, 0f), w.Delay + 0.1f);
+        Assert.True(w.Slides);
+        w.Update(new Vector2(-(w.SlideBound + 0.1f), 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        Assert.False(w.PushStepped);
+    }
+
+    [Fact]
+    public void PushStepped_PersistsUntilTheNextPush()
+    {
+        // The self-test and the MP window read each push's final value after it ends.
+        var w = new StanceWalk();
+        w.Update(new Vector2(w.AtOnce + 0.1f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Hold(w, new Vector2(0.01f, 0f), w.MinPush + Dt);
+        Assert.Equal(StanceWalkPhase.Settle, w.State);
+        Assert.True(w.PushStepped);
+        Assert.False(w.Slides);
+    }
+
+    [Fact]
+    public void FollowUpPush_DecidesAgain()
+    {
+        // A stepped first push that springs back short leaves a small follow-up, which slides.
+        var w = new StanceWalk();
+        var debt = new Vector2(w.AtOnce + 0.1f, 0f);
+        w.Update(debt, Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.True(w.PushStepped);
+        PushAndSettle(w, ref debt, back: 0.5f, viewMoves: 0f);
+        Assert.Equal(StanceWalkPhase.Push, w.State);
+        Assert.Equal(2, w.Pushes);
+        Assert.InRange(w.PushFrom, w.HoldBand, w.SlideBound);
+        Assert.False(w.PushStepped);
+        Assert.True(w.Slides);
+    }
+
+    [Fact]
+    public void Slides_OnlyWhilePushing()
+    {
+        var idle = new StanceWalk();
+        Hold(idle, new Vector2(0.25f, 0f), 0.5f);
+        Assert.Equal(StanceWalkPhase.Idle, idle.State);
+        Assert.False(idle.Slides);
+
+        var settle = new StanceWalk();
+        Hold(settle, new Vector2(0.25f, 0f), settle.Delay + 0.1f);
+        settle.Update(new Vector2(-0.2f, 0f), Vector2.Zero, 0f, canWalk: true, Dt);
+        Assert.Equal(StanceWalkPhase.Settle, settle.State);
+        Assert.False(settle.Slides);
+
+        // The stick takes over: no stance push, so nothing to slide.
+        var stick = new StanceWalk();
+        Hold(stick, new Vector2(0.25f, 0f), stick.Delay + 0.1f);
+        Assert.True(stick.Slides);
+        stick.Update(new Vector2(0.25f, 0f), Vector2.Zero, 0f, canWalk: false, Dt);
+        Assert.False(stick.Slides);
+    }
+
+    [Fact]
     public void CannotWalk_RequestsNothingAndOwnsNoTravel()
     {
         var w = new StanceWalk();

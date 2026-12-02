@@ -41,6 +41,15 @@ public class LocomotionTests
     }
 
     [Fact]
+    public void Synced_MirrorsTheSignBits()
+    {
+        Assert.Equal(new Vector2(1f, 0f), MoveInput.Synced(new Vector2(0.2f, 0f)));
+        Assert.Equal(Vector2.Zero, MoveInput.Synced(new Vector2(0.005f, -0.009f)));
+        Assert.Equal(new Vector2(-1f, 1f), MoveInput.Synced(new Vector2(-0.5f, 0.5f)));
+        Assert.Equal(new Vector2(1f, 0f), MoveInput.Synced(new Vector2(0.011f, 0f)));
+    }
+
+    [Fact]
     public void TurnInput_SnapFiresOnceAndHasNoSmoothRate()
     {
         var t = new TurnInput { Mode = TurnMode.Snap };

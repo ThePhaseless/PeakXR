@@ -27,6 +27,15 @@ public static class MoveInput
         float len = v.Length();
         return len > 1f ? v / len : v;
     }
+
+    /// <summary>The move input a peer decodes: the character sync keeps one sign bit per axis past 0.01
+    /// (CharacterSyncData.cs:68-83, :121-139), so any input reads as a full stride.</summary>
+    public static Vector2 Synced(Vector2 v) => new(Sign(v.X), Sign(v.Y));
+
+    static float Sign(float a) =>
+        a > 0.01f ? 1f
+        : a < -0.01f ? -1f
+        : 0f;
 }
 
 /// <summary>

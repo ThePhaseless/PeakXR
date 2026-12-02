@@ -174,6 +174,8 @@ internal sealed partial class SelfTestRunner
         );
         StanceJudges.I6("far lean", far, fails, notes);
         StanceJudges.I7("far lean", far, fails, notes);
+        // About 0.6 x scale of debt against a bound of at most 0.35 x scale: a step for peers.
+        StanceJudges.I20("far lean", far, false, fails, notes);
         yield return Track(c, Vector3.zero, 0.6f, 0f);
         yield return StanceSettle();
         if (stanceTimedOut)
@@ -259,6 +261,8 @@ internal sealed partial class SelfTestRunner
         StanceSampler.Close(lean);
         StanceJudges.I6(at, lean, fails, notes);
         StanceJudges.I7(at, lean, fails, notes);
+        // A 0.25 m lean sits within HoldBand of the bound at scale 1: consistency only, the From and Bound noted.
+        StanceJudges.I20(at, lean, null, fails, notes);
         if (float.IsNaN(lean.FirstPushAt))
             notes.Add($"I19 {at}: no push, the silence after it not judged");
         else
@@ -645,6 +649,8 @@ internal sealed partial class SelfTestRunner
             {
                 StanceJudges.I6(at, w, fails, notes);
                 StanceJudges.I7(at, w, fails, notes);
+                // The walk waited out the step back (at most MaxStepBack 0.30 m): a slide for peers.
+                StanceJudges.I20(at, w, true, fails, notes);
             }
             else
                 StanceJudges.NoPush("vr.273-no-push", at, w, fails, notes);
@@ -668,6 +674,7 @@ internal sealed partial class SelfTestRunner
         {
             StanceJudges.I6("level again", back, fails, notes);
             StanceJudges.I7("level again", back, fails, notes);
+            StanceJudges.I20("level again", back, true, fails, notes);
         }
         else
             StanceJudges.NoPush("vr.273-no-push", "level again", back, fails, notes);
