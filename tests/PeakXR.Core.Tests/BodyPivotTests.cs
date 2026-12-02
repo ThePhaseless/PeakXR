@@ -660,6 +660,74 @@ public class BodyPivotTests
     }
 
     [Fact]
+    public void TheItemTakesTheWholeRigShare_AfterTheBodysQueueRunsOut()
+    {
+        // A snap's chord with a same-step catch-up against it: the body owes 0.06 m, the item the rig's 0.12 m. The
+        // body's queue runs dry on the second step, the item's lands its last 0.02 m on the third with no body piece,
+        // so the caller moves the item on its own piece, not on the body's (#265).
+        var queue = new PivotQueue();
+        var rig = new Vector2(0.12f, 0f);
+        var hips = new Vector2(-0.06f, 0f);
+        float time = 0f;
+        var body = Vector2.Zero;
+        var items = Vector2.Zero;
+        var last = Vector2.Zero;
+        var lastItem = Vector2.Zero;
+        for (int s = 0; s < 3; s++, time += Step)
+        {
+            queue.Step(
+                time,
+                s == 0 ? rig + hips : Vector2.Zero,
+                s == 0 ? rig : Vector2.Zero,
+                true,
+                false,
+                out last,
+                out lastItem
+            );
+            body += last;
+            items += lastItem;
+        }
+        Assert.Equal(Vector2.Zero, last);
+        Near(new Vector2(0.02f, 0f), lastItem, 1e-6f);
+        Near(rig + hips, body, 1e-6f);
+        Near(rig, items, 1e-6f);
+    }
+
+    [Fact]
+    public void AnItemStepShift_FromNoHips_IsZero_AsTheBodysIs()
+    {
+        // The first step has no hips: the body queues nothing, so the item may not take a share it never had.
+        Assert.Equal(
+            Vector2.Zero,
+            BodyPivot.ItemStepShift(
+                45f,
+                float.NaN,
+                10f,
+                Vector2.One,
+                Vector2.Zero,
+                Vector2.Zero,
+                Start
+            )
+        );
+        Assert.Equal(
+            Vector2.Zero,
+            BodyPivot.ItemStepShift(
+                45f,
+                10f,
+                float.NaN,
+                Vector2.One,
+                Vector2.Zero,
+                Vector2.Zero,
+                Start
+            )
+        );
+        Assert.Equal(
+            BodyPivot.RigShift(45f, Vector2.One, Vector2.Zero, Vector2.Zero, Start),
+            BodyPivot.ItemStepShift(45f, 10f, 70f, Vector2.One, Vector2.Zero, Vector2.Zero, Start)
+        );
+    }
+
+    [Fact]
     public void TheItemsShare_IsHeldInAPush_AndDroppedByARefusalOrAClear()
     {
         var queue = new PivotQueue();

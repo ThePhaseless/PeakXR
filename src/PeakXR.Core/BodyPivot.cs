@@ -89,6 +89,22 @@ public static class BodyPivot
             + BodyShift(BodySlotLayout.DeltaAngle(turned, hipsAfterDeg), turned, eyeLessNeck);
     }
 
+    /// <summary>The held item's share of <see cref="StepShift"/>: its <see cref="RigShift"/> alone, and zero where
+    /// <see cref="StepShift"/> is zero for want of hips, so a first step gives the item no share the body never had
+    /// (#265).</summary>
+    public static Vector2 ItemStepShift(
+        float rigTurnDeg,
+        float hipsBeforeDeg,
+        float hipsAfterDeg,
+        Vector2 root,
+        Vector2 head,
+        Vector2 debt,
+        float start
+    ) =>
+        float.IsFinite(hipsBeforeDeg) && float.IsFinite(hipsAfterDeg)
+            ? RigShift(rigTurnDeg, root, head, debt, start)
+            : Vector2.Zero;
+
     /// <summary>
     /// The held twist W = n(hips) - n(torso), n(a) the neck <paramref name="eyeLessNeck"/> ahead of the root at a,
     /// <c>2E·sin(twist/2)</c> long: the turn of the eye model's frame (the chest's) over still hips. The stance takes
