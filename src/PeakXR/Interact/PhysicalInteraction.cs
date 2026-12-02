@@ -1309,8 +1309,24 @@ internal static class PhysicalInteraction
         bool unclaimed =
             action is GripPressAction.None or GripPressAction.Interact
             && (Interaction.instance == null || Interaction.instance.currentHovered == null);
+        // A snowball too big to lift, which the grab search skipped (blockInteraction, Snowball.cs:176-177): Too heavy,
+        // the haptic-only deny (#211). First: the hand is on the ball, not on the ground the probe may read past it.
+        // Snowball sits on the Item's own object (ItemComponent.Awake, ItemComponent.cs:23).
+        if (
+            unclaimed
+            && cfg.PhysicalGrab
+            && blockedItem != null
+            && blockedItem.GetComponent<Snowball>() is { } ball
+        )
+            Affordance.Deny(
+                hand.Left,
+                ball.transform.position,
+                DenyReason.TooHeavy,
+                default,
+                blockedItem
+            );
         // A wall-like surface the game will not grab, and nothing else took the grip: the hand slides off it.
-        if (probeRefused && unclaimed)
+        else if (probeRefused && unclaimed)
             Affordance.Deny(
                 hand.Left,
                 probePoint,
@@ -2447,6 +2463,8 @@ internal static class PhysicalInteraction
         target = null;
         at = pos;
         lastReachable = lastHidden = 0;
+        blockedItem = null;
+        float blockedSq = float.PositiveInfinity;
         int hits = Physics.OverlapSphereNonAlloc(
             pos,
             radius,
@@ -2467,7 +2485,18 @@ internal static class PhysicalInteraction
             if (it is Item held && held == c.data.currentItem)
                 continue;
             if (!it.IsInteractible(c))
+            {
+                if (
+                    it is Item { blockInteraction: true } b
+                    && (b.transform.position - pos).sqrMagnitude is var sq
+                    && sq < blockedSq
+                )
+                {
+                    blockedItem = b;
+                    blockedSq = sq;
+                }
                 continue;
+            }
             // Items whose drawn parts and colliders disagree are measured in the pass below, to what is drawn.
             if (it is Item shaped && ItemGrabShape.Corrected(shaped, out _))
                 continue;
@@ -2675,6 +2704,11 @@ internal static class PhysicalInteraction
     /// (for <see cref="LastGripNote"/>).</summary>
     private static int lastReachable,
         lastHidden;
+
+    /// <summary>The last grab search's nearest item in reach that the game blocks (<c>Item.blockInteraction</c>,
+    /// Item.cs:692): a snowball grown past pickup size sets it (Snowball.cs:176-177), and its grip is told so
+    /// (#211).</summary>
+    private static Item blockedItem;
 
     /// <summary>No terrain or map geometry between the eye and <paramref name="point"/>, stopping 5 cm short so a
     /// resting item's floor does not count; the target's own map-layer collider (luggage, kiosks) does not block.</summary>

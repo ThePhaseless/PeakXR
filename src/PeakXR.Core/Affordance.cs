@@ -77,7 +77,7 @@ public enum DenyReason : byte
     /// <summary>A wall, or ground to build on, too steep: the hand slides off, the build will not stand.</summary>
     TooSteep,
 
-    /// <summary>Retired (cue audit 2026-11-28): nothing raises it; the slot keeps later values stable.</summary>
+    /// <summary>A snowball rolled past the size a hand can lift (the game blocks its pickup, #211).</summary>
     TooHeavy,
 
     /// <summary>Food that went bad or was wrecked by cooking.</summary>
@@ -193,6 +193,7 @@ public static class DenyText
             DenyReason.Locked => "Locked",
             DenyReason.NotNow => "Not now",
             DenyReason.TooSteep => "Too steep",
+            DenyReason.TooHeavy => "Too heavy",
             DenyReason.Spoiled => "Spoiled",
             DenyReason.NeedsFriend => "Needs a friend",
             DenyReason.NoPath => "No way through",
@@ -294,6 +295,7 @@ public static class CueBudget
                 or DenyReason.Petrified
                 or DenyReason.Stuck
                 or DenyReason.NoRevive
+                or DenyReason.TooHeavy
                 // Partial: kept where a call site opts in.
                 or DenyReason.CantUse
                 or DenyReason.TooSoon
@@ -308,7 +310,6 @@ public static class CueBudget
                 or DenyReason.Stowed
                 or DenyReason.Dropped
                 or DenyReason.PackWouldDrop
-                or DenyReason.TooHeavy
                 or DenyReason.CantCook
                 or DenyReason.FuseLit
                 or DenyReason.UseOtherHand
