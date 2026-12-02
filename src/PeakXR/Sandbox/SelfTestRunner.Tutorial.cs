@@ -440,8 +440,9 @@ internal sealed partial class SelfTestRunner
     /// <summary>
     /// vr.125: a hand on the lid of the nearest closed suitcase starts its held open (Luggage is an
     /// <c>IInteractibleConstant</c>, Interaction.cs:120-123). The game's OPEN text shows (cue audit D10) and the hold
-    /// glyph (a ring) is drawn beside it; raising the lid halfway fills the ring as far as the game's own timer
-    /// (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the progress ramp.
+    /// ring (the game's empty track) is drawn beside it; raising the lid halfway fills the game's own ring under the
+    /// label as far as its timer (<c>constantInteractableProgress</c>, Interaction.cs:57) and the hand feels the
+    /// progress ramp.
     /// </summary>
     IEnumerator HoldGlyphStep()
     {
@@ -500,7 +501,11 @@ internal sealed partial class SelfTestRunner
                 SetHand(left, at + Vector3.up * (LidGesture.LiftHeight * 0.5f));
             yield return null;
         }
-        float fill = TargetPrompt.HoldFillShown;
+        // The game's own ring under the label (ui.hand) shows the progress; the ring beside OPEN is its empty track.
+        var gameRing = UI.HandWidgets.HandWidgetsRuntime.RingRect;
+        var gameProgress =
+            gameRing != null ? gameRing.GetComponentInChildren<UI_UseItemProgress>(true) : null;
+        float fill = gameProgress != null ? gameProgress.fill.fillAmount : -1f;
         float progress = Mathf.Clamp01(interaction.constantInteractableProgress);
         yield return PromptDrawn("vr-125-hold-glyph-eye");
         yield return ShotAt("vr-125-hold-glyph", lug.Center());
@@ -767,9 +772,9 @@ internal sealed partial class SelfTestRunner
     }
 
     /// <summary>
-    /// vr.125: the glyph for <paramref name="verb"/> is drawn where a player looking along
+    /// vr.125: the ring for <paramref name="verb"/> is drawn where a player looking along
     /// <paramref name="gaze"/> can make it out (<see cref="Readable(string, Vector3, Vector3, float, float, Vector3, List{string})"/>):
-    /// its stroke points' larger span as its size, its white stroke's opacity. <c>Drawn</c> alone passes a glyph posed
+    /// its image's larger world side as its size, its drawn opacity. <c>Drawn</c> alone passes a ring posed
     /// off-screen or at zero size.
     /// </summary>
     static string GlyphReadable(string what, PromptVerb verb, Vector3 gaze, List<string> fails)
@@ -780,30 +785,14 @@ internal sealed partial class SelfTestRunner
             fails.Add(what + " not drawn");
             return what + " not drawn";
         }
-        float size = 0f,
-            alpha = 0f;
-        foreach (var line in root.GetComponentsInChildren<LineRenderer>())
-        {
-            if (!line.enabled || line.positionCount < 2)
-                continue;
-            var points = new Vector3[line.positionCount];
-            line.GetPositions(points);
-            var min = points[0];
-            var max = points[0];
-            foreach (var p in points)
-            {
-                min = Vector3.Min(min, p);
-                max = Vector3.Max(max, p);
-            }
-            var t = line.transform;
-            size = Mathf.Max(
-                size,
-                t.TransformVector(max.x - min.x, 0f, 0f).magnitude,
-                t.TransformVector(0f, max.y - min.y, 0f).magnitude
-            );
-            alpha = Mathf.Max(alpha, line.sharedMaterial.color.a * line.startColor.a);
-        }
-        return Readable(what, root.position, root.forward, size, alpha, gaze, fails);
+        var img = root.GetComponent<UnityEngine.UI.Image>();
+        var corners = new Vector3[4];
+        img.rectTransform.GetWorldCorners(corners);
+        float size = Mathf.Max(
+            Vector3.Distance(corners[0], corners[3]),
+            Vector3.Distance(corners[0], corners[1])
+        );
+        return Readable(what, root.position, root.forward, size, Alpha(img), gaze, fails);
     }
 
     /// <summary>The target name is drawn: the game shows it (GUIManager.cs:1076) and ui.spatial has not hidden it.</summary>
