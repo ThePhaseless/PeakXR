@@ -53,9 +53,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private const float SplashLayerStep = 0.15f;
     private const float SplashLayerSpread = 0.9f;
 
-    // The splash's skip ring sits this far under the eye.
-    private const float SplashRingDrop = 0.35f;
-
     // White void motes: count, size range (m), colour (share of the void) and alpha.
     private const int MoteCount = 24;
     private const float MoteTint = 0.6f;
@@ -143,6 +140,9 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
 
     // Where the screen floats: scaled and lifted so its art fits the view and stays above the floor.
     private LoadingLayout layout = new(PanelWidth / 1920f, EyeHeight, EyeHeight);
+
+    // How far out the rings stand: the panel's distance, or nearer under the splash logo.
+    private float ringDistance = RingDistance;
 
     // Eye height the current screen is laid out for: the head's at adoption on the flight screen, whose globe and
     // sky share one centre only seen from there; the standard 1.6 m elsewhere.
@@ -566,6 +566,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         else
             InkDarkArt(target);
         eyeHeight = EyeHeight;
+        ringDistance = RingDistance;
         if (look == LoadingLook.Plane)
         {
             planetarium.Find(canvas, kept);
@@ -600,12 +601,22 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         toPalette = LoadingPalette.Default;
         InkDarkArt(LoadingPalette.Default);
         canvasWidth = root.rect.width > 0f ? root.rect.width : 1920f;
-        splash.Place(splashCam, canvas, out _, out _, out var width);
+        splash.Place(splashCam, canvas, out var at, out _, out var width);
         var eye = cam.transform.localPosition.y;
+        var metersPerUnit = width > 0f ? width / canvasWidth : PanelWidth / canvasWidth;
+        // The skip ring stands nearer, under the eye's sight line to the logo's bottom (the canvas centre is at the
+        // eye; layers spread back later only shrink the logo, so the ring stays clear).
+        KeptBounds(root, out _, out _, out var minY, out _);
+        ringDistance = LoadingLayout.SplashRingDistance;
         layout = new LoadingLayout(
-            width > 0f ? width / canvasWidth : PanelWidth / canvasWidth,
+            metersPerUnit,
             eye,
-            eye - SplashRingDrop
+            LoadingLayout.SightBottom(
+                eye,
+                Mathf.Max(0f, -minY) * metersPerUnit,
+                Vector3.Distance(splashCam.transform.position, at),
+                ringDistance
+            )
         );
         splash.Adopt(splashCam);
         Spread(canvas, SplashLayerStep, SplashLayerSpread);
@@ -934,17 +945,48 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         progressBack.color = new Color(1f, 1f, 1f, 0.12f);
     }
 
-    /// <summary>Progress and skip rings just under the art, a little in front of it, <see cref="LoadingLayout.RingDegrees"/>
-    /// across from the eye.</summary>
+    /// <summary>Progress and skip rings just under the art, in front of it, <see cref="LoadingLayout.RingDegrees"/>
+    /// across from the eye at whichever distance they stand.</summary>
     private void PlaceProgress()
     {
-        var height = layout.RingCenter(RingSize);
+        var share = ringDistance / RingDistance;
+        var height = layout.RingCenter(RingSize * share);
         var position = origin.TransformPoint(
-            anchor + Vector3.up * height + facing * new Vector3(0f, 0f, RingDistance)
+            anchor + Vector3.up * height + facing * new Vector3(0f, 0f, ringDistance)
         );
         var rotation = origin.rotation * facing;
+        var scale = Vector3.one * (RingSize / 128f * share);
         progressRing.SetPositionAndRotation(position, rotation);
         skipRing.SetPositionAndRotation(position, rotation);
+        progressRing.localScale = scale;
+        skipRing.localScale = scale;
+    }
+
+    /// <summary>Degrees between the lowest drawn corner of the shown kept art and the skip ring's top, seen from
+    /// <paramref name="eye"/>: positive while the ring sits clear under the art (self-test).</summary>
+    internal float SkipRingClearance(Vector3 eye)
+    {
+        var art = float.MinValue;
+        foreach (var g in kept)
+        {
+            if (g == null || !g.isActiveAndEnabled)
+                continue;
+            var rt = g.rectTransform;
+            var r = Drawn(g, rt.rect, rt.pivot);
+            Corners[0] = new Vector3(r.xMin, r.yMin);
+            Corners[1] = new Vector3(r.xMax, r.yMin);
+            for (int i = 0; i < 2; i++)
+                art = Mathf.Max(art, DegreesUnder(eye, rt.TransformPoint(Corners[i])));
+        }
+        var ring = (RectTransform)skipRing;
+        var top = DegreesUnder(eye, ring.TransformPoint(new Vector3(0f, ring.rect.yMax)));
+        return art == float.MinValue ? float.MaxValue : top - art;
+    }
+
+    private static float DegreesUnder(Vector3 eye, Vector3 p)
+    {
+        var d = p - eye;
+        return Mathf.Atan2(-d.y, new Vector2(d.x, d.z).magnitude) * Mathf.Rad2Deg;
     }
 
     private void BuildLabel()
@@ -1170,31 +1212,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private void Fit(RectTransform root)
     {
         canvasWidth = root.rect.width > 0f ? root.rect.width : 1920f;
-        float minX = float.MaxValue,
-            minY = float.MaxValue,
-            maxX = float.MinValue,
-            maxY = float.MinValue;
-        foreach (var g in kept)
-        {
-            var rt = g.rectTransform;
-            var r = Drawn(g, rt.rect, rt.pivot);
-            Corners[0] = new Vector3(r.xMin, r.yMin);
-            Corners[1] = new Vector3(r.xMin, r.yMax);
-            Corners[2] = new Vector3(r.xMax, r.yMin);
-            Corners[3] = new Vector3(r.xMax, r.yMax);
-            var rise = look == LoadingLook.Plane ? planetarium.RiseLeft(rt) : 0f;
-            for (int i = 0; i < 4; i++)
-            {
-                Vector2 p = root.InverseTransformPoint(rt.TransformPoint(Corners[i]));
-                p.y += rise;
-                minX = Mathf.Min(minX, p.x);
-                maxX = Mathf.Max(maxX, p.x);
-                minY = Mathf.Min(minY, p.y);
-                maxY = Mathf.Max(maxY, p.y);
-            }
-        }
-        if (minX > maxX)
-            minX = maxX = minY = maxY = 0f;
+        KeptBounds(root, out var minX, out var maxX, out var minY, out var maxY);
         layout = LoadingLayout.Fit(
             minX,
             maxX,
@@ -1219,6 +1237,41 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
                 PanelDistance,
                 eyeHeight
             );
+    }
+
+    /// <summary>The kept art's drawn bounds in <paramref name="root"/>'s units (the flight screen's tilted arcs
+    /// lifted by their rise), all 0 when nothing is kept.</summary>
+    private void KeptBounds(
+        RectTransform root,
+        out float minX,
+        out float maxX,
+        out float minY,
+        out float maxY
+    )
+    {
+        minX = minY = float.MaxValue;
+        maxX = maxY = float.MinValue;
+        foreach (var g in kept)
+        {
+            var rt = g.rectTransform;
+            var r = Drawn(g, rt.rect, rt.pivot);
+            Corners[0] = new Vector3(r.xMin, r.yMin);
+            Corners[1] = new Vector3(r.xMin, r.yMax);
+            Corners[2] = new Vector3(r.xMax, r.yMin);
+            Corners[3] = new Vector3(r.xMax, r.yMax);
+            var rise = look == LoadingLook.Plane ? planetarium.RiseLeft(rt) : 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 p = root.InverseTransformPoint(rt.TransformPoint(Corners[i]));
+                p.y += rise;
+                minX = Mathf.Min(minX, p.x);
+                maxX = Mathf.Max(maxX, p.x);
+                minY = Mathf.Min(minY, p.y);
+                maxY = Mathf.Max(maxY, p.y);
+            }
+        }
+        if (minX > maxX)
+            minX = maxX = minY = maxY = 0f;
     }
 
     /// <summary>The part of the rect an aspect-preserving image really draws (the plane screen's grid rect is

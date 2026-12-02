@@ -48,6 +48,7 @@ internal sealed partial class SelfTestRunner
     int splashCamMask = -1;
     float splashLuma = -1f;
     float splashRingDegrees;
+    float splashRingClear = float.MaxValue;
     bool splashInkReleased;
     ParticleSystemRenderer[] splashRenderers;
     int[] splashVisible;
@@ -119,10 +120,11 @@ internal sealed partial class SelfTestRunner
             if (vr && space != null && space.Shown && space.Look == LoadingLook.Splash)
             {
                 splashShownFrames++;
-                splashRingDegrees = Mathf.Max(
-                    splashRingDegrees,
-                    space.RingDegrees(space.Camera.transform.position, skip: true)
-                );
+                var eye = space.Camera.transform.position;
+                var ringDeg = space.RingDegrees(eye, skip: true);
+                splashRingDegrees = Mathf.Max(splashRingDegrees, ringDeg);
+                if (ringDeg > 0f)
+                    splashRingClear = Mathf.Min(splashRingClear, space.SkipRingClearance(eye));
                 if (splashCam != null)
                     splashCamMask = splashCam.cullingMask;
                 int mask = space.Camera.cullingMask;
@@ -186,7 +188,12 @@ internal sealed partial class SelfTestRunner
             + $"shots {splashShots} (filed under the step running then); clock {splashClock ?? "none"}; "
             + $"void luma at 6 s {(splashLuma >= 0f ? F($"{splashLuma:0.00}") : "n/a")}, "
             + $"ink released {splashInkReleased}; game ring {LoadingSpace.GameRing}, "
-            + F($"skip ring {splashRingDegrees:0.0} deg");
+            + F($"skip ring {splashRingDegrees:0.0} deg, ")
+            + (
+                splashRingClear < float.MaxValue
+                    ? F($"its top {splashRingClear:0.0} deg under the logo")
+                    : "no logo measured under it"
+            );
         if (!splashFound)
             SetupSkip("the boot splash was over before the watch started");
         else if (!Setting("UI.Loading", "LoadingSpace", true))
@@ -203,6 +210,8 @@ internal sealed partial class SelfTestRunner
             Fail("the skip ring draws the generated ring, not the game's UI_Ring_Thin: " + note);
         else if (splashRingDegrees < MinRingDegrees)
             Fail(F($"the skip ring is under {MinRingDegrees:0.0} deg from the eye: ") + note);
+        else if (splashRingClear < 0f)
+            Fail("the skip ring covers the splash logo: " + note);
         else
             stepNote = note;
     }

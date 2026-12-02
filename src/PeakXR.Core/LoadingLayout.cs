@@ -27,6 +27,11 @@ public readonly struct LoadingLayout
     private const float RingGap = 0.04f;
     private const float RingFloor = 0.09f;
 
+    /// <summary>How far out the splash's skip ring stands, in metres. The splash logo reaches about 23 degrees under
+    /// the eye; at the panel distance a ring that far down would hit the floor limit and ride back up into the logo,
+    /// while this near the same angular ring fits between the logo and the floor.</summary>
+    public const float SplashRingDistance = 1.5f;
+
     /// <summary>Panel scale: metres per canvas unit.</summary>
     public readonly float MetersPerUnit;
 
@@ -57,6 +62,16 @@ public readonly struct LoadingLayout
     /// the art, its bottom clear of the floor.</summary>
     public float RingCenter(float size) =>
         MathF.Max(ContentBottom - RingGap - size * 0.5f, RingFloor + size * 0.5f);
+
+    /// <summary>Height above the floor where the eye's sight line to a point <paramref name="drop"/> metres under it,
+    /// <paramref name="distance"/> out, crosses <paramref name="nearDistance"/>: the art's bottom as seen at a ring's
+    /// distance.</summary>
+    public static float SightBottom(
+        float eyeHeight,
+        float drop,
+        float distance,
+        float nearDistance
+    ) => distance > 0f ? eyeHeight - drop * nearDistance / distance : eyeHeight;
 
     /// <summary>Canvas point (<paramref name="x"/>, <paramref name="y"/>) straight ahead at
     /// <paramref name="eyeHeight"/>: the flight screen centres its globe, not its art, so the globe and the sky behind
