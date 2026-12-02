@@ -52,13 +52,70 @@ public static class PackSpawn
     /// into one; <see cref="float.MaxValue"/> for none.</summary>
     public static float BodyGap(Vector3 min, Vector3 max, BodyShape[] body, int count)
     {
+        int searches = 0;
+        return BodyGap(min, max, body, count, ref searches);
+    }
+
+    /// <inheritdoc cref="BodyGap(Vector3, Vector3, BodyShape[], int)"/>
+    /// <param name="searches">Counts the <see cref="SegmentBoxDistance"/> searches run: a capsule whose bound (its
+    /// middle's distance less half its length and its radius) cannot beat the least gap so far is skipped.</param>
+    public static float BodyGap(
+        Vector3 min,
+        Vector3 max,
+        BodyShape[] body,
+        int count,
+        ref int searches
+    )
+    {
         float least = float.MaxValue;
         for (int i = 0; i < count; i++)
         {
             var s = body[i];
+            float bound =
+                BoxDistance((s.A + s.B) * 0.5f, min, max)
+                - (Vector3.Distance(s.A, s.B) * 0.5f)
+                - s.Radius;
+            if (bound >= least)
+                continue;
+            searches++;
             least = MathF.Min(least, SegmentBoxDistance(s.A, s.B, min, max) - s.Radius);
         }
         return least;
+    }
+
+    /// <summary><see cref="MaxPush"/> in <see cref="PushStep"/>s: the push is counted in whole steps, so its cap is
+    /// an exact count and no float sum can stop short of it.</summary>
+    public static readonly int MaxSteps = (int)MathF.Round(MaxPush / PushStep);
+
+    /// <summary>
+    /// The first step count in <paramref name="from"/>..<paramref name="to"/> at which the box, moved that many
+    /// <see cref="PushStep"/>s along <paramref name="way"/>, sits <see cref="Clearance"/> off the body;
+    /// <paramref name="to"/> + 1 when none does. A move of d changes the box's distance to any part by d at most, so
+    /// at a gap g no count short of (<see cref="Clearance"/> - g) / <see cref="PushStep"/> more clears: the march
+    /// skips those and finds the same step the plain march would.
+    /// </summary>
+    public static int ClearStep(
+        Vector3 root,
+        Vector3 way,
+        Vector3 min,
+        Vector3 max,
+        BodyShape[] body,
+        int count,
+        int from,
+        int to,
+        ref int searches
+    )
+    {
+        int k = from;
+        while (k <= to)
+        {
+            var at = root + (way * (k * PushStep));
+            float gap = BodyGap(at + min, at + max, body, count, ref searches);
+            if (gap >= Clearance)
+                return k;
+            k += Math.Max(1, (int)((Clearance - gap) / PushStep));
+        }
+        return to + 1;
     }
 
     /// <summary>The flat way from the body's <paramref name="centre"/> to the pack's: the push keeps the pack on the
@@ -71,51 +128,139 @@ public static class PackSpawn
         return d.LengthSquared() < 1e-12f ? Vector3.UnitZ : Vector3.Normalize(d);
     }
 
-    /// <summary>How many flat ways <see cref="LeastPushWay"/> tries, evenly round, the first being the away way.</summary>
+    /// <summary>How many flat ways <see cref="Spawn{TGround, TWorld}"/> tries, evenly round, the first being the
+    /// away way.</summary>
     public const int Ways = 16;
 
-    /// <summary>
-    /// The flat way out of the first <paramref name="count"/> <paramref name="body"/> capsules that needs the least
-    /// push for the upright box (<paramref name="min"/>-<paramref name="max"/>, item frame) at <paramref name="root"/>:
-    /// the least move from where the pack was let go. <see cref="Ways"/> ways starting at <paramref name="away"/>,
-    /// which wins a tie, so a spawn already clear keeps it. A way still in the body at <see cref="MaxPush"/> loses to
-    /// any that clears.
+    /// <summary>The <paramref name="i"/>th of <see cref="Ways"/> flat ways, turned from <paramref name="away"/>.</summary>
+    public static Vector3 Way(Vector3 away, int i)
+    {
+        float a = i * 2f * MathF.PI / Ways;
+        return new Vector3(
+            (away.X * MathF.Cos(a)) - (away.Z * MathF.Sin(a)),
+            0f,
+            (away.X * MathF.Sin(a)) + (away.Z * MathF.Cos(a))
+        );
+    }
+
+    /// <summary>World geometry that is not the dropper's body: terrain, rock and walls.</summary>
+    public interface IWorldProbe
+    {
+        /// <summary>Whether geometry lies in the world box <paramref name="min"/>-<paramref name="max"/> or on the
+        /// line from <paramref name="from"/> (the box's centre where it was let go) to the box's centre: the line
+        /// finds a box pushed wholly inside a rock, whose surface the box itself no longer meets.</summary>
+        bool Blocked(Vector3 from, Vector3 min, Vector3 max);
+    }
+
+    /// <summary>How far (m) the world check's box keeps inside the pack's sides and top: a pack resting against a
+    /// wall or a branch is clear, one pushed into it is not.</summary>
+    public const float WorldSkin = 0.05f;
+
+    /// <summary>How far (m) the world check's box starts over the pack's bottom. The lift clears the box's corners
+    /// only (<see cref="PackStrap.IGroundProbe"/>), and ground under the middle of a 1.0 by 0.83 m pack can stand over
+    /// them: a 30 degree ridge under its centre rises 0.415 tan 30 = 0.24 m. A wall or a rock stands taller than that.
     /// </summary>
-    public static Vector3 LeastPushWay(
+    public const float WorldFloor = 0.25f;
+
+    /// <summary>
+    /// Where a pack let go at <paramref name="root"/> (from <see cref="PackStrap.DropRoot"/>; the upright box
+    /// <paramref name="min"/>-<paramref name="max"/> in item frame) spawns: pushed flat out of the first
+    /// <paramref name="count"/> <paramref name="body"/> capsules the least way, lifted over the ground
+    /// (<see cref="Place{TProbe}"/>), and clear of the <paramref name="world"/>. The <see cref="Ways"/> ways from
+    /// <paramref name="away"/> (which wins a tie, so a spawn already clear keeps it) are tried from the least push up,
+    /// a way still in the body at <see cref="MaxPush"/> last; the first whose placed box the world leaves clear wins
+    /// (<see cref="WorldSkin"/>, <see cref="WorldFloor"/>). With none, the pack spawns unpushed, only lifted: in the
+    /// body as before rather than in a wall (#257: a climb's drop below pushed it toward the rock the hands held).
+    /// <paramref name="searches"/> counts the capsule searches run. Once a drop, not per frame.
+    /// </summary>
+    public static Vector3 Spawn<TGround, TWorld>(
+        ref TGround ground,
+        ref TWorld world,
         Vector3 root,
         Vector3 min,
         Vector3 max,
         BodyShape[] body,
         int count,
-        Vector3 away
+        Vector3 away,
+        out float pushed,
+        out float lifted,
+        out int searches
     )
+        where TGround : struct, PackStrap.IGroundProbe
+        where TWorld : struct, IWorldProbe
     {
-        var best = away;
-        float bestPush = float.MaxValue;
+        searches = 0;
+        Span<int> need = stackalloc int[Ways];
         for (int i = 0; i < Ways; i++)
         {
-            float a = i * 2f * MathF.PI / Ways;
-            var way = new Vector3(
-                (away.X * MathF.Cos(a)) - (away.Z * MathF.Sin(a)),
-                0f,
-                (away.X * MathF.Sin(a)) + (away.Z * MathF.Cos(a))
+            need[i] = ClearStep(
+                root,
+                Way(away, i),
+                min,
+                max,
+                body,
+                count,
+                0,
+                MaxSteps,
+                ref searches
             );
-            float s = 0f;
-            while (
-                s < bestPush
-                && s <= MaxPush
-                && BodyGap(root + (way * s) + min, root + (way * s) + max, body, count) < Clearance
-            )
-                s += PushStep;
-            if (s < bestPush)
-            {
-                bestPush = s;
-                best = way;
-            }
-            if (bestPush == 0f)
-                break;
+            // Clear where it was let go: no way pushes, so the world cannot pick another.
+            if (need[i] == 0)
+                return Place(
+                    ref ground,
+                    root,
+                    min,
+                    max,
+                    body,
+                    count,
+                    away,
+                    0,
+                    out pushed,
+                    out lifted,
+                    ref searches
+                );
         }
-        return best;
+        var from = root + ((min + max) * 0.5f);
+        var skinMin = new Vector3(WorldSkin, WorldFloor, WorldSkin);
+        var skinMax = new Vector3(WorldSkin, WorldSkin, WorldSkin);
+        for (int tried = 0; tried < Ways; tried++)
+        {
+            int best = -1;
+            for (int i = 0; i < Ways; i++)
+            {
+                if (need[i] >= 0 && (best < 0 || need[i] < need[best]))
+                    best = i;
+            }
+            need[best] = -1;
+            var at = Place(
+                ref ground,
+                root,
+                min,
+                max,
+                body,
+                count,
+                Way(away, best),
+                MaxSteps,
+                out pushed,
+                out lifted,
+                ref searches
+            );
+            if (!world.Blocked(from, at + min + skinMin, at + max - skinMax))
+                return at;
+        }
+        return Place(
+            ref ground,
+            root,
+            min,
+            max,
+            body,
+            count,
+            away,
+            0,
+            out pushed,
+            out lifted,
+            ref searches
+        );
     }
 
     /// <summary>
@@ -140,27 +285,62 @@ public static class PackSpawn
     )
         where TProbe : struct, PackStrap.IGroundProbe
     {
-        pushed = 0f;
+        int searches = 0;
+        return Place(
+            ref ground,
+            root,
+            min,
+            max,
+            body,
+            count,
+            away,
+            MaxSteps,
+            out pushed,
+            out lifted,
+            ref searches
+        );
+    }
+
+    /// <inheritdoc cref="Place{TProbe}(ref TProbe, Vector3, Vector3, Vector3, BodyShape[], int, Vector3, out float, out float)"/>
+    /// <param name="steps">The push's cap in <see cref="PushStep"/>s, shared by the three rounds: a round pushes
+    /// what the rounds before it left, so the march always ends (#257: a float budget stopped one ulp short of the
+    /// cap and spun the main thread).</param>
+    /// <param name="searches">Counts the capsule searches run.</param>
+    public static Vector3 Place<TProbe>(
+        ref TProbe ground,
+        Vector3 root,
+        Vector3 min,
+        Vector3 max,
+        BodyShape[] body,
+        int count,
+        Vector3 away,
+        int steps,
+        out float pushed,
+        out float lifted,
+        ref int searches
+    )
+        where TProbe : struct, PackStrap.IGroundProbe
+    {
+        int used = 0;
         lifted = 0f;
         for (int pass = 0; pass < 3; pass++)
         {
-            float s = 0f;
-            while (
-                pushed + s < MaxPush
-                && BodyGap(root + (away * s) + min, root + (away * s) + max, body, count)
-                    < Clearance
-            )
-                s = MathF.Min(s + PushStep, MaxPush - pushed);
-            root += away * s;
-            pushed += s;
+            int left = steps - used;
+            int k = Math.Min(
+                ClearStep(root, away, min, max, body, count, 0, left, ref searches),
+                left
+            );
+            root += away * (k * PushStep);
+            used += k;
             float depth = ground.Depth(root, Quaternion.Identity);
             if (depth <= 0f)
                 break;
             root.Y += depth + PackStrap.DropClear;
             lifted += depth + PackStrap.DropClear;
-            if (BodyGap(root + min, root + max, body, count) >= Clearance)
+            if (BodyGap(root + min, root + max, body, count, ref searches) >= Clearance)
                 break;
         }
+        pushed = used * PushStep;
         return root;
     }
 }

@@ -450,11 +450,12 @@ internal sealed class PackHold : IGripExtension
 
     /// <summary>
     /// The upright spawn <paramref name="at"/> moved out of <paramref name="c"/>'s own colliders and the ground (Core
-    /// <see cref="PackSpawn.Place{TProbe}"/>, #257): at the stand-in's place it sat in the carrying arm's capsule or a
+    /// <see cref="PackSpawn.Spawn{TGround, TWorld}"/>, #257): at the stand-in's place it sat in the carrying arm's capsule or a
     /// slope, and the new pack was thrown out at 3.7-5.7 m/s in its first physics step (vanilla's held drop ignores
     /// the dropper for 0.5 s instead, CharacterItems.cs:416, which holds only where the master simulates the pack). The
     /// box is every solid collider the pack spawns with (<see cref="ItemHoldInfo.PackDropFeet"/>), pushed flat the way out that
-    /// needs the least push (<see cref="PackSpawn.LeastPushWay"/>), then lifted over any corner's ground.
+    /// needs the least push and leaves it clear of the world (<see cref="PackSpawn.Spawn{TGround, TWorld}"/>, <see cref="WorldProbe"/>),
+    /// then lifted over any corner's ground.
     /// </summary>
     private static Vector3 Clear(Character c, Backpack pack, Vector3 at)
     {
@@ -463,37 +464,61 @@ internal sealed class PackHold : IGripExtension
             return at;
         int count = BodyShapes(c);
         var ground = new AvatarPoseDriver.FeetProbe(feet);
+        var world = default(WorldProbe);
         var placed = PackSpawn
-            .Place(
+            .Spawn(
                 ref ground,
+                ref world,
                 at.N(),
                 min.N(),
                 max.N(),
                 bodyShapes,
                 count,
-                PackSpawn.LeastPushWay(
-                    at.N(),
-                    min.N(),
-                    max.N(),
-                    bodyShapes,
-                    count,
-                    PackSpawn.Away(
-                        c.Center.N(),
-                        (at + ((min + max) * 0.5f)).N(),
-                        c.data.lookDirection_Flat.N()
-                    )
+                PackSpawn.Away(
+                    c.Center.N(),
+                    (at + ((min + max) * 0.5f)).N(),
+                    c.data.lookDirection_Flat.N()
                 ),
                 out float pushed,
-                out float lifted
+                out float lifted,
+                out int searches
             )
             .U();
         LastDropBox = new Bounds(placed + ((min + max) * 0.5f), max - min);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[inventory] pack drop cleared to {placed} from {at}: pushed {pushed:0.00} m off {count} body colliders, lifted {lifted:0.00} m (box {min} to {max})"
+                $"[inventory] pack drop cleared to {placed} from {at}: pushed {pushed:0.00} m off {count} body colliders ({searches} searches), lifted {lifted:0.00} m (box {min} to {max})"
             )
         );
         return placed;
+    }
+
+    /// <summary>The drop's world check (<see cref="PackSpawn.IWorldProbe"/>): terrain and map geometry, the masks the
+    /// ground probe reads (<c>HelperFunctions.terrainMapMask</c>, HelperFunctions.cs:27). A box query meets a mesh
+    /// collider's surface only, so the line from the let-go centre finds a box pushed wholly inside a rock.</summary>
+    private readonly struct WorldProbe : PackSpawn.IWorldProbe
+    {
+        public bool Blocked(
+            System.Numerics.Vector3 from,
+            System.Numerics.Vector3 min,
+            System.Numerics.Vector3 max
+        )
+        {
+            var centre = ((min + max) * 0.5f).U();
+            return Physics.Linecast(
+                    from.U(),
+                    centre,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                )
+                || Physics.CheckBox(
+                    centre,
+                    ((max - min) * 0.5f).U(),
+                    Quaternion.identity,
+                    HelperFunctions.terrainMapMask,
+                    QueryTriggerInteraction.Ignore
+                );
+        }
     }
 
     /// <summary>The box round <paramref name="corners"/> (item frame); false for none.</summary>
