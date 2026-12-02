@@ -372,13 +372,15 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         VRInput.HeadTracked ? BodySlotLayout.HeadYawDeg(VRInput.HeadRotation.N()) : 0f;
 
     /// <summary>What shows for the current look: the floor only under the plain screens, the progress ring for
-    /// loads (not the flight screen, which draws its own ring), the skip ring for the splash, motes in the white
-    /// void, the label while leaving.</summary>
+    /// loads (the flight screen too: its own bar does not show in the planetarium), the skip ring for the splash,
+    /// motes in the white void, the label while leaving.</summary>
     private void ApplyLook()
     {
         UseRingSprite();
         floor.SetActive(LoadingLooks.HasFloor(look));
-        progressRing.gameObject.SetActive(look is LoadingLook.Simple or LoadingLook.White);
+        progressRing.gameObject.SetActive(
+            look is LoadingLook.Simple or LoadingLook.Plane or LoadingLook.White
+        );
         skipRing.gameObject.SetActive(look == LoadingLook.Splash);
         leaving.SetActive(look == LoadingLook.Leaving);
         fadeSphere.gameObject.SetActive(look != LoadingLook.Leaving);
