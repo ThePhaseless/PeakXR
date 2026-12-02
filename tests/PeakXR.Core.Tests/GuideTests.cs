@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace PeakXR.Core.Tests;
 
 public class GuideTests
@@ -379,5 +381,35 @@ public class GuideTests
             demo.Sounds,
             s => s.Sound == CueSound.WouldWork && Math.Abs(s.Time - item.To) < 0.01f
         );
+    }
+
+    [Fact]
+    public void ItemProps_DrawTheGameItem_OnlyWhereTheyStandForOne()
+    {
+        // The hand-held pickups are an apple, the piton demo's rod a piton, the roasting stick a marshmallow; the rest
+        // (walls, ropes, friends, cues) stay primitives.
+        const string apple = "Apple Berry Red";
+        var expected = new[]
+        {
+            (GuideTopic.Grab, GuideShape.Ball, apple),
+            (GuideTopic.Throw, GuideShape.Ball, apple),
+            (GuideTopic.Eat, GuideShape.Ball, apple),
+            (GuideTopic.Holster, GuideShape.Ball, apple),
+            (GuideTopic.Backpack, GuideShape.Ball, apple),
+            (GuideTopic.Piton, GuideShape.Rod, "ClimbingSpike"),
+            (GuideTopic.Cook, GuideShape.Rod, "Marshmallow"),
+            (GuideTopic.ReleaseDrop, GuideShape.Ball, apple),
+            (GuideTopic.GroundPickup, GuideShape.Ball, apple),
+            (GuideTopic.Feed, GuideShape.Ball, apple),
+        };
+        var tagged = new List<(GuideTopic, GuideShape, string)>();
+        for (int i = 0; i < (int)GuideTopic.Count; i++)
+        {
+            var demo = GuideTable.Get((GuideTopic)i);
+            foreach (var p in demo.Props)
+                if (p.Item != null)
+                    tagged.Add((demo.Topic, p.Shape, p.Item));
+        }
+        Assert.Equal(expected, tagged);
     }
 }

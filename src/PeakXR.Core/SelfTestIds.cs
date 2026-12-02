@@ -343,6 +343,7 @@ public static class SelfTestIds
         "vr.570-basketball-no-dribble",
         "vr.29-ground-backpack",
         "vr.30-guide",
+        "vr.30b-practice-offer",
         "vr.31-practice",
         "vr.32-shoulder-stash",
         "vr.33-ragdoll-arms",
