@@ -223,6 +223,25 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.5f);
     }
 
+    /// <summary>Around a wheel shot: the centre text is active and reads <paramref name="want"/>, so the shot shows it
+    /// (#257: a VR wheel shot once lacked the text that <see cref="WheelHover"/> had just checked).</summary>
+    static string CentreTextShown(int panel, string want, string what, List<string> fails)
+    {
+        var w = PackWheelView.Wheel(panel);
+        var t = w != null ? w.chosenItemText : null;
+        string text = t != null ? t.text : "no wheel";
+        bool active = t != null && t.isActiveAndEnabled;
+        if (
+            !active
+            || string.IsNullOrEmpty(text)
+            || !string.Equals(text, want, System.StringComparison.Ordinal)
+        )
+            fails.Add(
+                $"{what} centre text '{text}' (active {active}) at the shot, vanilla '{want}': {PackNote()}"
+            );
+        return $"{what} centre text '{text}'";
+    }
+
     /// <summary>Vanilla's TAKEITEM text for a filled pocket (BackpackWheel.cs:227-233).</summary>
     static string TakeText(BackpackData data, int pocket)
     {
