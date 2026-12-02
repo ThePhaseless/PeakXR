@@ -547,13 +547,15 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             int n = RowsOutside(settings);
             if (n > 0)
                 outside.Add($"{group.Title} {n}");
-            CutCaptions(settings, group.Title, cut);
+            CutCaptions(settings, group.Title, "PeakXR_Action", cut);
             if (group.Rows.Count > most)
             {
                 most = group.Rows.Count;
                 longest = group.Title;
             }
         }
+        // Every fill rebuilds the rail with the same chips, so one look at them is enough.
+        CutCaptions(settings, "rail", "PeakXR_Chip_", cut);
         VRTabGrid.Select(settings, "PEAKXR_GROUP_Comfort");
         yield return Wait(0.8f);
         yield return ShotAt("02-settings-vr-comfort", CentreOf(settings.transform));
@@ -610,14 +612,23 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (outside.Count > 0)
             Fail($"rows outside the settings window: {string.Join(", ", outside)}; {note}");
         else if (cut.Count > 0)
-            Fail($"action button captions cut short: {string.Join(", ", cut)}; {note}");
+            Fail(
+                $"button captions cut short or wider than their button: {string.Join(", ", cut)}; {note}"
+            );
         else
             stepNote = note;
     }
 
-    /// <summary>Action buttons of the page on show (<c>InfoCell</c> clones, "PeakXR_Action") whose caption ends in an
-    /// ellipsis: the Sandbox page's Item room button read "ENTE~" in the headset.</summary>
-    static void CutCaptions(SharedSettingsMenu settings, string page, List<string> cut)
+    /// <summary>Buttons of the window on show whose name starts with <paramref name="namePrefix"/> ("PeakXR_Action"
+    /// for <c>InfoCell</c> clones, "PeakXR_Chip_" for rail chips) whose caption ends in an ellipsis or is drawn wider
+    /// than the button: the Sandbox page's Item room button read "ENTE~" in the headset, and a NoWrap chip caption
+    /// spills past its chip without any ellipsis (#19).</summary>
+    static void CutCaptions(
+        SharedSettingsMenu settings,
+        string page,
+        string namePrefix,
+        List<string> cut
+    )
     {
         foreach (
             var button in settings.m_settingsContentParent.GetComponentsInChildren<UnityEngine.UI.Button>(
@@ -625,17 +636,24 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             )
         )
         {
-            if (button.name != "PeakXR_Action")
+            if (!button.name.StartsWith(namePrefix, StringComparison.Ordinal))
                 continue;
             var text = button.GetComponentInChildren<TMPro.TMP_Text>(false);
             if (text == null)
                 continue;
             text.ForceMeshUpdate();
-            if (text.isTextTruncated)
+            float scale = button.transform.lossyScale.x;
+            float buttonWidth = ((RectTransform)button.transform).rect.width;
+            // The drawn caption in pixels of the button's own rect.
+            float drawn =
+                text.GetRenderedValues(true).x
+                * text.transform.lossyScale.x
+                / (scale > 0f ? scale : 1f);
+            if (text.isTextTruncated || drawn - buttonWidth > 1f)
                 // Which side cut it: the caption's own width, its text rect, or the button (the control area).
                 cut.Add(
                     F(
-                        $"{page} \"{text.text}\" (needs {text.preferredWidth:0} px, text {text.rectTransform.rect.width:0}, button {((RectTransform)button.transform).rect.width:0})"
+                        $"{page} \"{text.text}\" (needs {text.preferredWidth:0} px, drawn {drawn:0} px, text {text.rectTransform.rect.width:0}, button {buttonWidth:0}{(text.isTextOverflowing ? ", overflowing" : "")})"
                     )
                 );
         }
