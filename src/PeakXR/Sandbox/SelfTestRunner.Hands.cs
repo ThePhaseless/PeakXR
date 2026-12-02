@@ -59,6 +59,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.509-free-item-prop", 30f, FreeItemPropStep());
         // Restoring: vr.610 fills the pockets and vr.613 starts a friend feed, which go after each step.
         yield return Restoring("vr.610-pockets-full-grab", 40f, PocketsFullGrabStep());
+        yield return Restoring("vr.613-friend-feed", 25f, FriendFeedStep());
         yield return HandStep("vr.10-grab-right", 25f, GrabStep(false));
         yield return HandStep("vr.11-grab-left", 25f, GrabStep(true));
         yield return HandStep("vr.286-quick-release", 25f, QuickReleaseStep());
