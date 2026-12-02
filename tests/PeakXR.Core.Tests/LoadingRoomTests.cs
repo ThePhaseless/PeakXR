@@ -192,3 +192,36 @@ public class HoldToConfirmTests
         Assert.True(h.Update(0.3f, held: true));
     }
 }
+
+public class LoadingRingTests
+{
+    static readonly LoadingLayout Art = new(0.001f, 1.6f, 1.5f);
+
+    [Fact]
+    public void OldSizedRing_SitsWhereTheOldOneDid()
+    {
+        Assert.Equal(1.4f, Art.RingCenter(0.12f), 4);
+        Assert.Equal(0.15f, new LoadingLayout(0.001f, 0.4f, 0.1f).RingCenter(0.12f), 4);
+    }
+
+    [Theory]
+    [InlineData(0.12f)]
+    [InlineData(0.42f)]
+    public void Ring_StaysUnderTheArt(float size) =>
+        Assert.True(Art.RingCenter(size) + size * 0.5f <= Art.ContentBottom - 0.04f + 1e-4f);
+
+    [Fact]
+    public void BigRing_StaysClearOfTheFloor()
+    {
+        var low = new LoadingLayout(0.001f, 0.6f, 0.3f);
+        Assert.True(low.RingCenter(0.42f) - 0.21f >= 0.09f - 1e-4f);
+    }
+
+    [Fact]
+    public void ProgressRing_ReadsAtThePanelDistance()
+    {
+        // HEAD drew a 0.12 m ring at ~2.95 m: 2.3 deg, about 12 px in the eye shot. The floor is over three times that.
+        Assert.True(LoadingLayout.RingDegrees >= 7f);
+        Assert.True(LoadingLayout.RingDegrees <= 10f);
+    }
+}

@@ -68,7 +68,12 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private const float LabelScale = 0.002f;
 
     // Progress and skip rings: the skip ring is faint while the splash can be skipped, filling while a button is held.
-    private const float RingSize = 0.12f;
+    // They stand a little in front of the art, LoadingLayout.RingDegrees across from the eye.
+    private const float RingDistance = PanelDistance - 0.05f;
+    private static readonly float RingSize = VoiceIndicator.WorldSize(
+        RingDistance,
+        LoadingLayout.RingDegrees
+    );
 
     // Most a loading screen's text may grow: past this it would cover the art it labels.
     private const float MaxTextGrowth = 3f;
@@ -929,12 +934,13 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         progressBack.color = new Color(1f, 1f, 1f, 0.12f);
     }
 
-    /// <summary>Progress and skip rings just under the art, a little in front of it.</summary>
+    /// <summary>Progress and skip rings just under the art, a little in front of it, <see cref="LoadingLayout.RingDegrees"/>
+    /// across from the eye.</summary>
     private void PlaceProgress()
     {
-        var height = Mathf.Max(layout.ContentBottom - 0.1f, 0.15f);
+        var height = layout.RingCenter(RingSize);
         var position = origin.TransformPoint(
-            anchor + Vector3.up * height + facing * new Vector3(0f, 0f, PanelDistance - 0.05f)
+            anchor + Vector3.up * height + facing * new Vector3(0f, 0f, RingDistance)
         );
         var rotation = origin.rotation * facing;
         progressRing.SetPositionAndRotation(position, rotation);
@@ -1252,6 +1258,19 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         UIBuild.Stretch(fill.rectTransform);
         ring.gameObject.SetActive(false);
         return ring.transform;
+    }
+
+    /// <summary>Degrees the progress (or the skip) ring covers from <paramref name="eye"/>, as drawn: its canvas width
+    /// at its world scale; 0 while it is hidden (self-test).</summary>
+    internal float RingDegrees(Vector3 eye, bool skip)
+    {
+        var ring = (RectTransform)(skip ? skipRing : progressRing);
+        return ring.gameObject.activeInHierarchy
+            ? MarkSize.Degrees(
+                ring.rect.width * ring.lossyScale.x,
+                Vector3.Distance(eye, ring.position)
+            )
+            : 0f;
     }
 
     /// <summary>Whether the loading space's rings draw the game's UI_Ring_Thin, not the generated one

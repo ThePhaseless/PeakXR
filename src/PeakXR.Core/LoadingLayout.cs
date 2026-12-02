@@ -18,6 +18,15 @@ public readonly struct LoadingLayout
     /// <summary>Lowest the art may come to the room floor, in metres.</summary>
     public const float FloorMargin = 0.25f;
 
+    /// <summary>The progress and skip rings' size from the eye. The game's thin ring at the old 0.12 m drew 2.3 degrees
+    /// (about 12 px of the eye shot, where the bar it replaced ran 100 px): too small to tell a load is running.</summary>
+    public const float RingDegrees = 8f;
+
+    /// <summary>Gap between the art's bottom and the ring's top, and least room under the ring, in metres: the old
+    /// 0.12 m ring sat 0.1 m under the art and never lower than 0.15 m.</summary>
+    private const float RingGap = 0.04f;
+    private const float RingFloor = 0.09f;
+
     /// <summary>Panel scale: metres per canvas unit.</summary>
     public readonly float MetersPerUnit;
 
@@ -43,6 +52,11 @@ public readonly struct LoadingLayout
         ContentBottom = contentBottom;
         CenterX = centerX;
     }
+
+    /// <summary>Height above the floor of the centre of a ring <paramref name="size"/> metres across: its top just under
+    /// the art, its bottom clear of the floor.</summary>
+    public float RingCenter(float size) =>
+        MathF.Max(ContentBottom - RingGap - size * 0.5f, RingFloor + size * 0.5f);
 
     /// <summary>Canvas point (<paramref name="x"/>, <paramref name="y"/>) straight ahead at
     /// <paramref name="eyeHeight"/>: the flight screen centres its globe, not its art, so the globe and the sky behind
