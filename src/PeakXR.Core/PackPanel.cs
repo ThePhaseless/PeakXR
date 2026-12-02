@@ -120,17 +120,19 @@ public static class PackWheelLayout
 /// <summary>
 /// Where a backpack wheel sits in VR: above the carrying hand for your carried pack (the passport's <see cref="BookPose"/>, so
 /// it reads and never covers the pack hanging below the fist), lifted over the item the free hand holds when that
-/// item is under it (<see cref="ItemFloor"/>, vr.588: the wheel is drawn over everything and hid it), or above a pointed pack's top,
-/// nudged toward the eye. Both face the eyes, world-stable, and size the wheel by
+/// item is under it (<see cref="ItemFloor"/>, vr.588: the wheel is drawn over everything and hid it), or on the eye's
+/// line to a pointed pack, <see cref="PackFraction"/> of the way out. Both face the eyes and size the wheel by
 /// <see cref="PackWheelLayout.Diameter"/> where they end up.
 /// </summary>
 public static class PackPanelPose
 {
     static readonly Vector3 Up = new(0f, 1f, 0f);
 
-    /// <summary>A pointed pack's wheel comes this far toward the eye (on the level), metres, so it sits in front of the
-    /// pack.</summary>
-    public const float TowardEye = 0.15f;
+    /// <summary>A pointed pack's wheel sits this fraction of the way from the eye to the pack's centre, on that line: over
+    /// the pack as the eye sees it (the flat game draws its wheel over the pack), and in front of it: 0.45 m (the
+    /// Backpack's drawn half-height) before the centre for any pack 1 m or more out, its lower rim off the ground
+    /// across the 2.2 m reach, and a hand pointing 0.55 m out on the eye's side of it.</summary>
+    public const float PackFraction = 0.55f;
 
     /// <summary>Degrees between the top of the free hand's item and the carried panel's lower edge, as the eye sees
     /// them.</summary>
@@ -249,8 +251,8 @@ public static class PackPanelPose
         }
     }
 
-    /// <summary>A pointed pack's wheel centred on the pack, nudged toward the eye, a square <paramref name="diameter"/> m
-    /// across: the flat game draws its wheel over the pack the player looks at.</summary>
+    /// <summary>A pointed pack's wheel on the eye's line to the pack, <see cref="PackFraction"/> of the way out, facing
+    /// the eye, a square <paramref name="diameter"/> m across; it follows that line as the head moves.</summary>
     /// <param name="packCenter">The centre of the pointed pack in world.</param>
     public static void AtPack(
         Vector3 packCenter,
@@ -261,9 +263,11 @@ public static class PackPanelPose
         out float diameter
     )
     {
-        var flat = new Vector3(eye.X - packCenter.X, 0f, eye.Z - packCenter.Z);
-        var toward = flat.LengthSquared() > 1e-8f ? Vector3.Normalize(flat) * TowardEye : default;
-        position = packCenter + toward;
+        // shortcut: a pack (ground or a friend's worn one) nearer than about 1.2 m puts the wheel within reach of an
+        // outstretched arm (0.6-0.7 m), whose laser then starts past it and cannot hit it; self-tests cannot show this
+        // (their laser starts at the grip, 0.12 m short of the slice). Add a floor, max(PackFraction * D, 0.75 m)
+        // capped before the pack, if the headset check shows it.
+        position = eye + ((packCenter - eye) * PackFraction);
         diameter = PackWheelLayout.Diameter(Vector3.Distance(position, eye), textScale);
         var look = position - eye;
         rotation =
@@ -380,8 +384,8 @@ public readonly struct FocusHand
 
 /// <summary>
 /// Which pointed pack's panel is open, and which hand owns it (#257, decision 7). A pack opens once a hand's armed
-/// pick is within <see cref="OpenReach"/>; it stays while it is within <see cref="CloseReach"/>, live, and some hand's
-/// ray is on the pack or the owner's on the panel, plus <see cref="ReachOut.Grace"/>. When nothing holds it, another pointed pack takes
+/// pick is within <see cref="OpenReach"/>; it stays while it is within <see cref="CloseReach"/>, live, and some hand
+/// holds it: armed on it, or its ray on the panel after it armed on this pack; plus <see cref="ReachOut.Grace"/>. When nothing holds it, another pointed pack takes
 /// over at once. Your carried pack is never here: its panel is always open. Allocation-free.
 /// </summary>
 public sealed class PackPanelFocus
@@ -392,8 +396,8 @@ public sealed class PackPanelFocus
     /// <summary>The open pack's id, -1 none.</summary>
     public int Open { get; private set; } = -1;
 
-    /// <summary>The hand that owns the open panel: 0 left, 1 right, -1 none. The newest hand to arm on the pack, unless
-    /// the owner's ray is on the panel.</summary>
+    /// <summary>The hand that owns the open panel: 0 left, 1 right, -1 none. The newest hand to arm on the pack; when it
+    /// holds nothing, a hand that holds.</summary>
     public int Owner { get; private set; } = -1;
 
     float heldAt;
@@ -405,8 +409,12 @@ public sealed class PackPanelFocus
     bool leftHolds,
         rightHolds;
 
-    /// <summary>The hand (0 left, 1 right) held the open pack at the last step: armed on it, or the owner's ray on
-    /// its panel. The reach-out yields for each such hand, not the owner alone (#257).</summary>
+    // Each hand has armed on the open pack since it opened.
+    bool leftEngaged,
+        rightEngaged;
+
+    /// <summary>The hand (0 left, 1 right) held the open pack at the last step: armed on it, or its ray on the panel
+    /// after arming on this pack. The reach-out yields for each such hand, not the owner alone (#257).</summary>
     public bool Holding(int hand) => hand == 0 ? leftHolds : hand == 1 && rightHolds;
 
     /// <param name="openDistance">Eye to the open pack, metres (ignored when none is open).</param>
@@ -436,20 +444,16 @@ public sealed class PackPanelFocus
             {
                 heldAt = now;
                 // The newest hand to arm on the pack owns it: a resting hand that opened it keeps no claim over the
-                // hand now pointing at it (vr.284). An owner whose ray is on the panel keeps it: a resting hand arming
-                // and lapsing must not close the panel under the laser on its row.
+                // hand now pointing at it, even with its ray on the wheel, which covers the pack (vr.284). Holding no
+                // longer hangs on ownership, so a stray arm that lapses closes nothing under an engaged laser.
                 bool lArms = ArmedOnOpen(in left);
                 bool rArms = ArmedOnOpen(in right);
-                bool ownerOnPanel = Owner == 0 ? left.OnPanel : Owner == 1 && right.OnPanel;
-                if (!ownerOnPanel)
-                {
-                    if (lArms && !leftArmed)
-                        Owner = 0;
-                    else if (rArms && !rightArmed)
-                        Owner = 1;
-                    else if (!(Owner == 0 ? l : r))
-                        Owner = l ? 0 : 1;
-                }
+                if (lArms && !leftArmed)
+                    Owner = 0;
+                else if (rArms && !rightArmed)
+                    Owner = 1;
+                else if (!(Owner == 0 ? l : r))
+                    Owner = l ? 0 : 1;
             }
             else if (now - heldAt > ReachOut.Grace)
                 Reset();
@@ -463,6 +467,8 @@ public sealed class PackPanelFocus
         }
         leftArmed = ArmedOnOpen(in left);
         rightArmed = ArmedOnOpen(in right);
+        leftEngaged |= leftArmed;
+        rightEngaged |= rightArmed;
         leftHolds = Open >= 0 && Holds(in left, 0);
         rightHolds = Open >= 0 && Holds(in right, 1);
     }
@@ -471,14 +477,16 @@ public sealed class PackPanelFocus
     {
         Open = -1;
         Owner = -1;
-        leftArmed = rightArmed = leftHolds = rightHolds = false;
+        leftArmed = rightArmed = leftHolds = rightHolds = leftEngaged = rightEngaged = false;
     }
 
     bool ArmedOnOpen(in FocusHand h) => h.Armed >= 0 && h.Armed == Open;
 
-    // Only the owner's ray on the panel holds it: the panel spans the wheel's 36.9 degrees, and any ray crossing it
-    // would keep the pack open and a neighbouring pack shut.
-    bool Holds(in FocusHand h, int hand) => (h.OnPanel && Owner == hand) || ArmedOnOpen(in h);
+    // A ray on the panel holds it only for a hand that armed on this pack since it opened: the panel spans the wheel's
+    // 36.9 degrees, and a ray that merely crosses it would keep the pack open and a neighbouring pack shut. An engaged
+    // hand's laser slipping off for a frame loses nothing.
+    bool Holds(in FocusHand h, int hand) =>
+        ArmedOnOpen(in h) || (h.OnPanel && (hand == 0 ? leftEngaged : rightEngaged));
 
     bool Opens(in FocusHand h, int closed) =>
         h.Armed >= 0
@@ -492,5 +500,6 @@ public sealed class PackPanelFocus
         Open = pack;
         Owner = hand;
         heldAt = now;
+        leftEngaged = rightEngaged = false;
     }
 }

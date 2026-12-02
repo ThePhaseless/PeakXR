@@ -1953,7 +1953,130 @@ internal sealed partial class SelfTestRunner
         );
     }
 
+    /// <summary>
+    /// The pointed wheel over <paramref name="pack"/> as the eye sees it, in front of it and clear of the ground
+    /// (#257): on the eye's line to the pack's centre within 1 degree, nearer the eye than the pack's nearest solid
+    /// collider, and the eye's line to its lower rim meeting no terrain. Adds a reason to <paramref name="fails"/> for
+    /// each miss.
+    /// </summary>
+    static string WheelOverPack(Item pack, List<string> fails)
+    {
+        var p = Panels.Panel(Inventory.PackPanel.PointedPanel);
+        var eye = VRRig.Instance.Head.position;
+        float off = Vector3.Angle(p.Position - eye, pack.Center() - eye);
+        float wheelAt = Vector3.Distance(p.Position, eye);
+        float packAt = DistanceToColliders(pack, eye);
+        var rim = p.Position - p.Rotation * Vector3.up * (p.Diameter * 0.5f);
+        bool clear =
+            HelperFunctions
+                .LineCheck(
+                    eye,
+                    rim,
+                    HelperFunctions.LayerType.TerrainMap,
+                    0f,
+                    QueryTriggerInteraction.Ignore
+                )
+                .collider == null;
+        if (off > 1f)
+            fails.Add(F($"pointed wheel {off:0.0} deg off the eye's line to the pack's centre"));
+        if (wheelAt >= packAt)
+            fails.Add(
+                F(
+                    $"pointed wheel {wheelAt:0.00} m from the eye, not in front of the pack's {packAt:0.00} m"
+                )
+            );
+        if (!clear)
+            fails.Add("the eye's line to the pointed wheel's lower rim meets the ground");
+        return F(
+            $"pointed wheel over the pack ({off:0.0} deg off), {wheelAt:0.00} m against the pack's {packAt:0.00} m, rim {(clear ? "clear" : "in the ground")}"
+        );
+    }
+
     // ---------------------------------------------------------------- vr.589
+
+    /// <summary>
+    /// vr.589's handoff part (#257): with the wheel closed, B opens it on <paramref name="pack"/> while A is parked,
+    /// then A goes straight to pocket 0's Take slice, never pointed at the pack. The wheel hangs well in front of the
+    /// pack, so A's aim must be more than <see cref="PackDrop.PointAcquire"/> off the pack's centre. With B parked
+    /// away, A's laser alone must keep the wheel open past both graces, A owning and holding it, still on the slice. B
+    /// goes back where it was after.
+    /// </summary>
+    IEnumerator StraightToSlicePart(bool a, Item pack, List<string> notes)
+    {
+        const int pointed = Inventory.PackPanel.PointedPanel;
+        bool b = !a;
+        int ha = a ? 0 : 1;
+        var bPosition = Script(b).Position;
+        var bRotation = Script(b).Rotation;
+        // Both hands up and ahead, armed on no pack, until the wheel closes: A must not be engaged from before.
+        void Park(bool hand)
+        {
+            HeadFrame(out var head, out var forward, out var right);
+            SetHand(
+                hand,
+                head + (forward * 0.3f) + (Vector3.up * 0.3f) + (right * (hand ? -0.15f : 0.15f))
+            );
+        }
+        Park(a);
+        Park(b);
+        yield return UntilPack(
+            () => Panels.PointedPack == null,
+            1f,
+            "the pointed wheel stayed open with both hands parked up and ahead"
+        );
+        if (!stepOk)
+            yield break;
+        yield return PointAtPack(b, () => pack.Center(), pack);
+        if (!stepOk)
+            yield break;
+        yield return AimRow(a, pointed, 0, RowAct.Take);
+        if (!stepOk)
+            yield break;
+        // The pack arms a hand at its centre's angle or when the hand's ray hits it (PackPanel.Offer): neither may hold.
+        var aim = VRRig.Instance.Aim(a);
+        float off = Vector3.Angle(aim.forward, pack.Center() - aim.position);
+        bool rayHits =
+            HandAim.FirstHit(
+                Character.localCharacter,
+                aim.position,
+                aim.forward,
+                PackDrop.PointSearch + 1f,
+                out var hit,
+                QueryTriggerInteraction.Ignore
+            ) && ReferenceEquals(hit.collider.GetComponentInParent<Item>(), pack);
+        if (off <= PackDrop.PointAcquire || rayHits)
+        {
+            Fail(
+                F(
+                    $"setup failed: A's aim on the slice is {off:0.0} deg off the pack's centre (a pack arms within {PackDrop.PointAcquire:0}), its ray on the pack {rayHits}, so the pass shows nothing"
+                )
+            );
+            yield break;
+        }
+        Park(b);
+        // Past B's pick grace and the wheel's (ReachOut.Grace each) and A's dwell.
+        yield return Wait(1f);
+        bool open = ReferenceEquals(Panels.PointedPack, pack);
+        int owner = Panels.PointHand;
+        bool holds = Panels.HoldsPointed(ha);
+        int row = Panels.HandRow(a);
+        Script(b).Position = bPosition;
+        Script(b).Rotation = bRotation;
+        if (!open || owner != ha || !holds || row != 0)
+        {
+            Fail(
+                F(
+                    $"B opened the wheel and left; A's laser on slice 0 ({off:0.0} deg off the pack's centre) did not keep it: open {open}, owner {owner}, A holds {holds}, A's row {row}: "
+                ) + PackNote()
+            );
+            yield break;
+        }
+        notes.Add(
+            F(
+                $"{Side(a)}: B opened the wheel, A straight to its slice {off:0.0} deg off the pack's centre kept it after B left"
+            )
+        );
+    }
 
     /// <summary>
     /// vr.589's prompt part: with the panel on, a ground pack on the head's interact ray reads the game's PICKUP
@@ -2111,11 +2234,8 @@ internal sealed partial class SelfTestRunner
             Script(a).Grip = 0f;
             yield return Wait(0.8f);
 
-            // An empty hand takes into itself.
-            yield return PointAtPack(a, () => pack.Center(), pack);
-            if (!stepOk)
-                yield break;
-            yield return AimRow(a, pointed, 0, RowAct.Take);
+            // An empty hand takes into itself, after B opened the wheel and A went straight to the slice.
+            yield return StraightToSlicePart(a, pack, notes);
             if (!stepOk)
                 yield break;
             // As vanilla's: the Wear slice with the Backpack's icon, pocket 0 the Apple; A's laser there hovers it
@@ -2137,6 +2257,7 @@ internal sealed partial class SelfTestRunner
                 yield break;
             yield return ShotAt($"vr-589-ground-wheel-{Side(a)}", Panels.Panel(pointed).Position);
             size += "; " + WheelSize(pointed, "pointed wheel", sizeFails);
+            size += "; " + WheelOverPack(pack, sizeFails);
             if (sizeFails.Count > 0)
             {
                 Fail(string.Join("; ", sizeFails));
@@ -2557,6 +2678,9 @@ internal sealed partial class SelfTestRunner
         }
         VRRig.Instance.RotateYaw(clearTurn);
         yield return Wait(0.5f);
+        // The pass note's take from the pointed ground pack: the hand's reach to it, and whether the grip skipped it.
+        float takeReach = -1f;
+        bool takeSkipped = false;
 
         IEnumerator Refused(bool left, int panel, int row, RowAct act, DenyReason want, string what)
         {
@@ -2573,7 +2697,11 @@ internal sealed partial class SelfTestRunner
             float mark = CueMark();
             if (act == RowAct.Take)
             {
+                if (panel == pointed && Panels.PointedPack is Item pk)
+                    takeReach = DistanceToColliders(pk, VRRig.Instance.Hand(left).position);
                 yield return GripTo(left, 1f, 0.1f);
+                if (panel == pointed)
+                    takeSkipped = PhysicalInteraction.LastGripSkippedPack;
                 yield return Wait(0.5f);
                 Script(left).Grip = 0f;
             }
@@ -2591,6 +2719,8 @@ internal sealed partial class SelfTestRunner
 
         foreach (bool a in new[] { true, false })
         {
+            takeReach = -1f;
+            takeSkipped = false;
             bool b = !a;
             ClearGroundPacks();
             EmptyHotbar(c);
@@ -2872,7 +3002,9 @@ internal sealed partial class SelfTestRunner
 
             yield return ClearBack();
             notes.Add(
-                $"{Side(a)}: PocketFull, CantHolster, PackFull, PocketsFull (ground grip, full belt), arrival hands, held X carry, drop and put away, {passNote}"
+                F(
+                    $"{Side(a)}: PocketFull, CantHolster, PackFull, PocketsFull (ground grip, full belt: the take's hand {takeReach:0.00} m from the pack, the pack behind the slice {(takeSkipped ? "skipped" : "not a grab target")}), arrival hands, held X carry, drop and put away, {passNote}"
+                )
             );
         }
 

@@ -256,12 +256,13 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>Panel <see cref="CarriedPanel"/> or <see cref="PointedPanel"/>.</summary>
     public PackPanelState Panel(int i) => panels[i];
 
-    /// <summary>The hand that owns the pointed wheel (0 left, 1 right), -1 none: the newest to arm on its pack, whose
-    /// ray on the wheel keeps it open.</summary>
+    /// <summary>The hand that owns the pointed wheel (0 left, 1 right), -1 none: the newest hand to arm on its
+    /// pack.</summary>
     public int PointHand => panels[PointedPanel].Open ? focus.Owner : -1;
 
-    /// <summary>Hand <paramref name="hand"/> (0 left, 1 right) holds the open pointed pack: armed on it, or the owner's
-    /// ray on its wheel (Core <c>PackPanelFocus.Holding</c>). Its reach-out yields.</summary>
+    /// <summary>Hand <paramref name="hand"/> (0 left, 1 right) holds the open pointed pack: armed on it, or its ray on
+    /// its wheel after arming on it (Core <c>PackPanelFocus.Holding</c>); a laser resting on the wheel arms on its pack
+    /// (<see cref="Offer"/>). Its reach-out and pointed pick yield.</summary>
     public bool HoldsPointed(int hand) => panels[PointedPanel].Open && focus.Holding(hand);
 
     /// <summary>The pointed pack (self-test): the ground <c>Backpack</c>, or the wearer's worn view; null none.</summary>
@@ -288,6 +289,19 @@ internal sealed class PackPanel : IGripExtension
     public RowAct HandAct(bool left) => handAct[Index(left)];
 
     public DenyReason HandVerdict(bool left) => handVerdict[Index(left)];
+
+    /// <summary>This hand's laser is on a take or wear slice of the pointed wheel and <paramref name="target"/> is the
+    /// pack that wheel is drawn over (the ground pack, or a friend's worn view): the grip is the slice's, never a grab
+    /// of that pack behind it (#257, vr.590). A hand at the pack itself is past the wheel and its laser misses it.</summary>
+    public bool SliceOverPack(bool left, IInteractible target)
+    {
+        int h = Index(left);
+        var p = panels[PointedPanel];
+        return p.Open
+            && handPanel[h] == PointedPanel
+            && handAct[h] is RowAct.Take or RowAct.Wear
+            && (ReferenceEquals(target, p.Ground) || ReferenceEquals(target, p.Visuals));
+    }
 
     /// <summary>Self-test readouts: the last pocket a put went into (-1 none) and the last refusal at a slice.</summary>
     public int LastPut { get; private set; } = -1;
@@ -339,7 +353,9 @@ internal sealed class PackPanel : IGripExtension
     public bool ClaimPress(in GripHookContext ctx)
     {
         // Only a free hand with its laser on a filled pocket or a Wear slice: a grab target or rock at the hand keeps
-        // its grab.
+        // its grab. The pointed pack itself is none for a hand on its slice (SliceOverPack, PhysicalInteraction.Decide),
+        // but any other item or rock at the hand still wins (kept on purpose: a hand closing on a thing it touches means
+        // that thing).
         int h = Index(ctx.Left);
         return PackHold.PanelOn
             && ctx.Character == Character.localCharacter
@@ -1302,8 +1318,17 @@ internal sealed class PackPanel : IGripExtension
             return;
         if (!rayCast)
             CastRay(c, h, from, dir);
-        // The pack the ray hits is the pick whatever its centre's angle (a big pack seen close).
-        bool onRay = ReferenceEquals(rayTarget[h], target);
+        // The pack the ray hits is the pick whatever its centre's angle (a big pack seen close). So is the open pack
+        // whose wheel the laser rests on, unless the ray hits another pack: the wheel hangs well in front of it
+        // (PackPanelPose.AtPack), so a hand on its slices can aim past PointAcquire off its centre and would never arm,
+        // nor hold the wheel once the hand that opened it leaves (#257).
+        bool onRay =
+            ReferenceEquals(rayTarget[h], target)
+            || (
+                pick.Id == focus.Open
+                && OnPointed(h)
+                && rayTarget[h] is not (Backpack or BackpackOnBackVisuals)
+            );
         float angle = onRay ? 0f : ReachOut.AimDegrees(from.N(), (from + dir).N(), pick.At.N());
         if (angle > PackDrop.PointHold)
             return;
