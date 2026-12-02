@@ -295,6 +295,23 @@ internal sealed partial class SelfTestRunner
         return pack;
     }
 
+    /// <summary>
+    /// vr.590's Worn wall part: how much farther out than <see cref="ToWall"/>'s 0.6 m the body stands. At the stand
+    /// the eye read 0.18-0.32 m from the face and a resting hand sits 0.41 m ahead of the eye, inside the wall, where
+    /// the close on the given Apple is a climb by design (a holding hand climbs on a confirmed hold,
+    /// <c>GripIntent.OnPress</c>). 0.6 m more puts that hand 0.37-0.51 m out, past <see cref="GiveClear"/> (#276).
+    /// </summary>
+    const float WornBack = 0.6f;
+
+    /// <summary>The least distance (m, along the wall's normal) from the face to vr.590's resting give hand. The grip's
+    /// hold probe reaches ClimbRadius 0.1 m plus 0.21 m of allowance along the eye-to-hand ray, which tilts down from
+    /// the rest pose: a hand 0.22 m out read Approach, one inside the face Grab (#276).</summary>
+    const float GiveClear = 0.3f;
+
+    /// <summary>The Worn part's wall hold this far above the body centre (m): 0.15 m under the eye, so from
+    /// <see cref="WornBack"/>'s 0.78-0.92 m it stays inside a player's 1 m reach (<see cref="MaxHandFromEye"/>).</summary>
+    const float WornHoldUp = 0.4f;
+
     /// <summary>A fresh <paramref name="prefab"/> on the back by the script (<c>Backpack.Wear</c>, Backpack.cs:51),
     /// no carry running.</summary>
     IEnumerator WearNew(Backpack prefab)
@@ -3075,7 +3092,19 @@ internal sealed partial class SelfTestRunner
         // goes to the wall again.
         // LetGoAll opens the grips but leaves the scripted hands where they were, in tracking space: back at the same
         // wall, the hand that gripped it is on the hold again, and GiveTo's close there climbed (the Apple fell, and
-        // the shoulder take-off read NotWhileClimbing). Both hands go to rest, and the body must not be climbing.
+        // the shoulder take-off read NotWhileClimbing). Both hands go to rest, and the body must not be climbing. The
+        // rest pose at ToWall's stand still lies 0.09-0.23 m inside the face, so the Worn part, which closes a resting
+        // hand on the given Apple, stands farther out (WornBack).
+        // The pack goes on before the wall goes up: WearNew spawns it 0.55 m ahead of the eye (GroundAhead), which at
+        // the wall lay 0.23-0.29 m inside the test wall's face. PhysX pushed it out into the body, which slid back
+        // 0.14-0.62 m from the stand, a different amount each time (#276). LetGoAll comes back to spawn, where the
+        // last part's wall can still stand ahead (PlaceWall keeps one until the next), so that wall goes first.
+        IEnumerator WearAwayFromWall()
+        {
+            SandboxActions.RemoveWall();
+            yield return WearNew(prefab);
+        }
+
         IEnumerator OffTheWall()
         {
             yield return OpenHands();
@@ -3091,14 +3120,14 @@ internal sealed partial class SelfTestRunner
         foreach (bool a in new[] { true, false })
         {
             bool b = !a;
+            yield return DropHeld();
+            yield return WearAwayFromWall();
             yield return ToWall();
             if (!wallReady)
                 yield break;
             yield return OffTheWall();
             if (!stepOk)
                 yield break;
-            yield return DropHeld();
-            yield return WearNew(prefab);
             yield return ShoulderGrip(a);
             yield return UntilPack(() => HeldCarry(c, a), 2f, "the take-off is not Held");
             if (!stepOk)
@@ -3126,13 +3155,26 @@ internal sealed partial class SelfTestRunner
             yield return ClearBack();
 
             // Worn: B's Apple goes into a pocket of the carried panel, then B grips the wall within the idle.
-            yield return ToWall();
+            yield return WearAwayFromWall();
+            yield return ToWall(back: WornBack);
             if (!wallReady)
                 yield break;
             yield return OffTheWall();
             if (!stepOk)
                 yield break;
-            yield return WearNew(prefab);
+            float giveOff = Vector3.Dot(
+                VRRig.Instance.Hand(b).position - wallFace.point,
+                Flat(wallFace.normal)
+            );
+            if (giveOff < GiveClear)
+            {
+                SetupFailed(
+                    F(
+                        $"the {Side(b)} hand at rest is {giveOff:0.00} m from the wall, under {GiveClear:0.00} m: its close on the given Apple would be a climb (eye {Vector3.Dot(EyeNow() - wallFace.point, Flat(wallFace.normal)):0.00} m, body {Vector3.Dot(c.Center - wallFace.point, Flat(wallFace.normal)):0.00} m from it)"
+                    )
+                );
+                yield break;
+            }
             yield return GiveTo(b, apple);
             if (!stepOk)
                 yield break;
@@ -3170,7 +3212,7 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
             bool pocketable = prefab.UIData.canPocket;
-            yield return GripWall(b);
+            yield return GripWall(b, WornHoldUp);
             if (!stepOk)
                 yield break;
             if (Carrier.Presses != presses)
