@@ -19,6 +19,7 @@ internal sealed class ItemSurface
 
     private const string NoEntrySource = "colliders (no entry)";
     private const string FingerprintOnlySource = "colliders (fingerprint only)";
+    private const string FarEndSource = "colliders (far end on the table)";
     private const string MismatchSource = "colliders (mismatch)";
     private const string NoLiveGroup = "no live group";
     private const string ScaledWindow = "scaled";
@@ -26,6 +27,9 @@ internal sealed class ItemSurface
     private enum State
     {
         Table,
+
+        /// <summary>A far-end-only entry that matches (#263): the gaps read the colliders, the far end the spheres.</summary>
+        FarEnd,
         NoEntry,
         FingerprintOnly,
         Mismatch,
@@ -91,6 +95,7 @@ internal sealed class ItemSurface
         {
             State.Table => TableSource,
             State.FingerprintOnly => FingerprintOnlySource,
+            State.FarEnd => FarEndSource,
             State.Mismatch => MismatchSource,
             _ => NoEntrySource,
         };
@@ -133,8 +138,28 @@ internal sealed class ItemSurface
         return gap * rootScale;
     }
 
+    /// <summary>
+    /// The spheres of a far-end-only entry (#263) are placed for <paramref name="item"/> and <see cref="FarEnd"/> may
+    /// be read; its gaps still read the colliders (<see cref="Ready"/> says no). A part with no spheres is skipped, not
+    /// a fallback, so an open parasol's far end is its stem tip, and nothing is counted in <see cref="Fallbacks"/>.
+    /// False with no fitted part showing, or drawn smaller with no earlier build: the box end stands.
+    /// </summary>
+    public bool FarEndReady(Item item)
+    {
+        if (!ReferenceEquals(item, bound))
+            Bind(item);
+        if (state.State != State.FarEnd)
+            return false;
+        // Drawn smaller, the last build stands, as in Ready.
+        if (HeldItemScale.Scaled(item))
+            return hasBuild && count > 0;
+        if (builtFrame != Time.frameCount)
+            Build(item);
+        return count > 0;
+    }
+
     /// <summary>The drawn end of the item away from <paramref name="from"/> (Core <see cref="DrawnSurface.FarEnd"/>),
-    /// item frame. Call after <see cref="Ready"/> said yes.</summary>
+    /// item frame. Call after <see cref="Ready"/> or <see cref="FarEndReady"/> said yes.</summary>
     public Vector3 FarEnd(Vector3 min, Vector3 max, Vector3 from) =>
         DrawnSurface.FarEnd(centres, radii, count, min.N(), max.N(), from.N()).U();
 
@@ -153,7 +178,7 @@ internal sealed class ItemSurface
         state = StateOf(item);
         hasBuild = false;
         builtFrame = -1;
-        if (state.State != State.Table)
+        if (state.State is not (State.Table or State.FarEnd))
             return;
         var root = item.transform;
         var groups = state.Entry.Groups;
@@ -195,6 +220,9 @@ internal sealed class ItemSurface
             var spheres = groups[i].Spheres;
             if (spheres.Length == 0)
             {
+                // The far end comes from the fitted parts that show (an open parasol's canopy has no spheres).
+                if (state.State == State.FarEnd)
+                    continue;
                 // A part hidden at the held pose shows: this frame reads the colliders rather than miss it.
                 buildFallback = state.Unfitted[i];
                 return;
@@ -256,11 +284,11 @@ internal sealed class ItemSurface
                     $"[avatar] drawn surface {item.name}: {k.Reason}; its colliders stand in"
                 );
             }
-            else if (entry.Groups.Length == 0)
+            else if (!entry.FarEndOnly && entry.Groups.Length == 0)
                 k.State = State.FingerprintOnly;
             else
             {
-                k.State = State.Table;
+                k.State = entry.FarEndOnly ? State.FarEnd : State.Table;
                 k.Unfitted = new string[entry.Groups.Length];
                 for (int i = 0; i < entry.Groups.Length; i++)
                 {

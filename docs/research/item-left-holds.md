@@ -44,12 +44,12 @@ In game (vr.504, run on b85228bb) every changed item's left hold reads like its 
 ## Still off
 
 - C_Knight B, W and Variant: vr.504 sees the convex collider 0.061 m into the left forearm against 0.019. The drawn knight reaches 0.038 against 0.028, so the player sees no clip. Today's plane is the mirror, and the mesh's own leaning plane turns the head. The `HoldSweep.KnownLeft` entries stayed, with this reason, until the drawn-surface table (below) let vr.504 judge the knights on the mesh; they are now gone.
-- Box-collider chess pieces (C_Knight, C_Bishop_m and its Variant, C_Pawn_f and its Variant, C_Queen): their box is up to 0.09 m narrower than the figure on the left hand's side. `ShiftAcross` pulls the left fist onto the box and into the figure: 0.006 m off the mesh against 0.043 in the right. Without the shift the mesh hold matches (0.034), but vr.504's collider gap differs by 0.03. A z plane fits both, but it shows the figure's back. A fix needs the fit and vr.504 to know the drawn surface.
+- C_Knight, the box-collider knight: its box is narrower than the figure on the left hand's side, and `ShiftAcross` pulls the left fist onto the box and into the figure (0.043 m off the mesh against 0.086 in the right). On the drawn-surface table its left forearm fails vr.504 (below), so it keeps its colliders. The other box chess pieces (C_Bishop_m, C_Pawn_f, their Variants and C_Queen) read the table now (#254): their left fist sits 0.034 m off the figure against 0.043 in the right.
 - RitualDagger: the prefab's mesh is even about (-0.501, -0.011, 0.866) at -0.064 (look 0.012 against 0.050). The live dagger, though, is animated off the prefab pose. Offline, the collider asymmetry is 0.030 at x = 0 and 0.026 on today's plane. Run 5 measured 0.056 and 0.002 on the live item. The plane needs measuring on the live pose.
 - FireWood, Mandrake: the planes that fix the forearm turn the branch or show the root's back.
 - AncientIdol: the game's right hold is already inside the idol.
 - CactusBall: the plane is right; the fist gap differs because of the spikes under it.
-- Parasol, Parasol_Roots Variant: the plain mirror curls the hook the other way, and the plane through the stem and the hook, (-0.056, 0.297, 0.953) at 0.040, mirrors the mesh to 1 mm with the same fist gap in game (0.022 in both hands). But it fails vr.244: its far end is the centre of a bounding-box face, which lies about 0.2 m off the tilted stem and so off the plane, and it moves across the hand (-0.12 to 0.09). No shot showed the hook. Parked until vr.244 reads the real far end without losing its half-turn guard on the flag and FireWood.
+- Parasol, Parasol_Roots Variant: the plain mirror curls the hook the other way, and the plane through the stem and the hook, (-0.056, 0.297, 0.953) at 0.040, mirrors the mesh to 1 mm with the same fist gap in game (0.022 in both hands). It was parked because vr.244 read its far end on a bounding-box face about 0.2 m off the tilted stem, which the plane moved across the hand. Their far-end-only table entries (#263) now put the far end on the stem tip, (0.113, 1.496, -0.417), where the plane flips nothing. But the unlisted rule (Origin) passes vr.504 and flips nothing there either, so `surface_check.py` keeps them unlisted, and the hook still curls the other way.
 - Candidates, where a mesh plane looks closer but the hold passes today: Glizzy and its Cattail variant, Marshmallow, the Berrynana peels, Dynamite, Bandages, AloeVera, WarpFungus, BingBong. They stay unchanged until an in-game shot shows today's hold is wrong. #254 records the Glizzy as right under today's half turn.
 
 ## Limits
@@ -134,12 +134,12 @@ Two runs of the generator give byte-identical tables.
 
 `SKIP_PARTS` stays empty. The decompile switches no fitted part off while the item is held. `Item.HideRenderers` runs only from `PutInBackpackRPC` (Item.cs:1315), `CursedSkullVFX` hides its part only in a backpack (CursedSkullVFX.cs:18), `BingBongAudioSwitch` switches audio objects, `WarpCompassVFX` switches post-process volumes, and `Guidebook` switches its canvas, colliders and page spreads (Guidebook.cs:104, 144, 241).
 
-Of the 193 items, 81 have a full entry and 4 a fingerprint-only entry (Amulet_Clone, C_Knight, Pepper Berry, Shell Big). The other 108 have none, because of the fit gates or `EXCLUDE`. Items without a full entry keep their colliders and every workaround. 80 items read the table. EarlyWorm has an entry but is never fitted, because it has no solid collider once held.
+Of the 193 items, 86 have a full entry, 7 a far-end-only entry (RitualDagger, Flag_Plantable_Checkpoint, FireWood, C_Knight, Pepper Berry and both parasols, #263) and 2 a fingerprint-only entry (Amulet_Clone, Shell Big). The other 98 have none, because of the fit gates or `EXCLUDE`. The box chess pieces C_Bishop_m, C_Pawn_f, their Variants and C_Queen get a near-gate allowance (`NEAR_GATE_ALLOW`: 6 mm p90, 26 mm max), which they missed by under 1 mm at p90 (#254). Items without a full entry keep their colliders and every workaround; a far-end-only entry gives only the far end its spheres. 85 items read the table. EarlyWorm has an entry but is never fitted, because it has no solid collider once held.
 
 ### Coverage and pockets
 
 - Every point that a hold or a walked main line asks the table for lies within 0.35 m of the fit's anchors (`outside_near` is 0 on every row).
-- No hold point lies in an interior pocket of the table (`in_pocket` is 0). 55 entries have more than 5 mm of interior underfill near the anchors: the chess bishops and rooks up to 21 mm, the Clusterberries 31 mm. No hold reads there.
+- No hold point lies in an interior pocket of the table (`in_pocket` is 0). 60 full entries have more than 5 mm of interior underfill near the anchors: the chess pieces up to 21 mm, the Clusterberries 31 mm. No hold reads there.
 - No pack or book has an entry. All four packs miss the underfill gate on the worn mesh (near p90: Backpack 30.5 mm, Jetpack 18.5, Rocketpack 11.2, Fannypack 9.7), and every Guidebook variant misses it on its page meshes. Their strap and `BookPoint` holds read the colliders as today, so they need no plane decision. `runtime.py` does not port those holds, so the pack and book rows in the CSV show the generic `Hand_R` hold, and `surface_check.py` stops if a pack or book ever gets a full entry. The held-pose override fits the parts the plan expects: `Backpack/Mesh_Worn` on the Backpack, Fannypack and Jetpack, and `Rocket/Mesh_Ground` on the Rocketpack. All four packs read their PPtrs from the MonoBehaviour's tail.
 
 ### Exclusions
@@ -148,9 +148,9 @@ In every case the mesh fails the same clause, so the colliders were hiding a rea
 
 | Item | Why |
 | --- | --- |
-| C_Knight | Its box collider hides the figure. On the table the left forearm reads 0.059 m deep against the game's -0.001 (mesh 0.060), and vr.504's forearm and mirror clauses fail. Fingerprint-only entry, for its mesh plane. |
+| C_Knight | Its box collider hides the figure. On the table the left forearm reads 0.059 m deep against the game's -0.001 (mesh 0.060), and vr.504's forearm and mirror clauses fail. Far-end-only entry. |
 | HealingPuffShroom | The table moves its plane from Origin to CentreZ, which turns its far end round (vr.244). It is PlanesOut today, so it cannot be pinned. |
-| Pepper Berry | On the table, its listed plane's left forearm reads 0.036 m deeper than the right and the wrist 0.035 m off it (the mesh agrees). Fingerprint-only entry. |
+| Pepper Berry | On the table, its listed plane's left forearm reads 0.036 m deeper than the right and the wrist 0.035 m off it (the mesh agrees). Far-end-only entry. |
 | RitualDagger | On the table the left fist reads 0.029 m and the wrist 0.031 m off the right (the mesh agrees). The live dagger is animated off the prefab pose anyway (see Still off). |
 | Amulet_Clone | At x1 the right fist reads 0.020 m off against the left's 0.000 (mesh 0.018 and 0.000). Fingerprint-only entry. |
 | Amulet_InfiniteStamina | At x1 the left fist reads 0.037 m off against the right's 0.063 (mesh 0.035 and 0.062). |
@@ -171,7 +171,7 @@ No listed plane qualifies for UNLIST, so every one stays (KEEP):
 
 | Item | Why it stays |
 | --- | --- |
-| RitualDagger, FireWood, Pepper Berry, C_Knight, Amulet_Clone | Excluded or fingerprint only, so they read colliders. |
+| RitualDagger, FireWood, Pepper Berry, C_Knight, Amulet_Clone | Excluded (far-end-only entries) or fingerprint only, so they read colliders. |
 | Flag_Plantable_Checkpoint, the four Berrynanas, Mushroom Lace Poison, Shell Big | No full entry. |
 | Amulet_Healing | The unlisted CentreX fails vr.504's fist clause (left 0.000 against right 0.036) and reads worse on the mesh. |
 | MagicBean | The unlisted Origin looks less alike (look p90 0.035 against 0.022). |
@@ -184,16 +184,17 @@ The four kept mesh planes pass vr.504's gap clauses. Mushroom Glow reads the tab
 ### On the final planes
 
 - **Knights (KnownLeft).** On the table, the knights' left forearm reads 0.009 m deeper than the right at x0.75 and 0.007 m at x1. On the colliders it reads 0.038 and 0.047. Every vr.504 clause passes on the table. At x1 the collider model matches the wrist failure seen in game on #254 exactly (left 0.041 against right 0.076). Its forearm reads 0.057 against 0.010, where the game read 0.053 against 0.001. On the table the wrist reads 0.079 against 0.085. KnownLeft can go for C_Knight B, W and Variant (REMOVE).
-- **BalloonBunch.** Without the allowance, the moved grip keeps its move at x0.75 and at game size (tilt 10 and 20 degrees). The right forearm reads 0.055 m and the left 0.055, against a limit of 0.057 (mesh 0.056 and 0.056). The allowance can go (REMOVE), and its removal is required (see Exclusions).
-- **Box chess pieces.** None has a full entry, so they keep their collider fit. The Bishop_m, Pawn_f and Queen figures miss the underfill gate, mostly on its 20 mm near max (23 to 25 mm), and C_Knight is excluded. On the mesh the left fist still sits closer than the right: C_Knight 0.043 against 0.086, C_Bishop_m and its Variant 0.006 against 0.043, C_Pawn_f and its Variant 0.012 against 0.043, C_Queen 0.020 against 0.043.
+- **BalloonBunch.** Without the allowance, the moved grip keeps its move at x0.75 and at game size (tilt 10 and 20 degrees). The right forearm reads 0.055 m and the left 0.055, against a limit of 0.057 (mesh 0.056 and 0.056). The allowance can go (REMOVE), and its removal is required (see Exclusions). It has since been removed (`runtime.MOVES` sets it to 0), so a regenerated `item-surface-holds.csv` reads "KEEP (no table hold)" for it, and its colliders hold moves from CentreX to Origin.
+- **Box chess pieces.** The Bishop_m, Pawn_f and Queen figures missed the underfill gate, mostly on its 20 mm near max (23 to 25 mm). With `NEAR_GATE_ALLOW` they have full entries, and on the table every one reads its left fist 0.034 m off the figure against 0.043 in the right, within vr.504's MirrorGap (on the colliders: C_Bishop_m and its Variant 0.006, C_Pawn_f and its Variant 0.012, C_Queen 0.020). C_Knight stays excluded and on its colliders: 0.043 against 0.086.
 - **Named lines.** All stay (KEEP). Glizzy, Marshmallow and both parasols have no entry. On Glizzy_CattailVariant, the seeded walk finds a line 20 degrees off the named one, spanning 0.18 m of its 0.80 m.
-- **Parasol (#263).** Neither parasol has an entry, because the canopy parts miss the underfill gate. Both read their colliders, where the unlisted rule (Origin) passes vr.504, so they stay unlisted. On the box far end the #263 plane still flips. With the spheres the gate left out, the far end would move off the box face and the flip would go, so the plane can come back once the parasol gets an entry.
-- **Far ends.** Switching vr.244's far end to the table adds no flip on any long-axis item with an entry.
-- **Half turns.** The flag and FireWood have no entry, so vr.244's half-turn guard on them is unchanged.
+- **Parasol (#263).** Neither parasol has a full entry, because the canopy parts miss the underfill gate, so both read their colliders. Their far-end-only entries put the far end on the stem tip, where the #263 plane flips nothing. The unlisted rule (Origin) passes vr.504 and flips nothing there too, so they stay unlisted, with the plane listed or not.
+- **Far ends.** Switching vr.244's far end to the table adds no flip on any long-axis item with a full or far-end-only entry. On the checkpoint flag it removes the box far end's flip.
+- **Half turns.** On the flag's and FireWood's far-end-only entries, vr.244's half-turn guard still catches every plane it catches on the box far end.
 
 ### What changed after the re-measure
 
 - `HoldSweep.KnownLeft` is gone, with its knight entries, its bounded forearm exception and its stale-entry check. vr.504 judges the knights in full on the table, and their listed plane reports no named problem there at x0.75 or x1. A Core test requires a full sphere entry for C_Knight B, W and Variant, so a table that loses them fails the build's tests before the old clip comes back.
 - Every `ItemMirror` plane and every named `GripAlong` line stays, as above. No PIN was needed.
-- The Parasol stays unlisted and #263 closes. Its plane can come back if the parasol gets a table entry.
+- The parasols stay unlisted: with their far end on the table (#263), the unlisted rule still passes. The other far-end-only items take their far end from the table too.
+- The box chess pieces C_Bishop_m, C_Pawn_f, their Variants and C_Queen read the table (#254).
 - The BalloonBunch's `GripMove` allowance is removed: its table entry is valid without it, and the guard and vr.504 now read its forearm against the plain limit.

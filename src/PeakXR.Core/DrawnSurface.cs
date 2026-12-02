@@ -82,7 +82,8 @@ public sealed class SurfaceGroup
 }
 
 /// <summary>One item's table entry: its <c>Hand_R</c> pose and drawn parts for the fingerprint, and its sphere
-/// groups. An entry with no groups is fingerprint only.</summary>
+/// groups. An entry with no groups is fingerprint only; a <see cref="FarEndOnly"/> one has groups but serves only the
+/// far end.</summary>
 public sealed class SurfaceEntry
 {
     public SurfaceEntry(
@@ -91,10 +92,12 @@ public sealed class SurfaceEntry
         Vector3 handRPosition,
         Quaternion handRRotation,
         SurfaceRenderer[] renderers,
-        SurfaceGroup[] groups
+        SurfaceGroup[] groups,
+        bool farEndOnly
     )
     {
         Name = name;
+        FarEndOnly = farEndOnly;
         HasHandR = hasHandR;
         HandRPosition = handRPosition;
         HandRRotation = handRRotation;
@@ -106,6 +109,10 @@ public sealed class SurfaceEntry
 
     /// <summary>The prefab name (no <c>(Clone)</c>).</summary>
     public string Name { get; }
+
+    /// <summary>The spheres missed a fit gate, so gaps read the colliders; they still give the far end the left hold
+    /// checks (#263: a long item's box face lies off its tip). surfaces.py's FAR_END_ONLY.</summary>
+    public bool FarEndOnly { get; }
 
     public bool HasHandR { get; }
 
@@ -399,7 +406,7 @@ public static class DrawnSurface
         return centres[far] + axis * radii[far];
     }
 
-    /// <summary>Reads a table (format v1, tools/mesh/README.md): throws <see cref="InvalidDataException"/> on a wrong
+    /// <summary>Reads a table (format v2, tools/mesh/README.md): throws <see cref="InvalidDataException"/> on a wrong
     /// magic or version, truncation, trailing bytes, a group's renderer index out of range, or spheres on a part with
     /// no mesh.</summary>
     internal static Dictionary<string, SurfaceEntry> Parse(Stream stream)
@@ -416,13 +423,14 @@ public static class DrawnSurface
         )
             throw new InvalidDataException("drawn-surface table: bad magic");
         var version = r.U16();
-        if (version != 1)
-            throw new InvalidDataException($"drawn-surface table: version {version}, expected 1");
+        if (version != 2)
+            throw new InvalidDataException($"drawn-surface table: version {version}, expected 2");
         var count = r.U16();
         var entries = new Dictionary<string, SurfaceEntry>(count, StringComparer.Ordinal);
         for (var n = 0; n < count; n++)
         {
             var name = r.Str();
+            var farEndOnly = r.U8() != 0;
             var hasHandR = r.U8() != 0;
             var handPos = r.Vec3();
             var handRot = new Quaternion(r.F32(), r.F32(), r.F32(), r.F32());
@@ -463,7 +471,15 @@ public static class DrawnSurface
             if (
                 !entries.TryAdd(
                     name,
-                    new SurfaceEntry(name, hasHandR, handPos, handRot, renderers, groups)
+                    new SurfaceEntry(
+                        name,
+                        hasHandR,
+                        handPos,
+                        handRot,
+                        renderers,
+                        groups,
+                        farEndOnly
+                    )
                 )
             )
                 throw new InvalidDataException($"drawn-surface table: {name} twice");
