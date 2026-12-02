@@ -155,6 +155,7 @@ A refused gesture never fails silently. Each refusal calls `ParityFeedback.Denie
 
 - "Too far": interact pressed, nothing picked, and the full-length hand ray hits an interactible past the shortened range (`Interact/InteractPatches.cs:115`, called at `:187`).
 - "Wrong angle": an `overrideFeedAngle` item held at a friend's mouth for the dwell time outside its feed window (`Social/SocialPatches.cs:128`).
+- "Wrong angle": a trigger squeeze with an item a friend can take at their mouth from more than 60° off their front (#119; `SocialHands.UpdateFeed`, Core `FrontPress`), once per press. That squeeze is kept from the item's own use, so it never eats the food on the feeder.
 - "Keep holding": every hammer strike landed before the capped cast time ran out (`Interact/Tools/SpikeHammer.cs:99-100`).
 
 The shared affordance service (`src/PeakXR/UI/Affordance/`) is meant to take over this hook and add the red outline and the reason label.
@@ -191,7 +192,7 @@ Setup: client A is PeakXR in VR (SteamVR first, launch options from the README) 
 3. Items. A picks up an item by hand, swaps slots, drops it, and throws it at a marked target. B confirms the same slot, the item in A's hand, and the landing spot. Repeat left-handed.
 4. Tools. A fires the rope shooter, vine shooter, a dart and the rescue hook at a marked wall or at B, and places a piton with the hammer. Both screens show the same anchor, hit and piton position.
 5. Climbing. A starts a wall climb by grabbing, lunges, climbs a rope and a vine. B sees the climb start, the jump and rope progress at the same height.
-6. Social. A feeds B by holding food at B's mouth, from the front and then from the side. A heals B by pressing a bandage to B's torso. B passes out; A reaches and helps B up, carries B, drops B, and opens B's pack. B's stats and inventory match on both screens.
+6. Social. A feeds B by holding food at B's mouth from the front: it feeds. From B's side and from behind it must not feed, and a trigger squeeze there says "Wrong angle" at B's mouth and does not eat the food on A, also with `Interaction.TriggerEats` on. A heals B by pressing a bandage to B's torso. B passes out; A reaches and helps B up, carries B, drops B, and opens B's pack. B's stats and inventory match on both screens.
 7. Fire. A lights a campfire by hand and cooks food over it. B sees the fire lit and the item cooked.
 8. Beach wake-up. Start a run with VR Skip mode on. B sees A standing up without the fall, as with the game's SkipWakeup tag.
 9. Ping and bugle. A pings with the off hand's B/Y tap and plays the bugle at different pitches. B sees the ping in the same place and hears the pitch change.

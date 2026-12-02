@@ -16,8 +16,9 @@ namespace PeakXR.Sandbox;
 /// the world item with a new held instance (GrabRelease.cs:397).</summary>
 internal sealed partial class SelfTestRunner
 {
-    /// <summary>Set by <see cref="PointFarSetup"/>: the far Apple is armed as too far, the step may press.</summary>
-    bool pointFarReady;
+    /// <summary>Set by <see cref="PointMidSetup"/>: the Apple inside the game's cast is armed as takeable, the step
+    /// may press.</summary>
+    bool pointMidReady;
 
     IEnumerator PointPickupStep()
     {
@@ -373,15 +374,16 @@ internal sealed partial class SelfTestRunner
             yield break;
         DespawnOne(d.gameObject);
 
-        // 10. Refusal: an armed Apple past the eye's reach and the hand pick's says "Too far". The head looks level,
-        // away from E: the game's reach is 2.5 m and its sphere cast 0.75 m (Interaction prefab, not the 2 / 0.5 of
-        // Interaction.cs:7-9), so a look at E would hover it out to about 3.6 m, past the 4 m search for an Apple whose
-        // bounds sit 0.27 m nearer than its centre (run 2026-12-01: no such spot).
-        var spotE = GroundAhead(3.0f);
+        // 10. Refusal: an armed Apple past the pointed reach and the hand pick's says "Too far". The pointed reach is
+        // the game's interact cast, distance + 1.5 area (PointPickup.Reach; 2.5 / 0.75 in the Interaction prefab, not
+        // the 2 / 0.5 of Interaction.cs:7-9, so about 3.6 m), and the search runs 1.5 m past it. The head looks level,
+        // away from E, so the game's own look never hovers it.
+        float reach = PointPickup.Reach(ia);
+        var spotE = GroundAhead(4.0f);
         var e = SpawnTestItem(AppleFragment, spotE);
         if (e == null)
             yield break;
-        yield return RestWithinReach(e, spotE, 2.8f, 3.2f, 3.0f);
+        yield return RestWithinReach(e, spotE, 3.8f, 4.2f, 4.0f);
         LookAtPoint(EyeNow() + Flat(CentreOf(e) - EyeNow()) * 2f, exact: true);
         yield return Wait(0.3f);
         HandBesideHead(true);
@@ -396,13 +398,13 @@ internal sealed partial class SelfTestRunner
         float centreE = Vector3.Distance(eye, CentreOf(e));
         bool seesE = PhysicalInteraction.Visible(eye, CentreOf(e), e);
         string refuseNote = F(
-            $"E {eyeE:0.00} m from the eye (reach {ia.distance:0.00}), centre {centreE:0.00} m (search {PointPick.Search:0.0}), {handE:0.00} m from the hand (hand pick {handPickE:0.00}), seen {seesE}, hovered {Label(ia.currentHovered)}"
+            $"E {eyeE:0.00} m from the eye (reach {reach:0.00}), centre {centreE:0.00} m (search {PointPick.Search(reach):0.0}), {handE:0.00} m from the hand (hand pick {handPickE:0.00}), seen {seesE}, hovered {Label(ia.currentHovered)}"
         );
         notes.Add(refuseNote);
         if (
-            eyeE <= ia.distance + 0.05f
+            eyeE <= reach + 0.05f
             || ia.currentHovered != null
-            || centreE > PointPick.Search - 0.2f
+            || centreE > PointPick.Search(reach) - 0.2f
             || handE - 0.1f <= handPickE
             || !seesE
         )
@@ -439,15 +441,15 @@ internal sealed partial class SelfTestRunner
         yield return GripTo(true, 0f, 0.1f);
         DespawnOne(e.gameObject);
 
-        // 11. Pointing reaches past the glow: the hand-aimed Interact takes F, and the armed "too far" stays quiet. F
-        // rests past the 2.5 m eye reach (Interaction prefab) and inside the pointing hand's pick, about 3.2 m.
-        var spotF = GroundAhead(2.45f);
+        // 11. Inside the game's cast, past Interaction.distance: a grip with the finger on the trigger takes the armed
+        // Apple through the pointed pick, with no "Too far" (#270: it used to refuse what a pointing grip took).
+        var spotF = GroundAhead(2.7f);
         var fItem = SpawnTestItem(AppleFragment, spotF);
         if (fItem == null)
             yield break;
-        yield return RestWithinReach(fItem, spotF, 2.3f, 2.6f, 2.45f);
-        yield return PointFarSetup(rig, ia, fItem, "F", notes);
-        if (!pointFarReady)
+        yield return RestWithinReach(fItem, spotF, 2.5f, 2.9f, 2.7f);
+        yield return PointMidSetup(rig, ia, fItem, "F", true, notes);
+        if (!pointMidReady)
             yield break;
         mark = CueMark();
         yield return GripTo(true, 1f, 0.1f);
@@ -459,20 +461,18 @@ internal sealed partial class SelfTestRunner
             () => Gone(fItem) && HoldsId(appleId)
         );
         string grip11 = PhysicalInteraction.LastGripNote;
-        notes.Add("pointing reach: " + grip11);
+        notes.Add("finger on the trigger: " + grip11);
         if (
             !Gone(fItem)
             || !HoldsId(appleId)
             || !LocalHold.ItemInLeftHand
-            || !grip11.Contains("grip Interact:", StringComparison.Ordinal)
-            || !grip11.Contains("pointing True", StringComparison.Ordinal)
-            || !grip11.Contains("pointed item False", StringComparison.Ordinal)
-            || !grip11.Contains("game hovers False", StringComparison.Ordinal)
+            || !grip11.Contains("grip GrabItem:", StringComparison.Ordinal)
+            || !grip11.Contains("pointed item True", StringComparison.Ordinal)
         )
         {
             Fail(
                 F(
-                    $"a pointing grip on F past the glow: F gone {Gone(fItem)}, held {Label(HeldItem())}, left {LocalHold.ItemInLeftHand}; {grip11}"
+                    $"a grip with the finger on the trigger on F inside the game's cast: F gone {Gone(fItem)}, held {Label(HeldItem())}, left {LocalHold.ItemInLeftHand}; {grip11}"
                 )
             );
             yield break;
@@ -484,32 +484,16 @@ internal sealed partial class SelfTestRunner
         if (!stepOk)
             yield break;
 
-        // 11b. A press landing exactly on 0.6, before the hand reads as pointing, gets no "Too far" either.
-        var spotF2 = GroundAhead(2.45f);
+        // 11b. The same with the index straight: either the pointed pick or the hand-aimed Interact takes it, quietly.
+        var spotF2 = GroundAhead(2.7f);
         var f2 = SpawnTestItem(AppleFragment, spotF2);
         if (f2 == null)
             yield break;
-        yield return RestWithinReach(f2, spotF2, 2.3f, 2.6f, 2.45f);
-        yield return PointFarSetup(rig, ia, f2, "F2", notes);
-        if (!pointFarReady)
+        yield return RestWithinReach(f2, spotF2, 2.5f, 2.9f, 2.7f);
+        yield return PointMidSetup(rig, ia, f2, "F2", false, notes);
+        if (!pointMidReady)
             yield break;
         mark = CueMark();
-        yield return GripTo(true, 0.6f, 0.1f);
-        yield return AimFor(rig, true, () => CentreOf(f2), 0.3f, null);
-        string grip11b = PhysicalInteraction.LastGripNote;
-        notes.Add("press before the point: " + grip11b);
-        if (
-            !grip11b.Contains("grip Interact:", StringComparison.Ordinal)
-            || !grip11b.Contains("pointing False", StringComparison.Ordinal)
-            || !grip11b.Contains("game hovers False", StringComparison.Ordinal)
-        )
-        {
-            SetupSkip("the 0.6 press did not land unclaimed before the point: " + grip11b);
-            yield break;
-        }
-        yield return ExpectNoCue(true, mark);
-        if (!stepOk)
-            yield break;
         yield return GripTo(true, 1f, 0.1f);
         yield return AimFor(
             rig,
@@ -518,83 +502,97 @@ internal sealed partial class SelfTestRunner
             2f,
             () => Gone(f2) && HoldsId(appleId)
         );
-        bool tookF2 = Gone(f2) && HoldsId(appleId);
-        notes.Add(F($"F2 taken after the full grip {tookF2}"));
-        if (tookF2)
+        string grip11b = PhysicalInteraction.LastGripNote;
+        string path11b =
+            grip11b.Contains("grip GrabItem:", StringComparison.Ordinal) ? "pointed pick"
+            : grip11b.Contains("grip Interact:", StringComparison.Ordinal) ? "hand-aimed Interact"
+            : "other";
+        notes.Add(F($"index straight, taken by the {path11b}: {grip11b}"));
+        if (!Gone(f2) || !HoldsId(appleId) || !LocalHold.ItemInLeftHand)
         {
-            yield return ReleaseAndDespawn(true, appleId);
-            if (!stepOk)
-                yield break;
+            Fail(
+                F(
+                    $"a grip with the index straight on F2 inside the game's cast: F2 gone {Gone(f2)}, held {Label(HeldItem())}, left {LocalHold.ItemInLeftHand}; {grip11b}"
+                )
+            );
+            yield break;
         }
-        else
-        {
-            yield return GripTo(true, 0f, 0.1f);
-            if (f2 != null)
-                DespawnOne(f2.gameObject);
-        }
+        yield return ExpectNoCue(true, mark);
+        if (!stepOk)
+            yield break;
+        yield return ReleaseAndDespawn(true, appleId);
+        if (!stepOk)
+            yield break;
 
         // 12. Note.
         Note(string.Join("; ", notes));
     }
 
-    /// <summary>Steps 11 and 11b: the head looks level toward the far Apple (neither its ray nor its sphere cast
-    /// reaches the ground there), the left hand aims at it with the index straight, and the walk has armed it as too
-    /// far. Sets <see cref="pointFarReady"/>; a missing geometry window is a skip, an unarmed Apple a fail.</summary>
-    IEnumerator PointFarSetup(VRRig rig, Interaction ia, Item far, string label, List<string> notes)
+    /// <summary>Steps 11 and 11b: the head looks level toward the Apple (neither its ray nor its sphere cast reaches
+    /// the ground there), the left hand aims at it with the finger on the trigger (<paramref name="trigger"/>) or the
+    /// index straight, and the walk has armed it as takeable: past <c>Interaction.distance</c> from the eye, inside the
+    /// game's cast (<see cref="PointPickup.Reach"/>). Sets <see cref="pointMidReady"/>; a missing geometry window is a
+    /// skip, an Apple not armed as takeable a fail.</summary>
+    IEnumerator PointMidSetup(
+        VRRig rig,
+        Interaction ia,
+        Item item,
+        string label,
+        bool trigger,
+        List<string> notes
+    )
     {
-        pointFarReady = false;
-        var level = EyeNow() + Flat(CentreOf(far) - EyeNow()) * 2f;
+        pointMidReady = false;
+        var level = EyeNow() + Flat(CentreOf(item) - EyeNow()) * 2f;
         LookAtPoint(level, exact: true);
         yield return Wait(0.3f);
         HandBesideHead(true);
-        Script(true).TriggerTouch = false;
+        Script(true).TriggerTouch = trigger;
         Script(true).Trigger = 0f;
         yield return Wait(0.2f);
-        yield return AimFor(rig, true, () => CentreOf(far), 0.3f, null);
-        var aim = rig.Aim(true);
+        yield return AimFor(rig, true, () => CentreOf(item), 0.3f, null);
         var eye = EyeNow();
-        float eyeGap = BoundsGap(far, eye);
-        float handPick = ia.distance - Vector3.Distance(eye, aim.position) + 1.5f * ia.area;
-        float toHand = Vector3.Distance(aim.position, CentreOf(far));
-        string line = AimLineMeets(rig, true, far, CentreOf(far));
+        float reach = PointPickup.Reach(ia);
+        float eyeGap = BoundsGap(item, eye);
+        string line = AimLineMeets(rig, true, item, CentreOf(item));
         var hovered = ia.currentHovered;
         bool thumb = Emotes.GestureEmotes.ThumbPosed(true);
         string note = F(
-            $"{label} {eyeGap:0.00} m from the eye (reach {ia.distance:0.00}), {toHand:0.00} m from the hand (hand pick {handPick:0.00}), aim line {line ?? "meets it"}, hovered {Label(hovered)}, thumb posed {thumb}"
+            $"{label} {eyeGap:0.00} m from the eye (game distance {ia.distance:0.00}, reach {reach:0.00}), finger on the trigger {trigger}, aim line {line ?? "meets it"}, hovered {Label(hovered)}, thumb posed {thumb}"
         );
         notes.Add(note);
         if (
             eyeGap <= ia.distance + 0.05f
-            || toHand >= handPick
+            || eyeGap >= reach - 0.1f
             || line != null
             || hovered != null
             || thumb
         )
         {
-            SetupSkip($"{label} is not only reachable by the pointing hand: {note}");
+            SetupSkip($"{label} is not between the game's distance and its cast's end: {note}");
             yield break;
         }
         bool armed = PointPickup.Armed(true, out var armedItem, out var why, out _);
-        if (!armed || armedItem != far || why != DenyReason.OutOfReach)
+        if (!armed || armedItem != item || why != DenyReason.None)
         {
             Fail(
                 F(
-                    $"the walk never armed {label} as too far (armed {Label(armedItem)}, {why}): the step would not prove the guard; {note}"
+                    $"the walk never armed {label} as takeable (armed {Label(armedItem)}, {why}): {note}"
                 )
             );
             yield break;
         }
         notes.Add(F($"{label} armed as {why}: {ArmedId(true)}"));
-        if (PhysicalInteraction.GripPreview(true) != null)
+        if (!ReferenceEquals(PhysicalInteraction.GripPreview(true), item))
         {
             Fail(
                 F(
-                    $"{label}, armed as too far, glowed: preview {Label(PhysicalInteraction.GripPreview(true))}"
+                    $"{label}, armed as takeable, did not glow: preview {Label(PhysicalInteraction.GripPreview(true))}"
                 )
             );
             yield break;
         }
-        pointFarReady = true;
+        pointMidReady = true;
     }
 
     /// <summary>Drops the held Apple and removes its new ground copy. The snapshot shelters every item alive now from

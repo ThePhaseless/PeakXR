@@ -759,4 +759,64 @@ public class HandOverTests
         h.Update(true, false, true, false, 0.2f, true, gap);
         Assert.Equal(HandOverState.Apply, h.Update(true, false, true, false, 0.2f, true, gap));
     }
+
+    [Fact]
+    public void FrontPress_ArmsOnATriggerSeenUp_AndCuesOncePerPress()
+    {
+        // #119: a squeeze at a friend's mouth from off their front says WrongAngle and must not eat the food yourself.
+        var p = new FrontPress();
+        Assert.False(p.Update(offFront: true, trigger: false));
+        Assert.True(p.OwnsTrigger);
+        Assert.True(p.Update(true, true));
+        Assert.True(p.OwnsTrigger);
+        Assert.False(p.Update(true, true));
+        Assert.True(p.OwnsTrigger);
+        Assert.False(p.Update(true, false));
+        Assert.True(p.Update(true, true));
+    }
+
+    [Fact]
+    public void FrontPress_ATriggerHeldOnArrival_IsLeftAlone()
+    {
+        var p = new FrontPress();
+        Assert.False(p.Update(true, true));
+        Assert.False(p.OwnsTrigger);
+        Assert.False(p.Update(true, true));
+        Assert.False(p.OwnsTrigger);
+    }
+
+    [Fact]
+    public void FrontPress_LeavingWithThePressHeld_KeepsItUntilRelease()
+    {
+        var p = new FrontPress();
+        p.Update(true, false);
+        p.Update(true, true);
+        Assert.False(p.Update(false, true));
+        Assert.True(p.OwnsTrigger);
+        Assert.False(p.Update(false, false));
+        Assert.False(p.OwnsTrigger);
+    }
+
+    [Fact]
+    public void FrontPress_LeavingWithTheTriggerUp_DropsIt()
+    {
+        var p = new FrontPress();
+        p.Update(true, false);
+        Assert.True(p.OwnsTrigger);
+        Assert.False(p.Update(false, false));
+        Assert.False(p.OwnsTrigger);
+        Assert.False(p.Update(true, true));
+    }
+
+    [Fact]
+    public void FrontPress_Reset_ClearsEverything()
+    {
+        var p = new FrontPress();
+        p.Update(true, false);
+        p.Update(true, true);
+        p.Reset();
+        Assert.False(p.OwnsTrigger);
+        Assert.False(p.Update(true, true));
+        Assert.False(p.OwnsTrigger);
+    }
 }

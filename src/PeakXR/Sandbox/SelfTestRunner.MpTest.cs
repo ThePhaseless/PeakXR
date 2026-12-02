@@ -2367,6 +2367,9 @@ internal sealed partial class SelfTestRunner
             yield break;
         var host = Host();
         var rig = VRRig.Instance;
+        yield return MpToHostFront(host);
+        if (!stepOk || stepSkip != null)
+            yield break;
         yield return MpStandOff(host);
         bool walkFed = c.data.lastConsumedItem != consumedBefore;
         if (item == null || HeldItem() != item)
@@ -2662,7 +2665,7 @@ internal sealed partial class SelfTestRunner
         if (c.data.lastConsumedItem != consumedBefore)
             yield return WaitFor(() => HeldItem() != item, 2f);
         var note = F(
-            $"{foodName} closest {GapNote(best)} to the host's head after the squeeze, {atMouth:0.0} s at the mouth, trigger up; {standNote}"
+            $"{foodName} closest {GapNote(best)} to the host's head after the squeeze, {atMouth:0.0} s at the mouth, trigger up; {standNote}; {mpFrontNote}"
         );
         if (c.data.lastConsumedItem == consumedBefore)
             Fail(
@@ -2730,6 +2733,9 @@ internal sealed partial class SelfTestRunner
             );
         Face(HostPart(host, BodypartType.Head));
         yield return Sampled(MoveTrack(left, FetchFrontLow(left), 0.3f), Sample);
+        yield return Sampled(MpToHostFront(host), Sample);
+        if (!stepOk || stepSkip != null)
+            yield break;
         yield return Sampled(MpStepToMouth(host), Sample);
         Face(HostPart(host, BodypartType.Head));
         if (Fed() || used)
@@ -2774,7 +2780,7 @@ internal sealed partial class SelfTestRunner
             Sample();
             yield return null;
         }
-        var note = Seen();
+        var note = Seen() + "; " + mpFrontNote;
         bool fed = Fed();
         if (!fed && HeldItem() == item)
             yield return MoveTrack(left, FetchFrontLow(left), 0.3f);
@@ -2853,24 +2859,26 @@ internal sealed partial class SelfTestRunner
             if (driver != null && driver.HeldBackBody == host)
                 keptFor += Time.unscaledDeltaTime;
         }
-        yield return Sampled(
-            WalkTo(HostCenter, 0.45f, false),
-            () =>
-            {
-                Sample();
-                if (startSpeed < 0f && item != null && item.isUsingSecondary)
-                    startSpeed = new Vector2(
-                        c.data.avarageVelocity.x,
-                        c.data.avarageVelocity.z
-                    ).magnitude;
-            }
-        );
+        void SampleWalk()
+        {
+            Sample();
+            if (startSpeed < 0f && item != null && item.isUsingSecondary)
+                startSpeed = new Vector2(
+                    c.data.avarageVelocity.x,
+                    c.data.avarageVelocity.z
+                ).magnitude;
+        }
+        yield return Sampled(WalkTo(HostCenter, 0.45f, false), SampleWalk);
+        // The walk round to the host's front is a walk too: nothing may start on it either (#93).
+        yield return Sampled(MpToHostFront(host), SampleWalk);
         // Twice the gate: the average decays over the stop, so only a walk's own speed is a fault.
         if (startSpeed > 2f * HandOver.StillSpeed)
         {
             Fail(F($"use-on-friend started on the walk in, A moving {startSpeed:0.00} m/s"));
             yield break;
         }
+        if (!stepOk || stepSkip != null)
+            yield break;
         yield return Sampled(MpStepToMouth(host), Sample);
         float end = Now + GameTiming.Budget(GameTiming.FeedSeconds(item), 8f);
         while (
@@ -2906,7 +2914,7 @@ internal sealed partial class SelfTestRunner
         if (c.data.lastConsumedItem != consumedBefore)
             yield return WaitFor(() => HeldItem() != item, 2f);
         var note = F(
-            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}"
+            $"item closest {GapNote(best)} to the host's mouth, its place on the controller {GapNote(placeBest)}, kept by the host's body {keptFor:0.0} s, {mouthStepNote}; {mpFrontNote}"
         );
         if (c.data.lastConsumedItem == consumedBefore)
             Fail("raised to the host's mouth after the walk in, the food did not feed: " + note);
@@ -3483,6 +3491,51 @@ internal sealed partial class SelfTestRunner
 
     /// <summary>What the last <see cref="MpStepToMouth"/> did, for a reach failure's note.</summary>
     string mouthStepNote = "";
+
+    /// <summary>
+    /// Walks A round the host's head to their front before a feed: food feeds a friend only from
+    /// <see cref="FeedZone.FrontDegrees"/> ahead of their face (#119). Up to four arc steps of at most 45 degrees at A's
+    /// level distance (at least 1 m), each followed by a face-the-host and a fresh reading of A's eye, stop once the eye
+    /// is within <see cref="MpFrontGoal"/>. B turns its look only at checkpoints (tools/MpObserver/Observer.cs:645-661),
+    /// so its front holds still for the step. SKIP when the last reading is still past the cone.
+    /// </summary>
+    IEnumerator MpToHostFront(Character host)
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        for (int walks = 0; ; walks++)
+        {
+            var head = HostPart(host, BodypartType.Head);
+            Face(head);
+            yield return Wait(0.3f);
+            float off = Social.SocialHands.OffFront(host, rig.Head.position);
+            mpFrontNote = F($"A {off:0} deg off the host's front");
+            if (off <= MpFrontGoal || walks >= 4)
+            {
+                if (off > FeedZone.FrontDegrees)
+                    SetupSkip("could not stand in front of the host: " + mpFrontNote);
+                yield break;
+            }
+            var from = c.Center - head;
+            from.y = 0f;
+            var bearing = Vector3.RotateTowards(
+                Flat(from),
+                Flat(host.data.lookDirection_Flat),
+                45f * Mathf.Deg2Rad,
+                0f
+            );
+            var to = head + bearing * Mathf.Max(from.magnitude, 1f);
+            to.y = c.Center.y;
+            yield return MpWalkBounded(() => to, 0.1f, 3f);
+        }
+    }
+
+    /// <summary>How near (degrees) the host's front <see cref="MpToHostFront"/> aims A's eye. The walk steers A's mass
+    /// centre while the eye is judged, so the goal sits well inside <see cref="FeedZone.FrontDegrees"/>.</summary>
+    const float MpFrontGoal = 35f;
+
+    /// <summary>The last <see cref="MpToHostFront"/> reading, for the feed steps' notes.</summary>
+    string mpFrontNote = "";
 
     /// <summary>A held item's centre in the frame of the scripted controller holding it (clamped to 0.6 m).</summary>
     readonly struct HeldGrip
