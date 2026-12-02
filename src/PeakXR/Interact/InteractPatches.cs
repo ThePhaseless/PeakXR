@@ -510,7 +510,10 @@ internal static class InteractPatches
     /// from the game's Climb input setting (:585-588), not a gamepad scheme VR never had; a latched climb ends on a use
     /// press and sets lettingGo (:152-157), which blocks every TryToStartWallClimb (:552) until a use release
     /// (:109-113). A grip climb holds while the grip is closed, so in VR with Grab to climb on the latch stays off, as
-    /// in 3.0.1. Trigger climbing (Grab to climb off) keeps the game's setting. Skipped on games without
+    /// in 3.0.1. A stale lettingGo (:51) from flat play is cleared too: there a use press sets it and StopClimbingRpc
+    /// clears the latch at once (:152-158, :657), so it is left alone and blocks the next grip climb until a use
+    /// release. With the latch kept off before :152 the game never sets lettingGo here, so any one seen is stale.
+    /// Trigger climbing (Grab to climb off) keeps the game's setting. Skipped on games without
     /// ClimbInputSetting.</summary>
     [HarmonyPatch]
     internal static class ClimbHold
@@ -520,16 +523,23 @@ internal static class InteractPatches
         private static MethodBase TargetMethod() =>
             GameMember.Method(typeof(CharacterClimbing), "Update");
 
-        private static void Prefix(CharacterClimbing __instance, ref bool ___climbToggledOn)
+        private static void Prefix(
+            CharacterClimbing __instance,
+            ref bool ___climbToggledOn,
+            ref bool ___lettingGo
+        )
         {
             if (
-                ___climbToggledOn
+                (___climbToggledOn || ___lettingGo)
                 && VRSession.Active
                 && InteractConfig.Instance.PhysicalClimb
                 && Character.localCharacter != null
                 && Character.localCharacter.refs.climbing == __instance
             )
+            {
                 ___climbToggledOn = false;
+                ___lettingGo = false;
+            }
         }
     }
 }
