@@ -343,8 +343,9 @@ internal static class PhysicalInteraction
     }
 
     /// <summary>
-    /// A take from a pack's pocket panel (Inventory.PackPanel): this hand asks for <paramref name="item"/> (a pocket
-    /// item the pack spawned) through the game's own pickup, <c>Item.Interact</c> (Item.cs:578-596), as the wheel does
+    /// A take from a slice of a pack's backpack wheel in VR (Inventory.PackPanel): this hand asks for
+    /// <paramref name="item"/> (a pocket item the pack spawned, or a ground pack from its Wear slice, which goes on the
+    /// back with <paramref name="pocketing"/> set and starts no carry) through the game's own pickup, <c>Item.Interact</c> (Item.cs:578-596), as the wheel does
     /// (BackpackWheel.cs:144-147), and the master's answer runs as a grab's would: the success tick, the Swapped notice,
     /// <see cref="PickupDenied"/>. <paramref name="pocketing"/>: the other hand holds an item, which stays there
     /// (<see cref="InteractPatches.KeepHeldOnPocket"/>); else the item lands in this hand.
@@ -995,14 +996,16 @@ internal static class PhysicalInteraction
             // a join here would pre-empt (extensions are never asked once the press is SecondHand). Only while the
             // runner can claim it (ParasolRunner.ClaimPress: grounded, not climbing): mid-glide the hand joins.
             HeldBothHandsInGame = holding && BothHandsInGame(c, item),
-            // A held pack hangs from its strap (carried or not, the panel on or off), and a laser on a row that would
-            // take claims the grip: neither joins the held item (#257, vr.594 and vr.588; PackPanel.ClaimPress, which
-            // claims only a Take row, is asked instead).
+            // A held pack hangs from its strap (carried or not, the backpack wheel on or off), and a laser on a wheel
+            // slice that would take or wear claims the grip: neither joins the held item (#257, vr.594 and vr.588;
+            // PackPanel.ClaimPress, which claims only a Take or Wear slice, is asked instead).
             HeldStrapCarry = holding && item is Backpack,
             OnPanelRow =
                 Inventory.PackHold.PanelOn
                 && Inventory.PackPanel.Instance.OnRow(hand.Left)
-                && Inventory.PackPanel.Instance.HandAct(hand.Left) == Inventory.RowAct.Take,
+                && Inventory.PackPanel.Instance.HandAct(hand.Left)
+                    is Inventory.RowAct.Take
+                        or Inventory.RowAct.Wear,
             NearHeldItem = holding && !thisHolds && NearItem(item, pos, HeldSurfaceReach),
             AtSecondGrip = holding && !thisHolds && AtSecondGrip(SecondGripProbe(hand.Left, t)),
             BodyClimbing =

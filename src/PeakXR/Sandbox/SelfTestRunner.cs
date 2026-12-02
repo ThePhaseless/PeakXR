@@ -299,6 +299,14 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             );
             yield return EyeStep("vr.508-shadow-shimmer", 240f, ShadowShimmerStep());
             yield return Run("04b-bug-report", 30f, BugReportCheck());
+            if (FlatRun)
+            {
+                yield return Run("04c-flat-pack-wheel", 30f, FlatPackWheelStep());
+                // A timed-out step leaves the wheel open with interact held: closed first, so no Choose runs.
+                Safe("04c.despawn", EndFlatPackWheel);
+            }
+            else if (VRSession.CompatProbe)
+                Skip("04c-flat-pack-wheel", CompatFlatSkip);
             yield return VRStep("vr.08-arm-reach", 15f, ArmReachCheck());
             yield return VRStep("vr.08b-hand-scale", 15f, HandScaleCheck());
             yield return VRStep("vr.281-finger-limits", 15f, FingerLimitsCheck(skeletal: false));

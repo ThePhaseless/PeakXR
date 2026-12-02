@@ -87,7 +87,7 @@ internal sealed class SocialHands : IGripExtension
 
     // ------------------------------------------------------------------ grip hooks
 
-    // A hand whose laser is on a pocket panel row grips for that row (Inventory.PackPanel, registered after this).
+    // A hand whose laser is on a backpack wheel slice grips for that slice (Inventory.PackPanel, registered after this).
     public bool ClaimPress(in GripHookContext ctx) =>
         Ready(ctx.Character)
         && !ctx.ThisHandHolds

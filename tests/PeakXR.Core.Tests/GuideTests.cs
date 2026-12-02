@@ -289,9 +289,9 @@ public class GuideTests
     }
 
     [Fact]
-    public void BackpackDemo_CarriesThePackAndTakesAndPutsThroughItsPanel()
+    public void BackpackDemo_CarriesThePackAndTakesAndPutsThroughItsWheel()
     {
-        // Issue #257: the off hand takes the pack off the shoulder, the other hand points at a pocket row: grip takes,
+        // Issue #257: the off hand takes the pack off the shoulder, the other hand points at a wheel slice: grip takes,
         // open puts; the off hand opens over the shoulder again to wear it.
         var demo = GuideTable.Get(GuideTopic.Backpack);
         Assert.Contains("pack", demo.Caption, StringComparison.Ordinal);
@@ -325,22 +325,41 @@ public class GuideTests
             s => s.Sound == CueSound.WouldWork && Math.Abs(s.Time - leftOpen.Time) < 0.01f
         );
 
-        // A panel and a laser show while the pack is in hand.
-        var panel = Array.Find(demo.Props, p => p.Shape == GuideShape.Panel);
+        // The game's backpack wheel and a laser show while the pack is in hand.
+        var wheel = Array.Find(demo.Props, p => p.Shape == GuideShape.Wheel);
         var laser = Array.Find(demo.Props, p => p.Shape == GuideShape.Laser);
-        Assert.NotNull(panel);
+        Assert.NotNull(wheel);
         Assert.NotNull(laser);
         Assert.Equal(GuideAnchor.Right, laser.Track.Keys[0].Anchor);
         Assert.True(
-            panel.From >= carryFrom && panel.To <= carryTo,
-            "the panel shows only with the pack in hand"
+            wheel.From >= carryFrom && wheel.To <= carryTo,
+            "the wheel shows only with the pack in hand"
         );
         Assert.True(
-            laser.From >= panel.From && laser.To <= panel.To,
-            "the laser points only at a shown panel"
+            laser.From >= wheel.From && laser.To <= wheel.To,
+            "the laser points only at a shown wheel"
         );
 
-        // The take: the right grip closes on a row and an item shows in that hand until the put, where it opens.
+        // The take and put cues sit on the wheel's ring of slices, off its hole.
+        var centre = wheel.Track.Keys[0].Pos;
+        var cues = Array.FindAll(
+            demo.Props,
+            p => p.Shape == GuideShape.Notice && p.From >= laser.From && p.To <= laser.To
+        );
+        Assert.NotEmpty(cues);
+        Assert.All(
+            cues,
+            c =>
+            {
+                float d = Vector3.Distance(c.Track.Keys[0].Pos, centre);
+                Assert.True(
+                    d <= wheel.Size / 2f && d >= wheel.Size / 4f,
+                    $"the cue sits on a slice, {d} m from the wheel's centre"
+                );
+            }
+        );
+
+        // The take: the right grip closes on a slice and an item shows in that hand until the put, where it opens.
         var item = Array.Find(
             demo.Props,
             p => p.Shape == GuideShape.Ball && p.Track.Keys[0].Anchor == GuideAnchor.Right

@@ -30,7 +30,7 @@ internal static class InventoryPatches
                 PackHold.Instance.Tick(c);
                 PackPanel.Instance.Tick(c);
                 SlotGhosts.Ensure();
-                PackPanelView.Ensure();
+                PackWheelView.Ensure();
                 HotbarHider.Sync(SlotGhosts.Showing);
             }
             catch (System.Exception e)
@@ -121,8 +121,8 @@ internal static class InventoryPatches
     }
 
     /// <summary>BackpackOnBackVisuals.Interact_CastFinished (BackpackOnBackVisuals.cs:162-172): a friend's worn pack
-    /// opens its wheel when the hold finishes (the social hold reaches it, SocialHands). With the panel no wheel opens:
-    /// that pack's pointed panel does (<see cref="PackPanel.OpenFor"/>), or Occupied when it is drawn in their hand on
+    /// opens its wheel when the hold finishes (the social hold reaches it, SocialHands). With the panel no HUD wheel opens:
+    /// that pack's pointed wheel in the world does (<see cref="PackPanel.OpenFor"/>), or Occupied when it is drawn in their hand on
     /// this client. A rocket pack still lights.</summary>
     [HarmonyPatch]
     internal static class FriendPackCast

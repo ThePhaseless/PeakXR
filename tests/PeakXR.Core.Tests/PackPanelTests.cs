@@ -1,190 +1,226 @@
 namespace PeakXR.Core.Tests;
 
-/// <summary>The pocket panel (#257): its rows and laser pick, its two poses, the take/put verdicts and which pointed
-/// pack is open.</summary>
+/// <summary>The backpack wheel in VR (#257): its size and laser pick, its two poses, the take/put/wear verdicts and
+/// which pointed pack is open.</summary>
 public class PackPanelTests
 {
     const float T0 = 3000f;
     static readonly Vector3 Eye = new(0f, 1.6f, 0f);
 
-    // ---- Layout ----
+    // ---- Wheel layout ----
 
     [Fact]
-    public void Size_IsRowsTallPlusPadding_AndAFixedNumberOfRowsWide()
-    {
-        var s = PackPanelLayout.Size(4, 0.02f);
-        TestUtil.Near(PackPanelLayout.WidthRows * 0.02f, s.X);
-        TestUtil.Near((4 + 2f * PackPanelLayout.PadRows) * 0.02f, s.Y);
-    }
-
-    [Fact]
-    public void RowCentres_RunTopDown_OneRowApart_AroundTheMiddle()
-    {
-        var top = PackPanelLayout.RowCentre(0, 3, 0.02f);
-        var mid = PackPanelLayout.RowCentre(1, 3, 0.02f);
-        var bottom = PackPanelLayout.RowCentre(2, 3, 0.02f);
-        TestUtil.Near(0.02f, top.Y);
-        TestUtil.Near(0f, mid.Y);
-        TestUtil.Near(-0.02f, bottom.Y);
-        TestUtil.Near(0f, top.X);
-    }
-
-    [Fact]
-    public void WheelDegrees_IsMastersBackpackWheel()
-    {
-        // UI.Wheels.WheelSize's default 0.3 m, drawn ViewDrawScale larger at ViewDistance: about 36.9 degrees.
+    public void Wheel_WheelDegrees_IsMastersBackpackWheel() =>
         TestUtil.Near(
             ReadableText.Degrees(0.3f * WheelPlane.ViewDrawScale, WheelPlane.ViewDistance),
-            PackPanelLayout.WheelDegrees,
+            PackWheelLayout.WheelDegrees,
             0.01f
         );
-    }
 
     [Theory]
     [InlineData(0.3f)]
     [InlineData(0.45f)]
-    [InlineData(2.2f)]
-    public void RowHeight_PanelSpansTheWheel_TextAtLeastPromptDegrees(float d)
-    {
-        float row = PackPanelLayout.RowHeight(d, 1f);
+    [InlineData(1f)]
+    [InlineData(2f)]
+    public void Wheel_Diameter_SpansTheWheel(float d) =>
         TestUtil.Near(
-            PackPanelLayout.WheelDegrees,
-            ReadableText.Degrees(PackPanelLayout.Size(1, row).X, d),
+            PackWheelLayout.WheelDegrees,
+            ReadableText.Degrees(PackWheelLayout.Diameter(d, 1f), d),
             1e-3f
         );
+
+    [Fact]
+    public void Wheel_Diameter_GrowsWithTextScale_AndNeverShrinks()
+    {
+        float d = PackWheelLayout.Diameter(1f, 1f);
+        TestUtil.Near(1.5f * d, PackWheelLayout.Diameter(1f, 1.5f), 1e-5f);
+        TestUtil.Near(ReadableText.Scale(1.5f) * d, PackWheelLayout.Diameter(1f, 1.5f), 1e-5f);
+        TestUtil.Near(d, PackWheelLayout.Diameter(1f, 0.5f), 1e-5f);
+    }
+
+    [Theory]
+    [InlineData(819f, 0.5f)]
+    [InlineData(819f, 2f)]
+    [InlineData(300f, 1f)]
+    public void Wheel_TextFloor_ReadsAtThePromptSizePlusAMargin(float units, float distance)
+    {
+        // A wheel units across spanning WheelDegrees: text TextFloor(units) units tall, seen at its centre.
+        float meters = PackWheelLayout.Diameter(distance, 1f);
+        float text = PackWheelLayout.TextFloor(units) / units * meters;
         Assert.True(
-            ReadableText.Degrees(row * PackPanelLayout.EmFraction, d) >= ReadableText.PromptDegrees
+            ReadableText.Degrees(text, distance) >= 1.1f * ReadableText.PromptDegrees - 1e-3f,
+            $"{ReadableText.Degrees(text, distance)} deg"
         );
     }
 
     [Fact]
-    public void RowHeight_GrowsWithTextScale_AndNeverShrinks()
+    public void Wheel_TextFloor_ForTheGamesRing_IsAbout47()
     {
-        float row = PackPanelLayout.RowHeight(1f, 1f);
-        TestUtil.Near(1.5f * row, PackPanelLayout.RowHeight(1f, 1.5f), 1e-5f);
-        TestUtil.Near(row, PackPanelLayout.RowHeight(1f, 0.5f), 1e-5f);
+        // The game's ring: about 491.4 px drawn at the text's 0.6 scale, so 819 text units across.
+        TestUtil.Near(47.2f, PackWheelLayout.TextFloor(491.4f / 0.6f), 0.2f);
     }
 
-    /// <summary>What a reader sees of a posed panel: every row's name em (taken at the row's centre, the farthest
-    /// spot a row's text sits from the panel centre vertically) at least <see cref="ReadableText.PromptDegrees"/>
-    /// from the eye, and the whole width at least the wheel's angle.</summary>
-    static void AssertReads(Vector3 pos, Quaternion rot, int rows, float scale)
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(45f)]
+    [InlineData(-90f)]
+    [InlineData(203.5f)]
+    public void Wheel_SliceCentre_LiesOnTheDrawnWedge(float up)
     {
-        var size = PackPanelLayout.Size(rows, scale);
-        float across = ReadableText.Degrees(size.X, Vector3.Distance(pos, Eye));
-        Assert.True(across >= PackPanelLayout.WheelDegrees - 0.05f, $"{across} deg across");
-        for (int r = 0; r < rows; r++)
-        {
-            var c = PackPanelLayout.RowCentre(r, rows, scale);
-            // The name starts past the icon: its far end is up to half the panel out from the centre.
-            foreach (float x in new[] { -0.5f, 0.5f })
-            {
-                var at = pos + UnityQuat.Rotate(rot, new Vector3(x * size.X, c.Y, 0f));
-                float em = ReadableText.Degrees(
-                    scale * PackPanelLayout.EmFraction,
-                    Vector3.Distance(at, Eye)
-                );
-                Assert.True(em >= ReadableText.PromptDegrees, $"row {r}: {em} deg em");
-            }
-        }
+        const float d = 0.4f;
+        var c = PackWheelLayout.SliceCentre(up, d);
+        // Back into the slice's own frame (its up on +Y).
+        float a = -up * MathF.PI / 180f;
+        float x = c.X * MathF.Cos(a) - c.Y * MathF.Sin(a);
+        float y = c.X * MathF.Sin(a) + c.Y * MathF.Cos(a);
+        Assert.True(WheelSegment.Contains(x, y, d / (2f * WheelSegment.OuterFraction)));
+        TestUtil.Near(WheelSegment.MidFraction / (2f * WheelSegment.OuterFraction) * d, c.Length());
+        float at = (up + WheelSegment.MidDegrees) * MathF.PI / 180f;
+        TestUtil.Near(-MathF.Sin(at) * c.Length(), c.X);
+        TestUtil.Near(MathF.Cos(at) * c.Length(), c.Y);
     }
 
-    /// <summary>A 3-row panel 1 m ahead of the origin, facing back at it (canvas +Z away from the eye).</summary>
-    static int PickAt(float x, float y, int keep, out bool hit, out float distance) =>
-        PackPanelLayout.Pick(
+    const float WheelD = 0.4f;
+
+    // The game's backpack wheel: segments 45 degrees apart, the first one's up turned past -180 to test the wrap.
+    static readonly float[] Ups = { -157.5f, -112.5f, -67.5f, -22.5f, 22.5f, 67.5f };
+
+    /// <summary>A ray from the origin at the wheel's local (x, y), the wheel 1 m ahead facing back at it.</summary>
+    static int WheelAt(float x, float y, int keep, out bool hit, out float distance) =>
+        PackWheelLayout.Pick(
             Vector3.Zero,
             Vector3.Normalize(new Vector3(x, y, 1f)),
             new Vector3(0f, 0f, 1f),
             Quaternion.Identity,
-            3,
-            0.1f,
+            WheelD,
+            Ups,
             keep,
             out hit,
             out distance
         );
 
-    [Fact]
-    public void Pick_FindsTheRowUnderTheRay()
+    /// <summary>The wheel point at <paramref name="radius"/> (in diameters) and <paramref name="degrees"/> CCW from +Y.</summary>
+    static Vector2 Polar(float radius, float degrees)
     {
-        Assert.Equal(0, PickAt(0f, 0.1f, -1, out bool hit, out float d));
+        float a = degrees * MathF.PI / 180f;
+        return new Vector2(-MathF.Sin(a), MathF.Cos(a)) * radius * WheelD;
+    }
+
+    static int WheelAt(Vector2 p, int keep, out bool hit) =>
+        WheelAt(p.X, p.Y, keep, out hit, out _);
+
+    [Fact]
+    public void WheelPick_EachSliceCentre_IsItsRow()
+    {
+        for (int i = 0; i < Ups.Length; i++)
+        {
+            var c = PackWheelLayout.SliceCentre(Ups[i], WheelD);
+            Assert.Equal(i, WheelAt(c, -1, out bool hit));
+            Assert.True(hit);
+            // Whatever row was kept elsewhere.
+            Assert.Equal(i, WheelAt(c, (i + 3) % Ups.Length, out _));
+        }
+    }
+
+    [Fact]
+    public void WheelPick_Distance_IsMetresAlongTheRay()
+    {
+        var c = PackWheelLayout.SliceCentre(Ups[2], WheelD);
+        WheelAt(c.X, c.Y, -1, out bool hit, out float d);
         Assert.True(hit);
-        TestUtil.Near(new Vector3(0f, 0.1f, 1f).Length(), d, 1e-4f);
-        Assert.Equal(1, PickAt(0.2f, 0f, -1, out _, out _));
-        Assert.Equal(2, PickAt(-0.3f, -0.1f, -1, out _, out _));
+        TestUtil.Near(new Vector3(c.X, c.Y, 1f).Length(), d, 1e-4f);
     }
 
     [Fact]
-    public void Pick_RowEdges_AndTheKeepMargin()
+    public void WheelPick_TheHole_IsOnTheWheelButOnNoSlice()
     {
-        // Rows split at y = +-0.05. Just under the edge is row 1.
-        Assert.Equal(1, PickAt(0f, 0.045f, -1, out _, out _));
-        Assert.Equal(0, PickAt(0f, 0.055f, -1, out _, out _));
-        // Row 0 kept: within 10% of a row past its edge it holds; further it lets go.
-        Assert.Equal(0, PickAt(0f, 0.045f, 0, out _, out _));
-        Assert.Equal(1, PickAt(0f, 0.035f, 0, out _, out _));
-        // A kept row that is not under the ray at all gives way.
-        Assert.Equal(2, PickAt(0f, -0.1f, 0, out _, out _));
-    }
-
-    [Fact]
-    public void Pick_ThePaddingIsOnThePanelButOnNoRow()
-    {
-        // Top padding: 0.15 to 0.175.
-        Assert.Equal(-1, PickAt(0f, 0.16f, -1, out bool hit, out _));
+        Assert.Equal(-1, WheelAt(0f, 0f, -1, out bool hit, out _));
+        Assert.True(hit);
+        Assert.Equal(-1, WheelAt(Polar(0.1f, Ups[1] + 20f), -1, out hit));
         Assert.True(hit);
     }
 
     [Fact]
-    public void Pick_MissesBesideAndBehind()
+    public void WheelPick_AGap_IsNoSlice_ButTheKeptOneHoldsWithinKeepDegrees()
     {
-        // Half width is 0.35.
-        Assert.Equal(-1, PickAt(0.4f, 0f, -1, out bool hit, out _));
+        float mid = (PackWheelLayout.InnerRadius + PackWheelLayout.OuterRadius) * 0.5f;
+        // Past slice 4's end, short of slice 5's start.
+        var gap = Polar(mid, Ups[4] + WheelSegment.EndDegrees + 1.5f);
+        Assert.Equal(-1, WheelAt(gap, -1, out bool hit));
+        Assert.True(hit);
+        Assert.Equal(4, WheelAt(gap, 4, out _));
+        // Before slice 5's start, from the other side.
+        Assert.Equal(5, WheelAt(Polar(mid, Ups[5] + WheelSegment.StartDegrees - 1.5f), 5, out _));
+        // The first slice's start wraps across -180.
+        Assert.Equal(0, WheelAt(Polar(mid, Ups[0] + WheelSegment.StartDegrees - 1.5f), 0, out _));
+        // Past the keep, it lets go.
+        float past = Ups[4] + WheelSegment.EndDegrees + PackWheelLayout.KeepDegrees + 0.3f;
+        Assert.Equal(-1, WheelAt(Polar(mid, past), 4, out _));
+        // A kept slice that is nowhere near gives way to the one under the ray.
+        Assert.Equal(1, WheelAt(PackWheelLayout.SliceCentre(Ups[1], WheelD), 4, out _));
+    }
+
+    [Fact]
+    public void WheelPick_TheKeptSlice_HoldsInwardIntoTheHole_ByKeepRadius()
+    {
+        float on = Ups[3] + WheelSegment.MidDegrees;
+        float inner = PackWheelLayout.InnerRadius;
+        Assert.Equal(-1, WheelAt(Polar(inner - 0.04f, on), -1, out _));
+        Assert.Equal(3, WheelAt(Polar(inner - 0.04f, on), 3, out _));
+        Assert.Equal(-1, WheelAt(Polar(inner - 0.06f, on), 3, out bool hit));
+        Assert.True(hit);
+    }
+
+    [Fact]
+    public void WheelPick_PastTheRim_IsOffTheWheel_EvenKept()
+    {
+        float on = Ups[3] + WheelSegment.MidDegrees;
+        Assert.Equal(3, WheelAt(Polar(0.49f, on), -1, out bool hit));
+        Assert.True(hit);
+        Assert.Equal(-1, WheelAt(Polar(0.52f, on), 3, out hit));
         Assert.False(hit);
-        // The panel behind the hand.
-        int row = PackPanelLayout.Pick(
-            Vector3.Zero,
-            new Vector3(0f, 0f, -1f),
-            new Vector3(0f, 0f, 1f),
-            Quaternion.Identity,
-            3,
-            0.1f,
-            -1,
-            out hit,
-            out _
-        );
-        Assert.Equal(-1, row);
-        Assert.False(hit);
-        // Along the panel's plane.
-        row = PackPanelLayout.Pick(
-            Vector3.Zero,
-            Vector3.UnitX,
-            new Vector3(0f, 0f, 1f),
-            Quaternion.Identity,
-            3,
-            0.1f,
-            -1,
-            out hit,
-            out _
-        );
-        Assert.Equal(-1, row);
+        Assert.Equal(-1, WheelAt(Polar(0.52f, on), -1, out hit));
         Assert.False(hit);
     }
 
     [Fact]
-    public void Pick_FollowsThePanelsRotation()
+    public void WheelPick_FromBehindOrAlongThePlane_IsNoHit()
     {
-        // The panel 1 m to the right, facing back at the origin.
+        foreach (var dir in new[] { new Vector3(0f, 0f, -1f), Vector3.UnitX })
+        {
+            int row = PackWheelLayout.Pick(
+                Vector3.Zero,
+                dir,
+                new Vector3(0f, 0f, 1f),
+                Quaternion.Identity,
+                WheelD,
+                Ups,
+                0,
+                out bool hit,
+                out _
+            );
+            Assert.Equal(-1, row);
+            Assert.False(hit);
+        }
+    }
+
+    [Fact]
+    public void WheelPick_FollowsTheWheelsRotation()
+    {
+        // The wheel 1 m to the right, facing back at the origin.
         var centre = new Vector3(1f, 0f, 0f);
         var rot = UnityQuat.LookRotation(centre, Vector3.UnitY);
+        var c = PackWheelLayout.SliceCentre(Ups[4], WheelD);
+        var at = centre + UnityQuat.Rotate(rot, new Vector3(c.X, c.Y, 0f));
         Assert.Equal(
-            0,
-            PackPanelLayout.Pick(
+            4,
+            PackWheelLayout.Pick(
                 Vector3.Zero,
-                Vector3.Normalize(new Vector3(1f, 0.1f, 0f)),
+                Vector3.Normalize(at),
                 centre,
                 rot,
-                3,
-                0.1f,
+                WheelD,
+                Ups,
                 -1,
                 out bool hit,
                 out _
@@ -194,6 +230,21 @@ public class PackPanelTests
     }
 
     // ---- Poses ----
+
+    /// <summary>What a reader sees of a posed wheel: the whole width at least the wheel's angle, and the centre text at
+    /// its floor (<see cref="PackWheelLayout.TextFloor"/>) at least the prompt size plus its margin.</summary>
+    static void AssertReads(Vector3 pos, float diameter)
+    {
+        float distance = Vector3.Distance(pos, Eye);
+        float across = ReadableText.Degrees(diameter, distance);
+        Assert.True(across >= PackWheelLayout.WheelDegrees - 0.05f, $"{across} deg across");
+        const float units = 819f;
+        float text = ReadableText.Degrees(
+            PackWheelLayout.TextFloor(units) / units * diameter,
+            distance
+        );
+        Assert.True(text >= 1.1f * ReadableText.PromptDegrees - 1e-3f, $"{text} deg text");
+    }
 
     [Theory]
     [InlineData(true)]
@@ -206,46 +257,33 @@ public class PackPanelTests
             Eye,
             Vector3.UnitZ,
             left,
-            4,
             1f,
             out var pos,
             out var rot,
-            out float scale
+            out float d
         );
-        var size = PackPanelLayout.Size(4, scale);
         // Lower edge clear of the hand.
-        Assert.True(pos.Y - size.Y / 2f >= hand.Y + BookPose.HandClearance - 1e-4f);
-        // The left hand's panel extends right (+X), the right hand's left.
+        Assert.True(pos.Y - d / 2f >= hand.Y + BookPose.HandClearance - 1e-4f);
+        // The left hand's wheel extends right (+X), the right hand's left.
         Assert.True(left ? pos.X > hand.X : pos.X < hand.X, pos.ToString());
-        // Facing: canvas +Z points from the eye through the panel.
+        // Facing: canvas +Z points from the eye through the wheel.
         var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
         Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
-        AssertReads(pos, rot, 4, scale);
+        AssertReads(pos, d);
     }
 
     [Theory]
-    [InlineData(1, 0f, -0.5f, 0.4f)]
-    [InlineData(5, 0f, -0.5f, 0.4f)]
-    [InlineData(5, 0.05f, -0.2f, 0.05f)]
-    [InlineData(3, -0.2f, -0.7f, 0.3f)]
-    [InlineData(5, 0.3f, -0.1f, 0.6f)]
-    public void Held_ReadsAndSpansTheWheel_AnyRowsAndHand(int rows, float x, float y, float z)
+    [InlineData(0f, -0.5f, 0.4f)]
+    [InlineData(0.05f, -0.2f, 0.05f)]
+    [InlineData(-0.2f, -0.7f, 0.3f)]
+    [InlineData(0.3f, -0.1f, 0.6f)]
+    public void Held_ReadsAndSpansTheWheel_AnyHand(float x, float y, float z)
     {
         var hand = Eye + new Vector3(x, y, z);
         foreach (bool left in new[] { true, false })
         {
-            PackPanelPose.Held(
-                hand,
-                Eye,
-                Vector3.UnitZ,
-                left,
-                rows,
-                1f,
-                out var pos,
-                out var rot,
-                out float scale
-            );
-            AssertReads(pos, rot, rows, scale);
+            PackPanelPose.Held(hand, Eye, Vector3.UnitZ, left, 1f, out var pos, out _, out float d);
+            AssertReads(pos, d);
         }
     }
 
@@ -253,12 +291,12 @@ public class PackPanelTests
     public void Held_AHandAtTheChin_StillReads()
     {
         var hand = Eye + new Vector3(0.05f, -0.2f, 0.05f);
-        PackPanelPose.Held(hand, Eye, Vector3.UnitZ, false, 3, 1f, out var pos, out _, out _);
+        PackPanelPose.Held(hand, Eye, Vector3.UnitZ, false, 1f, out var pos, out _, out _);
         var flat = new Vector2(pos.X - Eye.X, pos.Z - Eye.Z);
         Assert.True(flat.Length() >= BookPose.MinReach - 1e-4f);
     }
 
-    // vr.588: the free hand's item at rest, drawn 0.16 m about its centre, read 6 degrees into the carried panel.
+    // vr.588: the free hand's item at rest, drawn 0.16 m about its centre, read 6 degrees into the carried wheel.
     static readonly Vector3 Carrying = Eye + new Vector3(-0.15f, -0.5f, 0.4f);
     static readonly Vector3 ItemAt = Eye + new Vector3(0.12f, -0.4f, 0.45f);
     const float ItemRadius = 0.16f;
@@ -270,9 +308,9 @@ public class PackPanelTests
         return MathF.Atan2(to.Y, MathF.Sqrt(to.X * to.X + to.Z * to.Z)) * 180f / MathF.PI;
     }
 
-    /// <summary>The middle of the panel's lower edge, as posed.</summary>
-    static Vector3 LowerEdge(Vector3 pos, Quaternion rot, int rows, float scale) =>
-        pos + UnityQuat.Rotate(rot, new Vector3(0f, -PackPanelLayout.Size(rows, scale).Y / 2f, 0f));
+    /// <summary>The middle of the wheel's lower edge, as posed.</summary>
+    static Vector3 LowerEdge(Vector3 pos, Quaternion rot, float diameter) =>
+        pos + UnityQuat.Rotate(rot, new Vector3(0f, -diameter / 2f, 0f));
 
     // A panel 0.5 m ahead and 0.3 m down, 0.2 m half wide: about 22 degrees either side.
     static readonly Vector3 PanelAhead = Eye + new Vector3(0f, -0.3f, 0.5f);
@@ -335,63 +373,54 @@ public class PackPanelTests
             Eye,
             Vector3.UnitZ,
             left,
-            4,
             1f,
             out var p0,
             out var r0,
-            out float s0
+            out float d0
         );
-        // The item under the panel, on whichever side it hangs.
+        // The item under the wheel, on whichever side it hangs.
         var item = new Vector3(p0.X, ItemAt.Y, ItemAt.Z);
-        float floor = PackPanelPose.ItemFloor(
-            Eye,
-            item,
-            ItemRadius,
-            p0,
-            PackPanelLayout.Size(4, s0).X / 2f
-        );
-        // The case the rule is for: unlifted, the panel's lower edge lies below the item's top.
-        Assert.True(Elevation(LowerEdge(p0, r0, 4, s0)) < floor - 2f);
+        float floor = PackPanelPose.ItemFloor(Eye, item, ItemRadius, p0, d0 / 2f);
+        // The case the rule is for: unlifted, the wheel's lower edge lies below the item's top.
+        Assert.True(Elevation(LowerEdge(p0, r0, d0)) < floor - 2f);
         PackPanelPose.Held(
             Carrying,
             Eye,
             Vector3.UnitZ,
             left,
-            4,
             1f,
             out var pos,
             out var rot,
-            out float scale,
+            out float d,
             floor
         );
-        float edge = Elevation(LowerEdge(pos, rot, 4, scale));
+        float edge = Elevation(LowerEdge(pos, rot, d));
         Assert.InRange(edge, floor - 0.05f, floor + 0.1f);
         // Still facing the eyes, and as readable.
         var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
         Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
-        AssertReads(pos, rot, 4, scale);
+        AssertReads(pos, d);
     }
 
     [Fact]
-    public void Held_AnItemBelowThePanel_LeavesItWhereItWas()
+    public void Held_AnItemBelowTheWheel_LeavesItWhereItWas()
     {
         PackPanelPose.Held(
             Carrying,
             Eye,
             Vector3.UnitZ,
             true,
-            4,
             1f,
             out var p0,
             out var r0,
-            out float s0
+            out float d0
         );
         float floor = PackPanelPose.ItemFloor(
             Eye,
             new Vector3(p0.X, Eye.Y - 1.2f, p0.Z),
             0.05f,
             p0,
-            PackPanelLayout.Size(4, s0).X / 2f
+            d0 / 2f
         );
         Assert.True(float.IsFinite(floor));
         PackPanelPose.Held(
@@ -399,7 +428,6 @@ public class PackPanelTests
             Eye,
             Vector3.UnitZ,
             true,
-            4,
             1f,
             out var pos,
             out var rot,
@@ -411,30 +439,29 @@ public class PackPanelTests
     }
 
     [Fact]
-    public void Held_AFloorOverhead_KeepsThePanelInView()
+    public void Held_AFloorOverhead_KeepsTheWheelInView()
     {
-        // An item held high over the panel: its top far above the eye line.
+        // An item held high over the wheel: its top far above the eye line.
         const float floor = 60f;
         PackPanelPose.Held(
             Carrying,
             Eye,
             Vector3.UnitZ,
             false,
-            4,
             1f,
             out var pos,
             out var rot,
-            out float scale,
+            out float d,
             floor
         );
         Assert.True(float.IsFinite(pos.X) && float.IsFinite(pos.Y) && float.IsFinite(pos.Z));
-        float edge = Elevation(LowerEdge(pos, rot, 4, scale));
+        float edge = Elevation(LowerEdge(pos, rot, d));
         Assert.InRange(
             edge,
             PackPanelPose.HighestFloorDegrees - 0.05f,
             PackPanelPose.HighestFloorDegrees + 0.1f
         );
-        AssertReads(pos, rot, 4, scale);
+        AssertReads(pos, d);
     }
 
     [Theory]
@@ -444,31 +471,21 @@ public class PackPanelTests
     public void AtPack_ReadsAndSpansTheWheel_AtAnyDistance(float far)
     {
         var top = new Vector3(0f, 0.6f, far);
-        PackPanelPose.AtPack(top, Eye, 4, 1f, out var pos, out var rot, out float scale);
-        AssertReads(pos, rot, 4, scale);
-        foreach (int rows in new[] { 1, 5 })
-        {
-            PackPanelPose.AtPack(top, Eye, rows, 1f, out var p, out var r, out float s);
-            AssertReads(p, r, rows, s);
-        }
+        PackPanelPose.AtPack(top, Eye, 1f, out var pos, out var rot, out float d);
+        AssertReads(pos, d);
         // Above the pack's top, pulled toward the eye.
-        var size = PackPanelLayout.Size(4, scale);
-        Assert.True(pos.Y - size.Y / 2f >= top.Y + PackPanelPose.TopGap - 1e-4f);
+        Assert.True(pos.Y - d / 2f >= top.Y + PackPanelPose.TopGap - 1e-4f);
         TestUtil.Near(far - PackPanelPose.TowardEye, pos.Z, 1e-4f);
         var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
         Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
     }
 
     [Fact]
-    public void AtPack_TextScaleGrowsTheRows()
+    public void AtPack_TextScaleGrowsTheWheel()
     {
         var top = new Vector3(0f, 0.6f, 1.5f);
-        PackPanelPose.AtPack(top, Eye, 4, 1.5f, out var pos, out _, out float scale);
-        TestUtil.Near(
-            1.5f * PackPanelLayout.RowHeight(Vector3.Distance(pos, Eye), 1f),
-            scale,
-            1e-4f
-        );
+        PackPanelPose.AtPack(top, Eye, 1.5f, out var pos, out _, out float d);
+        TestUtil.Near(1.5f * PackWheelLayout.Diameter(Vector3.Distance(pos, Eye), 1f), d, 1e-4f);
     }
 
     // ---- Rules ----
@@ -574,6 +591,21 @@ public class PackPanelTests
             DenyReason.TooSoon,
             PackPanelRules.Take(false, DenyReason.CantSwitch, false, true, false, true, true, true)
         );
+    }
+
+    [Fact]
+    public void Wear_AFreeBackSlot_WearsThePack() =>
+        Assert.Equal(DenyReason.None, PackPanelRules.Wear(false, false, false));
+
+    [Fact]
+    public void Wear_TheVerdictOrder()
+    {
+        // A pack already on the back first, as BeginPickup refuses it.
+        Assert.Equal(DenyReason.PocketsFull, PackPanelRules.Wear(true, true, true));
+        // Climbing with a pack that cannot be pocketed.
+        Assert.Equal(DenyReason.NotWhileClimbing, PackPanelRules.Wear(false, true, true));
+        // The 0.25 s equip cooldown last.
+        Assert.Equal(DenyReason.TooSoon, PackPanelRules.Wear(false, false, true));
     }
 
     [Fact]

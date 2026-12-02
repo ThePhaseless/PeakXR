@@ -10,22 +10,26 @@ using UnityEngine;
 
 namespace PeakXR.Inventory;
 
-/// <summary>What the row under a hand's laser would do.</summary>
+/// <summary>What the wheel slice under a hand's laser would do.</summary>
 internal enum RowAct
 {
     None,
     Take,
     Put,
     Fuel,
+
+    /// <summary>A ground pack's Wear slice: the pack goes on your back (#257, D3).</summary>
+    Wear,
 }
 
-/// <summary>One pocket panel (#257): the pack it lists, where it hangs this frame, and its rows (one per pocket, then
-/// a jetpack's Fuel row).</summary>
+/// <summary>One backpack wheel in VR (#257): the pack it shows, where it hangs this frame, and its slices, each one
+/// slice of the game's wheel (<see cref="PackWheelView"/>): one per pocket, then a jetpack's Fuel slice, then a ground
+/// pack's Wear slice.</summary>
 internal sealed class PackPanelState
 {
     public bool Open;
 
-    /// <summary>Your own pack, carried in a hand (<see cref="PackHold"/>): its panel is always open.</summary>
+    /// <summary>Your own pack, carried in a hand (<see cref="PackHold"/>): its wheel is always open.</summary>
     public bool Carried;
 
     /// <summary>A pack on the ground, or null for a worn one.</summary>
@@ -39,15 +43,28 @@ internal sealed class PackPanelState
 
     public int Pockets;
     public bool Fuel;
+
+    /// <summary>A ground pack: the wheel shows the game's Wear slice (BackpackWheelSlice.cs:133-154).</summary>
+    public bool Wear;
+
     public Vector3 Position;
     public Quaternion Rotation = Quaternion.identity;
 
-    /// <summary>Row height in metres where the panel hangs.</summary>
-    public float Scale;
+    /// <summary>The drawn ring's diameter in metres where the wheel hangs (<see cref="PackWheelLayout.Diameter"/>).</summary>
+    public float Diameter;
 
-    public int Rows => Pockets + (Fuel ? 1 : 0);
+    public int Rows => Pockets + (Fuel ? 1 : 0) + (Wear ? 1 : 0);
 
     public bool IsFuelRow(int row) => Fuel && row == Pockets;
+
+    public bool IsWearRow(int row) => Wear && row == Rows - 1;
+
+    /// <summary>The game wheel's slice drawn for <paramref name="row"/> (<see cref="PackWheelView"/>'s slice index):
+    /// pocket p is slice p + 1.</summary>
+    public int Slice(int row) =>
+        row < Pockets ? row + 1
+        : IsFuelRow(row) ? PackWheelView.FuelSlice
+        : PackWheelView.WearSlice;
 
     /// <summary>The pack's pockets: the ground item's own data, or the wearer's back slot (BackpackReference.GetData's
     /// equipped path, BackpackReference.cs:70-80, without its GetComponent calls).</summary>
@@ -84,10 +101,12 @@ internal sealed class PackPanelState
         }
     }
 
-    /// <summary>World centre of <paramref name="row"/>.</summary>
+    /// <summary>World centre of <paramref name="row"/>'s drawn wedge; the wheel's centre until its slices are measured.</summary>
     public Vector3 RowWorld(int row)
     {
-        var c = PackPanelLayout.RowCentre(row, Rows, Scale);
+        if (!PackWheelView.GeometryReady)
+            return Position;
+        var c = PackWheelLayout.SliceCentre(PackWheelView.SliceUp(Slice(row)), Diameter);
         return Position + Rotation * new Vector3(c.X, c.Y, 0f);
     }
 
@@ -99,19 +118,22 @@ internal sealed class PackPanelState
         Visuals = null;
         Pockets = 0;
         Fuel = false;
+        Wear = false;
     }
 }
 
 /// <summary>
-/// The pocket panels of #257, in place of the game's backpack wheel in VR: your carried pack's panel (always open
-/// while <see cref="PackHold"/> carries it) and at most one pointed panel, on a pack lying on the ground or worn by a
-/// friend seen from behind, within 2 m. Each hand that carries nothing of the world has its own laser on them
-/// (<see cref="PackPanelView"/> draws it). A free hand's grip on a filled pocket takes its item through the game's own
-/// pickup (<c>Item.Interact</c>, as the wheel does, BackpackWheel.cs:144-147); a holding hand opened slowly over an
-/// empty pocket puts the item in (<c>Backpack.Stash</c>, Backpack.cs:119; <c>StashInBackpack</c>,
-/// CharacterBackpackHandler.cs:127); a release over a jetpack's Fuel row fuels it (<c>AddFuel</c>, Backpack.cs:71;
-/// <c>AddFuelToJetpack</c>, CharacterBackpackHandler.cs:138). Refusals come only on an attempt, through the shared
-/// deny cue at the row; hovering one only turns the laser's dot red. The pointing walk (ray hit first, else the
+/// The game's backpack wheel in the world (#257), in place of the HUD wheel in VR: your carried pack's wheel (always
+/// open while <see cref="PackHold"/> carries it) and at most one pointed wheel, on a pack lying on the ground or worn by
+/// a friend seen from behind, within 2 m. Each hand that carries nothing of the world has its own laser on them
+/// (<see cref="PackWheelView"/> draws the wheels and the lasers). A free hand's grip on a filled pocket's slice takes
+/// its item through the game's own pickup (<c>Item.Interact</c>, as the wheel does, BackpackWheel.cs:144-147); a free
+/// hand's grip on a ground pack's Wear slice puts it on your back through the same pickup (<c>Backpack.Wear</c> via
+/// InventoryPatches.GroundPackPickup, as the Wear slice does, BackpackWheel.cs:131-136), with no carry; a holding hand
+/// opened slowly over an empty pocket's slice puts the item in (<c>Backpack.Stash</c>, Backpack.cs:119;
+/// <c>StashInBackpack</c>, CharacterBackpackHandler.cs:127); a release over a jetpack's Fuel slice fuels it
+/// (<c>AddFuel</c>, Backpack.cs:71; <c>AddFuelToJetpack</c>, CharacterBackpackHandler.cs:138). Refusals come only on
+/// an attempt, through the shared deny cue at the slice; hovering one only turns the laser's dot red. The pointing walk (ray hit first, else the
 /// smallest angle, with <see cref="ReachOutTracker"/> and vanilla's occlusion) is the point-to-open one (#71).
 /// </summary>
 internal sealed class PackPanel : IGripExtension
@@ -121,8 +143,8 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>Most pockets a pack has (<c>BackpackData</c>, BackpackData.cs:5-80).</summary>
     internal const int MaxPockets = 4;
 
-    /// <summary>The pockets and a jetpack's Fuel row.</summary>
-    internal const int MaxRows = MaxPockets + 1;
+    /// <summary>The pockets, a jetpack's Fuel slice and a ground pack's Wear slice.</summary>
+    internal const int MaxRows = MaxPockets + 2;
 
     internal const int CarriedPanel = 0;
     internal const int PointedPanel = 1;
@@ -154,7 +176,7 @@ internal sealed class PackPanel : IGripExtension
     };
     private readonly PackPanelFocus focus = new();
 
-    // Per hand (0 left, 1 right): the panel and row under its laser, how far along the ray, and what the row does.
+    // Per hand (0 left, 1 right): the wheel and slice under its laser, how far along the ray, and what the slice does.
     private readonly int[] handPanel = { -1, -1 };
     private readonly int[] handRow = { -1, -1 };
     private readonly float[] handDistance = new float[2];
@@ -162,7 +184,7 @@ internal sealed class PackPanel : IGripExtension
     private readonly DenyReason[] handVerdict = new DenyReason[2];
     private readonly bool[] handLaser = new bool[2];
 
-    /// <summary>The row this hand's grip took from, until its laser leaves it: opening there keeps the item.</summary>
+    /// <summary>The slice this hand's grip took from, until its laser leaves it: opening there keeps the item.</summary>
     private readonly int[] takeRow = { -1, -1 };
 
     // The queued take from your carried pack (2.1): it fires once the pack is worn and its item spawned.
@@ -214,9 +236,9 @@ internal sealed class PackPanel : IGripExtension
     private Backpack visualsOf;
     private BackpackVisuals groundVisuals;
 
-    // The free hand's item under the carried panel (vr.588): measured when it comes into that hand (MeasureItem, again
+    // The free hand's item under the carried wheel (vr.588): measured when it comes into that hand (MeasureItem, again
     // each frame for up to RemeasureSeconds while it has no solid collider on), its drawn centre in its own frame and half its drawn box's largest side at game size; the floor
-    // the panel's lower edge keeps over it, held while the free hand's laser is on the panel.
+    // the wheel's lower edge keeps over it, held while the free hand's laser is on the wheel.
     private Item measuredItem;
     private Vector3 measuredCentre;
     private float measuredHalf;
@@ -234,12 +256,12 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>Panel <see cref="CarriedPanel"/> or <see cref="PointedPanel"/>.</summary>
     public PackPanelState Panel(int i) => panels[i];
 
-    /// <summary>The hand that owns the pointed panel (0 left, 1 right), -1 none: the newest to arm on its pack, whose
-    /// ray on the panel keeps it open.</summary>
+    /// <summary>The hand that owns the pointed wheel (0 left, 1 right), -1 none: the newest to arm on its pack, whose
+    /// ray on the wheel keeps it open.</summary>
     public int PointHand => panels[PointedPanel].Open ? focus.Owner : -1;
 
     /// <summary>Hand <paramref name="hand"/> (0 left, 1 right) holds the open pointed pack: armed on it, or the owner's
-    /// ray on its panel (Core <c>PackPanelFocus.Holding</c>). Its reach-out yields.</summary>
+    /// ray on its wheel (Core <c>PackPanelFocus.Holding</c>). Its reach-out yields.</summary>
     public bool HoldsPointed(int hand) => panels[PointedPanel].Open && focus.Holding(hand);
 
     /// <summary>The pointed pack (self-test): the ground <c>Backpack</c>, or the wearer's worn view; null none.</summary>
@@ -248,26 +270,26 @@ internal sealed class PackPanel : IGripExtension
         : panels[PointedPanel].Ground != null ? panels[PointedPanel].Ground
         : panels[PointedPanel].Visuals;
 
-    /// <summary>This hand's laser is on a row of an open panel.</summary>
+    /// <summary>This hand's laser is on a slice of an open wheel.</summary>
     public bool OnRow(bool left) => handRow[Index(left)] >= 0;
 
-    /// <summary>This hand's laser is drawn this frame (it crosses an open panel).</summary>
+    /// <summary>This hand's laser is drawn this frame (it crosses an open wheel).</summary>
     public bool LaserShown(bool left) => handLaser[Index(left)];
 
-    /// <summary>The panel (index) and row under this hand's laser, -1 none.</summary>
+    /// <summary>The wheel (index) and slice under this hand's laser, -1 none.</summary>
     public int HandPanel(bool left) => handPanel[Index(left)];
 
     public int HandRow(bool left) => handRow[Index(left)];
 
-    /// <summary>Metres along this hand's aim ray to the panel it crosses.</summary>
+    /// <summary>Metres along this hand's aim ray to the wheel it crosses.</summary>
     public float HandDistance(bool left) => handDistance[Index(left)];
 
-    /// <summary>What the row under this hand's laser would do, and its refusal (None when it would act).</summary>
+    /// <summary>What the slice under this hand's laser would do, and its refusal (None when it would act).</summary>
     public RowAct HandAct(bool left) => handAct[Index(left)];
 
     public DenyReason HandVerdict(bool left) => handVerdict[Index(left)];
 
-    /// <summary>Self-test readouts: the last pocket a put went into (-1 none) and the last refusal at a row.</summary>
+    /// <summary>Self-test readouts: the last pocket a put went into (-1 none) and the last refusal at a slice.</summary>
     public int LastPut { get; private set; } = -1;
 
     public DenyReason LastRefusal { get; private set; }
@@ -275,7 +297,7 @@ internal sealed class PackPanel : IGripExtension
     /// <summary>A take from the carried pack waits (self-test).</summary>
     public bool TakeQueued => queuedPocket >= 0;
 
-    /// <summary>Opening this holding hand's grip puts the item in or fuels: its laser is on such a row and nothing but
+    /// <summary>Opening this holding hand's grip puts the item in or fuels: its laser is on such a slice and nothing but
     /// the item's own cast refuses it. BodyInventory's holster gives way (a use under way must still be carried into
     /// a pocket, #147).</summary>
     public bool WouldPut(bool left)
@@ -288,7 +310,7 @@ internal sealed class PackPanel : IGripExtension
     }
 
     /// <summary>A friend's worn pack finished the game's hold to open it (<c>Interact_CastFinished</c>, reached by
-    /// the social hold): its panel opens, or <see cref="DenyReason.Occupied"/> when it is drawn in their hand on this
+    /// the social hold): its wheel opens, or <see cref="DenyReason.Occupied"/> when it is drawn in their hand on this
     /// client (its worn view hidden, PackPeerView).</summary>
     public void OpenFor(BackpackOnBackVisuals visuals, Character interactor)
     {
@@ -316,7 +338,8 @@ internal sealed class PackPanel : IGripExtension
 
     public bool ClaimPress(in GripHookContext ctx)
     {
-        // Only a free hand with its laser on a filled pocket: a grab target or rock at the hand keeps its grab.
+        // Only a free hand with its laser on a filled pocket or a Wear slice: a grab target or rock at the hand keeps
+        // its grab.
         int h = Index(ctx.Left);
         return PackHold.PanelOn
             && ctx.Character == Character.localCharacter
@@ -325,7 +348,7 @@ internal sealed class PackPanel : IGripExtension
             && !ctx.HandBusy
             && !PackHold.Instance.Carrying(ctx.Left)
             && handRow[h] >= 0
-            && handAct[h] == RowAct.Take;
+            && handAct[h] is RowAct.Take or RowAct.Wear;
     }
 
     public void BeginPress(in GripHookContext ctx)
@@ -339,11 +362,19 @@ internal sealed class PackPanel : IGripExtension
             return;
         var p = panels[handPanel[h]];
         var why = Verdict(c, p, row, ctx.Left, false, out var act);
-        if (act != RowAct.Take)
+        if (act is not (RowAct.Take or RowAct.Wear))
             return;
         if (why != DenyReason.None)
         {
+            // Never on to ExpectPickup: Item.Interact unfreezes a pack it refuses to a climber (Item.cs:584-588).
             Refuse(ctx.Left, p, row, why);
+            return;
+        }
+        if (act == RowAct.Wear)
+        {
+            // Pocketing: the pack goes on the back (OnPickupAccepted, slot 3) and nothing lands in this hand. No
+            // takeRow: there is no item to keep on release.
+            PhysicalInteraction.ExpectPickup(ctx.Left, p.Ground, pocketing: true);
             return;
         }
         takeRow[h] = row;
@@ -360,7 +391,7 @@ internal sealed class PackPanel : IGripExtension
             PhysicalInteraction.ExpectPickup(ctx.Left, item, OtherHolds(c));
     }
 
-    /// <summary>A take's grip opened. If the hand now holds the item and its laser moved to another row, the release
+    /// <summary>A take's grip opened. If the hand now holds the item and its laser moved to another slice, the release
     /// is a put there; elsewhere false lets the hand's own release keep, drop or throw it, as a belt draw's.</summary>
     public bool EndPress(in GripHookContext ctx)
     {
@@ -391,7 +422,7 @@ internal sealed class PackPanel : IGripExtension
         var why = Verdict(c, p, row, ctx.Left, false, out var act);
         if (act is not (RowAct.Put or RowAct.Fuel))
             return false;
-        // The stow cue's preview: this row takes the release, refused or not; nothing happens yet.
+        // The stow cue's preview: this slice takes the release, refused or not; nothing happens yet.
         if (ctx.Preview)
             return true;
         if (why != DenyReason.None)
@@ -421,7 +452,7 @@ internal sealed class PackPanel : IGripExtension
 
     // ------------------------------------------------------------------ per frame
 
-    /// <summary>Per frame from the <c>CharacterInput.Sample</c> postfix, after <see cref="PackHold"/>: which panels
+    /// <summary>Per frame from the <c>CharacterInput.Sample</c> postfix, after <see cref="PackHold"/>: which wheels
     /// are open, the pointing walk, and the queued take.</summary>
     public void Tick(Character c)
     {
@@ -478,6 +509,7 @@ internal sealed class PackPanel : IGripExtension
         p.Ground = null;
         p.Wearer = c;
         p.Visuals = visuals;
+        p.Wear = false;
         p.Fuel = slot.backpackType == BackpackSlot.BackpackType.Jetpack;
         p.Pockets = Pockets(visuals.slotCount, p.Data);
     }
@@ -511,7 +543,7 @@ internal sealed class PackPanel : IGripExtension
         bool left = queuedLeft;
         int pocket = queuedPocket;
         ClearQueue();
-        // The row's verdict again, up to 3 s after the grip's: a last free hotbar pocket filled meanwhile (the other
+        // The slice's verdict again, up to 3 s after the grip's: a last free hotbar pocket filled meanwhile (the other
         // hand's pickup) makes Item.Interact return before any RPC (Item.cs:578-581), a take with no cue.
         var carried = panels[CarriedPanel];
         var why = Verdict(c, carried, pocket, left, false, out var act);
@@ -529,7 +561,7 @@ internal sealed class PackPanel : IGripExtension
         PackHold.Instance.TakePending = false;
     }
 
-    /// <summary>The pointing walk for each hand that may point, then which pointed pack's panel is open.</summary>
+    /// <summary>The pointing walk for each hand that may point, then which pointed pack's wheel is open.</summary>
     private void TickPoint(Character c)
     {
         var rig = VRRig.Instance;
@@ -615,7 +647,7 @@ internal sealed class PackPanel : IGripExtension
         Load(panels[PointedPanel], openPick);
     }
 
-    /// <summary>The pointed panel lists <paramref name="pick"/>'s pack.</summary>
+    /// <summary>The pointed wheel shows <paramref name="pick"/>'s pack.</summary>
     private void Load(PackPanelState p, Pick pick)
     {
         if (pick.Id < 0 || !Live(pick))
@@ -626,6 +658,7 @@ internal sealed class PackPanel : IGripExtension
         p.Open = true;
         p.Ground = pick.Ground;
         p.Wearer = pick.Wearer;
+        p.Wear = pick.Ground != null;
         if (pick.Ground != null)
         {
             if (!ReferenceEquals(visualsOf, pick.Ground))
@@ -647,8 +680,8 @@ internal sealed class PackPanel : IGripExtension
     }
 
     /// <summary>
-    /// Per frame from <see cref="PackPanelView"/>'s LateUpdate, after the hands have moved: where each open panel
-    /// hangs, the row under each hand's laser and what it would do. The grips read the result on their next edge.
+    /// Per frame from <see cref="PackWheelView"/>'s LateUpdate, after the hands have moved: where each open wheel
+    /// hangs, the slice under each hand's laser and what it would do. The grips read the result on their next edge.
     /// </summary>
     public void Pose(Character c)
     {
@@ -670,7 +703,7 @@ internal sealed class PackPanel : IGripExtension
                 carried.Close();
             else
             {
-                // The base placement first: the item gate reads it, so a lifted panel (nearer, wider) never holds
+                // The base placement first: the item gate reads it, so a lifted wheel (nearer, wider) never holds
                 // itself up.
                 var handAt = hand.position.N();
                 var forward = rig.Head.forward.N();
@@ -679,30 +712,22 @@ internal sealed class PackPanel : IGripExtension
                     eye.N(),
                     forward,
                     left,
-                    carried.Rows,
                     textScale,
                     out var pos,
                     out var rot,
-                    out carried.Scale
+                    out carried.Diameter
                 );
-                float floor = FreeItemFloor(
-                    c,
-                    left,
-                    eye,
-                    pos,
-                    PackPanelLayout.Size(carried.Rows, carried.Scale).X * 0.5f
-                );
+                float floor = FreeItemFloor(c, left, eye, pos, carried.Diameter * 0.5f);
                 if (!float.IsNegativeInfinity(floor))
                     PackPanelPose.Held(
                         handAt,
                         eye.N(),
                         forward,
                         left,
-                        carried.Rows,
                         textScale,
                         out pos,
                         out rot,
-                        out carried.Scale,
+                        out carried.Diameter,
                         floor
                     );
                 carried.Position = pos.U();
@@ -728,11 +753,10 @@ internal sealed class PackPanel : IGripExtension
             PackPanelPose.AtPack(
                 top.N(),
                 eye.N(),
-                pointed.Rows,
                 textScale,
                 out var pos,
                 out var rot,
-                out pointed.Scale
+                out pointed.Diameter
             );
             pointed.Position = pos.U();
             pointed.Rotation = rot.U();
@@ -744,14 +768,14 @@ internal sealed class PackPanel : IGripExtension
     }
 
     /// <summary>
-    /// The floor the carried panel's lower edge keeps over the item the free hand holds (Core
-    /// <see cref="PackPanelPose.ItemFloor"/>), or none. The panel is drawn over everything, so lying on that item it hid
-    /// it (vr.588). Only for an item under the panel in azimuth and away from the face, and never while it is being
+    /// The floor the carried wheel's lower edge keeps over the item the free hand holds (Core
+    /// <see cref="PackPanelPose.ItemFloor"/>), or none. The wheel is drawn over everything, so lying on that item it hid
+    /// it (vr.588). Only for an item under the wheel in azimuth and away from the face, and never while it is being
     /// used (Core <see cref="PackPanelPose.ItemFloor"/>). The item is measured once, as it comes into the hand (<see cref="MeasureItem"/>; again for up to
     /// <see cref="RemeasureSeconds"/> while its colliders are off); each frame then costs one point carried through its
-    /// transform. While the free hand's laser is on the panel (last frame's pick)
-    /// the floor holds: a panel that rose with an item aimed at it would run from the laser, and the item that arrives
-    /// from a take lands with the laser still on its row.
+    /// transform. While the free hand's laser is on the wheel (last frame's pick)
+    /// the floor holds: a wheel that rose with an item aimed at it would run from the laser, and the item that arrives
+    /// from a take lands with the laser still on its slice.
     /// </summary>
     private float FreeItemFloor(
         Character c,
@@ -778,7 +802,7 @@ internal sealed class PackPanel : IGripExtension
             remeasureUntil = 0f;
         if (handPanel[carryLeft ? 1 : 0] == CarriedPanel)
             return itemFloor;
-        // Being used (eaten at the mouth, a use in progress): the item is where the use needs it, not under the panel.
+        // Being used (eaten at the mouth, a use in progress): the item is where the use needs it, not under the wheel.
         if (
             item == null
             || item.isUsingPrimary
@@ -891,18 +915,23 @@ internal sealed class PackPanel : IGripExtension
             return;
         }
         float best = float.MaxValue;
+        System.Span<float> ups = stackalloc float[MaxRows];
         for (int i = 0; i < panels.Length; i++)
         {
             var p = panels[i];
-            if (!p.Open || p.Rows <= 0 || p.Scale <= 0f)
+            // No slices to pick until the view has measured the game's wheel.
+            if (!p.Open || p.Rows <= 0 || p.Diameter <= 0f || !PackWheelView.GeometryReady)
                 continue;
-            int row = PackPanelLayout.Pick(
+            int rows = Mathf.Min(p.Rows, MaxRows);
+            for (int r = 0; r < rows; r++)
+                ups[r] = PackWheelView.SliceUp(p.Slice(r));
+            int row = PackWheelLayout.Pick(
                 aim.position.N(),
                 aim.forward.N(),
                 p.Position.N(),
                 p.Rotation.N(),
-                p.Rows,
-                p.Scale,
+                p.Diameter,
+                ups.Slice(0, rows),
                 wasPanel == i ? was : -1,
                 out bool hit,
                 out float distance
@@ -926,14 +955,14 @@ internal sealed class PackPanel : IGripExtension
             );
         if (takeRow[h] >= 0 && takeRow[h] != handRow[h])
             takeRow[h] = -1;
-        // One tick as the laser enters a row that would act.
+        // One tick as the laser enters a slice that would act.
         bool acts =
             handRow[h] >= 0 && handAct[h] != RowAct.None && handVerdict[h] == DenyReason.None;
         if (acts && (!wasActs || was != handRow[h] || wasPanel != handPanel[h]))
             Haptics.Play(left, HapticVocabulary.Tick);
     }
 
-    /// <summary>No laser on any panel this frame (the panels are hidden under a menu).</summary>
+    /// <summary>No laser on any wheel this frame (the wheels are hidden under a menu).</summary>
     public void ClearHands()
     {
         ClearHand(0);
@@ -967,6 +996,20 @@ internal sealed class PackPanel : IGripExtension
         var item = c.data.currentItem;
         bool carryPack = PackHold.Instance.IsHeldCarry(item);
         bool holds = item != null && !carryPack && LocalHold.ItemInLeftHand == left;
+        if (p.IsWearRow(row))
+        {
+            // A holding hand's release over Wear falls through to its own release. While the pack's own pickup is in
+            // flight (Item.Interact's SetActive(false), Item.cs:590, until the master answers or DenyPickupRPC
+            // reactivates it, :598-603) a second grip must never send RequestPickup again.
+            if (holds || p.Ground == null || !p.Ground.gameObject.activeSelf)
+                return DenyReason.None;
+            act = RowAct.Wear;
+            return PackPanelRules.Wear(
+                !c.player.HasEmptySlot(p.Ground.itemID),
+                c.data.isClimbing && !p.Ground.UIData.canPocket,
+                c.refs.items.lastEquippedSlotTime + EquipCooldown > Time.time
+            );
+        }
         var selected = c.refs.items.currentSelectedSlot;
         bool blocked = pastCast
             ? BodyInventory.SwitchBlockedBeyondCast(c)
@@ -1049,7 +1092,7 @@ internal sealed class PackPanel : IGripExtension
     private static int Pockets(int slotCount, BackpackData data) =>
         data == null ? 0 : Mathf.Clamp(Mathf.Min(slotCount, data.itemSlots.Length), 0, MaxPockets);
 
-    // Kept whatever the cue budget says: the panel took the grip or release from the item's own use, so its
+    // Kept whatever the cue budget says: the wheel took the grip or release from the item's own use, so its
     // refusal must be seen (cue audit, the pointed-pack rule).
     private void Refuse(bool left, PackPanelState p, int row, DenyReason why)
     {
@@ -1075,7 +1118,7 @@ internal sealed class PackPanel : IGripExtension
             && BodyInventory.CanDoInput(c);
     }
 
-    /// <summary>The ray of hand <paramref name="h"/> crossed the pointed panel last frame.</summary>
+    /// <summary>The ray of hand <paramref name="h"/> crossed the pointed wheel last frame.</summary>
     private bool OnPointed(int h) => handPanel[h] == PointedPanel;
 
     /// <summary>The pick may open: still live, and a friend's pack seen from behind

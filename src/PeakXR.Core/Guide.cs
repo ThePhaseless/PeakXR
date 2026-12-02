@@ -622,15 +622,16 @@ public static class GuideTable
             )
         );
 
-        // The off hand takes the pack off the shoulder and carries it with its pocket panel; the other hand points at a
-        // row: grip takes, open puts. Let go over the shoulder again and the pack is worn (PackHold, issue #257).
+        // The off hand takes the pack off the shoulder and carries it with its backpack wheel; the other hand points at a
+        // slice: grip takes, open puts. Let go over the shoulder again and the pack is worn (PackHold, issue #257).
         var shoulder = V(-0.22f, -0.05f, -0.15f);
         var onBack = V(0f, -0.35f, -0.25f);
         var carry = V(-0.18f, -0.4f, 0.4f);
         var hang = V(0f, -0.17f, 0f);
-        var panelAt = carry + V(0.1f, 0.15f, -0.02f);
-        var takeRow = panelAt + V(0f, 0.04f, 0f);
-        var putRow = panelAt + V(0f, -0.04f, 0f);
+        var wheelAt = carry + V(0.1f, 0.15f, -0.02f);
+        // The top and bottom slices of the 0.2 m ring; above and below keeps the right hand's pitch keys.
+        var takeRow = wheelAt + V(0f, 0.07f, 0f);
+        var putRow = wheelAt + V(0f, -0.07f, 0f);
         var pointR = V(0.15f, -0.35f, 0.3f);
         Add(
             new GuideDemo(
@@ -673,7 +674,7 @@ public static class GuideTable
                         )
                     ),
                     P(GuideShape.Target, 0.12f, shoulder, 0f, 0.9f),
-                    P(GuideShape.Panel, 0.2f, panelAt, 1.6f, 3.6f),
+                    P(GuideShape.Wheel, 0.2f, wheelAt, 1.6f, 3.6f),
                     new GuideProp(
                         GuideShape.Laser,
                         0.5f,

@@ -31,7 +31,7 @@ public enum GripPressAction
     /// <summary>
     /// Another feature (body slots, social reach) claimed this grip through the extension hook; it runs the
     /// action itself. Only the free hand joining the held item outranks a claim, and never a hand whose laser is on a
-    /// pocket panel row (<see cref="GripContext.OnPanelRow"/>).
+    /// backpack wheel slice that would take or wear (<see cref="GripContext.OnPanelRow"/>).
     /// </summary>
     Extension,
 }
@@ -105,7 +105,8 @@ public struct GripContext
     /// <summary>The held item is a backpack, hanging from its strap (#257): no free hand joins it.</summary>
     public bool HeldStrapCarry;
 
-    /// <summary>This hand's laser is on a row of a pocket panel (#257): the grip is the row's, never a join.</summary>
+    /// <summary>This hand's laser is on a backpack wheel slice that would take or wear (#257): the grip is the slice's,
+    /// never a join.</summary>
     public bool OnPanelRow;
 
     /// <summary>
@@ -208,7 +209,7 @@ public static class GripIntent
         // Nor a hand stretched at a friend, passing it: the friend is what it aims at, and HandsFull says why not (#149).
         bool reachWins =
             c.ReachingOut && c.HeldHandedness != Handedness.TwoHanded && !c.AtSecondGripTight;
-        // A laser on a pocket panel row takes the row, even right at the held item (#257, vr.588).
+        // A laser on a backpack wheel slice takes the slice, even right at the held item (#257, vr.588).
         if (
             c.HoldingItem
             && !c.ThisHandHolds

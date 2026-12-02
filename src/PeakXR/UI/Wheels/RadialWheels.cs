@@ -21,7 +21,7 @@ namespace PeakXR.UI.Wheels;
 /// Hover/Dehover run, so releasing the button resolves through the game's Choose exactly as with a gamepad.
 /// The emote wheel is picked by the hand over its drawn ring, the opening hand's stick, or the laser (shown while it
 /// is open; the slices' own pointer enter/exit hover them). Its full-screen dimmer is hidden. The backpack wheel opens
-/// only with <c>Inventory.PackPanel</c> off (with it on, inventory.vr's pocket panels replace it); here it gets a place
+/// only with <c>Inventory.PackPanel</c> off (with it on, inventory.vr draws its own copies of it in the world, PackWheelView); here it gets a place
 /// in view (<see cref="WheelPlane.InView"/>, toward the opening hand's lower corner) and is picked with its stick or
 /// the laser.
 /// Both go through the TestSelectSliceGamepad patches (WheelPatches.cs), which read such a call in the wheel's own plane.
