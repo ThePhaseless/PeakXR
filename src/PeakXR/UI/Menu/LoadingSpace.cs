@@ -601,22 +601,15 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         toPalette = LoadingPalette.Default;
         InkDarkArt(LoadingPalette.Default);
         canvasWidth = root.rect.width > 0f ? root.rect.width : 1920f;
-        splash.Place(splashCam, canvas, out var at, out _, out var width);
+        splash.Place(splashCam, canvas, out _, out _, out var width);
         var eye = cam.transform.localPosition.y;
-        var metersPerUnit = width > 0f ? width / canvasWidth : PanelWidth / canvasWidth;
-        // The skip ring stands nearer, under the eye's sight line to the logo's bottom (the canvas centre is at the
-        // eye; layers spread back later only shrink the logo, so the ring stays clear).
-        KeptBounds(root, out _, out _, out var minY, out _);
+        // The skip ring stands nearer, under the eye's sight line to the resting logo's bottom: the logo grows to
+        // that size after this point, so its bounds now would put the ring on it.
         ringDistance = LoadingLayout.SplashRingDistance;
         layout = new LoadingLayout(
-            metersPerUnit,
+            width > 0f ? width / canvasWidth : PanelWidth / canvasWidth,
             eye,
-            LoadingLayout.SightBottom(
-                eye,
-                Mathf.Max(0f, -minY) * metersPerUnit,
-                Vector3.Distance(splashCam.transform.position, at),
-                ringDistance
-            )
+            LoadingLayout.UnderEye(eye, LoadingLayout.SplashLogoDegrees, ringDistance)
         );
         splash.Adopt(splashCam);
         Spread(canvas, SplashLayerStep, SplashLayerSpread);
@@ -1231,7 +1224,31 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
     private void Fit(RectTransform root)
     {
         canvasWidth = root.rect.width > 0f ? root.rect.width : 1920f;
-        KeptBounds(root, out var minX, out var maxX, out var minY, out var maxY);
+        float minX = float.MaxValue,
+            minY = float.MaxValue,
+            maxX = float.MinValue,
+            maxY = float.MinValue;
+        foreach (var g in kept)
+        {
+            var rt = g.rectTransform;
+            var r = Drawn(g, rt.rect, rt.pivot);
+            Corners[0] = new Vector3(r.xMin, r.yMin);
+            Corners[1] = new Vector3(r.xMin, r.yMax);
+            Corners[2] = new Vector3(r.xMax, r.yMin);
+            Corners[3] = new Vector3(r.xMax, r.yMax);
+            var rise = look == LoadingLook.Plane ? planetarium.RiseLeft(rt) : 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 p = root.InverseTransformPoint(rt.TransformPoint(Corners[i]));
+                p.y += rise;
+                minX = Mathf.Min(minX, p.x);
+                maxX = Mathf.Max(maxX, p.x);
+                minY = Mathf.Min(minY, p.y);
+                maxY = Mathf.Max(maxY, p.y);
+            }
+        }
+        if (minX > maxX)
+            minX = maxX = minY = maxY = 0f;
         layout = LoadingLayout.Fit(
             minX,
             maxX,
@@ -1256,41 +1273,6 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
                 PanelDistance,
                 eyeHeight
             );
-    }
-
-    /// <summary>The kept art's drawn bounds in <paramref name="root"/>'s units (the flight screen's tilted arcs
-    /// lifted by their rise), all 0 when nothing is kept.</summary>
-    private void KeptBounds(
-        RectTransform root,
-        out float minX,
-        out float maxX,
-        out float minY,
-        out float maxY
-    )
-    {
-        minX = minY = float.MaxValue;
-        maxX = maxY = float.MinValue;
-        foreach (var g in kept)
-        {
-            var rt = g.rectTransform;
-            var r = Drawn(g, rt.rect, rt.pivot);
-            Corners[0] = new Vector3(r.xMin, r.yMin);
-            Corners[1] = new Vector3(r.xMin, r.yMax);
-            Corners[2] = new Vector3(r.xMax, r.yMin);
-            Corners[3] = new Vector3(r.xMax, r.yMax);
-            var rise = look == LoadingLook.Plane ? planetarium.RiseLeft(rt) : 0f;
-            for (int i = 0; i < 4; i++)
-            {
-                Vector2 p = root.InverseTransformPoint(rt.TransformPoint(Corners[i]));
-                p.y += rise;
-                minX = Mathf.Min(minX, p.x);
-                maxX = Mathf.Max(maxX, p.x);
-                minY = Mathf.Min(minY, p.y);
-                maxY = Mathf.Max(maxY, p.y);
-            }
-        }
-        if (minX > maxX)
-            minX = maxX = minY = maxY = 0f;
     }
 
     /// <summary>The part of the rect an aspect-preserving image really draws (the plane screen's grid rect is

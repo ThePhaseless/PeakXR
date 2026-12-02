@@ -217,44 +217,42 @@ public class LoadingRingTests
         Assert.True(low.RingCenter(0.42f) - 0.21f >= 0.09f - 1e-4f);
     }
 
-    // The splash logo's bottom in the 2026-12-02 vr.05c shot: 22.7 deg under the eye, on a canvas 6 m out.
-    const float SplashDrop = 2.51f;
-    const float SplashArtDistance = 6f;
-
     static float RingSize(float distance) =>
         2f * distance * MathF.Tan(LoadingLayout.RingDegrees * 0.5f * MathF.PI / 180f);
 
+    static LoadingLayout UnderLogo(float eye, float distance) =>
+        new(0.001f, eye, LoadingLayout.UnderEye(eye, LoadingLayout.SplashLogoDegrees, distance));
+
+    [Fact]
+    public void SplashLogo_CoversTheMeasuredRestingLogo() =>
+        // vr.05c on 2026-12-02: the resting LandCrab rect ends 18.8 deg under the eye.
+        Assert.True(LoadingLayout.SplashLogoDegrees >= 18.8f);
+
     [Theory]
+    [InlineData(1.7f)]
     [InlineData(1.6f)]
     [InlineData(1.2f)]
     public void SplashRing_SitsUnderTheLogoAndOverTheFloor(float eye)
     {
         var size = RingSize(LoadingLayout.SplashRingDistance);
-        var bottom = LoadingLayout.SightBottom(
-            eye,
-            SplashDrop,
-            SplashArtDistance,
-            LoadingLayout.SplashRingDistance
-        );
-        var centre = new LoadingLayout(0.001f, eye, bottom).RingCenter(size);
-        Assert.True(centre + size * 0.5f <= bottom + 1e-4f);
+        var layout = UnderLogo(eye, LoadingLayout.SplashRingDistance);
+        var centre = layout.RingCenter(size);
+        Assert.True(centre + size * 0.5f <= layout.ContentBottom + 1e-4f);
         Assert.True(centre - size * 0.5f >= 0.09f - 1e-4f);
     }
 
     [Fact]
-    public void SplashRing_AtThePanelDistance_WouldCoverTheLogo()
+    public void SplashRing_AtThePanelDistance_WouldCoverTheLogoForASeatedEye()
     {
         const float panel = 2.95f;
         var size = RingSize(panel);
-        var bottom = LoadingLayout.SightBottom(1.6f, SplashDrop, SplashArtDistance, panel);
-        Assert.True(
-            new LoadingLayout(0.001f, 1.6f, bottom).RingCenter(size) + size * 0.5f > bottom
-        );
+        var layout = UnderLogo(1.2f, panel);
+        Assert.True(layout.RingCenter(size) + size * 0.5f > layout.ContentBottom);
     }
 
     [Fact]
-    public void SightBottom_OfArtAtTheEye_IsTheEye() =>
-        Assert.Equal(1.6f, LoadingLayout.SightBottom(1.6f, 0f, 6f, 1.5f), 4);
+    public void UnderEye_AtTheEyesLevel_IsTheEye() =>
+        Assert.Equal(1.6f, LoadingLayout.UnderEye(1.6f, 0f, 1.5f), 4);
 
     [Fact]
     public void ProgressRing_ReadsAtThePanelDistance()
