@@ -6,6 +6,7 @@ using Peak;
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Framework;
+using PeakXR.UI.World;
 using PeakXR.VR;
 using UnityEngine;
 
@@ -404,11 +405,13 @@ internal static class ComfortEventsPatches
     /// Peak.Afflictions/Affliction_Blind.cs:21, applied by explosion and flash AOEs, AOE.cs:118) shows Misc/BlindPost,
     /// a quad whose BlindPost shader (Forward pass: Blend SrcAlpha OneMinusSrcAlpha, ZTest LEqual, no ZWrite) lays a
     /// depth fog of HDR cyan (_Color1 (0, 3.1, 12), _Color2 (0, 6.1, 12)) over the view at <c>_Alpha</c>, which stays
-    /// near 1 until the last 3 s (IllegalScreenEffect.cs:44-53). Capping <c>_Alpha</c> cannot help: 0.4 of a colour
-    /// twelve times white still blows out after tonemapping. So in VR the game's quad is not drawn
-    /// (<c>forceRenderingOff</c>; the game keeps toggling <c>enabled</c>, :42, :45, :60) and its <c>_Alpha</c> ramp
-    /// becomes <see cref="Strength"/>, which drives a capped white haze (ComfortEventsRuntime, Core
-    /// ComfortPolicy.BlindHaze) and a white edge glow (ui.status). The status itself (isBlind) is untouched.
+    /// near 1 until the last 3 s (IllegalScreenEffect.cs:44-53). Capping <c>_Alpha</c> alone cannot help: 0.4 of a
+    /// colour twelve times white still blows out after tonemapping, so the white colour override is required. In VR
+    /// the quad draws recoloured white and capped at ComfortPolicy.BlindHaze through a property block on its renderer,
+    /// which leaves the game's ramp in its material (<see cref="Strength"/> reads it). With UI.StatusOverlays Off, no
+    /// <c>CameraQuad</c> on the quad, or ui.world not ready, the quad is not drawn (<c>forceRenderingOff</c>; the game
+    /// keeps toggling <c>enabled</c>, :42, :45, :60) and a capped white haze replaces it (ComfortEventsRuntime). A
+    /// white edge glow (ui.status) follows <see cref="Strength"/> on both paths. The status itself (isBlind) is untouched.
     /// </summary>
     [HarmonyPatch]
     internal static class BlindWash
@@ -419,15 +422,35 @@ internal static class ComfortEventsPatches
         /// <summary>IllegalScreenEffect.rend (IllegalScreenEffect.cs:14, private).</summary>
         internal static AccessTools.FieldRef<IllegalScreenEffect, MeshRenderer> Renderer;
 
+        private static readonly int Color1Id = Shader.PropertyToID("_Color1");
+        private static readonly int Color2Id = Shader.PropertyToID("_Color2");
+
         private static float strength;
         private static int frame = -10;
+        private static bool gameQuad;
+        private static float shownAlpha;
 
         /// <summary>The game's wash strength 0..1 (its <c>_Alpha</c> while the overlay is on), 0 when not blind or
         /// when no overlay updated in the last frame (scene change).</summary>
         internal static float Strength => Time.frameCount - frame <= 1 ? strength : 0f;
 
+        /// <summary>True while the game's quad draws (white and capped) in place of the haze.</summary>
+        internal static bool GameQuad => gameQuad && Time.frameCount - frame <= 1;
+
+        /// <summary>The capped alpha the game's quad draws at this frame, 0 on the haze path.</summary>
+        internal static float ShownAlpha => GameQuad ? shownAlpha : 0f;
+
         /// <summary>The renderer this patch stopped drawing, given back when VR stops so flat play sees BLIND again.</summary>
         private static MeshRenderer hidden;
+
+        /// <summary>The renderer carrying <see cref="block"/>, cleared when VR stops or the haze path takes over.</summary>
+        private static MeshRenderer blocked;
+        private static readonly MaterialPropertyBlock block = new();
+
+        /// <summary>The effect whose quad was last looked at, so <c>GetComponent</c> runs once per effect.</summary>
+        private static IllegalScreenEffect quadOf;
+        private static bool quadHas;
+        private static int alphaId;
 
         private static MethodBase TargetMethod() =>
             GameMember.Method(typeof(IllegalScreenEffect), "Update", Type.EmptyTypes);
@@ -442,18 +465,63 @@ internal static class ComfortEventsPatches
                     hidden.forceRenderingOff = false;
                     hidden = null;
                 }
+                if (blocked != null && ReferenceEquals(rend, blocked))
+                {
+                    blocked.SetPropertyBlock(null);
+                    blocked = null;
+                }
+                gameQuad = false;
                 return;
             }
             var mat = Material(__instance);
             if (rend == null || mat == null)
                 return;
+            if (!ReferenceEquals(__instance, quadOf))
+            {
+                quadOf = __instance;
+                quadHas = rend.GetComponent<CameraQuad>() != null;
+                alphaId = Shader.PropertyToID(__instance.shaderVarName);
+                Plugin.Log.LogInfo(
+                    quadHas
+                        ? "BLIND: the game's quad has a CameraQuad; it draws white and capped while StatusOverlays places it"
+                        : "BLIND: the game's quad has no CameraQuad; the haze replaces it"
+                );
+            }
+            strength = rend.enabled ? mat.GetFloat(alphaId) : 0f;
+            frame = Time.frameCount;
+            // Decided every frame, so a StatusOverlays flip mid-blind switches paths. CameraQuadPatch places the quad
+            // only while ui.world is ready; mode Off scales it to zero (StatusOverlays.Place).
+            gameQuad =
+                quadHas
+                && UIWorldRuntime.Ready
+                && UIWorldFeature.Settings.StatusOverlays.Value != StatusOverlayMode.Off;
+            if (gameQuad)
+            {
+                if (ReferenceEquals(rend, hidden))
+                {
+                    rend.forceRenderingOff = false;
+                    hidden = null;
+                }
+                float alpha = ComfortPolicy.BlindHaze(strength);
+                block.SetFloat(alphaId, alpha);
+                block.SetColor(Color1Id, Color.white);
+                block.SetColor(Color2Id, Color.white);
+                rend.SetPropertyBlock(block);
+                blocked = rend;
+                shownAlpha = rend.enabled ? alpha : 0f;
+                return;
+            }
+            if (ReferenceEquals(rend, blocked))
+            {
+                rend.SetPropertyBlock(null);
+                blocked = null;
+            }
             if (!rend.forceRenderingOff)
             {
                 rend.forceRenderingOff = true;
                 hidden = rend;
             }
-            strength = rend.enabled ? mat.GetFloat(__instance.shaderVarName) : 0f;
-            frame = Time.frameCount;
+            shownAlpha = 0f;
         }
     }
 
