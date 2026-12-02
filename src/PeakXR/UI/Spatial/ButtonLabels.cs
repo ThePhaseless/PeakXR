@@ -1,6 +1,7 @@
 using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.Interact;
+using PeakXR.Interact.Physical;
 using PeakXR.UI.Common;
 using PeakXR.UI.Controllers;
 using PeakXR.VR;
@@ -23,7 +24,7 @@ namespace PeakXR.UI.Spatial;
 /// <see cref="DrawOrder.HandUi"/>). They show for a few seconds after a change and while you look at a hand.
 /// Each shown label marks its button for ui.controllers' ghost model (<see cref="ControllerHints"/>), and its leader
 /// ends on that model's button when one is loaded; the column order stays on the Index table, which keeps it stable
-/// across controllers.
+/// across controllers. A main trigger that routes to the mouth or face reads TO MOUTH or TO FACE and lights no button.
 /// </summary>
 internal sealed class ButtonLabels
 {
@@ -76,6 +77,7 @@ internal sealed class ButtonLabels
     private readonly float[] rowHeights = new float[Count];
     private readonly float[] rowCentres = new float[Count];
     private readonly VRControl[] controls = new VRControl[Count];
+    private readonly TriggerUse[] routes = new TriggerUse[Count];
     private readonly bool[] hasGlyph = new bool[Count];
     private readonly TMP_Text[] glyphs = new TMP_Text[Count];
 
@@ -217,11 +219,13 @@ internal sealed class ButtonLabels
                 ShowLeader(i, false);
                 continue;
             }
-            // A new button or hand renames the label and moves its name to the hand side.
-            if (!hasGlyph[i] || control != controls[i] || left != onLeft[i])
+            var route = (ItemPrompt)i == ItemPrompt.Main ? MainRoute(lastItem) : TriggerUse.Use;
+            // A new button, hand or route renames the label and moves its name to the hand side.
+            if (!hasGlyph[i] || control != controls[i] || left != onLeft[i] || route != routes[i])
             {
                 controls[i] = control;
                 onLeft[i] = left;
+                routes[i] = route;
                 SetGlyph(i);
             }
             // Top to bottom as the buttons sit on the controller: up the handle is the grip's +Z (GripFrame).
@@ -229,7 +233,11 @@ internal sealed class ButtonLabels
 #pragma warning disable S4143
             rank[i] = ControllerLabels.Spot(control, left).Z;
 #pragma warning restore S4143
-            ControllerHints.Mark(left, control);
+            // The mouth and face routes are hold-still dwells and the bare trigger is refused there: light nothing.
+            if (route == TriggerUse.Use)
+                ControllerHints.Mark(left, control);
+            else
+                ControllerHints.Show(left);
             if (ControllerLabels.Touched(control, left ? touchLeft : touchRight))
             {
                 if (left)
@@ -327,13 +335,25 @@ internal sealed class ButtonLabels
         ShowLeader(i, true);
     }
 
+    /// <summary>Where the held item's trigger goes: its mouth or face route when the bare trigger is refused for it,
+    /// else <see cref="TriggerUse.Use"/>. A petrify refusal keeps the trigger: its own cue says why.</summary>
+    private static TriggerUse MainRoute(Item item)
+    {
+        if (
+            !ItemGestures.TriggerRefused(item)
+            || (ItemGestures.WouldPetrify && ReferenceEquals(item, ItemGestures.Held))
+        )
+            return TriggerUse.Use;
+        return ItemUse.Trigger(ItemGestures.UseOf(item), ItemGesturesConfig.Instance.TriggerEats);
+    }
+
     private void SetGlyph(int i)
     {
         var glyph = EnsureGlyph(i);
         if (glyph == null)
             return;
         hasGlyph[i] = true;
-        glyph.text = ControllerLabels.Glyph(controls[i]);
+        glyph.text = ControllerLabels.MainGlyph(controls[i], routes[i]);
         restack = RestackFrames;
     }
 

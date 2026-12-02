@@ -176,6 +176,21 @@ public class ButtonSpotTests
     }
 
     [Fact]
+    public void MainGlyph_NamesTheMouthOrFaceRouteOfARefusedTrigger()
+    {
+        Assert.Equal("TO MOUTH", ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Mouth));
+        Assert.Equal("TO FACE", ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Gesture));
+        Assert.Equal("TRIGGER", ControllerLabels.MainGlyph(VRControl.Trigger, TriggerUse.Use));
+        Assert.Equal("GRIP", ControllerLabels.MainGlyph(VRControl.Grip, TriggerUse.Mouth));
+        foreach (var c in Enum.GetValues<VRControl>())
+        foreach (var r in Enum.GetValues<TriggerUse>())
+        {
+            var g = ControllerLabels.MainGlyph(c, r);
+            Assert.True(g.Length <= 8, g);
+        }
+    }
+
+    [Fact]
     public void Touch_MapsCapacitiveSensorsToControls()
     {
         var t = new ControlTouch { Trigger = true };
