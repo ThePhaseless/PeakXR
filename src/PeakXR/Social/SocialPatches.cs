@@ -279,7 +279,8 @@ internal static class SocialPatches
 
     /// <summary>CharacterInteractible.IsSecondaryInteractible (CharacterInteractible.cs:156): vanilla requires both
     /// players' look directions to face each other (:164). When a VR hand holds the item at this friend's mouth, the
-    /// hand replaces that check. Items with their own feed angle (overrideFeedAngle) keep vanilla's rule.</summary>
+    /// hand's front rule (<see cref="Core.FeedZone.FromFront"/>, in <see cref="SocialHands"/>) replaces it: the food on their
+    /// face side, not the two looks (#119). Items with their own feed angle (overrideFeedAngle) keep vanilla's rule.</summary>
     [HarmonyPatch]
     internal static class FeedAngle
     {
