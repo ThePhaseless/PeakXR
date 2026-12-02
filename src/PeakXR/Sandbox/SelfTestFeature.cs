@@ -61,6 +61,7 @@ public sealed class SelfTestFeature : Feature
         Patch(typeof(SelfTestUseProbe));
         Patch(typeof(SelfTestEndGamePatch));
         Patch(typeof(SelfTestCampfirePatch));
+        Patch(typeof(SelfTestMuteIconPatch));
         Patch(typeof(SelfTestAfflictionPatch));
         SelfTestProgressGuard.PatchOnce();
         SelfTestProgressGuard.Arm(Id);
@@ -284,6 +285,26 @@ static class SelfTestCampfirePatch
             return true;
         __instance.LightWithoutReveal();
         return false;
+    }
+}
+
+/// <summary>
+/// Keeps the HUD mute icon on for ui.05's shot. GUIManager.LateUpdate sets it every frame to
+/// <c>!transmitting &amp;&amp; !PhotonNetwork.OfflineMode</c> (decomp Assembly-CSharp/GUIManager.cs:383, :407), which the
+/// offline self-test never meets; a postfix runs after that line whatever the script order, and canvases build after
+/// every LateUpdate, so the icon is drawn. While <see cref="Hold"/> is off it does nothing.
+/// </summary>
+[HarmonyPatch]
+static class SelfTestMuteIconPatch
+{
+    internal static bool Hold;
+
+    static MethodBase TargetMethod() => GameMember.Method(typeof(GUIManager), "LateUpdate");
+
+    static void Postfix(GUIManager __instance)
+    {
+        if (Hold && __instance.muteIcon != null)
+            __instance.muteIcon.SetActive(true);
     }
 }
 

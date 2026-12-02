@@ -364,9 +364,33 @@ internal sealed partial class SelfTestRunner
             );
         yield return DrawnOrRecordOnly(RootCanvasOf(root), root, "ui-05-wrist-hud-eye");
         yield return ShotAt("ui-05-wrist-hud", wrist);
+        // #178 picture check: the mute icon in its wrist box. Offline the game turns it off every LateUpdate
+        // (SelfTestMuteIconPatch holds it on); a missing icon is a note, not this step's verdict.
+        var mute = GUIManager.instance.muteIcon;
+        string muteNote = "; no mute icon";
+        if (mute != null)
+        {
+            SelfTestMuteIconPatch.Hold = true;
+            OnRestore(() => SelfTestMuteIconPatch.Hold = false);
+            yield return Frames(2);
+            if (!mute.activeInHierarchy)
+                muteNote = "; mute icon not held on for the shot (parent inactive?)";
+            else
+            {
+                var centre = mute.transform is RectTransform box
+                    ? box.TransformPoint(box.rect.center)
+                    : mute.transform.position;
+                yield return ShotAt("ui-05-mute-box", centre);
+                muteNote = "; mute box shot";
+            }
+            SelfTestMuteIconPatch.Hold = false;
+            muteNote += F(
+                $", under the wrist HUD {root != null && mute.transform.IsChildOf(root)}"
+            );
+        }
         SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Cold);
         stepNote = F(
-            $"wrist HUD {width * 100f:0.0} cm ({degrees:0} deg) at {toWrist.magnitude:0.00} m, {off:0} deg off the view, {facing:0} deg off facing the eye (turn {UI.World.HudSplit.WristFacing:0.00}), watch face {restFacing:0} deg off the eye, bar {across:0} deg to the forearm, on top {onTop}, stamina {c.data.currentStamina:0.00}, Cold {cold:0.00}, Cold slots {afflictions}{where}; plate {plateSize.x:0}x{plateSize.y:0} px around drawn {drawnMax.x - drawnMin.x:0}x{drawnMax.y - drawnMin.y:0} (groups reserve {groups.x:0}x{groups.y:0}), fits {plateFits}; bar frame {frameHi - frameLo:0} px{barNote}, plate on it {plateOnBar}; frame {frameMeters * 100f:0.0} cm ({degrees:0.0} deg, UI.WristWidth wants {wanted * 100f:0.0} cm, {wantedDegrees:0.0} deg), centre {centreOff * 1000f:0} mm off the wrist anchor"
+            $"wrist HUD {width * 100f:0.0} cm ({degrees:0} deg) at {toWrist.magnitude:0.00} m, {off:0} deg off the view, {facing:0} deg off facing the eye (turn {UI.World.HudSplit.WristFacing:0.00}), watch face {restFacing:0} deg off the eye, bar {across:0} deg to the forearm, on top {onTop}, stamina {c.data.currentStamina:0.00}, Cold {cold:0.00}, Cold slots {afflictions}{where}; plate {plateSize.x:0}x{plateSize.y:0} px around drawn {drawnMax.x - drawnMin.x:0}x{drawnMax.y - drawnMin.y:0} (groups reserve {groups.x:0}x{groups.y:0}), fits {plateFits}; bar frame {frameHi - frameLo:0} px{barNote}, plate on it {plateOnBar}; frame {frameMeters * 100f:0.0} cm ({degrees:0.0} deg, UI.WristWidth wants {wanted * 100f:0.0} cm, {wantedDegrees:0.0} deg), centre {centreOff * 1000f:0} mm off the wrist anchor{muteNote}"
         );
         if (!UI.World.HudSplit.WristValid)
             Fail("wrist HUD not posed");
