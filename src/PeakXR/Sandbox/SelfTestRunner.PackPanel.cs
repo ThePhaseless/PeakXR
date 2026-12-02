@@ -3042,8 +3042,7 @@ internal sealed partial class SelfTestRunner
                 yield return DropHeld();
                 ClearGroundPacks();
                 // Both hands open and at rest, as the pass-out part leaves them: the Apple's hand was still closed and
-                // the carrying one at the chest, and the wall part's Apple close then climbed (4 of 4 runs; 0 of 1
-                // with this clause skipped).
+                // the carrying one at the chest.
                 yield return OpenHands();
                 yield return StandUp(true);
                 yield return StandUp(false);
