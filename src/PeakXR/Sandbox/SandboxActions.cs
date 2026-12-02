@@ -14,8 +14,8 @@ using Vector3 = UnityEngine.Vector3;
 namespace PeakXR.Sandbox;
 
 /// <summary>
-/// Everything the sandbox can do, as plain static methods with no UI types. The console commands, the
-/// flat IMGUI window and the future VR panel all call these. Every action checks <see cref="Active"/>
+/// Everything the sandbox can do, as plain static methods with no UI types. The console commands
+/// (<see cref="SandboxCommands"/>) and the future VR panel call these. Every action checks <see cref="Active"/>
 /// first and reports through <see cref="Say"/>, so a caller only has to show <see cref="LastMessage"/>.
 /// </summary>
 public static partial class SandboxActions
@@ -142,7 +142,7 @@ public static partial class SandboxActions
     }
 
     /// <summary>Tells the player once per marked run that it saves nothing: at the off hand in VR (retried until it
-    /// shows), in the console and the flat window otherwise. Called by the driver a few times a second.</summary>
+    /// shows), in the console otherwise. Called by the driver a few times a second.</summary>
     internal static void TellRunMark()
     {
         if (!RunMark.NoticeDue)
