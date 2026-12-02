@@ -2432,18 +2432,22 @@ internal sealed partial class SelfTestRunner
         mark = CueMark();
         end = Now + GameTiming.Budget(1f, 3f);
         BeginCarry();
-        while (
-            Now < end && food != null && !CueLog.Capture.Felt(left, CueFeel.Progress, mark, out _)
-        )
+        // The hold is read before the feel: the stoop can carry the food into the column, so the cook hold may already
+        // run here, and a ramp tick on this frame or the hold's next would otherwise end the loop with the hold unseen.
+        bool heldBefore =
+            interaction != null && ReferenceEquals(interaction.currentHeldInteractible, fire);
+        while (Now < end && food != null)
         {
-            CarryToward(left, food.Center(), into);
-            HoldInReach(left);
             if (
                 float.IsPositiveInfinity(heldAt)
                 && interaction != null
                 && ReferenceEquals(interaction.currentHeldInteractible, fire)
             )
                 heldAt = CueMark();
+            if (CueLog.Capture.Felt(left, CueFeel.Progress, mark, out _))
+                break;
+            CarryToward(left, food.Center(), into);
+            HoldInReach(left);
             yield return null;
         }
         trace = FireTrace("vr.83c", food != null ? food.Center() : into, fireBase, left);
@@ -2464,7 +2468,7 @@ internal sealed partial class SelfTestRunner
             );
         else
             stepNote = F(
-                $"{outsideNote}; in the column {cueNote} {progressAt - heldAt:0.00} s after the game held the fire; {ReachNote()}"
+                $"{outsideNote}; in the column {cueNote} {progressAt - heldAt:0.00} s after the game held the fire{(heldBefore ? " (held once stooped)" : "")}; {ReachNote()}"
             );
     }
 
