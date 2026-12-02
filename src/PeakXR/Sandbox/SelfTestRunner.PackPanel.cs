@@ -4134,11 +4134,12 @@ internal sealed partial class SelfTestRunner
             : 0f;
 
     /// <summary>vr.590's carry drops (#257): over the first <see cref="DropFirstSteps"/> physics steps after it
-    /// spawns, the dropped pack moves no faster than <see cref="DropFirstSpeed"/> m/s (a pack spawned clear falls
-    /// <see cref="PackStrap.DropClear"/>, about 1 m/s at most; one spawned inside the body or the ground was thrown
-    /// out at 3.7-5.7 m/s on its first step). Its spawn box is cleared within <see cref="PackSpawn.MaxPush"/>, flat, of the stand-in's
-    /// drawn centre it was let go from (the push out of the body, <see cref="Inventory.PackHold"/>), and comes to rest
-    /// within <see cref="DropSettle"/> of where it spawned.</summary>
+    /// spawns, the dropped pack moves no faster than <see cref="DropFirstSpeed"/> m/s (a pack spawned clear starts at
+    /// rest and falls, 0.33 m/s faster each step: 0.98 m/s by the third in every clean drop, and 2.3-3.3 m/s by steps
+    /// 7-10 when let go high, so only the first steps are judged; one spawned inside the body or the ground was thrown
+    /// out at 2.85-5.7 m/s on its first step). Its spawn box is cleared within <see cref="PackSpawn.MaxPush"/>, flat,
+    /// of the box where it was let go (the push out of the body, <see cref="Inventory.PackHold.LastDropFrom"/>), and
+    /// comes to rest within <see cref="DropSettle"/> of where it spawned.</summary>
     const int DropFirstSteps = 3;
     const float DropFirstSpeed = 1.5f;
 
@@ -4284,15 +4285,15 @@ internal sealed partial class SelfTestRunner
         return sb.Length > 0 ? sb.ToString() : " none";
     }
 
-    /// <summary>A drop's judge line: null when it passes, else why. <paramref name="from"/> is where the stand-in was
-    /// drawn as it was let go (<see cref="Inventory.PackHold.LastDropFrom"/>).</summary>
+    /// <summary>A drop's judge line: null when it passes, else why. <paramref name="from"/> is the box's centre where
+    /// it was let go (<see cref="Inventory.PackHold.LastDropFrom"/>).</summary>
     static string DropVerdict(DropTrack t, Vector3 from, string what, out string note)
     {
         note =
             t.Pack == null
                 ? F($"{what}: no new pack")
                 : F(
-                    $"{what}: cleared {FlatDistance(t.Cleared, from):0.00} m flat from the stand-in, live {FlatDistance(t.Live, t.Cleared):0.000} m from the cleared box after the first step, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
+                    $"{what}: cleared {FlatDistance(t.Cleared, from):0.00} m flat from where it was let go, live {FlatDistance(t.Live, t.Cleared):0.000} m from the cleared box after the first step, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
                 );
         if (t.Pack == null)
             return note + ": " + GroundPacksNote(from);

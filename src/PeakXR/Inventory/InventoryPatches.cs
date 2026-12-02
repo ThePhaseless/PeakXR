@@ -82,11 +82,11 @@ internal static class InventoryPatches
                     return;
                 var slot = c.player.backpackSlot;
                 if (
-                    PackHold.Instance.ConsumePassOutDrop(out var at)
+                    PackHold.Instance.ConsumePassOutDrop()
                     && !slot.IsEmpty()
                     && (slot.prefab == null || slot.prefab.UIData.canDrop)
                 )
-                    PackHold.DropFromSlot(c, at);
+                    PackHold.DropFromSlot(c, PackHold.Instance.PassOutDropPoint());
             }
             catch (System.Exception e)
             {

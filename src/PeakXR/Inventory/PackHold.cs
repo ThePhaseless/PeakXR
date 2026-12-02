@@ -47,12 +47,14 @@ internal sealed class PackHold : IGripExtension
     /// path stays vanilla, the wheel included.</summary>
     internal static bool Installed { get; set; }
 
-    /// <summary>Where the last drop from the carry was let go: the stand-in's drawn centre, or the hand without one
+    /// <summary>Where the last drop from the carry was let go: the centre of the pack's box upright there, before the
+    /// push out of the body (flat, the stand-in's drawn centre; over the hand without one), so the push reads like
+    /// with like against <see cref="LastDropBox"/>; the stand-in's centre or the hand when no box was cleared
     /// (self-test readout, vr.590).</summary>
     internal Vector3 LastDropFrom { get; private set; }
 
-    /// <summary>The last drop's spawn box in the world, the pack's colliders upright at the cleared spawn
-    /// (self-test readout, vr.590: read against the live pack's colliders).</summary>
+    /// <summary>The last drop's spawn box in the world, the pack's colliders upright at the cleared spawn; empty at
+    /// the origin when that drop cleared none (self-test readout, vr.590: read against the live pack's colliders).</summary>
     internal static Bounds LastDropBox { get; private set; }
 
     /// <summary>A carry runs.</summary>
@@ -144,13 +146,13 @@ internal sealed class PackHold : IGripExtension
         Start(left, true, c.data.currentItem == null);
     }
 
-    /// <summary>A pass-out in Worn armed the pack's drop within 10 s (<c>DropAllItems</c> prefix); consumes it.</summary>
-    public bool ConsumePassOutDrop(out Vector3 at)
-    {
-        bool armed = carry.PassOutDrop(Time.time);
-        at = armed ? DropPoint(0.25f) : lastStandIn;
-        return armed;
-    }
+    /// <summary>A pass-out in Worn armed the pack's drop within 10 s (<c>DropAllItems</c> prefix); consumes it
+    /// either way.</summary>
+    public bool ConsumePassOutDrop() => carry.PassOutDrop(Time.time);
+
+    /// <summary>Where the armed pass-out drop spawns (<see cref="DropPoint"/>): asked only once the drop is sent, so a
+    /// refused one clears and logs nothing.</summary>
+    public Vector3 PassOutDropPoint() => DropPoint(0.25f);
 
     /// <summary>Ends the carry with nothing sent and drops a pass-out arm (VR stop).</summary>
     public void End() => End(false);
@@ -396,6 +398,7 @@ internal sealed class PackHold : IGripExtension
     private Vector3 DropPoint(float handRise)
     {
         LastDropFrom = lastStandIn;
+        LastDropBox = default;
         var c = Character.localCharacter;
         var pack =
             lastStandInPack != null ? lastStandInPack
@@ -404,7 +407,12 @@ internal sealed class PackHold : IGripExtension
         var at = lastStandIn + (Vector3.up * handRise);
         if (lastStandInDrawn && lastStandInPack != null)
             at = DrawnRoot(at);
-        return c != null && pack != null ? Clear(c, pack, at) : at;
+        if (c == null || pack == null)
+            return at;
+        var from = LastDropFrom;
+        var placed = Clear(c, pack, at, ref from);
+        LastDropFrom = from;
+        return placed;
     }
 
     private Vector3 DrawnRoot(Vector3 fallback)
@@ -457,11 +465,13 @@ internal sealed class PackHold : IGripExtension
     /// needs the least push and leaves it clear of the world (<see cref="PackSpawn.Spawn{TGround, TWorld}"/>, <see cref="WorldProbe"/>),
     /// then lifted over any corner's ground.
     /// </summary>
-    private static Vector3 Clear(Character c, Backpack pack, Vector3 at)
+    /// <param name="from">Set to the box's centre at <paramref name="at"/>, unpushed, when there is a box.</param>
+    private static Vector3 Clear(Character c, Backpack pack, Vector3 at, ref Vector3 from)
     {
         var feet = ItemHoldInfo.PackDropFeet(pack);
         if (!BoxOf(feet, out var min, out var max))
             return at;
+        from = at + ((min + max) * 0.5f);
         int count = BodyShapes(c);
         var ground = new AvatarPoseDriver.FeetProbe(feet);
         var world = default(WorldProbe);
