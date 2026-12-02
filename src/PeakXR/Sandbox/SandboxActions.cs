@@ -262,8 +262,48 @@ public static partial class SandboxActions
             Say("Not ready to give items (no GameUtils / room).");
             return false;
         }
+        var before = Character.localCharacter.data.currentItem;
         GameUtils.instance.InstantiateAndGrab(item, Character.localCharacter);
+        if (SandboxFeature.Driver != null)
+            SandboxFeature.Driver.StartCoroutine(SeedGiven(item.itemID, before));
         Say($"Gave {item.name}.");
+        return true;
+    }
+
+    /// <summary>Seeds the given item's use count once it reaches the hand: the first held item, other than the one
+    /// held before the give, with the given id. Waits on the hand, not on when the master's RPC lands.</summary>
+    // shortcut: a give that lands in a pocket (hand busy) is not seeded until held; upgrade if a pocketed give shows an empty count.
+    static IEnumerator SeedGiven(ushort itemID, Item before)
+    {
+        float until = Time.unscaledTime + 5f;
+        while (Time.unscaledTime < until)
+        {
+            var c = Character.localCharacter;
+            var held = c != null ? c.data.currentItem : null;
+            if (held != null && held != before && held.itemID == itemID)
+            {
+                SeedUses(held);
+                yield break;
+            }
+            yield return null;
+        }
+    }
+
+    /// <summary>
+    /// Gives an item its use count as <c>Start</c> would. A given item (<c>GameUtils.InstantiateAndGrab</c>,
+    /// GameUtils.cs:263-277) is picked up before its <c>Start</c> runs; the game's prompt calls
+    /// <c>CanUsePrimary</c> every LateUpdate, which registers an empty <c>ItemUses</c> entry, and <c>Start</c> skips
+    /// an entry that exists (Item.cs:460-469). Such an item never spends a use (#248). True when it set the count.
+    /// </summary>
+    internal static bool SeedUses(Item item)
+    {
+        var uses = item.GetData<OptionableIntItemData>(DataEntryKey.ItemUses);
+        if (uses.HasData || item.totalUses == -1)
+            return false;
+        uses.HasData = true;
+        uses.Value = item.totalUses;
+        if (item.totalUses > 0)
+            item.SetUseRemainingPercentage(1f);
         return true;
     }
 
