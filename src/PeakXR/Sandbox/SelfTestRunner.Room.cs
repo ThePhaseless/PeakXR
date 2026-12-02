@@ -376,7 +376,12 @@ internal sealed partial class SelfTestRunner
 
         var rig = VRRig.Instance;
         var forward = room.Facing * Vector3.forward;
-        yield return WarpTo(orb.Position - forward * 0.5f);
+        // WarpTo places the body centre, but the view sits on the eye ahead of it (the way the body faced before) and
+        // FaceRoom turns about the head: shift by the level eye offset so the head lands 0.5 m behind the orb (as
+        // SelfTestRunner.Fades.cs places the eye). Unshifted, a filtered run stood 0.86 m off.
+        var eyeOffset = rig.Head.position - Character.localCharacter.Center;
+        eyeOffset.y = 0f;
+        yield return WarpTo(orb.Position - forward * 0.5f - eyeOffset);
         FaceRoom(orb.Position + forward * 6f);
         yield return Wait(0.5f);
         float stood = FlatDistance(rig.Head.position, orb.Position);
