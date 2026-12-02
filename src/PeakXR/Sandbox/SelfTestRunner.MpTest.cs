@@ -294,6 +294,9 @@ internal sealed partial class SelfTestRunner
     Vector3 peerHip0;
     StringBuilder peerTrace;
     readonly List<int> peerPushIx = new();
+
+    // Per push in peerPushIx: it reached peers as a slide, no move bits (#50).
+    readonly List<bool> peerPushSlid = new();
     int peerPushSeen;
 
     /// <summary>The step's peer windows start; each later goes into its checkpoint's <c>windows</c>.</summary>
@@ -324,6 +327,7 @@ internal sealed partial class SelfTestRunner
         peerTrace = new StringBuilder();
         peerFields.Clear();
         peerPushIx.Clear();
+        peerPushSlid.Clear();
         peerPushSeen = StanceCounters.Pushes;
         int id = ++peerWindowId;
         if (!SendRequest(MpRequest.WindowLine(++mpRequestId, Unix, peerStep, name), out var error))
@@ -335,18 +339,25 @@ internal sealed partial class SelfTestRunner
     void PeerField(string key, string json) => peerFields[key] = json;
 
     /// <summary>Records a stance push started since the last sample with its index in its walk, so mp-check can tell
-    /// B's first-push episodes from follow-ups (B sees only input runs).</summary>
+    /// B's first-push episodes from follow-ups (B sees only input runs), and whether it slid for peers (#50). The latest
+    /// push's slide is re-read on every sample: a push can switch to stepping mid-push, and the verdict holds until the
+    /// next push, which a settle of at least the coast keeps past one trace interval.</summary>
     void PeerPushSample()
     {
+        bool slid = !LocomotionInput.StancePushStepped;
         if (StanceCounters.Pushes > peerPushSeen)
         {
             peerPushIx.Add(LocomotionInput.StancePushes);
+            peerPushSlid.Add(slid);
             peerPushSeen = StanceCounters.Pushes;
         }
+        else if (peerPushSlid.Count > 0)
+            peerPushSlid[peerPushSlid.Count - 1] = slid;
     }
 
-    /// <summary>Closes the open window: its name, Unix span, A's level hip at both ends, the trace and its fields go
-    /// into the checkpoint's <c>windows</c>, and B samples on for its short tail.</summary>
+    /// <summary>Closes the open window: its name, Unix span, A's level hip at both ends, the trace, A's pushes
+    /// (<c>pushIx</c>, their walk indices, and <c>slid</c>, whether each slid for peers) and its fields go into the
+    /// checkpoint's <c>windows</c>, and B samples on for its short tail.</summary>
     void PeerClose()
     {
         if (peerWindow == null)
@@ -356,6 +367,7 @@ internal sealed partial class SelfTestRunner
         var hip = PeerHip(mpPeer);
         var j = new JsonLine()
             .Raw("pushIx", "[" + string.Join(",", peerPushIx) + "]")
+            .Raw("slid", SlidJson())
             .Str("n", peerWindow)
             .Num("from", peerFrom)
             .Num("to", Unix)
@@ -370,6 +382,15 @@ internal sealed partial class SelfTestRunner
         peerWindowId++;
         if (!SendRequest(MpRequest.WindowLine(++mpRequestId, Unix, peerStep, null), out var error))
             Plugin.Log.LogWarning($"[mptest] peer window close: request not written: {error}");
+    }
+
+    /// <summary>The window's <c>slid</c> array, as JSON booleans.</summary>
+    string SlidJson()
+    {
+        var sb = new StringBuilder("[");
+        for (int i = 0; i < peerPushSlid.Count; i++)
+            sb.Append(i > 0 ? "," : "").Append(peerPushSlid[i] ? "true" : "false");
+        return sb.Append(']').ToString();
     }
 
     /// <summary>A's trace in the open window: [Unix, bend, hip x, hip z, torso-hip x, torso-hip z] per sample.</summary>
@@ -565,7 +586,8 @@ internal sealed partial class SelfTestRunner
         yield return MoveHead(home, level, hands, small, Vector3.zero, 0.5f);
         yield return StanceSettle();
 
-        // A 0.3 m held lean with its step (C30 mid-step and at rest).
+        // A 0.3 m held lean (about 0.36 x scale of debt, past AtOnce, so a stepped push; slid says) with its step (C30
+        // mid-step and at rest).
         var lean = Lean(forward, 0.3f);
         PeerOpen("lean-0.3");
         StartCoroutine(PeerShotOnPush(StanceCounters.Pushes, "C30-mid-step", StanceDelay + 4f));
@@ -578,7 +600,8 @@ internal sealed partial class SelfTestRunner
         yield return MoveHead(home, level, hands, lean, Vector3.zero, 0.6f);
         yield return StanceSettle();
 
-        // A -60 look and back: one step back, one forward (C31 at -60 after the step back).
+        // A -60 look and back: a step back and a step forward, each sliding or stepping as slid records (C31 at -60
+        // after the step back).
         PeerOpen("look-down");
         yield return PitchHead(home, level, 0f, 60f, 0.6f);
         yield return StanceSettle();

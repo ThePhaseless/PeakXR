@@ -38,7 +38,7 @@ set -euo pipefail
 
 # Judge words that assert, as StanceJudges.Asserting does on A. Each unit that makes a judge hold appends its words here.
 ASSERTING="I10:walk-into I10:stand-on gait-snap gait-held-turn I14 I8-torso I7B I8 vr.306-vanilla I14-lookdown I14-glance vr.316-lookdown-modded vr.314-peer-idle"
-RECORD_ONLY="vr.313-copy"
+RECORD_ONLY="vr.313-copy slide"
 
 MODDED=false
 if [[ "${1:-}" == "--modded-b" ]]; then
@@ -481,7 +481,8 @@ def need($y; $check; $field): if $y[$field] == null then "FAIL \($check): B wrot
 # The stance judges over the peer windows of A (vr.306, vr.316) and the idle B sees (vr.314), one line per window and
 # word, whatever the own result of the step: the copy samples of B ("copy", every frame inside a window), its gait episodes
 # ("copy-run", runs of non-zero movementInput) and the window fields and trace of A ([Unix, bend, hip x, hip z, torso-hip x,
-# torso-hip z]; pushIx: the index of each stance push of A in its walk, 1 for the first push of a walk).
+# torso-hip z]; pushIx: the index of each stance push of A in its walk, 1 for the first push of a walk; slid: per push,
+# whether it reached peers as a slide with no move bits, #50).
 def words($s): $s | split(" ") | map(select(. != ""));
 def verdict($w; $ok; $v):
   if (words($recordOnly) | index($w)) == null and (words($asserting) | index($w)) != null
@@ -508,11 +509,16 @@ def peers:
     | [$runs[] | select(.step == $x.name and .w == $w.n)] as $R
     | "\($x.name) \($w.n)" as $at
     | ($R | map(.travel | r2)) as $rt
+    # A push that slid sends no move bits, so B sees no gait episode for it (#50). Read only beside a pushIx of the same
+    # length; an older A sends no slid and keeps the fixed counts.
+    | (["lean-0.3", "look-down", "room-walk"] | index($w.n) != null) as $stance
+    | (if $stance and ($w.slid | type) == "array" and ($w.pushIx | type) == "array" and ($w.slid | length) == ($w.pushIx | length)
+       then $w.slid else null end) as $slid
     | if $S == [] then "FAIL \($at): B logged no copy samples in the window (old observer, or the window request missed?)"
       else
         ($S | last) as $end
         # I8: gait episodes per window, and the hip of the copy on that of A once at rest.
-        | (i8range($w.n) as $want
+        | ((if $slid == null then i8range($w.n) else ($slid | map(select(not)) | length) as $s | [$s, $s] end) as $want
            | lvl($w.hip1; $end.hip) as $off
            | ([$S[] | flat(.hip; $S[0].hip)] | maxor(0)) as $most
            | if $w.n == "push-response" then empty
@@ -523,16 +529,27 @@ def peers:
              else
                verdict("I8"; ($R | length) >= $want[0] and ($R | length) <= $want[1] and $off <= 0.1
                              and ($w.n != "lean-0.1" or $most <= 0.02);
-                 "\($at): \($R | length) gait episode(s) (want \(if $want[0] == $want[1] then $want[0] else "\($want[0]) or \($want[1])" end)); copy hip \($off | r2) m off A at rest (limit 0.1)\(if $w.n == "lean-0.1" then "; hip moved \($most | r2) m (limit 0.02)" else "" end)")
+                 "\($at): \($R | length) gait episode(s) (want \(if $want[0] == $want[1] then $want[0] else "\($want[0]) or \($want[1])" end)\(if $slid != null then ", the non-slid pushes of A" elif $stance then ", fixed count: A sent no slid" else "" end)); copy hip \($off | r2) m off A at rest (limit 0.1)\(if $w.n == "lean-0.1" then "; hip moved \($most | r2) m (limit 0.02)" else "" end)")
              end),
           # I7 on B: the first gait episode of each walk (where pushIx of A is 1) moves the hip of the copy 0.12 m; a follow-up
-          # push is not held to it. Without a pushIx matching the episodes of B, the first episode is judged.
-          (if ["lean-0.3", "look-down", "room-walk"] | index($w.n) then
-             ($w.pushIx // null) as $ix
+          # push is not held to it. Without a pushIx matching the episodes of B, the first episode is judged. With slid, only
+          # the stepped pushes have episodes: their pushIx entries are matched instead, and a window whose first pushes all
+          # slid has no I7B.
+          (if $stance then
+             (if $slid == null then $w.pushIx // null else [range(0; $slid | length) | select($slid[.] | not) | $w.pushIx[.]] end) as $ix
              | ($ix != null and ($ix | length) == ($R | length)) as $matched
              | (if $matched then [range(0; $R | length) | select($ix[.] == 1) | $R[.]] else $R[:1] end) as $first
-             | verdict("I7B"; all($first[]; .travel >= 0.12);
+             | if $slid != null and ($ix | index(1)) == null then empty
+               else verdict("I7B"; all($first[]; .travel >= 0.12);
                  "\($at): \($R | length) gait episode(s), \(($R | length) - ($first | length)) follow-up(s); first-push episodes moved the hip of the copy \($first | map(.travel | r2)) m (each at least 0.12), all \($rt)\(if $matched then "" else "; push indices of A missing or not matching the episodes of B, first episode judged" end)")
+               end
+           else empty end),
+          # #50: how far and how fast the copy slid, for judging whether a slid push reads as one on B.
+          (if $slid != null and any($slid[]; .) then
+             ([$S[] | flat(.hip; $S[0].hip)] | maxor(0)) as $most
+             | ([range(1; $S | length) as $i | ($S[$i].t - $S[$i - 1].t) as $dt | select($dt > 0)
+                 | flat($S[$i].hip; $S[$i - 1].hip) / $dt] | maxor(0)) as $speed
+             | verdict("slide"; true; "\($at): \($slid | map(select(.)) | length) of \($slid | length) push(es) slid; copy hip moved at most \($most | r2) m from the window start, peak level speed \($speed | r2) m/s")
            else empty end),
           (if ["snaps", "snap-item"] | index($w.n) then verdict("gait-snap"; ($R | length) == 0; "\($at): \($R | length) gait episode(s) (want 0)")
            elif $w.n == "held-turn" then verdict("gait-held-turn"; ($R | length) == 0; "\($at): \($R | length) gait episode(s) (want 0)")

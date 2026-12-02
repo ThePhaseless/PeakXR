@@ -109,7 +109,9 @@ internal static class StanceSampler
 
     /// <summary>One stance push (<see cref="StanceCounters.Pushes"/>): when it began (sampler clock), its index in its
     /// walk (<see cref="LocomotionInput.StancePushes"/>, 1 for a walk's first push), the mass centre's level travel from
-    /// there and the highest a foot rose above its stand, over 1.5 s or until the next push.</summary>
+    /// there and the highest a foot rose above its stand, over 1.5 s or until the next push. I20 (#50): its start debt
+    /// and slide bound, whether it reached peers as a slide (read until the next push), and its push frames whose
+    /// character sync was read and those that carried a move bit.</summary>
     internal struct Push
     {
         public float At;
@@ -119,9 +121,23 @@ internal static class StanceSampler
         public float FootR0;
         public float Travel;
         public float Lift;
+        public float From;
+        public float Bound;
+        public bool Slid;
+        public int Frames;
+        public int Sent;
     }
 
     internal static readonly List<Push> Pushes = new();
+
+    /// <summary>I20: stance push frames with no local syncer, so the sync was not read (a note).</summary>
+    internal static int NoSyncerFrames { get; private set; }
+
+    /// <summary><c>I20-stick</c>: frames with the stick held and a move bit in the local input, and those whose synced
+    /// bits differed from it: a stick walk always reaches peers as the gait (#50).</summary>
+    internal static int StickFrames { get; private set; }
+
+    internal static int StickMismatch { get; private set; }
 
     static readonly List<StanceWindow> open = new();
 
@@ -372,6 +388,7 @@ internal static class StanceSampler
         Baseline = null;
         Rests.Clear();
         Pushes.Clear();
+        NoSyncerFrames = StickFrames = StickMismatch = 0;
         open.Clear();
         haveLast = false;
         stepLines = 0;
@@ -592,6 +609,8 @@ internal static class StanceSampler
 
     static float Level(Vector3 v) => new Vector2(v.x, v.z).magnitude;
 
+    static System.Numerics.Vector2 Num(Vector2 v) => new(v.x, v.y);
+
     static void Tick()
     {
         var c = Character.localCharacter;
@@ -699,7 +718,7 @@ internal static class StanceSampler
                 frameEyes = eyes;
         }
         Ticks(now);
-        PushEpisodes(now);
+        PushEpisodes(now, c);
         Vector3 leftHand = VRInput.Left.Position;
         Vector3 rightHand = VRInput.Right.Position;
         if (
@@ -1015,7 +1034,7 @@ internal static class StanceSampler
         TickPeak = Mathf.Max(TickPeak, amplitude);
     }
 
-    static void PushEpisodes(float now)
+    static void PushEpisodes(float now, Character c)
     {
         int pushes = StanceCounters.Pushes;
         if (pushes > lastPushes)
@@ -1028,18 +1047,48 @@ internal static class StanceSampler
                     Root0 = Root,
                     FootL0 = FootRelL(FootL),
                     FootR0 = FootRelR(FootR),
+                    From = LocomotionInput.StancePushFrom,
+                    Bound = LocomotionInput.StanceSlideBound,
                 }
             );
             for (int i = 0; i < open.Count; i++)
                 open[i].FirstPush(now);
         }
         lastPushes = pushes;
+        // What peers decode (#50): GetDataToWrite runs the SyncInput postfix, so this is exactly what is sent.
+        var syncer = LocomotionInput.LocalSyncer;
+        var sent = System.Numerics.Vector2.Zero;
+        if (syncer != null && (LocomotionInput.StancePushing || !LocomotionInput.StickIdle))
+            sent = MoveInput.Synced(Num(syncer.GetDataToWrite().movementInput));
+        var local = MoveInput.Synced(Num(c.input.movementInput));
+        if (syncer != null && !LocomotionInput.StickIdle && local != System.Numerics.Vector2.Zero)
+        {
+            StickFrames++;
+            if (sent != local)
+                StickMismatch++;
+        }
         if (Pushes.Count == 0)
             return;
         int last = Pushes.Count - 1;
         var p = Pushes[last];
+        // PushStepped stays set after the push ends, so the last read is the push's final verdict.
+        p.Slid = !LocomotionInput.StancePushStepped;
+        if (LocomotionInput.StancePushing)
+        {
+            if (syncer == null)
+                NoSyncerFrames++;
+            else
+            {
+                p.Frames++;
+                if (sent != System.Numerics.Vector2.Zero)
+                    p.Sent++;
+            }
+        }
         if (now - p.At > 1.5f)
+        {
+            Pushes[last] = p;
             return;
+        }
         p.Travel = Mathf.Max(p.Travel, Level(Root - p.Root0));
         p.Lift = Mathf.Max(
             p.Lift,
