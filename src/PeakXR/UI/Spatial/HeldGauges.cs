@@ -256,7 +256,11 @@ internal sealed class HeldGauges
     {
         if (c == null || Character.observedCharacter != c)
             return -1f;
-        var slot = c.player.backpackSlot;
+        // No Player yet while a scene loads (leaving a void); the hotbar empties then too, A/GUIManager.cs:1141-1150.
+        var player = c.player;
+        if (player == null)
+            return -1f;
+        var slot = player.backpackSlot;
         if (slot == null || slot.IsEmpty() || slot.prefab == null || slot.data == null)
             return -1f;
         return UsesRing.Shown(
