@@ -692,8 +692,19 @@ internal sealed partial class SelfTestRunner
         float labelDeg = Em(prompt);
         bool parts = ButtonLabels.TryParts(ItemPrompt.Main, out var glyphText, out var plate);
         float glyphDeg = parts ? Em(glyphText) : 0f;
-        bool plateOn = parts && plate.isActiveAndEnabled && plate.color.a >= 0.9f;
-        read += $", label {labelDeg:0.00} deg, button name {glyphDeg:0.00} deg, plate {plateOn}";
+        // The plate is a copy of the interact prompt's Shadow (ButtonLabels.Plate), or PeakXR's square without one;
+        // the copy's renderer alpha must be back at 1, as TargetPrompt fades the source's to 0.
+        bool plateOn =
+            parts
+            && plate.isActiveAndEnabled
+            && plate.color.a >= 0.9f
+            && plate.canvasRenderer.GetAlpha() >= 0.9f;
+        string plateLook =
+            !parts ? "none"
+            : plate.sprite == UI.World.BackplateView.PlateSprite() ? "PeakXR square"
+            : $"game {plate.GetType().Name} '{(plate.sprite != null ? plate.sprite.name : "no sprite")}'";
+        read +=
+            $", label {labelDeg:0.00} deg, button name {glyphDeg:0.00} deg, plate {plateOn} ({plateLook})";
         if (labelDeg < ReadableText.MinDegrees - 0.05f)
             fails.Add($"label {labelDeg:0.00} deg, under the {ReadableText.MinDegrees} deg floor");
         if (parts && glyphDeg < ReadableText.MinDegrees - 0.05f)

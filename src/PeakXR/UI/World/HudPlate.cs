@@ -66,13 +66,35 @@ internal sealed class HudPlate
             rt.SetParent(box, false);
             rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0.5f, 0.5f);
             Plate = go.GetComponent<Image>();
-            Plate.sprite = BackplateView.PlateSprite();
+            Plate.sprite = PlateSprite();
             Plate.type = Image.Type.Sliced;
             Plate.raycastTarget = false;
             var c = MenuBackplate.Color;
             Plate.color = new Color(c.X, c.Y, c.Z, Opacity);
         }
         Plate.transform.SetAsFirstSibling();
+    }
+
+    private static bool spriteFallbackLogged;
+
+    /// <summary>The stamina bar's own track sprite (<c>StaminaBar.backing</c>, A/StaminaBar.cs:10), so the plate's edge
+    /// matches the bar's shape; PeakXR's rounded square when it is missing or has no 9-slice border (it would
+    /// stretch).</summary>
+    private static Sprite PlateSprite()
+    {
+        var gui = GUIManager.instance;
+        var backing = gui != null && gui.bar != null ? gui.bar.backing : null;
+        var sprite = backing != null ? backing.sprite : null;
+        if (sprite != null && sprite.border != Vector4.zero)
+            return sprite;
+        if (!spriteFallbackLogged)
+        {
+            spriteFallbackLogged = true;
+            Plugin.Log.LogInfo(
+                "[ui.world] StaminaBar.backing missing or not 9-sliced: HUD plates use PeakXR's plate"
+            );
+        }
+        return BackplateView.PlateSprite();
     }
 
     /// <summary>A group showed or hid, or a part was added since the last <see cref="Measure"/>.</summary>
