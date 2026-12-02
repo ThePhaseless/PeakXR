@@ -85,6 +85,10 @@ internal sealed class TrackedCanvas
     public int MeasuredFrame = -1;
     public readonly List<HiddenBackdrop> Hidden = new();
 
+    /// <summary>Game panels left on show by <c>UI.MenuPanels</c> (<see cref="BackdropStrip"/>); the plate steps aside
+    /// where one covers the content (<see cref="BackplateView"/>). Entries die with their page: test for null.</summary>
+    public readonly List<Graphic> KeptPanels = new();
+
     /// <summary>Dimmers that were off at scan time: hidden once they switch on.</summary>
     public readonly List<Graphic> PendingDimmers = new();
     public readonly List<TMPro.TMP_Text> HaloTexts = new();

@@ -28,6 +28,7 @@ internal sealed partial class SelfTestRunner
             60f,
             GripRingShotsStep("vr.580b-grip-ring-shots-snow", "snow")
         );
+        yield return VRStep("vr.580c-menu-panels-snow", 45f, MenuPanelsSnowCheck());
         yield return WarpBack();
     }
 

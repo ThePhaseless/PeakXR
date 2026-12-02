@@ -1,3 +1,4 @@
+using PeakXR.Avatar;
 using PeakXR.Core;
 using PeakXR.VR;
 using UnityEngine;
@@ -19,6 +20,7 @@ internal static class BackplateView
     private const float OffPlanePixels = 50f;
 
     private static Sprite sprite;
+    private static readonly Vector3[] corners = new Vector3[4];
 
     /// <summary>Whether <paramref name="g"/> is drawn on the panel and so sits on the plate. A panel with its own plate
     /// (<see cref="PanelPlate"/>: the VR tab's column and rail) keeps its graphics off the canvas plate.</summary>
@@ -49,6 +51,7 @@ internal static class BackplateView
                 out var size
             )
             || (placed ? Scattered(t, center, size) : t.PlateScattered)
+            || CoveredByKeptPanel(t, min, max)
         )
         {
             if (t.Plate != null && t.Plate.gameObject.activeSelf)
@@ -74,6 +77,39 @@ internal static class BackplateView
         if (rt.GetSiblingIndex() != 0)
             rt.SetAsFirstSibling();
         SetAlpha(t, Alpha(t, cfg));
+    }
+
+    /// <summary>With <c>UI.MenuPanels</c> on, a game panel still drawn covers the content
+    /// <paramref name="min"/>..<paramref name="max"/> (<see cref="MenuBackplate.CoveredByPanel"/>): the game's own
+    /// backing shows, so the menu needs no plate.</summary>
+    private static bool CoveredByKeptPanel(TrackedCanvas t, Vector2 min, Vector2 max)
+    {
+        if (!UIWorldFeature.Settings.MenuPanels.Value)
+            return false;
+        foreach (var g in t.KeptPanels)
+        {
+            // Null first: a panel destroyed with its page since the last scan. Inherited alpha: PEAK fades whole
+            // windows through a parent CanvasGroup (BoardingPass.cs:146-147), as Counts does.
+            if (
+                g == null
+                || !g.isActiveAndEnabled
+                || g.canvasRenderer.GetAlpha() * g.canvasRenderer.GetInheritedAlpha() <= 0.01f
+            )
+                continue;
+            g.rectTransform.GetWorldCorners(corners);
+            Vector2 a = t.Rect.InverseTransformPoint(corners[0]);
+            Vector2 b = t.Rect.InverseTransformPoint(corners[2]);
+            if (
+                MenuBackplate.CoveredByPanel(
+                    min.N(),
+                    max.N(),
+                    Vector2.Min(a, b).N(),
+                    Vector2.Max(a, b).N()
+                )
+            )
+                return true;
+        }
+        return false;
     }
 
     /// <summary>The plate's opacity: the setting, or with <c>UI.MenuBackplateAdaptive</c> what

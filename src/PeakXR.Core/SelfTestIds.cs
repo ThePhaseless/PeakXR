@@ -435,6 +435,7 @@ public static class SelfTestIds
         "vr.509-free-item-prop",
         "vr.580-snowball-roll",
         "vr.580b-grip-ring-shots-snow",
+        "vr.580c-menu-panels-snow",
         "vr.581-snowball-too-heavy",
         "vr.582-emote-arms",
         "vr.583-backflip-fade",

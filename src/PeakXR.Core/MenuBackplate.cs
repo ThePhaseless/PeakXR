@@ -20,8 +20,32 @@ public static class MenuBackplate
     /// over a white background (<see cref="WorstContrast"/>).</summary>
     public const float DefaultOpacity = 0.85f;
 
-    /// <summary>Plate colour (sRGB). Every channel stays above the title's black-silhouette cut (0.05).</summary>
-    public static readonly Vector3 Color = new(0.07f, 0.08f, 0.1f);
+    /// <summary>Plate colour (sRGB): the game's settings navy (<c>SettingsColors.BoxColor</c> RGB,
+    /// A/Peak.UI.SettingsMenu/SettingsColors.cs:11), so every PeakXR plate matches the game's settings boxes. Every
+    /// channel stays above the title's black-silhouette cut (0.05).</summary>
+    public static readonly Vector3 Color = new(0.0708f, 0.1818f, 0.2830f);
+
+    /// <summary>Least share of the content's area a kept game panel must cover for the menu to go without a plate.</summary>
+    public const float PanelCover = 0.8f;
+
+    /// <summary>A game panel kept on show (<c>UI.MenuPanels</c>) spanning <paramref name="panelMin"/>..
+    /// <paramref name="panelMax"/> covers at least <see cref="PanelCover"/> of the content's area (which puts the
+    /// content's centre on it): it already backs the text, so a plate around it would only frame it twice.</summary>
+    public static bool CoveredByPanel(
+        Vector2 contentMin,
+        Vector2 contentMax,
+        Vector2 panelMin,
+        Vector2 panelMax
+    )
+    {
+        var size = contentMax - contentMin;
+        var overlap = Vector2.Min(contentMax, panelMax) - Vector2.Max(contentMin, panelMin);
+        return size.X > 0f
+            && size.Y > 0f
+            && overlap.X > 0f
+            && overlap.Y > 0f
+            && overlap.X * overlap.Y >= PanelCover * size.X * size.Y;
+    }
 
     /// <summary>The plate around content spanning <paramref name="min"/>..<paramref name="max"/>. False when nothing
     /// was drawn (min past max).</summary>
