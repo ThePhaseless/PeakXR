@@ -580,6 +580,113 @@ public class BodyPivotTests
     }
 
     [Fact]
+    public void TheItemTakesTheRigTurnsShare_AllOfItForARigTurnAlone()
+    {
+        // A snap's chord past MaxPiece lands over three steps; the controllers turned with the rig at once, so the
+        // item takes every piece the body does.
+        var queue = new PivotQueue();
+        var rig = new Vector2(0.09f, -0.04f);
+        float time = 0f;
+        var landed = Vector2.Zero;
+        for (int s = 0; s < 3; s++, time += Step)
+        {
+            queue.Step(
+                time,
+                s == 0 ? rig : Vector2.Zero,
+                s == 0 ? rig : Vector2.Zero,
+                true,
+                false,
+                out var piece,
+                out var item
+            );
+            Assert.Equal(piece, item);
+            landed += item;
+        }
+        Near(rig, landed, 1e-6f);
+    }
+
+    [Fact]
+    public void TheItemTakesTheRigTurnsShare_NoneOfTheHipsOwnChange()
+    {
+        // The hips' own change moves the body under a still view: the controllers stay, so the item does too, also
+        // where its piece lands with no turn on a later step.
+        var queue = new PivotQueue();
+        var hips = new Vector2(0.03f, 0.04f);
+        float time = 0f;
+        var body = Vector2.Zero;
+        for (int s = 0; s < 3; s++, time += Step)
+        {
+            queue.Step(
+                time,
+                s == 0 ? hips * 2f : Vector2.Zero,
+                Vector2.Zero,
+                true,
+                false,
+                out var piece,
+                out var item
+            );
+            Assert.Equal(Vector2.Zero, item);
+            body += piece;
+        }
+        Near(hips * 2f, body, 1e-6f);
+    }
+
+    [Fact]
+    public void TheItemTakesTheRigTurnsShare_OfAMixedStep()
+    {
+        var queue = new PivotQueue();
+        var rig = new Vector2(0.08f, 0f);
+        var hips = new Vector2(0f, 0.03f);
+        float time = 0f;
+        var body = Vector2.Zero;
+        var items = Vector2.Zero;
+        for (int s = 0; s < 4; s++, time += Step)
+        {
+            queue.Step(
+                time,
+                s == 0 ? rig + hips : Vector2.Zero,
+                s == 0 ? rig : Vector2.Zero,
+                true,
+                false,
+                out var piece,
+                out var item
+            );
+            Assert.True(item.Length() <= BodyPivot.MaxPiece + 1e-6f);
+            body += piece;
+            items += item;
+        }
+        Near(rig + hips, body, 1e-6f);
+        Near(rig, items, 1e-6f);
+    }
+
+    [Fact]
+    public void TheItemsShare_IsHeldInAPush_AndDroppedByARefusalOrAClear()
+    {
+        var queue = new PivotQueue();
+        var rig = new Vector2(0.04f, 0f);
+        queue.Step(0f, rig, rig, true, true, out _, out var held);
+        Assert.Equal(Vector2.Zero, held);
+        queue.Step(Step, Vector2.Zero, Vector2.Zero, true, false, out _, out var item);
+        Near(rig, item, 1e-6f);
+
+        queue.Step(2f * Step, rig * 3f, rig * 3f, true, false, out _, out _);
+        queue.Refuse();
+        queue.Step(3f * Step, Vector2.Zero, Vector2.Zero, true, false, out _, out item);
+        Assert.Equal(Vector2.Zero, item);
+
+        queue.Step(4f * Step, rig * 3f, rig * 3f, true, true, out _, out _);
+        queue.Clear();
+        queue.Step(5f * Step, Vector2.Zero, Vector2.Zero, true, false, out _, out item);
+        Assert.Equal(Vector2.Zero, item);
+
+        queue.Step(6f * Step, rig * 3f, rig * 3f, true, false, out _, out _);
+        queue.Step(7f * Step, Vector2.Zero, Vector2.Zero, false, false, out _, out item);
+        Assert.Equal(Vector2.Zero, item);
+        queue.Step(8f * Step, Vector2.Zero, Vector2.Zero, true, false, out _, out item);
+        Assert.Equal(Vector2.Zero, item);
+    }
+
+    [Fact]
     public void AClosedGate_RefusesTheShiftAndTheQueue()
     {
         var queue = new PivotQueue();
