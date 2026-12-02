@@ -524,7 +524,8 @@ internal sealed class PackHold : IGripExtension
                 )
                 || Physics.CheckBox(
                     centre,
-                    ((max - min) * 0.5f).U(),
+                    // Never inside out: a non-positive extent would leave only the line to test (#257).
+                    Vector3.Max(((max - min) * 0.5f).U(), new Vector3(0.005f, 0.005f, 0.005f)),
                     Quaternion.identity,
                     HelperFunctions.terrainMapMask,
                     QueryTriggerInteraction.Ignore

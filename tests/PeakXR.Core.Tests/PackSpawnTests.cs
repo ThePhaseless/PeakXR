@@ -548,6 +548,95 @@ public class PackSpawnTests
         TestUtil.Near((Min + Max) * 0.5f, world.From);
     }
 
+    /// <summary>Solid rock past z = <c>Face</c> read as Unity's queries do: a line from the let-go centre to the box's
+    /// centre, and a box test that sees nothing for a box with no positive extent.</summary>
+    private readonly struct BoxWallZ : PackSpawn.IWorldProbe
+    {
+        public BoxWallZ(float face) => Face = face;
+
+        public float Face { get; }
+
+        public bool Blocked(Vector3 from, Vector3 min, Vector3 max)
+        {
+            bool box = max.X > min.X && max.Y > min.Y && max.Z > min.Z;
+            return from.Z > Face || ((min.Z + max.Z) * 0.5f) > Face || (box && max.Z > Face);
+        }
+    }
+
+    // The Fannypack's active collider box (docs/research/item-grab-shapes.csv): 0.294 m tall, under WorldSkin plus
+    // WorldFloor.
+    private static readonly Vector3 ShortMin = new(-0.368f, 0.042f, -0.452f);
+    private static readonly Vector3 ShortMax = new(0.381f, 0.336f, 0.087f);
+
+    [Fact]
+    public void AShortPacksWorldBoxKeepsAPositiveHeight()
+    {
+        var probe = new Recorder();
+        var ground = new Slope(-5f, 0f);
+        PackSpawn.Spawn(
+            ref ground,
+            ref probe,
+            Vector3.Zero,
+            ShortMin,
+            ShortMax,
+            ShortBody,
+            1,
+            Vector3.UnitZ,
+            out float pushed,
+            out _,
+            out _,
+            out _
+        );
+        Assert.True(pushed > 0f);
+        Assert.True(probe.Height > 0f, $"height {probe.Height}");
+        Assert.True(probe.Height <= ShortMax.Y - ShortMin.Y - PackSpawn.WorldSkin);
+    }
+
+    [Fact]
+    public void AShortPackPushedHalfIntoARockWithItsCentreOutIsBlocked()
+    {
+        // A forearm along x through the box's back: +z clears it in about 0.13 m, which leaves the box's front 0.08 m
+        // into a rock 0.05 m ahead of it while its centre stays out. Only the box test sees that, so +z is refused.
+        float face = ShortMax.Z + 0.05f;
+        var world = new BoxWallZ(face);
+        var ground = new Slope(-5f, 0f);
+        var at = PackSpawn.Spawn(
+            ref ground,
+            ref world,
+            Vector3.Zero,
+            ShortMin,
+            ShortMax,
+            ShortBody,
+            1,
+            Vector3.UnitZ,
+            out float pushed,
+            out _,
+            out _,
+            out int refused
+        );
+        Assert.True(pushed > 0f);
+        Assert.True(refused > 0);
+        Assert.True(at.Z + ShortMax.Z - PackSpawn.WorldSkin <= face, $"spawned at {at}");
+    }
+
+    // A forearm along x through the short box's back half, too long to clear along x.
+    private static readonly BodyShape[] ShortBody =
+    {
+        new(new Vector3(-1f, 0.19f, -0.4f), new Vector3(1f, 0.19f, -0.4f), 0.05f, false),
+    };
+
+    /// <summary>Open world that records the last checked box's height.</summary>
+    private struct Recorder : PackSpawn.IWorldProbe
+    {
+        public float Height { get; private set; }
+
+        public bool Blocked(Vector3 from, Vector3 min, Vector3 max)
+        {
+            Height = max.Y - min.Y;
+            return false;
+        }
+    }
+
     [Fact]
     public void AClearSpawnLiftedIntoAPartAboveIsStillPushedOut()
     {

@@ -162,6 +162,11 @@ public static class PackSpawn
     /// </summary>
     public const float WorldFloor = 0.25f;
 
+    /// <summary>The least height (m) the world check's box keeps: a pack under <see cref="WorldSkin"/> plus
+    /// <see cref="WorldFloor"/> tall (the Fannypack, 0.29 m) starts it lower instead of turning it inside out, which
+    /// left only the centre line to test (#257).</summary>
+    public const float WorldMinHeight = 0.05f;
+
     /// <summary>
     /// Where a pack let go at <paramref name="root"/> (from <see cref="PackStrap.DropRoot"/>; the upright box
     /// <paramref name="min"/>-<paramref name="max"/> in item frame) spawns: pushed flat out of the first
@@ -207,7 +212,8 @@ public static class PackSpawn
                 ref searches
             );
         var from = root + ((min + max) * 0.5f);
-        var skinMin = new Vector3(WorldSkin, WorldFloor, WorldSkin);
+        float floor = Math.Clamp(max.Y - min.Y - WorldSkin - WorldMinHeight, 0f, WorldFloor);
+        var skinMin = new Vector3(WorldSkin, floor, WorldSkin);
         var skinMax = new Vector3(WorldSkin, WorldSkin, WorldSkin);
         for (int tried = 0; tried < Ways; tried++)
         {
