@@ -140,8 +140,10 @@ internal sealed partial class SelfTestRunner
                             $"{what} pocket {b} icon {TexName(s.image.texture)}, vanilla {TexName(icon)} ({slot.prefab.name})"
                         )
                     );
-                if (s.image.color != tint)
-                    fails.Add(F($"{what} pocket {b} tint {s.image.color}, vanilla {tint}"));
+                // RGB only: the slice's Animator owns alpha (04c reads vanilla's unhovered icon 0.863, hovered 1).
+                var c = s.image.color;
+                if (new Color(c.r, c.g, c.b, tint.a) != tint)
+                    fails.Add(F($"{what} pocket {b} tint {c}, vanilla {tint}"));
             }
             slices += F($"{b}:{(filled ? slot.prefab.name : "-")} ");
         }
@@ -339,7 +341,11 @@ internal sealed partial class SelfTestRunner
                         : k == 0 ? "wear"
                         : F($"pocket {k - 1}")
                     )
-                    + (s.image.enabled ? ":" + TexName(s.image.texture) : "")
+                    + (
+                        s.image.enabled
+                            ? ":" + TexName(s.image.texture) + F($"@{s.image.color.a:0.000}")
+                            : ""
+                    )
                     + " ";
         }
         slice.Dehover();
