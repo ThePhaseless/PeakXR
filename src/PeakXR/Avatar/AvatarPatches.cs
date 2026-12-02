@@ -1353,15 +1353,17 @@ internal static class AvatarPatches
                 if (LowerBodies[i] != null)
                     TurnBody(LowerBodies[i], centre, q, vc, move, degrees);
             }
-            if (move == Vector3.zero)
-                return true;
-            var parts = c.refs.ragdoll.partList;
-            for (int i = 0; i < parts.Count; i++)
+            if (move != Vector3.zero)
             {
-                var body = parts[i] != null ? parts[i].Rig : null;
-                if (body != null && System.Array.IndexOf(LowerBodies, body) < 0)
-                    MoveBody(body, move);
+                var parts = c.refs.ragdoll.partList;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    var body = parts[i] != null ? parts[i].Rig : null;
+                    if (body != null && System.Array.IndexOf(LowerBodies, body) < 0)
+                        MoveBody(body, move);
+                }
             }
+            // An item-only step (the body's queue already empty) still lands its share here, else it is dequeued and lost.
             // The held item takes only the rig turns' share (itemMove): its place is its controller's, which the hips'
             // own piece does not move. Moved with the body, each 12 degree catch-up step put it 2E sin 6 deg (0.031 m
             // at world scale 0.97, 0.046 m at the measured 1.10, E = BodyPivot's eye less neck) off its
