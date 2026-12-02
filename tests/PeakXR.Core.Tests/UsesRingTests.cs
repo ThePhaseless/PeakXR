@@ -3,26 +3,34 @@ namespace PeakXR.Core.Tests;
 public class UsesRingTests
 {
     [Fact]
-    public void Band_IsOpaqueWhite_BetweenDarkOpaqueRims()
+    public void Band_IsOpaque_ThroughBothRims()
     {
-        UsesRing.Texel(0.5f, out float value, out float alpha);
-        Assert.Equal(1f, value, 2);
-        Assert.Equal(1f, alpha, 2);
+        Assert.Equal(1f, UsesRing.Texel(0.5f), 2);
+        foreach (float u in new[] { UsesRing.RimShare, 1f - UsesRing.RimShare })
+            Assert.True(UsesRing.Texel(u) > 0.99f, $"rim edge at {u}: alpha {UsesRing.Texel(u)}");
         foreach (float u in new[] { UsesRing.RimShare * 0.6f, 1f - UsesRing.RimShare * 0.6f })
-        {
-            UsesRing.Texel(u, out value, out alpha);
-            Assert.True(value < 0.15f, $"rim at {u}: value {value}");
-            Assert.True(alpha > 0.9f, $"rim at {u}: alpha {alpha}");
-        }
+            Assert.True(UsesRing.Texel(u) > 0.9f, $"rim at {u}: alpha {UsesRing.Texel(u)}");
     }
 
     [Fact]
     public void Edges_FadeOut_SoTheRingHasNoJaggedOutline()
     {
-        UsesRing.Texel(0f, out _, out float inner);
-        UsesRing.Texel(1f, out _, out float outer);
-        Assert.True(inner < 0.05f, $"inner edge alpha {inner}");
-        Assert.True(outer < 0.05f, $"outer edge alpha {outer}");
+        Assert.True(UsesRing.Texel(0f) < 0.05f, $"inner edge alpha {UsesRing.Texel(0f)}");
+        Assert.True(UsesRing.Texel(1f) < 0.05f, $"outer edge alpha {UsesRing.Texel(1f)}");
+    }
+
+    [Fact]
+    public void Rims_AreEqualStrips_OnEitherSideOfTheBand()
+    {
+        Assert.True(UsesRing.Inner < UsesRing.BandInner);
+        Assert.True(UsesRing.BandInner < UsesRing.BandOuter);
+        Assert.True(UsesRing.BandOuter < 1f);
+        Assert.Equal(UsesRing.BandInner - UsesRing.Inner, 1f - UsesRing.BandOuter, 5);
+        Assert.Equal(
+            UsesRing.RimShare * (1f - UsesRing.Inner),
+            UsesRing.BandInner - UsesRing.Inner,
+            5
+        );
     }
 
     [Theory]

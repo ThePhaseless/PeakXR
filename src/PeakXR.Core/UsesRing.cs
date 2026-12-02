@@ -5,9 +5,10 @@ namespace PeakXR.Core;
 /// <summary>
 /// A round gauge for an item's remaining fuel or uses, the value the flat hotbar's fuel bar shows
 /// (<c>InventoryItemUI.TrySetFuel</c>): a coloured arc clockwise from the top for what is left, a dim track for what is
-/// spent, so an empty item still shows an empty ring, and a dark rim on both edges so it reads on snow, sky and a dark
-/// sleeve alike. The ring is a fixed strip of <see cref="Segments"/> quads with two boundaries at the split; only the
-/// split moves, so a redraw rewrites vertices and never reallocates.
+/// spent, so an empty item still shows an empty ring, and a rim on both edges so it reads on snow, sky and a dark
+/// sleeve alike. The band is three strips (inner rim, band, outer rim) because the rims take their own colour, as the
+/// game bar's outline does. Each strip is a fixed run of <see cref="Segments"/> quads with two boundaries at the
+/// split; only the split moves, so a redraw rewrites vertices and never reallocates.
 /// </summary>
 public static class UsesRing
 {
@@ -21,31 +22,27 @@ public static class UsesRing
     /// longer sliver.</summary>
     public const float Inner = 0.6f;
 
-    /// <summary>Each dark rim's share of the band's width, as the second-grip ring's rim is a stroke wide each side.</summary>
+    /// <summary>Each rim's share of the band's width, as the second-grip ring's rim is a stroke wide each side.</summary>
     public const float RimShare = 0.24f;
 
-    /// <summary>Darkness of the rims (0 black).</summary>
-    public const float Dark = 0.06f;
+    /// <summary>Radius (share of the outer) where the inner rim meets the band.</summary>
+    public const float BandInner = Inner + (1f - Inner) * RimShare;
+
+    /// <summary>Radius (share of the outer) where the band meets the outer rim.</summary>
+    public const float BandOuter = 1f - (1f - Inner) * RimShare;
 
     /// <summary>Band width share over which each outer edge fades out: a soft outline at any distance.</summary>
     private const float EdgeFade = 0.07f;
 
-    /// <summary>Band width share over which a rim blends into the band.</summary>
-    private const float RimBlend = 0.06f;
-
     /// <summary>A shown value moves less than this: no redraw (a hundredth of a segment).</summary>
     public const float RedrawStep = 0.002f;
 
-    /// <summary>Grey <paramref name="value"/> and <paramref name="alpha"/> across the band, <paramref name="u"/> 0 at the
-    /// inner edge and 1 at the outer. Vertex colour tints it: the band takes the colour, the rims stay dark.</summary>
-    public static void Texel(float u, out float value, out float alpha)
+    /// <summary>Alpha across the band, <paramref name="u"/> 0 at the inner edge and 1 at the outer: only the two outer
+    /// edges fade. Colour comes from the vertices, so each strip keeps its own.</summary>
+    public static float Texel(float u)
     {
         u = Math.Clamp(u, 0f, 1f);
-        alpha = Smooth(0f, EdgeFade, u) * Smooth(0f, EdgeFade, 1f - u);
-        float band =
-            Smooth(RimShare - RimBlend * 0.5f, RimShare + RimBlend * 0.5f, u)
-            * Smooth(RimShare - RimBlend * 0.5f, RimShare + RimBlend * 0.5f, 1f - u);
-        value = Dark + (1f - Dark) * band;
+        return Smooth(0f, EdgeFade, u) * Smooth(0f, EdgeFade, 1f - u);
     }
 
     /// <summary>Segments for the filled arc: in proportion, but at least one each side, so the topology never
