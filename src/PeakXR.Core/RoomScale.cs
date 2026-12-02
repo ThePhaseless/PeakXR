@@ -8,9 +8,9 @@ namespace PeakXR.Core;
 public static class YawMath
 {
     /// <summary>Rotates (x, z) by <paramref name="degrees"/> of Unity yaw. A pure rotation, so a non-finite angle
-    /// passes NaN through to the caller. <see cref="BodyPivot.TurnAbout"/> and <see cref="BodyPivot.PartTurn"/> guard
-    /// it themselves and return zero; <see cref="BodyPivot.RigShift"/> and <see cref="BodyPivot.BodyShift"/> do not,
-    /// so their callers must pass a finite angle.</summary>
+    /// passes NaN through to the caller. <see cref="BodyPivot"/>'s shifts (<see cref="BodyPivot.RigShift"/>,
+    /// <see cref="BodyPivot.BodyShift"/>, <see cref="BodyPivot.TurnAbout"/>, <see cref="BodyPivot.PartTurn"/>) guard it
+    /// themselves and return zero.</summary>
     public static Vector2 Rotate(Vector2 v, float degrees)
     {
         float r = degrees * UnityQuat.Deg2Rad;

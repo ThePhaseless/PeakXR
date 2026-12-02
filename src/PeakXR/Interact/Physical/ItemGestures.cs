@@ -114,8 +114,8 @@ internal static class ItemGestures
 
     /// <summary>Patched before CharacterItems.DoUsing for the local VR player: the off-hand trigger the game will
     /// refuse (<see cref="UseDenial.DenySecondary"/>) and a primary press that would do nothing. Also withholds, on
-    /// every route, a use that would petrify you to 100 and an off-hand feed that would petrify the feeder (#223); a
-    /// use already finished is never refused after the fact.</summary>
+    /// every route, a use that would petrify you to 100 and an off-hand feed that would kill the friend or petrify the
+    /// feeder (#222, #223); a use already finished is never refused after the fact.</summary>
     public static void BeforeUsing(Character c)
     {
         if (
@@ -132,7 +132,7 @@ internal static class ItemGestures
         var input = c.input;
         bool left = LocalHold.ItemInLeftHand;
         PetrifyGuard(c, item, input, left);
-        FeedPetrifyGuard(c, item, input, left);
+        FeedSqueezeGuard(c, item, input, left);
         // While climbing, the off-hand trigger sets a pocketed piton (CharacterItems.cs:1019), not the held item,
         // unless a hand on the wall sets it (Tools.HandPiton).
         if (
@@ -218,11 +218,13 @@ internal static class ItemGestures
 
     /// <summary>
     /// The game feeds whoever its ray picked (Item.cs:977-990, :1034-1058): outside the hand-over that is a bare
-    /// off-hand trigger. A feed that would petrify the feeder to 100 waits for the hand-over's squeeze (SocialHands).
+    /// off-hand trigger. A feed that kills the friend (the ritual dagger) or would petrify the feeder to 100 waits for
+    /// the hand-over's squeeze (SocialHands.cs:1311-1318: KillsWhenFed :1311-1312, FeedSqueezeOnly :1316-1318). The
+    /// petrify refusal names its cause; the lethal one buzzes (CantUse is haptic-only, as on the dagger's main trigger).
     /// StartUseSecondary runs on the level press, so a held trigger that sweeps onto a friend is checked too; a finished
     /// feed is left to the release (FeederAction ran once, StartUseSecondary is a no-op while using).
     /// </summary>
-    private static void FeedPetrifyGuard(Character c, Item item, CharacterInput input, bool left)
+    private static void FeedSqueezeGuard(Character c, Item item, CharacterInput input, bool left)
     {
         var interaction = Interaction.instance;
         bool feedStarting =
@@ -235,10 +237,15 @@ internal static class ItemGestures
             || interaction == null
             || BestCharacter == null
             || !interaction.hasValidTargetCharacter
-            || !UseDenial.FeedWouldPetrify(c, item, BestCharacter(interaction).character)
+            || !Social.SocialHands.FeedSqueezeOnly(c, item, BestCharacter(interaction).character)
         )
             return;
-        Affordance.DenyAtHand(!left, DenyReason.WouldPetrify, default, item);
+        Affordance.DenyAtHand(
+            !left,
+            Social.SocialHands.KillsWhenFed(item) ? DenyReason.CantUse : DenyReason.WouldPetrify,
+            default,
+            item
+        );
         input.useSecondaryWasPressed = input.useSecondaryIsPressed = false;
         if (feedRunning)
             input.useSecondaryWasReleased = true;

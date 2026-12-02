@@ -41,23 +41,23 @@ C_Bishop B,yes,,504,1,63,Bish_f,,0,1,,,,4.8,16.8,13.8,19.9,1.5,21.4,4.0,23.7,0.5
 C_Bishop W,yes,,504,1,63,Bish_f,,0,1,,,,4.8,16.8,13.8,19.9,1.5,21.4,4.0,23.7,0.5,1.3,,12
 C_Bishop_f,no,"underfill Bish_f: near p90 5.0 max 22.3, far p90 14.2 mm",512,1,64,Bish_f,,0,1,,,,5.0,22.3,14.2,20.0,2.3,18.4,3.5,17.0,0.5,2.0,,12
 C_Bishop_f Variant,yes,,504,1,63,Bish_f,,0,1,,,,4.8,16.8,13.8,19.9,1.5,21.4,4.0,23.7,0.5,1.3,,12
-C_Bishop_m,no,"underfill Bish_m: near p90 5.6 max 23.4, far p90 14.4 mm",512,1,64,Bish_m,,0,1,,,,5.6,23.4,14.4,20.0,2.7,18.1,3.5,17.9,0.5,1.8,,12
-C_Bishop_m Variant,no,"underfill Bish_m: near p90 5.6 max 23.4, far p90 14.4 mm",512,1,64,Bish_m,,0,1,,,,5.6,23.4,14.4,20.0,2.7,18.1,3.5,17.9,0.5,1.8,,12
+C_Bishop_m,yes,,512,1,64,Bish_m,,0,1,,,,5.6,23.4,14.4,20.0,2.7,18.1,3.5,17.9,0.5,1.8,,12
+C_Bishop_m Variant,yes,,512,1,64,Bish_m,,0,1,,,,5.6,23.4,14.4,20.0,2.7,18.1,3.5,17.9,0.5,1.8,,12
 C_King,no,"underfill King: near p90 5.0 max 22.4, far p90 14.5 mm",512,1,64,King,,0,1,,,,5.0,22.4,14.5,20.0,1.7,18.9,4.0,16.1,0.5,1.8,,12
 C_King B,no,"underfill King: near p90 7.5 max 29.4, far p90 14.4 mm",512,1,64,King,,0,1,,,,7.5,29.4,14.4,27.5,2.9,22.9,4.7,28.5,0.5,1.4,,12
 C_King Variant,no,"underfill King: near p90 7.5 max 29.4, far p90 14.4 mm",512,1,64,King,,0,1,,,,7.5,29.4,14.4,27.5,2.9,22.9,4.7,28.5,0.5,1.4,,12
 C_King W,no,"underfill King: near p90 7.5 max 29.4, far p90 14.4 mm",512,1,64,King,,0,1,,,,7.5,29.4,14.4,27.5,2.9,22.9,4.7,28.5,0.5,1.4,,12
-C_Knight,fingerprint only,excluded: the table's left forearm reads 0.059 m deep against the game's -0.001 (mesh 0.060): vr.504 forearm and mirror clauses,323,1,41,Horsey,,0,1,,,,3.8,9.6,14.1,19.9,0.0,5.9,2.2,19.0,0.5,1.9,,15
+C_Knight,far end only,excluded: the table's left forearm reads 0.059 m deep against the game's -0.001 (mesh 0.060): vr.504 forearm and mirror clauses,323,1,41,Horsey,,0,1,,,,3.8,9.6,14.1,19.9,0.0,5.9,2.2,19.0,0.5,1.9,,15
 C_Knight B,yes,,326,1,41,Horsey,,0,1,,,,3.7,9.0,14.6,26.1,0.0,6.4,3.2,19.2,0.5,1.5,,15
 C_Knight Variant,yes,,326,1,41,Horsey,,0,1,,,,3.7,9.0,14.6,26.1,0.0,6.4,3.2,19.2,0.5,1.5,,15
 C_Knight W,yes,,326,1,41,Horsey,,0,1,,,,3.7,9.0,14.6,26.1,0.0,6.4,3.2,19.2,0.5,1.5,,15
 C_Pawn B,yes,,150,1,19,Pawn_m,,0,1,,,,3.2,14.4,11.4,19.9,0.0,6.0,0.0,15.0,0.5,1.5,,12
 C_Pawn W,yes,,150,1,19,Pawn_m,,0,1,,,,3.2,14.4,11.4,19.9,0.0,6.0,0.0,15.0,0.5,1.5,,12
-C_Pawn_f,no,"underfill Pawn_f: near p90 4.9 max 25.2, far p90 13.9 mm",512,1,64,Pawn_f,,0,1,,,,4.9,25.2,13.9,20.0,1.9,20.3,4.1,25.6,0.5,1.9,,12
-C_Pawn_f Variant,no,"underfill Pawn_f: near p90 4.9 max 25.2, far p90 13.9 mm",512,1,64,Pawn_f,,0,1,,,,4.9,25.2,13.9,20.0,1.9,20.3,4.1,25.6,0.5,1.9,,12
+C_Pawn_f,yes,,512,1,64,Pawn_f,,0,1,,,,4.9,25.2,13.9,20.0,1.9,20.3,4.1,25.6,0.5,1.9,,12
+C_Pawn_f Variant,yes,,512,1,64,Pawn_f,,0,1,,,,4.9,25.2,13.9,20.0,1.9,20.3,4.1,25.6,0.5,1.9,,12
 C_Pawn_m,no,"underfill Pawn_m: near p90 5.0 max 20.2, far p90 13.3 mm",512,1,64,Pawn_m,,0,1,,,,5.0,20.2,13.3,20.0,2.6,22.2,3.1,18.2,0.5,1.6,,12
 C_Pawn_m Variant,yes,,150,1,19,Pawn_m,,0,1,,,,3.2,14.4,11.4,19.9,0.0,6.0,0.0,15.0,0.5,1.5,,12
-C_Queen,no,"underfill Queen: near p90 5.8 max 23.3, far p90 13.9 mm",512,1,64,Queen,,0,1,,,,5.8,23.3,13.9,19.9,2.3,17.4,3.6,18.5,0.5,1.2,,12
+C_Queen,yes,,512,1,64,Queen,,0,1,,,,5.8,23.3,13.9,19.9,2.3,17.4,3.6,18.5,0.5,1.2,,12
 C_Queen B,no,"underfill Queen: near p90 6.5 max 25.9, far p90 14.9 mm",512,1,64,Queen,,0,1,,,,6.5,25.9,14.9,25.1,1.7,24.8,5.9,20.9,0.5,1.7,,12
 C_Queen Variant,no,"underfill Queen: near p90 6.5 max 25.9, far p90 14.9 mm",512,1,64,Queen,,0,1,,,,6.5,25.9,14.9,25.1,1.7,24.8,5.9,20.9,0.5,1.7,,12
 C_Queen W,no,"underfill Queen: near p90 6.5 max 25.9, far p90 14.9 mm",512,1,64,Queen,,0,1,,,,6.5,25.9,14.9,25.1,1.7,24.8,5.9,20.9,0.5,1.7,,12
@@ -89,9 +89,9 @@ EggRaven,yes,,336,1,42,Egg_SunnySideUp/Mesh,,0,1,,,,3.8,5.0,5.7,6.5,0.0,4.8,2.1,
 EggTurkey,yes,,476,1,60,Chicken,,0,1,,,,4.0,15.0,13.0,19.9,0.0,6.4,0.0,13.3,0.5,0.5,,12
 Energy Drink,yes,,115,1,15,EnergyDrink/Cube,,0,1,,,,3.3,5.0,0.0,0.0,0.0,4.1,0.0,0.0,0.7,2.0,,12
 Fannypack,no,"underfill Backpack/Mesh_Worn: near p90 9.7 max 37.3, far p90 12.7 mm",512,2,64,Backpack/Mesh_Worn,Backpack/Mesh_Ground (held-pose override),0,2,2,pptr,,9.7,37.3,12.7,19.7,6.1,28.5,9.8,10.2,0.5,0.5,,17
-FireWood,no,excluded: at x1 the table's left forearm reads -0.009 against the right's -0.047 and the wrist 0.080 against 0.115 (mesh alike): vr.504 mirror clauses,206,1,26,ShitStick,,0,1,,,,3.7,7.4,11.3,15.6,0.1,7.0,6.3,7.9,0.5,1.9,,59
+FireWood,far end only,excluded: at x1 the table's left forearm reads -0.009 against the right's -0.047 and the wrist 0.080 against 0.115 (mesh alike): vr.504 mirror clauses,206,1,26,ShitStick,,0,1,,,,3.7,7.4,11.3,15.6,0.1,7.0,6.3,7.9,0.5,1.9,,59
 FirstAidKit,no,"underfill firstaidkit: near p90 24.8 max 70.9, far p90 18.4 mm",512,1,64,firstaidkit,,0,1,,,,24.8,70.9,18.4,28.5,14.1,56.5,17.4,30.2,0.4,2.0,,12
-Flag_Plantable_Checkpoint,no,"underfill flag: near p90 12.7 max 29.3, far p90 17.2 mm",512,2,65,Flag Pole (2); flag,,0,2,,,flag,12.7,29.3,17.2,24.0,0.4,3.8,7.0,16.4,2.0,2.0,Flag Pole (2),60
+Flag_Plantable_Checkpoint,far end only,"underfill flag: near p90 12.7 max 29.3, far p90 17.2 mm",512,2,65,Flag Pole (2); flag,,0,2,,,flag,12.7,29.3,17.2,24.0,0.4,3.8,7.0,16.4,2.0,2.0,Flag Pole (2),60
 Flare,yes,,87,1,11,Mesh,,0,1,,,,3.4,5.0,16.2,19.9,0.0,4.5,8.3,18.7,0.5,1.6,,12
 FortifiedMilk,yes,,415,1,52,Milk,,0,1,,,,3.9,10.9,14.3,20.0,0.0,4.1,7.9,18.8,0.5,1.0,,12
 Frisbee,no,"underfill Frisbee: near p90 8.6 max 23.0, far p90 15.5 mm",512,1,64,Frisbee,,0,1,,,,8.6,23.0,15.5,19.9,8.0,18.6,14.7,21.7,0.5,0.5,,12
@@ -151,17 +151,17 @@ NestEgg,yes,,4,1,1,Egg,,0,1,,,,2.8,4.8,10.3,17.7,0.0,2.4,0.0,7.5,0.5,0.5,,12
 NestEgg_Raven,yes,,4,1,1,Egg,,0,1,,,,2.3,4.0,12.5,17.8,0.0,2.1,0.0,10.2,0.5,0.5,,12
 PandorasBox,yes,,512,1,64,PandorasLunchbox,,0,1,,,,4.6,18.0,15.9,19.5,0.0,14.4,8.3,8.5,0.5,1.9,,12
 Parachute,yes,,512,1,64,PChute,,0,1,,,,4.7,16.7,14.0,16.9,0.0,11.9,1.7,2.8,0.5,1.9,,12
-Parasol,no,"underfill Parasol/Parasol.001: near p90 5.4 max 17.0, far p90 0.0 mm; underfill Parasol/PivotClosed/Parasol Closed: near p90 36.8 max 73.7, far p90 0.0 mm",512,3,64,Parasol/Parasol.001; Parasol/PivotClosed/Parasol Closed,Parasol/PivotOpen/Parasol Open (inactive),0,3,,,Parasol/PivotClosed/Parasol Closed,36.8,73.7,0.0,0.0,2.0,7.9,0.0,0.0,2.0,2.0,,245
-Parasol_Roots Variant,no,"underfill Parasol/Parasol.001: near p90 5.4 max 17.0, far p90 0.0 mm; underfill Parasol/PivotClosed/Parasol Closed: near p90 36.8 max 73.7, far p90 0.0 mm",512,3,64,Parasol/Parasol.001; Parasol/PivotClosed/Parasol Closed,Parasol/PivotOpen/Parasol Open (inactive),0,3,,,Parasol/PivotClosed/Parasol Closed,36.8,73.7,0.0,0.0,2.0,7.9,0.0,0.0,2.0,2.0,,245
+Parasol,far end only,"underfill Parasol/Parasol.001: near p90 5.4 max 17.0, far p90 0.0 mm; underfill Parasol/PivotClosed/Parasol Closed: near p90 36.8 max 73.7, far p90 0.0 mm",512,3,64,Parasol/Parasol.001; Parasol/PivotClosed/Parasol Closed,Parasol/PivotOpen/Parasol Open (inactive),0,3,,,Parasol/PivotClosed/Parasol Closed,36.8,73.7,0.0,0.0,2.0,7.9,0.0,0.0,2.0,2.0,,245
+Parasol_Roots Variant,far end only,"underfill Parasol/Parasol.001: near p90 5.4 max 17.0, far p90 0.0 mm; underfill Parasol/PivotClosed/Parasol Closed: near p90 36.8 max 73.7, far p90 0.0 mm",512,3,64,Parasol/Parasol.001; Parasol/PivotClosed/Parasol Closed,Parasol/PivotOpen/Parasol Open (inactive),0,3,,,Parasol/PivotClosed/Parasol Closed,36.8,73.7,0.0,0.0,2.0,7.9,0.0,0.0,2.0,2.0,,245
 Passport,yes,,356,1,45,Passport,,0,1,,,,4.0,7.8,13.4,19.9,1.6,5.6,8.5,16.8,1.0,2.0,,12
-Pepper Berry,fingerprint only,excluded: on the table its listed plane's left forearm reads 0.036 m deeper and the wrist 0.035 m off the right (mesh alike): vr.504 mirror clauses,215,1,27,Pepper Berry,,0,1,,,,3.5,7.0,13.2,18.4,0.0,4.9,9.8,15.1,0.5,1.1,,15
+Pepper Berry,far end only,excluded: on the table its listed plane's left forearm reads 0.036 m deeper and the wrist 0.035 m off the right (mesh alike): vr.504 mirror clauses,215,1,27,Pepper Berry,,0,1,,,,3.5,7.0,13.2,18.4,0.0,4.9,9.8,15.1,0.5,1.1,,15
 Pirate Compass,no,"underfill Compass/Needle: near p90 5.8 max 11.6, far p90 12.1 mm; underfill Compass/PirateHat: near p90 6.2 max 19.4, far p90 16.9 mm",512,3,65,Compass; Compass/Needle; Compass/PirateHat,,0,3,,,,6.2,19.4,16.9,27.9,6.0,14.4,14.7,32.0,0.5,2.0,,12
 PortableStovetopItem,no,"underfill PortableStove/Cube: near p90 31.6 max 99.0, far p90 0.0 mm; underfill PortableStove/Rocks: near p90 21.7 max 44.5, far p90 0.0 mm",512,4,65,PortableStove/Cube; PortableStove/Rocks,Cylinder (inactive); PortableStove/Cube.001 (inactive),0,4,,,,31.6,99.0,0.0,0.0,21.8,98.7,0.0,0.0,0.4,1.1,,12
 Prickleberry_Gold,no,"underfill Prickleberry (3): near p90 4.1 max 25.0, far p90 13.8 mm",301,1,38,Prickleberry (3),,0,1,,,,4.1,25.0,13.8,24.2,0.0,14.1,0.0,18.6,0.5,2.0,,12
 Prickleberry_Red,no,"underfill Prickleberry (3): near p90 4.2 max 28.9, far p90 14.0 mm",304,1,38,Prickleberry (3),,0,1,,,,4.2,28.9,14.0,24.1,0.0,22.9,0.0,14.8,0.5,2.0,,12
 RescueHook,no,"underfill RescueClaw/RescueClaw: near p90 19.7 max 40.7, far p90 17.1 mm; underfill RescueClaw/RescueClawBody: near p90 8.2 max 29.5, far p90 16.8 mm",512,2,65,RescueClaw/RescueClaw; RescueClaw/RescueClawBody,,0,2,,,,19.7,40.7,17.1,25.6,13.8,35.3,21.4,35.2,0.5,2.0,,40
 RescueHook_Infinite,no,"underfill RescueClaw/RescueClaw: near p90 19.7 max 40.7, far p90 17.1 mm; underfill RescueClaw/RescueClawBody: near p90 8.9 max 31.9, far p90 17.5 mm",512,2,65,RescueClaw/RescueClaw; RescueClaw/RescueClawBody,,0,2,,,,19.7,40.7,17.5,25.7,13.8,35.3,18.6,35.0,0.5,2.0,,40
-RitualDagger,no,excluded: on the table the left fist reads 0.029 m and the wrist 0.031 m off the right (mesh alike): vr.504 mirror clauses,473,2,60,StoneDagger/Blade,StoneDagger/Blade.001 (inactive),0,2,,,,4.1,11.9,15.2,20.0,0.0,9.2,10.1,18.5,0.5,2.0,,15
+RitualDagger,far end only,excluded: on the table the left fist reads 0.029 m and the wrist 0.031 m off the right (mesh alike): vr.504 mirror clauses,473,2,60,StoneDagger/Blade,StoneDagger/Blade.001 (inactive),0,2,,,,4.1,11.9,15.2,20.0,0.0,9.2,10.1,18.5,0.5,2.0,,15
 Rocketpack,no,"underfill Rocket/Mesh_Ground: near p90 11.2 max 41.4, far p90 14.3 mm; underfill Rocket/FusePivot/Fuse: near p90 11.9 max 41.9, far p90 12.7 mm",512,3,65,Rocket/Mesh_Ground; Rocket/FusePivot/Fuse,Rocket/Mesh_Worn (inactive),0,3,4,pptr,,11.9,41.9,14.3,22.2,4.8,33.9,6.9,16.9,0.5,1.4,,17
 RopeShooter,no,"underfill RopeCannon/GunBody: near p90 10.8 max 36.6, far p90 0.0 mm; underfill HideOnFire/Harpoon: near p90 7.7 max 23.3, far p90 0.0 mm; underfill HideOnFire/Rope: near p90 6.6 max 21.6, far p90 0.0 mm",512,3,66,RopeCannon/GunBody; HideOnFire/Harpoon; HideOnFire/Rope,,0,3,,,,10.8,36.6,0.0,0.0,7.4,32.0,0.0,0.0,0.5,1.9,,40
 RopeShooterAnti,no,"underfill RopeCannon/GunBody: near p90 10.8 max 36.6, far p90 0.0 mm; underfill HideOnFire/Harpoon: near p90 7.7 max 23.3, far p90 0.0 mm; underfill HideOnFire/Rope: near p90 6.6 max 21.6, far p90 0.0 mm",512,3,66,RopeCannon/GunBody; HideOnFire/Harpoon; HideOnFire/Rope,,0,3,,,,10.8,36.6,0.0,0.0,7.4,32.0,0.0,0.0,0.5,1.9,,40

@@ -148,18 +148,37 @@ internal sealed partial class SelfTestRunner
         Script(holdLeft).Grip = 0f;
         yield return Wait(0.3f);
 
-        // Negative: the pose in the same place with a thumb long off the buttons, a reach that stopped (#146).
+        // Negative: the pose in the same place with a thumb long off the buttons, a reach that stopped (#146). No
+        // emote, but the "touch and lift thumb" coach ring once the pose is held past its dwell. The extra 0.3 s
+        // covers the pose onset after Fist() and stays inside the coach's 2 s.
         yield return MoveTrack(hand, Out(hand), 0.3f);
         Script(hand).StickTouch = false;
         yield return Wait(EmoteGestures.ThumbLiftWindow + 0.2f);
         Fist(hand, forward);
-        yield return Wait(EmoteGestures.ThumbFarDwell + 0.3f);
+        bool coached = false;
+        float holdEnd = Time.unscaledTime + EmoteGestures.ThumbFarDwell + 0.6f;
+        while (Time.unscaledTime < holdEnd)
+        {
+            coached |=
+                AffordanceRuntime.HoverDrawn(hand, out var coachReason)
+                && coachReason == DenyReason.Coach;
+            yield return null;
+        }
         Script(hand).Grip = 0f;
         Script(hand).StickTouch = true;
-        notes.Add($"fist with a thumb long off: {GestureEmotes.PlayCount - before} emotes");
+        // Mark draws nothing with the affordances off.
+        bool coachChecked = Affordance.Enabled;
+        notes.Add(
+            $"fist with a thumb long off: {GestureEmotes.PlayCount - before} emotes, coached {(coachChecked ? coached.ToString() : "not checked (affordances off)")}"
+        );
         if (GestureEmotes.PlayCount != before)
         {
             Fail($"a fist with a thumb long off played '{GestureEmotes.LastPlayed}'");
+            yield break;
+        }
+        if (coachChecked && !coached)
+        {
+            Fail("a fist with a thumb long off got no coach mark");
             yield break;
         }
         yield return Wait(0.3f);

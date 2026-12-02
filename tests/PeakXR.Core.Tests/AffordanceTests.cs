@@ -369,7 +369,6 @@ public class AffordanceTests
         DenyReason.Stowed,
         DenyReason.Dropped,
         DenyReason.PackWouldDrop,
-        DenyReason.TooHeavy,
         DenyReason.CantCook,
         DenyReason.FuseLit,
         DenyReason.UseOtherHand,
@@ -396,6 +395,7 @@ public class AffordanceTests
     [InlineData(DenyReason.Petrified)]
     [InlineData(DenyReason.Stuck)]
     [InlineData(DenyReason.NoRevive)]
+    [InlineData(DenyReason.TooHeavy)]
     // Partial: haptic-only unless the call site keeps the cue.
     [InlineData(DenyReason.CantUse)]
     [InlineData(DenyReason.TooSoon)]
@@ -410,7 +410,6 @@ public class AffordanceTests
     [InlineData(DenyReason.Stowed)]
     [InlineData(DenyReason.Dropped)]
     [InlineData(DenyReason.PackWouldDrop)]
-    [InlineData(DenyReason.TooHeavy)]
     [InlineData(DenyReason.CantCook)]
     [InlineData(DenyReason.FuseLit)]
     [InlineData(DenyReason.UseOtherHand)]

@@ -207,12 +207,14 @@ def grip_in_bone():
 
 
 def surface_table(name):
-    """The item-frame spheres the runtime reads for the item (surfaces.py --dump), or None without a full entry."""
+    """(item-frame spheres, entry kind) the runtime reads for the item (surfaces.py --dump): a full entry's ("yes") or a
+    far-end-only one's ("far end only"); (None, None) otherwise."""
     path = os.path.join(DATA, "surfaces", name.replace("/", "_") + ".npz")
     if not os.path.exists(path):
-        return None
+        return None, None
     z = np.load(path)
-    return z["spheres"] if str(z["entry"]) == "yes" and len(z["spheres"]) else None
+    entry = str(z["entry"])
+    return (z["spheres"], entry) if entry in ("yes", "far end only") and len(z["spheres"]) else (None, None)
 
 
 def fitted_mesh(data, name, js):
@@ -234,7 +236,8 @@ class Item:
         self.name, self.s, self.front, self.barrel = name, scale, front, barrel
         self.mesh = fitted_mesh(data, name, j)
         self.col = Colliders(j["colliders"])
-        self.sph = surface_table(name)
+        self.sph, entry = surface_table(name)
+        self.far_only = entry == "far end only"  # its spheres give the far end only; gaps read the colliders
         self.source = source
         g = j["grips"]
         self.gameR, self.rotR = np.array(g["Hand_R"]["pos"]), np.array(g["Hand_R"]["rot"])
@@ -254,7 +257,7 @@ class Item:
         """(gap, closest) as ItemHoldInfo.Gap reads `source` (default this item's own). The mesh gives no closest."""
         source = source or self.source
         p = np.asarray(p, float)
-        if source == "table" and self.sph is not None:
+        if source == "table" and self.sph is not None and not self.far_only:
             d = np.linalg.norm(self.sph[:, :3] - p, axis=1) - self.sph[:, 3]
             i = int(np.argmin(d))
             if d[i] <= 0:
@@ -414,7 +417,10 @@ class Item:
             return np.abs(pg - rg).mean() / longest
 
         listed = named is not None or (self.name in NAMED and not unlisted)
-        end = far_end(self.lo.copy(), self.hi.copy(), gripR)
+        # ItemHoldInfo.FarEndLocal (the fit's end, ItemHoldInfo.cs:1878): the spheres of a full entry read as such or of a
+        # far-end-only entry, else the box face.
+        end = (far_end_spheres(self.sph, self.lo, self.hi, gripR) if self.sph is not None and (self.far_only or self.source == "table")
+               else far_end(self.lo.copy(), self.hi.copy(), gripR))
         long_axis = has_long_axis(size)
         aZ = asym(axis_plane("CentreZ", centre))
         front = aZ > FRONT_ASYM or self.front is not None

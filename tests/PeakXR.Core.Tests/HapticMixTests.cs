@@ -222,4 +222,69 @@ public class SteadyRumbleTests
     [InlineData(HapticDetail.Essential, false)]
     public void Essential_DropsTheEnvironmentRumble(HapticDetail detail, bool plays) =>
         Assert.Equal(plays, HapticScale.Plays(detail, HapticPriority.Environment));
+
+    [Fact]
+    public void Frame_RisingPrioritiesInOneFrame_SendOnlyTheTop()
+    {
+        // #172: Ambient, Cue and Alert in one frame each passed the channel and reached the runtime.
+        var slot = new HapticFrame();
+        Assert.False(slot.Offer(HapticPriority.Ambient, 0.1f, 0.05f, 7));
+        Assert.True(slot.Offer(HapticPriority.Cue, 0.2f, 0.06f, 7));
+        Assert.True(slot.Offer(HapticPriority.Alert, 0.3f, 0.07f, 7));
+        Assert.True(slot.Take(7, out float a, out float sec));
+        Assert.Equal(0.3f, a);
+        Assert.Equal(0.07f, sec);
+        Assert.False(slot.Take(7, out _, out _));
+    }
+
+    [Fact]
+    public void Frame_ALowerPulseAfterAHigherOne_IsLostAndChangesNothing()
+    {
+        var slot = new HapticFrame();
+        slot.Offer(HapticPriority.Alert, 0.3f, 0.07f, 7);
+        Assert.True(slot.Offer(HapticPriority.Ambient, 0.1f, 0.05f, 7));
+        Assert.True(slot.Take(7, out float a, out float sec));
+        Assert.Equal(0.3f, a);
+        Assert.Equal(0.07f, sec);
+    }
+
+    [Fact]
+    public void Frame_AnEqualPriorityLater_WinsAndReportsTheLoss()
+    {
+        var slot = new HapticFrame();
+        slot.Offer(HapticPriority.Cue, 0.2f, 0.05f, 7);
+        Assert.True(slot.Offer(HapticPriority.Cue, 0.25f, 0.08f, 7));
+        Assert.True(slot.Take(7, out float a, out float sec));
+        Assert.Equal(0.25f, a);
+        Assert.Equal(0.08f, sec);
+    }
+
+    [Fact]
+    public void Frame_TakeEmptiesTheSlot()
+    {
+        var slot = new HapticFrame();
+        Assert.False(slot.Take(7, out _, out _));
+        slot.Offer(HapticPriority.Cue, 0.2f, 0.05f, 7);
+        Assert.True(slot.Take(7, out _, out _));
+        Assert.False(slot.Take(7, out _, out _));
+        Assert.False(slot.Offer(HapticPriority.Ambient, 0.1f, 0.05f, 7));
+    }
+
+    [Fact]
+    public void Frame_APulseWaitsOneFrame_ThenGoesStale()
+    {
+        // A send from a Posed handler after the flush goes out on the next frame's flush.
+        var slot = new HapticFrame();
+        slot.Offer(HapticPriority.Cue, 0.2f, 0.05f, 7);
+        Assert.True(slot.Take(8, out float a, out _));
+        Assert.Equal(0.2f, a);
+
+        slot.Offer(HapticPriority.Cue, 0.2f, 0.05f, 7);
+        Assert.False(slot.Take(9, out _, out _));
+
+        slot.Offer(HapticPriority.Alert, 0.3f, 0.05f, 7);
+        Assert.False(slot.Offer(HapticPriority.Ambient, 0.1f, 0.05f, 9));
+        Assert.True(slot.Take(9, out a, out _));
+        Assert.Equal(0.1f, a);
+    }
 }

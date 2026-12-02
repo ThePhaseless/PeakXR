@@ -145,7 +145,6 @@ public class AffordanceVocabularyTests
     [InlineData(DenyReason.Stowed)]
     [InlineData(DenyReason.Dropped)]
     [InlineData(DenyReason.PackWouldDrop)]
-    [InlineData(DenyReason.TooHeavy)]
     [InlineData(DenyReason.CantCook)]
     [InlineData(DenyReason.FuseLit)]
     [InlineData(DenyReason.UseOtherHand)]
@@ -155,6 +154,16 @@ public class AffordanceVocabularyTests
         Assert.Equal("", DenyText.Label(reason));
         Assert.Equal("", DenyText.Hint(reason));
         Assert.Equal(CueGlyph.None, DenyGlyph.For(reason));
+    }
+
+    [Fact]
+    public void TooHeavy_IsBackForTheSnowball()
+    {
+        // #211: a snowball grown past pickup size refuses the grip with the haptic-only deny; no hint, no glyph.
+        Assert.Equal("Too heavy", DenyText.Label(DenyReason.TooHeavy));
+        Assert.Equal("", DenyText.Hint(DenyReason.TooHeavy));
+        Assert.True(CueBudget.HapticOnly(DenyReason.TooHeavy));
+        Assert.Equal(CueGlyph.None, DenyGlyph.For(DenyReason.TooHeavy));
     }
 
     [Theory]

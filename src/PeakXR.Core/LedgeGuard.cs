@@ -145,11 +145,28 @@ public static class LedgeGuard
             && plane.Y < MathF.Cos((maxAngleDeg + Slack) * MathF.PI / 180f)
         )
         {
-            why = "slope past maxAngle";
+            why =
+                corners == 4 && OneCornerOff(hits, maxAngleDeg)
+                    ? "uneven ground: one corner is off the plane of the other three"
+                    : "slope past maxAngle";
             return false;
         }
         why = null;
         return true;
+    }
+
+    /// <summary>
+    /// Whether dropping one corner leaves a walkable plane through the other three (#240): then that corner, not the
+    /// slope, made the four-corner plane too steep. Four points cannot tell a steep slope with its downhill corner
+    /// proud from a walkable one with its uphill corner proud; "uneven" is true for both.
+    /// </summary>
+    static bool OneCornerOff(in LedgeHits h, float maxAngleDeg)
+    {
+        float min = MathF.Cos((maxAngleDeg + Slack) * MathF.PI / 180f);
+        return (TryPlane(default, h.C1, h.C2, h.C3, out var n0) && n0.Y >= min)
+            || (TryPlane(h.C0, default, h.C2, h.C3, out var n1) && n1.Y >= min)
+            || (TryPlane(h.C0, h.C1, default, h.C3, out var n2) && n2.Y >= min)
+            || (TryPlane(h.C0, h.C1, h.C2, default, out var n3) && n3.Y >= min);
     }
 
     /// <summary>A miss, or a hit more than <see cref="MaxDrop"/> below the plane through the feet at level offset

@@ -16,7 +16,8 @@ namespace PeakXR.Interact;
 /// inside its floor and ceiling (<see cref="HapticVocabulary.Bound"/>) and multiplied by the one slider,
 /// <c>Interaction.HapticStrength</c> (<see cref="HapticScale.Felt"/>). Each hand is one channel
 /// (<see cref="HapticChannel"/>): a pulse of lower <see cref="HapticPriority"/> than the one still playing is dropped,
-/// and ambient feel ducks under cues, so a wind gust never cuts a refusal's triple tick.</para></summary>
+/// and ambient feel ducks under cues, so a wind gust never cuts a refusal's triple tick. Within one frame only the
+/// top pulse per hand reaches the runtime (<see cref="HapticFrame"/>, sent in <see cref="Flush"/>).</para></summary>
 internal static class Haptics
 {
     private static InputDevice leftDevice;
@@ -26,8 +27,11 @@ internal static class Haptics
     private static bool loggedFalse;
     private static readonly HapticChannel[] Channels = new HapticChannel[2];
     private static readonly float[] SentAt = NewTimes();
+    private static readonly HapticFrame[] Slots = new HapticFrame[2];
+    private static bool flushHooked;
 
-    /// <summary>Pulses dropped because a higher-priority one was playing on that hand (self-test).</summary>
+    /// <summary>Pulses dropped by priority on that hand, or merged into another pulse in the same frame
+    /// (self-test).</summary>
     public static int Dropped { get; private set; }
 
     private static float[] NewTimes()
@@ -114,17 +118,14 @@ internal static class Haptics
             }
             SentAt[(left ? 0 : 1) * ((int)HapticPriority.Alert + 1) + (int)priority] = now;
             float a = HapticScale.Felt(amplitude, cfg.HapticStrength);
-            // Under Unity OpenXR SendHapticImpulse returns false even when the runtime plays the impulse (VR run 30:
-            // the runtime's own haptic events had the pulses), so a valid impulse-capable device that took the call counts
-            // as delivered. The quirk is logged once.
-            if (openVR)
-                PeakXR.XR.OpenVRInput.Pulse(left, a, seconds);
-            else if (!device.SendHapticImpulse(0, a, seconds) && !loggedFalse)
+            // shortcut: a pulse superseded within its frame was already reported as delivered to cue capture;
+            // upgrade if a self-test counts runtime pulses per cue.
+            if (Slots[left ? 0 : 1].Offer(priority, a, seconds, Time.frameCount))
+                Dropped++;
+            if (!flushHooked)
             {
-                loggedFalse = true;
-                Plugin.Log.LogInfo(
-                    "[interact] SendHapticImpulse returned false on an impulse-capable device; counted as sent"
-                );
+                flushHooked = true;
+                LatePose.Posed += Flush;
             }
             return true;
         }
@@ -132,6 +133,40 @@ internal static class Haptics
         {
             // Haptics are a nicety; some runtimes throw from the legacy XR input path.
             return false;
+        }
+    }
+
+    /// <summary>Sends each hand's pulse for this frame, once per rendered frame, to the device Send looked up.</summary>
+    private static void Flush()
+    {
+        int frame = Time.frameCount;
+        for (int i = 0; i < Slots.Length; i++)
+        {
+            if (!Slots[i].Take(frame, out float a, out float seconds))
+                continue;
+            bool left = i == 0;
+            try
+            {
+                bool openVR = VRSession.Running == VRRuntime.OpenVR && PeakXR.XR.OpenVRInput.Loaded;
+                // Under Unity OpenXR SendHapticImpulse returns false even when the runtime plays the impulse (VR run 30:
+                // the runtime's own haptic events had the pulses), so a valid impulse-capable device that took the call counts
+                // as delivered. The quirk is logged once.
+                if (openVR)
+                    PeakXR.XR.OpenVRInput.Pulse(left, a, seconds);
+                else if (
+                    !(left ? leftDevice : rightDevice).SendHapticImpulse(0, a, seconds)
+                    && !loggedFalse
+                )
+                {
+                    loggedFalse = true;
+                    Plugin.Log.LogInfo(
+                        "[interact] SendHapticImpulse returned false on an impulse-capable device; counted as sent"
+                    );
+                }
+            }
+#pragma warning disable S2486, S108, RCS1075 // haptics are a nicety; some runtimes throw from the legacy XR input path
+            catch (Exception) { }
+#pragma warning restore S2486, S108, RCS1075
         }
     }
 }

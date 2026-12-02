@@ -126,3 +126,46 @@ public struct HapticChannel
         priority = p;
     }
 }
+
+/// <summary>
+/// One hand's pulse for this frame: every send in a frame lands here and only the winner reaches the runtime at
+/// the frame's flush, since two impulses in one frame either cut each other or queue (#172). A later pulse of equal
+/// or higher priority replaces the pending one; a lower one is ignored. Either way the loser is a pulse that will
+/// never reach the runtime, at any priority, and <c>Haptics.Dropped</c> counts it. A pending pulse stays due for one
+/// more frame (a send after the flush goes out on the next one), then goes stale. Plain fields: allocation-free.
+/// </summary>
+public struct HapticFrame
+{
+    private bool pending;
+    private int frame;
+    private HapticPriority priority;
+    private float amplitude;
+    private float seconds;
+
+    /// <summary>Offers a pulse sent on <paramref name="now"/> (a frame count). Returns whether a pulse still due was
+    /// lost: the pending one was replaced, or this one was lower and ignored.</summary>
+    public bool Offer(HapticPriority p, float amp, float sec, int now)
+    {
+        bool due = Due(now);
+        if (due && p < priority)
+            return true;
+        pending = true;
+        frame = now;
+        priority = p;
+        amplitude = amp;
+        seconds = sec;
+        return due;
+    }
+
+    /// <summary>The pulse to send at <paramref name="now"/>'s flush, if one is due; empties the slot either way.</summary>
+    public bool Take(int now, out float amp, out float sec)
+    {
+        bool due = Due(now);
+        amp = amplitude;
+        sec = seconds;
+        pending = false;
+        return due;
+    }
+
+    private readonly bool Due(int now) => pending && now - frame <= 1;
+}
