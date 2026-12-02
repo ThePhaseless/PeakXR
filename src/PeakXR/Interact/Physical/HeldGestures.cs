@@ -407,12 +407,19 @@ internal static class HeldGestures
             BodyZones.TorsoDistance(itemPoint, level, flat, TorsoRadius)
         );
 
-        // The other forearm, unless both hands are on the item.
+        // The other forearm, unless both hands are on the item, or that hand's laser is on a pack wheel: it is pointing at
+        // a slice, not offering its arm (a ground wheel's slices sit 0.5-0.6 m out at the chest's middle, so the
+        // pointing forearm passes the resting hand's item, vr.590, #257).
         float arm = float.PositiveInfinity;
         bool handAtArm = false;
         bool handNearArm = false;
         var other = rig.Hand(!ItemGestures.HoldLeft);
-        if (!LocalHold.TwoHand && other != null && VRInput.Hand(!ItemGestures.HoldLeft).Tracked)
+        if (
+            !LocalHold.TwoHand
+            && other != null
+            && VRInput.Hand(!ItemGestures.HoldLeft).Tracked
+            && Inventory.PackPanel.Instance.HandPanel(!ItemGestures.HoldLeft) < 0
+        )
         {
             var onArm = RealScale
                 .Real(
@@ -486,6 +493,9 @@ internal static class HeldGestures
         {
             // A wrap: one thump in the holding hand (body cues stay on one hand).
             Haptics.Play(ItemGestures.HoldLeft, HapticVocabulary.Thunk());
+            Plugin.Log.LogInfo(
+                $"[interact.items] body use started: {(ItemGestures.Held != null ? ItemGestures.Held.name : "none")} on the {(onForearm ? "other forearm" : "torso")}, gap {distance:0.00} m (torso {torso:0.00}, forearm {arm:0.00})"
+            );
         }
         if (on)
             GestureRequests.Primary();

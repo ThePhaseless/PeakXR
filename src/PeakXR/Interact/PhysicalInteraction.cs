@@ -142,6 +142,10 @@ internal static class PhysicalInteraction
     /// <summary>What the last grip press decided and why (self-test failure notes, e.g. vr.15).</summary>
     internal static string LastGripNote = "";
 
+    /// <summary>The last grip press dropped the pointed pack behind the slice its laser was on (#257); self-tests read
+    /// it to see that path ran.</summary>
+    internal static bool LastGripSkippedPack;
+
     private static readonly Hand LeftHand = new(true);
     private static readonly Hand RightHand = new(false);
     private static readonly Hand[] Hands = { LeftHand, RightHand };
@@ -914,6 +918,10 @@ internal static class PhysicalInteraction
 
         /// <summary><see cref="Target"/> is the open hand's pointed pick past its reach (<see cref="PointPickup"/>).</summary>
         public bool Pointed;
+
+        /// <summary>The pointed pack was dropped as this hand's grab target: its laser is on a take or wear slice of the
+        /// wheel drawn over that pack (#257).</summary>
+        public bool SkippedPackBehindSlice;
     }
 
     /// <summary>
@@ -964,6 +972,15 @@ internal static class PhysicalInteraction
                 d.TargetPoint = hand.ShownPoint;
                 candidate = target is Item ? GrabCandidate.Item : GrabCandidate.Interactible;
             }
+        }
+        // The pointed wheel is drawn over its own pack (#257): a hand whose laser is on one of its take or wear slices
+        // means the slice, not that pack in reach behind it, live or kept by GrabGrace (vr.590: the refused take picked
+        // the pack up).
+        if (target != null && Inventory.PackPanel.Instance.SliceOverPack(hand.Left, target))
+        {
+            target = null;
+            candidate = GrabCandidate.None;
+            d.SkippedPackBehindSlice = true;
         }
         // Nothing at the hand: the loose item an open hand's aim holds on, within the game's reach and in sight of the
         // eyes (#270). Never past an item taker while an item is held: the gem on the statue (#251).
@@ -1122,7 +1139,9 @@ internal static class PhysicalInteraction
             || (c.data.currentItem != null && LocalHold.ItemInLeftHand == hand.Left)
         )
             return;
-        // The pointed pick walks only on the feet, off any climb, and while the aim is no one else's (#270).
+        // The pointed pick walks only on the feet, off any climb, and while the aim is no one else's, nor on a pointed
+        // backpack wheel this hand holds (#270, #257: an engaged hand's laser in the wheel's hole must not arm a loose
+        // item behind it).
         if (
             cfg.HandAimedInteract
             && !c.data.isClimbing
@@ -1130,6 +1149,7 @@ internal static class PhysicalInteraction
             && !Social.SocialHands.Instance.ReachOutArmed(hand.Left)
             && !Inventory.PackPanel.Instance.OnRow(hand.Left)
             && Inventory.PackPanel.Instance.PointHand != (hand.Left ? 0 : 1)
+            && !Inventory.PackPanel.Instance.HoldsPointed(hand.Left ? 0 : 1)
             && !GesturePosed(hand)
         )
             PointPickup.Walk(hand.Left, c, rig);
@@ -1162,6 +1182,7 @@ internal static class PhysicalInteraction
         hand.Release.Clear();
         hand.ReleaseItem = null;
         var d = Decide(hand, c, rig, cfg, t, preview: false);
+        LastGripSkippedPack = d.SkippedPackBehindSlice;
         UseProbe(d.Hold);
         var ctx = d.Ctx;
         var action = d.Action;
@@ -1177,7 +1198,7 @@ internal static class PhysicalInteraction
         var curls = LocalAvatar.ControllerCurls(hand.Left);
         bool hovers = Interaction.instance != null && Interaction.instance.currentHovered != null;
         LastGripNote = System.FormattableString.Invariant(
-            $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}"
+            $"{(hand.Left ? "L" : "R")} grip {action}: near climbable {ctx.NearClimbable} (probe {probeVerdict}, hit {probeHit}, {probeAngle:0} deg, allowance {probeAllowance:0.00} m), pointed at a taker {ctx.PointedAtTaker}, body climbing {ctx.BodyClimbing}, eye-hand {Vector3.Distance(Eye(rig), pos):0.00} m, candidate {ctx.Candidate} ({lastReachable} in reach, {lastHidden} out of sight), curls thumb {curls.Thumb:0.00} index {curls.Index:0.00} middle {curls.Middle:0.00}, pointing {ctx.Pointing}, second grip {(ctx.AtSecondGripTight ? "tight" : ctx.AtSecondGrip ? "loose" : "no")}, candidate aimed {ctx.CandidateIsAimed}{(ctx.CandidateIsHandle ? $", handle {ctx.HandleDistance:0.00} m vs rock {ctx.RockDistance:0.00} m" : "")}, pointed item {ctx.PointedItem}, game hovers {hovers}{(d.SkippedPackBehindSlice ? ", the pointed pack behind its slice skipped" : "")}"
         );
         Diagnostics.DebugLog.GripNote(hand.Left, LastGripNote);
         if (d.Pointed && target is Item pointed)

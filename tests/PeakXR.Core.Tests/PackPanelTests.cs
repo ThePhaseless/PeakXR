@@ -470,21 +470,51 @@ public class PackPanelTests
     [InlineData(2.2f)]
     public void AtPack_ReadsAndSpansTheWheel_AtAnyDistance(float far)
     {
-        var top = new Vector3(0f, 0.6f, far);
-        PackPanelPose.AtPack(top, Eye, 1f, out var pos, out var rot, out float d);
+        var center = new Vector3(0f, 0.3f, far);
+        PackPanelPose.AtPack(center, Eye, 1f, out var pos, out var rot, out float d);
         AssertReads(pos, d);
-        // Above the pack's top, pulled toward the eye.
-        Assert.True(pos.Y - d / 2f >= top.Y + PackPanelPose.TopGap - 1e-4f);
-        TestUtil.Near(far - PackPanelPose.TowardEye, pos.Z, 1e-4f);
+        // PackFraction of the way from the eye to the pack.
+        TestUtil.Near(
+            PackPanelPose.PackFraction * Vector3.Distance(center, Eye),
+            Vector3.Distance(pos, Eye),
+            1e-4f
+        );
         var forward = UnityQuat.Rotate(rot, Vector3.UnitZ);
         Assert.True(Vector3.Dot(forward, Vector3.Normalize(pos - Eye)) > 0.999f);
+    }
+
+    [Theory]
+    [InlineData(0f, 0.6f, 0.55f)] // vr.590's pack, about 1.14 m from the eye
+    [InlineData(0f, 0.3f, 0.5f)]
+    [InlineData(0f, 0.3f, 2.2f)]
+    [InlineData(0.37f, 0.21f, 1.73f)]
+    public void AtPack_SitsOnTheEyesLine_InFrontOfThePack_AboveTheGround(float x, float y, float z)
+    {
+        var center = new Vector3(x, y, z);
+        PackPanelPose.AtPack(center, Eye, 1f, out var pos, out var rot, out float d);
+        TestUtil.Near(
+            PackPanelPose.PackFraction * Vector3.Distance(center, Eye),
+            Vector3.Distance(pos, Eye),
+            1e-4f
+        );
+        // Over the pack as the eye sees it (a cross product: an Acos angle reads 0.02-0.03 degrees at float precision).
+        float off = Vector3
+            .Cross(Vector3.Normalize(pos - Eye), Vector3.Normalize(center - Eye))
+            .Length();
+        Assert.True(off < 1e-4f, $"{off} off the eye's line");
+        // In front of the pack by the Backpack's drawn half-height.
+        float gap = Vector3.Distance(Eye, center) - Vector3.Distance(Eye, pos);
+        Assert.True(gap >= 0.45f, $"wheel only {gap:0.00} m in front of the pack centre");
+        // The lower rim above the ground (y 0).
+        var rim = pos + UnityQuat.Rotate(rot, -Vector3.UnitY) * (d / 2f);
+        Assert.True(rim.Y > 0f, $"lower rim at y {rim.Y:0.00}");
     }
 
     [Fact]
     public void AtPack_TextScaleGrowsTheWheel()
     {
-        var top = new Vector3(0f, 0.6f, 1.5f);
-        PackPanelPose.AtPack(top, Eye, 1.5f, out var pos, out _, out float d);
+        var center = new Vector3(0f, 0.3f, 1.5f);
+        PackPanelPose.AtPack(center, Eye, 1.5f, out var pos, out _, out float d);
         TestUtil.Near(1.5f * PackWheelLayout.Diameter(Vector3.Distance(pos, Eye), 1f), d, 1e-4f);
     }
 
@@ -712,14 +742,16 @@ public class PackPanelTests
     }
 
     [Fact]
-    public void Focus_AnOwnerWithItsRayOnThePanel_KeepsIt_WhenTheOtherHandArmsAndLapses()
+    public void Focus_ALaserOnThePanel_KeepsIt_WhenTheOtherHandArmsAndLapses()
     {
-        // The left laser on a row; the resting right hand arms on the pack and lets it go: the panel stays the left's.
+        // The left laser on a row; the resting right hand arms on the pack and lets it go: the panel stays open, and
+        // comes back to the left.
         var f = new PackPanelFocus();
         f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
         f.Step(OnPanel, FocusHand.None, 1.5f, true, T0 + 0.1f);
         f.Step(OnPanel, Points(3), 1.5f, true, T0 + 0.2f);
-        Assert.Equal(0, f.Owner);
+        // The newest hand to arm owns it.
+        Assert.Equal(1, f.Owner);
         for (float t = 0.3f; t < 2f; t += 0.1f)
             f.Step(OnPanel, FocusHand.None, 1.5f, true, T0 + t);
         Assert.Equal(3, f.Open);
@@ -740,10 +772,10 @@ public class PackPanelTests
         Assert.Equal(0, f.Owner);
         Assert.True(f.Holding(0));
         Assert.True(f.Holding(1));
-        // The owner's ray on the panel holds; the other's does not.
+        // Each hand that armed on the pack holds it with its ray on the wheel.
         f.Step(OnPanel, OnPanel, 1.5f, true, T0 + 0.2f);
         Assert.True(f.Holding(0));
-        Assert.False(f.Holding(1));
+        Assert.True(f.Holding(1));
         f.Reset();
         Assert.False(f.Holding(0));
     }
@@ -766,6 +798,57 @@ public class PackPanelTests
         f.Step(Points(5), FocusHand.None, 1.5f, true, T0 + 0.4f);
         f.Step(Points(5), Points(5), 1.5f, true, T0 + 0.5f);
         Assert.Equal(1, f.Owner);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Focus_TheNewestHandToArm_TakesTheWheel_FromAnOwnerWhoseRayIsOnIt(bool left)
+    {
+        // vr.284 with the wheel over the pack: the resting hand that opened it is armed and its ray crosses the wheel.
+        var f = new PackPanelFocus();
+        var rest = new FocusHand(5, 1.5f, true, onPanel: true);
+        var arms = new FocusHand(5, 1.5f, true, onPanel: true);
+        f.Step(left ? FocusHand.None : rest, left ? rest : FocusHand.None, 1.5f, true, T0);
+        f.Step(left ? FocusHand.None : rest, left ? rest : FocusHand.None, 1.5f, true, T0 + 0.1f);
+        Assert.Equal(left ? 1 : 0, f.Owner);
+        f.Step(left ? arms : rest, left ? rest : arms, 1.5f, true, T0 + 0.2f);
+        Assert.Equal(5, f.Open);
+        Assert.Equal(left ? 0 : 1, f.Owner);
+    }
+
+    [Fact]
+    public void Focus_AnEngagedHandsRay_KeepsTheWheel_ThroughAStrayArmAndASlip()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
+        f.Step(OnPanel, FocusHand.None, 1.5f, true, T0 + 0.1f);
+        // A stray right arm takes it, then rests its ray on the wheel.
+        f.Step(OnPanel, Points(3), 1.5f, true, T0 + 0.2f);
+        f.Step(OnPanel, OnPanel, 1.5f, true, T0 + 0.3f);
+        // The left laser slips off for a frame.
+        f.Step(FocusHand.None, OnPanel, 1.5f, true, T0 + 0.4f);
+        f.Step(OnPanel, OnPanel, 1.5f, true, T0 + 0.5f);
+        for (float t = 0.6f; t < 2.1f; t += 0.1f)
+            f.Step(OnPanel, FocusHand.None, 1.5f, true, T0 + t);
+        Assert.Equal(3, f.Open);
+        Assert.Equal(0, f.Owner);
+    }
+
+    [Fact]
+    public void Focus_AHandThatArmedOnThePack_HoldsItWithItsRay_AndANeighbourWaits()
+    {
+        var f = new PackPanelFocus();
+        f.Step(Points(3), FocusHand.None, 1.5f, true, T0);
+        f.Step(Points(3), Points(3), 1.5f, true, T0 + 0.1f);
+        // The left hand moves to pack 5 while the right's ray stays on 3's wheel, past the grace.
+        for (float t = 0.2f; t < 0.65f; t += 0.1f)
+            f.Step(Points(5), OnPanel, 1.5f, true, T0 + t);
+        Assert.Equal(3, f.Open);
+        // That ray leaves: 5 opens at once.
+        f.Step(Points(5), FocusHand.None, 1.5f, true, T0 + 0.7f);
+        Assert.Equal(5, f.Open);
+        Assert.Equal(0, f.Owner);
     }
 
     [Fact]
