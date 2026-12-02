@@ -675,9 +675,11 @@ internal static class AvatarPatches
                 Pivot.Queue.Step(
                     now,
                     Pivot.Shift(rigTurn, hipsBefore, Turn.Hips),
+                    Pivot.ItemShift(rigTurn, hipsBefore, Turn.Hips),
                     GateOpen,
                     Locomotion.LocomotionInput.StancePushing,
-                    out var piece
+                    out var piece,
+                    out var itemPiece
                 );
                 // A rig turn turns the whole ragdoll with it on this step; the hips' own change turns only the lower
                 // body (closed gate: the game's swing as ever). A slide, bounce or steep slope is vanilla motion, so
@@ -696,12 +698,14 @@ internal static class AvatarPatches
                 if (
                     (
                         piece != System.Numerics.Vector2.Zero
+                        || itemPiece != System.Numerics.Vector2.Zero
                         || rigDegrees != 0f
                         || lowerDegrees != 0f
                     )
                     && Pivot.Apply(
                         c,
                         piece,
+                        itemPiece,
                         now,
                         rigDegrees,
                         lowerDegrees,
@@ -782,6 +786,28 @@ internal static class AvatarPatches
                     b.Debt,
                     b.Start,
                     b.EyeLessNeck
+                )
+                : System.Numerics.Vector2.Zero;
+        }
+
+        /// <summary>The held item's part of <see cref="Shift"/>: the rig turn's alone (<see cref="BodyPivot.ItemStepShift"/>),
+        /// as the controllers turned with the rig and stayed through the hips' own change (<see cref="PivotQueue.PendingItem"/>).</summary>
+        internal static System.Numerics.Vector2 ItemShift(
+            float rigTurn,
+            float hipsBefore,
+            float hips
+        )
+        {
+            var b = Rig.RigDriver.Pivot;
+            return b.Valid
+                ? BodyPivot.ItemStepShift(
+                    rigTurn,
+                    hipsBefore,
+                    hips,
+                    b.Root,
+                    b.Head,
+                    b.Debt,
+                    b.Start
                 )
                 : System.Numerics.Vector2.Zero;
         }
@@ -986,6 +1012,7 @@ internal static class AvatarPatches
         internal static bool Apply(
             Character c,
             System.Numerics.Vector2 piece,
+            System.Numerics.Vector2 itemPiece,
             float now,
             float rigDegrees,
             float lowerDegrees,
@@ -1038,6 +1065,18 @@ internal static class AvatarPatches
             }
             if (!landed)
                 move = Vector3.zero;
+            // The item takes the rig turns' share only: its place is its controller's, which the hips' own change does
+            // not move (PivotQueue.PendingItem). With no hips' change queued it is the whole piece. Its queue can
+            // outlast the body's (a catch-up against the turn), so it lands on its own piece unless the step was
+            // refused (#265).
+            var itemMove =
+                why == null
+                    ? new Vector3(
+                        itemPiece.X,
+                        grounded ? BodyPivot.SlopeY(itemPiece, game) : 0f,
+                        itemPiece.Y
+                    )
+                    : Vector3.zero;
             var item = d.currentItem != null ? d.currentItem.rig : null;
             // TurnBody writes the turned pose straight to body.position, so the trace reads the feet before it.
             var footL = new Vector3(float.NaN, float.NaN, float.NaN);
@@ -1058,6 +1097,7 @@ internal static class AvatarPatches
                     c,
                     item,
                     move,
+                    itemMove,
                     rigDegrees,
                     game,
                     grounded,
@@ -1087,12 +1127,27 @@ internal static class AvatarPatches
                 );
                 landed = false;
                 move = Vector3.zero;
+                itemMove = Vector3.zero;
+            }
+            else if (sweepHit && itemMove != Vector3.zero)
+            {
+                // The body's queue is empty: the item's rest goes with the refused turn, with no body share to book.
+                Queue.Refuse();
+                itemMove = Vector3.zero;
             }
             // The PoseLegs booking of a snap lives in TurnHeights' state, which the lower turn's own call resets.
             lower =
                 lowerDegrees != 0f
                 && !snap
-                && TurnLower(c, item, rigid ? Vector3.zero : move, lowerDegrees, game, grounded);
+                && TurnLower(
+                    c,
+                    item,
+                    rigid ? Vector3.zero : move,
+                    rigid ? Vector3.zero : itemMove,
+                    lowerDegrees,
+                    game,
+                    grounded
+                );
             if (lower)
                 LowerTurns++;
             if (trace)
@@ -1115,20 +1170,20 @@ internal static class AvatarPatches
             }
             if (!rigid && !lower)
             {
-                if (!landed)
-                    return false;
-                c.refs.ragdoll.MoveAllRigsInDirection(move);
-                if (item != null)
+                if (landed)
+                    c.refs.ragdoll.MoveAllRigsInDirection(move);
+                if (item != null && itemMove != Vector3.zero)
                 {
                     if (item.isKinematic)
-                        item.transform.position += move;
+                        item.transform.position += itemMove;
                     else
-                        item.MovePosition(item.position + move);
+                        item.MovePosition(item.position + itemMove);
                 }
             }
             if (landed)
                 StanceCounters.CountPiece(now);
-            return true;
+            // The item's piece alone moves no body part, so it is no piece for LastPieceAt.
+            return landed || rigid || lower;
         }
 
         /// <summary>The rigid turn plus <paramref name="move"/>, per body as <c>MoveAllRigsInDirection</c> moves it
@@ -1148,6 +1203,7 @@ internal static class AvatarPatches
             Character c,
             Rigidbody item,
             Vector3 move,
+            Vector3 itemMove,
             float degrees,
             System.Numerics.Vector3 groundNormal,
             bool grounded,
@@ -1191,7 +1247,7 @@ internal static class AvatarPatches
             if (
                 TurnSwept(PartBody(ragdoll, BodypartType.Hand_L), item, centre, move, degrees)
                 || TurnSwept(PartBody(ragdoll, BodypartType.Hand_R), item, centre, move, degrees)
-                || TurnSwept(item, item, centre, move, degrees)
+                || TurnSwept(item, item, centre, itemMove, degrees)
             )
             {
                 sweepHit = true;
@@ -1227,7 +1283,7 @@ internal static class AvatarPatches
                     TurnBody(body, centre, q, vc, move, degrees);
             }
             if (item != null)
-                TurnBody(item, centre, q, vc, move, degrees);
+                TurnBody(item, centre, q, vc, itemMove, degrees);
             return true;
         }
 
@@ -1257,13 +1313,15 @@ internal static class AvatarPatches
         /// (<c>AvatarPoseDriver</c>) takes up the rest. The parts' follow (Bodypart.cs:175-211) then reads the turned
         /// legs on the same step, as for the rigid turn. Heights come from <see cref="TurnHeights"/> with no snap, so
         /// no leg is booked for <see cref="PoseLegs"/>: the legs are left to the game's follow. <paramref name="move"/>,
-        /// the step's piece when no rigid turn carried it, lands on every part and the item: the lower parts turn and
-        /// move, the upper ones only move, written straight to their pose like the turn (no <c>MovePosition</c>).</summary>
+        /// the step's piece when no rigid turn carried it, lands on every part: the lower parts turn and move, the upper
+        /// ones only move, written straight to their pose like the turn (no <c>MovePosition</c>). The held item takes
+        /// <paramref name="itemMove"/>, the rig turns' share of the piece only, and so stays on its controller (#265).</summary>
         /// <returns>False when the lower parts have no mass.</returns>
         private static bool TurnLower(
             Character c,
             Rigidbody item,
             Vector3 move,
+            Vector3 itemMove,
             float degrees,
             System.Numerics.Vector3 groundNormal,
             bool grounded
@@ -1295,17 +1353,24 @@ internal static class AvatarPatches
                 if (LowerBodies[i] != null)
                     TurnBody(LowerBodies[i], centre, q, vc, move, degrees);
             }
-            if (move == Vector3.zero)
-                return true;
-            var parts = c.refs.ragdoll.partList;
-            for (int i = 0; i < parts.Count; i++)
+            if (move != Vector3.zero)
             {
-                var body = parts[i] != null ? parts[i].Rig : null;
-                if (body != null && System.Array.IndexOf(LowerBodies, body) < 0)
-                    MoveBody(body, move);
+                var parts = c.refs.ragdoll.partList;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    var body = parts[i] != null ? parts[i].Rig : null;
+                    if (body != null && System.Array.IndexOf(LowerBodies, body) < 0)
+                        MoveBody(body, move);
+                }
             }
-            if (item != null)
-                MoveBody(item, move);
+            // An item-only step (the body's queue already empty) still lands its share here, else it is dequeued and lost.
+            // The held item takes only the rig turns' share (itemMove): its place is its controller's, which the hips'
+            // own piece does not move. Moved with the body, each 12 degree catch-up step put it 2E sin 6 deg (0.031 m
+            // at world scale 0.97, 0.046 m at the measured 1.10, E = BodyPivot's eye less neck) off its
+            // controller-held pose, and the walk-turn's gap peaked at 0.08-0.10 m (vr.311-walk-turn, #265). The weld
+            // takes the hand's share back to it.
+            if (item != null && itemMove != Vector3.zero)
+                MoveBody(item, itemMove);
             return true;
         }
 

@@ -89,6 +89,22 @@ public static class BodyPivot
             + BodyShift(BodySlotLayout.DeltaAngle(turned, hipsAfterDeg), turned, eyeLessNeck);
     }
 
+    /// <summary>The held item's share of <see cref="StepShift"/>: its <see cref="RigShift"/> alone, and zero where
+    /// <see cref="StepShift"/> is zero for want of hips, so a first step gives the item no share the body never had
+    /// (#265).</summary>
+    public static Vector2 ItemStepShift(
+        float rigTurnDeg,
+        float hipsBeforeDeg,
+        float hipsAfterDeg,
+        Vector2 root,
+        Vector2 head,
+        Vector2 debt,
+        float start
+    ) =>
+        float.IsFinite(hipsBeforeDeg) && float.IsFinite(hipsAfterDeg)
+            ? RigShift(rigTurnDeg, root, head, debt, start)
+            : Vector2.Zero;
+
     /// <summary>
     /// The held twist W = n(hips) - n(torso), n(a) the neck <paramref name="eyeLessNeck"/> ahead of the root at a,
     /// <c>2E·sin(twist/2)</c> long: the turn of the eye model's frame (the chest's) over still hips. The stance takes
@@ -268,11 +284,15 @@ public sealed class PivotQueue
     /// <summary>Every shift a closed gate, a sweep or the ledge guard refused; the stance folds it into its rest.</summary>
     public Vector2 Refused { get; private set; }
 
+    /// <summary>The held item's share of <see cref="Pending"/>: the rig turns' shifts only. The controllers turned
+    /// with the rig about the head, so the item owes them that chord; the hips' own change moves the body under a still
+    /// view, which leaves the controllers and so the item where they are (#265).</summary>
+    public Vector2 PendingItem { get; private set; }
+
     /// <summary>
-    /// Adds <paramref name="shift"/> and advances one physics step. A closed gate refuses the shift and the queue;
-    /// <paramref name="holdForWalk"/> (a stance push, not its settle: a piece moves the body without its velocity, so
-    /// the settle never reads it) keeps it all queued; otherwise up to <see cref="BodyPivot.MaxPiece"/> lands as
-    /// <paramref name="piece"/>.
+    /// Adds <paramref name="shift"/> and advances one physics step, with the held item taking the body's whole piece
+    /// (<see cref="Step(float, Vector2, Vector2, bool, bool, out Vector2, out Vector2)"/> with the item's share the
+    /// shift).
     /// </summary>
     /// <returns>False, with nothing done, for a second call in the same <paramref name="fixedTime"/>.</returns>
     public bool Step(
@@ -281,14 +301,35 @@ public sealed class PivotQueue
         bool gateOpen,
         bool holdForWalk,
         out Vector2 piece
+    ) => Step(fixedTime, shift, shift, gateOpen, holdForWalk, out piece, out _);
+
+    /// <summary>
+    /// Adds <paramref name="shift"/> and advances one physics step. A closed gate refuses the shift and the queue;
+    /// <paramref name="holdForWalk"/> (a stance push, not its settle: a piece moves the body without its velocity, so
+    /// the settle never reads it) keeps it all queued; otherwise up to <see cref="BodyPivot.MaxPiece"/> lands as
+    /// <paramref name="piece"/>. <paramref name="itemShift"/>, the rig turn's part of the shift, queues in
+    /// <see cref="PendingItem"/> beside it and lands as <paramref name="itemPiece"/>, also up to
+    /// <see cref="BodyPivot.MaxPiece"/>: with no hips' own change in the queue it equals <paramref name="piece"/>.
+    /// </summary>
+    /// <returns>False, with nothing done, for a second call in the same <paramref name="fixedTime"/>.</returns>
+    public bool Step(
+        float fixedTime,
+        Vector2 shift,
+        Vector2 itemShift,
+        bool gateOpen,
+        bool holdForWalk,
+        out Vector2 piece,
+        out Vector2 itemPiece
     )
     {
         piece = Vector2.Zero;
+        itemPiece = Vector2.Zero;
         if (fixedTime == _lastTime)
             return false;
         _lastTime = fixedTime;
         _piece = Vector2.Zero;
         Pending += shift;
+        PendingItem += itemShift;
         if (!gateOpen)
         {
             Refuse();
@@ -302,12 +343,22 @@ public sealed class PivotQueue
         Pending -= piece;
         Applied += piece;
         _piece = piece;
+        float itemLength = PendingItem.Length();
+        itemPiece =
+            itemLength > BodyPivot.MaxPiece
+                ? PendingItem * (BodyPivot.MaxPiece / itemLength)
+                : PendingItem;
+        PendingItem -= itemPiece;
         return true;
     }
 
     /// <summary>Drops what is queued and refuses nothing: a placement puts the view on the body where it stands, so a
     /// shift still queued would only make a debt.</summary>
-    public void Clear() => Pending = Vector2.Zero;
+    public void Clear()
+    {
+        Pending = Vector2.Zero;
+        PendingItem = Vector2.Zero;
+    }
 
     /// <summary>A swept hit or the ledge guard turned this step's piece down: it and the queue go to
     /// <see cref="Refused"/>, so the body keeps its place.</summary>
@@ -316,6 +367,7 @@ public sealed class PivotQueue
         Applied -= _piece;
         Refused += _piece + Pending;
         Pending = Vector2.Zero;
+        PendingItem = Vector2.Zero;
         _piece = Vector2.Zero;
     }
 }

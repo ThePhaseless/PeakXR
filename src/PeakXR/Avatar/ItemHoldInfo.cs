@@ -3227,6 +3227,31 @@ internal sealed class ItemHoldInfo
         return feet;
     }
 
+    private static readonly Dictionary<string, Vector3[]> packDropFeet = new(
+        System.StringComparer.Ordinal
+    );
+
+    /// <summary>
+    /// The corners of every solid collider a pack has, held and ground meshes both, each collider's own box, in the
+    /// item frame: what a drop keeps out of the body and the ground (Core <see cref="PackSpawn"/>, #257). A dropped
+    /// pack spawns in <c>ItemState.Ground</c>, but <c>Backpack.Update</c> (Backpack.cs:38-45) turns its
+    /// <c>heldMesh</c> off only on its first frame, so the physics steps before that see both. Cached by prefab name.
+    /// </summary>
+    internal static Vector3[] PackDropFeet(Backpack pack)
+    {
+        var key = ItemFront.Key(pack.name);
+        if (packDropFeet.TryGetValue(key, out var feet))
+            return feet;
+        var corners = new List<Vector3>();
+        AddCorners(pack.transform.worldToLocalMatrix, pack.gameObject, corners);
+        feet = corners.Count > 0 ? corners.ToArray() : PackFeet(pack);
+        packDropFeet[key] = feet;
+        Plugin.Log.LogDebug(
+            $"[avatar] pack drop {key}: {corners.Count / 8} colliders kept out of the body and the ground"
+        );
+        return feet;
+    }
+
     /// <summary>shortcut: mesh and box colliders only (every pack's are convex meshes), and a box reaches a little
     /// past a rounded hull, so a pack can hang a few cm over the ground; read the hull's own points if that shows.</summary>
     private static void AddCorners(Matrix4x4 toItem, GameObject part, List<Vector3> corners)
