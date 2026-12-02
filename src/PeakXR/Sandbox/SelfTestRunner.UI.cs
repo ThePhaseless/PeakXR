@@ -1522,9 +1522,10 @@ internal sealed partial class SelfTestRunner
             fails.Add($"{what}: reticle has no dark edge");
     }
 
-    /// <summary>Least the hand reticle may read: the old end dots' size (Core <see cref="MarkSize.MinDegrees"/>), less
-    /// a margin for the game's ScaleOnEnable pop. The flat-sized default dot read 0.37 deg.</summary>
-    const float MinReticleDegrees = MarkSize.MinDegrees * 0.95f;
+    /// <summary>Least the hand reticle's rect may read: the size at which the default dot's ink is the old end dot's
+    /// (Core <see cref="MarkSize.ReticleRectDegrees"/>), less a margin for the game's ScaleOnEnable pop. The flat-sized
+    /// default dot read 0.37 deg.</summary>
+    const float MinReticleDegrees = MarkSize.ReticleRectDegrees * 0.95f;
 
     /// <summary>Degrees the shown hand reticle variant's widest graphic covers from <paramref name="eye"/>, as drawn (its
     /// rect at its world scale), and whether that graphic carries the dark edge; 0 with no variant shown.</summary>

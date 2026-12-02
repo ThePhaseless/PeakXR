@@ -642,12 +642,18 @@ internal sealed class HudSplit
         ReticlePoint = point;
         float distance = Vector3.Distance(eye, point);
         float scale = hud.MetersPerPixel * distance / cfg.HudDistanceWorld;
-        // The flat size reads 0.37 deg for the default dot: grow the shown variant to the old end dot's size.
+        // The flat size reads 0.37 deg for the default dot: grow the shown variant until its ink is the old end dot's.
         float pixels = 0f;
         for (int i = 0; i < reticleVariants.Count; i++)
             if (reticleVariants[i] != null && reticleVariants[i].gameObject.activeSelf)
                 pixels = reticlePixels[i];
-        reticleBox.SetScale(scale * MarkSize.Boost(MarkSize.Degrees(pixels * scale, distance)));
+        reticleBox.SetScale(
+            scale
+                * MarkSize.Boost(
+                    MarkSize.Degrees(pixels * scale, distance),
+                    MarkSize.ReticleRectDegrees
+                )
+        );
         reticleBox.Rect.SetPositionAndRotation(
             point,
             Quaternion.LookRotation(point - eye, head.up)

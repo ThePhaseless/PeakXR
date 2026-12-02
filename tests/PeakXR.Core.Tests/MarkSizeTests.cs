@@ -12,16 +12,27 @@ public class MarkSizeTests
     [Fact]
     public void Boost_GrowsASmallMarkToTheFloor()
     {
-        // The game's default reticle drew 0.37 deg at the hand: grown to the old 1.2 deg end dot.
-        Assert.Equal(MarkSize.MinDegrees / 0.37f, MarkSize.Boost(0.37f), 3);
-        Assert.Equal(MarkSize.MinDegrees, 0.37f * MarkSize.Boost(0.37f), 3);
+        // The game's default reticle drew 0.37 deg at the hand.
+        Assert.Equal(
+            MarkSize.ReticleRectDegrees,
+            0.37f * MarkSize.Boost(0.37f, MarkSize.ReticleRectDegrees),
+            3
+        );
+    }
+
+    [Fact]
+    public void ReticleRect_InksAtLeastTheOldEndDot()
+    {
+        // The default dot's light core is 5.5 of 8.5 px of its drawn mark (vr.124 eye shot): its ink must still reach the
+        // old 1.2 deg end dot.
+        Assert.True(MarkSize.ReticleRectDegrees * (5.5f / 8.5f) >= MarkSize.MinDegrees);
     }
 
     [Theory]
     [InlineData(1.86f)]
-    [InlineData(MarkSize.MinDegrees)]
+    [InlineData(MarkSize.ReticleRectDegrees)]
     [InlineData(0f)]
     [InlineData(-1f)]
     public void Boost_LeavesABigOrUnmeasuredMarkAlone(float drawn) =>
-        Assert.Equal(1f, MarkSize.Boost(drawn), 5);
+        Assert.Equal(1f, MarkSize.Boost(drawn, MarkSize.ReticleRectDegrees), 5);
 }
