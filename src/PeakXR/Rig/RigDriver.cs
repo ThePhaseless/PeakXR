@@ -955,6 +955,9 @@ internal sealed class RigDriver : MonoBehaviour
 
     private static bool haveStandingEye;
 
+    /// <summary>The scout's standing eye was measured this session (Auto scale then puts the game floor on the real floor), for the self-test.</summary>
+    internal static bool StandingEyeMeasured => haveStandingEye;
+
     /// <summary>
     /// Measures the scout's standing eye height for the Auto world scale the way the floor is judged: its eyes to the
     /// ground under them, over a steady stand (upright as for the eye offset, still, no stick, flat ground that the

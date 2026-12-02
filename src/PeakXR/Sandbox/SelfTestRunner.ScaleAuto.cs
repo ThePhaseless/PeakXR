@@ -1,0 +1,192 @@
+using System.Collections;
+using PeakXR.Core;
+using PeakXR.Rig;
+using PeakXR.UI.Common;
+using PeakXR.VR;
+using PeakXR.XR;
+using UnityEngine;
+
+namespace PeakXR.Sandbox;
+
+/// <summary>vr.616 (#220): <c>Camera.WorldScaleMode</c> Auto puts the real floor on the game floor.</summary>
+internal sealed partial class SelfTestRunner
+{
+    /// <summary>Body speed (m/s) under which vr.616 counts the stance as still: RigDriver's own gate for the
+    /// standing-eye measure (<c>StillSpeed</c>), so a stance this still lets the measure run.</summary>
+    const float ScaleAutoStillSpeed = 0.2f;
+
+    /// <summary>
+    /// vr.616 (#220): Auto world scale on open, flat ground. Once the scout's standing eye is measured
+    /// (<see cref="RigDriver.StandingEyeMeasured"/>) the scale is the real eye over the scout's, so the real floor
+    /// under the head lands on the game floor within 0.05 m (vr.239's floor formulas). Before the measure Auto uses
+    /// 1.65 for the scout (the 12-02 run read 0.19 m off there), so the step waits up to 4 s for it on a still stance
+    /// and for the new scale to land behind its blink. Skips seated, unmeasured, clamped or implausible-eye cases,
+    /// each naming the gap.
+    /// </summary>
+    IEnumerator ScaleAutoStep()
+    {
+        var c = Character.localCharacter;
+        var rig = VRRig.Instance;
+        if (rig.SeatedMode)
+        {
+            stepSkip = "seated: Auto uses a standing adult's eye";
+            yield break;
+        }
+        var entry = CameraFeature.WorldScaleModeEntry;
+        if (entry == null)
+        {
+            Fail("Camera.WorldScaleMode not bound");
+            yield break;
+        }
+        // At entry: in a solo run the measure can land during the settle below, and its new scale needs a re-land.
+        bool measuredBefore = RigDriver.StandingEyeMeasured;
+        bool switched = entry.Value != WorldScaleMode.Auto;
+        if (switched)
+        {
+            var mode = entry.Value;
+            OnRestore(() => entry.Value = mode);
+            entry.Value = WorldScaleMode.Auto;
+        }
+        bool landed = false;
+        // The scale held within 0.001 for 0.5 s with no blink drawn; a fresh window per call.
+        IEnumerator ScaleAutoLanded(float timeout)
+        {
+            landed = false;
+            float end = Now + timeout;
+            float last = rig.Scale;
+            float since = Now;
+            while (Now <= end)
+            {
+                if (Mathf.Abs(rig.Scale - last) > 0.001f || FadeView.Alpha > FadedAbove)
+                {
+                    last = rig.Scale;
+                    since = Now;
+                }
+                else if (Now - since >= 0.5f)
+                {
+                    landed = true;
+                    yield break;
+                }
+                yield return null;
+            }
+        }
+        yield return ScaleAutoLanded(5f);
+        if (!landed)
+        {
+            Fail("setup: Auto scale did not land");
+            yield break;
+        }
+        // Flat ground for the measure, as vr.460 finds it (Climb.cs:1765-1778).
+        if (!FaceOpenGround(c, rig))
+        {
+            SandboxActions.WarpToSpawn();
+            yield return Wait(0.5f);
+            yield return WaitFor(() => !c.warping, 3f);
+            yield return Wait(1.5f);
+            if (!FaceOpenGround(c, rig))
+            {
+                SetupSkip(
+                    "no open, level ground 1.2 m ahead in any direction, here or at the spawn"
+                );
+                yield break;
+            }
+        }
+        // Not Settled (Climb.cs:2439): its HoldPoseOn needs a held item, and HandSetup empties the hands.
+        float stillEnd = Now + 4f;
+        float stillSince = -1f;
+        bool still = false;
+        while (!still && Now <= stillEnd)
+        {
+            var d = c.data;
+            if (
+                d.isGrounded
+                && d.fallSeconds <= 0f
+                && d.avarageVelocity.magnitude < ScaleAutoStillSpeed
+            )
+            {
+                if (stillSince < 0f)
+                    stillSince = Now;
+                still = Now - stillSince >= 0.5f;
+            }
+            else
+                stillSince = -1f;
+            if (!still)
+                yield return null;
+        }
+        if (!still)
+        {
+            Fail("setup: no settled stance");
+            yield break;
+        }
+        // Settle 1 s + sample 1 s over at least 30 frames (StandingEye.cs:16-18), with margin.
+        if (!RigDriver.StandingEyeMeasured)
+            yield return WaitFor(() => RigDriver.StandingEyeMeasured, 4f);
+        bool measured = RigDriver.StandingEyeMeasured;
+        if (measured && !measuredBefore)
+        {
+            // The measure changes the scout's eye, so the scale changes behind a blink (RigDriver.cs:683-686).
+            yield return ScaleAutoLanded(5f);
+            if (!landed)
+            {
+                Fail("setup: Auto scale did not land after the standing-eye measure");
+                yield break;
+            }
+        }
+        // vr.239's formulas (Body.cs SeatedReachStep): the real floor under the head, in the world.
+        float eye = RigMath.TrackedEyeHeight(rig.HeightOffset);
+        float realFloor = XRRuntimeInfo.FloorTracking
+            ? 0f
+            : eye - HeightCalibration.DefaultStandingEyeHeight;
+        HeadFrame(out var head, out _, out _);
+        var world = rig.Origin.TransformPoint(new Vector3(head.x, realFloor, head.z));
+        if (!Terrain(world + Vector3.up * 2f, Vector3.down, 5f, out var ground))
+        {
+            Fail("no ground under the head");
+            yield break;
+        }
+        float gap = world.y - ground.point.y;
+        // Auto's inputs (RigDriver.AutoRealEye): the tracked eye on a floor-level space, 1.65 otherwise.
+        float realEye = XRRuntimeInfo.FloorTracking
+            ? eye
+            : HeightCalibration.DefaultStandingEyeHeight;
+        float scale = 1f / rig.Scale;
+        string note = F(
+            $"world scale {scale:0.000}, real eye {realEye:0.00} m, tracked eye {eye:0.00} m, real floor {gap:0.000} m over the game floor, floor tracking {XRRuntimeInfo.FloorTracking}, {(switched ? "switched to Auto for the step" : "Auto already")}, standing eye {(measuredBefore ? "measured before the step" : "measured during the step")}"
+        );
+        if (!measured)
+        {
+            stepSkip = F(
+                $"scout's standing eye not measured yet: Auto uses 1.65, floor match not expected (gap {gap:0.00} m)"
+            );
+            yield break;
+        }
+        if (
+            realEye < HeightCalibration.MinPlausibleEyeHeight
+            || realEye > HeightCalibration.MaxPlausibleEyeHeight
+        )
+        {
+            stepSkip = F(
+                $"Auto real eye {realEye:0.00} m outside the plausible range: read as 1.65, floor match not expected (gap {gap:0.00} m)"
+            );
+            yield break;
+        }
+        if (
+            Mathf.Abs(scale - WorldScale.AutoMin) <= 0.001f
+            || Mathf.Abs(scale - WorldScale.AutoMax) <= 0.001f
+        )
+        {
+            stepSkip = F(
+                $"Auto clamped at {scale:0.00} (real eye {realEye:0.00} m): floor match not expected (gap {gap:0.00} m)"
+            );
+            yield break;
+        }
+        if (Mathf.Abs(gap) > 0.05f)
+            Fail(
+                F(
+                    $"Auto world scale: the real floor lands {gap:0.00} m from the game floor (scale {scale:0.00}, real eye {realEye:0.00} m): "
+                ) + note
+            );
+        else
+            stepNote = note;
+    }
+}

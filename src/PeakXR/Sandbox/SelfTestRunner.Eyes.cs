@@ -362,6 +362,18 @@ internal sealed partial class SelfTestRunner
                 SaveFlash($"vr-480-p2-{label}");
         }
 
+        // P3 (#220): the rim at the shipped intensity, not only the full one vr.247 forces, must show the poison.
+        float rimDefault = (float)UIStatusFeature.Intensity.DefaultValue;
+        UIStatusFeature.Intensity.Value = rimDefault;
+        yield return PoisonOffAndOn(cam, display, fx, StatusOverlayMode.Peripheral, false);
+        string rimDefaultFail = RimDefaultVerdict(rimDefault, floor, notes);
+        if (rimDefaultFail != null)
+        {
+            fails.Add(rimDefaultFail);
+            SaveFlash("vr-480-p3");
+        }
+        UIStatusFeature.Intensity.Value = 0f;
+
         // Alpha 0 inside r = 1/12 of the quad (0.5 tan) and 1 outside: a hard-edged hole at the quad's centre. Its stereo
         // offset is the overlay's. The stock quad is the only kind that can answer: a shader with DOTS variants is what
         // the resident drawer can hold, which would keep the quad at one pose for both eyes.
@@ -435,6 +447,26 @@ internal sealed partial class SelfTestRunner
                     )
             );
         return ok;
+    }
+
+    /// <summary>P3: the edge glow at <paramref name="rimDefault"/> is drawn and shows in each eye. The fail text, or
+    /// null.</summary>
+    string RimDefaultVerdict(float rimDefault, float[] floor, List<string> notes)
+    {
+        string problem = ReadsProblem(flashOff, flashOn);
+        if (problem != null)
+            return "P3: " + problem;
+        var rimRenderer = StatusRuntime.RimRenderer;
+        if (rimRenderer == null || !rimRenderer.enabled)
+            return "P3: the rim was not drawn at the default intensity";
+        float left = EyeImageMatch.Rms(EyeLuma(flashOff, 0), EyeLuma(flashOn, 0));
+        float right = EyeImageMatch.Rms(EyeLuma(flashOff, 1), EyeLuma(flashOn, 1));
+        notes.Add(F($"P3 rim L {left:0.00} R {right:0.00}"));
+        return left < Mathf.Max(2f, 3f * floor[0]) || right < Mathf.Max(2f, 3f * floor[1])
+            ? F(
+                $"P3: edge glow at the default intensity {rimDefault:0.00} barely shows (L {left:0.00} R {right:0.00}, floor L {floor[0]:0.00} R {floor[1]:0.00})"
+            )
+            : null;
     }
 
     /// <summary>P4: the hole's centre, in head-frame tangents, per eye. Off it differs by the eyes' stereo on a quad at D,

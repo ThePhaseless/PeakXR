@@ -42,8 +42,8 @@ internal sealed partial class SelfTestRunner
         );
         yield return WithOn("ui.03-world-banner", 25f, BannerStep(), s?.WorldBanners);
         yield return WithOn("ui.04-rope-gauge", 34f, RopeGaugeStep(), s?.HeldItemGauges);
-        yield return Restoring("ui.05-wrist-hud", 21f, WristHudStep());
-        yield return Restoring("ui.06-top-stamina", 21f, TopStaminaStep());
+        yield return Restoring("ui.05-wrist-hud", 26f, WristHudStep());
+        yield return Restoring("ui.06-top-stamina", 24f, TopStaminaStep());
         yield return HandStep("ui.07-uses-ring", 60f, UsesRingStep());
         // Pictures only, when chosen by name: eight poses of about 18 s each.
         yield return HandStep("ui.07b-uses-shots", 200f, UsesShotsStep("ui.07b-uses-shots"));
@@ -62,6 +62,9 @@ internal sealed partial class SelfTestRunner
         bodyRestore += () => cfg.StaminaView.Value = was;
         cfg.StaminaView.Value = UI.World.StaminaView.TopOfView;
         yield return Wait(1f);
+        yield return CleanWrist(Character.localCharacter);
+        if (!stepOk)
+            yield break;
         var root = UI.World.HudSplit.TopRoot;
         var plate = UI.World.HudSplit.TopPlate;
         var frame = GUIManager.instance.bar.staminaBarOutline;
@@ -73,10 +76,16 @@ internal sealed partial class SelfTestRunner
             * Mathf.Atan2(UI.World.HudSplit.TopWidthMeters * 0.5f, toTop.magnitude)
             * Mathf.Rad2Deg;
         bool onTop = UI.Common.OnTop.AllOnTop(root);
-        bool barThere = WristBarFrame(root, out float frameLo, out float frameHi, out var barNote);
+        bool barThere = root != null && frame.IsChildOf(root);
+        bool barMeasured = WristBarFrame(
+            root,
+            out float frameLo,
+            out float frameHi,
+            out var barNote
+        );
         bool plateShown = MeasureWristPlate(root, out var plateMin, out var plateMax, plate);
         bool plateOnBar =
-            !barThere
+            !barMeasured
             || (
                 plateShown
                 && MenuBackplate.FitsSpan(
@@ -113,7 +122,7 @@ internal sealed partial class SelfTestRunner
         else if (!onTop)
             Fail("top stamina meter is depth tested");
         else if (!barThere)
-            Fail("stamina bar frame not in the top meter" + barNote);
+            Fail("stamina bar frame not in the top meter");
         else if (!plateOnBar)
             Fail("top meter plate is not as long as the stamina bar's frame");
         else if (bothRoot == null || !copyDrawn)
@@ -260,6 +269,12 @@ internal sealed partial class SelfTestRunner
             Vector3.Cross(away * (left ? -1f : 1f), Vector3.up)
         );
         yield return Wait(1f);
+        yield return CleanWrist(c);
+        if (!stepOk)
+        {
+            SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Cold);
+            yield break;
+        }
         var wrist = UI.World.HudSplit.WristPosition;
         var toWrist = wrist - head.position;
         float facing = Vector3.Angle(UI.World.HudSplit.WristRotation * Vector3.forward, toWrist);
@@ -349,9 +364,33 @@ internal sealed partial class SelfTestRunner
             );
         yield return DrawnOrRecordOnly(RootCanvasOf(root), root, "ui-05-wrist-hud-eye");
         yield return ShotAt("ui-05-wrist-hud", wrist);
+        // #178 picture check: the mute icon in its wrist box. Offline the game turns it off every LateUpdate
+        // (SelfTestMuteIconPatch holds it on); a missing icon is a note, not this step's verdict.
+        var mute = GUIManager.instance.muteIcon;
+        string muteNote = "; no mute icon";
+        if (mute != null)
+        {
+            SelfTestMuteIconPatch.Hold = true;
+            OnRestore(() => SelfTestMuteIconPatch.Hold = false);
+            yield return Frames(2);
+            if (!mute.activeInHierarchy)
+                muteNote = "; mute icon not held on for the shot (parent inactive?)";
+            else
+            {
+                var centre = mute.transform is RectTransform box
+                    ? box.TransformPoint(box.rect.center)
+                    : mute.transform.position;
+                yield return ShotAt("ui-05-mute-box", centre);
+                muteNote = "; mute box shot";
+            }
+            SelfTestMuteIconPatch.Hold = false;
+            muteNote += F(
+                $", under the wrist HUD {root != null && mute.transform.IsChildOf(root)}"
+            );
+        }
         SandboxActions.ClearStatus(CharacterAfflictions.STATUSTYPE.Cold);
         stepNote = F(
-            $"wrist HUD {width * 100f:0.0} cm ({degrees:0} deg) at {toWrist.magnitude:0.00} m, {off:0} deg off the view, {facing:0} deg off facing the eye (turn {UI.World.HudSplit.WristFacing:0.00}), watch face {restFacing:0} deg off the eye, bar {across:0} deg to the forearm, on top {onTop}, stamina {c.data.currentStamina:0.00}, Cold {cold:0.00}, Cold slots {afflictions}{where}; plate {plateSize.x:0}x{plateSize.y:0} px around drawn {drawnMax.x - drawnMin.x:0}x{drawnMax.y - drawnMin.y:0} (groups reserve {groups.x:0}x{groups.y:0}), fits {plateFits}; bar frame {frameHi - frameLo:0} px{barNote}, plate on it {plateOnBar}; frame {frameMeters * 100f:0.0} cm ({degrees:0.0} deg, UI.WristWidth wants {wanted * 100f:0.0} cm, {wantedDegrees:0.0} deg), centre {centreOff * 1000f:0} mm off the wrist anchor"
+            $"wrist HUD {width * 100f:0.0} cm ({degrees:0} deg) at {toWrist.magnitude:0.00} m, {off:0} deg off the view, {facing:0} deg off facing the eye (turn {UI.World.HudSplit.WristFacing:0.00}), watch face {restFacing:0} deg off the eye, bar {across:0} deg to the forearm, on top {onTop}, stamina {c.data.currentStamina:0.00}, Cold {cold:0.00}, Cold slots {afflictions}{where}; plate {plateSize.x:0}x{plateSize.y:0} px around drawn {drawnMax.x - drawnMin.x:0}x{drawnMax.y - drawnMin.y:0} (groups reserve {groups.x:0}x{groups.y:0}), fits {plateFits}; bar frame {frameHi - frameLo:0} px{barNote}, plate on it {plateOnBar}; frame {frameMeters * 100f:0.0} cm ({degrees:0.0} deg, UI.WristWidth wants {wanted * 100f:0.0} cm, {wantedDegrees:0.0} deg), centre {centreOff * 1000f:0} mm off the wrist anchor{muteNote}"
         );
         if (!UI.World.HudSplit.WristValid)
             Fail("wrist HUD not posed");
@@ -414,9 +453,54 @@ internal sealed partial class SelfTestRunner
         return true;
     }
 
+    /// <summary>The first HUD part besides the stamina bar that may set the plate's length: the extra-stamina bar
+    /// (shown while <c>extraStamina &gt; 0</c> or petrified, A/StaminaBar.cs:139-140, wherever it sits), or a hotbar
+    /// slot, the backpack or the dying bar under <paramref name="root"/>; null when none shows.</summary>
+    static string WristOthersShown(RectTransform root)
+    {
+        if (ExtraBarShown())
+            return "extra bar";
+        var gui = GUIManager.instance;
+        if (gui == null || root == null)
+            return null;
+        static bool Shown(Component c, Transform root) =>
+            c != null && c.gameObject.activeInHierarchy && c.transform.IsChildOf(root);
+        if (gui.items != null && gui.items.Length > 0 && Shown(gui.items[0], root))
+            return "hotbar slot";
+        if (Shown(gui.backpack, root))
+            return "backpack";
+        if (gui.dyingBarObject != null && Shown(gui.dyingBarObject.transform, root))
+            return "dying bar";
+        return null;
+    }
+
+    static bool ExtraBarShown()
+    {
+        var bar = GUIManager.instance != null ? GUIManager.instance.bar : null;
+        return bar != null && bar.extraBar != null && bar.extraBar.gameObject.activeInHierarchy;
+    }
+
+    /// <summary>ui.05 and ui.06 judge a clean wrist: a leftover extra bar (#241: extra stamina from an earlier step)
+    /// would set the plate's length and skip the bar check. Drops extra stamina (decomp Character.cs:1661) and waits
+    /// for the bar to go; fails setup when it stays. The hotbar, backpack and dying bar are left alone: with the body
+    /// hotbar off they live on the wrist (HudLayout.cs:301-309), and <see cref="WristBarFrame"/> notes them. No
+    /// restore: like the stamina clamp, a clean wrist is the step's clean state.</summary>
+    IEnumerator CleanWrist(Character c)
+    {
+        if (c.data.extraStamina > 0f)
+            c.SetExtraStamina(0f);
+        yield return WaitFor(() => !ExtraBarShown(), 3f);
+        if (ExtraBarShown())
+            Fail(
+                F(
+                    $"setup: extra bar still shown after 3 s (extraStamina {c.data.extraStamina:0.00}, petrifyAmount {c.data.petrifyAmount})"
+                )
+            );
+    }
+
     /// <summary>Box-space x span of the stamina bar's own art: its frame (the game sizes it to the bar,
     /// A/StaminaBar.cs:135) and the shield and campfire icons beside it when shown (A/StaminaBar.cs:180-181). False,
-    /// with a note, when something else on the wrist (hotbar, extra stamina, dying bar) may set the plate's length.</summary>
+    /// with a note, when something else on the wrist (<see cref="WristOthersShown"/>) may set the plate's length.</summary>
     static bool WristBarFrame(RectTransform root, out float lo, out float hi, out string note)
     {
         lo = hi = 0f;
@@ -428,16 +512,10 @@ internal sealed partial class SelfTestRunner
             note = " (bar not on the wrist)";
             return false;
         }
-        static bool Shown(Component c, Transform root) =>
-            c != null && c.gameObject.activeInHierarchy && c.transform.IsChildOf(root);
-        if (
-            (bar.extraBar != null && bar.extraBar.gameObject.activeInHierarchy)
-            || (gui.items != null && gui.items.Length > 0 && Shown(gui.items[0], root))
-            || Shown(gui.backpack, root)
-            || (gui.dyingBarObject != null && Shown(gui.dyingBarObject.transform, root))
-        )
+        var other = WristOthersShown(root);
+        if (other != null)
         {
-            note = " (other wrist parts shown, not checked)";
+            note = $" ({other} shown, not checked)";
             return false;
         }
         lo = float.MaxValue;

@@ -228,6 +228,9 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         yield return Run("01b-item-room-props", 15f, RoomPropsCheck());
         EndRoomProps();
         yield return Run("01c-item-room-layout", 120f, RoomLayoutCheck());
+        // #220: the start orbs by hand, in the room 01c built (or its own in a filtered run); scripted hands only.
+        if (VRRun && !hold)
+            yield return ScreenHandStep("vr.617-touch-orbs", 90f, OrbPressStep());
         yield return EndRoomLayout();
         // Early, so a filtered run ends in the airport; the real controllers stand in for the scripted hands here.
         // Not in hold mode: a person holding the controllers would fail its rest check.
@@ -243,7 +246,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         {
             yield return Run("02-settings-vr", 30f, SettingsVR());
             ClosePause();
-            yield return VRStep("vr.04-settings-panel", 60f, SettingsPanel());
+            yield return VRStep("vr.04-settings-panel", 70f, SettingsPanel());
             ClosePause();
             yield return VRStep("vr.222-menu-backplate", 30f, BackplateCheck());
             ClosePause();
@@ -284,10 +287,11 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             yield return VRStep("vr.470-eye-shadow-cascades", 5f, EyeShadowCheck());
             if (!hold)
             {
-                yield return EyeStep("vr.480-eye-overlays", 45f, EyeOverlaysStep());
+                yield return EyeStep("vr.480-eye-overlays", 50f, EyeOverlaysStep());
                 yield return EyeStep("vr.481-eye-mono-diff", 45f, EyeMonoDiffStep());
                 yield return EyeStep("vr.482-eye-effects", 120f, EyeEffectsStep());
                 yield return VRStep("vr.483-eye-state", 10f, EyeStateStep());
+                yield return EyeStep("vr.611-post-effects-off", 60f, PostFxOffStep());
             }
             yield return VRStep("vr.471-fallback-exclusive", 8f, FallbackExclusiveCheck());
             yield return VRStep("vr.530-foveation-state", 10f, FoveationStateCheck());
@@ -298,7 +302,7 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
                 PerfSweepStep(PerfBeachId, "beach", false)
             );
             yield return EyeStep("vr.508-shadow-shimmer", 240f, ShadowShimmerStep());
-            yield return Run("04b-bug-report", 30f, BugReportCheck());
+            yield return Run("04b-bug-report", 35f, BugReportCheck());
             if (FlatRun)
             {
                 yield return Run("04c-flat-pack-wheel", 30f, FlatPackWheelStep());
@@ -547,13 +551,15 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             int n = RowsOutside(settings);
             if (n > 0)
                 outside.Add($"{group.Title} {n}");
-            CutCaptions(settings, group.Title, cut);
+            CutCaptions(settings, group.Title, "PeakXR_Action", cut);
             if (group.Rows.Count > most)
             {
                 most = group.Rows.Count;
                 longest = group.Title;
             }
         }
+        // Every fill rebuilds the rail with the same chips, so one look at them is enough.
+        CutCaptions(settings, "rail", "PeakXR_Chip_", cut);
         VRTabGrid.Select(settings, "PEAKXR_GROUP_Comfort");
         yield return Wait(0.8f);
         yield return ShotAt("02-settings-vr-comfort", CentreOf(settings.transform));
@@ -610,14 +616,23 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
         if (outside.Count > 0)
             Fail($"rows outside the settings window: {string.Join(", ", outside)}; {note}");
         else if (cut.Count > 0)
-            Fail($"action button captions cut short: {string.Join(", ", cut)}; {note}");
+            Fail(
+                $"button captions cut short or wider than their button: {string.Join(", ", cut)}; {note}"
+            );
         else
             stepNote = note;
     }
 
-    /// <summary>Action buttons of the page on show (<c>InfoCell</c> clones, "PeakXR_Action") whose caption ends in an
-    /// ellipsis: the Sandbox page's Item room button read "ENTE~" in the headset.</summary>
-    static void CutCaptions(SharedSettingsMenu settings, string page, List<string> cut)
+    /// <summary>Buttons of the window on show whose name starts with <paramref name="namePrefix"/> ("PeakXR_Action"
+    /// for <c>InfoCell</c> clones, "PeakXR_Chip_" for rail chips) whose caption ends in an ellipsis or is drawn wider
+    /// than the button: the Sandbox page's Item room button read "ENTE~" in the headset, and a NoWrap chip caption
+    /// spills past its chip without any ellipsis (#19).</summary>
+    static void CutCaptions(
+        SharedSettingsMenu settings,
+        string page,
+        string namePrefix,
+        List<string> cut
+    )
     {
         foreach (
             var button in settings.m_settingsContentParent.GetComponentsInChildren<UnityEngine.UI.Button>(
@@ -625,17 +640,24 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
             )
         )
         {
-            if (button.name != "PeakXR_Action")
+            if (!button.name.StartsWith(namePrefix, StringComparison.Ordinal))
                 continue;
             var text = button.GetComponentInChildren<TMPro.TMP_Text>(false);
             if (text == null)
                 continue;
             text.ForceMeshUpdate();
-            if (text.isTextTruncated)
+            float scale = button.transform.lossyScale.x;
+            float buttonWidth = ((RectTransform)button.transform).rect.width;
+            // The drawn caption in pixels of the button's own rect.
+            float drawn =
+                text.GetRenderedValues(true).x
+                * text.transform.lossyScale.x
+                / (scale > 0f ? scale : 1f);
+            if (text.isTextTruncated || drawn - buttonWidth > 1f)
                 // Which side cut it: the caption's own width, its text rect, or the button (the control area).
                 cut.Add(
                     F(
-                        $"{page} \"{text.text}\" (needs {text.preferredWidth:0} px, text {text.rectTransform.rect.width:0}, button {((RectTransform)button.transform).rect.width:0})"
+                        $"{page} \"{text.text}\" (needs {text.preferredWidth:0} px, drawn {drawn:0} px, text {text.rectTransform.rect.width:0}, button {buttonWidth:0}{(text.isTextOverflowing ? ", overflowing" : "")})"
                     )
                 );
         }
@@ -1678,7 +1700,8 @@ internal sealed partial class SelfTestRunner : MonoBehaviour
 
     void Record(int index)
     {
-        var line = report.Line(index);
+        // A note may carry a path under the home folder (#155): the account name never reaches either log.
+        var line = UserPath.Redact(report.Line(index));
         Plugin.Log.LogInfo("[selftest] " + line);
         try
         {
