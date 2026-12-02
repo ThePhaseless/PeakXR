@@ -1680,8 +1680,10 @@ internal sealed partial class SelfTestRunner
             SetupSkip("no local character");
             yield break;
         }
-        // Level snow is the snowball's need, not the menu's: stand on it when there is some, else search from here.
-        if (SnowGround(c.Center, out var snow))
+        // Level snow is the snowball's need, not the menu's. The Alpine segment starts on the green edge below the
+        // snow, so stand on the nearest walkable snow slope within 150 m when no level snow is near.
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (SnowGround(c.Center, out var snow) || SnowSlope(c.Center, seen, out snow))
             yield return WarpFacing(snow.point, 0.7f);
         // The menu opens along the view, so turn until snow lies ahead to sit behind it.
         var rig = VRRig.Instance;
@@ -1705,7 +1707,14 @@ internal sealed partial class SelfTestRunner
         }
         if (!ahead)
         {
-            SetupSkip("no snow ahead within 40 m in any direction, 10 or 25 deg down");
+            var names = new List<string>();
+            foreach (var kv in seen)
+                names.Add($"{kv.Key} x{kv.Value}");
+            names.Sort(StringComparer.Ordinal);
+            SetupSkip(
+                "no snow ahead within 40 m in any direction, 10 or 25 deg down; ground materials within 150 m: "
+                    + string.Join(", ", names)
+            );
             yield break;
         }
         var cfg = UIWorldFeature.Settings;
@@ -1795,6 +1804,40 @@ internal sealed partial class SelfTestRunner
                 if (g != null && g.isActiveAndEnabled && g.canvasRenderer.GetAlpha() > 0f)
                     return true;
         return false;
+    }
+
+    /// <summary>vr.580c: the nearest walkable (up to about 45 deg) snow or ice ground within 150 m of
+    /// <paramref name="from"/> on a 10 m grid, by the game's snow test; <paramref name="seen"/> counts every ground
+    /// material the grid hit, for the skip note.</summary>
+    static bool SnowSlope(Vector3 from, Dictionary<string, int> seen, out RaycastHit snow)
+    {
+        snow = default;
+        float best = float.MaxValue;
+        for (int x = -15; x <= 15; x++)
+        for (int z = -15; z <= 15; z++)
+        {
+            float d = new Vector2(x, z).sqrMagnitude;
+            if (
+                d > 225f
+                || !Terrain(
+                    from + new Vector3(x * 10f, 200f, z * 10f),
+                    Vector3.down,
+                    400f,
+                    out var hit
+                )
+            )
+                continue;
+            string mat =
+                hit.collider.TryGetComponent<Renderer>(out var r) && r.sharedMaterial != null
+                    ? r.sharedMaterial.name
+                    : $"no material ({LayerMask.LayerToName(hit.collider.gameObject.layer)})";
+            seen[mat] = seen.TryGetValue(mat, out int n) ? n + 1 : 1;
+            if (d >= best || hit.normal.y < 0.7f || SnowMaterial(hit.collider) == null)
+                continue;
+            best = d;
+            snow = hit;
+        }
+        return best < float.MaxValue;
     }
 
     /// <summary>The PeakXR menu plate is drawn behind <paramref name="root"/>.</summary>
