@@ -1559,7 +1559,8 @@ internal static class PhysicalInteraction
     /// pockets as a free hand's grab of it would (<see cref="BeginPickup"/>, kept out of the hand by
     /// <see cref="InteractPatches.KeepHeldOnPocket"/>), or is refused with its reason. Before, the grip did nothing on
     /// it, without a cue (issue #13). With <c>Inventory.PackPanel</c> on a ground pack is picked up too: it goes to the
-    /// back slot (or is refused, the back full), and a grip still closed carries it (#253).
+    /// back slot (or is refused, the back full), and a grip still closed carries it (#253). With the panel off the
+    /// game's own backpack wheel opens on it, as in vanilla, and can stash the held item.
     /// </summary>
     /// <returns>Whether the game may go on with the pickup.</returns>
     internal static bool InteractPocketing(Item item)
@@ -1571,7 +1572,6 @@ internal static class PhysicalInteraction
             || c == null
             || c.data.currentItem == null
             || Inventory.PackHold.Instance.IsHeldCarry(c.data.currentItem)
-            || (pack && !Inventory.PackHold.PanelOn)
         )
             return false;
         foreach (var hand in Hands)
@@ -1589,6 +1589,11 @@ internal static class PhysicalInteraction
                 Affordance.Deny(hand.Left, item.Center(), DenyReason.InTheWay, default, item);
                 return false;
             }
+            // Panel off: the game's interact opens its backpack wheel (Interaction.cs:111-124, Backpack.cs:34-36),
+            // WheelHold keeps interact held for this grip, and the wheel chooses and closes on release
+            // (BackpackWheel.cs:96-100). Vanilla, so no pickup and no cue.
+            if (pack && !Inventory.PackHold.PanelOn)
+                return true;
             // A pack goes to the back slot, not a hotbar pocket: BeginPickup checks that one.
             if (!pack && !PocketFree(c.player))
             {
