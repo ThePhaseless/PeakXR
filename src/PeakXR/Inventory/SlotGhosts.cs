@@ -473,10 +473,19 @@ internal sealed class SlotGhosts : MonoBehaviour
         bool hasIcon = item != null && i != at && iconMats[i].mainTexture != null;
         if (icons[i].enabled != hasIcon)
             icons[i].enabled = hasIcon;
-        // The item that is out in a hand leaves a faded icon behind: its slot is still taken.
+        // The item that is out in a hand leaves a faded icon behind: its slot is still taken. A cooked item takes the
+        // flat cell's cook tint (InventoryItemUI.UpdateCookedAmount, A/InventoryItemUI.cs:61-75).
         if (hasIcon)
         {
-            var tint = new Color(1f, 1f, 1f, look == SlotLook.Selected ? 0.35f : 0.95f);
+            var tint =
+                itemSlot.data != null
+                && itemSlot.data.TryGetDataEntry<IntItemData>(
+                    DataEntryKey.CookedAmount,
+                    out var cooked
+                )
+                    ? ItemCooking.GetCookColor(cooked.Value)
+                    : Color.white;
+            tint.a = look == SlotLook.Selected ? 0.35f : 0.95f;
             if (iconMats[i].color != tint)
                 iconMats[i].color = tint;
         }
