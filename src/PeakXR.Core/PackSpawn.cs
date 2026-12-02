@@ -168,9 +168,10 @@ public static class PackSpawn
     /// <paramref name="count"/> <paramref name="body"/> capsules the least way, lifted over the ground
     /// (<see cref="Place{TProbe}"/>), and clear of the <paramref name="world"/>. The <see cref="Ways"/> ways from
     /// <paramref name="away"/> (which wins a tie, so a spawn already clear keeps it) are tried from the least push up,
-    /// a way still in the body at <see cref="MaxPush"/> last; the first whose placed box the world leaves clear wins
-    /// (<see cref="WorldSkin"/>, <see cref="WorldFloor"/>). With none, the pack spawns unpushed, only lifted: in the
-    /// body as before rather than in a wall (#257: a climb's drop below pushed it toward the rock the hands held).
+    /// a way still in the body at <see cref="MaxPush"/> last; the first that places the pack unpushed, or whose placed
+    /// box the world leaves clear (<see cref="WorldSkin"/>, <see cref="WorldFloor"/>), wins; <paramref name="refused"/>
+    /// counts the ways the world turned down. With none left, the pack spawns unpushed, only lifted: in the body as
+    /// before rather than in a wall (#257: a climb's drop below pushed it toward the rock the hands held).
     /// <paramref name="searches"/> counts the capsule searches run. Once a drop, not per frame.
     /// </summary>
     public static Vector3 Spawn<TGround, TWorld>(
@@ -184,15 +185,16 @@ public static class PackSpawn
         Vector3 away,
         out float pushed,
         out float lifted,
-        out int searches
+        out int searches,
+        out int refused
     )
         where TGround : struct, PackStrap.IGroundProbe
         where TWorld : struct, IWorldProbe
     {
         searches = 0;
+        refused = 0;
         Span<int> need = stackalloc int[Ways];
         for (int i = 0; i < Ways; i++)
-        {
             need[i] = ClearStep(
                 root,
                 Way(away, i),
@@ -204,22 +206,6 @@ public static class PackSpawn
                 MaxSteps,
                 ref searches
             );
-            // Clear where it was let go: no way pushes, so the world cannot pick another.
-            if (need[i] == 0)
-                return Place(
-                    ref ground,
-                    root,
-                    min,
-                    max,
-                    body,
-                    count,
-                    away,
-                    0,
-                    out pushed,
-                    out lifted,
-                    ref searches
-                );
-        }
         var from = root + ((min + max) * 0.5f);
         var skinMin = new Vector3(WorldSkin, WorldFloor, WorldSkin);
         var skinMax = new Vector3(WorldSkin, WorldSkin, WorldSkin);
@@ -232,6 +218,7 @@ public static class PackSpawn
                     best = i;
             }
             need[best] = -1;
+            // A spawn clear where it was let go still goes the full march: a lift can bring it into a part above.
             var at = Place(
                 ref ground,
                 root,
@@ -245,8 +232,9 @@ public static class PackSpawn
                 out lifted,
                 ref searches
             );
-            if (!world.Blocked(from, at + min + skinMin, at + max - skinMax))
+            if (pushed == 0f || !world.Blocked(from, at + min + skinMin, at + max - skinMax))
                 return at;
+            refused++;
         }
         return Place(
             ref ground,

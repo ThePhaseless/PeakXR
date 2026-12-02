@@ -418,6 +418,7 @@ public class PackSpawnTests
             away,
             out pushed,
             out lifted,
+            out _,
             out _
         );
 
@@ -485,25 +486,97 @@ public class PackSpawnTests
         Assert.True(Gap(at, ForearmAlongX) >= PackSpawn.Clearance - 1e-4f);
     }
 
+    /// <summary>Rock for z under <c>Face</c>, seen as a mesh collider is: only its surface. A box wholly inside reads
+    /// clear; the line from the let-go centre to the box's centre finds it by crossing the face. Records the last
+    /// line's start.</summary>
+    private struct RockSurfaceZ : PackSpawn.IWorldProbe
+    {
+        public RockSurfaceZ(float face)
+        {
+            Face = face;
+            From = new Vector3(float.NaN);
+        }
+
+        public float Face { get; }
+        public Vector3 From { get; private set; }
+
+        public bool Blocked(Vector3 from, Vector3 min, Vector3 max)
+        {
+            From = from;
+            float centre = (min.Z + max.Z) * 0.5f;
+            return (min.Z < Face && max.Z > Face) || ((from.Z - Face) * (centre - Face) < 0f);
+        }
+    }
+
     [Fact]
     public void ABoxPushedWhollyInsideARockIsBlockedByItsLine()
     {
-        // The rock's face is 0.05 m behind the let-go centre's +z side; the 1 m push along +z would leave the box
-        // wholly inside (its own surface test sees nothing), so only the line from where it was let go finds it.
-        var world = new WallZ(0.1f);
+        // A thick upper arm in the box's front half: -z clears it in 0.205 m, +z in 0.605 m. The rock's face is
+        // 0.01 m behind the let-go centre, so the -z push puts the checked box wholly inside it, where its surface
+        // test sees nothing; the line from where it was let go crosses the face, and +z wins.
+        var body = new[]
+        {
+            new BodyShape(new Vector3(-1f, 0.4f, 0.2f), new Vector3(1f, 0.4f, 0.2f), 0.2f, false),
+        };
+        var surface = new RockSurfaceZ(-0.01f);
         Assert.False(
-            world.Blocked(Vector3.Zero, new Vector3(-1f, 0f, -0.4f), new Vector3(1f, 1f, 0.05f))
+            surface.Blocked(
+                new Vector3(0f, 0.35f, -0.205f),
+                new Vector3(-0.2f, 0.25f, -0.33f),
+                new Vector3(0.2f, 0.65f, -0.08f)
+            )
         );
-        var at = Spawn(
-            world,
-            new Slope(-5f, 0f),
+        var world = new RockSurfaceZ(-0.01f);
+        var ground = new Slope(-5f, 0f);
+        var at = PackSpawn.Spawn(
+            ref ground,
+            ref world,
             Vector3.Zero,
-            ForearmAlongX,
-            Vector3.UnitZ,
+            Min,
+            Max,
+            body,
+            1,
+            -Vector3.UnitZ,
+            out float pushed,
+            out _,
+            out _,
+            out int refused
+        );
+        Assert.InRange(pushed, 0.605f - 1e-4f, 0.605f + PackSpawn.PushStep + 1e-4f);
+        TestUtil.Near(new Vector3(0f, 0f, pushed), at, 1e-3f);
+        Assert.True(refused > 0);
+        TestUtil.Near((Min + Max) * 0.5f, world.From);
+    }
+
+    [Fact]
+    public void AClearSpawnLiftedIntoAPartAboveIsStillPushedOut()
+    {
+        // Clear where it was let go, but the ground under it lifts the box's top into the carrying forearm over it:
+        // the later round pushes it out along the away way.
+        var body = new[]
+        {
+            new BodyShape(new Vector3(-0.3f, 0.8f, 0f), new Vector3(0.3f, 0.8f, 0f), 0.05f, false),
+        };
+        Assert.True(Gap(Vector3.Zero, body) >= PackSpawn.Clearance);
+        var ground = new Ledge(0.01f, 0.1f);
+        var world = default(Open);
+        var at = PackSpawn.Spawn(
+            ref ground,
+            ref world,
+            Vector3.Zero,
+            Min,
+            Max,
+            body,
+            1,
+            Vector3.UnitX,
+            out float pushed,
+            out float lifted,
             out _,
             out _
         );
-        Assert.True(at.Z + Max.Z - PackSpawn.WorldSkin <= 0.1f, $"box face at {at.Z + Max.Z}");
+        Assert.True(lifted > 0f);
+        Assert.True(pushed > 0f, "not pushed");
+        Assert.True(Gap(at, body) >= PackSpawn.Clearance - 1e-4f, $"gap {Gap(at, body)}");
     }
 
     [Fact]
@@ -511,15 +584,22 @@ public class PackSpawnTests
     {
         var root = new Vector3(0f, 0.01f, 0f);
         var ground = new Slope(0f, 0.3f);
-        var at = Spawn(
-            default(Rock),
-            ground,
+        var world = default(Rock);
+        var at = PackSpawn.Spawn(
+            ref ground,
+            ref world,
             root,
+            Min,
+            Max,
             ForearmAlongX,
+            1,
             Vector3.UnitX,
             out float pushed,
-            out float lifted
+            out float lifted,
+            out _,
+            out int refused
         );
+        Assert.Equal(PackSpawn.Ways, refused);
         Assert.Equal(0f, pushed);
         Assert.True(lifted > 0f);
         TestUtil.Near(root.X, at.X);
@@ -649,7 +729,8 @@ public class PackSpawnTests
             Vector3.UnitZ,
             out float pushed,
             out _,
-            out int searches
+            out int searches,
+            out _
         );
         Assert.True(pushed > 0.3f, $"pushed {pushed}");
         Assert.True(

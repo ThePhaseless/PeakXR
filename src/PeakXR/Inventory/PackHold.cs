@@ -491,13 +491,14 @@ internal sealed class PackHold : IGripExtension
                 ),
                 out float pushed,
                 out float lifted,
-                out int searches
+                out int searches,
+                out int refused
             )
             .U();
         LastDropBox = new Bounds(placed + ((min + max) * 0.5f), max - min);
         Plugin.Log.LogInfo(
             System.FormattableString.Invariant(
-                $"[inventory] pack drop cleared to {placed} from {at}: pushed {pushed:0.00} m off {count} body colliders ({searches} searches), lifted {lifted:0.00} m (box {min} to {max})"
+                $"[inventory] pack drop cleared to {placed} from {at}: pushed {pushed:0.00} m off {count} body colliders ({searches} searches, {refused} ways in the world), lifted {lifted:0.00} m (box {min} to {max})"
             )
         );
         return placed;

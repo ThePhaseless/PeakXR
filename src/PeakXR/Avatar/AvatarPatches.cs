@@ -1111,6 +1111,7 @@ internal static class AvatarPatches
                 );
                 landed = false;
                 move = Vector3.zero;
+                itemMove = Vector3.zero;
             }
             // The PoseLegs booking of a snap lives in TurnHeights' state, which the lower turn's own call resets.
             lower =
@@ -1150,7 +1151,7 @@ internal static class AvatarPatches
                 if (!landed)
                     return false;
                 c.refs.ragdoll.MoveAllRigsInDirection(move);
-                if (item != null)
+                if (item != null && itemMove != Vector3.zero)
                 {
                     if (item.isKinematic)
                         item.transform.position += itemMove;
