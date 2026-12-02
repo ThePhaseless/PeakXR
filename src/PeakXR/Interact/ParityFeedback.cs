@@ -11,7 +11,6 @@ namespace PeakXR.Interact;
 /// feed angle, piton time). A clamp must never fail silently. Forwards to the shared affordance service
 /// (<see cref="Affordance"/>: denied haptic, red ring, reason label) with what would work instead: the end of the
 /// real reach, or where to stand to feed. With ui.affordance not installed it falls back to a bare haptic, once per attempt, so a clamp never fails silently.
-/// The hammer's hold (<see cref="KeepHolding"/>) is no refusal: a silent white ring while reported, nothing else.
 /// Callers may call it every frame while the refusal holds; the service rate-limits it.
 /// </summary>
 internal static class ParityFeedback
@@ -22,10 +21,6 @@ internal static class ParityFeedback
     /// <summary>The friend is outside the item's vanilla feed angle. Label: "Wrong angle".</summary>
     public const string WrongAngle = "wrong_angle";
 
-    /// <summary>Every hammer strike is in, but the vanilla cast time has not run yet: a hover ring while reported, no
-    /// sound or haptic. Label: "Keep holding".</summary>
-    public const string KeepHolding = "keep_holding";
-
     /// <summary>The fallback's own attempt gate: a refusal reported every frame buzzes once, a retry after a gap
     /// again.</summary>
     private static readonly DenyGate FallbackGate = new();
@@ -33,11 +28,6 @@ internal static class ParityFeedback
     /// <summary>A refusal at <paramref name="worldPos"/> for the hand that attempted it.</summary>
     public static void Denied(bool left, Vector3 worldPos, string reason)
     {
-        if (reason == KeepHolding)
-        {
-            Affordance.Hover(left, worldPos, DenyReason.KeepHolding);
-            return;
-        }
         if (!Affordance.Enabled)
         {
             var why = reason == TooFar ? DenyReason.OutOfReach : DenyReason.WrongAngle;

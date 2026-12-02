@@ -9,7 +9,10 @@ namespace PeakXR.Interact.Climb;
 /// (<c>sinceCanClimb</c>, CharacterClimbing.cs:581), drawn on the rock itself so the eye reads "a hold is here" without
 /// text. Solid where a grip now catches; faint on climbable rock just past the reach, so the change from faint to
 /// solid (with its tick) is the moment the grip starts to work. Wider than a hand, so the fist over it never hides it.
-/// One small line loop per hand, built on first use; no allocation per frame. Local only.
+/// Drawn with the game's own reticle sprite and colours (<c>GUIManager.reticleDefaultImage</c>,
+/// <c>reticleColorHighlight</c>/<c>reticleColorDefault</c>, GUIManager.cs:238-244, :695) on a quad per hand; without a
+/// GUIManager (or with a sprite it cannot map) a chalk line loop stands in, so the cue never goes silent. Built on first
+/// use; no allocation per frame. Local only.
 /// </summary>
 internal static class ClimbHover
 {
@@ -25,7 +28,11 @@ internal static class ClimbHover
 
     private static readonly Color Chalk = new(0.97f, 0.97f, 0.92f, 0.85f);
     private static readonly Color FaintChalk = new(0.97f, 0.97f, 0.92f, 0.3f);
-    private static readonly LineRenderer[] Rings = new LineRenderer[2];
+    private static readonly LineRenderer[] Lines = new LineRenderer[2];
+    private static readonly MeshRenderer[] Quads = new MeshRenderer[2];
+
+    /// <summary>Per hand, the renderer shown last: its game quad or its chalk line.</summary>
+    private static readonly Renderer[] Rings = new Renderer[2];
     private static readonly bool[] Ready = new bool[2];
     private static readonly float[] ReadyEndedAt =
     {
@@ -33,7 +40,11 @@ internal static class ClimbHover
         float.NegativeInfinity,
     };
     private static Material readyMaterial,
-        faintMaterial;
+        faintMaterial,
+        gameReady,
+        gameFaint;
+    private static GUIManager gameGui;
+    private static Mesh quadMesh;
 
     /// <summary>The solid ring of this hand is drawn: a grip now catches (self-test vr.50).</summary>
     public static bool Drawn(bool left)
@@ -50,6 +61,13 @@ internal static class ClimbHover
         return ring != null && ring.enabled;
     }
 
+    /// <summary>The texture of this hand's ring while it is the game-reticle quad, else null (self-test vr.50).</summary>
+    public static Texture GameTexture(bool left)
+    {
+        var ring = Rings[left ? 0 : 1];
+        return ring is MeshRenderer && gameReady != null ? gameReady.mainTexture : null;
+    }
+
     /// <summary>Where the ring of this hand sits (self-test vr.50).</summary>
     public static Vector3 Position(bool left)
     {
@@ -63,14 +81,33 @@ internal static class ClimbHover
     public static bool Show(bool left, Vector3 point, Vector3 normal, bool ready, float now)
     {
         int i = left ? 0 : 1;
-        var ring = Rings[i] != null ? Rings[i] : Rings[i] = Build(left);
+        bool game = GameLook();
+        Renderer ring = game
+            ? Quads[i] != null
+                ? Quads[i]
+                : Quads[i] = BuildQuad(left)
+            : Lines[i] != null
+                ? Lines[i]
+                : Lines[i] = Build(left);
+        if (Rings[i] != ring)
+        {
+            // The look changed (a HUD came or went): the other renderer carries this hand's state over.
+            bool wasOn = Rings[i] != null && Rings[i].enabled;
+            if (wasOn)
+                Rings[i].enabled = false;
+            ring.enabled = wasOn;
+            Rings[i] = ring;
+        }
         bool fresh = ready && !(ring.enabled && Ready[i]) && now - ReadyEndedAt[i] >= RetouchAfter;
         if (Ready[i] && ring.enabled && !ready)
             ReadyEndedAt[i] = now;
-        if (Ready[i] != ready || !ring.enabled)
+        // Set every frame: a look switch or a rebuilt material must never leave a stale or destroyed one shown.
+        if (game)
+            ring.sharedMaterial = ready ? gameReady : gameFaint;
+        else
         {
             ring.sharedMaterial = ready ? readyMaterial : faintMaterial;
-            ring.widthMultiplier = ready ? 0.009f : 0.005f;
+            ((LineRenderer)ring).widthMultiplier = ready ? 0.009f : 0.005f;
         }
         Ready[i] = ready;
         ring.transform.SetPositionAndRotation(
@@ -95,6 +132,103 @@ internal static class ClimbHover
         ring.enabled = false;
         if (Ready[i])
             ReadyEndedAt[i] = now;
+    }
+
+    /// <summary>True when the game reticle look is ready: its two materials are built for the current GUIManager.
+    /// Rebuilt once per HUD (a scene), so a frame costs a reference compare.</summary>
+    private static bool GameLook()
+    {
+        var gui = GUIManager.instance;
+        // No live HUD (the static outlives its scene): the chalk line stands in.
+        if (gui == null)
+            return false;
+        if (gui == gameGui)
+            return gameReady != null;
+        gameGui = gui;
+        if (gameReady != null)
+            Object.Destroy(gameReady);
+        if (gameFaint != null)
+            Object.Destroy(gameFaint);
+        gameReady = gameFaint = null;
+        var sprite = gui.reticleDefaultImage != null ? gui.reticleDefaultImage.sprite : null;
+        if (sprite == null)
+        {
+            Plugin.Log.LogWarning("[climb] no game reticle sprite: the chalk line ring stands in");
+            return false;
+        }
+        // A tight-packed or rotated sprite has no rect a quad can map (textureRect throws when tight).
+        if (
+            sprite.packed
+            && (
+                sprite.packingMode == SpritePackingMode.Tight
+                || sprite.packingRotation != SpritePackingRotation.None
+            )
+        )
+        {
+            Plugin.Log.LogWarning(
+                $"[climb] game reticle sprite {sprite.name} is packed {sprite.packingMode}/{sprite.packingRotation}: the chalk line ring stands in"
+            );
+            return false;
+        }
+        var faint = gui.reticleColorDefault;
+        faint.a = 0.3f;
+        gameReady = ReticleMaterial(sprite, gui.reticleColorHighlight);
+        gameFaint = ReticleMaterial(sprite, faint);
+        if (gameReady == null)
+        {
+            gameFaint = null;
+            Plugin.Log.LogWarning(
+                "[climb] no UI shader for the game reticle: the chalk line ring stands in"
+            );
+        }
+        return gameReady != null;
+    }
+
+    /// <summary>The sprite's own rect of its (maybe atlas) texture on UI/Default, which applies <c>_MainTex_ST</c>;
+    /// depth tested like the line ring, so the mark never shows through a ledge.</summary>
+    private static Material ReticleMaterial(Sprite sprite, Color color)
+    {
+        var shader = Shader.Find("UI/Default");
+        if (shader == null)
+            return null;
+        var tex = sprite.texture;
+        var size = new Vector2(tex.width, tex.height);
+        var rect = sprite.textureRect;
+        var material = new Material(shader)
+        {
+            mainTexture = tex,
+            mainTextureScale = rect.size / size,
+            mainTextureOffset = rect.position / size,
+            color = color,
+            renderQueue = 3100,
+        };
+        material.SetInt("unity_GUIZTestMode", (int)CompareFunction.LessEqual);
+        return material;
+    }
+
+    private static MeshRenderer BuildQuad(bool left)
+    {
+        if (quadMesh == null)
+        {
+            var primitive = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quadMesh = primitive.GetComponent<MeshFilter>().sharedMesh;
+            Object.Destroy(primitive);
+        }
+        var go = UIMaterials.MeshObject(
+            left ? "PeakXR_ClimbHoverQuadL" : "PeakXR_ClimbHoverQuadR",
+            quadMesh,
+            gameReady,
+            null
+        );
+        Object.DontDestroyOnLoad(go);
+        // The ring is a circle, so the reticle's rect is scaled to the line ring's 13 cm outer size.
+        var rect = gameReady.mainTextureScale;
+        var tex = gameReady.mainTexture;
+        float aspect = rect.x * tex.width > 0f ? rect.y * tex.height / (rect.x * tex.width) : 1f;
+        go.transform.localScale = new Vector3(Radius * 2f, Radius * 2f * aspect, 1f);
+        var quad = go.GetComponent<MeshRenderer>();
+        quad.enabled = false;
+        return quad;
     }
 
     private static LineRenderer Build(bool left)
