@@ -3041,6 +3041,12 @@ internal sealed partial class SelfTestRunner
                 }
                 yield return DropHeld();
                 ClearGroundPacks();
+                // Both hands open and at rest, as the pass-out part leaves them: the Apple's hand was still closed and
+                // the carrying one at the chest, and the wall part's Apple close then climbed (4 of 4 runs; 0 of 1
+                // with this clause skipped).
+                yield return OpenHands();
+                yield return StandUp(true);
+                yield return StandUp(false);
                 // Both drops judged once both ran, so a red pass-out still shows the release's reading.
                 if (passWhy != null || dropWhy != null)
                 {
@@ -4137,6 +4143,12 @@ internal sealed partial class SelfTestRunner
     const int DropFirstSteps = 3;
     const float DropFirstSpeed = 1.5f;
 
+    /// <summary>How far, flat, the live pack's collider bounds may sit from the cleared box one physics step after the
+    /// spawn: a step at <see cref="DropFirstSpeed"/>, plus 0.03 m, the offset between the live bounds and the cached box
+    /// on every clean drop (0.020-0.030 m; a pack shoved on spawn read 0.105-0.132 m). Checks that the pack spawned
+    /// where the drop cleared, not only what the drop logged.</summary>
+    static float DropAtCleared => (DropFirstSpeed * Time.fixedDeltaTime) + 0.03f;
+
     /// <summary>Half a pack's height (about 1 m): how far its centre moves, flat, when it tips over from upright
     /// onto a side. Farther is a pack that slid or was thrown.</summary>
     const float DropSettle = 0.5f;
@@ -4147,6 +4159,8 @@ internal sealed partial class SelfTestRunner
         public Backpack Pack;
         public Vector3 Spawn;
         public Vector3 Cleared;
+        public Vector3 Live;
+        public bool AnyLive;
         public Vector3 Rest;
         public float FirstSpeed;
         public bool Rested;
@@ -4202,6 +4216,8 @@ internal sealed partial class SelfTestRunner
         }
         var box = Inventory.PackHold.LastDropBox;
         t.Cleared = box.center;
+        t.Live = live.center;
+        t.AnyLive = anyCol;
         Plugin.Log.LogInfo(
             F(
                 $"[selftest] vr.590 drop spawn: root {t.Pack.transform.position} after the first step, live colliders {(anyCol ? F($"{live.min} to {live.max}") : "none")}, cleared box {box.min} to {box.max}; overlapping:{DropOverlaps(t.Pack)}"
@@ -4277,7 +4293,7 @@ internal sealed partial class SelfTestRunner
             t.Pack == null
                 ? F($"{what}: no new pack")
                 : F(
-                    $"{what}: cleared {FlatDistance(t.Cleared, from):0.00} m flat from the stand-in, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
+                    $"{what}: cleared {FlatDistance(t.Cleared, from):0.00} m flat from the stand-in, live {FlatDistance(t.Live, t.Cleared):0.000} m from the cleared box after the first step, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
                 );
         if (t.Pack == null)
             return note + ": " + GroundPacksNote(from);
@@ -4285,11 +4301,13 @@ internal sealed partial class SelfTestRunner
             t.FirstSpeed <= DropFirstSpeed
             && t.Rested
             && FlatDistance(t.Cleared, from) <= PackSpawn.MaxPush + PackSpawn.PushStep
+            && t.AnyLive
+            && FlatDistance(t.Live, t.Cleared) <= DropAtCleared
             && FlatDistance(t.Rest, t.Spawn) <= DropSettle;
         return ok
             ? null
             : F(
-                $"{note} (limits {DropFirstSpeed:0.0} m/s, cleared within {PackSpawn.MaxPush:0.00} m, at rest within {DropSettle:0.00} m of the spawn)"
+                $"{note} (limits {DropFirstSpeed:0.0} m/s, cleared within {PackSpawn.MaxPush:0.00} m, live within {DropAtCleared:0.000} m of it, at rest within {DropSettle:0.00} m of the spawn)"
             );
     }
 
