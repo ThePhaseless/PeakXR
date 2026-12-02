@@ -976,11 +976,12 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         lowest = null;
         foreach (var g in kept)
         {
-            // Faded art (a logo's group at alpha 0 before or after its turn) covers nothing.
+            // Faint art covers nothing: a logo faded out before or after its turn, or the burst's big star glow
+            // ('Combined', about 0.1 alpha at 4 s).
             if (
                 g == null
                 || !g.isActiveAndEnabled
-                || g.color.a * g.canvasRenderer.GetInheritedAlpha() < 0.1f
+                || g.color.a * g.canvasRenderer.GetInheritedAlpha() < 0.5f
             )
                 continue;
             var rt = g.rectTransform;
