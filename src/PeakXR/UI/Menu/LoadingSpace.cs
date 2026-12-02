@@ -962,14 +962,20 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
         skipRing.localScale = scale;
     }
 
-    /// <summary>Degrees between the lowest drawn corner of the shown kept art and the skip ring's top, seen from
-    /// <paramref name="eye"/>: positive while the ring sits clear under the art (self-test).</summary>
-    internal float SkipRingClearance(Vector3 eye)
+    /// <summary>Degrees under the eye's level of the lowest drawn corner of the visible kept art
+    /// (<paramref name="art"/>, -90 when none shows) and of the skip ring's top (<paramref name="ringTop"/>), seen from
+    /// <paramref name="eye"/> (self-test).</summary>
+    internal void SkipRingClearance(Vector3 eye, out float art, out float ringTop)
     {
-        var art = float.MinValue;
+        art = -90f;
         foreach (var g in kept)
         {
-            if (g == null || !g.isActiveAndEnabled)
+            // Faded art (a logo's group at alpha 0 before or after its turn) covers nothing.
+            if (
+                g == null
+                || !g.isActiveAndEnabled
+                || g.color.a * g.canvasRenderer.GetInheritedAlpha() < 0.1f
+            )
                 continue;
             var rt = g.rectTransform;
             var r = Drawn(g, rt.rect, rt.pivot);
@@ -979,8 +985,7 @@ internal sealed class LoadingSpace : MonoBehaviour, ICanvasPlacement
                 art = Mathf.Max(art, DegreesUnder(eye, rt.TransformPoint(Corners[i])));
         }
         var ring = (RectTransform)skipRing;
-        var top = DegreesUnder(eye, ring.TransformPoint(new Vector3(0f, ring.rect.yMax)));
-        return art == float.MinValue ? float.MaxValue : top - art;
+        ringTop = DegreesUnder(eye, ring.TransformPoint(new Vector3(0f, ring.rect.yMax)));
     }
 
     private static float DegreesUnder(Vector3 eye, Vector3 p)

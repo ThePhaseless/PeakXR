@@ -48,7 +48,10 @@ internal sealed partial class SelfTestRunner
     int splashCamMask = -1;
     float splashLuma = -1f;
     float splashRingDegrees;
-    float splashRingClear = float.MaxValue;
+    float splashRingClear = float.MaxValue,
+        splashArtDeg = -90f,
+        splashRingTopDeg,
+        splashArtClip;
     bool splashInkReleased;
     ParticleSystemRenderer[] splashRenderers;
     int[] splashVisible;
@@ -124,7 +127,16 @@ internal sealed partial class SelfTestRunner
                 var ringDeg = space.RingDegrees(eye, skip: true);
                 splashRingDegrees = Mathf.Max(splashRingDegrees, ringDeg);
                 if (ringDeg > 0f)
-                    splashRingClear = Mathf.Min(splashRingClear, space.SkipRingClearance(eye));
+                {
+                    space.SkipRingClearance(eye, out var art, out var top);
+                    splashRingClear = Mathf.Min(splashRingClear, top - art);
+                    splashRingTopDeg = top;
+                    if (art > splashArtDeg)
+                    {
+                        splashArtDeg = art;
+                        splashArtClip = clip;
+                    }
+                }
                 if (splashCam != null)
                     splashCamMask = splashCam.cullingMask;
                 int mask = space.Camera.cullingMask;
@@ -188,12 +200,11 @@ internal sealed partial class SelfTestRunner
             + $"shots {splashShots} (filed under the step running then); clock {splashClock ?? "none"}; "
             + $"void luma at 6 s {(splashLuma >= 0f ? F($"{splashLuma:0.00}") : "n/a")}, "
             + $"ink released {splashInkReleased}; game ring {LoadingSpace.GameRing}, "
-            + F($"skip ring {splashRingDegrees:0.0} deg, ")
-            + (
-                splashRingClear < float.MaxValue
-                    ? F($"its top {splashRingClear:0.0} deg under the logo")
-                    : "no logo measured under it"
-            );
+            + F(
+                $"skip ring {splashRingDegrees:0.0} deg, its top {splashRingTopDeg:0.0} deg under the eye, "
+            )
+            + F($"visible art down to {splashArtDeg:0.0} deg at {splashArtClip:0.0} s, ")
+            + F($"least clearance {splashRingClear:0.0} deg");
         if (!splashFound)
             SetupSkip("the boot splash was over before the watch started");
         else if (!Setting("UI.Loading", "LoadingSpace", true))
