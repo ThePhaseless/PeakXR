@@ -1958,6 +1958,39 @@ internal static class AvatarPatches
     }
 
     /// <summary>
+    /// CharacterRagdoll.SnapToAnimation (CharacterRagdoll.cs:184-190) puts every part's mass centre on its animated
+    /// target (Bodypart.SnapToAnim, Bodypart.cs:155-169); <c>CharacterItems.Equip</c> runs it on four calls over three
+    /// physics steps (CharacterItems.cs:606-607, :619-620). Standing still that moves the parts' centre 0.001-0.018 m.
+    /// On the step a rig turn writes the parts, or while its pieces are queued, it moved the centre 0.07-0.10 m a call:
+    /// the drawn root jumped 0.16 m on one 0.05 m piece, and the pivot ledger dropped the 0.07-0.08 m it never saw
+    /// drawn (vr.315 I15 with an equip, #264). The turn has already written the parts' pose, so the local VR body
+    /// skips the re-pose then; the item still attaches where the game puts it (AttachItem, CharacterItems.cs:641-651).
+    /// </summary>
+    [HarmonyPatch]
+    internal static class PivotKeepsPose
+    {
+        private static MethodBase TargetMethod() =>
+            GameMember.Method(typeof(CharacterRagdoll), "SnapToAnimation");
+
+        private static bool Prefix(CharacterRagdoll __instance)
+        {
+            try
+            {
+                var c = ragdollCharacter(__instance);
+                return c == null
+                    || !c.IsLocal
+                    || !VRSession.Active
+                    || (BodyFacing.StepRigTurn == 0f && BodyFacing.Pending == Vector3.zero);
+            }
+            catch (System.Exception e)
+            {
+                PatchGuard.Fail<AvatarFeature>(e);
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
     /// CharacterAnimations.Update (CharacterAnimations.cs:253-254) leans the pose for the ground's slope along
     /// <c>data.groundedForward</c> and <c>groundedRight</c>, which the look sets (Character.cs:1364-1374) and nothing else
     /// reads. Under <see cref="BodyFacing"/> the slope that counts is along the hips' heading, where the feet stand: on

@@ -44,6 +44,7 @@ public sealed class AvatarFeature : Feature
         Patch(typeof(AvatarPatches.HideBody));
         Patch(typeof(AvatarPatches.LevelLook));
         Patch(typeof(AvatarPatches.BodyFacing));
+        Patch(typeof(AvatarPatches.PivotKeepsPose));
         Patch(typeof(AvatarPatches.FloorLean));
         Patch(typeof(AvatarPatches.ShowBodyWhenDetached));
         Patch(typeof(AvatarPatches.CharacterStart));
