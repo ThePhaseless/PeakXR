@@ -96,10 +96,11 @@ EXTRA_ANCHORS = {
 
 # Items whose ItemMirror plane comes from the drawn mesh: they always get an entry, fingerprint only when they miss a
 # gate. Must equal Core ItemMirror.FromMesh (src/PeakXR.Core/ItemMirror.cs), which cites this list.
-FROM_MESH = ["Amulet_Clone", "Pepper Berry", "Mushroom Glow", "Shell Big", "C_Knight", "C_Knight B", "C_Knight W", "C_Knight Variant"]
+FROM_MESH = ["Amulet_Clone", "Pepper Berry", "Mushroom Glow", "Shell Big", "C_Knight", "C_Knight B", "C_Knight W", "C_Knight Variant",
+             "Parasol", "Parasol_Roots Variant"]
 
-# Long-axis items with no full entry whose far end the left hold checks (#263): five with a Core ItemMirror plane and
-# the two parasols, whose #263 plane is in MIRROR_PLANES but not listed (surface_check: the unlisted rule passes). They
+# Long-axis items with no full entry whose far end the left hold checks (#263), each with a Core ItemMirror plane (the
+# parasols' was listed again after vr.244 read the plain mirror's tip leaning across the hand on these spheres). They
 # keep their spheres in a far-end-only entry, which the runtime reads only for the far end (its gaps read the
 # colliders). Each must be in MIRROR_PLANES; DrawnSurfaceTests pins the set.
 FAR_END_ONLY = ["RitualDagger", "Flag_Plantable_Checkpoint", "FireWood", "C_Knight", "Pepper Berry", "Parasol",

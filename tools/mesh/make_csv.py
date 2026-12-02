@@ -21,6 +21,8 @@ CHANGED = {
     "Pepper Berry": ((0.142, -0.263, 0.954), 0.013),
     "Mushroom Glow": ((-0.838, -0.086, 0.539), 0.024),
     "Shell Big": ((-0.170, 0.859, 0.482), 0.146),
+    "Parasol": ((-0.056, 0.297, 0.953), 0.040),
+    "Parasol_Roots Variant": ((-0.056, 0.297, 0.953), 0.040),
 }
 CHANGED_NOTE = {
     "Shell Big": "a spiral shell has no mirror plane: this plane keeps the shell's point the way it faces in the right hand (the x plane aimed it back); closer, not mirrored",
@@ -40,8 +42,6 @@ OPEN = {
     "Mandrake": "the planes that clear the forearm show its back",
     "AncientIdol": "the game's right hold is inside the idol (fist 0.003, collider depth 0.100); no plane holds it like the right",
     "CactusBall": "plane right (look 0.016); the fist differs by the spikes under it",
-    "Parasol": "mesh plane through the stem and hook (-0.056 0.297 0.953 @ 0.040) mirrors to 1 mm and flips nothing on the table's far end (#263), but the unlisted rule passes vr.504 and flips nothing too, so it stays unlisted; the hook still curls the other way",
-    "Parasol_Roots Variant": "as Parasol",
     "EarlyWorm": "skinned with no bones: the stored mesh is not the drawn pose; vr.504 skips it",
 }
 CANDIDATE = {"Glizzy", "Glizzy_CattailVariant", "Marshmallow", "Berrynana Peel Blue Variant", "Berrynana Peel Brown Variant",

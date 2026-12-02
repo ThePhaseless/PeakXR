@@ -577,7 +577,10 @@ def main(names):
         un = hold(n, src, unlisted=True)  # once listed, res["c"] is the named fit, not the rule
         un_ok = not un["clauses"] and not flips(un["it"], un["mirror"], un["shift"], end_rt)
         add = not un_ok and not rt["turns"] and not rt["deep"] and not rt["flips"]
-        v = (f"{'STAYS UNLISTED' if not add else 'ADD'} ({src}): unlisted rule {un['info']['kind']} vr.504 {list(un['clauses'].values()) or 'ok'};"
+        # Listed after the in-game vr.244 (#263): its sideways read of the plain mirror's tip crosses the hand, which
+        # flips() (grip-frame signs) does not see.
+        verdict = "LISTED" if n in runtime.NAMED else "ADD" if add else "STAYS UNLISTED"
+        v = (f"{verdict} ({src}): unlisted rule {un['info']['kind']} vr.504 {list(un['clauses'].values()) or 'ok'};"
              f" #263 plane far end {np.round(end_rt, 3)} turns {rt['turns']} deep {rt['deep']} ({info['col_depth_left']:.3f}/{info['limit']:.3f}) flips {rt['flips'] or 'none'};"
              f" with the gate-failed spheres the far end would be {np.round(end_d, 3)}, turns {hyp['turns']}, flips {hyp['flips'] or 'none'}")
         r["parasol"] = v
