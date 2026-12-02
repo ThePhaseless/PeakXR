@@ -111,7 +111,7 @@ internal sealed partial class SelfTestRunner
         yield return Restoring("vr.44b-handle-rest", 30f, HandleRestStep());
         yield return Restoring("vr.44d-hammer-spike", 40f, HammerSpikeStep());
         yield return Restoring("vr.267-piton-close-wall", 40f, PitonCloseWallStep());
-        yield return Restoring("vr.44f-spike-second-slot", 30f, SpikeSecondSlotStep());
+        yield return Restoring("vr.44f-spike-second-slot", 40f, SpikeSecondSlotStep());
         yield return Restoring("vr.44e-item-hand-no-hang", 35f, ItemHandNoHangStep());
         yield return Restoring("vr.55-handle-occupied", 30f, HandleOccupiedStep());
         yield return Restoring("vr.56-fragile-piton", 40f, FragilePitonStep());
@@ -2392,7 +2392,9 @@ internal sealed partial class SelfTestRunner
     /// vr.44f: spikes in two slots and the second one drawn. Vanilla places only from the first spike slot
     /// (climbingSpikeSelected, CharacterItems.cs:102-112, :935-946), so the press at a wall in range does nothing;
     /// SpikeCue refuses it as <see cref="DenyReason.CantUse"/> (a kept refusal, no tint) with the ring on the first spike's
-    /// belt slot. No cast starts and both spikes stay.
+    /// belt slot. No cast starts and both spikes stay. Then the slide (#129): one shove along the wall and one raw press
+    /// once the body moves at 1 m/s. A NoWall with the hold pose on and the wall in reach, a silent press with the hold
+    /// pose on, or a cast fails; a shove too weak or a body that fell notes "not run"/"not judged" and leaves #129 open.
     /// </summary>
     IEnumerator SpikeSecondSlotStep()
     {
@@ -2517,9 +2519,129 @@ internal sealed partial class SelfTestRunner
         else if (cast || spikesAfter != spikesBefore)
             Fail("the refused press still cast or spent a spike: " + note);
         else
+        {
             Note(note);
+            yield return Slide();
+        }
         yield return LetGoAll(c);
+
+        // #129's own stance: one shove along the wall, one raw press once the body slides at SlideSpeed or more.
+        IEnumerator Slide()
+        {
+            for (float until = Now + 0.4f; Now < until; )
+            {
+                AimHeldAt(rig, left, face);
+                yield return null;
+            }
+            int spikes = c.data.climbingSpikeCount;
+            var along = Vector3.Cross(Vector3.up, wallFace.normal).normalized;
+            c.RPCA_AddForceAtPosition(along * SlideShove, c.Center, 2f);
+            float peak = 0f;
+            bool pressed = false;
+            for (float until = Now + 1f; Now < until && !pressed; )
+            {
+                AimHeldAt(rig, left, face);
+                yield return null;
+                peak = Mathf.Max(peak, c.data.avarageVelocity.magnitude);
+                pressed = c.data.avarageVelocity.magnitude >= SlideSpeed;
+            }
+            int before = Affordance.Count;
+            float speed = c.data.avarageVelocity.magnitude;
+            float control = c.data.currentRagdollControll;
+            bool grounded = c.data.isGrounded;
+            float falling = c.data.fallSeconds;
+            bool pose = Interact.HandAim.HoldPoseOn(c);
+            var arms = AvatarPoseDriver.Of(c);
+            float weight = arms != null ? arms.ArmWeight : 0f;
+            HeldRay(rig, left, out var from, out var dir);
+            bool slideCast = false;
+            if (pressed)
+            {
+                StartCoroutine(TrackPressAim(rig, left, before));
+                Affordance.ResetGate();
+                Script(left).TriggerTouch = true;
+                Script(left).Trigger = 1f;
+                for (float until = Now + 0.6f; Now < until; )
+                {
+                    AimHeldAt(rig, left, face);
+                    yield return null;
+                    slideCast |= Interact.Tools.SpikeHammer.Casting;
+                    peak = Mathf.Max(peak, c.data.avarageVelocity.magnitude);
+                }
+                Script(left).Trigger = 0f;
+                Script(left).TriggerTouch = false;
+            }
+            bool refused = pressed && Affordance.Count > before && Affordance.LastLeft == left;
+            var reason = Affordance.LastReason;
+            if (refused)
+            {
+                // TrackPressAim's sample is the refused frame's.
+                (pose, weight, from, dir) = (pressHoldPose, pressArmWeight, pressFrom, pressDir);
+            }
+            float wall = wallCollider.Raycast(new Ray(from, dir), out var wallHit, 3f)
+                ? wallHit.distance
+                : float.PositiveInfinity;
+            yield return WaitFor(() => c.data.currentRagdollControll > 0.9f, 4f);
+            yield return Wait(0.5f);
+            slideCast |= Interact.Tools.SpikeHammer.Casting;
+            int spikesLeft = c.data.climbingSpikeCount;
+            string detail = F(
+                $"shove {SlideShove:0} along {along}, peak {peak:0.00} m/s; at the press {speed:0.00} m/s, control {control:0.00}, grounded {grounded}, falling {falling:0.00} s, hold pose {pose}, arm weight {weight:0.00}, from {from} along {dir}, wall {wall:0.00} m (reach {range:0.00} m); refusal {(refused ? reason.ToString() : "none")}, spikes {spikes} then {spikesLeft}, cast {slideCast}"
+            );
+            if (slideCast || spikesLeft != spikes)
+                Fail("slide: the press cast or spent a spike: " + detail);
+            else if (!pressed)
+                Note(
+                    note
+                        + F(
+                            $"; slide phase not run: shove reached {peak:0.00} m/s (#129 still open)"
+                        )
+                );
+            else if (control < 0.9f)
+                Note(
+                    note
+                        + F(
+                            $"; slide not judged: body fell (control {control:0.00}) (#129 still open)"
+                        )
+                );
+            else if (refused && reason == DenyReason.NoWall && pose && wall <= range)
+                Fail(
+                    F(
+                        $"slide: NoWall at a wall {wall:0.00} m away while sliding {speed:0.00} m/s, hold pose True (#129): "
+                    ) + detail
+                );
+            else if (refused && reason == DenyReason.NoWall)
+                Note(
+                    note
+                        + F(
+                            $"; slide: NoWall with hold pose {pose} / wall {wall:0.00} m: the rule working; "
+                        )
+                        + detail
+                );
+            else if (refused && reason == DenyReason.CantUse)
+                Note(
+                    note
+                        + F(
+                            $"; slide: CantUse at {speed:0.00} m/s (hold pose {pose}, arms {weight:0.00}): the NoWall cue ruled out for a slide; "
+                        )
+                        + detail
+                );
+            else if (!refused && pose)
+                Fail("slide: the press gave no cue: " + detail);
+            else if (!refused)
+                Note(note + "; slide: no cue, hold pose False; " + detail);
+            else
+                Note(
+                    note + F($"; slide: {reason} at {speed:0.00} m/s (hold pose {pose}); ") + detail
+                );
+        }
     }
+
+    /// <summary>vr.44f's slide shove: vr.149's heavy knock (Body.cs:1245).</summary>
+    const float SlideShove = 450f;
+
+    /// <summary>The body speed at which vr.44f's slide phase presses (#129's NoWall came at about 2 m/s).</summary>
+    const float SlideSpeed = 1f;
 
     /// <summary>How long vr.44f's stance must stay <see cref="Settled"/> before the press.</summary>
     const float SettledFor = 0.25f;
