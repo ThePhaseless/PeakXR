@@ -753,6 +753,7 @@ internal sealed partial class SelfTestRunner
             }
             notes.Add(ScaleNote());
             var down = JudgeBelt(c, cam, scripted, fails, notes);
+            BeltContrast(fails, notes);
             JudgeOwnBody(c, cam.transform.position, fails, notes);
             yield return ShotAt("vr-09-belt-view", cam.transform.position + down);
             yield return BeltCookCheck(c, fails, notes);

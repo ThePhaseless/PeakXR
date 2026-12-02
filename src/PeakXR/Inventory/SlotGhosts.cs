@@ -5,6 +5,7 @@ using PeakXR.UI.Common;
 using PeakXR.VR;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.UI;
 
 namespace PeakXR.Inventory;
 
@@ -64,6 +65,11 @@ internal sealed class SlotGhosts : MonoBehaviour
     private static RenderTexture fillTexture;
     private static Color frameColor;
     private static Color fillColor;
+
+    /// <summary>The cell's dark backing (Core <see cref="SlotCell"/>): the game cell's <c>Shadow</c> colour at least at
+    /// <see cref="SlotCell.BackingAlpha"/>, over a generated rounded square of its shape.</summary>
+    private static Color backingColor = new(0f, 0f, 0f, SlotCell.BackingAlpha);
+    private static Texture2D backingTexture;
     private static bool cellRefused;
 
     /// <summary>Side of the cell copies, as the generated ring's.</summary>
@@ -73,6 +79,8 @@ internal sealed class SlotGhosts : MonoBehaviour
     private readonly Renderer[] rings = new Renderer[Max];
     private readonly Renderer[] icons = new Renderer[Max];
     private readonly Material[] ringMats = new Material[Max];
+    private readonly Renderer[] backings = new Renderer[Max];
+    private readonly Material[] backingMats = new Material[Max];
     private readonly Material[] iconMats = new Material[Max];
     private readonly Item[] shown = new Item[Max];
     private readonly UsesRingView[] uses = new UsesRingView[Max];
@@ -182,6 +190,18 @@ internal sealed class SlotGhosts : MonoBehaviour
             ? instance.roots[i]
             : null;
 
+    /// <summary>Self-test: slot <paramref name="i"/>'s game cell as drawn now, its outline and backing colours read back
+    /// from their materials; false while it shows the generated ring or is hidden.</summary>
+    internal static bool CellDrawn(int i, out Color frame, out Color backing)
+    {
+        frame = backing = default;
+        if (Drawn(i) == null || !instance.backings[i].enabled)
+            return false;
+        frame = instance.ringMats[i].color;
+        backing = instance.backingMats[i].color;
+        return true;
+    }
+
     /// <summary>Self-test: the rings skip the depth test, so no body mesh can hide them.</summary>
     internal static bool DrawnOnTop =>
         instance != null
@@ -195,6 +215,8 @@ internal sealed class SlotGhosts : MonoBehaviour
         Destroy(quad);
         if (ringTexture == null)
             ringTexture = MakeRing(256);
+        if (backingTexture == null)
+            backingTexture = MakeBacking(128);
         // The rim's queue draws it under the fill.
         rimMat = GhostMaterial(GhostRim, 3002);
         ghostMat = GhostMaterial(GhostTint, 3003);
@@ -215,6 +237,17 @@ internal sealed class SlotGhosts : MonoBehaviour
             icons[i] = icon.GetComponent<Renderer>();
             // Hand-UI order (OnTop's rule): after smoke, under the comfort overlays.
             rings[i].sortingOrder = icons[i].sortingOrder = DrawOrder.HandUi;
+            // The game cell's backing, under the uses ring and the frame.
+            backingMats[i] = TexturedMaterial(backingTexture, 2999);
+            var backing = UIMaterials.MeshObject("Backing", mesh, backingMats[i], root);
+            backing.transform.localScale = new Vector3(
+                RingSize * SlotCell.BackingShare,
+                RingSize * SlotCell.BackingShare,
+                1f
+            );
+            backings[i] = backing.GetComponent<Renderer>();
+            backings[i].sortingOrder = DrawOrder.HandUi - 2;
+            backings[i].enabled = false;
             // One rank under the slot ring, so the ring's white band stays on top (the controller ghost's rank,
             // which never sits at the belt).
             uses[i] = new UsesRingView("Uses", root, DrawOrder.HandUi - 1);
@@ -230,6 +263,8 @@ internal sealed class SlotGhosts : MonoBehaviour
         {
             if (ringMats[i] != null)
                 Destroy(ringMats[i]);
+            if (backingMats[i] != null)
+                Destroy(backingMats[i]);
             if (iconMats[i] != null)
                 Destroy(iconMats[i]);
             uses[i]?.Destroy();
@@ -446,6 +481,7 @@ internal sealed class SlotGhosts : MonoBehaviour
         var slot = inv.Slot(i);
         bool hovered = inv.Hovered(i);
         float alpha = RingAlpha + (hovered ? HoverAlpha : 0f);
+        float fade = 1f;
         Item item = null;
         ItemSlot itemSlot = null;
         if (slot.GameSlot == BodySlotLayout.MaxHotbar)
@@ -458,6 +494,7 @@ internal sealed class SlotGhosts : MonoBehaviour
             );
             if (alpha <= 0f)
                 return false;
+            fade = alpha;
         }
         else
         {
@@ -480,7 +517,18 @@ internal sealed class SlotGhosts : MonoBehaviour
                 SlotLook.Full => FullColor,
                 _ => EmptyColor,
             };
-        color.a *= Mathf.Min(1f, alpha);
+        // The game cell's outline reads over its dark backing: stronger at rest than the old ring, full with a hand in
+        // the slot (Core SlotCell).
+        color.a *= cell ? (hovered ? 1f : SlotCell.RestAlpha) * fade : Mathf.Min(1f, alpha);
+        if (backings[i].enabled != cell)
+            backings[i].enabled = cell;
+        if (cell)
+        {
+            var back = backingColor;
+            back.a *= fade;
+            if (backingMats[i].color != back)
+                backingMats[i].color = back;
+        }
         Texture face =
             !cell ? ringTexture
             : look == SlotLook.Selected ? fillTexture
@@ -600,6 +648,24 @@ internal sealed class SlotGhosts : MonoBehaviour
             }
             frameColor = cell.outline.color;
             fillColor = cell.fill.color;
+            // The cell's backing is a child no InventoryItemUI field names (UI_InventoryItem/Shadow, drawn first).
+            var shadow = cell.transform.Find("Shadow");
+            var graphic = shadow != null ? shadow.GetComponent<Graphic>() : null;
+            if (graphic != null)
+                backingColor = new Color(
+                    graphic.color.r,
+                    graphic.color.g,
+                    graphic.color.b,
+                    Mathf.Max(graphic.color.a, SlotCell.BackingAlpha)
+                );
+            else
+                Plugin.Log.LogWarning(
+                    "[inventory] the hotbar cell has no Shadow backing: belt slots use black at "
+                        + SlotCell.BackingAlpha.ToString(
+                            "0.00",
+                            System.Globalization.CultureInfo.InvariantCulture
+                        )
+                );
             return true;
         }
         return false;
@@ -644,6 +710,30 @@ internal sealed class SlotGhosts : MonoBehaviour
         Graphics.Blit(tex, rt, rect.size / texSize, rect.position / texSize);
         RenderTexture.active = active;
         return rt;
+    }
+
+    /// <summary>The game cell backing's rounded square (Core <see cref="SlotCell.BackingTexel"/>), white with the shape in
+    /// alpha so the material colour tints it; mipmapped and trilinear like the ring.</summary>
+    private static Texture2D MakeBacking(int size)
+    {
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
+        {
+            name = "PeakXR.SlotBacking",
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Trilinear,
+        };
+        var pixels = new Color32[size * size];
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+            pixels[y * size + x] = new Color32(
+                255,
+                255,
+                255,
+                (byte)(255 * SlotCell.BackingTexel((x + 0.5f) / size, (y + 0.5f) / size))
+            );
+        tex.SetPixels32(pixels);
+        tex.Apply(updateMipmaps: true, makeNoLongerReadable: true);
+        return tex;
     }
 
     /// <summary>White ring with a faint filled middle and a dark band outside (Core <see cref="SlotRing"/>), alpha in

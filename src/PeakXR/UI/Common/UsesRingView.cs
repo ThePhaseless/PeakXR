@@ -11,7 +11,8 @@ namespace PeakXR.UI.Common;
 /// from -Z (as a world canvas or a <c>SlotGhosts</c> quad), drawn over everything at the hand-UI order. The caller
 /// places and scales its <see cref="Transform"/>; <see cref="Show"/> rewrites the mesh only when the value moves.
 /// It draws in the flat hotbar fuel bar's palette (fill, track, outline) once a HUD exists, today's grey and dark
-/// look until then. Shared by the held-item gauge, the belt slots, the wrist jetpack gauge and any later panel that
+/// look until then. Both edges stay dark (<see cref="UsesRing.Halo"/>) whatever the palette, so the pale game colours
+/// still stand off sand and snow. Shared by the held-item gauge, the belt slots, the wrist jetpack gauge and any later panel that
 /// lists items.
 /// </summary>
 internal sealed class UsesRingView
@@ -42,6 +43,17 @@ internal sealed class UsesRingView
     ];
 
     private static Texture2D profile;
+    private static float edgeValue = 1f;
+
+    /// <summary>The outer edge's colour as drawn: the rim colour times the profile's grey there (self-test).</summary>
+    internal static Color DrawnEdge
+    {
+        get
+        {
+            Color c = rim;
+            return new Color(c.r * edgeValue, c.g * edgeValue, c.b * edgeValue, c.a);
+        }
+    }
     private static Material material;
     private static Color32 fill = FallbackFill;
     private static Color32 track = FallbackTrack;
@@ -68,7 +80,7 @@ internal sealed class UsesRingView
         var uvs = new Vector2[vertices.Length];
         for (int b = 0; b < UsesRing.Boundaries; b++)
         {
-            // u is the share across the whole band, so only its two outer edges fade (UsesRing.Texel).
+            // u is the share across the whole band, so only its two outer edges fade and darken (UsesRing.Texel).
             for (int v = 0; v < PerBoundary; v++)
                 uvs[PerBoundary * b + v] = new Vector2(
                     (Radii[v] - UsesRing.Inner) / (1f - UsesRing.Inner),
@@ -234,12 +246,11 @@ internal sealed class UsesRingView
             var pixels = new Color32[width];
             for (int x = 0; x < width; x++)
             {
-                pixels[x] = new Color32(
-                    255,
-                    255,
-                    255,
-                    (byte)(255 * UsesRing.Texel((x + 0.5f) / width))
-                );
+                UsesRing.Texel((x + 0.5f) / width, out float value, out float alpha);
+                byte v = (byte)(255 * value);
+                pixels[x] = new Color32(v, v, v, (byte)(255 * alpha));
+                if (x == (int)(UsesRing.Halo * 0.5f * width))
+                    edgeValue = v / 255f;
             }
             profile.SetPixels32(pixels);
             profile.Apply(updateMipmaps: true, makeNoLongerReadable: true);

@@ -37,12 +37,28 @@ public static class UsesRing
     /// <summary>A shown value moves less than this: no redraw (a hundredth of a segment).</summary>
     public const float RedrawStep = 0.002f;
 
-    /// <summary>Alpha across the band, <paramref name="u"/> 0 at the inner edge and 1 at the outer: only the two outer
-    /// edges fade. Colour comes from the vertices, so each strip keeps its own.</summary>
-    public static float Texel(float u)
+    /// <summary>Share of the band's width, at each edge, drawn dark under the game's colours: the game bar's pale
+    /// outline and track alone faded into bright sand and snow, and the dark edge is what stands off them. Narrower than
+    /// a rim, so the game's outline colour still shows inside it.</summary>
+    public const float Halo = 0.12f;
+
+    /// <summary>Darkness of the halo (0 black).</summary>
+    public const float Dark = 0.06f;
+
+    /// <summary>Band width share over which the halo blends into the rim.</summary>
+    private const float HaloBlend = 0.04f;
+
+    /// <summary>Grey <paramref name="value"/> and <paramref name="alpha"/> across the band, <paramref name="u"/> 0 at the
+    /// inner edge and 1 at the outer: only the two outer edges fade, and both are dark. Vertex colour tints it, so each
+    /// strip keeps its own colour inside the halo.</summary>
+    public static void Texel(float u, out float value, out float alpha)
     {
         u = Math.Clamp(u, 0f, 1f);
-        return Smooth(0f, EdgeFade, u) * Smooth(0f, EdgeFade, 1f - u);
+        alpha = Smooth(0f, EdgeFade, u) * Smooth(0f, EdgeFade, 1f - u);
+        float lit =
+            Smooth(Halo - HaloBlend * 0.5f, Halo + HaloBlend * 0.5f, u)
+            * Smooth(Halo - HaloBlend * 0.5f, Halo + HaloBlend * 0.5f, 1f - u);
+        value = Dark + (1f - Dark) * lit;
     }
 
     /// <summary>Segments for the filled arc: in proportion, but at least one each side, so the topology never

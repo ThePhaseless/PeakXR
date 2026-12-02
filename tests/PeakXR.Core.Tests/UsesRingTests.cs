@@ -2,21 +2,62 @@ namespace PeakXR.Core.Tests;
 
 public class UsesRingTests
 {
+    static float Alpha(float u)
+    {
+        UsesRing.Texel(u, out _, out float alpha);
+        return alpha;
+    }
+
+    static float Value(float u)
+    {
+        UsesRing.Texel(u, out float value, out _);
+        return value;
+    }
+
     [Fact]
     public void Band_IsOpaque_ThroughBothRims()
     {
-        Assert.Equal(1f, UsesRing.Texel(0.5f), 2);
+        Assert.Equal(1f, Alpha(0.5f), 2);
         foreach (float u in new[] { UsesRing.RimShare, 1f - UsesRing.RimShare })
-            Assert.True(UsesRing.Texel(u) > 0.99f, $"rim edge at {u}: alpha {UsesRing.Texel(u)}");
+            Assert.True(Alpha(u) > 0.99f, $"rim edge at {u}: alpha {Alpha(u)}");
         foreach (float u in new[] { UsesRing.RimShare * 0.6f, 1f - UsesRing.RimShare * 0.6f })
-            Assert.True(UsesRing.Texel(u) > 0.9f, $"rim at {u}: alpha {UsesRing.Texel(u)}");
+            Assert.True(Alpha(u) > 0.9f, $"rim at {u}: alpha {Alpha(u)}");
     }
 
     [Fact]
     public void Edges_FadeOut_SoTheRingHasNoJaggedOutline()
     {
-        Assert.True(UsesRing.Texel(0f) < 0.05f, $"inner edge alpha {UsesRing.Texel(0f)}");
-        Assert.True(UsesRing.Texel(1f) < 0.05f, $"outer edge alpha {UsesRing.Texel(1f)}");
+        Assert.True(Alpha(0f) < 0.05f, $"inner edge alpha {Alpha(0f)}");
+        Assert.True(Alpha(1f) < 0.05f, $"outer edge alpha {Alpha(1f)}");
+    }
+
+    [Fact]
+    public void Edges_AreDark_SoAPaleGameRimReadsOnSnowAndSand()
+    {
+        // The game's fuel bar outline and track are pale; a dark edge on both sides is what stands off bright ground
+        // (WCAG 1.4.11 asks 3:1 for a UI part against what it sits on).
+        foreach (float u in new[] { UsesRing.Halo * 0.5f, 1f - UsesRing.Halo * 0.5f })
+        {
+            Assert.True(Alpha(u) > 0.5f, $"halo at {u}: alpha {Alpha(u)}");
+            float v = Value(u);
+            float ratio = Contrast.Ratio(Contrast.Luminance(new(v, v, v)), 1f);
+            Assert.True(ratio >= 3f, $"halo at {u}: {ratio:0.0}:1 against white");
+        }
+    }
+
+    [Fact]
+    public void GameColours_ShowFullStrength_InsideTheHalo()
+    {
+        foreach (
+            float u in new[]
+            {
+                (UsesRing.Halo + UsesRing.RimShare) * 0.5f,
+                0.5f,
+                1f - (UsesRing.Halo + UsesRing.RimShare) * 0.5f,
+            }
+        )
+            Assert.True(Value(u) > 0.95f, $"at {u}: value {Value(u)}");
+        Assert.True(UsesRing.Halo < UsesRing.RimShare);
     }
 
     [Fact]
