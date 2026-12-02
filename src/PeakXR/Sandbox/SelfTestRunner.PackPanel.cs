@@ -2956,8 +2956,10 @@ internal sealed partial class SelfTestRunner
             if (!stepOk)
                 yield break;
 
-            // Pass-out in Worn: the pack drops by the stand-in (solo only).
+            // Pass-out in Worn, and a Worn release in front: the pack drops by the stand-in (solo only), clear of the
+            // body and the ground, and rests near where it was let go (#257).
             string passNote = "pass-out skipped (not solo)";
+            string passWhy = null;
             if (Photon.Pun.PhotonNetwork.PlayerList.Length <= 1)
             {
                 yield return GiveTo(b, apple);
@@ -2972,18 +2974,13 @@ internal sealed partial class SelfTestRunner
                 // The carrying hand in front, where a player holds the pack while the other points at its panel.
                 yield return MoveTo(a, () => HandFront(a), 0.5f);
                 yield return Wait(0.3f);
-                // Where the stand-in is drawn (its centre): the dropped pack spawns upright with its centre there
-                // (Core PackStrap.DropRoot), whatever the pose put the stand-in's root.
-                var standIn = GameObject.Find(StandInName);
-                var standAt =
-                    standIn != null && DrawnCentre(standIn, out var drawnAt) ? drawnAt
-                    : standIn != null ? standIn.transform.position
-                    : VRRig.Instance.Hand(a).position;
                 OnRestore(() =>
                 {
                     if (c != null && c.data.fullyPassedOut)
                         SandboxActions.Revive();
                 });
+                var passTrack = new DropTrack();
+                SandboxFeature.Driver.StartCoroutine(TrackDrop(PackIds(), passTrack, 6f));
                 if (!SandboxActions.PassOut())
                     passNote = "pass-out unavailable";
                 else
@@ -2993,27 +2990,64 @@ internal sealed partial class SelfTestRunner
                         5f,
                         "the pass-out in Worn did not drop the pack"
                     );
-                    yield return Wait(1f);
-                    Item lying = GroundPackNear(standAt, 2f);
+                    yield return WaitFor(() => passTrack.Done, 6f);
+                    var passFrom = Carrier.LastDropFrom;
                     SandboxActions.Revive();
                     yield return WaitFor(() => !c.data.passedOut && !c.data.fullyPassedOut, 6f);
                     if (!stepOk)
                         yield break;
-                    if (lying == null || Vector3.Distance(lying.Center(), standAt) > 1f)
-                    {
-                        Fail(
-                            lying == null
-                                ? "no pack on the ground after the pass-out: "
-                                    + GroundPacksNote(standAt)
-                                : F(
-                                    $"the pack lies {Vector3.Distance(lying.Center(), standAt):0.00} m from the stand-in"
-                                )
-                        );
-                        yield break;
-                    }
-                    passNote = F(
-                        $"pass-out dropped it {Vector3.Distance(lying.Center(), standAt):0.00} m from the stand-in"
+                    passWhy = DropVerdict(passTrack, passFrom, "pass-out", out passNote);
+                    Plugin.Log.LogInfo($"[selftest] vr.590 drop {passNote}");
+                }
+                yield return ClearBack();
+                ClearGroundPacks();
+                yield return StandUp(a);
+
+                // The normal release: a Worn carry let go in front of the chest drops the pack (CarryAct.Drop).
+                yield return WearNew(prefab);
+                if (!stepOk)
+                    yield break;
+                yield return GiveTo(b, apple);
+                yield return ShoulderGrip(a);
+                yield return UntilPack(
+                    () => WornCarry(c, a),
+                    2f,
+                    "the carry for the release is not Worn beside the Apple"
+                );
+                if (!stepOk)
+                    yield break;
+                var dropTrack = new DropTrack();
+                SandboxFeature.Driver.StartCoroutine(TrackDrop(PackIds(), dropTrack, 4f));
+                yield return SlowOpenAt(a, () => ChestFront());
+                yield return WaitFor(() => dropTrack.Done, 6f);
+                var dropWhy = DropVerdict(
+                    dropTrack,
+                    Carrier.LastDropFrom,
+                    "release in front",
+                    out var dropNote
+                );
+                Plugin.Log.LogInfo(
+                    $"[selftest] vr.590 drop {dropNote} (last act {Carrier.LastAct})"
+                );
+                passNote += "; " + dropNote;
+                if (Carrier.LastAct != CarryAct.Drop)
+                {
+                    Fail(
+                        $"the Worn release in front did not drop the pack (last act {Carrier.LastAct}): {PackNote()}{(passWhy != null ? "; " + passWhy : "")}"
                     );
+                    yield break;
+                }
+                yield return DropHeld();
+                ClearGroundPacks();
+                // Both drops judged once both ran, so a red pass-out still shows the release's reading.
+                if (passWhy != null || dropWhy != null)
+                {
+                    Fail(
+                        passWhy != null && dropWhy != null
+                            ? passWhy + "; " + dropWhy
+                            : passWhy ?? dropWhy
+                    );
+                    yield break;
                 }
             }
 
@@ -4091,6 +4125,131 @@ internal sealed partial class SelfTestRunner
         && c.player.backpackSlot.data.TryGetDataEntry<FloatItemData>(DataEntryKey.Fuel, out var f)
             ? f.Value
             : 0f;
+
+    /// <summary>vr.590's carry drops (#257): over the first <see cref="DropFirstSteps"/> physics steps after it
+    /// spawns, the dropped pack moves no faster than <see cref="DropFirstSpeed"/> m/s (a pack spawned clear falls
+    /// <see cref="PackStrap.DropClear"/>, about 1 m/s at most; one spawned inside the body or the ground was thrown
+    /// out at 3.7-5.7 m/s on its first step). It spawns within <see cref="PackSpawn.MaxPush"/>, flat, of the stand-in's
+    /// drawn centre it was let go from (the push out of the body, <see cref="Inventory.PackHold"/>), and comes to rest
+    /// within <see cref="DropSettle"/> of where it spawned.</summary>
+    const int DropFirstSteps = 3;
+    const float DropFirstSpeed = 1.5f;
+
+    /// <summary>Half a pack's height (about 1 m): how far its centre moves, flat, when it tips over from upright
+    /// onto a side. Farther is a pack that slid or was thrown.</summary>
+    const float DropSettle = 0.5f;
+
+    /// <summary>A pack let go from the carry, followed from its spawn until it rests (<see cref="TrackDrop"/>).</summary>
+    sealed class DropTrack
+    {
+        public Backpack Pack;
+        public Vector3 Spawn;
+        public Vector3 Rest;
+        public float FirstSpeed;
+        public bool Rested;
+        public bool Done;
+        public readonly System.Text.StringBuilder Speeds = new();
+    }
+
+    /// <summary>Every Backpack in the scene now, by instance id: a drop's new pack is the one not in it.</summary>
+    static HashSet<int> PackIds()
+    {
+        var ids = new HashSet<int>();
+        foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+            if (b != null)
+                ids.Add(b.GetInstanceID());
+        return ids;
+    }
+
+    /// <summary>Run beside the step (started before the drop): every physics step, the first new ground Backpack
+    /// not in <paramref name="before"/>; then its speed each step until it is still for 0.3 s (4 s at most).</summary>
+    static IEnumerator TrackDrop(HashSet<int> before, DropTrack t, float wait)
+    {
+        var tick = new WaitForFixedUpdate();
+        float end = Now + wait;
+        while (t.Pack == null && Now < end)
+        {
+            yield return tick;
+            foreach (var b in Object.FindObjectsByType<Backpack>(FindObjectsSortMode.None))
+                if (
+                    b != null
+                    && b.itemState == ItemState.Ground
+                    && !before.Contains(b.GetInstanceID())
+                )
+                    t.Pack = b;
+        }
+        if (t.Pack == null || t.Pack.rig == null)
+        {
+            t.Done = true;
+            yield break;
+        }
+        t.Spawn = t.Pack.Center();
+        // The live pack's solid colliders against the box the drop cleared (ItemHoldInfo.PackDropFeet).
+        bool anyCol = false;
+        var live = default(Bounds);
+        foreach (var col in t.Pack.GetComponentsInChildren<Collider>())
+        {
+            if (col.isTrigger || !col.enabled)
+                continue;
+            if (!anyCol)
+                live = col.bounds;
+            else
+                live.Encapsulate(col.bounds);
+            anyCol = true;
+        }
+        var box = Inventory.PackHold.LastDropBox;
+        Plugin.Log.LogInfo(
+            F(
+                $"[selftest] vr.590 drop spawn: root {t.Pack.transform.position} after the first step, live colliders {(anyCol ? F($"{live.min} to {live.max}") : "none")}, cleared box {box.min} to {box.max}"
+            )
+        );
+        float still = 0f;
+        int steps = 0;
+        float stop = Now + 4f;
+        while (t.Pack != null && Now < stop)
+        {
+            float v = t.Pack.rig.linearVelocity.magnitude;
+            if (steps < DropFirstSteps)
+                t.FirstSpeed = Mathf.Max(t.FirstSpeed, v);
+            if (steps < 12)
+                t.Speeds.Append(t.Speeds.Length > 0 ? " " : "").Append(F($"{v:0.00}"));
+            steps++;
+            still = v < 0.05f ? still + Time.fixedDeltaTime : 0f;
+            if (still >= 0.3f)
+            {
+                t.Rested = true;
+                break;
+            }
+            yield return tick;
+        }
+        if (t.Pack != null)
+            t.Rest = t.Pack.Center();
+        t.Done = true;
+    }
+
+    /// <summary>A drop's judge line: null when it passes, else why. <paramref name="from"/> is where the stand-in was
+    /// drawn as it was let go (<see cref="Inventory.PackHold.LastDropFrom"/>).</summary>
+    static string DropVerdict(DropTrack t, Vector3 from, string what, out string note)
+    {
+        note =
+            t.Pack == null
+                ? F($"{what}: no new pack")
+                : F(
+                    $"{what}: spawned {FlatDistance(t.Spawn, from):0.00} m flat from the stand-in, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
+                );
+        if (t.Pack == null)
+            return note + ": " + GroundPacksNote(from);
+        bool ok =
+            t.FirstSpeed <= DropFirstSpeed
+            && t.Rested
+            && FlatDistance(t.Spawn, from) <= PackSpawn.MaxPush + PackSpawn.PushStep
+            && FlatDistance(t.Rest, t.Spawn) <= DropSettle;
+        return ok
+            ? null
+            : F(
+                $"{note} (limits {DropFirstSpeed:0.0} m/s, spawned within {PackSpawn.MaxPush:0.00} m, at rest within {DropSettle:0.00} m of the spawn)"
+            );
+    }
 
     /// <summary>The centre of <paramref name="root"/>'s enabled renderers' world bounds.</summary>
     static bool DrawnCentre(GameObject root, out Vector3 centre)
