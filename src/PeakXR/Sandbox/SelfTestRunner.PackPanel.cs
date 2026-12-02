@@ -2957,7 +2957,9 @@ internal sealed partial class SelfTestRunner
                 yield break;
 
             // Pass-out in Worn, and a Worn release in front: the pack drops by the stand-in (solo only), clear of the
-            // body and the ground, and rests near where it was let go (#257).
+            // body and the ground, and rests near where it was let go (#257). The held-X drop's pack still lies where
+            // these drop, and a pack spawned into it was thrown out at 2.9-4.5 m/s: it goes first.
+            ClearGroundPacks();
             string passNote = "pass-out skipped (not solo)";
             string passWhy = null;
             if (Photon.Pun.PhotonNetwork.PlayerList.Length <= 1)
@@ -4129,7 +4131,7 @@ internal sealed partial class SelfTestRunner
     /// <summary>vr.590's carry drops (#257): over the first <see cref="DropFirstSteps"/> physics steps after it
     /// spawns, the dropped pack moves no faster than <see cref="DropFirstSpeed"/> m/s (a pack spawned clear falls
     /// <see cref="PackStrap.DropClear"/>, about 1 m/s at most; one spawned inside the body or the ground was thrown
-    /// out at 3.7-5.7 m/s on its first step). It spawns within <see cref="PackSpawn.MaxPush"/>, flat, of the stand-in's
+    /// out at 3.7-5.7 m/s on its first step). Its spawn box is cleared within <see cref="PackSpawn.MaxPush"/>, flat, of the stand-in's
     /// drawn centre it was let go from (the push out of the body, <see cref="Inventory.PackHold"/>), and comes to rest
     /// within <see cref="DropSettle"/> of where it spawned.</summary>
     const int DropFirstSteps = 3;
@@ -4144,6 +4146,7 @@ internal sealed partial class SelfTestRunner
     {
         public Backpack Pack;
         public Vector3 Spawn;
+        public Vector3 Cleared;
         public Vector3 Rest;
         public float FirstSpeed;
         public bool Rested;
@@ -4198,9 +4201,10 @@ internal sealed partial class SelfTestRunner
             anyCol = true;
         }
         var box = Inventory.PackHold.LastDropBox;
+        t.Cleared = box.center;
         Plugin.Log.LogInfo(
             F(
-                $"[selftest] vr.590 drop spawn: root {t.Pack.transform.position} after the first step, live colliders {(anyCol ? F($"{live.min} to {live.max}") : "none")}, cleared box {box.min} to {box.max}"
+                $"[selftest] vr.590 drop spawn: root {t.Pack.transform.position} after the first step, live colliders {(anyCol ? F($"{live.min} to {live.max}") : "none")}, cleared box {box.min} to {box.max}; overlapping:{DropOverlaps(t.Pack)}"
             )
         );
         float still = 0f;
@@ -4227,6 +4231,44 @@ internal sealed partial class SelfTestRunner
         t.Done = true;
     }
 
+    /// <summary>Every collider outside <paramref name="pack"/> that one of its solid colliders sits in, with the depth
+    /// and whether it is the local character's: what shoved a drop that starts fast (#257).</summary>
+    static string DropOverlaps(Backpack pack)
+    {
+        var sb = new System.Text.StringBuilder();
+        var me = Character.localCharacter;
+        foreach (var own in pack.GetComponentsInChildren<Collider>())
+        {
+            if (own.isTrigger || !own.enabled)
+                continue;
+            foreach (var other in Physics.OverlapBox(own.bounds.center, own.bounds.extents))
+            {
+                if (other.isTrigger || other.transform.IsChildOf(pack.transform))
+                    continue;
+                if (
+                    !Physics.ComputePenetration(
+                        own,
+                        own.transform.position,
+                        own.transform.rotation,
+                        other,
+                        other.transform.position,
+                        other.transform.rotation,
+                        out _,
+                        out float depth
+                    )
+                )
+                    continue;
+                bool body = me != null && other.transform.IsChildOf(me.transform);
+                sb.Append(
+                    F(
+                        $" {other.name}<{other.transform.root.name}>{(body ? " body" : "")} {depth:0.000} m;"
+                    )
+                );
+            }
+        }
+        return sb.Length > 0 ? sb.ToString() : " none";
+    }
+
     /// <summary>A drop's judge line: null when it passes, else why. <paramref name="from"/> is where the stand-in was
     /// drawn as it was let go (<see cref="Inventory.PackHold.LastDropFrom"/>).</summary>
     static string DropVerdict(DropTrack t, Vector3 from, string what, out string note)
@@ -4235,19 +4277,19 @@ internal sealed partial class SelfTestRunner
             t.Pack == null
                 ? F($"{what}: no new pack")
                 : F(
-                    $"{what}: spawned {FlatDistance(t.Spawn, from):0.00} m flat from the stand-in, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
+                    $"{what}: cleared {FlatDistance(t.Cleared, from):0.00} m flat from the stand-in, first {DropFirstSteps} steps at most {t.FirstSpeed:0.00} m/s (speeds {t.Speeds}), rests {FlatDistance(t.Rest, t.Spawn):0.00} m flat from its spawn{(t.Rested ? "" : " (still moving after 4 s)")}"
                 );
         if (t.Pack == null)
             return note + ": " + GroundPacksNote(from);
         bool ok =
             t.FirstSpeed <= DropFirstSpeed
             && t.Rested
-            && FlatDistance(t.Spawn, from) <= PackSpawn.MaxPush + PackSpawn.PushStep
+            && FlatDistance(t.Cleared, from) <= PackSpawn.MaxPush + PackSpawn.PushStep
             && FlatDistance(t.Rest, t.Spawn) <= DropSettle;
         return ok
             ? null
             : F(
-                $"{note} (limits {DropFirstSpeed:0.0} m/s, spawned within {PackSpawn.MaxPush:0.00} m, at rest within {DropSettle:0.00} m of the spawn)"
+                $"{note} (limits {DropFirstSpeed:0.0} m/s, cleared within {PackSpawn.MaxPush:0.00} m, at rest within {DropSettle:0.00} m of the spawn)"
             );
     }
 
