@@ -180,7 +180,7 @@ internal sealed partial class SelfTestRunner
             + $"{(per.Length > 0 ? per.ToString() : "no particle systems")}; splash camera mask {splashCamMask}; "
             + $"shots {splashShots} (filed under the step running then); clock {splashClock ?? "none"}; "
             + $"void luma at 6 s {(splashLuma >= 0f ? F($"{splashLuma:0.00}") : "n/a")}, "
-            + $"ink released {splashInkReleased}";
+            + $"ink released {splashInkReleased}; game ring {LoadingSpace.GameRing}";
         if (!splashFound)
             SetupSkip("the boot splash was over before the watch started");
         else if (!Setting("UI.Loading", "LoadingSpace", true))
@@ -193,6 +193,8 @@ internal sealed partial class SelfTestRunner
             Fail("the loading space never showed the splash look: " + note);
         else if (total == 0)
             Fail("no splash particle rendered through the loading camera: " + note);
+        else if (!LoadingSpace.GameRing)
+            Fail("the skip ring draws the generated ring, not the game's UI_Ring_Thin: " + note);
         else
             stepNote = note;
     }
@@ -269,6 +271,10 @@ internal sealed partial class SelfTestRunner
             fails,
             notes
         );
+        // The progress ring takes the flight screen's UI_Ring_Thin; the generated ring is only the fallback.
+        notes.Add($"game ring {LoadingSpace.GameRing}");
+        if (!LoadingSpace.GameRing)
+            fails.Add("the progress ring draws the generated ring, not the game's UI_Ring_Thin");
         Conclude(fails, notes);
     }
 
