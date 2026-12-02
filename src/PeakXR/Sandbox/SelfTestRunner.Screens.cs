@@ -35,6 +35,13 @@ internal sealed partial class SelfTestRunner
         // The kiosk steps stand at the check-in kiosk, each opening it by hand as a player does; back to spawn after.
         yield return ScreenHandStep("vr.71-kiosk", 25f, KioskShot());
         MenuWindow.CloseAllWindows();
+        var customRun = RunSettings.IsCustomRun;
+        yield return ScreenHandStep("vr.615-lobby-options-dock", 30f, OptionsDockStep());
+        RunSettings.IsCustomRun = customRun;
+        MenuWindow.CloseAllWindows();
+        // A timeout with the options window open: its OnClose reopens the pass.
+        if (GUIManager.instance != null && GUIManager.instance.boardingPass.isOpen)
+            MenuWindow.CloseAllWindows();
         // WP6 refusals on these screens: scripted hands, each step torn down whatever its verdict.
         yield return ScreenHandStep("vr.116-disabled-control", 30f, DisabledControlStep());
         MenuWindow.CloseAllWindows();
@@ -53,6 +60,10 @@ internal sealed partial class SelfTestRunner
         yield return Wait(0.6f);
         yield return ScreenHandStep("vr.119-keyboard-type", 25f, KeyboardTypeStep());
         VRKeyboard.CancelDialog();
+        yield return ScreenHandStep("vr.614-keyboard-from-field", 25f, FieldKeyboardStep());
+        VRKeyboard.CancelDialog();
+        if (GUIManager.InPauseMenu)
+            ClosePause();
         yield return ScreenHandStep("vr.120-invite-offline", 10f, InviteOfflineStep());
         // WP6 gap round: try-on by touch, the wait refusal, the modal bell and the communication guide rows.
         yield return ScreenHandStep("vr.129-passport-try-on", 20f, PassportTryOnStep());
